@@ -44,9 +44,12 @@ function decodeDisplayRoute(route) {
 
 function formatSheetAgentTooltip(agent) {
   const name = agent.sessionTitle || agent.displayName || agent.brandLabel || agent.agentId;
-  const scenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
-    ? agent.boundSceneTitles.join('、')
-    : (agent.sceneTitle || '');
+  const rawScenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
+    ? agent.boundSceneTitles
+    : (agent.sceneTitle ? [agent.sceneTitle] : []);
+  const scenes = rawScenes
+    .filter(scene => typeof scene === 'string' && scene.trim() && !name.includes(scene.trim()))
+    .join('、');
   return scenes ? `${name} · ${scenes}` : name;
 }
 

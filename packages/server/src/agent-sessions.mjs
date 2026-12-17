@@ -368,8 +368,13 @@ export async function bindGroupSession({
     profileDir,
     projectId,
     mutator: doc => {
+      const previousSessionId = doc.groups[groupKey] ?? null;
       if (rawSessionId === null && !agentId) {
         delete doc.groups[groupKey];
+        if (previousSessionId && doc.sessions[previousSessionId]) {
+          const stillBound = Object.values(doc.groups).some(mapped => mapped === previousSessionId);
+          if (!stillBound) delete doc.sessions[previousSessionId];
+        }
         return;
       }
       let targetSessionId = rawSessionId ? normalizeOrcaSessionId(rawSessionId) : null;
@@ -389,6 +394,10 @@ export async function bindGroupSession({
         doc.sessions[targetSessionId].lastActiveAt = now;
       }
       doc.groups[groupKey] = targetSessionId;
+      if (previousSessionId && previousSessionId !== targetSessionId && doc.sessions[previousSessionId]) {
+        const stillBound = Object.values(doc.groups).some(mapped => mapped === previousSessionId);
+        if (!stillBound) delete doc.sessions[previousSessionId];
+      }
     },
   });
 }
@@ -507,13 +516,26 @@ export async function pruneOrphanGroupBindings({
     projectId,
     mutator: current => {
       let changed = false;
+      const removedSessions = new Set();
       for (const [key, mappedSessionId] of Object.entries(current.groups)) {
         const missingSession = !current.sessions[mappedSessionId];
         const missingGroup = key !== UNGROUPED_GROUP_KEY && !validGroupIds.has(key);
         if (missingSession || missingGroup) {
           delete current.groups[key];
           pruned.push(publicGroupId(key));
+          if (mappedSessionId && current.sessions[mappedSessionId]) {
+            removedSessions.add(mappedSessionId);
+          }
           changed = true;
+        }
+      }
+      if (removedSessions.size > 0) {
+        const stillBound = new Set(Object.values(current.groups).filter(Boolean));
+        for (const sid of removedSessions) {
+          if (!stillBound.has(sid)) {
+            delete current.sessions[sid];
+            changed = true;
+          }
         }
       }
       return changed ? undefined : false;
@@ -584,6 +606,7 @@ export function mergeAgentsWithSessions({
     const rawLaunching = launchingSessions instanceof Map ? launchingSessions.get(sid) : null;
     const orcaSettled = Boolean(orcaMeta?.state && SETTLED_ORCA_STATES.has(orcaMeta.state));
     const isLaunching = Boolean(rawLaunching && rawLaunching.expiresAt > nowMs && !orcaSettled);
+    if (hasOrcaSnapshot && !orcaMeta && !isLaunching) continue;
     const agentId = persisted.agentId || expectedOrcaAgentId(sid);
     const groupIds = getSessionGroupIds(doc, sid);
     const provider = persisted.provider ?? orcaMeta?.provider ?? null;

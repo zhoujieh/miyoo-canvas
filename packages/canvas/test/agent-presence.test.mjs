@@ -26,7 +26,16 @@ const {
   supportsWebGL2,
 } = await loadBundledModule('src/agents/agent-aurora-glow.jsx');
 
-const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await loadBundledModule(
+const {
+  AgentCursorsLayer,
+  WANDERING_ACTIONS,
+  computeCursorTiltAngle,
+  pickCursorTitlePosition,
+  pickElementWanderPoint,
+  pickWanderPoint,
+  resolveAgentWanderRegion,
+  shouldSnapCursorToTarget,
+} = await loadBundledModule(
   'src/agents/agent-cursors.jsx',
 );
 
@@ -366,4 +375,107 @@ test('Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
     shouldShowBoardGlow({ board: boardReady, work: { color: '#435AA8', text: 'Claude · 处理中', agents: [] } }),
     true,
   );
+});
+
+test('v0.5.0 协作光标三级目标区域、orca-direct 推导、倾角计算与防轮询打断', () => {
+  const board = { id: 'board-a', x: 100, y: 200, w: 400, h: 600 };
+  const scene = { id: 'scene-1', boards: [board] };
+
+  // 1. WANDERING_ACTIONS 包含 thinking / editing / generating / queued
+  for (const act of ['thinking', 'editing', 'generating', 'queued']) {
+    assert.equal(WANDERING_ACTIONS.has(act), true, `WANDERING_ACTIONS 应包含 ${act}`);
+  }
+
+  // 2. orca-direct 活跃批次（已收宿主回执）自动推导工作态光标，结算后消失
+  const directBatch = {
+    batchId: 'b-direct-1',
+    agentId: 'orca-d1',
+    agentLabel: 'Claude',
+    status: 'notified',
+    hasHostReceipt: true,
+    sceneIds: ['board-a'],
+    dispatchOptions: { host: 'orca', dispatchMode: 'orca-direct' },
+    frozenItems: [
+      { id: 'c-1', sceneId: 'board-a', anchor: { x: 0.45, y: 0.35 }, status: 'notified' },
+    ],
+  };
+  const directCursors = deriveAgentCursors({
+    presenceAgents: [],
+    connectedAgents: [{ agentId: 'orca-d1', agentType: 'claude', name: 'Claude' }],
+    changeItems: [{ id: 'c-1', sceneId: 'board-a', anchor: { x: 0.45, y: 0.35 }, status: 'notified' }],
+    changeBatches: [directBatch],
+  });
+  assert.equal(directCursors.length, 1);
+  assert.equal(directCursors[0].boardId, 'board-a');
+  assert.equal(directCursors[0].action, 'thinking');
+  assert.deepEqual(directCursors[0].anchor, { x: 0.45, y: 0.35 });
+
+  const settledDirectCursors = deriveAgentCursors({
+    presenceAgents: [],
+    connectedAgents: [{ agentId: 'orca-d1', agentType: 'claude', name: 'Claude' }],
+    changeItems: [{ id: 'c-1', sceneId: 'board-a', status: 'replied' }],
+    changeBatches: [{ ...directBatch, status: 'replied' }],
+  });
+  assert.deepEqual(settledDirectCursors, []);
+
+  // 3. 三级目标区域推导：元素框 -> 评论/锚点 ±28px 虚拟区 -> 整板主体区 (22%~78% x 22%~72%)
+  const elBox = { x: 140, y: 260, w: 180, h: 52 };
+  const tier1 = resolveAgentWanderRegion({
+    agent: { agentId: 'a1', boardId: 'board-a', itemId: 'i1', selector: '.btn-pay', action: 'editing' },
+    board,
+    elementBox: elBox,
+  });
+  assert.equal(tier1.mode, 'element');
+  assert.deepEqual(tier1.box, elBox);
+  // 280ms 轮询微抖动不改变 key
+  const tier1Jitter = resolveAgentWanderRegion({
+    agent: { agentId: 'a1', boardId: 'board-a', itemId: 'i1', selector: '.btn-pay', action: 'editing' },
+    board,
+    elementBox: { ...elBox, x: elBox.x + 0.3, y: elBox.y - 0.2 },
+  });
+  assert.equal(tier1.key, tier1Jitter.key);
+  assert.equal(shouldSnapCursorToTarget({ prevTargetKey: tier1.key, nextTargetKey: tier1Jitter.key, isWandering: true }), false);
+
+  // Tier 2: 评论锚点虚拟区（近边缘自动裁切在画板内）
+  const tier2 = resolveAgentWanderRegion({
+    agent: { agentId: 'a1', boardId: 'board-a', itemId: 'c-1', anchor: { x: 0.02, y: 0.5 }, action: 'editing' },
+    board,
+    elementBox: null,
+  });
+  assert.equal(tier2.mode, 'anchor');
+  assert.ok(tier2.box.x >= board.x && tier2.box.x + tier2.box.w <= board.x + board.w);
+  assert.ok(tier2.box.y >= board.y && tier2.box.y + tier2.box.h <= board.y + board.h);
+  const anchorPt = pickWanderPoint(tier2, null, () => 0.5);
+  assert.ok(anchorPt.x >= tier2.box.x && anchorPt.x <= tier2.box.x + tier2.box.w);
+
+  // Tier 3: 整板巡游区（22%~78% x 22%~72%），且工作态整板初始定位在主体区而非左上角
+  const wholeBoardAgent = { agentId: 'a1', boardId: 'board-a', fromChangeSheet: true, action: 'thinking' };
+  const tier3 = resolveAgentWanderRegion({ agent: wholeBoardAgent, board, elementBox: null });
+  assert.equal(tier3.mode, 'board');
+  assert.ok(Math.abs(tier3.box.x - (board.x + board.w * 0.22)) < 1e-6);
+  assert.ok(Math.abs(tier3.box.w - board.w * 0.56) < 1e-6);
+  assert.ok(Math.abs(tier3.box.y - (board.y + board.h * 0.22)) < 1e-6);
+  assert.ok(Math.abs(tier3.box.h - board.h * 0.50) < 1e-6);
+  const wholeStart = resolveAgentCursorPosition({ agent: wholeBoardAgent, scene, board });
+  assert.deepEqual(wholeStart, [board.x + board.w * 0.5, board.y + board.h * 0.46]);
+
+  // 目标切换时立即触发飞入
+  assert.equal(shouldSnapCursorToTarget({ prevTargetKey: tier1.key, nextTargetKey: tier2.key, isWandering: true }), true);
+  assert.equal(shouldSnapCursorToTarget({ prevTargetKey: tier1.key, nextTargetKey: tier1.key, isWandering: false }), true);
+
+  // 4. Magic UI Smooth Cursor 速度倾角纯函数（限幅 ±18°，静止回正 0°）
+  assert.equal(computeCursorTiltAngle(0, 0), 0);
+  assert.equal(computeCursorTiltAngle(5, 5), 0);
+  assert.equal(computeCursorTiltAngle(NaN, 100), 0);
+  const rightTilt = computeCursorTiltAngle(300, 0);
+  const leftTilt = computeCursorTiltAngle(-300, 0);
+  assert.ok(rightTilt > 0 && rightTilt <= 18);
+  assert.ok(leftTilt < 0 && leftTilt >= -18);
+  assert.equal(computeCursorTiltAngle(50000, 50000), 18);
+  assert.equal(computeCursorTiltAngle(-50000, -50000), -18);
+
+  // 5. 升级后的协作指针 SVG 与漫游模式属性正常渲染
+  const html = renderCursors({ agents: directCursors, scene, elementBoxes: {} });
+  assert.match(html, /data-agent-pointer-svg=""/);
+  assert.match(html, /data-wander-mode="anchor"/);
 });

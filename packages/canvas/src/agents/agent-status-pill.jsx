@@ -8,7 +8,6 @@ import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { agentAvatarInitial, formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
 import {
-  AgentGroupBindMenu,
   AgentLinkSessionsPanel,
   connectionModeLabel,
   formatAgentGroupTag,
@@ -23,7 +22,9 @@ export function agentTooltipText(agent) {
   if (!agent.working) {
     return base;
   }
-  const detail = [agent.sceneTitle ?? agent.activeTarget, agentAction(agent)].filter(Boolean).join(' · ');
+  const target = agent.sceneTitle ?? agent.activeTarget;
+  const dedupedTarget = target && base.includes(target) ? '' : target;
+  const detail = [dedupedTarget, agentAction(agent)].filter(Boolean).join(' · ');
   return detail ? `${base} · ${detail}` : base;
 }
 
@@ -262,7 +263,9 @@ function AgentSessionRowContent({ agent, showCheck = false, checked = false, gro
     : (agent.launching
       ? (agent.action === 'thinking' ? '思考中' : '启动中')
       : (mode === 'orca-direct' ? '直发模式' : (working ? '修改中' : '空闲')));
-  const groupIds = Array.isArray(agent.groupIds) ? agent.groupIds : [];
+  const visibleGroupTags = (Array.isArray(agent.groupIds) ? agent.groupIds : [])
+    .map(gid => ({ gid, label: formatAgentGroupTag(gid, groupTitleMap) }))
+    .filter(({ label }) => !title || !label || !title.includes(label));
   return <>
     <AgentTargetIcon agent={agent} size={14} />
     <span className="agent-hover-popover-main">
@@ -272,11 +275,11 @@ function AgentSessionRowContent({ agent, showCheck = false, checked = false, gro
           {statusLabel}
         </span>
       </span>
-      {showSessionMeta && groupIds.length > 0 && (
+      {showSessionMeta && visibleGroupTags.length > 0 && (
         <span className="agent-session-tags">
-          {groupIds.map(gid => (
+          {visibleGroupTags.map(({ gid, label }) => (
             <span key={gid ?? ':ungrouped'} className="agent-session-tag" data-agent-group-tag={gid ?? ':ungrouped'}>
-              {formatAgentGroupTag(gid, groupTitleMap)}
+              {label}
             </span>
           ))}
         </span>
@@ -308,7 +311,6 @@ export function AgentHoverTrigger({
 }) {
   const [hoverOpen, setHoverOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [bindingAgentId, setBindingAgentId] = useState(null);
   const rootRef = useRef(null);
   const leaveTimerRef = useRef(null);
   const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
@@ -317,7 +319,7 @@ export function AgentHoverTrigger({
     [groups],
   );
   const hasActions = Boolean(sessionActions);
-  const pinnedOpen = linkOpen || Boolean(bindingAgentId);
+  const pinnedOpen = linkOpen;
   const canShow = !disabled && !sheetOpen && (labeledAgents.length > 0 || hasActions);
 
   const clearLeaveTimer = () => {
@@ -332,7 +334,6 @@ export function AgentHoverTrigger({
       clearLeaveTimer();
       setHoverOpen(false);
       setLinkOpen(false);
-      setBindingAgentId(null);
     }
   }, [canShow, hoverOpen]);
 
@@ -344,14 +345,12 @@ export function AgentHoverTrigger({
       if (rootRef.current && !rootRef.current.contains(event.target)) {
         setHoverOpen(false);
         setLinkOpen(false);
-        setBindingAgentId(null);
       }
     };
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         setHoverOpen(false);
         setLinkOpen(false);
-        setBindingAgentId(null);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -387,57 +386,24 @@ export function AgentHoverTrigger({
         clearLeaveTimer();
         setHoverOpen(false);
         setLinkOpen(false);
-        setBindingAgentId(null);
       }}>
       {children}
       <Presence show={canShow && hoverOpen} motion={placement === 'start' ? 'menu-start' : 'menu-above-start'}
         className={`agent-avatar-popover agent-hover-popover${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
         role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
         <div className="agent-avatar-popover-list agent-hover-popover-list">
-          {labeledAgents.map(agent => {
-            const isBinding = bindingAgentId === agent.agentId;
-            return (
-              <div key={agent.agentId} className="agent-hover-popover-entry">
-                <div className="agent-hover-popover-row"
-                  data-testid="agent-hover-item"
-                  data-agent-hover-item={agent.agentId}
-                  data-agent-brand={agent.brand || 'fallback'}
-                  data-connection-mode={agent.connectionMode || 'mcp'}
-                  data-working={agent.working ? 'true' : 'false'}>
-                  <AgentSessionRowContent agent={agent} groupTitleMap={groupTitleMap} showSessionMeta={hasActions || agent.connectionMode === 'orca-direct' || Boolean(agent.groupIds?.length)} />
-                  {hasActions && (
-                    <span className="agent-session-row-actions">
-                      <IconButton size="sm" variant="ghost" label="改绑场景" tooltip="改绑场景"
-                        data-testid="agent-rebind-btn" data-agent-rebind={agent.agentId}
-                        icon={<Glyph name="Link2" size={12} />}
-                        onClick={event => {
-                          event.stopPropagation();
-                          setLinkOpen(false);
-                          setBindingAgentId(prev => (prev === agent.agentId ? null : agent.agentId));
-                        }} />
-                      <IconButton size="sm" variant="ghost" label="从画布断开" tooltip="从画布断开（不删 Orca 聊天）"
-                        data-testid="agent-unlink-btn" data-agent-unlink={agent.agentId}
-                        icon={<Glyph name="X" size={12} />}
-                        onClick={event => {
-                          event.stopPropagation();
-                          setBindingAgentId(null);
-                          void sessionActions.unlinkSession(agent.agentId);
-                        }} />
-                    </span>
-                  )}
-                </div>
-                {isBinding && hasActions && (
-                  <AgentGroupBindMenu
-                    agent={agent}
-                    groups={groups}
-                    busy={sessionActions.busy}
-                    onBindGroup={sessionActions.bindGroup}
-                    onClose={() => setBindingAgentId(null)}
-                  />
-                )}
+          {labeledAgents.map(agent => (
+            <div key={agent.agentId} className="agent-hover-popover-entry">
+              <div className="agent-hover-popover-row"
+                data-testid="agent-hover-item"
+                data-agent-hover-item={agent.agentId}
+                data-agent-brand={agent.brand || 'fallback'}
+                data-connection-mode={agent.connectionMode || 'mcp'}
+                data-working={agent.working ? 'true' : 'false'}>
+                <AgentSessionRowContent agent={agent} groupTitleMap={groupTitleMap} showSessionMeta={hasActions || agent.connectionMode === 'orca-direct' || Boolean(agent.groupIds?.length)} />
               </div>
-            );
-          })}
+            </div>
+          ))}
           {!labeledAgents.length && hasActions && (
             <div className="agent-hover-popover-empty">暂无已关联会话</div>
           )}
@@ -467,7 +433,6 @@ export function AgentHoverTrigger({
                   clearLeaveTimer();
                   setHoverOpen(false);
                   setLinkOpen(false);
-                  setBindingAgentId(null);
                   onCreateSession();
                 }} />
             )}
@@ -478,7 +443,6 @@ export function AgentHoverTrigger({
                 icon={<Glyph name="Link" size={12} />}
                 onClick={event => {
                   event.stopPropagation();
-                  setBindingAgentId(null);
                   setLinkOpen(true);
                   void sessionActions.fetchCandidates();
                 }} />
@@ -691,7 +655,7 @@ export function AgentSendPicker({
                 if (canSend && onSendToAgent) onSendToAgent(agent);
                 else onSelectAgent?.(agent);
               }}>
-              <AgentSessionRowContent agent={agent} showCheck checked={isSelected} />
+              <AgentSessionRowContent agent={agent} />
             </button>
           );
         })}

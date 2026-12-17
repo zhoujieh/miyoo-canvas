@@ -71,20 +71,36 @@ function resolveChangeSelector(item) {
   return undefined;
 }
 
+const WORKING_CURSOR_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
+
+function isUnfinishedChangeItem(item) {
+  return Boolean(
+    item
+    && item.status !== 'done'
+    && item.status !== 'verified'
+    && item.status !== 'replied'
+    && !item.legacyResolved,
+  );
+}
+
 /**
  * 结合实时 Presence、已连接 Agent 身份与修改单批次状态，推导画布上应展示的协作光标列表。
+ * 对活跃的 orca-direct 直发批次（已收到宿主回执且尚未结算），自动补齐对应工作态光标定位。
  */
 export function deriveAgentCursors({
   presenceAgents = noAgents,
   connectedAgents = noAgents,
   changeItems = noAgents,
+  changeBatches = noAgents,
 } = {}) {
   const connectedById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
   const itemsById = new Map((changeItems ?? []).filter(item => item?.id).map(item => [item.id, item]));
+  const seenAgentIds = new Set();
   const list = [];
 
   for (const raw of presenceAgents ?? []) {
     if (!raw?.agentId) continue;
+    seenAgentIds.add(raw.agentId);
     const conn = connectedById.get(raw.agentId);
     const linkedItem = raw.itemId ? itemsById.get(raw.itemId) : null;
     const anchor = raw.anchor ?? resolveChangeAnchor(linkedItem);
@@ -102,6 +118,53 @@ export function deriveAgentCursors({
       fromChangeSheet: Boolean(raw.itemId || raw.batchId),
     };
     list.push(entry);
+  }
+
+  const activeDirectByAgent = new Map();
+  for (const batch of changeBatches ?? []) {
+    if (
+      !batch
+      || batch.dispatchOptions?.dispatchMode !== 'orca-direct'
+      || !['notified', 'acked'].includes(batch.status)
+      || !batch.hasHostReceipt
+    ) {
+      continue;
+    }
+    const agentId = batch.agentId || `orca-direct:${batch.batchId}`;
+    if (seenAgentIds.has(agentId)) continue;
+    const existing = activeDirectByAgent.get(agentId);
+    if (!existing || (existing.status !== 'acked' && batch.status === 'acked')) {
+      activeDirectByAgent.set(agentId, batch);
+    }
+  }
+
+  for (const [agentId, batch] of activeDirectByAgent) {
+    const conn = connectedById.get(agentId);
+    const frozenItems = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
+    const hydratedBatchItems = frozenItems.map(fi => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
+    const targetItem = hydratedBatchItems.find(isUnfinishedChangeItem) ?? hydratedBatchItems[0] ?? null;
+    const boardId = targetItem?.boardId ?? targetItem?.sceneId ?? (Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined);
+    if (!boardId) continue;
+    const anchor = resolveChangeAnchor(targetItem);
+    const selector = resolveChangeSelector(targetItem);
+    list.push({
+      ...conn,
+      agentId,
+      agentType: conn?.agentType ?? null,
+      clientInfo: conn?.clientInfo ?? null,
+      name: conn?.name || batch.agentLabel || agentId,
+      color: conn?.color,
+      boardId,
+      ...(targetItem?.sceneId ? { sceneId: targetItem.sceneId } : {}),
+      ...(targetItem?.id ? { itemId: targetItem.id } : {}),
+      batchId: batch.batchId,
+      ...(selector ? { selector } : {}),
+      ...(anchor ? { anchor } : {}),
+      ...(targetItem?.route ? { route: targetItem.route } : {}),
+      action: batch.status === 'acked' ? 'editing' : 'thinking',
+      fromChangeSheet: true,
+      connectionMode: 'orca-direct',
+    });
   }
 
   const labeled = formatAgentSessionLabels(list);
@@ -178,6 +241,9 @@ export function resolveAgentCursorPosition({ agent, scene, board, elementBox = n
       return [board.x + agent.x * board.w, board.y + agent.y * board.h];
     }
     if (agent.fromChangeSheet || agent.action === 'done' || agent.itemId || agent.batchId) {
+      if (WORKING_CURSOR_ACTIONS.has(agent.action)) {
+        return [board.x + board.w * 0.5, board.y + board.h * 0.46];
+      }
       return [board.x + Math.min(28, board.w * 0.12), board.y + Math.min(28, board.h * 0.12)];
     }
     return cursorWorldPoint(agent, scene, board);

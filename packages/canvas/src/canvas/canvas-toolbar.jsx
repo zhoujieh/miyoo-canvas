@@ -79,9 +79,15 @@ export function CanvasToolbar({
   const overlaysLabel = mobile
     ? (overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡')
     : (overlays ? '隐藏侧栏和画布辅助内容' : '显示侧栏和画布辅助内容');
+  const dockRef = useRef(null);
   const pointerY = useMotionValue(Infinity);
   const reducedMotion = useReducedMotion();
   const handlePointerMove = event => {
+    const dockNode = dockRef.current;
+    if (dockNode && event.target instanceof Node && !dockNode.contains(event.target)) {
+      pointerY.set(Infinity);
+      return;
+    }
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     pointerY.set(reducedMotion || coarse || event.pointerType === 'touch' ? Infinity : event.clientY);
   };
@@ -129,7 +135,7 @@ export function CanvasToolbar({
       </DockSlot>
     </> },
   ];
-  return <section className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具"
+  return <section ref={dockRef} className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具"
     onPointerMove={handlePointerMove} onPointerLeave={() => pointerY.set(Infinity)}>
     <DockContext.Provider value={pointerY}>
       <ToolCapsule groups={groups} />

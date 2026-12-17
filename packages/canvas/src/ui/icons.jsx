@@ -55,6 +55,31 @@ export function Glyph({ name, size = 16, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
+/**
+ * Figma / Kibo 风格协作光标指针 SVG（尖端精准对齐左上角坐标原点，供 AgentCursorsLayer 使用）。
+ */
+export function AgentCursorPointer({ size = 22, className, ref }) {
+  return (
+    <svg
+      ref={ref}
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      data-agent-pointer-svg=""
+    >
+      <path
+        d="M4.2 3.2C3.55 2.92 2.92 3.55 3.2 4.2L9.15 19.65C9.45 20.42 10.55 20.4 10.82 19.62L12.92 13.68C13.06 13.28 13.38 12.96 13.78 12.82L19.72 10.72C20.5 10.45 20.52 9.35 19.75 9.05L4.2 3.2Z"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 const motionQuery = '(prefers-reduced-motion: reduce)';
 function subscribeMotion(listener) {
   const media = matchMedia(motionQuery);

@@ -279,7 +279,36 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.doesNotMatch(pickerSrc, /mode="dark"/, 'AgentPickerPopover 不得硬编码暗色主题模式');
   assert.doesNotMatch(pickerCssSlice, /#[0-9a-fA-F]{3,8}|rgba?\(/, 'agent-picker-* 样式必须使用语义主题变量，不得硬编码颜色');
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
-  assert.match(pickerCssSlice, /\.agent-picker-session-row:hover,\s*\.agent-picker-session-row\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*transparent/);
+  assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
+  assert.doesNotMatch(pickerSrc, /data-testid="agent-rebind-btn"/);
+  assert.doesNotMatch(pickerSrc, /data-testid="agent-unlink-btn"/);
+  assert.doesNotMatch(pickerSrc, /agent-picker-footer-action--subtle/);
   assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
+
+  // 4. 已连接会话列表去重场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
+  const dedupSessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'sessions',
+    selectedAgentId: 'a-dedup',
+    showSessionMeta: true,
+    groups: [{ id: 'grp-edge', title: '异常与边界' }],
+    agents: [
+      { agentId: 'a-dedup', agentType: 'claude', name: 'Claude', sessionTitle: 'MiYoo · 异常与边界', groupIds: ['grp-edge'] },
+      { agentId: 'a-generic', agentType: 'codex', name: 'Codex', sessionTitle: '通用会话', groupIds: ['grp-edge'] },
+    ],
+  }));
+  assert.doesNotMatch(dedupSessionsHtml, /agent-picker-check/, '已连接会话列表选中态仅保留整行背景色，不渲染勾选图标');
+  const tagMatches = [...dedupSessionsHtml.matchAll(/data-agent-group-tag="([^"]+)"/g)];
+  assert.equal(tagMatches.length, 1, '会话标题已包含场景名时不重复渲染场景标签 pill');
+  const statusPillMod = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
+  assert.equal(
+    statusPillMod.agentTooltipText({
+      displayName: 'Claude',
+      sessionTitle: 'MiYoo · 异常与边界',
+      working: true,
+      sceneTitle: '异常与边界',
+      action: 'editing',
+    }),
+    'Claude · MiYoo · 异常与边界 · 修改中',
+  );
 });

@@ -14,13 +14,42 @@
   );
   will-change: transform;
 }
-.agent-pointer {
+.agent-cursor-body {
+  position: relative;
+  transform-origin: 0 0;
+}
+.agent-pointer-wrap {
   position: absolute;
-  top: -2px;
-  left: -2px;
-  stroke: var(--colors-cursor-outline);
+  top: -3px;
+  left: -3px;
+  width: 22px;
+  height: 22px;
+  transform-origin: 3px 3px;
+  will-change: transform;
+}
+.agent-pointer {
+  display: block;
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+  filter: drop-shadow(0 2px 4px var(--colors-cursor-shadow));
+}
+.agent-pointer path {
   fill: var(--agent-color);
-  filter: drop-shadow(0 1px 2px var(--colors-cursor-shadow));
+  stroke: var(--colors-cursor-outline);
+}
+.agent-cursor-ripple {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--agent-color);
+  background: color-mix(in srgb, var(--agent-color) 16%, transparent);
+  transform: scale(0.35);
+  opacity: 0;
+  animation: agent-cursor-ripple 540ms var(--ease-out) forwards;
 }
 .agent-cursor-title {
   position: absolute;
@@ -30,10 +59,11 @@
   gap: var(--spacing-1);
   width: max-content;
   max-width: min(260px, 55vw);
-  align-items: baseline;
-  padding: var(--spacing-1) var(--spacing-2);
-  border-radius: var(--rounded-md);
-  background: var(--colors-surface);
+  align-items: center;
+  padding: 3px var(--spacing-2);
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--edge-weak);
+  background: var(--glass-surface-opaque, var(--colors-surface));
   color: var(--colors-text);
   box-shadow: var(--elevation-float);
   font: var(--typography-body-sm);
@@ -1027,8 +1057,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   text-align: start;
   cursor: pointer;
 }
-.agent-picker-session-row:hover,
-.agent-picker-session-row[data-target-selected="true"] {
+.agent-picker-session-row-wrap .agent-picker-session-row:is(:hover, :focus-visible, [data-highlighted], [data-target-selected="true"]) {
   background: transparent;
 }
 .agent-picker-session-main {
@@ -1204,9 +1233,22 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   100% { background-position: 200% 50%; }
 }
 @keyframes agent-breathe { 50% { opacity: 0.48; } }
+@keyframes agent-cursor-ripple {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.58;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .agent-cursors-layer *, .agent-board-skeleton *, .agent-status-dot,
   .agent-aurora-fallback, .agent-aurora-glow {
     animation: none !important;
+  }
+  .agent-cursor-ripple {
+    display: none;
   }
 }

@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion/react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { AgentBrandGlyph, Glyph } from '../ui/icons';
-import { PerfectCursor } from 'perfect-cursors';
+import { AgentBrandGlyph, AgentCursorPointer } from '../ui/icons';
 import {
   agentAction,
   resolveAgentCursorPosition,
@@ -10,6 +10,12 @@ import {
 import { agentDisplayColor } from './agent-palette.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
 import '../ui/agent-presence.css';
+
+const CURSOR_SPRING = { stiffness: 190, damping: 26, mass: 0.75, restDelta: 0.25 };
+const TILT_SPRING = { stiffness: 260, damping: 22, mass: 0.5, restDelta: 0.1 };
+const ANCHOR_VIRTUAL_RADIUS = 28;
+
+export const WANDERING_ACTIONS = new Set(['editing', 'thinking', 'generating', 'queued']);
 
 export function pickCursorTitlePosition({
   candidates = [],
@@ -30,7 +36,62 @@ export function pickCursorTitlePosition({
     ?? null;
 }
 
-const WANDERING_ACTIONS = new Set(['editing', 'thinking', 'generating']);
+/**
+ * 推导协作光标的三级漫游目标区域：
+ * 1. element：命中有效 DOM 元素框（w >= 16 && h >= 16）
+ * 2. anchor：无元素框但有评论/点击锚点或画板比例坐标（以锚点为中心构造 ±28px 虚拟操作区并裁切在画板内）
+ * 3. board：无元素也无锚点但有 boardId（在画板主体区域 22%~78% × 22%~72% 温和巡游）
+ */
+export function resolveAgentWanderRegion({ agent, board, elementBox = null } = {}) {
+  if (elementBox && elementBox.w >= 16 && elementBox.h >= 16) {
+    return {
+      mode: 'element',
+      box: { x: elementBox.x, y: elementBox.y, w: elementBox.w, h: elementBox.h },
+      key: `element:${agent?.boardId || board?.id || ''}:${agent?.itemId || ''}:${agent?.selector || ''}`,
+      anchorPoint: [elementBox.x + elementBox.w * 0.5, elementBox.y + elementBox.h * 0.5],
+    };
+  }
+  if (!board || !(board.w > 0) || !(board.h > 0)) return null;
+
+  const hasAnchor = Boolean(agent?.anchor && Number.isFinite(agent.anchor.x) && Number.isFinite(agent.anchor.y));
+  const hasBoardRatio = Boolean(agent?.boardId && Number.isFinite(agent.x) && Number.isFinite(agent.y));
+  if (hasAnchor || hasBoardRatio) {
+    const rx = hasAnchor ? agent.anchor.x : agent.x;
+    const ry = hasAnchor ? agent.anchor.y : agent.y;
+    const ax = Math.max(board.x, Math.min(board.x + board.w, board.x + rx * board.w));
+    const ay = Math.max(board.y, Math.min(board.y + board.h, board.y + ry * board.h));
+    const pad = Math.min(4, board.w * 0.05, board.h * 0.05);
+    const x1 = Math.max(board.x + pad, ax - ANCHOR_VIRTUAL_RADIUS);
+    const y1 = Math.max(board.y + pad, ay - ANCHOR_VIRTUAL_RADIUS);
+    const x2 = Math.min(board.x + board.w - pad, ax + ANCHOR_VIRTUAL_RADIUS);
+    const y2 = Math.min(board.y + board.h - pad, ay + ANCHOR_VIRTUAL_RADIUS);
+    const w = x2 - x1;
+    const h = y2 - y1;
+    if (w >= 16 && h >= 16) {
+      return {
+        mode: 'anchor',
+        box: { x: x1, y: y1, w, h },
+        key: `anchor:${agent?.boardId || board.id}:${agent?.itemId || ''}:${Math.round(ax)}:${Math.round(ay)}`,
+        anchorPoint: [ax, ay],
+      };
+    }
+  }
+
+  if (board.w >= 40 && board.h >= 40) {
+    return {
+      mode: 'board',
+      box: {
+        x: board.x + board.w * 0.22,
+        y: board.y + board.h * 0.22,
+        w: board.w * 0.56,
+        h: board.h * 0.50,
+      },
+      key: `board:${agent?.boardId || board.id}:${agent?.itemId || ''}`,
+      anchorPoint: [board.x + board.w * 0.5, board.y + board.h * 0.46],
+    };
+  }
+  return null;
+}
 
 export function pickElementWanderPoint(elementBox, previousRatio = null, random = Math.random) {
   if (!elementBox || !(elementBox.w >= 16) || !(elementBox.h >= 16)) return null;
@@ -55,25 +116,111 @@ export function pickElementWanderPoint(elementBox, previousRatio = null, random 
   };
 }
 
-const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, label, x, y, elementBox = null }) {
+export function pickWanderPoint(region, previousRatio = null, random = Math.random) {
+  const box = region?.box;
+  if (!box || !(box.w >= 16) || !(box.h >= 16)) return null;
+  if (region.mode === 'element') {
+    return pickElementWanderPoint(box, previousRatio, random);
+  }
+  const bounds = region.mode === 'anchor'
+    ? { minX: 0.18, maxX: 0.82, minY: 0.32, maxY: 0.68, minStep: 0.16 }
+    : { minX: 0.10, maxX: 0.90, minY: 0.10, maxY: 0.90, minStep: 0.22 };
+  let rx = bounds.minX + random() * (bounds.maxX - bounds.minX);
+  let ry = bounds.minY + random() * (bounds.maxY - bounds.minY);
+  if (previousRatio && Number.isFinite(previousRatio.rx) && Number.isFinite(previousRatio.ry)) {
+    for (let i = 0; i < 6; i += 1) {
+      if (Math.hypot(rx - previousRatio.rx, ry - previousRatio.ry) >= bounds.minStep) break;
+      rx = bounds.minX + random() * (bounds.maxX - bounds.minX);
+      ry = bounds.minY + random() * (bounds.maxY - bounds.minY);
+    }
+  }
+  return {
+    rx,
+    ry,
+    x: box.x + box.w * rx,
+    y: box.y + box.h * ry,
+  };
+}
+
+/**
+ * 借鉴 Magic UI Smooth Cursor：依据瞬时位移速度计算光标微倾角（默认限幅 ±18°，静止时回正 0°）。
+ */
+export function computeCursorTiltAngle(vx, vy, { maxTilt = 18, minSpeed = 12 } = {}) {
+  if (!Number.isFinite(vx) || !Number.isFinite(vy)) return 0;
+  const speed = Math.hypot(vx, vy);
+  if (speed < minSpeed) return 0;
+  const raw = Math.tanh(vx / 380) * maxTilt + Math.tanh(vy / 900) * (maxTilt * 0.18);
+  return Math.max(-maxTilt, Math.min(maxTilt, raw));
+}
+
+/**
+ * 漫游态下仅当目标标识真正切换时才把光标飞向新锚点，避免 280ms 轮询/心跳打断正在漫游的光标。
+ */
+export function shouldSnapCursorToTarget({ prevTargetKey, nextTargetKey, isWandering = false } = {}) {
+  if (!isWandering) return true;
+  return prevTargetKey !== nextTargetKey;
+}
+
+function readReducedMotion() {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+const AgentCursor = memo(function AgentCursor({
+  id,
+  name,
+  brand,
+  color,
+  action,
+  label,
+  x,
+  y,
+  wanderRegion = null,
+}) {
   const element = useRef(null);
   const pointer = useRef(null);
   const title = useRef(null);
-  const smoothing = useRef(null);
+  const [reduced, setReduced] = useState(readReducedMotion);
+  const [rippleTick, setRippleTick] = useState(0);
+
+  const rawX = useMotionValue(x);
+  const rawY = useMotionValue(y);
+  const springX = useSpring(rawX, CURSOR_SPRING);
+  const springY = useSpring(rawY, CURSOR_SPRING);
+  const rawTilt = useMotionValue(0);
+  const springTilt = useSpring(rawTilt, TILT_SPRING);
+
+  const isWandering = WANDERING_ACTIONS.has(action) && Boolean(wanderRegion?.box);
+  const targetKey = wanderRegion?.key ?? `point:${Math.round(x)}:${Math.round(y)}`;
+  const wanderRegionRef = useRef(wanderRegion);
+  wanderRegionRef.current = wanderRegion;
+  const wanderRatioRef = useRef(null);
+  const lastTargetKeyRef = useRef(null);
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
+
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined;
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReduced(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   useLayoutEffect(() => {
     const node = title.current;
     let frame;
     function place() {
+      if (!pointer.current || !element.current || !node) return;
       const cursor = pointer.current.getBoundingClientRect();
       const origin = element.current.getBoundingClientRect();
-      const w = node.offsetWidth, h = node.offsetHeight, gap = 4;
+      const w = node.offsetWidth, h = node.offsetHeight, gap = 6;
       const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(pin => pin.getBoundingClientRect());
       const candidates = [
-        ...[cursor.top, cursor.bottom - h, cursor.top + (cursor.height - h) / 2]
-          .flatMap(y => [[cursor.right + gap, y], [cursor.left - w - gap, y]]),
-        ...[cursor.left, cursor.right - w, cursor.left + (cursor.width - w) / 2]
-          .flatMap(x => [[x, cursor.bottom + gap], [x, cursor.top - h - gap]]),
+        ...[cursor.top + 4, cursor.bottom - h, cursor.top + (cursor.height - h) / 2]
+          .flatMap(py => [[cursor.right + gap, py], [cursor.left - w - gap, py]]),
+        ...[cursor.left + 8, cursor.right - w, cursor.left + (cursor.width - w) / 2]
+          .flatMap(px => [[px, cursor.bottom + gap], [px, cursor.top - h - gap]]),
       ];
       const position = pickCursorTitlePosition({
         candidates,
@@ -86,8 +233,8 @@ const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, 
       });
       node.style.visibility = '';
       if (position) {
-        const [x, y] = position;
-        node.style.translate = `${x - origin.left}px ${y - origin.top}px`;
+        const [tx, ty] = position;
+        node.style.translate = `${tx - origin.left}px ${ty - origin.top}px`;
       }
       frame = requestAnimationFrame(place);
     }
@@ -97,96 +244,144 @@ const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, 
 
   useLayoutEffect(() => {
     const node = element.current;
-    const media = matchMedia('(prefers-reduced-motion: reduce)');
-    const paint = ([x, y]) => {
-      if (element.current !== node || !Number.isFinite(x) || !Number.isFinite(y)) return;
-      node.style.setProperty('--agent-world-x', x + 'px');
-      node.style.setProperty('--agent-world-y', y + 'px');
+    if (!node) return undefined;
+    let settleTimer = null;
+    const paint = (nx, ny) => {
+      if (element.current !== node || !Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      node.style.setProperty('--agent-world-x', `${nx}px`);
+      node.style.setProperty('--agent-world-y', `${ny}px`);
     };
-    let cursor;
-    let point;
-    function reset() {
-      cursor?.dispose();
-      const next = new PerfectCursor(value => {
-        if (cursor === next && !media.matches) paint(value);
-      });
-      cursor = next;
-      if (point) {
-        if (media.matches) paint(point);
-        else cursor.addPoint(point);
+    const updateTilt = () => {
+      if (reducedRef.current) {
+        rawTilt.jump(0);
+        return;
       }
-    }
-    reset();
-    smoothing.current = next => {
-      point = next;
-      if (media.matches) paint(next);
-      else cursor.addPoint(next);
+      rawTilt.set(computeCursorTiltAngle(springX.getVelocity(), springY.getVelocity()));
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        rawTilt.set(0);
+      }, 95);
     };
-    media.addEventListener('change', reset);
+    paint(springX.get(), springY.get());
+    const unsubX = springX.on('change', nx => {
+      paint(nx, springY.get());
+      updateTilt();
+    });
+    const unsubY = springY.on('change', ny => {
+      paint(springX.get(), ny);
+      updateTilt();
+    });
     return () => {
-      media.removeEventListener('change', reset);
-      cursor.dispose();
-      cursor = undefined;
+      unsubX();
+      unsubY();
+      if (settleTimer) clearTimeout(settleTimer);
     };
-  }, []);
+  }, [springX, springY, rawTilt]);
 
-  useLayoutEffect(() => { smoothing.current([x, y]); }, [x, y]);
-
-  const isWandering = WANDERING_ACTIONS.has(action)
-    && Boolean(elementBox && elementBox.w >= 16 && elementBox.h >= 16);
-  const elementBoxRef = useRef(elementBox);
-  elementBoxRef.current = elementBox;
-  const wanderRatioRef = useRef(null);
-
-  useEffect(() => {
-    if (!isWandering) {
-      wanderRatioRef.current = null;
+  useLayoutEffect(() => {
+    const shouldSnap = shouldSnapCursorToTarget({
+      prevTargetKey: lastTargetKeyRef.current,
+      nextTargetKey: targetKey,
+      isWandering,
+    });
+    lastTargetKeyRef.current = targetKey;
+    if (!shouldSnap) return;
+    wanderRatioRef.current = null;
+    if (reduced) {
+      rawX.jump(x);
+      rawY.jump(y);
+      springX.jump(x);
+      springY.jump(y);
+      rawTilt.jump(0);
+      const node = element.current;
+      if (node) {
+        node.style.setProperty('--agent-world-x', `${x}px`);
+        node.style.setProperty('--agent-world-y', `${y}px`);
+      }
       return;
     }
-    const media = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
-    if (media?.matches) return;
+    rawX.set(x);
+    rawY.set(y);
+  }, [x, y, targetKey, isWandering, reduced, rawX, rawY, springX, springY, rawTilt]);
+
+  useEffect(() => {
+    if (!isWandering || reduced) {
+      wanderRatioRef.current = null;
+      return undefined;
+    }
     let timer = null;
+    let rippleTimer = null;
     let cancelled = false;
     function scheduleNext() {
       if (cancelled) return;
-      const delayMs = 950 + Math.round(Math.random() * 600);
+      const mode = wanderRegionRef.current?.mode;
+      const delayMs = mode === 'board'
+        ? 1250 + Math.round(Math.random() * 750)
+        : 900 + Math.round(Math.random() * 600);
       timer = setTimeout(() => {
         if (cancelled) return;
-        const next = pickElementWanderPoint(elementBoxRef.current, wanderRatioRef.current);
-        if (next && smoothing.current) {
+        const next = pickWanderPoint(wanderRegionRef.current, wanderRatioRef.current);
+        if (next) {
           wanderRatioRef.current = { rx: next.rx, ry: next.ry };
-          smoothing.current([next.x, next.y]);
+          rawX.set(next.x);
+          rawY.set(next.y);
+          if (rippleTimer) clearTimeout(rippleTimer);
+          rippleTimer = setTimeout(() => {
+            if (!cancelled) setRippleTick(tick => tick + 1);
+          }, 320);
         }
         scheduleNext();
       }, delayMs);
     }
     scheduleNext();
-    function onMediaChange() {
-      if (media?.matches) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    }
-    media?.addEventListener?.('change', onMediaChange);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
-      media?.removeEventListener?.('change', onMediaChange);
+      if (timer) clearTimeout(timer);
+      if (rippleTimer) clearTimeout(rippleTimer);
     };
-  }, [isWandering, id]);
+  }, [isWandering, reduced, id, targetKey, rawX, rawY]);
 
-  return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action}
-    data-agent-brand={brand || 'fallback'} style={{ '--agent-color': color }}>
-    <Glyph name="MousePointer2" size={20} ref={pointer} className="agent-pointer" />
-    <span className="agent-cursor-title" ref={title}>
-      {brand
-        ? <span className="agent-cursor-brand" aria-hidden="true"><AgentBrandGlyph brand={brand} size={13} /></span>
-        : <i className="agent-status-dot" />}
-      <strong>{name}</strong>
-      <span>{agentAction({ action, label })}</span>
-    </span>
-  </div>;
+  return (
+    <div
+      ref={element}
+      className="agent-cursor"
+      data-agent-cursor={id}
+      data-action={action}
+      data-agent-brand={brand || 'fallback'}
+      data-wander-mode={wanderRegion?.mode || undefined}
+      style={{ '--agent-color': color }}
+    >
+      <motion.div
+        className="agent-cursor-body"
+        initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.84 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+        transition={{ duration: reduced ? 0.08 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+      >
+        {rippleTick > 0 && !reduced ? (
+          <span key={rippleTick} className="agent-cursor-ripple" data-agent-ripple="" aria-hidden="true" />
+        ) : null}
+        <motion.span className="agent-pointer-wrap" style={{ rotate: reduced ? 0 : springTilt }}>
+          <AgentCursorPointer size={22} ref={pointer} className="agent-pointer" />
+        </motion.span>
+        <span className="agent-cursor-title" ref={title}>
+          {brand
+            ? <span className="agent-cursor-brand" aria-hidden="true"><AgentBrandGlyph brand={brand} size={13} /></span>
+            : <i className="agent-status-dot" />}
+          <strong>{name}</strong>
+          <span>{agentAction({ action, label })}</span>
+        </span>
+      </motion.div>
+    </div>
+  );
 });
+
+function closeEnough(a, b, epsilon = 0.5) {
+  if (a === b) return true;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.abs(a - b) <= epsilon;
+}
 
 function boxesEqual(prev, next) {
   const prevKeys = Object.keys(prev);
@@ -202,11 +397,11 @@ function boxesEqual(prev, next) {
       || a.boardId !== b.boardId
       || a.itemId !== b.itemId
       || a.selector !== b.selector
-      || a.box?.x !== b.box?.x
-      || a.box?.y !== b.box?.y
-      || a.box?.w !== b.box?.w
-      || a.box?.h !== b.box?.h
-      || a.box?.borderRadius !== b.box?.borderRadius
+      || !closeEnough(a.box?.x, b.box?.x)
+      || !closeEnough(a.box?.y, b.box?.y)
+      || !closeEnough(a.box?.w, b.box?.w)
+      || !closeEnough(a.box?.h, b.box?.h)
+      || !closeEnough(a.box?.borderRadius, b.box?.borderRadius)
     ) {
       return false;
     }
@@ -309,21 +504,43 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
 export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
   const boards = useMemo(() => new Map(scene.boards.map(board => [board.id, board])), [scene.boards]);
   if (!agents.length) return null;
-  return <div className="agent-cursors-layer" aria-hidden="true">
-    {agents.map(agent => {
-      const boxEntry = elementBoxes?.[agent.agentId] ?? null;
-      const point = resolveAgentCursorPosition({
-        agent,
-        scene,
-        board: boards.get(agent.boardId),
-        elementBox: boxEntry?.box ?? null,
-      });
-      const brand = agent.brand ?? resolveAgentBrand(agent).brand;
-      const displayName = agent.displayName || agent.brandLabel || agent.name;
-      return point && <AgentCursor key={agent.agentId} id={agent.agentId} name={displayName}
-        brand={brand} color={agentDisplayColor(agent)}
-        action={agent.action} label={agent.label} x={point[0]} y={point[1]}
-        elementBox={boxEntry?.active ? boxEntry.box : null} />;
-    })}
-  </div>;
+  return (
+    <div className="agent-cursors-layer" aria-hidden="true">
+      <AnimatePresence initial={false}>
+        {agents.map(agent => {
+          const board = boards.get(agent.boardId);
+          const boxEntry = elementBoxes?.[agent.agentId] ?? null;
+          const activeBox = boxEntry?.active ? boxEntry.box : null;
+          const point = resolveAgentCursorPosition({
+            agent,
+            scene,
+            board,
+            elementBox: boxEntry?.box ?? null,
+          });
+          if (!point) return null;
+          const wanderRegion = resolveAgentWanderRegion({
+            agent,
+            board,
+            elementBox: activeBox,
+          });
+          const brand = agent.brand ?? resolveAgentBrand(agent).brand;
+          const displayName = agent.displayName || agent.brandLabel || agent.name;
+          return (
+            <AgentCursor
+              key={agent.agentId}
+              id={agent.agentId}
+              name={displayName}
+              brand={brand}
+              color={agentDisplayColor(agent)}
+              action={agent.action}
+              label={agent.label}
+              x={point[0]}
+              y={point[1]}
+              wanderRegion={wanderRegion}
+            />
+          );
+        })}
+      </AnimatePresence>
+    </div>
+  );
 }

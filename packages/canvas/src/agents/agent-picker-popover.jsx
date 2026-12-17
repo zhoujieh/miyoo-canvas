@@ -19,7 +19,6 @@ import {
 import { generateClientLaunchId } from './use-agent-launch';
 import { AgentTargetIcon, triggerAgentTitlesRefresh } from './agent-status-pill';
 import {
-  AgentGroupBindMenu,
   AgentLinkSessionsPanel,
   connectionModeLabel,
   formatAgentGroupTag,
@@ -81,7 +80,6 @@ export function AgentPickerPanel({
   const [retryOpId, setRetryOpId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [bindingAgentId, setBindingAgentId] = useState(null);
   const launchKeyRef = useRef(generateClientLaunchId());
 
   useEffect(() => {
@@ -209,8 +207,9 @@ export function AgentPickerPanel({
             const mode = agent.connectionMode || 'mcp';
             const statusText = connectionModeLabel(agent);
             const isSelected = Boolean(selectedAgentId && selectedAgentId === agent.agentId);
-            const isBinding = bindingAgentId === agent.agentId;
-            const groupIds = Array.isArray(agent.groupIds) ? agent.groupIds : [];
+            const visibleGroupTags = (Array.isArray(agent.groupIds) ? agent.groupIds : [])
+              .map(gid => ({ gid, label: formatAgentGroupTag(gid, groupTitleMap) }))
+              .filter(({ label }) => !title || !label || !title.includes(label));
             return (
               <div key={agent.agentId} className="agent-picker-session-entry" data-agent-session-entry={agent.agentId}>
                 <div className="agent-picker-session-row-wrap" data-target-selected={isSelected ? 'true' : undefined}>
@@ -239,50 +238,18 @@ export function AgentPickerPanel({
                           </span>
                         )}
                       </span>
-                      {showSessionMeta && groupIds.length > 0 && (
+                      {showSessionMeta && visibleGroupTags.length > 0 && (
                         <span className="agent-session-tags">
-                          {groupIds.map(gid => (
+                          {visibleGroupTags.map(({ gid, label }) => (
                             <span key={gid ?? ':ungrouped'} className="agent-session-tag" data-agent-group-tag={gid ?? ':ungrouped'}>
-                              {formatAgentGroupTag(gid, groupTitleMap)}
+                              {label}
                             </span>
                           ))}
                         </span>
                       )}
                     </span>
-                    <span className="agent-picker-check" aria-hidden="true">
-                      {isSelected ? <Glyph name="Check" size={13} /> : null}
-                    </span>
                   </button>
-                  {hasActions && (
-                    <span className="agent-picker-session-actions">
-                      <IconButton size="sm" variant="ghost" label="改绑场景" tooltip="改绑场景"
-                        data-testid="agent-rebind-btn" data-agent-rebind={agent.agentId}
-                        icon={<Glyph name="Link2" size={12} />}
-                        onClick={event => {
-                          event.stopPropagation();
-                          setLinkOpen(false);
-                          setBindingAgentId(prev => (prev === agent.agentId ? null : agent.agentId));
-                        }} />
-                      <IconButton size="sm" variant="ghost" label="从画布断开" tooltip="从画布断开"
-                        data-testid="agent-unlink-btn" data-agent-unlink={agent.agentId}
-                        icon={<Glyph name="X" size={12} />}
-                        onClick={event => {
-                          event.stopPropagation();
-                          setBindingAgentId(null);
-                          void sessionActions.unlinkSession(agent.agentId);
-                        }} />
-                    </span>
-                  )}
                 </div>
-                {isBinding && hasActions && (
-                  <AgentGroupBindMenu
-                    agent={agent}
-                    groups={groups}
-                    busy={sessionActions.busy}
-                    onBindGroup={sessionActions.bindGroup}
-                    onClose={() => setBindingAgentId(null)}
-                  />
-                )}
               </div>
             );
           })}
@@ -314,7 +281,6 @@ export function AgentPickerPanel({
                 data-testid={createTriggerTestId}
                 onClick={event => {
                   event.stopPropagation();
-                  setBindingAgentId(null);
                   setLinkOpen(false);
                   onViewChange?.('create');
                 }}
@@ -326,16 +292,15 @@ export function AgentPickerPanel({
             {hasActions && (
               <button
                 type="button"
-                className="agent-picker-footer-action agent-picker-footer-action--subtle"
+                className="agent-picker-footer-action"
                 data-testid="agent-link-existing-trigger"
                 onClick={event => {
                   event.stopPropagation();
-                  setBindingAgentId(null);
                   setLinkOpen(true);
                   void sessionActions.fetchCandidates();
                 }}
               >
-                <Glyph name="Link" size={12} />
+                <Glyph name="Link" size={13} />
                 <span>关联已有会话…</span>
               </button>
             )}
@@ -455,7 +420,7 @@ export function AgentPickerPanel({
           {sessionActions && !linkOpen && (
             <button
               type="button"
-              className="agent-picker-footer-action agent-picker-footer-action--subtle"
+              className="agent-picker-footer-action"
               data-testid="agent-link-existing-trigger"
               onClick={event => {
                 event.stopPropagation();
@@ -463,7 +428,7 @@ export function AgentPickerPanel({
                 void sessionActions.fetchCandidates();
               }}
             >
-              <Glyph name="Link" size={12} />
+              <Glyph name="Link" size={13} />
               <span>关联已有会话…</span>
             </button>
           )}
@@ -684,8 +649,13 @@ export function AgentPickerPopover({
         data-agent-picker-popover=""
         data-agent-picker-view={panelProps.view}
         data-placement={positioned?.resolvedPlacement ?? placement}
-        onMouseEnter={onMouseEnter}
+        onMouseEnter={event => {
+          event.stopPropagation();
+          onMouseEnter?.(event);
+        }}
         onMouseLeave={onMouseLeave}
+        onMouseMove={event => event.stopPropagation()}
+        onPointerMove={event => event.stopPropagation()}
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >

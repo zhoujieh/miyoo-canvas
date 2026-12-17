@@ -482,3 +482,76 @@ test('clearLaunching 与 refreshFromOrca 在 done/idle 且无在跑直发批次�
   await bridge.refreshFromOrca({ force: true });
   assert.equal(bridge.snapshot().agents.length, 0);
 });
+
+test('v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤儿会话', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orphan-sessions-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const sidOnline = 'orca_session_id:77777777-aaaa-4bbb-8ccc-000000000001';
+  const sidOffline = 'orca_session_id:77777777-aaaa-4bbb-8ccc-000000000002';
+  const sidLaunching = 'orca_session_id:77777777-aaaa-4bbb-8ccc-000000000003';
+  const sidUngrouped = 'orca_session_id:77777777-aaaa-4bbb-8ccc-000000000004';
+  const sidReplacement = 'orca_session_id:77777777-aaaa-4bbb-8ccc-000000000005';
+
+  // 1) Orca 离线自动隐藏：hasOrcaSnapshot 为真且无实时 MCP 心跳、不在 Orca 快照、不在 launching 窗口内时自动隐藏
+  const nowMs = Date.now();
+  const merged = mergeAgentsWithSessions({
+    liveCandidates: [],
+    sessionDoc: {
+      sessions: {
+        [sidOnline]: { sessionId: sidOnline, agentId: expectedOrcaAgentId(sidOnline), provider: 'claude', label: 'Online' },
+        [sidOffline]: { sessionId: sidOffline, agentId: expectedOrcaAgentId(sidOffline), provider: 'codex', label: 'Offline' },
+        [sidLaunching]: { sessionId: sidLaunching, agentId: expectedOrcaAgentId(sidLaunching), provider: 'claude', label: 'Launching' },
+      },
+      groups: {},
+    },
+    orcaSessionMeta: new Map([
+      [sidOnline, { title: 'Online', state: 'idle', provider: 'claude' }],
+    ]),
+    launchingSessions: new Map([
+      [sidLaunching, { provider: 'claude', label: 'Launching', hasPrompt: true, expiresAt: nowMs + 30_000 }],
+    ]),
+    nowMs,
+  });
+  assert.deepEqual(
+    merged.map(a => a.agentId).sort(),
+    [expectedOrcaAgentId(sidOnline), expectedOrcaAgentId(sidLaunching)].sort(),
+    '离线的 Orca 会话应自动隐藏，在线和启动保护期会话保留',
+  );
+
+  // 2) 删场景后 pruneOrphanGroupBindings 自动清理不再绑定任何有效分组的孤儿会话，但保留手动未分组会话与仍绑定其他分组的会话
+  await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sidOffline, groupId: 'grp-temp', provider: 'codex', label: 'TempOnly' });
+  await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sidOnline, groupId: 'grp-keep', provider: 'claude', label: 'Keep' });
+  await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sidOnline, groupId: 'grp-temp-2', provider: 'claude', label: 'Keep' });
+  await upsertAgentSession({ projectDir, profileDir, projectId, session: { sessionId: sidUngrouped, origin: 'linked', provider: 'claude', label: 'Ungrouped' } });
+
+  const pruned = await pruneOrphanGroupBindings({
+    projectDir,
+    profileDir,
+    projectId,
+    canvas: { groups: [{ id: 'grp-keep', title: '保留场景' }] },
+  });
+  assert.deepEqual(pruned.pruned.sort(), ['grp-temp', 'grp-temp-2']);
+  assert.equal(pruned.doc.sessions[sidOffline], undefined, '仅绑定已删场景的孤儿会话应自动移除');
+  assert.ok(pruned.doc.sessions[sidOnline], '仍绑定其他有效场景的会话必须保留');
+  assert.ok(pruned.doc.sessions[sidUngrouped], '手动未分组关联的会话不受误伤');
+
+  // 3) bindGroupSession 新会话顶替旧会话时，若旧会话不再绑定其他分组则自动移除孤儿记录
+  const replaced = await bindGroupSession({
+    projectDir,
+    profileDir,
+    projectId,
+    groupId: 'grp-keep',
+    sessionId: sidReplacement,
+    sessionMeta: { provider: 'claude', label: 'NewOwner', origin: 'canvas' },
+  });
+  assert.equal(replaced.groups['grp-keep'], sidReplacement);
+  assert.ok(replaced.sessions[sidReplacement]);
+  assert.equal(replaced.sessions[sidOnline], undefined, '被顶替且不再绑定其他分组的旧会话应自动清理');
+  assert.ok(replaced.sessions[sidUngrouped], '未分组关联会话仍保留');
+});
