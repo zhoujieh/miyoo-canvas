@@ -32,6 +32,7 @@ import { resolveDispatchTargetAgent } from '../src/agents/agent-target.mjs';
 import {
   addBoardIdToSet,
   collectAutoRefreshTargets,
+  collectCurrentSceneRefreshTargets,
   collectSuppressedAnnotationBoardIds,
   filterRemainingPendingStyleItems,
   pickRefreshTargetSceneId,
@@ -375,6 +376,24 @@ test('board-refresh-model: 评论与共享样式进入 replied/done 时联动刷
   });
   assert.deepEqual(fromInlineStyle.refreshBoardIds, ['shop-home']);
   assert.equal(fromInlineStyle.invalidateSnapshotBoardIds.length, 0);
+});
+
+test('board-refresh-model: collectCurrentSceneRefreshTargets 仅刷新当前场景已挂载画板并失效未挂载快照', () => {
+  const sceneBoards = [
+    { id: 'shop-home' },
+    { id: 'shop-detail' },
+    { id: 'shop-cart' },
+  ];
+  const bridges = new Map([
+    ['shop-home', { ready: true }],
+    ['shop-detail', { ready: false }],
+    ['other-scene-board', { ready: true }],
+  ]);
+  const targets = collectCurrentSceneRefreshTargets({ sceneBoards, bridges });
+  assert.deepEqual(targets.refreshBoardIds, ['shop-home']);
+  assert.deepEqual(targets.invalidateSnapshotBoardIds.sort(), ['shop-cart', 'shop-detail']);
+  assert.equal(targets.refreshBoardIds.includes('other-scene-board'), false);
+  assert.equal(targets.invalidateSnapshotBoardIds.includes('other-scene-board'), false);
 });
 
 test('agent-selection-model: 多会话跨场景切换时优先命中当前场景绑定会话、不弹选且不被旧场景全局选中覆盖', () => {

@@ -14,7 +14,7 @@ const subscribePreferences = listener => (preferencesStore ? preferencesStore.su
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
 
-export function BoardContext({ area, onFocusBoard, onRefreshAll, guides, bridges, sources, children }) {
+export function BoardContext({ area, onFocusBoard, onRefreshScene, refreshingScene = false, onRefreshAll, guides, bridges, sources, children }) {
   const [menu, setMenu] = useState(null);
   const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
   useBridgeUpdates(bridges);
@@ -101,6 +101,12 @@ export function BoardContext({ area, onFocusBoard, onRefreshAll, guides, bridges
   };
   const canvasItems = !menu?.boardId && !menu?.guideId ? [{
     type: 'divider',
+  }, {
+    id: 'canvas-refresh-scene',
+    label: refreshingScene ? '正在刷新当前场景…' : '刷新当前场景画板',
+    icon: 'RefreshCw',
+    isDisabled: refreshingScene || !onRefreshScene,
+    onClick: () => { void onRefreshScene?.(); },
   }, {
     id: 'canvas-refresh-all',
     label: '全局刷新',
