@@ -21,12 +21,16 @@ import {
 import {
   enrichChangeSheetAgents,
   resolveActiveTargetAgentId,
+  resolveBoardTargetAgentIdForSelection,
   resolveDispatchDecision,
+  resolveGroupBoundAgentId,
   selectActiveChangeItems,
   selectElementDeliverableItemIds,
 } from '../src/workspace/agent-selection-model.mjs';
+import { resolveDispatchTargetAgent } from '../src/agents/agent-target.mjs';
 import {
   addBoardIdToSet,
+  collectAutoRefreshTargets,
   collectSuppressedAnnotationBoardIds,
   filterRemainingPendingStyleItems,
   pickRefreshTargetSceneId,
@@ -327,4 +331,104 @@ test('board-refresh-model: 刷新集合引用稳定、抑制画板计算、目�
     { id: '4', kind: 'comment', sceneId: 'b1', status: 'pending' },
     { id: '5', kind: 'style', sceneId: 'b2', status: 'pending', deliveredRevision: 0 },
   ], { sceneId: 'b1', excludedItemId: '1' }).map(i => i.id), ['2']);
+});
+
+test('board-refresh-model: 评论与共享样式进入 replied/done 时联动刷新同场景同服务画板、失效跨场景同服务快照且不误刷不同服务', () => {
+  const sceneBoards = [
+    { id: 'shop-home', source: { service: 'shop' } },
+    { id: 'shop-detail', source: { service: 'shop' } },
+    { id: 'admin-dash', source: { service: 'admin' } },
+  ];
+  const allBoards = new Map([
+    ...sceneBoards.map(b => [b.id, b]),
+    ['shop-cart', { id: 'shop-cart', source: { service: 'shop' } }],
+    ['admin-users', { id: 'admin-users', source: { service: 'admin' } }],
+  ]);
+
+  // 1) 评论条目未显式携带 serviceId 时回退画板 source.service，刷新同场景同服务画板、失效其他场景同服务快照
+  const fromComment = collectAutoRefreshTargets({
+    newlyDoneItems: [{ id: 'comment:1', kind: 'comment', sceneId: 'shop-home', status: 'replied' }],
+    sceneBoards,
+    allBoards,
+  });
+  assert.deepEqual(fromComment.refreshBoardIds.sort(), ['shop-detail', 'shop-home']);
+  assert.deepEqual(fromComment.invalidateSnapshotBoardIds, ['shop-cart']);
+
+  // 2) 共享样式（rule / fallback）显式携带 serviceId 时同样联动同服务画板，不误刷 admin 服务
+  const fromSharedStyle = collectAutoRefreshTargets({
+    newlyDoneItems: [{ id: 'style:1', kind: 'style', scopeMode: 'rule', sceneId: 'shop-home', serviceId: 'shop', status: 'done' }],
+    sceneBoards,
+    allBoards,
+  });
+  assert.deepEqual(fromSharedStyle.refreshBoardIds.sort(), ['shop-detail', 'shop-home']);
+  assert.deepEqual(fromSharedStyle.invalidateSnapshotBoardIds, ['shop-cart']);
+
+  // 3) 非共享单元素样式仅刷新自身画板与 affectedScenes，不扩展到同服务其他画板
+  const fromInlineStyle = collectAutoRefreshTargets({
+    newlyDoneItems: [{ id: 'style:2', kind: 'style', scopeMode: 'inline', sceneId: 'shop-home', serviceId: 'shop', status: 'done' }],
+    sceneBoards,
+    allBoards,
+  });
+  assert.deepEqual(fromInlineStyle.refreshBoardIds, ['shop-home']);
+  assert.equal(fromInlineStyle.invalidateSnapshotBoardIds.length, 0);
+});
+
+test('agent-selection-model: 多会话跨场景切换时优先命中当前场景绑定会话、不弹选且不被旧场景全局选中覆盖', () => {
+  const wakeableAgents = [
+    { agentId: 'orca-flow', name: 'MiYoo · 购物主流程', canWake: true, groupIds: ['grp-shop'] },
+    { agentId: 'orca-edge', name: 'MiYoo · 异常与边界', canWake: true, groupIds: ['grp-edge'] },
+  ];
+  const groupOf = boardId => (boardId === 'long-text' ? 'grp-edge' : (boardId === 'shop-home' ? 'grp-shop' : 'grp-unbound'));
+
+  // 1) 切到新场景 grp-edge 时，全局同步目标命中 orca-edge；切到未绑定场景清空为 null
+  assert.equal(resolveGroupBoundAgentId('grp-edge', wakeableAgents), 'orca-edge');
+  assert.equal(resolveGroupBoundAgentId('grp-unbound', wakeableAgents), null);
+  assert.equal(resolveGroupBoundAgentId(':overview', wakeableAgents), null);
+
+  // 2) 即使残留旧场景全局选中 activeSelectedTargetAgentId = 'orca-flow'，
+  //    新场景绑定画板 long-text 仍自动路由到 orca-edge，且 commentNeedsAgentPick 为 false
+  const resolvedId = resolveBoardTargetAgentIdForSelection({
+    boardId: 'long-text',
+    selectedTargetByBoard: {},
+    activeSelectedTargetAgentId: 'orca-flow',
+    wakeableAgents,
+    groupOf,
+  });
+  assert.equal(resolvedId, 'orca-edge');
+
+  const explicitTarget = resolveDispatchTargetAgent({
+    agents: wakeableAgents,
+    selectedAgentId: resolvedId,
+    sceneId: 'long-text',
+    boardId: 'long-text',
+    groupOf,
+  });
+  assert.equal(explicitTarget?.agentId, 'orca-edge');
+  const commentNeedsAgentPick = wakeableAgents.length >= 2 && !explicitTarget;
+  assert.equal(commentNeedsAgentPick, false);
+
+  // 3) 若用户对该画板显式手动覆盖（selectedTargetByBoard），尊重单画板手动覆盖
+  const overriddenId = resolveBoardTargetAgentIdForSelection({
+    boardId: 'long-text',
+    selectedTargetByBoard: { 'long-text': 'orca-flow' },
+    activeSelectedTargetAgentId: 'orca-edge',
+    wakeableAgents,
+    groupOf,
+  });
+  assert.equal(overriddenId, 'orca-flow');
+
+  // 4) 跨场景派单在无显式指定时走 split 拆批，不被旧全局选中覆盖
+  const splitDecision = resolveDispatchDecision({
+    sourceItems: [
+      { id: 'i1', kind: 'comment', sceneId: 'shop-home', status: 'pending' },
+      { id: 'i2', kind: 'comment', sceneId: 'long-text', status: 'pending' },
+    ],
+    mergedAgents: wakeableAgents,
+    wakeableAgents,
+    requestedAgentId: null,
+    groupOf,
+  });
+  assert.equal(splitDecision.kind, 'notify');
+  assert.equal(splitDecision.targetAgentId, null);
+  assert.equal(splitDecision.resolution.mode, 'split');
 });

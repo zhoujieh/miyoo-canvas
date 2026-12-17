@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
-import { createDebouncedSceneRefresher, createDoneSceneTracker } from '../inspector/use-change-sheet';
+import { createDebouncedSceneRefresher, createDoneItemTracker } from '../inspector/use-change-sheet';
 import { waitForFrame } from '../review/canvas-review';
 import {
   addBoardIdToSet,
+  collectAutoRefreshTargets,
   collectSuppressedAnnotationBoardIds,
   pickRefreshTargetSceneId,
   removeBoardIdFromSet,
@@ -19,12 +20,17 @@ export function useBoardRefresh({
   styles,
   board,
   scene,
+  allBoards = null,
   agents,
 }) {
   const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
   const refreshSceneRef = useRef(null);
-  const doneSceneTrackerRef = useRef(null);
+  const doneItemTrackerRef = useRef(null);
   const sceneRefresherRef = useRef(null);
+  const sceneBoardsRef = useRef(scene?.boards ?? []);
+  const allBoardsRef = useRef(allBoards);
+  sceneBoardsRef.current = scene?.boards ?? [];
+  allBoardsRef.current = allBoards;
 
   async function refreshScene(targetSceneId, { silent = false } = {}) {
     const frame = bridges.get(targetSceneId);
@@ -81,15 +87,24 @@ export function useBoardRefresh({
 
   useEffect(() => {
     if (!changeSheet.loaded) return;
-    doneSceneTrackerRef.current ??= createDoneSceneTracker();
-    const sceneIds = doneSceneTrackerRef.current({
+    doneItemTrackerRef.current ??= createDoneItemTracker();
+    const newlyDoneItems = doneItemTrackerRef.current({
       loaded: changeSheet.loaded,
       items: changeSheet.state.items,
     });
-    for (const targetSceneId of sceneIds) {
+    if (!newlyDoneItems.length) return;
+    const { refreshBoardIds, invalidateSnapshotBoardIds } = collectAutoRefreshTargets({
+      newlyDoneItems,
+      sceneBoards: sceneBoardsRef.current,
+      allBoards: allBoardsRef.current,
+    });
+    for (const targetSceneId of refreshBoardIds) {
       sceneRefresherRef.current?.schedule(targetSceneId);
     }
-  }, [changeSheet.loaded, changeSheet.state.items]);
+    for (const targetSceneId of invalidateSnapshotBoardIds) {
+      bridges.invalidateSnapshots?.(targetSceneId);
+    }
+  }, [bridges, changeSheet.loaded, changeSheet.state.items]);
 
   const suppressedAnnotationBoardIds = useMemo(() => collectSuppressedAnnotationBoardIds({
     refreshingBoardIds,

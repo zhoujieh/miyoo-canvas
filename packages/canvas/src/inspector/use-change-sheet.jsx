@@ -67,29 +67,47 @@ function isAwaitingVerifyItem(item) {
 }
 
 /**
- * 追踪修改单各条目进入「待验证（done）」的状态迁移：
+ * 追踪修改单各条目进入「待验证（done / replied）」的状态迁移：
  * - 初次加载（loaded 为 false 或首次建立基线）仅记录当前基线，绝不触发刷新；
- * - 此后任意条目从非待验证态（如 pending/notified/acked/queued/processing 或待返修）新变为待验证时，返回对应 sceneId。
+ * - 此后任意条目从非待验证态新变为待验证时，返回对应条目列表。
  */
-export function createDoneSceneTracker() {
+export function createDoneItemTracker() {
   let initialized = false;
   let prevDoneById = new Map();
 
-  return function collectNewlyDoneScenes({ loaded = true, items = [] } = {}) {
+  return function collectNewlyDoneItems({ loaded = true, items = [] } = {}) {
     if (!loaded) return [];
     const nextDoneById = new Map();
-    const newlyDoneScenes = new Set();
+    const newlyDoneItems = [];
     for (const item of items) {
       if (!item?.id) continue;
       const doneNow = isAwaitingVerifyItem(item);
       nextDoneById.set(item.id, doneNow);
       if (initialized && doneNow && !prevDoneById.get(item.id)) {
-        if (item.sceneId) newlyDoneScenes.add(item.sceneId);
-        for (const sId of item.affectedScenes ?? []) newlyDoneScenes.add(sId);
+        newlyDoneItems.push(item);
       }
     }
     initialized = true;
     prevDoneById = nextDoneById;
+    return newlyDoneItems;
+  };
+}
+
+/**
+ * 追踪修改单各条目进入「待验证（done）」的状态迁移：
+ * - 初次加载（loaded 为 false 或首次建立基线）仅记录当前基线，绝不触发刷新；
+ * - 此后任意条目从非待验证态（如 pending/notified/acked/queued/processing 或待返修）新变为待验证时，返回对应 sceneId。
+ */
+export function createDoneSceneTracker() {
+  const trackItems = createDoneItemTracker();
+
+  return function collectNewlyDoneScenes({ loaded = true, items = [] } = {}) {
+    const newlyDoneItems = trackItems({ loaded, items });
+    const newlyDoneScenes = new Set();
+    for (const item of newlyDoneItems) {
+      if (item.sceneId) newlyDoneScenes.add(item.sceneId);
+      for (const sId of item.affectedScenes ?? []) newlyDoneScenes.add(sId);
+    }
     return [...newlyDoneScenes];
   };
 }

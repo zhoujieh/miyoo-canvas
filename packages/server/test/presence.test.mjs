@@ -12,6 +12,7 @@ import {
   applyBatchPresence,
   createPresenceHub,
   deriveBatchPresence,
+  reconcileZombiePresence,
 } from '../src/presence.mjs';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
@@ -352,4 +353,56 @@ test('notifyChanges 立即写入光标 presence、不覆盖 acked 条目且 reca
   assert.equal(live.action, 'editing');
   assert.equal(live.batchId, renotified.batchId);
   assert.equal(live.itemId, 'comment:note-1');
+});
+
+test('reconcileZombiePresence 清理 replied 与 delivery_failed 批次及 queued/thinking/editing 僵尸光效', t => {
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  // 1) queued + replied 批次 -> 立即清除
+  hub.upsert({
+    agentId: 'agent-replied',
+    name: 'Agent Replied',
+    boardId: 'home',
+    batchId: 'batch-replied',
+    itemId: 'item-1',
+    action: 'queued',
+    ttlMs: 30_000,
+  });
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-replied', agentId: 'agent-replied', status: 'replied', frozenItems: [{ id: 'item-1', sceneId: 'home' }] }],
+    items: [{ id: 'item-1', sceneId: 'home', status: 'replied' }],
+  });
+  assert.deepEqual(hub.snapshot().agents, []);
+
+  // 2) thinking + delivery_failed 批次 -> 立即清除
+  hub.upsert({
+    agentId: 'agent-failed',
+    name: 'Agent Failed',
+    boardId: 'home',
+    batchId: 'batch-failed',
+    itemId: 'item-2',
+    action: 'thinking',
+    ttlMs: 30_000,
+  });
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-failed', agentId: 'agent-failed', status: 'delivery_failed', frozenItems: [{ id: 'item-2', sceneId: 'home' }] }],
+    items: [{ id: 'item-2', sceneId: 'home', status: 'pending' }],
+  });
+  assert.deepEqual(hub.snapshot().agents, []);
+
+  // 3) editing + item.status === 'replied' -> 立即清除
+  hub.upsert({
+    agentId: 'agent-item-replied',
+    name: 'Agent Item Replied',
+    boardId: 'home',
+    itemId: 'item-3',
+    action: 'editing',
+    ttlMs: 30_000,
+  });
+  reconcileZombiePresence(hub, {
+    batches: [],
+    items: [{ id: 'item-3', sceneId: 'home', status: 'replied' }],
+  });
+  assert.deepEqual(hub.snapshot().agents, []);
 });

@@ -427,6 +427,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     styles,
     board,
     scene,
+    allBoards: model?.boards,
     agents,
   });
 
@@ -589,6 +590,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
               layout="toolbar"
               connected={connected}
               agents={mergedAgents}
+              recentAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
               count={changeSheet.summary.remaining}
               open={canvasActive && changeSheet.open}
               loadError={Boolean(changeSheet.loadError)}

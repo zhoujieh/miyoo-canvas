@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatAgentSessionLabels, resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
   enrichChangeSheetAgents,
   resolveActiveTargetAgentId,
+  resolveBoardTargetAgentIdForSelection,
   resolveDispatchDecision,
+  resolveGroupBoundAgentId,
   selectActiveChangeItems,
   selectElementDeliverableItemIds,
 } from './agent-selection-model.mjs';
@@ -41,9 +43,22 @@ export function useAgentSelection({
     [selectedTargetAgentId, wakeableAgents],
   );
   const resolveBoardTargetAgentId = useCallback(
-    boardId => resolveActiveTargetAgentId(boardId && selectedTargetByBoard[boardId], wakeableAgents) ?? activeSelectedTargetAgentId,
-    [selectedTargetByBoard, activeSelectedTargetAgentId, wakeableAgents],
+    boardId => resolveBoardTargetAgentIdForSelection({
+      boardId,
+      selectedTargetByBoard,
+      activeSelectedTargetAgentId,
+      wakeableAgents,
+      groupOf: model?.groupOf ?? null,
+    }),
+    [selectedTargetByBoard, activeSelectedTargetAgentId, wakeableAgents, model],
   );
+
+  const prevGroupIdRef = useRef(currentGroupId);
+  useEffect(() => {
+    if (prevGroupIdRef.current === currentGroupId) return;
+    prevGroupIdRef.current = currentGroupId;
+    setSelectedTargetAgentId(resolveGroupBoundAgentId(currentGroupId, wakeableAgents));
+  }, [currentGroupId, wakeableAgents]);
 
   useEffect(() => {
     if (selectedTargetAgentId && !wakeableAgents.some(agent => agent.agentId === selectedTargetAgentId)) {
@@ -82,7 +97,8 @@ export function useAgentSelection({
     selectedAgentId: resolveBoardTargetAgentId(commentBoardId),
     sceneId: commentBoardId,
     boardId: commentBoardId,
-  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId]);
+    groupOf: model?.groupOf ?? null,
+  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId, model]);
   const commentTargetAgent = explicitCommentTargetAgent ?? defaultWakeableAgent;
   const commentNeedsAgentPick = wakeableAgents.length >= 2 && !explicitCommentTargetAgent;
 
@@ -94,7 +110,8 @@ export function useAgentSelection({
     selectedAgentId: resolveBoardTargetAgentId(inspectorTargetBoardId),
     sceneId: inspectorTargetBoardId,
     boardId: inspectorTargetBoardId,
-  }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, defaultWakeableAgent]);
+    groupOf: model?.groupOf ?? null,
+  }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, model, defaultWakeableAgent]);
 
   async function dispatchTargetItems({
     itemIds = null,
@@ -133,8 +150,10 @@ export function useAgentSelection({
       return false;
     }
 
-    const effectiveRequestedAgentId = targetAgentId
-      || (inferredBoardId ? resolveBoardTargetAgentId(inferredBoardId) : activeSelectedTargetAgentId);
+    const explicitBoardOverrideId = inferredBoardId
+      ? resolveActiveTargetAgentId(selectedTargetByBoard[inferredBoardId], wakeableAgents)
+      : null;
+    const effectiveRequestedAgentId = targetAgentId || explicitBoardOverrideId || null;
 
     const decision = resolveDispatchDecision({
       sourceItems,
@@ -239,7 +258,7 @@ export function useAgentSelection({
     void dispatchTargetItems({
       itemIds: null,
       refreshFirst: false,
-      targetAgentId: targetAgentId ?? activeSelectedTargetAgentId,
+      targetAgentId: targetAgentId ?? (targetResolution.mode === 'pick' ? activeSelectedTargetAgentId : null),
     });
   }
 

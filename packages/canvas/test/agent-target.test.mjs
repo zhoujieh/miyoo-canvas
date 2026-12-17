@@ -6,6 +6,7 @@ import {
   formatChangeSheetCopyText,
   mergeConnectedAndPresence,
   resolveAgentBrand,
+  resolveDispatchTargetAgent,
   selectChangeSheetTarget,
 } from '../src/agents/agent-target.mjs';
 
@@ -167,4 +168,28 @@ test('建议3: 显式手写画板/服务绑定优先于自动选人，defaultAge
   });
   assert.equal(autoRes.mode, 'auto');
   assert.equal(autoRes.agentId, 'orca-dyn');
+});
+
+test('resolveDispatchTargetAgent 透传 groupOf 后按当前画板所属场景自动命中绑定会话', () => {
+  const agents = [
+    { agentId: 'orca-flow', name: 'MiYoo · 购物主流程', canWake: true, groupIds: ['grp-shop'] },
+    { agentId: 'orca-edge', name: 'MiYoo · 异常与边界', canWake: true, groupIds: ['grp-edge'] },
+  ];
+  const groupOf = boardId => (boardId === 'long-text' ? 'grp-edge' : 'grp-shop');
+
+  const hitEdge = resolveDispatchTargetAgent({
+    agents,
+    sceneId: 'long-text',
+    boardId: 'long-text',
+    groupOf,
+  });
+  assert.equal(hitEdge?.agentId, 'orca-edge');
+
+  const hitShop = resolveDispatchTargetAgent({
+    agents,
+    sceneId: 'shop-home',
+    boardId: 'shop-home',
+    groupOf,
+  });
+  assert.equal(hitShop?.agentId, 'orca-flow');
 });

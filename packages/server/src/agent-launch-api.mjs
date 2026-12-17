@@ -131,6 +131,7 @@ export function createAgentLaunchHandlers({
   listRoutingCandidates,
   broadcastAgents,
   markLaunching,
+  clearLaunching = null,
   assertWriteOrigin,
   readJsonBody,
   SessionApiError,
@@ -451,6 +452,7 @@ export function createAgentLaunchHandlers({
             hostAdapter,
             presenceHub,
             onMutated: notifyChangesUpdated,
+            onDirectSettled: ({ sessionId: settledSid } = {}) => clearLaunching?.(settledSid),
             ...(directManager ? { directManager } : {}),
           });
           lastNotifyRes = notifyRes;

@@ -421,3 +421,64 @@ test('N2: markLaunching 到期时自动定时清理并触发广播，避免界�
   assert.ok(broadcasts.length >= 1, '到期后应自动触发一次广播');
   assert.equal(broadcasts.at(-1).agents.length, 0, '到期广播后占位应已清除');
 });
+
+test('clearLaunching 与 refreshFromOrca 在 done/idle 且无在跑直发批次时立即清除 launching 占位', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-clear-launching-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const sid1 = 'orca_session_id:66666666-aaaa-4bbb-8ccc-000000000001';
+  const sid2 = 'orca_session_id:66666666-aaaa-4bbb-8ccc-000000000002';
+  let activeSessions = new Set();
+  const directManager = {
+    hasActiveForSession: sid => activeSessions.has(sid),
+  };
+  const hostAdapter = {
+    async listSessions() {
+      return {
+        ok: true,
+        agents: [
+          { orcaSessionId: sid2, agent: 'claude', title: 'Done Session', state: 'done' },
+        ],
+      };
+    },
+  };
+  const broadcasts = [];
+  const agents = createAgentRegistry(() => {}, { expectedProjectId: projectId });
+  t.after(() => agents.close());
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir,
+    profileDir,
+    projectId,
+    agentRegistry: agents,
+    hostAdapter,
+    directManager,
+    broadcastAgents: snap => broadcasts.push(snap),
+  });
+  t.after(() => bridge.close());
+
+  // 1) clearLaunching 立即删除并广播，重复调用返回 false 且不重复广播
+  bridge.markLaunching(sid1, { provider: 'claude', label: 'S1', hasPrompt: true, expiresAt: Date.now() + 45_000 });
+  assert.equal(bridge.snapshot().agents.length, 1);
+  assert.equal(bridge.clearLaunching(sid1), true);
+  assert.equal(bridge.snapshot().agents.length, 0);
+  const countAfterFirstClear = broadcasts.length;
+  assert.equal(countAfterFirstClear, 1);
+  assert.equal(bridge.clearLaunching(sid1), false);
+  assert.equal(broadcasts.length, countAfterFirstClear);
+
+  // 2) refreshFromOrca 在会话为 done 但有在跑直发批次时保留 launching；无在跑批次时立即清除
+  bridge.markLaunching(sid2, { provider: 'claude', label: 'S2', hasPrompt: true, expiresAt: Date.now() + 45_000 });
+  activeSessions = new Set([sid2]);
+  await bridge.refreshFromOrca({ force: true });
+  assert.equal(bridge.snapshot().agents.length, 1);
+  assert.equal(bridge.snapshot().agents[0].launching, true);
+
+  activeSessions = new Set();
+  await bridge.refreshFromOrca({ force: true });
+  assert.equal(bridge.snapshot().agents.length, 0);
+});

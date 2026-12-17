@@ -37,9 +37,41 @@ function decodeDisplayRoute(route) {
   }
 }
 
+function agentRecencyScore(agent) {
+  for (const field of ['lastActiveAt', 'lastSeenAt', 'updatedAt', 'connectedAt']) {
+    const ts = agent?.[field] ? Date.parse(agent[field]) : NaN;
+    if (Number.isFinite(ts)) return ts;
+  }
+  return 0;
+}
+
+/** 从已标注会话的 Agent 列表中选出最近使用（优先当前目标，其次正在工作或最近活跃）的单个 Agent。 */
+export function selectRecentAgent(agents = [], preferredAgentId = null) {
+  if (!agents.length) return null;
+  if (preferredAgentId) {
+    const preferred = agents.find(agent => agent?.agentId === preferredAgentId);
+    if (preferred) return preferred;
+  }
+  let best = agents[0];
+  let bestWorking = Boolean(best?.working);
+  let bestScore = agentRecencyScore(best);
+  for (let i = 1; i < agents.length; i += 1) {
+    const candidate = agents[i];
+    const working = Boolean(candidate?.working);
+    const score = agentRecencyScore(candidate);
+    if ((working && !bestWorking) || (working === bestWorking && score > bestScore)) {
+      best = candidate;
+      bestWorking = working;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /** 修改单与 Agent 状态入口按钮：toolbar 模式为右侧工具栏首分组 32px 按钮，pill 模式为 28px 胶囊。 */
 export function ChangeSheetTriggerPill({
   connected = true, agents = [], count = 0, open = false, loadError = false, hasHistory = false, layout = 'pill',
+  recentAgentId = null,
   groups = [], currentGroupId = null, currentGroupTitle = null, sessionActions = null, onCreateSession = null, onToggle,
 }) {
   const isConnected = Boolean(connected);
@@ -47,14 +79,17 @@ export function ChangeSheetTriggerPill({
   const hasChanges = count > 0;
   const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
   const agentCount = labeledAgents.length;
+  const recentAgent = useMemo(() => (isToolbar ? selectRecentAgent(labeledAgents, recentAgentId) : null), [isToolbar, labeledAgents, recentAgentId]);
+  const displayAgents = isToolbar ? (recentAgent ? [recentAgent] : []) : agents;
   const agentSummary = useMemo(() => formatAgentsSummary(agents), [agents]);
   const iconOnly = isConnected && !hasChanges;
-  const singleIcon = iconOnly && agentCount <= 1;
+  const singleIcon = iconOnly && (isToolbar || agentCount <= 1);
   const mode = !isConnected ? 'disconnected' : hasChanges ? 'changes' : agentCount > 0 ? 'connected'
     : loadError ? 'error' : hasHistory ? 'history' : 'idle';
-  const tooltipText = !isConnected ? '服务连接中断'
-    : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : agentSummary)
-      : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
+  const tooltipText = isToolbar ? '修改单'
+    : !isConnected ? '服务连接中断'
+      : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : agentSummary)
+        : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
   const ariaLabel = !isConnected ? '服务连接中断'
     : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
       : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
@@ -72,7 +107,7 @@ export function ChangeSheetTriggerPill({
         : <span className="workspace-connection-label">服务连接中断</span>
     ) : (
       <span className="change-sheet-trigger-content">
-        {agentCount > 0 ? <AgentAvatarStack agents={agents} interactive={false} /> : placeholder}
+        {displayAgents.length > 0 ? <AgentAvatarStack agents={displayAgents} interactive={false} /> : placeholder}
         {hasChanges && (
           <span className="change-sheet-trigger-count">
             {isToolbar ? (count > 99 ? '99+' : count) : `${count} 项修改`}

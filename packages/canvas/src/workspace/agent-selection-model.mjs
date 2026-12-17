@@ -16,6 +16,43 @@ export function resolveActiveTargetAgentId(selectedTargetAgentId, wakeableAgents
 }
 
 /**
+ * 解析指定场景分组所绑定的活跃会话 Agent ID；未绑定或不在唤醒列表时返回 null。
+ */
+export function resolveGroupBoundAgentId(groupId, wakeableAgents = []) {
+  if (groupId === ':overview') return null;
+  const normalizedGroup = !groupId || groupId === ':ungrouped' ? null : groupId;
+  const hit = (wakeableAgents ?? []).find(
+    agent => agent && agent.canWake !== false && Array.isArray(agent.groupIds) && agent.groupIds.includes(normalizedGroup),
+  );
+  return hit?.agentId ?? null;
+}
+
+/**
+ * 解析指定画板的当前目标会话 ID：
+ * 1) 优先该画板的显式手动覆盖（selectedTargetByBoard[boardId]）；
+ * 2) 其次该画板所属场景分组已绑定的活跃会话（绝不被旧场景残留的全局 selectedTargetAgentId 覆盖）；
+ * 3) 最后回退全局 activeSelectedTargetAgentId。
+ */
+export function resolveBoardTargetAgentIdForSelection({
+  boardId = null,
+  selectedTargetByBoard = null,
+  activeSelectedTargetAgentId = null,
+  wakeableAgents = [],
+  groupOf = null,
+} = {}) {
+  const explicitBoardAgentId = resolveActiveTargetAgentId(
+    boardId ? selectedTargetByBoard?.[boardId] : null,
+    wakeableAgents,
+  );
+  if (explicitBoardAgentId) return explicitBoardAgentId;
+  if (boardId && typeof groupOf === 'function') {
+    const boundAgentId = resolveGroupBoundAgentId(groupOf(boardId), wakeableAgents);
+    if (boundAgentId) return boundAgentId;
+  }
+  return activeSelectedTargetAgentId ?? null;
+}
+
+/**
  * 筛选修改单中未移除、非历史兼容且尚未验证的活跃条目。
  */
 export function selectActiveChangeItems(items = []) {

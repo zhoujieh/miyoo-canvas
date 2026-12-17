@@ -151,6 +151,7 @@ export function createChangesDelivery(deps) {
     connectedAgents = [],
     presenceHub = null,
     onMutated = null,
+    onDirectSettled = null,
     directManager = defaultOrcaDirectManager,
     protocolSent = false,
     projectName = null,
@@ -489,6 +490,8 @@ export function createChangesDelivery(deps) {
           environment: activeRouting.environment ?? null,
           adapter,
           onMutated,
+          presenceHub,
+          onDirectSettled,
           retryAtomicChanges,
           readOptionalDoc,
           syncCommentResolutions,
@@ -548,6 +551,7 @@ export function createChangesDelivery(deps) {
     connectedAgents = [],
     presenceHub = null,
     onMutated = null,
+    onDirectSettled = null,
     directManager = defaultOrcaDirectManager,
     _skipSplitCheck = false,
   } = {}) {
@@ -643,6 +647,7 @@ export function createChangesDelivery(deps) {
                 connectedAgents,
                 presenceHub,
                 onMutated,
+                onDirectSettled,
                 directManager,
                 _skipSplitCheck: true,
               });
@@ -1031,6 +1036,8 @@ export function createChangesDelivery(deps) {
           caller,
           adapter,
           onMutated,
+          presenceHub,
+          onDirectSettled,
           retryAtomicChanges,
           readOptionalDoc,
           syncCommentResolutions,
@@ -1122,6 +1129,7 @@ export function createChangesDelivery(deps) {
       connectedAgents,
       presenceHub,
       onMutated,
+      onDirectSettled,
       directManager,
       protocolSent: usedProtocolSent,
       projectName: profile?.name ?? null,
@@ -1140,11 +1148,11 @@ export function createChangesDelivery(deps) {
     notifyChanges,
   });
 
-  const resumePendingDirectWaits = async ({ projectDir, profileDir, hostAdapter = createDefaultHostAdapter(), directManager = defaultOrcaDirectManager, onMutated = null } = {}) => {
+  const resumePendingDirectWaits = async ({ projectDir, profileDir, hostAdapter = createDefaultHostAdapter(), directManager = defaultOrcaDirectManager, onMutated = null, presenceHub = null, onDirectSettled = null } = {}) => {
     if (!projectDir || !profileDir || !directManager) return { resumedBatchIds: [] };
     const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
     return resumePendingDirectWaitsForProject({
-      projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated,
+      projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated, presenceHub, onDirectSettled,
       readOptionalDoc, readAllDeliveryReceipts, retryAtomicChanges, syncCommentResolutions, restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
       onFencedForSession: sessionId => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId }).catch(() => {}),
     });

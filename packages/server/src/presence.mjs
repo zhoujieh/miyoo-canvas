@@ -278,7 +278,7 @@ export function deriveBatchPresence({
   const safeName = sanitizeDisplayName(name, 40) ?? agentId.slice(0, 40);
   const safeType = agentType ? sanitizeDisplayName(agentType, 64) : undefined;
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
-  const nextItem = list.find(item => item.status !== 'done' && item.status !== 'verified' && !item.legacyResolved);
+  const nextItem = list.find(item => item.status !== 'done' && item.status !== 'verified' && item.status !== 'replied' && !item.legacyResolved);
   if (nextItem) {
     const boardId = nextItem.boardId ?? nextItem.sceneId;
     const selector = resolveItemSelector(nextItem);
@@ -333,7 +333,7 @@ export function applyBatchPresence(hub, options) {
 }
 
 /**
- * 清理或切换指向已完结（done / verified / superseded）批次或条目的僵尸 editing / thinking 光效。
+ * 清理或切换指向已完结（done / verified / superseded / replied / delivery_failed）批次或条目的僵尸 editing / thinking / queued 光效。
  */
 export function reconcileZombiePresence(hub, doc) {
   if (!hub || !doc || typeof hub.snapshot !== 'function') return;
@@ -346,22 +346,23 @@ export function reconcileZombiePresence(hub, doc) {
 
   for (const live of agents) {
     if (!live?.agentId) continue;
-    if (live.action !== 'editing' && live.action !== 'thinking') continue;
+    if (live.action !== 'editing' && live.action !== 'thinking' && live.action !== 'queued') continue;
     if (!live.batchId && !live.itemId) continue;
 
     const liveBatch = live.batchId ? batchById.get(live.batchId) : null;
     const liveItem = live.itemId ? itemById.get(live.itemId) : null;
     const batchEnded = Boolean(
-      live.batchId && (!liveBatch || ['done', 'verified', 'superseded'].includes(liveBatch.status)),
+      live.batchId && (!liveBatch || ['done', 'verified', 'superseded', 'replied', 'delivery_failed'].includes(liveBatch.status)),
     );
     const itemEnded = Boolean(
-      live.itemId && (!liveItem || liveItem.status === 'done' || liveItem.status === 'verified' || liveItem.legacyResolved),
+      live.itemId && (!liveItem || liveItem.status === 'done' || liveItem.status === 'verified' || liveItem.status === 'replied' || liveItem.legacyResolved),
     );
     if (!batchEnded && !itemEnded) continue;
 
-    const nextAcked = batches.find(entry => entry?.agentId === live.agentId && entry.status === 'acked');
-    if (nextAcked) {
-      const batchItems = (nextAcked.frozenItems ?? [])
+    const nextActive = batches.find(entry => entry?.agentId === live.agentId && entry.status === 'acked')
+      ?? batches.find(entry => entry?.agentId === live.agentId && entry.status === 'notified');
+    if (nextActive) {
+      const batchItems = (nextActive.frozenItems ?? [])
         .map(fi => itemById.get(fi.id) ?? fi)
         .filter(Boolean);
       const derived = deriveBatchPresence({
@@ -369,9 +370,9 @@ export function reconcileZombiePresence(hub, doc) {
         name: live.name,
         color: live.color,
         agentType: live.agentType,
-        batchId: nextAcked.batchId,
+        batchId: nextActive.batchId,
         items: batchItems,
-        action: 'editing',
+        action: nextActive.status === 'acked' ? 'editing' : 'thinking',
       });
       if (derived.mode === 'active') {
         try { hub.upsert?.(derived.payload); } catch {}

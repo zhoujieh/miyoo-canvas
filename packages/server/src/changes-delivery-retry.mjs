@@ -65,6 +65,7 @@ export function createChangesDeliveryRetry(deps) {
     connectedAgents = [],
     presenceHub = null,
     onMutated = null,
+    onDirectSettled = null,
     directManager = defaultOrcaDirectManager,
   } = {}) {
     assertNoForbiddenCanvasFields(body);
@@ -361,6 +362,8 @@ export function createChangesDeliveryRetry(deps) {
           caller,
           adapter,
           onMutated,
+          presenceHub,
+          onDirectSettled,
           retryAtomicChanges,
           readOptionalDoc,
           syncCommentResolutions,
@@ -420,6 +423,7 @@ export function createChangesDeliveryRetry(deps) {
       connectedAgents,
       presenceHub,
       onMutated,
+      onDirectSettled,
       directManager,
       projectName: profile?.name ?? null,
       frozenItems: batch.frozenItems ?? [],
@@ -437,6 +441,8 @@ export function createChangesDeliveryRetry(deps) {
     leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
     connectedAgents = [],
     presenceHub = null,
+    onMutated = null,
+    onDirectSettled = null,
     now = new Date().toISOString(),
   } = {}) {
     assertNoForbiddenCanvasFields(body);
@@ -546,6 +552,8 @@ export function createChangesDeliveryRetry(deps) {
         leaseMs,
         connectedAgents,
         presenceHub,
+        onMutated,
+        onDirectSettled,
         now: new Date().toISOString(),
       });
       return { ...nextNotification, supersededBatchId: batchId };

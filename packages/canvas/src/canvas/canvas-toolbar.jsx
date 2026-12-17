@@ -29,11 +29,13 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
     ]} />;
 }
 
-// Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，最大放大 1.25 倍（32px → 40px），
-// 影响半径 100px，弹簧参数与 Magic UI 一致；槽位向右对齐并向左放大，同时带动胶囊背景一并伸缩。
-const dockDistance = 100;
-const dockMagnification = 1.25;
-const dockSpring = { mass: 0.1, stiffness: 150, damping: 12 };
+// Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，图标最大放大 1.38 倍（32px → ~44px），
+// 背景槽位宽度仅做 1.15 倍克制伸缩（32px → ~37px）以减小悬停时胶囊背景宽度变化，影响半径 104px。
+const dockDistance = 104;
+const dockMagnification = 1.38;
+const dockWidthMagnification = 1.15;
+const dockOffsetLeft = -3;
+const dockSpring = { mass: 0.1, stiffness: 240, damping: 14 };
 const idlePointerY = motionValue(Infinity);
 const DockContext = createContext(idlePointerY);
 
@@ -45,11 +47,13 @@ function DockSlot({ children, fluidBlock = false }) {
     return bounds ? value - bounds.y - bounds.height / 2 : Infinity;
   });
   const magnification = useSpring(useTransform(distance, [-dockDistance, 0, dockDistance], [1, dockMagnification, 1]), dockSpring);
-  const width = useTransform(magnification, value => `calc(var(--tool-button-size) * ${value})`);
+  const widthScale = useTransform(magnification, [1, dockMagnification], [1, dockWidthMagnification]);
+  const width = useTransform(widthScale, value => `calc(var(--tool-button-size) * ${value})`);
   const height = useTransform(magnification, value => `calc(var(--tool-button-size) * ${value})`);
+  const x = useTransform(magnification, [1, dockMagnification], [0, dockOffsetLeft]);
   return <motion.div ref={ref} className="canvas-dock-slot" data-fluid-block={fluidBlock || undefined}
     style={fluidBlock ? { width, minHeight: height } : { width, height }}>
-    <motion.div className="canvas-dock-item" style={{ scale: magnification }}>{children}</motion.div>
+    <motion.div className="canvas-dock-item" style={{ scale: magnification, x }}>{children}</motion.div>
   </motion.div>;
 }
 
@@ -81,7 +85,7 @@ export function CanvasToolbar({
     pointerY.set(reducedMotion || coarse || event.pointerType === 'touch' ? Infinity : event.clientY);
   };
   const groups = [
-    ...(changeSheetTrigger ? [{ id: 'changes', label: '修改单与 Agent', actions: <DockSlot fluidBlock>{changeSheetTrigger}</DockSlot> }] : []),
+    ...(changeSheetTrigger ? [{ id: 'changes', label: '修改单与 Agent', actions: <DockSlot>{changeSheetTrigger}</DockSlot> }] : []),
     { id: 'mode', label: '模式', actions: <>
       <DockSlot><ModeTool label="预览 / 抓手" shortcut="␣" ariaKeyShortcuts="Space" selected={Boolean(spacePanning)}
         icon="Hand" onClick={() => onMode('preview')} /></DockSlot>
@@ -108,7 +112,7 @@ export function CanvasToolbar({
       <DockSlot>
         <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} placement="start">
           <ToolButton label={overlaysLabel} aria-keyshortcuts="Meta+. Tab"
-            icon={overlays ? 'Eye' : 'EyeOff'} selected={!overlays}
+            icon={overlays ? 'Eye' : 'EyeOff'} morph="visibility" selected={!overlays}
             onMouseDown={event => {
               if (document.activeElement?.matches('textarea, input, [contenteditable="true"]')) event.preventDefault();
             }} onClick={onToggleOverlays} />

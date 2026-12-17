@@ -218,18 +218,60 @@ button.ui-section-header { cursor: pointer; }
 }
 .ui-tool-button:hover { background: var(--fill-hover); }
 .ui-tool-button[aria-pressed="true"] { background: var(--colors-primary); color: var(--colors-on-primary); }
-/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动，向右对齐并向左侧放大，胶囊背景随槽位一并伸缩；按钮自身不再做悬停过渡。 */
+/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动，向右对齐并向左侧放大，胶囊背景随槽位一并伸缩；选中态保留背景与图标过渡动效。 */
 .canvas-controls .ui-tool-capsule {
   justify-items: end;
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
 }
 .canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; }
-.canvas-controls .canvas-dock-slot { display: grid; justify-items: end; align-items: center; flex: none; }
+.canvas-controls .canvas-dock-slot {
+  display: grid;
+  justify-items: end;
+  align-items: center;
+  flex: none;
+  transition: opacity var(--motion-fast-duration) var(--ease-out);
+}
+@media (hover: hover) {
+  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) {
+    opacity: .48;
+  }
+}
 .canvas-controls .canvas-dock-slot[data-fluid-block] { height: auto; }
 .canvas-controls .canvas-dock-item { display: grid; place-items: center; transform-origin: right center; }
 .canvas-controls .ui-tool-button,
-.canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }
+.canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
+  transition: background-color var(--motion-fast-duration) var(--ease-out),
+    color var(--motion-fast-duration) var(--ease-out);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"],
+.canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] {
+  animation: canvas-tool-select var(--motion-base) var(--ease-out);
+}
+.canvas-controls .ui-tool-button[aria-pressed="true"] > :is(svg, .ui-morph-glyph),
+.canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] > :is(svg, .change-sheet-trigger-avatar) {
+  animation: canvas-tool-icon-select var(--motion-base) var(--ease-out);
+}
+@keyframes canvas-tool-select {
+  0% { transform: scale(.86); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+@keyframes canvas-tool-icon-select {
+  0% { transform: scale(.78) rotate(-8deg); }
+  55% { transform: scale(1.14) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-controls .ui-tool-button,
+  .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }
+  .canvas-controls .ui-tool-button[aria-pressed="true"],
+  .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"],
+  .canvas-controls .ui-tool-button[aria-pressed="true"] > :is(svg, .ui-morph-glyph),
+  .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] > :is(svg, .change-sheet-trigger-avatar) {
+    animation: none;
+  }
+}
 .ui-empty-state {
   display: grid;
   align-content: center;

@@ -163,6 +163,7 @@ export function resolveDispatchTargetAgent({
   selectedAgentId = null,
   sceneId = null,
   boardId = null,
+  groupOf = null,
 } = {}) {
   const labeledAgents = formatAgentSessionLabels(agents);
   const findOrSynthesizeBound = () => {
@@ -200,6 +201,7 @@ export function resolveDispatchTargetAgent({
     items: scopedItems,
     bindingSummary,
     boardOwners,
+    groupOf,
   });
   if (resolution.mode === 'auto' && resolution.agent) {
     return resolution.agent;

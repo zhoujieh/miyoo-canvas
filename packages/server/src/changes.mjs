@@ -2474,6 +2474,7 @@ export async function handleChangesRequest(request, {
   verifyPageToken,
   requirePageToken = false,
   onMutated,
+  onDirectSettled = null,
   connectedAgents = [],
   presenceHub = null,
   directManager = defaultOrcaDirectManager,
@@ -2503,7 +2504,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, directManager });
+      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }
@@ -2511,7 +2512,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/retry' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, directManager });
+      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }
@@ -2528,6 +2529,9 @@ export async function handleChangesRequest(request, {
         hostAdapter,
         serverInstanceId,
         connectedAgents,
+        presenceHub,
+        onMutated,
+        onDirectSettled,
       });
       onMutated?.();
       return { status: result.statusCode, body: result };

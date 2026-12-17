@@ -75,3 +75,79 @@ export function filterRemainingPendingStyleItems(items = [], { sceneId, excluded
     && !(entry.deliveredRevision > 0),
   );
 }
+
+function normalizeBoardEntries(boards) {
+  if (!boards) return [];
+  if (boards instanceof Map) return [...boards.values()].filter(Boolean);
+  if (Array.isArray(boards)) return boards.filter(Boolean);
+  return [];
+}
+
+function shouldExpandSameServiceRefresh(item) {
+  if (!item) return false;
+  if (item.kind === 'comment') return true;
+  return item.kind === 'style' && (item.scopeMode === 'rule' || item.scopeMode === 'fallback');
+}
+
+/**
+ * 计算新进入 awaiting_verify（done / replied）条目触发的自动刷新目标：
+ * - 始终包含条目的 sceneId 与 affectedScenes；
+ * - 若条目为 comment 或共享样式（rule / fallback），解析其 serviceId（优先 item.serviceId，回退画板 source.service）：
+ *   1) 当前场景（sceneBoards）中同 serviceId 的画板纳入静默刷新（refreshBoardIds）；
+ *   2) 项目内其他场景（allBoards）中同 serviceId 的画板仅使缩略图缓存失效（invalidateSnapshotBoardIds）。
+ */
+export function collectAutoRefreshTargets({
+  newlyDoneItems = [],
+  sceneBoards = [],
+  allBoards = null,
+} = {}) {
+  const currentBoards = normalizeBoardEntries(sceneBoards);
+  const projectBoards = normalizeBoardEntries(allBoards);
+  const boardById = new Map();
+  for (const entry of projectBoards) {
+    if (entry?.id) boardById.set(entry.id, entry);
+  }
+  for (const entry of currentBoards) {
+    if (entry?.id) boardById.set(entry.id, entry);
+  }
+
+  const currentSceneBoardIds = new Set(currentBoards.map(entry => entry.id).filter(Boolean));
+  const refreshBoardIds = new Set();
+  const invalidateSnapshotBoardIds = new Set();
+  const affectedServiceIds = new Set();
+
+  for (const item of newlyDoneItems ?? []) {
+    if (!item) continue;
+    if (item.sceneId) refreshBoardIds.add(item.sceneId);
+    for (const sId of item.affectedScenes ?? []) {
+      if (sId) refreshBoardIds.add(sId);
+    }
+    if (shouldExpandSameServiceRefresh(item)) {
+      const explicitServiceId = typeof item.serviceId === 'string' && item.serviceId.trim()
+        ? item.serviceId.trim()
+        : null;
+      const boardServiceId = item.sceneId ? (boardById.get(item.sceneId)?.source?.service ?? null) : null;
+      const serviceId = explicitServiceId ?? boardServiceId;
+      if (serviceId) affectedServiceIds.add(serviceId);
+    }
+  }
+
+  if (affectedServiceIds.size > 0) {
+    for (const entry of currentBoards) {
+      if (entry?.id && entry.source?.service && affectedServiceIds.has(entry.source.service)) {
+        refreshBoardIds.add(entry.id);
+      }
+    }
+    for (const entry of boardById.values()) {
+      if (!entry?.id || currentSceneBoardIds.has(entry.id) || refreshBoardIds.has(entry.id)) continue;
+      if (entry.source?.service && affectedServiceIds.has(entry.source.service)) {
+        invalidateSnapshotBoardIds.add(entry.id);
+      }
+    }
+  }
+
+  return {
+    refreshBoardIds: [...refreshBoardIds],
+    invalidateSnapshotBoardIds: [...invalidateSnapshotBoardIds],
+  };
+}

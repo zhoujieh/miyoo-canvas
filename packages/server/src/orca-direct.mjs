@@ -3,6 +3,38 @@ import {
   normalizeOrcaSessionId,
   sanitizeOrcaCliErrorMessage,
 } from './orca-workspace.mjs';
+import { deriveBatchPresence } from './presence.mjs';
+
+function settleDirectPresence({ presenceHub, agentId, doc }) {
+  if (!presenceHub || !agentId) return;
+  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
+  const nextActive = batches.find(entry => entry?.agentId === agentId && entry.status === 'acked')
+    ?? batches.find(entry => entry?.agentId === agentId && entry.status === 'notified');
+  if (!nextActive) {
+    try { presenceHub.removeIfPresent?.(agentId); } catch {}
+    return;
+  }
+  const live = presenceHub.snapshot?.()?.agents?.find(agent => agent?.agentId === agentId);
+  const items = Array.isArray(doc?.items) ? doc.items : [];
+  const itemById = new Map(items.filter(Boolean).map(item => [item.id, item]));
+  const batchItems = (nextActive.frozenItems ?? [])
+    .map(fi => itemById.get(fi.id) ?? fi)
+    .filter(Boolean);
+  const derived = deriveBatchPresence({
+    agentId,
+    name: live?.name || nextActive.agentLabel || agentId,
+    color: live?.color,
+    agentType: live?.agentType,
+    batchId: nextActive.batchId,
+    items: batchItems,
+    action: nextActive.status === 'acked' ? 'editing' : 'thinking',
+  });
+  if (derived.mode === 'active') {
+    try { presenceHub.upsert?.(derived.payload); } catch {}
+    return;
+  }
+  try { presenceHub.removeIfPresent?.(agentId); } catch {}
+}
 
 export const ORCA_DIRECT_WAIT_TIMEOUT_SEC = 600;
 export const ORCA_DIRECT_MAX_WAIT_ROUNDS = 12;
@@ -95,6 +127,8 @@ export function createOrcaDirectManager({
     environment = null,
     adapter,
     onMutated = null,
+    presenceHub = null,
+    onDirectSettled = null,
     retryAtomicChanges,
     readOptionalDoc,
     syncCommentResolutions,
@@ -158,10 +192,15 @@ export function createOrcaDirectManager({
       const summaryText = replySummary || 'Agent 已回复，请前往 Orca 会话查看并验收';
 
       let transitioned = false;
-      await retryAtomicChanges({
+      let settledAgentId = null;
+      let settledDoc = null;
+      const saved = await retryAtomicChanges({
         changesFile,
         projectId,
         mutator: async current => {
+          transitioned = false;
+          settledAgentId = null;
+          settledDoc = null;
           const source = await readOptionalDoc(annotationsFile).catch(() => null);
           const synced = syncCommentResolutions(current, source?.data, settleNow);
           const batchIdx = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
@@ -169,6 +208,7 @@ export function createOrcaDirectManager({
           if (!batch || !['notified', 'acked'].includes(batch.status)) return synced;
 
           transitioned = true;
+          settledAgentId = batch.agentId ?? null;
           const frozenIds = new Set((batch.frozenItems ?? []).map(fi => fi.id));
           const nextItems = (synced.items ?? []).map(item => {
             if (!frozenIds.has(item.id) && item.activeBatchId !== batchId) return item;
@@ -196,9 +236,10 @@ export function createOrcaDirectManager({
                 updatedAt: settleNow,
               }
             : entry));
-          return { ...synced, items: nextItems, batches: nextBatches };
+          settledDoc = { ...synced, items: nextItems, batches: nextBatches };
+          return settledDoc;
         },
-      }).catch(() => {});
+      }).catch(() => null);
 
       if (transitioned) {
         const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
@@ -211,6 +252,14 @@ export function createOrcaDirectManager({
           }).catch(() => {});
         }
         onMutated?.();
+        settleDirectPresence({
+          presenceHub,
+          agentId: settledAgentId,
+          doc: saved?.data ?? settledDoc,
+        });
+        try {
+          onDirectSettled?.({ sessionId, agentId: settledAgentId, state: 'replied' });
+        } catch {}
       }
       return { ok: true, state: 'replied', summary: summaryText };
     }
@@ -222,21 +271,27 @@ export function createOrcaDirectManager({
     const nextReceiptState = isUnconfirmedOutcome ? 'unconfirmed' : 'failed_not_sent';
     const errorMessage = buildDirectFailureMessage(reason, finalWait.message);
     let rolledBack = false;
+    let failedAgentId = null;
+    let failedDoc = null;
 
     if (reason === 'fenced') {
       await onFenced?.();
     }
 
-    await retryAtomicChanges({
+    const saved = await retryAtomicChanges({
       changesFile,
       projectId,
       mutator: async current => {
+        rolledBack = false;
+        failedAgentId = null;
+        failedDoc = null;
         const source = await readOptionalDoc(annotationsFile).catch(() => null);
         const synced = syncCommentResolutions(current, source?.data, settleNow);
         const batch = (synced.batches ?? []).find(b => b.batchId === batchId);
         if (!batch || !['notified', 'acked'].includes(batch.status)) return synced;
 
         rolledBack = true;
+        failedAgentId = batch.agentId ?? null;
         const nextItems = (synced.items ?? []).map(item => (
           item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, settleNow) : item
         ));
@@ -250,9 +305,10 @@ export function createOrcaDirectManager({
               updatedAt: settleNow,
             }
           : entry));
-        return { ...synced, items: nextItems, batches: nextBatches };
+        failedDoc = { ...synced, items: nextItems, batches: nextBatches };
+        return failedDoc;
       },
-    }).catch(() => {});
+    }).catch(() => null);
 
     if (rolledBack) {
       const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
@@ -265,6 +321,14 @@ export function createOrcaDirectManager({
         }).catch(() => {});
       }
       onMutated?.();
+      settleDirectPresence({
+        presenceHub,
+        agentId: failedAgentId,
+        doc: saved?.data ?? failedDoc,
+      });
+      try {
+        onDirectSettled?.({ sessionId, agentId: failedAgentId, state: 'delivery_failed' });
+      } catch {}
     }
     return { ok: false, state: reason, errorMessage };
   }
@@ -441,6 +505,8 @@ export async function resumePendingDirectWaitsForProject({
   adapter,
   directManager = defaultOrcaDirectManager,
   onMutated = null,
+  presenceHub = null,
+  onDirectSettled = null,
   readOptionalDoc,
   readAllDeliveryReceipts,
   retryAtomicChanges,
@@ -481,6 +547,8 @@ export async function resumePendingDirectWaitsForProject({
       environment: receipt.environment ?? batch.dispatchOptions?.environment ?? null,
       adapter,
       onMutated,
+      presenceHub,
+      onDirectSettled,
       retryAtomicChanges,
       readOptionalDoc,
       syncCommentResolutions,
@@ -512,6 +580,8 @@ export function enqueueQueuedDirectDelivery({
   caller,
   adapter,
   onMutated = null,
+  presenceHub = null,
+  onDirectSettled = null,
   retryAtomicChanges,
   readOptionalDoc,
   syncCommentResolutions,
@@ -578,6 +648,8 @@ export function enqueueQueuedDirectDelivery({
           environment: routing.environment ?? null,
           adapter,
           onMutated,
+          presenceHub,
+          onDirectSettled,
           retryAtomicChanges,
           readOptionalDoc,
           syncCommentResolutions,
@@ -591,13 +663,18 @@ export function enqueueQueuedDirectDelivery({
       }
 
       const failMsg = sendRes?.message || '排队直发发送失败，修改已退回「待发送」';
-      await retryAtomicChanges({
+      let failedAgentId = null;
+      let failedDoc = null;
+      const savedFailed = await retryAtomicChanges({
         changesFile,
         projectId,
         mutator: current => {
+          failedAgentId = null;
+          failedDoc = null;
           const b = (current.batches ?? []).find(entry => entry.batchId === batchId);
           if (!b || b.status !== 'notified') return current;
-          return {
+          failedAgentId = b.agentId ?? null;
+          failedDoc = {
             ...current,
             items: (current.items ?? []).map(item => (
               item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, nowIso) : item
@@ -613,9 +690,20 @@ export function enqueueQueuedDirectDelivery({
                 }
               : entry)),
           };
+          return failedDoc;
         },
-      }).catch(() => {});
+      }).catch(() => null);
       onMutated?.();
+      if (failedAgentId) {
+        settleDirectPresence({
+          presenceHub,
+          agentId: failedAgentId,
+          doc: savedFailed?.data ?? failedDoc,
+        });
+        try {
+          onDirectSettled?.({ sessionId: routing.sessionId, agentId: failedAgentId, state: 'delivery_failed' });
+        } catch {}
+      }
     },
   });
 }

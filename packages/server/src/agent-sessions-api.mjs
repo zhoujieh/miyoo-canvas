@@ -162,6 +162,17 @@ export function createProjectAgentSessionsBridge({
     launchingTimers.set(sid, timer);
   }
 
+  function clearLaunching(sessionId) {
+    const sid = normalizeOrcaSessionId(sessionId);
+    if (!sid) return false;
+    const existed = launchingSessions.delete(sid);
+    clearLaunchingTimer(sid);
+    if (existed) {
+      broadcastAgents?.(snapshot());
+    }
+    return existed;
+  }
+
   function close() {
     for (const timer of launchingTimers.values()) {
       clearTimeout(timer);
@@ -239,11 +250,20 @@ export function createProjectAgentSessionsBridge({
           if (prevSerialized !== nextSerialized) changed = true;
         }
       }
+      let clearedLaunching = false;
+      for (const sid of [...launchingSessions.keys()]) {
+        const state = orcaMetaBySession.get(sid)?.state;
+        if ((state === 'done' || state === 'idle') && !directManager?.hasActiveForSession?.(sid)) {
+          if (clearLaunching(sid)) {
+            clearedLaunching = true;
+          }
+        }
+      }
       const titleRes = await agentRegistry.refreshSessionTitles({ force }).catch(() => ({ ok: false, changed: false }));
       if (changed || titleRes?.changed) {
         broadcastAgents?.(snapshot());
       }
-      return { ok: true, changed: Boolean(changed || titleRes?.changed) };
+      return { ok: true, changed: Boolean(changed || titleRes?.changed || clearedLaunching) };
     })();
     if (!force) {
       orcaRefreshInflight = run.finally(() => {
@@ -322,6 +342,7 @@ export function createProjectAgentSessionsBridge({
     listRoutingCandidates,
     broadcastAgents,
     markLaunching,
+    clearLaunching,
     assertWriteOrigin,
     readJsonBody,
     SessionApiError,
@@ -335,6 +356,7 @@ export function createProjectAgentSessionsBridge({
     refreshFromOrca,
     pruneOrphans,
     markLaunching,
+    clearLaunching,
     close,
     async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
       try {

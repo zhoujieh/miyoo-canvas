@@ -413,4 +413,39 @@ test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单�
   assert.equal(toolCapsule.get('justify-items'), 'end', '右侧工具栏胶囊内元素向右对齐并向左放大');
   const dockItem = blockFor(primitivesCss, '.canvas-controls .canvas-dock-item');
   assert.equal(dockItem.get('transform-origin'), 'right center', '放大原点应在右侧居中以向左展开');
+  assert.match(
+    primitivesCss,
+    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s*\{[^}]*opacity:\s*\.?48/,
+    '悬停某一个 Dock 入口时，其余入口应平滑暗下去一些'
+  );
+  assert.match(
+    primitivesCss,
+    /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\][\s\S]*canvas-tool-select/,
+    '工具栏按钮选中时应触发背景动效'
+  );
+  assert.match(
+    primitivesCss,
+    /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\]\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*canvas-tool-icon-select/,
+    '工具栏按钮选中时图标应触发微动效'
+  );
+  const toolbarSrc = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
+  const magMatch = toolbarSrc.match(/const dockMagnification = ([\d.]+);/);
+  const widthMagMatch = toolbarSrc.match(/const dockWidthMagnification = ([\d.]+);/);
+  assert.ok(magMatch && widthMagMatch, 'Dock 应分别定义图标放大倍率与背景宽度倍率');
+  assert.ok(Number(widthMagMatch[1]) < Number(magMatch[1]), 'hover 时背景宽度倍率应小于图标放大倍率');
+
+  const multiToolbar = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
+    layout: 'toolbar',
+    connected: true,
+    count: 9,
+    agents: [
+      { agentId: 'a1', agentType: 'antigravity', name: 'Antigravity', lastActiveAt: '2026-12-17T06:00:00Z' },
+      { agentId: 'a2', agentType: 'codex', name: 'Codex', lastActiveAt: '2026-12-17T07:00:00Z' },
+    ],
+  }));
+  const toolbarAvatars = [...multiToolbar.matchAll(/data-agent-avatar="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(toolbarAvatars, ['a2'], '工具栏入口只显示最近使用的单个 Agent 图标');
+  assert.match(multiToolbar, /data-count="9"/);
+  const sheetSrc = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.jsx'), 'utf8');
+  assert.match(sheetSrc, /const tooltipText = isToolbar \? '修改单'/, '工具栏入口 Tooltip 只显示功能名称「修改单」');
 });

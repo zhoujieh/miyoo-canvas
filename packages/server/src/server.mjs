@@ -355,11 +355,12 @@ export async function start(options = {}) {
   const projectsBySlug = new Map();
   const runtimes = new Map();
   const reconciledProjects = new Set();
-  const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null } = {}) => {
+  const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null, presenceHub = null } = {}) => {
     if (reconciledProjects.has(meta.projectDir)) return;
     reconciledProjects.add(meta.projectDir);
     await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
-    await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated }).catch(() => {});
+    const onDirectSettled = ({ sessionId } = {}) => sessionsBridge?.clearLaunching?.(sessionId);
+    await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated, presenceHub, onDirectSettled }).catch(() => {});
     const canvasDoc = descDir && sessionsBridge ? await readOptionalJson(path.join(descDir, 'canvas.json')) : null;
     if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
   };
@@ -544,7 +545,7 @@ export async function start(options = {}) {
     };
     runtimes.set(meta.slug, runtime);
     await events.sessionsBridge.reloadDoc().catch(() => {});
-    await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge });
+    await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge, presenceHub: events.presence });
     return runtime;
   };
 
@@ -744,6 +745,7 @@ export async function start(options = {}) {
         serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
+        onDirectSettled: ({ sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
         connectedAgents,
         presenceHub: rt.events.presence,
       });

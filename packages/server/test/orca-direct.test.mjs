@@ -15,6 +15,8 @@ import {
   verifyChangeItems,
 } from '../src/changes.mjs';
 import { applyExpiredUnackedUnlock } from '../src/changes-recovery.mjs';
+import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
+import { createAgentRegistry } from '../src/agents.mjs';
 import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
 import { createOrcaDirectManager } from '../src/orca-direct.mjs';
 import { createPresenceHub } from '../src/presence.mjs';
@@ -818,4 +820,191 @@ test('S9 / N1 / N5: unproven 标 notified_unconfirmed；fenced 清除 protocolSe
   const bLeak = sheetLeak.data.batches.find(b => b.batchId === nLeak.batchId);
   assert.doesNotMatch(bLeak.errorMessage, /Command failed:/);
   assert.equal(bLeak.errorMessage.includes(fakeSecretDir), false);
+});
+
+test('#129 #101 orca-direct 完结（replied / delivery_failed）瞬间清空 thinking/editing/queued 光效并清除 launching 占位', async t => {
+  const sess = 'orca_session_id:dddddddd-1111-4222-8333-444444444499';
+  const agentId = expectedOrcaAgentId(sess);
+  const env = await createRoutingEnv(t, {
+    canvas: {
+      groups: [{ id: 'grp-clean', title: '光效清理场景', kind: 'flow' }],
+      scenes: [{ id: 'clean-board', title: '光效画板', parent: 'grp-clean', source: { kind: 'placeholder' } }],
+    },
+  });
+  await upsertAgentSession({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    projectId: env.projectId,
+    session: { sessionId: sess, agentId, origin: 'canvas', provider: 'claude', label: '清理测试会话' },
+    bindGroupId: 'grp-clean',
+  });
+
+  const presenceHub = createPresenceHub();
+  t.after(() => presenceHub.close());
+  const broadcasts = [];
+  const agents = createAgentRegistry(() => {}, { expectedProjectId: env.projectId });
+  t.after(() => agents.close());
+  const directManager = createOrcaDirectManager({ waitTimeoutSec: 5, maxWaitRounds: 1 });
+  t.after(() => directManager.close());
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    projectId: env.projectId,
+    agentRegistry: agents,
+    hostAdapter: null,
+    directManager,
+    presenceHub,
+    broadcastAgents: snap => broadcasts.push(snap),
+  });
+  t.after(() => bridge.close());
+
+  await mutateChangeSheetDrafts({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId: env.projectId,
+      sceneId: 'clean-board',
+      route: '/',
+      selector: '.hero',
+      changes: [{ prop: 'color', before: '#000', after: '#f00', label: '改色' }],
+    },
+  });
+
+  // 1) 依次验证 thinking / editing / queued 在 replied 回调瞬间立即清空
+  for (const [idx, action] of ['thinking', 'editing', 'queued'].entries()) {
+    let releaseWait;
+    const waitGate = new Promise(resolve => { releaseWait = resolve; });
+    const adapter = createOrcaHostAdapter({
+      execFileImpl: async (_bin, args) => {
+        if (args[1] === 'show') return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ state: 'done' }] } }), stderr: '' };
+        if (args[1] === 'send') return { stdout: JSON.stringify({ ok: true, result: { requestId: `req-clean-${idx}`, status: 'accepted' } }), stderr: '' };
+        if (args[1] === 'wait') {
+          await waitGate;
+          return { stdout: JSON.stringify({ ok: true, result: { state: 'done', outcome: 'success' } }), stderr: '' };
+        }
+        if (args[1] === 'read') return { stdout: JSON.stringify({ ok: true, result: { entries: [{ role: 'assistant', text: '已改完' }] } }), stderr: '' };
+        return { stdout: '{}', stderr: '' };
+      },
+    });
+
+    if (idx > 0) {
+      const sheet = await loadChangeSheet({ projectDir: env.projectDir, profileDir: env.profileDir });
+      await mutateChangeSheetDrafts({
+        projectDir: env.projectDir,
+        profileDir: env.profileDir,
+        expectedEtag: sheet.etag,
+        body: {
+          op: 'upsertStyle',
+          projectId: env.projectId,
+          sceneId: 'clean-board',
+          route: '/',
+          selector: `.hero-${idx}`,
+          changes: [{ prop: 'color', before: '#000', after: `#00${idx}`, label: `改色-${idx}` }],
+        },
+      });
+    }
+
+    bridge.markLaunching(sess, { provider: 'claude', label: '清理测试会话', hasPrompt: true, expiresAt: Date.now() + 45_000 });
+    assert.equal(bridge.snapshot().agents.find(a => a.agentId === agentId)?.launching, true);
+
+    const settledEvents = [];
+    const notifyRes = await notifyChanges({
+      projectDir: env.projectDir,
+      profileDir: env.profileDir,
+      body: { projectId: env.projectId },
+      hostAdapter: adapter,
+      directManager,
+      presenceHub,
+      onDirectSettled: info => {
+        settledEvents.push(info);
+        bridge.clearLaunching(info.sessionId);
+      },
+    });
+    assert.equal(notifyRes.ok, true);
+
+    presenceHub.upsert({
+      agentId,
+      name: '清理测试会话',
+      boardId: 'clean-board',
+      batchId: notifyRes.batchId,
+      action,
+      ttlMs: 30_000,
+    });
+    assert.equal(presenceHub.snapshot().agents.length, 1);
+
+    releaseWait();
+    await directManager.waitForIdle();
+
+    assert.deepEqual(presenceHub.snapshot().agents, [], `${action} 光效应在 replied 回调瞬间立即清空`);
+    assert.equal(settledEvents.length, 1);
+    assert.equal(settledEvents[0].state, 'replied');
+    assert.equal(bridge.snapshot().agents.find(a => a.agentId === agentId)?.launching ?? false, false, 'clearLaunching 应立即清除 launching:true');
+  }
+
+  // 2) delivery_failed（refused）同样立即清空 presence 与 launching
+  const sheetBeforeFail = await loadChangeSheet({ projectDir: env.projectDir, profileDir: env.profileDir });
+  await mutateChangeSheetDrafts({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    expectedEtag: sheetBeforeFail.etag,
+    body: {
+      op: 'upsertStyle',
+      projectId: env.projectId,
+      sceneId: 'clean-board',
+      route: '/',
+      selector: '.hero-fail',
+      changes: [{ prop: 'color', before: '#111', after: '#222', label: '失败回退' }],
+    },
+  });
+
+  let releaseFailWait;
+  const failWaitGate = new Promise(resolve => { releaseFailWait = resolve; });
+  const failAdapter = createOrcaHostAdapter({
+    execFileImpl: async (_bin, args) => {
+      if (args[1] === 'show') return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ state: 'done' }] } }), stderr: '' };
+      if (args[1] === 'send') return { stdout: JSON.stringify({ ok: true, result: { requestId: 'req-clean-fail', status: 'accepted' } }), stderr: '' };
+      if (args[1] === 'wait') {
+        await failWaitGate;
+        return { stdout: JSON.stringify({ ok: true, result: { state: 'refused' } }), stderr: '' };
+      }
+      return { stdout: '{}', stderr: '' };
+    },
+  });
+
+  bridge.markLaunching(sess, { provider: 'claude', label: '清理测试会话', hasPrompt: true, expiresAt: Date.now() + 45_000 });
+  const failSettled = [];
+  const failNotify = await notifyChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    body: { projectId: env.projectId },
+    hostAdapter: failAdapter,
+    directManager,
+    presenceHub,
+    onDirectSettled: info => {
+      failSettled.push(info);
+      bridge.clearLaunching(info.sessionId);
+    },
+  });
+  assert.equal(failNotify.ok, true);
+
+  presenceHub.upsert({
+    agentId,
+    name: '清理测试会话',
+    boardId: 'clean-board',
+    action: 'thinking',
+    label: '启动中',
+    ttlMs: 30_000,
+  });
+  assert.equal(presenceHub.snapshot().agents.length, 1);
+
+  releaseFailWait();
+  await directManager.waitForIdle();
+
+  assert.deepEqual(presenceHub.snapshot().agents, [], 'delivery_failed 回调瞬间应立即清空 presence');
+  assert.equal(failSettled.length, 1);
+  assert.equal(failSettled[0].state, 'delivery_failed');
+  assert.equal(bridge.snapshot().agents.find(a => a.agentId === agentId)?.launching ?? false, false);
+  assert.ok(broadcasts.length >= 1);
 });
