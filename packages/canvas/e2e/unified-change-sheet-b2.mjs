@@ -664,7 +664,7 @@ try {
     await b.insert('在按钮文字后显示件数');
     await b.key('Enter', 4);
     await b.wait(inlineBubble);
-    await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '胶囊应更新为 1 项修改');
+    await waitFor(async () => (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() === '1', '工具栏入口应更新为 1 项修改');
     await b.key('Escape');
     await stable();
 
@@ -675,10 +675,10 @@ try {
     await clickChildInFrame('cart', '#buy-btn');
     await b.wait('#canvas-inspector [data-testid="selected-element"]');
     await editStyleNumericInput('外观', '圆角', '8');
-    await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '胶囊应更新为 2 项修改');
+    await waitFor(async () => (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() === '2', '工具栏入口应更新为 2 项修改');
     await editStyleNumericInput('外观', '圆角', '12');
     await delay(150);
-    assert.ok((await b.text(triggerPill))?.includes('2 项修改'), '连续改同一属性仍只计 1 项');
+    assert.equal((await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim(), '2', '连续改同一属性仍只计 1 项');
 
     // 4. 检验浅色桌面与 overlays === false 行为 + 深色桌面截图
     await b.focus(plane);
@@ -844,7 +844,7 @@ try {
     await clickChildInFrame('cart', '#cart-title');
     await b.wait('#canvas-inspector [data-testid="selected-element"]');
     await editStyleNumericInput('排版', '字号', '24');
-    await waitFor(async () => (await b.text(triggerPill))?.includes('3 项修改'), '新增未送出草稿后胶囊变为 3 项修改');
+    await waitFor(async () => (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() === '3', '新增未送出草稿后工具栏入口变为 3 项修改');
     await b.focus(plane);
     await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
@@ -946,10 +946,10 @@ try {
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
     assert.ok(await b.query(`${commentRow}[data-unified-state="processing"]`), '点击前仍为部分完成的旧视图');
-    assert.ok((await b.text(triggerPill))?.includes('3 项修改'));
+    assert.equal((await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim(), '3');
     await clickButtonByText('标记已完结', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
     try {
-      await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
+      await waitFor(async () => (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() === '2', '验收 1 项后剩余计数 3 -> 2');
     } finally {
       events.release();
       const disk = JSON.parse(await readFile(path.join(canvasDir, 'changes.json'), 'utf8'));
@@ -1162,7 +1162,7 @@ try {
     }), '显示上游最新字号');
     console.log('实测 部分完成刷新、双客户端 409、重复补评、刷新保留和原属性单项返修通过');
     await clickButtonByText('标记已完结', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
-    await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
+    await waitFor(async () => (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() === '1', '逐项验证 2 -> 1');
     await clickButtonByText('标记已完结', '[data-change-item-id^="comment:"]');
     await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history'
       && (await b.text(triggerPill))?.trim() === ''
@@ -1226,9 +1226,9 @@ try {
       const comment = '[data-change-item-id^="comment:"]';
       const count = async expected => {
         await waitFor(async () => {
-          const text = (await b.text(triggerPill))?.trim() ?? '';
+          const text = (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim() ?? '';
           const mode = await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill);
-          return expected ? text === expected + ' 项修改' : text === '' && mode !== 'changes';
+          return expected ? text === String(expected) : text === '' && mode !== 'changes';
         }, '待办数 ' + expected);
         await stable();
         const info = await b.evaluate(() => {
@@ -1237,7 +1237,7 @@ try {
             const range = new Range();
             range.selectNodeContents(node);
             const r = range.getBoundingClientRect();
-            const outer = node.parentElement.getBoundingClientRect();
+            const outer = (node.closest('.change-sheet-trigger') ?? node.parentElement).getBoundingClientRect();
             const lines = new Set([...range.getClientRects()].map(line => Math.round(line.top)));
             result.push([node.textContent, node.checkVisibility({ opacityProperty: true }) && lines.size === 1 &&
               r.left >= outer.left && r.right <= outer.right && r.left >= 0 && r.right <= innerWidth &&
@@ -1245,7 +1245,7 @@ try {
           }
           return result;
         });
-        assert.deepEqual(info, expected ? [[expected + ' 项修改', true]] : []);
+        assert.deepEqual(info, expected ? [[String(expected), true]] : []);
         console.log(name, JSON.stringify(info));
       };
       const assertTarget = async () => {

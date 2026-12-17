@@ -334,7 +334,7 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
         assert.equal(await b.evaluate(sel => document.querySelector(sel).value, reply), '');
       }
       assert.ok(await b.evaluate(sel => document.querySelector(sel) === window.shell, surface), '同一外框');
-      assert.equal(await b.text('[data-testid="change-sheet-trigger"]'), (i + 1) + ' 项修改');
+      assert.equal(await b.text('[data-testid="change-sheet-trigger"] .change-sheet-trigger-count'), String(i + 1));
       const readContent = () => b.evaluate(sel => [...document.querySelectorAll(sel + ' .canvas-annotation-message, ' +
         sel + ' .canvas-inline-card-meta, ' + sel + ' .annotation-attachment')].map(el => el.textContent), panel);
       const full = await readContent();

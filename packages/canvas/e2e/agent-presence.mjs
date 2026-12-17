@@ -20,7 +20,7 @@ const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4]
 const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette[5], boardId: local.boardId, sceneId: local.sceneId };
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
-const pill = agent => '[data-slot="status-left"] [data-testid="change-sheet-trigger"] [data-agent-avatar="' + agent.agentId + '"]';
+const pill = agent => '.canvas-controls [data-testid="change-sheet-trigger"] [data-agent-avatar="' + agent.agentId + '"]';
 const sheetAgent = agent => '#unified-change-sheet-popover [data-agent-target="' + agent.agentId + '"]';
 const triggerPill = '[data-testid="change-sheet-trigger"]';
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
@@ -51,7 +51,7 @@ try {
       ]);
       await delay(65);
     }
-    const status = '[data-slot="status-left"] [data-testid="change-sheet-trigger"] [data-agent-avatar-stack]';
+    const status = '.canvas-controls [data-testid="change-sheet-trigger"] [data-agent-avatar-stack]';
     for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
     assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-avatar]').length, status), 3);
     const toRgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')';
@@ -85,7 +85,7 @@ try {
         agentCount: conn.getAttribute('data-agent-count'),
         compact: conn.getAttribute('data-compact-agents'),
         ariaLabel: conn.getAttribute('aria-label'),
-        connHeight: Math.round(connRect.height),
+        connWidth: Math.round(connRect.width),
         hasSrOnly: Boolean(conn.querySelector('.ui-sr-only')),
         hasDivider: Boolean(conn.querySelector('.agent-avatar-divider')),
         remoteBrand: remoteBtn.getAttribute('data-agent-brand'),
@@ -100,7 +100,7 @@ try {
     assert.equal(compactDesktop.compact, null);
     assert.match(compactDesktop.ariaLabel, /Codex/);
     assert.match(compactDesktop.ariaLabel, /Claude/);
-    assert.equal(compactDesktop.connHeight, 28);
+    assert.equal(compactDesktop.connWidth, 32);
     assert.equal(compactDesktop.hasSrOnly, false);
     assert.equal(compactDesktop.hasDivider, false);
     assert.equal(compactDesktop.remoteBrand, 'fallback');
@@ -113,24 +113,24 @@ try {
     assert.notEqual(compactDesktop.brandAvatars[0].btnBg, expectedColors[0]);
     assert.notEqual(compactDesktop.brandAvatars[1].btnBg, expectedColors[1]);
 
-    // 390px 窄屏下，左下角纯头像胶囊保持 28px 高且不折行
+    // 390px 窄屏下，右侧工具栏内头像栈保持 32px 宽且纵向对齐不越界
     await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await waitFor(async () => (await b.evaluate(() => innerWidth)) === 390, '切换 390px 窄屏');
     const narrowLayout = await b.evaluate(() => {
-      const conn = document.querySelector('.workspace-connection');
+      const conn = document.querySelector('.canvas-controls .change-sheet-trigger');
       const rect = conn.getBoundingClientRect();
       const buttons = [...conn.querySelectorAll('.agent-avatar-button')].map(btn => btn.getBoundingClientRect());
       return {
-        height: Math.round(rect.height),
+        width: Math.round(rect.width),
         left: rect.left,
         right: rect.right,
         innerWidth,
-        singleLine: buttons.length === 3 && buttons.every(box => Math.abs(box.top - buttons[0].top) <= 2),
+        singleColumn: buttons.length === 3 && buttons.every(box => Math.abs(box.left - buttons[0].left) <= 2),
       };
     });
-    assert.equal(narrowLayout.height, 28);
+    assert.equal(narrowLayout.width, 32);
     assert.ok(narrowLayout.left >= 0 && narrowLayout.right <= narrowLayout.innerWidth, JSON.stringify(narrowLayout));
-    assert.equal(narrowLayout.singleLine, true, JSON.stringify(narrowLayout));
+    assert.equal(narrowLayout.singleColumn, true, JSON.stringify(narrowLayout));
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => (await b.evaluate(() => innerWidth)) === 1520, '恢复桌面视口');
     await waitFor(() => b.query(board(local) + '[data-agent-working]'), board(local) + '[data-agent-working]', 8000);
@@ -201,12 +201,13 @@ try {
     await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
       .find(item => item.textContent.includes('需求文档'))?.click());
     await b.wait('#workspace-panel-canvas[inert]');
+    await b.click('#workspace-tab-canvas');
+    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
     await b.click(triggerPill);
-    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '点击合体胶囊从扩展标签切回画布');
     await b.wait('#unified-change-sheet-popover [data-agent-status-pill]');
     assert.equal(await b.evaluate(() => document.querySelectorAll('#unified-change-sheet-popover [data-agent-target]').length), 3);
     await b.click(triggerPill);
-    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击合体胶囊收起修改单');
+    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击工具栏入口收起修改单');
 
     await b.evaluate(() => {
       [...document.querySelectorAll('button.scene-nav-item')].find(item => item.textContent.trim() === '异常与补充状态')?.click();
@@ -263,11 +264,11 @@ try {
         const ringPad = 2.5;
         const dotHalo = 1.25;
         return {
-          connHeight: Math.round(connRect.height),
+          connWidth: Math.round(connRect.width),
           avatarCount: avatars.length,
           avatarWidths: avatars.map(el => Math.round(el.getBoundingClientRect().width)),
           avatarBgs: avatars.map(el => getComputedStyle(el).backgroundColor),
-          overlap: Math.round(avatars[0].getBoundingClientRect().right - avatars[1].getBoundingClientRect().left),
+          overlap: Math.round(avatars[0].getBoundingClientRect().bottom - avatars[1].getBoundingClientRect().top),
           ringInside: (workingRect.top - ringPad) >= connRect.top
             && (workingRect.bottom + ringPad) <= connRect.bottom
             && (workingRect.left - ringPad) >= connRect.left
@@ -279,7 +280,7 @@ try {
           ariaLabel: conn.getAttribute('aria-label'),
         };
       }, triggerPill);
-      assert.equal(layoutCheck.connHeight, 28, theme);
+      assert.equal(layoutCheck.connWidth, 32, theme);
       assert.equal(layoutCheck.avatarCount, 3, theme);
       assert.deepEqual(layoutCheck.avatarWidths, [20, 20, 20], theme);
       assert.equal(new Set(layoutCheck.avatarBgs).size, 1, theme);
@@ -314,8 +315,8 @@ try {
       agentCount: '0',
       singleIcon: 'true',
       mode: 'idle',
-      width: 28,
-      height: 28,
+      width: 32,
+      height: 32,
       hasPlaceholder: true,
       hasLabel: false,
       text: '',

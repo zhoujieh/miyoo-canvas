@@ -35,12 +35,23 @@ function ModeTool({ label, shortcut, ariaKeyShortcuts = shortcut, selected, icon
   </ShortcutTooltip>;
 }
 
-export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, spacePanning = false, mobile, overlays = true, onToggleOverlays }) {
+export function CanvasToolbar({
+  onZoomCommand,
+  onFocus,
+  mode,
+  onMode,
+  spacePanning = false,
+  mobile,
+  overlays = true,
+  onToggleOverlays,
+  changeSheetTrigger = null,
+}) {
   const overlaysLabel = mobile
     ? (overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡')
     : (overlays ? '隐藏侧栏和画布辅助内容' : '显示侧栏和画布辅助内容');
-  return <section className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具">
-    <ToolCapsule groups={[{ id: 'mode', label: '模式', actions: <>
+  const groups = [
+    ...(changeSheetTrigger ? [{ id: 'changes', label: '修改单与 Agent', actions: changeSheetTrigger }] : []),
+    { id: 'mode', label: '模式', actions: <>
       <ModeTool label="预览 / 抓手" shortcut="␣" ariaKeyShortcuts="Space" selected={Boolean(spacePanning)}
         icon="Hand" pathAnimate onClick={() => onMode('preview')} />
       <ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
@@ -50,7 +61,8 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, spacePanni
       <ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus" pathAnimate
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} />
-    </> }, { id: 'view', label: '视图', actions: <>
+    </> },
+    { id: 'view', label: '视图', actions: <>
       <ShortcutTooltip label="显示全部" shortcut={['⌘', '0']} placement="start">
         <ToolButton label="显示全部" aria-keyshortcuts="Meta+0" icon="Scan" pathAnimate
           onClick={() => onZoomCommand('zoom-fit')} />
@@ -65,6 +77,9 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, spacePanni
             if (document.activeElement?.matches('textarea, input, [contenteditable="true"]')) event.preventDefault();
           }} onClick={onToggleOverlays} />
       </ShortcutTooltip>
-    </> }]} />
+    </> },
+  ];
+  return <section className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具">
+    <ToolCapsule groups={groups} />
   </section>;
 }

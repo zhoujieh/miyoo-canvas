@@ -365,3 +365,40 @@ test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与
   assert.equal(avatar.get('max-block-size'), 'none');
   assert.equal(avatar.get('flex'), 'none');
 });
+
+test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单与悬停层朝左侧展开', async () => {
+  const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
+  const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
+  const trigger = React.createElement(ChangeSheetTriggerPill, {
+    layout: 'toolbar',
+    connected: true,
+    count: 3,
+    agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', working: false }],
+  });
+  const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+    onZoomCommand: () => {},
+    onFocus: () => {},
+    mode: 'preview',
+    spacePanning: false,
+    onMode: () => {},
+    mobile: false,
+    overlays: true,
+    onToggleOverlays: () => {},
+    changeSheetTrigger: trigger,
+  }));
+  const groups = [...markup.matchAll(/<div role="group" aria-label="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(groups, ['修改单与 Agent', '模式', '视图']);
+  assert.match(markup, /data-testid="change-sheet-trigger"[^>]*data-layout="toolbar"/);
+  assert.match(markup, /<span class="change-sheet-trigger-count">3<\/span>/);
+  const disconnectedToolbar = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
+    layout: 'toolbar',
+    connected: false,
+    count: 0,
+  }));
+  assert.match(disconnectedToolbar, /data-connected="false"/);
+  assert.doesNotMatch(disconnectedToolbar, /workspace-connection-label/);
+  const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
+  const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
+  assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);
+  assert.equal(popoverLayer.get('left'), undefined);
+});

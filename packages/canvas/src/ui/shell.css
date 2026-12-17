@@ -662,6 +662,18 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: var(--elevation-float);
   transform: none;
 }
+.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
+  box-shadow: none;
+}
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .change-sheet-trigger-count {
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface));
+}
 .workspace-toast-action.ui-button {
   color: var(--colors-inspect);
 }

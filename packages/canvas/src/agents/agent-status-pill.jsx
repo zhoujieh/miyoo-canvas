@@ -272,6 +272,7 @@ export function AgentHoverTrigger({
   agents = [],
   disabled = false,
   sheetOpen = false,
+  placement = 'above-start',
   createSlot = null,
   children,
 }) {
@@ -334,8 +335,8 @@ export function AgentHoverTrigger({
       onMouseLeave={handleMouseLeave}
       onClickCapture={() => { clearLeaveTimer(); setHoverOpen(false); }}>
       {children}
-      <Presence show={canShow && hoverOpen} motion="menu-above-start"
-        className="agent-avatar-popover agent-hover-popover"
+      <Presence show={canShow && hoverOpen} motion={placement === 'start' ? 'menu-start' : 'menu-above-start'}
+        className={`agent-avatar-popover agent-hover-popover${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
         role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
         <div className="agent-avatar-popover-list agent-hover-popover-list">
           {labeledAgents.map(agent => (

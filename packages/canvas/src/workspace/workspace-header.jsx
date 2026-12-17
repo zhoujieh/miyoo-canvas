@@ -30,9 +30,9 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
   return <>
     <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
       <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
-        className="workspace-scene-trigger" morph={narrow ? 'drawer' : undefined}
+        className="workspace-scene-trigger" morph="drawer"
         pathAnimate animateState={Boolean(scenesOpen)}
-        icon={narrow && scenesOpen ? 'X' : 'Menu'} onClick={onToggleScenes}
+        icon={scenesOpen ? 'X' : 'Menu'} onClick={onToggleScenes}
         aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
       <h1 className="workspace-title" title={title}>{title}</h1>

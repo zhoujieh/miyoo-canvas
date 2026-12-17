@@ -293,7 +293,7 @@ html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-xs) var(--spacing-xs);
   max-inline-size: calc(30% - var(--workspace-gutter));
 }
 .workspace-title {

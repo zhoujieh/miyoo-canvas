@@ -27,16 +27,18 @@ export function ConnectionStatus({ connected, hasAgents = false, agents = null }
   </Pill>;
 }
 
-export function StatusBar({ connected, hasAgents = false, registry, controlsRef, agents, message, changeSheetTrigger = null }) {
+export function StatusBar({ connected, hasAgents = false, registry, controlsRef, agents, message, changeSheetTrigger = null, showConnectionStatus = true }) {
   const toast = typeof message === 'string'
     ? (message ? { text: message } : null)
     : (message?.text ? message : null);
 
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
-      <HStack align="center" gap={0.5}>
-        {changeSheetTrigger ?? <ConnectionStatus connected={connected} hasAgents={hasAgents} agents={agents} />}
-      </HStack>
+      {(changeSheetTrigger || showConnectionStatus) && (
+        <HStack align="center" gap={0.5}>
+          {changeSheetTrigger ?? <ConnectionStatus connected={connected} hasAgents={hasAgents} agents={agents} />}
+        </HStack>
+      )}
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry} />
     <WorkspaceSlot name="status-right" registry={registry}>

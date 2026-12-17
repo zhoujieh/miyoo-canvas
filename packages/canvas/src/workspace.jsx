@@ -549,7 +549,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             sections={globalSettingsSections}
             placement="below" alignment="end" />
         </div>} />
-      <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
+      <WorkspaceTabs registry={TabRegistry} tabs={tabs} hidden />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
         <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
@@ -570,10 +570,32 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             directTargetAgent={commentTargetAgent} directNeedsAgentPick={commentNeedsAgentPick} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
+            onRefreshAll={refreshData}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
-            cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
+            cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
+            changeSheetTrigger={<ChangeSheetTriggerPill
+              layout="toolbar"
+              connected={connected}
+              agents={mergedAgents}
+              count={changeSheet.summary.remaining}
+              open={canvasActive && changeSheet.open}
+              loadError={Boolean(changeSheet.loadError)}
+              hasHistory={hasHistory}
+              onToggle={() => {
+                if (!canvasActive) {
+                  tabs.activate(canvasTabId);
+                  changeSheet.setOpen(true);
+                  if (mergedAgents.length === 0) setConnectGuideOpen(true);
+                  return;
+                }
+                if (!changeSheet.open && mergedAgents.length === 0) {
+                  setConnectGuideOpen(true);
+                }
+                changeSheet.toggleOpen();
+              }}
+            />} />
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
           data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (floating && floatingHidden)}>
@@ -600,26 +622,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       </Drawer>}
     </main>
     <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={statusToast}
-      changeSheetTrigger={<ChangeSheetTriggerPill
-        connected={connected}
-        agents={mergedAgents}
-        count={changeSheet.summary.remaining}
-        open={canvasActive && changeSheet.open}
-        loadError={Boolean(changeSheet.loadError)}
-        hasHistory={hasHistory}
-        onToggle={() => {
-          if (!canvasActive) {
-            tabs.activate(canvasTabId);
-            changeSheet.setOpen(true);
-            if (mergedAgents.length === 0) setConnectGuideOpen(true);
-            return;
-          }
-          if (!changeSheet.open && mergedAgents.length === 0) {
-            setConnectGuideOpen(true);
-          }
-          changeSheet.toggleOpen();
-        }}
-      />} />
+      showConnectionStatus={false} />
     <Presence show={canvasActive && changeSheet.open} motion="sheet" className="change-sheet-popover-layer">
       <UnifiedChangeSheet
         styles={styles} review={review} narrow={drawerLayout}

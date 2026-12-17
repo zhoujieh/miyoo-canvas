@@ -37,81 +37,54 @@ function decodeDisplayRoute(route) {
   }
 }
 
-/**
- * 左下角合体状态胶囊按钮（固定 28px 高）：
- * - 服务断开（connected=false）：[ ●红点 服务连接中断 ]
- * - 已连接 + 有修改：[ 品牌头像(组)  N 项修改 ]
- * - 已连接 + 0 修改：[ 品牌头像(组) ]（单 Agent 为 28×28 正圆）
- * - 未连接 + 有修改：[ 虚线占位圆  N 项修改 ]
- * - 未连接 + 0 修改：[ 虚线占位圆 ]（28×28 正圆）
- */
+/** 修改单与 Agent 状态入口按钮：toolbar 模式为右侧工具栏首分组 32px 按钮，pill 模式为 28px 胶囊。 */
 export function ChangeSheetTriggerPill({
-  connected = true,
-  agents = [],
-  count = 0,
-  open = false,
-  loadError = false,
-  hasHistory = false,
-  onToggle,
+  connected = true, agents = [], count = 0, open = false, loadError = false, hasHistory = false, layout = 'pill', onToggle,
 }) {
   const isConnected = Boolean(connected);
+  const isToolbar = layout === 'toolbar';
   const hasChanges = count > 0;
   const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
   const agentCount = labeledAgents.length;
   const agentSummary = useMemo(() => formatAgentsSummary(agents), [agents]);
   const iconOnly = isConnected && !hasChanges;
   const singleIcon = iconOnly && agentCount <= 1;
-  const mode = !isConnected
-    ? 'disconnected'
-    : hasChanges
-      ? 'changes'
-      : agentCount > 0
-        ? 'connected'
-        : loadError
-          ? 'error'
-          : hasHistory
-            ? 'history'
-            : 'idle';
-  const tooltipText = !isConnected
-    ? '服务连接中断'
-    : agentCount > 0
-      ? agentSummary
-      : '未连接 Agent · 点击查看连接方式';
-  const ariaLabel = !isConnected
-    ? '服务连接中断'
-    : agentCount > 0
-      ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
+  const mode = !isConnected ? 'disconnected' : hasChanges ? 'changes' : agentCount > 0 ? 'connected'
+    : loadError ? 'error' : hasHistory ? 'history' : 'idle';
+  const tooltipText = !isConnected ? '服务连接中断' : agentCount > 0 ? agentSummary
+    : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
+  const ariaLabel = !isConnected ? '服务连接中断'
+    : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
       : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
+  const placeholder = <span className="agent-placeholder-circle" aria-hidden="true"><AgentPlaceholderGlyph size={22} /></span>;
 
   const pill = <Pill as="button" type="button"
-      className="workspace-pill workspace-connection change-sheet-trigger"
-      data-testid="change-sheet-trigger"
-      data-connected={isConnected ? 'true' : 'false'}
-      data-agent-count={agentCount}
-      data-count={count}
-      data-has-count={hasChanges ? 'true' : undefined}
-      data-icon-only={iconOnly ? 'true' : undefined}
-      data-single-icon={singleIcon ? 'true' : undefined}
-      data-mode={mode} aria-label={ariaLabel} aria-expanded={open} aria-controls="unified-change-sheet-popover" onClick={onToggle}>
-      {!isConnected ? (
-        <span className="workspace-connection-label">服务连接中断</span>
-      ) : (
-        <span className="change-sheet-trigger-content">
-          {agentCount > 0 ? (
-            <AgentAvatarStack agents={agents} interactive={false} />
-          ) : (
-            <span className="agent-placeholder-circle" aria-hidden="true">
-              <AgentPlaceholderGlyph size={22} />
-            </span>
-          )}
-          {hasChanges && <span className="change-sheet-trigger-count">{count} 项修改</span>}
-        </span>
-      )}
-    </Pill>;
+    className={isToolbar ? 'workspace-connection change-sheet-trigger' : 'workspace-pill workspace-connection change-sheet-trigger'}
+    data-testid="change-sheet-trigger" data-layout={isToolbar ? 'toolbar' : undefined}
+    data-connected={isConnected ? 'true' : 'false'} data-agent-count={agentCount} data-count={count}
+    data-has-count={hasChanges ? 'true' : undefined} data-icon-only={iconOnly ? 'true' : undefined}
+    data-single-icon={singleIcon ? 'true' : undefined} data-mode={mode}
+    aria-label={ariaLabel} aria-expanded={open} aria-controls="unified-change-sheet-popover" onClick={onToggle}>
+    {!isConnected ? (
+      isToolbar ? <span className="change-sheet-trigger-content">{placeholder}</span>
+        : <span className="workspace-connection-label">服务连接中断</span>
+    ) : (
+      <span className="change-sheet-trigger-content">
+        {agentCount > 0 ? <AgentAvatarStack agents={agents} interactive={false} /> : placeholder}
+        {hasChanges && (
+          <span className="change-sheet-trigger-count">
+            {isToolbar ? (count > 99 ? '99+' : count) : `${count} 项修改`}
+          </span>
+        )}
+      </span>
+    )}
+  </Pill>;
   if (isConnected && agentCount > 0) {
-    return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}>{pill}</AgentHoverTrigger>;
+    return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}
+      placement={isToolbar ? 'start' : 'above-start'}>{pill}</AgentHoverTrigger>;
   }
-  return <Tooltip placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false} content={tooltipText}>{pill}</Tooltip>;
+  return <Tooltip placement={isToolbar ? 'start' : 'above'} alignment={isToolbar ? 'center' : 'start'}
+    focusTrigger="always" hasHoverIndication={false} content={tooltipText}>{pill}</Tooltip>;
 }
 
 /**
@@ -627,7 +600,7 @@ export function UnifiedChangeSheet({
   return <>
     <PanelShell ref={panelRef} id="unified-change-sheet-popover" className="change-sheet-popover"
       bodyClassName="change-sheet-panel-body"
-      data-viewport-edge={narrow ? undefined : 'left'}
+      data-viewport-edge={narrow ? undefined : 'right'}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
       header={mergedHeader}>
       {/* 可折叠连接指引与状态反馈（收起时不占高度） */}

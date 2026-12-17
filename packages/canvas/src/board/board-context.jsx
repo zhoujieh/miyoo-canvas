@@ -14,7 +14,7 @@ const subscribePreferences = listener => (preferencesStore ? preferencesStore.su
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
 
-export function BoardContext({ area, onFocusBoard, guides, bridges, sources, children }) {
+export function BoardContext({ area, onFocusBoard, onRefreshAll, guides, bridges, sources, children }) {
   const [menu, setMenu] = useState(null);
   const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
   useBridgeUpdates(bridges);
@@ -23,7 +23,7 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, sources, chi
     const context = event => {
       if (event.defaultPrevented) return;
       const kind = contextKind(event.target);
-      if (kind === 'native') {
+      if (event.shiftKey || kind === 'native') {
         event.stopPropagation();
         return;
       }
@@ -89,8 +89,23 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, sources, chi
       onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
     },
   );
-  const canvasBgItem = !menu?.boardId && !menu?.guideId ? [{
+  const reloadAll = () => {
+    const boardIds = new Set([...(sources?.keys?.() ?? [])]);
+    for (const [id, targetFrame] of bridges.entries()) {
+      boardIds.add(id);
+      if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+      else targetFrame?.reload?.();
+    }
+    for (const id of boardIds) bridges.invalidateSnapshots?.(id);
+    onRefreshAll?.();
+  };
+  const canvasItems = !menu?.boardId && !menu?.guideId ? [{
     type: 'divider',
+  }, {
+    id: 'canvas-refresh-all',
+    label: '全局刷新',
+    icon: 'RefreshCw',
+    onClick: reloadAll,
   }, {
     id: 'canvas-background',
     label: '画布背景',
@@ -103,7 +118,7 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, sources, chi
       onClick: () => preferencesStore?.setCanvasBg(preset.id),
     })),
   }] : [];
-  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasBgItem].map(item =>
+  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasItems].map(item =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
     items={items}>{children}</ContextMenu>;

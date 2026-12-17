@@ -113,7 +113,8 @@ function focusTab(id) {
   });
 }
 
-export function WorkspaceTabs({ registry, tabs }) {
+export function WorkspaceTabs({ registry, tabs, hidden = false }) {
+  if (hidden) return null;
   const activeTab = tabs.tabs.find(tab => tab.id === tabs.active);
   function close(id) {
     const next = closeWorkspaceTab(tabs, id);
@@ -133,7 +134,7 @@ export function WorkspaceTabs({ registry, tabs }) {
     }
   }
 
-  return <div className="workspace-tabs workspace-pill" data-viewport-edge="top">
+  return <div className="workspace-tabs workspace-pill" data-viewport-edge="top" hidden={hidden}>
     <div role="tablist" aria-label="工作区标签页" className="workspace-tab-list">
       {tabs.tabs.map((tab, index) => {
         const active = tab === activeTab;

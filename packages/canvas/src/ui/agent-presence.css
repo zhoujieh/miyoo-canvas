@@ -441,10 +441,20 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   display: inline-flex;
   align-items: center;
 }
+.canvas-controls .agent-hover-trigger {
+  inline-size: 100%;
+  justify-content: center;
+}
 .agent-hover-popover {
   min-inline-size: 220px;
   max-inline-size: 300px;
   z-index: 40;
+}
+.agent-hover-popover--start {
+  left: auto;
+  right: calc(100% + var(--spacing-2));
+  top: 0;
+  bottom: auto;
 }
 .agent-hover-popover-list {
   max-block-size: 236px;

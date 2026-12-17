@@ -55,24 +55,84 @@
   font-variant-numeric: tabular-nums;
 }
 
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
+  position: relative;
+  inline-size: var(--tool-button-size);
+  min-inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  min-block-size: var(--tool-button-size);
+  padding: 0;
+  gap: 0;
+  background-color: transparent;
+  overflow: visible;
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][data-agent-count]:not([data-agent-count="0"]):not([data-agent-count="1"]) {
+  block-size: auto;
+  padding-block: 5px;
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .agent-avatar-stack {
+  flex-direction: column;
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .agent-avatar-stack > :not(:first-child) {
+  margin-inline-start: 0;
+  margin-block-start: -6px;
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
+  background-color: var(--fill-hover);
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] {
+  background-color: var(--fill-selected);
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][data-connected="false"]::before {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  inline-size: 6px;
+  block-size: 6px;
+}
+
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .change-sheet-trigger-count {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  min-inline-size: 15px;
+  block-size: 15px;
+  padding-inline: var(--spacing-xs);
+  background: var(--colors-primary);
+  color: var(--colors-on-primary);
+  font: var(--typography-caption);
+  font-size: 10px;
+  line-height: 1;
+  justify-content: center;
+  pointer-events: none;
+}
+
 .change-sheet-popover-layer {
   position: fixed;
-  left: var(--workspace-gutter, 16px);
-  bottom: calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  inset-block: calc(var(--workspace-gutter, 16px) + 40px) calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--workspace-dock-width, 0px) + var(--spacing-sm, 8px));
   z-index: 22;
   pointer-events: none;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
 }
 
 .change-sheet-popover {
   position: fixed;
-  left: var(--workspace-gutter, 16px);
-  bottom: calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--workspace-dock-width, 0px) + var(--spacing-sm, 8px));
+  top: 50%;
+  translate: 0 -50%;
   z-index: 22;
   pointer-events: auto;
   box-sizing: border-box;
-  width: min(340px, calc(100vw - 24px));
+  width: min(340px, calc(100vw - var(--workspace-toolbar-width, 40px) - 2 * var(--workspace-gutter, 16px) - var(--spacing-sm, 8px)));
   max-height: min(520px, calc(100dvh - 112px));
   display: flex;
   flex-direction: column;
@@ -81,20 +141,23 @@
 
 .change-sheet-popover-layer > .change-sheet-popover {
   position: static;
+  top: auto;
+  right: auto;
+  translate: none;
 }
 
 @media (max-width: 600px) {
   .change-sheet-popover-layer {
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
-    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+    inset-block: calc(var(--workspace-gutter, 16px) + 44px) calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+    align-items: center;
   }
 
   .change-sheet-popover {
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
     width: auto;
-    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
     max-height: min(55dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
   }
 

@@ -1456,7 +1456,7 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   assert.match(html, /class="change-sheet-scroll-inner"/);
 
   const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*left bottom/);
+  assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*right center/);
 
   // 引导信息完整提示词 + 修改单无直接发 Agent 评论入口 + 选中支持取消选中
   const { buildAgentConnectPrompt } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');

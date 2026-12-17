@@ -125,7 +125,7 @@ try {
     const planeRect = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().toJSON(), plane);
     const selectedBoard = () => b.evaluate(() => document.querySelector('[data-board-surface][data-selected="true"]')?.closest('[data-board]').dataset.board);
     await b.wait(inspectorPanel + '[inert]');
-    await b.wait('[data-slot="status-left"] [data-testid="change-sheet-trigger"][data-connected="true"]');
+    await b.wait('.canvas-controls [data-testid="change-sheet-trigger"][data-connected="true"]');
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="right-dock"]').getBoundingClientRect().width), 0);
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="status-agents"]').getBoundingClientRect().width), 0);
     await shot('p5a-preview');

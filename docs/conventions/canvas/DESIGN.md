@@ -23,7 +23,7 @@
 
 ## 5. 修改单唯一入口
 
-- **统一展示与交接**：样式检查器属性改动、就地备注评论以及后续扩展类型，统一聚合至左下角 28px 合体状态胶囊与弹出修改单面板（`packages/canvas/src/inspector/unified-change-sheet.jsx`、`packages/canvas/src/inspector/change-sheet-model.mjs`），经同一套修改单批次闭环与协作 Agent 交接。
+- **统一展示与交接**：样式检查器属性改动、就地备注评论以及后续扩展类型，统一聚合至右侧工具栏独立首分组的修改单/Agent 状态入口与左侧展开的修改单浮层（`packages/canvas/src/canvas/canvas-toolbar.jsx`、`packages/canvas/src/inspector/unified-change-sheet.jsx`、`packages/canvas/src/inspector/change-sheet-model.mjs`），经同一套修改单批次闭环与协作 Agent 交接。
 - **逐项验收与沿原条目补评**：Agent 仅可回报至「待验证」（`done`），由用户对照页面刷新结果逐项标记「已验证」（`verified`）；若验收未通过，沿原条目继续回复评论描述修改点，不另起孤立任务。
 
 ## 6. 动效标准

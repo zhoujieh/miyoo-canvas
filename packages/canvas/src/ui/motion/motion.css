@@ -15,8 +15,8 @@
 .canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
 [data-motion-presence="sheet"] {
-  --motion-from: translateY(8px) scale(.98);
-  transform-origin: left bottom;
+  --motion-from: translateX(8px) scale(.98);
+  transform-origin: right center;
 }
 [data-motion-presence="menu-above"] {
   --motion-from: translateY(6px) scale(.96);
@@ -25,6 +25,10 @@
 [data-motion-presence="menu-above-start"] {
   --motion-from: translateY(6px) scale(.96);
   transform-origin: bottom left;
+}
+[data-motion-presence="menu-start"] {
+  --motion-from: translateX(6px) scale(.96);
+  transform-origin: right top;
 }
 [data-motion-presence="menu-below"] {
   --motion-from: translateY(-6px) scale(.96);
