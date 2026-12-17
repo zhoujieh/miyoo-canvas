@@ -166,7 +166,23 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
     launchSession: async () => ({ ok: true }),
   };
 
-  // 1. 极简两栏：左侧本机 Agent 图标栏 + 右侧模型列表 + 底部思考深度滑块 + 默认不渲染扩展槽
+  // 1. 极简两栏：左侧本机 Agent 图标栏 + 右侧模型列表 + 底部单行弹性推理滑杆 + 默认不渲染扩展槽
+  const sliderMod = await loadBundledModule('src/agents/effort-elastic-slider.jsx', { shimReactDom: true });
+  const rect = { left: 100, right: 200, width: 100 };
+  assert.equal(sliderMod.resolveEffortIndexFromClientX(100, rect, 4), 0);
+  assert.equal(sliderMod.resolveEffortIndexFromClientX(134, rect, 4), 1);
+  assert.equal(sliderMod.resolveEffortIndexFromClientX(167, rect, 4), 2);
+  assert.equal(sliderMod.resolveEffortIndexFromClientX(200, rect, 4), 3);
+  assert.equal(sliderMod.computeEffortSliderPercent(2, 4).toFixed(2), '66.67');
+  assert.equal(sliderMod.computeElasticOverflow(150, rect).region, 'middle');
+  assert.equal(sliderMod.computeElasticOverflow(150, rect).overflow, 0);
+  const leftElastic = sliderMod.computeElasticOverflow(60, rect, 14);
+  assert.equal(leftElastic.region, 'left');
+  assert.ok(leftElastic.overflow > 0 && leftElastic.overflow < 14);
+  const rightElastic = sliderMod.computeElasticOverflow(260, rect, 14);
+  assert.equal(rightElastic.region, 'right');
+  assert.ok(rightElastic.overflow > 0 && rightElastic.overflow < 14);
+
   const minimalHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'create',
     launchState: baseLaunchState,
@@ -177,14 +193,18 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(minimalHtml, /data-provider-id="codex"/);
   assert.match(minimalHtml, /data-model-id="gemini-4-neon"[^>]*data-selected="true"/);
   assert.match(minimalHtml, /data-testid="agent-launch-effort"/);
-  assert.match(minimalHtml, />低</);
-  assert.match(minimalHtml, />中</);
-  assert.match(minimalHtml, />高</);
-  assert.match(minimalHtml, />极高</);
+  assert.match(minimalHtml, /data-testid="effort-elastic-slider"/);
+  assert.match(minimalHtml, /role="slider"/);
+  assert.match(minimalHtml, /aria-valuetext="高"/);
+  assert.match(minimalHtml, /data-effort-tick="low"/);
+  assert.match(minimalHtml, /data-effort-tick="medium"/);
+  assert.match(minimalHtml, /data-effort-tick="high"/);
+  assert.match(minimalHtml, /data-effort-tick="xhigh"/);
+  assert.match(minimalHtml, /data-testid="effort-elastic-value">高</);
   assert.doesNotMatch(minimalHtml, /data-testid="agent-picker-footer-slot"/, '默认不渲染底部扩展槽');
   assert.doesNotMatch(minimalHtml, /复制提示词|agent-connect-guide/, '不保留复制提示词入口');
 
-  // 1b. 注入底部确认按钮 + 已有其他场景在线会话时提供轻量次级切换入口
+  // 1b. 注入底部确认按钮 + 已有其他场景在线会话时，左侧栏顶部渲染 ← 返回图标按钮（移出底部）
   const confirmHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'create',
     launchState: baseLaunchState,
@@ -196,8 +216,10 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   }));
   assert.match(confirmHtml, /data-testid="agent-picker-footer-slot"/);
   assert.match(confirmHtml, /新建并发送/);
-  assert.match(confirmHtml, /data-testid="agent-picker-switch-sessions"/);
-  assert.match(confirmHtml, /或发给已有会话/);
+  assert.match(confirmHtml, /agent-picker-rail-top[\s\S]*data-testid="agent-picker-switch-sessions"[\s\S]*aria-label="返回会话列表"/);
+  const footerSlice = confirmHtml.slice(confirmHtml.indexOf('data-testid="agent-picker-footer"'));
+  assert.doesNotMatch(footerSlice, /agent-picker-switch-sessions/, '返回按钮应移出底部工具栏');
+  assert.match(footerSlice, /data-testid="agent-launch-effort"[\s\S]*data-testid="agent-picker-footer-slot"/, '推理滑杆与确认按钮同处底部单行工具栏');
 
   // 1c. 所选模型不支持思考深度时自动隐藏底部滑块
   const noEffortStore = memoryStorage();
@@ -229,18 +251,42 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   }));
   assert.match(loadingHtml, /data-testid="agent-launch-models-loading"/);
 
-  // 1e. 已连接会话列表视图内置「新建连接会话」入口
+  // 1e. 已连接会话列表视图内置样式统一的「新建连接会话」与「关联已有会话」入口（无省略号、统一图标槽）
   const sessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'sessions',
     launchState: baseLaunchState,
     agents: [{ agentId: 'claude-1', name: 'Claude', canWake: true, working: true }],
     selectedAgentId: 'claude-1',
     canCreate: true,
+    sessionActions: { candidates: [], fetchCandidates: async () => [] },
     onViewChange: () => {},
   }));
   assert.match(sessionsHtml, /data-testid="agent-session-list"/);
   assert.match(sessionsHtml, /data-agent-pick="claude-1"/);
-  assert.match(sessionsHtml, /新建连接会话/);
+  assert.match(sessionsHtml, /data-glyph="Plus"[\s\S]*新建连接会话/);
+  assert.match(sessionsHtml, /data-glyph="Link2"[\s\S]*关联已有会话/);
+  assert.doesNotMatch(sessionsHtml, /关联已有会话…/, '一级入口按钮文案不保留省略号');
+
+  // 1f. 关联已有会话二级视图（view='link'）与选择模型共享二级交互结构
+  const linkViewHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'link',
+    launchState: baseLaunchState,
+    agents: [{ agentId: 'claude-1', name: 'Claude', canWake: true }],
+    sessionActions: {
+      candidates: [
+        { agentId: 'claude-1', title: '已关联旧会话', provider: 'claude', alreadyLinked: false },
+        { agentId: 'codex-2', title: '未关联会话', provider: 'codex', alreadyLinked: false },
+      ],
+    },
+    currentGroupId: 'grp-pay',
+    currentGroupTitle: '支付流程',
+    onViewChange: () => {},
+  }));
+  assert.match(linkViewHtml, /data-testid="agent-link-panel"/);
+  assert.match(linkViewHtml, /data-testid="agent-link-back"/);
+  assert.doesNotMatch(linkViewHtml, /已关联旧会话/);
+  assert.match(linkViewHtml, /未关联会话/);
+  assert.match(linkViewHtml, /关联到「支付流程」/);
 
   // 2. 右侧工具栏纯 Agent 连接入口：无数字角标、无多头像堆叠、单图标 + 工作态复用 AgentAuroraGlow
   const idleEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {

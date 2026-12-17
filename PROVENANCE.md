@@ -220,6 +220,7 @@
 - `packages/canvas/src/agents/agent-picker-popover.jsx`
 - `packages/canvas/src/agents/agent-send-picker.jsx`
 - `packages/canvas/src/agents/agent-toolbar-entry.jsx`
+- `packages/canvas/src/agents/effort-elastic-slider.jsx`
 - `packages/canvas/src/agents/use-agent-launch.jsx`
 - `packages/canvas/src/agents/agent-palette.mjs`
 - `packages/canvas/src/agents/agent-target.mjs`

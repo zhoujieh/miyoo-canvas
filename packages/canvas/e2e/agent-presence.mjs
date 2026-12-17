@@ -127,8 +127,8 @@ try {
     await b.wait(cursor(reviewer));
     assert.equal(await b.query(cursor(remote)), false);
     assert.equal(await b.query(board(remote)), false);
-    assert.match(await b.text(cursor(local)), /Codex.*构建结算页/);
-    assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
+    assert.match(await b.text(cursor(local)), /构建结算页/);
+    assert.match(await b.text(cursor(reviewer)), /核对结算/);
     assert.equal(await b.query(board(local) + ' .board-title .agent-board-badge:not([data-preview-source])'), false);
     assert.equal(await b.evaluate(sel => {
       const aurora = document.querySelector(sel + ' .agent-board-aurora .agent-aurora-glow');

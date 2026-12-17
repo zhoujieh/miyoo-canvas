@@ -264,8 +264,9 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
 
   const candRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/orca-candidates');
   assert.equal(candRes.status, 200);
-  assert.equal(candRes.json.candidates.length, 3);
-  assert.equal(candRes.json.candidates.every(c => !Object.hasOwn(c, 'sessionId')), true);
+  assert.equal(candRes.json.candidates.length, 2, '已关联会话 sess1 应从候选中过滤');
+  assert.equal(candRes.json.candidates.some(c => c.agentId === expectedOrcaAgentId(sess1)), false);
+  assert.equal(candRes.json.candidates.every(c => !Object.hasOwn(c, 'sessionId') && c.alreadyLinked === false), true);
 
   // S4: 缺页面令牌 / 缺失 Origin / 带 x-miyoo-agent 均应被拒绝（403）
   const noTokenLink = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/link', {

@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion/react
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { AgentBrandGlyph, AgentCursorPointer } from '../ui/icons';
 import {
-  agentAction,
   resolveAgentCursorPosition,
   resolveElementWorldBox,
 } from './agent-presence';
@@ -12,10 +11,31 @@ import { resolveAgentBrand } from './agent-target.mjs';
 import '../ui/agent-presence.css';
 
 const CURSOR_SPRING = { stiffness: 190, damping: 26, mass: 0.75, restDelta: 0.25 };
-const TILT_SPRING = { stiffness: 260, damping: 22, mass: 0.5, restDelta: 0.1 };
+const ROTATION_SPRING = { damping: 60, stiffness: 300, mass: 0.6 };
+const SCALE_SPRING = { damping: 35, stiffness: 500 };
 const ANCHOR_VIRTUAL_RADIUS = 28;
 
+export const CURSOR_POINTER_ANGLE_OFFSET = 135;
 export const WANDERING_ACTIONS = new Set(['editing', 'thinking', 'generating', 'queued']);
+export const CURSOR_EMOTIONAL_PHRASES = Object.freeze([
+  '马上安排',
+  '精细打磨',
+  '微调像素',
+  '灵感来了',
+  '认真雕琢',
+  '打磨细节',
+  '立刻搞定',
+  '润色一下',
+]);
+
+export function pickCursorEmotionalPhrase(previous = null, random = Math.random) {
+  const pool = previous
+    ? CURSOR_EMOTIONAL_PHRASES.filter(item => item !== previous)
+    : CURSOR_EMOTIONAL_PHRASES;
+  const list = pool.length ? pool : CURSOR_EMOTIONAL_PHRASES;
+  const idx = Math.max(0, Math.min(list.length - 1, Math.floor(random() * list.length)));
+  return list[idx];
+}
 
 export function pickCursorTitlePosition({
   candidates = [],
@@ -143,14 +163,34 @@ export function pickWanderPoint(region, previousRatio = null, random = Math.rand
 }
 
 /**
- * 借鉴 Magic UI Smooth Cursor：依据瞬时位移速度计算光标微倾角（默认限幅 ±18°，静止时回正 0°）。
+ * 严格还原 Magic UI SmoothCursor 全向转向算法：
+ * 根据瞬时位移速度向量 (vx, vy) 计算前进方向角，校准指针 SVG 默认朝向（offset = 135°），
+ * 并对 angleDiff 做 [-180, 180] 归一化后累加到 accumulatedRotation，避免跨 ±180° 抽搐。
  */
-export function computeCursorTiltAngle(vx, vy, { maxTilt = 18, minSpeed = 12 } = {}) {
-  if (!Number.isFinite(vx) || !Number.isFinite(vy)) return 0;
+export function computeSmoothCursorRotation({
+  vx,
+  vy,
+  previousAngle = 0,
+  accumulatedRotation = 0,
+  offset = CURSOR_POINTER_ANGLE_OFFSET,
+  minSpeed = 12,
+} = {}) {
+  if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
+    return { moving: false, angle: previousAngle, accumulatedRotation };
+  }
   const speed = Math.hypot(vx, vy);
-  if (speed < minSpeed) return 0;
-  const raw = Math.tanh(vx / 380) * maxTilt + Math.tanh(vy / 900) * (maxTilt * 0.18);
-  return Math.max(-maxTilt, Math.min(maxTilt, raw));
+  if (speed < minSpeed) {
+    return { moving: false, angle: previousAngle, accumulatedRotation };
+  }
+  const currentAngle = Math.atan2(vy, vx) * (180 / Math.PI) + offset;
+  let angleDiff = currentAngle - previousAngle;
+  while (angleDiff > 180) angleDiff -= 360;
+  while (angleDiff < -180) angleDiff += 360;
+  return {
+    moving: true,
+    angle: currentAngle,
+    accumulatedRotation: accumulatedRotation + angleDiff,
+  };
 }
 
 /**
@@ -181,22 +221,58 @@ const AgentCursor = memo(function AgentCursor({
   const title = useRef(null);
   const [reduced, setReduced] = useState(readReducedMotion);
   const [rippleTick, setRippleTick] = useState(0);
+  const [phrase, setPhrase] = useState(() => pickCursorEmotionalPhrase());
 
   const rawX = useMotionValue(x);
   const rawY = useMotionValue(y);
   const springX = useSpring(rawX, CURSOR_SPRING);
   const springY = useSpring(rawY, CURSOR_SPRING);
-  const rawTilt = useMotionValue(0);
-  const springTilt = useSpring(rawTilt, TILT_SPRING);
+  const rawRotation = useMotionValue(0);
+  const springRotation = useSpring(rawRotation, ROTATION_SPRING);
+  const rawScale = useMotionValue(1);
+  const springScale = useSpring(rawScale, SCALE_SPRING);
+  const previousAngleRef = useRef(0);
+  const accumulatedRotationRef = useRef(0);
 
   const isWandering = WANDERING_ACTIONS.has(action) && Boolean(wanderRegion?.box);
   const targetKey = wanderRegion?.key ?? `point:${Math.round(x)}:${Math.round(y)}`;
+  const customLabel = typeof label === 'string' ? label.trim() : '';
+  const captionText = customLabel || phrase;
   const wanderRegionRef = useRef(wanderRegion);
   wanderRegionRef.current = wanderRegion;
   const wanderRatioRef = useRef(null);
   const lastTargetKeyRef = useRef(null);
+  const lastPhraseKeyRef = useRef(`${targetKey}:${action || ''}`);
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
+
+  useEffect(() => {
+    const nextPhraseKey = `${targetKey}:${action || ''}`;
+    if (lastPhraseKeyRef.current !== nextPhraseKey) {
+      lastPhraseKeyRef.current = nextPhraseKey;
+      setPhrase(prev => pickCursorEmotionalPhrase(prev));
+    }
+  }, [targetKey, action]);
+
+  useEffect(() => {
+    if (!isWandering || reduced || customLabel) return undefined;
+    let timer = null;
+    let cancelled = false;
+    function schedulePhrase() {
+      if (cancelled) return;
+      const delayMs = 3200 + Math.round(Math.random() * 800);
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        setPhrase(prev => pickCursorEmotionalPhrase(prev));
+        schedulePhrase();
+      }, delayMs);
+    }
+    schedulePhrase();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isWandering, reduced, customLabel, targetKey]);
 
   useEffect(() => {
     if (typeof matchMedia !== 'function') return undefined;
@@ -251,33 +327,45 @@ const AgentCursor = memo(function AgentCursor({
       node.style.setProperty('--agent-world-x', `${nx}px`);
       node.style.setProperty('--agent-world-y', `${ny}px`);
     };
-    const updateTilt = () => {
+    const updateMotion = () => {
       if (reducedRef.current) {
-        rawTilt.jump(0);
+        rawRotation.jump(0);
+        rawScale.jump(1);
         return;
       }
-      rawTilt.set(computeCursorTiltAngle(springX.getVelocity(), springY.getVelocity()));
-      if (settleTimer) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        rawTilt.set(0);
-      }, 95);
+      const next = computeSmoothCursorRotation({
+        vx: springX.getVelocity(),
+        vy: springY.getVelocity(),
+        previousAngle: previousAngleRef.current,
+        accumulatedRotation: accumulatedRotationRef.current,
+      });
+      if (next.moving) {
+        previousAngleRef.current = next.angle;
+        accumulatedRotationRef.current = next.accumulatedRotation;
+        rawRotation.set(next.accumulatedRotation);
+        rawScale.set(0.94);
+        if (settleTimer) clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          rawScale.set(1);
+        }, 150);
+      }
     };
     paint(springX.get(), springY.get());
     const unsubX = springX.on('change', nx => {
       paint(nx, springY.get());
-      updateTilt();
+      updateMotion();
     });
     const unsubY = springY.on('change', ny => {
       paint(springX.get(), ny);
-      updateTilt();
+      updateMotion();
     });
     return () => {
       unsubX();
       unsubY();
       if (settleTimer) clearTimeout(settleTimer);
     };
-  }, [springX, springY, rawTilt]);
+  }, [springX, springY, rawRotation, rawScale]);
 
   useLayoutEffect(() => {
     const shouldSnap = shouldSnapCursorToTarget({
@@ -293,7 +381,10 @@ const AgentCursor = memo(function AgentCursor({
       rawY.jump(y);
       springX.jump(x);
       springY.jump(y);
-      rawTilt.jump(0);
+      rawRotation.jump(0);
+      rawScale.jump(1);
+      previousAngleRef.current = 0;
+      accumulatedRotationRef.current = 0;
       const node = element.current;
       if (node) {
         node.style.setProperty('--agent-world-x', `${x}px`);
@@ -303,7 +394,7 @@ const AgentCursor = memo(function AgentCursor({
     }
     rawX.set(x);
     rawY.set(y);
-  }, [x, y, targetKey, isWandering, reduced, rawX, rawY, springX, springY, rawTilt]);
+  }, [x, y, targetKey, isWandering, reduced, rawX, rawY, springX, springY, rawRotation, rawScale]);
 
   useEffect(() => {
     if (!isWandering || reduced) {
@@ -362,15 +453,17 @@ const AgentCursor = memo(function AgentCursor({
         {rippleTick > 0 && !reduced ? (
           <span key={rippleTick} className="agent-cursor-ripple" data-agent-ripple="" aria-hidden="true" />
         ) : null}
-        <motion.span className="agent-pointer-wrap" style={{ rotate: reduced ? 0 : springTilt }}>
+        <motion.span
+          className="agent-pointer-wrap"
+          style={reduced ? undefined : { rotate: springRotation, scale: springScale }}
+        >
           <AgentCursorPointer size={22} ref={pointer} className="agent-pointer" />
         </motion.span>
         <span className="agent-cursor-title" ref={title}>
           {brand
             ? <span className="agent-cursor-brand" aria-hidden="true"><AgentBrandGlyph brand={brand} size={13} /></span>
             : <i className="agent-status-dot" />}
-          <strong>{name}</strong>
-          <span>{agentAction({ action, label })}</span>
+          <span className="agent-cursor-phrase" data-agent-cursor-phrase="">{captionText}</span>
         </span>
       </motion.div>
     </div>

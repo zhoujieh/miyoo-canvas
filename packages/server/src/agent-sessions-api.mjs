@@ -295,14 +295,16 @@ export function createProjectAgentSessionsBridge({
     for (const item of res.sessions ?? []) {
       const agentId = doc.sessions?.[item.sessionId]?.agentId ?? expectedOrcaAgentId(item.sessionId);
       nextCache.set(agentId, { ...item, agentId });
+      const alreadyLinked = Boolean(doc.sessions?.[item.sessionId]) || liveBySid.has(item.sessionId);
+      if (alreadyLinked) continue;
       candidates.push({
         agentId,
         title: item.title,
         provider: item.provider,
         state: item.state,
         relativePath: item.relativePath,
-        connectionMode: liveBySid.has(item.sessionId) ? 'mcp' : 'orca-direct',
-        alreadyLinked: Boolean(doc.sessions?.[item.sessionId]),
+        connectionMode: 'orca-direct',
+        alreadyLinked: false,
         groupIds: getSessionGroupIds(doc, item.sessionId),
       });
     }

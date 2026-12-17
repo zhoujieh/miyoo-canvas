@@ -28,8 +28,10 @@ const {
 
 const {
   AgentCursorsLayer,
+  CURSOR_EMOTIONAL_PHRASES,
   WANDERING_ACTIONS,
-  computeCursorTiltAngle,
+  computeSmoothCursorRotation,
+  pickCursorEmotionalPhrase,
   pickCursorTitlePosition,
   pickElementWanderPoint,
   pickWanderPoint,
@@ -208,7 +210,8 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   });
   assert.match(cursorHtml, /data-agent-brand="claude"/);
   assert.match(cursorHtml, /agent-brand-svg/);
-  assert.match(cursorHtml, /修改中/);
+  assert.match(cursorHtml, /data-agent-cursor-phrase="">/);
+  assert.doesNotMatch(cursorHtml, /<strong>/);
 
   const css = await readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
   assert.match(css, /\.board-surface-wrap/);
@@ -463,19 +466,47 @@ test('v0.5.0 协作光标三级目标区域、orca-direct 推导、倾角计算�
   assert.equal(shouldSnapCursorToTarget({ prevTargetKey: tier1.key, nextTargetKey: tier2.key, isWandering: true }), true);
   assert.equal(shouldSnapCursorToTarget({ prevTargetKey: tier1.key, nextTargetKey: tier1.key, isWandering: false }), true);
 
-  // 4. Magic UI Smooth Cursor 速度倾角纯函数（限幅 ±18°，静止回正 0°）
-  assert.equal(computeCursorTiltAngle(0, 0), 0);
-  assert.equal(computeCursorTiltAngle(5, 5), 0);
-  assert.equal(computeCursorTiltAngle(NaN, 100), 0);
-  const rightTilt = computeCursorTiltAngle(300, 0);
-  const leftTilt = computeCursorTiltAngle(-300, 0);
-  assert.ok(rightTilt > 0 && rightTilt <= 18);
-  assert.ok(leftTilt < 0 && leftTilt >= -18);
-  assert.equal(computeCursorTiltAngle(50000, 50000), 18);
-  assert.equal(computeCursorTiltAngle(-50000, -50000), -18);
+  // 4. Magic UI SmoothCursor 全向转向算法（校准指针尖端 +135°、跨 ±180° 连续累加不抽搐）
+  assert.equal(computeSmoothCursorRotation({ vx: 0, vy: 0 }).moving, false);
+  assert.equal(computeSmoothCursorRotation({ vx: 5, vy: 5 }).moving, false);
+  assert.equal(computeSmoothCursorRotation({ vx: NaN, vy: 100 }).moving, false);
+  const moveRight = computeSmoothCursorRotation({ vx: 200, vy: 0, previousAngle: 0, accumulatedRotation: 0 });
+  assert.equal(moveRight.moving, true);
+  assert.ok(Math.abs(moveRight.angle - 135) < 1e-6);
+  assert.ok(Math.abs(moveRight.accumulatedRotation - 135) < 1e-6);
+  const moveDown = computeSmoothCursorRotation({
+    vx: 0,
+    vy: 200,
+    previousAngle: moveRight.angle,
+    accumulatedRotation: moveRight.accumulatedRotation,
+  });
+  assert.ok(Math.abs(moveDown.angle - 225) < 1e-6);
+  assert.ok(Math.abs(moveDown.accumulatedRotation - 225) < 1e-6);
+  // 跨 ±180° 边界应走最短角路径而非跳变 ~360°
+  const crossBoundary = computeSmoothCursorRotation({
+    vx: -200,
+    vy: 20,
+    previousAngle: 310,
+    accumulatedRotation: 310,
+  });
+  assert.ok(Math.abs(crossBoundary.accumulatedRotation - 310) <= 180);
 
-  // 5. 升级后的协作指针 SVG 与漫游模式属性正常渲染
+  // 5. 极简光标胶囊：仅展示图标 + 情感化随机短词（不渲染会话名与机械词），显式 label 优先
+  assert.equal(CURSOR_EMOTIONAL_PHRASES.length, 8);
+  const pickedNext = pickCursorEmotionalPhrase(CURSOR_EMOTIONAL_PHRASES[0], () => 0);
+  assert.notEqual(pickedNext, CURSOR_EMOTIONAL_PHRASES[0]);
   const html = renderCursors({ agents: directCursors, scene, elementBoxes: {} });
   assert.match(html, /data-agent-pointer-svg=""/);
   assert.match(html, /data-wander-mode="anchor"/);
+  assert.doesNotMatch(html, /<strong>/, '光标胶囊不再渲染会话名称 strong');
+  assert.doesNotMatch(html, /思考中|修改中/, '光标胶囊不再展示机械状态词');
+  const phraseMatch = html.match(/data-agent-cursor-phrase="">([^<]+)</);
+  assert.ok(phraseMatch && CURSOR_EMOTIONAL_PHRASES.includes(phraseMatch[1]), '无自定义 label 时展示情感化随机短词');
+
+  const customLabelHtml = renderCursors({
+    agents: [{ ...directCursors[0], label: '重构支付页' }],
+    scene,
+    elementBoxes: {},
+  });
+  assert.match(customLabelHtml, /data-agent-cursor-phrase="">重构支付页</);
 });

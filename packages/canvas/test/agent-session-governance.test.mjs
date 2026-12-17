@@ -86,13 +86,39 @@ test('#129 前端分组绑定路由、跨分组拆批、replied 待验收态与�
   assert.match(bindMarkup, /结账流程/);
   assert.match(bindMarkup, /项目默认/);
 
+  // 候选列表严格去重（过滤 alreadyLinked 与当前画布已连接会话）+ 单选 + 去底层模式文案
+  const filtered = mgrMod.filterLinkableCandidates([
+    { agentId: 'orca-a', title: '已连接会话', alreadyLinked: false },
+    { agentId: 'orca-linked', title: '标记已关联', alreadyLinked: true },
+    { agentId: 'orca-c', title: '后台会话', provider: 'claude', relativePath: 'packages/sub', connectionMode: 'orca-direct', alreadyLinked: false },
+  ], ['orca-a']);
+  assert.deepEqual(filtered.map(item => item.agentId), ['orca-c']);
+
   const linkMarkup = renderToStaticMarkup(React.createElement(mgrMod.AgentLinkSessionsPanel, {
     candidates: [
+      { agentId: 'orca-a', title: '已连接会话', provider: 'claude', alreadyLinked: false },
+      { agentId: 'orca-linked', title: '标记已关联', provider: 'codex', alreadyLinked: true },
       { agentId: 'orca-c', title: '后台会话', provider: 'claude', relativePath: 'packages/sub', connectionMode: 'orca-direct', alreadyLinked: false },
     ],
+    linkedAgentIds: ['orca-a'],
     currentGroupId: 'grp-home',
     currentGroupTitle: '首页流程',
   }));
   assert.match(linkMarkup, /后台会话/);
+  assert.doesNotMatch(linkMarkup, /已连接会话|标记已关联/, '已关联或已存在于画布列表的会话不应重复显示');
+  assert.doesNotMatch(linkMarkup, /直发模式|MCP 在线/, '候选行副标题不应显示底层模式文案');
+  assert.match(linkMarkup, /role="radiogroup"/);
+  assert.match(linkMarkup, /role="radio"/);
+  assert.doesNotMatch(linkMarkup, /type="checkbox"/, '单选模式不应渲染多选复选框');
   assert.match(linkMarkup, /关联到「首页流程」/);
+
+  const emptyLinkMarkup = renderToStaticMarkup(React.createElement(mgrMod.AgentLinkSessionsPanel, {
+    candidates: [
+      { agentId: 'orca-linked', title: '标记已关联', alreadyLinked: true },
+    ],
+    linkedAgentIds: [],
+    currentGroupId: 'grp-home',
+    currentGroupTitle: '首页流程',
+  }));
+  assert.match(emptyLinkMarkup, /暂无未关联的 Orca 会话/);
 });

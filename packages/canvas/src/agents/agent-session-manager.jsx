@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { Button, IconButton, Text } from '../ui/controls';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Button, IconButton, Text, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
 
@@ -189,10 +189,22 @@ export function AgentGroupBindMenu({
 }
 
 /**
- * 安静二级入口「关联已有会话…」展开面板：仅点击后拉取本项目及子仓 Orca 会话供手动勾选绑定。
+ * 过滤掉已关联（alreadyLinked === true）或已存在于当前画布已连接列表中的候选会话。
+ */
+export function filterLinkableCandidates(candidates = [], linkedAgentIds = []) {
+  const linkedSet = new Set((linkedAgentIds ?? []).filter(Boolean));
+  return (candidates ?? []).filter(
+    item => item?.agentId && item.alreadyLinked !== true && !linkedSet.has(item.agentId),
+  );
+}
+
+/**
+ * 二级视图「关联已有会话」面板：与「选择模型」保持一致的二级交互，
+ * 严格过滤已关联会话、去掉底层模式文案、单选确认绑定到当前场景。
  */
 export function AgentLinkSessionsPanel({
   candidates = [],
+  linkedAgentIds = [],
   loading = false,
   error = '',
   busy = false,
@@ -201,72 +213,104 @@ export function AgentLinkSessionsPanel({
   onLink,
   onClose,
 }) {
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
   const normalizedTargetGroup = currentGroupId && !String(currentGroupId).startsWith(':') ? currentGroupId : null;
   const targetLabel = normalizedTargetGroup ? (currentGroupTitle || normalizedTargetGroup) : UNGROUPED_LABEL;
 
-  const toggleId = agentId => {
-    setSelectedIds(prev => (prev.includes(agentId) ? prev.filter(id => id !== agentId) : [...prev, agentId]));
-  };
+  const availableCandidates = useMemo(
+    () => filterLinkableCandidates(candidates, linkedAgentIds),
+    [candidates, linkedAgentIds],
+  );
+  const effectiveSelectedId = selectedId && availableCandidates.some(item => item.agentId === selectedId)
+    ? selectedId
+    : null;
 
   return (
     <div className="agent-link-panel" data-testid="agent-link-panel" onClick={e => e.stopPropagation()}>
       <div className="agent-link-panel-header">
-        <Text type="caption" color="secondary">关联本项目已有 Orca 会话</Text>
-        <IconButton size="sm" variant="ghost" label="关闭" icon={<Glyph name="X" size={12} />} onClick={onClose} />
+        <Tooltip content="返回会话列表" placement="start" focusTrigger="always">
+          <button
+            type="button"
+            className="agent-picker-rail-back"
+            data-testid="agent-link-back"
+            aria-label="返回会话列表"
+            disabled={busy}
+            onClick={e => {
+              e.stopPropagation();
+              onClose?.();
+            }}
+          >
+            <Glyph name="ArrowLeft" size={15} />
+          </button>
+        </Tooltip>
+        <span className="agent-link-panel-title">关联已有会话</span>
       </div>
-      {loading ? (
-        <div className="agent-link-panel-empty">
-          <Text type="caption" color="tertiary">正在读取本项目 Orca 会话…</Text>
-        </div>
-      ) : error ? (
-        <div className="agent-link-panel-empty">
-          <Text type="caption" color="secondary">{error}</Text>
-        </div>
-      ) : candidates.length === 0 ? (
-        <div className="agent-link-panel-empty">
-          <Text type="caption" color="tertiary">未找到当前项目及子仓下的 Orca 聊天会话</Text>
-        </div>
-      ) : (
-        <div className="agent-link-panel-list">
-          {candidates.map(item => {
-            const checked = selectedIds.includes(item.agentId);
-            const title = item.title || item.provider || item.agentId;
-            return (
-              <label key={item.agentId} className="agent-link-candidate" data-testid="agent-link-candidate" data-candidate-id={item.agentId}>
-                <input type="checkbox" checked={checked} onChange={() => toggleId(item.agentId)} />
-                <span className="agent-link-candidate-info">
-                  <span className="agent-link-candidate-title">{title}</span>
-                  <span className="agent-link-candidate-sub">
-                    {[
-                      item.provider,
-                      item.relativePath && item.relativePath !== '.' ? item.relativePath : null,
-                      item.connectionMode === 'mcp' ? 'MCP 在线' : '直发模式',
-                      item.alreadyLinked ? '已关联' : null,
-                    ].filter(Boolean).join(' · ')}
+      <div className="agent-link-panel-body">
+        {loading ? (
+          <div className="agent-link-panel-empty">
+            <Text type="caption" color="tertiary">正在读取本项目 Orca 会话…</Text>
+          </div>
+        ) : error ? (
+          <div className="agent-link-panel-empty">
+            <Text type="caption" color="secondary">{error}</Text>
+          </div>
+        ) : availableCandidates.length === 0 ? (
+          <div className="agent-link-panel-empty" data-testid="agent-link-empty">
+            <Text type="caption" color="tertiary">暂无未关联的 Orca 会话</Text>
+          </div>
+        ) : (
+          <div className="agent-link-panel-list" role="radiogroup" aria-label="可关联的 Orca 会话">
+            {availableCandidates.map(item => {
+              const selected = effectiveSelectedId === item.agentId;
+              const title = item.title || item.provider || item.agentId;
+              const subtitle = [
+                item.provider,
+                item.relativePath && item.relativePath !== '.' ? item.relativePath : null,
+              ].filter(Boolean).join(' · ');
+              return (
+                <button
+                  key={item.agentId}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className="agent-link-candidate"
+                  data-testid="agent-link-candidate"
+                  data-candidate-id={item.agentId}
+                  data-selected={selected ? 'true' : undefined}
+                  disabled={busy}
+                  onClick={() => setSelectedId(item.agentId)}
+                >
+                  <span className="agent-link-candidate-info">
+                    <span className="agent-link-candidate-title">{title}</span>
+                    {subtitle ? <span className="agent-link-candidate-sub">{subtitle}</span> : null}
                   </span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-      {candidates.length > 0 && (
-        <div className="agent-link-panel-actions">
-          <Button size="sm" variant="primary"
-            data-testid="agent-link-confirm-btn"
-            label={`关联到「${targetLabel}」`}
-            isDisabled={!selectedIds.length || busy}
-            isLoading={busy}
-            onClick={async () => {
-              const ok = await onLink?.({ agentIds: selectedIds, groupId: normalizedTargetGroup });
-              if (ok) {
-                setSelectedIds([]);
-                onClose?.();
-              }
-            }} />
-        </div>
-      )}
+                  <span className="agent-picker-check" aria-hidden="true">
+                    {selected ? <Glyph name="Check" size={13} /> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div className="agent-link-panel-actions">
+        <Button
+          size="sm"
+          variant="primary"
+          data-testid="agent-link-confirm-btn"
+          label={`关联到「${targetLabel}」`}
+          isDisabled={!effectiveSelectedId || busy}
+          isLoading={busy}
+          onClick={async () => {
+            if (!effectiveSelectedId) return;
+            const ok = await onLink?.({ agentIds: [effectiveSelectedId], groupId: normalizedTargetGroup });
+            if (ok) {
+              setSelectedId(null);
+              onClose?.();
+            }
+          }}
+        />
+      </div>
     </div>
   );
 }
