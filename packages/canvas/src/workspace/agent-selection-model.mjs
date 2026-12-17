@@ -1,4 +1,4 @@
-import { selectChangeSheetTarget } from '../agents/agent-target.mjs';
+import { formatAgentSessionLabels, resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
 import { sameStyleRoute, selectDeliverableItems } from '../inspector/change-sheet-model.mjs';
 
 /**
@@ -50,6 +50,116 @@ export function resolveBoardTargetAgentIdForSelection({
     if (boundAgentId) return boundAgentId;
   }
   return activeSelectedTargetAgentId ?? null;
+}
+
+/**
+ * 判断指定画板/场景是否已关联绑定了明确的可用会话（用于决定 Enter / 点击发送是否秒发，还是自动展开轻量悬浮面板）：
+ * - 显式手选（该画板或当前场景内手动指定）、传统显式绑定、场景分组绑定、正在该画板工作、或持久化/历史归属均视为已关联；
+ * - 若当前场景尚未关联任何会话（即使其他场景已有唯一在线会话），绝不盲发，返回 associated: false。
+ */
+export function resolveAssociatedBoardAgent({
+  boardId = null,
+  selectedTargetByBoard = null,
+  activeSelectedTargetAgentId = null,
+  agents = [],
+  bindingSummary = null,
+  boardOwners = null,
+  groupOf = null,
+} = {}) {
+  const labeled = formatAgentSessionLabels(agents);
+  const wakeable = labeled.filter(agent => agent && agent.canWake);
+
+  if (bindingSummary?.bound && bindingSummary?.explicit) {
+    return {
+      associated: true,
+      reason: 'legacy_binding',
+      agent: resolveDispatchTargetAgent({ agents: labeled, bindingSummary }),
+    };
+  }
+  if (bindingSummary?.explicitConflict) {
+    return { associated: false, reason: 'conflict', agent: null };
+  }
+  if (!wakeable.length) {
+    if (bindingSummary?.bound) {
+      return {
+        associated: true,
+        reason: 'legacy_binding',
+        agent: resolveDispatchTargetAgent({ agents: labeled, bindingSummary }),
+      };
+    }
+    return { associated: false, reason: 'no_agent', agent: null };
+  }
+
+  const boardPickedId = resolveActiveTargetAgentId(
+    boardId ? selectedTargetByBoard?.[boardId] : null,
+    wakeable,
+  );
+  if (boardPickedId) {
+    return {
+      associated: true,
+      reason: 'board_selected',
+      agent: wakeable.find(agent => agent.agentId === boardPickedId) ?? null,
+    };
+  }
+
+  const rawGroup = boardId && typeof groupOf === 'function' ? groupOf(boardId) : null;
+  const normalizedGroup = !rawGroup || rawGroup === ':ungrouped' || rawGroup === ':overview' ? null : rawGroup;
+  const groupBound = wakeable.find(
+    agent => Array.isArray(agent.groupIds) && agent.groupIds.includes(normalizedGroup),
+  );
+  if (groupBound) {
+    return { associated: true, reason: 'group_bound', agent: groupBound };
+  }
+
+  const activeId = resolveActiveTargetAgentId(activeSelectedTargetAgentId, wakeable);
+  if (activeId) {
+    return {
+      associated: true,
+      reason: 'global_selected',
+      agent: wakeable.find(agent => agent.agentId === activeId) ?? null,
+    };
+  }
+
+  if (boardId) {
+    const workingMatches = wakeable.filter(
+      agent => agent.working && (agent.boardId === boardId || agent.sceneId === boardId),
+    );
+    if (workingMatches.length === 1) {
+      return { associated: true, reason: 'working', agent: workingMatches[0] };
+    }
+
+    if (boardOwners && typeof boardOwners === 'object') {
+      const owner = boardOwners[boardId];
+      const ownerIds = new Set([
+        typeof owner === 'string' ? owner : owner?.agentId,
+        typeof owner === 'object' ? owner?.sessionAgentId : null,
+      ].filter(Boolean));
+      const ownerMatches = wakeable.filter(agent => ownerIds.has(agent.agentId));
+      if (ownerMatches.length === 1) {
+        return { associated: true, reason: 'board_owner', agent: ownerMatches[0] };
+      }
+    }
+
+    const ownedMatches = wakeable.filter(agent =>
+      (Array.isArray(agent.ownedBoardIds) && agent.ownedBoardIds.includes(boardId))
+      || (Array.isArray(agent.ownedSceneIds) && agent.ownedSceneIds.includes(boardId)),
+    );
+    if (ownedMatches.length === 1) {
+      return { associated: true, reason: 'owned', agent: ownedMatches[0] };
+    }
+  }
+
+  // 唯一在线会话兼容：仅当未绑定其他场景且当前画板不处于未绑定具名场景时，允许自动直发
+  if (wakeable.length === 1) {
+    const only = wakeable[0];
+    const hasExplicitGroups = Array.isArray(only.groupIds) && only.groupIds.length > 0;
+    const boundToOtherScene = hasExplicitGroups && !only.groupIds.includes(normalizedGroup);
+    if (!boundToOtherScene && normalizedGroup === null) {
+      return { associated: true, reason: 'single_ungrouped', agent: only };
+    }
+  }
+
+  return { associated: false, reason: 'unbound_scene', agent: null };
 }
 
 /**

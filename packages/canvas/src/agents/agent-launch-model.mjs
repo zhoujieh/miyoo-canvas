@@ -160,3 +160,88 @@ export function normalizeLaunchGroupTarget(groupId, groupTitle = null) {
   const cleanTitle = typeof groupTitle === 'string' && groupTitle.trim() ? groupTitle.trim() : groupId;
   return { groupId, groupTitle: cleanTitle, displayLabel: cleanTitle };
 }
+
+/**
+ * 计算贴边轻量悬浮面板的视口防裁切 fixed 定位坐标。
+ * 支持 left / above / below 三种主锚点方向，空间不足时自动翻转并钳制在视口安全边距内。
+ */
+export function computeAnchoredPopoverStyle(anchorRect, {
+  placement = 'above',
+  alignment = 'end',
+  popoverWidth = 280,
+  popoverHeight = 260,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  gap = 8,
+  margin = 8,
+} = {}) {
+  if (!anchorRect) return null;
+  const vw = Math.max(200, Number(viewportWidth) || 1280);
+  const vh = Math.max(200, Number(viewportHeight) || 800);
+  const width = Math.min(Math.max(180, Number(popoverWidth) || 280), vw - margin * 2);
+  const height = Math.min(Math.max(80, Number(popoverHeight) || 260), vh - margin * 2);
+
+  let resolvedPlacement = placement;
+  let left = margin;
+  let top = margin;
+
+  if (placement === 'left') {
+    const spaceLeft = anchorRect.left - gap - margin;
+    const spaceRight = vw - anchorRect.right - gap - margin;
+    if (spaceLeft < width && spaceRight > spaceLeft) {
+      resolvedPlacement = 'right';
+      left = anchorRect.right + gap;
+    } else {
+      left = anchorRect.left - gap - width;
+    }
+    if (alignment === 'center') {
+      top = anchorRect.top + anchorRect.height / 2 - height / 2;
+    } else if (alignment === 'end') {
+      top = anchorRect.bottom - height;
+    } else {
+      top = anchorRect.top;
+    }
+  } else {
+    const spaceAbove = anchorRect.top - gap - margin;
+    const spaceBelow = vh - anchorRect.bottom - gap - margin;
+    if (placement === 'above') {
+      if (spaceAbove < height && spaceBelow > spaceAbove) {
+        resolvedPlacement = 'below';
+        top = anchorRect.bottom + gap;
+      } else {
+        resolvedPlacement = 'above';
+        top = anchorRect.top - gap - height;
+      }
+    } else {
+      if (spaceBelow < height && spaceAbove > spaceBelow) {
+        resolvedPlacement = 'above';
+        top = anchorRect.top - gap - height;
+      } else {
+        resolvedPlacement = 'below';
+        top = anchorRect.bottom + gap;
+      }
+    }
+    if (alignment === 'start') {
+      left = anchorRect.left;
+    } else if (alignment === 'center') {
+      left = anchorRect.left + anchorRect.width / 2 - width / 2;
+    } else {
+      left = anchorRect.right - width;
+    }
+  }
+
+  const clampedLeft = Math.round(Math.max(margin, Math.min(vw - width - margin, left)));
+  const clampedTop = Math.round(Math.max(margin, Math.min(vh - height - margin, top)));
+
+  return {
+    resolvedPlacement,
+    style: {
+      position: 'fixed',
+      left: `${clampedLeft}px`,
+      top: `${clampedTop}px`,
+      right: 'auto',
+      bottom: 'auto',
+      zIndex: 420,
+    },
+  };
+}

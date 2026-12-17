@@ -146,7 +146,22 @@ export function selectChangeSheetTarget({
   }
 
   if (wakeable.length === 1) {
-    return { mode: 'auto', agentId: wakeable[0].agentId, agent: wakeable[0], candidates: wakeable };
+    const only = wakeable[0];
+    const hasExplicitGroups = Array.isArray(only.groupIds) && only.groupIds.length > 0;
+    if (typeof groupOf === 'function' && items.length > 0) {
+      const normalizedItemGroups = items.map(item => {
+        const raw = item?.sceneId ? groupOf(item.sceneId) : null;
+        return !raw || raw === ':ungrouped' || raw === ':overview' ? null : raw;
+      });
+      const boundToOtherScene = hasExplicitGroups
+        && normalizedItemGroups.some(group => !only.groupIds.includes(group));
+      const hasUnboundNamedScene = normalizedItemGroups.some(group => group !== null)
+        && (!hasExplicitGroups || normalizedItemGroups.some(group => !only.groupIds.includes(group)));
+      if (boundToOtherScene || hasUnboundNamedScene) {
+        return { mode: 'pick', agentId: null, candidates: wakeable };
+      }
+    }
+    return { mode: 'auto', agentId: only.agentId, agent: only, candidates: wakeable };
   }
 
   return { mode: 'pick', agentId: null, candidates: wakeable };

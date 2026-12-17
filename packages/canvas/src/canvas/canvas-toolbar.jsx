@@ -73,6 +73,7 @@ export function CanvasToolbar({
   mobile,
   overlays = true,
   onToggleOverlays,
+  agentTrigger = null,
   changeSheetTrigger = null,
 }) {
   const overlaysLabel = mobile
@@ -84,8 +85,16 @@ export function CanvasToolbar({
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     pointerY.set(reducedMotion || coarse || event.pointerType === 'touch' ? Infinity : event.clientY);
   };
+  const hasTopGroup = Boolean(agentTrigger || changeSheetTrigger);
   const groups = [
-    ...(changeSheetTrigger ? [{ id: 'changes', label: '修改单与 Agent', actions: <DockSlot>{changeSheetTrigger}</DockSlot> }] : []),
+    ...(hasTopGroup ? [{
+      id: 'changes',
+      label: 'Agent 与修改单',
+      actions: <>
+        {agentTrigger ? <DockSlot>{agentTrigger}</DockSlot> : null}
+        {changeSheetTrigger ? <DockSlot>{changeSheetTrigger}</DockSlot> : null}
+      </>,
+    }] : []),
     { id: 'mode', label: '模式', actions: <>
       <DockSlot><ModeTool label="预览 / 抓手" shortcut="␣" ariaKeyShortcuts="Space" selected={Boolean(spacePanning)}
         icon="Hand" onClick={() => onMode('preview')} /></DockSlot>

@@ -21,6 +21,7 @@ import {
 import {
   enrichChangeSheetAgents,
   resolveActiveTargetAgentId,
+  resolveAssociatedBoardAgent,
   resolveBoardTargetAgentIdForSelection,
   resolveDispatchDecision,
   resolveGroupBoundAgentId,
@@ -431,4 +432,66 @@ test('agent-selection-model: 多会话跨场景切换时优先命中当前场景
   assert.equal(splitDecision.kind, 'notify');
   assert.equal(splitDecision.targetAgentId, null);
   assert.equal(splitDecision.resolution.mode, 'split');
+});
+
+test('#133 resolveAssociatedBoardAgent: 未关联场景绝不盲发给其他场景唯一在线会话，已绑定或手动指定则秒发', () => {
+  const singleOtherSceneAgent = [
+    { agentId: 'orca-flow', name: 'MiYoo · 购物主流程', canWake: true, groupIds: ['grp-shop'] },
+  ];
+  const groupOf = boardId => (boardId === 'shop-home' ? 'grp-shop' : (boardId === 'pay-page' ? 'grp-pay' : null));
+
+  // 1) 切到未绑定会话的场景 grp-pay，即使其他场景 grp-shop 有唯一在线会话，也必须判定未关联（associated=false）
+  const unboundNamed = resolveAssociatedBoardAgent({
+    boardId: 'pay-page',
+    agents: singleOtherSceneAgent,
+    groupOf,
+  });
+  assert.equal(unboundNamed.associated, false);
+  assert.equal(unboundNamed.agent, null);
+
+  // 2) 未分组画板同样不盲发给已绑定其他场景 grp-shop 的唯一会话
+  const unboundDefault = resolveAssociatedBoardAgent({
+    boardId: 'free-board',
+    agents: singleOtherSceneAgent,
+    groupOf,
+  });
+  assert.equal(unboundDefault.associated, false);
+  assert.equal(unboundDefault.agent, null);
+
+  // 3) 同一未关联场景若用户为该画板显式手动指定会话，则视为已关联
+  const manualOverride = resolveAssociatedBoardAgent({
+    boardId: 'pay-page',
+    selectedTargetByBoard: { 'pay-page': 'orca-flow' },
+    agents: singleOtherSceneAgent,
+    groupOf,
+  });
+  assert.equal(manualOverride.associated, true);
+  assert.equal(manualOverride.agent?.agentId, 'orca-flow');
+
+  // 4) 切回已绑定会话的场景 grp-shop，自动关联直接秒发
+  const boundScene = resolveAssociatedBoardAgent({
+    boardId: 'shop-home',
+    agents: singleOtherSceneAgent,
+    groupOf,
+  });
+  assert.equal(boundScene.associated, true);
+  assert.equal(boundScene.agent?.agentId, 'orca-flow');
+
+  // 5) 唯一无分组绑定的纯项目级 MCP 会话在无分组项目中仍可直接秒发
+  const plainMcp = resolveAssociatedBoardAgent({
+    boardId: 'free-board',
+    agents: [{ agentId: 'mcp-claude', name: 'Claude', canWake: true }],
+    groupOf: () => null,
+  });
+  assert.equal(plainMcp.associated, true);
+  assert.equal(plainMcp.agent?.agentId, 'mcp-claude');
+
+  // 6) 无任何在线会话时判定未关联，交由悬浮面板新建
+  const noAgent = resolveAssociatedBoardAgent({
+    boardId: 'pay-page',
+    agents: [],
+    groupOf,
+  });
+  assert.equal(noAgent.associated, false);
+  assert.equal(noAgent.reason, 'no_agent');
 });

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { AgentSendPicker, AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentSendPicker } from '../agents/agent-send-picker';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { ReviewAvatar } from './review-author-popover';
 
@@ -139,6 +140,7 @@ export function CommentComposerBar({
   onSelectTargetAgent = null,
   hasWakeableAgent = true,
   canCreateSession = false,
+  launchContext = null,
   saveLabel = '仅保存评论',
   saveTooltip = '仅保存评论（⌘/Ctrl+Enter）',
   directLabel = '交给 Agent',
@@ -154,6 +156,7 @@ export function CommentComposerBar({
     else if (formRef && typeof formRef === 'object') formRef.current = node;
   };
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerView, setPickerView] = useState('create');
   const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const trimmed = String(value ?? '').trim();
   const busy = pending || disabled;
@@ -162,18 +165,27 @@ export function CommentComposerBar({
     : Boolean(trimmed) && trimmed.length <= 2000 && !busy;
   const resolvedPlaceholder = placeholder ?? (onDirectSubmit ? '添加评论，Enter 交给 Agent…' : '添加评论…');
 
+  function focusTextarea() {
+    const focus = () => internalFormRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    focus();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
+  }
+
   function handleSave(event) {
     event?.preventDefault?.();
     if (!canSubmit) return;
     onSubmit?.(trimmed);
   }
 
-  const hasPicker = agents.some(agent => agent?.canWake);
+  const hasWakeable = agents.some(agent => agent?.canWake);
+  const canLaunchInline = Boolean(launchContext?.launchState?.available);
+  const hasPicker = hasWakeable || canLaunchInline;
 
   function handleDirect(event) {
     event?.preventDefault?.();
     if (!canSubmit || !onDirectSubmit) return;
     if (needsAgentPick && hasPicker) {
+      setPickerView(canLaunchInline ? 'create' : 'sessions');
       setPickerFocusNonce(n => n + 1);
       setPickerOpen(true);
       return;
@@ -236,10 +248,20 @@ export function CommentComposerBar({
               alignment="end"
               open={pickerOpen}
               onOpenChange={setPickerOpen}
+              view={pickerView}
+              onViewChange={setPickerView}
               focusNonce={pickerFocusNonce}
               preventAnchorCloseOnClick={needsAgentPick && hasPicker}
-              onEscapeClose={() => internalFormRef.current?.querySelector('textarea')?.focus({ preventScroll: true })}
+              trapOutsideClick
+              launchState={launchContext?.launchState ?? null}
+              currentGroupId={launchContext?.currentGroupId ?? null}
+              currentGroupTitle={launchContext?.currentGroupTitle ?? null}
+              storage={launchContext?.storage ?? null}
+              confirmLabel="新建并发送"
+              onEscapeClose={focusTextarea}
+              onOutsideClose={focusTextarea}
               onSelectAgent={onSelectTargetAgent}
+              onConfirmLaunch={canLaunchInline ? (launchConfig => onDirectSubmit(trimmed, { launchConfig })) : null}
               onCreateSession={canCreateSession ? () => {
                 setPickerOpen(false);
                 onDirectSubmit(trimmed, { createNewSession: true });
@@ -254,7 +276,7 @@ export function CommentComposerBar({
                 variant="primary"
                 type="submit"
                 label={directLabel}
-                tooltip={hasPicker ? undefined : directTooltip}
+                tooltip={hasWakeable || pickerOpen ? undefined : directTooltip}
                 data-testid="comment-direct-dispatch"
                 data-target-agent-id={targetAgent?.agentId || undefined}
                 data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}

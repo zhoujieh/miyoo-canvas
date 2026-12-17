@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { PanelHeader, Pill, ToolButton, ToolCapsule } from '../ui';
-import { Tooltip } from '../ui/controls';
+import React, { useEffect, useRef, useState } from 'react';
+import { PanelHeader, PanelShell, Pill, ToolButton, ToolCapsule } from '../ui';
+import { LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 
@@ -58,4 +60,47 @@ export function sceneFromAddress() {
 export function ScenePanelHeader({ onToggle, narrow }) {
   return <PanelHeader className="workspace-scene-heading" title="场景"
     actions={narrow ? <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} /> : undefined} />;
+}
+
+function SceneEdgeTrigger({ open, onOpen, trigger }) {
+  return <button ref={trigger} type="button" className="scene-edge-trigger"
+    aria-label="打开场景菜单" aria-expanded={open} aria-controls="desktop-scenes"
+    onFocus={onOpen} onClick={onOpen}
+    onPointerEnter={event => { if (event.pointerType === 'mouse' && event.buttons === 0) onOpen(); }}>
+      <span className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} /></span>
+  </button>;
+}
+
+export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, header, empty, current, children }) {
+  const trigger = useRef(null);
+  const region = useRef(null);
+  useSelectionMarker(region, current);
+  useEffect(() => {
+    if (expanded || !temporary) return;
+    function escape(event) {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')) return;
+      if (region.current?.contains(document.activeElement)) trigger.current?.focus();
+      event.preventDefault();
+      setTemporary(false);
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [expanded, temporary, setTemporary]);
+  const open = expanded || temporary;
+  return <div ref={region} className="scene-panel-region" onPointerLeave={event => {
+    if (event.pointerType === 'mouse') setTemporary(false);
+  }} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
+  }}>
+    {!expanded && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
+    <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}
+      data-compact-scene-panel="">
+      <LayoutPanel padding={0} resizable={resizable} className="desktop-panel-scene-resizable">
+        <PanelShell className="workspace-scene-surface" header={header} data-design-empty-state={empty || undefined}>
+          {children}
+        </PanelShell>
+      </LayoutPanel>
+      <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+    </div>
+  </div>;
 }

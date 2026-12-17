@@ -203,6 +203,7 @@ try {
 
   const cursorSel = `[data-agent-cursor="${agentId}"]`;
   const boardAuroraSel = '[data-board="checkout-page"] .board-surface-wrap > .agent-board-aurora';
+  const toolbarAuroraSel = '[data-testid="agent-toolbar-trigger"] [data-agent-toolbar-aurora="true"] .agent-aurora-glow';
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.navigate', { url: `${app.origin}/${app.slug}/` });
@@ -233,6 +234,7 @@ try {
     assert.equal(ackRes.result.isError, undefined);
     await b.wait(cursorSel);
     await b.wait(boardAuroraSel);
+    await b.wait(toolbarAuroraSel);
     const ackState = await b.evaluate((cSel, aSel) => {
       const cursor = document.querySelector(cSel);
       const aurora = document.querySelector(aSel);
@@ -303,6 +305,7 @@ try {
     });
     await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-action') === 'done', cursorSel), '进入已完成态');
     await waitFor(async () => !(await b.query(boardAuroraSel)), '批次完成后整板光效关闭', 2500);
+    await waitFor(async () => !(await b.query(toolbarAuroraSel)), '批次完成后右侧工具栏 Agent 光效同步关闭', 2500);
     await waitFor(async () => !(await b.query(cursorSel)), '批次完成后光标自然淡出离开', 4500);
 
     // 5. 手动亮起光标后关闭 MCP 会话，立即清理不残留
@@ -313,9 +316,11 @@ try {
     });
     await b.wait(cursorSel);
     await b.wait(boardAuroraSel);
+    await b.wait(toolbarAuroraSel);
     mcpInput.end();
     await waitFor(async () => !(await b.query(cursorSel)), 'MCP 会话断开立即清理光标', 2500);
     await waitFor(async () => !(await b.query(boardAuroraSel)), 'MCP 会话断开立即清理整板光效', 2500);
+    await waitFor(async () => !(await b.query(toolbarAuroraSel)), 'MCP 会话断开立即清理右侧工具栏光效', 2500);
     console.log('实测 Issue #132 整板光效严格锚定 .board-surface、无元素级光效与会话退出清理全流程通过');
   });
 } finally {

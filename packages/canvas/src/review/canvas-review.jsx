@@ -453,19 +453,23 @@ export function useCanvasReview({
     if (typeof textOrEvent?.preventDefault === 'function') {
       textOrEvent.preventDefault();
     }
-    if (!draft || draft.type !== 'add') return false;
+    if (!draft || draft.type !== 'add') return { ok: false };
     const annotationId = draft.id;
+    const boardId = draft.anchor?.scene ?? selected ?? null;
     const ok = await submit(textOrEvent);
-    if (!ok) return false;
+    if (!ok) return { ok: false };
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, options);
+        return await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, {
+          ...options,
+          boardId,
+        });
       } finally {
         setPending(false);
       }
     }
-    return true;
+    return { ok: true };
   }
 
   function sendReply(event) {
@@ -493,21 +497,25 @@ export function useCanvasReview({
   }
 
   async function sendReplyDirect(eventOrOptions, extraOptions = null) {
-    if (!note) return false;
+    if (!note) return { ok: false };
     const isDomEvent = typeof eventOrOptions?.preventDefault === 'function';
     const options = extraOptions ?? (isDomEvent ? null : eventOrOptions);
     const annotationId = note.id;
+    const boardId = note.scene ?? selected ?? null;
     const ok = await sendReply(isDomEvent ? eventOrOptions : undefined);
-    if (!ok) return false;
+    if (!ok) return { ok: false };
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, options);
+        return await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, {
+          ...(options ?? {}),
+          boardId,
+        });
       } finally {
         setPending(false);
       }
     }
-    return true;
+    return { ok: true };
   }
 
   function resolveComment(id) {
@@ -591,6 +599,7 @@ export function CanvasAnnotations({
   canCreateSession = false,
   directTargetAgent = null,
   directNeedsAgentPick = false,
+  directLaunchContext = null,
   directAgents = emptyItems,
   onSelectDirectTargetAgent = null,
   agents = emptyItems,
@@ -672,6 +681,7 @@ export function CanvasAnnotations({
       canCreateSession={canCreateSession}
       targetAgent={directTargetAgent}
       needsAgentPick={directNeedsAgentPick}
+      launchContext={directLaunchContext}
       onSelectTargetAgent={onSelectDirectTargetAgent}
       pointer={pointer}
       pins={anchoredPins}

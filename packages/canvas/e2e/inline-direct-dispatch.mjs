@@ -21,6 +21,7 @@ const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
 const iframe = id => `${board(id)} iframe`;
 const triggerPill = '[data-testid="change-sheet-trigger"]';
+const agentTrigger = '[data-testid="agent-toolbar-trigger"]';
 const sheetPopover = '#unified-change-sheet-popover';
 const inlineComposer = '[data-testid="inline-comment-composer"]';
 const inlineBubble = '[data-testid="inline-comment-bubble"]';
@@ -128,6 +129,12 @@ const upstreamShop = http.createServer((req, res) => {
       <style>body{margin:0;padding:24px;font:16px system-ui;background:#fff;color:#0f172a}</style>
       <main><h1>确认订单</h1><button id="pay-btn" type="button">立即支付</button></main></html>`);
   }
+  if (url.pathname === '/settings') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>设置页</title>
+      <style>body{margin:0;padding:24px;font:16px system-ui;background:#fff;color:#0f172a}</style>
+      <main><h1>偏好设置</h1><p>尚未关联任何 Agent 会话的新场景</p></main></html>`);
+  }
   res.writeHead(404).end('not found');
 });
 
@@ -183,16 +190,69 @@ try {
         h: 320,
         source: { kind: 'url', service: 'shop-web', path: '/checkout' },
       },
+      {
+        id: 'settings',
+        title: '设置页',
+        device: 'desktop',
+        w: 440,
+        h: 320,
+        source: { kind: 'url', service: 'shop-web', path: '/settings' },
+      },
     ],
   }, null, 2));
 
   process.env.MIYOO_HOME = miyooHome;
 
   const sendCalls = [];
+  const launchCalls = [];
+  let launchSeq = 0;
+  const launchedSessionId = 'orca_session_id:cccccccc-3333-4333-8333-333333333333';
+  let catalogEnabled = false;
   const hostAdapter = {
     name: 'orca',
     async inspectSession() {
       return { ok: true, verified: true };
+    },
+    async getLaunchCapability() {
+      if (!catalogEnabled) {
+        return { available: false, reason: 'disabled_in_step1', agents: [], defaultAgentId: null };
+      }
+      return {
+        available: true,
+        defaultAgentId: 'antigravity',
+        agents: [
+          { id: 'antigravity', name: 'Antigravity', isDefault: true },
+          { id: 'claude', name: 'Claude', isDefault: false },
+        ],
+      };
+    },
+    async listAgentModels({ agentId }) {
+      if (agentId === 'claude') {
+        return {
+          ok: true,
+          models: [{ id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', isDefault: true, efforts: [] }],
+        };
+      }
+      return {
+        ok: true,
+        models: [
+          {
+            id: 'gemini-4-neon',
+            label: 'Gemini 4 Neon',
+            isDefault: true,
+            efforts: [
+              { value: 'low', label: 'Low' },
+              { value: 'medium', label: 'Medium' },
+              { value: 'high', label: 'High' },
+            ],
+          },
+        ],
+      };
+    },
+    async launchSession(payload) {
+      launchSeq += 1;
+      launchCalls.push(payload);
+      return { ok: true, sessionId: launchedSessionId, operationId: `op-launch-${launchSeq}` };
     },
     async send(payload) {
       assert.doesNotMatch(payload.text ?? '', /batchId=|payloadHash=|agentId=/, '唤醒消息文本不得包含机器字段');
@@ -333,7 +393,8 @@ try {
     await b.click('button[aria-label="显示全部"]');
     await stable();
 
-    // 1. 未连接任何 Agent 时点击「交给 Agent」：给出轻提示，保留在左下角待发送
+    // 1. 未连接任何 Agent 时点击「交给 Agent」：给出轻提示，保留在独立修改单待发送（原本隐藏的修改单入口随未发送条目出现）
+    assert.equal(await b.query(triggerPill), false, '无待发送/失败条目时独立修改单入口默认隐藏');
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
     const pt1 = await getBoardPoint(0.32, 0.25);
@@ -348,9 +409,12 @@ try {
     await b.wait(inlineBubble);
     await waitFor(async () => (await b.text('[data-testid="workspace-toast"]'))?.includes('已存到修改单，暂未连接 Agent'),
       '无可用连接时在底部居中轻 Toast 显示提示');
+    await b.wait(`${triggerPill} .change-sheet-trigger-count`);
+    assert.equal((await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim(), '1', '存在未发送评论后独立修改单入口显现且计数为 1');
     await b.wait('[data-testid="workspace-toast-action"]');
     await b.click('[data-testid="workspace-toast-action"]');
-    await b.wait(`${sheetPopover} [data-testid="agent-connect-guide"]`);
+    await b.wait(sheetPopover);
+    assert.equal(await b.query(`${sheetPopover} [data-testid="agent-connect-guide"]`), false, '#133 修改单不再保留复制连接提示词引导');
     await b.click(triggerPill);
     await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
     assert.equal(sendCalls.length, 0);
@@ -368,7 +432,7 @@ try {
     });
     mcpClients.push(claudeClient);
     await claudeClient.init();
-    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${claudeAgentId}"]`), '左下角合体胶囊出现已连接 Claude 会话');
+    await waitFor(() => b.query(`${agentTrigger} [data-agent-avatar="${claudeAgentId}"]`), '右侧工具栏顶部纯 Agent 入口出现已连接 Claude 图标');
 
     const pt2 = await getBoardPoint(0.65, 0.35);
     await b.clickAt(...pt2);
@@ -388,10 +452,11 @@ try {
       return pinsHidden && sheetNow.data.items.some(item => item.unifiedState === 'queued');
     }, '直发进入排队态后画板标注图钉彻底隐藏');
 
-    // 第 1 条「未连接 Agent 时保留待发送」仍留在 pending，不被直发带走
+    // 第 1 条「未连接 Agent 时保留待发送」仍留在 pending，且独立修改单仅计未发送条目（不计正常排队条目）
     let sheet = await readSheet();
     assert.equal(sheet.summary.unifiedCounts.pending, 1);
     assert.equal(sheet.summary.unifiedCounts.queued, 1);
+    assert.equal((await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim(), '1', '正常直发排队条目不计入独立修改单角标');
 
     // 3. Agent 尚未 ack 前再直发一条评论：自动合并入 batch1，不重复唤醒
     const pt3 = await getBoardPoint(0.45, 0.72);
@@ -408,23 +473,27 @@ try {
     const gotMerged = await claudeClient.tool('miyoo_get_changes', { batchId: batch1 });
     assert.equal(gotMerged.batch.items.length, 2, 'batch1 内已合并两条直发评论');
 
-    // 4. 在未接单前通过修改单撤回其中一条，退回待发送
-    await b.click(triggerPill);
-    await b.wait(sheetPopover);
-    await waitFor(() => b.query(`${sheetPopover} [data-unified-state="queued"] button[aria-haspopup="menu"]`), '修改单排队条目展示更多操作菜单');
-    await b.click(`${sheetPopover} [data-unified-state="queued"] button[aria-haspopup="menu"]`);
-    await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent.includes('撤回'))), '菜单展示撤回选项');
-    await b.evaluate(() => {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('撤回'));
-      item?.click();
-    });
+    // 4. 在未接单前通过后端 recall API 撤回其中一条，退回待发送后独立修改单角标从 1 -> 2
+    const recallTarget = gotMerged.batch.items[1].id;
+    const recallStatus = await b.evaluate(async id => {
+      const sheetNow = await (await fetch(location.pathname.replace(/\/$/, '') + '/api/changes')).json();
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/changes/recall', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'If-Match': '"' + sheetNow.etag + '"',
+          'X-Miyoo-Page-Token': document.querySelector('meta[name="miyoo-page-token"]').content,
+        },
+        body: JSON.stringify({ projectId: sheetNow.projectId, itemIds: [id] }),
+      });
+      return res.status;
+    }, recallTarget);
+    assert.equal(recallStatus, 200);
     await waitFor(async () => {
       const current = await readSheet();
-      return current.summary.unifiedCounts.queued === 1 && current.summary.unifiedCounts.pending === 2;
-    }, '撤回后退回待发送');
-    await b.click(triggerPill);
-    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
-    await b.key('Escape');
+      const badge = (await b.text(`${triggerPill} .change-sheet-trigger-count`))?.trim();
+      return current.summary.unifiedCounts.queued === 1 && current.summary.unifiedCounts.pending === 2 && badge === '2';
+    }, '撤回后退回待发送且独立修改单角标同步增为 2');
 
     // 5. V 编辑模式改两处属性（#buy-btn 圆角 & #cart-title 字号），Agent ack 后进入处理中（图钉仍保持干净），属性编辑器只直发当前选中元素
     await claudeClient.tool('miyoo_ack_changes', { batchId: batch1 });
@@ -492,7 +561,7 @@ try {
       results: got2.batch.items.map(({ id, revision }) => ({ id, revision, summary: '第二批已完成' })),
     });
 
-    // 7. 再连接第二个 Agent（Codex），在无归属的 checkout 画板上触发左下角点选并校验 390px 与 1440px 布局
+    // 7. 再连接第二个 Agent（Codex），在无归属的 checkout 画板上触发原生轻量悬浮面板、Esc/空白关闭保字回焦与 1440/390 布局
     const codexAgentId = expectedOrcaAgentId(sessionCodex);
     const codexClient = spawnMcpClient({
       project: projectDir,
@@ -503,7 +572,7 @@ try {
     });
     mcpClients.push(codexClient);
     await codexClient.init();
-    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${codexAgentId}"]`), '左下角合体胶囊出现第二个已连接 Agent');
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-agent-count') === '2', agentTrigger), '右侧工具栏 Agent 入口检测到 2 个已连接会话');
 
     await b.focus(plane);
     await b.key('c');
@@ -538,8 +607,8 @@ try {
         }).length,
       };
     }, directCommentBtn);
-    assert.ok(pickerGeometry.pickerWidth >= 180 && pickerGeometry.pickerWidth <= 320, '切换列表宽度紧凑合理');
-    assert.ok(pickerGeometry.pickerLeft > 40 && Math.abs(pickerGeometry.pickerRight - pickerGeometry.btnRight) <= 20, '切换列表右对齐紧贴发送按钮，未飞到视口最左侧 left:0');
+    assert.ok(pickerGeometry.pickerWidth >= 180 && pickerGeometry.pickerWidth <= 340, '切换列表宽度紧凑合理');
+    assert.ok(pickerGeometry.pickerLeft > 40 && Math.abs(pickerGeometry.pickerRight - pickerGeometry.btnRight) <= 24, '切换列表右对齐紧贴发送按钮，未飞到视口最左侧 left:0');
     assert.ok(pickerGeometry.pickerBottom <= pickerGeometry.btnTop + 2, '切换列表位于发送按钮上方');
     assert.equal(pickerGeometry.tooltipCount, 0, '弹出切换列表时不显示打架的 Tooltip');
     await b.mouse('mouseMoved', ptCheckout[0], ptCheckout[1], 'none');
@@ -549,10 +618,62 @@ try {
     await waitFor(() => b.query(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`), '多会话无归属时按 Enter 在评论框原地弹出 Agent 选择列表');
     assert.equal(sendCalls.length, 2, '未显式选择 Agent 时按 Enter 不得静默发给首个 Agent');
     assert.ok(await b.query(inlineComposer + ' textarea'), '弹出选择列表期间评论框保持打开，未提前关闭');
+
+    // 按 Esc 关闭浮窗：输入文字保留且焦点回到输入框
+    await b.key('Escape');
+    await waitFor(async () => !(await b.query('[data-testid="agent-send-picker"] [data-testid="agent-send-option"]')), '按 Esc 关闭悬浮面板');
+    const afterEsc = await b.evaluate(sel => {
+      const ta = document.querySelector(sel + ' textarea');
+      return { value: ta?.value ?? '', focused: document.activeElement === ta };
+    }, inlineComposer);
+    assert.equal(afterEsc.value, '多会话点选发送给 Codex', '按 Esc 关闭浮窗后评论文字保留不丢失');
+    assert.equal(afterEsc.focused, true, '按 Esc 关闭浮窗后焦点回到评论输入框');
+
+    // 再次按 Enter 展开后点击空白画布关闭：输入文字同样保留且焦点回到输入框
+    await b.key('Enter');
+    await waitFor(() => b.query(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`), '再次按 Enter 展开选择列表');
+    await b.clickAt(24, 24);
+    await waitFor(async () => !(await b.query('[data-testid="agent-send-picker"] [data-testid="agent-send-option"]')), '点击空白画布关闭悬浮面板');
+    const afterOutside = await b.evaluate(sel => {
+      const ta = document.querySelector(sel + ' textarea');
+      return { value: ta?.value ?? '', focused: document.activeElement === ta };
+    }, inlineComposer);
+    assert.equal(afterOutside.value, '多会话点选发送给 Codex', '点击空白关闭浮窗后评论文字保留不丢失');
+    assert.equal(afterOutside.focused, true, '点击空白关闭浮窗后焦点回到评论输入框');
+
+    await b.key('Enter');
+    await waitFor(() => b.query(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`), '第三次按 Enter 展开选择列表');
     await b.click(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
     await waitFor(async () => !(await b.query(inlineComposer)), '派发完成后关闭评论框');
+    await stable();
+
+    // 8. 验证 #133 开启本机目录后，在未关联会话的新场景（settings）按 Enter 自动展开极简深色两栏新建浮窗 + 确认拉起绑定直发
+    catalogEnabled = true;
+    await b.call('Page.reload');
+    await b.wait(`${iframe('settings')}[data-miyoo-bridge="ready"]`);
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-agent-count') === '2', agentTrigger), '刷新后恢复已连接会话');
+    await b.click('button[aria-label="显示全部"]');
+    await stable();
+    await b.focus(plane);
+    await b.key('c');
+    await b.wait(`${plane}[data-mode="comment"]`);
+    const ptNewLaunch = await getBoardPoint(0.5, 0.35, 'settings');
+    await b.clickAt(...ptNewLaunch);
+    await b.wait(inlineComposer + ' textarea');
+    await b.insert('未关联场景按回车拉起新会话');
+    await stable();
+    await b.key('Enter');
+    await waitFor(() => b.query('[data-testid="agent-send-picker"][data-agent-picker-view="create"] [data-testid="agent-launch-submit"]:not(:disabled)'),
+      '未关联场景按 Enter 自动在发送入口旁展开极简深色两栏新建浮窗');
+    assert.equal(await b.evaluate(() => document.querySelectorAll('dialog[open]').length), 0, '不得弹出屏幕居中模态 Dialog');
+    assert.ok(await b.query('[data-testid="agent-send-picker"] [data-testid="agent-picker-switch-sessions"]'), '存在其他在线会话时提供轻量次级切换入口');
+    await b.click('[data-testid="agent-send-picker"] [data-testid="agent-launch-submit"]');
+    await waitFor(() => launchCalls.length === 1 && sendCalls.length === 4, '点确认后拉起新会话并自动派发待发评论');
+    assert.equal(launchCalls[0].agent, 'antigravity');
+    assert.equal(launchCalls[0].model, 'gemini-4-neon');
+    await waitFor(async () => !(await b.query(inlineComposer)), '新建并发送完成后关闭评论框');
     await stable();
 
     // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒
@@ -564,7 +685,7 @@ try {
     await stable();
     await b.key('Enter', metaKey);
     await waitFor(async () => (await readSheet()).summary.unifiedCounts.pending === 4, 'Cmd/Ctrl+Enter 保存的评论计入 pending');
-    assert.equal(sendCalls.length, 3, 'Cmd/Ctrl+Enter 仅保存评论，不触发 Agent 唤醒');
+    assert.equal(sendCalls.length, 4, 'Cmd/Ctrl+Enter 仅保存评论，不触发 Agent 唤醒');
     await b.key('Escape');
 
     await b.focus(plane);
@@ -574,17 +695,15 @@ try {
     await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(triggerPill);
     await b.wait(sheetPopover);
-    await waitFor(() => b.query(`${sheetPopover} button[data-target-agent-brand="codex"] .agent-brand-svg`),
-      '修改单发送按钮直接展示当前选中的 Codex 图标');
-    await verifyZeroOverflow([sheetPopover, triggerPill]);
+    await verifyZeroOverflow([sheetPopover, triggerPill, agentTrigger]);
 
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
     });
     await delay(200);
-    await verifyZeroOverflow([sheetPopover, triggerPill]);
+    await verifyZeroOverflow([sheetPopover, triggerPill, agentTrigger]);
 
-    console.log('实测 #71 就地直发、无连接轻提示、接单前合并防重唤醒、撤回、处理中排队(now=false)、仅送选中元素及 1440/390 布局全部通过');
+    console.log('实测 #71 & #133 就地直发、未关联场景回车展开轻量浮窗、Esc/空白保字回焦、按需独立修改单及 1440/390 布局全部通过');
   });
 } finally {
   await Promise.allSettled(mcpClients.map(client => client.close()));

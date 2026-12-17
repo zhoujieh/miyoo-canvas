@@ -83,18 +83,59 @@ test('#101 agent-launch-model 偏好持久化、动态选中解析、思考深�
   assert.equal(launchingMerged[0].working, true);
 });
 
-test('#101 AgentLaunchDialog 与右侧工具栏/发送菜单新建入口渲染验证', async () => {
-  const dialogMod = await loadBundledModule('src/agents/agent-launch-dialog.jsx', { shimReactDom: true });
-  const pillMod = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
+test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口定位与右侧工具栏纯 Agent 入口验证', async () => {
+  const pickerMod = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true });
+  const toolbarEntryMod = await loadBundledModule('src/agents/agent-toolbar-entry.jsx', { shimReactDom: true });
+  const sendPickerMod = await loadBundledModule('src/agents/agent-send-picker.jsx', { shimReactDom: true });
+  const adapterMod = await loadBundledModule('src/agents/agent-catalog-adapter.mjs');
   const mgrMod = await loadBundledModule('src/agents/agent-session-manager.jsx', { shimReactDom: true });
+  const launchModelMod = await loadBundledModule('src/agents/agent-launch-model.mjs');
 
   assert.equal(mgrMod.connectionModeLabel({ launching: true, action: 'starting' }), '启动中');
   assert.equal(mgrMod.connectionModeLabel({ launching: true, action: 'thinking' }), '思考中');
 
+  // 0. Provider/Adapter 抽象可替换 fetch 实现
+  const mockAdapter = adapterMod.createOrcaAgentCatalogAdapter({
+    fetchImpl: async url => ({
+      ok: true,
+      async json() {
+        if (url.includes('orca-catalog')) {
+          return { ok: true, available: true, defaultAgentId: 'antigravity', agents: [{ id: 'antigravity', name: 'Antigravity' }] };
+        }
+        if (url.includes('orca-models')) {
+          return { ok: true, models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [{ value: 'high', label: 'High' }] }] };
+        }
+        return { ok: true, agent: { agentId: 'orca-new' }, dispatched: true };
+      },
+    }),
+    resolveUrl: p => p,
+    getHeaders: h => h,
+  });
+  const cat = await mockAdapter.fetchCatalog();
+  assert.equal(cat.available, true);
+  assert.equal(cat.agents[0].id, 'antigravity');
+  const mods = await mockAdapter.fetchModels('antigravity');
+  assert.equal(mods.ok, true);
+  assert.equal(mods.models[0].id, 'gemini-4-neon');
+
+  // 0b. 视口防裁切定位计算（上方空间不足自动翻转到下方，右侧工具栏贴左展开且不越界）
+  const flipped = launchModelMod.computeAnchoredPopoverStyle(
+    { left: 900, right: 932, top: 20, bottom: 52, width: 32, height: 32 },
+    { placement: 'above', alignment: 'end', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800 },
+  );
+  assert.equal(flipped.resolvedPlacement, 'below');
+  assert.equal(flipped.style.top, '60px');
+
+  const toolbarPos = launchModelMod.computeAnchoredPopoverStyle(
+    { left: 1232, right: 1264, top: 120, bottom: 152, width: 32, height: 32 },
+    { placement: 'left', alignment: 'start', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800 },
+  );
+  assert.equal(toolbarPos.resolvedPlacement, 'left');
+  assert.equal(toolbarPos.style.left, '944px');
+
   const store = memoryStorage();
   saveAgentLaunchPreference(store, { agentId: 'antigravity', modelId: 'gemini-4-neon', effort: 'high' });
 
-  // 1. 左侧品牌图标 + 右侧动态模型 + 底部思考深度滑块
   const baseLaunchState = {
     available: true,
     defaultAgentId: 'antigravity',
@@ -125,54 +166,60 @@ test('#101 AgentLaunchDialog 与右侧工具栏/发送菜单新建入口渲染�
     launchSession: async () => ({ ok: true }),
   };
 
-  // SSR 阶段验证组件可正常渲染无异常（含主题与 Astryx 组件），并验证关键结构标记
-  const dialogHtml = renderToStaticMarkup(React.createElement(dialogMod.AgentLaunchDialog, {
-    isOpen: true,
-    onClose: () => {},
+  // 1. 极简两栏：左侧本机 Agent 图标栏 + 右侧模型列表 + 底部思考深度滑块 + 默认不渲染扩展槽
+  const minimalHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'create',
     launchState: baseLaunchState,
-    pendingDispatch: { itemIds: ['comment:1'], groupId: 'grp-checkout', groupTitle: '结账流程', dispatchChanges: true },
-    currentGroupId: 'grp-checkout',
-    currentGroupTitle: '结账流程',
     storage: store,
   }));
-  assert.match(dialogHtml, /新建会话并交给 Agent/);
-  assert.match(dialogHtml, /结账流程/);
-  assert.match(dialogHtml, /data-provider-id="antigravity"[^>]*data-selected="true"/);
-  assert.match(dialogHtml, /data-provider-id="claude"/);
-  assert.match(dialogHtml, /data-provider-id="codex"/);
-  assert.match(dialogHtml, /data-model-id="gemini-4-neon"[^>]*data-selected="true"/);
-  assert.match(dialogHtml, /data-testid="agent-launch-effort"/);
-  assert.match(dialogHtml, />低</);
-  assert.match(dialogHtml, />中</);
-  assert.match(dialogHtml, />高</);
-  assert.match(dialogHtml, />极高</);
-  assert.match(dialogHtml, /新建并发送/);
+  assert.match(minimalHtml, /data-provider-id="antigravity"[^>]*data-selected="true"/);
+  assert.match(minimalHtml, /data-provider-id="claude"/);
+  assert.match(minimalHtml, /data-provider-id="codex"/);
+  assert.match(minimalHtml, /data-model-id="gemini-4-neon"[^>]*data-selected="true"/);
+  assert.match(minimalHtml, /data-testid="agent-launch-effort"/);
+  assert.match(minimalHtml, />低</);
+  assert.match(minimalHtml, />中</);
+  assert.match(minimalHtml, />高</);
+  assert.match(minimalHtml, />极高</);
+  assert.doesNotMatch(minimalHtml, /data-testid="agent-picker-footer-slot"/, '默认不渲染底部扩展槽');
+  assert.doesNotMatch(minimalHtml, /复制提示词|agent-connect-guide/, '不保留复制提示词入口');
 
-  // 1b. 所选模型不支持思考深度时自动隐藏底部滑块
+  // 1b. 注入底部确认按钮 + 已有其他场景在线会话时提供轻量次级切换入口
+  const confirmHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'create',
+    launchState: baseLaunchState,
+    agents: [{ agentId: 'claude-1', name: 'Claude', canWake: true }],
+    confirmLabel: '新建并发送',
+    onConfirmLaunch: async () => ({ ok: true }),
+    onViewChange: () => {},
+    storage: store,
+  }));
+  assert.match(confirmHtml, /data-testid="agent-picker-footer-slot"/);
+  assert.match(confirmHtml, /新建并发送/);
+  assert.match(confirmHtml, /data-testid="agent-picker-switch-sessions"/);
+  assert.match(confirmHtml, /或发给已有会话/);
+
+  // 1c. 所选模型不支持思考深度时自动隐藏底部滑块
   const noEffortStore = memoryStorage();
   saveAgentLaunchPreference(noEffortStore, { agentId: 'claude', modelId: 'plain-model', effort: null });
-  const noEffortHtml = renderToStaticMarkup(React.createElement(dialogMod.AgentLaunchDialog, {
-    isOpen: true,
-    onClose: () => {},
+  const noEffortHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'create',
     launchState: {
       ...baseLaunchState,
       modelsByAgent: {
         claude: [{ id: 'plain-model', label: 'Plain Model', isDefault: true, efforts: [] }],
       },
     },
-    currentGroupId: ':overview',
-    currentGroupTitle: '总览',
+    confirmLabel: '新建会话',
+    onConfirmLaunch: async () => ({ ok: true }),
     storage: noEffortStore,
   }));
-  assert.match(noEffortHtml, /新建 Agent 会话/);
-  assert.match(noEffortHtml, /项目默认/);
   assert.match(noEffortHtml, /Plain Model/);
   assert.doesNotMatch(noEffortHtml, /data-testid="agent-launch-effort"/);
 
-  // 1c. 模型首次拉取未命中缓存时仅右侧显示轻量加载态，不阻塞弹窗打开
-  const loadingHtml = renderToStaticMarkup(React.createElement(dialogMod.AgentLaunchDialog, {
-    isOpen: true,
-    onClose: () => {},
+  // 1d. 模型首次拉取未命中缓存时右侧轻量加载态
+  const loadingHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'create',
     launchState: {
       ...baseLaunchState,
       modelsByAgent: {},
@@ -181,13 +228,48 @@ test('#101 AgentLaunchDialog 与右侧工具栏/发送菜单新建入口渲染�
     storage: store,
   }));
   assert.match(loadingHtml, /data-testid="agent-launch-models-loading"/);
-  assert.match(loadingHtml, /正在读取模型目录/);
 
-  // 2. 右侧工具栏 AgentHoverTrigger 在提供 onCreateSession 时支持渲染入口（与非 Orca 降级解耦）
-  const hoverSource = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/agents/agent-status-pill.jsx', import.meta.url), 'utf8'));
-  assert.match(hoverSource, /data-testid="agent-create-session-trigger"/);
-  assert.match(hoverSource, /data-testid="agent-send-create-session"/);
-  assert.match(hoverSource, /新建会话…/);
-  assert.equal(typeof pillMod.AgentHoverTrigger, 'function');
-  assert.equal(typeof pillMod.AgentSendPicker, 'function');
+  // 1e. 已连接会话列表视图内置「新建连接会话」入口
+  const sessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'sessions',
+    launchState: baseLaunchState,
+    agents: [{ agentId: 'claude-1', name: 'Claude', canWake: true, working: true }],
+    selectedAgentId: 'claude-1',
+    canCreate: true,
+    onViewChange: () => {},
+  }));
+  assert.match(sessionsHtml, /data-testid="agent-session-list"/);
+  assert.match(sessionsHtml, /data-agent-pick="claude-1"/);
+  assert.match(sessionsHtml, /新建连接会话/);
+
+  // 2. 右侧工具栏纯 Agent 连接入口：无数字角标、无多头像堆叠、单图标 + 工作态复用 AgentAuroraGlow
+  const idleEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {
+    connected: true,
+    agents: [],
+    launchState: baseLaunchState,
+  }));
+  assert.match(idleEntryHtml, /data-testid="agent-toolbar-trigger"/);
+  assert.match(idleEntryHtml, /agent-placeholder-circle/);
+  assert.doesNotMatch(idleEntryHtml, /change-sheet-trigger-count|data-agent-toolbar-aurora/);
+
+  const workingEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {
+    connected: true,
+    agents: [
+      { agentId: 'a1', agentType: 'claude', name: 'Claude', working: false, lastActiveAt: '2026-12-17T06:00:00Z' },
+      { agentId: 'a2', agentType: 'codex', name: 'Codex', working: true, lastActiveAt: '2026-12-17T07:00:00Z' },
+    ],
+    launchState: baseLaunchState,
+  }));
+  const avatars = [...workingEntryHtml.matchAll(/data-agent-avatar="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(avatars, ['a2'], '工具栏 Agent 入口仅展示单个最近/工作中的 Agent 图标');
+  assert.match(workingEntryHtml, /data-agent-toolbar-aurora="true"/, '工作态复用 AgentAuroraGlow 光效');
+  assert.match(workingEntryHtml, /data-aurora-variant="toolbar"/);
+  assert.doesNotMatch(workingEntryHtml, /change-sheet-trigger-count/, '工具栏 Agent 入口不展示修改单数字角标');
+
+  // 3. 确认已彻底移除居中模态弹窗 Dialog
+  const pickerSrc = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/agents/agent-picker-popover.jsx', import.meta.url), 'utf8'));
+  const workspaceSrc = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/workspace.jsx', import.meta.url), 'utf8'));
+  assert.doesNotMatch(pickerSrc, /<Dialog\b/);
+  assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
+  assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 });

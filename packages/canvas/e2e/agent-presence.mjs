@@ -20,9 +20,10 @@ const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4]
 const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette[5], boardId: local.boardId, sceneId: local.sceneId };
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
-const pill = agent => '.canvas-controls [data-testid="change-sheet-trigger"] [data-agent-avatar="' + agent.agentId + '"]';
-const sheetAgent = agent => '#unified-change-sheet-popover [data-agent-target="' + agent.agentId + '"]';
-const triggerPill = '[data-testid="change-sheet-trigger"]';
+const agentTrigger = '[data-testid="agent-toolbar-trigger"]';
+const agentPopover = '[data-testid="agent-toolbar-popover"]';
+const sessionItem = agent => `${agentPopover} [data-agent-pick="${agent.agentId}"]`;
+const changeSheetTrigger = '[data-testid="change-sheet-trigger"]';
 // 工作区标签条暂时隐藏（与 edit.mjs / style-handoff.mjs 同一开关），恢复标签条后改为 true。
 const workspaceTabsVisible = false;
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
@@ -36,7 +37,8 @@ try {
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait('[data-board="cart-ready"]');
     assert.equal(await b.query('[data-agent-status-pill]'), false);
-    await b.wait(triggerPill + '[data-connected="true"][data-agent-count="0"][data-single-icon="true"] .agent-placeholder-circle');
+    assert.equal(await b.query(changeSheetTrigger), false, '无待发/失败修改单条目时独立修改单入口完全隐藏');
+    await b.wait(`${agentTrigger}[data-connected="true"][data-agent-count="0"] .agent-placeholder-circle`);
     await Promise.all([
       tools('miyoo_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
         x: 2180, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
@@ -53,92 +55,71 @@ try {
       ]);
       await delay(65);
     }
-    const status = '.canvas-controls [data-testid="change-sheet-trigger"] [data-agent-avatar-stack]';
-    for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
-    assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-avatar]').length, status), 3);
+    await b.wait(`${agentTrigger}[data-agent-count="3"][data-working="true"] [data-agent-toolbar-aurora="true"] .agent-aurora-glow`);
+    assert.equal(await b.query(changeSheetTrigger), false, '仅在场协作且无待发条目时修改单入口仍隐藏');
     const toRgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')';
     const expectedColors = [local, reviewer].map(agent => toRgb(agentDisplayColor(agent)));
-    const expectedRemoteColor = toRgb(agentDisplayColor(remote));
 
-    await b.click(triggerPill);
-    await b.wait('#unified-change-sheet-popover');
-    assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), sheetAgent(remote)), /异常与补充状态/);
-    await b.click(triggerPill);
-    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '关闭修改单');
+    await b.click(agentTrigger);
+    await b.wait(`${agentPopover} [data-testid="agent-session-list"]`);
+    for (const agent of [local, remote, reviewer]) {
+      await b.wait(sessionItem(agent));
+    }
+    assert.equal(await b.evaluate(sel => document.querySelectorAll(`${sel} [data-testid="agent-toolbar-session-item"]`).length, agentPopover), 3);
+    await b.click(agentTrigger);
+    await waitFor(async () => !(await b.query(agentPopover)), '关闭已连接会话列表浮窗');
     // 移开指针让右侧 Dock 邻近放大回落到静息宽度（32px）后再测量
     await b.mouse('mouseMoved', 20, 20, 'none');
     await waitFor(
-      () => b.evaluate(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect()?.width ?? 0) === 32, triggerPill),
+      () => b.evaluate(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect()?.width ?? 0) === 32, agentTrigger),
       '等待右侧 Dock 放大回落至静息 32px',
     );
 
-    const compactDesktop = await b.evaluate((selectors, remoteSel, triggerSel) => {
+    const compactDesktop = await b.evaluate(triggerSel => {
       const conn = document.querySelector(triggerSel);
       const connRect = conn.getBoundingClientRect();
-      const remoteBtn = document.querySelector(remoteSel);
-      const brandAvatars = selectors.map(sel => {
-        const btn = document.querySelector(sel);
-        const dot = btn.querySelector('.agent-avatar-activity');
-        return {
-          brand: btn.getAttribute('data-agent-brand'),
-          hasSvg: Boolean(btn.querySelector('svg.agent-brand-svg')),
-          btnBg: getComputedStyle(btn).backgroundColor,
-          dotBg: dot ? getComputedStyle(dot).backgroundColor : null,
-          working: btn.getAttribute('data-working'),
-        };
-      });
+      const avatars = [...conn.querySelectorAll('[data-agent-avatar]')];
+      const aurora = conn.querySelector('[data-agent-toolbar-aurora="true"] .agent-aurora-glow');
+      const auroraRect = aurora?.getBoundingClientRect();
       return {
         connected: conn.getAttribute('data-connected'),
-        iconOnly: conn.getAttribute('data-icon-only'),
         agentCount: conn.getAttribute('data-agent-count'),
-        compact: conn.getAttribute('data-compact-agents'),
-        ariaLabel: conn.getAttribute('aria-label'),
+        working: conn.getAttribute('data-working'),
         connWidth: Math.round(connRect.width),
-        hasSrOnly: Boolean(conn.querySelector('.ui-sr-only')),
-        hasDivider: Boolean(conn.querySelector('.agent-avatar-divider')),
-        remoteBrand: remoteBtn.getAttribute('data-agent-brand'),
-        remoteText: remoteBtn.textContent,
-        remoteBg: getComputedStyle(remoteBtn).backgroundColor,
-        brandAvatars,
+        connHeight: Math.round(connRect.height),
+        avatarCount: avatars.length,
+        hasCountBadge: Boolean(conn.querySelector('.change-sheet-trigger-count')),
+        auroraVariant: aurora?.getAttribute('data-aurora-variant') ?? null,
+        auroraVisible: Boolean(auroraRect && auroraRect.width > 0 && auroraRect.height > 0),
       };
-    }, [pill(local), pill(reviewer)], pill(remote), triggerPill);
+    }, agentTrigger);
     assert.equal(compactDesktop.connected, 'true');
-    assert.equal(compactDesktop.iconOnly, 'true');
     assert.equal(compactDesktop.agentCount, '3');
-    assert.equal(compactDesktop.compact, null);
-    assert.match(compactDesktop.ariaLabel, /Codex/);
-    assert.match(compactDesktop.ariaLabel, /Claude/);
+    assert.equal(compactDesktop.working, 'true');
     assert.equal(compactDesktop.connWidth, 32);
-    assert.equal(compactDesktop.hasSrOnly, false);
-    assert.equal(compactDesktop.hasDivider, false);
-    assert.equal(compactDesktop.remoteBrand, 'fallback');
-    assert.equal(compactDesktop.remoteText, 'G');
-    assert.equal(compactDesktop.remoteBg, expectedRemoteColor);
-    assert.deepEqual(compactDesktop.brandAvatars.map(a => [a.brand, a.hasSvg, a.dotBg, a.working]), [
-      ['codex', true, expectedColors[0], 'true'],
-      ['claude', true, expectedColors[1], 'true'],
-    ]);
-    assert.notEqual(compactDesktop.brandAvatars[0].btnBg, expectedColors[0]);
-    assert.notEqual(compactDesktop.brandAvatars[1].btnBg, expectedColors[1]);
+    assert.equal(compactDesktop.connHeight, 32);
+    assert.equal(compactDesktop.avatarCount, 1, '右侧工具栏 Agent 入口仅展示单个图标，不堆叠多头像');
+    assert.equal(compactDesktop.hasCountBadge, false, '右侧工具栏 Agent 入口不展示修改单数字角标');
+    assert.equal(compactDesktop.auroraVariant, 'toolbar');
+    assert.equal(compactDesktop.auroraVisible, true);
 
-    // 390px 窄屏下，右侧工具栏内头像栈保持 32px 宽且纵向对齐不越界
+    // 390px 窄屏下，右侧工具栏 Agent 入口保持 32px 宽不越界
     await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await waitFor(async () => (await b.evaluate(() => innerWidth)) === 390, '切换 390px 窄屏');
-    const narrowLayout = await b.evaluate(() => {
-      const conn = document.querySelector('.canvas-controls .change-sheet-trigger');
+    const narrowLayout = await b.evaluate(triggerSel => {
+      const conn = document.querySelector(triggerSel);
       const rect = conn.getBoundingClientRect();
-      const buttons = [...conn.querySelectorAll('.agent-avatar-button')].map(btn => btn.getBoundingClientRect());
       return {
         width: Math.round(rect.width),
         left: rect.left,
         right: rect.right,
         innerWidth,
-        singleColumn: buttons.length === 3 && buttons.every(box => Math.abs(box.left - buttons[0].left) <= 2),
+        avatarCount: conn.querySelectorAll('[data-agent-avatar]').length,
       };
-    });
+    }, agentTrigger);
     assert.equal(narrowLayout.width, 32);
     assert.ok(narrowLayout.left >= 0 && narrowLayout.right <= narrowLayout.innerWidth, JSON.stringify(narrowLayout));
-    assert.equal(narrowLayout.singleColumn, true, JSON.stringify(narrowLayout));
+    assert.equal(narrowLayout.avatarCount, 1, JSON.stringify(narrowLayout));
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => (await b.evaluate(() => innerWidth)) === 1520, '恢复桌面视口');
     await waitFor(() => b.query(board(local) + '[data-agent-working]'), board(local) + '[data-agent-working]', 8000);
@@ -183,11 +164,6 @@ try {
     }, '协作光标定位到目标坐标', 6000);
     assert.deepEqual(paints.fills, expectedColors);
     assert.deepEqual(paints.brandIcons, [['codex', 13, 13], ['claude', 13, 13]]);
-    assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {
-      const btn = document.querySelector(sel);
-      const dot = btn.querySelector('.agent-avatar-activity');
-      return [dot ? getComputedStyle(dot).backgroundColor : null, btn.getAttribute('data-working')];
-    }), [pill(local), pill(reviewer)]), expectedColors.map(color => [color, 'true']));
     assert.equal(paints.pointerEvents, 'none');
     assert.equal(paints.skeleton, 'flex');
     assert.ok(Math.abs(paints.x - 0.35) < 0.15 && Math.abs(paints.y - 0.3) < 0.02, JSON.stringify(paints));
@@ -213,11 +189,11 @@ try {
       await b.click('#workspace-tab-canvas');
       await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
     }
-    await b.click(triggerPill);
-    await b.wait('#unified-change-sheet-popover [data-agent-status-pill]');
-    assert.equal(await b.evaluate(() => document.querySelectorAll('#unified-change-sheet-popover [data-agent-target]').length), 3);
-    await b.click(triggerPill);
-    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击工具栏入口收起修改单');
+    await b.click(agentTrigger);
+    await b.wait(`${agentPopover} [data-testid="agent-session-list"]`);
+    assert.equal(await b.evaluate(sel => document.querySelectorAll(`${sel} [data-testid="agent-toolbar-session-item"]`).length, agentPopover), 3);
+    await b.click(agentTrigger);
+    await waitFor(async () => !(await b.query(agentPopover)), '再次点击工具栏 Agent 入口收起会话列表');
 
     await b.evaluate(() => {
       [...document.querySelectorAll('button.scene-nav-item')].find(item => item.textContent.trim() === '异常与补充状态')?.click();
@@ -234,11 +210,11 @@ try {
     await waitFor(() => b.evaluate(sel => document.querySelector(sel + ' img.board-image')?.naturalWidth > 0, board(remote)), '真实源图像就绪');
     const before = await snapshot();
     await Promise.all([clear(local), clear(reviewer), set(remote, { x: 0.35, y: 0.3, ttlMs: 1000 })]);
-    await waitFor(async () => !await b.query(pill(local)) && !await b.query(pill(reviewer)), 'DELETE 清除两位 Agent');
-    await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与头像', 3500);
+    await waitFor(async () => await b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-agent-count') === '1', agentTrigger), 'DELETE 清除两位 Agent');
+    await waitFor(async () => await b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-agent-count') === '0', agentTrigger) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与状态', 3500);
     await waitFor(async () => !await b.query(board(remote) + '[data-agent-working]'), '就绪画板撤下描边');
 
-    // Issue #95: 3 个同品牌 Agent + 中间工作态时在 28px 胶囊内外圈与角标不裁切、叠放紧凑统一、悬停展示标题
+    // Issue #133 + #95: 3 个同品牌 Agent + 中间工作态时，右侧工具栏单图标 + 复用 #132 PulsingBorder 光效，点击展开已连接会话列表展示各自标题
     const agySpecs = [
       { agentId: 'agy-e2e-1', name: 'Antigravity', agentType: 'antigravity', sessionTitle: '任务一：样式' },
       { agentId: 'agy-e2e-2', name: 'Antigravity', agentType: 'antigravity', sessionTitle: '任务二：组件' },
@@ -260,75 +236,69 @@ try {
       body: JSON.stringify({ agentId: 'agy-e2e-2', name: 'Antigravity', action: 'editing' }),
     });
     assert.equal(presRes.status, 200);
-    await b.wait(pill(agySpecs[1]) + '[data-working="true"] .agent-avatar-activity');
+    await b.wait(`${agentTrigger}[data-working="true"] [data-agent-avatar="agy-e2e-2"]`);
 
     for (const theme of ['light', 'dark']) {
       await b.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
       const layoutCheck = await b.evaluate(triggerSel => {
         const conn = document.querySelector(triggerSel);
         const connRect = conn.getBoundingClientRect();
-        const avatars = [...conn.querySelectorAll('.agent-avatar-button')];
-        const workingBtn = avatars[1];
-        const workingRect = workingBtn.getBoundingClientRect();
-        const dotRect = workingBtn.querySelector('.agent-avatar-activity').getBoundingClientRect();
-        const ringPad = 2.5;
-        const dotHalo = 1.25;
+        const avatars = [...conn.querySelectorAll('[data-agent-avatar]')];
+        const aurora = conn.querySelector('[data-agent-toolbar-aurora="true"] .agent-aurora-glow');
         return {
           connWidth: Math.round(connRect.width),
+          connHeight: Math.round(connRect.height),
           avatarCount: avatars.length,
-          avatarWidths: avatars.map(el => Math.round(el.getBoundingClientRect().width)),
-          avatarBgs: avatars.map(el => getComputedStyle(el).backgroundColor),
-          overlap: Math.round(avatars[0].getBoundingClientRect().bottom - avatars[1].getBoundingClientRect().top),
-          ringInside: (workingRect.top - ringPad) >= connRect.top
-            && (workingRect.bottom + ringPad) <= connRect.bottom
-            && (workingRect.left - ringPad) >= connRect.left
-            && (workingRect.right + ringPad) <= connRect.right,
-          dotInside: (dotRect.top - dotHalo) >= connRect.top
-            && (dotRect.bottom + dotHalo) <= connRect.bottom
-            && (dotRect.left - dotHalo) >= connRect.left
-            && (dotRect.right + dotHalo) <= connRect.right,
-          ariaLabel: conn.getAttribute('aria-label'),
+          avatarId: avatars[0]?.getAttribute('data-agent-avatar') ?? null,
+          hasAurora: Boolean(aurora && aurora.getBoundingClientRect().width > 0),
         };
-      }, triggerPill);
+      }, agentTrigger);
       assert.equal(layoutCheck.connWidth, 32, theme);
-      assert.equal(layoutCheck.avatarCount, 3, theme);
-      assert.deepEqual(layoutCheck.avatarWidths, [20, 20, 20], theme);
-      assert.equal(new Set(layoutCheck.avatarBgs).size, 1, theme);
-      assert.equal(layoutCheck.overlap, 6, theme);
-      assert.equal(layoutCheck.ringInside, true, JSON.stringify({ theme, layoutCheck }));
-      assert.equal(layoutCheck.dotInside, true, JSON.stringify({ theme, layoutCheck }));
-      assert.match(layoutCheck.ariaLabel, /Antigravity #2（任务二：组件）/);
+      assert.equal(layoutCheck.connHeight, 32, theme);
+      assert.equal(layoutCheck.avatarCount, 1, theme);
+      assert.equal(layoutCheck.avatarId, 'agy-e2e-2', theme);
+      assert.equal(layoutCheck.hasAurora, true, theme);
     }
+    await b.click(agentTrigger);
+    await b.wait(`${agentPopover} [data-testid="agent-session-list"]`);
+    const listText = await b.text(agentPopover);
+    assert.match(listText, /任务一：样式/);
+    assert.match(listText, /任务二：组件/);
+    assert.match(listText, /任务三：测试/);
+    await b.click(agentTrigger);
+    await waitFor(async () => !(await b.query(agentPopover)), '收起同品牌会话列表');
+    await b.mouse('mouseMoved', 20, 20, 'none');
+    await waitFor(async () => await b.evaluate(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? 0) === 32, agentTrigger), '移开鼠标后 Dock 图标恢复 32px');
     await b.evaluate(() => { delete document.documentElement.dataset.theme; });
 
     await Promise.all(agySpecs.map((spec, idx) => fetch(`${app.origin}/${app.slug}/api/agents/${spec.agentId}`, {
       method: 'DELETE',
       headers: { Origin: app.origin, 'x-miyoo-agent-token': agyTokens[idx] },
     })));
-    await waitFor(async () => !await b.query(status), '清理 3 个同品牌 Agent 胶囊');
-    console.log('实测 3 个同品牌 Agent 紧凑堆叠、28px 胶囊内工作态外圈与角标无裁切、悬停展示标题通过');
+    await waitFor(async () => await b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-agent-count') === '0', agentTrigger), '清理 3 个同品牌 Agent');
+    console.log('实测 #133 工具栏纯单图标 Agent 入口、工作态 PulsingBorder 光效与已连接会话浮窗通过');
     const idleStatus = await b.evaluate(sel => {
       const conn = document.querySelector(sel);
       const rect = conn.getBoundingClientRect();
       return {
         agentCount: conn.getAttribute('data-agent-count'),
-        singleIcon: conn.getAttribute('data-single-icon'),
-        mode: conn.getAttribute('data-mode'),
+        working: conn.getAttribute('data-working'),
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         hasPlaceholder: Boolean(conn.querySelector('.agent-placeholder-circle svg')),
-        hasLabel: Boolean(conn.querySelector('.workspace-connection-label')),
+        hasAurora: Boolean(conn.querySelector('[data-agent-toolbar-aurora]')),
+        hasSheetTrigger: Boolean(document.querySelector('[data-testid="change-sheet-trigger"]')),
         text: conn.textContent.trim(),
       };
-    }, triggerPill);
+    }, agentTrigger);
     assert.deepEqual(idleStatus, {
       agentCount: '0',
-      singleIcon: 'true',
-      mode: 'idle',
+      working: null,
       width: 32,
       height: 32,
       hasPlaceholder: true,
-      hasLabel: false,
+      hasAurora: false,
+      hasSheetTrigger: false,
       text: '',
     });
     assert.deepEqual(await snapshot(), before);

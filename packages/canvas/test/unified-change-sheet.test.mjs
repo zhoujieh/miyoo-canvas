@@ -371,9 +371,9 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
   assert.match(draftHtml, /4px/);
   assert.match(draftHtml, /12px/);
   assert.match(draftHtml, /在按钮文字后显示商品件数/);
-  assert.match(draftHtml, /data-testid="agent-connect-trigger"/);
-  assert.match(draftHtml, /data-testid="agent-connect-guide"/);
-  assert.match(draftHtml, /点击复制提示词/);
+  assert.doesNotMatch(draftHtml, /data-testid="agent-connect-trigger"/);
+  assert.doesNotMatch(draftHtml, /data-testid="agent-connect-guide"/);
+  assert.doesNotMatch(draftHtml, /点击复制提示词/);
   assert.doesNotMatch(draftHtml, /data-testid="copy-connect-command"/);
   assert.equal(/发送给：/.test(draftHtml), false, '分段切换行右侧不得出现多余「发送给：」文字');
   assert.doesNotMatch(draftHtml, /<header class="ui-panel-header"[\s\S]*(?:待办|已清零)[\s\S]*<\/header>/);
@@ -1480,21 +1480,17 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
   assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*right center/);
 
-  // 引导信息完整提示词 + 修改单无直接发 Agent 评论入口 + 选中支持取消选中
-  const { buildAgentConnectPrompt } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
-  const prompt = buildAgentConnectPrompt({ projectName: '演示商城', projectId: 'proj-mall', origin: 'http://miyoo.localhost:47632' });
-  assert.match(prompt, /演示商城/);
-  assert.match(prompt, /npm run mcp/);
-  assert.match(prompt, /miyoo_get_changes/);
-  assert.match(prompt, /miyoo_ack_changes/);
+  // #133：修改单不保留复制连接提示词引导、无直接发 Agent 评论入口、选中支持取消选中，条目删除与完成按钮在 change-sheet-row 中承载
   const sheetSrc = readFileSync(new URL('../src/inspector/unified-change-sheet.jsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(sheetSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
+  const rowSrc = readFileSync(new URL('../src/inspector/change-sheet-row.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(sheetSrc, /agent-connect-guide|点击复制提示词/, '修改单不再保留复制连接提示词入口');
+  assert.doesNotMatch(rowSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
   const workspaceSrc = readFileSync(new URL('../src/workspace.jsx', import.meta.url), 'utf8');
   assert.match(workspaceSrc, /function clearSelectedChangeItem\(\)[\s\S]*changeSheet\.selectItem\(null\)[\s\S]*clearSelection/);
   assert.match(workspaceSrc, /dismissExpanded:\s*\(\)\s*=>\s*clearSelectedChangeItem\(\)/);
-  assert.match(sheetSrc, /data-change-item-complete=\{item\.id\}/);
-  assert.match(sheetSrc, /pinnedActions=\{completeAction\}/);
-  assert.match(sheetSrc, /deletableStyle \|\| deletableComment/);
+  assert.match(rowSrc, /data-change-item-complete=\{item\.id\}/);
+  assert.match(rowSrc, /pinnedActions=\{completeAction\}/);
+  assert.match(rowSrc, /onDeleteStyleItem[\s\S]*onDeleteCommentItem/);
 
   // 待办评论与属性条目均在外部直接渲染 ✓ 一键完结按钮（不藏进 ... 菜单），... 菜单保留评论/删除等操作
   const pendingActionsHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -1566,14 +1562,13 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   assert.match(copyModeHtml, /复制给Agent/);
   assert.doesNotMatch(copyModeHtml, /复制说明/);
 
-  // 未连接 Agent 时默认展开连接引导，且 workspace 点击打开修改单时自动展开引导
-  const defaultGuideHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+  // #133：未连接 Agent 时修改单不再展示旧的复制提示词连接引导
+  const noGuideHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state: createChangeSheetState({ projectId: 'proj-mall', items: [] }),
     open: true,
     agents: [],
   }));
-  assert.match(defaultGuideHtml, /data-testid="agent-connect-guide"/);
-  assert.match(workspaceSrc, /if \(!changeSheet\.open && mergedAgents\.length === 0\) \{\s*setConnectGuideOpen\(true\);/);
+  assert.doesNotMatch(noGuideHtml, /data-testid="agent-connect-guide"/);
 
   // #105 阶段3：处于 notified/acked 状态的条目渲染手动「标记已处理」入口
   const stuckHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -1627,4 +1622,49 @@ test('修改单只展示待办：待办清空时显示空状态，不落到已�
   assert.match(html, /当前项目暂无待改项。/);
   assert.doesNotMatch(html, /已验收的旧评论文案/);
   assert.doesNotMatch(html, /data-change-item-id=/);
+});
+
+test('#133 独立修改单显隐边界：仅保留未发送评论/样式与直发失败/超时回退条目，正常直发条目不显示', async () => {
+  const { selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } = await import('../src/inspector/change-sheet-visibility.mjs');
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const state = {
+    ...createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [
+        { id: 'comment:unsent', kind: 'comment', annotationId: 'unsent', sceneId: 'home', sceneTitle: '首页', text: '未发送评论', status: CHANGE_STATUS.PENDING },
+        { id: 'style:unsent', kind: 'style', sceneId: 'home', sceneTitle: '首页', route: '/', selector: '#btn', prop: 'color', before: '#111', after: '#222', status: CHANGE_STATUS.PENDING },
+        { id: 'comment:dispatched', kind: 'comment', annotationId: 'dispatched', sceneId: 'home', sceneTitle: '首页', text: '正常直发处理中', status: CHANGE_STATUS.NOTIFIED, activeBatchId: 'b-ok' },
+        { id: 'comment:done', kind: 'comment', annotationId: 'done', sceneId: 'home', sceneTitle: '首页', text: '正常已完成', status: CHANGE_STATUS.DONE, deliveredRevision: 1, revision: 1 },
+        { id: 'comment:timeout', kind: 'comment', annotationId: 'timeout', sceneId: 'home', sceneTitle: '首页', text: '超时未确认回退', status: CHANGE_STATUS.NOTIFIED, activeBatchId: 'b-unconfirmed' },
+      ],
+    }),
+    batches: [
+      { batchId: 'b-ok', status: 'notified' },
+      { batchId: 'b-unconfirmed', status: 'unconfirmed' },
+    ],
+  };
+  const backlog = selectChangeSheetBacklogItems(state);
+  assert.deepEqual(backlog.map(i => i.id), ['comment:unsent', 'style:unsent', 'comment:timeout']);
+  assert.equal(shouldShowChangeSheetEntry({ state }), true);
+
+  const backlogHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    backlogOnly: true,
+    open: true,
+  }));
+  assert.match(backlogHtml, /未发送评论/);
+  assert.match(backlogHtml, /超时未确认回退/);
+  assert.doesNotMatch(backlogHtml, /正常直发处理中/);
+  assert.doesNotMatch(backlogHtml, /正常已完成/);
+
+  const normalOnlyState = createChangeSheetState({
+    projectId: 'proj-mall',
+    batches: [{ batchId: 'b-ok', status: 'acked' }],
+    items: [
+      { id: 'comment:dispatched', kind: 'comment', annotationId: 'dispatched', sceneId: 'home', text: '正常直发处理中', status: CHANGE_STATUS.ACKED, activeBatchId: 'b-ok' },
+      { id: 'comment:done', kind: 'comment', annotationId: 'done', sceneId: 'home', text: '正常已完成', status: CHANGE_STATUS.DONE, deliveredRevision: 1, revision: 1 },
+    ],
+  });
+  assert.equal(selectChangeSheetBacklogItems(normalOnlyState).length, 0);
+  assert.equal(shouldShowChangeSheetEntry({ state: normalOnlyState }), false, '全部条目已直发且正常处理时独立修改单应完全隐藏');
 });

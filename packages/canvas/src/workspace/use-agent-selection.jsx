@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatAgentSessionLabels, resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
+import { selectChangeSheetTarget } from '../agents/agent-target.mjs';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
   enrichChangeSheetAgents,
   resolveActiveTargetAgentId,
+  resolveAssociatedBoardAgent,
   resolveBoardTargetAgentIdForSelection,
   resolveDispatchDecision,
   resolveGroupBoundAgentId,
@@ -37,7 +38,6 @@ export function useAgentSelection({
   const [connectGuideOpen, setConnectGuideOpen] = useState(false);
 
   const wakeableAgents = useMemo(() => mergedAgents.filter(agent => agent.canWake), [mergedAgents]);
-  const defaultWakeableAgent = useMemo(() => formatAgentSessionLabels(wakeableAgents)[0] ?? null, [wakeableAgents]);
   const activeSelectedTargetAgentId = useMemo(
     () => resolveActiveTargetAgentId(selectedTargetAgentId, wakeableAgents),
     [selectedTargetAgentId, wakeableAgents],
@@ -90,28 +90,40 @@ export function useAgentSelection({
   }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, model]);
 
   const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : (review.note?.scene ?? selected);
-  const explicitCommentTargetAgent = useMemo(() => resolveDispatchTargetAgent({
+  const commentAssociation = useMemo(() => resolveAssociatedBoardAgent({
+    boardId: commentBoardId,
+    selectedTargetByBoard,
+    activeSelectedTargetAgentId,
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
-    selectedAgentId: resolveBoardTargetAgentId(commentBoardId),
-    sceneId: commentBoardId,
-    boardId: commentBoardId,
     groupOf: model?.groupOf ?? null,
-  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId, model]);
-  const commentTargetAgent = explicitCommentTargetAgent ?? defaultWakeableAgent;
-  const commentNeedsAgentPick = wakeableAgents.length >= 2 && !explicitCommentTargetAgent;
+  }), [commentBoardId, selectedTargetByBoard, activeSelectedTargetAgentId, mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, model]);
+  const commentTargetAgent = commentAssociation.associated ? commentAssociation.agent : null;
+  const commentNeedsAgentPick = !commentAssociation.associated && (canCreateSession || wakeableAgents.length > 0);
 
   const inspectorTargetBoardId = styles.selectedPage?.sceneId ?? board?.id ?? null;
-  const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? (resolveDispatchTargetAgent({
+  const inspectorAssociation = useMemo(() => (inspectorTargetBoardId ? resolveAssociatedBoardAgent({
+    boardId: inspectorTargetBoardId,
+    selectedTargetByBoard,
+    activeSelectedTargetAgentId,
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
-    selectedAgentId: resolveBoardTargetAgentId(inspectorTargetBoardId),
-    sceneId: inspectorTargetBoardId,
-    boardId: inspectorTargetBoardId,
     groupOf: model?.groupOf ?? null,
-  }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, model, defaultWakeableAgent]);
+  }) : { associated: false, reason: 'no_board', agent: null }), [
+    inspectorTargetBoardId,
+    selectedTargetByBoard,
+    activeSelectedTargetAgentId,
+    mergedAgents,
+    changeSheet.state?.bindingSummary,
+    changeSheet.state?.boardOwners,
+    model,
+  ]);
+  const inspectorTargetAgent = inspectorAssociation.associated ? inspectorAssociation.agent : null;
+  const inspectorNeedsAgentPick = Boolean(inspectorTargetBoardId)
+    && !inspectorAssociation.associated
+    && (canCreateSession || wakeableAgents.length > 0);
 
   async function dispatchTargetItems({
     itemIds = null,
@@ -153,7 +165,7 @@ export function useAgentSelection({
     const explicitBoardOverrideId = inferredBoardId
       ? resolveActiveTargetAgentId(selectedTargetByBoard[inferredBoardId], wakeableAgents)
       : null;
-    const effectiveRequestedAgentId = targetAgentId || explicitBoardOverrideId || null;
+    const effectiveRequestedAgentId = targetAgentId || explicitBoardOverrideId || activeSelectedTargetAgentId || null;
 
     const decision = resolveDispatchDecision({
       sourceItems,
@@ -217,9 +229,60 @@ export function useAgentSelection({
     setPendingTargetPick(null);
     showTransientStatus({
       text: '已存到修改单，暂未连接 Agent',
-      action: { label: '去连接', onClick: openConnectGuide },
+      action: { label: '查看修改单', onClick: openConnectGuide },
     }, 3000);
     return false;
+  }
+
+  function handleLaunchedSession(result, boardId = null) {
+    const launchedId = result?.agent?.agentId ?? null;
+    if (!launchedId) return;
+    setSelectedTargetAgentId(launchedId);
+    if (boardId) {
+      setSelectedTargetByBoard(prev => (prev[boardId] === launchedId ? prev : { ...prev, [boardId]: launchedId }));
+    }
+  }
+
+  async function handleDirectLaunchElement({
+    sceneId,
+    route,
+    selector,
+    serviceId = null,
+    launchConfig = null,
+    launchSession = null,
+  } = {}) {
+    if (!sceneId || !selector || !launchConfig || !launchSession) {
+      return { ok: false, message: '当前环境不支持新建会话' };
+    }
+    await styles.flush?.();
+    const refreshed = await changeSheet.refresh().catch(() => null);
+    const items = refreshed?.data?.items ?? changeSheet.getLatestItems?.() ?? [];
+    const elementDeliverableIds = selectElementDeliverableItemIds({
+      items,
+      sceneId,
+      selector,
+      route,
+    });
+    if (!elementDeliverableIds.length) {
+      showTransientStatus('当前选中元素没有未发送的修改');
+      return { ok: false, message: '当前选中元素没有未发送的修改' };
+    }
+    const inferredGroupId = model?.groupOf?.(sceneId) || currentGroupId || null;
+    const inferredGroupTitle = entries.find(entry => entry.id === inferredGroupId)?.title ?? currentGroupTitle ?? null;
+    const result = await launchSession({
+      ...launchConfig,
+      groupId: inferredGroupId && !String(inferredGroupId).startsWith(':') ? inferredGroupId : null,
+      groupTitle: inferredGroupTitle,
+      boardId: sceneId,
+      serviceId,
+      itemIds: elementDeliverableIds,
+      dispatchChanges: true,
+    });
+    if (result?.ok) {
+      handleLaunchedSession(result, sceneId);
+      void changeSheet.refresh();
+    }
+    return result;
   }
 
   async function handleDirectDispatchElement({
@@ -307,9 +370,12 @@ export function useAgentSelection({
     commentTargetAgent,
     commentNeedsAgentPick,
     inspectorTargetAgent,
+    inspectorNeedsAgentPick,
     changeSheetAgents,
     dispatchTargetItems,
     handleDirectDispatchElement,
+    handleDirectLaunchElement,
+    handleLaunchedSession,
     handleNotifyAgent,
     handleSelectTargetAgent,
   };

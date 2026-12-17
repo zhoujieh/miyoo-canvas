@@ -105,7 +105,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   const shellCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/ui/shell.css'), 'utf8');
   const workspaceCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
 
-  assert.ok(workspace.includes('className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} />'));
+  assert.ok(header.includes('className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} />'));
   assert.equal(header.includes("PinOff"), false, '左侧场景面板应移除 Pin/PinOff 按钮');
   assert.equal(header.includes("'Pin'"), false, '左侧场景面板应移除 Pin 按钮');
   assert.ok(header.includes('pathAnimate'), '左上角场景菜单按钮应接入路径动画过渡');

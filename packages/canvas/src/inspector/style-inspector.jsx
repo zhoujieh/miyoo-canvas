@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { AgentSendPicker, AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentSendPicker } from '../agents/agent-send-picker';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
@@ -352,8 +353,23 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
-export function StyleInspector({ styles, notice, changeItems = [], agents = [], targetAgent = null, canCreateSession = false, onSelectTargetAgent = null, onDirectDispatch }) {
+export function StyleInspector({
+  styles,
+  notice,
+  changeItems = [],
+  agents = [],
+  targetAgent = null,
+  needsAgentPick = false,
+  canCreateSession = false,
+  launchContext = null,
+  onSelectTargetAgent = null,
+  onDirectDispatch,
+  onDirectLaunch = null,
+}) {
   const [dispatching, setDispatching] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerView, setPickerView] = useState('create');
+  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
@@ -376,10 +392,22 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
   }));
   const canDirectDispatch = Boolean(onDirectDispatch) && !refreshed && (deliverableIds.length > 0 || hasPendingLocalChanges);
 
+  const hasWakeable = agents.some(agent => agent?.canWake);
+  const canLaunchInline = Boolean(launchContext?.launchState?.available && onDirectLaunch);
+  const shouldOpenPopoverOnClick = needsAgentPick && (canLaunchInline || hasWakeable);
+
   async function handleDirectDispatch(targetAgentOverride = null) {
     if (!canDirectDispatch || dispatching) return;
-    const overrideId = typeof targetAgentOverride?.agentId === 'string' ? targetAgentOverride.agentId : null;
-    const createNewSession = Boolean(targetAgentOverride?.createNewSession);
+    const isDomEvent = Boolean(targetAgentOverride?.preventDefault || targetAgentOverride?.nativeEvent);
+    const override = isDomEvent ? null : targetAgentOverride;
+    const overrideId = typeof override?.agentId === 'string' ? override.agentId : null;
+    const createNewSession = Boolean(override?.createNewSession);
+    if (!overrideId && !createNewSession && shouldOpenPopoverOnClick) {
+      setPickerView(canLaunchInline ? 'create' : 'sessions');
+      setPickerFocusNonce(n => n + 1);
+      setPickerOpen(true);
+      return;
+    }
     setDispatching(true);
     try {
       await styles.flush?.();
@@ -390,6 +418,22 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
         serviceId: selectedPage.serviceId ?? null,
         ...(overrideId ? { targetAgentId: overrideId } : {}),
         ...(createNewSession ? { createNewSession: true } : {}),
+      });
+    } finally {
+      setDispatching(false);
+    }
+  }
+
+  async function handleConfirmLaunch(launchConfig) {
+    if (!canDirectDispatch || !onDirectLaunch) return { ok: false, message: '当前没有可发送的修改' };
+    setDispatching(true);
+    try {
+      return await onDirectLaunch({
+        sceneId: selectedPage.sceneId,
+        route: selectedPage.route,
+        selector: element.selector,
+        serviceId: selectedPage.serviceId ?? null,
+        launchConfig,
       });
     } finally {
       setDispatching(false);
@@ -412,16 +456,29 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
             canSend={canDirectDispatch && !dispatching}
             placement="below"
             alignment="end"
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            view={pickerView}
+            onViewChange={setPickerView}
+            focusNonce={pickerFocusNonce}
+            preventAnchorCloseOnClick={shouldOpenPopoverOnClick}
+            launchState={launchContext?.launchState ?? null}
+            currentGroupId={launchContext?.currentGroupId ?? null}
+            currentGroupTitle={launchContext?.currentGroupTitle ?? null}
+            storage={launchContext?.storage ?? null}
+            confirmLabel="新建并发送"
             onSelectAgent={agent => onSelectTargetAgent?.(agent, selectedPage.sceneId)}
+            onConfirmLaunch={canLaunchInline ? handleConfirmLaunch : null}
             onCreateSession={canCreateSession ? () => {
               void handleDirectDispatch({ createNewSession: true });
             } : null}
             onSendToAgent={agent => {
+              setPickerOpen(false);
               onSelectTargetAgent?.(agent, selectedPage.sceneId);
               void handleDirectDispatch(agent);
             }}>
             <IconButton size="sm" variant="secondary" label="交给 Agent"
-              tooltip={agents.some(agent => agent?.canWake)
+              tooltip={hasWakeable || pickerOpen
                 ? undefined
                 : (targetAgent
                   ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}`

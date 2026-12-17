@@ -367,14 +367,17 @@ test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与
   assert.equal(avatar.get('flex'), 'none');
 });
 
-test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单与悬停层朝左侧展开', async () => {
+test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独立修改单入口', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
-  const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
-  const trigger = React.createElement(ChangeSheetTriggerPill, {
-    layout: 'toolbar',
+  const { AgentToolbarEntry } = await loadComponent('src/agents/agent-toolbar-entry.jsx');
+  const { ChangeSheetToolbarButton, ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
+  const agentEntry = React.createElement(AgentToolbarEntry, {
     connected: true,
-    count: 3,
     agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', working: false }],
+  });
+  const sheetBtn = React.createElement(ChangeSheetToolbarButton, {
+    count: 3,
+    open: false,
   });
   const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
     onZoomCommand: () => {},
@@ -385,16 +388,18 @@ test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单�
     mobile: false,
     overlays: true,
     onToggleOverlays: () => {},
-    changeSheetTrigger: trigger,
+    agentTrigger: agentEntry,
+    changeSheetTrigger: sheetBtn,
   }));
   const groups = [...markup.matchAll(/<div role="group" aria-label="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(groups, ['修改单与 Agent', '模式', '视图']);
+  assert.deepEqual(groups, ['Agent 与修改单', '模式', '视图']);
+  assert.match(markup, /data-testid="agent-toolbar-trigger"[\s\S]*data-testid="change-sheet-trigger"/, 'Agent 入口位于修改单入口正上方且归属同一首分组');
   assert.match(markup, /data-testid="change-sheet-trigger"[^>]*data-layout="toolbar"/);
   assert.match(markup, /<span class="change-sheet-trigger-count">3<\/span>/);
-  const disconnectedToolbar = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
-    layout: 'toolbar',
+  assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetToolbarButton, { count: 0 })), '', '无待发/回退条目时独立修改单入口完全隐藏');
+  const disconnectedToolbar = renderToStaticMarkup(React.createElement(AgentToolbarEntry, {
     connected: false,
-    count: 0,
+    agents: [],
   }));
   assert.match(disconnectedToolbar, /data-connected="false"/);
   assert.doesNotMatch(disconnectedToolbar, /workspace-connection-label/);
@@ -402,7 +407,7 @@ test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单�
   const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
   assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);
   assert.equal(popoverLayer.get('left'), undefined);
-  assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出菜单');
+  assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出旧悬停菜单');
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const canvasControls = blockFor(workspaceCss, '.canvas-controls');
@@ -446,6 +451,6 @@ test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单�
   const toolbarAvatars = [...multiToolbar.matchAll(/data-agent-avatar="([^"]+)"/g)].map(match => match[1]);
   assert.deepEqual(toolbarAvatars, ['a2'], '工具栏入口只显示最近使用的单个 Agent 图标');
   assert.match(multiToolbar, /data-count="9"/);
-  const sheetSrc = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.jsx'), 'utf8');
-  assert.match(sheetSrc, /const tooltipText = isToolbar \? '修改单'/, '工具栏入口 Tooltip 只显示功能名称「修改单」');
+  const triggerSrc = readFileSync(path.join(canvasRoot, 'src/inspector/change-sheet-trigger.jsx'), 'utf8');
+  assert.match(triggerSrc, /content="修改单"/, '独立修改单工具栏按钮 Tooltip 只显示功能名称「修改单」');
 });

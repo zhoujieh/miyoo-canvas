@@ -147,6 +147,9 @@
 - `packages/canvas/src/board/route-recovery.mjs`
 - `packages/canvas/src/board/snapshot-cache.mjs`
 - `packages/canvas/src/inspector/change-sheet-model.mjs`
+- `packages/canvas/src/inspector/change-sheet-row.jsx`
+- `packages/canvas/src/inspector/change-sheet-trigger.jsx`
+- `packages/canvas/src/inspector/change-sheet-visibility.mjs`
 - `packages/canvas/src/inspector/change-state-badge.jsx`
 - `packages/canvas/src/inspector/draft-playback.mjs`
 - `packages/canvas/src/inspector/style-drafts.jsx`
@@ -180,7 +183,6 @@
 - `packages/canvas/src/workspace/workspace-tabs.jsx`
 - `packages/canvas/src/agents/agent-cursors.jsx`
 - `packages/canvas/src/agents/agent-aurora-glow.jsx`
-- `packages/canvas/src/agents/agent-element-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/agents/agent-presence.jsx`
 - `packages/canvas/src/agents/agent-session-manager.jsx`
@@ -213,8 +215,12 @@
 - `packages/canvas/src/board/back-boundary.mjs`
 - `packages/canvas/src/board/direct-board-connect.mjs`
 - `packages/canvas/src/ui/icon-names.mjs`
-- `packages/canvas/src/agents/agent-launch-dialog.jsx`
+- `packages/canvas/src/agents/agent-catalog-adapter.mjs`
 - `packages/canvas/src/agents/agent-launch-model.mjs`
+- `packages/canvas/src/agents/agent-picker-popover.jsx`
+- `packages/canvas/src/agents/agent-send-picker.jsx`
+- `packages/canvas/src/agents/agent-toolbar-entry.jsx`
+- `packages/canvas/src/agents/use-agent-launch.jsx`
 - `packages/canvas/src/agents/agent-palette.mjs`
 - `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/canvas/project-path.mjs`

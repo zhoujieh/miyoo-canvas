@@ -223,13 +223,15 @@ button.ui-section-header { cursor: pointer; }
   justify-items: end;
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
+  overflow: visible;
 }
-.canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; }
+.canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; overflow: visible; }
 .canvas-controls .canvas-dock-slot {
   display: grid;
   justify-items: end;
   align-items: center;
   flex: none;
+  overflow: visible;
   transition: opacity var(--motion-fast-duration) var(--ease-out);
 }
 @media (hover: hover) {
@@ -238,13 +240,15 @@ button.ui-section-header { cursor: pointer; }
   }
 }
 .canvas-controls .canvas-dock-slot[data-fluid-block] { height: auto; }
-.canvas-controls .canvas-dock-item { display: grid; place-items: center; transform-origin: right center; }
+.canvas-controls .canvas-dock-item { display: grid; place-items: center; transform-origin: right center; overflow: visible; }
 .canvas-controls .ui-tool-button,
+.canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
   transition: background-color var(--motion-fast-duration) var(--ease-out),
     color var(--motion-fast-duration) var(--ease-out);
 }
 .canvas-controls .ui-tool-button[aria-pressed="true"],
+.canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] {
   animation: canvas-tool-select var(--motion-base) var(--ease-out);
 }
@@ -264,8 +268,10 @@ button.ui-section-header { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   .canvas-controls .ui-tool-button,
+  .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }
   .canvas-controls .ui-tool-button[aria-pressed="true"],
+  .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"],
   .canvas-controls .ui-tool-button[aria-pressed="true"] > :is(svg, .ui-morph-glyph),
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] > :is(svg, .change-sheet-trigger-avatar) {

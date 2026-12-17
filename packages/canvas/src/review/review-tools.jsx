@@ -69,7 +69,7 @@ export function composingEvent(event) {
 
 function openLayer() {
   const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
-  return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role);
+  return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }
 
 export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer())) {
