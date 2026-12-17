@@ -35,6 +35,7 @@ export { Collapsible } from '@astryxdesign/core/Collapsible';
 export { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 export { CodeBlock } from '@astryxdesign/core/CodeBlock';
 export { Theme } from '@astryxdesign/core/theme';
+export { SizeProvider } from '@astryxdesign/core/SizeContext';
 export { iconTheme as neutralTheme } from './icons';
 
 function skin(Component, base, control = false) {

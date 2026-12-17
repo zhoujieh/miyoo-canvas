@@ -109,6 +109,32 @@
   --empty-state-max-height: 96px;
 }
 
+:root:is([data-font-size="large"], [data-font-size="xlarge"]) {
+  --size-element-sm: calc(28px * var(--ui-font-scale, 1));
+  --size-element-md: calc(32px * var(--ui-font-scale, 1));
+  --size-element-lg: calc(36px * var(--ui-font-scale, 1));
+  --spacing-xxs: calc(2px * var(--ui-font-scale, 1));
+  --spacing-xs: calc(4px * var(--ui-font-scale, 1));
+  --spacing-sm: calc(8px * var(--ui-font-scale, 1));
+  --spacing-md: calc(12px * var(--ui-font-scale, 1));
+  --spacing-lg: calc(16px * var(--ui-font-scale, 1));
+  --spacing-xl: calc(24px * var(--ui-font-scale, 1));
+  --spacing-xxl: calc(32px * var(--ui-font-scale, 1));
+  --grid-gap: calc(8px * var(--ui-font-scale, 1));
+  --grid-action: calc(24px * var(--ui-font-scale, 1));
+  --field-prefix: calc(20px * var(--ui-font-scale, 1));
+  --panel-header-height: calc(48px * var(--ui-font-scale, 1));
+  --panel-header-subtitle-height: calc(56px * var(--ui-font-scale, 1));
+  --section-header-height: calc(28px * var(--ui-font-scale, 1));
+  --list-row-height: calc(32px * var(--ui-font-scale, 1));
+  --list-row-compact-height: calc(28px * var(--ui-font-scale, 1));
+  --tool-button-size: calc(32px * var(--ui-font-scale, 1));
+  --tool-icon-size: calc(20px * var(--ui-font-scale, 1));
+  --field-height: calc(28px * var(--ui-font-scale, 1));
+  --edge-label-max-width: calc(96px * var(--ui-font-scale, 1));
+  --empty-state-max-height: calc(96px * var(--ui-font-scale, 1));
+}
+
 :root[data-font-size="large"] {
   --ui-font-scale: 1.15;
   font-size: 115%;

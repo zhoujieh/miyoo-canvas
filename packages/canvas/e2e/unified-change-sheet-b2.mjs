@@ -538,17 +538,21 @@ try {
       await waitFor(() => b.evaluate(sel => Boolean(document.querySelector(sel)), readySelector), '直接打开全局设置右侧侧边栏');
     };
 
-    // Issue #75: 默认不显示聚焦环，无障碍模式与字体大小通过右上角头像直接打开右侧侧边栏配置且持久化
+    // 默认 pointer 模式下不显示聚焦环；主题(图标)与字体大小通过右上角头像直接打开右侧侧边栏配置且持久化
     const defaultModality = await b.evaluate(() => document.documentElement.dataset.inputModality);
     assert.equal(defaultModality, 'pointer', '点击打开侧边栏后默认应为 pointer 模式');
     const pointerOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
     assert.equal(pointerOutlineWidth, '0px', '默认 pointer 模式下应抑制聚焦环 token');
 
-    const baseFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
+    const baseMetrics = await b.evaluate(() => ({
+      fontSize: parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize),
+      triggerHeight: document.querySelector('[data-testid="global-settings-trigger"]')?.getBoundingClientRect().height ?? 0,
+    }));
     await openSettingsDrawer('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
     const drawerLayout = await b.evaluate(() => {
       const drawer = document.querySelector('[data-testid="global-settings-drawer"]');
       const rect = drawer?.getBoundingClientRect();
+      const themeRadios = [...(drawer?.querySelectorAll('[data-testid="global-settings-theme"] [role="radio"]') ?? [])];
       return {
         hasMenu: [...document.querySelectorAll('[role="menu"], [role="menuitem"]')].some((el) => {
           const r = el.getBoundingClientRect();
@@ -558,42 +562,41 @@ try {
         hasProfile: Boolean(drawer?.querySelector('[data-testid="global-settings-profile-panel"]')),
         hasA11y: Boolean(drawer?.querySelector('[data-testid="global-settings-a11y"]')),
         hasFontSize: Boolean(drawer?.querySelector('[data-testid="global-settings-font-size"]')),
+        themeIconOnly: themeRadios.length === 3 && themeRadios.every(el => el.textContent.trim() === '' && Boolean(el.querySelector('svg'))),
         rightAligned: rect ? Math.abs(rect.right - window.innerWidth) <= 2 : false,
       };
     });
     assert.equal(drawerLayout.hasMenu, false, '点击头像不再先弹出下拉菜单');
     assert.equal(drawerLayout.hasDialog, false, '不再使用居中弹窗');
-    assert.equal(drawerLayout.hasProfile && drawerLayout.hasA11y && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示全部全局设置');
+    assert.equal(drawerLayout.hasA11y, false, '已移除无障碍模式设置');
+    assert.equal(drawerLayout.hasProfile && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示个人信息、主题与字体大小设置');
+    assert.equal(drawerLayout.themeIconOnly, true, '主题切换组件仅用图标展示不用文字');
     assert.equal(drawerLayout.rightAligned, true, '全局设置侧边栏贴右展示');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="system"]');
-    await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="on"]');
-    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'true'), '无障碍模式开启生效');
-    const a11yOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
-    assert.notEqual(a11yOutlineWidth, '0px', '开启无障碍模式后聚焦环应始终启用');
-    await b.key('Escape');
-    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
-    await openSettingsDrawer('[data-testid="global-settings-font-size"]');
     await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="large"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'large'), '大号字体生效');
-    const largeFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
-    assert.ok(largeFontSize > baseFontSize, `大号字体应放大界面字号 (${largeFontSize} > ${baseFontSize})`);
+    const largeMetrics = await b.evaluate(() => ({
+      fontSize: parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize),
+      triggerHeight: document.querySelector('[data-testid="global-settings-trigger"]')?.getBoundingClientRect().height ?? 0,
+    }));
+    assert.ok(largeMetrics.fontSize > baseMetrics.fontSize, `大号字体应放大界面字号 (${largeMetrics.fontSize} > ${baseMetrics.fontSize})`);
+    assert.ok(largeMetrics.triggerHeight > baseMetrics.triggerHeight, `大号字体应同步放大整体控件与布局尺寸 (${largeMetrics.triggerHeight} > ${baseMetrics.triggerHeight})`);
     await b.key('Escape');
 
     await b.call('Page.reload');
     await b.wait(plane);
-    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'true' && document.documentElement.dataset.fontSize === 'large'),
-      '刷新页面后无障碍模式与字体大小持久化保持生效');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'large'),
+      '刷新页面后字体大小持久化保持生效');
 
     await b.key('c');
     await b.wait(commentAuthorChip);
-    await openSettingsDrawer('[data-testid="global-settings-a11y"]');
-    await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="off"]');
+    await openSettingsDrawer('[data-testid="global-settings-font-size"]');
     await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="standard"]');
-    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'false' && document.documentElement.dataset.fontSize === 'standard'),
-      '恢复默认无障碍与字体设置');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'standard'),
+      '恢复默认字体大小设置');
     await b.click('[data-testid="global-settings-profile-panel"] input');
     await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input').select());
     await b.insert('阿杰');

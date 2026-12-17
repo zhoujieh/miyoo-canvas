@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createRoot } from 'react-dom/client';
-import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme } from './ui/controls';
+import { Center, Drawer, LayoutPanel, ResizeHandle, SizeProvider, Text, Theme, neutralTheme } from './ui/controls';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -727,10 +727,13 @@ function CanvasApp() {
 
 function App() {
   const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
+  const { fontSize } = useSyncExternalStore(preferencesStore.subscribe, preferencesStore.getSnapshot);
   const slug = projectSlugFromLocation();
 
   return <Theme theme={neutralTheme} mode={mode}>
-    {slug ? <CanvasApp /> : <ProjectListPage />}
+    <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
+      {slug ? <CanvasApp /> : <ProjectListPage />}
+    </SizeProvider>
   </Theme>;
 }
 
@@ -751,7 +754,6 @@ document.addEventListener('keydown', event => {
     document.documentElement.dataset.inputModality = 'keyboard';
   }
 }, true);
-void preferencesStore;
 document.addEventListener('DOMContentLoaded', () => {
   createRoot(document.getElementById('workspace')).render(<App />);
 }, { once: true });

@@ -10,7 +10,7 @@ import { preferencesStore } from './preferences.mjs';
 const noopSubscribe = () => () => {};
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
 const getServerThemeSnapshot = () => defaultThemeSnapshot;
-const defaultPreferencesSnapshot = { a11y: false, fontSize: 'standard' };
+const defaultPreferencesSnapshot = { fontSize: 'standard' };
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
@@ -36,28 +36,9 @@ export function useGlobalSettingsSections() {
           <SegmentedControl size="sm" label="主题外观" data-testid="global-settings-theme"
             value={themePreference}
             onChange={value => themeStore?.setPreference(value)}>
-            <SegmentedControlItem value="system" label="跟随系统" />
-            <SegmentedControlItem value="light" label="浅色" />
-            <SegmentedControlItem value="dark" label="深色" />
-          </SegmentedControl>
-        </HStack>
-      </VStack>,
-    },
-    {
-      id: 'a11y',
-      label: '无障碍模式',
-      icon: <Glyph name="Focus" size={14} />,
-      content: <VStack gap={0.5} className="global-settings-row">
-        <HStack gap={1} align="center" justify="between">
-          <VStack gap={0} align="start">
-            <Text size="sm" weight="medium">无障碍模式</Text>
-            <Text type="caption" color="secondary">始终显示聚焦环</Text>
-          </VStack>
-          <SegmentedControl size="sm" label="无障碍模式" data-testid="global-settings-a11y"
-            value={preferences.a11y ? 'on' : 'off'}
-            onChange={value => preferencesStore?.setA11y(value === 'on')}>
-            <SegmentedControlItem value="off" label="关闭" />
-            <SegmentedControlItem value="on" label="开启" />
+            <SegmentedControlItem value="system" label="跟随系统" isLabelHidden icon={<Glyph name="Monitor" size={14} />} />
+            <SegmentedControlItem value="light" label="浅色" isLabelHidden icon={<Glyph name="Sun" size={14} />} />
+            <SegmentedControlItem value="dark" label="深色" isLabelHidden icon={<Glyph name="Moon" size={14} />} />
           </SegmentedControl>
         </HStack>
       </VStack>,
@@ -79,13 +60,13 @@ export function useGlobalSettingsSections() {
         </HStack>
       </VStack>,
     },
-  ], [preferences.a11y, preferences.fontSize, themeIconName, themePreference]);
+  ], [preferences.fontSize, themeIconName, themePreference]);
 }
 
 /**
  * 右上角头像全局设置入口：
  * - 触发器仅保留用户头像，与顶栏地球图标同行对齐；
- * - 点击头像（或 Enter/Space）直接打开右侧全局设置侧边栏（Drawer），集中展示并切换个人信息、主题外观、无障碍模式与字体大小；
+ * - 点击头像（或 Enter/Space）直接打开右侧全局设置侧边栏（Drawer），集中展示并切换个人信息、主题外观与字体大小；
  * - 再次点击、点击遮罩、关闭按钮或按 Esc 均可关闭侧边栏。
  */
 export function GlobalSettingsMenu({

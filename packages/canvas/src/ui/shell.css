@@ -601,8 +601,7 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   border: 0;
 }
 :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), textarea):focus-visible),
-html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible),
-html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus) {
+html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
