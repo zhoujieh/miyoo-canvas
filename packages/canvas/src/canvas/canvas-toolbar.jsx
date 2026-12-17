@@ -29,10 +29,10 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
     ]} />;
 }
 
-// Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，最大放大 1.5 倍（32px → 48px），
-// 影响半径 140px，弹簧参数与 Magic UI 一致。外框宽度不变，放大后的槽位居中探出胶囊。
-const dockDistance = 140;
-const dockMagnification = 1.5;
+// Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，最大放大 1.25 倍（32px → 40px），
+// 影响半径 100px，弹簧参数与 Magic UI 一致；槽位向右对齐并向左放大，同时带动胶囊背景一并伸缩。
+const dockDistance = 100;
+const dockMagnification = 1.25;
 const dockSpring = { mass: 0.1, stiffness: 150, damping: 12 };
 const idlePointerY = motionValue(Infinity);
 const DockContext = createContext(idlePointerY);
@@ -48,7 +48,7 @@ function DockSlot({ children, fluidBlock = false }) {
   const width = useTransform(magnification, value => `calc(var(--tool-button-size) * ${value})`);
   const height = useTransform(magnification, value => `calc(var(--tool-button-size) * ${value})`);
   return <motion.div ref={ref} className="canvas-dock-slot" data-fluid-block={fluidBlock || undefined}
-    style={fluidBlock ? { width } : { width, height }}>
+    style={fluidBlock ? { width, minHeight: height } : { width, height }}>
     <motion.div className="canvas-dock-item" style={{ scale: magnification }}>{children}</motion.div>
   </motion.div>;
 }
