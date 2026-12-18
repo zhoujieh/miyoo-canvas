@@ -1,6 +1,6 @@
 const GROUP_FIELDS = ['id', 'title', 'kind'];
 const GROUP_PATCH_FIELDS = ['title', 'kind'];
-const GROUP_KINDS = new Set(['flow', 'state']);
+const GROUP_KINDS = new Set(['flow', 'state', 'free']);
 const MAX_TITLE_LENGTH = 200;
 
 export const GROUP_OPS = new Set([
@@ -20,7 +20,7 @@ function validateGroupTitle(title, at, reject) {
 
 function validateGroupKind(kind, at, reject) {
   if (kind !== null && (typeof kind !== 'string' || !GROUP_KINDS.has(kind))) {
-    reject(422, 'STRUCTURE_INVALID', at, '分组类型必须是 flow 或 state');
+    reject(422, 'STRUCTURE_INVALID', at, '分组类型必须是 flow、state 或 free');
   }
 }
 

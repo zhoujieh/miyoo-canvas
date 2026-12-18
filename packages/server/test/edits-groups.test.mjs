@@ -142,3 +142,59 @@ test('服务端 PATCH /api/canvas 支持分组增删改、解散、恢复与画�
   assert.equal(afterDissolve.scenes[0].parent, undefined);
   assert.equal(afterDissolve.scenes[1].parent, undefined);
 });
+
+test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢复且仍拒绝非法类型', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [{ id: 'sec-free', title: '自由分组', kind: 'free' }],
+    scenes: [
+      { id: 'b1', parent: 'sec-free', title: '首页', source: { kind: 'placeholder' } },
+    ],
+  });
+
+  const initial = await srv.request('/api/canvas');
+  assert.equal(initial.status, 200);
+  let etag = initial.body.etags.canvas;
+
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  // 改类型后再撤销回 free（模拟 ⌘Z）
+  let res = await patch({ op: 'updateGroup', id: 'sec-free', changes: { kind: 'flow' } });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups[0].kind, 'flow');
+
+  res = await patch({ op: 'updateGroup', id: 'sec-free', changes: { kind: 'free' } });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups[0].kind, 'free');
+
+  // 解散 free 分组后再通过 addGroup 撤销恢复（模拟 ⌘Z）
+  res = await patch({ op: 'dissolveGroup', id: 'sec-free' });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups.length, 0);
+
+  res = await patch({
+    op: 'addGroup',
+    index: 0,
+    group: { id: 'sec-free', title: '自由分组', kind: 'free' },
+    sceneIds: ['b1'],
+  });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  const restored = await srv.readCanvas();
+  assert.equal(restored.groups.length, 1);
+  assert.deepEqual(restored.groups[0], { id: 'sec-free', title: '自由分组', kind: 'free' });
+  assert.equal(restored.scenes[0].parent, 'sec-free');
+
+  // 非法类型仍返回 422
+  const invalidAdd = await patch({ op: 'addGroup', group: { id: 'sec-bad', title: '非法', kind: 'unknown' } });
+  assert.equal(invalidAdd.status, 422);
+  const invalidUpdate = await patch({ op: 'updateGroup', id: 'sec-free', changes: { kind: 'unknown' } });
+  assert.equal(invalidUpdate.status, 422);
+});
