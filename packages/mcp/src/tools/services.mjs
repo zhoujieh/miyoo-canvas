@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { fetchServerStatus } from '../../../server/src/control.mjs';
 import { projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
-import { serviceDiagnostics } from '../../../server/src/proxy.mjs';
 import {
   boolean,
   label,
@@ -371,9 +370,28 @@ async function readOptionalCanvas(descDir) {
   }
 }
 
+function checkServiceOriginOverlap(services) {
+  const seen = new Map();
+  const diagnostics = [];
+  for (const [index, service] of (services ?? []).entries()) {
+    const base = '/profile.json/services/' + index;
+    const sources = [
+      [service.origin, base + '/origin'],
+      ...(service.aliases ?? []).map((alias, i) => [alias, base + '/aliases/' + i]),
+    ];
+    for (const [source, pointer] of sources) {
+      if (seen.has(source) && seen.get(source) !== index) {
+        diagnostics.push({ level: 'error', path: pointer, code: 'SERVICE_ORIGIN_OVERLAP', message: '多个服务登记了相同的来源' });
+      }
+      seen.set(source, index);
+    }
+  }
+  return diagnostics;
+}
+
 async function validateCandidateProfile({ nextProfile, canvasData, profileDir, descDir }) {
   const docIssues = validateDocument('profile', nextProfile);
-  const serviceIssues = serviceDiagnostics(nextProfile.services ?? []);
+  const serviceIssues = checkServiceOriginOverlap(nextProfile.services ?? []);
   const crossIssues = await validate(
     { ...(canvasData ? { canvas: canvasData } : {}), profile: nextProfile },
     { origin: 'local', profileDir, descDir, realpath },
