@@ -111,11 +111,12 @@ async function readOptionalDocument(file) {
 }
 
 async function safeLayoutFile(descDir) {
-  const file = path.join(descDir, 'layout.json');
   const dirStat = await lstat(descDir);
-  if (!dirStat.isDirectory() || await realpath(descDir) !== descDir) {
+  if (!dirStat.isDirectory()) {
     throw Object.assign(new Error('描述目录必须位于项目内'), { status: 403 });
   }
+  const realDescDir = await realpath(descDir);
+  const file = path.join(realDescDir, 'layout.json');
   let entry;
   try { entry = await lstat(file); } catch (error) {
     if (error.code !== 'ENOENT') throw error;

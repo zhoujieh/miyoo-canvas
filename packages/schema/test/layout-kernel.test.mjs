@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BOARD_HEADING_HEIGHT,
+  computeAutoPosition,
+  computeLayoutAvoidance,
+  createSceneModel,
+  findFlowPlacement,
+  mergeSectionAutoExpand,
+  planAutoArrange,
+  SECTION_PADDING,
+  SECTION_TOP_INSET,
+  STANDARD_COL_GAP,
+  STANDARD_ROW_GAP,
+} from '@miyoo/schema/layout';
+
+test('显式 Section 内空容器落位与按实际容器宽度换行左对齐（无固定 2400 / wrapX=0）', () => {
+  const container = { explicit: true, left: SECTION_PADDING, top: SECTION_TOP_INSET, right: 1200 - SECTION_PADDING };
+
+  // 空显式 Section：首板落在内边距起点 (48, 92)
+  const first = findFlowPlacement({ boardId: 'b1', w: 390, h: 844, siblings: [], container });
+  assert.deepEqual(first, { x: SECTION_PADDING, y: SECTION_TOP_INSET });
+
+  // 第二块：在最近新增兄弟右侧，48 + 390 + 160 + 390 = 988 <= 1152，不换行
+  const second = findFlowPlacement({
+    boardId: 'b2',
+    w: 390,
+    h: 844,
+    siblings: [{ id: 'b1', ...first, w: 390, h: 844 }],
+    container,
+  });
+  assert.deepEqual(second, { x: SECTION_PADDING + 390 + STANDARD_COL_GAP, y: SECTION_TOP_INSET });
+
+  // 第三块：598 + 390 + 160 + 390 = 1538 > 1152，按 Section 实际宽度换行且左缘对齐 SECTION_PADDING (48)
+  const third = findFlowPlacement({
+    boardId: 'b3',
+    w: 390,
+    h: 844,
+    siblings: [
+      { id: 'b1', ...first, w: 390, h: 844 },
+      { id: 'b2', ...second, w: 390, h: 844 },
+    ],
+    container,
+  });
+  assert.deepEqual(third, {
+    x: SECTION_PADDING,
+    y: SECTION_TOP_INSET + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+
+  // 第四块：紧跟最近新增兄弟 b3 右侧
+  const fourth = findFlowPlacement({
+    boardId: 'b4',
+    w: 390,
+    h: 844,
+    siblings: [
+      { id: 'b1', ...first, w: 390, h: 844 },
+      { id: 'b2', ...second, w: 390, h: 844 },
+      { id: 'b3', ...third, w: 390, h: 844 },
+    ],
+    container,
+  });
+  assert.deepEqual(fourth, {
+    x: SECTION_PADDING + 390 + STANDARD_COL_GAP,
+    y: third.y,
+  });
+});
+
+test('非显式容器远离原点的多行画板换行左缘对齐现有内容左缘，绝不硬回 x = 0', () => {
+  const siblings = [
+    { id: 'b1', x: 2000, y: 500, w: 390, h: 844 },
+    { id: 'b2', x: 2550, y: 500, w: 390, h: 844 },
+    { id: 'b3', x: 2000, y: 1508, w: 390, h: 844 },
+    { id: 'b4', x: 2550, y: 1508, w: 390, h: 844 },
+  ];
+  const next = findFlowPlacement({ boardId: 'b5', w: 390, h: 844, siblings });
+  assert.equal(next.x, 2000);
+  assert.equal(next.y, 1508 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP);
+});
+
+test('落位优先级：语义 after > 连线来源右侧 > 最近新增兄弟右侧 > 容器下方', () => {
+  const siblings = [
+    { id: 'b1', x: 48, y: 92, w: 390, h: 844 },
+    { id: 'b2', x: 598, y: 92, w: 390, h: 844 },
+  ];
+  // 1) after 优先级高于连线与最近兄弟，且右侧已有 b2 时向下避让
+  const byAfter = findFlowPlacement({
+    boardId: 'b3',
+    w: 390,
+    h: 844,
+    siblings,
+    links: [{ from: 'b2', to: 'b3' }],
+    after: 'b1',
+  });
+  assert.deepEqual(byAfter, {
+    x: 48 + 390 + STANDARD_COL_GAP,
+    y: 92 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+
+  // 2) 无 after 时优先连线来源右侧
+  const byLink = findFlowPlacement({
+    boardId: 'b3',
+    w: 390,
+    h: 844,
+    siblings,
+    links: [{ from: 'b2', to: 'b3' }],
+  });
+  assert.deepEqual(byLink, { x: 598 + 390 + STANDARD_COL_GAP, y: 92 });
+});
+
+test('createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全一致的容器语义', () => {
+  const canvas = {
+    groups: [{ id: 'sec-a', title: '流程 A', kind: 'flow' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'sec-a', device: 'phone' },
+      { id: 'b2', parent: 'sec-a', device: 'phone' },
+      { id: 'b3', parent: 'sec-a', device: 'phone' },
+    ],
+    links: [],
+  };
+  const layout = {
+    nodes: {
+      'sec-a': { x: 3000, y: 400, w: 1200, h: 1000 },
+    },
+  };
+  const model = createSceneModel(canvas, layout, {});
+  const b1 = model.boards.get('b1');
+  const b2 = model.boards.get('b2');
+  const b3 = model.boards.get('b3');
+  assert.equal(b1.x, 3000 + SECTION_PADDING);
+  assert.equal(b1.y, 400 + SECTION_TOP_INSET);
+  assert.equal(b2.x, b1.x + 390 + STANDARD_COL_GAP);
+  assert.equal(b2.y, b1.y);
+  // 第 3 块超出 Section 宽 1200，换到第二行并左对齐 Section 内边距
+  assert.equal(b3.x, 3000 + SECTION_PADDING);
+  assert.equal(b3.y, b1.y + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP);
+
+  // computeAutoPosition 为第 4 块计算同容器局部坐标
+  const b4Local = computeAutoPosition({
+    boardId: 'b4',
+    parent: 'sec-a',
+    w: 390,
+    h: 844,
+    canvas,
+    layout,
+  });
+  assert.deepEqual(b4Local, {
+    x: SECTION_PADDING + 390 + STANDARD_COL_GAP,
+    y: SECTION_TOP_INSET + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+});
+
+test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步推开邻居并外扩显式 Section', () => {
+  const beforeCanvas = {
+    groups: [{ id: 'sec-a', title: '主流程', kind: 'flow' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'sec-a', device: 'phone' },
+      { id: 'b2', parent: 'sec-a', device: 'phone' },
+    ],
+    links: [],
+  };
+  const afterCanvas = {
+    ...beforeCanvas,
+    scenes: [
+      { id: 'b1', parent: 'sec-a', device: 'desktop' },
+      { id: 'b2', parent: 'sec-a', device: 'phone' },
+    ],
+  };
+  const layout = {
+    nodes: {
+      'sec-a': { x: 0, y: 0, w: 1100, h: 1000 },
+      b1: { x: 48, y: 92 },
+      b2: { x: 520, y: 92 },
+    },
+  };
+  const avoidance = computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout });
+  assert.ok(avoidance.movedIds.includes('b2'));
+  assert.ok(avoidance.after.b2.x >= 48 + 1440 + 48);
+
+  const expanded = mergeSectionAutoExpand({
+    beforeLayout: layout,
+    afterCanvas,
+    afterNodes: avoidance.after,
+    beforeNodes: avoidance.before,
+  });
+  assert.ok(expanded.after['sec-a']);
+  assert.ok(expanded.after['sec-a'].w >= expanded.after.b2.x + 390 + SECTION_PADDING);
+});
+
+test('planAutoArrange 支持按 Section、选中范围与总览整理，且保持幂等', () => {
+  const canvas = {
+    groups: [{ id: 'sec-a', title: '登录流', kind: 'flow' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'sec-a', device: { w: 320, h: 480 } },
+      { id: 'b2', parent: 'sec-a', device: { w: 320, h: 480 } },
+      { id: 'b3', parent: 'sec-a', device: { w: 320, h: 480 } },
+    ],
+    links: [
+      { id: 'l1', from: 'b1', to: 'b2' },
+      { id: 'l2', from: 'b1', to: 'b3' },
+    ],
+  };
+  const layout = {
+    nodes: {
+      'sec-a': { x: 100, y: 200, w: 920, h: 660 },
+      b1: { x: 420, y: 310 },
+      b2: { x: 60, y: 120 },
+      b3: { x: 220, y: 500 },
+    },
+  };
+  const model = createSceneModel(canvas, layout, {});
+  const plan = planAutoArrange({
+    model,
+    links: canvas.links,
+    existingNodes: layout.nodes,
+    scope: { kind: 'section', sectionId: 'sec-a' },
+  });
+  assert.ok(plan.items.length > 0);
+  const byId = Object.fromEntries(plan.items.map(item => [item.id, item.after]));
+  assert.deepEqual(byId.b1, { x: SECTION_PADDING, y: SECTION_TOP_INSET });
+  assert.deepEqual(byId.b2, { x: SECTION_PADDING + 320 + STANDARD_COL_GAP, y: SECTION_TOP_INSET });
+  assert.deepEqual(byId.b3, {
+    x: SECTION_PADDING + 320 + STANDARD_COL_GAP,
+    y: SECTION_TOP_INSET + 480 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+  assert.ok(byId['sec-a'].h >= byId.b3.y + 480 + SECTION_PADDING);
+
+  // 应用后再次整理应为幂等空变更
+  const nextNodes = { ...layout.nodes, ...byId };
+  const nextModel = createSceneModel(canvas, { nodes: nextNodes }, {});
+  const repeat = planAutoArrange({
+    model: nextModel,
+    links: canvas.links,
+    existingNodes: nextNodes,
+    scope: { kind: 'section', sectionId: 'sec-a' },
+  });
+  assert.equal(repeat.items.length, 0);
+
+  // 按选中范围整理（锚定选区左上角）
+  const selPlan = planAutoArrange({
+    model,
+    links: [],
+    existingNodes: layout.nodes,
+    scope: { kind: 'selection', boardIds: ['b1', 'b2'] },
+  });
+  assert.ok(selPlan.movedBoardIds.length > 0);
+});

@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { start } from '../../server/src/server.mjs';
+import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
+
+const meta = 4;
+const ctrl = 2;
+const mod = process.platform === 'darwin' ? meta : ctrl;
+const plane = '.canvas-plane';
+const bannerSel = '[data-testid="layout-external-banner"]';
+const restoreBtnSel = '[data-testid="layout-external-restore"]';
+const arrangeBtnSel = '[data-testid="toolbar-auto-arrange"]';
+const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+
+const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-layout-kernel-e2e-'));
+const project = path.join(temporary, 'project');
+const canvasDir = path.join(project, 'canvas');
+const assetsDir = path.join(project, 'assets');
+await Promise.all([mkdir(canvasDir, { recursive: true }), mkdir(assetsDir, { recursive: true })]);
+
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"><rect width="320" height="480" fill="#e2e8f0"/></svg>';
+await writeFile(path.join(assetsDir, 'screen.svg'), svg);
+
+const initialCanvas = {
+  schema: 'miyoo/0',
+  title: '布局内核与还原验收',
+  groups: [
+    { id: 'sec-a', title: '登录流程', kind: 'flow' },
+  ],
+  pages: [],
+  scenes: [
+    { id: 'b1', parent: 'sec-a', title: '登录', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
+    { id: 'b2', parent: 'sec-a', title: '注册', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
+  ],
+  links: [{ id: 'l1', from: 'b1', to: 'b2', kind: 'flow' }],
+};
+
+// 刻意将 b1/b2 错乱摆放，便于验证自动整理与一步撤销
+const initialLayout = {
+  schema: 'miyoo/0',
+  nodes: {
+    'sec-a': { x: 0, y: 0, w: 960, h: 720 },
+    b1: { x: 420, y: 180 },
+    b2: { x: 64, y: 112 },
+  },
+  view: { x: -80, y: -120, zoom: 0.45 },
+};
+
+const canvasFile = path.join(canvasDir, 'canvas.json');
+const layoutFile = path.join(canvasDir, 'layout.json');
+await Promise.all([
+  writeFile(canvasFile, JSON.stringify(initialCanvas, null, 2) + '\n'),
+  writeFile(layoutFile, JSON.stringify(initialLayout, null, 2) + '\n'),
+]);
+
+const app = await start({ project, port: 0 });
+
+try {
+  await withBrowser(path.join(temporary, 'chrome'), async b => {
+    const errors = [];
+    b.on('Runtime.exceptionThrown', params => errors.push(params.exceptionDetails.exception?.description || 'exception'));
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=sec-a' });
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.wait(plane + '[data-board-move-enabled="true"]');
+    await b.wait('[data-board="b1"]');
+    await b.wait('[data-board="b2"]');
+
+    // 1. 外部直改 canvas/layout.json（连续两次改动，累计 2 块画板位移）-> 提示准确并支持一键还原
+    const ext1 = await readJson(layoutFile);
+    ext1.nodes.b1 = { x: 1200, y: 900 };
+    await writeFile(layoutFile, JSON.stringify(ext1, null, 2) + '\n');
+    await waitFor(
+      () => b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('外部改动了 1 个画板位置'), bannerSel),
+      '首次外部直改弹出提示（1 个画板）',
+    );
+
+    const ext2 = await readJson(layoutFile);
+    ext2.nodes.b2 = { x: 1600, y: 900 };
+    await writeFile(layoutFile, JSON.stringify(ext2, null, 2) + '\n');
+    await waitFor(
+      () => b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('外部改动了 2 个画板位置'), bannerSel),
+      '连续外部直改累计更新提示（2 个画板）',
+    );
+
+    // 点击「一键还原」
+    await b.click(restoreBtnSel);
+    await waitFor(async () => {
+      const l = await readJson(layoutFile);
+      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 64 && l.nodes.b2?.y === 112;
+    }, '一键还原完整恢复至首次外部改动前布局');
+    await waitFor(() => b.evaluate(sel => !document.querySelector(sel), bannerSel), '还原后提示条关闭');
+
+    // 等待一个轮询周期确认不触发二次误报
+    await new Promise(resolve => setTimeout(resolve, 650));
+    const reappeared = await b.evaluate(sel => Boolean(document.querySelector(sel)), bannerSel);
+    assert.equal(reappeared, false, '还原后不得触发二次误报');
+
+    // 2. 用户主动点击工具栏「自动整理」-> 排列整齐，再按 Cmd/Ctrl+Z 一步完整还原
+    await b.wait(arrangeBtnSel);
+    await b.click(arrangeBtnSel);
+    await waitFor(async () => {
+      const l = await readJson(layoutFile);
+      return l.nodes.b1?.x === 48 && l.nodes.b1?.y === 92 && l.nodes.b2?.x === 528 && l.nodes.b2?.y === 92;
+    }, '点击自动整理后按连线拓扑与 Section 内边距排列整齐');
+
+    // 按 Cmd/Ctrl+Z 一步撤销自动整理
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('z', mod);
+    await waitFor(async () => {
+      const l = await readJson(layoutFile);
+      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 64 && l.nodes.b2?.y === 112;
+    }, 'Cmd/Ctrl+Z 一步撤销自动整理恢复原坐标');
+
+    // 确认画布自身自动整理与撤销均不误触外部改动提示
+    await new Promise(resolve => setTimeout(resolve, 650));
+    const falseAlarm = await b.evaluate(sel => Boolean(document.querySelector(sel)), bannerSel);
+    assert.equal(falseAlarm, false, '画布自身整理与撤销不得触发外部改动误报');
+
+    assert.deepEqual(errors, [], `不应有运行时异常: ${errors.join('\n')}`);
+    console.log('PASS layout-kernel.mjs');
+  });
+} finally {
+  await app.close();
+  await removeTempDir(temporary);
+}
