@@ -279,7 +279,7 @@ export function computeAutoPosition({
     ? layout.nodes[normalizedParent]
     : undefined;
   const container = section
-    ? resolveContainerPlacementBox(placedParent, section.frame)
+    ? resolveContainerPlacementBox(placedParent, section.frame, { origin: section, siblings })
     : null;
 
   return findFlowPlacement({

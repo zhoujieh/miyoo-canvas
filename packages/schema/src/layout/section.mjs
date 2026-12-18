@@ -130,23 +130,61 @@ export function computeSectionFrame(group, boards, placed) {
 /**
  * 解析容器在自身局部坐标系下的内容区边界（供落位与换行共享）。
  * - 显式 Section：左缘为 `SECTION_PADDING`，顶缘为 `SECTION_TOP_INSET`，右缘为 `w - SECTION_PADDING`（或渲染帧宽度）。
- * - 非显式容器（旧分组、页面、未分组）：`explicit: false`，由调用方按实际兄弟包围盒对齐。
+ * - 非显式容器（旧版/隐式分组）：基于容器内现有画板的实际包围盒或渲染帧推算局部 `left / top / width`，
+ *   绝不硬回 `x = 0`；空容器返回 `left: null / top: null` 保留 `(0, 0)` 兜底。
  */
-export function resolveContainerPlacementBox(placed, frame = null) {
-  if (!hasExplicitSectionSize(placed)) {
-    return { explicit: false, left: 0, top: 0, right: null };
+export function resolveContainerPlacementBox(placed, frame = null, { origin = null, siblings = null } = {}) {
+  if (hasExplicitSectionSize(placed)) {
+    const frameLeft = frame && finite(frame.x) ? frame.x - placed.x : 0;
+    const frameTop = frame && finite(frame.y) ? frame.y - placed.y : 0;
+    const width = frame && finite(frame.w) && frame.w > 0 ? frame.w : placed.w;
+    return {
+      explicit: true,
+      left: frameLeft + SECTION_PADDING,
+      top: frameTop + SECTION_TOP_INSET,
+      right: frameLeft + width - SECTION_PADDING,
+      width,
+      height: frame && finite(frame.h) && frame.h > 0 ? frame.h : placed.h,
+    };
   }
-  const frameLeft = frame && finite(frame.x) ? frame.x - placed.x : 0;
-  const frameTop = frame && finite(frame.y) ? frame.y - placed.y : 0;
-  const width = frame && finite(frame.w) && frame.w > 0 ? frame.w : placed.w;
-  return {
-    explicit: true,
-    left: frameLeft + SECTION_PADDING,
-    top: frameTop + SECTION_TOP_INSET,
-    right: frameLeft + width - SECTION_PADDING,
-    width,
-    height: frame && finite(frame.h) && frame.h > 0 ? frame.h : placed.h,
-  };
+
+  const validSiblings = Array.isArray(siblings)
+    ? siblings.filter(item => item && finite(item.x) && finite(item.y) && finite(item.w) && finite(item.h))
+    : [];
+  if (validSiblings.length > 0) {
+    const left = Math.min(...validSiblings.map(item => item.x));
+    const top = Math.min(...validSiblings.map(item => item.y));
+    const maxRight = Math.max(...validSiblings.map(item => item.x + item.w));
+    const maxBottom = Math.max(...validSiblings.map(item => item.y + item.h));
+    return {
+      explicit: false,
+      left,
+      top,
+      right: null,
+      width: maxRight - left,
+      height: maxBottom - top,
+    };
+  }
+
+  if (
+    frame && !frame.empty
+    && finite(frame.x) && finite(frame.y)
+    && finite(frame.w) && frame.w > 0
+    && finite(frame.h) && frame.h > 0
+  ) {
+    const originX = finite(origin?.x) ? origin.x : (finite(placed?.x) ? placed.x : 0);
+    const originY = finite(origin?.y) ? origin.y : (finite(placed?.y) ? placed.y : 0);
+    return {
+      explicit: false,
+      left: frame.x - originX + SECTION_PADDING,
+      top: frame.y - originY + SECTION_TOP_INSET,
+      right: null,
+      width: Math.max(0, frame.w - SECTION_PADDING * 2),
+      height: Math.max(0, frame.h - SECTION_TOP_INSET - SECTION_PADDING),
+    };
+  }
+
+  return { explicit: false, left: null, top: null, right: null, width: null, height: null };
 }
 
 /**

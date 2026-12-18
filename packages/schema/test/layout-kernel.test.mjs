@@ -9,6 +9,7 @@ import {
   mergeSectionAutoExpand,
   OVERVIEW_ID,
   planAutoArrange,
+  resolveContainerPlacementBox,
   SECTION_PADDING,
   SECTION_TOP_INSET,
   STANDARD_COL_GAP,
@@ -308,4 +309,86 @@ test('总览视角含多个分组与未分组画板时，连续执行两次自�
   });
   assert.deepEqual(plan2.items, []);
   assert.deepEqual(plan2.movedBoardIds, []);
+});
+
+test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlacementBox 与落位严格对齐容器左缘，绝不硬回 x = 0', () => {
+  // 1) resolveContainerPlacementBox 对非显式 Section 推算真实左缘与宽度，空容器保留兜底
+  const emptyBox = resolveContainerPlacementBox(undefined, { x: 0, y: 0, w: 480, h: 360, empty: true, explicit: false });
+  assert.equal(emptyBox.explicit, false);
+  assert.equal(emptyBox.left, null);
+  assert.equal(emptyBox.top, null);
+  assert.deepEqual(findFlowPlacement({ boardId: 'first', w: 390, h: 844, siblings: [], container: emptyBox }), { x: 0, y: 0 });
+
+  const frameDerived = resolveContainerPlacementBox(
+    { x: 500, y: 300 },
+    { x: 1952, y: 408, w: 1036, h: 1992, empty: false, explicit: false },
+  );
+  assert.equal(frameDerived.explicit, false);
+  assert.equal(frameDerived.left, 1500);
+  assert.equal(frameDerived.top, 200);
+  assert.equal(frameDerived.width, 940);
+
+  // 2) 无 layout.nodes[section] 的旧版/隐式分组，现有 2 行画板起始于 x = 2000
+  const canvasImplicit = {
+    groups: [{ id: 'sec-legacy', title: '旧版分组', kind: 'flow' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'sec-legacy', device: 'phone' },
+      { id: 'b2', parent: 'sec-legacy', device: 'phone' },
+      { id: 'b3', parent: 'sec-legacy', device: 'phone' },
+      { id: 'b4', parent: 'sec-legacy', device: 'phone' },
+      { id: 'b5', parent: 'sec-legacy', device: 'phone' },
+    ],
+    links: [],
+  };
+  const layoutImplicit = {
+    nodes: {
+      b1: { x: 2000, y: 500 },
+      b2: { x: 2550, y: 500 },
+      b3: { x: 2000, y: 1508 },
+      b4: { x: 2550, y: 1508 },
+    },
+  };
+  const modelImplicit = createSceneModel(canvasImplicit, layoutImplicit, {});
+  const b5Model = modelImplicit.boards.get('b5');
+  assert.equal(b5Model.x, 2000);
+  assert.equal(b5Model.y, 1508 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP);
+
+  const b5Auto = computeAutoPosition({
+    boardId: 'b5',
+    parent: 'sec-legacy',
+    w: 390,
+    h: 844,
+    canvas: canvasImplicit,
+    layout: layoutImplicit,
+  });
+  assert.deepEqual(b5Auto, {
+    x: 2000,
+    y: 1508 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+
+  // 3) 仅有旧版 { x, y }（无 w/h）的隐式分组：换行同样对齐局部左缘 1500（世界 x = 2000），绝不回 x = 0
+  const layoutLegacyOrigin = {
+    nodes: {
+      'sec-legacy': { x: 500, y: 300 },
+      b1: { x: 1500, y: 200 },
+      b2: { x: 2050, y: 200 },
+      b3: { x: 1500, y: 1208 },
+      b4: { x: 2050, y: 1208 },
+    },
+  };
+  const b5LegacyAuto = computeAutoPosition({
+    boardId: 'b5',
+    parent: 'sec-legacy',
+    w: 390,
+    h: 844,
+    canvas: canvasImplicit,
+    layout: layoutLegacyOrigin,
+  });
+  assert.deepEqual(b5LegacyAuto, {
+    x: 1500,
+    y: 1208 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP,
+  });
+  const modelLegacyOrigin = createSceneModel(canvasImplicit, layoutLegacyOrigin, {});
+  assert.equal(modelLegacyOrigin.boards.get('b5').x, 2000);
 });
