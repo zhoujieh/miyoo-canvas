@@ -309,3 +309,65 @@ export function arrowPathOf(end, direction, size) {
   const last = offset(back, normal, -size);
   return `M ${roundCoord(first.x)} ${roundCoord(first.y)} L ${roundCoord(end.x)} ${roundCoord(end.y)} ${roundCoord(last.x)} ${roundCoord(last.y)}`;
 }
+
+/**
+ * 为连线文字标签生成候选沿线弧长序列：
+ * 优先选择足够长、远离拐角圆弧与端点的直线段中段，再按安全区间向两侧微调；
+ * 仅在所有直线段均过短或受阻时回退全路径中段扫描。
+ */
+export function buildLabelDistanceCandidates(route, { collisionWidth = 0, height = 0 } = {}) {
+  const total = route?.length ?? 0;
+  if (total <= EPS) return { preferred: [0], fallback: [0] };
+
+  const primitives = route?.primitives ?? [];
+  const straightSegments = [];
+  for (let i = 0; i < primitives.length; i++) {
+    const prim = primitives[i];
+    if (prim.kind !== 'line' || prim.length <= EPS) continue;
+    const horizontal = Math.abs(prim.to.x - prim.from.x) >= Math.abs(prim.to.y - prim.from.y);
+    const axisSpan = horizontal ? collisionWidth : height;
+    const cornerBefore = i > 0;
+    const cornerAfter = i < primitives.length - 1;
+    const startPad = axisSpan / 2 + (cornerBefore ? 12 : 14);
+    const endPad = axisSpan / 2 + (cornerAfter ? 12 : 14);
+    const safeStart = prim.startDist + startPad;
+    const safeEnd = prim.endDist - endPad;
+    const usable = safeEnd - safeStart;
+    const fits = usable >= 0;
+    const score = (fits ? 10000 : 0)
+      + (fits ? usable : prim.length - axisSpan)
+      + (horizontal ? 80 : 0)
+      + (cornerBefore && cornerAfter ? 40 : 0);
+    straightSegments.push({ prim, safeStart, safeEnd, fits, score });
+  }
+
+  straightSegments.sort((a, b) => b.score - a.score);
+
+  const preferred = [];
+  const fallback = [];
+  const step = 12;
+
+  for (const seg of straightSegments) {
+    if (seg.fits) {
+      const mid = (seg.safeStart + seg.safeEnd) / 2;
+      preferred.push(mid);
+      for (let d = step; mid + d <= seg.safeEnd || mid - d >= seg.safeStart; d += step) {
+        if (mid + d <= seg.safeEnd) preferred.push(mid + d);
+        if (mid - d >= seg.safeStart) preferred.push(mid - d);
+      }
+    } else {
+      fallback.push((seg.prim.startDist + seg.prim.endDist) / 2);
+    }
+  }
+
+  const minMargin = Math.min(total * 0.25, Math.max(collisionWidth / 2 + 12, 24));
+  const midTotal = total / 2;
+  fallback.push(midTotal);
+  const maxReach = Math.max(midTotal, total - minMargin);
+  for (let d = step; midTotal + d <= maxReach || midTotal - d >= minMargin; d += step) {
+    if (midTotal + d <= maxReach) fallback.push(midTotal + d);
+    if (midTotal - d >= minMargin) fallback.push(midTotal - d);
+  }
+
+  return { preferred, fallback };
+}

@@ -18,7 +18,7 @@ function hasOpenPopup(panel) {
   return Boolean(panel.querySelector('dialog[open]'));
 }
 
-export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange, sheetOpen) {
+export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange, sheetOpen, floating = enabled) {
   const boardId = board?.id;
   const targetX = board && board.x + (elementRect ? elementRect.x : 0);
   const targetY = board && board.y + (elementRect ? elementRect.y : 0);
@@ -28,9 +28,12 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     const panel = panelRef.current;
     if (!panel) return;
     if (!enabled || !boardId) {
-      delete panel.dataset.floatingSide;
-      delete panel.dataset.floatingHidden;
-      onHiddenChange?.(false);
+      if (!floating) {
+        delete panel.dataset.floatingSide;
+        delete panel.dataset.floatingHidden;
+        onHiddenChange?.(false);
+        motion?.play?.(panel);
+      }
       return;
     }
     const slot = panel.parentElement;
@@ -135,6 +138,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     panel.addEventListener('click', schedule);
     document.addEventListener('toggle', schedule, true);
     place();
+    motion?.play?.(panel);
     return () => {
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
@@ -146,5 +150,5 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       panel.removeEventListener('click', schedule);
       document.removeEventListener('toggle', schedule, true);
     };
-  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion, onHiddenChange, sheetOpen]);
+  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion, onHiddenChange, sheetOpen, floating]);
 }

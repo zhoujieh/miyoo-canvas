@@ -8,6 +8,7 @@ import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
   computeAnchoredPopoverStyle,
+  filterLaunchableAgents,
   formatEffortLabel,
   loadAgentLaunchPreference,
   normalizeLaunchGroupTarget,
@@ -22,7 +23,6 @@ import { AgentTargetIcon, triggerAgentTitlesRefresh } from './agent-status-pill'
 import {
   AgentLinkSessionsPanel,
   connectionModeLabel,
-  formatAgentGroupTag,
 } from './agent-session-manager';
 
 function readReducedMotion() {
@@ -50,7 +50,7 @@ export function AgentPickerPanel({
   fromSessions = false,
   allowSessionSwitch = true,
   canCreate = true,
-  groups = [],
+  groups: _groups = [],
   sessionActions = null,
   showSessionMeta = false,
   sessionItemTestId = 'agent-send-option',
@@ -60,16 +60,21 @@ export function AgentPickerPanel({
   onClose = null,
   onSelectionChange = null,
 }) {
-  const installedAgents = launchState?.agents ?? [];
-  const defaultAgentId = launchState?.defaultAgentId ?? null;
+  const installedAgents = useMemo(
+    () => filterLaunchableAgents(launchState?.agents ?? []),
+    [launchState?.agents],
+  );
+  const rawDefaultAgentId = launchState?.defaultAgentId ?? null;
+  const defaultAgentId = useMemo(
+    () => (rawDefaultAgentId && installedAgents.some(item => item.id === rawDefaultAgentId)
+      ? rawDefaultAgentId
+      : ((installedAgents.find(item => item.isDefault) ?? installedAgents[0])?.id ?? null)),
+    [rawDefaultAgentId, installedAgents],
+  );
   const launchAvailable = Boolean(launchState?.available) && installedAgents.length > 0;
   const launching = Boolean(launchState?.launching);
 
   const labeledSessions = useMemo(() => formatAgentSessionLabels(agents), [agents]);
-  const groupTitleMap = useMemo(
-    () => new Map((groups ?? []).filter(g => g?.id).map(g => [g.id, g.title || g.id])),
-    [groups],
-  );
   const targetGroup = useMemo(
     () => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle),
     [currentGroupId, currentGroupTitle],
@@ -86,6 +91,8 @@ export function AgentPickerPanel({
   const [submitting, setSubmitting] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [reduced, setReduced] = useState(readReducedMotion);
+  const [viewportSize, setViewportSize] = useState(null);
+  const activeViewRef = useRef(null);
   const launchKeyRef = useRef(generateClientLaunchId());
 
   useEffect(() => {
@@ -235,22 +242,56 @@ export function AgentPickerPanel({
     : footerSlot;
   const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
-  const viewTransition = {
-    duration: reduced ? 0.06 : 0.16,
-    ease: [0.22, 1, 0.36, 1],
-  };
+  const viewTransition = useMemo(() => ({
+    duration: reduced ? 0.06 : 0.18,
+    ease: [0.2, 0.8, 0.2, 1],
+  }), [reduced]);
+  const exitTransition = useMemo(() => ({
+    duration: reduced ? 0.06 : 0.12,
+    ease: [0.4, 0, 1, 1],
+  }), [reduced]);
+  const sizeTransition = useMemo(() => ({
+    duration: reduced ? 0 : 0.22,
+    ease: [0.4, 0, 0.2, 1],
+  }), [reduced]);
+
+  useLayoutEffect(() => {
+    if (reduced) {
+      setViewportSize(null);
+      return undefined;
+    }
+    const el = activeViewRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const width = Math.ceil(el.offsetWidth);
+      const height = Math.ceil(el.offsetHeight);
+      if (!width || !height) return;
+      setViewportSize(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeView, reduced]);
 
   return (
-    <div className="agent-picker-viewport" data-agent-picker-active-view={activeView}>
-      <AnimatePresence mode="wait" initial={false}>
+    <motion.div
+      className="agent-picker-viewport"
+      data-agent-picker-active-view={activeView}
+      initial={false}
+      animate={!reduced && viewportSize ? { width: viewportSize.width, height: viewportSize.height } : undefined}
+      transition={sizeTransition}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
         {activeView === 'sessions' ? (
           <motion.div
             key="sessions"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: -16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: -12, transition: exitTransition }}
           >
             <div className="agent-picker-sessions" data-testid="agent-session-list">
               <div className="agent-picker-session-rows" role="menu" aria-label="已连接会话">
@@ -260,9 +301,6 @@ export function AgentPickerPanel({
                   const mode = agent.connectionMode || 'mcp';
                   const statusText = connectionModeLabel(agent);
                   const isSelected = Boolean(selectedAgentId && selectedAgentId === agent.agentId);
-                  const visibleGroupTags = (Array.isArray(agent.groupIds) ? agent.groupIds : [])
-                    .map(gid => ({ gid, label: formatAgentGroupTag(gid, groupTitleMap) }))
-                    .filter(({ label }) => !title || !label || !title.includes(label));
                   return (
                     <div key={agent.agentId} className="agent-picker-session-entry" data-agent-session-entry={agent.agentId}>
                       <div className="agent-picker-session-row-wrap" data-target-selected={isSelected ? 'true' : undefined}>
@@ -291,15 +329,6 @@ export function AgentPickerPanel({
                                 </span>
                               )}
                             </span>
-                            {showSessionMeta && visibleGroupTags.length > 0 && (
-                              <span className="agent-session-tags">
-                                {visibleGroupTags.map(({ gid, label }) => (
-                                  <span key={gid ?? ':ungrouped'} className="agent-session-tag" data-agent-group-tag={gid ?? ':ungrouped'}>
-                                    {label}
-                                  </span>
-                                ))}
-                              </span>
-                            )}
                           </span>
                         </button>
                       </div>
@@ -356,11 +385,11 @@ export function AgentPickerPanel({
         ) : activeView === 'link' ? (
           <motion.div
             key="link"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
           >
             <AgentLinkSessionsPanel
               candidates={sessionActions?.candidates ?? []}
@@ -380,11 +409,11 @@ export function AgentPickerPanel({
         ) : (
           <motion.div
             key="create"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
           >
             <div className="agent-picker-create" data-testid="agent-picker-create" onKeyDown={handleCreateKeyDown}>
               {launchAvailable ? (
@@ -593,7 +622,7 @@ export function AgentPickerPanel({
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 
@@ -627,31 +656,36 @@ export function AgentPickerPopover({
   const updatePosition = useCallback(() => {
     if (!anchorRef?.current || typeof window === 'undefined') return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
-    const popRect = popoverRef.current?.getBoundingClientRect();
     const estimatedWidth = panelProps.view === 'create' || panelProps.view === 'link' ? 360 : 280;
     const estimatedHeight = panelProps.view === 'create' || panelProps.view === 'link' ? 316 : 240;
     const result = computeAnchoredPopoverStyle(anchorRect, {
       placement,
       alignment,
-      popoverWidth: popRect?.width || estimatedWidth,
-      popoverHeight: popRect?.height || estimatedHeight,
+      popoverWidth: estimatedWidth,
+      popoverHeight: estimatedHeight,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       gap: 8,
       margin: 8,
+      anchorEdges: true,
     });
-    if (result) setPositioned(result);
+    if (!result) return;
+    setPositioned(prev => (
+      prev
+      && prev.resolvedPlacement === result.resolvedPlacement
+      && prev.style?.left === result.style.left
+      && prev.style?.right === result.style.right
+      && prev.style?.top === result.style.top
+      && prev.style?.bottom === result.style.bottom
+        ? prev
+        : result
+    ));
   }, [anchorRef, placement, alignment, panelProps.view]);
 
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-    if (typeof requestAnimationFrame === 'function') {
-      const raf = requestAnimationFrame(() => updatePosition());
-      return () => cancelAnimationFrame(raf);
-    }
-    return undefined;
-  }, [open, updatePosition, panelProps.view, panelProps.agents?.length]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -705,13 +739,6 @@ export function AgentPickerPopover({
     };
   }, [open, anchorRef, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
 
-  useEffect(() => {
-    if (!open || !popoverRef.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => updatePosition());
-    observer.observe(popoverRef.current);
-    return () => observer.disconnect();
-  }, [open, updatePosition]);
-
   if (typeof document === 'undefined') return null;
 
   const motionName = positioned?.resolvedPlacement === 'below'
@@ -741,7 +768,7 @@ export function AgentPickerPopover({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <div ref={popoverRef} className="agent-picker-popover" data-agent-picker-surface={themeMode}>
+        <div ref={popoverRef} className="agent-picker-popover ui-glass" data-agent-picker-surface={themeMode}>
           <AgentPickerPanel {...panelProps} onClose={onClose} />
         </div>
       </Presence>

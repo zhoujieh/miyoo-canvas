@@ -51,6 +51,14 @@
           "kind": {
             "type": "string"
           },
+          "nav": {
+            "type": "boolean"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 64
+          },
           "parent": {
             "oneOf": [
               {

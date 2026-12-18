@@ -208,6 +208,34 @@ test('内容引用、设备预设、布局悬空键与孤立标注独立校验',
   check(issues, 'ANNOTATION_SCENE_MISSING', 'warning', '/annotations.json/items/0/scene');
 });
 
+test('Section 允许挂载在顶层场景下（parent + nav: false），拒绝非法嵌套', async () => {
+  const validCanvas = {
+    ...canvas,
+    groups: [
+      { id: 'sc-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-sub', title: '子分组', kind: 'section', nav: false, parent: 'sc-main' },
+    ],
+  };
+  const validIssues = await validate({ canvas: validCanvas }, local);
+  assert.deepEqual(errors(validIssues), []);
+  assert.equal(validIssues.some(i => i.code === 'UNKNOWN_FIELD' && i.path.includes('/nav')), false);
+
+  const invalidCanvas = {
+    ...canvas,
+    groups: [
+      { id: 'sc-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-sub', title: '子分组', kind: 'section', parent: 'sc-main' },
+      { id: 'sec-deep', title: '三层', kind: 'section', parent: 'sec-sub' },
+      { id: 'sec-missing', title: '悬空', kind: 'section', parent: 'no-such' },
+      { id: 'sec-self', title: '自引用', kind: 'section', parent: 'sec-self' },
+    ],
+  };
+  const invalidIssues = await validate({ canvas: invalidCanvas }, local);
+  check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/2/parent');
+  check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/3/parent');
+  check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/4/parent');
+});
+
 test('直连、显式关闭桥和未知服务影响 mock，代码根只提示', async () => {
   const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173', proxy: false };
   const issues = await validate({

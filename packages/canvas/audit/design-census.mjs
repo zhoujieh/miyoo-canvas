@@ -105,8 +105,8 @@ const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file 
 
 const glassSurfaces = [
   '.ui-glass', '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule',
-  '.ui-panel:not(dialog .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
-  '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
+  '.ui-panel:not(dialog .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu', '[popover] > .astryx-dropdown-menu',
+  '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])))', '[role="tooltip"]',
 ].join(', ');
 
 function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId, buttonCategories, reviewRow, borderWhitelist, expectedTokens) {

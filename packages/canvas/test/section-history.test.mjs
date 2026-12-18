@@ -1,0 +1,500 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  executeAddGroup,
+  executeDeleteGroup,
+  executeDissolveGroup,
+  executeReparentScenes,
+  executeUpdateGroup,
+  mergeSectionAutoExpand,
+  planSectionRestore,
+} from '../src/canvas/section-history.mjs';
+import { SECTION_PADDING, SECTION_TOP_INSET } from '../src/canvas/section-model.mjs';
+import { executePropertyCommit, executePropertyRestore } from '../src/canvas/property-history.mjs';
+import { createSceneModel } from '../src/workspace/scene-model.mjs';
+import { applyGroupOp, GROUP_OPS } from '../../server/src/edits-groups.mjs';
+
+function createHarness(initialCanvas, initialLayout = { schema: 'miyoo/0', nodes: {} }) {
+  let etagSeq = 1;
+  const state = {
+    data: {
+      canvas: structuredClone(initialCanvas),
+      view: structuredClone(initialCanvas),
+      layout: structuredClone(initialLayout),
+      devices: {},
+      etags: { canvas: 'c1', layout: 'l1' },
+    },
+  };
+  const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const reject = (status, code, path, message) => { throw Object.assign(new Error(message), { status, code, path }); };
+  const helpers = {
+    object,
+    reject,
+    requireObject: (v, fields, at, ext) => {
+      if (!object(v) || Object.keys(v).some(k => !fields.includes(k) && !(ext && k.startsWith('x-')))) reject(422, 'PATCH_INVALID', at, 'bad');
+    },
+    requireId: (v, at) => { if (typeof v !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(v)) reject(422, 'PATCH_INVALID', at, 'bad id'); },
+    assignFields: (t, c) => { for (const [k, v] of Object.entries(c)) { if (v === null) delete t[k]; else t[k] = v; } },
+    collectCanvasIds: d => {
+      const s = new Set();
+      for (const k of ['groups', 'pages', 'scenes', 'links', 'elements']) for (const x of d[k] ?? []) if (x?.id) s.add(x.id);
+      return s;
+    },
+    removeScenesById: (d, ids) => {
+      d.scenes = (d.scenes ?? []).filter(x => !ids.has(x?.id));
+      for (const x of d.scenes) if (x?.variantOf && ids.has(x.variantOf)) delete x.variantOf;
+      if (Array.isArray(d.links)) d.links = d.links.filter(l => !ids.has(l?.from) && !ids.has(l?.to));
+    },
+    resolveRestoredItems: (entries, list) => {
+      for (const e of [...entries].sort((a, b) => a.index - b.index)) list.splice(Math.min(e.index, list.length), 0, structuredClone(e.item));
+    },
+    restoreScenesPayload: (d, body) => {
+      d.scenes ??= [];
+      helpers.resolveRestoredItems(body.scenes, d.scenes);
+      if (body.links) { d.links ??= []; helpers.resolveRestoredItems(body.links, d.links); }
+      if (body.variants) for (const v of body.variants) { const t = d.scenes.find(x => x.id === v.id); if (t) t.variantOf = v.variantOf; }
+    },
+  };
+
+  async function patchDocument(name, body) {
+    if (name === 'canvas') {
+      const next = structuredClone(state.data.canvas);
+      assert.ok(GROUP_OPS.has(body.op), `unexpected op: ${body.op}`);
+      applyGroupOp(next, body, helpers);
+      state.data.canvas = next;
+      state.data.view = structuredClone(next);
+      state.data.etags.canvas = `c${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.canvas };
+    }
+    if (name === 'layout') {
+      const next = structuredClone(state.data.layout);
+      next.nodes ??= {};
+      for (const [id, val] of Object.entries(body.nodes)) {
+        if (val === null) delete next.nodes[id];
+        else {
+          const merged = { ...next.nodes[id], ...val };
+          for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+          next.nodes[id] = merged;
+        }
+      }
+      state.data.layout = next;
+      state.data.etags.layout = `l${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.layout };
+    }
+    throw new Error('unsupported doc');
+  }
+
+  return { state, patchDocument };
+}
+
+test('addGroup（打组）支持撤销与重做，并保持画板世界坐标与相对坐标一致', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [],
+      scenes: [
+        { id: 'b1', source: { kind: 'placeholder' } },
+        { id: 'b2', source: { kind: 'placeholder' } },
+      ],
+    },
+    { schema: 'miyoo/0', nodes: { b1: { x: 100, y: 200 }, b2: { x: 400, y: 200 } } },
+  );
+  const res = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sec-1', title: '新分组' },
+    frame: { x: 52, y: 108, w: 596, h: 440 },
+    sceneIds: ['b1', 'b2'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 1,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(harness.state.data.canvas.groups.length, 1);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b1').parent, 'sec-1');
+  assert.deepEqual(harness.state.data.layout.nodes['sec-1'], { x: 52, y: 108, w: 596, h: 440 });
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 48, y: 92 });
+
+  // Undo
+  const undo = await executePropertyRestore({ entry: res.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.equal(harness.state.data.canvas.groups.length, 0);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b1').parent, undefined);
+  assert.equal(harness.state.data.layout.nodes['sec-1'], undefined);
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 100, y: 200 });
+
+  // Redo
+  const redo = await executePropertyRestore({ entry: res.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].id, 'sec-1');
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b1').parent, 'sec-1');
+});
+
+test('deleteGroup 连同组内画板、连线与布局节点一并删除，撤销后完整恢复', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      groups: [{ id: 'sec-1', title: '结账' }],
+      scenes: [
+        { id: 'b1', parent: 'sec-1', source: { kind: 'placeholder' } },
+        { id: 'b2', parent: 'sec-1', source: { kind: 'placeholder' } },
+        { id: 'b3', variantOf: 'b2', source: { kind: 'placeholder' } },
+      ],
+      links: [{ id: 'l1', from: 'b1', to: 'b2' }],
+    },
+    { schema: 'miyoo/0', nodes: { 'sec-1': { x: 0, y: 0, w: 600, h: 500 }, b1: { x: 48, y: 92 }, b2: { x: 300, y: 92 } } },
+  );
+  const res = await executeDeleteGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-1',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 2,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(harness.state.data.canvas.groups.length, 0);
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['b3']);
+  assert.equal(harness.state.data.canvas.scenes[0].variantOf, undefined);
+  assert.equal(harness.state.data.canvas.links.length, 0);
+  assert.equal(harness.state.data.layout.nodes['sec-1'], undefined);
+  assert.equal(harness.state.data.layout.nodes.b1, undefined);
+
+  const undo = await executePropertyRestore({ entry: res.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].title, '结账');
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['b1', 'b2', 'b3']);
+  assert.equal(harness.state.data.canvas.scenes[2].variantOf, 'b2');
+  assert.equal(harness.state.data.canvas.links[0].id, 'l1');
+  assert.deepEqual(harness.state.data.layout.nodes['sec-1'], { x: 0, y: 0, w: 600, h: 500 });
+});
+
+test('dissolveGroup 仅移除外框并保持画板原世界坐标，撤销后还原分组', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [{ id: 'sec-1', title: '登录' }],
+      scenes: [{ id: 'b1', parent: 'sec-1', source: { kind: 'placeholder' } }],
+    },
+    { schema: 'miyoo/0', nodes: { 'sec-1': { x: 100, y: 200, w: 400, h: 500 }, b1: { x: 48, y: 92 } } },
+  );
+  const beforeWorld = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  const res = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-1',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 3,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(harness.state.data.canvas.groups.length, 0);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, undefined);
+  const afterWorld = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: afterWorld.x, y: afterWorld.y }, { x: beforeWorld.x, y: beforeWorld.y });
+
+  const undo = await executePropertyRestore({ entry: res.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].id, 'sec-1');
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sec-1');
+});
+
+test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，updateGroup 修改标题支持撤销', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [
+        { id: 's1', title: 'A', kind: 'section' },
+        { id: 's2', title: 'B', kind: 'section' },
+      ],
+      scenes: [{ id: 'b1', parent: 's1', source: { kind: 'placeholder' } }],
+    },
+    { schema: 'miyoo/0', nodes: { s1: { x: 0, y: 0, w: 400, h: 500 }, s2: { x: 600, y: 0, w: 400, h: 500 }, b1: { x: 48, y: 92 } } },
+  );
+  const reparent = await executeReparentScenes({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    moves: [{ id: 'b1', parent: 's2', world: { x: 900, y: SECTION_TOP_INSET } }],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 4,
+  });
+  assert.equal(reparent.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 's2');
+  assert.equal(harness.state.data.layout.nodes.s2.w, 900 + 200 + SECTION_PADDING - 600);
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 300, y: SECTION_TOP_INSET });
+
+  const undoReparent = await executePropertyRestore({ entry: reparent.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoReparent.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 's1');
+  assert.equal(harness.state.data.layout.nodes.s2.w, 400);
+
+  const rename = await executeUpdateGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 's1',
+    changes: { title: '重命名后' },
+    order: 5,
+  });
+  assert.equal(harness.state.data.canvas.groups[0].title, '重命名后');
+  await executePropertyRestore({ entry: rename.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(harness.state.data.canvas.groups[0].title, 'A');
+  assert.equal(planSectionRestore({ kind: 'updateGroup', id: 's1', before: { title: 'X' }, after: { title: 'Y' } }, harness.state.data, false).reason, 'stale');
+});
+
+test('mergeSectionAutoExpand 在画板尺寸增大后自动外扩显式 Section', () => {
+  const afterCanvas = {
+    schema: 'miyoo/0',
+    groups: [{ id: 's1', title: 'S1', kind: 'section' }],
+    scenes: [{ id: 'b1', parent: 's1', device: { w: 800, h: 600 } }],
+  };
+  const beforeLayout = { nodes: { s1: { x: 0, y: 0, w: 500, h: 500 }, b1: { x: SECTION_PADDING, y: SECTION_TOP_INSET } } };
+  const merged = mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes: {}, beforeNodes: {} });
+  assert.equal(merged.after.s1.w, 800 + SECTION_PADDING * 2);
+  assert.equal(merged.after.s1.h, 600 + SECTION_TOP_INSET + SECTION_PADDING);
+  assert.deepEqual(merged.before.s1, { x: 0, y: 0, w: 500, h: 500 });
+});
+
+test('updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重做', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      groups: [{ id: 'sec-r', title: '圆角组' }],
+      scenes: [],
+    },
+    { schema: 'miyoo/0', nodes: { 'sec-r': { x: 0, y: 0, w: 480, h: 360 } } },
+  );
+  const setRadius = await executeUpdateGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-r',
+    changes: { radius: 40 },
+    order: 20,
+  });
+  assert.equal(setRadius.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, 40);
+
+  const undo = await executePropertyRestore({ entry: setRadius.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, undefined);
+
+  const redo = await executePropertyRestore({ entry: setRadius.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, 40);
+});
+
+test('自定义尺寸画板 8 向缩放通过 executePropertyCommit 原子持久化宽高与位置并支持一步撤销/重做', async () => {
+  let etagSeq = 1;
+  const state = {
+    data: {
+      canvas: {
+        schema: 'miyoo/0',
+        groups: [],
+        scenes: [{ id: 'cb1', title: '自定义板', source: { kind: 'placeholder' }, device: { w: 400, h: 300 } }],
+      },
+      layout: { schema: 'miyoo/0', nodes: { cb1: { x: 200, y: 150 } } },
+      devices: {},
+      etags: { canvas: 'c1', layout: 'l1' },
+    },
+  };
+  const patchDocument = async (name, body) => {
+    if (name === 'canvas' && body.scene === 'cb1') {
+      const next = structuredClone(state.data.canvas);
+      const scene = next.scenes[0];
+      if (body.changes.device) scene.device = { ...scene.device, ...body.changes.device };
+      state.data.canvas = next;
+      state.data.etags.canvas = `c${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.canvas };
+    }
+    if (name === 'layout') {
+      const next = structuredClone(state.data.layout);
+      for (const [id, val] of Object.entries(body.nodes)) {
+        if (val === null) delete next.nodes[id];
+        else next.nodes[id] = { ...next.nodes[id], ...val };
+      }
+      state.data.layout = next;
+      state.data.etags.layout = `l${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.layout };
+    }
+    throw new Error('unexpected patch');
+  };
+
+  const commit = await executePropertyCommit({
+    data: state.data,
+    patchDocument,
+    target: { scene: 'cb1' },
+    changes: { device: { w: 480, h: 360 } },
+    base: { item: state.data.canvas.scenes[0], etag: state.data.etags.canvas },
+    order: 30,
+    nodePositionPatch: { id: 'cb1', before: { x: 200, y: 150 }, after: { x: 120, y: 90 } },
+    skipAvoidance: true,
+  });
+  assert.equal(commit.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 480, h: 360 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 120, y: 90 });
+
+  const undo = await executePropertyRestore({ entry: commit.entry, data: state.data, patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 400, h: 300 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 200, y: 150 });
+
+  const redo = await executePropertyRestore({ entry: commit.entry, data: state.data, patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 480, h: 360 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 120, y: 90 });
+});
+
+test('解散分组或将画板拖出分组转为未分组时（即使存在位于下方的新增分组）世界坐标严格原地不动', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 320, h: 480 } },
+      groups: [
+        { id: 'sec-top', title: '上方分组', kind: 'flow' },
+        { id: 'sec-mid', title: '中部干扰分组', kind: 'free' },
+      ],
+      scenes: [
+        { id: 'b-top', parent: 'sec-top', source: { kind: 'placeholder' } },
+        { id: 'b-mid', parent: 'sec-mid', source: { kind: 'placeholder' } },
+        { id: 'b-loose', source: { kind: 'placeholder' } },
+      ],
+    },
+    {
+      schema: 'miyoo/0',
+      nodes: {
+        'sec-top': { x: 100, y: 40, w: 460, h: 640 },
+        'b-top': { x: 48, y: 92 },
+        'sec-mid': { x: 100, y: 900, w: 460, h: 640 },
+        'b-mid': { x: 48, y: 92 },
+        'b-loose': { x: 760, y: 120 },
+      },
+    },
+  );
+
+  // 1) 解散 sec-top：b-top 与既有未分组板 b-loose 的世界坐标都必须严格不变
+  const beforeModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  const topBefore = { x: beforeModel.boards.get('b-top').x, y: beforeModel.boards.get('b-top').y };
+  const looseBefore = { x: beforeModel.boards.get('b-loose').x, y: beforeModel.boards.get('b-loose').y };
+
+  const dissolve = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-top',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 10,
+  });
+  assert.equal(dissolve.ok, true);
+
+  const afterDissolveModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  assert.deepEqual(
+    { x: afterDissolveModel.boards.get('b-top').x, y: afterDissolveModel.boards.get('b-top').y },
+    topBefore,
+  );
+  assert.deepEqual(
+    { x: afterDissolveModel.boards.get('b-loose').x, y: afterDissolveModel.boards.get('b-loose').y },
+    looseBefore,
+  );
+  assert.deepEqual(harness.state.data.layout.nodes['b-top'], topBefore);
+
+  // 2) 将 b-mid 从 sec-mid 拖出到未分组目标世界坐标 (1200, 100)：严格落在 (1200, 100)，零瞬移
+  const targetWorld = { x: 1200, y: 100 };
+  const reparentOut = await executeReparentScenes({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    moves: [{ id: 'b-mid', parent: null, world: targetWorld }],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 11,
+  });
+  assert.equal(reparentOut.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-mid').parent, undefined);
+  assert.deepEqual(harness.state.data.layout.nodes['b-mid'], targetWorld);
+
+  const afterOutModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-mid').x, y: afterOutModel.boards.get('b-mid').y },
+    targetWorld,
+  );
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-top').x, y: afterOutModel.boards.get('b-top').y },
+    topBefore,
+  );
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-loose').x, y: afterOutModel.boards.get('b-loose').y },
+    looseBefore,
+  );
+
+  // 3) 撤销拖出与撤销解散均可完整还原
+  const undoOut = await executePropertyRestore({ entry: reparentOut.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoOut.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-mid').parent, 'sec-mid');
+
+  const undoDissolve = await executePropertyRestore({ entry: dissolve.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoDissolve.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-top').parent, 'sec-top');
+});
+
+test('场景内子 Section（非原点父场景）创建、解散回退父场景、拖出与撤销/重做均保持世界坐标不变', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [{ id: 'sc-main', title: '主场景', kind: 'flow' }],
+      scenes: [{ id: 'b1', parent: 'sc-main', source: { kind: 'placeholder' } }],
+    },
+    { schema: 'miyoo/0', nodes: { 'sc-main': { x: 100, y: 200 }, b1: { x: 50, y: 80 } } },
+  );
+
+  // b1 初始世界坐标 (150, 280)
+  const worldBefore = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldBefore.x, y: worldBefore.y }, { x: 150, y: 280 });
+
+  // 在 sc-main 下创建子 Section（世界 frame x=120, y=220, w=400, h=500 -> 相对 sc-main 局部 x=20, y=20）
+  const addRes = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sub-sec', title: '子分组', kind: 'section', nav: false, parent: 'sc-main' },
+    frame: { x: 120, y: 220, w: 400, h: 500 },
+    sceneIds: ['b1'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 1,
+  });
+  assert.equal(addRes.ok, true);
+  assert.deepEqual(harness.state.data.layout.nodes['sub-sec'], { x: 20, y: 20, w: 400, h: 500 });
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 30, y: 60 });
+  const worldAfterAdd = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterAdd.x, y: worldAfterAdd.y }, { x: 150, y: 280 });
+
+  // 解散 sub-sec：sc-main 保留，b1 回到 sc-main 且世界坐标仍为 (150, 280)
+  const dissolveRes = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sub-sec',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 2,
+  });
+  assert.equal(dissolveRes.ok, true);
+  assert.deepEqual(harness.state.data.canvas.groups.map(g => g.id), ['sc-main']);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sc-main');
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 50, y: 80 });
+  const worldAfterDissolve = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterDissolve.x, y: worldAfterDissolve.y }, { x: 150, y: 280 });
+
+  // 撤销解散 -> 恢复 sub-sec 与 b1 相对坐标
+  const undoDissolve = await executePropertyRestore({ entry: dissolveRes.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoDissolve.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sub-sec');
+  assert.equal(harness.state.data.canvas.groups.find(g => g.id === 'sub-sec')?.parent, 'sc-main');
+
+  // 将 b1 从 sub-sec 拖出回 sc-main 目标世界坐标 (600, 400) -> 相对 sc-main 局部 (500, 200)
+  const outRes = await executeReparentScenes({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    moves: [{ id: 'b1', parent: 'sc-main', world: { x: 600, y: 400 } }],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 3,
+  });
+  assert.equal(outRes.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sc-main');
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 500, y: 200 });
+  const worldAfterOut = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterOut.x, y: worldAfterOut.y }, { x: 600, y: 400 });
+});

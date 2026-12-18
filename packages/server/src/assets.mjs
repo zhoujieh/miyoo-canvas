@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { within } from './project.mjs';
 
 const MiB = 1024 ** 2;
 const maxAssetBytes = 10 * MiB;
@@ -221,4 +224,51 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
 export function handleAssetsRoute(request, subpath, context) {
   if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);
   return uploadCanvasAsset(request, context);
+}
+
+async function checkedAsset(descDir, parts) {
+  const project = await realpath(path.dirname(descDir));
+  const expectedBase = path.join(project, 'canvas', 'assets');
+  const base = await realpath(path.join(descDir, 'assets'));
+  if (base !== expectedBase) return;
+  let file = base;
+  for (const part of parts) {
+    file = path.join(file, part);
+    if ((await lstat(file)).isSymbolicLink()) return;
+  }
+  if (!within(base, file) || await realpath(file) !== file) return;
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = await handle.stat();
+    const named = await lstat(file);
+    if (opened.isFile() && named.dev === opened.dev && named.ino === opened.ino && await realpath(file) === file) {
+      return handle;
+    }
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+  await handle.close();
+}
+
+export async function serveAsset(response, descDir, parts, { send, types }) {
+  if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || /[\\\p{Cc}]/u.test(part))) {
+    return send(response, 403, '素材路径无效');
+  }
+  let handle;
+  try {
+    handle = await checkedAsset(descDir, parts);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return send(response, 404, '素材不存在');
+    throw error;
+  }
+  if (!handle) return send(response, 403, '素材路径无效');
+  const type = types[path.extname(parts.at(-1)).toLowerCase()];
+  const isImage = type?.startsWith('image/');
+  response.writeHead(200, {
+    'Content-Type': isImage ? type : 'application/octet-stream',
+    'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    ...(!isImage && { 'Content-Disposition': 'attachment' }),
+  });
+  await pipeline(handle.createReadStream(), response);
 }

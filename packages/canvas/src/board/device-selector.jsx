@@ -1,6 +1,6 @@
 import React from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Button, IconButton, Selector } from '../ui/controls';
+import { IconButton, Selector } from '../ui/controls';
 import { Field, Segmented } from '../ui';
 import {
   deviceCategoryLabels,
@@ -16,12 +16,27 @@ export const deviceCategories = [
   { value: 'custom', label: '自定义' },
 ];
 
+export const BOARD_RADIUS_PRESETS = [0, 8, 12, 16, 24, 32, 44, 55];
+export const BOARD_DEFAULT_RADIUS_OPTION = ':default';
+
+export function buildBoardRadiusOptions(currentRadius) {
+  const values = [...BOARD_RADIUS_PRESETS];
+  if (Number.isFinite(currentRadius) && !values.includes(currentRadius)) {
+    values.push(currentRadius);
+    values.sort((a, b) => a - b);
+  }
+  return [
+    { value: BOARD_DEFAULT_RADIUS_OPTION, label: '默认' },
+    ...values.map(value => ({ value: String(value), label: `${value}px` })),
+  ];
+}
+
 const followDefaultOption = ':follow-default';
 const presetName = id => (Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id);
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 
 /**
- * 可复用的画板设备与尺寸选择器（支持 手机/平板/PC/自定义 分段、机型列表、横竖屏图标切换、W/H 编辑及画布默认设备联动）。
+ * 可复用的画板设备与尺寸选择器（支持 手机/平板/PC/自定义 分段、机型列表、横竖屏图标切换、W/H 编辑、圆角下拉及画布默认设备联动）。
  */
 export function DeviceSelector({
   device,
@@ -39,20 +54,19 @@ export function DeviceSelector({
   radiusPlaceholder,
   hasDraftSize = false,
   followingDefault = true,
-  canSetAsDefault = false,
   disabled = false,
   readOnly = false,
   onCategory,
   onSelect,
   onOrientation,
   onFollowDefault,
-  onSetAsDefault,
   onWidthChange,
   onHeightChange,
-  onRadiusChange,
+  onWidthBlur,
+  onHeightBlur,
   onWidthKeyDown,
   onHeightKeyDown,
-  onRadiusKeyDown,
+  onRadiusSelect,
 }) {
   const category = categoryOverride !== undefined
     ? categoryOverride
@@ -80,8 +94,10 @@ export function DeviceSelector({
     : `${Math.round(Number(width) || 0)} × ${Math.round(Number(height) || 0)}`);
   const nextOrientation = orientation === 'landscape' ? 'portrait' : 'landscape';
   const orientationLabel = orientation === 'landscape' ? '切换为竖屏' : '切换为横屏';
-  const showFollowAction = !followingDefault && Boolean(onFollowDefault);
-  const showDefaultActions = showFollowAction || Boolean(onSetAsDefault);
+  const radiusValue = radius === null
+    ? BOARD_DEFAULT_RADIUS_OPTION
+    : (Number.isFinite(radius) ? String(radius) : '');
+  const radiusOptions = buildBoardRadiusOptions(Number.isFinite(radius) ? radius : null);
 
   return <>
     <Segmented label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories}
@@ -108,18 +124,27 @@ export function DeviceSelector({
     </div>}
     <div className="ui-board-dimensions ui-panel-grid-row">
       <Field icon={<span aria-hidden="true">W</span>} aria-label="画板宽度" inputMode="decimal" value={width}
-        placeholder={widthPlaceholder} readOnly={readOnly} onChange={onWidthChange} onKeyDown={onWidthKeyDown} />
+        placeholder={widthPlaceholder} readOnly={readOnly} onChange={onWidthChange} onBlur={onWidthBlur} onKeyDown={onWidthKeyDown} />
       <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={height}
-        placeholder={heightPlaceholder} readOnly={readOnly} onChange={onHeightChange} onKeyDown={onHeightKeyDown} />
+        placeholder={heightPlaceholder} readOnly={readOnly} onChange={onHeightChange} onBlur={onHeightBlur} onKeyDown={onHeightKeyDown} />
     </div>
-    {onRadiusChange && <Field icon={<span aria-hidden="true">R</span>} aria-label="画板圆角" inputMode="decimal"
-      className="ui-panel-grid-span-2" value={radius ?? ''} placeholder={radiusPlaceholder}
-      readOnly={readOnly} onChange={onRadiusChange} onKeyDown={onRadiusKeyDown} />}
-    {showDefaultActions && <div className="ui-board-default-actions ui-panel-grid-span-2">
-      {showFollowAction && <Button size="sm" variant="ghost" data-board-follow-default="" isDisabled={disabled}
-        onClick={onFollowDefault}>跟随画布默认</Button>}
-      {onSetAsDefault && <Button size="sm" variant="ghost" data-board-set-default=""
-        isDisabled={disabled || !canSetAsDefault} onClick={onSetAsDefault}>设为画布默认</Button>}
-    </div>}
+    {onRadiusSelect && <Field icon={<span aria-hidden="true">R</span>} className="ui-board-select ui-panel-grid-span-2">
+      <Selector
+        label="画板圆角"
+        aria-label="画板圆角"
+        isLabelHidden
+        size="sm"
+        variant="ghost"
+        width="100%"
+        value={radiusValue}
+        placeholder={radiusPlaceholder}
+        options={radiusOptions}
+        isDisabled={disabled}
+        onChange={next => {
+          if (next === BOARD_DEFAULT_RADIUS_OPTION) onRadiusSelect(null);
+          else if (next !== '') onRadiusSelect(Number(next));
+        }}
+      />
+    </Field>}
   </>;
 }

@@ -4,6 +4,7 @@ import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
 import { applyAddLink, applyAddScene } from './edits-expand.mjs';
+import { applyGroupOp, GROUP_OPS } from './edits-groups.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
@@ -269,6 +270,10 @@ function restoreScenesPayload(data, body, existingIds) {
 }
 
 function editCanvas(data, body) {
+  if (object(body) && typeof body.op === 'string' && GROUP_OPS.has(body.op)) {
+    applyGroupOp(data, body, { object, reject, requireObject, requireId, assignFields, collectCanvasIds, removeScenesById, resolveRestoredItems, restoreScenesPayload });
+    return;
+  }
   requireObject(body, ['scene', 'link', 'changes', 'defaults', 'scenes', 'op', 'ids', 'sceneIds', 'elementIds', 'links', 'variants', 'element', 'elements', 'id'], '/canvas.json');
   const hasScene = Object.hasOwn(body, 'scene');
   const hasLink = Object.hasOwn(body, 'link');

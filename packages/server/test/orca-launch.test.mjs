@@ -35,6 +35,7 @@ test('#101 orca-launch 解析器：已安装 Agent、动态模型与思考深度
     result: {
       agents: [
         { id: 'claude', name: 'Claude', default: false },
+        { id: 'claude-agent-teams', name: 'Claude Agent Teams', default: false },
         { id: 'antigravity', name: 'Antigravity', default: true },
         { id: 'bad id with space', name: 'Ignored' },
       ],
@@ -788,4 +789,75 @@ test('#101 #129 新建会话顺发首单走真实 send -> waitForRequest -> repl
   assert.equal(body2.ok, true);
   assert.equal(body2.dispatched, false);
   assert.equal(sendCalls.length - sendCountBefore, 1, 'unconfirmed 后绝不重复发送');
+});
+
+test('#144 getLaunchCapability 过滤 claude-agent-teams 与不支持 --model 的不可用 Agent（如 hermes）并回退默认项', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-filter-')));
+  const repoDir = path.join(root, 'repo');
+  await mkdir(repoDir, { recursive: true });
+
+  const execFileImpl = async (_bin, args) => {
+    if (args[0] === 'worktree' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { worktrees: [{ id: 'wt-1', path: repoDir, selector: `id:repo-1::${repoDir}` }] },
+        }),
+      };
+    }
+    if (args[0] === 'agent' && args[1] === 'installed') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            agents: [
+              { id: 'claude', name: 'Claude', default: false },
+              { id: 'claude-agent-teams', name: 'Claude Agent Teams', default: false },
+              { id: 'hermes', name: 'Hermes', default: true },
+              { id: 'codex', name: 'Codex', default: false },
+              { id: 'empty-agent', name: 'Empty', default: false },
+            ],
+          },
+        }),
+      };
+    }
+    if (args[0] === 'agent' && args[1] === 'models') {
+      const agentId = args[args.indexOf('--agent') + 1];
+      if (agentId === 'hermes') {
+        const err = new Error('Command failed: orca agent models --agent hermes --json');
+        err.stdout = JSON.stringify({
+          ok: false,
+          error: { code: 'capability_unsupported', message: 'Agent hermes does not support --model at launch.' },
+        });
+        throw err;
+      }
+      if (agentId === 'empty-agent') {
+        return { stdout: JSON.stringify({ ok: true, result: { agent: agentId, models: [] } }) };
+      }
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            agent: agentId,
+            models: [{ id: `${agentId}-default`, label: `${agentId} Default`, isDefault: true, efforts: [] }],
+          },
+        }),
+      };
+    }
+    throw new Error(`unexpected cli call: ${args.join(' ')}`);
+  };
+
+  try {
+    const adapter = createOrcaHostAdapter({ execFileImpl });
+    const cap = await adapter.getLaunchCapability({ projectDir: repoDir });
+    assert.equal(cap.available, true);
+    assert.deepEqual(cap.agents.map(a => a.id), ['claude', 'codex']);
+    assert.equal(cap.defaultAgentId, 'claude', '原默认项被过滤后应稳健回退到首个可用 Agent');
+
+    const hermesModels = await adapter.listAgentModels({ agentId: 'hermes', projectDir: repoDir });
+    assert.equal(hermesModels.ok, false);
+    assert.equal(hermesModels.unsupported, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

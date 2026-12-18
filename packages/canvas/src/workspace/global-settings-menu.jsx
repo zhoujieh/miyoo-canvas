@@ -10,7 +10,7 @@ import { preferencesStore } from './preferences.mjs';
 const noopSubscribe = () => () => {};
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
 const getServerThemeSnapshot = () => defaultThemeSnapshot;
-const defaultPreferencesSnapshot = { fontSize: 'standard' };
+const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: true };
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);

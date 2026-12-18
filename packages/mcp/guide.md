@@ -4,28 +4,30 @@
 
 MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：**分组（group）⊃ 页面（page）⊃ 场景 / 画板（scene / board）**，与项目结构对应如下：
 
-- **分组（group）**：对应业务流程或功能模块（`kind` 可为 `flow`、`state`、`free`）。
+- **分组（group / Section）**：用户按需使用的可选容器，用于将多个画板归类为业务流程或功能模块（`kind` 可为 `flow`、`state`、`free`）。**AI 默认直接建画板（省略 `parent` 落入未分组画布），不要主动替用户套 Section**；仅在用户明确要求分组或归入已有分组时才传入 `parent`（及必要时的 `parentTitle`）。
 - **页面（page）**：可选中间层，对应路由页面或同组内的一组状态变体。
 - **场景 / 画板（scene / board）**：画布上最小展示单元，对应项目中的真实路由页面及其参数、主题、设备或交互状态（如默认态、加载态、空态、异常态）。
-- **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。
+- **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。**AI 仅在同一 Section / 同一场景内建连线，不要跨 Section 建连线**（画布会自动隐藏跨 Section / 跨场景连线，原始数据保留不删除）。
 
 ## 2. 什么时候该用哪些工具
 
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
+- **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 - **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
+- **提交问题反馈**：调用 `miyoo_report_feedback` 填写问题类型（`category`）、标题（`title`）、触发步骤（`steps`）、预期表现（`expected`）与实际表现（`actual`），自动采集本机画布运行态诊断并严格脱敏（移除账号密码、Cookie、Authorization、Token、本机绝对路径与内网域名），生成标准 Markdown 反馈正文与指向 `zhoujieh/miyoo-ux-canvas` 的 GitHub Issue 预填新建链接（默认导向 Backlog，绝不自动打 `ready` 标签，不依赖本机 `gh` 登录态，也不修改业务项目代码）。
 
 ## 3. 两种内容来源的标准做法
 
 1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
    - **已登记服务的 URL 自动规整**：若传入 `{ "kind": "url", "url": "http://127.0.0.1:5173/checkout?step=2#confirm" }` 且其 `origin` 已命中本机 `profile.json` 中已登记的代理服务，`miyoo_upsert_board` 会自动规整为 `{ "kind": "url", "service": ..., "path": "/checkout?step=2#confirm" }`（保留完整路径、查询串与 hash）走画布代理，并在返回结果 `warnings` 中提示。
    - **绝对 URL 无桥直连限制与本机服务接入**：未走代理的绝对 `source.url`（或未登记 `service` / `proxy: false`）处于**无桥直连**模式，无法向页面注入画布桥，因此**不支持元素拾取与属性编辑、修改单元素级标注、Mock 状态切换与 `app-*` 原生容器能力**；跨站外部地址还会受第三方 Cookie 隔离限制（无法携带 `SameSite=Lax` Cookie）。
-     - 若需代理接入本机回环开发服务（`http://127.0.0.1:<port>`、`localhost`、`[::1]`），可在 `miyoo_init_project` 时通过 `serviceOrigin` 登记、写入本机 `profile.json` 的 `services`，或在画布中按 `V` / 进入元素编辑模式后点击「一键接入代理」由用户显式确认接入（画布不会凭不可信 `canvas.json` 静默反代本机端口）。
+     - 若需代理接入本机回环开发服务（`http://127.0.0.1:<port>`、`localhost`、`[::1]`），可在 `miyoo_init_project` 时通过 `serviceOrigin` 登记、调用 `miyoo_configure_service`（先预览差异经用户确认后落盘本机 `profile.json` 并热生效），或在画布中按 `V` / 进入元素编辑模式后点击「一键接入代理」由用户显式确认接入（画布不会凭不可信 `canvas.json` 静默反代本机端口）。
    - **代理写请求与同源边界**：经画布反向代理打开的页面默认放行来自该服务代理域的同源写请求（`POST`、`PUT`、`PATCH`、`DELETE` 等直接转发上游，行为与浏览器直开一致），外站跨站写请求仍被拒绝；本机 `profile.json` 中的旧字段 `services[].writes`（`mode` / `allow`）仅保留兼容读取，不再起拦截作用。
 2. **新做页面**：
    - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
@@ -42,18 +44,21 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
-  - `canvasDir`、`boardId`、`parent`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
+  - `canvasDir`、`diffHash`、`boardId`、`parent`、`after`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
   - `services[].label`、`label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
   - `sceneId`、`batchId`、`payloadHash` ≤ 128。
   - `anchor.text` ≤ 200。
   - `project` ≤ 260。
   - `note` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`anchor.selector`、`anchor.route`、`origin`、`results[].id` ≤ 512。
-  - `results[].summary` ≤ 1000。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`anchor.selector`、`anchor.route`、`results[].id` ≤ 512。
+  - `results[].summary`、`expected`、`actual` ≤ 1000。
+  - `steps`、`notes` ≤ 2000。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `aliases` 深度 ≤ 2、项数 ≤ 16、字符串长度 ≤ 512、字节数 ≤ 4096。
+  - `container` 深度 ≤ 7、属性数 ≤ 32、项数 ≤ 32、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `source` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
   - `device` 深度 ≤ 1、属性数 ≤ 4、字符串长度 ≤ 40、字节数 ≤ 256。
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
@@ -109,18 +114,19 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
   - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BetweenHorizontalStart`, `Bold`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Code`, `Copy`, `Crosshair`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Focus`, `Folder`, `FolderOpen`, `Globe`, `Hand`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Navigation`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Share`, `ShoppingBag`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Sun`, `Tags`, `Trash2`, `Type`, `Undo2`, `User`, `Users`, `Workflow`, `X`<!-- /icons -->。
 
-## 6. 默认摆放规则与调整办法
+## 6. 默认摆放规则与语义相对定位
 
-调用 `miyoo_upsert_board` 且未传 `x` / `y` 坐标时，系统按以下默认规则自动摆放：
+调用 `miyoo_upsert_board` 时**不推荐传绝对坐标 `x` / `y`**，请直接省略坐标（由容器自动落位）或传 `after: "<boardId>"` 语义相对定位：
 
 <!-- layout -->
-- 避开同一父节点下已有画板和上方 44px 标题带。
-- 从左向右排列，水平间距 160px，行宽超过 2400px 自动换行，垂直间距 120px（含标题带）。
-- 有连线指向新板且源板有位置时优先放在源板右侧（源板右缘加 160px）。
+- 避开同一父节点（Section / 页面）下已有画板和上方 44px 标题带，水平间距 160px，垂直间距 120px（含标题带）。
+- 落位优先顺序：语义相对定位 `after` 指定画板右侧 → 连线来源画板右侧 → 最近新增兄弟右侧 → 容器现有内容下方。
+- 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。
+- 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。
 <!-- /layout -->
-- **自动建父节点**：若指定的 `parent` 分组不存在且提供了 `parentTitle`（可选 `parentKind`），会先自动创建该父分组再建板。
-- **按需调整**：若需调整标题、设备（变大时会自动避让邻居）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
-- **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
+- **按需建分组（不默认创建 Section）**：分组（Section）是用户按需功能。调用 `miyoo_upsert_board` 时若用户未要求分组，**默认省略 `parent` 直接建板落入未分组画布**；仅当用户明确要求分组且指定 `parent` 不存在、同时提供了 `parentTitle`（可选 `parentKind`）时，才会自动创建该父分组再建板。
+- **按需调整**：若需调整标题、设备（变大时会自动避让邻居并按需外扩显式 Section）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
+- **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` / `after` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；整体重排仅由用户在画布主动触发「自动整理」，**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
 
 ## 7. 改完自查
 
@@ -139,7 +145,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 ## 9. 连线元素锚点规则（anchor）
 
-调用 `miyoo_upsert_link` 时，**连线要从触发它的元素连出**，通过 `anchor`（支持 `selector`、`text`、`point`、`side`、`route`）定位源画板内元素外缘四向中点：
+调用 `miyoo_upsert_link` 时，**仅在同一 Section / 同一场景内建连线（不跨 Section 建连线）**，且**连线要从触发它的元素连出**，通过 `anchor`（支持 `selector`、`text`、`point`、`side`、`route`）定位源画板内元素外缘四向中点：
 
 1. **尽量给稳定的 `selector`**：优先使用稳定的 `data-*` 属性（如 `[data-testid="submit-order"]`），其次使用唯一 `id`（如 `#cta`），避免依赖易变的 DOM 层级路径（如 `div > div:nth-child(3)`）；同源嵌套子帧可使用 `miyoo-frame:["#frame","#target"]`。无法定位选择器时再退而使用 `text` 或归一化坐标 `point`（`x` / `y` ∈ `[0, 1]`）；多路由画板可用 `route` 限定匹配路由。
 2. **默认留空才走板边**：**无法确定触发元素时才不写 `anchor`**（此时从源画板边缘连出）。

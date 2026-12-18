@@ -28,7 +28,7 @@ function readBoardMoves(key) {
     );
     const validItem = item => typeof item?.id === 'string' && point(item.before) && point(item.after);
     const validEntry = entry => Number.isFinite(entry?.order) && (
-      entry.kind === 'batch'
+      entry.kind === 'batch' || entry.kind === 'nodes'
         ? Array.isArray(entry.items) && entry.items.length > 0 && entry.items.every(validItem)
         : validItem(entry)
     );
@@ -81,18 +81,24 @@ export function useBoardMoves(data, model, patchDocument) {
     try {
       const toNodePatch = (target, previous) => {
         if (!target) return null;
-        if (previous && Number.isFinite(previous.w) && !Number.isFinite(target.w)) {
-          return { ...target, w: null };
+        if (!previous) return target;
+        const clearW = Number.isFinite(previous.w) && !Number.isFinite(target.w);
+        const clearH = Number.isFinite(previous.h) && !Number.isFinite(target.h);
+        if (clearW || clearH) {
+          return { ...target, ...(clearW ? { w: null } : {}), ...(clearH ? { h: null } : {}) };
         }
         return target;
       };
-      const nodes = entry.kind === 'batch'
-        ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
+      const nodes = entry.kind === 'batch' || entry.kind === 'nodes'
+        ? Object.fromEntries(entry.items.map(item => [
+            item.id,
+            redo === false ? toNodePatch(item.before, item.after) : toNodePatch(item.after, item.before),
+          ]))
         : { [entry.id]: redo === false ? toNodePatch(entry.before, entry.after) : toNodePatch(entry.after, entry.before) };
       // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
       const from = item => (redo === false ? item.after : item.before);
       // 自由元素的基线取真实落盘字段（scene 模型会给缺 w/h 的节点补默认值，不能当基线）。
-      const baseline = entry.kind === 'batch'
+      const baseline = entry.kind === 'batch' || entry.kind === 'nodes'
         ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
         : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
       const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
@@ -164,6 +170,13 @@ export function useBoardMoves(data, model, patchDocument) {
     }, etag, undefined, baseline);
   }
 
+  function moveNodes(items, etag) {
+    if (!Array.isArray(items) || !items.length) return;
+    const changed = items.filter(item => item?.id && !sameElementRect(item.before, item.after));
+    if (!changed.length) return;
+    return save({ kind: 'nodes', items: changed, order: historyOrder() }, etag);
+  }
+
   // 撤销/重做一律作用于最近一次已落盘的画板/元素移动，不区分「最近一次操作类型」（已知取舍，与属性历史按 order 仲裁）。
   function restore(redo) {
     if (inflight.current > 0) {
@@ -177,6 +190,23 @@ export function useBoardMoves(data, model, patchDocument) {
       const node = layout?.nodes?.[entry.id];
       const expected = redo ? entry.before : entry.after;
       if (model.elements?.has(entry.id) && sameElementRect(elementRect(node), expected)) {
+        void save(entry, etags.layout, redo);
+        return true;
+      }
+      setNotice('布局已变化，无法安全地' + (redo ? '重做' : '撤销') + '这次移动。');
+      return true;
+    }
+    if (entry.kind === 'nodes') {
+      const nodeExists = id => Boolean(
+        model.boards.has(id) || model.sections?.has(id) || model.pages?.has(id) || model.elements?.has(id),
+      );
+      const validNode = item => {
+        if (!nodeExists(item.id)) return false;
+        const node = layout?.nodes?.[item.id];
+        const expected = redo ? item.before : item.after;
+        return sameElementRect(elementRect(node), expected);
+      };
+      if (entry.items.every(validNode)) {
         void save(entry, etags.layout, redo);
         return true;
       }
@@ -204,21 +234,23 @@ export function useBoardMoves(data, model, patchDocument) {
   }
 
   restoreRef.current = restore;
-  return { move, moveBatch, moveElement, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+  return { move, moveBatch, moveElement, moveNodes, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
     rect: id => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }
 
-const documents = ['canvas', 'layout', 'annotations'];
+const documents = ['canvas', 'layout', 'annotations', 'profile'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 const noPreviews = [];
 const noOversized = [];
+const idleExternalLayout = { active: false, changedCount: 0, changedBoardIds: [], editCount: 0 };
 const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
   const { agents, connectedAgents, receivePresence, receiveAgents, resetPresence } = useAgentPresence();
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
+  const [layoutExternalChange, setLayoutExternalChange] = useState(idleExternalLayout);
   const [changesEventKey, setChangesEventKey] = useState(0);
   const [state, setState] = useState({});
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
@@ -250,6 +282,16 @@ export function useCanvasData() {
     setChangesEventKey(prev => prev + 1);
   }, []);
 
+  const receiveLayoutExternalChange = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      const next = payload && typeof payload === 'object' && payload.active
+        ? payload
+        : idleExternalLayout;
+      setLayoutExternalChange(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+    } catch { /* 忽略格式异常的外部布局变更事件。 */ }
+  }, []);
+
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
     async function load() {
@@ -266,6 +308,10 @@ export function useCanvasData() {
         if (Array.isArray(data.runtime?.oversizedServices)) {
           const next = data.runtime.oversizedServices;
           setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+        }
+        if (data.layoutExternalChange && typeof data.layoutExternalChange === 'object') {
+          const next = data.layoutExternalChange.active ? data.layoutExternalChange : idleExternalLayout;
+          setLayoutExternalChange(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
         }
         failed.current = false;
         setState(old => old.data === current.current && !old.error ? old : { data: current.current });
@@ -289,6 +335,7 @@ export function useCanvasData() {
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
+    events.addEventListener('layout-external-change', receiveLayoutExternalChange);
     events.onopen = () => {
       setConnected(true);
       void refresh(controller.signal);
@@ -305,7 +352,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [refresh, receiveAgents, receiveChanges, receiveLayoutExternalChange, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   async function sendPatch(name, body, etag) {
     const response = await fetch(projectUrl('/api/' + name), {
@@ -363,7 +410,31 @@ export function useCanvasData() {
     return { ...state.data, layout: { ...state.data.layout, nodes } };
   }, [state.data, overrides]);
 
-  return { ...state, data, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument, refresh };
+  const restoreExternalLayout = useCallback(async () => {
+    const response = await fetch(projectUrl('/api/layout/restore-external'), { method: 'POST' });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok) {
+      setLayoutExternalChange(idleExternalLayout);
+      let request = refresh();
+      await request;
+      while (latestRefresh.current !== request) {
+        request = latestRefresh.current;
+        await request;
+      }
+    }
+    return { ...result, ok: response.ok, status: response.status };
+  }, [refresh]);
+
+  const dismissExternalLayout = useCallback(async () => {
+    setLayoutExternalChange(idleExternalLayout);
+    await fetch(projectUrl('/api/layout/dismiss-external'), { method: 'POST' }).catch(() => {});
+  }, []);
+
+  return {
+    ...state, data, connected, agents, connectedAgents, previews, oversizedServices,
+    layoutExternalChange, restoreExternalLayout, dismissExternalLayout,
+    changesEventKey, patchDocument, refresh,
+  };
 }
 
 export function writeMessage(result) {

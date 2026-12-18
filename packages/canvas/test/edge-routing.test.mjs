@@ -209,6 +209,49 @@ test('previewEdge 在拖动期间生成 O(1) 轻量正交圆角折线', () => {
   assert.equal(preview.corners.length, 2);
 });
 
+test('回归 #142：routeAllEdges({ moving: true }) 拖动画板时不误判自环绕飞且端点/方向准确', () => {
+  const left = board('a', 0, 100, 390, 844);
+  const right = board('b', 560, 220, 390, 844);
+  const [routed] = routeAllEdges([left, right], [{ id: 'e1', from: 'a', to: 'b' }], null, { moving: true });
+  assert.equal(routed.route.mode, 'preview');
+  assert.equal(routed.sourceSide, 'right');
+  assert.equal(routed.targetSide, 'left');
+  assert.deepEqual(routed.route.start, { x: left.x + left.w, y: left.y + left.h / 2 });
+  assert.deepEqual(routed.route.end, { x: right.x, y: right.y + right.h / 2 });
+  assert.deepEqual(routed.route.direction, { x: 1, y: 0 });
+  assertOrthogonalPolyline(routed.route.polyline);
+  // 折线不得向上绕飞到画板上方或沿目标画板左边缘垂直穿过
+  assert.ok(routed.route.polyline.every(p => p.y >= left.y && p.y <= right.y + right.h), '拖动折线不应绕飞到画板外上方');
+  assert.equal(routed.route.polyline.length, 4);
+
+  // 反向拖动到左侧：从左出、右进
+  const movedLeft = board('b', -520, 180, 390, 844);
+  const [backRouted] = routeAllEdges([left, movedLeft], [{ id: 'e1', from: 'a', to: 'b' }], null, { moving: true });
+  assert.equal(backRouted.sourceSide, 'left');
+  assert.equal(backRouted.targetSide, 'right');
+  assert.deepEqual(backRouted.route.direction, { x: -1, y: 0 });
+  assert.deepEqual(backRouted.route.end, { x: movedLeft.x + movedLeft.w, y: movedLeft.y + movedLeft.h / 2 });
+
+  // 存在中间遮挡画板时，拖动预览仍沿 corridorY 绕过中间画板
+  const mid = board('mid', 460, 60, 260, 844);
+  const far = board('c', 820, 100, 390, 844);
+  const [corridorRouted] = routeAllEdges([left, mid, far], [{ id: 'e-ac', from: 'a', to: 'c' }], null, { moving: true });
+  assert.ok(corridorRouted.corridor === 'top' || corridorRouted.corridor === 'bottom');
+  assertClearOfObstacles(corridorRouted.route, [mid]);
+
+  // 双板水平间距极窄且纵向错位时，自动切走廊不贴边竖直穿透
+  const narrowTarget = board('b', left.x + left.w + 4, left.y + 180, 390, 844);
+  const [narrowRouted] = routeAllEdges([left, narrowTarget], [{ id: 'e-narrow', from: 'a', to: 'b' }], null, { moving: true });
+  assert.ok(narrowRouted.corridor === 'top' || narrowRouted.corridor === 'bottom');
+  assert.equal(narrowRouted.route.direction.x, 0);
+
+  // 真正的自环在 moving: true 时仍走上方自环路径
+  const [selfMoving] = routeAllEdges([left], [{ id: 'self', from: 'a', to: 'a' }], null, { moving: true });
+  assert.equal(selfMoving.route.mode, 'preview');
+  assert.ok(selfMoving.route.polyline.some(p => p.y < left.y - 44));
+  assert.deepEqual(selfMoving.route.direction, { x: 0, y: 1 });
+});
+
 test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', () => {
   const route = buildRoundedOrthogonal([
     { x: 0, y: 0 },
@@ -225,7 +268,7 @@ test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', (
   }
 });
 
-test('placeEdgeLabel 默认紧挨入口画板，同板多出线上下错开，自定义 labelPosition 精确贴线', () => {
+test('placeEdgeLabel 优先落位在远离拐角的长直线段中段，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
   const target = board('b', 800, 0);
   const [r1, r2] = routeAllEdges([first, target], [
     { id: 'e1', from: 'a', to: 'b', label: '去结算' },
@@ -238,17 +281,45 @@ test('placeEdgeLabel 默认紧挨入口画板，同板多出线上下错开，�
   const p1 = placeEdgeLabel(r1.route, size, obstacles, occupied);
   assert.ok(p1.rest, '第一条标签应成功落位');
   occupied.push(p1.rest.box);
-  // 紧挨入口画板（距离起点明显小于距离终点）
-  const distToStart = Math.hypot(p1.rest.center.x - r1.route.start.x, p1.rest.center.y - r1.route.start.y);
-  const distToEnd = Math.hypot(p1.rest.center.x - r1.route.end.x, p1.rest.center.y - r1.route.end.y);
-  assert.ok(distToStart < distToEnd, `默认标签应紧挨入口画板: start=${distToStart}, end=${distToEnd}`);
+  // 水平直连线段上应落在中段附近，远离两端画板边缘
+  assert.ok(p1.rest.t >= 0.35 && p1.rest.t <= 0.65, `水平直连标签应落在直线中段: t=${p1.rest.t}`);
 
   const p2 = placeEdgeLabel(r2.route, size, obstacles, occupied);
   assert.ok(p2.rest, '第二条标签应成功落位');
-  // 两个标签包围盒绝不重叠
   const boxOverlap = p1.rest.box.left < p2.rest.box.right && p1.rest.box.right > p2.rest.box.left &&
     p1.rest.box.top < p2.rest.box.bottom && p1.rest.box.bottom > p2.rest.box.top;
   assert.equal(boxOverlap, false, '同画板多条出线标签不得重叠');
+
+  // 含短引出段 + 长中间直线段的折线：应避开拐角，落位在长直线段中段
+  const zRoute = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 48, y: 0 },
+    { x: 48, y: 360 },
+    { x: 96, y: 360 },
+  ], 24);
+  const pZ = placeEdgeLabel(zRoute, size, [], []);
+  assert.ok(pZ.rest, 'Z 形折线标签应成功落位');
+  assert.ok(Math.abs(pZ.rest.center.x - 48) < 1, `Z 形短引出段应优先落位到长竖直线段: x=${pZ.rest.center.x}`);
+  for (const { corner, radius } of zRoute.corners) {
+    assert.ok(
+      Math.hypot(pZ.rest.center.x - corner.x, pZ.rest.center.y - corner.y) > radius + size.height / 2,
+      `标签中心不得贴近拐角 (${corner.x},${corner.y})`,
+    );
+  }
+
+  // 跨板走廊拱桥折线：应落位在顶部/底部长水平走廊中段，远离左右两个拐角
+  const a = board('a', 0, 0, 200, 300);
+  const mid = board('mid', 320, 0, 200, 300);
+  const c = board('c', 640, 0, 200, 300);
+  const [corridorEdge] = routeAllEdges([a, mid, c], [{ id: 'e-ac', from: 'a', to: 'c', label: '跨板去 C' }]);
+  const pCorridor = placeEdgeLabel(corridorEdge.route, size, [a, mid, c].map(b => boardBounds(b, 4)), []);
+  assert.ok(pCorridor.rest, '跨板走廊标签应成功落位');
+  for (const { corner, radius } of corridorEdge.route.corners) {
+    assert.ok(
+      Math.hypot(pCorridor.rest.center.x - corner.x, pCorridor.rest.center.y - corner.y) > radius + size.collisionWidth / 2,
+      `跨板走廊标签应远离拐角 (${corner.x},${corner.y})`,
+    );
+  }
 
   // 自定义持久化 labelPosition 严格贴合对应路径点
   const custom = placeEdgeLabel(r1.route, size, obstacles, occupied, { labelPosition: 0.78 });

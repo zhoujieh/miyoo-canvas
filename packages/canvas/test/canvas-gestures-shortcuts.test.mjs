@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadBundledModule } from './esbuild-test-helper.mjs';
+import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 
 function makeNode({ tag = 'div', role = '', isContentEditable, matchesList = [], parent = null } = {}) {
   const selectors = new Set(matchesList);
@@ -139,20 +140,34 @@ test('ReviewShortcuts 支持 V 进出编辑态、Esc 逐层回退，移除单键
   assert.equal(calls.length, 0);
 });
 
-test('ShortcutGuide 保持 23 行并与 V/T 切换工具态、Cmd+点击拾取及工具栏一致', async () => {
-  const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
+test('ShortcutGuide 采用四组精简排版、键帽与 Tooltip 补充说明，并在底部停靠弹出', async () => {
+  const { ShortcutGuide, SHORTCUT_GROUPS } = await loadBundledModule('src/review/review-tools.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   const markup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
+  const expectedRows = SHORTCUT_GROUPS.reduce((sum, [, items]) => sum + items.length, 0);
   const rows = [...markup.matchAll(/class="ui-shortcut-row"/g)];
-  assert.equal(rows.length, 23, '快捷键一览保持 23 行');
-  assert.match(markup, /进入／切换元素编辑模式/);
-  assert.match(markup, /进入／切换文本工具/);
-  assert.match(markup, /进入属性编辑，点选画板内元素/);
+  assert.equal(SHORTCUT_GROUPS.length, 4, '快捷键一览分为 4 个场景组');
+  assert.deepEqual(
+    SHORTCUT_GROUPS.map(([title]) => title),
+    ['视图与导航', '编辑与撤销', '画板与分组', '面板与协作'],
+  );
+  assert.equal(rows.length, expectedRows, '快捷键一览行数与定义一致');
+  assert.match(markup, /class="ui-shortcut-grid"/);
+  assert.match(markup, /元素编辑/);
+  assert.match(markup, /文本工具/);
+  assert.match(markup, /点选元素/);
+  assert.match(markup, /class="ui-shortcut-hint"/, '需补充说明的条目提供 Tooltip 触发图标');
   assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
   assert.doesNotMatch(markup, /回到预览/);
   assert.doesNotMatch(markup, /aria-label="Z"/);
+
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  assert.match(shellCss, /dialog\.ui-shortcut-guide\s*\{[^}]*margin:\s*auto auto var\(--spacing-lg\)/, '快捷键弹窗停靠视口底部居中');
+  assert.match(shellCss, /\.ui-shortcut-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, '桌面端双列紧凑分组排版');
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\s*\{[^}]*--motion-from:\s*translateY\(/, '快捷键弹窗从底部平滑上浮');
 });
 
 test('subscribeAllBridgeInspections 自动跟踪所有已挂载画板并忽略未就绪帧', async () => {
@@ -237,4 +252,10 @@ test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时�
   assert.match(workspaceCss, /\.flow-viewport\s+\.react-flow__pane,\s*\.flow-viewport\s+\.react-flow__pane\.draggable\s*\{\s*cursor:\s*inherit;\s*\}/);
   assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]\s*\{\s*cursor:\s*grab;\s*\}/);
   assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]:active\s*\{\s*cursor:\s*grabbing;\s*\}/);
+});
+
+test('画布缩放范围放宽至 2% ~ 500%', async () => {
+  const flowAdapterSource = readFileSync(new URL('../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
+  assert.match(flowAdapterSource, /export const minimumZoom = 0\.02;/);
+  assert.match(flowAdapterSource, /export const maximumZoom = 5;/);
 });

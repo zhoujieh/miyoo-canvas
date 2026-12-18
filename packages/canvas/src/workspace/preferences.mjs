@@ -2,18 +2,24 @@ import { canvasBgIds } from './canvas-background.mjs';
 
 const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
+const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
 const fontSizes = ['standard', 'large', 'xlarge'];
 
 export function createPreferencesStore(browser) {
   const listeners = new Set();
   let fontSize = 'standard';
   let canvasBg = 'default';
+  let hideDeviceNotch = true;
 
   try {
     const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);
     if (fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
     const savedCanvasBg = browser.localStorage.getItem(canvasBgStorageKey);
     if (canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
+    const savedHideDeviceNotch = browser.localStorage.getItem(hideDeviceNotchStorageKey);
+    if (savedHideDeviceNotch === 'true' || savedHideDeviceNotch === 'false') {
+      hideDeviceNotch = savedHideDeviceNotch === 'true';
+    }
   } catch {
     // 存储不可用时仍可使用默认偏好。
   }
@@ -27,8 +33,10 @@ export function createPreferencesStore(browser) {
     delete root.dataset.a11y;
     root.dataset.fontSize = fontSize;
     root.dataset.canvasBg = canvasBg;
-    if (snapshot?.fontSize === fontSize && snapshot.canvasBg === canvasBg) return;
-    snapshot = { fontSize, canvasBg };
+    if (hideDeviceNotch) root.dataset.hideDeviceNotch = 'true';
+    else delete root.dataset.hideDeviceNotch;
+    if (snapshot?.fontSize === fontSize && snapshot.canvasBg === canvasBg && snapshot.hideDeviceNotch === hideDeviceNotch) return;
+    snapshot = { fontSize, canvasBg, hideDeviceNotch };
     for (const listener of listeners) listener();
   }
 
@@ -57,6 +65,17 @@ export function createPreferencesStore(browser) {
       canvasBg = next;
       try {
         browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
+    setHideDeviceNotch(next) {
+      const value = Boolean(next);
+      if (hideDeviceNotch === value) return;
+      hideDeviceNotch = value;
+      try {
+        browser.localStorage.setItem(hideDeviceNotchStorageKey, String(hideDeviceNotch));
       } catch {
         // 仍然在当前会话应用选择。
       }

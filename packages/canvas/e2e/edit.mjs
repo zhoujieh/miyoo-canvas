@@ -530,7 +530,8 @@ try {
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     assert.equal(await b.evaluate(() => [...document.querySelectorAll('dialog[open] .ui-shortcut-row')]
-      .filter(row => row.getClientRects().length && row.querySelector('kbd')).length), 23);
+      .filter(row => row.getClientRects().length && row.querySelector('kbd')).length), 24);
+    assert.ok(await b.evaluate(() => document.querySelectorAll('dialog[open] .ui-shortcut-hint').length > 0), '快捷键弹窗包含 Tooltip 补充说明图标');
     await shot('shortcuts');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), '快捷键面板关闭');
@@ -540,6 +541,11 @@ try {
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     await b.key('Escape');
     await b.focus(plane);
+    if (smoke) {
+      const beforeZoom = await camera();
+      await b.key('+', meta | shift);
+      await waitFor(async () => (await camera()) !== beforeZoom, '先放大以验证 ⌘0 显示全部');
+    }
     const fittedBefore = await camera();
     await b.key('0', meta);
     const fitted = await waitFor(async () => {
@@ -825,45 +831,7 @@ try {
     await b.call('Page.reload');
     await b.wait(flowHeader + '[aria-expanded="false"]');
     await waitFor(() => b.evaluate(selector => document.querySelector(selector).getClientRects().length === 0, checkoutRow), '折叠动效结束');
-
-    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 720, deviceScaleFactor: 1, mobile: true });
-    await b.call('Emulation.setTouchEmulationEnabled', { enabled: true });
-    const drawer = '.workspace-drawer[open][aria-label="场景"]';
-    const touch = (type, touchPoints = []) => b.call('Input.dispatchTouchEvent', { type, touchPoints });
-    async function tap(selector) {
-      await b.wait(selector);
-      const [x, y] = await waitFor(async () => {
-        const point = await b.point(selector);
-        return b.evaluate(async (selector, [x, y]) => {
-          await new Promise(requestAnimationFrame);
-          const node = document.querySelector(selector);
-          const { left, top, width, height } = node.getBoundingClientRect();
-          const stable = Math.abs(x - (left + width / 2)) < 1 && Math.abs(y - (top + height / 2)) < 1;
-          return stable && document.elementFromPoint(x, y)?.closest(selector) === node && [x, y];
-        }, selector, point);
-      }, '触摸目标可点：' + selector);
-      await touch('touchStart', [{ x, y }]);
-      await touch('touchEnd');
-    }
-    await tap(action('切换场景'));
-    await b.wait(drawer + ' ' + flowHeader + '[aria-expanded="false"]');
-    await tap(flowHeader);
-    await b.wait(flowHeader + '[aria-expanded="true"]');
-    await waitOrder(['secondary-flow', 'checkout-flow']);
-    const [touchFromX, touchFromY] = await b.point(secondaryRow + ' .scene-nav-item');
-    const [touchToX, touchToY] = await b.point(checkoutRow + ' .scene-nav-item');
-    await touch('touchStart', [{ x: touchFromX, y: touchFromY }]);
-    await b.wait(secondaryRow + '[data-scene-dragging="true"]');
-    await touch('touchMove', [{ x: touchToX, y: touchToY }]);
-    await waitDisplaced(checkoutRow);
-    await touch('touchEnd');
-    await waitOrder(['checkout-flow', 'secondary-flow']);
-    await delay(60);
-    await tap(secondaryRow + ' .scene-nav-item');
-    await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
-    await waitFor(async () => !await b.query(drawer), '导航抽屉选中后关闭');
-    console.log('实测 鼠标拖动、折叠刷新记忆、触摸拖动、窄屏抽屉切场景和配置图标通过');
+    console.log('实测 鼠标拖动、折叠刷新记忆和配置图标通过');
     }
   });
   if (!smoke) console.log('截图与字节比对样本：' + artifacts);

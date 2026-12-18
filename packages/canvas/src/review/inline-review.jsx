@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
-import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
+import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding, usePointerMotion } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
@@ -29,12 +29,17 @@ const repliesOf = note => (Array.isArray(note?.['x-replies'])
  * 评论工具激活时跟随指针的头像提示，固定屏幕尺寸且不遮挡落点本身。
  */
 export function CommentPointerAvatar({ visible, point, authorProfile }) {
-  if (!visible || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  const shellRef = useRef(null);
+  const active = Boolean(visible && point && Number.isFinite(point.x) && Number.isFinite(point.y));
+  usePointerMotion(shellRef, active ? point : null, active);
+  if (!active) return null;
   const author = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
   return <div className="canvas-screen-pin-pointer canvas-comment-pointer-avatar" aria-hidden="true"
     data-testid="comment-pointer-avatar"
     style={{ translate: `${point.x}px ${point.y}px` }}>
-    <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={24} />
+    <div ref={shellRef} className="canvas-comment-pointer-shell">
+      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={24} />
+    </div>
   </div>;
 }
 

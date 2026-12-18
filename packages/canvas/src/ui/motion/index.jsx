@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
 import './motion.css';
 
-export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const token = (element, name) => getComputedStyle(element).getPropertyValue('--' + name).trim();
 const milliseconds = (element, name) => {
   const time = token(element, 'motion-' + name);
@@ -37,7 +37,28 @@ export function Presence({ show, as: Element = 'div', motion = 'fade', initial =
       el.style.opacity = '1';
       return;
     }
+    const isGlassSurface = el.classList.contains('ui-glass')
+      || motion === 'anchor'
+      || Boolean(el.querySelector?.('.ui-glass, .workspace-pill'));
     const fast = reducedMotion() || motion === 'fast' || !show;
+    if (show && isGlassSurface) {
+      el.style.opacity = '1';
+      if (reducedMotion()) {
+        el.style.transform = '';
+        return;
+      }
+      if (motion === 'notice') {
+        if (first) el.style.transform = 'translateY(-8px)';
+        const animation = play(el, { transform: 'translateY(0px)' }, 'base');
+        return () => animation.stop();
+      }
+      if (motion === 'fast') {
+        if (first) el.style.transform = 'scale(0.96)';
+        const animation = play(el, { transform: 'scale(1)' }, 'fast');
+        return () => animation.stop();
+      }
+      return;
+    }
     if (first) el.style.opacity = '0';
     const target = { opacity: show ? 1 : 0 };
     if (motion === 'notice' && !reducedMotion()) {
@@ -262,7 +283,7 @@ function bezier(value) {
   };
 }
 
-export function animateCamera(adapter, target, frame, surface, done = () => {}) {
+export function animateCamera(adapter, target, frame, surface, done = () => {}, options = {}) {
   cancelAnimationFrame(frame.current);
   if (reducedMotion()) {
     delete surface.dataset.cameraMoving;
@@ -271,8 +292,8 @@ export function animateCamera(adapter, target, frame, surface, done = () => {}) 
     return;
   }
   const root = document.documentElement;
-  const duration = milliseconds(root, 'slow');
-  const timing = bezier(token(root, 'ease-in-out'));
+  const duration = milliseconds(root, options.pace ?? 'slow');
+  const timing = bezier(token(root, options.ease ?? 'ease-in-out'));
   const previous = adapter.getCamera();
   surface.dataset.cameraMoving = '';
   const start = performance.now();
@@ -319,4 +340,235 @@ export function useSelectionMarker(region, selected) {
     row.classList.add('ui-motion-marker');
     return () => row.classList.remove('ui-motion-marker');
   }, [region, selected]);
+}
+
+const POINTER_WAKE_DISTANCE = 3;
+const POINTER_STOP_DELAY_MS = 100;
+const POINTER_MAX_TILT_DEG = 15;
+const POINTER_VELOCITY_REF = 680;
+const POINTER_MAX_SCALE_DELTA = 0.065;
+const POINTER_OMEGA = 22;
+const POINTER_ZETA = 0.8;
+
+/**
+ * 创建评论指针速度驱动轻倾与轻阻尼回正控制器。
+ * 静止时 rAF 休眠并清空内层 transform；移动时按速度轻倾，停下后轻阻尼单次前点回正。
+ */
+export function createPointerMotionController({
+  now = () => performance.now(),
+  scheduleFrame = cb => requestAnimationFrame(cb),
+  cancelFrame = id => cancelAnimationFrame(id),
+  isReducedMotion = reducedMotion,
+} = {}) {
+  let element = null;
+  let rafId = null;
+  let sleeping = true;
+  let stopped = false;
+  let hasNodded = false;
+  let anchorPoint = null;
+  let lastPoint = null;
+  let lastSampleTime = 0;
+  let lastMoveTime = 0;
+  let lastFrameTime = 0;
+  let vx = 0;
+  let vy = 0;
+  let lastVx = 0;
+  let angle = 0;
+  let angleVel = 0;
+  let nodTarget = 0;
+  let scaleY = 1;
+  let scaleVel = 0;
+
+  const clearTransform = () => {
+    if (element) element.style.transform = '';
+  };
+
+  const stopLoop = () => {
+    if (rafId !== null) {
+      cancelFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const reset = () => {
+    stopLoop();
+    sleeping = true;
+    stopped = false;
+    hasNodded = false;
+    anchorPoint = null;
+    lastPoint = null;
+    lastSampleTime = 0;
+    lastMoveTime = 0;
+    lastFrameTime = 0;
+    vx = 0;
+    vy = 0;
+    lastVx = 0;
+    angle = 0;
+    angleVel = 0;
+    nodTarget = 0;
+    scaleY = 1;
+    scaleVel = 0;
+    clearTransform();
+  };
+
+  const step = frameTime => {
+    rafId = null;
+    if (isReducedMotion()) {
+      reset();
+      return;
+    }
+    const currentNow = now();
+    const dtMs = Math.min(32, Math.max(1, (frameTime ?? currentNow) - lastFrameTime));
+    lastFrameTime = frameTime ?? currentNow;
+    const dt = dtMs / 1000;
+    const idleMs = currentNow - lastMoveTime;
+
+    let targetAngle = 0;
+    let targetScaleY = 1;
+
+    if (idleMs >= POINTER_STOP_DELAY_MS) {
+      if (!stopped) {
+        stopped = true;
+        if (!hasNodded && Math.abs(lastVx) > 60) {
+          hasNodded = true;
+          const nodSpeed = Math.min(1, Math.abs(lastVx) / 900);
+          nodTarget = Math.sign(lastVx) * (1.8 + 1.2 * nodSpeed);
+        }
+        vx = 0;
+        vy = 0;
+      }
+      if (
+        nodTarget !== 0 &&
+        ((Math.sign(angle) === Math.sign(nodTarget) && Math.abs(angle) >= Math.abs(nodTarget) * 0.75) ||
+          idleMs > POINTER_STOP_DELAY_MS + 180)
+      ) {
+        nodTarget = 0;
+      }
+      targetAngle = nodTarget;
+    } else {
+      nodTarget = 0;
+      if (idleMs > 32) {
+        const decay = Math.exp(-dt / 0.06);
+        vx *= decay;
+        vy *= decay;
+      }
+      targetAngle = -POINTER_MAX_TILT_DEG * Math.tanh(vx / POINTER_VELOCITY_REF);
+      targetScaleY = 1 + POINTER_MAX_SCALE_DELTA * Math.tanh(vy / 1000);
+    }
+
+    const accelAngle = POINTER_OMEGA * POINTER_OMEGA * (targetAngle - angle) - 2 * POINTER_ZETA * POINTER_OMEGA * angleVel;
+    angleVel += accelAngle * dt;
+    angle += angleVel * dt;
+
+    const accelScale = POINTER_OMEGA * POINTER_OMEGA * (targetScaleY - scaleY) - 2 * POINTER_ZETA * POINTER_OMEGA * scaleVel;
+    scaleVel += accelScale * dt;
+    scaleY += scaleVel * dt;
+
+    if (
+      stopped &&
+      nodTarget === 0 &&
+      Math.abs(angle) < 0.05 &&
+      Math.abs(angleVel) < 0.25 &&
+      Math.abs(scaleY - 1) < 0.001 &&
+      Math.abs(scaleVel) < 0.01
+    ) {
+      angle = 0;
+      angleVel = 0;
+      scaleY = 1;
+      scaleVel = 0;
+      sleeping = true;
+      anchorPoint = lastPoint ? { x: lastPoint.x, y: lastPoint.y } : null;
+      clearTransform();
+      return;
+    }
+
+    const scaleX = 1 / scaleY;
+    if (element) {
+      element.style.transform = `rotate(${angle.toFixed(2)}deg) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
+    }
+    rafId = scheduleFrame(step);
+  };
+
+  const ensureLoop = () => {
+    if (rafId !== null) return;
+    lastFrameTime = now();
+    rafId = scheduleFrame(step);
+  };
+
+  const update = (point, active = true) => {
+    if (!active || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || isReducedMotion()) {
+      reset();
+      return;
+    }
+    const t = now();
+    if (!anchorPoint) {
+      anchorPoint = { x: point.x, y: point.y };
+      lastPoint = { x: point.x, y: point.y };
+      lastSampleTime = t;
+      return;
+    }
+    if (sleeping) {
+      const dist = Math.hypot(point.x - anchorPoint.x, point.y - anchorPoint.y);
+      if (dist < POINTER_WAKE_DISTANCE) return;
+      sleeping = false;
+      stopped = false;
+      hasNodded = false;
+      const dt = Math.max(8, Math.min(32, t - lastSampleTime));
+      vx = ((point.x - anchorPoint.x) / dt) * 1000;
+      vy = ((point.y - anchorPoint.y) / dt) * 1000;
+      lastVx = Math.abs(vx) > 20 ? vx : 0;
+      lastPoint = { x: point.x, y: point.y };
+      lastSampleTime = t;
+      lastMoveTime = t;
+      ensureLoop();
+      return;
+    }
+
+    const dx = point.x - lastPoint.x;
+    const dy = point.y - lastPoint.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.01) return;
+    const dt = Math.max(4, Math.min(64, t - lastSampleTime));
+    const instVx = (dx / dt) * 1000;
+    const instVy = (dy / dt) * 1000;
+    vx = vx * 0.35 + instVx * 0.65;
+    vy = vy * 0.35 + instVy * 0.65;
+    if (Math.abs(vx) > 20) lastVx = vx;
+    lastPoint = { x: point.x, y: point.y };
+    lastSampleTime = t;
+    if (dist >= 0.2) {
+      lastMoveTime = t;
+      stopped = false;
+      hasNodded = false;
+    }
+  };
+
+  return {
+    setElement(nextElement) {
+      if (element && element !== nextElement) clearTransform();
+      element = nextElement ?? null;
+    },
+    update,
+    reset,
+    destroy: reset,
+    getState: () => ({ sleeping, stopped, angle, scaleY, hasRaf: rafId !== null, anchorPoint }),
+  };
+}
+
+/**
+ * 为评论指针内层视觉壳绑定速度驱动轻倾动效。
+ */
+export function usePointerMotion(ref, point, active = true) {
+  const controllerRef = useRef(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createPointerMotionController();
+  }
+  const px = point?.x;
+  const py = point?.y;
+  useLayoutEffect(() => {
+    const controller = controllerRef.current;
+    controller.setElement(ref.current);
+    controller.update(active && Number.isFinite(px) && Number.isFinite(py) ? { x: px, y: py } : null, active);
+  }, [ref, active, px, py]);
+  useLayoutEffect(() => () => controllerRef.current?.destroy(), []);
 }

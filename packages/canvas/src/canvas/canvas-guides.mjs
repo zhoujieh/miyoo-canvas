@@ -1,5 +1,5 @@
 import { boardBounds } from '../flow/edge-routing.mjs';
-import { overviewId } from '../workspace/scene-model.mjs';
+import { boardLocalPosition as sharedBoardLocalPosition } from '@miyoo/schema/layout';
 
 // Coordinates are relative to the unscaled canvas content origin.
 export const alignWorld = value => Math.round(value);
@@ -138,13 +138,7 @@ export function boardSpacing(board, others) {
   return Object.values(candidates).filter(Boolean).map(entry => entry.guide);
 }
 
-export function boardLocalPosition(model, board, position) {
-  const group = model.groupOf(board.id);
-  const parentId = board.parent ?? group;
-  const parent = model.scene(group).captions.find(caption => caption.id === parentId) ??
-    model.scene(overviewId).captions.find(caption => caption.id === parentId);
-  return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };
-}
+export const boardLocalPosition = sharedBoardLocalPosition;
 
 export function boardAlignment(board, others, zoom, { markers = false } = {}) {
   const tolerance = 4 / zoom;

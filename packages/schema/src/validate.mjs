@@ -32,7 +32,7 @@ function checkBindingSecurity(value, at, error) {
 }
 
 const enums = {
-  'group.kind': [['flow', 'state', 'free'], 'free'],
+  'group.kind': [['flow', 'state', 'free', 'section'], 'free'],
   'source.kind': [['url', 'image', 'placeholder'], 'placeholder'],
   'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
   theme: [['light', 'dark'], 'light'],
@@ -416,10 +416,20 @@ export async function validate(project, {
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
+    const groupsById = new Map((canvas.groups ?? []).map(group => [group.id, group]));
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;
       enumValue('group.kind', group.kind, at + '/kind');
-      if (group.parent) error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');
+      if (group.parent) {
+        if (group.kind !== 'section') {
+          error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');
+        } else {
+          const parentGroup = groupsById.get(group.parent);
+          if (!parentGroup || group.parent === group.id || parentGroup.kind === 'section' || parentGroup.parent) {
+            error(at + '/parent', 'PARENT_INVALID', 'Section 的父节点必须是顶层场景分组');
+          }
+        }
+      }
     }
     for (const [index, page] of (canvas.pages ?? []).entries()) {
       contentRef(page.parent, '/canvas.json/pages/' + index + '/parent', ['groups'], 'PARENT_INVALID');

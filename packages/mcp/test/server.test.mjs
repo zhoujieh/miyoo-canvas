@@ -131,6 +131,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_guide',
     'miyoo_init_project',
     'miyoo_status',
+    'miyoo_configure_service',
     'miyoo_get_state',
     'miyoo_upsert_board',
     'miyoo_upsert_link',
@@ -142,6 +143,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_get_changes',
     'miyoo_ack_changes',
     'miyoo_report_changes',
+    'miyoo_report_feedback',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
@@ -221,8 +223,9 @@ test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数
     /不要.*手机/,
     /160/,
     /120/,
-    /2400/,
-    /源板右侧/,
+    /after/,
+    /所属容器（Section）的实际宽度/,
+    /连线来源画板右侧/,
     /miyoo_get_state/,
     /miyoo_status/,
   ]) {
@@ -332,18 +335,18 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
   const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49997'], env);
   await c.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:5173' });
 
-  // 1) 同组并发新增多块板：自动创建父分组、从左到右不重叠、超行宽换行（tablet 768x1024，两块共 1696<=2400，第三块超 2400 换行）。
+  // 1) 同组并发新增多块板：自动创建父分组、从左到右沿最近新增兄弟依次排开不重叠（无固定 2400 截断）。
   const [b1, b2, b3, b4] = await Promise.all([
     c.tool('miyoo_upsert_board', { boardId: 'p1', title: '步骤1', parent: 'checkout', parentTitle: '结账流', parentKind: 'flow', device: 'tablet' }),
     c.tool('miyoo_upsert_board', { boardId: 'p2', title: '步骤2', parent: 'checkout', device: 'tablet' }),
     c.tool('miyoo_upsert_board', { boardId: 'p3', title: '步骤3', parent: 'checkout', device: 'tablet' }),
     c.tool('miyoo_upsert_board', { boardId: 'p4', title: '步骤4', parent: 'checkout', device: 'tablet' }),
   ]);
+  const stepX = 768 + 160;
   assert.deepEqual(b1.position, { x: 0, y: 0 });
-  assert.deepEqual(b2.position, { x: 768 + 160, y: 0 });
-  assert.equal(b3.position.x, 0);
-  assert.equal(b3.position.y, 1024 + 44 + 120);
-  assert.deepEqual(b4.position, { x: 768 + 160, y: 1024 + 44 + 120 });
+  assert.deepEqual(b2.position, { x: stepX, y: 0 });
+  assert.deepEqual(b3.position, { x: stepX * 2, y: 0 });
+  assert.deepEqual(b4.position, { x: stepX * 3, y: 0 });
 
   // 验证直接调用 computeAutoPosition：若有入边指向新板，优先放源板右侧不重叠位置，且有阻挡时自动避让。
   const linkedPos = computeAutoPosition({
@@ -883,6 +886,7 @@ test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t 
   assert.ok(!guideFromDisk.includes('不支持横竖屏切换'), 'guide.md 不应再写 Duo 不支持横竖屏切换');
   assert.ok(!guideFromDisk.includes('不支持切换方向'), 'guide.md 不应再写 Duo 不支持切换方向');
   assert.ok(guideFromDisk.includes('`iphone-duo-unfolded` 默认 `landscape`'), 'guide.md 应写明 iphone-duo-unfolded 默认横屏例外');
+  assert.ok(guideFromDisk.includes('同一 Section / 同一场景内建连线'), 'guide.md 应写明仅在同一 Section / 同一场景内建连线');
   for (const icon of iconNames) {
     assert.ok(guideFromDisk.includes(`\`${icon}\``), `guide.md 缺少 tabBar 图标 ${icon}`);
   }

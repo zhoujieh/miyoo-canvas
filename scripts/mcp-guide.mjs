@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DEVICE_PRESETS, COL_GAP, ROW_GAP, MAX_ROW_WIDTH, HEADING_HEIGHT } from '../packages/mcp/src/layout-helper.mjs';
+import { DEVICE_PRESETS, COL_GAP, ROW_GAP, HEADING_HEIGHT } from '../packages/mcp/src/layout-helper.mjs';
 import { MAX_STDIN_LINE_BYTES } from '../packages/mcp/src/server.mjs';
 import { iconNames } from '../packages/canvas/src/ui/icon-names.mjs';
 
@@ -59,9 +59,10 @@ export function renderGuide(text, tools) {
     devices: devices.join('\n'),
     icons: iconNames.map(code).join(', '),
     layout: [
-      '- 避开同一父节点下已有画板和上方 ' + HEADING_HEIGHT + 'px 标题带。',
-      '- 从左向右排列，水平间距 ' + COL_GAP + 'px，行宽超过 ' + MAX_ROW_WIDTH + 'px 自动换行，垂直间距 ' + ROW_GAP + 'px（含标题带）。',
-      '- 有连线指向新板且源板有位置时优先放在源板右侧（源板右缘加 ' + COL_GAP + 'px）。',
+      '- 避开同一父节点（Section / 页面）下已有画板和上方 ' + HEADING_HEIGHT + 'px 标题带，水平间距 ' + COL_GAP + 'px，垂直间距 ' + ROW_GAP + 'px（含标题带）。',
+      '- 落位优先顺序：语义相对定位 `after` 指定画板右侧 → 连线来源画板右侧 → 最近新增兄弟右侧 → 容器现有内容下方。',
+      '- 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。',
+      '- 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。',
     ].join('\n'),
   };
   for (const [key, value] of Object.entries(sections)) {

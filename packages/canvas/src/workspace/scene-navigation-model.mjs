@@ -13,7 +13,7 @@ export function resolveInitialSceneId({
   savedSceneId = null,
   model = null,
 } = {}) {
-  if (requestedSceneId && entries.some(entry => entry.id === requestedSceneId)) {
+  if (requestedSceneId && (requestedSceneId === ':overview' || entries.some(entry => entry.id === requestedSceneId))) {
     return requestedSceneId;
   }
   if (resumeBoardId && model) {
@@ -25,7 +25,10 @@ export function resolveInitialSceneId({
       return groupId;
     }
   }
-  return savedSceneId ?? model?.initialGroup;
+  if (savedSceneId && (entries.length === 0 || entries.some(entry => entry.id === savedSceneId))) {
+    return savedSceneId;
+  }
+  return model?.initialGroup;
 }
 
 /**
@@ -67,4 +70,47 @@ export function computeElementLocatePan({ elementRect, boardRect, viewport, boun
     dx: axisLocateOffset(left, width, bounds.left, bounds.right),
     dy: axisLocateOffset(top, height, bounds.top, bounds.bottom),
   };
+}
+
+/**
+ * 过滤并规整左侧场景菜单的可见分组：
+ * - 忽略空分组；
+ * - 未显式指定标题或标记为 flat 的分组以一级平铺展示，不渲染折叠分类头。
+ */
+export function resolveVisibleNavGroups(groups = []) {
+  if (!Array.isArray(groups)) return [];
+  return groups
+    .filter(group => (group?.items?.length ?? 0) > 0)
+    .map(group => ({
+      ...group,
+      flat: Boolean(group.flat || !group.title),
+    }));
+}
+
+/**
+ * 解析左侧场景项双击原位改名的提交结果：
+ * 空串或纯空格自动复原为原名称（不提交、不报错）；与原名相同时不提交；否则提交去首尾空格后的新名称。
+ */
+export function resolveInlineRename(draft, originalTitle = '') {
+  const original = String(originalTitle ?? '');
+  const trimmed = String(draft ?? '').trim();
+  if (!trimmed || trimmed === original) {
+    return { commit: false, value: original };
+  }
+  return { commit: true, value: trimmed };
+}
+
+/**
+ * 生成左侧「新建场景」默认标题：优先使用「新场景」，重名时依次递增「新场景 2」「新场景 3」…
+ */
+export function nextSceneTitle(groups = []) {
+  const used = new Set(
+    (Array.isArray(groups) ? groups : [])
+      .map(group => String(group?.title ?? '').trim())
+      .filter(Boolean),
+  );
+  if (!used.has('新场景')) return '新场景';
+  let index = 2;
+  while (used.has(`新场景 ${index}`)) index += 1;
+  return `新场景 ${index}`;
 }

@@ -126,7 +126,7 @@ button.ui-section-header { cursor: pointer; }
 .ui-list-row:hover { background: var(--fill-hover); }
 .ui-list-row[data-selected] { background: var(--fill-selected); }
 .ui-list-row[data-selected] .ui-list-meta { color: var(--colors-text-secondary); }
-.ui-list-icon { flex: none; inline-size: var(--spacing-lg); text-align: center; }
+.ui-list-icon { flex: none; inline-size: var(--spacing-lg); display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .ui-list-text { flex: 1; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-list-meta { color: var(--colors-text-tertiary); font: var(--typography-body-sm); text-align: end; font-variant-numeric: tabular-nums; }
 .ui-list-row.scene-nav-overview-item, .ui-list-row.scene-nav-item[data-selected] { font: var(--typography-title); }
@@ -224,6 +224,24 @@ button.ui-section-header { cursor: pointer; }
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
   overflow: visible;
+  transition: background-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    -webkit-backdrop-filter var(--motion-base) var(--ease-out),
+    backdrop-filter var(--motion-base) var(--ease-out);
+}
+@media (hover: hover) {
+  /* 右侧工具栏 hover 柔光毛玻璃：加深模糊半径并收敛微弱高光边缘，深浅色主题均保持通透柔和。 */
+  .workspace .canvas-controls .ui-tool-capsule:hover {
+    background-color: var(--liquid-glass-surface);
+    -webkit-backdrop-filter: var(--liquid-glass-filter);
+    backdrop-filter: var(--liquid-glass-filter);
+    box-shadow: var(--liquid-glass-shadow);
+  }
+  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"], :disabled, [aria-disabled="true"]):hover,
+  .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"], :disabled, [aria-disabled="true"]):hover {
+    background-color: var(--liquid-glass-bubble-bg);
+    box-shadow: var(--liquid-glass-bubble-shadow);
+  }
 }
 .canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; overflow: visible; }
 .canvas-controls .canvas-dock-slot {
@@ -245,7 +263,8 @@ button.ui-section-header { cursor: pointer; }
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
   transition: background-color var(--motion-fast-duration) var(--ease-out),
-    color var(--motion-fast-duration) var(--ease-out);
+    color var(--motion-fast-duration) var(--ease-out),
+    box-shadow var(--motion-fast-duration) var(--ease-out);
 }
 .canvas-controls .ui-tool-button[aria-pressed="true"],
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
@@ -267,6 +286,7 @@ button.ui-section-header { cursor: pointer; }
   100% { transform: scale(1) rotate(0deg); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .canvas-controls .ui-tool-capsule,
   .canvas-controls .ui-tool-button,
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }

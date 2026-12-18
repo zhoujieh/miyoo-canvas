@@ -1,4 +1,5 @@
 import { projectUrl } from '../canvas/project-path.mjs';
+import { filterLaunchableAgents } from './agent-launch-model.mjs';
 
 export function readPageAuthHeaders(extra = {}) {
   const token = typeof document === 'undefined'
@@ -23,11 +24,16 @@ export function createOrcaAgentCatalogAdapter({
         const qs = force ? '?force=1' : '';
         const response = await fetchImpl(resolveUrl(`/api/agents/orca-catalog${qs}`));
         const data = await response.json().catch(() => ({}));
+        const agents = filterLaunchableAgents(data?.agents);
+        const rawDefault = data?.defaultAgentId ?? null;
+        const defaultAgentId = rawDefault && agents.some(item => item.id === rawDefault)
+          ? rawDefault
+          : ((agents.find(item => item.isDefault) ?? agents[0])?.id ?? null);
         return {
           loaded: true,
-          available: Boolean(response.ok && data?.ok !== false && data?.available),
-          agents: Array.isArray(data?.agents) ? data.agents : [],
-          defaultAgentId: data?.defaultAgentId ?? null,
+          available: Boolean(response.ok && data?.ok !== false && data?.available && agents.length > 0),
+          agents,
+          defaultAgentId,
           reason: data?.reason ?? null,
           message: data?.message ?? '',
         };
@@ -52,12 +58,14 @@ export function createOrcaAgentCatalogAdapter({
         if (!response.ok || data?.ok === false) {
           return {
             ok: false,
+            unsupported: Boolean(data?.unsupported),
             models: [],
             message: data?.message || '读取模型目录失败',
           };
         }
         return {
           ok: true,
+          unsupported: false,
           models: Array.isArray(data?.models) ? data.models : [],
           message: '',
         };

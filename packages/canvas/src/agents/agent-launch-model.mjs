@@ -65,11 +65,27 @@ export function saveAgentLaunchPreference(storage, { agentId = null, modelId = n
   return next;
 }
 
+export const EXCLUDED_LAUNCH_AGENT_IDS = new Set(['claude-agent-teams']);
+
+/**
+ * 过滤掉不允许从画布新建会话的 Agent（如 claude-agent-teams）以及明确标记不支持的 Agent。
+ */
+export function filterLaunchableAgents(agents = []) {
+  if (!Array.isArray(agents)) return [];
+  return agents.filter(item => {
+    const id = typeof item?.id === 'string' ? item.id.trim() : '';
+    if (!id) return false;
+    if (EXCLUDED_LAUNCH_AGENT_IDS.has(id.toLowerCase())) return false;
+    if (item.unsupported === true || item.launchable === false) return false;
+    return true;
+  });
+}
+
 /**
  * 根据已安装 Agent 列表与上次偏好解析默认选中的 Agent。
  */
 export function resolveSelectedLaunchAgent(installedAgents = [], preference = null, defaultAgentId = null) {
-  const list = Array.isArray(installedAgents) ? installedAgents.filter(item => item?.id) : [];
+  const list = filterLaunchableAgents(installedAgents);
   if (!list.length) return null;
   const prefId = preference?.agentId ?? null;
   if (prefId) {
@@ -174,6 +190,7 @@ export function computeAnchoredPopoverStyle(anchorRect, {
   viewportHeight = 800,
   gap = 8,
   margin = 8,
+  anchorEdges = false,
 } = {}) {
   if (!anchorRect) return null;
   const vw = Math.max(200, Number(viewportWidth) || 1280);
@@ -232,6 +249,26 @@ export function computeAnchoredPopoverStyle(anchorRect, {
 
   const clampedLeft = Math.round(Math.max(margin, Math.min(vw - width - margin, left)));
   const clampedTop = Math.round(Math.max(margin, Math.min(vh - height - margin, top)));
+
+  if (anchorEdges) {
+    const anchorBottom = resolvedPlacement === 'above'
+      || ((resolvedPlacement === 'left' || resolvedPlacement === 'right') && alignment === 'end');
+    const anchorRight = resolvedPlacement === 'left'
+      || ((resolvedPlacement === 'above' || resolvedPlacement === 'below') && alignment === 'end');
+    const clampedBottom = Math.max(margin, Math.round(vh - (clampedTop + height)));
+    const clampedRight = Math.max(margin, Math.round(vw - (clampedLeft + width)));
+    return {
+      resolvedPlacement,
+      style: {
+        position: 'fixed',
+        left: anchorRight ? 'auto' : `${clampedLeft}px`,
+        right: anchorRight ? `${clampedRight}px` : 'auto',
+        top: anchorBottom ? 'auto' : `${clampedTop}px`,
+        bottom: anchorBottom ? `${clampedBottom}px` : 'auto',
+        zIndex: 420,
+      },
+    };
+  }
 
   return {
     resolvedPlacement,

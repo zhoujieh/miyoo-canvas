@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeElementLocatePan,
+  nextSceneTitle,
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
+  resolveInlineRename,
+  resolveVisibleNavGroups,
 } from '../src/workspace/scene-navigation-model.mjs';
 import {
   collectCspFrameOrigins,
@@ -79,6 +82,15 @@ test('scene-navigation-model: 初始场景优先级、默认画板与元素视�
     model,
   }), 'flow-a');
 
+  // 旧缓存 :overview 或已删除场景不在 entries 中时，回退到 model.initialGroup
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: null,
+    entries,
+    resumeBoardId: null,
+    savedSceneId: ':overview',
+    model,
+  }), 'flow-a');
+
   assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'b2'), 'b2');
   assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'missing'), 'b1');
   assert.equal(resolveAgentScene({ boardId: 'b3', sceneId: 'flow-a' }, entries, model)?.id, 'flow-b');
@@ -99,6 +111,30 @@ test('scene-navigation-model: 初始场景优先级、默认画板与元素视�
   }), { dx: -150, dy: 0 });
 
   assert.deepEqual(computeElementLocatePan({ elementRect: null }), { dx: 0, dy: 0 });
+});
+
+test('scene-navigation-model: 规整平铺/分类导航分组与双击原位改名空值复原', () => {
+  const mixed = [
+    { id: 'empty', title: '空', items: [] },
+    { id: 'flat', title: null, flat: true, items: [{ id: 'sec-1', title: '登录流程' }] },
+    { id: 'flow', title: '用户使用场景', items: [{ id: 'sec-2', title: '结账' }] },
+  ];
+  assert.deepEqual(resolveVisibleNavGroups(mixed), [
+    { id: 'flat', title: null, flat: true, items: [{ id: 'sec-1', title: '登录流程' }] },
+    { id: 'flow', title: '用户使用场景', flat: false, items: [{ id: 'sec-2', title: '结账' }] },
+  ]);
+  assert.deepEqual(resolveVisibleNavGroups([]), []);
+
+  // 原位改名：有效新名提交；空串、纯空格或未改动均复原原名且不提交
+  assert.deepEqual(resolveInlineRename('  新名称  ', '登录流程'), { commit: true, value: '新名称' });
+  assert.deepEqual(resolveInlineRename('', '登录流程'), { commit: false, value: '登录流程' });
+  assert.deepEqual(resolveInlineRename('   \t\n ', '登录流程'), { commit: false, value: '登录流程' });
+  assert.deepEqual(resolveInlineRename('登录流程', '登录流程'), { commit: false, value: '登录流程' });
+
+  assert.equal(nextSceneTitle([]), '新场景');
+  assert.equal(nextSceneTitle([{ title: '主场景' }]), '新场景');
+  assert.equal(nextSceneTitle([{ title: '新场景' }]), '新场景 2');
+  assert.equal(nextSceneTitle([{ title: '新场景' }, { title: '新场景 2' }]), '新场景 3');
 });
 
 test('selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {

@@ -64,6 +64,7 @@ export function usePanelToggles({
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
+  const [titleFocusRequest, setTitleFocusRequest] = useState(null);
   const [inspectorPinned, setInspectorPinned] = useState(() => {
     try { return storage?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
   });
@@ -128,6 +129,7 @@ export function usePanelToggles({
     const next = closeInspectorState();
     setInspectorOpen(next.open);
     setShowingBoard(next.showingBoard);
+    setTitleFocusRequest(null);
     if (inspectorPinned) {
       setInspectorPinned(next.pinned);
       try { storage?.setItem(inspectorPinKey, 'false'); } catch { /* 本机存储不可写时沿用会话状态。 */ }
@@ -135,16 +137,19 @@ export function usePanelToggles({
     document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
   }
 
-  function inspectBoard(id) {
-    const { mode, selected, selectBoard, changeMode } = actionsRef.current;
+  function inspectBoard(id, { keepOpen = false, focusTitle = false } = {}) {
+    const { mode, selected, selectBoard, changeMode, styles } = actionsRef.current;
     if (mode === 'comment') changeMode('preview');
+    else if (focusTitle && mode === 'edit' && styles?.element) styles.dismissSelection();
     if (id !== selected) selectBoard(id);
     const next = inspectBoardInspectorState(
       { pinned: inspectorPinned, open: inspectorOpen && (mode !== 'preview' || showingBoard), showingBoard },
-      { id, prevSelected: selected },
+      { id, prevSelected: selected, keepOpen },
     );
     setShowingBoard(next.showingBoard);
     setInspectorOpen(next.open);
+    if (focusTitle && next.open) setTitleFocusRequest(prev => ({ id, seq: (prev?.seq ?? 0) + 1 }));
+    else setTitleFocusRequest(null);
   }
 
   function escapeInspector() {
@@ -238,6 +243,7 @@ export function usePanelToggles({
     openHelp,
     floatingHidden,
     setFloatingHidden,
+    titleFocusRequest,
     inspectorPinned,
     setInspectorPinned,
     inspectorOpen,

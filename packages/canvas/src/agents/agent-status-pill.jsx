@@ -1,6 +1,7 @@
-import { MotionList, Presence } from '../ui/motion';
+import { MotionList, Presence, reducedMotion } from '../ui/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { Button, IconButton, Tooltip } from '../ui/controls';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -185,7 +186,7 @@ export function AgentAvatarStack({
       )}
     </div>
 
-    <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end" role="menu">
+    <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end ui-glass" role="menu">
       <div className="agent-avatar-popover-list">
         {overflow.map(agent => {
           const color = agentDisplayColor(agent);
@@ -389,7 +390,7 @@ export function AgentHoverTrigger({
       }}>
       {children}
       <Presence show={canShow && hoverOpen} motion={placement === 'start' ? 'menu-start' : 'menu-above-start'}
-        className={`agent-avatar-popover agent-hover-popover${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
+        className={`agent-avatar-popover agent-hover-popover ui-glass${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
         role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
         <div className="agent-avatar-popover-list agent-hover-popover-list">
           {labeledAgents.map(agent => (
@@ -408,18 +409,29 @@ export function AgentHoverTrigger({
             <div className="agent-hover-popover-empty">暂无已关联会话</div>
           )}
         </div>
-        {linkOpen && hasActions ? (
-          <AgentLinkSessionsPanel
-            candidates={sessionActions.candidates}
-            loading={sessionActions.loadingCandidates}
-            error={sessionActions.candidatesError}
-            busy={sessionActions.busy}
-            currentGroupId={currentGroupId}
-            currentGroupTitle={currentGroupTitle}
-            onLink={sessionActions.linkSessions}
-            onClose={() => setLinkOpen(false)}
-          />
-        ) : null}
+        <AnimatePresence initial={false}>
+          {linkOpen && hasActions ? (
+            <motion.div
+              key="agent-hover-link"
+              style={{ overflow: 'hidden' }}
+              initial={reducedMotion() ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={reducedMotion() ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              transition={{ duration: reducedMotion() ? 0.06 : 0.18, ease: [0.4, 0, 0.2, 1] }}
+            >
+              <AgentLinkSessionsPanel
+                candidates={sessionActions.candidates}
+                loading={sessionActions.loadingCandidates}
+                error={sessionActions.candidatesError}
+                busy={sessionActions.busy}
+                currentGroupId={currentGroupId}
+                currentGroupTitle={currentGroupTitle}
+                onLink={sessionActions.linkSessions}
+                onClose={() => setLinkOpen(false)}
+              />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
         {(createSlot || onCreateSession || hasActions) ? (
           <div className="agent-hover-popover-footer" data-agent-create-slot="">
             {createSlot}
@@ -631,7 +643,7 @@ export function AgentSendPicker({
 
   const popoverNode = typeof document !== 'undefined' ? createPortal(
     <Presence show={open} motion={placement === 'below' ? 'menu-below' : 'menu-above'}
-      className="agent-avatar-popover agent-hover-popover agent-send-picker-popover"
+      className="agent-avatar-popover agent-hover-popover agent-send-picker-popover ui-glass"
       style={coords ?? undefined}
       role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
       onMouseEnter={handlePopoverMouseEnter}

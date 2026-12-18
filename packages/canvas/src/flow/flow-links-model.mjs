@@ -17,8 +17,9 @@ export function computeLinkEmphasis({
   selectedBoardIds = null,
   editingLinkId = null,
   draggingLinkId = null,
+  followingLinkId = null,
 }) {
-  const focusLinkId = draggingLinkId ?? editingLinkId ?? hoveredAnchorLinkId ?? hoveredLinkId;
+  const focusLinkId = draggingLinkId ?? editingLinkId ?? followingLinkId ?? hoveredAnchorLinkId ?? hoveredLinkId;
   if (focusLinkId) {
     return { active: true, highlighted: new Set([focusLinkId]) };
   }
@@ -103,5 +104,193 @@ export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
     result,
     layoutWarning: null,
     entry: { kind: 'deleteLinks', links, order },
+  };
+}
+
+export const FLOW_LINK_FOLLOW_DURATION_MS = 980;
+
+const EPS = 1e-6;
+const round2 = value => Math.round(value * 100) / 100;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+export function resolveLinkPulseState({ hovered = false, following = false, editing = false, dragging = false } = {}) {
+  if (following) return { mode: 'follow', strokeMultiplier: 1.55 };
+  if (hovered && !editing && !dragging) return { mode: 'hover', strokeMultiplier: 1.38 };
+  return { mode: null, strokeMultiplier: 1 };
+}
+
+function buildRoundedRectSegments(width, height, radius) {
+  const r = clamp(Number.isFinite(radius) ? radius : 0, 0, Math.min(width, height) / 2);
+  const raw = [
+    { kind: 'line', x0: r, y0: 0, x1: width - r, y1: 0, len: Math.max(0, width - 2 * r) },
+    { kind: 'arc', cx: width - r, cy: r, r, a0: -Math.PI / 2, a1: 0, len: (Math.PI / 2) * r },
+    { kind: 'line', x0: width, y0: r, x1: width, y1: height - r, len: Math.max(0, height - 2 * r) },
+    { kind: 'arc', cx: width - r, cy: height - r, r, a0: 0, a1: Math.PI / 2, len: (Math.PI / 2) * r },
+    { kind: 'line', x0: width - r, y0: height, x1: r, y1: height, len: Math.max(0, width - 2 * r) },
+    { kind: 'arc', cx: r, cy: height - r, r, a0: Math.PI / 2, a1: Math.PI, len: (Math.PI / 2) * r },
+    { kind: 'line', x0: 0, y0: height - r, x1: 0, y1: r, len: Math.max(0, height - 2 * r) },
+    { kind: 'arc', cx: r, cy: r, r, a0: Math.PI, a1: 1.5 * Math.PI, len: (Math.PI / 2) * r },
+  ];
+
+  const segments = [];
+  let cursor = 0;
+  for (const seg of raw) {
+    if (seg.len <= EPS) continue;
+    segments.push({ ...seg, startLen: cursor, endLen: cursor + seg.len });
+    cursor += seg.len;
+  }
+  return { segments, perimeter: cursor, radius: r };
+}
+
+function pointOnSegment(seg, s) {
+  const t = clamp((s - seg.startLen) / seg.len, 0, 1);
+  if (seg.kind === 'line') {
+    return {
+      x: seg.x0 + (seg.x1 - seg.x0) * t,
+      y: seg.y0 + (seg.y1 - seg.y0) * t,
+    };
+  }
+  const angle = seg.a0 + (seg.a1 - seg.a0) * t;
+  return {
+    x: seg.cx + seg.r * Math.cos(angle),
+    y: seg.cy + seg.r * Math.sin(angle),
+  };
+}
+
+function pointAtPerimeter(segments, perimeter, s) {
+  const wrapped = ((s % perimeter) + perimeter) % perimeter;
+  for (const seg of segments) {
+    if (wrapped <= seg.endLen + EPS) return pointOnSegment(seg, wrapped);
+  }
+  return pointOnSegment(segments[segments.length - 1], perimeter);
+}
+
+function fallbackSidePoint(width, height, side) {
+  if (side === 'right') return { x: width, y: height / 2 };
+  if (side === 'top') return { x: width / 2, y: 0 };
+  if (side === 'bottom') return { x: width / 2, y: height };
+  return { x: 0, y: height / 2 };
+}
+
+export function projectPointToRoundedRect({ width, height, radius = 0, point = null, side = 'left' }) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  const { segments, perimeter, radius: r } = buildRoundedRectSegments(width, height, radius);
+  if (!segments.length || perimeter <= EPS) return null;
+
+  const target = (point && Number.isFinite(point.x) && Number.isFinite(point.y))
+    ? point
+    : fallbackSidePoint(width, height, side);
+
+  let best = null;
+  for (const seg of segments) {
+    let candidate;
+    if (seg.kind === 'line') {
+      const dx = seg.x1 - seg.x0;
+      const dy = seg.y1 - seg.y0;
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq > EPS ? clamp(((target.x - seg.x0) * dx + (target.y - seg.y0) * dy) / lenSq, 0, 1) : 0;
+      const x = seg.x0 + dx * t;
+      const y = seg.y0 + dy * t;
+      candidate = { x, y, s: seg.startLen + t * seg.len, distSq: (target.x - x) ** 2 + (target.y - y) ** 2 };
+    } else {
+      const mid = (seg.a0 + seg.a1) / 2;
+      const raw = Math.atan2(target.y - seg.cy, target.x - seg.cx);
+      const delta = ((raw - mid + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      const angle = clamp(mid + delta, seg.a0, seg.a1);
+      const t = (angle - seg.a0) / (seg.a1 - seg.a0);
+      const x = seg.cx + seg.r * Math.cos(angle);
+      const y = seg.cy + seg.r * Math.sin(angle);
+      candidate = { x, y, s: seg.startLen + t * seg.len, distSq: (target.x - x) ** 2 + (target.y - y) ** 2 };
+    }
+    if (!best || candidate.distSq < best.distSq) best = candidate;
+  }
+
+  return {
+    x: round2(best.x),
+    y: round2(best.y),
+    s: best.s,
+    perimeter,
+    radius: r,
+    segments,
+  };
+}
+
+function traceHalfPerimeter(segments, perimeter, startS, direction) {
+  const half = perimeter / 2;
+  const startPt = pointAtPerimeter(segments, perimeter, startS);
+  const commands = [`M ${round2(startPt.x)} ${round2(startPt.y)}`];
+  let remaining = half;
+  let cursor = ((startS % perimeter) + perimeter) % perimeter;
+  let guard = 0;
+
+  while (remaining > EPS && guard < segments.length * 3) {
+    guard += 1;
+    if (direction > 0) {
+      if (cursor >= perimeter - EPS) cursor = 0;
+      const seg = segments.find(item => cursor >= item.startLen - EPS && cursor < item.endLen - EPS) ?? segments[0];
+      const available = seg.endLen - cursor;
+      const step = Math.min(remaining, available);
+      const nextS = cursor + step;
+      const pt = pointOnSegment(seg, nextS);
+      if (seg.kind === 'line') {
+        commands.push(`L ${round2(pt.x)} ${round2(pt.y)}`);
+      } else {
+        commands.push(`A ${round2(seg.r)} ${round2(seg.r)} 0 0 1 ${round2(pt.x)} ${round2(pt.y)}`);
+      }
+      remaining -= step;
+      cursor = nextS >= perimeter - EPS ? 0 : nextS;
+    } else {
+      if (cursor <= EPS) cursor = perimeter;
+      const seg = segments.find(item => cursor > item.startLen + EPS && cursor <= item.endLen + EPS) ?? segments[segments.length - 1];
+      const available = cursor - seg.startLen;
+      const step = Math.min(remaining, available);
+      const nextS = cursor - step;
+      const pt = pointOnSegment(seg, nextS);
+      if (seg.kind === 'line') {
+        commands.push(`L ${round2(pt.x)} ${round2(pt.y)}`);
+      } else {
+        commands.push(`A ${round2(seg.r)} ${round2(seg.r)} 0 0 0 ${round2(pt.x)} ${round2(pt.y)}`);
+      }
+      remaining -= step;
+      cursor = nextS <= EPS ? perimeter : nextS;
+    }
+  }
+
+  return commands.join(' ');
+}
+
+function buildFullRoundedRectPath(width, height, r) {
+  const rr = round2(r);
+  const w = round2(width);
+  const h = round2(height);
+  if (rr <= EPS) return `M 0 0 L ${w} 0 L ${w} ${h} L 0 ${h} Z`;
+  return [
+    `M ${rr} 0`,
+    `L ${round2(w - rr)} 0`,
+    `A ${rr} ${rr} 0 0 1 ${w} ${rr}`,
+    `L ${w} ${round2(h - rr)}`,
+    `A ${rr} ${rr} 0 0 1 ${round2(w - rr)} ${h}`,
+    `L ${rr} ${h}`,
+    `A ${rr} ${rr} 0 0 1 0 ${round2(h - rr)}`,
+    `L 0 ${rr}`,
+    `A ${rr} ${rr} 0 0 1 ${rr} 0`,
+    'Z',
+  ].join(' ');
+}
+
+export function buildDualPerimeterPaths({ width, height, radius = 0, point = null, side = 'left' }) {
+  const projected = projectPointToRoundedRect({ width, height, radius, point, side });
+  if (!projected) return null;
+  const { segments, perimeter, radius: r, s: startS, x: startX, y: startY } = projected;
+  const oppositePt = pointAtPerimeter(segments, perimeter, startS + perimeter / 2);
+
+  return {
+    start: { x: startX, y: startY },
+    end: { x: round2(oppositePt.x), y: round2(oppositePt.y) },
+    perimeter,
+    halfPerimeter: perimeter / 2,
+    cwPath: traceHalfPerimeter(segments, perimeter, startS, 1),
+    ccwPath: traceHalfPerimeter(segments, perimeter, startS, -1),
+    fullPath: buildFullRoundedRectPath(width, height, r),
   };
 }

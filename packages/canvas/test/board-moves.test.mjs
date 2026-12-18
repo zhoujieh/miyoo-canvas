@@ -26,7 +26,7 @@ test('同排画板对齐时生成世界坐标参考线', () => {
     [{ id: 'alignment-y', axis: 'y', value: 36, from: 20, to: 820 }]);
 });
 
-test('嵌套和未分组画板保存相对容器坐标', () => {
+test('嵌套画板保存相对容器坐标，未分组画板直接使用稳定世界坐标且不受其他分组变动影响', () => {
   const canvas = {
     defaults: { device: { w: 320, h: 400 } }, groups: [{ id: 'flow-test', kind: 'flow' }],
     pages: [{ id: 'page-test', parent: 'flow-test' }],
@@ -39,7 +39,7 @@ test('嵌套和未分组画板保存相对容器坐标', () => {
     assert.ok(board.y > 0);
     const position = { x: board.x + 40, y: board.y + 60 };
     const local = boardLocalPosition(model, board, position);
-    assert.deepEqual(local, { x: 40, y: 60 });
+    assert.deepEqual(local, id === 'nested-test' ? { x: 40, y: 60 } : position);
     const saved = createSceneModel(canvas, { nodes: { ...layout.nodes, [id]: local } }, {}).boards.get(id);
     assert.deepEqual({ x: saved.x, y: saved.y }, position);
   }

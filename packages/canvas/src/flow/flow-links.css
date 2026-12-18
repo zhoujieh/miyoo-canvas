@@ -1,12 +1,12 @@
 .flow-link {
   fill: none;
-  stroke: var(--canvas-highlight);
+  stroke: var(--flow-link-color, var(--canvas-highlight));
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
-  opacity: 0.78;
+  opacity: 0.88;
 }
-.flow-link-dot { fill: var(--colors-white); }
+.flow-link-dot { fill: var(--colors-white); opacity: 1; }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
@@ -16,8 +16,25 @@
   cursor: pointer;
 }
 [data-link-state="highlighted"] .flow-link,
-[data-link-selected] .flow-link {
+[data-link-selected] .flow-link,
+[data-link-hovered] .flow-link,
+[data-link-following] .flow-link {
   opacity: 1;
+}
+.flow-link-pulse {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.flow-link-pulse--hover {
+  stroke: var(--flow-link-pulse-hover);
+  stroke-dasharray: 0.18 1.2;
+}
+.flow-link-pulse--follow {
+  stroke: var(--flow-link-pulse-follow);
+  stroke-dasharray: 0.26 1.2;
+  filter: drop-shadow(0 0 2.5px var(--flow-link-pulse-glow));
 }
 [data-link-state="dimmed"] {
   opacity: 0.18;
@@ -29,6 +46,10 @@
 .flow-link-delete-frame {
   overflow: visible;
 }
+.flow-link-editor-frame,
+.flow-link-editor-frame .flow-link-label-box {
+  pointer-events: none;
+}
 .flow-link-label-box,
 .flow-link-delete-box {
   display: grid;
@@ -37,56 +58,114 @@
   height: 100%;
 }
 .flow-link-label {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   justify-self: center;
   width: fit-content;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: .18em .46em;
+  padding: .24em .5em .20em;
   border: 0;
   border-radius: .34em;
   cursor: grab;
   pointer-events: auto;
-  background: var(--canvas-highlight);
-  color: var(--colors-on-primary);
+  background: var(--flow-link-label-bg, var(--canvas-highlight));
+  color: var(--colors-white);
   font-family: inherit;
-  line-height: 1.25;
+  line-height: 1.3;
   text-align: center;
-  white-space: normal;
+  white-space: pre-wrap;
   user-select: none;
 }
 .flow-link-label[data-dragging] {
   cursor: grabbing;
 }
-.flow-link-label-input {
-  width: 100%;
-  padding: .16em .42em;
-  border: 1px solid var(--canvas-highlight);
-  border-radius: .34em;
-  background: var(--colors-surface);
-  color: var(--colors-text);
-  font-family: inherit;
-  line-height: 1.25;
+.flow-link-label--editing {
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto);
+  align-items: center;
+  justify-items: center;
+  cursor: text;
+  user-select: text;
+}
+.flow-link-label-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-align: center;
+  min-width: 1em;
+  pointer-events: none;
+}
+.flow-link-label-input {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: none;
+  overflow: hidden;
   outline: none;
+  caret-color: var(--colors-white);
   pointer-events: auto;
-  box-shadow: var(--elevation-floating);
+}
+.flow-link-label-input::placeholder {
+  color: color-mix(in srgb, var(--colors-white) 68%, transparent);
 }
 .flow-link-delete {
-  display: inline-grid;
+  box-sizing: border-box;
+  display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--colors-border);
+  margin: 0;
+  line-height: 0;
+  border: 0;
   border-radius: 999px;
-  background: var(--colors-surface);
-  color: var(--colors-text-secondary);
+  background: var(--glass-surface-opaque, var(--colors-surface));
+  color: var(--colors-text-tertiary);
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: var(--elevation-floating);
+  box-shadow: 0 1px 3px var(--glass-shadow-popup);
+}
+.flow-link-delete [data-glyph],
+.flow-link-delete .astryx-icon {
+  display: grid;
+  place-items: center;
+  width: var(--delete-icon-size);
+  height: var(--delete-icon-size);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex: none;
+}
+.flow-link-delete svg {
+  display: block;
+  width: var(--delete-icon-size);
+  height: var(--delete-icon-size);
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+  stroke-width: 1.5;
 }
 .flow-link-delete:hover {
-  background: var(--colors-danger);
-  border-color: var(--colors-danger);
-  color: var(--colors-white);
+  background: color-mix(in srgb, var(--colors-danger) 18%, var(--glass-surface));
+  color: var(--colors-danger);
+  box-shadow: none;
 }
 html[data-input-modality="keyboard"] .flow-link-label:focus-visible,
 html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
@@ -101,10 +180,12 @@ html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
   pointer-events: none;
 }
 
-.flow-viewport .react-flow__nodes { position: relative; z-index: 1; }
+/* 不在 .react-flow__nodes 上建层叠上下文，避免把 Section(-1) 抬到连线(0)之上或压住连线装饰层(2)。 */
+.flow-viewport .react-flow__nodes { position: relative; }
 .flow-link-leads {
   position: absolute;
   inset: 0;
+  z-index: 3;
   overflow: visible;
   pointer-events: none;
 }

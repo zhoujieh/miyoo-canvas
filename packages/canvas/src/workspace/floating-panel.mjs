@@ -25,8 +25,6 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
     top: viewport.top + gap, bottom: viewport.bottom - gap };
   const width = Math.min(size.width, bounds.right - bounds.left);
   const height = Math.min(size.height, bounds.bottom - bounds.top);
-  const centerX = (target.left + target.right) / 2;
-  const centerY = (target.top + target.bottom) / 2;
   const spaces = {
     right: { ...bounds, left: Math.max(bounds.left, target.right + gap) },
     left: { ...bounds, right: Math.min(bounds.right, target.left - gap) },
@@ -39,7 +37,7 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
 
   function place(side, space, panelWidth = width, panelHeight = height, atEdge = false) {
     if (space.right - space.left < panelWidth || space.bottom - space.top < panelHeight) return;
-    const x = side === 'left' ? space.right - panelWidth : side === 'right' ? space.left : centerX - panelWidth / 2;
+    const x = side === 'left' ? space.right - panelWidth : side === 'right' ? space.left : target.right - panelWidth;
     const y = side === 'top' ? (atEdge ? space.top : space.bottom - panelHeight) :
       side === 'bottom' ? (atEdge ? space.bottom - panelHeight : space.top) : target.top;
     const left = clamp(x, space.left, space.right - panelWidth);
@@ -58,7 +56,7 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
 
   const sides = ['right', 'left', 'bottom', 'top'];
   for (const side of sides) {
-    const position = clearSpaces(spaces[side]).map(space => place(side, space, width, height, true)).find(Boolean);
+    const position = clearSpaces(spaces[side]).map(space => place(side, space, width, height)).find(Boolean);
     if (position) return position;
   }
   // A scrollable panel can use the space above or below a wide object.
@@ -67,7 +65,7 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
       const availableHeight = Math.min(height, space.bottom - space.top);
       const availableWidth = Math.min(width, space.right - space.left);
       if (availableHeight < Math.min(height, 160) || availableWidth < Math.min(width, 240)) continue;
-      const position = place(side, space, availableWidth, availableHeight, true);
+      const position = place(side, space, availableWidth, availableHeight);
       if (position) return position;
     }
   }

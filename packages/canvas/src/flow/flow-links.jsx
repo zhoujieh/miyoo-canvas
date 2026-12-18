@@ -1,22 +1,30 @@
-import React, { memo, useEffect, useId, useRef, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOntoRoute } from './edge-routing.mjs';
-import { Glyph } from '../ui/icons';
+import { buildDualPerimeterPaths, resolveLinkPulseState } from './flow-links-model.mjs';
+import { BoardArrivalLayer, Glyph } from '../ui/icons';
 import './flow-links.css';
+
+function measureLabelLines(text, fontSize) {
+  const rawLines = String(text || '输入文字').replace(/\r\n?/g, '\n').split('\n');
+  const lineWidths = rawLines.map(line =>
+    Array.from(line).reduce((total, char) => total + (char.codePointAt(0) < 128 ? 0.58 : 1), 0) * fontSize);
+  const longest = Math.max(fontSize * 2, ...lineWidths);
+  return { rawLines, lineWidths, longest };
+}
 
 function labelGeometry(text, start, end, zoom, narrower = false) {
   const gap = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
-  const textWidth = Array.from(text || '输入文字').reduce((total, char) =>
-    total + (char.codePointAt(0) < 128 ? 0.55 : 1), 0) * fontSize;
-  const padding = fontSize * 0.84;
-  const preferred = Math.max(gap - 2 * inset - padding, fontSize * 4, textWidth / 2);
-  const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - padding - 8 * zoom)) : preferred;
-  const lines = Math.max(1, Math.ceil(textWidth / available));
-  const height = Math.max(fontSize * 1.9, (lines * 1.2 + 0.36) * fontSize);
+  const { lineWidths, longest } = measureLabelLines(text, fontSize);
+  const paddingX = fontSize * 1.0;
+  const preferred = Math.max(gap - 2 * inset - paddingX, fontSize * 4, Math.min(longest, fontSize * 18));
+  const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - paddingX - 8 * zoom)) : preferred;
+  const lines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const height = Math.max(fontSize * 1.9, (lines * 1.3 + 0.48) * fontSize);
   return {
-    width: (available + padding) / zoom,
-    collisionWidth: (Math.min(textWidth, available) + padding) / zoom,
+    width: (Math.max(available, Math.min(longest, available)) + paddingX) / zoom,
+    collisionWidth: (Math.min(longest, available) + paddingX) / zoom,
     height: height / zoom,
     fontSize: fontSize / zoom,
     allowOffset: true,
@@ -50,7 +58,7 @@ export function flowLabelPositions(edges, boards) {
   };
 }
 
-function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, zoom, onCommit, onCancel }) {
+function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidth, onCommit, onCancel }) {
   const [value, setValue] = useState(initial ?? '');
   const inputRef = useRef(null);
   const settledRef = useRef(false);
@@ -73,37 +81,49 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, zoom, o
     onCancel();
   };
 
-  const width = Math.max(96, Math.min(260, (value.length + 3) * 11)) / zoom;
-  const height = Math.max(24, fontSize * zoom * 2.2) / zoom;
+  const paddingX = fontSize * 1.0;
+  const defaultMaxWidth = fontSize * 19;
+  const wrapWidth = maxWidth ? Math.max(fontSize * 10, Math.min(maxWidth, defaultMaxWidth)) : defaultMaxWidth;
+  const available = Math.max(fontSize * 4, wrapWidth - paddingX);
+  const { lineWidths } = measureLabelLines(value, fontSize);
+  const wrappedLines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const boxWidth = wrapWidth;
+  const boxHeight = Math.max(fontSize * 1.9, (wrappedLines * 1.3 + 1.2) * fontSize);
+  const sizerText = (value || '输入文字') + (value.endsWith('\n') ? '\u200b' : '');
 
   return <foreignObject className="flow-link-label-frame flow-link-editor-frame"
-    x={center.x - width / 2} y={center.y - height / 2} width={width} height={height}>
-    <div className="flow-link-label-box" onPointerDown={event => event.stopPropagation()}>
-      <input
-        ref={inputRef}
-        type="text"
-        className="flow-link-label-input"
-        data-testid="flow-link-label-input"
-        aria-label="编辑连线文字"
-        placeholder="输入连线文字"
-        value={value}
+    x={center.x - boxWidth / 2} y={center.y - boxHeight / 2} width={boxWidth} height={boxHeight}>
+    <div className="flow-link-label-box">
+      <div
+        className="flow-link-label flow-link-label--editing"
         style={{ fontSize }}
-        onChange={event => setValue(event.target.value)}
-        onBlur={commit}
         onPointerDown={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()}
-        onKeyDown={event => {
-          event.stopPropagation();
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            commit();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            cancel();
-          }
-        }}
-      />
+      >
+        <span className="flow-link-label-sizer" aria-hidden="true">{sizerText}</span>
+        <textarea
+          ref={inputRef}
+          rows={1}
+          cols={1}
+          className="flow-link-label-input"
+          data-testid="flow-link-label-input"
+          aria-label="编辑连线文字"
+          placeholder="输入文字"
+          value={value}
+          onChange={event => setValue(event.target.value)}
+          onBlur={commit}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+          onDoubleClick={event => event.stopPropagation()}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              cancel();
+            }
+          }}
+        />
+      </div>
     </div>
   </foreignObject>;
 }
@@ -117,6 +137,8 @@ export const FlowLink = memo(function FlowLink({
   zoom,
   selected,
   hovered,
+  following = false,
+  followingSeq = 0,
   emphasis = 'normal',
   editing = null,
   draggingT = null,
@@ -130,8 +152,14 @@ export const FlowLink = memo(function FlowLink({
   useEffect(() => () => clearTimeout(followTimerRef.current), []);
 
   const { path, mode, route } = { ...data.route, route: data.route };
-  const isHighlighted = emphasis === 'highlighted' || selected || hovered || Boolean(editing) || draggingT !== null;
-  const strokeWidth = 1.5 / zoom;
+  const pulse = resolveLinkPulseState({
+    hovered,
+    following,
+    editing: Boolean(editing),
+    dragging: draggingT !== null,
+  });
+  const isHighlighted = emphasis === 'highlighted' || selected || hovered || following || Boolean(editing) || draggingT !== null;
+  const strokeWidth = (1.5 / zoom) * pulse.strokeMultiplier;
   const hitWidth = 16 / zoom;
   const attributes = {
     'data-link-id': data.id,
@@ -140,6 +168,8 @@ export const FlowLink = memo(function FlowLink({
     'data-link-route': mode,
     'data-link-state': emphasis,
     'data-link-selected': selected ? '' : undefined,
+    'data-link-hovered': hovered ? '' : undefined,
+    'data-link-following': following ? '' : undefined,
   };
 
   if (zoom < 0.12) {
@@ -158,7 +188,16 @@ export const FlowLink = memo(function FlowLink({
     clearTimeout(followTimerRef.current);
     followTimerRef.current = setTimeout(() => {
       followTimerRef.current = 0;
-      data.onFollow?.(data.to);
+      if (actions?.triggerLinkFollow) {
+        actions.triggerLinkFollow({
+          linkId: data.id,
+          targetBoardId: data.to,
+          arrivalPoint: data.targetLocalEnd ?? null,
+          targetSide: data.targetSide ?? null,
+        });
+      } else {
+        data.onFollow?.(data.to);
+      }
     }, 200);
   };
   const cancelFollow = () => {
@@ -178,6 +217,17 @@ export const FlowLink = memo(function FlowLink({
     }
     actions?.selectLink?.(data.id, { follow: false });
     scheduleFollow();
+  };
+
+  const handleLabelClick = event => {
+    event.stopPropagation();
+    cancelFollow();
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (event.detail >= 2) return;
+    actions?.selectLink?.(data.id, { follow: false });
   };
 
   const handleLinkDoubleClick = event => {
@@ -224,6 +274,7 @@ export const FlowLink = memo(function FlowLink({
       cleanup();
       if (drag.moved) {
         suppressClickRef.current = true;
+        setTimeout(() => { suppressClickRef.current = false; }, 0);
         void actions?.commitLabelDrag?.(data.id, drag.lastT);
       }
     };
@@ -233,6 +284,7 @@ export const FlowLink = memo(function FlowLink({
       cleanup();
       if (drag.moved) {
         suppressClickRef.current = true;
+        setTimeout(() => { suppressClickRef.current = false; }, 0);
         actions?.previewLabelDrag?.(null);
       }
     };
@@ -255,6 +307,17 @@ export const FlowLink = memo(function FlowLink({
       data-link-label-hidden={data.label && !position && !editing ? '' : undefined}
       style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
       <path d={path} className="flow-link" strokeWidth={strokeWidth} />
+      {pulse.mode && (
+        <path
+          key={pulse.mode === 'follow' ? `follow-${followingSeq}` : 'hover'}
+          d={path}
+          pathLength="1"
+          className={`flow-link-pulse flow-link-pulse--${pulse.mode}`}
+          data-link-pulse={pulse.mode}
+          strokeWidth={pulse.mode === 'follow' ? strokeWidth * 1.04 : strokeWidth * 0.9}
+          aria-hidden="true"
+        />
+      )}
       <path d={path} className="flow-link-hit" strokeWidth={hitWidth} aria-hidden="true"
         onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
         onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
@@ -267,7 +330,7 @@ export const FlowLink = memo(function FlowLink({
         labelPosition={editing.labelPosition}
         center={editorCenter}
         fontSize={editorFontSize}
-        zoom={zoom}
+        maxWidth={label?.width}
         onCommit={actions.commitEditLink}
         onCancel={actions.cancelEditLink}
       />}
@@ -284,7 +347,7 @@ export const FlowLink = memo(function FlowLink({
             onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
             onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
             onPointerDown={handleLabelPointerDown}
-            onClick={handleLinkClick}
+            onClick={handleLabelClick}
             onDoubleClick={handleLinkDoubleClick}
             style={{ fontSize: label.fontSize }}>{data.label}</button>
         </div>
@@ -292,36 +355,47 @@ export const FlowLink = memo(function FlowLink({
     </g>;
   }
 
+  const startPt = route.start ?? { x: sx, y: sy };
+  const endPt = route.end ?? { x: tx, y: ty };
   const radius = 4 / zoom;
   const arrow = 3.5 / zoom;
   const direction = route.direction;
-  const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
+  const arrowPath = arrowPathOf(endPt, direction, arrow);
 
   // 四向通用箭头裁剪框：允许沿 -direction 方向向画板外延展，避免进入画板内部抢点击。
   const inside = 3 / zoom;
   const outside = arrow * 1.8 + 12 / zoom;
   const spread = arrow + 12 / zoom;
   const clipX = Math.abs(direction.x) >= Math.abs(direction.y)
-    ? tx - (direction.x >= 0 ? outside : inside)
-    : tx - spread;
+    ? endPt.x - (direction.x >= 0 ? outside : inside)
+    : endPt.x - spread;
   const clipY = Math.abs(direction.x) >= Math.abs(direction.y)
-    ? ty - spread
-    : ty - (direction.y >= 0 ? outside : inside);
+    ? endPt.y - spread
+    : endPt.y - (direction.y >= 0 ? outside : inside);
   const clipW = Math.abs(direction.x) >= Math.abs(direction.y) ? outside + inside : 2 * spread;
   const clipH = Math.abs(direction.x) >= Math.abs(direction.y) ? 2 * spread : outside + inside;
 
-  const deleteSize = 20 / zoom;
+  const deleteSize = 18 / zoom;
+  const deleteIconSize = Number((7.5 / zoom).toFixed(2));
   const deleteAnchor = selected && !editing
     ? (position && label
         ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.72, y: position.center.y }
-        : pointAtLength(route, Math.min(route.length * 0.4, 72)))
+        : (() => {
+            const mid = pointAtLength(route, route.length * 0.5);
+            return { x: mid.x, y: mid.y - deleteSize * 0.9 };
+          })())
     : null;
 
-  return <g data-link-adornment={data.id} data-link-state={emphasis} data-link-selected={selected ? '' : undefined}>
+  return <g
+    data-link-adornment={data.id}
+    data-link-state={emphasis}
+    data-link-selected={selected ? '' : undefined}
+    data-link-hovered={hovered ? '' : undefined}
+    data-link-following={following ? '' : undefined}>
     <clipPath id={hitClip}>
       <rect x={clipX} y={clipY} width={clipW} height={clipH} />
     </clipPath>
-    {!data.hasLead && <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />}
+    {!data.hasLead && <circle className="flow-link flow-link-dot" cx={startPt.x} cy={startPt.y} r={radius} strokeWidth={strokeWidth} />}
     <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
     <path d={arrowPath} className="flow-link-hit" strokeWidth={14 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
@@ -340,16 +414,64 @@ export const FlowLink = memo(function FlowLink({
           data-delete-link={data.id}
           aria-label="删除连线"
           title="删除连线"
-          style={{ width: deleteSize, height: deleteSize, fontSize: 11 / zoom }}
+          style={{ width: deleteSize, height: deleteSize, '--delete-icon-size': `${deleteIconSize}px` }}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation();
             cancelFollow();
             void actions?.deleteLink?.(data.id);
           }}>
-          <Glyph name="X" size={Math.max(8, Math.round(11 / zoom))} />
+          <Glyph name="X" size={deleteIconSize} />
         </button>
       </div>
     </foreignObject>}
   </g>;
+});
+
+export const BoardArrivalGlow = memo(function BoardArrivalGlow({ board, arrival }) {
+  const gradId = useId();
+  const geometry = useMemo(() => {
+    if (!arrival || !board) return null;
+    return buildDualPerimeterPaths({
+      width: board.w,
+      height: board.h,
+      radius: board.device?.radius ?? 0,
+      point: arrival.arrivalPoint,
+      side: arrival.targetSide ?? 'left',
+    });
+  }, [arrival, board]);
+
+  if (!arrival || !geometry) return null;
+  const { start, end, cwPath, ccwPath, fullPath } = geometry;
+
+  return (
+    <BoardArrivalLayer
+      key={arrival.seq}
+      width={board.w}
+      height={board.h}
+      linkId={arrival.linkId}
+      start={start}
+      end={end}
+    >
+      <defs>
+        <linearGradient
+          id={gradId}
+          gradientUnits="userSpaceOnUse"
+          x1={start.x}
+          y1={start.y}
+          x2={end.x}
+          y2={end.y}
+        >
+          <stop offset="0%" stopColor="var(--flow-arrival-start)" />
+          <stop offset="52%" stopColor="var(--flow-arrival-mid)" />
+          <stop offset="100%" stopColor="var(--flow-arrival-end)" />
+        </linearGradient>
+      </defs>
+      <path d={cwPath} pathLength="1" className="ui-board-arrival-halo" stroke={`url(#${gradId})`} />
+      <path d={ccwPath} pathLength="1" className="ui-board-arrival-halo" stroke={`url(#${gradId})`} />
+      <path d={cwPath} pathLength="1" className="ui-board-arrival-ribbon" data-arrival-branch="cw" stroke={`url(#${gradId})`} />
+      <path d={ccwPath} pathLength="1" className="ui-board-arrival-ribbon" data-arrival-branch="ccw" stroke={`url(#${gradId})`} />
+      <path d={fullPath} className="ui-board-arrival-reduced" stroke={`url(#${gradId})`} />
+    </BoardArrivalLayer>
+  );
 });

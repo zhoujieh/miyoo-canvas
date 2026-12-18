@@ -40,6 +40,7 @@ import {
 } from './update-helper.mjs';
 import { categorizeReleaseNotes, loadPluginChangelog } from './changelog-helper.mjs';
 import { ensureServerForOpen, extractCliError, openSystemUrl, runExec } from './canvas-open-helper.mjs';
+import { writeClipboardText } from './clipboard-helper.mjs';
 
 export { runExec };
 
@@ -821,6 +822,10 @@ export default async function activate(orca) {
 
     orca.panels.handle('miyoo.openOrcaTab', async () => openCanvasInOrcaTab());
     orca.panels.handle('miyoo.openSystem', async () => openCanvasInSystemBrowser());
+    orca.panels.handle('miyoo.copyText', async (input) => {
+      const text = typeof input?.text === 'string' ? input.text : '';
+      return writeClipboardText(text);
+    });
 
     orca.panels.handle('miyoo.runUpdate', async (input) => {
       if (updateInFlight) {

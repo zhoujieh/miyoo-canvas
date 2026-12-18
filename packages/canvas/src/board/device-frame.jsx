@@ -265,7 +265,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
   const [status, liveStatus] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt);
-  const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, board.context, board.theme, w, h, top, bottom, left, right]);
+  const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, source.configHash, board.context, board.theme, w, h, top, bottom, left, right]);
   const snapshotKey = board.id + '\0' + version;
   const snapshotRevision = useSyncExternalStore(
     bridges?.subscribe ?? noopSubscribe,
@@ -660,7 +660,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   function renderContent(display, interactive) {
     return <div className="device-content" ref={content} inert={warm} style={{ width: w, height: h }}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
-        : source ? <LiveContent key={source.url}
+        : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
           tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}

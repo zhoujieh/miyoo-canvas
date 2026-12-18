@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildAndStop, canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
@@ -65,20 +68,69 @@ test('视口结合四边多个浮层，忽略零面积和视口外元素，且�
   assert.deepEqual(visibleViewport(plane, [], screen), screen);
 });
 
-test('场景导航模型不生成全部场景折叠入口，始终动态列出具体场景分组', () => {
+test('场景导航模型移除全部场景与硬编码三分类，纯画布 Section 不污染左侧场景菜单', () => {
   const empty = createSceneModel({ groups: [], pages: [], scenes: [] }, {}, {});
   assert.equal(empty.navigation.some(group => group.id === overviewId), false);
-  assert.deepEqual(empty.navigation.flatMap(group => group.items), []);
+  assert.deepEqual(empty.navigation, []);
 
+  // 单类或未显式分类时直接一级平铺，不强行包裹「场景分组」折叠头
   const single = createSceneModel({
-    groups: [{ id: 'checkout', kind: 'flow', title: '结账流程' }],
+    groups: [
+      { id: 'checkout', kind: 'flow', title: '结账流程' },
+      { id: 'canvas-sec', kind: 'section', title: '画布分组 1' },
+    ],
     pages: [],
     scenes: [{ id: 'cart', parent: 'checkout', title: '购物车', device: 'iphone' }],
   }, {}, { iphone: { w: 390, h: 844 } });
   assert.equal(single.navigation.some(group => group.id === overviewId), false);
+  assert.equal(single.navigation.length, 1);
+  assert.equal(single.navigation[0].flat, true);
+  assert.equal(single.navigation[0].title, null);
   assert.deepEqual(single.navigation.flatMap(group => group.items), [
     { id: 'checkout', title: '结账流程', group: 'flow', navIcon: undefined },
   ]);
+  // 纯画布 Section 仍作为画布容器存在，但不进入左侧导航
+  assert.equal(single.sections.has('canvas-sec'), true);
+
+  // 存在多个显式分类时才按分类折叠展示（兼容旧项目 flow/state 与自定义 category）
+  const multi = createSceneModel({
+    groups: [
+      { id: 'checkout', kind: 'flow', title: '结账流程' },
+      { id: 'errors', kind: 'state', title: '异常状态' },
+      { id: 'misc', kind: 'free', title: '自由分组' },
+      { id: 'canvas-sec', kind: 'section', title: '画布容器' },
+    ],
+    pages: [],
+    scenes: [],
+  }, {}, {});
+  assert.deepEqual(multi.navigation.map(g => ({ id: g.id, title: g.title, flat: g.flat, ids: g.items.map(i => i.id) })), [
+    { id: 'flow', title: '用户使用场景', flat: false, ids: ['checkout'] },
+    { id: 'state', title: '交互状态展示', flat: false, ids: ['errors'] },
+    { id: 'uncategorized', title: null, flat: true, ids: ['misc'] },
+  ]);
+
+  // 自定义分类同样按需折叠展示
+  const customCats = createSceneModel({
+    groups: [
+      { id: 'g1', title: '首页', category: '前台页面' },
+      { id: 'g2', title: '权限', category: '后台管理' },
+    ],
+    pages: [],
+    scenes: [],
+  }, {}, {});
+  assert.deepEqual(customCats.navigation.map(g => ({ title: g.title, flat: g.flat, ids: g.items.map(i => i.id) })), [
+    { title: '前台页面', flat: false, ids: ['g1'] },
+    { title: '后台管理', flat: false, ids: ['g2'] },
+  ]);
+
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const sceneNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/scene-nav.jsx'), 'utf8');
+  assert.equal(sceneNav.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口');
+  assert.equal(sceneNav.includes('scene-nav-overview-item'), false);
+
+  const groupProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/group-properties.jsx'), 'utf8');
+  assert.equal(groupProps.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
+  assert.equal(groupProps.includes('kindOptions'), false);
 });
 
 test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
@@ -117,6 +169,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
 
   const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
   assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
   assert.equal(flowAdapter.includes('board-subtitle'), false);
@@ -124,8 +177,370 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
   assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*block-size:\s*var\(--field-height\)/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*border:\s*0/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
+  assert.equal(shellCss.includes('.section-title-capsule'), false, 'Section 标题不应残留胶囊圆角与阴影');
 
   const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
   assert.equal(boardProps.includes("section('连线'"), false);
   assert.equal(boardProps.includes('SizeDialog'), false);
+});
+
+test('外部布局提示条「一键还原」使用 primary 纯图标按钮并保留无障碍标签与 Tooltip', async () => {
+  const bannerSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/canvas/layout-external-banner.jsx'),
+    'utf8',
+  );
+  assert.ok(bannerSource.includes('tooltip="一键还原"'));
+  assert.ok(bannerSource.includes('isLoading={restoring}'));
+  assert.ok(bannerSource.includes('isDisabled={restoring}'));
+
+  const { LayoutExternalBanner } = await loadBundledModule('src/canvas/layout-external-banner.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(LayoutExternalBanner, {
+    externalChange: { active: true, changedCount: 2 },
+    onRestore: async () => ({ ok: true }),
+    onDismiss: async () => {},
+  }));
+  assert.match(html, /外部改动了 2 个画板位置/);
+  assert.match(html, /data-testid="layout-external-restore"/);
+  assert.match(html, /data-variant="primary"/);
+  assert.match(html, /aria-label="一键还原"/);
+  assert.match(html, /data-glyph="RotateCcw"/);
+  assert.doesNotMatch(html, />一键还原</);
+  assert.match(html, /data-testid="layout-external-dismiss"/);
+
+  const headerSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/workspace/workspace-header.jsx'),
+    'utf8',
+  );
+  assert.ok(headerSource.includes('content="新建场景"'));
+  assert.ok(headerSource.includes('label="新建场景"'));
+
+  const sceneNavSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/workspace/scene-nav.jsx'),
+    'utf8',
+  );
+  assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
+  assert.ok(sceneNavSource.includes("label: '删除场景'"));
+});
+
+test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端更新后无缝切换，失败或抛错时回退原标题', async () => {
+  const hookStore = { states: [], refs: [], effects: [], idx: 0 };
+  const resetHookCursor = () => { hookStore.idx = 0; };
+  const flushEffects = () => {
+    for (const effect of hookStore.effects.splice(0)) effect();
+  };
+  globalThis.__sceneNavTestReact = {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children } };
+    },
+    Fragment: Symbol.for('react.fragment'),
+    useState(init) {
+      const i = hookStore.idx++;
+      if (!(i in hookStore.states)) {
+        hookStore.states[i] = typeof init === 'function' ? init() : init;
+      }
+      const setState = next => {
+        hookStore.states[i] = typeof next === 'function' ? next(hookStore.states[i]) : next;
+      };
+      return [hookStore.states[i], setState];
+    },
+    useRef(init) {
+      const i = hookStore.idx++;
+      if (!(i in hookStore.refs)) hookStore.refs[i] = { current: init };
+      return hookStore.refs[i];
+    },
+    useEffect(fn, deps) {
+      const i = hookStore.idx++;
+      const prev = hookStore.states[i];
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((d, k) => !Object.is(d, prev[k]));
+      if (changed) {
+        hookStore.states[i] = deps;
+        hookStore.effects.push(fn);
+      }
+    },
+    useId() {
+      return 'test-id';
+    },
+  };
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const built = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: ['src/workspace/scene-nav.jsx'],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      loader: { '.jsx': 'jsx', '.css': 'empty' },
+      plugins: [{
+        name: 'scene-nav-unit-harness',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock' }));
+          plugin.onLoad({ filter: /^mock-react$/, namespace: 'mock' }, () => ({
+            contents: `
+              const R = globalThis.__sceneNavTestReact;
+              export default R;
+              export const createElement = R.createElement;
+              export const Fragment = R.Fragment;
+              export const useState = R.useState;
+              export const useRef = R.useRef;
+              export const useEffect = R.useEffect;
+              export const useId = R.useId;
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^@dnd-kit\/(core|sortable)$/ }, args => ({ path: args.path, namespace: 'mock-dnd' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-dnd' }, () => ({
+            contents: `
+              export const DndContext = ({ children }) => children;
+              export const MouseSensor = {};
+              export const TouchSensor = {};
+              export const pointerWithin = () => [];
+              export const useSensor = () => ({});
+              export const useSensors = () => [];
+              export const SortableContext = ({ children }) => children;
+              export const verticalListSortingStrategy = {};
+              export const useSortable = () => ({ isDragging: false, setNodeRef: () => {}, listeners: {}, transform: null, transition: undefined });
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^\.\.\/ui(\/.*)?$/ }, args => ({ path: args.path, namespace: 'mock-ui' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
+            contents: `
+              export const Glyph = () => null;
+              export const ListRow = props => ({ type: 'ListRow', props });
+              export const SectionHeader = props => ({ type: 'SectionHeader', props });
+              export const ContextMenu = props => ({ type: 'ContextMenu', props });
+              export const Collapse = props => ({ type: 'Collapse', props });
+              export const sortablePosition = () => ({});
+              export const usePanelState = (_k, init) => [init, () => {}];
+            `,
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+
+    const { SceneEntry } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const findNode = (node, pred) => {
+      if (!node || typeof node !== 'object') return null;
+      if (pred(node)) return node;
+      const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+      for (const child of children) {
+        const hit = findNode(child, pred);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    let editing = true;
+    let sceneTitle = '新场景';
+    let deferred = null;
+    const renameCalls = [];
+    const render = () => {
+      resetHookCursor();
+      const tree = SceneEntry({
+        scene: { id: 'scene-1', title: sceneTitle, group: 'free' },
+        selected: true,
+        editing,
+        canSort: false,
+        onStartEdit: () => { editing = true; },
+        onEndEdit: () => { editing = false; },
+        onSwitch: () => {},
+        onRenameGroup: (id, title) => {
+          renameCalls.push([id, title]);
+          return new Promise((resolve, reject) => { deferred = { resolve, reject }; });
+        },
+      });
+      flushEffects();
+      return tree;
+    };
+
+    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题
+    let tree = render();
+    const input1 = findNode(tree, n => n.type === 'input');
+    assert.ok(input1);
+    input1.props.onChange({ target: { value: '首页流程' } });
+    tree = render();
+    const input1Updated = findNode(tree, n => n.type === 'input');
+    input1Updated.props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(editing, false);
+    assert.deepEqual(renameCalls, [['scene-1', '首页流程']]);
+
+    tree = render();
+    const rowOptimistic = findNode(tree, n => n.type?.name === 'ListRow');
+    assert.equal(rowOptimistic.props.text, '首页流程', '提交后应立即展示新标题，不闪回旧标题');
+
+    // 2) onRenameGroup 返回 { ok: false } 时自动清除乐观态并回退原标题
+    deferred.resolve({ ok: false });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '保存失败应回退原标题');
+
+    // 3) onRenameGroup 抛错时同样自动回退原标题
+    editing = true;
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onChange({ target: { value: '异常回退标题' } });
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '异常回退标题');
+    deferred.reject(new Error('network error'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '请求抛错应回退原标题');
+
+    // 4) 服务端落盘更新 scene.title 后无缝切换真实值，且不残留旧乐观态
+    editing = true;
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onChange({ target: { value: '最终标题' } });
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    deferred.resolve({ ok: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    sceneTitle = '最终标题';
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    sceneTitle = '新场景';
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '真实标题更新后应清理旧乐观态');
+  } finally {
+    delete globalThis.__sceneNavTestReact;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+});
+
+test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', () => {
+  const srcRoot = path.join(canvasRoot, 'src');
+  const motionCss = readFileSync(path.join(srcRoot, 'ui/motion/motion.css'), 'utf8');
+  const shellCss = readFileSync(path.join(srcRoot, 'ui/shell.css'), 'utf8');
+  const agentCss = readFileSync(path.join(srcRoot, 'ui/agent-presence.css'), 'utf8');
+  const tokensCss = readFileSync(path.join(srcRoot, 'tokens.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(srcRoot, 'ui/primitives.css'), 'utf8');
+  const pickerJsx = readFileSync(path.join(srcRoot, 'agents/agent-picker-popover.jsx'), 'utf8');
+  const statusPillJsx = readFileSync(path.join(srcRoot, 'agents/agent-status-pill.jsx'), 'utf8');
+
+  // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
+  assert.match(motionCss, /:is\(\[popover\], dialog\.ui-dialog, dialog\.ui-drawer\)\s*\{[^}]*animation:\s*none;/);
+  assert.match(motionCss, /\[popover\]:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
+  assert.match(motionCss, /:is\(\.change-sheet-popover-layer, \.agent-picker-popover-layer\)\[data-motion-presence\]/);
+  assert.match(motionCss, /\.agent-picker-popover-layer > \.agent-picker-popover/);
+  assert.match(shellCss, /\.ui-glass[\s\S]*?:is\(dialog, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu, \[role="tooltip"\]\):not\(\[hidden\]\)[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
+  assert.match(shellCss, /\.ui-dialog, \.ui-drawer, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
+
+  // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
+  assert.match(pickerJsx, /className="agent-picker-popover ui-glass"/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-avatar-popover--end ui-glass/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover ui-glass/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover agent-send-picker-popover ui-glass/);
+
+  const pickerRule = agentCss.match(/\.agent-picker-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(pickerRule, '应存在 .agent-picker-popover 规则');
+  assert.doesNotMatch(pickerRule, /\b(border|background|background-color|box-shadow)\s*:/);
+
+  const avatarPopoverRule = agentCss.match(/\.agent-avatar-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(avatarPopoverRule, '应存在 .agent-avatar-popover 规则');
+  assert.doesNotMatch(avatarPopoverRule, /\b(border|background|background-color|box-shadow)\s*:/);
+
+  const pickerFooterRule = agentCss.match(/\.agent-picker-footer\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(pickerFooterRule, /background:\s*transparent;/);
+  assert.doesNotMatch(pickerFooterRule, /--glass-surface-opaque/);
+
+  // 3) 右侧工具栏 hover 柔光玻璃：blur(32px) 且去除噪点折射滤镜
+  assert.match(tokensCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\);/);
+  assert.doesNotMatch(tokensCss, /url\(#miyoo-liquid-glass\)/);
+  assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
+  assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
+
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一：global-settings-drawer 纳入全局毛玻璃，dialog 与 drawer 共用 --dialog-backdrop
+  assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
+  assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
+  assert.doesNotMatch(shellCss, /dialog:not\(\.global-settings-drawer\)/);
+  const settingsDrawerRule = shellCss.match(/dialog\.ui-drawer\.global-settings-drawer[^{]*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsDrawerRule, /background-color:\s*var\(--glass-surface\);/);
+  assert.match(settingsDrawerRule, /backdrop-filter:\s*var\(--glass-filter\);/);
+  assert.doesNotMatch(settingsDrawerRule, /backdrop-filter:\s*none;/);
+  assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  const settingsCardRule = shellCss.match(/\.global-settings-drawer\s+\.global-settings-card\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsCardRule, /background:\s*var\(--glass-card-surface\);/);
+  assert.match(settingsCardRule, /border:\s*1px solid var\(--glass-card-border\);/);
+
+  // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
+  assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /dialog\.ui-drawer\.global-settings-drawer\[data-state="open"\][^{]*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
+
+  // 6) 右下角按钮组间距为 8px (--spacing-2)
+  const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
+  assert.match(workspaceCss, /\.workspace-status-controls\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
+});
+
+test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），不继承旧场景坐标且连切不衰减缩放', async () => {
+  const srcRoot = path.join(canvasRoot, 'src');
+  const { SCENE_ENTRY_SCALE, SCENE_FIT_CEILING, sceneEntryCamera } = await import('../src/canvas/camera-session.mjs');
+  const cameraSessionSource = readFileSync(path.join(srcRoot, 'canvas/camera-session.mjs'), 'utf8');
+  const navSource = readFileSync(path.join(srcRoot, 'workspace/use-scene-navigation.jsx'), 'utf8');
+  const canvasSource = readFileSync(path.join(srcRoot, 'canvas/canvas.jsx'), 'utf8');
+  const motionSource = readFileSync(path.join(srcRoot, 'ui/motion/index.jsx'), 'utf8');
+
+  assert.equal(SCENE_ENTRY_SCALE, 0.96);
+  assert.equal(SCENE_FIT_CEILING, 0.9);
+
+  // 含左右侧栏不对称遮挡的可视视口下，从 t=0 到 t=1 任意插值帧视口中心对应的世界坐标均恒定不漂移
+  const local = { left: 248, right: 1120, top: 48, bottom: 860 };
+  const centerX = (local.left + local.right) / 2;
+  const centerY = (local.top + local.bottom) / 2;
+  const clamp = z => Math.min(5, Math.max(0.02, z));
+
+  for (const target of [
+    { x: -180, y: -64, s: 0.85 },
+    { x: -420, y: 3600, s: 0.42 },
+    { x: 1280, y: -1950, s: 1.25 },
+  ]) {
+    const entry = sceneEntryCamera(target, local, clamp);
+    assert.ok(Math.abs(entry.s - target.s * 0.96) < 1e-9);
+    const targetWorldCenterX = target.x + centerX / target.s;
+    const targetWorldCenterY = target.y + centerY / target.s;
+
+    for (const t of [0, 0.2, 0.5, 0.8, 1]) {
+      const s = entry.s + (target.s - entry.s) * t;
+      const x = (entry.x * entry.s * (1 - t) + target.x * target.s * t) / s;
+      const y = (entry.y * entry.s * (1 - t) + target.y * target.s * t) / s;
+      const screenX = (targetWorldCenterX - x) * s;
+      const screenY = (targetWorldCenterY - y) * s;
+      assert.ok(Math.abs(screenX - centerX) < 1e-7, `t=${t} 横向中心不应漂移`);
+      assert.ok(Math.abs(screenY - centerY) < 1e-7, `t=${t} 纵向中心不应漂移`);
+    }
+  }
+
+  // 最小缩放边界钳制安全，不产生 NaN 或反向偏移
+  const minClamped = sceneEntryCamera({ x: 100, y: 200, s: 0.02 }, local, clamp);
+  assert.deepEqual(minClamped, { x: 100, y: 200, s: 0.02 });
+
+  // 场景切换默认对齐 Command+0（fit ceiling 0.9）全局适配视角，首帧 defaultViewport 直接以 96% 起点挂载防止 100%→96%→100% 回弹
+  assert.doesNotMatch(navSource, /cameraOrigin\.current\s*=\s*cameraSession\.view\(current\.id\)/);
+  assert.match(navSource, /cameraOrigin\.current\s*=\s*\{\s*sceneId:\s*next\.id\s*\}/);
+  assert.match(cameraSessionSource, /document\.getElementById\('workspace-panel-canvas'\)/);
+  assert.match(cameraSessionSource, /const fitTarget = fitSceneCamera\(slot, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
+  assert.match(cameraSessionSource, /const target = fitSceneCamera\(plane, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
+  assert.match(cameraSessionSource, /animateCamera\(adapter,\s*target,\s*frameRef,\s*plane,[\s\S]*?\{\s*pace:\s*'base',\s*ease:\s*'ease-out'\s*\}\)/);
+  assert.match(canvasSource, /if\s*\(!sceneEntering\.current\)\s*cameraSession\.update\(scene\.id,\s*viewport\)/);
+  assert.match(canvasSource, /runSceneEntryTransition\(\{/);
+  assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
+  assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
 });

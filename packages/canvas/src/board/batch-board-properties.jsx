@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { IconButton, VStack } from '../ui/controls';
 import { Field } from '../ui';
 import { Glyph } from '../ui/icons';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
@@ -38,12 +38,10 @@ export function BatchBoardProperties({
   history,
   boardMoves,
   canMoveBoards,
-  onAfterDelete,
 }) {
   const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
   const [sizeDraft, setSizeDraft] = useState(null);
   const [gapDraft, setGapDraft] = useState(null);
-  const [error, setError] = useState('');
 
   const selectedBoards = selectedIds.map(id => boards.get(id)).filter(Boolean);
   const sceneById = new Map((data.canvas?.scenes ?? []).map(scene => [scene.id, scene]));
@@ -68,6 +66,11 @@ export function BatchBoardProperties({
   const heights = selectedPairs.map(({ board }) => Math.round(board.h));
   const sharedWidth = allEqual(widths) ? String(widths[0]) : '';
   const sharedHeight = allEqual(heights) ? String(heights[0]) : '';
+  const resolvedRadii = selectedPairs.map(({ scene }) => {
+    const raw = scene.radius ?? (typeof scene.device === 'object' ? scene.device?.radius : undefined);
+    return Number.isFinite(raw) ? raw : null;
+  });
+  const sharedRadius = allEqual(resolvedRadii) ? resolvedRadii[0] : undefined;
 
   const widthValue = sizeDraft ? sizeDraft.w : sharedWidth;
   const heightValue = sizeDraft ? sizeDraft.h : sharedHeight;
@@ -159,12 +162,11 @@ export function BatchBoardProperties({
   async function commitUpdates(updates) {
     if (!updates.length) return;
     const result = await history.saveBatch(updates);
+    setSizeDraft(null);
     if (!result?.ok) history.report(result);
-    else setSizeDraft(null);
   }
 
   async function selectCategory(nextCategory) {
-    setError('');
     setSizeDraft(null);
     if (nextCategory === sharedCategory) return;
     if (nextCategory === 'custom') {
@@ -189,14 +191,12 @@ export function BatchBoardProperties({
   }
 
   async function selectDevice(nextDevice) {
-    setError('');
     setSizeDraft(null);
     const updates = selectedPairs.map(({ scene }) => ({ scene: scene.id, changes: { device: nextDevice } }));
     await commitUpdates(updates);
   }
 
   async function saveOrientation(nextOrientation) {
-    setError('');
     const updates = [];
     for (const { board, scene } of selectedPairs) {
       if (board.device.isPc || board.device.orientationLocked) continue;
@@ -218,8 +218,18 @@ export function BatchBoardProperties({
     await commitUpdates(updates);
   }
 
+  async function saveRadius(nextRadius) {
+    const updates = selectedPairs.map(({ scene }) => {
+      const changes = { radius: nextRadius };
+      if (nextRadius === null && typeof scene.device === 'object' && Object.hasOwn(scene.device, 'radius')) {
+        changes.device = { ...scene.device, radius: null };
+      }
+      return { scene: scene.id, changes };
+    });
+    await commitUpdates(updates);
+  }
+
   async function followDefault() {
-    setError('');
     setSizeDraft(null);
     const updates = selectedPairs
       .filter(({ scene }) => Boolean(scene.device || scene.context?.orientation))
@@ -234,7 +244,6 @@ export function BatchBoardProperties({
   }
 
   function updateDraft(patch) {
-    setError('');
     setSizeDraft(old => ({
       w: old ? old.w : sharedWidth,
       h: old ? old.h : sharedHeight,
@@ -243,6 +252,17 @@ export function BatchBoardProperties({
   }
 
   function stepDimension(event, currentText, fallback, apply) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitSize();
+      return;
+    }
+    if (event.key === 'Escape' && sizeDraft) {
+      event.stopPropagation();
+      setSizeDraft(null);
+      return;
+    }
     if (history.pending || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
@@ -254,13 +274,13 @@ export function BatchBoardProperties({
     apply(String(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 })));
   }
 
-  async function submitSize(event) {
-    event.preventDefault();
+  async function commitSize(event) {
+    event?.preventDefault();
     if (!sizeDraft || history.pending) return;
     const rawW = sizeDraft.w.trim();
     const rawH = sizeDraft.h.trim();
     if (!rawW && !rawH) {
-      setError('请输入有效的宽或高。');
+      setSizeDraft(null);
       return;
     }
     try {
@@ -273,16 +293,9 @@ export function BatchBoardProperties({
         return { scene: scene.id, changes };
       });
       await commitUpdates(updates);
-    } catch (caught) {
-      setError(caught.message || '请输入有效的宽 × 高。');
+    } catch {
+      setSizeDraft(null);
     }
-  }
-
-  async function handleDelete() {
-    if (history.pending) return;
-    const result = await history.removeBatch(selectedPairs.map(({ scene }) => scene.id));
-    if (result?.ok) onAfterDelete?.();
-    else if (result) history.report(result);
   }
 
   return (
@@ -318,53 +331,43 @@ export function BatchBoardProperties({
           )}
         </div>
       ))}
-      <form onSubmit={submitSize} onKeyDown={event => {
+      <form onSubmit={commitSize} onKeyDown={event => {
         if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
       }}>
         <VStack gap={1}>
           {section('设备', (
-            <>
-              <DeviceSelector
-                device={sharedDevice}
-                category={sharedCategory}
-                devicePlaceholder={sharedDevice ? undefined : '混合设备'}
-                widthPlaceholder={sharedWidth ? undefined : '混合'}
-                heightPlaceholder={sharedHeight ? undefined : '混合'}
-                customDevices={data.devices}
-                orientation={sharedOrientation}
-                isPc={allPc}
-                orientationLocked={orientationLocked}
-                width={widthValue}
-                height={heightValue}
-                hasDraftSize={Boolean(sizeDraft)}
-                followingDefault={followingDefault}
-                canSetAsDefault={false}
-                disabled={history.pending}
-                readOnly={history.pending}
-                onCategory={next => { void selectCategory(next); }}
-                onSelect={next => { void selectDevice(next); }}
-                onOrientation={next => { void saveOrientation(next); }}
-                onFollowDefault={() => { void followDefault(); }}
-                onWidthChange={event => updateDraft({ w: event.target.value })}
-                onHeightChange={event => updateDraft({ h: event.target.value })}
-                onWidthKeyDown={event => stepDimension(event, widthValue, widths[0], next => updateDraft({ w: next }))}
-                onHeightKeyDown={event => stepDimension(event, heightValue, heights[0], next => updateDraft({ h: next }))}
-              />
-              {error && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{error}</Text>}
-              {sizeDraft && (
-                <HStack gap={1} className="ui-panel-grid-span-2">
-                  <Button size="sm" type="submit" variant="primary" isDisabled={history.pending}>保存</Button>
-                  <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setSizeDraft(null); setError(''); }}>取消</Button>
-                </HStack>
-              )}
-            </>
+            <DeviceSelector
+              device={sharedDevice}
+              category={sharedCategory}
+              devicePlaceholder={sharedDevice ? undefined : '混合设备'}
+              widthPlaceholder={sharedWidth ? undefined : '混合'}
+              heightPlaceholder={sharedHeight ? undefined : '混合'}
+              customDevices={data.devices}
+              orientation={sharedOrientation}
+              isPc={allPc}
+              orientationLocked={orientationLocked}
+              width={widthValue}
+              height={heightValue}
+              radius={sharedRadius}
+              radiusPlaceholder={sharedRadius === undefined ? '混合' : undefined}
+              hasDraftSize={Boolean(sizeDraft)}
+              followingDefault={followingDefault}
+              canSetAsDefault={false}
+              disabled={history.pending}
+              readOnly={history.pending}
+              onCategory={next => { void selectCategory(next); }}
+              onSelect={next => { void selectDevice(next); }}
+              onOrientation={next => { void saveOrientation(next); }}
+              onRadiusSelect={next => { void saveRadius(next); }}
+              onFollowDefault={() => { void followDefault(); }}
+              onWidthChange={event => updateDraft({ w: event.target.value })}
+              onHeightChange={event => updateDraft({ h: event.target.value })}
+              onWidthBlur={() => { if (sizeDraft) void commitSize(); }}
+              onHeightBlur={() => { if (sizeDraft) void commitSize(); }}
+              onWidthKeyDown={event => stepDimension(event, widthValue, widths[0], next => updateDraft({ w: next }))}
+              onHeightKeyDown={event => stepDimension(event, heightValue, heights[0], next => updateDraft({ h: next }))}
+            />
           ))}
-          <div className="ui-board-batch-actions ui-panel-grid-span-2">
-            <Button size="sm" variant="destructive" data-batch-delete="" isDisabled={history.pending}
-              onClick={() => { void handleDelete(); }}>
-              删除所选画板
-            </Button>
-          </div>
         </VStack>
       </form>
     </VStack>

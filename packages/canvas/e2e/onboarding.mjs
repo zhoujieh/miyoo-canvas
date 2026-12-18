@@ -162,7 +162,7 @@ try {
     await b.call('Page.navigate', { url: initA.url });
     await b.wait('.canvas-plane');
 
-    // 4. 自动摆放 3 块画板（省略坐标），验证同排从左到右不重叠与超宽换行，并在浏览器渲染。
+    // 4. 自动摆放 3 块画板（省略坐标），验证同排从左到右不重叠，并在浏览器渲染。
     const b1 = await clientA.tool('miyoo_upsert_board', {
       boardId: 'home',
       title: '首页',
@@ -188,8 +188,8 @@ try {
 
     assert.deepEqual(b1.position, { x: 0, y: 0 });
     assert.deepEqual(b2.position, { x: 928, y: 0 });
-    assert.equal(b3.position.x, 0);
-    assert.equal(b3.position.y, 1188);
+    assert.equal(b3.position.x, 1856);
+    assert.equal(b3.position.y, 0);
 
     await b.wait('[data-board="home"]');
     await b.wait('[data-board="catalog"]');

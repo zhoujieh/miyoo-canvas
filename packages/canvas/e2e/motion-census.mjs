@@ -134,7 +134,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
   const keyboard = async key => { await browser.focus(plane); await browser.key(key); };
   const desktop = '#desktop-scenes';
   const inspector = '#canvas-inspector';
-  const menu = '[popover]:has([role="menu"]), [popover][role="menu"]';
+  const menu = '[popover]:has([role="menu"]), [popover][role="menu"], [popover]:has([role="menu"]) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu)';
   const dialog = 'dialog.ui-dialog';
   const list = '.review-sidebar-list';
   const movingSelectors = `${plane} .react-flow__node, ${plane} .react-flow__node *, ${plane} .react-flow__edge, ${plane} .react-flow__edge *`;
@@ -244,7 +244,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
 
     if (menuCounterexample) {
       await browser.evaluate(() => document.head.append(Object.assign(document.createElement('style'), {
-        textContent: '[popover]:has([role="menu"]), [popover][role="menu"] { transition: none !important; animation: none !important; }',
+        textContent: '[popover]:has([role="menu"]), [popover][role="menu"], [popover]:has([role="menu"]) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu) { transition: none !important; animation: none !important; }',
       })));
       await sample('菜单展开', menu, () => click('.workspace-zoom'));
       assert.ok(failures.some(result => result.name === '菜单展开'), '菜单入场反例未触发');

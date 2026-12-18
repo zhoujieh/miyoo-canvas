@@ -46,6 +46,25 @@
 .ui-panel-subtitle { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--typography-mono-sm); color: var(--colors-text-tertiary); }
 .workspace-inspector .ui-panel-header .workspace-inspector-close { position: static; }
 .ui-canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.ui-external-layout-banner {
+  position: absolute;
+  inset: var(--spacing-3) auto auto 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
+  border-radius: var(--rounded-lg);
+  background: var(--glass-surface-opaque);
+  border: 1px solid var(--colors-border-strong);
+  box-shadow: var(--elevation-2);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  white-space: nowrap;
+}
+.ui-external-layout-text { color: var(--colors-text); font: var(--typography-body-sm); }
+.ui-external-layout-actions { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
 
 :root { --colors-surface-opaque: var(--glass-surface-opaque); }
 .ui-inspector { min-block-size: 0; }
@@ -103,18 +122,6 @@
 .ui-board-device-row { display: flex; align-items: center; gap: var(--spacing-xs); min-inline-size: 0; }
 .ui-board-device-row .ui-board-select { flex: 1; min-inline-size: 0; }
 .ui-board-orientation-btn { flex: none; }
-.ui-board-default-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-xs); min-inline-size: 0; }
-.ui-board-default-actions .ui-button {
-  min-block-size: var(--grid-action);
-  block-size: var(--grid-action);
-  padding-inline: var(--spacing-sm);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-}
-.ui-board-default-actions .ui-button:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: var(--fill-hover);
-  color: var(--colors-text);
-}
 .ui-board-properties .ui-board-select .astryx-selector { flex: 1; min-inline-size: 0; padding: 0; background: transparent; }
 .ui-panel-grid .ui-board-select .astryx-selector [role="combobox"] { padding-inline: 0; }
 .ui-panel-grid :is(.astryx-number-input, .astryx-text-input, .astryx-selector) {
@@ -268,8 +275,7 @@
   font: var(--typography-caption);
 }
 .ui-board-properties .ui-text[data-type="caption"],
-:is(.scene-nav-group-heading, .canvas-style-inspector) .ui-section-count,
-.scene-nav-overview-item .ui-list-meta { color: var(--colors-text-secondary); }
+:is(.scene-nav-group-heading, .canvas-style-inspector) .ui-section-count { color: var(--colors-text-secondary); }
 .canvas-style-inspector .canvas-inspector-field :is(.astryx-number-input input, .astryx-text-input input) {
   font: var(--typography-mono-sm);
 }
@@ -297,6 +303,11 @@
   --color-background-surface: var(--colors-surface);
   --color-background-card: var(--colors-surface);
   --color-background-muted: var(--fill-control);
+  --color-accent: var(--colors-primary);
+  --color-on-accent: var(--colors-on-primary);
+  --color-neutral: var(--fill-control);
+  --color-error: var(--colors-danger);
+  --color-on-error: var(--colors-text);
   --color-text-primary: var(--colors-text);
   --color-text-secondary: var(--colors-text-secondary);
   --color-text-info: var(--colors-text-secondary);
@@ -309,6 +320,9 @@
   --font-size-base: calc(13px * var(--ui-font-scale, 1));
   color: var(--colors-text);
   font: var(--typography-body);
+}
+:root[data-theme="dark"] :where(.workspace, dialog, [popover], .canvas-inline-stage) {
+  --color-on-error: var(--colors-on-primary);
 }
 :where(.workspace button, .workspace input, .workspace textarea, .workspace select, dialog button, dialog input, [popover] button) {
   color: inherit;
@@ -323,12 +337,76 @@
   min-block-size: var(--field-height);
   block-size: var(--field-height);
   color: var(--colors-text-secondary);
+  background-image: none;
 }
 .ui-button { padding-inline: var(--spacing-md); }
 .ui-icon-button { inline-size: var(--field-height); min-inline-size: var(--field-height); padding: 0; }
 :is(.ui-button, .ui-icon-button)[data-variant="primary"] {
   background-color: var(--colors-primary);
   color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-primary) 88%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-primary) 78%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"] {
+  background-color: var(--fill-control);
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 8%);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 14%);
+  background-image: none;
+  color: var(--colors-text);
+}
+.ui-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text);
+}
+.ui-icon-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text-secondary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: var(--fill-selected);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"] {
+  background-color: var(--colors-danger);
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 88%, var(--colors-black));
+  background-image: none;
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 78%, var(--colors-black));
+  background-image: none;
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:focus-visible {
+  outline-color: var(--colors-danger);
 }
 .ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"]),
 .ui-icon-button[aria-pressed]:not([aria-pressed="true"]) {
@@ -341,7 +419,6 @@
   background-color: var(--fill-selected);
   color: var(--colors-text);
 }
-.ui-button[data-variant="secondary"] { background-color: var(--fill-control); }
 .ui-board-properties .ui-board-orientation-btn {
   flex: none;
   inline-size: var(--field-height);
@@ -363,9 +440,16 @@
   color: var(--colors-text-disabled);
   cursor: not-allowed;
 }
-:is(.ui-button, .ui-icon-button):not([data-variant="ghost"], :disabled, [aria-disabled="true"]):hover { background-color: var(--fill-hover); }
 :is(.ui-button, .ui-icon-button):not([data-variant="ghost"]):is(:disabled, [aria-disabled="true"]) {
   background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text-disabled);
+  opacity: 1;
+  cursor: not-allowed;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:is(:disabled, [aria-disabled="true"]) {
+  background-color: transparent;
+  background-image: none;
   color: var(--colors-text-disabled);
   opacity: 1;
   cursor: not-allowed;
@@ -439,9 +523,12 @@
   background: var(--fill-thumb);
   box-shadow: none;
 }
-.ui-dialog, .ui-drawer, [popover].astryx-popover, [popover].astryx-context-menu {
+.ui-dialog, .ui-drawer, .astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu {
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
+}
+.astryx-context-menu {
+  max-block-size: min(480px, calc(100dvh - 24px));
 }
 dialog :is(h1, h2, h3), [popover] :is(h1, h2, h3) { font: var(--typography-title-lg); }
 dialog :is(dt, dd) { font: var(--typography-body-sm); }
@@ -521,29 +608,73 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 /* Astryx 的抽屉滚动容器要透出外层玻璃面。 */
 .ui-drawer > div { background-color: transparent; }
 dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
-.ui-dialog-actions .ui-button:not([data-variant="primary"], [data-variant="destructive"]) { color: var(--colors-text); }
-.ui-dialog-actions .ui-button[data-variant="destructive"] {
-  background: var(--colors-danger);
-  color: var(--colors-text);
-}
-:root[data-theme="dark"] .ui-dialog-actions .ui-button[data-variant="destructive"] { color: var(--colors-on-primary); }
 .astryx-dropdown-menu-item[data-variant="destructive"] :is([data-glyph], .astryx-icon) {
   color: var(--color-text-error);
 }
-.ui-shortcut-group + .ui-shortcut-group {
-  margin-block-start: var(--spacing-md);
+dialog.ui-shortcut-guide {
+  margin: auto auto var(--spacing-lg);
+  inline-size: min(760px, calc(100vw - 32px));
+  max-block-size: min(72dvh, 560px);
+  border-radius: var(--rounded-lg);
 }
-.ui-shortcut-group .ui-section-header { position: static; }
+:is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
+  background: var(--dialog-backdrop);
+}
+.ui-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--spacing-xl);
+  row-gap: var(--spacing-lg);
+  align-items: start;
+}
+.ui-shortcut-group {
+  min-inline-size: 0;
+}
+.ui-shortcut-group .ui-section-header {
+  position: static;
+  margin-block-end: var(--spacing-xs);
+}
+.ui-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
 .ui-shortcut-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--spacing-sm);
-  min-block-size: var(--list-row-height);
+  min-block-size: var(--list-row-compact-height);
   color: var(--colors-text);
-  font: var(--typography-body);
+  font: var(--typography-body-sm);
 }
-.ui-shortcut-row > span:first-child { text-wrap: balance; }
+.ui-shortcut-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  white-space: nowrap;
+}
+.ui-shortcut-hint {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--colors-text-tertiary);
+  cursor: help;
+}
+.ui-shortcut-hint:is(:hover, :focus-visible) {
+  color: var(--colors-text-secondary);
+  background: var(--fill-hover);
+}
+.ui-shortcut-hint:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 .ui-shortcut-keys {
   display: inline-flex;
   align-items: center;
@@ -551,12 +682,14 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   flex: none;
   color: var(--colors-text-secondary);
   font: var(--typography-mono-sm);
-  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-size: calc(11px * var(--ui-font-scale, 1));
 }
 .ui-shortcut-key {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-inline-size: 20px;
   block-size: 20px;
   padding-inline: var(--spacing-xs);
   border: 0;
@@ -564,15 +697,19 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   background: var(--fill-control);
   box-shadow: none;
   font: var(--typography-mono-sm);
-  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--colors-text-secondary);
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   dialog.ui-shortcut-guide {
-    inline-size: calc(100vw - 32px);
+    inline-size: calc(100vw - 16px);
     margin: auto auto 0;
     border-end-start-radius: 0;
     border-end-end-radius: 0;
+  }
+  .ui-shortcut-grid {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-md);
   }
 }
 
@@ -582,18 +719,40 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   font: var(--typography-body);
 }
 
-/* Astryx 的定位壳可能包含独立浮层面，材质只画在实际的面上。 */
+/* 毛玻璃材质统一承载在与动画同一合成层上，并提前声明 GPU 合成层，避免父层 opacity < 1 阻断子层 backdrop-filter 或 :popover-open 晚一拍才模糊。 */
 .ui-glass,
+.desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
-.ui-panel:not(dialog .ui-panel),
-:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
-[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {
+.ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
+:is(dialog, .astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu, [role="tooltip"]):not([hidden]),
+[popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   border: 0;
   box-shadow: var(--elevation-float);
+  isolation: isolate;
+}
+.desktop-panel {
+  border-radius: var(--rounded-lg);
+}
+.desktop-panel .ui-panel {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.ui-glass,
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
+  transform: translateZ(0);
+}
+.ui-liquid-glass-defs {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 :is(.ui-input, .ui-input :is(input, textarea, [role="combobox"]), .ui-button, .ui-icon-button,
@@ -668,6 +827,10 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: none;
 }
 .workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--liquid-glass-bubble-bg);
+  box-shadow: var(--liquid-glass-bubble-shadow);
+}
+.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"]:hover {
   box-shadow: none;
 }
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .change-sheet-trigger-count {
@@ -827,10 +990,6 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
 .canvas-inline-stage, .canvas-inline-stage textarea { color: var(--colors-text); }
 .canvas-inline-stage .astryx-text-area { border-radius: var(--rounded-md); }
 .canvas-inline-stage .canvas-comment-input textarea { padding-inline-end: var(--spacing-xs); }
-.change-sheet-popover .ui-button[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--colors-primary) 94%, var(--colors-on-primary));
-  color: var(--colors-on-primary);
-}
 .ui-button.ui-verify-button {
   min-block-size: var(--grid-action);
   block-size: var(--grid-action);
@@ -856,10 +1015,10 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   block-size: calc(100dvh - 2 * var(--spacing-sm));
   max-block-size: calc(100dvh - 2 * var(--spacing-sm));
   border-radius: var(--rounded-lg);
-  /* 表面层级：面板（surface）→ 卡片（canvas）→ 控件（surface / fill-control）。面板不透明，保证与遮罩有足够对比。 */
-  background-color: var(--colors-surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* 表面层级：全局毛玻璃面板（--glass-surface）→ 半透柔和卡片 → 控件（surface / fill-control）。 */
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border: 0;
   box-shadow: var(--elevation-float);
 }
@@ -896,7 +1055,8 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .global-settings-drawer .global-settings-card {
   padding: var(--spacing-lg);
   border-radius: var(--rounded-lg);
-  background: var(--colors-canvas);
+  background: var(--glass-card-surface);
+  border: 1px solid var(--glass-card-border);
 }
 .global-settings-drawer .global-settings-card .astryx-form-layout,
 .global-settings-drawer .global-settings-card .review-author-popover { gap: var(--spacing-lg); }
@@ -977,12 +1137,6 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   inline-size: 100%;
   min-inline-size: 0;
 }
-.ui-board-batch-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-block: var(--spacing-xs);
-}
 .canvas-bg-swatch {
   display: inline-block;
   inline-size: 14px;
@@ -1000,5 +1154,21 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 }
 .canvas-free-text-toolbar .canvas-free-text-size .astryx-number-input {
   border-radius: var(--rounded-full);
+  box-shadow: none;
+}
+
+/* Section 分组容器外形与 8 向缩放角标圆角（圆角/阴影归 ui/）。 */
+.section-surface {
+  border-radius: var(--section-radius, 24px);
+}
+.canvas-resize-corner {
+  border-radius: var(--rounded-sm);
+}
+.canvas-section-draw-preview {
+  border-radius: var(--rounded-lg);
+}
+.scene-nav-inline-input,
+.scene-nav-inline-input:is(:focus, :focus-visible) {
+  border-radius: 0;
   box-shadow: none;
 }

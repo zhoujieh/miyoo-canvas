@@ -4,6 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   AGENT_LAUNCH_PREF_KEY,
+  filterLaunchableAgents,
   formatEffortLabel,
   loadAgentLaunchPreference,
   normalizeLaunchGroupTarget,
@@ -70,6 +71,25 @@ test('#101 agent-launch-model 偏好持久化、动态选中解析、思考深�
   assert.equal(resolveInstalledAgentVisual(installed[1]).brand, 'antigravity');
   assert.equal(resolveInstalledAgentVisual(installed[2]).brand, null);
   assert.equal(resolveInstalledAgentVisual(installed[2]).initial, 'H');
+
+  const filteredAgents = filterLaunchableAgents([
+    { id: 'claude', name: 'Claude', isDefault: false },
+    { id: 'claude-agent-teams', name: 'Claude Agent Teams', isDefault: true },
+    { id: 'hermes', name: 'Hermes', unsupported: true },
+    { id: 'codex', name: 'Codex', isDefault: false },
+  ]);
+  assert.deepEqual(filteredAgents.map(a => a.id), ['claude', 'codex']);
+  assert.equal(
+    resolveSelectedLaunchAgent(
+      [
+        { id: 'claude-agent-teams', name: 'Claude Agent Teams', isDefault: true },
+        { id: 'codex', name: 'Codex', isDefault: false },
+      ],
+      { agentId: 'claude-agent-teams' },
+      'claude-agent-teams',
+    ).id,
+    'codex',
+  );
 
   assert.deepEqual(normalizeLaunchGroupTarget(':overview', '总览'), { groupId: null, groupTitle: null, displayLabel: '项目默认' });
   assert.deepEqual(normalizeLaunchGroupTarget('grp-pay', '支付流程'), { groupId: 'grp-pay', groupTitle: '支付流程', displayLabel: '支付流程' });
@@ -194,6 +214,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(minimalHtml, /data-model-id="gemini-4-neon"[^>]*data-selected="true"/);
   assert.match(minimalHtml, /data-testid="agent-launch-effort"/);
   assert.match(minimalHtml, /data-testid="effort-elastic-slider"/);
+  assert.match(minimalHtml, /class="effort-elastic-points"[\s\S]*class="effort-elastic-ticks"[\s\S]*data-testid="effort-elastic-thumb"/);
   assert.match(minimalHtml, /role="slider"/);
   assert.match(minimalHtml, /aria-valuetext="高"/);
   assert.match(minimalHtml, /data-effort-tick="low"/);
@@ -324,6 +345,11 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.doesNotMatch(pickerSrc, /<Dialog\b/);
   assert.doesNotMatch(pickerSrc, /mode="dark"/, 'AgentPickerPopover 不得硬编码暗色主题模式');
   assert.doesNotMatch(pickerCssSlice, /#[0-9a-fA-F]{3,8}|rgba?\(/, 'agent-picker-* 样式必须使用语义主题变量，不得硬编码颜色');
+  assert.match(pickerCssSlice, /\.agent-picker-split\s*\{[\s\S]*display:\s*flex;[\s\S]*overflow:\s*hidden;/, '上方分栏容器应使用 flex 布局并裁剪溢出，防止遮挡底部栏');
+  assert.match(pickerCssSlice, /\.agent-picker-rail-column\s*\{[\s\S]*background:\s*transparent;/, '左侧 Agent 图标栏应采用与弹窗统一的透明底色');
+  assert.match(pickerCssSlice, /\.agent-picker-footer\s*\{[\s\S]*flex:\s*none;/, '底部操作栏必须固定不收缩且独立占位');
+  assert.match(pickerCssSlice, /\.effort-elastic-track\s*\{[\s\S]*block-size:\s*6px;/, '推理等级滑轨应加粗为 6px 胶囊轨道');
+  assert.match(pickerCssSlice, /\.effort-elastic-track-hit\s*\{[\s\S]*padding-inline:\s*10px;/, '滑块容器左右应留足内边距避免贴边');
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
   assert.doesNotMatch(pickerSrc, /data-testid="agent-rebind-btn"/);
@@ -332,7 +358,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 
-  // 4. 已连接会话列表去重场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
+  // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
   const dedupSessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'sessions',
     selectedAgentId: 'a-dedup',
@@ -344,8 +370,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
     ],
   }));
   assert.doesNotMatch(dedupSessionsHtml, /agent-picker-check/, '已连接会话列表选中态仅保留整行背景色，不渲染勾选图标');
-  const tagMatches = [...dedupSessionsHtml.matchAll(/data-agent-group-tag="([^"]+)"/g)];
-  assert.equal(tagMatches.length, 1, '会话标题已包含场景名时不重复渲染场景标签 pill');
+  assert.doesNotMatch(dedupSessionsHtml, /agent-session-tag|data-agent-group-tag/, 'Agent 选择列表不再在会话行下方渲染场景名称标签');
   const statusPillMod = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
   assert.equal(
     statusPillMod.agentTooltipText({

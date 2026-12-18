@@ -37,6 +37,46 @@ export const tool = (toolName, description, properties = {}, required = []) => (
 
 export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const SENSITIVE_KEY_TOKENS = new Set([
+  'password', 'passwd', 'pwd', 'passphrase',
+  'secret', 'secrets',
+  'token', 'tokens',
+  'auth', 'authorization',
+  'cookie', 'cookies',
+  'sid', 'jwt', 'bearer',
+  'apikey', 'privatekey',
+  'credential', 'credentials',
+  'account', 'username',
+]);
+
+const SENSITIVE_KEY_PAIRS = new Set([
+  'api_key', 'private_key', 'set_cookie', 'session_id',
+  'user_name', 'login_id', 'access_key', 'secret_key',
+  'client_key', 'auth_key', 'signing_key', 'encryption_key',
+]);
+
+const SENSITIVE_KEY_SUBSTRING_RE =
+  /(?:password|passwd|passphrase|secret|token|authorization|cookie|apikey|privatekey|credential|bearer|jwt)/;
+
+/**
+ * Detect credential-like key names across camelCase, PascalCase, snake_case, kebab-case, and glued lowercase.
+ */
+export function isSensitiveKey(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    if (SENSITIVE_KEY_TOKENS.has(tokens[i])) return true;
+    if (i + 1 < tokens.length && SENSITIVE_KEY_PAIRS.has(`${tokens[i]}_${tokens[i + 1]}`)) return true;
+  }
+  const compact = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return SENSITIVE_KEY_SUBSTRING_RE.test(compact);
+}
+
 export function stringFitsLength(value, minLength = 0, maxLength = Infinity) {
   if (typeof value !== 'string') return false;
   if (value.length < minLength) return false;
@@ -208,10 +248,16 @@ export function checkDiagnostics(issues) {
   if (errors.length) throw new Error(errors.map(item => item.path + ' ' + item.message).join('\n'));
 }
 
-export function updatePosition(data, { boardId: id, x, y }) {
+export function updatePosition(data, { boardId: id, x, y, w, h }) {
   data.nodes ??= {};
   const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
-  data.nodes[id] = { ...position, ...(x !== undefined && { x }), ...(y !== undefined && { y }) };
+  data.nodes[id] = {
+    ...position,
+    ...(x !== undefined && { x }),
+    ...(y !== undefined && { y }),
+    ...(w !== undefined && { w }),
+    ...(h !== undefined && { h }),
+  };
   checkDiagnostics(validateDocument('layout', data));
   return data;
 }
