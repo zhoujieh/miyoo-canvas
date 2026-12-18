@@ -243,6 +243,9 @@ html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--
   position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
   width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: var(--colors-device-cutout);
 }
+:root[data-hide-device-notch="true"] :is(.device-island, .device-duo-camera) {
+  display: none;
+}
 .device-home {
   position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
   display: grid; place-items: center;
@@ -442,7 +445,7 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .scene-nav-overview-item .ui-list-icon,
 .scene-nav-item .ui-list-icon { color: var(--colors-text-secondary); }
 .panel-title { font-size: var(--font-size-base); }
-:is(.device-status, .device-duo-status) .astryx-text { font: inherit; color: inherit; }
+:is(.device-status, .device-duo-status) :is(.ui-text, .astryx-text) { font: inherit; font-weight: 600; color: inherit; }
 
 .desktop-panel {
   position: absolute;

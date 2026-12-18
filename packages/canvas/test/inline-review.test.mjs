@@ -350,6 +350,11 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   assert.match(menuSource, /id:\s*'theme'[\s\S]*label:\s*'主题外观'[\s\S]*global-settings-theme[\s\S]*isLabelHidden/);
   assert.doesNotMatch(menuSource, /global-settings-a11y/);
   assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
+  assert.match(menuSource, /id:\s*'hide-device-notch'[\s\S]*label:\s*'隐藏设备刘海'[\s\S]*<Switch[\s\S]*global-settings-hide-device-notch/);
+
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  assert.match(workspaceCss, /:root\[data-hide-device-notch="true"\]\s*:is\(\.device-island,\s*\.device-duo-camera\)\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(workspaceCss, /:is\(\.device-status,\s*\.device-duo-status\)\s*:is\(\.ui-text,\s*\.astryx-text\)\s*\{[^}]*font-weight:\s*600;/);
 
   const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
   assert.doesNotMatch(statusBarSource, /ThemeToggle/);
