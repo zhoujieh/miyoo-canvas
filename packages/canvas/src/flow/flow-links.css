@@ -37,11 +37,15 @@
   height: 100%;
 }
 .flow-link-label {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   justify-self: center;
   width: fit-content;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: .18em .46em;
+  padding: .24em .5em .20em;
   border: 0;
   border-radius: .34em;
   cursor: grab;
@@ -49,27 +53,55 @@
   background: var(--flow-link-label-bg, var(--canvas-highlight));
   color: var(--colors-white);
   font-family: inherit;
-  line-height: 1.25;
+  line-height: 1.3;
   text-align: center;
-  white-space: normal;
+  white-space: pre-wrap;
   user-select: none;
 }
 .flow-link-label[data-dragging] {
   cursor: grabbing;
 }
-.flow-link-label-input {
-  width: 100%;
-  padding: .16em .42em;
-  border: 1px solid var(--flow-link-color, var(--canvas-highlight));
-  border-radius: .34em;
-  background: var(--colors-surface);
-  color: var(--colors-text);
-  font-family: inherit;
-  line-height: 1.25;
+.flow-link-label--editing {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  cursor: text;
+  user-select: text;
+}
+.flow-link-label-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-align: center;
+  min-width: 2em;
+  pointer-events: none;
+}
+.flow-link-label-input {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: none;
+  overflow: hidden;
   outline: none;
+  caret-color: var(--colors-white);
   pointer-events: auto;
-  box-shadow: var(--elevation-floating);
+}
+.flow-link-label-input::placeholder {
+  color: color-mix(in srgb, var(--colors-white) 68%, transparent);
 }
 .flow-link-delete {
   box-sizing: border-box;

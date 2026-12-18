@@ -106,8 +106,8 @@ export function useFlowLinks({
       const { edges, history: hist } = latestRef.current;
       const edge = (edges ?? []).find(item => item.id === id);
       if (!edge || !hist?.updateLink) return;
-      const trimmed = String(rawText ?? '').trim();
-      const currentLabel = String(edge.label ?? '').trim();
+      const trimmed = String(rawText ?? '').replace(/\r\n?/g, '\n').trim();
+      const currentLabel = String(edge.label ?? '').replace(/\r\n?/g, '\n').trim();
       if (!trimmed && !currentLabel) return;
       const changes = {};
       if (trimmed !== currentLabel) changes.label = trimmed || null;

@@ -143,9 +143,19 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
   const flowCss = readFileSync(new URL('../src/flow/flow-links.css', import.meta.url), 'utf8');
   assert.match(flowCss, /\.flow-link-label\s*\{[^}]*color:\s*var\(--colors-white\)/);
   assert.match(flowCss, /\.flow-link-label\s*\{[^}]*background:\s*var\(--flow-link-label-bg/);
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*align-items:\s*center/);
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*text-align:\s*center/);
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*white-space:\s*pre-wrap/);
+  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*background:\s*transparent/);
+  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*border:\s*0/);
   assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*0/);
   assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*display:\s*grid/);
   assert.match(flowCss, /\.flow-link-delete\s+svg\s*\{[^}]*width:\s*var\(--delete-icon-size\)/);
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*color:\s*var\(--colors-danger\)/);
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-danger\)/);
+
+  const flowJsx = readFileSync(new URL('../src/flow/flow-links.jsx', import.meta.url), 'utf8');
+  assert.match(flowJsx, /<textarea[\s\S]*data-testid="flow-link-label-input"/);
+  assert.match(flowJsx, /className="flow-link-label flow-link-label--editing"/);
 });

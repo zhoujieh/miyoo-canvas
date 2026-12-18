@@ -3,20 +3,27 @@ import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOn
 import { Glyph } from '../ui/icons';
 import './flow-links.css';
 
+function measureLabelLines(text, fontSize) {
+  const rawLines = String(text || '输入文字').replace(/\r\n?/g, '\n').split('\n');
+  const lineWidths = rawLines.map(line =>
+    Array.from(line).reduce((total, char) => total + (char.codePointAt(0) < 128 ? 0.58 : 1), 0) * fontSize);
+  const longest = Math.max(fontSize * 2, ...lineWidths);
+  return { rawLines, lineWidths, longest };
+}
+
 function labelGeometry(text, start, end, zoom, narrower = false) {
   const gap = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
-  const textWidth = Array.from(text || '输入文字').reduce((total, char) =>
-    total + (char.codePointAt(0) < 128 ? 0.55 : 1), 0) * fontSize;
-  const padding = fontSize * 0.84;
-  const preferred = Math.max(gap - 2 * inset - padding, fontSize * 4, textWidth / 2);
-  const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - padding - 8 * zoom)) : preferred;
-  const lines = Math.max(1, Math.ceil(textWidth / available));
-  const height = Math.max(fontSize * 1.9, (lines * 1.2 + 0.36) * fontSize);
+  const { lineWidths, longest } = measureLabelLines(text, fontSize);
+  const paddingX = fontSize * 1.0;
+  const preferred = Math.max(gap - 2 * inset - paddingX, fontSize * 4, Math.min(longest, fontSize * 18));
+  const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - paddingX - 8 * zoom)) : preferred;
+  const lines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const height = Math.max(fontSize * 1.9, (lines * 1.3 + 0.48) * fontSize);
   return {
-    width: (available + padding) / zoom,
-    collisionWidth: (Math.min(textWidth, available) + padding) / zoom,
+    width: (Math.max(available, Math.min(longest, available)) + paddingX) / zoom,
+    collisionWidth: (Math.min(longest, available) + paddingX) / zoom,
     height: height / zoom,
     fontSize: fontSize / zoom,
     allowOffset: true,
@@ -50,7 +57,7 @@ export function flowLabelPositions(edges, boards) {
   };
 }
 
-function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, zoom, onCommit, onCancel }) {
+function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidth, zoom, onCommit, onCancel }) {
   const [value, setValue] = useState(initial ?? '');
   const inputRef = useRef(null);
   const settledRef = useRef(false);
@@ -73,37 +80,40 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, zoom, o
     onCancel();
   };
 
-  const width = Math.max(96, Math.min(260, (value.length + 3) * 11)) / zoom;
-  const height = Math.max(24, fontSize * zoom * 2.2) / zoom;
+  const screenFontSize = fontSize * zoom;
+  const { rawLines, longest } = measureLabelLines(value, screenFontSize);
+  const boxWidth = Math.max(maxWidth ?? 0, (longest + screenFontSize * 2.4) / zoom, 88 / zoom);
+  const boxHeight = Math.max(24 / zoom, ((Math.max(1, rawLines.length) * 1.3 + 0.6) * screenFontSize) / zoom);
+  const sizerText = (value || '输入文字') + (value.endsWith('\n') ? '\u200b' : '');
 
   return <foreignObject className="flow-link-label-frame flow-link-editor-frame"
-    x={center.x - width / 2} y={center.y - height / 2} width={width} height={height}>
+    x={center.x - boxWidth / 2} y={center.y - boxHeight / 2} width={boxWidth} height={boxHeight}>
     <div className="flow-link-label-box" onPointerDown={event => event.stopPropagation()}>
-      <input
-        ref={inputRef}
-        type="text"
-        className="flow-link-label-input"
-        data-testid="flow-link-label-input"
-        aria-label="编辑连线文字"
-        placeholder="输入连线文字"
-        value={value}
-        style={{ fontSize }}
-        onChange={event => setValue(event.target.value)}
-        onBlur={commit}
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()}
-        onKeyDown={event => {
-          event.stopPropagation();
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            commit();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            cancel();
-          }
-        }}
-      />
+      <div className="flow-link-label flow-link-label--editing" style={{ fontSize }}>
+        <span className="flow-link-label-sizer" aria-hidden="true">{sizerText}</span>
+        <textarea
+          ref={inputRef}
+          rows={1}
+          className="flow-link-label-input"
+          data-testid="flow-link-label-input"
+          aria-label="编辑连线文字"
+          placeholder="输入文字"
+          value={value}
+          onChange={event => setValue(event.target.value)}
+          onBlur={commit}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+          onDoubleClick={event => event.stopPropagation()}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              cancel();
+            }
+          }}
+        />
+      </div>
     </div>
   </foreignObject>;
 }
@@ -267,6 +277,7 @@ export const FlowLink = memo(function FlowLink({
         labelPosition={editing.labelPosition}
         center={editorCenter}
         fontSize={editorFontSize}
+        maxWidth={label?.width}
         zoom={zoom}
         onCommit={actions.commitEditLink}
         onCancel={actions.cancelEditLink}
