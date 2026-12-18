@@ -24,6 +24,17 @@ async function modulePaths(source, relative) {
   }
   return paths;
 }
+const motionAllowlist = new Set([
+  'agents/agent-cursors.jsx',
+  'agents/agent-picker-popover.jsx',
+  'agents/agent-status-pill.jsx',
+  'agents/effort-elastic-slider.jsx',
+  'canvas/canvas-toolbar.jsx',
+  'review/review-tools.jsx',
+]);
+const inlineStyleAllowlist = new Map([
+  ['board/device-frame.jsx', new Set(['borderRadius'])],
+]);
 const libraryBoundaries = [
   {
     pattern: packageImport('@astryxdesign\\/[^\'"]+'),
@@ -31,9 +42,24 @@ const libraryBoundaries = [
     message: '直接引入基础组件库 @astryxdesign',
   },
   {
+    pattern: packageImport('@zhoujieh\\/miyoo-design'),
+    allowed: relative => relative.startsWith('ui/'),
+    message: '直接引入设计系统扩展包 @zhoujieh/miyoo-design',
+  },
+  {
     pattern: packageImport('lucide(?:-react)?|morphicons'),
     allowed: relative => relative.startsWith('ui/'),
     message: '直接引入图标库 lucide/morphicons',
+  },
+  {
+    pattern: packageImport('motion'),
+    allowed: relative => relative.startsWith('ui/') || motionAllowlist.has(relative),
+    message: '在 ui/ 与白名单模块之外直接引入 motion',
+  },
+  {
+    pattern: packageImport('@paper-design\\/shaders-react'),
+    allowed: relative => relative.startsWith('ui/') || relative === 'agents/agent-aurora-glow.jsx',
+    message: '在 ui/ 与白名单模块之外直接引入 @paper-design/shaders-react',
   },
   {
     pattern: packageImport('@xyflow\\/react'),
@@ -55,11 +81,118 @@ const appearance = /(?:^|;)\s*((?:border-[\w-]*radius|box-shadow))\s*:/;
 const motionDeclaration = /(?:^|[;{])\s*(transition(?:-[\w-]+)?)\s*:/g;
 const keyframes = /@(?:-\w+-)?keyframes\b/;
 const paint = /#(?:[0-9a-f]{3,8})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((?!\s*(?:from\s+)?var\()|\b(?:white|black|red|green|blue|gray|grey|silver|purple|orange|yellow|rebeccapurple)\b/i;
+const inlineStyleProp = /(?<![\w$-])(border(?:(?:Top|Bottom|Start|End)(?:Left|Right|Start|End))?Radius|boxShadow|transition(?:Property|Duration|TimingFunction|Delay)?)\s*:/g;
+const inlineColorLiteral = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*(?!from\s+var\()/i;
 const originalSelectors = [
   { selector: /^\.flow-link/, reason: '连线及标签保留原样度登记' },
   { selector: /^\.(?:board-(?:heading|surface)|device-)/, reason: '画板设备、内容和标题带保留原有形状' },
   { selector: /^\.canvas-screen-pin/, reason: '标注钉保留原有外形' },
 ];
+const astryxClassSelector = /\.astryx-[a-z0-9-]+/g;
+// 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
+export const astryxSelectorBaseline = Object.freeze({
+  'flow/flow-links.css': 1,
+  'review/review-inline.css': 1,
+  'ui/icons.css': 5,
+  'ui/motion/motion.css': 45,
+  'ui/shell.css': 90,
+  'workspace.css': 17,
+});
+
+function extractJsxStyleExpressions(source) {
+  const expressions = [];
+  const len = source.length;
+  let i = 0;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < len && source[i] !== quote) {
+        if (source[i] === '\\') i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (source.startsWith('style', i) && (i === 0 || !/[\w$-]/.test(source[i - 1]))) {
+      let j = i + 5;
+      while (j < len && /\s/.test(source[j])) j++;
+      if (source[j] === '=') {
+        j++;
+        while (j < len && /\s/.test(source[j])) j++;
+        if (source[j] === '{') {
+          const start = j + 1;
+          let depth = 1;
+          j++;
+          while (j < len && depth > 0) {
+            const c = source[j];
+            if (c === '/' && source[j + 1] === '/') {
+              j += 2;
+              while (j < len && source[j] !== '\n') j++;
+              continue;
+            }
+            if (c === '/' && source[j + 1] === '*') {
+              j += 2;
+              while (j < len && !(source[j] === '*' && source[j + 1] === '/')) j++;
+              j += 2;
+              continue;
+            }
+            if (c === "'" || c === '"' || c === '`') {
+              const q = c;
+              j++;
+              while (j < len && source[j] !== q) {
+                if (source[j] === '\\') j++;
+                j++;
+              }
+              j++;
+              continue;
+            }
+            if (c === '{') depth++;
+            else if (c === '}') depth--;
+            j++;
+          }
+          expressions.push(source.slice(start, j - 1));
+          i = j;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  return expressions;
+}
+
+function inlineStyleViolations(source, relative) {
+  const found = new Set();
+  const allowedProps = inlineStyleAllowlist.get(relative);
+  for (const expr of extractJsxStyleExpressions(source)) {
+    const clean = expr.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    for (const [, prop] of clean.matchAll(inlineStyleProp)) {
+      if (!allowedProps?.has(prop)) {
+        found.add(`${relative} 内联 style 使用 ${prop}`);
+      }
+    }
+    for (const m of clean.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g)) {
+      const value = m[1] ?? m[2] ?? m[3] ?? '';
+      if (inlineColorLiteral.test(value)) {
+        found.add(`${relative} 内联 style 使用颜色字面量`);
+      }
+    }
+  }
+  return [...found];
+}
 
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
@@ -86,8 +219,20 @@ export async function uiBoundaryViolations(root = sourceRoot) {
           }
         }
       }
+      const astryxCount = css.match(astryxClassSelector)?.length ?? 0;
+      const astryxLimit = Object.hasOwn(astryxSelectorBaseline, relative) ? astryxSelectorBaseline[relative] : 0;
+      if (astryxCount > astryxLimit) {
+        errors.push(
+          astryxLimit === 0
+            ? `${relative} 禁止新增 .astryx-* 内部类名覆盖（发现 ${astryxCount} 处）`
+            : `${relative} .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxCount} 处，上限 ${astryxLimit} 处）`,
+        );
+      }
     }
     if (relative.startsWith('ui/')) continue;
+    if (/\.[jt]sx$/.test(relative)) {
+      errors.push(...inlineStyleViolations(source, relative));
+    }
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [, property] of css.matchAll(motionDeclaration)) errors.push(relative + ' 使用 ' + property);

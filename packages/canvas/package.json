@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/canvas",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -9,12 +9,13 @@
     "test": "node audit/icon-source.mjs && node audit/ui-boundary.mjs && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@astryxdesign/core": "0.7.11",
-    "@astryxdesign/theme-neutral": "0.7.11",
+    "@astryxdesign/core": "0.7.28",
+    "@astryxdesign/theme-neutral": "0.7.28",
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
-    "@paper-design/shaders-react": "^0.0.84",
+    "@paper-design/shaders-react": "0.0.84",
     "@xyflow/react": "13.0.3",
+    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.0/zhoujieh-miyoo-design-0.2.0.tgz",
     "lucide": "1.73.0",
     "lucide-react": "1.73.0",
     "morphicons": "2.0.2",

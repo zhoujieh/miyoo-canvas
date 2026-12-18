@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Button, IconButton, Text, Theme, Tooltip, neutralTheme } from '../ui/controls';
+import { Button, IconButton, MiYooProvider, Text, Tooltip, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { Presence } from '../ui/motion';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
@@ -698,7 +698,7 @@ export function AgentPickerPopover({
     if (!open || !focusNonce || typeof requestAnimationFrame !== 'function') return;
     const raf = requestAnimationFrame(() => {
       const target = popoverRef.current?.querySelector(
-        '[data-testid="agent-launch-submit"]:not(:disabled), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]',
+        '[data-testid="agent-launch-submit"]:not(:disabled, [aria-disabled="true"]), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]',
       );
       target?.focus?.({ preventScroll: true });
     });
@@ -748,7 +748,7 @@ export function AgentPickerPopover({
       : 'menu-above';
 
   return createPortal(
-    <Theme theme={neutralTheme} mode={themeMode}>
+    <MiYooProvider theme={canvasTheme} mode={themeMode}>
       <Presence
         show={open}
         motion={motionName}
@@ -772,7 +772,7 @@ export function AgentPickerPopover({
           <AgentPickerPanel {...panelProps} onClose={onClose} />
         </div>
       </Presence>
-    </Theme>,
+    </MiYooProvider>,
     document.body,
   );
 }

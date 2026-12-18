@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createRoot } from 'react-dom/client';
-import { Center, Drawer, LayoutPanel, ResizeHandle, SizeProvider, Text, Theme, neutralTheme } from './ui/controls';
+import { Center, Drawer, LayoutPanel, MiYooProvider, ResizeHandle, SizeProvider, Text, canvasTheme } from './ui/controls';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
@@ -757,11 +757,11 @@ function App() {
   const { fontSize } = useSyncExternalStore(preferencesStore.subscribe, preferencesStore.getSnapshot);
   const slug = projectSlugFromLocation();
 
-  return <Theme theme={neutralTheme} mode={mode}>
+  return <MiYooProvider theme={canvasTheme} mode={mode}>
     <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
       {slug ? <CanvasApp /> : <ProjectListPage />}
     </SizeProvider>
-  </Theme>;
+  </MiYooProvider>;
 }
 
 if (!document.documentElement.dataset.inputModality) {

@@ -1,7 +1,7 @@
 import React from 'react';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
-import '@astryxdesign/theme-neutral/theme.css';
+import '@zhoujieh/miyoo-design/themes/canvas.css';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton';
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
@@ -37,14 +37,19 @@ export { Table } from '@astryxdesign/core/Table';
 export { Collapsible } from '@astryxdesign/core/Collapsible';
 export { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 export { CodeBlock } from '@astryxdesign/core/CodeBlock';
-export { Theme } from '@astryxdesign/core/theme';
+export { MiYooProvider } from '@zhoujieh/miyoo-design';
 export { SizeProvider } from '@astryxdesign/core/SizeContext';
-export { iconTheme as neutralTheme } from './icons';
+export { canvasUiTheme as canvasTheme } from './icons';
 
 function skin(Component, base, control = false) {
-  return function Control({ className, ...props }) {
+  return function Control({ className, disabled, isDisabled, ...props }) {
     const merged = [base, className].filter(Boolean).join(' ');
-    return <Component {...props} {...(control ? { controlClassName: merged } : { className: merged })} />;
+    const normalizedDisabled = isDisabled ?? disabled;
+    return <Component
+      {...props}
+      {...(normalizedDisabled !== undefined ? { isDisabled: normalizedDisabled } : null)}
+      {...(control ? { controlClassName: merged } : { className: merged })}
+    />;
   };
 }
 

@@ -1403,16 +1403,19 @@ try {
         const globe = document.querySelector('.workspace-top-actions button[aria-label="在系统浏览器打开"]');
         const avatar = document.querySelector('.workspace-top-actions [data-testid="comment-author-chip"] button');
         const histBox = hist.getBoundingClientRect();
-        const globeBox = globe.getBoundingClientRect();
-        const avatarBox = avatar.getBoundingClientRect();
         return {
           hasPlaceholderSvg: Boolean(hist.querySelector('.agent-placeholder-circle svg')),
           hasCount: Boolean(hist.querySelector('.change-sheet-trigger-count')),
           squareCircle: Math.abs(histBox.width - 28) <= 1 && Math.abs(histBox.height - 28) <= 1,
-          topAligned: Math.abs(globeBox.top - avatarBox.top) <= 2 && Boolean(avatar.closest('.workspace-top-actions')),
+          globeHiddenInStandalone: globe === null,
+          avatarInTopActions: Boolean(avatar?.closest('.workspace-top-actions')),
         };
       });
-      assert.deepEqual(alignment, { hasPlaceholderSvg: true, hasCount: false, squareCircle: true, topAligned: true }, JSON.stringify(alignment));
+      assert.deepEqual(
+        alignment,
+        { hasPlaceholderSvg: true, hasCount: false, squareCircle: true, globeHiddenInStandalone: true, avatarInTopActions: true },
+        JSON.stringify(alignment),
+      );
       await b.click(triggerPill);
       await waitFor(async () => (await b.evaluate(() => document.querySelectorAll('[data-change-item-id]').length)) === 0, '全部验收后待办面板不再展示已验收条目');
       await waitFor(async () => ((await b.text(sheetPopover)) ?? '').includes('当前项目暂无待改项'), '待办清空后显示空状态');
@@ -1447,6 +1450,29 @@ try {
       await shot('11-edge');
       await b.key('Escape');
       await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history' && (await b.text(triggerPill))?.trim() === '', '边缘输入取消后仍保持 history 正圆态入口');
+      // 模拟 Orca 内置浏览器 UA（附加 Electron/45.6.1）验证外开按钮重新出现且与头像顶对齐
+      const originalUa = await b.evaluate(() => navigator.userAgent);
+      await b.call('Network.setUserAgentOverride', { userAgent: `${originalUa} Electron/45.6.1` });
+      try {
+        await b.call('Page.reload');
+        await b.wait(plane);
+        await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
+        const embeddedAlignment = await b.evaluate(() => {
+          const globe = document.querySelector('.workspace-top-actions button[aria-label="在系统浏览器打开"]');
+          const avatar = document.querySelector('.workspace-top-actions [data-testid="comment-author-chip"] button');
+          if (!globe || !avatar) return { hasGlobe: Boolean(globe), hasAvatar: Boolean(avatar), topAligned: false };
+          const globeBox = globe.getBoundingClientRect();
+          const avatarBox = avatar.getBoundingClientRect();
+          return {
+            hasGlobe: true,
+            hasAvatar: true,
+            topAligned: Math.abs(globeBox.top - avatarBox.top) <= 2 && Boolean(avatar.closest('.workspace-top-actions')),
+          };
+        });
+        assert.deepEqual(embeddedAlignment, { hasGlobe: true, hasAvatar: true, topAligned: true }, JSON.stringify(embeddedAlignment));
+      } finally {
+        await b.call('Network.setUserAgentOverride', { userAgent: originalUa });
+      }
       console.log('实测', name, '隐藏辅助购物车闭环、真实隔离 stdio MCP 两次取单、返修只交付原评论、人工验证归零与历史可查');
     }
   });

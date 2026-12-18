@@ -324,3 +324,28 @@ test('dense 演示上游从副本目录提供 inspect.html，不读取或修改�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('外部 fixturesDir 缺少 theme.css 时回退内置 theme.css', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-demo-theme-fallback-')));
+  try {
+    const emptyFixturesDir = path.join(root, 'fixtures');
+    await mkdir(emptyFixturesDir, { recursive: true });
+    const fixtures = await startDemoFixtures({
+      webPort: 0,
+      rawPort: 0,
+      previewAPort: 0,
+      previewBPort: 0,
+      fixturesDir: emptyFixturesDir,
+    });
+    try {
+      const response = await fetch(`${fixtures.webOrigin}/astryx/theme.css`);
+      assert.equal(response.status, 200);
+      const css = await response.text();
+      assert.ok(css.trim().length > 0, '/astryx/theme.css 应返回非空内容');
+    } finally {
+      await fixtures.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

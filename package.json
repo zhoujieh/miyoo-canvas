@@ -1,6 +1,6 @@
 {
   "name": "miyoo-ux-canvas",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -41,6 +41,7 @@
     "release:branch": "node scripts/release-branch.mjs"
   },
   "devDependencies": {
-    "@astryxdesign/theme-stone": "0.7.11"
+    "@astryxdesign/cli": "0.7.28",
+    "@astryxdesign/theme-stone": "0.7.28"
   }
 }

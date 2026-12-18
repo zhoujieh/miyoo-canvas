@@ -4,7 +4,7 @@ import '../src/tokens.css';
 import '../src/ui/shell.css';
 import '../src/workspace.css';
 import {
-  Badge, Button, IconButton, KbdCombo, NumberInput, Selector, Slider, TextArea, TextInput, Theme, neutralTheme,
+  Badge, Button, IconButton, KbdCombo, MiYooProvider, NumberInput, Selector, Slider, TextArea, TextInput, canvasTheme,
 } from '../src/ui/controls';
 import {
   EmptyState, Field, ListRow, PanelHeader, PanelShell, Pill, SectionHeader, Segmented, ToolButton, ToolCapsule,
@@ -27,7 +27,7 @@ function Gallery({ mode }) {
   const [expanded, setExpanded] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
 
-  return <Theme theme={neutralTheme} mode={mode}>
+  return <MiYooProvider theme={canvasTheme} mode={mode}>
     <div className="workspace" style={{
       minHeight: '100vh',
       padding: '16px',
@@ -118,7 +118,7 @@ function Gallery({ mode }) {
         </div>
       </PanelShell>
     </div>
-  </Theme>;
+  </MiYooProvider>;
 }
 
 createRoot(document.getElementById('root')).render(<Gallery mode={initialTheme} />);

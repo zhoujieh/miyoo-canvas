@@ -89,3 +89,122 @@ test('面板头实际高度和工作区起始偏移是两个不同尺寸', () =>
   assert.throws(() => verify(primitives + '.ui-panel-header{block-size:48px}', source, workspace));
   assert.throws(() => verify(primitives, source.replace('--panel-header-height: 48px', '--panel-header-height: 40px'), workspace));
 });
+
+const pairedThemeTokens = [
+  '--colors-canvas', '--colors-surface', '--colors-surface-sunken', '--colors-surface-hover',
+  '--colors-text', '--colors-text-secondary', '--colors-text-tertiary', '--colors-text-disabled',
+  '--colors-border', '--colors-border-strong', '--colors-primary', '--colors-on-primary',
+  '--colors-review', '--colors-review-guide', '--colors-inspect',
+  '--colors-success', '--colors-warning', '--colors-danger',
+  '--colors-cursor-outline', '--colors-pin-summary-border', '--colors-pin-summary-text',
+  '--flow-link-color', '--flow-link-label-bg',
+  '--fill-hover', '--fill-selected', '--fill-control', '--fill-thumb',
+  '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
+  '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
+  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup',
+];
+
+function relativeLuminance(hex) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  assert.ok(m, `期望 6 位十六进制颜色，实际为 ${hex}`);
+  const channels = [m[1], m[2], m[3]].map(part => {
+    const s = parseInt(part, 16) / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(fgHex, bgHex) {
+  const l1 = relativeLuminance(fgHex);
+  const l2 = relativeLuminance(bgHex);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function checkThemeParityAndContrast(text) {
+  const themeSection = text.split('@supports')[0];
+  const light = declarations(themeSection, ':root');
+  const dark = declarations(themeSection, ':root[data-theme="dark"]');
+
+  for (const token of pairedThemeTokens) {
+    assert.ok(light.get(token), `Light 主题缺少语义令牌 ${token}`);
+    assert.ok(dark.get(token), `Dark 主题缺少语义令牌 ${token}`);
+  }
+
+  const contrastPairs = [
+    ['--colors-text', '--colors-surface'],
+    ['--colors-text', '--colors-canvas'],
+    ['--colors-text-secondary', '--colors-surface'],
+    ['--colors-text-secondary', '--colors-canvas'],
+    ['--colors-text-tertiary', '--colors-surface'],
+    ['--colors-text-tertiary', '--colors-canvas'],
+    ['--colors-on-primary', '--colors-primary'],
+  ];
+  for (const [label, theme] of [['light', light], ['dark', dark]]) {
+    for (const [fg, bg] of contrastPairs) {
+      const ratio = contrastRatio(theme.get(fg), theme.get(bg));
+      assert.ok(ratio >= 4.5, `${label} 主题 ${fg} / ${bg} 对比度 ${ratio.toFixed(2)} 低于 WCAG AA (4.5)`);
+    }
+  }
+}
+
+function checkFallbackBlocks(text) {
+  const supportsMatch = /@supports\s+not\s*\([^{]*backdrop-filter[^{]*\)\s*\{([\s\S]*?)\n\}/.exec(text);
+  assert.ok(supportsMatch, '缺少 @supports not (backdrop-filter) 降级块');
+  assert.match(supportsMatch[1], /--glass-surface\s*:\s*var\(--glass-surface-opaque\)/);
+  assert.match(supportsMatch[1], /--glass-filter\s*:\s*none/);
+  assert.match(supportsMatch[1], /--liquid-glass-surface\s*:\s*var\(--glass-surface-opaque\)/);
+  assert.match(supportsMatch[1], /--liquid-glass-filter\s*:\s*none/);
+
+  const transparencyMatch = /@media\s*\(\s*prefers-reduced-transparency\s*:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/.exec(text);
+  assert.ok(transparencyMatch, '缺少 @media (prefers-reduced-transparency: reduce) 降级块');
+  assert.match(transparencyMatch[1], /--glass-surface\s*:\s*var\(--glass-surface-opaque\)/);
+  assert.match(transparencyMatch[1], /--glass-filter\s*:\s*none/);
+  assert.match(transparencyMatch[1], /--liquid-glass-surface\s*:\s*var\(--glass-surface-opaque\)/);
+  assert.match(transparencyMatch[1], /--liquid-glass-filter\s*:\s*none/);
+
+  const motionMatch = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/.exec(text);
+  assert.ok(motionMatch, '缺少 @media (prefers-reduced-motion: reduce) 降级块');
+  assert.match(motionMatch[1], /--motion-fast-duration\s*:\s*0ms/);
+  assert.match(motionMatch[1], /--motion-base-duration\s*:\s*0ms/);
+  assert.match(motionMatch[1], /--motion-stack\s*:\s*0ms/);
+}
+
+test('Light / Dark 双主题语义颜色成对完整且核心文本满足 WCAG AA 对比度', () => {
+  checkThemeParityAndContrast(source);
+  assert.throws(
+    () => checkThemeParityAndContrast(source.replace('--colors-primary: #F4F4F5;', '')),
+    assert.AssertionError,
+    'Dark 主题缺失语义颜色时应拦截',
+  );
+  assert.throws(
+    () => checkThemeParityAndContrast(source.replace('--colors-text-secondary: #52525B;', '--colors-text-secondary: #A1A1AA;')),
+    assert.AssertionError,
+    '文本对比度低于 WCAG AA 4.5 时应拦截',
+  );
+});
+
+test('存在 prefers-reduced-motion、prefers-reduced-transparency 与 @supports not (backdrop-filter) 降级块', () => {
+  checkFallbackBlocks(source);
+  for (const snippet of [
+    '@supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)))',
+    '@media (prefers-reduced-transparency: reduce)',
+    '@media (prefers-reduced-motion: reduce)',
+  ]) {
+    assert.throws(
+      () => checkFallbackBlocks(source.replace(snippet, '@media screen')),
+      assert.AssertionError,
+      snippet,
+    );
+  }
+});
+
+test('.board-title-row 定高绑定 var(--field-height)，防止画板标题行高度抖动', () => {
+  const workspace = css('workspace.css');
+  const check = shell => {
+    const row = declarations(shell, '.board-title-row');
+    assert.equal(row.get('block-size'), 'var(--field-height)');
+    assert.equal(row.get('min-block-size'), 'var(--field-height)');
+  };
+  check(workspace);
+  assert.throws(() => check(workspace + '.board-title-row{block-size:24px;}'), assert.AssertionError);
+});

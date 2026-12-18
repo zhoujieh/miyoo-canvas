@@ -78,6 +78,13 @@ async function commitLayout(afterPatch, beforePatch, layoutEtag, patchDocument, 
   }
 }
 
+function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
+  if (hasLayoutPatch && typeof patchDocument?.withDeferredRefresh === 'function') {
+    return patchDocument.withDeferredRefresh(fn);
+  }
+  return fn();
+}
+
 /**
  * 新建空分组或将选中画板打组为 Section，同步写入 Section 节点与子画板相对坐标。
  */
@@ -127,35 +134,38 @@ export async function executeAddGroup({
     };
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', {
-      op: 'addGroup',
-      group,
-      ...(uniqueSceneIds.length ? { sceneIds: uniqueSceneIds } : {}),
-    }, data.etags?.canvas);
-  } catch {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法创建分组，请检查画板服务连接。' }] } };
-  }
-  if (!result?.ok) return { ok: false, result };
+  const hasLayoutPatch = Object.keys(afterNodes).length > 0;
+  return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
+    let result;
+    try {
+      result = await patchDocument('canvas', {
+        op: 'addGroup',
+        group,
+        ...(uniqueSceneIds.length ? { sceneIds: uniqueSceneIds } : {}),
+      }, data.etags?.canvas, hasLayoutPatch ? { deferRefresh: true } : undefined);
+    } catch {
+      return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法创建分组，请检查画板服务连接。' }] } };
+    }
+    if (!result?.ok) return { ok: false, result };
 
-  const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-  const { layoutDiff, layoutWarning } = await commitLayout(
-    afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已创建，但保存布局失败。',
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'addGroup',
-      group: structuredClone(group),
-      sceneIds: uniqueSceneIds,
-      beforeSceneParents,
-      layout: layoutDiff,
-      order,
-    },
-  };
+    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
+    const { layoutDiff, layoutWarning } = await commitLayout(
+      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已创建，但保存布局失败。',
+    );
+    return {
+      ok: true,
+      result,
+      layoutWarning,
+      entry: {
+        kind: 'addGroup',
+        group: structuredClone(group),
+        sceneIds: uniqueSceneIds,
+        beforeSceneParents,
+        layout: layoutDiff,
+        order,
+      },
+    };
+  });
 }
 
 /**
@@ -226,33 +236,41 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     }
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', { op: 'deleteGroup', id }, data.etags?.canvas);
-  } catch {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除分组，请检查画板服务连接。' }] } };
-  }
-  if (!result?.ok) return { ok: false, result };
+  const hasLayoutPatch = Object.keys(afterNodes).length > 0;
+  return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
+    let result;
+    try {
+      result = await patchDocument(
+        'canvas',
+        { op: 'deleteGroup', id },
+        data.etags?.canvas,
+        hasLayoutPatch ? { deferRefresh: true } : undefined,
+      );
+    } catch {
+      return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除分组，请检查画板服务连接。' }] } };
+    }
+    if (!result?.ok) return { ok: false, result };
 
-  const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-  const { layoutDiff, layoutWarning } = await commitLayout(
-    afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已删除，但清理布局失败。',
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'deleteGroup',
-      group: { index: groupIndex, item: groupItem },
-      pages,
-      scenes,
-      links,
-      variants,
-      layout: layoutDiff,
-      order,
-    },
-  };
+    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
+    const { layoutDiff, layoutWarning } = await commitLayout(
+      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已删除，但清理布局失败。',
+    );
+    return {
+      ok: true,
+      result,
+      layoutWarning,
+      entry: {
+        kind: 'deleteGroup',
+        group: { index: groupIndex, item: groupItem },
+        pages,
+        scenes,
+        links,
+        variants,
+        layout: layoutDiff,
+        order,
+      },
+    };
+  });
 }
 
 /**
@@ -294,31 +312,39 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     };
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', { op: 'dissolveGroup', id }, data.etags?.canvas);
-  } catch {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法解散分组，请检查画板服务连接。' }] } };
-  }
-  if (!result?.ok) return { ok: false, result };
+  const hasLayoutPatch = Object.keys(afterNodes).length > 0;
+  return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
+    let result;
+    try {
+      result = await patchDocument(
+        'canvas',
+        { op: 'dissolveGroup', id },
+        data.etags?.canvas,
+        hasLayoutPatch ? { deferRefresh: true } : undefined,
+      );
+    } catch {
+      return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法解散分组，请检查画板服务连接。' }] } };
+    }
+    if (!result?.ok) return { ok: false, result };
 
-  const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-  const { layoutDiff, layoutWarning } = await commitLayout(
-    afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已解散，但同步画板坐标失败。',
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'dissolveGroup',
-      group: { index: groupIndex, item: groupItem },
-      sceneIds,
-      pageIds,
-      layout: layoutDiff,
-      order,
-    },
-  };
+    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
+    const { layoutDiff, layoutWarning } = await commitLayout(
+      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已解散，但同步画板坐标失败。',
+    );
+    return {
+      ok: true,
+      result,
+      layoutWarning,
+      entry: {
+        kind: 'dissolveGroup',
+        group: { index: groupIndex, item: groupItem },
+        sceneIds,
+        pageIds,
+        layout: layoutDiff,
+        order,
+      },
+    };
+  });
 }
 
 /**
@@ -408,30 +434,38 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     };
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', { op: 'reparentScenes', items: afterItems }, data.etags?.canvas);
-  } catch {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法更新画板分组归属，请检查画板服务连接。' }] } };
-  }
-  if (!result?.ok) return { ok: false, result };
+  const hasLayoutPatch = Object.keys(afterNodes).length > 0;
+  return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
+    let result;
+    try {
+      result = await patchDocument(
+        'canvas',
+        { op: 'reparentScenes', items: afterItems },
+        data.etags?.canvas,
+        hasLayoutPatch ? { deferRefresh: true } : undefined,
+      );
+    } catch {
+      return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法更新画板分组归属，请检查画板服务连接。' }] } };
+    }
+    if (!result?.ok) return { ok: false, result };
 
-  const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-  const { layoutDiff, layoutWarning } = await commitLayout(
-    afterNodes, beforeNodes, layoutEtag, patchDocument, '画板分组已更新，但同步坐标失败。',
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'reparentScenes',
-      beforeItems,
-      afterItems,
-      layout: layoutDiff,
-      order,
-    },
-  };
+    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
+    const { layoutDiff, layoutWarning } = await commitLayout(
+      afterNodes, beforeNodes, layoutEtag, patchDocument, '画板分组已更新，但同步坐标失败。',
+    );
+    return {
+      ok: true,
+      result,
+      layoutWarning,
+      entry: {
+        kind: 'reparentScenes',
+        beforeItems,
+        afterItems,
+        layout: layoutDiff,
+        order,
+      },
+    };
+  });
 }
 
 /**

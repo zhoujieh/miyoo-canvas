@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { createPortal } from 'react-dom';
-import { Theme, neutralTheme } from '../ui/controls';
+import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, useReviewProjection } from './review-position';
@@ -666,7 +666,7 @@ export function CanvasAnnotations({
   );
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
 
-  return createPortal(<Theme theme={neutralTheme} mode={themeMode}>
+  return createPortal(<MiYooProvider theme={canvasTheme} mode={themeMode}>
     <InlineReviewOverlay
       visible={Boolean(visible)}
       onHoverChange={review.setPinHighlight}
@@ -730,5 +730,5 @@ export function CanvasAnnotations({
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
     />
-  </Theme>, document.body);
+  </MiYooProvider>, document.body);
 }

@@ -95,6 +95,79 @@ async function dragBy(b, selector, dx, dy) {
   await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: 'left', buttons: 0, clickCount: 1 });
 }
 
+async function waitRafs(b, count = 3) {
+  await b.evaluate(n => new Promise(resolve => {
+    let left = n;
+    const step = () => {
+      left -= 1;
+      if (left <= 0) resolve();
+      else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), count);
+}
+
+async function startBoardTrack(b, boardId) {
+  await b.evaluate(id => {
+    const samples = [];
+    let active = true;
+    let rafId = 0;
+    const capture = () => {
+      const el = document.querySelector(`[data-board="${id}"]`);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      samples.push({ x: r.left, y: r.top });
+    };
+    const root = document.querySelector('.react-flow__nodes') || document.body;
+    const observer = new MutationObserver(() => {
+      if (active) capture();
+    });
+    observer.observe(root, { attributes: true, subtree: true, childList: true });
+    const tick = () => {
+      if (!active) return;
+      capture();
+      rafId = requestAnimationFrame(tick);
+    };
+    capture();
+    rafId = requestAnimationFrame(tick);
+    window.__miyooBoardTrack = {
+      stop() {
+        active = false;
+        cancelAnimationFrame(rafId);
+        observer.disconnect();
+        capture();
+        return samples;
+      },
+    };
+  }, boardId);
+}
+
+async function stopBoardTrack(b, label) {
+  const samples = await b.evaluate(() => {
+    const out = window.__miyooBoardTrack?.stop?.() ?? [];
+    delete window.__miyooBoardTrack;
+    return out;
+  });
+  assert.ok(samples.length >= 2, `${label} 采样帧数不足: ${samples.length}`);
+  const finalPos = samples[samples.length - 1];
+  let maxFromFinal = 0;
+  let maxStep = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const dFinal = Math.hypot(samples[i].x - finalPos.x, samples[i].y - finalPos.y);
+    if (dFinal > maxFromFinal) maxFromFinal = dFinal;
+    if (i > 0) {
+      const dStep = Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+      if (dStep > maxStep) maxStep = dStep;
+    }
+  }
+  assert.ok(
+    maxFromFinal <= 2 && maxStep <= 2,
+    `${label} 出现位置跳动: samples=${samples.length}, maxFromFinal=${maxFromFinal.toFixed(2)}px, maxStep=${maxStep.toFixed(2)}px`,
+  );
+  console.log(`逐帧连续性实测 [${label}]: samples=${samples.length}, maxFromFinal=${maxFromFinal.toFixed(2)}px, maxStep=${maxStep.toFixed(2)}px`);
+  return { count: samples.length, maxFromFinal, maxStep };
+}
+
 try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     const errors = [];
@@ -161,7 +234,7 @@ try {
     await b.wait('[data-board="b1"] [data-board-resize-handle="e"]');
     await dragBy(b, '[data-board="b1"] [data-board-resize-handle="e"]', 45, 0);
     await waitFor(async () => ((await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.device?.w ?? 0) > 320, '自定义画板 8 向边缘拖动改宽并落盘');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.device?.w === 320, 'Cmd+Z 撤销自定义画板拖动缩放');
@@ -214,10 +287,10 @@ try {
     await b.key('Escape');
     await waitFor(() => b.evaluate(() => !document.querySelector('#canvas-inspector:not([inert])')), '关闭分组属性面板');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.radius === undefined, 'Cmd+Z 撤销分组圆角恢复默认 24px');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.title === '登录流程', 'Cmd+Z 撤销分组重命名');
 
@@ -254,6 +327,105 @@ try {
       await waitFor(async () => (await readJson(layoutFile)).nodes['sec-a'].x === beforeLayout.nodes['sec-a'].x, '撤销对齐拖动恢复原位');
     }
 
+    // 4c. Issue #150 逐帧无跳动验收：拖出 Section、拖入非零原点 Section（sec-empty）、⌘⇧G 解散非零原点 Section
+    {
+      // (1) 将 b1 从 sec-a 拖出至空白区域（sec-empty 正下方）
+      const outGeo = await b.evaluate(() => {
+        const titleRect = document.querySelector('[data-board="b1"] .board-title').getBoundingClientRect();
+        const b1Rect = document.querySelector('[data-board="b1"]').getBoundingClientRect();
+        const emptyRect = document.querySelector('[data-section="sec-empty"] .section-surface').getBoundingClientRect();
+        const targetCx = emptyRect.left + emptyRect.width / 2;
+        const targetCy = emptyRect.bottom + b1Rect.height * 0.75 + 24;
+        const dx = targetCx - (b1Rect.left + b1Rect.width / 2);
+        const dy = targetCy - (b1Rect.top + b1Rect.height / 2);
+        return {
+          startX: titleRect.left + titleRect.width / 2,
+          startY: titleRect.top + titleRect.height / 2,
+          dx,
+          dy,
+        };
+      });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: outGeo.startX, y: outGeo.startY, button: 'none', buttons: 0 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: outGeo.startX, y: outGeo.startY, button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 6; i++) {
+        await b.call('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: outGeo.startX + (outGeo.dx * i) / 6,
+          y: outGeo.startY + (outGeo.dy * i) / 6,
+          button: 'left',
+          buttons: 1,
+        });
+      }
+      await waitRafs(b, 3);
+      await startBoardTrack(b, 'b1');
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: outGeo.startX + outGeo.dx, y: outGeo.startY + outGeo.dy, button: 'left', buttons: 0, clickCount: 1 });
+      await waitFor(async () => !(await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.parent, 'b1 拖出 sec-a 转为未分组');
+      await waitRafs(b, 4);
+      await stopBoardTrack(b, '拖出 Section (sec-a -> 未分组)');
+
+      // (2) 将 b1 拖入非零原点 Section（sec-empty，x=1440）
+      const inGeo = await b.evaluate(() => {
+        const titleRect = document.querySelector('[data-board="b1"] .board-title').getBoundingClientRect();
+        const b1Rect = document.querySelector('[data-board="b1"]').getBoundingClientRect();
+        const emptyRect = document.querySelector('[data-section="sec-empty"] .section-surface').getBoundingClientRect();
+        const targetCx = emptyRect.left + emptyRect.width / 2;
+        const targetCy = emptyRect.top + emptyRect.height / 2;
+        const dx = targetCx - (b1Rect.left + b1Rect.width / 2);
+        const dy = targetCy - (b1Rect.top + b1Rect.height / 2);
+        return {
+          startX: titleRect.left + titleRect.width / 2,
+          startY: titleRect.top + titleRect.height / 2,
+          dx,
+          dy,
+        };
+      });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: inGeo.startX, y: inGeo.startY, button: 'none', buttons: 0 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: inGeo.startX, y: inGeo.startY, button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 6; i++) {
+        await b.call('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: inGeo.startX + (inGeo.dx * i) / 6,
+          y: inGeo.startY + (inGeo.dy * i) / 6,
+          button: 'left',
+          buttons: 1,
+        });
+      }
+      await b.wait('[data-section="sec-empty"][data-section-drop-target="true"]');
+      await waitRafs(b, 3);
+      await startBoardTrack(b, 'b1');
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: inGeo.startX + inGeo.dx, y: inGeo.startY + inGeo.dy, button: 'left', buttons: 0, clickCount: 1 });
+      await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.parent === 'sec-empty', 'b1 拖入 sec-empty 落盘');
+      await waitRafs(b, 4);
+      await stopBoardTrack(b, '拖入非零原点 Section (未分组 -> sec-empty)');
+
+      // (3) 选中非零原点 sec-empty 按 ⌘⇧G 解散，验证 b1 原地零跳动
+      await b.click(sectionTitle('sec-empty'));
+      await b.wait(sectionSel('sec-empty') + '[data-section-selected="true"]');
+      await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+      await waitRafs(b, 2);
+      await startBoardTrack(b, 'b1');
+      await b.key('g', mod | shift);
+      await waitFor(async () => {
+        const c = await readJson(canvasFile);
+        return !c.groups.some(g => g.id === 'sec-empty') && !c.scenes.find(s => s.id === 'b1')?.parent;
+      }, '⌘⇧G 解散非零原点 sec-empty 落盘');
+      await waitRafs(b, 4);
+      await stopBoardTrack(b, '⌘⇧G 解散非零原点 Section (sec-empty)');
+
+      // (4) 连续撤销 3 步恢复初始分组状态（撤销解散、撤销拖入、撤销拖出）
+      for (let step = 0; step < 3; step++) {
+        await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
+        await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+        await b.key('z', mod);
+        await waitRafs(b, 3);
+      }
+      await waitFor(async () => {
+        const c = await readJson(canvasFile);
+        return c.groups.some(g => g.id === 'sec-empty') && c.scenes.find(s => s.id === 'b1')?.parent === 'sec-a';
+      }, '撤销 3 步恢复 sec-empty 为空且 b1 回到 sec-a');
+      await b.wait(sectionSel('sec-empty') + '[data-section-empty="true"]');
+    }
+
     // 5. 选中空分组按 Delete 删除，再 Cmd+Z 恢复
     await b.click(sectionTitle('sec-empty'));
     await b.wait(sectionSel('sec-empty') + '[data-section-selected="true"]');
@@ -263,7 +435,7 @@ try {
       return !c.groups.some(g => g.id === 'sec-empty') && !l.nodes['sec-empty'];
     }, 'Delete 删除空分组');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-empty"]')), '空分组 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await b.wait('[data-section="sec-empty"]');
@@ -280,7 +452,7 @@ try {
         && c.scenes.some(s => s.id === 'b2' && !s.parent) && c.scenes.some(s => s.id === 'b-sc-1') && !l.nodes['sec-a'];
     }, 'Cmd/Ctrl+Shift+G 解散分组后保留画板并转为未分组');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '解散后外框 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => {
@@ -288,7 +460,7 @@ try {
       return c.groups.some(g => g.id === 'sec-a') && Boolean(l.nodes['sec-a']);
     }, 'Cmd+Z 撤销解散分组');
     await b.wait('[data-section="sec-a"]');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 7. 选中含画板的分组按 Delete 删除（连同画板与连线一起删除），再 Cmd+Z 恢复
     await b.click(sectionTitle('sec-a'));
@@ -302,7 +474,7 @@ try {
         && !l.nodes['sec-a'] && !l.nodes.b1 && !l.nodes.b2;
     }, 'Delete 删除含画板的分组连同画板与连线一并删除');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '删除后分组 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => {
@@ -314,7 +486,7 @@ try {
     // 8. 多选画板按 Cmd/Ctrl+Shift+G 一键打组
     await b.wait(boardTitle('b1'));
     await b.wait(boardTitle('b2'));
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)').catch(() => {});
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])').catch(() => {});
     const shiftClick = async selector => {
       const [x, y] = await b.point(selector);
       await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, modifiers: shift });
@@ -326,9 +498,13 @@ try {
     await shiftClick(boardTitle('b2'));
     await b.wait('[data-board="b2"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await waitRafs(b, 2);
+    await startBoardTrack(b, 'b2');
     await b.key('g', mod | shift);
     await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await waitRafs(b, 4);
+    await stopBoardTrack(b, '⌘⇧G 多选画板成组');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 9. 点击底部工具栏「绘制分组」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
     await b.wait('[data-testid="toolbar-create-group"]');
@@ -428,6 +604,7 @@ try {
       return labels.includes('重命名') && labels.includes('删除场景') && !labels.includes('解散分组');
     }), '左侧场景项右键菜单包含重命名与删除场景，不含解散分组');
     await b.key('Escape');
+    await waitFor(() => b.evaluate(() => !document.querySelector('[popover]:popover-open')), '左侧场景右键菜单关闭');
 
     // 11. 点击左侧「+」新建场景：自动切入新场景并激活原位改名框、不输入保持默认文案、右键删除场景切回剩余首场景
     await b.wait('[data-testid="scene-nav-add-group"][aria-label="新建场景"]');

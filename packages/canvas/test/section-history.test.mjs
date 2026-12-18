@@ -12,6 +12,7 @@ import {
 import { SECTION_PADDING, SECTION_TOP_INSET } from '../src/canvas/section-model.mjs';
 import { executePropertyCommit, executePropertyRestore } from '../src/canvas/property-history.mjs';
 import { createSceneModel } from '../src/workspace/scene-model.mjs';
+import { createDeferredRefreshController } from '../src/canvas/deferred-refresh.mjs';
 import { applyGroupOp, GROUP_OPS } from '../../server/src/edits-groups.mjs';
 
 function createHarness(initialCanvas, initialLayout = { schema: 'miyoo/0', nodes: {} }) {
@@ -497,4 +498,169 @@ test('场景内子 Section（非原点父场景）创建、解散回退父场景
   assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 500, y: 200 });
   const worldAfterOut = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
   assert.deepEqual({ x: worldAfterOut.x, y: worldAfterOut.y }, { x: 600, y: 400 });
+});
+
+test('createDeferredRefreshController 支持嵌套引用计数、单次合并刷新与抛错可靠归零恢复', async () => {
+  let flushCount = 0;
+  const controller = createDeferredRefreshController(async () => {
+    flushCount += 1;
+  });
+
+  assert.equal(controller.isDeferred(), false);
+  assert.equal(controller.getDepth(), 0);
+
+  // 嵌套事务仅在最外层结束时执行一次 flush
+  await controller.run(async () => {
+    assert.equal(controller.isDeferred(), true);
+    assert.equal(controller.getDepth(), 1);
+    controller.markDirty();
+    await controller.run(async () => {
+      assert.equal(controller.getDepth(), 2);
+      controller.markDirty();
+    });
+    assert.equal(controller.getDepth(), 1);
+    assert.equal(flushCount, 0, '内层退出时尚未归零，不应提前刷新');
+  });
+  assert.equal(controller.getDepth(), 0);
+  assert.equal(controller.isDeferred(), false);
+  assert.equal(flushCount, 1, '最外层退出时合并为单次刷新');
+
+  // 中途抛错：计数器必须归零且仍执行一次 flush 兜底同步，并继续抛出原异常
+  await assert.rejects(
+    controller.run(async () => {
+      assert.equal(controller.getDepth(), 1);
+      throw new Error('simulated layout failure');
+    }),
+    /simulated layout failure/,
+  );
+  assert.equal(controller.getDepth(), 0, '抛错后计数器必须归零');
+  assert.equal(controller.isDeferred(), false);
+  assert.equal(flushCount, 2, '抛错后仍应执行一次兜底刷新');
+
+  // 恢复后后续事务正常工作
+  await controller.run(async () => {
+    controller.markDirty();
+  });
+  assert.equal(controller.getDepth(), 0);
+  assert.equal(flushCount, 3);
+});
+
+test('双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新，拦截中间态 SSE 不出现坐标撕裂', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [
+        { id: 'sec-a', title: '分组 A', kind: 'section', nav: false },
+        { id: 'sec-b', title: '分组 B', kind: 'section', nav: false },
+      ],
+      scenes: [
+        { id: 'b1', parent: 'sec-a', source: { kind: 'placeholder' } },
+      ],
+    },
+    {
+      schema: 'miyoo/0',
+      nodes: {
+        'sec-a': { x: 100, y: 100, w: 600, h: 600 },
+        'sec-b': { x: 1200, y: 300, w: 600, h: 600 },
+        b1: { x: 100, y: 144 },
+      },
+    },
+  );
+
+  // rendered 模拟 React state，每次 flush 原子拉取最新 canvas + layout
+  let rendered = structuredClone(harness.state.data);
+  const renderedWorldHistory = [];
+  let flushCount = 0;
+  let sseIntercepted = 0;
+  let failNextLayout = false;
+
+  const controller = createDeferredRefreshController(async () => {
+    flushCount += 1;
+    rendered = structuredClone(harness.state.data);
+    const model = createSceneModel(rendered.canvas, rendered.layout, {});
+    const b1 = model.boards.get('b1');
+    renderedWorldHistory.push(b1 ? { x: b1.x, y: b1.y, parent: b1.parent ?? null } : null);
+  });
+
+  function simulateSse() {
+    if (controller.isDeferred()) {
+      sseIntercepted += 1;
+      controller.markDirty();
+      return;
+    }
+    flushCount += 1;
+    rendered = structuredClone(harness.state.data);
+  }
+
+  async function atomicPatchDocument(name, body, etag, options) {
+    if (name === 'layout' && failNextLayout) {
+      failNextLayout = false;
+      throw new Error('layout write failed');
+    }
+    const res = await harness.patchDocument(name, body, etag);
+    // 模拟服务端落盘后立刻推送 SSE
+    simulateSse();
+    if (options?.deferRefresh || controller.isDeferred()) {
+      controller.markDirty();
+    } else {
+      rendered = structuredClone(harness.state.data);
+      flushCount += 1;
+    }
+    return res;
+  }
+  atomicPatchDocument.withDeferredRefresh = fn => controller.run(fn);
+
+  // 1) 将 b1 从 sec-a 移入 sec-b（原点 1200, 300），目标世界坐标 (1320, 444)
+  const moveRes = await executeReparentScenes({
+    data: rendered,
+    patchDocument: atomicPatchDocument,
+    moves: [{ id: 'b1', parent: 'sec-b', world: { x: 1320, y: 444 } }],
+    getLayoutEtag: () => rendered.etags.layout,
+    order: 1,
+  });
+  assert.equal(moveRes.ok, true);
+  assert.equal(flushCount, 1, '双步 reparentScenes 仅应触发 1 次原子刷新');
+  assert.equal(sseIntercepted, 2, '窗口内两次 SSE 均应被暂缓拦截');
+  assert.deepEqual(renderedWorldHistory, [{ x: 1320, y: 444, parent: 'sec-b' }]);
+
+  // 2) 解散 sec-b：b1 世界坐标保持 (1320, 444) 且无中间态跳动
+  const dissolveRes = await executeDissolveGroup({
+    data: rendered,
+    patchDocument: atomicPatchDocument,
+    id: 'sec-b',
+    getLayoutEtag: () => rendered.etags.layout,
+    order: 2,
+  });
+  assert.equal(dissolveRes.ok, true);
+  assert.equal(flushCount, 2);
+  assert.deepEqual(renderedWorldHistory.at(-1), { x: 1320, y: 444, parent: null });
+
+  // 3) 撤销解散 sec-b：通过 executePropertyRestore 同样原子合并刷新
+  const undoRes = await executePropertyRestore({
+    entry: dissolveRes.entry,
+    data: rendered,
+    patchDocument: atomicPatchDocument,
+    redo: false,
+  });
+  assert.equal(undoRes.ok, true);
+  assert.equal(flushCount, 3);
+  assert.deepEqual(renderedWorldHistory.at(-1), { x: 1320, y: 444, parent: 'sec-b' });
+
+  // 4) 第二步 layout 写入失败兜底：计数器可靠归零并仍触发 flush 同步磁盘状态
+  failNextLayout = true;
+  const partialRes = await executeAddGroup({
+    data: rendered,
+    patchDocument: atomicPatchDocument,
+    group: { id: 'sec-c', title: '分组 C', kind: 'section', nav: false },
+    frame: { x: 1220, y: 344, w: 400, h: 500 },
+    sceneIds: ['b1'],
+    getLayoutEtag: () => rendered.etags.layout,
+    order: 3,
+  });
+  assert.equal(partialRes.ok, true);
+  assert.ok(partialRes.layoutWarning, '第二步失败应返回 layoutWarning');
+  assert.equal(controller.getDepth(), 0, '失败路径计数器也必须归零');
+  assert.equal(controller.isDeferred(), false);
+  assert.equal(flushCount, 4, '失败路径仍执行一次兜底刷新保持与磁盘一致');
 });

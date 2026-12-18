@@ -201,12 +201,17 @@ async function inspect(browser, { tools, project, width }, reduced) {
 
   const initialState = await browser.evaluate(() => ({
     href: location.href,
+    ua: navigator.userAgent,
     zoom: document.querySelector('.workspace-zoom')?.textContent?.trim(),
     views: Object.entries(localStorage).filter(([k]) => k.startsWith('miyoo-canvas-view:')),
   }));
   const needReloadPerPass = true;
 
   async function resetPass() {
+    if (want('错误提示')) {
+      const embeddedUa = initialState.ua.includes('Electron/') ? initialState.ua : `${initialState.ua} Electron/45.6.1`;
+      await browser.call('Network.setUserAgentOverride', { userAgent: embeddedUa });
+    }
     await rm(path.join(project, 'canvas', 'changes.json'), { force: true });
     const add = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
       source: `if (window === window.top) {

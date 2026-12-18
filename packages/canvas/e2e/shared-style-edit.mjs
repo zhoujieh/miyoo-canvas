@@ -254,7 +254,7 @@ try {
     // 2. 撤销一次全部还原
     console.log('步骤 2：撤销一次全部还原');
     const undoBtn = '[data-slot="status-right"] button[aria-label="撤销样式修改"]';
-    await b.wait(undoBtn + ':not([disabled])');
+    await b.wait(undoBtn + ':not([disabled]):not([aria-disabled="true"])');
     await b.click(undoBtn);
     await waitFor(async () => {
       const rHome1 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-c1')).borderRadius);
