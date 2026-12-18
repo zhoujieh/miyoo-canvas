@@ -4,6 +4,7 @@ import { LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
+import { isEmbeddedHostBrowser } from './host-browser.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 
 export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, globalSettings = null }) {
@@ -29,6 +30,17 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     }
   }
 
+  const showOpenExternal = isEmbeddedHostBrowser();
+  const topActionGroups = [
+    ...(showOpenExternal ? [{
+      id: 'browser', label: '系统浏览器',
+      actions: <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="在系统浏览器打开">
+        <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
+      </Tooltip>,
+    }] : []),
+    ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
+  ];
+
   return <>
     <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
       <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
@@ -39,15 +51,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
       <h1 className="workspace-title" title={title}>{title}</h1>
     </Pill>
-    <ToolCapsule className="workspace-top-actions" groups={[
-      {
-        id: 'browser', label: '系统浏览器',
-        actions: <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="在系统浏览器打开">
-          <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
-        </Tooltip>,
-      },
-      ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
-    ]} />
+    {topActionGroups.length > 0 && <ToolCapsule className="workspace-top-actions" groups={topActionGroups} />}
   </>;
 }
 

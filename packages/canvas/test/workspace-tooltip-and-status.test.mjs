@@ -33,16 +33,35 @@ test('状态栏连接状态 Pill 与图标按钮使用相同的 --field-height �
   assert.equal(iconBtn.get('block-size'), 'var(--field-height)');
 });
 
+function withEmbeddedHostWindow(fn) {
+  const hadWindow = Object.hasOwn(globalThis, 'window');
+  const prevWindow = globalThis.window;
+  const mockWin = {
+    navigator: {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Electron/45.6.1 Safari/537.36',
+    },
+  };
+  mockWin.self = mockWin;
+  mockWin.top = mockWin;
+  globalThis.window = mockWin;
+  try {
+    return fn();
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow;
+    else delete globalThis.window;
+  }
+}
+
 test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tooltip 且不保留重复原生 title', async () => {
   const { WorkspaceHeader } = await loadComponent('src/workspace/workspace-header.jsx');
-  const markup = renderToStaticMarkup(React.createElement(WorkspaceHeader, {
+  const markup = withEmbeddedHostWindow(() => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
     title: '测试场景',
     onToggleScenes: () => {},
     scenesOpen: false,
     narrow: false,
     sceneId: 'main',
     onStatus: () => {},
-  }));
+  })));
   const buttonMatch = markup.match(/<button[^>]*aria-label="在系统浏览器打开"[^>]*>/);
   assert.ok(buttonMatch, '应渲染「在系统浏览器打开」按钮');
   assert.equal(/\btitle=/.test(buttonMatch[0]), false, '使用 Tooltip 时不应再输出原生 title');
@@ -333,7 +352,7 @@ test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题�
 test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {
   const { WorkspaceHeader } = await loadComponent('src/workspace/workspace-header.jsx');
   const { GlobalSettingsMenu } = await loadComponent('src/workspace/global-settings-menu.jsx');
-  const markup = renderToStaticMarkup(React.createElement(WorkspaceHeader, {
+  const markup = withEmbeddedHostWindow(() => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
     title: '测试场景',
     onToggleScenes: () => {},
     scenesOpen: false,
@@ -347,7 +366,7 @@ test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与
         profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
       }),
     ),
-  }));
+  })));
   assert.match(markup, /class="ui-tool-capsule workspace-top-actions"[\s\S]*data-glyph="Globe"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
