@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { connect as netConnect, Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { proxyRuntime } from '../src/proxy.mjs';
 import {
   createPageTokenStore,
@@ -399,6 +400,133 @@ test('DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁�
     await tlsProxy.handle(makeReq({ boardId: 'home', url: 'https://cdn.example/a.png' }), origin, load, opts);
     assert.ok(!seenSni[0].servername, 'HTTPS IP 字面量不应设置 SNI servername');
     assert.equal(seenSni[1].servername, 'cdn.example', 'HTTPS 域名应设置 SNI servername');
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
+
+test('支持安全流式解压 gzip/x-gzip/deflate/br 外链图，防御损坏流、未知编码、XSS 伪装与 Zip Bomb (Refs #121)', async () => {
+  const gzipPng = gzipSync(PNG_1X1);
+  const deflatePng = deflateSync(PNG_1X1);
+  const brPng = brotliCompressSync(PNG_1X1);
+  const gzipSpoofHtml = gzipSync(Buffer.from('<html><script>alert(1)</script></html>'));
+  const gzipSvg = gzipSync(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+  // 超高压缩比 Zip Bomb：6 MB 全零数据经 gzip/br 压缩后仅数 KB，解压后超过默认 5 MB 上限
+  const sixMbZeros = Buffer.alloc(6 * 1024 * 1024);
+  const gzipBomb = gzipSync(sixMbZeros);
+  const brBomb = brotliCompressSync(sixMbZeros);
+  const deflateBomb = deflateSync(sixMbZeros);
+  assert.ok(gzipBomb.length < 32 * 1024, 'gzip 炸弹压缩体积应远小于 5 MB');
+  assert.ok(brBomb.length < 4 * 1024, 'br 炸弹压缩体积应远小于 5 MB');
+
+  const upstream = createServer((req, res) => {
+    if (req.url === '/gzip.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      return res.end(gzipPng);
+    }
+    if (req.url === '/x-gzip.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'x-gzip' });
+      return res.end(gzipPng);
+    }
+    if (req.url === '/deflate.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'deflate' });
+      return res.end(deflatePng);
+    }
+    if (req.url === '/br.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'br' });
+      return res.end(brPng);
+    }
+    if (req.url === '/corrupt-gzip.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      return res.end(Buffer.from('not-valid-gzip-stream'));
+    }
+    if (req.url === '/corrupt-br.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'br' });
+      return res.end(Buffer.from([0xff, 0xff, 0xff, 0xff]));
+    }
+    if (req.url === '/corrupt-deflate.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'deflate' });
+      return res.end(Buffer.from('not-valid-deflate'));
+    }
+    if (req.url === '/unknown-enc.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'zstd' });
+      return res.end(PNG_1X1);
+    }
+    if (req.url === '/stacked-enc.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip, gzip' });
+      return res.end(gzipSync(gzipPng));
+    }
+    if (req.url === '/gzip-svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Content-Encoding': 'gzip' });
+      return res.end(gzipSvg);
+    }
+    if (req.url === '/gzip-spoof.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      return res.end(gzipSpoofHtml);
+    }
+    if (req.url === '/bomb-gzip.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      return res.end(gzipBomb);
+    }
+    if (req.url === '/bomb-br.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'br' });
+      return res.end(brBomb);
+    }
+    if (req.url === '/bomb-deflate.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'deflate' });
+      return res.end(deflateBomb);
+    }
+    if (req.url === '/oversized-compressed.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      res.write(gzipPng);
+      res.write(Buffer.alloc(2048));
+      return res.end();
+    }
+    res.writeHead(404).end();
+  });
+
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const port = upstream.address().port;
+
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  const createConnection = () => netConnect(port, '127.0.0.1');
+  const load = async () => projectData;
+
+  const proxy = createSnapshotImageProxy({ timeoutMs: 2000, lookup, createConnection });
+  const call = url => proxy.handle(makeReq({ boardId: 'home', url }), origin, load, opts);
+
+  const smallLimitProxy = createSnapshotImageProxy({ maxBytes: 512, timeoutMs: 2000, lookup, createConnection });
+  const callSmall = url => smallLimitProxy.handle(makeReq({ boardId: 'home', url }), origin, load, opts);
+
+  try {
+    // 1. 合法 gzip / x-gzip / deflate / br 压缩图片正常解压并返回 200
+    for (const path of ['/gzip.png', '/x-gzip.png', '/deflate.png', '/br.png']) {
+      const res = await call(`http://cdn.example${path}`);
+      assert.equal(res.status, 200, `${path} 应正常解压返回 200`);
+      assert.equal(res.headers['Content-Type'], 'image/png');
+      assert.deepEqual(res.body, PNG_1X1, `${path} 解压内容应与原始 PNG 一致`);
+    }
+
+    // 2. 损坏压缩流与不支持/叠加编码返回 502
+    for (const path of ['/corrupt-gzip.png', '/corrupt-br.png', '/corrupt-deflate.png', '/unknown-enc.png', '/stacked-enc.png']) {
+      const res = await call(`http://cdn.example${path}`);
+      assert.equal(res.status, 502, `${path} 应返回 502`);
+    }
+
+    // 3. 压缩后的 SVG 与伪装为 PNG 的 HTML 均返回 415，XSS 防护不降级
+    assert.equal((await call('http://cdn.example/gzip-svg')).status, 415);
+    assert.equal((await call('http://cdn.example/gzip-spoof.png')).status, 415);
+
+    // 4. Zip Bomb（压缩体仅数 KB 但解压超 5 MB）立即被流式拦截返回 413
+    for (const path of ['/bomb-gzip.png', '/bomb-br.png', '/bomb-deflate.png']) {
+      const res = await call(`http://cdn.example${path}`);
+      assert.equal(res.status, 413, `${path} 应被流式拦截返回 413`);
+    }
+
+    // 5. 压缩输入流本身超出 maxBytes 同样立即拦截返回 413
+    assert.equal((await callSmall('http://cdn.example/oversized-compressed.png')).status, 413);
   } finally {
     upstream.closeAllConnections();
     await new Promise(resolve => upstream.close(resolve));

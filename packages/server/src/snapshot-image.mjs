@@ -3,9 +3,13 @@ import http from 'node:http';
 import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
 import { isIP } from 'node:net';
+import { Transform } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+const DECOMPRESS_CHUNK_SIZE = 16 * 1024;
+const SUPPORTED_ENCODINGS = new Set(['', 'identity', 'gzip', 'x-gzip', 'deflate', 'br']);
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_REDIRECTS = 3;
 const DEFAULT_MAX_CONCURRENT = 6;
@@ -458,6 +462,14 @@ async function assertBoardInProject(boardId, load) {
   }
 }
 
+function createImageDecoder(encoding) {
+  const options = { chunkSize: DECOMPRESS_CHUNK_SIZE };
+  if (encoding === 'gzip' || encoding === 'x-gzip') return createGunzip(options);
+  if (encoding === 'deflate') return createInflate(options);
+  if (encoding === 'br') return createBrotliDecompress(options);
+  return null;
+}
+
 function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
   return new Promise((resolve, reject) => {
     const transport = target.url.protocol === 'https:' ? https : http;
@@ -492,9 +504,11 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
 
     let settled = false;
     let responseReceived = false;
+    const activeStreams = [];
     const fail = error => {
       if (settled) return;
       settled = true;
+      for (const stream of activeStreams) stream.destroy();
       req.destroy();
       reject(error);
     };
@@ -519,6 +533,7 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
 
     req.on('response', res => {
       responseReceived = true;
+      activeStreams.push(res);
       const status = res.statusCode ?? 0;
       if (REDIRECT_STATUSES.has(status)) {
         const location = res.headers.location;
@@ -540,9 +555,9 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
         return;
       }
       const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
-      if (encoding && encoding !== 'identity') {
+      if (!SUPPORTED_ENCODINGS.has(encoding)) {
         cleanup();
-        fail(new SnapshotImageError(502, '不支持压缩编码的外链图片响应'));
+        fail(new SnapshotImageError(502, '不支持的压缩编码外链图片响应'));
         res.resume();
         res.destroy();
         return;
@@ -564,23 +579,49 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
         res.destroy();
         return;
       }
+      const decoder = createImageDecoder(encoding);
+      let outputStream = res;
+      res.on('error', () => {
+        cleanup();
+        fail(new SnapshotImageError(502, '读取外链图片失败'));
+      });
+      if (decoder) {
+        let compressedTotal = 0;
+        const compressedLimiter = new Transform({
+          transform(chunk, _enc, callback) {
+            compressedTotal += chunk.length;
+            if (compressedTotal > maxBytes) {
+              callback(new SnapshotImageError(413, '外链图片超过大小限制'));
+              return;
+            }
+            callback(null, chunk);
+          },
+        });
+        activeStreams.push(compressedLimiter, decoder);
+        compressedLimiter.on('error', err => {
+          cleanup();
+          fail(err instanceof SnapshotImageError ? err : new SnapshotImageError(502, '读取外链图片失败'));
+        });
+        decoder.on('error', () => {
+          cleanup();
+          fail(new SnapshotImageError(502, '外链图片解压失败'));
+        });
+        res.pipe(compressedLimiter).pipe(decoder);
+        outputStream = decoder;
+      }
       const chunks = [];
       let total = 0;
-      res.on('data', chunk => {
+      outputStream.on('data', chunk => {
+        if (settled) return;
         total += chunk.length;
         if (total > maxBytes) {
-          res.destroy();
           cleanup();
           fail(new SnapshotImageError(413, '外链图片超过大小限制'));
           return;
         }
         chunks.push(chunk);
       });
-      res.on('error', () => {
-        cleanup();
-        fail(new SnapshotImageError(502, '读取外链图片失败'));
-      });
-      res.on('end', () => {
+      outputStream.on('end', () => {
         cleanup();
         if (settled) return;
         const body = Buffer.concat(chunks, total);
