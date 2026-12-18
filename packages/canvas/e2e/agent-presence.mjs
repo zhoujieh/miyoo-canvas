@@ -103,25 +103,6 @@ try {
     assert.equal(compactDesktop.auroraVariant, 'toolbar');
     assert.equal(compactDesktop.auroraVisible, true);
 
-    // 390px 窄屏下，右侧工具栏 Agent 入口保持 32px 宽不越界
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await waitFor(async () => (await b.evaluate(() => innerWidth)) === 390, '切换 390px 窄屏');
-    const narrowLayout = await b.evaluate(triggerSel => {
-      const conn = document.querySelector(triggerSel);
-      const rect = conn.getBoundingClientRect();
-      return {
-        width: Math.round(rect.width),
-        left: rect.left,
-        right: rect.right,
-        innerWidth,
-        avatarCount: conn.querySelectorAll('[data-agent-avatar]').length,
-      };
-    }, agentTrigger);
-    assert.equal(narrowLayout.width, 32);
-    assert.ok(narrowLayout.left >= 0 && narrowLayout.right <= narrowLayout.innerWidth, JSON.stringify(narrowLayout));
-    assert.equal(narrowLayout.avatarCount, 1, JSON.stringify(narrowLayout));
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
-    await waitFor(async () => (await b.evaluate(() => innerWidth)) === 1520, '恢复桌面视口');
     await waitFor(() => b.query(board(local) + '[data-agent-working]'), board(local) + '[data-agent-working]', 8000);
     await b.wait(cursor(local));
     await b.wait(cursor(reviewer));

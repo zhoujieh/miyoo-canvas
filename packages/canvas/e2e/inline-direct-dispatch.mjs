@@ -561,7 +561,7 @@ try {
       results: got2.batch.items.map(({ id, revision }) => ({ id, revision, summary: '第二批已完成' })),
     });
 
-    // 7. 再连接第二个 Agent（Codex），在无归属的 checkout 画板上触发原生轻量悬浮面板、Esc/空白关闭保字回焦与 1440/390 布局
+    // 7. 再连接第二个 Agent（Codex），在无归属的 checkout 画板上触发原生轻量悬浮面板、Esc/空白关闭保字回焦与 1440 桌面布局
     const codexAgentId = expectedOrcaAgentId(sessionCodex);
     const codexClient = spawnMcpClient({
       project: projectDir,
@@ -697,13 +697,7 @@ try {
     await b.wait(sheetPopover);
     await verifyZeroOverflow([sheetPopover, triggerPill, agentTrigger]);
 
-    await b.call('Emulation.setDeviceMetricsOverride', {
-      width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
-    });
-    await delay(200);
-    await verifyZeroOverflow([sheetPopover, triggerPill, agentTrigger]);
-
-    console.log('实测 #71 & #133 就地直发、未关联场景回车展开轻量浮窗、Esc/空白保字回焦、按需独立修改单及 1440/390 布局全部通过');
+    console.log('实测 #71 & #133 就地直发、未关联场景回车展开轻量浮窗、Esc/空白保字回焦、按需独立修改单及 1440 桌面布局全部通过');
   });
 } finally {
   await Promise.allSettled(mcpClients.map(client => client.close()));

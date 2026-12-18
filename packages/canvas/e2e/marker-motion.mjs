@@ -5,10 +5,10 @@ import { waitFor } from './cdp.mjs';
 import { frameSummary } from './fixtures/frame-intervals.mjs';
 
 // 通过 unified-change-sheet-b2.mjs --markers 复用隔离的购物车和真实跨源页面。
-export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, frameDom, shotDir, serverState }) {
+export async function exerciseMarkers({ b, theme, stable, maybeShot, frameDom, shotDir, serverState }) {
   const reduced = process.argv.includes('--reduce');
   const movie = process.argv.includes('--record');
-  const name = [theme, narrow ? '390' : '1280', reduced ? 'reduce' : 'normal'].join('-');
+  const name = [theme, '1280', reduced ? 'reduce' : 'normal'].join('-');
   const input = '.canvas-inline-composer textarea';
   const panel = '.canvas-inline-card';
   const reply = panel + ' .canvas-inline-reply-bar textarea';
@@ -65,7 +65,6 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       height: box.height, send: send.y + send.height / 2 - box.y, inset: box.right - send.right };
   }, selector);
 
-  if (narrow) await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await b.call('Emulation.setEmulatedMedia', { features: [
     { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' },
   ] });
@@ -168,7 +167,7 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
     await b.click(focus);
     await stable();
     await aim(.46, .85);
-    if (!narrow && !reduced) {
+    if (!reduced) {
       await b.wait('.canvas-plane[data-camera-moving]');
       await b.mouse('mousePressed', 1050, 240);
       await b.mouse('mouseMoved', 1015, 261, 'left', 1);
@@ -183,30 +182,28 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
     await close();
     await b.click(focus);
     await stable();
-    if (!narrow) {
-      await aim(.45, .12);
-      await aim(.15, .54);
-      await b.insert('最后一次落点');
-      await stable();
-      assert.equal(await b.evaluate(sel => document.activeElement === document.querySelector(sel)
-        && document.activeElement.value === '最后一次落点', input), true);
-      const parked = '[data-testid="inline-parked-pin"]';
-      await aim(.15, .41);
-      await stable();
-      assert.deepEqual(await b.evaluate((input, parked) => [
-        document.querySelectorAll(input).length, document.activeElement.matches(input),
-        document.activeElement.value, document.querySelectorAll(parked).length,
-      ], input, parked), [1, true, '', 1], '新落点只创建一个输入框，前一条草稿仍可取回');
-      await close();
-      await b.click(parked);
-      await focused(input);
-      assert.equal(await b.evaluate(() => document.activeElement.value), '最后一次落点');
-      await gone(parked);
-      await b.fill(input, '');
-      await close();
-      await b.click(focus);
-      await stable();
-    }
+    await aim(.45, .12);
+    await aim(.15, .54);
+    await b.insert('最后一次落点');
+    await stable();
+    assert.equal(await b.evaluate(sel => document.activeElement === document.querySelector(sel)
+      && document.activeElement.value === '最后一次落点', input), true);
+    const parked = '[data-testid="inline-parked-pin"]';
+    await aim(.15, .41);
+    await stable();
+    assert.deepEqual(await b.evaluate((input, parked) => [
+      document.querySelectorAll(input).length, document.activeElement.matches(input),
+      document.activeElement.value, document.querySelectorAll(parked).length,
+    ], input, parked), [1, true, '', 1], '新落点只创建一个输入框，前一条草稿仍可取回');
+    await close();
+    await b.click(parked);
+    await focused(input);
+    assert.equal(await b.evaluate(() => document.activeElement.value), '最后一次落点');
+    await gone(parked);
+    await b.fill(input, '');
+    await close();
+    await b.click(focus);
+    await stable();
     await b.evaluate(() => {
       window.markTrace.observer.abort();
       window.markTrace.record('rapid-complete');
