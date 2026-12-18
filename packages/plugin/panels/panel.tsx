@@ -9,6 +9,7 @@ import {
   Collapsible,
   Heading,
   Image,
+  Input,
   Markdown,
   plugin,
   read,
@@ -94,6 +95,19 @@ const loadingAtom = atom<boolean>(true);
 const busyAtom = atom<boolean>(false);
 const errorAtom = atom<string | null>(null);
 const localReceiptAtom = atom<UpdateReceipt | null>(null);
+const copiedAtom = atom<boolean>(false);
+
+export const CONNECT_AI_PROMPT =
+  '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
+
+let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCopiedTimer() {
+  if (copiedResetTimer !== null) {
+    clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
+}
 
 async function refreshState() {
   const next = (await plugin.request('miyoo.getState')) as PanelState;
@@ -117,6 +131,7 @@ export function setup(ctx: PanelContext) {
     }
   });
   ctx.subscriptions.push(sub);
+  ctx.subscriptions.push({ dispose: clearCopiedTimer });
 
   void refreshState()
     .catch((err) => {
@@ -146,6 +161,36 @@ async function handleOpenCanvas(requestName: 'miyoo.openOrcaTab' | 'miyoo.openSy
     throw new Error(res?.error || '打开画布失败，请检查本地画布服务状态后重试。');
   }
   await refreshState().catch(() => null);
+}
+
+async function copyPromptToClipboard(text: string) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to worker clipboard helper when browser clipboard is unavailable
+    }
+  }
+  const res = (await plugin.request('miyoo.copyText', { text })) as OpenActionResult | null;
+  if (!res || res.ok === false) {
+    throw new Error(res?.error || '复制失败，请手动复制上方提示词。');
+  }
+}
+
+async function handleCopyPrompt() {
+  set(errorAtom, null);
+  try {
+    await copyPromptToClipboard(CONNECT_AI_PROMPT);
+    set(copiedAtom, true);
+    clearCopiedTimer();
+    copiedResetTimer = setTimeout(() => {
+      copiedResetTimer = null;
+      set(copiedAtom, false);
+    }, 2000);
+  } catch (err) {
+    set(errorAtom, err instanceof Error ? err.message : String(err));
+  }
 }
 
 function formatBulletMarkdown(items: string[]) {
@@ -190,6 +235,7 @@ export default function MiyooStatusPanel() {
   const busy = read(busyAtom);
   const actionError = read(errorAtom);
   const localReceipt = read(localReceiptAtom);
+  const copied = read(copiedAtom);
 
   if (loading && !state) {
     return (
@@ -409,6 +455,32 @@ export default function MiyooStatusPanel() {
               {remote?.checking ? '检查中…' : '检查更新'}
             </Button>
           </Row>
+        </Stack>
+      </Card>
+
+      <Card title="连接 AI 到画板">
+        <Stack gap="xs">
+          <Text size="xs" muted>复制下方提示词，新开会话发给 AI：</Text>
+          <Box direction="row" gap="xs" align="center">
+            <Box grow minWidth={0}>
+              <Input
+                label="连接 AI 提示词"
+                labelHidden
+                value={CONNECT_AI_PROMPT}
+              />
+            </Box>
+            <Box shrink={false}>
+              <Button
+                variant={copied ? 'solid' : 'outline'}
+                tone={copied ? 'success' : 'neutral'}
+                size="sm"
+                icon={copied ? 'check' : 'copy'}
+                onPress={() => void handleCopyPrompt()}
+              >
+                {copied ? '已复制' : '复制'}
+              </Button>
+            </Box>
+          </Box>
         </Stack>
       </Card>
 
