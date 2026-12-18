@@ -20,6 +20,7 @@ import {
 import { boardTools, handleBoardTool } from './tools/boards.mjs';
 import { linkTools, handleLinkTool } from './tools/links.mjs';
 import { changeTools, handleChangeTool } from './tools/changes.mjs';
+import { serviceTools, handleServiceTool } from './tools/services.mjs';
 import {
   DEFAULT_DEV_PORT,
   handleStatusTool,
@@ -35,12 +36,14 @@ const toolRegistry = new Map([
   ...boardTools.map(spec => [spec.name, { spec, handle: handleBoardTool }]),
   ...linkTools.map(spec => [spec.name, { spec, handle: handleLinkTool }]),
   ...changeTools.map(spec => [spec.name, { spec, handle: handleChangeTool }]),
+  ...serviceTools.map(spec => [spec.name, { spec, handle: handleServiceTool }]),
 ]);
 
 const TOOL_ORDER = [
   'miyoo_guide',
   'miyoo_init_project',
   'miyoo_status',
+  'miyoo_configure_service',
   'miyoo_get_state',
   'miyoo_upsert_board',
   'miyoo_upsert_link',
