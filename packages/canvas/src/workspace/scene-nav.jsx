@@ -19,7 +19,7 @@ export function useSceneOrder(scope, storage) {
   };
 }
 
-function SceneEntry({
+export function SceneEntry({
   scene,
   selected,
   editing,
@@ -38,13 +38,21 @@ function SceneEntry({
   });
   const label = scene.title;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
-  const [draft, setDraft] = useState(label);
+  const [pendingTitle, setPendingTitle] = useState(null);
+  const displayLabel = pendingTitle && pendingTitle.base === label ? pendingTitle.value : label;
+  const [draft, setDraft] = useState(displayLabel);
   const inputRef = useRef(null);
   const finishedRef = useRef(false);
 
   useEffect(() => {
+    if (pendingTitle && pendingTitle.base !== label) {
+      setPendingTitle(null);
+    }
+  }, [label, pendingTitle]);
+
+  useEffect(() => {
     if (!editing) return;
-    setDraft(label);
+    setDraft(displayLabel);
     finishedRef.current = false;
     const focusInput = () => {
       const node = inputRef.current;
@@ -56,20 +64,33 @@ function SceneEntry({
     focusInput();
     const raf = requestAnimationFrame(focusInput);
     return () => cancelAnimationFrame(raf);
-  }, [editing, label]);
+  }, [editing, displayLabel]);
 
   function finish(cancelled = false) {
     if (finishedRef.current) return;
     finishedRef.current = true;
     onEndEdit?.();
     if (cancelled) {
-      setDraft(label);
+      setDraft(displayLabel);
       return;
     }
-    const resolved = resolveInlineRename(draft, label);
+    const resolved = resolveInlineRename(draft, displayLabel);
     setDraft(resolved.value);
     if (resolved.commit) {
-      void onRenameGroup?.(scene.id, resolved.value);
+      const nextPending = { base: label, value: resolved.value };
+      setPendingTitle(nextPending);
+      const rollback = () => {
+        setPendingTitle(current => (current === nextPending ? null : current));
+      };
+      try {
+        Promise.resolve(onRenameGroup?.(scene.id, resolved.value))
+          .then(result => {
+            if (result?.ok === false) rollback();
+          })
+          .catch(rollback);
+      } catch {
+        rollback();
+      }
     }
   }
 
@@ -109,9 +130,9 @@ function SceneEntry({
   ) : (
     <ListRow
       className="scene-nav-item"
-      text={label}
+      text={displayLabel}
       selected={selected}
-      tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
+      tooltip={canSort ? displayLabel + ' · Alt+↑ / Alt+↓ 排序' : displayLabel}
       icon={iconNode}
       aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       onClick={() => onSwitch(scene)}
@@ -139,7 +160,7 @@ function SceneEntry({
       {...(editing ? {} : listeners)}
     >
       {menuItems.length > 0 ? (
-        <ContextMenu label={`分组 ${label} 操作`} menuWidth={160} size="sm" items={menuItems}>
+        <ContextMenu label={`分组 ${displayLabel} 操作`} menuWidth={160} size="sm" items={menuItems}>
           {rowContent}
         </ContextMenu>
       ) : rowContent}

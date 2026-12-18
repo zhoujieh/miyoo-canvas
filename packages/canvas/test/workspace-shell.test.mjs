@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadBundledModule } from './esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
@@ -226,4 +226,198 @@ test('外部布局提示条「一键还原」使用 primary 纯图标按钮并�
   );
   assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
   assert.ok(sceneNavSource.includes("label: '删除场景'"));
+});
+
+test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端更新后无缝切换，失败或抛错时回退原标题', async () => {
+  const hookStore = { states: [], refs: [], effects: [], idx: 0 };
+  const resetHookCursor = () => { hookStore.idx = 0; };
+  const flushEffects = () => {
+    for (const effect of hookStore.effects.splice(0)) effect();
+  };
+  globalThis.__sceneNavTestReact = {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children } };
+    },
+    Fragment: Symbol.for('react.fragment'),
+    useState(init) {
+      const i = hookStore.idx++;
+      if (!(i in hookStore.states)) {
+        hookStore.states[i] = typeof init === 'function' ? init() : init;
+      }
+      const setState = next => {
+        hookStore.states[i] = typeof next === 'function' ? next(hookStore.states[i]) : next;
+      };
+      return [hookStore.states[i], setState];
+    },
+    useRef(init) {
+      const i = hookStore.idx++;
+      if (!(i in hookStore.refs)) hookStore.refs[i] = { current: init };
+      return hookStore.refs[i];
+    },
+    useEffect(fn, deps) {
+      const i = hookStore.idx++;
+      const prev = hookStore.states[i];
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((d, k) => !Object.is(d, prev[k]));
+      if (changed) {
+        hookStore.states[i] = deps;
+        hookStore.effects.push(fn);
+      }
+    },
+    useId() {
+      return 'test-id';
+    },
+  };
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const built = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: ['src/workspace/scene-nav.jsx'],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      loader: { '.jsx': 'jsx', '.css': 'empty' },
+      plugins: [{
+        name: 'scene-nav-unit-harness',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock' }));
+          plugin.onLoad({ filter: /^mock-react$/, namespace: 'mock' }, () => ({
+            contents: `
+              const R = globalThis.__sceneNavTestReact;
+              export default R;
+              export const createElement = R.createElement;
+              export const Fragment = R.Fragment;
+              export const useState = R.useState;
+              export const useRef = R.useRef;
+              export const useEffect = R.useEffect;
+              export const useId = R.useId;
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^@dnd-kit\/(core|sortable)$/ }, args => ({ path: args.path, namespace: 'mock-dnd' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-dnd' }, () => ({
+            contents: `
+              export const DndContext = ({ children }) => children;
+              export const MouseSensor = {};
+              export const TouchSensor = {};
+              export const pointerWithin = () => [];
+              export const useSensor = () => ({});
+              export const useSensors = () => [];
+              export const SortableContext = ({ children }) => children;
+              export const verticalListSortingStrategy = {};
+              export const useSortable = () => ({ isDragging: false, setNodeRef: () => {}, listeners: {}, transform: null, transition: undefined });
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^\.\.\/ui(\/.*)?$/ }, args => ({ path: args.path, namespace: 'mock-ui' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
+            contents: `
+              export const Glyph = () => null;
+              export const ListRow = props => ({ type: 'ListRow', props });
+              export const SectionHeader = props => ({ type: 'SectionHeader', props });
+              export const ContextMenu = props => ({ type: 'ContextMenu', props });
+              export const Collapse = props => ({ type: 'Collapse', props });
+              export const sortablePosition = () => ({});
+              export const usePanelState = (_k, init) => [init, () => {}];
+            `,
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+
+    const { SceneEntry } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const findNode = (node, pred) => {
+      if (!node || typeof node !== 'object') return null;
+      if (pred(node)) return node;
+      const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+      for (const child of children) {
+        const hit = findNode(child, pred);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    let editing = true;
+    let sceneTitle = '新场景';
+    let deferred = null;
+    const renameCalls = [];
+    const render = () => {
+      resetHookCursor();
+      const tree = SceneEntry({
+        scene: { id: 'scene-1', title: sceneTitle, group: 'free' },
+        selected: true,
+        editing,
+        canSort: false,
+        onStartEdit: () => { editing = true; },
+        onEndEdit: () => { editing = false; },
+        onSwitch: () => {},
+        onRenameGroup: (id, title) => {
+          renameCalls.push([id, title]);
+          return new Promise((resolve, reject) => { deferred = { resolve, reject }; });
+        },
+      });
+      flushEffects();
+      return tree;
+    };
+
+    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题
+    let tree = render();
+    const input1 = findNode(tree, n => n.type === 'input');
+    assert.ok(input1);
+    input1.props.onChange({ target: { value: '首页流程' } });
+    tree = render();
+    const input1Updated = findNode(tree, n => n.type === 'input');
+    input1Updated.props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(editing, false);
+    assert.deepEqual(renameCalls, [['scene-1', '首页流程']]);
+
+    tree = render();
+    const rowOptimistic = findNode(tree, n => n.type?.name === 'ListRow');
+    assert.equal(rowOptimistic.props.text, '首页流程', '提交后应立即展示新标题，不闪回旧标题');
+
+    // 2) onRenameGroup 返回 { ok: false } 时自动清除乐观态并回退原标题
+    deferred.resolve({ ok: false });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '保存失败应回退原标题');
+
+    // 3) onRenameGroup 抛错时同样自动回退原标题
+    editing = true;
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onChange({ target: { value: '异常回退标题' } });
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '异常回退标题');
+    deferred.reject(new Error('network error'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '请求抛错应回退原标题');
+
+    // 4) 服务端落盘更新 scene.title 后无缝切换真实值，且不残留旧乐观态
+    editing = true;
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onChange({ target: { value: '最终标题' } });
+    tree = render();
+    findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    deferred.resolve({ ok: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    sceneTitle = '最终标题';
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    sceneTitle = '新场景';
+    tree = render();
+    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '真实标题更新后应清理旧乐观态');
+  } finally {
+    delete globalThis.__sceneNavTestReact;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
 });

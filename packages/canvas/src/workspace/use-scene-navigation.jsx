@@ -107,6 +107,7 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
   const renameScene = async (id, title) => {
     const res = await history.updateGroup(id, { title });
     if (res && !res.ok) history.report(res);
+    return res;
   };
 
   const deleteScene = async id => {
