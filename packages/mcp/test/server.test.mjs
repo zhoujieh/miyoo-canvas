@@ -887,6 +887,9 @@ test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t 
   assert.ok(!guideFromDisk.includes('不支持切换方向'), 'guide.md 不应再写 Duo 不支持切换方向');
   assert.ok(guideFromDisk.includes('`iphone-duo-unfolded` 默认 `landscape`'), 'guide.md 应写明 iphone-duo-unfolded 默认横屏例外');
   assert.ok(guideFromDisk.includes('同一 Section / 同一场景内建连线'), 'guide.md 应写明仅在同一 Section / 同一场景内建连线');
+  assert.ok(guideFromDisk.includes('3 级按需识别与启用指引'), 'guide.md 应包含设计系统 3 级按需识别与启用指引');
+  assert.ok(guideFromDisk.includes('@zhoujieh/miyoo-design'), 'guide.md 应指引按需使用 @zhoujieh/miyoo-design');
+  assert.ok(guideFromDisk.includes('--zh --dense --json'), 'guide.md 应说明项目内 CLI 支持 --zh --dense --json');
   for (const icon of iconNames) {
     assert.ok(guideFromDisk.includes(`\`${icon}\``), `guide.md 缺少 tabBar 图标 ${icon}`);
   }

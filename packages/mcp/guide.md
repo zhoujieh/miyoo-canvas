@@ -158,3 +158,15 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 1. **读取最新批次**：收到宿主唤醒通知后，先调用 `miyoo_get_changes` 获取指定 `batchId`（或当前会话自动定位的活动批次）的最新 `items` 与 `payloadHash`。因用户在接单前可能继续直发或撤回条目，**一律以 `miyoo_get_changes` 和 `miyoo_ack_changes` 返回的 `items` 为准**，勿依赖唤醒文案猜想条目数量。若返回条目带有 `sharedGuidance`（共享样式修改），请按其指引修改共享源头（组件、样式类或设计变量，勿在元素上硬写）；若 `note` 明确要求只改这一个，以 `note` 为准。
 2. **携带 `payloadHash` 确认接单**：调用 `miyoo_ack_changes({ batchId, payloadHash })` 确认接单（同时自动亮起协作光标并定位到第 1 条待处理画板/元素）。若期间批次发生合并或撤回改写，工具将返回 `409 BATCH_PAYLOAD_CHANGED` 并附带最新 `items` 与 `payloadHash`（批次状态保持不变）；此时请先调用 `miyoo_get_changes` 重读最新内容后再重新接单。
 3. **逐项改完回执与接力下一批**：完成修改后，调用 `miyoo_report_changes` 按批次中各条目的 `id` 与 `revision` 上报改完（最高推进至待验证 `done`，不可自行标为 `verified`）。每回执一项，光标与元素流光会自动平滑切换到同批次下一条未完成条目，整批完成后自然淡出；`miyoo_get_changes` 等只读查询不会触发光标。若返回结果包含 `nextBatchIds`（或 `pendingBatchCount > 0`），说明已有后续排队批次，请继续调用 `miyoo_get_changes` 领取下一批处理。
+
+## 11. 业务项目设计系统 3 级按需识别与启用指引
+
+在业务项目中搭建或改造页面时，先识别项目当前的设计系统状态，再按以下 3 级策略执行（禁止一刀切注入外部组件库）：
+
+1. **存量项目（已有自有组件库或自定义规范）**：检测到项目已安装自有 UI 组件库依赖（如 Ant Design、MUI、shadcn/ui、Element Plus、Arco 等）或存在自定义 `DESIGN.md` / 工程设计规范时，**严格沿用原项目技术栈与组件体系，不注入 `@zhoujieh/miyoo-design` 或 `@astryxdesign/*`**。
+2. **已接入 `miyoo-design` 的项目**：检测到项目依赖 `@zhoujieh/miyoo-design`（如官方演示项目或配置了自定义项目主题包的新项目）时，**先调用项目内 Astryx CLI 检索基础与扩展组件、页面模板及项目主题再写代码**，勿凭记忆猜测组件 API（支持 `--zh --dense --json`）：
+   - 检索组件与文档：`npx astryx search <关键词> --json`、`npx astryx component <组件名> --zh --dense`、`npx astryx docs miyoo-adoption`；
+   - 检索模板与主题：`npx astryx template list --json`、`npx astryx theme list --json`。
+3. **空白新项目（未指定组件库）**：当用户从零搭建页面且未指定技术栈/组件库时，默认引导按需安装**固定精确版本**的 Astryx 底座（`0.7.28`）与开源 `@zhoujieh/miyoo-design`（通过公开 GitHub Release `.tgz` 分发，可选用内置 `miyoo` / `studio` 主题或基于 `defineTheme()` 新建项目主题包）：
+   - 锁版安装依赖：`@astryxdesign/core@0.7.28`、`@astryxdesign/theme-neutral@0.7.28`、`https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.1.1/zhoujieh-miyoo-design-0.1.1.tgz` 及开发依赖 `@astryxdesign/cli@0.7.28`（不留 `^`/`~` 浮动前缀，并在 `astryx.config.mjs` 注册 `integrations: ['@zhoujieh/miyoo-design']`）；
+   - 同时为项目生成一份轻量 `DESIGN.md` 红线页（记录所选主题/主色、字阶与圆角规则、组件边界），后续页面开发与修改单均以该 `DESIGN.md` 与 CLI 检索结果为准。
