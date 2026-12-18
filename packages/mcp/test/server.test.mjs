@@ -131,6 +131,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_guide',
     'miyoo_init_project',
     'miyoo_status',
+    'miyoo_configure_service',
     'miyoo_get_state',
     'miyoo_upsert_board',
     'miyoo_upsert_link',
@@ -142,6 +143,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_get_changes',
     'miyoo_ack_changes',
     'miyoo_report_changes',
+    'miyoo_report_feedback',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
