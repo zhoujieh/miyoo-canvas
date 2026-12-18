@@ -1,6 +1,6 @@
 import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
+import { Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, Switch, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
@@ -10,7 +10,7 @@ import { preferencesStore } from './preferences.mjs';
 const noopSubscribe = () => () => {};
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
 const getServerThemeSnapshot = () => defaultThemeSnapshot;
-const defaultPreferencesSnapshot = { fontSize: 'standard' };
+const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: false };
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
@@ -56,7 +56,22 @@ export function useGlobalSettingsSections() {
         </SegmentedControl>
       </FormField>,
     },
-  ], [fontSizeControlId, preferences.fontSize, themeControlId, themeIconName, themePreference]);
+    {
+      id: 'hide-device-notch',
+      label: '隐藏设备刘海',
+      icon: <Glyph name="RectangleVertical" size={14} />,
+      content: <Switch
+        size="sm"
+        label="隐藏设备刘海"
+        labelPosition="start"
+        labelSpacing="spread"
+        width="100%"
+        data-testid="global-settings-hide-device-notch"
+        value={Boolean(preferences.hideDeviceNotch)}
+        onChange={value => preferencesStore?.setHideDeviceNotch(value)}
+      />,
+    },
+  ], [fontSizeControlId, preferences.fontSize, preferences.hideDeviceNotch, themeControlId, themeIconName, themePreference]);
 }
 
 /**

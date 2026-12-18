@@ -30,6 +30,7 @@ export { Slider } from '@astryxdesign/core/Slider';
 export { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 export { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+export { Switch } from '@astryxdesign/core/Switch';
 export { Markdown } from '@astryxdesign/core/Markdown';
 export { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 export { Table } from '@astryxdesign/core/Table';
