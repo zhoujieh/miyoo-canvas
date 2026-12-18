@@ -62,3 +62,14 @@ test('已固定时：切换画板保持打开，点空白暂时隐藏，下次�
   state = togglePinInspectorState(state);
   assert.equal(state.pinned, false);
 });
+
+test('双击标题传入 keepOpen 时：面板已打开保持打开，不因 toggle 误关', () => {
+  let state = inspectBoardInspectorState(
+    { pinned: false, open: false, showingBoard: false },
+    { id: 'b1', prevSelected: 'b1', keepOpen: true },
+  );
+  assert.deepEqual(state, { pinned: false, open: true, showingBoard: true });
+
+  state = inspectBoardInspectorState(state, { id: 'b1', prevSelected: 'b1', keepOpen: true });
+  assert.deepEqual(state, { pinned: false, open: true, showingBoard: true });
+});

@@ -255,7 +255,13 @@
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
 - `packages/canvas/src/canvas/free-elements-model.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
+- `packages/canvas/src/canvas/section-history.mjs`
+- `packages/canvas/src/canvas/section-model.mjs`
+- `packages/canvas/src/canvas/section-node.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
+- `packages/canvas/src/canvas/use-sections.jsx`
+- `packages/canvas/src/board/group-properties.jsx`
+- `packages/canvas/src/workspace/workspace-inspector.jsx`
 - `packages/server/src/bridge/anchors.js`
 - `packages/server/src/bridge/index.js`
 - `packages/server/src/bridge/measure.js`
