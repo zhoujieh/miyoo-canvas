@@ -155,9 +155,6 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button, .agent-hover-popover-row, .agent-send-picker-item) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.ui-button:active, .ui-icon-button:active {
-  background-color: color-mix(in srgb, var(--colors-primary) 15%, var(--colors-surface-sunken));
-}
 .review-row-actions, .review-row-meta, .review-row-meta-hidden,
 .change-sheet-row-hover-actions, .change-sheet-row-status, .comment-entry-actions--hover {
   transition: opacity var(--motion-fast) var(--ease-out);

@@ -316,6 +316,11 @@
   --color-background-surface: var(--colors-surface);
   --color-background-card: var(--colors-surface);
   --color-background-muted: var(--fill-control);
+  --color-accent: var(--colors-primary);
+  --color-on-accent: var(--colors-on-primary);
+  --color-neutral: var(--fill-control);
+  --color-error: var(--colors-danger);
+  --color-on-error: var(--colors-text);
   --color-text-primary: var(--colors-text);
   --color-text-secondary: var(--colors-text-secondary);
   --color-text-info: var(--colors-text-secondary);
@@ -328,6 +333,9 @@
   --font-size-base: calc(13px * var(--ui-font-scale, 1));
   color: var(--colors-text);
   font: var(--typography-body);
+}
+:root[data-theme="dark"] :where(.workspace, dialog, [popover], .canvas-inline-stage) {
+  --color-on-error: var(--colors-on-primary);
 }
 :where(.workspace button, .workspace input, .workspace textarea, .workspace select, dialog button, dialog input, [popover] button) {
   color: inherit;
@@ -342,12 +350,76 @@
   min-block-size: var(--field-height);
   block-size: var(--field-height);
   color: var(--colors-text-secondary);
+  background-image: none;
 }
 .ui-button { padding-inline: var(--spacing-md); }
 .ui-icon-button { inline-size: var(--field-height); min-inline-size: var(--field-height); padding: 0; }
 :is(.ui-button, .ui-icon-button)[data-variant="primary"] {
   background-color: var(--colors-primary);
   color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-primary) 88%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-primary) 78%, var(--colors-on-primary));
+  background-image: none;
+  color: var(--colors-on-primary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"] {
+  background-color: var(--fill-control);
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 8%);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--fill-control), var(--colors-text) 14%);
+  background-image: none;
+  color: var(--colors-text);
+}
+.ui-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text);
+}
+.ui-icon-button[data-variant="ghost"] {
+  background-color: transparent;
+  color: var(--colors-text-secondary);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: var(--fill-selected);
+  background-image: none;
+  color: var(--colors-text);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"] {
+  background-color: var(--colors-danger);
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-danger) 88%, var(--colors-black));
+  background-image: none;
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in srgb, var(--colors-danger) 78%, var(--colors-black));
+  background-image: none;
+  color: var(--color-on-error);
+}
+:is(.ui-button, .ui-icon-button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:focus-visible {
+  outline-color: var(--colors-danger);
 }
 .ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"]),
 .ui-icon-button[aria-pressed]:not([aria-pressed="true"]) {
@@ -360,7 +432,6 @@
   background-color: var(--fill-selected);
   color: var(--colors-text);
 }
-.ui-button[data-variant="secondary"] { background-color: var(--fill-control); }
 .ui-board-properties .ui-board-orientation-btn {
   flex: none;
   inline-size: var(--field-height);
@@ -382,9 +453,16 @@
   color: var(--colors-text-disabled);
   cursor: not-allowed;
 }
-:is(.ui-button, .ui-icon-button):not([data-variant="ghost"], :disabled, [aria-disabled="true"]):hover { background-color: var(--fill-hover); }
 :is(.ui-button, .ui-icon-button):not([data-variant="ghost"]):is(:disabled, [aria-disabled="true"]) {
   background-color: var(--fill-hover);
+  background-image: none;
+  color: var(--colors-text-disabled);
+  opacity: 1;
+  cursor: not-allowed;
+}
+:is(.ui-button, .ui-icon-button)[data-variant="ghost"]:is(:disabled, [aria-disabled="true"]) {
+  background-color: transparent;
+  background-image: none;
   color: var(--colors-text-disabled);
   opacity: 1;
   cursor: not-allowed;
@@ -846,10 +924,6 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
 .canvas-inline-stage, .canvas-inline-stage textarea { color: var(--colors-text); }
 .canvas-inline-stage .astryx-text-area { border-radius: var(--rounded-md); }
 .canvas-inline-stage .canvas-comment-input textarea { padding-inline-end: var(--spacing-xs); }
-.change-sheet-popover .ui-button[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--colors-primary) 94%, var(--colors-on-primary));
-  color: var(--colors-on-primary);
-}
 .ui-button.ui-verify-button {
   min-block-size: var(--grid-action);
   block-size: var(--grid-action);
