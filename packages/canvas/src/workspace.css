@@ -998,3 +998,154 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   background-color: var(--fill-control);
 }
 .canvas-free-text-toolbar .canvas-free-text-size input { text-align: center; font: var(--typography-label); }
+
+/* Figma 风格 Section 分组容器（圆角与阴影归 ui/shell.css，过渡归 ui/motion/motion.css） */
+.canvas-section {
+  position: relative;
+  pointer-events: none;
+  box-sizing: border-box;
+  user-select: none;
+}
+.section-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  background-color: color-mix(in srgb, var(--colors-text) 3%, transparent);
+  border: var(--board-outline-idle, 1px) solid color-mix(in srgb, var(--colors-border-strong) 80%, transparent);
+}
+.canvas-section[data-section-empty="true"] .section-surface {
+  pointer-events: auto;
+  cursor: grab;
+  background-color: color-mix(in srgb, var(--colors-text) 1.5%, transparent);
+  border-style: dashed;
+  border-color: var(--colors-border-strong);
+}
+.canvas-section[data-section-selected="true"] .section-surface {
+  border-width: var(--board-outline-width, 1.5px);
+  border-style: solid;
+  border-color: var(--canvas-highlight);
+}
+.canvas-section[data-section-drop-target="true"] .section-surface {
+  border-width: var(--board-outline-width, 1.5px);
+  border-style: solid;
+  border-color: var(--colors-review);
+  background-color: color-mix(in srgb, var(--colors-review) 6%, transparent);
+}
+.section-heading {
+  position: absolute;
+  inset: auto auto 100% 0;
+  zoom: calc(var(--board-title-scale, 1) / var(--miyoo-camera-zoom, 1));
+  padding-block-end: var(--spacing-sm);
+  pointer-events: none;
+}
+.section-title-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  max-inline-size: 320px;
+  min-block-size: var(--field-height);
+  padding-inline: var(--spacing-sm) var(--spacing-xs);
+  pointer-events: auto;
+  background-color: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-canvas));
+  border: 1px solid var(--colors-border);
+  color: var(--colors-text);
+}
+.section-title-capsule:hover {
+  border-color: var(--colors-border-strong);
+}
+.section-title-capsule[data-selected="true"] {
+  border-color: var(--canvas-highlight);
+  background-color: color-mix(in srgb, var(--canvas-highlight) 10%, var(--colors-surface));
+}
+.section-title-btn {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--typography-title);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.canvas-section[data-section-moving="true"] :is(.section-title-btn, .section-surface, [data-section-move-handle]) {
+  cursor: grabbing;
+}
+.section-title-label {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.section-title-info {
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.section-title-capsule:hover .section-title-info,
+.canvas-section[data-section-selected="true"] .section-title-info,
+.section-title-info:is(:focus-visible, [aria-pressed="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.section-move-border {
+  --section-grip: calc(8px / var(--miyoo-camera-zoom, 1));
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.section-move-border i {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.section-move-border :is([data-section-move-handle="top"], [data-section-move-handle="bottom"]) {
+  inset-inline: 0;
+  block-size: var(--section-grip);
+}
+.section-move-border :is([data-section-move-handle="left"], [data-section-move-handle="right"]) {
+  inset-block: 0;
+  inline-size: var(--section-grip);
+}
+.section-move-border [data-section-move-handle="top"] { top: calc(var(--section-grip) / -2); }
+.section-move-border [data-section-move-handle="bottom"] { bottom: calc(var(--section-grip) / -2); }
+.section-move-border [data-section-move-handle="left"] { left: calc(var(--section-grip) / -2); }
+.section-move-border [data-section-move-handle="right"] { right: calc(var(--section-grip) / -2); }
+.section-resize-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.section-resize-handle {
+  position: absolute;
+  width: calc(10px / var(--miyoo-camera-zoom, 1));
+  height: calc(10px / var(--miyoo-camera-zoom, 1));
+  padding: 0;
+  border: var(--board-outline-width, 1.5px) solid var(--canvas-highlight);
+  background: var(--colors-surface);
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+.section-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: calc(-6px / var(--miyoo-camera-zoom, 1));
+}
+.section-resize-handle--nw { left: 0; top: 0; cursor: nwse-resize; }
+.section-resize-handle--ne { left: 100%; top: 0; cursor: nesw-resize; }
+.section-resize-handle--sw { left: 0; top: 100%; cursor: nesw-resize; }
+.section-resize-handle--se { left: 100%; top: 100%; cursor: nwse-resize; }
+.ui-group-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
+}

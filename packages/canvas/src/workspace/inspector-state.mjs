@@ -22,9 +22,9 @@ export function selectBoardInspectorState(state, { id, count, mode = 'preview', 
   return { ...state, open: false, showingBoard: false };
 }
 
-export function inspectBoardInspectorState(state, { id, prevSelected } = {}) {
+export function inspectBoardInspectorState(state, { id, prevSelected, keepOpen = false } = {}) {
   if (!id) return state;
-  if (id !== prevSelected) {
+  if (keepOpen || id !== prevSelected) {
     return { ...state, open: true, showingBoard: true };
   }
   const nextOpen = !state.open;

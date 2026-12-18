@@ -1002,3 +1002,15 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   border-radius: var(--rounded-full);
   box-shadow: none;
 }
+
+/* Section 分组容器外形（圆角/阴影归 ui/）。 */
+.section-surface {
+  border-radius: var(--rounded-lg);
+}
+.section-title-capsule {
+  border-radius: var(--rounded-md);
+  box-shadow: var(--elevation-floating);
+}
+.section-resize-handle {
+  border-radius: var(--rounded-sm);
+}

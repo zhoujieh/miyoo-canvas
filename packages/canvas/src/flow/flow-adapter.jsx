@@ -14,6 +14,8 @@ import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { linkEmphasisState } from './use-flow-links';
 import { FreeElementNode } from '../canvas/free-element-node';
+import { SectionNode } from '../canvas/section-node';
+import { isSectionGroup } from '../canvas/section-model.mjs';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -111,6 +113,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
       <div className="board-title-row">
         <button type="button" className="board-title" aria-pressed={pressed} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })}
+          onDoubleClick={event => { event.stopPropagation(); onInspectBoard?.(id, { keepOpen: true, focusTitle: true }); }}
           onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
           <span className="board-title-label">{board.title}</span>
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
@@ -229,7 +232,21 @@ function ScheduledBoard(props) {
   </PageRecovery.Provider> : null;
 }
 
-const nodeTypes = { board: BoardNode, caption: memo(CaptionNode), element: ElementNode };
+const SectionFlowNode = memo(function SectionFlowNode({ id, data }) {
+  const { selectedSet, inspectedSet, canMoveBoards, onSelect, onInspectBoard, movingSectionId } = useContext(Selection);
+  return <SectionNode
+    id={id}
+    data={data}
+    selected={selectedSet.has(id)}
+    inspected={inspectedSet.has(id)}
+    moving={movingSectionId === id}
+    canMove={canMoveBoards}
+    onSelect={onSelect}
+    onInspectSection={onInspectBoard}
+  />;
+});
+
+const nodeTypes = { board: BoardNode, caption: memo(CaptionNode), section: SectionFlowNode, element: ElementNode };
 const scheduledTypes = { ...nodeTypes, board: ScheduledBoard };
 const selectLinkZoom = ({ transform }) => transform[2];
 const FlowLinksContext = createContext(null);
@@ -303,10 +320,26 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
       handles: ports.get(board.id), data: board, ariaLabel: board.title,
       ...(movingSet?.has(board.id) && { zIndex: 1 }),
     })),
-    ...scene.captions.map(caption => ({
-      id: caption.id, type: 'caption', width: 1, height: 1,
-      position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
-    })),
+    ...scene.captions.map(caption => {
+      if (isSectionGroup(caption) && caption.frame) {
+        return {
+          id: caption.id,
+          type: 'section',
+          width: caption.frame.w,
+          height: caption.frame.h,
+          measured: { width: caption.frame.w, height: caption.frame.h },
+          position: { x: caption.frame.x, y: caption.frame.y },
+          data: caption,
+          zIndex: -1,
+          style: { pointerEvents: 'none' },
+          ariaLabel: `分组 ${caption.title}`,
+        };
+      }
+      return {
+        id: caption.id, type: 'caption', width: 1, height: 1,
+        position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
+      };
+    }),
     ...(scene.elements ?? []).map(element => ({
       id: element.id,
       type: 'element',
@@ -326,7 +359,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -335,8 +368,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
   const linkEmphasis = flowLinks?.emphasis;
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

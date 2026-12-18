@@ -518,9 +518,27 @@ export function HistoryActions({ history, subject = '属性修改' }) {
   </>;
 }
 
-export function BoardProperties({ data, id, boards, bridges, history, oversizedServices }) {
+export function BoardProperties({ data, id, boards, bridges, history, oversizedServices, focusTitleRequest = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const stack = useAppStackState(bridges, id);
+  const rootRef = useRef(null);
+  const lastFocusRef = useRef(0);
+  useEffect(() => {
+    if (!focusTitleRequest || focusTitleRequest.id !== id || focusTitleRequest.seq === lastFocusRef.current) return;
+    lastFocusRef.current = focusTitleRequest.seq;
+    setExpanded(prev => (prev.includes('基本') ? prev : [...prev, '基本']));
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const input = rootRef.current?.querySelector('input[aria-label="标题"]');
+        if (input) {
+          input.focus({ preventScroll: true });
+          input.select();
+        }
+      });
+    });
+    return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+  }, [focusTitleRequest, id, setExpanded]);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   if (!item) return null;
   const etag = data.etags.canvas;
@@ -616,7 +634,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
-  return <VStack gap={0} className="inspector-fields ui-board-properties">
+  return <div ref={rootRef}><VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
@@ -627,7 +645,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
         }))}
       </>}
     </PropertyForm>
-  </VStack>;
+  </VStack></div>;
 }
 
 export { DeviceSelector };

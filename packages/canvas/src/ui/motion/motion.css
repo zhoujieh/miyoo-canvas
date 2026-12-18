@@ -171,7 +171,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   .agent-launch-provider-btn, [role="menuitem"], [role="option"]) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.board-title-info, .scene-edge-trigger .scene-edge-mark {
+.board-title-info, .section-title-info, .scene-edge-trigger .scene-edge-mark {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
@@ -208,7 +208,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) { transition: none; }
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-drawer .review-portrait-option, .agent-connect-trigger, .agent-avatar-popover-item,
-    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
+    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-info, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
   .workspace-connection > span { animation-duration: var(--motion-fast); }
   [data-motion-presence="row"][data-motion-exit] { transition: opacity var(--motion-fast); }
 }
