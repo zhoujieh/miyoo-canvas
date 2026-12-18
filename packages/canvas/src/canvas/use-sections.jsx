@@ -11,13 +11,14 @@ import {
   mergeSectionPreview,
   nextSectionTitle,
   nodeRectOf,
+  planAutoArrange,
   planSectionLayoutNodes,
   resizeSectionRect,
   sameRect,
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_WIDTH,
   sectionContentBounds,
-} from './section-model.mjs';
+} from '@miyoo/schema/layout';
 
 function openLayerPresent() {
   if (typeof document === 'undefined') return false;
@@ -396,6 +397,35 @@ export function useSections({
     gestureRef.current?.pointerId === pointerId && gestureRef.current.dragging,
   ), []);
 
+  const autoArrange = useCallback(async (scopeOverride = null) => {
+    const current = stateRef.current;
+    if (!current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
+    const selectedBoards = (current.selectedList ?? []).filter(id => current.model.boards?.has(id));
+    let scope = scopeOverride;
+    if (!scope) {
+      if (selectedBoards.length >= 2) {
+        scope = { kind: 'selection', boardIds: selectedBoards };
+      } else if (current.selectedList?.length === 1 && current.model.sections?.has(current.selectedList[0])) {
+        scope = { kind: 'section', sectionId: current.selectedList[0] };
+      } else {
+        scope = { kind: 'scene', sceneId: current.scene?.id ?? overviewId };
+      }
+    } else if (scope.kind === 'selection' && !scope.boardIds?.length) {
+      scope = { kind: 'selection', boardIds: selectedBoards };
+    } else if (scope.kind === 'scene' && !scope.sceneId) {
+      scope = { kind: 'scene', sceneId: current.scene?.id ?? overviewId };
+    }
+    const plan = planAutoArrange({
+      model: current.model,
+      links: current.data?.view?.links ?? current.data?.canvas?.links ?? [],
+      existingNodes: current.data?.layout?.nodes ?? {},
+      scope,
+    });
+    if (!plan.items.length) return { ok: true, movedCount: 0 };
+    await current.boardMoves.moveNodes(plan.items, current.boardMoves.etag);
+    return { ok: true, movedCount: plan.movedBoardIds.length };
+  }, []);
+
   return {
     movingSectionId: sectionPreview?.moving ? sectionPreview.id : null,
     isActive: Boolean(sectionPreview?.moving || sectionPreview?.resizing),
@@ -411,6 +441,7 @@ export function useSections({
     createGroup,
     dissolveGroup,
     deleteGroup,
+    autoArrange,
     clientToWorld(clientX, clientY) {
       const rect = area.current?.getBoundingClientRect?.();
       const cam = adapter?.getCamera?.() ?? { x: 0, y: 0, s: 1 };

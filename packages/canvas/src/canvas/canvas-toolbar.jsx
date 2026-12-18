@@ -74,7 +74,9 @@ export function CanvasToolbar({
   overlays = true,
   onToggleOverlays,
   onCreateGroup = null,
+  onAutoArrange = null,
   hasBoardSelection = false,
+  autoArrangeLabel = '自动整理',
   agentTrigger = null,
   changeSheetTrigger = null,
 }) {
@@ -121,6 +123,12 @@ export function CanvasToolbar({
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>
     </> },
     { id: 'view', label: '视图', actions: <>
+      {onAutoArrange && <DockSlot>
+        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="start" content={autoArrangeLabel}>
+          <ToolButton label={autoArrangeLabel} icon="LayoutGrid" data-testid="toolbar-auto-arrange"
+            onClick={onAutoArrange} />
+        </Tooltip>
+      </DockSlot>}
       <DockSlot>
         <ShortcutTooltip label="显示全部" shortcut={['⌘', '0']} placement="start">
           <ToolButton label="显示全部" aria-keyshortcuts="Meta+0" icon="Scan"

@@ -28,6 +28,7 @@ export function buildBoardContextItems({
   onExpandElement,
   expandingElement = false,
   onCreateGroup,
+  onAutoArrange,
   onInspectSection,
   onDissolveSection,
   onDeleteSection,
@@ -53,6 +54,7 @@ export function buildBoardContextItems({
   else if (menu?.sectionId) {
     prefix.push(
       { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection?.(menu.sectionId, { keepOpen: true, focusTitle: true }) },
+      ...(onAutoArrange ? [{ id: 'section-auto-arrange', label: '自动整理分组', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'section', sectionId: menu.sectionId }) }] : []),
       { id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection?.(menu.sectionId) },
       { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection?.(menu.sectionId) },
     );
@@ -95,9 +97,10 @@ export function buildBoardContextItems({
         isDisabled: !openUrl,
         onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
       },
-      ...(selectedBoardCount >= 1 && onCreateGroup ? [
+      ...(selectedBoardCount >= 1 && (onCreateGroup || (selectedBoardCount >= 2 && onAutoArrange)) ? [
         { type: 'divider' },
-        { id: 'board-create-group', label: '创建分组', icon: 'SquareDashed', onClick: () => onCreateGroup() },
+        ...(onCreateGroup ? [{ id: 'board-create-group', label: '创建分组', icon: 'SquareDashed', onClick: () => onCreateGroup() }] : []),
+        ...(selectedBoardCount >= 2 && onAutoArrange ? [{ id: 'board-auto-arrange', label: '自动整理所选画板', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'selection' }) }] : []),
       ] : []),
     );
   }
@@ -108,6 +111,11 @@ export function buildBoardContextItems({
     label: '新建分组',
     icon: 'SquareDashed',
     onClick: () => onCreateGroup({ clientX: menu?.x, clientY: menu?.y }),
+  }] : []), ...(onAutoArrange ? [{
+    id: 'canvas-auto-arrange',
+    label: '自动整理',
+    icon: 'LayoutGrid',
+    onClick: () => onAutoArrange({ kind: 'scene' }),
   }] : []), {
     id: 'canvas-refresh-scene',
     label: refreshingScene ? '正在刷新当前场景…' : '刷新当前场景画板',
@@ -144,6 +152,7 @@ export function BoardContext({
   onExpandElement,
   expandingElement = false,
   onCreateGroup,
+  onAutoArrange,
   onInspectSection,
   onDissolveSection,
   onDeleteSection,
@@ -228,6 +237,7 @@ export function BoardContext({
     onExpandElement,
     expandingElement,
     onCreateGroup,
+    onAutoArrange,
     onInspectSection,
     onDissolveSection,
     onDeleteSection,

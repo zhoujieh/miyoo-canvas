@@ -886,7 +886,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
-      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={onExpandElement} expandingElement={expandingElement} selectedBoardCount={selectedBoardIds.size} onCreateGroup={opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : {}); }} onInspectSection={onInspectBoard} onDissolveSection={id => { void sections.dissolveGroup(id); }} onDeleteSection={id => { void sections.deleteGroup(id); }}>
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={onExpandElement} expandingElement={expandingElement} selectedBoardCount={selectedBoardIds.size} onCreateGroup={opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : {}); }} onAutoArrange={scope => { void sections.autoArrange(scope); }} onInspectSection={onInspectBoard} onDissolveSection={id => { void sections.dissolveGroup(id); }} onDeleteSection={id => { void sections.deleteGroup(id); }}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
@@ -906,7 +906,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
-      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={model ? () => { void sections.createGroup(); } : null} hasBoardSelection={selectedBoardIds.size > 0}
+      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={model ? () => { void sections.createGroup(); } : null} onAutoArrange={model && scene.boards.length ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理')} hasBoardSelection={selectedBoardIds.size > 0}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />
