@@ -1,0 +1,23 @@
+{
+  "name": "miyoo-demo-shop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "astryx": "astryx"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.28",
+    "@astryxdesign/theme-neutral": "0.7.28",
+    "@astryxdesign/theme-stone": "0.7.28",
+    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.1.0/zhoujieh-miyoo-design-0.1.0.tgz",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "0.7.28",
+    "esbuild": "0.28.2"
+  }
+}
