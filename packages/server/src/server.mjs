@@ -215,7 +215,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
         snapshot = next;
         broadcast('data: ' + snapshot + '\n\n');
       }
-      await layoutGuard.observe(etags.layout);
+      await layoutGuard.observe(etags.layout, etags.canvas);
       const nextChangesEtag = await readChangesEtag();
       if (nextChangesEtag !== changesEtag) {
         changesEtag = nextChangesEtag;
@@ -745,7 +745,7 @@ export async function start(options = {}) {
         announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
         if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
-      if (status === 200 && name === 'layout' && body?.etag) rt.events.layoutGuard.recordKnownWrite(body.etag, body.data);
+      if (status === 200 && body?.etag) rt.events.layoutGuard.recordKnownPatch(name, body.etag, body.data);
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();
       }
@@ -753,7 +753,7 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();
-      await rt.events.layoutGuard.observe(data.etags?.layout ?? null);
+      await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const runtimeInfo = routing?.summary ? { ...routing.summary, oversizedServices: rt.events.oversizedServices() } : undefined;
       return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo, layoutExternalChange: rt.events.layoutGuard.snapshot() });
     }

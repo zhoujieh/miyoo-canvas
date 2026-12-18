@@ -100,9 +100,18 @@ export function diffLayoutBoardPositions({
   return [...changed].sort();
 }
 
-async function readOptionalDocument(file) {
+function isSchemaValid(docName, data) {
+  if (data === null || data === undefined) return true;
+  return validateDocument(docName, data).every(item => item.level !== 'error');
+}
+
+async function readOptionalDocument(file, docName = null) {
   try {
-    return await read(file);
+    const result = await read(file);
+    if (docName && result?.data && !isSchemaValid(docName, result.data)) {
+      return { invalid: true, schemaInvalid: true, etag: result.etag };
+    }
+    return result;
   } catch (error) {
     if (error.code === 'ENOENT') return { data: null, etag: null };
     if (error instanceof StoreError) return { invalid: true, error };
@@ -132,6 +141,8 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
   let initialized = false;
   let baseline = null;
   let lastObservedEtag;
+  let lastObservedCanvasEtag;
+  let pendingKnownCanvas = null;
   let externalState = null;
 
   const rememberEtag = etag => {
@@ -173,8 +184,8 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
 
   async function readPair() {
     const [layoutRes, canvasRes] = await Promise.all([
-      readOptionalDocument(path.join(descDir, 'layout.json')),
-      readOptionalDocument(path.join(descDir, 'canvas.json')),
+      readOptionalDocument(path.join(descDir, 'layout.json'), 'layout'),
+      readOptionalDocument(path.join(descDir, 'canvas.json'), 'canvas'),
     ]);
     return { layoutRes, canvasRes };
   }
@@ -185,35 +196,57 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
     if (layoutRes.invalid) return;
     initialized = true;
     lastObservedEtag = layoutRes.etag;
+    if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
     baseline = {
       etag: layoutRes.etag,
       data: layoutRes.data ? structuredClone(layoutRes.data) : null,
-      canvas: canvasRes.invalid ? null : (canvasRes.data ? structuredClone(canvasRes.data) : null),
+      canvas: canvasRes.invalid
+        ? (pendingKnownCanvas ? structuredClone(pendingKnownCanvas) : null)
+        : (canvasRes.data ? structuredClone(canvasRes.data) : null),
     };
     if (layoutRes.etag) rememberEtag(layoutRes.etag);
   }
 
+  function recordKnownCanvas(canvasData, canvasEtag = undefined) {
+    if (!canvasData || !isSchemaValid('canvas', canvasData)) return;
+    const cloned = structuredClone(canvasData);
+    if (canvasEtag !== undefined) lastObservedCanvasEtag = canvasEtag;
+    pendingKnownCanvas = cloned;
+    if (baseline) {
+      baseline = { ...baseline, canvas: cloned };
+    }
+  }
+
   function recordKnownWrite(etag, data, canvas = null) {
+    if (!isSchemaValid('layout', data)) return;
+    const validCanvas = canvas && isSchemaValid('canvas', canvas) ? structuredClone(canvas) : null;
     rememberEtag(etag);
     initialized = true;
     lastObservedEtag = etag;
     baseline = {
       etag,
       data: data ? structuredClone(data) : null,
-      canvas: canvas ? structuredClone(canvas) : (baseline?.canvas ?? null),
+      canvas: validCanvas ?? baseline?.canvas ?? (pendingKnownCanvas ? structuredClone(pendingKnownCanvas) : null),
     };
+    if (validCanvas) pendingKnownCanvas = validCanvas;
     if (externalState) {
       externalState = null;
       emitChange();
     }
   }
 
-  async function observe(currentEtag) {
+  function recordKnownPatch(name, etag, data) {
+    if (name === 'layout' && etag) recordKnownWrite(etag, data);
+    else if (name === 'canvas' && data) recordKnownCanvas(data, etag ?? null);
+  }
+
+  async function observe(currentEtag, currentCanvasEtag = undefined) {
     // 若当前已有未决外部变更，先复核其 etag 是否已由并发 MCP 写入补登台账。
     if (externalState && currentEtag === lastObservedEtag) {
       if (externalState.latestEtag && await isKnownEtag(externalState.latestEtag)) {
         const { layoutRes, canvasRes } = await readPair();
         if (!layoutRes.invalid) {
+          if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
           baseline = {
             etag: layoutRes.etag,
             data: layoutRes.data ? structuredClone(layoutRes.data) : null,
@@ -227,13 +260,25 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
       return false;
     }
 
-    if (initialized && currentEtag === lastObservedEtag) return false;
+    if (initialized && currentEtag === lastObservedEtag) {
+      if (currentCanvasEtag !== undefined && currentCanvasEtag !== lastObservedCanvasEtag) {
+        const canvasRes = await readOptionalDocument(path.join(descDir, 'canvas.json'), 'canvas');
+        if (!canvasRes.invalid) {
+          lastObservedCanvasEtag = canvasRes.etag;
+          const cloned = canvasRes.data ? structuredClone(canvasRes.data) : null;
+          pendingKnownCanvas = cloned;
+          if (baseline) baseline = { ...baseline, canvas: cloned };
+        }
+      }
+      return false;
+    }
 
     const { layoutRes, canvasRes } = await readPair();
     if (layoutRes.invalid) return false;
     const observedEtag = layoutRes.etag;
+    if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
     const currentCanvas = canvasRes.invalid
-      ? (baseline?.canvas ?? null)
+      ? (baseline?.canvas ?? (pendingKnownCanvas ? structuredClone(pendingKnownCanvas) : null))
       : (canvasRes.data ? structuredClone(canvasRes.data) : null);
 
     if (!initialized) {
@@ -312,7 +357,7 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
     }
     const layoutFile = await safeLayoutFile(descDir);
     const { layoutRes, canvasRes } = await readPair();
-    if (layoutRes.invalid) {
+    if (layoutRes.invalid && !layoutRes.schemaInvalid) {
       return { ok: false, status: 422, message: '当前 layout.json 无法读取，无法安全还原' };
     }
     const restoredCount = externalState.changedBoardIds.length;
@@ -355,6 +400,8 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
   return {
     prime,
     observe,
+    recordKnownCanvas,
+    recordKnownPatch,
     recordKnownWrite,
     restore,
     dismiss,

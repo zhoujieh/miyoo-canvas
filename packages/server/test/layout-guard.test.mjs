@@ -193,3 +193,102 @@ test('diffLayoutBoardPositions 感知 Section 外部平移导致的组内全部�
     ['b1', 'b2'],
   );
 });
+
+test('服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，外部篡改新画板坐标必检出并可一键还原', async t => {
+  const proj = await setupProject(t, 'miyoo-guard-patch-canvas-');
+  const app = await start({
+    project: proj.project,
+    port: 0,
+    miyooHomeDir: proj.miyooHome,
+  });
+  t.after(() => app.close());
+
+  const init = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
+  assert.equal(init.layoutExternalChange.active, false);
+
+  // 1) 通过服务端 PATCH /api/canvas 新增画板 b4
+  const addSceneRes = await fetch(`${app.origin}/${app.slug}/api/canvas`, {
+    method: 'PATCH',
+    headers: {
+      Origin: app.origin,
+      'Content-Type': 'application/json',
+      'If-Match': `"${init.etags.canvas}"`,
+    },
+    body: JSON.stringify({
+      op: 'addScene',
+      scene: { id: 'b4', parent: 'g1', title: '画板四', source: { kind: 'url', url: 'http://127.0.0.1:4100/b4' }, device: 'phone' },
+    }),
+  });
+  assert.equal(addSceneRes.status, 200);
+
+  // 2) 通过服务端 PATCH /api/layout 为新画板 b4 写入合法坐标
+  const patchLayoutRes = await fetch(`${app.origin}/${app.slug}/api/layout`, {
+    method: 'PATCH',
+    headers: {
+      Origin: app.origin,
+      'Content-Type': 'application/json',
+      'If-Match': `"${init.etags.layout}"`,
+    },
+    body: JSON.stringify({ nodes: { b4: { x: 1700, y: 92 } } }),
+  });
+  assert.equal(patchLayoutRes.status, 200);
+
+  // 3) 外部直接篡改 layout.json 中新画板 b4 的位置 -> 必须准确检出 b4
+  const layoutFile = path.join(proj.descDir, 'layout.json');
+  const tampered = await readJson(layoutFile);
+  tampered.nodes.b4 = { x: 4200, y: 900 };
+  await writeFile(layoutFile, JSON.stringify(tampered, null, 2) + '\n');
+
+  const detected = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
+  assert.equal(detected.layoutExternalChange.active, true);
+  assert.deepEqual(detected.layoutExternalChange.changedBoardIds, ['b4']);
+  assert.equal(detected.layoutExternalChange.changedCount, 1);
+
+  // 4) 一键还原 -> b4 坐标精准恢复为 (1700, 92)
+  const restoreRes = await fetch(`${app.origin}/${app.slug}/api/layout/restore-external`, {
+    method: 'POST',
+    headers: { Origin: app.origin },
+  });
+  assert.equal(restoreRes.status, 200);
+  const restoredBody = await restoreRes.json();
+  assert.equal(restoredBody.ok, true);
+  assert.equal(restoredBody.restoredCount, 1);
+  assert.deepEqual((await readJson(layoutFile)).nodes.b4, { x: 1700, y: 92 });
+});
+
+test('外部写入 Schema 非法字段绝不污染有效回滚快照，且可安全回滚到最近一次合法快照', async t => {
+  const { descDir, profileDir, layout } = await setupProject(t, 'miyoo-guard-schema-');
+  const layoutFile = path.join(descDir, 'layout.json');
+  const guard = createLayoutGuard({ descDir, profileDir, graceMs: 0 });
+  await guard.prime();
+  assert.equal(guard.snapshot().active, false);
+
+  // 1) 外部写入含非法字段类型的 layout.json（view.zoom <= 0，nodes 坐标不变）：
+  //    Schema 校验必须拦下，绝不覆盖干净 baseline。
+  const invalidView = { ...structuredClone(layout), view: { x: 0, y: 0, zoom: -1 } };
+  await writeFile(layoutFile, JSON.stringify(invalidView, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  assert.equal(guard.snapshot().active, false);
+
+  // 2) 随后外部写入合法但篡改了 b1 位置的 layout.json -> 应相对最初干净快照检出 b1
+  const tamperedValid = structuredClone(layout);
+  tamperedValid.nodes.b1 = { x: 3333, y: 2222 };
+  await writeFile(layoutFile, JSON.stringify(tamperedValid, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  assert.equal(guard.snapshot().active, true);
+  assert.deepEqual(guard.snapshot().changedBoardIds, ['b1']);
+
+  // 3) 即使磁盘再次被外部写入 Schema 畸形节点（x 为字符串），回滚快照仍保持干净且可安全还原
+  const corruptedNode = structuredClone(tamperedValid);
+  corruptedNode.nodes.b1 = { x: 'not-a-number', y: 92 };
+  await writeFile(layoutFile, JSON.stringify(corruptedNode, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  assert.equal(guard.snapshot().active, true);
+
+  const restored = await guard.restore();
+  assert.equal(restored.ok, true);
+  assert.equal(guard.snapshot().active, false);
+  const disk = await readJson(layoutFile);
+  assert.deepEqual(disk.nodes.b1, { x: 48, y: 92 });
+  assert.equal(disk.view, undefined);
+});
