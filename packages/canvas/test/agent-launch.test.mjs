@@ -358,7 +358,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 
-  // 4. 已连接会话列表去重场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
+  // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
   const dedupSessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'sessions',
     selectedAgentId: 'a-dedup',
@@ -370,8 +370,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
     ],
   }));
   assert.doesNotMatch(dedupSessionsHtml, /agent-picker-check/, '已连接会话列表选中态仅保留整行背景色，不渲染勾选图标');
-  const tagMatches = [...dedupSessionsHtml.matchAll(/data-agent-group-tag="([^"]+)"/g)];
-  assert.equal(tagMatches.length, 1, '会话标题已包含场景名时不重复渲染场景标签 pill');
+  assert.doesNotMatch(dedupSessionsHtml, /agent-session-tag|data-agent-group-tag/, 'Agent 选择列表不再在会话行下方渲染场景名称标签');
   const statusPillMod = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
   assert.equal(
     statusPillMod.agentTooltipText({

@@ -1,6 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
-import { IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { IconButton, Selector, Switch, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import {
   collectHistoryProtectedAssetSrcs,
@@ -37,6 +37,7 @@ import { DeviceSelector } from './device-selector';
 import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import { boardStatusLabels } from './board-status.mjs';
 
 const scenesFields = {
@@ -47,7 +48,11 @@ const scenesFields = {
   theme: { label: '主题', icon: 'Palette', options: { light: '浅色', dark: '深色' } },
 };
 const customProperty = ':custom-property';
-const boardGroups = ['基本', '设备'];
+const boardGroups = ['基本', '设备', '画布全局'];
+const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: true };
+const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
+const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 
 const asText = value => (value && typeof value === 'object' ? value.w + ' × ' + value.h : String(value ?? ''));
 const fieldText = (item, key) => (key === 'radius'
@@ -470,22 +475,21 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min, max }));
   }
 
-  function device({ board, data, followingDefault, onSelect, onCategory, onOrientation, onRadiusSelect, onFollowDefault, onSetAsDefault }) {
+  function isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize }) {
+    if (hasDraftSize) return false;
+    if (followingDefault) return true;
+    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
+    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
+    return same(item.device ?? defaultDevice, defaultDevice) && board.device.orientation === defaultGeometry.orientation;
+  }
+
+  function device({ board, data, followingDefault, onSelect, onCategory, onOrientation, onRadiusSelect, onFollowDefault }) {
     const raw = draft?.values.device;
     const hasDraftSize = raw !== undefined;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
     const savedRadius = item.radius ?? (typeof item.device === 'object' ? item.device?.radius : undefined);
     const radiusValue = Number.isFinite(savedRadius) ? savedRadius : null;
     const defaultDevice = data.canvas.defaults?.device ?? 'phone';
-    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
-    const canSetAsDefault = !history.pending && (
-      hasDraftSize || (
-        !followingDefault && (
-          !same(item.device ?? defaultDevice, defaultDevice) ||
-          board.device.orientation !== defaultGeometry.orientation
-        )
-      )
-    );
     const handleSizeKeyDown = (event, currentVal, applyVal) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === 'Enter') {
@@ -512,7 +516,6 @@ function PropertyForm({ target, item, fields, etag, history, className, children
         radius={radiusValue}
         hasDraftSize={hasDraftSize}
         followingDefault={followingDefault}
-        canSetAsDefault={canSetAsDefault}
         disabled={history.pending}
         readOnly={history.pending}
         onCategory={nextCategory => onCategory(nextCategory, () => clearKey('device'))}
@@ -520,7 +523,6 @@ function PropertyForm({ target, item, fields, etag, history, className, children
         onOrientation={onOrientation}
         onRadiusSelect={onRadiusSelect}
         onFollowDefault={() => onFollowDefault(() => clearKey('device'))}
-        onSetAsDefault={() => onSetAsDefault(raw, () => clearKey('device'))}
         onWidthChange={event => change('device', event.target.value + ' × ' + (h ?? board.h))}
         onHeightChange={event => change('device', w + ' × ' + event.target.value)}
         onWidthBlur={() => { if (raw !== undefined) void commitDeviceSize(raw, board); }}
@@ -530,11 +532,46 @@ function PropertyForm({ target, item, fields, etag, history, className, children
       />
     );
   }
+
+  function boardGlobal({ board, data, followingDefault, onSetAsDefault, hideDeviceNotch, onToggleHideDeviceNotch }) {
+    const raw = draft?.values.device;
+    const hasDraftSize = raw !== undefined;
+    const isDefaultSpec = isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize });
+    const canSetAsDefault = !history.pending && !isDefaultSpec;
+    return (
+      <VStack gap={1} className="ui-board-global-switches ui-panel-grid-span-2">
+        <Switch
+          size="sm"
+          label="设为画布默认"
+          labelPosition="start"
+          labelSpacing="spread"
+          width="100%"
+          data-testid="board-global-set-default"
+          value={isDefaultSpec}
+          isDisabled={history.pending || !canSetAsDefault}
+          onChange={next => {
+            if (next && canSetAsDefault) void onSetAsDefault(raw, () => clearKey('device'));
+          }}
+        />
+        <Switch
+          size="sm"
+          label="隐藏设备刘海"
+          labelPosition="start"
+          labelSpacing="spread"
+          width="100%"
+          data-testid="board-global-hide-device-notch"
+          value={hideDeviceNotch}
+          onChange={onToggleHideDeviceNotch}
+        />
+      </VStack>
+    );
+  }
+
   return <form className={className} data-board-dirty={dirty || undefined} onSubmit={submit} onKeyDown={event => {
     if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
   }}>
     <VStack gap={1}>
-      {children({ field, device })}
+      {children({ field, device, boardGlobal })}
     </VStack>
   </form>;
 }
@@ -554,6 +591,7 @@ export function HistoryActions({ history, subject = '属性修改' }) {
 
 export function BoardProperties({ data, id, boards, history, focusTitleRequest = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
+  const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const rootRef = useRef(null);
   const lastFocusRef = useRef(0);
   const expandedRef = useRef(expanded);
@@ -685,12 +723,20 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
   }
   return <div ref={rootRef}><VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
-      {({ field, device }) => <>
+      {({ field, device, boardGlobal }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
         {section('设备', device({
           board, data, followingDefault,
           onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
-          onRadiusSelect: saveRadius, onFollowDefault: followDefault, onSetAsDefault: setAsDefault,
+          onRadiusSelect: saveRadius, onFollowDefault: followDefault,
+        }))}
+        {section('画布全局', boardGlobal({
+          board,
+          data,
+          followingDefault,
+          onSetAsDefault: setAsDefault,
+          hideDeviceNotch: Boolean(preferences.hideDeviceNotch),
+          onToggleHideDeviceNotch: value => preferencesStore?.setHideDeviceNotch(value),
         }))}
       </>}
     </PropertyForm>

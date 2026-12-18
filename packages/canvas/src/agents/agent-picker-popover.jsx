@@ -23,7 +23,6 @@ import { AgentTargetIcon, triggerAgentTitlesRefresh } from './agent-status-pill'
 import {
   AgentLinkSessionsPanel,
   connectionModeLabel,
-  formatAgentGroupTag,
 } from './agent-session-manager';
 
 function readReducedMotion() {
@@ -51,7 +50,7 @@ export function AgentPickerPanel({
   fromSessions = false,
   allowSessionSwitch = true,
   canCreate = true,
-  groups = [],
+  groups: _groups = [],
   sessionActions = null,
   showSessionMeta = false,
   sessionItemTestId = 'agent-send-option',
@@ -76,10 +75,6 @@ export function AgentPickerPanel({
   const launching = Boolean(launchState?.launching);
 
   const labeledSessions = useMemo(() => formatAgentSessionLabels(agents), [agents]);
-  const groupTitleMap = useMemo(
-    () => new Map((groups ?? []).filter(g => g?.id).map(g => [g.id, g.title || g.id])),
-    [groups],
-  );
   const targetGroup = useMemo(
     () => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle),
     [currentGroupId, currentGroupTitle],
@@ -306,9 +301,6 @@ export function AgentPickerPanel({
                   const mode = agent.connectionMode || 'mcp';
                   const statusText = connectionModeLabel(agent);
                   const isSelected = Boolean(selectedAgentId && selectedAgentId === agent.agentId);
-                  const visibleGroupTags = (Array.isArray(agent.groupIds) ? agent.groupIds : [])
-                    .map(gid => ({ gid, label: formatAgentGroupTag(gid, groupTitleMap) }))
-                    .filter(({ label }) => !title || !label || !title.includes(label));
                   return (
                     <div key={agent.agentId} className="agent-picker-session-entry" data-agent-session-entry={agent.agentId}>
                       <div className="agent-picker-session-row-wrap" data-target-selected={isSelected ? 'true' : undefined}>
@@ -337,15 +329,6 @@ export function AgentPickerPanel({
                                 </span>
                               )}
                             </span>
-                            {showSessionMeta && visibleGroupTags.length > 0 && (
-                              <span className="agent-session-tags">
-                                {visibleGroupTags.map(({ gid, label }) => (
-                                  <span key={gid ?? ':ungrouped'} className="agent-session-tag" data-agent-group-tag={gid ?? ':ungrouped'}>
-                                    {label}
-                                  </span>
-                                ))}
-                              </span>
-                            )}
                           </span>
                         </button>
                       </div>

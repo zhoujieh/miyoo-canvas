@@ -1,6 +1,6 @@
 import React from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Button, IconButton, Selector } from '../ui/controls';
+import { IconButton, Selector } from '../ui/controls';
 import { Field, Segmented } from '../ui';
 import {
   deviceCategoryLabels,
@@ -54,14 +54,12 @@ export function DeviceSelector({
   radiusPlaceholder,
   hasDraftSize = false,
   followingDefault = true,
-  canSetAsDefault = false,
   disabled = false,
   readOnly = false,
   onCategory,
   onSelect,
   onOrientation,
   onFollowDefault,
-  onSetAsDefault,
   onWidthChange,
   onHeightChange,
   onWidthBlur,
@@ -96,8 +94,6 @@ export function DeviceSelector({
     : `${Math.round(Number(width) || 0)} × ${Math.round(Number(height) || 0)}`);
   const nextOrientation = orientation === 'landscape' ? 'portrait' : 'landscape';
   const orientationLabel = orientation === 'landscape' ? '切换为竖屏' : '切换为横屏';
-  const showFollowAction = !followingDefault && Boolean(onFollowDefault);
-  const showDefaultActions = showFollowAction || Boolean(onSetAsDefault);
   const radiusValue = radius === null
     ? BOARD_DEFAULT_RADIUS_OPTION
     : (Number.isFinite(radius) ? String(radius) : '');
@@ -150,11 +146,5 @@ export function DeviceSelector({
         }}
       />
     </Field>}
-    {showDefaultActions && <div className="ui-board-default-actions ui-panel-grid-span-2">
-      {showFollowAction && <Button size="sm" variant="ghost" data-board-follow-default="" isDisabled={disabled}
-        onClick={onFollowDefault}>跟随画布默认</Button>}
-      {onSetAsDefault && <Button size="sm" variant="ghost" data-board-set-default=""
-        isDisabled={disabled || !canSetAsDefault} onClick={onSetAsDefault}>设为画布默认</Button>}
-    </div>}
   </>;
 }

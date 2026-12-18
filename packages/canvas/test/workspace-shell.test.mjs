@@ -432,12 +432,14 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   const pickerJsx = readFileSync(path.join(srcRoot, 'agents/agent-picker-popover.jsx'), 'utf8');
   const statusPillJsx = readFileSync(path.join(srcRoot, 'agents/agent-status-pill.jsx'), 'utf8');
 
-  // 1) [popover] 外壳与 Presence 外层透传 opacity: 1，避免阻断子层 backdrop-filter
-  assert.match(motionCss, /\[popover\]:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;/);
-  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;/);
+  // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
+  assert.match(motionCss, /:is\(\[popover\], dialog\.ui-dialog, dialog\.ui-drawer\)\s*\{[^}]*animation:\s*none;/);
+  assert.match(motionCss, /\[popover\]:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*animation:\s*none;/);
   assert.match(motionCss, /:is\(\.change-sheet-popover-layer, \.agent-picker-popover-layer\)\[data-motion-presence\]/);
   assert.match(motionCss, /\.agent-picker-popover-layer > \.agent-picker-popover/);
-  assert.match(shellCss, /\.ui-glass[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
+  assert.match(shellCss, /\.ui-glass[\s\S]*?:is\(dialog, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu, \[role="tooltip"\]\):not\(\[hidden\]\)[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
+  assert.match(shellCss, /\.ui-dialog, \.ui-drawer, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
 
   // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
   assert.match(pickerJsx, /className="agent-picker-popover ui-glass"/);
@@ -471,12 +473,17 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(settingsDrawerRule, /background-color:\s*var\(--glass-surface\);/);
   assert.match(settingsDrawerRule, /backdrop-filter:\s*var\(--glass-filter\);/);
   assert.doesNotMatch(settingsDrawerRule, /backdrop-filter:\s*none;/);
+  assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  const settingsCardRule = shellCss.match(/\.global-settings-drawer\s+\.global-settings-card\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsCardRule, /background:\s*var\(--glass-card-surface\);/);
+  assert.match(settingsCardRule, /border:\s*1px solid var\(--glass-card-border\);/);
 
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
   assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
-  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   assert.match(motionCss, /dialog\.ui-drawer\.global-settings-drawer\[data-state="open"\][^{]*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
-  assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
+  assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 
   // 6) 右下角按钮组间距为 8px (--spacing-2)
   const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
