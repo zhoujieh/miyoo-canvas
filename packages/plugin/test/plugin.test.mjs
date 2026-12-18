@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolvePluginRoot } from '../src/main.mjs';
 import { categorizeReleaseNotes, loadPluginChangelog, parseChangelogEntries } from '../src/changelog-helper.mjs';
 import { ensureServerForOpen, extractCliError } from '../src/canvas-open-helper.mjs';
+import { writeClipboardText } from '../src/clipboard-helper.mjs';
 import { isBuiltinExampleProject } from '@miyoo/server/control';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -226,4 +227,99 @@ test('isBuiltinExampleProject 识别仓库与精简发布包内的 assets/starte
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('clipboard-helper 写入系统剪贴板并处理空输入与命令回退', async () => {
+  const emptyRes = await writeClipboardText('');
+  assert.equal(emptyRes.ok, false);
+  assert.match(emptyRes.error, /为空/);
+
+  const calls = [];
+  const createMockChild = (exitCode, stderrText = '') => {
+    const listeners = new Map();
+    let endedText = '';
+    return {
+      stdin: {
+        end(value) {
+          endedText = value;
+          queueMicrotask(() => {
+            listeners.get('close')?.(exitCode);
+          });
+        },
+      },
+      stderr: {
+        on(event, handler) {
+          if (event === 'data' && stderrText) {
+            queueMicrotask(() => handler(stderrText));
+          }
+        },
+      },
+      on(event, handler) {
+        listeners.set(event, handler);
+      },
+      getEndedText: () => endedText,
+    };
+  };
+
+  let darwinWritten = '';
+  const darwinRes = await writeClipboardText('hello-miyoo', {
+    platform: 'darwin',
+    spawn(cmd, args) {
+      calls.push([cmd, args]);
+      const child = createMockChild(0);
+      const origEnd = child.stdin.end;
+      child.stdin.end = (val) => {
+        darwinWritten = val;
+        origEnd(val);
+      };
+      return child;
+    },
+  });
+  assert.deepEqual(darwinRes, { ok: true });
+  assert.deepEqual(calls, [['pbcopy', []]]);
+  assert.equal(darwinWritten, 'hello-miyoo');
+
+  const linuxCalls = [];
+  const linuxRes = await writeClipboardText('linux-text', {
+    platform: 'linux',
+    spawn(cmd, args) {
+      linuxCalls.push([cmd, args]);
+      if (cmd === 'wl-copy') return createMockChild(1, 'wl-copy not found');
+      return createMockChild(0);
+    },
+  });
+  assert.deepEqual(linuxRes, { ok: true });
+  assert.deepEqual(linuxCalls, [
+    ['wl-copy', []],
+    ['xclip', ['-selection', 'clipboard']],
+  ]);
+
+  const failRes = await writeClipboardText('fail-text', {
+    platform: 'darwin',
+    spawn() {
+      return createMockChild(1, 'pbcopy failed');
+    },
+  });
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /pbcopy failed/);
+});
+
+test('panel.tsx 包含「连接 AI 到画板」卡片、精确提示词文案及复制反馈，且 main.mjs 注册 copyText', async () => {
+  const panelSource = await readFile(path.join(pkgRoot, 'panels', 'panel.tsx'), 'utf8');
+  const mainSource = await readFile(path.join(pkgRoot, 'src', 'main.mjs'), 'utf8');
+
+  const expectedPrompt =
+    '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
+  assert.ok(panelSource.includes(expectedPrompt), 'panel.tsx 应包含精确的精简提示词文案');
+  assert.ok(panelSource.includes('已复制'), 'panel.tsx 应包含「已复制」反馈状态');
+  assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.copyText['"]/);
+
+  const quickEntryIdx = panelSource.indexOf('<Card title="画布快捷入口">');
+  const connectAiIdx = panelSource.indexOf('<Card title="连接 AI 到画板">');
+  const changelogIdx = panelSource.indexOf('<Card\n        title="版本更新日志"');
+  assert.ok(quickEntryIdx !== -1 && connectAiIdx !== -1 && changelogIdx !== -1);
+  assert.ok(
+    quickEntryIdx < connectAiIdx && connectAiIdx < changelogIdx,
+    '「连接 AI 到画板」卡片应位于「画布快捷入口」与「版本更新日志」之间',
+  );
 });
