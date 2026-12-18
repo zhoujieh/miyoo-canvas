@@ -184,6 +184,8 @@ try {
       const [c, l] = await Promise.all([readJson(canvasFile), readJson(layoutFile)]);
       return c.groups.some(g => g.id === 'sec-a') && Boolean(l.nodes['sec-a']);
     }, 'Cmd+Z 撤销解散分组');
+    await b.wait('[data-section="sec-a"]');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
 
     // 7. 删除含画板的分组（连同画板与连线一起删除），再 Cmd+Z 恢复
     await b.click(`${sectionSel('sec-a')} [data-testid="section-title-info"]`);
