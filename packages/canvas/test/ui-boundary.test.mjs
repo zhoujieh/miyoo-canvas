@@ -100,3 +100,46 @@ test('紧凑导入、再导出与字面量动态加载均不能绕过组件边�
     'panel/ok.jsx': "/* export*from'lucide' */ const text = \"import{X}from 'lucide-react'\"; import 'lucide-local';",
   }, uiBoundaryViolations), []);
 });
+
+test('拦截 业务层直接引入 motion 与 @paper-design/shaders-react，放行 ui/ 与白名单模块', async () => {
+  const errors = await withTempSrc({
+    'ui/motion/index.jsx': "import { animate } from 'motion/mini';\nexport { animate };\n",
+    'ui/glow.jsx': "import { PulsingBorder } from '@paper-design/shaders-react';\nexport { PulsingBorder };\n",
+    'agents/agent-cursors.jsx': "import { motion } from 'motion/react';\nexport { motion };\n",
+    'agents/agent-aurora-glow.jsx': "import { PulsingBorder } from '@paper-design/shaders-react';\nexport { PulsingBorder };\n",
+    'inspector/bad-motion.jsx': "import { motion } from 'motion/react';\nexport { motion };\n",
+    'inspector/bad-motion-root.tsx': "import { animate } from 'motion';\nexport { animate };\n",
+    'inspector/bad-shader.jsx': "import { PulsingBorder } from '@paper-design/shaders-react';\nexport { PulsingBorder };\n",
+  }, uiBoundaryViolations);
+
+  assert.deepEqual(errors, [
+    'inspector/bad-motion-root.tsx 在 ui/ 与白名单模块之外直接引入 motion',
+    'inspector/bad-motion.jsx 在 ui/ 与白名单模块之外直接引入 motion',
+    'inspector/bad-shader.jsx 在 ui/ 与白名单模块之外直接引入 @paper-design/shaders-react',
+  ]);
+});
+
+test('拦截 src/ui/ 外 JSX 内联 style 的硬编码颜色、圆角、阴影与过渡，放行几何/变量与白名单', async () => {
+  const errors = await withTempSrc({
+    'ui/ok.jsx': 'export const A = () => <div style={{ color: "#18181b", borderRadius: 8, boxShadow: "0 1px 2px #000", transition: "opacity 120ms" }} />;\n',
+    'board/device-frame.jsx': 'export const B = () => <div style={{ width: "100%", borderRadius: "var(--spacing-1)" }} />;\n',
+    'inspector/ok-geom.jsx': 'export const C = ({ x, y, color }) => <div style={{ left: x, top: y, width: 120, transform: `translate3d(${x}px, ${y}px, 0)`, "--agent-color": color }} />;\n',
+    'inspector/bad-hex.jsx': 'export const D = () => <div style={{ color: "#18181B" }} />;\n',
+    'inspector/bad-rgb.tsx': 'export const E = () => <div style={{ backgroundColor: "rgb(255, 0, 0)" }} />;\n',
+    'inspector/bad-hsl.jsx': 'export const F = () => <div style={{ borderColor: `hsl(210 100% 50%)` }} />;\n',
+    'inspector/bad-oklch.jsx': 'export const G = () => <div style={{ background: "oklch(0.6 0.15 240)" }} />;\n',
+    'inspector/bad-radius.jsx': 'export const H = () => <div style={{ borderRadius: "8px" }} />;\n',
+    'inspector/bad-shadow.jsx': 'export const I = () => <div style={{ boxShadow: "0 2px 6px var(--edge-weak)" }} />;\n',
+    'inspector/bad-transition.jsx': 'export const J = () => <div style={{ transition: "opacity 120ms ease-out" }} />;\n',
+  }, uiBoundaryViolations);
+
+  assert.deepEqual(errors, [
+    'inspector/bad-hex.jsx 内联 style 使用颜色字面量',
+    'inspector/bad-hsl.jsx 内联 style 使用颜色字面量',
+    'inspector/bad-oklch.jsx 内联 style 使用颜色字面量',
+    'inspector/bad-radius.jsx 内联 style 使用 borderRadius',
+    'inspector/bad-rgb.tsx 内联 style 使用颜色字面量',
+    'inspector/bad-shadow.jsx 内联 style 使用 boxShadow',
+    'inspector/bad-transition.jsx 内联 style 使用 transition',
+  ]);
+});
