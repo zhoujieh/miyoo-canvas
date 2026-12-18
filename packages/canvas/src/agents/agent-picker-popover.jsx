@@ -247,18 +247,18 @@ export function AgentPickerPanel({
     : footerSlot;
   const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
-  const viewTransition = {
+  const viewTransition = useMemo(() => ({
     duration: reduced ? 0.06 : 0.18,
     ease: [0.2, 0.8, 0.2, 1],
-  };
-  const exitTransition = {
+  }), [reduced]);
+  const exitTransition = useMemo(() => ({
     duration: reduced ? 0.06 : 0.12,
     ease: [0.4, 0, 1, 1],
-  };
-  const sizeTransition = {
+  }), [reduced]);
+  const sizeTransition = useMemo(() => ({
     duration: reduced ? 0 : 0.22,
     ease: [0.4, 0, 0.2, 1],
-  };
+  }), [reduced]);
 
   useLayoutEffect(() => {
     if (reduced) {
@@ -673,31 +673,36 @@ export function AgentPickerPopover({
   const updatePosition = useCallback(() => {
     if (!anchorRef?.current || typeof window === 'undefined') return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
-    const popRect = popoverRef.current?.getBoundingClientRect();
     const estimatedWidth = panelProps.view === 'create' || panelProps.view === 'link' ? 360 : 280;
     const estimatedHeight = panelProps.view === 'create' || panelProps.view === 'link' ? 316 : 240;
     const result = computeAnchoredPopoverStyle(anchorRect, {
       placement,
       alignment,
-      popoverWidth: popRect?.width || estimatedWidth,
-      popoverHeight: popRect?.height || estimatedHeight,
+      popoverWidth: estimatedWidth,
+      popoverHeight: estimatedHeight,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       gap: 8,
       margin: 8,
+      anchorEdges: true,
     });
-    if (result) setPositioned(result);
+    if (!result) return;
+    setPositioned(prev => (
+      prev
+      && prev.resolvedPlacement === result.resolvedPlacement
+      && prev.style?.left === result.style.left
+      && prev.style?.right === result.style.right
+      && prev.style?.top === result.style.top
+      && prev.style?.bottom === result.style.bottom
+        ? prev
+        : result
+    ));
   }, [anchorRef, placement, alignment, panelProps.view]);
 
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-    if (typeof requestAnimationFrame === 'function') {
-      const raf = requestAnimationFrame(() => updatePosition());
-      return () => cancelAnimationFrame(raf);
-    }
-    return undefined;
-  }, [open, updatePosition, panelProps.view, panelProps.agents?.length]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -750,13 +755,6 @@ export function AgentPickerPopover({
       window.removeEventListener('scroll', onViewportChange, true);
     };
   }, [open, anchorRef, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
-
-  useEffect(() => {
-    if (!open || !popoverRef.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => updatePosition());
-    observer.observe(popoverRef.current);
-    return () => observer.disconnect();
-  }, [open, updatePosition]);
 
   if (typeof document === 'undefined') return null;
 

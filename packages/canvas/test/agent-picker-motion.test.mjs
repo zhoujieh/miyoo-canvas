@@ -39,4 +39,33 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   assert.match(createHtml, /data-agent-picker-active-view="create"/);
   assert.match(createHtml, /data-testid="agent-launch-submit"/);
   assert.match(createHtml, /新建会话/);
+
+  // 视图切换期间绝不通过 ResizeObserver 监听 popoverRef 逐帧 setPositioned 重排，改用固定锚定边自然伸缩
+  assert.doesNotMatch(pickerSource, /observer\.observe\(popoverRef\.current\)/, '不应监听 popoverRef 逐帧触发 updatePosition');
+  assert.match(pickerSource, /anchorEdges:\s*true/, '应启用 CSS 锚定边定位');
+
+  const { computeAnchoredPopoverStyle } = await loadBundledModule('src/agents/agent-launch-model.mjs');
+  const bottomRightAnchor = { left: 1180, right: 1250, top: 750, bottom: 782, width: 70, height: 32 };
+  const sessionsAbove = computeAnchoredPopoverStyle(bottomRightAnchor, {
+    placement: 'above', alignment: 'end', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true,
+  });
+  const createAbove = computeAnchoredPopoverStyle(bottomRightAnchor, {
+    placement: 'above', alignment: 'end', popoverWidth: 360, popoverHeight: 316, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true,
+  });
+  assert.equal(sessionsAbove.style.left, 'auto');
+  assert.equal(sessionsAbove.style.top, 'auto');
+  assert.equal(sessionsAbove.style.right, createAbove.style.right, '一级/二级切换时 right 锚定边保持不变');
+  assert.equal(sessionsAbove.style.bottom, createAbove.style.bottom, '一级/二级切换时 bottom 锚定边保持不变');
+
+  const rightToolbarAnchor = { left: 1232, right: 1264, top: 120, bottom: 152, width: 32, height: 32 };
+  const sessionsLeft = computeAnchoredPopoverStyle(rightToolbarAnchor, {
+    placement: 'left', alignment: 'start', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true,
+  });
+  const createLeft = computeAnchoredPopoverStyle(rightToolbarAnchor, {
+    placement: 'left', alignment: 'start', popoverWidth: 360, popoverHeight: 316, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true,
+  });
+  assert.equal(sessionsLeft.style.left, 'auto');
+  assert.equal(sessionsLeft.style.bottom, 'auto');
+  assert.equal(sessionsLeft.style.right, createLeft.style.right, '右侧工具栏切换时 right 锚定边保持不变');
+  assert.equal(sessionsLeft.style.top, createLeft.style.top, '右侧工具栏切换时 top 锚定边保持不变');
 });

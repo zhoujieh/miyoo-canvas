@@ -190,6 +190,7 @@ export function computeAnchoredPopoverStyle(anchorRect, {
   viewportHeight = 800,
   gap = 8,
   margin = 8,
+  anchorEdges = false,
 } = {}) {
   if (!anchorRect) return null;
   const vw = Math.max(200, Number(viewportWidth) || 1280);
@@ -248,6 +249,26 @@ export function computeAnchoredPopoverStyle(anchorRect, {
 
   const clampedLeft = Math.round(Math.max(margin, Math.min(vw - width - margin, left)));
   const clampedTop = Math.round(Math.max(margin, Math.min(vh - height - margin, top)));
+
+  if (anchorEdges) {
+    const anchorBottom = resolvedPlacement === 'above'
+      || ((resolvedPlacement === 'left' || resolvedPlacement === 'right') && alignment === 'end');
+    const anchorRight = resolvedPlacement === 'left'
+      || ((resolvedPlacement === 'above' || resolvedPlacement === 'below') && alignment === 'end');
+    const clampedBottom = Math.max(margin, Math.round(vh - (clampedTop + height)));
+    const clampedRight = Math.max(margin, Math.round(vw - (clampedLeft + width)));
+    return {
+      resolvedPlacement,
+      style: {
+        position: 'fixed',
+        left: anchorRight ? 'auto' : `${clampedLeft}px`,
+        right: anchorRight ? `${clampedRight}px` : 'auto',
+        top: anchorBottom ? 'auto' : `${clampedTop}px`,
+        bottom: anchorBottom ? `${clampedBottom}px` : 'auto',
+        zIndex: 420,
+      },
+    };
+  }
 
   return {
     resolvedPlacement,

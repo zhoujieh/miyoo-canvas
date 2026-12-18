@@ -900,6 +900,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   min-inline-size: 0;
   inline-size: max-content;
   max-inline-size: calc(100vw - 16px);
+  will-change: transform, opacity;
 }
 .agent-picker-create {
   display: flex;
