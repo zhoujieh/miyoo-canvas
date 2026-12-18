@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import {
   collectHistoryProtectedAssetSrcs,
@@ -37,9 +37,7 @@ import { DeviceSelector } from './device-selector';
 import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
-import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
-import { isAppDevice } from './app-stack.mjs';
 
 const scenesFields = {
   title: { label: '标题', icon: 'Type' },
@@ -316,12 +314,12 @@ export function deviceValue(text) {
   return { w, h };
 }
 
-function BoardField({ field, value, onChange, pending, error, describedBy }) {
+function BoardField({ field, value, onChange, onSelect, onBlur, onKeyDown, pending }) {
   const id = useId();
   const [custom, setCustom] = useState(false);
   const options = field.options && Object.entries(field.options).map(([value, label]) => ({ value, label }));
   const input = <Field icon={field.icon && <Glyph name={field.icon} />} id={id} aria-label={field.label} placeholder={field.placeholder} value={value} readOnly={pending}
-    aria-invalid={Boolean(error) || undefined} aria-describedby={describedBy} onChange={event => onChange(event.target.value)} />;
+    onChange={event => onChange(event.target.value)} onBlur={onBlur} onKeyDown={onKeyDown} />;
   if (!options) return input;
   const known = Object.hasOwn(field.options, value);
   return <VStack gap={1}>
@@ -330,7 +328,7 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
         width="100%" options={[{ value: '', label: '未设置' }, ...options, { value: customProperty, label: '自定义…' }]}
         isDisabled={pending} onChange={next => {
           setCustom(next === customProperty);
-          if (next !== customProperty) onChange(next);
+          if (next !== customProperty) onSelect(next);
         }} />
     </Field>
     {(custom || (value && !known)) && input}
@@ -339,12 +337,9 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
 
 function PropertyForm({ target, item, fields, etag, history, className, children }) {
   const [draft, setDraft] = useState(null);
-  const [errors, setErrors] = useState({});
   const dirty = Boolean(draft && Object.keys(draft.values).length);
-  const changedOutside = dirty && draft.base.etag !== etag;
 
   function change(key, value) {
-    setErrors(old => ({ ...old, [key]: undefined, form: undefined }));
     setDraft(old => {
       const base = old?.base ?? { item, etag };
       const values = { ...old?.values };
@@ -354,54 +349,7 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     });
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    if (!dirty || history.pending || changedOutside) return;
-    const changes = { ...draft.values };
-    for (const key of ['device', 'status', 'theme']) {
-      if (Object.hasOwn(changes, key)) changes[key] = changes[key].trim() || null;
-    }
-    if (changes.device) {
-      try { changes.device = deviceValue(changes.device); } catch (error) {
-        setErrors({ device: error.message });
-        return;
-      }
-    }
-    if (Object.hasOwn(changes, 'radius')) {
-      const rawRadius = String(changes.radius ?? '').trim();
-      if (!rawRadius) {
-        changes.radius = null;
-        if (typeof item.device === 'object' && Object.hasOwn(item.device, 'radius')) {
-          changes.device = { ...(changes.device ?? item.device), radius: null };
-        }
-      } else {
-        const parsed = Number(rawRadius);
-        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 512) {
-          setErrors({ radius: '圆角必须是 0 到 512 的数字。' });
-          return;
-        }
-        changes.radius = parsed;
-      }
-    }
-    const result = await history.save(target, changes, draft.base);
-    if (result.ok) {
-      setDraft(null);
-      setErrors({});
-      return;
-    }
-    const next = {};
-    for (const issue of result.diagnostics ?? []) {
-      if (issue.level !== 'error') continue;
-      const key = Object.keys(fields).find(field => issue.path?.split('/').slice(3).includes(field));
-      if (key) next[key] ??= issue.message;
-    }
-    if (!Object.keys(next).length) next.form = writeMessage(result);
-    setErrors(next);
-  }
-
-  const value = key => draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
   function clearKey(key) {
-    setErrors(old => ({ ...old, [key]: undefined, form: undefined }));
     setDraft(old => {
       if (!old?.values || !Object.hasOwn(old.values, key)) return old;
       const values = { ...old.values };
@@ -409,15 +357,109 @@ function PropertyForm({ target, item, fields, etag, history, className, children
       return Object.keys(values).length ? { ...old, values } : null;
     });
   }
+
+  async function commitTextField(key, raw) {
+    if (history.pending) return;
+    const trimmed = String(raw ?? '').trim();
+    const saved = asText(item[key]);
+    if (!trimmed || trimmed === saved) {
+      clearKey(key);
+      return;
+    }
+    const base = { item, etag };
+    try {
+      await history.save(target, { [key]: trimmed }, base);
+    } finally {
+      clearKey(key);
+    }
+  }
+
+  async function commitSelectField(key, next) {
+    if (history.pending) return;
+    clearKey(key);
+    const normalized = String(next ?? '').trim() || null;
+    const current = item[key] ?? null;
+    if (normalized === current) return;
+    await history.save(target, { [key]: normalized }, { item, etag });
+  }
+
+  async function commitDeviceSize(rawDevice, board) {
+    if (history.pending) return;
+    if (rawDevice === undefined) return;
+    const parts = String(rawDevice).split('×').map(part => part.trim());
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      clearKey('device');
+      return;
+    }
+    let parsed;
+    try {
+      parsed = deviceValue(`${parts[0]} × ${parts[1]}`);
+    } catch {
+      clearKey('device');
+      return;
+    }
+    if (typeof parsed !== 'object' || !parsed) {
+      clearKey('device');
+      return;
+    }
+    if (typeof item.device === 'object' && item.device?.w === parsed.w && item.device?.h === parsed.h) {
+      clearKey('device');
+      return;
+    }
+    if (Math.round(board.w) === parsed.w && Math.round(board.h) === parsed.h && typeof item.device === 'object') {
+      clearKey('device');
+      return;
+    }
+    const base = { item, etag };
+    try {
+      await history.save(target, { device: parsed }, base);
+    } finally {
+      clearKey('device');
+    }
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!dirty || history.pending) return;
+    const keys = Object.keys(draft.values);
+    for (const key of keys) {
+      if (key === 'device') continue;
+      await commitTextField(key, draft.values[key]);
+    }
+  }
+
+  const value = key => draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
+
   function field(key, { span, showLabel } = {}) {
-    const errorId = (target.scene ?? target.link) + '-' + key + '-error';
     return <VStack gap={showLabel ? 0.5 : 1} className={span === 2 ? 'ui-panel-grid-span-2' : undefined}>
       {showLabel && <Text type="caption" color="tertiary" maxLines={1}>{fields[key].label}</Text>}
-      <BoardField field={fields[key]} value={value(key)} onChange={next => change(key, next)}
-        pending={history.pending} error={errors[key]} describedBy={errors[key] ? errorId : undefined} />
-      {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
+      <BoardField
+        field={fields[key]}
+        value={value(key)}
+        onChange={next => change(key, next)}
+        onSelect={next => { void commitSelectField(key, next); }}
+        onBlur={() => {
+          if (draft?.values && Object.hasOwn(draft.values, key)) {
+            void commitTextField(key, draft.values[key]);
+          }
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (draft?.values && Object.hasOwn(draft.values, key)) {
+              void commitTextField(key, draft.values[key]);
+            }
+          } else if (event.key === 'Escape' && draft?.values && Object.hasOwn(draft.values, key)) {
+            event.stopPropagation();
+            clearKey(key);
+          }
+        }}
+        pending={history.pending}
+      />
     </VStack>;
   }
+
   function stepDimension(event, current, apply, { min = 1, max = 4096 } = {}) {
     if (history.pending || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -427,22 +469,16 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     if (!Number.isFinite(base)) return;
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min, max }));
   }
-  function device({ board, data, stack, followingDefault, onSelect, onCategory, onOrientation, onFollowDefault, onSetAsDefault }) {
+
+  function device({ board, data, followingDefault, onSelect, onCategory, onOrientation, onRadiusSelect, onFollowDefault, onSetAsDefault }) {
     const raw = draft?.values.device;
     const hasDraftSize = raw !== undefined;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
-    const nonDeviceDirty = Boolean(draft && Object.keys(draft.values).some(key => key !== 'device' && key !== 'radius'));
     const savedRadius = item.radius ?? (typeof item.device === 'object' ? item.device?.radius : undefined);
-    const radiusValue = draft?.values.radius ?? (savedRadius !== undefined ? String(savedRadius) : '');
-    const defaultRadius = deviceGeometry(
-      { ...item, radius: undefined, device: typeof item.device === 'object' ? { ...item.device, radius: undefined } : item.device },
-      { w: board.w, h: board.h },
-      data.canvas.defaults,
-      data.devices,
-    ).radius;
+    const radiusValue = Number.isFinite(savedRadius) ? savedRadius : null;
     const defaultDevice = data.canvas.defaults?.device ?? 'phone';
     const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
-    const canSetAsDefault = !history.pending && !nonDeviceDirty && (
+    const canSetAsDefault = !history.pending && (
       hasDraftSize || (
         !followingDefault && (
           !same(item.device ?? defaultDevice, defaultDevice) ||
@@ -450,7 +486,21 @@ function PropertyForm({ target, item, fields, etag, history, className, children
         )
       )
     );
-    return <>
+    const handleSizeKeyDown = (event, currentVal, applyVal) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (raw !== undefined) void commitDeviceSize(raw, board);
+        return;
+      }
+      if (event.key === 'Escape' && raw !== undefined) {
+        event.stopPropagation();
+        clearKey('device');
+        return;
+      }
+      stepDimension(event, currentVal, applyVal);
+    };
+    return (
       <DeviceSelector
         device={item.device ?? defaultDevice}
         customDevices={data.devices}
@@ -460,47 +510,31 @@ function PropertyForm({ target, item, fields, etag, history, className, children
         width={w}
         height={h ?? board.h}
         radius={radiusValue}
-        radiusPlaceholder={String(Math.round(defaultRadius))}
         hasDraftSize={hasDraftSize}
         followingDefault={followingDefault}
         canSetAsDefault={canSetAsDefault}
-        disabled={history.pending || nonDeviceDirty}
+        disabled={history.pending}
         readOnly={history.pending}
         onCategory={nextCategory => onCategory(nextCategory, () => clearKey('device'))}
         onSelect={onSelect}
         onOrientation={onOrientation}
+        onRadiusSelect={onRadiusSelect}
         onFollowDefault={() => onFollowDefault(() => clearKey('device'))}
-        onSetAsDefault={() => onSetAsDefault(raw, () => clearKey('device'), setErrors)}
+        onSetAsDefault={() => onSetAsDefault(raw, () => clearKey('device'))}
         onWidthChange={event => change('device', event.target.value + ' × ' + (h ?? board.h))}
         onHeightChange={event => change('device', w + ' × ' + event.target.value)}
-        onRadiusChange={event => change('radius', event.target.value)}
-        onWidthKeyDown={event => stepDimension(event, w, next => change('device', next + ' × ' + (h ?? board.h)))}
-        onHeightKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))}
-        onRadiusKeyDown={event => stepDimension(
-          event,
-          radiusValue !== '' ? radiusValue : Math.round(defaultRadius),
-          next => change('radius', String(next)),
-          { min: 0, max: 512 },
-        )}
+        onWidthBlur={() => { if (raw !== undefined) void commitDeviceSize(raw, board); }}
+        onHeightBlur={() => { if (raw !== undefined) void commitDeviceSize(raw, board); }}
+        onWidthKeyDown={event => handleSizeKeyDown(event, w, next => change('device', next + ' × ' + (h ?? board.h)))}
+        onHeightKeyDown={event => handleSizeKeyDown(event, h ?? board.h, next => change('device', w + ' × ' + next))}
       />
-      {stack?.tabNotice && !(item.source?.kind === 'url' && item.context?.host !== 'browser' && isAppDevice(board?.device) &&
-        data.runtime?.services?.find(s => s.id === item.source.service)?.container?.kind === 'app') &&
-        <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
-      {(errors.device || errors.radius) && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{errors.device || errors.radius}</Text>}
-    </>;
+    );
   }
   return <form className={className} data-board-dirty={dirty || undefined} onSubmit={submit} onKeyDown={event => {
     if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
   }}>
     <VStack gap={1}>
       {children({ field, device })}
-      {(errors.form || changedOutside) && <Text role="status" type="caption">{errors.form || '文件已变化，草稿已保留。'}</Text>}
-      {(dirty || history.pending) && <HStack gap={1}>
-        <ShortcutTooltip label="保存" shortcut={['⏎']}>
-          <Button size="sm" type="submit" variant="primary" isDisabled={history.pending || changedOutside}>保存</Button>
-        </ShortcutTooltip>
-        <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setDraft(null); setErrors({}); }}>取消</Button>
-      </HStack>}
     </VStack>
   </form>;
 }
@@ -518,9 +552,8 @@ export function HistoryActions({ history, subject = '属性修改' }) {
   </>;
 }
 
-export function BoardProperties({ data, id, boards, bridges, history, focusTitleRequest = null }) {
+export function BoardProperties({ data, id, boards, history, focusTitleRequest = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
-  const stack = useAppStackState(bridges, id);
   const rootRef = useRef(null);
   const lastFocusRef = useRef(0);
   const expandedRef = useRef(expanded);
@@ -582,19 +615,31 @@ export function BoardProperties({ data, id, boards, bridges, history, focusTitle
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
-  async function setAsDefault(rawDraftDevice, clearDeviceDraft, setDeviceErrors) {
+  async function saveRadius(nextRadius) {
+    if (history.pending) return;
+    const savedRadius = item.radius ?? (typeof item.device === 'object' ? item.device?.radius : undefined);
+    const current = Number.isFinite(savedRadius) ? savedRadius : null;
+    if (nextRadius === current) return;
+    const changes = { radius: nextRadius };
+    if (nextRadius === null && typeof item.device === 'object' && Object.hasOwn(item.device, 'radius')) {
+      changes.device = { ...item.device, radius: null };
+    }
+    const result = await history.save({ scene: id }, changes, { item, etag });
+    if (!result.ok) history.report(result);
+  }
+  async function setAsDefault(rawDraftDevice, clearDeviceDraft) {
     let nextDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
     let nextOrientation;
     if (rawDraftDevice !== undefined) {
       const trimmed = rawDraftDevice.trim();
       if (!trimmed) {
-        setDeviceErrors?.({ device: '请输入有效的宽 × 高。' });
+        clearDeviceDraft?.();
         return;
       }
       try {
         nextDevice = deviceValue(trimmed);
-      } catch (error) {
-        setDeviceErrors?.({ device: error.message });
+      } catch {
+        clearDeviceDraft?.();
         return;
       }
       nextOrientation = null;
@@ -643,9 +688,9 @@ export function BoardProperties({ data, id, boards, bridges, history, focusTitle
       {({ field, device }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
         {section('设备', device({
-          board, data, stack, followingDefault,
+          board, data, followingDefault,
           onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
-          onFollowDefault: followDefault, onSetAsDefault: setAsDefault,
+          onRadiusSelect: saveRadius, onFollowDefault: followDefault, onSetAsDefault: setAsDefault,
         }))}
       </>}
     </PropertyForm>

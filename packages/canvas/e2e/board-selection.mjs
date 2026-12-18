@@ -212,13 +212,18 @@ try {
       return Math.abs(l.nodes.b2.x - mid) <= 1;
     }, '批量水平等距分布生效');
 
-    // 5. 批量修改设备宽度触发局部避让无重叠，Cmd/Ctrl+Z 撤销
+    // 5. 批量修改设备宽度触发局部避让无重叠，批量圆角下拉即选即存，Cmd/Ctrl+Z 撤销
     await b.click(titleOf('b1'));
     await shiftClick(titleOf('b2'));
     await waitFor(async () => (await selectedIds()).length === 2, '仅选 b1/b2 修改宽度');
     const widthSel = `${inspector} input[aria-label="画板宽度"]`;
     await b.wait(widthSel);
     await b.fill(widthSel, '700');
+    assert.equal(
+      await b.evaluate(sel => [...document.querySelectorAll(`${sel} button`)].some(btn => ['保存', '取消'].includes(btn.textContent?.trim())), inspector),
+      false,
+      '多选画板属性面板不应再显示保存/取消按钮',
+    );
     await b.key('Enter');
     await waitFor(async () => {
       const c = await readJson(canvasFile);
@@ -234,6 +239,45 @@ try {
     );
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
+    // 批量圆角下拉：选中 24px 立即持久化，再 Cmd/Ctrl+Z 撤销
+    const selectRadiusOption = async (label, optionText) => {
+      const triggerSel = `${inspector} button[role="combobox"][aria-label="${label}"]:not(:disabled)`;
+      await b.wait(triggerSel);
+      await waitFor(() => b.evaluate(sel => {
+        const node = document.querySelector(sel);
+        if (!node) return false;
+        for (let el = node; el; el = el.parentElement) {
+          if (el.getAnimations().some(a => a.playState === 'running')) return false;
+        }
+        return true;
+      }, triggerSel), `${label} 按钮位置稳定`);
+      await b.click(triggerSel);
+      const optPt = await waitFor(() => b.evaluate(text => {
+        const item = [...document.querySelectorAll('[popover]:popover-open [role="option"]')]
+          .find(node => node.textContent?.trim() === text);
+        if (!item) return null;
+        const pop = item.closest('[popover]');
+        if (pop?.getAnimations().some(a => a.playState === 'running')) return null;
+        const r = item.getBoundingClientRect();
+        return r.width > 0 ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+      }, optionText), `圆角下拉选项 ${optionText} 出现`);
+      await b.clickAt(...optPt);
+    };
+    await selectRadiusOption('画板圆角', '24px');
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      return c.scenes.find(s => s.id === 'b1')?.radius === 24 && c.scenes.find(s => s.id === 'b2')?.radius === 24;
+    }, '批量选择画板圆角 24px 立即保存');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+
+    await b.focus(plane);
+    await b.key('z', mod);
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      return c.scenes.find(s => s.id === 'b1')?.radius === undefined && c.scenes.find(s => s.id === 'b2')?.radius === undefined;
+    }, 'Cmd/Ctrl+Z 撤销批量圆角修改');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+
     await b.focus(plane);
     await b.key('z', mod);
     await waitFor(async () => {
@@ -241,6 +285,43 @@ try {
       return c.scenes.find(s => s.id === 'b1')?.device === 'phone' && c.scenes.find(s => s.id === 'b2')?.device === 'phone';
     }, 'Cmd/Ctrl+Z 撤销批量设备尺寸修改');
     await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+
+    // 5a. 单选画板属性面板：无保存/取消按钮与提示文字，标题失焦自动保存、非法宽度失焦静默复原、圆角下拉即选即存
+    await b.click(titleOf('b1'));
+    await waitFor(async () => (await selectedIds()).join(',') === 'b1', '单选 b1 检验极简属性面板');
+    const singleTitleSel = `${inspector} input[aria-label="标题"]`;
+    await b.wait(singleTitleSel);
+    await b.fill(singleTitleSel, '首页已改');
+    assert.equal(
+      await b.evaluate(sel => ({
+        hasSaveCancel: [...document.querySelectorAll(`${sel} button`)].some(btn => ['保存', '取消'].includes(btn.textContent?.trim())),
+        hasAlerts: document.querySelectorAll(`${sel} [role="alert"], ${sel} .ui-text[role="status"], ${sel} [data-testid="tab-diagnostic"]`).length,
+      }), inspector).then(r => r.hasSaveCancel || r.hasAlerts > 0),
+      false,
+      '单选画板属性面板不应出现保存/取消按钮或内联提示文字',
+    );
+    await b.evaluate(sel => document.querySelector(sel)?.blur(), singleTitleSel);
+    await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.title === '首页已改', '画板标题失焦自动保存');
+
+    // 非法宽度失焦静默复原（不弹提示文字、不落盘）
+    await b.fill(widthSel, 'abc');
+    await b.evaluate(sel => document.querySelector(sel)?.blur(), widthSel);
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.value === '390', widthSel), '非法宽度失焦静默复原为 390');
+    assert.equal(await b.query(`${inspector} [role="alert"]`), false, '非法数值静默复原不弹提示文字');
+
+    // 单选圆角下拉：选中 16px 立即落盘，再选「默认」恢复未显式覆盖
+    await selectRadiusOption('画板圆角', '16px');
+    await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.radius === 16, '单选画板圆角 16px 即选即存');
+    await selectRadiusOption('画板圆角', '默认');
+    await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.radius === undefined, '单选画板圆角切回默认即选即存');
+
+    // 恢复标题与多选状态，继续后续测试
+    await b.wait(singleTitleSel + ':not([readonly])');
+    await b.fill(singleTitleSel, '首页');
+    await b.key('Enter');
+    await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.title === '首页', '恢复 b1 原标题');
+    await shiftClick(titleOf('b2'));
+    await waitFor(async () => (await selectedIds()).length === 2, '恢复多选 b1/b2');
 
     // 5b. 验证多选右键菜单包含分组后的「创建分组」「自动整理所选画板」「删除所选画板」，且右键批量删除支持撤销
     await b.click(titleOf('b1'), 'right');
@@ -267,10 +348,11 @@ try {
     await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
     await b.wait('[data-batch-board-panel]');
 
-    // 6. 输入框聚焦不触发 Delete/Backspace 删除；画布聚焦按 Delete 批量删除 + Cmd/Ctrl+Z 恢复画板与连线
+    // 6. 输入框聚焦不触发 Delete/Backspace 删除；Esc 静默复原草稿；画布聚焦按 Delete 批量删除 + Cmd/Ctrl+Z 恢复画板与连线
     await b.focus(widthSel);
     await b.key('Backspace');
     assert.equal((await readJson(canvasFile)).scenes.length, 3, '输入框聚焦时 Backspace 不删除画板');
+    await b.key('Escape');
 
     await b.focus(plane);
     await b.key('Delete');
@@ -315,6 +397,7 @@ try {
         && (c.links ?? []).length === 1
         && !l.nodes?.b1;
     }, '单选画板 b1 按 Backspace 删除并清理关联连线');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -325,6 +408,7 @@ try {
         && (c.links ?? []).length === 2
         && Boolean(l.nodes?.b1);
     }, 'Cmd/Ctrl+Z 一步恢复单删画板 b1、关联连线与坐标');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
 
     await b.click(titleOf('b2'));
     await waitFor(async () => (await selectedIds()).join(',') === 'b2', '单选画板 b2');
@@ -337,6 +421,7 @@ try {
         && (c.links ?? []).length === 0
         && !l.nodes?.b2;
     }, '单选画板 b2 按 Delete 删除并清理关联连线');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
     await b.focus(plane);
     await b.key('z', mod);

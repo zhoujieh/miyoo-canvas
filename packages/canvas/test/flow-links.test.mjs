@@ -163,8 +163,14 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-danger\)/);
 
   const flowJsx = readFileSync(new URL('../src/flow/flow-links.jsx', import.meta.url), 'utf8');
-  assert.match(flowJsx, /<textarea[\s\S]*data-testid="flow-link-label-input"/);
+  assert.match(flowJsx, /<textarea[\s\S]*cols=\{1\}[\s\S]*data-testid="flow-link-label-input"/);
   assert.match(flowJsx, /className="flow-link-label flow-link-label--editing"/);
+  assert.doesNotMatch(flowJsx, /88\s*\/\s*zoom/, '编辑容器不应使用固定最小宽度 88 / zoom 强撑');
+  assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*width:\s*0;\s*min-width:\s*100%/);
+  assert.match(flowJsx, /const handleLabelClick = event => \{[\s\S]*?actions\?\.selectLink\?\.\(data\.id,\s*\{\s*follow:\s*false\s*\}\);[\s\S]*?\};/);
+  const labelClickBody = flowJsx.match(/const handleLabelClick = event => \{([\s\S]*?)\n  \};/)?.[1] ?? '';
+  assert.doesNotMatch(labelClickBody, /scheduleFollow/, '点击连线文字标签不得触发 scheduleFollow 镜头跳转');
+  assert.match(flowJsx, /className="flow-link-label"[\s\S]*?onClick=\{handleLabelClick\}/);
 });
 
 test('元素锚点引线层高于画板内容层，节点容器不建多余层叠上下文，起点圆点不透明白底清晰可见', () => {
