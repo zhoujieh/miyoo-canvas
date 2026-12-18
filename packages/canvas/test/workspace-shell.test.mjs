@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
@@ -166,6 +169,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
 
   const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
   assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
   assert.equal(flowAdapter.includes('board-subtitle'), false);
@@ -181,4 +185,31 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
   assert.equal(boardProps.includes("section('连线'"), false);
   assert.equal(boardProps.includes('SizeDialog'), false);
+});
+
+test('外部布局提示条「一键还原」使用 primary 纯图标按钮并保留无障碍标签与 Tooltip', async () => {
+  const bannerSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/canvas/layout-external-banner.jsx'),
+    'utf8',
+  );
+  assert.ok(bannerSource.includes('tooltip="一键还原"'));
+  assert.ok(bannerSource.includes('isLoading={restoring}'));
+  assert.ok(bannerSource.includes('isDisabled={restoring}'));
+
+  const { LayoutExternalBanner } = await loadBundledModule('src/canvas/layout-external-banner.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(LayoutExternalBanner, {
+    externalChange: { active: true, changedCount: 2 },
+    onRestore: async () => ({ ok: true }),
+    onDismiss: async () => {},
+  }));
+  assert.match(html, /外部改动了 2 个画板位置/);
+  assert.match(html, /data-testid="layout-external-restore"/);
+  assert.match(html, /data-variant="primary"/);
+  assert.match(html, /aria-label="一键还原"/);
+  assert.match(html, /data-glyph="RotateCcw"/);
+  assert.doesNotMatch(html, />一键还原</);
+  assert.match(html, /data-testid="layout-external-dismiss"/);
 });

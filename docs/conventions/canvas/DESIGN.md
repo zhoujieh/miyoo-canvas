@@ -10,7 +10,7 @@
 ## 2. 面板克制原则
 
 - **面板零冗余文案**：检查器与浮层面板（`packages/canvas/src/inspector/inspector-panel.jsx`）只保留可操作控件与必要数据字段，不留任何说明性、引导性或状态性冗余文字；样式编辑直接面向设计属性操作。
-- **画板标题行定高与按需控件**：`.board-title-row`（`packages/canvas/src/workspace.css`）固定使用 `--field-height`（`28px`）高度不抖动；画板信息按钮仅在悬浮、选中或聚焦时显现，右侧返回箭头（`.board-title-back`，`packages/canvas/src/flow/flow-adapter.jsx`）仅在单选该画板且宿主栈可返回时显示。
+- **画板标题行定高与按需控件**：`.board-title-row`（`packages/canvas/src/workspace.css`）固定使用 `--field-height`（`28px`）高度不抖动；画板信息按钮仅在未处于多选（选中画板数 `< 2`）且悬浮、选中或聚焦时显现（多选时含悬停态一并隐藏），右侧返回箭头（`.board-title-back`，`packages/canvas/src/flow/flow-adapter.jsx`）仅在单选该画板且宿主栈可返回时显示。
 
 ## 3. 隐藏辅助内容后仍可操作
 

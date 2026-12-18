@@ -89,7 +89,23 @@ try {
       '连续外部直改累计更新提示（2 个画板）',
     );
 
-    // 点击「一键还原」
+    // 校验「一键还原」为 primary 纯图标按钮（含 RotateCcw 与无障碍标签）并点击还原
+    const restoreBtnMeta = await b.evaluate(sel => {
+      const btn = document.querySelector(sel);
+      if (!btn) return null;
+      return {
+        label: btn.getAttribute('aria-label'),
+        variant: btn.getAttribute('data-variant'),
+        text: btn.textContent?.trim() ?? '',
+        hasGlyph: Boolean(btn.querySelector('[data-glyph="RotateCcw"]')),
+      };
+    }, restoreBtnSel);
+    assert.deepEqual(restoreBtnMeta, {
+      label: '一键还原',
+      variant: 'primary',
+      text: '',
+      hasGlyph: true,
+    });
     await b.click(restoreBtnSel);
     await waitFor(async () => {
       const l = await readJson(layoutFile);

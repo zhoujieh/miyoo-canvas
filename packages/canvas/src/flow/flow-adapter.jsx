@@ -100,6 +100,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
   const canGoBack = singlePressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
+  const canInspectBoard = Boolean(onInspectBoard) && selectedSet.size < 2;
   const display = live.get(id);
   const source = sources.get(id);
   const liveSurface = display === 'live' && Boolean(source) && !source.offline;
@@ -121,12 +122,12 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
         </button>
-        {(canGoBack || onInspectBoard) && <div className="board-title-actions">
+        {(canGoBack || canInspectBoard) && <div className="board-title-actions">
           {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
             data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
             onPointerDown={event => event.stopPropagation()}
             onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
-          {onInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
+          {canInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
             title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
             onPointerDown={event => event.stopPropagation()}
             onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}

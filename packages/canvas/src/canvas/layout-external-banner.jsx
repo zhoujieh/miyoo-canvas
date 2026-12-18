@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button } from '../ui/controls';
+import { Button, IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 
 /**
@@ -45,16 +45,17 @@ export function LayoutExternalBanner({ externalChange, onRestore, onDismiss }) {
         {error || `外部改动了 ${externalChange.changedCount} 个画板位置`}
       </span>
       <div className="ui-external-layout-actions">
-        <Button
+        <IconButton
           size="sm"
           variant="primary"
+          label="一键还原"
+          tooltip="一键还原"
+          isLoading={restoring}
           isDisabled={restoring}
           data-testid="layout-external-restore"
-          startContent={<Glyph name="RotateCcw" />}
+          icon={<Glyph name="RotateCcw" />}
           onClick={handleRestore}
-        >
-          {restoring ? '还原中…' : '一键还原'}
-        </Button>
+        />
         <Button
           size="sm"
           variant="ghost"

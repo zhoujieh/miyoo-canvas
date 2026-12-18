@@ -108,8 +108,13 @@ try {
     // 1. Shift + Click 加选、反选，2/3 板时分布按钮状态切换，空白点击/Esc 取消
     await b.click(titleOf('b1'));
     await waitFor(async () => (await selectedIds()).join(',') === 'b1', '单选 b1');
+    await b.wait(board('b1') + ' [data-testid="board-title-info"]');
     await shiftClick(titleOf('b2'));
     await waitFor(async () => (await selectedIds()).length === 2, 'Shift 加选 b2');
+    const [b3x, b3y] = await b.point(titleOf('b3'));
+    await b.mouse('mouseMoved', b3x, b3y, 'none');
+    const infoCountOnMulti = await b.evaluate(() => document.querySelectorAll('[data-testid="board-title-info"]').length);
+    assert.equal(infoCountOnMulti, 0, '多选 >= 2 块画板时彻底隐藏所有画板 (i) 按钮（含悬停态）');
     await b.wait(inspector);
     await b.wait('[data-batch-arrange="horizontal"]:disabled');
     // 固定右侧检查器，避免浮动面板遮挡右侧 b3
@@ -126,6 +131,7 @@ try {
     await b.focus(plane);
     await b.key('Escape');
     await waitFor(async () => (await selectedIds()).length === 0, 'Esc 清空多选');
+    await b.wait(board('b1') + ' [data-testid="board-title-info"]');
 
     // 2. 空格抓手与框选互斥；V 态空白框选多选
     const camBeforeSpace = await b.evaluate(() => getComputedStyle(document.querySelector('.canvas-plane')).getPropertyValue('--miyoo-camera-x'));
