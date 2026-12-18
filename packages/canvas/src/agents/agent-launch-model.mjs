@@ -65,11 +65,27 @@ export function saveAgentLaunchPreference(storage, { agentId = null, modelId = n
   return next;
 }
 
+export const EXCLUDED_LAUNCH_AGENT_IDS = new Set(['claude-agent-teams']);
+
+/**
+ * 过滤掉不允许从画布新建会话的 Agent（如 claude-agent-teams）以及明确标记不支持的 Agent。
+ */
+export function filterLaunchableAgents(agents = []) {
+  if (!Array.isArray(agents)) return [];
+  return agents.filter(item => {
+    const id = typeof item?.id === 'string' ? item.id.trim() : '';
+    if (!id) return false;
+    if (EXCLUDED_LAUNCH_AGENT_IDS.has(id.toLowerCase())) return false;
+    if (item.unsupported === true || item.launchable === false) return false;
+    return true;
+  });
+}
+
 /**
  * 根据已安装 Agent 列表与上次偏好解析默认选中的 Agent。
  */
 export function resolveSelectedLaunchAgent(installedAgents = [], preference = null, defaultAgentId = null) {
-  const list = Array.isArray(installedAgents) ? installedAgents.filter(item => item?.id) : [];
+  const list = filterLaunchableAgents(installedAgents);
   if (!list.length) return null;
   const prefId = preference?.agentId ?? null;
   if (prefId) {

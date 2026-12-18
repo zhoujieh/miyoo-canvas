@@ -15,6 +15,17 @@ export const VALID_ORCA_AGENT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 export const VALID_ORCA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 export const VALID_ORCA_EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const VALID_ORCA_OPERATION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const EXCLUDED_LAUNCH_AGENT_IDS = new Set(['claude-agent-teams']);
+
+export function isLaunchAgentExcluded(agentId) {
+  return typeof agentId === 'string' && EXCLUDED_LAUNCH_AGENT_IDS.has(agentId.trim().toLowerCase());
+}
+
+function isCapabilityUnsupported(code, message) {
+  if (typeof code === 'string' && code.trim().toLowerCase() === 'capability_unsupported') return true;
+  return typeof message === 'string'
+    && /does not support --model|not support discovery|capability_unsupported/i.test(message);
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -46,7 +57,7 @@ export function parseInstalledAgentsPayload(parsed) {
   for (const item of rawList) {
     if (!isObject(item)) continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
-    if (!id || !VALID_ORCA_AGENT_RE.test(id) || seen.has(id)) continue;
+    if (!id || !VALID_ORCA_AGENT_RE.test(id) || isLaunchAgentExcluded(id) || seen.has(id)) continue;
     seen.add(id);
     const name = sanitizeDisplayName(item.name || id, 40) || id;
     agents.push({
@@ -387,6 +398,7 @@ export function createOrcaLaunchOps({
           return {
             ok: false,
             available: true,
+            unsupported: false,
             agent: cleanAgent,
             models: [],
             message: `未能获取 ${cleanAgent} 的模型目录`,
@@ -395,6 +407,7 @@ export function createOrcaLaunchOps({
         return {
           ok: true,
           available: true,
+          unsupported: false,
           agent: catalog.agent,
           origin: catalog.origin,
           fetchedAt: catalog.fetchedAt,
@@ -405,6 +418,8 @@ export function createOrcaLaunchOps({
         return {
           ok: false,
           available: !classified.unavailable,
+          unsupported: isCapabilityUnsupported(classified.code, classified.message),
+          code: classified.code ?? null,
           agent: cleanAgent,
           models: [],
           message: classified.message,
@@ -468,7 +483,32 @@ export function createOrcaLaunchOps({
       };
     }
 
-    const defaultAgentId = (installed.agents.find(a => a.isDefault) ?? installed.agents[0])?.id ?? null;
+    const probedAgents = await Promise.all(installed.agents.map(async agent => {
+      if (isLaunchAgentExcluded(agent.id)) return null;
+      const modelsRes = await listAgentModels({
+        agentId: agent.id,
+        worktreeSelector: wt.selector,
+        environment,
+        force,
+      }).catch(() => null);
+      if (modelsRes?.unsupported) return null;
+      if (modelsRes?.ok && Array.isArray(modelsRes.models) && modelsRes.models.length === 0) return null;
+      return agent;
+    }));
+    const launchableAgents = probedAgents.filter(Boolean);
+    if (!launchableAgents.length) {
+      return {
+        ok: true,
+        available: false,
+        reason: 'no_launchable_agents',
+        message: '本机未检测到可新建会话的 Agent',
+        worktreeId: wt.selector,
+        agents: [],
+        defaultAgentId: null,
+      };
+    }
+
+    const defaultAgentId = (launchableAgents.find(a => a.isDefault) ?? launchableAgents[0])?.id ?? null;
     if (prewarm && defaultAgentId) {
       prewarmModels({ agentId: defaultAgentId, worktreeSelector: wt.selector, environment });
     }
@@ -477,7 +517,7 @@ export function createOrcaLaunchOps({
       ok: true,
       available: true,
       worktreeId: wt.selector,
-      agents: installed.agents,
+      agents: launchableAgents,
       defaultAgentId,
     };
   }

@@ -61,6 +61,21 @@ export function useAgentLaunch({
       try {
         const result = await adapter.fetchModels(agentId, { force });
         if (!result.ok) {
+          if (result.unsupported) {
+            setCatalog(prev => {
+              const nextAgents = (prev.agents ?? []).filter(item => item?.id !== agentId);
+              const nextDefault = prev.defaultAgentId && nextAgents.some(item => item.id === prev.defaultAgentId)
+                ? prev.defaultAgentId
+                : ((nextAgents.find(item => item.isDefault) ?? nextAgents[0])?.id ?? null);
+              return {
+                ...prev,
+                available: prev.available && nextAgents.length > 0,
+                agents: nextAgents,
+                defaultAgentId: nextDefault,
+              };
+            });
+            return [];
+          }
           setModelsErrorByAgent(prev => ({ ...prev, [agentId]: result.message || '读取模型目录失败' }));
           return [];
         }

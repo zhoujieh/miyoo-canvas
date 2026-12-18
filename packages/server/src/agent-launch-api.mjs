@@ -211,6 +211,7 @@ export function createAgentLaunchHandlers({
       body: {
         ok: Boolean(result?.ok),
         available: result?.available !== false,
+        unsupported: Boolean(result?.unsupported),
         agent: result?.agent ?? agent,
         origin: result?.origin ?? null,
         fetchedAt: result?.fetchedAt ?? null,

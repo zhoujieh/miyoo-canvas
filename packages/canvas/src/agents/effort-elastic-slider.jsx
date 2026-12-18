@@ -224,25 +224,27 @@ export function EffortElasticSlider({
             className="effort-elastic-fill"
             style={reduced ? { width: `${targetPercent}%` } : { width: fillWidth }}
           />
-          <div className="effort-elastic-ticks" aria-hidden="true">
-            {options.map((option, idx) => (
-              <span
-                key={option.value}
-                className="effort-elastic-tick"
-                data-effort-tick={option.value}
-                data-active={idx <= activeIndex ? 'true' : undefined}
-                data-selected={idx === activeIndex ? 'true' : undefined}
-                style={{ left: `${computeEffortSliderPercent(idx, count)}%` }}
-              />
-            ))}
+          <div className="effort-elastic-points">
+            <div className="effort-elastic-ticks" aria-hidden="true">
+              {options.map((option, idx) => (
+                <span
+                  key={option.value}
+                  className="effort-elastic-tick"
+                  data-effort-tick={option.value}
+                  data-active={idx <= activeIndex ? 'true' : undefined}
+                  data-selected={idx === activeIndex ? 'true' : undefined}
+                  style={{ left: `${computeEffortSliderPercent(idx, count)}%` }}
+                />
+              ))}
+            </div>
+            <motion.span
+              className="effort-elastic-thumb"
+              data-testid="effort-elastic-thumb"
+              style={reduced ? { left: `${targetPercent}%` } : { left: thumbLeft }}
+              animate={reduced ? undefined : { scale: dragging ? 1.16 : 1 }}
+              transition={{ type: 'spring', stiffness: 500, damping: 28 }}
+            />
           </div>
-          <motion.span
-            className="effort-elastic-thumb"
-            data-testid="effort-elastic-thumb"
-            style={reduced ? { left: `${targetPercent}%` } : { left: thumbLeft }}
-            animate={reduced ? undefined : { scale: dragging ? 1.18 : 1 }}
-            transition={{ type: 'spring', stiffness: 500, damping: 28 }}
-          />
         </motion.div>
       </div>
       <span className="effort-elastic-value" data-testid="effort-elastic-value">

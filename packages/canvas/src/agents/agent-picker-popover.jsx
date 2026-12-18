@@ -8,6 +8,7 @@ import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
   computeAnchoredPopoverStyle,
+  filterLaunchableAgents,
   formatEffortLabel,
   loadAgentLaunchPreference,
   normalizeLaunchGroupTarget,
@@ -60,8 +61,17 @@ export function AgentPickerPanel({
   onClose = null,
   onSelectionChange = null,
 }) {
-  const installedAgents = launchState?.agents ?? [];
-  const defaultAgentId = launchState?.defaultAgentId ?? null;
+  const installedAgents = useMemo(
+    () => filterLaunchableAgents(launchState?.agents ?? []),
+    [launchState?.agents],
+  );
+  const rawDefaultAgentId = launchState?.defaultAgentId ?? null;
+  const defaultAgentId = useMemo(
+    () => (rawDefaultAgentId && installedAgents.some(item => item.id === rawDefaultAgentId)
+      ? rawDefaultAgentId
+      : ((installedAgents.find(item => item.isDefault) ?? installedAgents[0])?.id ?? null)),
+    [rawDefaultAgentId, installedAgents],
+  );
   const launchAvailable = Boolean(launchState?.available) && installedAgents.length > 0;
   const launching = Boolean(launchState?.launching);
 
