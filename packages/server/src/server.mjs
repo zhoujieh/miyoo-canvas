@@ -196,7 +196,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -240,7 +240,8 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, layoutJo
     if (!clients.size || reading) return;
     reading = true;
     try {
-      const etags = Object.fromEntries(await Promise.all(writable.map(async name => {
+      const effectiveProfileDir = resolveProfileDir?.() ?? profileDir;
+      const etagEntries = await Promise.all(writable.map(async name => {
         const file = path.join(descDir, name + '.json');
         try {
           if ((await lstat(file)).isFile()) {
@@ -248,7 +249,15 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, layoutJo
           }
         } catch { /* 文件在外部保存时可能短暂不存在。 */ }
         return [name, null];
-      })));
+      }));
+      let profileEtag = null;
+      if (effectiveProfileDir) {
+        try {
+          const pFile = path.join(effectiveProfileDir, 'profile.json');
+          if ((await lstat(pFile)).isFile()) profileEtag = createHash('sha256').update(await readFile(pFile)).digest('hex');
+        } catch { /* profile.json 可能尚未创建。 */ }
+      }
+      const etags = Object.fromEntries([...etagEntries, ['profile', profileEtag]]);
       const next = JSON.stringify(etags);
       if (next !== snapshot) {
         snapshot = next;
@@ -260,7 +269,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, layoutJo
         changesEtag = nextChangesEtag;
         broadcast(changesEvent({ etag: changesEtag }));
       }
-      const nextSessionsEtag = await readAgentSessionsEtag(profileDir);
+      const nextSessionsEtag = await readAgentSessionsEtag(effectiveProfileDir);
       if (nextSessionsEtag !== sessionsEtag) {
         sessionsEtag = nextSessionsEtag;
         await sessionsBridge.reloadDoc();
@@ -487,7 +496,7 @@ export async function start(options = {}) {
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
+      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
     });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
@@ -654,9 +663,10 @@ export async function start(options = {}) {
         origin,
         slug: meta.slug,
         projectDir: meta.projectDir,
-        profileDir: meta.profileDir ?? null,
+        profileDir: resolveEffectiveProfileDir(meta) ?? null,
         projectId: meta.projectId,
         boardCount: data.canvas?.scenes?.length ?? 0,
+        services: data.routing?.summary?.services ?? [],
         diagnostics: data.diagnostics ?? [],
       });
     }
@@ -799,7 +809,11 @@ export async function start(options = {}) {
     if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'));
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
-      const sources = routing ? frameSources(data, routing) : "'none'";
+      const baseSources = routing ? frameSources(data, routing) : "'none'";
+      const projectProxyWildcard = meta.slug && host ? `http://*.${meta.slug}.${host}` : null;
+      const sources = projectProxyWildcard
+        ? (baseSources === "'none'" ? projectProxyWildcard : `${baseSources} ${projectProxyWildcard}`)
+        : baseSources;
       const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
       return await serveHtml(response, { pageToken, sources });
     }
@@ -908,9 +922,10 @@ export async function start(options = {}) {
           origin: 'http://' + host,
           slug: primaryMeta?.slug ?? null,
           projectDir: primaryMeta?.projectDir ?? null,
-          profileDir: primaryMeta?.profileDir ?? null,
+          profileDir: primaryMeta ? resolveEffectiveProfileDir(primaryMeta) ?? null : null,
           projectId: primaryMeta?.projectId ?? null,
           boardCount: data.canvas?.scenes?.length ?? 0,
+          services: data.routing?.summary?.services ?? [],
           diagnostics: data.diagnostics ?? [],
           projects,
         });

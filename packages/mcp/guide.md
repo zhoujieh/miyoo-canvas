@@ -13,19 +13,21 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
+- **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 - **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
+- **提交问题反馈**：调用 `miyoo_report_feedback` 填写问题类型（`category`）、标题（`title`）、触发步骤（`steps`）、预期表现（`expected`）与实际表现（`actual`），自动采集本机画布运行态诊断并严格脱敏（移除账号密码、Cookie、Authorization、Token、本机绝对路径与内网域名），生成标准 Markdown 反馈正文与指向 `zhoujieh/miyoo-ux-canvas` 的 GitHub Issue 预填新建链接（默认导向 Backlog，绝不自动打 `ready` 标签，不依赖本机 `gh` 登录态，也不修改业务项目代码）。
 
 ## 3. 两种内容来源的标准做法
 
 1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
    - **已登记服务的 URL 自动规整**：若传入 `{ "kind": "url", "url": "http://127.0.0.1:5173/checkout?step=2#confirm" }` 且其 `origin` 已命中本机 `profile.json` 中已登记的代理服务，`miyoo_upsert_board` 会自动规整为 `{ "kind": "url", "service": ..., "path": "/checkout?step=2#confirm" }`（保留完整路径、查询串与 hash）走画布代理，并在返回结果 `warnings` 中提示。
    - **绝对 URL 无桥直连限制与本机服务接入**：未走代理的绝对 `source.url`（或未登记 `service` / `proxy: false`）处于**无桥直连**模式，无法向页面注入画布桥，因此**不支持元素拾取与属性编辑、修改单元素级标注、Mock 状态切换与 `app-*` 原生容器能力**；跨站外部地址还会受第三方 Cookie 隔离限制（无法携带 `SameSite=Lax` Cookie）。
-     - 若需代理接入本机回环开发服务（`http://127.0.0.1:<port>`、`localhost`、`[::1]`），可在 `miyoo_init_project` 时通过 `serviceOrigin` 登记、写入本机 `profile.json` 的 `services`，或在画布中按 `V` / 进入元素编辑模式后点击「一键接入代理」由用户显式确认接入（画布不会凭不可信 `canvas.json` 静默反代本机端口）。
+     - 若需代理接入本机回环开发服务（`http://127.0.0.1:<port>`、`localhost`、`[::1]`），可在 `miyoo_init_project` 时通过 `serviceOrigin` 登记、调用 `miyoo_configure_service`（先预览差异经用户确认后落盘本机 `profile.json` 并热生效），或在画布中按 `V` / 进入元素编辑模式后点击「一键接入代理」由用户显式确认接入（画布不会凭不可信 `canvas.json` 静默反代本机端口）。
    - **代理写请求与同源边界**：经画布反向代理打开的页面默认放行来自该服务代理域的同源写请求（`POST`、`PUT`、`PATCH`、`DELETE` 等直接转发上游，行为与浏览器直开一致），外站跨站写请求仍被拒绝；本机 `profile.json` 中的旧字段 `services[].writes`（`mode` / `allow`）仅保留兼容读取，不再起拦截作用。
 2. **新做页面**：
    - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
@@ -42,18 +44,21 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
-  - `canvasDir`、`boardId`、`parent`、`after`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
+  - `canvasDir`、`diffHash`、`boardId`、`parent`、`after`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
   - `services[].label`、`label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
   - `sceneId`、`batchId`、`payloadHash` ≤ 128。
   - `anchor.text` ≤ 200。
   - `project` ≤ 260。
   - `note` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`anchor.selector`、`anchor.route`、`origin`、`results[].id` ≤ 512。
-  - `results[].summary` ≤ 1000。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`anchor.selector`、`anchor.route`、`results[].id` ≤ 512。
+  - `results[].summary`、`expected`、`actual` ≤ 1000。
+  - `steps`、`notes` ≤ 2000。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `aliases` 深度 ≤ 2、项数 ≤ 16、字符串长度 ≤ 512、字节数 ≤ 4096。
+  - `container` 深度 ≤ 7、属性数 ≤ 32、项数 ≤ 32、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `source` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
   - `device` 深度 ≤ 1、属性数 ≤ 4、字符串长度 ≤ 40、字节数 ≤ 256。
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。

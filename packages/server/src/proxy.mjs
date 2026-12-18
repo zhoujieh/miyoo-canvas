@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns';
@@ -101,6 +102,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
       services: [...services.values()].map(service => ({
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
+        ...(typeof service.label === 'string' && { label: service.label }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
         shareCookies: service.shareCookies,
@@ -110,10 +112,24 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
             label: typeof service.container.label === 'string' ? service.container.label : undefined,
             fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
             clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
+            version: typeof service.container.defaults?.version === 'string' ? service.container.defaults.version : undefined,
           }
           : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
+        configHash: createHash('sha256').update(JSON.stringify({
+          id: service.id,
+          origin: service.origin,
+          proxy: service.proxy !== false,
+          label: service.label ?? null,
+          aliases: service.aliases ?? null,
+          originAgentCluster: service.originAgentCluster !== false,
+          safeAreaRewrite: service.safeAreaRewrite !== false,
+          shareCookies: service.shareCookies,
+          container: service.container ?? null,
+          themeVia: service.themeVia ?? null,
+          themeParam: service.themeParam ?? null,
+        })).digest('hex').slice(0, 16),
       })),
       previews: activePreviews,
       policy: { liveBudget: policy?.liveBudget ?? {} },
