@@ -116,14 +116,14 @@ try {
     const infoCountOnMulti = await b.evaluate(() => document.querySelectorAll('[data-testid="board-title-info"]').length);
     assert.equal(infoCountOnMulti, 0, '多选 >= 2 块画板时彻底隐藏所有画板 (i) 按钮（含悬停态）');
     await b.wait(inspector);
-    await b.wait('[data-batch-arrange="horizontal"]:disabled');
+    await b.wait('[data-batch-arrange="horizontal"]:is(:disabled, [aria-disabled="true"])');
     // 固定右侧检查器，避免浮动面板遮挡右侧 b3
     await b.click(inspector + ' button[aria-label="固定到右侧"]');
     await b.wait(inspector + ' button[aria-label="取消固定"]');
 
     await shiftClick(titleOf('b3'));
     await waitFor(async () => (await selectedIds()).length === 3, 'Shift 加选 b3');
-    await b.wait('[data-batch-arrange="horizontal"]:not(:disabled)');
+    await b.wait('[data-batch-arrange="horizontal"]:not(:disabled):not([aria-disabled="true"])');
 
     await shiftClick(titleOf('b2'));
     await waitFor(async () => (await selectedIds()).join(',') === 'b1,b3', 'Shift 反选取消 b2');
@@ -243,11 +243,11 @@ try {
       false,
       '多选画板属性面板应彻底移除底部操作按钮栏',
     );
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 批量圆角下拉：选中 24px 立即持久化，再 Cmd/Ctrl+Z 撤销
     const selectRadiusOption = async (label, optionText) => {
-      const triggerSel = `${inspector} button[role="combobox"][aria-label="${label}"]:not(:disabled)`;
+      const triggerSel = `${inspector} button[role="combobox"][aria-label="${label}"]:not(:disabled):not([aria-disabled="true"])`;
       await b.wait(triggerSel);
       await waitFor(() => b.evaluate(sel => {
         const node = document.querySelector(sel);
@@ -274,7 +274,7 @@ try {
       const c = await readJson(canvasFile);
       return c.scenes.find(s => s.id === 'b1')?.radius === 24 && c.scenes.find(s => s.id === 'b2')?.radius === 24;
     }, '批量选择画板圆角 24px 立即保存');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -282,7 +282,7 @@ try {
       const c = await readJson(canvasFile);
       return c.scenes.find(s => s.id === 'b1')?.radius === undefined && c.scenes.find(s => s.id === 'b2')?.radius === undefined;
     }, 'Cmd/Ctrl+Z 撤销批量圆角修改');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -290,7 +290,7 @@ try {
       const c = await readJson(canvasFile);
       return c.scenes.find(s => s.id === 'b1')?.device === 'phone' && c.scenes.find(s => s.id === 'b2')?.device === 'phone';
     }, 'Cmd/Ctrl+Z 撤销批量设备尺寸修改');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 5a. 单选画板属性面板：无保存/取消按钮与提示文字，标题失焦自动保存、非法宽度失焦静默复原、圆角下拉即选即存
     await b.click(titleOf('b1'));
@@ -347,11 +347,11 @@ try {
     }), '多选画板右键菜单按类型分组展示且「删除所选画板」完整可点击');
     await b.clickAt(...deleteMenuPt);
     await waitFor(async () => (await readJson(canvasFile)).scenes.length === 1, '右键「删除所选画板」删除 b1/b2');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.focus(plane);
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).scenes.length === 3, 'Cmd/Ctrl+Z 撤销右键批量删除');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.wait('[data-batch-board-panel]');
 
     // 6. 输入框聚焦不触发 Delete/Backspace 删除；Esc 静默复原草稿；画布聚焦按 Delete 批量删除 + Cmd/Ctrl+Z 恢复画板与连线
@@ -368,7 +368,7 @@ try {
       return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0
         && !l.nodes?.b1 && !l.nodes?.b2 && !(await b.query('[data-batch-board-panel]'));
     }, 'Delete 批量删除 b1/b2 并清理关联连线');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -380,7 +380,7 @@ try {
         && c.scenes[2].variantOf === 'b2'
         && Boolean(l.nodes.b1 && l.nodes.b2);
     }, 'Cmd/Ctrl+Z 一步完整恢复被删画板、连线、变体引用与坐标');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.wait(titleOf('b1'));
 
     // 7. 回归 #143：单选画板按 Backspace / Delete 快捷删除并清理关联连线，Cmd/Ctrl+Z 一步恢复，面板输入框聚焦防误删
@@ -403,7 +403,7 @@ try {
         && (c.links ?? []).length === 1
         && !l.nodes?.b1;
     }, '单选画板 b1 按 Backspace 删除并清理关联连线');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -414,7 +414,7 @@ try {
         && (c.links ?? []).length === 2
         && Boolean(l.nodes?.b1);
     }, 'Cmd/Ctrl+Z 一步恢复单删画板 b1、关联连线与坐标');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.click(titleOf('b2'));
     await waitFor(async () => (await selectedIds()).join(',') === 'b2', '单选画板 b2');
@@ -427,7 +427,7 @@ try {
         && (c.links ?? []).length === 0
         && !l.nodes?.b2;
     }, '单选画板 b2 按 Delete 删除并清理关联连线');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);

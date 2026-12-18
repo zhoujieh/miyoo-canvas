@@ -155,7 +155,7 @@ button.ui-section-header { cursor: pointer; }
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-field:has(:disabled) { background: var(--fill-hover); color: var(--colors-text-disabled); }
+.ui-field:has(:disabled, [aria-disabled="true"]) { background: var(--fill-hover); color: var(--colors-text-disabled); }
 .ui-field input { inline-size: 100%; min-inline-size: 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .ui-field input::placeholder { color: var(--colors-text-secondary); }
 .ui-field-prefix {

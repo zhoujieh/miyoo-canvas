@@ -161,7 +161,7 @@ try {
     await b.wait('[data-board="b1"] [data-board-resize-handle="e"]');
     await dragBy(b, '[data-board="b1"] [data-board-resize-handle="e"]', 45, 0);
     await waitFor(async () => ((await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.device?.w ?? 0) > 320, '自定义画板 8 向边缘拖动改宽并落盘');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b1')?.device?.w === 320, 'Cmd+Z 撤销自定义画板拖动缩放');
@@ -214,10 +214,10 @@ try {
     await b.key('Escape');
     await waitFor(() => b.evaluate(() => !document.querySelector('#canvas-inspector:not([inert])')), '关闭分组属性面板');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.radius === undefined, 'Cmd+Z 撤销分组圆角恢复默认 24px');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.key('z', mod);
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.title === '登录流程', 'Cmd+Z 撤销分组重命名');
 
@@ -263,7 +263,7 @@ try {
       return !c.groups.some(g => g.id === 'sec-empty') && !l.nodes['sec-empty'];
     }, 'Delete 删除空分组');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-empty"]')), '空分组 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await b.wait('[data-section="sec-empty"]');
@@ -280,7 +280,7 @@ try {
         && c.scenes.some(s => s.id === 'b2' && !s.parent) && c.scenes.some(s => s.id === 'b-sc-1') && !l.nodes['sec-a'];
     }, 'Cmd/Ctrl+Shift+G 解散分组后保留画板并转为未分组');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '解散后外框 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => {
@@ -288,7 +288,7 @@ try {
       return c.groups.some(g => g.id === 'sec-a') && Boolean(l.nodes['sec-a']);
     }, 'Cmd+Z 撤销解散分组');
     await b.wait('[data-section="sec-a"]');
-    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 7. 选中含画板的分组按 Delete 删除（连同画板与连线一起删除），再 Cmd+Z 恢复
     await b.click(sectionTitle('sec-a'));
@@ -302,7 +302,7 @@ try {
         && !l.nodes['sec-a'] && !l.nodes.b1 && !l.nodes.b2;
     }, 'Delete 删除含画板的分组连同画板与连线一并删除');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '删除后分组 DOM 移除');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => {
@@ -314,7 +314,7 @@ try {
     // 8. 多选画板按 Cmd/Ctrl+Shift+G 一键打组
     await b.wait(boardTitle('b1'));
     await b.wait(boardTitle('b2'));
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)').catch(() => {});
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])').catch(() => {});
     const shiftClick = async selector => {
       const [x, y] = await b.point(selector);
       await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, modifiers: shift });
@@ -328,7 +328,7 @@ try {
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('g', mod | shift);
     await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
-    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 9. 点击底部工具栏「绘制分组」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
     await b.wait('[data-testid="toolbar-create-group"]');

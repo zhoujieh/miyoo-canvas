@@ -739,7 +739,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   display: inline-flex;
   align-items: center;
 }
-.agent-send-picker-anchor > .ui-icon-button:disabled {
+.agent-send-picker-anchor > .ui-icon-button:is(:disabled, [aria-disabled="true"]) {
   pointer-events: none;
 }
 .agent-send-picker-popover {

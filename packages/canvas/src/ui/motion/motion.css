@@ -129,7 +129,11 @@
   opacity: 0;
   transform: var(--motion-from);
   transform-origin: var(--motion-origin, center top);
+  animation: none;
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+}
+[popover] > div:has(> [role="listbox"]) {
+  animation: none;
 }
 [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
   opacity: 1;

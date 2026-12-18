@@ -213,7 +213,7 @@
   color: var(--colors-text-secondary);
 }
 
-.review-portrait-upload.ui-icon-button:hover:not(:disabled) {
+.review-portrait-upload.ui-icon-button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--fill-selected);
   color: var(--colors-text);
 }
