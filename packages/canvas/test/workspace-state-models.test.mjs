@@ -81,6 +81,15 @@ test('scene-navigation-model: 初始场景优先级、默认画板与元素视�
     model,
   }), 'flow-a');
 
+  // 旧缓存 :overview 或已删除场景不在 entries 中时，回退到 model.initialGroup
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: null,
+    entries,
+    resumeBoardId: null,
+    savedSceneId: ':overview',
+    model,
+  }), 'flow-a');
+
   assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'b2'), 'b2');
   assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'missing'), 'b1');
   assert.equal(resolveAgentScene({ boardId: 'b3', sceneId: 'flow-a' }, entries, model)?.id, 'flow-b');

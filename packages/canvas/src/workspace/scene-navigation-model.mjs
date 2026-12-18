@@ -25,7 +25,10 @@ export function resolveInitialSceneId({
       return groupId;
     }
   }
-  return savedSceneId ?? model?.initialGroup;
+  if (savedSceneId && (entries.length === 0 || entries.some(entry => entry.id === savedSceneId))) {
+    return savedSceneId;
+  }
+  return model?.initialGroup;
 }
 
 /**
