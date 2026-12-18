@@ -532,7 +532,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
   const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} oversizedServices={oversizedServices} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} onClearSelection={() => handleSelectBoard(null, true)} onGroupBoards={() => handleCreateGroup(selectedBoardIds)} />;
-  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateGroup={() => handleCreateGroup()} />;
+  const handleStartSectionDraw = () => {
+    tabs.activate(canvasTabId);
+    if (drawerLayout) setNavigation(false);
+    changeMode(mode === 'section' ? 'preview' : 'section');
+  };
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateGroup={handleStartSectionDraw} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>

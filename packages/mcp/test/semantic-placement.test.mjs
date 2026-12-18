@@ -128,3 +128,35 @@ test('MCP 显式 Section 容器宽度换行左对齐与 after 参数边界保护
   // 确认 MCP 画板工具不含自动整理/整体重排工具（严格收归用户主动操作）
   assert.equal(boardTools.some(t => /arrange|tidy|relayout/i.test(t.name)), false);
 });
+
+test('MCP 建板默认不自动创建 Section 分组：省略 parent 直接落入未分组画布', async t => {
+  const { project, call } = await setupWorkspace(t, 'miyoo-no-default-section-');
+  await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [],
+    pages: [],
+    scenes: [],
+    links: [],
+  }, null, 2));
+  await writeFile(path.join(project, 'canvas/layout.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {},
+  }, null, 2));
+
+  const first = await call('miyoo_upsert_board', {
+    boardId: 'home',
+    title: '首页',
+    device: 'phone',
+  });
+  const second = await call('miyoo_upsert_board', {
+    boardId: 'detail',
+    title: '详情',
+    device: 'phone',
+  });
+
+  const canvas = await readJson(path.join(project, 'canvas/canvas.json'));
+  assert.deepEqual(canvas.groups, []);
+  assert.equal(first.board.parent, undefined);
+  assert.equal(second.board.parent, undefined);
+  assert.equal(second.position.x, first.position.x + 390 + STANDARD_COL_GAP);
+});

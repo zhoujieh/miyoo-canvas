@@ -1034,3 +1034,6 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .canvas-resize-corner {
   border-radius: var(--rounded-sm);
 }
+.canvas-section-draw-preview {
+  border-radius: var(--rounded-lg);
+}

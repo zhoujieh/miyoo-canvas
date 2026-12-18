@@ -580,8 +580,8 @@ export const boardTools = [
   tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；不推荐传绝对坐标 x/y，优先省略坐标由容器自动落位，或传语义相对定位参数 after（紧跟指定画板右侧）。已有画板坐标由用户掌控，同父容器更新时传入位置参数会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
     boardId,
     title,
-    parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组；新建画板省略 parent 且传入 after 时自动继承参考画板所属父容器。' },
-    parentTitle: { ...title, description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
+    parent: { ...boardId, description: '可选。已有分组（Section）或页面的 ID；分组为用户按需功能，默认请省略让画板直接落入未分组画布，仅在用户明确要求分组时再传入（搭配 parentTitle 且分组不存在时自动创建父分组）；新建画板省略 parent 且传入 after 时自动继承参考画板所属父容器。' },
+    parentTitle: { ...title, description: '仅在用户明确要求创建新分组且 parent 分组不存在时用于自动创建父分组的标题。' },
     parentKind: enumeration('flow', 'state', 'free'),
     after: { ...boardId, description: '语义相对定位（推荐）：将新画板紧跟指定同容器参考画板右侧落位（有遮挡时向下避让）；与 x/y 互斥，仅对新画板或更换 parent 时生效。' },
     source: {

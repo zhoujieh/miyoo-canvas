@@ -15,15 +15,13 @@ const kindOptions = [
 ];
 
 /**
- * 分组（Section）右侧设置面板：承载名称修改、类型切换、解散分组与删除分组。
+ * 分组（Section）右侧设置面板：承载名称、类型与圆角设置（对齐画板设置面板极简形态）。
  */
 export function GroupProperties({
   data,
   id,
   history,
   focusTitleRequest = null,
-  onAfterDissolve,
-  onAfterDelete,
 }) {
   const [expanded, setExpanded] = usePanelState('miyoo-group-property-groups', ['基本']);
   const item = (data.canvas?.groups ?? []).find(group => group?.id === id);
@@ -160,22 +158,6 @@ export function GroupProperties({
     }
   }
 
-  async function handleDissolve() {
-    if (history.pending) return;
-    setError('');
-    const result = await history.dissolveGroup(id);
-    if (result?.ok) onAfterDissolve?.(id);
-    else if (result) setError(writeMessage(result));
-  }
-
-  async function handleDelete() {
-    if (history.pending) return;
-    setError('');
-    const result = await history.deleteGroup(id);
-    if (result?.ok) onAfterDelete?.(id);
-    else if (result) setError(writeMessage(result));
-  }
-
   return (
     <div ref={rootRef} className="inspector-fields ui-board-properties" data-group-properties={id}>
       <VStack gap={0}>
@@ -262,27 +244,6 @@ export function GroupProperties({
             )}
           </InspectorSection>
         </form>
-
-        <div className="ui-group-actions">
-          <Button
-            size="sm"
-            variant="secondary"
-            data-group-dissolve=""
-            isDisabled={history.pending}
-            onClick={() => { void handleDissolve(); }}
-          >
-            解散分组
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            data-group-delete=""
-            isDisabled={history.pending}
-            onClick={() => { void handleDelete(); }}
-          >
-            删除分组
-          </Button>
-        </div>
       </VStack>
     </div>
   );

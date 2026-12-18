@@ -112,10 +112,10 @@ export function CanvasToolbar({
         onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} /></DockSlot>
       <DockSlot><ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
         onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>
-      {onCreateGroup && <DockSlot><ShortcutTooltip label={hasBoardSelection ? '创建分组' : '新建分组'}
-        shortcut={hasBoardSelection ? ['⌘', 'G'] : ['⇧', 'S']} placement="start">
-        <ToolButton label={hasBoardSelection ? '创建分组' : '新建分组'}
-          aria-keyshortcuts={hasBoardSelection ? 'Meta+G Control+G' : 'Shift+S'}
+      {onCreateGroup && <DockSlot><ShortcutTooltip label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
+        shortcut={['⇧', 'S']} placement="start">
+        <ToolButton label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
+          aria-keyshortcuts="Shift+S" selected={!spacePanning && mode === 'section'}
           icon="SquareDashed" data-testid="toolbar-create-group" onClick={onCreateGroup} />
       </ShortcutTooltip></DockSlot>}
       <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"

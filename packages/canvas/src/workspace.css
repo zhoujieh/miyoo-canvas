@@ -901,6 +901,21 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .canvas-plane[data-mode="text"] {
   cursor: text;
 }
+.canvas-plane[data-mode="section"] {
+  cursor: crosshair;
+}
+.canvas-plane[data-mode="section"] :is(.react-flow, .canvas-board, .board-surface, .board-heading, .canvas-section, .canvas-free-element) {
+  pointer-events: none;
+  cursor: crosshair;
+}
+.canvas-section-draw-preview {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--canvas-highlight);
+  background: color-mix(in srgb, var(--canvas-highlight) 8%, transparent);
+}
 .canvas-free-element {
   position: relative;
   pointer-events: auto;
@@ -1112,11 +1127,4 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .section-title-info:is(:focus-visible, [aria-pressed="true"]) {
   opacity: 1;
   pointer-events: auto;
-}
-.ui-group-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
 }

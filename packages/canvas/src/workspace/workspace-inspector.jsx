@@ -89,8 +89,6 @@ export function WorkspaceInspector({
           id={selectedSection}
           history={history}
           focusTitleRequest={titleFocusRequest}
-          onAfterDissolve={onClearSelection}
-          onAfterDelete={onClearSelection}
         />
       </InspectorPanel>
     );

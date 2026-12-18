@@ -15,6 +15,7 @@ export {
   migrateLegacySections,
   nextSectionTitle,
   nodeRectOf,
+  planAutoArrange,
   planSectionLayoutNodes,
   resizeRect,
   resizeSectionRect,
