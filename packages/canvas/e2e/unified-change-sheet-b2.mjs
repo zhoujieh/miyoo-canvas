@@ -588,10 +588,15 @@ try {
           && Math.abs(firstRect.width - uploadRect.width) <= 1
           && Math.abs(firstRect.height - uploadRect.height) <= 1
           && Math.abs(firstRect.top - uploadRect.top) <= 2),
-        // #92 重设计：不透明面板 + 两张分组卡片（无重复组标题）、输入框/分段控件 36px、头像不换行
+        // #92 & 统一毛玻璃表面：毛玻璃面板（--glass-surface + backdrop-filter）+ 两张分组卡片、输入框/分段控件 36px、头像不换行
         cards: drawer ? [...drawer.querySelectorAll('.global-settings-card')].length : 0,
         noGroupTitles: !drawer?.querySelector('.ui-section-header'),
-        panelOpaque: drawer ? getComputedStyle(drawer).backgroundColor.startsWith('rgb(') : false,
+        panelGlass: drawer ? (() => {
+          const style = getComputedStyle(drawer);
+          const bg = style.backgroundColor;
+          const blur = style.backdropFilter || style.webkitBackdropFilter || '';
+          return Boolean(bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' && blur.includes('blur('));
+        })() : false,
         controlHeights: ['.global-settings-card .astryx-text-input', '[data-testid="global-settings-theme"]', '[data-testid="global-settings-font-size"]']
           .map(sel => Math.round(drawer?.querySelector(sel)?.getBoundingClientRect().height ?? 0)),
         singleAvatarRow: Boolean(portraitBtns.length === 7 && portraitBtns.every(el => Math.abs(el.getBoundingClientRect().top - firstRect.top) <= 1)),
@@ -607,7 +612,7 @@ try {
     assert.equal(drawerLayout.uploadInRow, true, '上传头像圆形入口与头像列表同排且位于末尾');
     assert.equal(drawerLayout.cards, 2, '设置按个人资料/外观分为两张分组卡片');
     assert.equal(drawerLayout.noGroupTitles, true, '不再重复组标题');
-    assert.equal(drawerLayout.panelOpaque, true, '面板使用不透明表面');
+    assert.equal(drawerLayout.panelGlass, true, '面板使用毛玻璃表面');
     assert.deepEqual(drawerLayout.controlHeights, [36, 36, 36], '输入框与分段控件统一 36px 高');
     assert.equal(drawerLayout.singleAvatarRow, true, '6 个头像 + 上传入口同排不换行');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');

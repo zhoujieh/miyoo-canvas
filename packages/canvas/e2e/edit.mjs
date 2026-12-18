@@ -541,6 +541,11 @@ try {
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     await b.key('Escape');
     await b.focus(plane);
+    if (smoke) {
+      const beforeZoom = await camera();
+      await b.key('+', meta | shift);
+      await waitFor(async () => (await camera()) !== beforeZoom, '先放大以验证 ⌘0 显示全部');
+    }
     const fittedBefore = await camera();
     await b.key('0', meta);
     const fitted = await waitFor(async () => {
