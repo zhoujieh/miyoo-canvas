@@ -368,10 +368,13 @@ export async function runExpandSelectedElement({
 
   const sourceSceneId = selectedPage.sceneId;
   const sourceRoute = selectedPage.route;
+  const expandElement = element.expandTarget?.selector ? element.expandTarget : element;
   const elementSnapshot = {
-    selector: element.selector,
-    text: element.text,
-    ...(element.rect ? { rect: { ...element.rect } } : {}),
+    selector: expandElement.selector,
+    text: expandElement.text ?? element.text,
+    ...(expandElement.rect
+      ? { rect: { ...expandElement.rect } }
+      : (element.rect ? { rect: { ...element.rect } } : {})),
   };
   const initialViewport = frame.state?.viewport ? { ...frame.state.viewport } : null;
 

@@ -576,3 +576,78 @@ test('sanitizeContextMenuElement 与 BoardContext 右键菜单条件展示及触
   });
   assert.equal(canvasBlankItems.some(item => item.label === '展开为新画板'), false);
 });
+
+test('runExpandSelectedElement 在选中内层 span 时优先探测并锚定可点击祖先 expandTarget', async () => {
+  const probeCalls = [];
+  const patches = [];
+  let state = {
+    data: {
+      canvas: {
+        scenes: [
+          { id: 'board-home', parent: 'g-flow', title: '首页', device: { w: 390, h: 844 }, source: { kind: 'url', service: 'web', path: '/home' } },
+        ],
+        links: [],
+      },
+      layout: { nodes: { 'board-home': { x: 0, y: 0 } } },
+      runtime: { services: [{ id: 'web', origin: 'http://127.0.0.1:4173' }] },
+      etags: { canvas: 'e1', layout: 'l1' },
+    },
+    model: {
+      boards: new Map([
+        ['board-home', { id: 'board-home', parent: 'g-flow', x: 0, y: 0, w: 390, h: 844, source: { kind: 'url', service: 'web', path: '/home' } }],
+      ]),
+    },
+    scene: {
+      boards: [
+        { id: 'board-home', parent: 'g-flow', x: 0, y: 0, w: 390, h: 844, source: { kind: 'url', service: 'web', path: '/home' } },
+      ],
+      edges: [],
+    },
+    styles: {
+      frame: {
+        state: { viewport: { w: 390, h: 844 } },
+        request: async (cmd, payload) => {
+          probeCalls.push({ cmd, payload });
+          return { status: 'captured', path: '/detail', url: 'http://127.0.0.1:4173/detail' };
+        },
+      },
+      element: {
+        selector: '#cursor-card > span',
+        tag: 'span',
+        text: '文案',
+        expandable: true,
+        rect: { x: 24, y: 96, w: 40, h: 18 },
+        expandTarget: {
+          selector: '#cursor-card',
+          tag: 'div',
+          text: '卡片入口 文案',
+          expandable: true,
+          rect: { x: 16, y: 80, w: 220, h: 56 },
+        },
+      },
+      selectedPage: { sceneId: 'board-home', route: '/home' },
+    },
+    patchDocument: async (doc, body) => {
+      patches.push({ doc, body });
+      return { ok: true, data: state.data.canvas };
+    },
+    locateBoard: () => {},
+    changeMode: () => {},
+    showTransientStatus: () => {},
+  };
+
+  const ok = await runExpandSelectedElement({
+    getLatest: () => state,
+    probeCommand: 'probeElementNavigation',
+    toLocalPosition: (_m, _b, pt) => pt,
+    formatWriteError: () => 'err',
+  });
+
+  assert.equal(ok, true);
+  assert.equal(probeCalls.length, 1);
+  assert.equal(probeCalls[0].payload.selector, '#cursor-card');
+  const addScenePatch = patches.find(p => p.doc === 'canvas' && p.body.op === 'addScene');
+  assert.ok(addScenePatch);
+  assert.equal(addScenePatch.body.scene.source.path, '/detail');
+  assert.equal(addScenePatch.body.link.anchor?.selector, '#cursor-card');
+});

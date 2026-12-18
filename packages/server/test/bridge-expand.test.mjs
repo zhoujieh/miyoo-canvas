@@ -52,6 +52,7 @@ function makeElement({
     removeAttribute: name => attrMap.delete(name),
     getBoundingClientRect: () => rect,
     getClientRects: () => [rect],
+    scrollIntoView() {},
     closest(selector) {
       if (closestMap && Object.hasOwn(closestMap, selector)) return closestMap[selector];
       if (selector === 'a[href], area[href]') {
@@ -205,7 +206,7 @@ function createExpandBridge({
     elementFromPoint: (x, y) => elements[`@point:${x},${y}`] ?? null,
     addEventListener: (type, fn) => addListener(docListeners, type, fn),
     removeEventListener: (type, fn) => removeListener(docListeners, type, fn),
-    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {}, style: makeStyle() }),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {}, replaceChildren() {}, append() {}, style: makeStyle() }),
     styleSheets: [],
   };
 
@@ -756,4 +757,143 @@ test('contextmenu 上报向上识别可点击元素，非可点击与遮罩区�
   const hitOverlay = sendContextMenu({ clientX: 50, clientY: 50, target: overlayEl });
   assert.equal(hitOverlay.prevented, true);
   assert.equal(Object.hasOwn(hitOverlay.msg ?? {}, 'element'), false);
+});
+
+test('selectElement / describe 在选中可点击容器内层 span/svg 时向上解析可点击祖先并严格防止误判', async () => {
+  const b = createExpandBridge({ initialUrl: 'https://app.example/home' });
+  const elements = {};
+  b.documentObj.querySelector = sel => elements[sel] ?? null;
+  b.documentObj.querySelectorAll = sel => (elements[sel] ? [elements[sel]] : []);
+
+  const body = makeElement({ tag: 'body', rect: { x: 0, y: 0, width: 390, height: 844 } });
+
+  // 1. div[style="cursor:pointer"] > span
+  const cursorCard = makeElement({
+    tag: 'div',
+    id: 'cursor-card',
+    computed: { cursor: 'pointer' },
+    rect: { x: 16, y: 80, width: 220, height: 56 },
+    text: '立即查看',
+    parentElement: body,
+  });
+  const cardSpan = makeElement({
+    tag: 'span',
+    id: 'card-span',
+    computed: { cursor: 'pointer' },
+    rect: { x: 24, y: 96, width: 80, height: 20 },
+    text: '立即查看',
+    parentElement: cursorCard,
+  });
+
+  // 2. div[role="button"] > svg > path
+  const roleBtn = makeElement({
+    tag: 'div',
+    id: 'role-btn',
+    attrs: { role: 'button' },
+    rect: { x: 16, y: 150, width: 120, height: 40 },
+    text: '操作按钮',
+    parentElement: body,
+  });
+  const btnSvg = makeElement({ tag: 'svg', id: 'btn-svg', parentElement: roleBtn });
+  const btnPath = makeElement({ tag: 'path', id: 'btn-path', parentElement: btnSvg });
+
+  // 3. 普通静态容器中的段落文字
+  const staticBox = makeElement({ tag: 'div', id: 'static-box', rect: { x: 0, y: 200, width: 300, height: 60 }, parentElement: body });
+  const staticP = makeElement({ tag: 'p', id: 'static-p', text: '普通说明', parentElement: staticBox });
+
+  // 4. 超大整页布局容器（>= 85% 视口面积）即便有 cursor:pointer 或 role="button" 也不应误判
+  const hugeCursorPage = makeElement({
+    tag: 'div',
+    id: 'huge-cursor-page',
+    computed: { cursor: 'pointer' },
+    rect: { x: 0, y: 0, width: 390, height: 844 },
+    parentElement: body,
+  });
+  const hugeCursorSpan = makeElement({
+    tag: 'span',
+    id: 'huge-cursor-span',
+    computed: { cursor: 'pointer' },
+    rect: { x: 20, y: 20, width: 80, height: 20 },
+    parentElement: hugeCursorPage,
+  });
+  const hugeRolePage = makeElement({
+    tag: 'div',
+    id: 'huge-role-page',
+    attrs: { role: 'button' },
+    rect: { x: 0, y: 0, width: 390, height: 844 },
+    parentElement: body,
+  });
+  const hugeRoleSpan = makeElement({
+    tag: 'span',
+    id: 'huge-role-span',
+    rect: { x: 20, y: 50, width: 80, height: 20 },
+    parentElement: hugeRolePage,
+  });
+
+  // 5. 禁用按钮内的 span、可点击卡片内的文本输入框、以及超深层级（> 6 层）均不应误判
+  const disabledBtn = makeElement({
+    tag: 'button',
+    id: 'disabled-btn',
+    attrs: { disabled: '' },
+    parentElement: cursorCard,
+  });
+  const disabledSpan = makeElement({ tag: 'span', id: 'disabled-span', parentElement: disabledBtn });
+  const cardInput = makeElement({ tag: 'input', id: 'card-input', attrs: { type: 'text' }, parentElement: cursorCard });
+
+  let deepParent = cursorCard;
+  for (let i = 0; i < 7; i += 1) {
+    deepParent = makeElement({ tag: 'div', id: `deep-${i}`, computed: { cursor: 'pointer' }, parentElement: deepParent });
+  }
+  const tooDeepSpan = makeElement({ tag: 'span', id: 'too-deep-span', computed: { cursor: 'pointer' }, parentElement: deepParent });
+
+  Object.assign(elements, {
+    '#cursor-card': cursorCard,
+    '#card-span': cardSpan,
+    '#role-btn': roleBtn,
+    '#btn-svg': btnSvg,
+    '#btn-path': btnPath,
+    '#static-box': staticBox,
+    '#static-p': staticP,
+    '#huge-cursor-page': hugeCursorPage,
+    '#huge-cursor-span': hugeCursorSpan,
+    '#huge-role-page': hugeRolePage,
+    '#huge-role-span': hugeRoleSpan,
+    '#disabled-btn': disabledBtn,
+    '#disabled-span': disabledSpan,
+    '#card-input': cardInput,
+    '#too-deep-span': tooDeepSpan,
+  });
+
+  await b.bind();
+
+  // 命中 div[style="cursor:pointer"] > span：保留 span 自身 selector 供样式编辑，同时标记 expandable 并附带祖先 expandTarget
+  const resSpan = await b.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: '#card-span' });
+  assert.equal(resSpan.selector, '#card-span');
+  assert.equal(resSpan.expandable, true);
+  assert.deepEqual(resSpan.expandTarget, {
+    selector: '#cursor-card',
+    tag: 'div',
+    text: '立即查看',
+    expandable: true,
+    rect: { x: 16, y: 80, w: 220, h: 56 },
+  });
+
+  // 命中元素本身即入口时，不冗余附带 expandTarget
+  const resCard = await b.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: '#cursor-card' });
+  assert.equal(resCard.selector, '#cursor-card');
+  assert.equal(resCard.expandable, true);
+  assert.equal(resCard.expandTarget, undefined);
+
+  // 命中 div[role="button"] > svg > path：向上解析到 #role-btn
+  const resPath = await b.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: '#btn-path' });
+  assert.equal(resPath.selector, '#btn-path');
+  assert.equal(resPath.expandable, true);
+  assert.equal(resPath.expandTarget?.selector, '#role-btn');
+
+  // 严格不误判：静态文本、超大整页容器内文本、禁用按钮内文本、文本输入框、超深嵌套
+  for (const sel of ['#static-p', '#huge-cursor-span', '#huge-role-span', '#disabled-span', '#card-input', '#too-deep-span']) {
+    const res = await b.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: sel });
+    assert.equal(res.expandable, false, `${sel} 不应被误判为可展开`);
+    assert.equal(res.expandTarget, undefined, `${sel} 不应附带 expandTarget`);
+  }
 });

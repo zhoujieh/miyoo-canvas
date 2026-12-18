@@ -200,6 +200,9 @@ export function installNestedModule(ctx) {
         const result = data.result;
         const element = result?.element ?? result;
         if (element?.selector) element.selector = nestedSelector(record, element.selector);
+        if (element?.expandTarget?.selector) {
+          element.expandTarget = { ...element.expandTarget, selector: nestedSelector(record, element.expandTarget.selector) };
+        }
         pending.resolve(result);
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.INSPECT_SELECT && (ctx.canvasTool === 'edit' || data.enterEdit === true)) {
@@ -210,7 +213,13 @@ export function installNestedModule(ctx) {
       ctx.editHit = null;
       ctx.renderMeasurement();
       for (const other of nestedFrames.values()) if (other !== record) nestedPost(other, BRIDGE_COMMANDS.CLEAR_SELECTION);
-      const element = data.element && { ...data.element, selector: nestedSelector(record, data.element.selector) };
+      const element = data.element && {
+        ...data.element,
+        selector: nestedSelector(record, data.element.selector),
+        ...(data.element.expandTarget?.selector
+          ? { expandTarget: { ...data.element.expandTarget, selector: nestedSelector(record, data.element.expandTarget.selector) } }
+          : {}),
+      };
       ctx.signal(BRIDGE_PAGE_TYPES.INSPECT_SELECT, { element, ...(data.enterEdit === true ? { enterEdit: true } : null) });
     } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && ctx.pointerEnabled() && record.synced) {
       const point = data.point;

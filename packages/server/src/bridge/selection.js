@@ -95,10 +95,15 @@ export function installSelectionModule(ctx) {
     const isSvg = element.namespaceURI === 'http://www.w3.org/2000/svg';
     const isSvgGraphic = isSvg && (typeof SVGGraphicsElement === 'undefined'
       ? element.localName !== 'defs' : element instanceof SVGGraphicsElement);
-    const expandable = Boolean(ctx.isExpandableElement?.(element, computed));
+    const expandableTarget = ctx.resolveExpandableTarget?.(element, { selector, computed }) ?? null;
+    const expandable = Boolean(expandableTarget);
+    const expandTarget = expandableTarget && expandableTarget.node !== element
+      ? ctx.buildExpandableElementInfo?.(expandableTarget.node, expandableTarget.selector)
+      : null;
     return {
       selector, canSelectParent: Boolean(element.parentElement), tag: element.localName, id: element.id, classes: [...element.classList],
       text, hasDirectText, isSvg, isSvgGraphic, expandable,
+      ...(expandTarget ? { expandTarget } : {}),
       rect: { x, y, w, h },
       ...(includeTokens && { tokens: collectTokens(element, computed) }),
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {
@@ -186,28 +191,8 @@ export function installSelectionModule(ctx) {
       ?? event?.composedPath?.().find(node => node?.nodeType === 1)
       ?? (event?.target?.nodeType === 1 ? event.target : event?.target?.parentElement)
       ?? null;
-    if (!rawTarget || rawTarget.closest?.(miyooOverlaySelector)) return null;
-    for (let node = rawTarget; node && node.nodeType === 1; node = node.parentElement) {
-      if (node.closest?.(miyooOverlaySelector)) return null;
-      if (!ctx.isExpandableElement?.(node)) continue;
-      const selector = selectorOf(node);
-      if (!selector) continue;
-      const rect = node.getBoundingClientRect?.();
-      const computed = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
-      const text = node.getClientRects?.().length && computed?.visibility === 'visible'
-        ? (node.innerText ?? node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)
-        : '';
-      return {
-        selector,
-        tag: (node.localName || '').toLowerCase(),
-        text,
-        expandable: true,
-        ...(rect && Number.isFinite(rect.x) && Number.isFinite(rect.y) && Number.isFinite(rect.width) && Number.isFinite(rect.height)
-          ? { rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } }
-          : {}),
-      };
-    }
-    return null;
+    const hit = ctx.resolveExpandableTarget?.(rawTarget);
+    return hit ? ctx.buildExpandableElementInfo?.(hit.node, hit.selector) ?? null : null;
   }
 
   function reportContextMenu(event) {

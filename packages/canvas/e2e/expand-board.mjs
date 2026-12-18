@@ -207,7 +207,7 @@ try {
     await exitEditMode();
 
     await cmdSelectInHome('#card-inner-text');
-    assert.equal(await hasExpandButton(), false, '卡片内继承 cursor:pointer 的普通文字不应显示入口');
+    assert.equal(await hasExpandButton(), true, 'Cmd+Click 选中可点击卡片内层文字应向上识别可点击祖先并显示「展开为新画板」入口');
     await exitEditMode();
 
     await cmdSelectInHome('#card-link');

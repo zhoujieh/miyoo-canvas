@@ -151,10 +151,61 @@ export function installNavigationModule(ctx) {
     }
     if (nativeCursor !== 'pointer') return false;
     if (parentCursor === 'pointer') return false;
-    const rect = element.getBoundingClientRect?.();
-    const viewportArea = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0));
-    if (rect && rect.width > 0 && rect.height > 0 && rect.width * rect.height >= viewportArea * 0.85) return false;
+    if (isOversizedExpandableContainer(element)) return false;
     return true;
+  }
+
+  const MAX_EXPANDABLE_ANCESTOR_DEPTH = 6;
+  const STOP_EXPANDABLE_ANCESTOR_TAGS = new Set(['html', 'body', 'main']);
+  const NON_BUBBLING_EXPANDABLE_TAGS = new Set(['textarea', 'select', 'option', 'optgroup', 'iframe']);
+
+  function isOversizedExpandableContainer(node) {
+    const rect = node.getBoundingClientRect?.();
+    const viewportArea = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0));
+    return Boolean(rect && rect.width > 0 && rect.height > 0 && rect.width * rect.height >= viewportArea * 0.85);
+  }
+
+  function resolveExpandableTarget(rawTarget, { selector: initialSelector = '', computed: initialComputed } = {}) {
+    if (!rawTarget || rawTarget.nodeType !== 1 || !rawTarget.isConnected) return null;
+    if (rawTarget.closest?.(ctx.miyooOverlaySelector)) return null;
+    const rawTag = (rawTarget.localName || '').toLowerCase();
+    if (!rawTag || STOP_EXPANDABLE_ANCESTOR_TAGS.has(rawTag) || NON_BUBBLING_EXPANDABLE_TAGS.has(rawTag)) return null;
+    if (rawTag === 'input') {
+      const inputType = (rawTarget.getAttribute?.('type') || rawTarget.type || 'text').toLowerCase();
+      if (!EXPANDABLE_INPUT_TYPES.has(inputType)) return null;
+    }
+    for (
+      let node = rawTarget, depth = 0;
+      node && node.nodeType === 1 && depth <= MAX_EXPANDABLE_ANCESTOR_DEPTH;
+      node = node.parentElement, depth += 1
+    ) {
+      if (node.closest?.(ctx.miyooOverlaySelector)) return null;
+      const tag = (node.localName || '').toLowerCase();
+      if (!tag || STOP_EXPANDABLE_ANCESTOR_TAGS.has(tag)) break;
+      if (node.hasAttribute?.('disabled') || node.getAttribute?.('aria-disabled') === 'true') return null;
+      if (depth > 0 && isOversizedExpandableContainer(node)) continue;
+      if (!isExpandableElement(node, depth === 0 ? initialComputed : undefined)) continue;
+      const selector = depth === 0 && initialSelector ? initialSelector : ctx.selectorOf?.(node);
+      if (selector) return { node, selector };
+    }
+    return null;
+  }
+
+  function buildExpandableElementInfo(node, selector, computed) {
+    const rect = node.getBoundingClientRect?.();
+    const style = computed ?? (typeof getComputedStyle === 'function' ? getComputedStyle(node) : null);
+    const text = node.getClientRects?.().length && style?.visibility === 'visible'
+      ? (node.innerText ?? node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)
+      : '';
+    return {
+      selector,
+      tag: (node.localName || '').toLowerCase(),
+      text,
+      expandable: true,
+      ...(rect && Number.isFinite(rect.x) && Number.isFinite(rect.y) && Number.isFinite(rect.width) && Number.isFinite(rect.height)
+        ? { rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } }
+        : {}),
+    };
   }
 
   function stripInternalQueryParams(urlObj, activeThemeParam) {
@@ -535,6 +586,8 @@ export function installNavigationModule(ctx) {
   ctx.navigation = navigation;
   ctx.classifyStackNavigation = classifyStackNavigation;
   ctx.isExpandableElement = isExpandableElement;
+  ctx.resolveExpandableTarget = resolveExpandableTarget;
+  ctx.buildExpandableElementInfo = buildExpandableElementInfo;
   ctx.validateSafeSameOriginTarget = validateSafeSameOriginTarget;
   ctx.probeElementNavigation = probeElementNavigation;
   ctx.performLayerBack = performLayerBack;
