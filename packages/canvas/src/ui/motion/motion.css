@@ -2,14 +2,23 @@
 .canvas-plane {
   transition: background-color var(--motion-fast) var(--ease-out);
 }
-[data-motion-presence]:where(:not([data-motion-mini])), .desktop-panel {
+[data-motion-presence]:where(:not([data-motion-mini])) {
   --motion-from: translateZ(0);
   opacity: 1;
   transform: translateZ(0);
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
+/* 毛玻璃浮层/面板入场保持 opacity: 1 首帧直出，仅保留 transform 位移/微缩过渡，避免 Chromium 在 opacity 0→1 期间挂起 backdrop-filter。 */
+.desktop-panel,
+[data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]) {
+  --motion-from: translateZ(0);
+  opacity: 1;
+  transform: translateZ(0);
+  transition: transform var(--motion-base) var(--ease-out);
+}
 .desktop-panel--left { --motion-from: translate3d(-8px, 0, 0); }
-.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: translateZ(0); }
+.desktop-panel--right { --motion-from: translate3d(8px, 0, 0); }
+.desktop-panel--floating { --motion-from: translateZ(0); }
 [data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
 .ui-glass[data-motion-surface] { border-radius: var(--rounded-lg); }
 .canvas-inline-stage .canvas-inline-composer,
@@ -31,14 +40,14 @@
   opacity: 1;
   transform: translateZ(0);
   transform-origin: right center;
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 .agent-picker-popover-layer > .agent-picker-popover {
   --motion-from: translateY(6px) scale(.96);
   opacity: 1;
   transform: translateZ(0);
   transform-origin: bottom right;
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 .agent-picker-popover-layer[data-motion-presence="menu-below"] > .agent-picker-popover {
   --motion-from: translateY(-6px) scale(.96);
@@ -83,9 +92,14 @@
 }
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer), .desktop-panel:not([inert]),
-  :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]) {
     opacity: 0;
+    transform: var(--motion-from);
+  }
+  .desktop-panel:not([inert]),
+  [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]):not([data-motion-mini], [data-motion-initial="false"]),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
+    opacity: 1;
     transform: var(--motion-from);
   }
 }
@@ -118,10 +132,10 @@
 [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
   opacity: 1;
   transform: var(--motion-to);
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 [popover]:has(> [role="tooltip"]) > [role="tooltip"] {
-  --motion-from: translateZ(0);
+  --motion-from: translateY(2px) scale(.98);
   transition-duration: var(--motion-fast);
 }
 :is(dialog.ui-dialog, dialog.ui-drawer) {
@@ -146,7 +160,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not
   opacity: 1;
   transform: var(--motion-to);
   pointer-events: auto;
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 dialog.ui-drawer.global-settings-drawer[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
   opacity: 0;
@@ -160,7 +174,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 }
 @starting-style {
   dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
-    opacity: 0;
+    opacity: 1;
     transform: var(--motion-from);
   }
 }
@@ -169,7 +183,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   transform: var(--motion-to);
   /* 顶层弹出层虽脱离普通堆叠上下文，但仍沿 DOM 树继承祖先的 pointer-events: none。 */
   pointer-events: auto;
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) {
   opacity: 1;
@@ -177,7 +191,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
 [popover][role="tooltip"], [popover]:has(> [role="tooltip"]) > [role="tooltip"] {
-  --motion-from: none;
+  --motion-from: translateY(2px) scale(.98);
   transition-duration: var(--motion-fast);
 }
 :is([role="tooltip"], [popover]:has([role="tooltip"])) { pointer-events: none; }
@@ -193,7 +207,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 @starting-style {
   :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
   [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
-    opacity: 0;
+    opacity: 1;
     transform: var(--motion-from);
   }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { opacity: 0; }
@@ -276,7 +290,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   }
   @starting-style {
     dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
-      opacity: 0;
+      opacity: 1;
       transform: none;
     }
   }
@@ -295,7 +309,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   :is(.workspace, .canvas-plane, .workspace-title, .ui-panel-title, .ui-text) {
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out);
   }
-  :is(.ui-glass, .ui-panel, .workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
+  :where(.ui-glass, .ui-panel, .workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out),
       box-shadow var(--motion-base) var(--ease-in-out);
   }

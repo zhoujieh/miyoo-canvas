@@ -462,4 +462,23 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(tokensCss, /url\(#miyoo-liquid-glass\)/);
   assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
   assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
+
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一：global-settings-drawer 纳入全局毛玻璃，dialog 与 drawer 共用 --dialog-backdrop
+  assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
+  assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
+  assert.doesNotMatch(shellCss, /dialog:not\(\.global-settings-drawer\)/);
+  const settingsDrawerRule = shellCss.match(/dialog\.ui-drawer\.global-settings-drawer[^{]*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsDrawerRule, /background-color:\s*var\(--glass-surface\);/);
+  assert.match(settingsDrawerRule, /backdrop-filter:\s*var\(--glass-filter\);/);
+  assert.doesNotMatch(settingsDrawerRule, /backdrop-filter:\s*none;/);
+
+  // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
+  assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /dialog\.ui-drawer\.global-settings-drawer\[data-state="open"\][^{]*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
+  assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
+
+  // 6) 右下角按钮组间距为 8px (--spacing-2)
+  const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
+  assert.match(workspaceCss, /\.workspace-status-controls\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
 });

@@ -48,6 +48,7 @@
   --edge-shadow-soft: rgb(0 0 0 / 6%);
   --elevation-float: 0 0 0 1px var(--edge-weak), inset 0 1px 0 var(--edge-highlight),
     0 4px 12px var(--glass-shadow-popup), 0 1px 2px var(--edge-shadow-soft);
+  --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);
   --focus-ring: var(--colors-inspect);
   --review-scroll-mask: linear-gradient(transparent, var(--colors-black) 12px);
   --colors-pin-summary-border: #D5DBE4;

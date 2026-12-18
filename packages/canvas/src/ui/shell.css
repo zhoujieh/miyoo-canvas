@@ -629,8 +629,8 @@ dialog.ui-shortcut-guide {
   max-block-size: min(72dvh, 560px);
   border-radius: var(--rounded-lg);
 }
-dialog.ui-shortcut-guide::backdrop {
-  background: color-mix(in srgb, var(--colors-black) 22%, transparent);
+:is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
+  background: var(--dialog-backdrop);
 }
 .ui-shortcut-grid {
   display: grid;
@@ -736,7 +736,7 @@ dialog.ui-shortcut-guide::backdrop {
 .desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
-:is(dialog:not(.global-settings-drawer), .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
+:is(dialog, .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
 [popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
@@ -1027,10 +1027,10 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   block-size: calc(100dvh - 2 * var(--spacing-sm));
   max-block-size: calc(100dvh - 2 * var(--spacing-sm));
   border-radius: var(--rounded-lg);
-  /* 表面层级：面板（surface）→ 卡片（canvas）→ 控件（surface / fill-control）。面板不透明，保证与遮罩有足够对比。 */
-  background-color: var(--colors-surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* 表面层级：全局毛玻璃面板（--glass-surface）→ 半透柔和卡片 → 控件（surface / fill-control）。 */
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border: 0;
   box-shadow: var(--elevation-float);
 }
@@ -1067,7 +1067,7 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .global-settings-drawer .global-settings-card {
   padding: var(--spacing-lg);
   border-radius: var(--rounded-lg);
-  background: var(--colors-canvas);
+  background: color-mix(in srgb, var(--colors-canvas) 72%, transparent);
 }
 .global-settings-drawer .global-settings-card .astryx-form-layout,
 .global-settings-drawer .global-settings-card .review-author-popover { gap: var(--spacing-lg); }

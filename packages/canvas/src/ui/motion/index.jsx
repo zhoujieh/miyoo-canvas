@@ -37,7 +37,28 @@ export function Presence({ show, as: Element = 'div', motion = 'fade', initial =
       el.style.opacity = '1';
       return;
     }
+    const isGlassSurface = el.classList.contains('ui-glass')
+      || motion === 'anchor'
+      || Boolean(el.querySelector?.('.ui-glass, .workspace-pill'));
     const fast = reducedMotion() || motion === 'fast' || !show;
+    if (show && isGlassSurface) {
+      el.style.opacity = '1';
+      if (reducedMotion()) {
+        el.style.transform = '';
+        return;
+      }
+      if (motion === 'notice') {
+        if (first) el.style.transform = 'translateY(-8px)';
+        const animation = play(el, { transform: 'translateY(0px)' }, 'base');
+        return () => animation.stop();
+      }
+      if (motion === 'fast') {
+        if (first) el.style.transform = 'scale(0.96)';
+        const animation = play(el, { transform: 'scale(1)' }, 'fast');
+        return () => animation.stop();
+      }
+      return;
+    }
     if (first) el.style.opacity = '0';
     const target = { opacity: show ? 1 : 0 };
     if (motion === 'notice' && !reducedMotion()) {

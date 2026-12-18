@@ -382,7 +382,7 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .workspace-statusbar [data-slot="status-left"] > .ui-stack { flex-wrap: nowrap; min-width: 0; }
 .workspace-statusbar [data-slot="status-agents"] { grid-column: 2; }
 .workspace-statusbar [data-slot="status-right"] { grid-column: 3; justify-self: end; }
-.workspace-status-controls { display: flex; align-items: center; gap: var(--spacing-1); }
+.workspace-status-controls { display: flex; align-items: center; gap: var(--spacing-2); }
 .workspace-status-controls:empty, [data-slot="status-agents"]:empty,
 [data-slot="left-entry"]:empty, [data-slot="left-footer"]:empty { display: none; }
 .workspace-history { display: flex; }
