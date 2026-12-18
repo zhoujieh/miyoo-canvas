@@ -96,6 +96,8 @@ export function AgentPickerPanel({
   const [submitting, setSubmitting] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [reduced, setReduced] = useState(readReducedMotion);
+  const [viewportSize, setViewportSize] = useState(null);
+  const activeViewRef = useRef(null);
   const launchKeyRef = useRef(generateClientLaunchId());
 
   useEffect(() => {
@@ -246,21 +248,55 @@ export function AgentPickerPanel({
   const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
   const viewTransition = {
-    duration: reduced ? 0.06 : 0.16,
-    ease: [0.22, 1, 0.36, 1],
+    duration: reduced ? 0.06 : 0.18,
+    ease: [0.2, 0.8, 0.2, 1],
+  };
+  const exitTransition = {
+    duration: reduced ? 0.06 : 0.12,
+    ease: [0.4, 0, 1, 1],
+  };
+  const sizeTransition = {
+    duration: reduced ? 0 : 0.22,
+    ease: [0.4, 0, 0.2, 1],
   };
 
+  useLayoutEffect(() => {
+    if (reduced) {
+      setViewportSize(null);
+      return undefined;
+    }
+    const el = activeViewRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const width = Math.ceil(el.offsetWidth);
+      const height = Math.ceil(el.offsetHeight);
+      if (!width || !height) return;
+      setViewportSize(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeView, reduced]);
+
   return (
-    <div className="agent-picker-viewport" data-agent-picker-active-view={activeView}>
-      <AnimatePresence mode="wait" initial={false}>
+    <motion.div
+      className="agent-picker-viewport"
+      data-agent-picker-active-view={activeView}
+      initial={false}
+      animate={!reduced && viewportSize ? { width: viewportSize.width, height: viewportSize.height } : undefined}
+      transition={sizeTransition}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
         {activeView === 'sessions' ? (
           <motion.div
             key="sessions"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: -16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: -12, transition: exitTransition }}
           >
             <div className="agent-picker-sessions" data-testid="agent-session-list">
               <div className="agent-picker-session-rows" role="menu" aria-label="已连接会话">
@@ -366,11 +402,11 @@ export function AgentPickerPanel({
         ) : activeView === 'link' ? (
           <motion.div
             key="link"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
           >
             <AgentLinkSessionsPanel
               candidates={sessionActions?.candidates ?? []}
@@ -390,11 +426,11 @@ export function AgentPickerPanel({
         ) : (
           <motion.div
             key="create"
+            ref={activeViewRef}
             className="agent-picker-view"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-            transition={viewTransition}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0, transition: viewTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
           >
             <div className="agent-picker-create" data-testid="agent-picker-create" onKeyDown={handleCreateKeyDown}>
               {launchAvailable ? (
@@ -603,7 +639,7 @@ export function AgentPickerPanel({
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 

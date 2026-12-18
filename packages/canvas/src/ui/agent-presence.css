@@ -902,10 +902,13 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   font: var(--typography-body-sm);
 }
 .agent-picker-viewport {
+  position: relative;
   overflow: hidden;
 }
 .agent-picker-view {
   min-inline-size: 0;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 16px);
 }
 .agent-picker-create {
   display: flex;
