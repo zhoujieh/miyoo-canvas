@@ -24,6 +24,13 @@ import {
   planPropertyRestore,
   restoredSceneIds,
 } from '../canvas/property-history.mjs';
+import {
+  executeAddGroup,
+  executeDeleteGroup,
+  executeDissolveGroup,
+  executeReparentScenes,
+  executeUpdateGroup,
+} from '../canvas/section-history.mjs';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { categoryForDevice, defaultDeviceForCategory, deviceGeometry, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
@@ -217,6 +224,50 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function addGroup(group, frame, sceneIds = []) {
+    return runCommit(
+      () => executeAddGroup({
+        data: dataRef.current, patchDocument, group, frame, sceneIds,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '分组已创建，但保存布局失败。',
+    );
+  }
+
+  function updateGroup(id, changes) {
+    return runCommit(() => executeUpdateGroup({ data: dataRef.current, patchDocument, id, changes, order: historyOrder() }));
+  }
+
+  function deleteGroup(id) {
+    return runCommit(
+      () => executeDeleteGroup({
+        data: dataRef.current, patchDocument, id,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '分组已删除，但清理布局失败。',
+    );
+  }
+
+  function dissolveGroup(id) {
+    return runCommit(
+      () => executeDissolveGroup({
+        data: dataRef.current, patchDocument, id,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '分组已解散，但同步画板坐标失败。',
+    );
+  }
+
+  function reparentScenes(moves) {
+    return runCommit(
+      () => executeReparentScenes({
+        data: dataRef.current, patchDocument, moves,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '画板分组已更新，但同步坐标失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -246,7 +297,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
+    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes,
+    restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };

@@ -1,4 +1,5 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
+import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import {
   executeAddLink,
@@ -57,6 +58,7 @@ function contextRestoreDiff(nextContext, currentContext) {
 
 export function restoredSceneIds(entry, redo = false) {
   if (!entry) return [];
+  if (isSectionHistoryEntry(entry)) return restoredSectionIds(entry, redo);
   if (entry.kind === 'batchUpdate') {
     return (entry.items ?? []).map(item => item.id).filter(Boolean);
   }
@@ -74,6 +76,7 @@ export function restoredSceneIds(entry, redo = false) {
  */
 export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
+  if (isSectionHistoryEntry(entry)) return planSectionRestore(entry, data, redo);
   if (entry.kind === 'deleteLinks') return planDeleteLinksRestore(entry, data, redo);
 
   if (entry.kind === 'addElement') {
@@ -190,7 +193,10 @@ export function planPropertyRestore(entry, data, redo = false) {
     const expectedLayout = redo ? entry.layout.before : entry.layout.after;
     const nodes = data.layout?.nodes ?? {};
     for (const [id, expectedPoint] of Object.entries(expectedLayout)) {
-      if (!same(coordinateOf(nodes[id]), expectedPoint)) return { ok: false, reason: 'stale' };
+      const actual = expectedPoint && (Number.isFinite(expectedPoint.w) || Number.isFinite(expectedPoint.h))
+        ? rectOf(nodes[id])
+        : coordinateOf(nodes[id]);
+      if (!same(actual, expectedPoint)) return { ok: false, reason: 'stale' };
     }
   }
   const layoutNodes = entry.layout ? (redo ? entry.layout.after : entry.layout.before) : null;
@@ -365,13 +371,8 @@ export async function executePropertyCommit({
     options: avoidanceOptions,
   });
 
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    avoidance.after,
-    avoidance.before,
-    layoutEtag,
-    patchDocument,
-    '无法保存相邻画板避让位置。',
-  );
+  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。');
 
   const changed = Boolean(
     (defaultsPatch && !same(beforeDefaults, afterDefaults)) ||
@@ -442,13 +443,8 @@ export async function executeBatchPropertyCommit({
     options: avoidanceOptions,
   });
 
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    avoidance.after,
-    avoidance.before,
-    layoutEtag,
-    patchDocument,
-    '无法保存相邻画板避让位置。',
-  );
+  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。');
 
   const entry = items.length > 0 || layoutDiff
     ? { kind: 'batchUpdate', items, layout: layoutDiff, order }
