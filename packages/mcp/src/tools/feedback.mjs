@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { read } from '@miyoo/schema';
-import { fetchServerStatus } from '../../../server/src/control.mjs';
-import { resolveProjectLocation } from '../../../server/src/project-location.mjs';
+import { fetchServerStatus, localRequest, samePath } from '../../../server/src/control.mjs';
+import { projectIdFor, resolveProjectLocation } from '../../../server/src/project-location.mjs';
 import { RUNTIME_VERSION } from '../../../server/src/version.mjs';
-import { boolean, enumeration, resolveEffectiveProfileDir, tool } from './common.mjs';
+import { boolean, enumeration, isSensitiveKey, resolveEffectiveProfileDir, tool } from './common.mjs';
 
 export const FEEDBACK_REPO = 'zhoujieh/miyoo-ux-canvas';
 export const FEEDBACK_NEW_ISSUE_BASE = `https://github.com/${FEEDBACK_REPO}/issues/new`;
@@ -65,6 +65,145 @@ export const feedbackTools = [
   ),
 ];
 
+const ALREADY_REDACTED_RE = /^["']?\[REDACTED_[A-Z_]+\]["']?$/;
+
+function trimTrailingUnbalancedClosers(match) {
+  let end = match.length;
+  while (end > 0) {
+    const ch = match[end - 1];
+    if (ch === ')' || ch === ']') {
+      const open = ch === ')' ? '(' : '[';
+      let balance = 0;
+      for (let i = 0; i < end; i++) {
+        if (match[i] === open) balance += 1;
+        else if (match[i] === ch) balance -= 1;
+      }
+      if (balance < 0) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return [match.slice(0, end), match.slice(end)];
+}
+
+function recordRedaction(tracker, category) {
+  if (!tracker) return;
+  tracker.count += 1;
+  tracker.categories.add(category);
+}
+
+function isCookieKey(key) {
+  return /(?:cookie)/i.test(key);
+}
+
+function isAuthHeaderKey(key) {
+  return /^authorization$|^x-api-key$|^api-key$/i.test(key);
+}
+
+function redactJsonValue(value, tracker, depth) {
+  if (typeof value === 'string') {
+    return redactSensitiveText(value, tracker, depth + 1);
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map(item => {
+      const updated = redactJsonValue(item, tracker, depth);
+      if (updated !== item) changed = true;
+      return updated;
+    });
+    return changed ? next : value;
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const next = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (isSensitiveKey(key)) {
+        changed = true;
+        if (isCookieKey(key)) {
+          recordRedaction(tracker, 'cookie');
+          next[key] = Array.isArray(entry) ? ['[REDACTED_COOKIE]'] : '[REDACTED_COOKIE]';
+        } else if (isAuthHeaderKey(key)) {
+          recordRedaction(tracker, 'auth-header');
+          next[key] = '[REDACTED_AUTH]';
+        } else {
+          recordRedaction(tracker, 'json-secret');
+          next[key] = '[REDACTED_SECRET]';
+        }
+      } else {
+        const updated = redactJsonValue(entry, tracker, depth);
+        if (updated !== entry) changed = true;
+        next[key] = updated;
+      }
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+
+function findBalancedJsonEnd(text, start) {
+  const stack = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{' || ch === '[') {
+      stack.push(ch === '{' ? '}' : ']');
+      if (stack.length > 32) return -1;
+    } else if (ch === '}' || ch === ']') {
+      if (!stack.length || stack.pop() !== ch) return -1;
+      if (!stack.length) return i;
+    }
+  }
+  return -1;
+}
+
+function redactEmbeddedJson(text, tracker, depth) {
+  let result = '';
+  let cursor = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== '{' && ch !== '[') continue;
+    const end = findBalancedJsonEnd(text, i);
+    if (end < 0) continue;
+    const slice = text.slice(i, end + 1);
+    let parsed;
+    try {
+      parsed = JSON.parse(slice);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    if (slice.length >= 240 && ch === '{') {
+      recordRedaction(tracker, 'large-json-payload');
+      result += text.slice(cursor, i) + '[REDACTED_PAYLOAD]';
+      cursor = end + 1;
+      i = end;
+      continue;
+    }
+    const redacted = redactJsonValue(parsed, tracker, depth);
+    if (redacted !== parsed) {
+      result += text.slice(cursor, i) + JSON.stringify(redacted);
+      cursor = end + 1;
+    }
+    i = end;
+  }
+  return cursor === 0 ? text : result + text.slice(cursor);
+}
+
 const REDACTION_RULES = [
   {
     category: 'private-key',
@@ -83,8 +222,13 @@ const REDACTION_RULES = [
   },
   {
     category: 'auth-header',
-    re: /(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"'\r\n]+/gi,
-    replace: (_, prefix) => `${prefix}[REDACTED_AUTH]`,
+    re: /((?:["']?)\bauthorization["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"'\r\n]+)/gi,
+    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
+  },
+  {
+    category: 'auth-header',
+    re: /((?:["']?)\b(?:x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-session-token)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'\r\n]+)/gi,
+    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
   },
   {
     category: 'bearer-token',
@@ -93,8 +237,8 @@ const REDACTION_RULES = [
   },
   {
     category: 'cookie',
-    re: /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]+/gi,
-    replace: (_, prefix) => `${prefix}[REDACTED_COOKIE]`,
+    re: /((?:["']?)\b(?:set-cookie|cookie)["']?\s*[:=]\s*)(?:\[[^\]\[]{0,2000}\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)/gi,
+    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_COOKIE]`),
   },
   {
     category: 'token-prefix',
@@ -108,38 +252,62 @@ const REDACTION_RULES = [
   },
   {
     category: 'url-secret-param',
-    re: /([?&](?:token|access_token|refresh_token|id_token|password|passwd|pwd|secret|cookie|auth|authorization|api_key|apikey|jwt|session_id|sid)=)[^&\s#"'`]+/gi,
-    replace: (_, prefix) => `${prefix}[REDACTED_SECRET]`,
-  },
-  {
-    category: 'json-secret',
-    re: /("(?:password|passwd|pwd|passphrase|secret|token|access_token|refresh_token|id_token|authorization|cookie|cookies|set-cookie|api_key|apikey|apiKey|private_key|privateKey|credential|credentials|username|user_name|account|session_id|sessionId)"\s*:\s*")([^"]*)(")/gi,
-    replace: (_, pre, _val, post) => `${pre}[REDACTED_SECRET]${post}`,
+    re: /([?&])([A-Za-z0-9_.-]{1,64})=([^&\s#"'`]+)/g,
+    replace: (match, sep, key, val) => {
+      if (!isSensitiveKey(key) || ALREADY_REDACTED_RE.test(val)) return match;
+      return `${sep}${key}=[REDACTED_SECRET]`;
+    },
   },
   {
     category: 'kv-secret',
-    re: /(\b(?:password|passwd|pwd|passphrase|secret|token|access_token|refresh_token|id_token|api_key|apikey|private_key|credential|credentials|username|user_name|account|session_id|sid)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&"'\r\n]+)/gi,
-    replace: (_, prefix) => `${prefix}[REDACTED_SECRET]`,
+    re: /((?:["']?)([A-Za-z][A-Za-z0-9_.-]{1,63})["']?\s*[:=]\s*)(\[[^\]\[]{0,2000}\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&"'\r\n]+)/g,
+    replace: (match, prefix, key, val) => {
+      if (!isSensitiveKey(key) || ALREADY_REDACTED_RE.test(val.trim())) return match;
+      const placeholder = isCookieKey(key) ? '[REDACTED_COOKIE]' : '[REDACTED_SECRET]';
+      return `${prefix}${placeholder}`;
+    },
   },
   {
     category: 'file-url-path',
-    re: /file:\/\/\/(?:Users|home|root|private\/var\/folders|var\/folders|[A-Za-z]:)[^\s)"'`<>]+/gi,
-    replace: () => 'file://<LOCAL_PATH>',
+    re: /file:\/\/\/(?:Users|home|root|private\/var\/folders|var\/folders|[A-Za-z]:)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)*/gi,
+    replace: match => {
+      const [, trailing] = trimTrailingUnbalancedClosers(match);
+      return `file://<LOCAL_PATH>${trailing}`;
+    },
   },
   {
     category: 'unix-path',
-    re: /(?:\/(?:Users|home|private\/var\/folders|var\/folders)\/[^\s"'`<>()[\]{},;]+|\/root\/[^\s"'`<>()[\]{},;]+)/g,
-    replace: () => '<LOCAL_PATH>',
+    re: /(["'`])(\/(?:Users|home|root|private\/var\/folders|var\/folders)\/[^"'`\r\n]+)\1/g,
+    replace: (_, quote) => `${quote}<LOCAL_PATH>${quote}`,
+  },
+  {
+    category: 'unix-path',
+    re: /\/(?:Users|home|root|private\/var\/folders|var\/folders)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)+/g,
+    replace: match => {
+      const [, trailing] = trimTrailingUnbalancedClosers(match);
+      return `<LOCAL_PATH>${trailing}`;
+    },
   },
   {
     category: 'windows-path',
-    re: /\b[A-Za-z]:\\(?:Users|Documents and Settings|ProgramData|AppData|[^\\\s"'`<>()[\]{},;]+)(?:\\[^\s"'`<>()[\]{},;]+)*/gi,
-    replace: () => '<LOCAL_PATH>',
+    re: /(["'`])([A-Za-z]:\\(?:Users|Documents and Settings|ProgramData|AppData|[^\\"'`\r\n]+)\\[^"'`\r\n]+)\1/gi,
+    replace: (_, quote) => `${quote}<LOCAL_PATH>${quote}`,
+  },
+  {
+    category: 'windows-path',
+    re: /\b[A-Za-z]:\\(?:Users|Documents and Settings|ProgramData|AppData|[^\s"'`<>|{};,\r\n\\]+)(?:\\[^\s"'`<>|{};,\r\n\\]+(?: [^\s"'`<>|{};,\r\n\\]+){0,3}(?=\\)|\\[^\s"'`<>|{};,\r\n\\]+)*/gi,
+    replace: match => {
+      const [, trailing] = trimTrailingUnbalancedClosers(match);
+      return `<LOCAL_PATH>${trailing}`;
+    },
   },
   {
     category: 'windows-slash-path',
-    re: /\b[A-Za-z]:\/(?:Users|AppData|ProgramData)[^\s"'`<>()[\]{},;]+/gi,
-    replace: () => '<LOCAL_PATH>',
+    re: /\b[A-Za-z]:\/(?:Users|AppData|ProgramData)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)+/gi,
+    replace: match => {
+      const [, trailing] = trimTrailingUnbalancedClosers(match);
+      return `<LOCAL_PATH>${trailing}`;
+    },
   },
   {
     category: 'private-ip',
@@ -166,9 +334,10 @@ const REDACTION_RULES = [
 /**
  * Strictly redact credentials, tokens, cookies, local user paths, private domains/IPs, and business payloads.
  */
-export function redactSensitiveText(input, tracker = null) {
+export function redactSensitiveText(input, tracker = null, depth = 0) {
   if (typeof input !== 'string' || !input) return '';
-  let text = input;
+  if (depth > 4) return input;
+  let text = redactEmbeddedJson(input, tracker, depth);
   for (const rule of REDACTION_RULES) {
     text = text.replace(rule.re, (...args) => {
       const original = args[0];
@@ -194,19 +363,49 @@ function summarizeContainer(container) {
 
 async function collectSanitizedDiagnostics({ project, origin, profile, miyooHomeDir, tracker }) {
   const port = Number(origin?.port || 47631);
-  const serverStatus = origin?.href ? await fetchServerStatus(origin.href).catch(() => null) : null;
+  const rootStatus = origin?.href ? await fetchServerStatus(origin.href).catch(() => null) : null;
 
+  let projectReal = null;
+  let projectId = null;
   let localProfile = null;
   if (project) {
     try {
       const location = await resolveProjectLocation(project);
-      const profileDir = resolveEffectiveProfileDir(location.root, profile, miyooHomeDir);
+      projectReal = location.root;
+      projectId = projectIdFor(projectReal);
+      const profileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
       localProfile = (await read(path.join(profileDir, 'profile.json'))).data;
     } catch { /* 本机 profile 可能尚未创建。 */ }
   }
 
-  const rawServices = Array.isArray(serverStatus?.services) && serverStatus.services.length
-    ? serverStatus.services
+  let projectStatus = null;
+  if (rootStatus?.ok && projectReal) {
+    let matchedSlug = null;
+    if (Array.isArray(rootStatus.projects)) {
+      for (const item of rootStatus.projects) {
+        if (!item?.slug) continue;
+        if (item.projectId === projectId || (item.projectDir && await samePath(item.projectDir, projectReal))) {
+          matchedSlug = item.slug;
+          break;
+        }
+      }
+    }
+    if (!matchedSlug && rootStatus.slug) {
+      if (rootStatus.projectId === projectId || (rootStatus.projectDir && await samePath(rootStatus.projectDir, projectReal))) {
+        matchedSlug = rootStatus.slug;
+      }
+    }
+    if (matchedSlug) {
+      const res = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch(() => null);
+      const payload = res?.status === 200 && res.json?.ok ? res.json : null;
+      if (payload && (payload.projectId === projectId || (payload.projectDir && await samePath(payload.projectDir, projectReal)))) {
+        projectStatus = payload;
+      }
+    }
+  }
+
+  const rawServices = Array.isArray(projectStatus?.services) && projectStatus.services.length
+    ? projectStatus.services
     : (Array.isArray(localProfile?.services) ? localProfile.services : []);
 
   const services = rawServices.slice(0, 12).map(svc => ({
@@ -216,7 +415,7 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
     ...(svc?.themeVia ? { themeVia: svc.themeVia } : {}),
   }));
 
-  const rawDiagnostics = Array.isArray(serverStatus?.diagnostics) ? serverStatus.diagnostics : [];
+  const rawDiagnostics = Array.isArray(projectStatus?.diagnostics) ? projectStatus.diagnostics : [];
   const recentErrors = rawDiagnostics
     .filter(item => item && (item.level === 'error' || item.level === 'warning'))
     .slice(0, 10)
@@ -228,12 +427,12 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
     }));
 
   return {
-    canvasVersion: serverStatus?.version ?? RUNTIME_VERSION,
+    canvasVersion: rootStatus?.version ?? RUNTIME_VERSION,
     nodeVersion: process.version,
     platform: `${process.platform}/${process.arch}`,
-    serverRunning: Boolean(serverStatus?.ok),
-    port: serverStatus?.port ?? port,
-    boardCount: typeof serverStatus?.boardCount === 'number' ? serverStatus.boardCount : null,
+    serverRunning: Boolean(rootStatus?.ok),
+    port: rootStatus?.port ?? port,
+    boardCount: typeof projectStatus?.boardCount === 'number' ? projectStatus.boardCount : null,
     serviceCount: services.length,
     services,
     recentErrors,
