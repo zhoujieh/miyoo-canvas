@@ -37,11 +37,18 @@ export function GroupProperties({
   const setExpandedRef = useRef(setExpanded);
   setExpandedRef.current = setExpanded;
 
+  const savedTitle = item?.title ?? '';
+  const savedRadius = Number.isFinite(item?.radius) ? String(item.radius) : '';
+
   useEffect(() => {
     setDraftTitle(null);
+    setError('');
+  }, [id, savedTitle]);
+
+  useEffect(() => {
     setDraftRadius(null);
     setError('');
-  }, [id, data.etags?.canvas]);
+  }, [id, savedRadius]);
 
   useEffect(() => {
     if (!focusTitleRequest || focusTitleRequest.id !== id || focusTitleRequest.seq === lastFocusRef.current) return;
@@ -65,9 +72,7 @@ export function GroupProperties({
 
   if (!item) return null;
 
-  const savedTitle = item.title ?? '';
   const titleValue = draftTitle ?? savedTitle;
-  const savedRadius = Number.isFinite(item.radius) ? String(item.radius) : '';
   const radiusValue = draftRadius ?? savedRadius;
   const dirty = (draftTitle !== null && draftTitle !== savedTitle)
     || (draftRadius !== null && draftRadius !== savedRadius);

@@ -330,9 +330,14 @@ try {
     await panBy(b, -hideDelta);
     await b.wait('#canvas-inspector:not([inert]):not([data-floating-hidden])');
 
-    // 9. 固定右侧与抽屉布局下不隐藏。
+    // 9. 固定右侧与抽屉布局下不隐藏，且点击固定/取消固定具备平滑位移动效。
     await b.click(action('固定到右侧'));
     await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
+    const pinAnimated = await b.evaluate(() => {
+      const node = document.querySelector('#canvas-inspector');
+      return node.getAnimations().some(a => a.playState === 'running' || a.playState === 'finished');
+    });
+    assert.equal(pinAnimated, true, '点击「固定到右侧」应触发平滑位移动效');
     await panBy(b, hideDelta);
     await waitFor(async () => await getBoardRatio(b) < 0.2, '固定模式下画板出视口');
     await b.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));

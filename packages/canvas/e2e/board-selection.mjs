@@ -250,6 +250,7 @@ try {
       return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0
         && !l.nodes?.b1 && !l.nodes?.b2 && !(await b.query('[data-batch-delete]'));
     }, 'Delete 批量删除 b1/b2 并清理关联连线');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -261,6 +262,8 @@ try {
         && c.scenes[2].variantOf === 'b2'
         && Boolean(l.nodes.b1 && l.nodes.b2);
     }, 'Cmd/Ctrl+Z 一步完整恢复被删画板、连线、变体引用与坐标');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait(titleOf('b1'));
 
     // 7. 回归 #143：单选画板按 Backspace / Delete 快捷删除并清理关联连线，Cmd/Ctrl+Z 一步恢复，面板输入框聚焦防误删
     await b.click(titleOf('b1'));

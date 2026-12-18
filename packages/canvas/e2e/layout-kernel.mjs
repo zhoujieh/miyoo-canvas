@@ -41,9 +41,9 @@ const initialCanvas = {
 const initialLayout = {
   schema: 'miyoo/0',
   nodes: {
-    'sec-a': { x: 0, y: 0, w: 960, h: 720 },
+    'sec-a': { x: 0, y: 0, w: 1040, h: 740 },
     b1: { x: 420, y: 180 },
-    b2: { x: 64, y: 112 },
+    b2: { x: 100, y: 144 },
   },
   view: { x: -80, y: -120, zoom: 0.45 },
 };
@@ -89,7 +89,7 @@ try {
     await b.click(restoreBtnSel);
     await waitFor(async () => {
       const l = await readJson(layoutFile);
-      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 64 && l.nodes.b2?.y === 112;
+      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 100 && l.nodes.b2?.y === 144;
     }, '一键还原完整恢复至首次外部改动前布局');
     await waitFor(() => b.evaluate(sel => !document.querySelector(sel), bannerSel), '还原后提示条关闭');
 
@@ -103,15 +103,15 @@ try {
     await b.click(arrangeBtnSel);
     await waitFor(async () => {
       const l = await readJson(layoutFile);
-      return l.nodes.b1?.x === 48 && l.nodes.b1?.y === 92 && l.nodes.b2?.x === 528 && l.nodes.b2?.y === 92;
-    }, '点击自动整理后按连线拓扑与 Section 内边距排列整齐');
+      return l.nodes.b1?.x === 100 && l.nodes.b1?.y === 144 && l.nodes.b2?.x === 580 && l.nodes.b2?.y === 144;
+    }, '点击自动整理后按连线拓扑与 Section 100px 内间距排列整齐');
 
     // 按 Cmd/Ctrl+Z 一步撤销自动整理
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('z', mod);
     await waitFor(async () => {
       const l = await readJson(layoutFile);
-      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 64 && l.nodes.b2?.y === 112;
+      return l.nodes.b1?.x === 420 && l.nodes.b1?.y === 180 && l.nodes.b2?.x === 100 && l.nodes.b2?.y === 144;
     }, 'Cmd/Ctrl+Z 一步撤销自动整理恢复原坐标');
 
     // 确认画布自身自动整理与撤销均不误触外部改动提示

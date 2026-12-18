@@ -1004,6 +1004,9 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: none;
   z-index: 3;
 }
+.canvas-resize-handles[data-resize-target="element"] {
+  --resize-edge-grip: calc(6px / var(--miyoo-camera-zoom, 1));
+}
 .canvas-resize-handle {
   position: absolute;
   padding: 0;
@@ -1019,6 +1022,11 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .canvas-resize-handle--s { left: 0; right: 0; top: 100%; height: var(--resize-edge-grip); transform: translateY(-50%); cursor: ns-resize; }
 .canvas-resize-handle--w { top: 0; bottom: 0; left: 0; width: var(--resize-edge-grip); transform: translateX(-50%); cursor: ew-resize; }
 .canvas-resize-handle--e { top: 0; bottom: 0; left: 100%; width: var(--resize-edge-grip); transform: translateX(-50%); cursor: ew-resize; }
+/* 自由元素（尤其是单行矮文本）边缘缩放热区严格贴在外侧，避免触摸/拖动正文时误命中断开移动 */
+.canvas-resize-handles[data-resize-target="element"] .canvas-resize-handle--n { top: auto; bottom: 100%; transform: none; }
+.canvas-resize-handles[data-resize-target="element"] .canvas-resize-handle--s { top: 100%; transform: none; }
+.canvas-resize-handles[data-resize-target="element"] .canvas-resize-handle--w { left: auto; right: 100%; transform: none; }
+.canvas-resize-handles[data-resize-target="element"] .canvas-resize-handle--e { left: 100%; transform: none; }
 .canvas-resize-corner {
   z-index: 2;
   width: var(--resize-corner-size);

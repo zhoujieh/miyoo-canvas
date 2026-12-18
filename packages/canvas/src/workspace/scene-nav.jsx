@@ -48,13 +48,15 @@ function SceneEntry({
     if (!editing) return;
     setDraft(label);
     finishedRef.current = false;
-    const raf = requestAnimationFrame(() => {
+    const focusInput = () => {
       const node = inputRef.current;
-      if (node) {
+      if (node && document.activeElement !== node) {
         node.focus({ preventScroll: true });
         node.select();
       }
-    });
+    };
+    focusInput();
+    const raf = requestAnimationFrame(focusInput);
     return () => cancelAnimationFrame(raf);
   }, [editing, label]);
 
