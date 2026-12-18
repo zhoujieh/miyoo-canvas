@@ -518,7 +518,7 @@ export function HistoryActions({ history, subject = '属性修改' }) {
   </>;
 }
 
-export function BoardProperties({ data, id, boards, bridges, history, oversizedServices, focusTitleRequest = null }) {
+export function BoardProperties({ data, id, boards, bridges, history, focusTitleRequest = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const stack = useAppStackState(bridges, id);
   const rootRef = useRef(null);

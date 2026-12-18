@@ -38,8 +38,6 @@ export function BatchBoardProperties({
   history,
   boardMoves,
   canMoveBoards,
-  onGroupSelected,
-  onAfterDelete,
 }) {
   const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
   const [sizeDraft, setSizeDraft] = useState(null);
@@ -279,13 +277,6 @@ export function BatchBoardProperties({
     }
   }
 
-  async function handleDelete() {
-    if (history.pending) return;
-    const result = await history.removeBatch(selectedPairs.map(({ scene }) => scene.id));
-    if (result?.ok) onAfterDelete?.();
-    else if (result) history.report(result);
-  }
-
   return (
     <VStack gap={0} className="inspector-fields ui-board-properties" data-batch-board-panel="">
       {section('排列', (
@@ -360,18 +351,6 @@ export function BatchBoardProperties({
               )}
             </>
           ))}
-          <div className="ui-board-batch-actions ui-panel-grid-span-2">
-            {onGroupSelected && (
-              <Button size="sm" variant="secondary" data-batch-group="" isDisabled={history.pending}
-                onClick={() => { void onGroupSelected(); }}>
-                创建分组
-              </Button>
-            )}
-            <Button size="sm" variant="destructive" data-batch-delete="" isDisabled={history.pending}
-              onClick={() => { void handleDelete(); }}>
-              删除所选画板
-            </Button>
-          </div>
         </VStack>
       </form>
     </VStack>

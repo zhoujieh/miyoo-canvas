@@ -445,7 +445,7 @@ test('单画板 executeBatchDelete 清理关联连线与坐标并支持一步撤
   assert.deepEqual(harness.state.data.layout.nodes.s1, { x: 40, y: 80 });
 });
 
-test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰、3 个启用）及删除按钮', async () => {
+test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰、3 个启用）且移除底部操作按钮栏', async () => {
   const { BatchBoardProperties } = await loadBundledModule('src/board/batch-board-properties.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -476,7 +476,9 @@ test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰�
   assert.match(html2, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
   assert.equal(html2.includes('混合设备'), true);
   assert.match(html2, /placeholder="混合"/);
-  assert.match(html2, /data-batch-delete=""/);
+  assert.doesNotMatch(html2, /data-batch-delete/);
+  assert.doesNotMatch(html2, /data-batch-group/);
+  assert.doesNotMatch(html2, /ui-board-batch-actions/);
 
   const html3 = renderToStaticMarkup(React.createElement(BatchBoardProperties, {
     data: { canvas, devices: {} },

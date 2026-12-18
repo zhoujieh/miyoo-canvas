@@ -25,7 +25,6 @@ export function WorkspaceInspector({
   data,
   model,
   bridges,
-  oversizedServices,
   selected,
   selectedBoardIds,
   selectedSection,
@@ -42,8 +41,6 @@ export function WorkspaceInspector({
   onDirectDispatch,
   onDirectLaunch,
   expandBoard,
-  onClearSelection,
-  onGroupBoards,
 }) {
   if (mode === 'edit' && styles.element) {
     return (
@@ -74,8 +71,6 @@ export function WorkspaceInspector({
           history={history}
           boardMoves={boardMoves}
           canMoveBoards
-          onGroupSelected={onGroupBoards}
-          onAfterDelete={onClearSelection}
         />
       </InspectorPanel>
     );
@@ -104,7 +99,6 @@ export function WorkspaceInspector({
           boards={model.boards}
           bridges={bridges}
           history={history}
-          oversizedServices={oversizedServices}
           focusTitleRequest={titleFocusRequest}
         />
       </InspectorPanel>

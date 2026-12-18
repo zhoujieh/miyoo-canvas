@@ -18,7 +18,7 @@ import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel';
 import { measureViewport } from './workspace/viewport-insets.mjs';
-import { WorkspaceInspector, createWorkspaceGroup } from './workspace/workspace-inspector';
+import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
 import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
@@ -514,7 +514,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return { ok };
   }
 
-  const handleCreateGroup = (boardIds = []) => { void createWorkspaceGroup({ data, model, history, boardIds, onSelect: selectBoard, onChooseScene: chooseScene }); };
   const handleRenameGroupNav = async (id, title) => {
     const res = await history.updateGroup(id, { title });
     if (res && !res.ok) history.report(res);
@@ -540,7 +539,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
-  const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} oversizedServices={oversizedServices} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} onClearSelection={() => handleSelectBoard(null, true)} onGroupBoards={() => handleCreateGroup(selectedBoardIds)} />;
+  const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} />;
   const handleStartSectionDraw = () => {
     tabs.activate(canvasTabId);
     if (drawerLayout) setNavigation(false);

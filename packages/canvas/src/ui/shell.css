@@ -996,13 +996,6 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   inline-size: 100%;
   min-inline-size: 0;
 }
-.ui-board-batch-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--spacing-sm);
-  padding-block: var(--spacing-xs);
-}
 .canvas-bg-swatch {
   display: inline-block;
   inline-size: 14px;

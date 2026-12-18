@@ -226,9 +226,20 @@ export function useSelectionMode({
       : null
   ), [directPrompt, handleConnectDirectBoard]);
 
-  async function handleDeleteSelectedBoards() {
+  async function handleDeleteSelectedBoards(explicitBoardIds = null) {
     const { history } = actionsRef.current;
     if (history?.pending) return;
+    if (Array.isArray(explicitBoardIds) && explicitBoardIds.length) {
+      const targetBoardIds = [...new Set(explicitBoardIds)].filter(id => model.boards.has(id));
+      if (!targetBoardIds.length) return;
+      const result = await history.removeBatch(targetBoardIds);
+      if (!result?.ok) {
+        if (result) history.report(result);
+        return;
+      }
+      handleSelectBoard(null, true);
+      return;
+    }
     const sectionIds = selectedList.filter(id => model.sections?.has(id));
     const elementIds = selectedList.filter(id => model.elements?.has(id));
     const boardIds = selectedList.filter(id => model.boards.has(id));

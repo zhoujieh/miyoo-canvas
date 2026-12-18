@@ -15,6 +15,16 @@ const subscribePreferences = listener => (preferencesStore ? preferencesStore.su
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
 
+function joinMenuGroups(groups) {
+  const nonEmpty = groups.filter(group => Array.isArray(group) && group.length > 0);
+  const out = [];
+  for (let i = 0; i < nonEmpty.length; i++) {
+    if (i > 0) out.push({ type: 'divider' });
+    out.push(...nonEmpty[i]);
+  }
+  return out;
+}
+
 export function buildBoardContextItems({
   menu,
   frame,
@@ -29,9 +39,11 @@ export function buildBoardContextItems({
   expandingElement = false,
   onCreateGroup,
   onAutoArrange,
+  onDeleteBoards,
   onInspectSection,
   onDissolveSection,
   onDeleteSection,
+  selectedBoardIds = [],
   selectedBoardCount = 0,
   sources,
   navigate,
@@ -48,45 +60,55 @@ export function buildBoardContextItems({
       { label: '清空辅助线', icon: 'Eraser', onClick: guides.clear },
     ] : []),
   ];
-  const prefix = [];
   const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 && !frame?.resumedRoute : !frame?.ready;
-  if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
-  else if (menu?.sectionId) {
-    prefix.push(
-      { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection?.(menu.sectionId, { keepOpen: true, focusTitle: true }) },
-      ...(onAutoArrange ? [{ id: 'section-auto-arrange', label: '自动整理分组', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'section', sectionId: menu.sectionId }) }] : []),
-      { id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection?.(menu.sectionId) },
-      { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection?.(menu.sectionId) },
-    );
+  let groups;
+
+  if (menu?.guideId) {
+    groups = [
+      [{ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) }],
+      guideItems,
+    ];
+  } else if (menu?.sectionId) {
+    groups = [
+      [
+        { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection?.(menu.sectionId, { keepOpen: true, focusTitle: true }) },
+      ],
+      [
+        ...(onAutoArrange ? [{ id: 'section-auto-arrange', label: '自动整理分组', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'section', sectionId: menu.sectionId }) }] : []),
+        { id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection?.(menu.sectionId) },
+      ],
+      guideItems,
+      [
+        { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection?.(menu.sectionId) },
+      ],
+    ];
   } else if (menu?.boardId) {
+    const inMultiSelection = selectedBoardIds.length >= 2 && selectedBoardIds.includes(menu.boardId);
+    const isMulti = inMultiSelection || (selectedBoardIds.length === 0 && selectedBoardCount >= 2);
+    const targetBoardIds = inMultiSelection ? selectedBoardIds : [menu.boardId];
     const canExpandTarget = Boolean(
       menu?.expandableElement?.expandable
       && menu?.expandableElement?.selector
       && frame?.request
       && onExpandElement,
     );
-    if (canExpandTarget) {
-      prefix.push(
-        {
-          id: 'expand-board-element',
-          label: '展开为新画板',
-          icon: 'Sparkles',
-          isDisabled: expandingElement,
-          onClick: () => {
-            void onExpandElement({
-              frame,
-              element: menu.expandableElement,
-              selectedPage: {
-                sceneId: menu.boardId,
-                route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
-              },
-            });
+    const expandGroup = canExpandTarget ? [{
+      id: 'expand-board-element',
+      label: '展开为新画板',
+      icon: 'Sparkles',
+      isDisabled: expandingElement,
+      onClick: () => {
+        void onExpandElement({
+          frame,
+          element: menu.expandableElement,
+          selectedPage: {
+            sceneId: menu.boardId,
+            route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
           },
-        },
-        { type: 'divider' },
-      );
-    }
-    prefix.push(
+        });
+      },
+    }] : [];
+    const navGroup = [
       { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
       { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
       { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
@@ -97,49 +119,78 @@ export function buildBoardContextItems({
         isDisabled: !openUrl,
         onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
       },
-      ...(selectedBoardCount >= 1 && (onCreateGroup || (selectedBoardCount >= 2 && onAutoArrange)) ? [
-        { type: 'divider' },
-        ...(onCreateGroup ? [{ id: 'board-create-group', label: '创建分组', icon: 'SquareDashed', onClick: () => onCreateGroup() }] : []),
-        ...(selectedBoardCount >= 2 && onAutoArrange ? [{ id: 'board-auto-arrange', label: '自动整理所选画板', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'selection' }) }] : []),
-      ] : []),
-    );
+    ];
+    const organizeGroup = [
+      ...(onCreateGroup ? [{
+        id: 'board-create-group',
+        label: '创建分组',
+        icon: 'SquareDashed',
+        onClick: () => onCreateGroup({ boardIds: targetBoardIds }),
+      }] : []),
+      ...(isMulti && onAutoArrange ? [{
+        id: 'board-auto-arrange',
+        label: '自动整理所选画板',
+        icon: 'LayoutGrid',
+        onClick: () => onAutoArrange({ kind: 'selection' }),
+      }] : []),
+    ];
+    const dangerGroup = onDeleteBoards ? [{
+      id: 'board-delete',
+      label: isMulti ? '删除所选画板' : '删除画板',
+      icon: 'Trash2',
+      onClick: () => onDeleteBoards(targetBoardIds),
+    }] : [];
+    groups = [expandGroup, navGroup, organizeGroup, guideItems, dangerGroup];
+  } else {
+    groups = [
+      [
+        ...(onCreateGroup ? [{
+          id: 'canvas-create-group',
+          label: '新建分组',
+          icon: 'SquareDashed',
+          onClick: () => onCreateGroup({ clientX: menu?.x, clientY: menu?.y }),
+        }] : []),
+        ...(onAutoArrange ? [{
+          id: 'canvas-auto-arrange',
+          label: '自动整理',
+          icon: 'LayoutGrid',
+          onClick: () => onAutoArrange({ kind: 'scene' }),
+        }] : []),
+      ],
+      [
+        {
+          id: 'canvas-refresh-scene',
+          label: refreshingScene ? '正在刷新当前场景…' : '刷新当前场景画板',
+          icon: 'RefreshCw',
+          isDisabled: refreshingScene || !onRefreshScene,
+          onClick: () => { void onRefreshScene?.(); },
+        },
+        {
+          id: 'canvas-refresh-all',
+          label: '全局刷新',
+          icon: 'RefreshCw',
+          onClick: reloadAll,
+        },
+      ],
+      guideItems,
+      [
+        {
+          id: 'canvas-background',
+          label: '画布背景',
+          icon: 'Palette',
+          items: CANVAS_BG_PRESETS.map(preset => ({
+            id: 'canvas-bg-' + preset.id,
+            label: preset.label,
+            icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
+            endContent: canvasBg === preset.id ? <Glyph name="Check" /> : undefined,
+            onClick: () => setCanvasBg(preset.id),
+          })),
+        },
+      ],
+    ];
   }
-  const canvasItems = !menu?.boardId && !menu?.guideId && !menu?.sectionId ? [{
-    type: 'divider',
-  }, ...(onCreateGroup ? [{
-    id: 'canvas-create-group',
-    label: '新建分组',
-    icon: 'SquareDashed',
-    onClick: () => onCreateGroup({ clientX: menu?.x, clientY: menu?.y }),
-  }] : []), ...(onAutoArrange ? [{
-    id: 'canvas-auto-arrange',
-    label: '自动整理',
-    icon: 'LayoutGrid',
-    onClick: () => onAutoArrange({ kind: 'scene' }),
-  }] : []), {
-    id: 'canvas-refresh-scene',
-    label: refreshingScene ? '正在刷新当前场景…' : '刷新当前场景画板',
-    icon: 'RefreshCw',
-    isDisabled: refreshingScene || !onRefreshScene,
-    onClick: () => { void onRefreshScene?.(); },
-  }, {
-    id: 'canvas-refresh-all',
-    label: '全局刷新',
-    icon: 'RefreshCw',
-    onClick: reloadAll,
-  }, {
-    id: 'canvas-background',
-    label: '画布背景',
-    icon: 'Palette',
-    items: CANVAS_BG_PRESETS.map(preset => ({
-      id: 'canvas-bg-' + preset.id,
-      label: preset.label,
-      icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
-      endContent: canvasBg === preset.id ? <Glyph name="Check" /> : undefined,
-      onClick: () => setCanvasBg(preset.id),
-    })),
-  }] : [];
-  return [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasItems].map(item =>
+
+  return joinMenuGroups(groups).map(item =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
 }
 
@@ -153,9 +204,11 @@ export function BoardContext({
   expandingElement = false,
   onCreateGroup,
   onAutoArrange,
+  onDeleteBoards,
   onInspectSection,
   onDissolveSection,
   onDeleteSection,
+  selectedBoardIds = [],
   selectedBoardCount = 0,
   guides,
   bridges,
@@ -238,9 +291,11 @@ export function BoardContext({
     expandingElement,
     onCreateGroup,
     onAutoArrange,
+    onDeleteBoards,
     onInspectSection,
     onDissolveSection,
     onDeleteSection,
+    selectedBoardIds,
     selectedBoardCount,
     sources,
     navigate,
