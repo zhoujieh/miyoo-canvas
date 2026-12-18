@@ -7,6 +7,7 @@ import {
   createSceneModel,
   findFlowPlacement,
   mergeSectionAutoExpand,
+  OVERVIEW_ID,
   planAutoArrange,
   SECTION_PADDING,
   SECTION_TOP_INSET,
@@ -246,4 +247,65 @@ test('planAutoArrange 支持按 Section、选中范围与总览整理，且保�
     scope: { kind: 'selection', boardIds: ['b1', 'b2'] },
   });
   assert.ok(selPlan.movedBoardIds.length > 0);
+});
+
+test('总览视角含多个分组与未分组画板时，连续执行两次自动整理严格幂等且无坐标漂移', () => {
+  const canvas = {
+    groups: [
+      { id: 'sec-a', title: '分组 A', kind: 'flow' },
+      { id: 'sec-b', title: '分组 B', kind: 'free' },
+    ],
+    pages: [],
+    scenes: [
+      { id: 'a1', parent: 'sec-a', device: { w: 320, h: 480 } },
+      { id: 'a2', parent: 'sec-a', device: { w: 320, h: 480 } },
+      { id: 'b1', parent: 'sec-b', device: { w: 320, h: 480 } },
+      { id: 'u1', device: { w: 320, h: 480 } },
+      { id: 'u2', device: { w: 320, h: 480 } },
+    ],
+    links: [{ id: 'l1', from: 'a1', to: 'a2' }],
+  };
+  const layout = {
+    nodes: {
+      'sec-a': { x: 240, y: 600, w: 1200, h: 720 },
+      a1: { x: 500, y: 200 },
+      a2: { x: 80, y: 120 },
+      'sec-b': { x: 800, y: 1500, w: 600, h: 640 },
+      b1: { x: 180, y: 140 },
+      u1: { x: 900, y: 80 },
+      u2: { x: 200, y: 100 },
+    },
+  };
+
+  // 第 1 次总览自动整理
+  const model1 = createSceneModel(canvas, layout, {});
+  const plan1 = planAutoArrange({
+    model: model1,
+    links: canvas.links,
+    existingNodes: layout.nodes,
+    scope: { kind: 'scene', sceneId: OVERVIEW_ID },
+  });
+  assert.ok(plan1.items.length > 0);
+  const nodesAfter1 = {
+    ...layout.nodes,
+    ...Object.fromEntries(plan1.items.map(item => [item.id, item.after])),
+  };
+  const modelAfter1 = createSceneModel(canvas, { nodes: nodesAfter1 }, {});
+
+  // 未分组画板应排在所有分组下方且彼此不重叠
+  const maxSectionBottom = Math.max(
+    ...[...modelAfter1.sections.values()].map(sec => sec.frame.y + sec.frame.h),
+  );
+  assert.ok(modelAfter1.boards.get('u1').y > maxSectionBottom);
+  assert.ok(modelAfter1.boards.get('u2').y > maxSectionBottom);
+
+  // 第 2 次总览自动整理：必须严格幂等（0 变更，世界坐标完全一致）
+  const plan2 = planAutoArrange({
+    model: modelAfter1,
+    links: canvas.links,
+    existingNodes: nodesAfter1,
+    scope: { kind: 'scene', sceneId: OVERVIEW_ID },
+  });
+  assert.deepEqual(plan2.items, []);
+  assert.deepEqual(plan2.movedBoardIds, []);
 });

@@ -336,6 +336,7 @@ export function planAutoArrange({
           hasExplicitOrPlaced = true;
         } else if (frame) {
           nextSectionY = Math.max(nextSectionY, frame.y + frame.h + SECTION_ARRANGE_GAP);
+          hasExplicitOrPlaced = true;
         }
       }
 

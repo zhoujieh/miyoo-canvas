@@ -252,3 +252,92 @@ test('mergeSectionAutoExpand 在画板尺寸增大后自动外扩显式 Section'
   assert.equal(merged.after.s1.h, 600 + 92 + 48);
   assert.deepEqual(merged.before.s1, { x: 0, y: 0, w: 500, h: 500 });
 });
+
+test('解散分组或将画板拖出分组转为未分组时（即使存在位于下方的新增分组）世界坐标严格原地不动', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 320, h: 480 } },
+      groups: [
+        { id: 'sec-top', title: '上方分组', kind: 'flow' },
+        { id: 'sec-mid', title: '中部干扰分组', kind: 'free' },
+      ],
+      scenes: [
+        { id: 'b-top', parent: 'sec-top', source: { kind: 'placeholder' } },
+        { id: 'b-mid', parent: 'sec-mid', source: { kind: 'placeholder' } },
+        { id: 'b-loose', source: { kind: 'placeholder' } },
+      ],
+    },
+    {
+      schema: 'miyoo/0',
+      nodes: {
+        'sec-top': { x: 100, y: 40, w: 460, h: 640 },
+        'b-top': { x: 48, y: 92 },
+        'sec-mid': { x: 100, y: 900, w: 460, h: 640 },
+        'b-mid': { x: 48, y: 92 },
+        'b-loose': { x: 760, y: 120 },
+      },
+    },
+  );
+
+  // 1) 解散 sec-top：b-top 与既有未分组板 b-loose 的世界坐标都必须严格不变
+  const beforeModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  const topBefore = { x: beforeModel.boards.get('b-top').x, y: beforeModel.boards.get('b-top').y };
+  const looseBefore = { x: beforeModel.boards.get('b-loose').x, y: beforeModel.boards.get('b-loose').y };
+
+  const dissolve = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-top',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 10,
+  });
+  assert.equal(dissolve.ok, true);
+
+  const afterDissolveModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  assert.deepEqual(
+    { x: afterDissolveModel.boards.get('b-top').x, y: afterDissolveModel.boards.get('b-top').y },
+    topBefore,
+  );
+  assert.deepEqual(
+    { x: afterDissolveModel.boards.get('b-loose').x, y: afterDissolveModel.boards.get('b-loose').y },
+    looseBefore,
+  );
+  assert.deepEqual(harness.state.data.layout.nodes['b-top'], topBefore);
+
+  // 2) 将 b-mid 从 sec-mid 拖出到未分组目标世界坐标 (1200, 100)：严格落在 (1200, 100)，零瞬移
+  const targetWorld = { x: 1200, y: 100 };
+  const reparentOut = await executeReparentScenes({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    moves: [{ id: 'b-mid', parent: null, world: targetWorld }],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 11,
+  });
+  assert.equal(reparentOut.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-mid').parent, undefined);
+  assert.deepEqual(harness.state.data.layout.nodes['b-mid'], targetWorld);
+
+  const afterOutModel = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-mid').x, y: afterOutModel.boards.get('b-mid').y },
+    targetWorld,
+  );
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-top').x, y: afterOutModel.boards.get('b-top').y },
+    topBefore,
+  );
+  assert.deepEqual(
+    { x: afterOutModel.boards.get('b-loose').x, y: afterOutModel.boards.get('b-loose').y },
+    looseBefore,
+  );
+
+  // 3) 撤销拖出与撤销解散均可完整还原
+  const undoOut = await executePropertyRestore({ entry: reparentOut.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoOut.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-mid').parent, 'sec-mid');
+
+  const undoDissolve = await executePropertyRestore({ entry: dissolve.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoDissolve.ok, true);
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-top').parent, 'sec-top');
+});

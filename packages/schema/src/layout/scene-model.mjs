@@ -131,11 +131,30 @@ export function createSceneModel(canvas, layout, devices) {
   const root = children.get(undefined) ?? [];
   const other = root.filter(item => item.type !== 'group');
   const groups = root.filter(item => item.type === 'group');
-  if (other.length) {
-    children.set(UNGROUPED_ID, other);
-    groups.push({ id: UNGROUPED_ID, type: 'group', title: '未分组' });
-  }
   const topLevel = arrange(groups, 'flow', true).items;
+  if (other.length) {
+    // `:ungrouped` 始终锚定固定世界坐标原点 (0, 0)，消除动态原点与子板/外部分组的循环依赖。
+    // 仅当全部未分组节点均未落盘坐标时，用已有真实分组底部留白作为缺省起始 Y 避免初始重叠。
+    const groupsBottom = topLevel.reduce((max, group) => Math.max(max, group.y + group.h), 0);
+    const defaultTop = topLevel.length ? groupsBottom + 400 : 0;
+    const next = arrange(other, 'flow', false, false, {
+      explicit: false,
+      left: null,
+      top: defaultTop,
+      right: null,
+    });
+    topLevel.push({
+      id: UNGROUPED_ID,
+      type: 'group',
+      title: '未分组',
+      placed: undefined,
+      children: next.items,
+      x: 0,
+      y: 0,
+      w: next.w,
+      h: next.h,
+    });
+  }
   for (const group of topLevel) {
     const members = flatten(group.children, group.x, group.y, group.id);
     if (isSectionGroup(group)) {
@@ -167,7 +186,7 @@ export function createSceneModel(canvas, layout, devices) {
     });
   }
   const overview = topLevel.flatMap(group => [
-    { ...group, hiddenInOverview: false },
+    ...(group.id === UNGROUPED_ID ? [] : [{ ...group, hiddenInOverview: false }]),
     ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
   ]);
   graph.set(OVERVIEW_ID, overview);
@@ -207,6 +226,9 @@ export function createSceneModel(canvas, layout, devices) {
 export function boardLocalPosition(model, board, position) {
   const group = model.groupOf(board.id);
   const parentId = board.parent ?? group;
+  if (!board.parent || parentId === UNGROUPED_ID) {
+    return { x: position.x, y: position.y };
+  }
   const parent = model.scene(group).captions.find(caption => caption.id === parentId) ??
     model.scene(OVERVIEW_ID).captions.find(caption => caption.id === parentId);
   return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };

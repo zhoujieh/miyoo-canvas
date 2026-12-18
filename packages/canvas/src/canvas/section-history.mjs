@@ -5,10 +5,8 @@ import {
   createSceneModel,
   mergeSectionAutoExpand,
   nodeRectOf,
-  overviewId,
   planSectionLayoutNodes,
   sectionContentBounds,
-  UNGROUPED_ID,
 } from '@miyoo/schema/layout';
 
 export { mergeSectionAutoExpand };
@@ -77,11 +75,6 @@ async function commitLayout(afterPatch, beforePatch, layoutEtag, patchDocument, 
   } catch {
     return { layoutDiff: null, layoutWarning: { ok: false, diagnostics: [{ level: 'error', message }] } };
   }
-}
-
-function ungroupedOrigin(model) {
-  const cap = model.scene(overviewId).captions.find(item => item.id === UNGROUPED_ID);
-  return { x: cap?.x ?? 0, y: cap?.y ?? 0 };
 }
 
 /**
@@ -275,16 +268,6 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
   const sceneIds = directScenes.map(item => item.id);
   const pageIds = directPages.map(item => item.id);
 
-  // 模拟解散后的画布，定位 :ungrouped 容器原点以保持子元素世界坐标不变。
-  const simCanvas = structuredClone(data.view ?? beforeCanvas);
-  simCanvas.groups = (simCanvas.groups ?? []).filter(item => item?.id !== id);
-  for (const page of simCanvas.pages ?? []) if (page.parent === id) delete page.parent;
-  for (const scene of simCanvas.scenes ?? []) if (scene.parent === id) delete scene.parent;
-  const simNodes = { ...existingNodes };
-  delete simNodes[id];
-  const simModel = createSceneModel(simCanvas, { ...beforeLayout, nodes: simNodes }, devices);
-  const origin = ungroupedOrigin(simModel);
-
   const beforeNodes = {};
   const afterNodes = {};
   const groupRect = nodeRectOf(existingNodes[id]);
@@ -292,13 +275,14 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     beforeNodes[id] = groupRect;
     afterNodes[id] = null;
   }
+  // `:ungrouped` 锚定固定世界坐标原点 (0, 0)，解散后直接写入子元素当前世界坐标即可原地保持不动。
   for (const childId of [...sceneIds, ...pageIds]) {
     const world = beforeModel.boards.get(childId) ?? beforeModel.pages?.get(childId);
     if (!world) continue;
     beforeNodes[childId] = nodeRectOf(existingNodes[childId]);
     afterNodes[childId] = {
-      x: Math.round(world.x - origin.x),
-      y: Math.round(world.y - origin.y),
+      x: Math.round(world.x),
+      y: Math.round(world.y),
     };
   }
 
@@ -344,8 +328,6 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
 
   const beforeItems = [];
   const afterItems = [];
-  const simCanvas = structuredClone(data.view ?? beforeCanvas);
-  const simSceneById = new Map((simCanvas.scenes ?? []).map(item => [item.id, item]));
   const affectedSections = new Map();
 
   for (const move of moves) {
@@ -355,11 +337,6 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const nextParent = move.parent ?? null;
     beforeItems.push({ id: move.id, parent: prevParent });
     afterItems.push({ id: move.id, parent: nextParent });
-    const simScene = simSceneById.get(move.id);
-    if (simScene) {
-      if (nextParent) simScene.parent = nextParent;
-      else delete simScene.parent;
-    }
     if (nextParent) {
       const list = affectedSections.get(nextParent) ?? [];
       list.push(move);
@@ -405,17 +382,9 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     sectionOrigins.set(sectionId, { x: Math.round(nextFrame.x), y: Math.round(nextFrame.y) });
   }
 
-  // 若有画板移出到未分组，先模拟目标模型以获取 :ungrouped 原点。
-  let looseOrigin = null;
-  if (moves.some(move => !move.parent)) {
-    const simNodes = { ...existingNodes };
-    for (const [id, val] of Object.entries(afterNodes)) simNodes[id] = val;
-    const simModel = createSceneModel(simCanvas, { ...beforeLayout, nodes: simNodes }, devices);
-    looseOrigin = ungroupedOrigin(simModel);
-  }
-
+  // `:ungrouped` 固定使用世界坐标原点 (0, 0)，拖出分组时直接写入目标世界坐标，绝不产生原点回弹。
   for (const move of moves) {
-    const origin = move.parent ? (sectionOrigins.get(move.parent) ?? { x: 0, y: 0 }) : looseOrigin;
+    const origin = move.parent ? (sectionOrigins.get(move.parent) ?? { x: 0, y: 0 }) : { x: 0, y: 0 };
     beforeNodes[move.id] = nodeRectOf(existingNodes[move.id]);
     afterNodes[move.id] = {
       x: Math.round(move.world.x - origin.x),
