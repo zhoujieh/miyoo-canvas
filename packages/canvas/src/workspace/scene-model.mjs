@@ -1,4 +1,10 @@
 import { deviceGeometry } from '../board/devices.mjs';
+import {
+  computeSectionFrame,
+  isSectionGroup,
+  SECTION_DEFAULT_HEIGHT,
+  SECTION_DEFAULT_WIDTH,
+} from '../canvas/section-model.mjs';
 import { findFlowPlacement } from '../flow/flow-layout.mjs';
 
 export const overviewId = ':overview';
@@ -8,6 +14,8 @@ const gap = 188;
 export function createSceneModel(canvas, layout, devices) {
   const children = new Map();
   const boards = new Map();
+  const pages = new Map();
+  const sections = new Map();
   const graph = new Map();
   const groupOf = new Map();
   const positions = layout?.nodes ?? {};
@@ -34,7 +42,9 @@ export function createSceneModel(canvas, layout, devices) {
         sibling.type === 'page' && Object.hasOwn(positions, sibling.id) &&
         positions[sibling.id].y === placed.y && positions[sibling.id].x > placed.x);
       const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight);
-      return { ...item, placed, children: next.items, w: placed?.w ?? next.w, h: placed?.h ?? next.h };
+      const fallbackW = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_WIDTH : next.w;
+      const fallbackH = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_HEIGHT : next.h;
+      return { ...item, placed, children: next.items, w: placed?.w ?? fallbackW, h: placed?.h ?? fallbackH };
     });
     let cursor = 0, w = 0, h = 0;
     const placedItems = measured.filter(item => item.placed).toSorted((left, right) =>
@@ -82,7 +92,10 @@ export function createSceneModel(canvas, layout, devices) {
       entries.push(world);
       groupOf.set(item.id, group);
       if (item.type === 'board') boards.set(item.id, world);
-      else entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed)));
+      else {
+        if (item.type === 'page') pages.set(item.id, world);
+        entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed)));
+      }
     }
     return entries;
   }
@@ -97,7 +110,15 @@ export function createSceneModel(canvas, layout, devices) {
   const topLevel = arrange(groups, 'flow', true).items;
   for (const group of topLevel) {
     const members = flatten(group.children, group.x, group.y, group.id);
-    graph.set(group.id, members);
+    if (isSectionGroup(group)) {
+      const groupBoards = members.filter(item => item.type === 'board');
+      group.frame = computeSectionFrame(group, groupBoards, group.placed);
+      const sectionNode = { ...group, hiddenInOverview: false };
+      sections.set(group.id, sectionNode);
+      graph.set(group.id, [sectionNode, ...members]);
+    } else {
+      graph.set(group.id, members);
+    }
     groupOf.set(group.id, group.id);
   }
   const elements = new Map();
@@ -119,7 +140,7 @@ export function createSceneModel(canvas, layout, devices) {
   }
   const overview = topLevel.flatMap(group => [
     { ...group, hiddenInOverview: false },
-    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => !item.hiddenInOverview)),
+    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
   ]);
   graph.set(overviewId, overview);
   const navItem = group => ({ id: group.id, title: group.title, group: group.kind, navIcon: group.navIcon });
@@ -130,7 +151,7 @@ export function createSceneModel(canvas, layout, devices) {
   ];
 
   return {
-    navigation, boards, elements,
+    navigation, boards, pages, sections, elements,
     groupOf: id => groupOf.get(id),
     initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? overviewId,
     scene(id) {

@@ -28,7 +28,7 @@ function readBoardMoves(key) {
     );
     const validItem = item => typeof item?.id === 'string' && point(item.before) && point(item.after);
     const validEntry = entry => Number.isFinite(entry?.order) && (
-      entry.kind === 'batch'
+      entry.kind === 'batch' || entry.kind === 'nodes'
         ? Array.isArray(entry.items) && entry.items.length > 0 && entry.items.every(validItem)
         : validItem(entry)
     );
@@ -81,18 +81,24 @@ export function useBoardMoves(data, model, patchDocument) {
     try {
       const toNodePatch = (target, previous) => {
         if (!target) return null;
-        if (previous && Number.isFinite(previous.w) && !Number.isFinite(target.w)) {
-          return { ...target, w: null };
+        if (!previous) return target;
+        const clearW = Number.isFinite(previous.w) && !Number.isFinite(target.w);
+        const clearH = Number.isFinite(previous.h) && !Number.isFinite(target.h);
+        if (clearW || clearH) {
+          return { ...target, ...(clearW ? { w: null } : {}), ...(clearH ? { h: null } : {}) };
         }
         return target;
       };
-      const nodes = entry.kind === 'batch'
-        ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
+      const nodes = entry.kind === 'batch' || entry.kind === 'nodes'
+        ? Object.fromEntries(entry.items.map(item => [
+            item.id,
+            redo === false ? toNodePatch(item.before, item.after) : toNodePatch(item.after, item.before),
+          ]))
         : { [entry.id]: redo === false ? toNodePatch(entry.before, entry.after) : toNodePatch(entry.after, entry.before) };
       // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
       const from = item => (redo === false ? item.after : item.before);
       // 自由元素的基线取真实落盘字段（scene 模型会给缺 w/h 的节点补默认值，不能当基线）。
-      const baseline = entry.kind === 'batch'
+      const baseline = entry.kind === 'batch' || entry.kind === 'nodes'
         ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
         : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
       const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
@@ -164,6 +170,13 @@ export function useBoardMoves(data, model, patchDocument) {
     }, etag, undefined, baseline);
   }
 
+  function moveNodes(items, etag) {
+    if (!Array.isArray(items) || !items.length) return;
+    const changed = items.filter(item => item?.id && !sameElementRect(item.before, item.after));
+    if (!changed.length) return;
+    return save({ kind: 'nodes', items: changed, order: historyOrder() }, etag);
+  }
+
   // 撤销/重做一律作用于最近一次已落盘的画板/元素移动，不区分「最近一次操作类型」（已知取舍，与属性历史按 order 仲裁）。
   function restore(redo) {
     if (inflight.current > 0) {
@@ -177,6 +190,23 @@ export function useBoardMoves(data, model, patchDocument) {
       const node = layout?.nodes?.[entry.id];
       const expected = redo ? entry.before : entry.after;
       if (model.elements?.has(entry.id) && sameElementRect(elementRect(node), expected)) {
+        void save(entry, etags.layout, redo);
+        return true;
+      }
+      setNotice('布局已变化，无法安全地' + (redo ? '重做' : '撤销') + '这次移动。');
+      return true;
+    }
+    if (entry.kind === 'nodes') {
+      const nodeExists = id => Boolean(
+        model.boards.has(id) || model.sections?.has(id) || model.pages?.has(id) || model.elements?.has(id),
+      );
+      const validNode = item => {
+        if (!nodeExists(item.id)) return false;
+        const node = layout?.nodes?.[item.id];
+        const expected = redo ? item.before : item.after;
+        return sameElementRect(elementRect(node), expected);
+      };
+      if (entry.items.every(validNode)) {
         void save(entry, etags.layout, redo);
         return true;
       }
@@ -204,7 +234,7 @@ export function useBoardMoves(data, model, patchDocument) {
   }
 
   restoreRef.current = restore;
-  return { move, moveBatch, moveElement, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+  return { move, moveBatch, moveElement, moveNodes, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
     rect: id => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }

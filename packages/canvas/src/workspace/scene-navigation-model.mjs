@@ -13,7 +13,7 @@ export function resolveInitialSceneId({
   savedSceneId = null,
   model = null,
 } = {}) {
-  if (requestedSceneId && entries.some(entry => entry.id === requestedSceneId)) {
+  if (requestedSceneId && (requestedSceneId === ':overview' || entries.some(entry => entry.id === requestedSceneId))) {
     return requestedSceneId;
   }
   if (resumeBoardId && model) {

@@ -16,7 +16,7 @@ import {
 export function useSceneNavigation({ data, storage, connectResume, tabs }) {
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
-  const [cameraSession] = useState(() => createCameraSession(data.scope, entries, storage));
+  const [cameraSession] = useState(() => createCameraSession(data.scope, [...entries, { id: overviewId }], storage));
   const resumeBoardId = connectResume?.boardId && model.boards.has(connectResume.boardId)
     ? connectResume.boardId
     : null;
@@ -28,7 +28,9 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
     savedSceneId: cameraSession.initialScene,
     model,
   }));
-  const current = entries.find(item => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' };
+  const current = sceneId === overviewId
+    ? { id: overviewId, title: '全部场景' }
+    : (entries.find(item => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' });
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const cameraOrigin = useRef(null);
   const cameraControlRef = useRef(null);
