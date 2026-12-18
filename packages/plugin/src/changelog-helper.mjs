@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*-\s*([^\s]+))?\s*$/;
+const VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*(?:-\s*([^\s]+)|[（(]\s*([^）)]+?)\s*[）)]))?\s*$/;
 const SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
 const BULLET_RE = /^[-*]\s+(.+)$/;
 
@@ -97,7 +97,7 @@ export function parseChangelogEntries(markdown) {
       flush();
       current = {
         version: headerMatch[1],
-        date: headerMatch[2] || null,
+        date: (headerMatch[2] || headerMatch[3] || '').trim() || null,
         lines: [],
       };
       continue;
