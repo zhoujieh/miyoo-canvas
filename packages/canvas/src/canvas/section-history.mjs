@@ -1,13 +1,17 @@
-import { createSceneModel, overviewId } from '../workspace/scene-model.mjs';
 import {
   collectDirectChildren,
   collectSectionBoards,
   computeSectionExpandItems,
+  createSceneModel,
+  mergeSectionAutoExpand,
   nodeRectOf,
+  overviewId,
   planSectionLayoutNodes,
   sectionContentBounds,
   UNGROUPED_ID,
-} from './section-model.mjs';
+} from '@miyoo/schema/layout';
+
+export { mergeSectionAutoExpand };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -78,30 +82,6 @@ async function commitLayout(afterPatch, beforePatch, layoutEtag, patchDocument, 
 function ungroupedOrigin(model) {
   const cap = model.scene(overviewId).captions.find(item => item.id === UNGROUPED_ID);
   return { x: cap?.x ?? 0, y: cap?.y ?? 0 };
-}
-
-/**
- * 画板属性（如设备尺寸）改动并完成避让后，自动外扩包含变大画板的显式 Section。
- */
-export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {} }) {
-  const existingNodes = beforeLayout?.nodes ?? {};
-  const mergedNodes = { ...existingNodes };
-  for (const [id, val] of Object.entries(afterNodes ?? {})) {
-    if (val === null) delete mergedNodes[id];
-    else mergedNodes[id] = { ...mergedNodes[id], ...val };
-  }
-  const model = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
-  const nextAfter = { ...(afterNodes ?? {}) };
-  const nextBefore = { ...(beforeNodes ?? {}) };
-  for (const section of model.sections?.values() ?? []) {
-    const items = computeSectionExpandItems({ section, model, existingNodes: mergedNodes });
-    if (!items) continue;
-    for (const item of items) {
-      if (!Object.hasOwn(nextBefore, item.id)) nextBefore[item.id] = nodeRectOf(existingNodes[item.id]);
-      nextAfter[item.id] = item.after;
-    }
-  }
-  return { after: nextAfter, before: nextBefore };
 }
 
 /**

@@ -1,0 +1,275 @@
+/**
+ * 前后端共享画布场景图模型、父容器局部坐标换算与容器化自动落位入口。
+ */
+
+import {
+  BOARD_HEADING_HEIGHT,
+  DEFAULT_FLOW_GAP,
+  OVERVIEW_ID,
+  SECTION_DEFAULT_HEIGHT,
+  SECTION_DEFAULT_WIDTH,
+  STANDARD_COL_GAP,
+  STANDARD_ROW_GAP,
+  UNGROUPED_ID,
+} from './constants.mjs';
+import { deviceGeometry } from './devices.mjs';
+import { findFlowPlacement } from './placement.mjs';
+import {
+  computeSectionFrame,
+  isSectionGroup,
+  resolveContainerPlacementBox,
+} from './section.mjs';
+
+export const overviewId = OVERVIEW_ID;
+
+export function createSceneModel(canvas, layout, devices) {
+  const children = new Map();
+  const boards = new Map();
+  const pages = new Map();
+  const sections = new Map();
+  const graph = new Map();
+  const groupOf = new Map();
+  const positions = layout?.nodes ?? {};
+  const titleOf = item => item.title ?? item.id;
+
+  for (const [type, nodes] of [['group', canvas?.groups], ['page', canvas?.pages], ['board', canvas?.scenes]]) {
+    for (const item of nodes ?? []) {
+      const siblings = children.get(item.parent) ?? [];
+      siblings.push({ ...item, type, title: titleOf(item) });
+      children.set(item.parent, siblings);
+    }
+  }
+
+  function arrange(items, kind = 'flow', root = false, stack = false, containerBox = null) {
+    const vertical = root || kind === 'state' || stack;
+    const spacing = root || vertical ? 400 : DEFAULT_FLOW_GAP;
+    const measured = items.map(item => {
+      const placed = Object.hasOwn(positions, item.id) ? positions[item.id] : undefined;
+      if (item.type === 'board') {
+        const device = deviceGeometry(item, placed, canvas?.defaults, devices);
+        return {
+          ...item,
+          placed,
+          device,
+          w: device.w,
+          h: device.h,
+          theme: (item.theme ?? canvas?.defaults?.theme) === 'dark' ? 'dark' : 'light',
+        };
+      }
+      // 同排且固定位置的页面各自占一列，缺省子板向下排，避免侵占下一页。
+      const hasPageToRight = item.type === 'page' && placed && items.some(sibling =>
+        sibling.type === 'page' && Object.hasOwn(positions, sibling.id) &&
+        positions[sibling.id].y === placed.y && positions[sibling.id].x > placed.x);
+      const childContainer = isSectionGroup(item)
+        ? resolveContainerPlacementBox(placed)
+        : null;
+      const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight, childContainer);
+      const fallbackW = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_WIDTH : next.w;
+      const fallbackH = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_HEIGHT : next.h;
+      return { ...item, placed, children: next.items, w: placed?.w ?? fallbackW, h: placed?.h ?? fallbackH };
+    });
+
+    let cursor = 0;
+    let w = 0;
+    let h = 0;
+    const placedItems = measured.filter(item => item.placed).toSorted((left, right) =>
+      vertical ? left.placed.y - right.placed.y : left.placed.x - right.placed.x);
+    // 保留声明/加入顺序供 findFlowPlacement 识别“最近新增兄弟”。
+    const placedRects = measured
+      .filter(item => item.placed)
+      .map(item => ({ id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h }));
+
+    for (const item of measured) {
+      if (item.placed) {
+        item.x = item.placed.x;
+        item.y = item.placed.y;
+      } else if (!root && !vertical && item.type === 'board') {
+        const pos = findFlowPlacement({
+          boardId: item.id,
+          w: item.w,
+          h: item.h,
+          siblings: placedRects,
+          links: canvas?.links,
+          container: containerBox,
+        });
+        item.x = pos.x;
+        item.y = pos.y;
+        placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+      } else {
+        // 缺省位置按数组顺序，并避开同一容器内已手工指定的位置。
+        for (const existing of placedItems) {
+          const start = vertical ? existing.placed.y : existing.placed.x;
+          const end = start + (vertical ? existing.h : existing.w);
+          if (cursor < end + spacing && cursor + (vertical ? item.h : item.w) + spacing > start) cursor = end + spacing;
+        }
+        item.x = vertical ? 0 : cursor;
+        item.y = vertical ? cursor : 0;
+        cursor += (vertical ? item.h : item.w) + spacing;
+        if (!root && !vertical) placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+      }
+      w = Math.max(w, item.x + item.w);
+      h = Math.max(h, item.y + item.h);
+    }
+    return { items: measured, w, h };
+  }
+
+  function flatten(items, x, y, group, hiddenInOverview = false) {
+    const entries = [];
+    for (const item of items) {
+      const world = { ...item, x: x + item.x, y: y + item.y, hiddenInOverview };
+      entries.push(world);
+      groupOf.set(item.id, group);
+      if (item.type === 'board') boards.set(item.id, world);
+      else {
+        if (item.type === 'page') pages.set(item.id, world);
+        entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed)));
+      }
+    }
+    return entries;
+  }
+
+  const root = children.get(undefined) ?? [];
+  const other = root.filter(item => item.type !== 'group');
+  const groups = root.filter(item => item.type === 'group');
+  if (other.length) {
+    children.set(UNGROUPED_ID, other);
+    groups.push({ id: UNGROUPED_ID, type: 'group', title: '未分组' });
+  }
+  const topLevel = arrange(groups, 'flow', true).items;
+  for (const group of topLevel) {
+    const members = flatten(group.children, group.x, group.y, group.id);
+    if (isSectionGroup(group)) {
+      const groupBoards = members.filter(item => item.type === 'board');
+      group.frame = computeSectionFrame(group, groupBoards, group.placed);
+      const sectionNode = { ...group, hiddenInOverview: false };
+      sections.set(group.id, sectionNode);
+      graph.set(group.id, [sectionNode, ...members]);
+    } else {
+      graph.set(group.id, members);
+    }
+    groupOf.set(group.id, group.id);
+  }
+  const elements = new Map();
+  for (const element of canvas?.elements ?? []) {
+    const placed = Object.hasOwn(positions, element.id) ? positions[element.id] : undefined;
+    const defaultW = element.kind === 'image' ? (element.naturalWidth ?? 320) : 200;
+    const defaultH = element.kind === 'image' ? (element.naturalHeight ?? 240) : 36;
+    const fixedWidth = element.kind === 'text' ? Number.isFinite(placed?.w) : true;
+    elements.set(element.id, {
+      ...element,
+      type: 'element',
+      placed,
+      fixedWidth,
+      x: placed?.x ?? 0,
+      y: placed?.y ?? 0,
+      w: placed?.w ?? defaultW,
+      h: placed?.h ?? defaultH,
+    });
+  }
+  const overview = topLevel.flatMap(group => [
+    { ...group, hiddenInOverview: false },
+    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
+  ]);
+  graph.set(OVERVIEW_ID, overview);
+  const navItem = group => ({ id: group.id, title: group.title, group: group.kind, navIcon: group.navIcon });
+  const navigation = [
+    { id: 'flow', title: '用户使用场景', items: topLevel.filter(group => group.kind === 'flow').map(navItem) },
+    { id: 'state', title: '交互状态展示', items: topLevel.filter(group => group.kind === 'state').map(navItem) },
+    { id: 'free', title: '场景分组', items: topLevel.filter(group => group.kind !== 'flow' && group.kind !== 'state').map(navItem) },
+  ];
+
+  return {
+    navigation, boards, pages, sections, elements,
+    groupOf: id => groupOf.get(id),
+    initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? OVERVIEW_ID,
+    scene(id) {
+      const items = graph.get(id) ?? [];
+      const sceneBoards = items.filter(item => item.type === 'board');
+      const ids = new Set(sceneBoards.map(item => item.id));
+      // 自由元素在 layout.nodes 中一律保存世界坐标；scene 仅决定在哪个分组视图显示，
+      // 未指定 scene 的全局元素会在总览及每个分组视图中以同一世界坐标出现。
+      const sceneElements = [...elements.values()].filter(element =>
+        id === OVERVIEW_ID || !element.scene || element.scene === id);
+      return {
+        id,
+        boards: sceneBoards,
+        captions: items.filter(item => item.type !== 'board'),
+        elements: sceneElements,
+        edges: (canvas?.links ?? []).filter(link => ids.has(link.from) && ids.has(link.to)),
+      };
+    },
+  };
+}
+
+/**
+ * 将世界坐标换算为目标画板所属父容器（Section / Page / 未分组）的局部坐标。
+ */
+export function boardLocalPosition(model, board, position) {
+  const group = model.groupOf(board.id);
+  const parentId = board.parent ?? group;
+  const parent = model.scene(group).captions.find(caption => caption.id === parentId) ??
+    model.scene(OVERVIEW_ID).captions.find(caption => caption.id === parentId);
+  return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };
+}
+
+/**
+ * 为新增或迁移父容器的画板计算容器内自动落位（前后端与 MCP 共享同一套容器语义）。
+ */
+export function computeAutoPosition({
+  boardId,
+  parent,
+  after = null,
+  w,
+  h,
+  canvas,
+  layout,
+  profile,
+  devices,
+  colGap = STANDARD_COL_GAP,
+  rowGap = STANDARD_ROW_GAP,
+  headingHeight = BOARD_HEADING_HEIGHT,
+}) {
+  const normalizedParent = parent ?? undefined;
+  const filteredCanvas = {
+    ...(canvas ?? {}),
+    scenes: (canvas?.scenes ?? []).filter(scene => scene.id !== boardId),
+  };
+  const resolvedDevices = devices ?? profile?.devices ?? {};
+  const model = createSceneModel(filteredCanvas, layout ?? {}, resolvedDevices);
+
+  // 同容器兄弟按声明顺序收集：先收直接子页面，再收直接子画板，确保末尾是最近新增兄弟。
+  const siblings = [];
+  for (const page of model.pages.values()) {
+    if ((page.parent ?? undefined) !== normalizedParent) continue;
+    const local = boardLocalPosition(model, page, page);
+    siblings.push({ id: page.id, x: local.x, y: local.y, w: page.w, h: page.h });
+  }
+  for (const scene of filteredCanvas.scenes) {
+    if ((scene.parent ?? undefined) !== normalizedParent) continue;
+    const board = model.boards.get(scene.id);
+    if (!board) continue;
+    const local = boardLocalPosition(model, board, board);
+    siblings.push({ id: board.id, x: local.x, y: local.y, w: board.w, h: board.h });
+  }
+
+  const section = normalizedParent ? model.sections?.get(normalizedParent) : null;
+  const placedParent = normalizedParent && Object.hasOwn(layout?.nodes ?? {}, normalizedParent)
+    ? layout.nodes[normalizedParent]
+    : undefined;
+  const container = section
+    ? resolveContainerPlacementBox(placedParent, section.frame)
+    : null;
+
+  return findFlowPlacement({
+    boardId,
+    w,
+    h,
+    siblings,
+    links: canvas?.links,
+    after,
+    container,
+    colGap,
+    rowGap,
+    headingHeight,
+  });
+}

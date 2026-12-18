@@ -9,7 +9,8 @@
   },
   "exports": {
     ".": "./src/index.mjs",
-    "./bridge-messages": "./src/bridge-messages.mjs"
+    "./bridge-messages": "./src/bridge-messages.mjs",
+    "./layout": "./src/layout/index.mjs"
   },
   "files": ["schema", "src"],
   "scripts": {
