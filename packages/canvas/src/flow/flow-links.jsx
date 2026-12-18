@@ -292,21 +292,23 @@ export const FlowLink = memo(function FlowLink({
     </g>;
   }
 
+  const startPt = route.start ?? { x: sx, y: sy };
+  const endPt = route.end ?? { x: tx, y: ty };
   const radius = 4 / zoom;
   const arrow = 3.5 / zoom;
   const direction = route.direction;
-  const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
+  const arrowPath = arrowPathOf(endPt, direction, arrow);
 
   // 四向通用箭头裁剪框：允许沿 -direction 方向向画板外延展，避免进入画板内部抢点击。
   const inside = 3 / zoom;
   const outside = arrow * 1.8 + 12 / zoom;
   const spread = arrow + 12 / zoom;
   const clipX = Math.abs(direction.x) >= Math.abs(direction.y)
-    ? tx - (direction.x >= 0 ? outside : inside)
-    : tx - spread;
+    ? endPt.x - (direction.x >= 0 ? outside : inside)
+    : endPt.x - spread;
   const clipY = Math.abs(direction.x) >= Math.abs(direction.y)
-    ? ty - spread
-    : ty - (direction.y >= 0 ? outside : inside);
+    ? endPt.y - spread
+    : endPt.y - (direction.y >= 0 ? outside : inside);
   const clipW = Math.abs(direction.x) >= Math.abs(direction.y) ? outside + inside : 2 * spread;
   const clipH = Math.abs(direction.x) >= Math.abs(direction.y) ? 2 * spread : outside + inside;
 
@@ -321,7 +323,7 @@ export const FlowLink = memo(function FlowLink({
     <clipPath id={hitClip}>
       <rect x={clipX} y={clipY} width={clipW} height={clipH} />
     </clipPath>
-    {!data.hasLead && <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />}
+    {!data.hasLead && <circle className="flow-link flow-link-dot" cx={startPt.x} cy={startPt.y} r={radius} strokeWidth={strokeWidth} />}
     <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
     <path d={arrowPath} className="flow-link-hit" strokeWidth={14 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}

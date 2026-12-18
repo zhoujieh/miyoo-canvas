@@ -209,6 +209,49 @@ test('previewEdge 在拖动期间生成 O(1) 轻量正交圆角折线', () => {
   assert.equal(preview.corners.length, 2);
 });
 
+test('回归 #142：routeAllEdges({ moving: true }) 拖动画板时不误判自环绕飞且端点/方向准确', () => {
+  const left = board('a', 0, 100, 390, 844);
+  const right = board('b', 560, 220, 390, 844);
+  const [routed] = routeAllEdges([left, right], [{ id: 'e1', from: 'a', to: 'b' }], null, { moving: true });
+  assert.equal(routed.route.mode, 'preview');
+  assert.equal(routed.sourceSide, 'right');
+  assert.equal(routed.targetSide, 'left');
+  assert.deepEqual(routed.route.start, { x: left.x + left.w, y: left.y + left.h / 2 });
+  assert.deepEqual(routed.route.end, { x: right.x, y: right.y + right.h / 2 });
+  assert.deepEqual(routed.route.direction, { x: 1, y: 0 });
+  assertOrthogonalPolyline(routed.route.polyline);
+  // 折线不得向上绕飞到画板上方或沿目标画板左边缘垂直穿过
+  assert.ok(routed.route.polyline.every(p => p.y >= left.y && p.y <= right.y + right.h), '拖动折线不应绕飞到画板外上方');
+  assert.equal(routed.route.polyline.length, 4);
+
+  // 反向拖动到左侧：从左出、右进
+  const movedLeft = board('b', -520, 180, 390, 844);
+  const [backRouted] = routeAllEdges([left, movedLeft], [{ id: 'e1', from: 'a', to: 'b' }], null, { moving: true });
+  assert.equal(backRouted.sourceSide, 'left');
+  assert.equal(backRouted.targetSide, 'right');
+  assert.deepEqual(backRouted.route.direction, { x: -1, y: 0 });
+  assert.deepEqual(backRouted.route.end, { x: movedLeft.x + movedLeft.w, y: movedLeft.y + movedLeft.h / 2 });
+
+  // 存在中间遮挡画板时，拖动预览仍沿 corridorY 绕过中间画板
+  const mid = board('mid', 460, 60, 260, 844);
+  const far = board('c', 820, 100, 390, 844);
+  const [corridorRouted] = routeAllEdges([left, mid, far], [{ id: 'e-ac', from: 'a', to: 'c' }], null, { moving: true });
+  assert.ok(corridorRouted.corridor === 'top' || corridorRouted.corridor === 'bottom');
+  assertClearOfObstacles(corridorRouted.route, [mid]);
+
+  // 双板水平间距极窄且纵向错位时，自动切走廊不贴边竖直穿透
+  const narrowTarget = board('b', left.x + left.w + 4, left.y + 180, 390, 844);
+  const [narrowRouted] = routeAllEdges([left, narrowTarget], [{ id: 'e-narrow', from: 'a', to: 'b' }], null, { moving: true });
+  assert.ok(narrowRouted.corridor === 'top' || narrowRouted.corridor === 'bottom');
+  assert.equal(narrowRouted.route.direction.x, 0);
+
+  // 真正的自环在 moving: true 时仍走上方自环路径
+  const [selfMoving] = routeAllEdges([left], [{ id: 'self', from: 'a', to: 'a' }], null, { moving: true });
+  assert.equal(selfMoving.route.mode, 'preview');
+  assert.ok(selfMoving.route.polyline.some(p => p.y < left.y - 44));
+  assert.deepEqual(selfMoving.route.direction, { x: 0, y: 1 });
+});
+
 test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', () => {
   const route = buildRoundedOrthogonal([
     { x: 0, y: 0 },

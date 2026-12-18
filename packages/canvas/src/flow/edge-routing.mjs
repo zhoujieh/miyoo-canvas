@@ -153,7 +153,12 @@ function pickBoardSides(source, target, boards, { elemRect = null, preferCorrido
   const horizClear = !hasOthers || horizontalGapClear(source, target, boards);
   const back = target.x + target.w / 2 < source.x + source.w / 2;
 
-  if (horizClear && (target.x >= source.x + source.w || source.x >= target.x + target.w)) {
+  const horizGap = target.x >= source.x + source.w
+    ? target.x - (source.x + source.w)
+    : (source.x >= target.x + target.w ? source.x - (target.x + target.w) : -1);
+  const horizAligned = Math.abs((source.y + source.h / 2) - (target.y + target.h / 2)) < 4;
+
+  if (horizClear && (horizGap >= 16 || (horizGap >= 0 && horizAligned))) {
     return {
       sourceSide: back ? 'left' : 'right',
       targetSide: back ? 'right' : 'left',
@@ -503,25 +508,32 @@ function selfRoute(start, end, source, boards, targetDir) {
 /**
  * 拖动画板时的轻量正交折线预览（O(1)，无全图障碍搜索，避免卡顿）。
  */
-export function previewEdge({ from, to, start, end, source, back, sourceSide, targetSide }) {
+export function previewEdge({ from, to, edge, start, end, source, target, back, sourceSide, targetSide, corridor, corridorY }) {
+  const fromId = from ?? edge?.from ?? source?.id;
+  const toId = to ?? edge?.to ?? target?.id;
+  const isSelf = Boolean(fromId && toId && fromId === toId);
   const sSide = sourceSide ?? (back ? 'left' : 'right');
-  const tSide = targetSide ?? (from === to ? 'top' : (back ? 'right' : 'left'));
+  const tSide = targetSide ?? (isSelf ? 'top' : (back ? 'right' : 'left'));
   const targetDir = point(-sideNormals[tSide].x, -sideNormals[tSide].y);
-  if (from === to && source) {
+  if (isSelf && source) {
     const lead = 36;
     const topY = source.y - TITLE_BAND - CORRIDOR_MARGIN;
     return makeRoute([start, point(start.x + lead, start.y), point(start.x + lead, topY), point(end.x, topY), end], 'preview', targetDir);
   }
   let poly;
-  if ((sSide === 'right' || sSide === 'left') && (tSide === 'left' || tSide === 'right')) {
+  if (corridor === 'top' || (sSide === 'top' && tSide === 'top')) {
+    const y = Number.isFinite(corridorY)
+      ? corridorY
+      : Math.min(source ? source.y - TITLE_BAND : start.y - TITLE_BAND, target ? target.y - TITLE_BAND : end.y - TITLE_BAND) - CORRIDOR_MARGIN;
+    poly = [start, point(start.x, y), point(end.x, y), end];
+  } else if (corridor === 'bottom' || (sSide === 'bottom' && tSide === 'bottom')) {
+    const y = Number.isFinite(corridorY)
+      ? corridorY
+      : Math.max(source ? source.y + source.h : start.y, target ? target.y + target.h : end.y) + CORRIDOR_MARGIN;
+    poly = [start, point(start.x, y), point(end.x, y), end];
+  } else if ((sSide === 'right' || sSide === 'left') && (tSide === 'left' || tSide === 'right')) {
     const midX = (start.x + end.x) / 2;
     poly = Math.abs(start.y - end.y) < 1 ? [start, end] : [start, point(midX, start.y), point(midX, end.y), end];
-  } else if (sSide === 'top' && tSide === 'top') {
-    const y = Math.min(start.y, end.y) - TITLE_BAND - CORRIDOR_MARGIN;
-    poly = [start, point(start.x, y), point(end.x, y), end];
-  } else if (sSide === 'bottom' && tSide === 'bottom') {
-    const y = Math.max(start.y, end.y) + CORRIDOR_MARGIN;
-    poly = [start, point(start.x, y), point(end.x, y), end];
   } else {
     const midY = (start.y + end.y) / 2;
     poly = Math.abs(start.x - end.x) < 1 ? [start, end] : [start, point(start.x, midY), point(end.x, midY), end];
@@ -635,7 +647,11 @@ export function routeAllEdges(boards, edges, resolvedAnchors = null, { moving = 
   if (moving) {
     return endpoints.map(ep => ({
       ...ep,
-      route: previewEdge(ep),
+      route: previewEdge({
+        ...ep,
+        from: ep.edge.from,
+        to: ep.edge.to,
+      }),
     }));
   }
 

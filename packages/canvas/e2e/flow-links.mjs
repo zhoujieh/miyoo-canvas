@@ -173,6 +173,68 @@ try {
     const distB = Math.abs(geom.labelAb.cx - geom.boardB.left);
     assert.ok(distA < distB, `l-ab 默认标签应紧挨入口画板 A (${distA.toFixed(1)} vs ${distB.toFixed(1)})`);
 
+    // 1b. 回归 #142：拖动画板过程中连线实时跟随，不误判自环绕飞到画板上方，且箭头精确贴合目标画板左侧边
+    const dragB = await b.evaluate(() => {
+      const bTitle = document.querySelector('[data-board="board-b"] .board-title').getBoundingClientRect();
+      return { x: bTitle.left + 40, y: bTitle.top + bTitle.height / 2 };
+    });
+    await b.mouse('mouseMoved', dragB.x, dragB.y, 'none');
+    await b.mouse('mousePressed', dragB.x, dragB.y, 'left', 1);
+    await b.mouse('mouseMoved', dragB.x + 20, dragB.y + 45, 'left', 1);
+    await b.mouse('mouseMoved', dragB.x + 40, dragB.y + 90, 'left', 1);
+    await b.wait('.canvas-plane[data-board-moving]');
+    const midDrag = await b.evaluate(() => {
+      const linkGroup = document.querySelector('g[data-link-id="l-ab"]');
+      const linePath = linkGroup.querySelector('path.flow-link');
+      const arrowPath = document.querySelector('g[data-link-adornment="l-ab"] path.flow-link');
+      const total = linePath.getTotalLength();
+      const ctm = linePath.getScreenCTM();
+      const toScreen = pt => {
+        const p = linePath.ownerSVGElement.createSVGPoint();
+        p.x = pt.x;
+        p.y = pt.y;
+        const s = p.matrixTransform(ctm);
+        return { x: s.x, y: s.y };
+      };
+      const samples = [];
+      for (let i = 0; i <= 16; i++) samples.push(toScreen(linePath.getPointAtLength((total * i) / 16)));
+      const endPt = linePath.getPointAtLength(total);
+      const endScreen = toScreen(endPt);
+      const arrowMatch = arrowPath.getAttribute('d').match(/L\s*([-\d.]+)\s+([-\d.]+)/);
+      const arrowTip = arrowMatch ? toScreen({ x: Number(arrowMatch[1]), y: Number(arrowMatch[2]) }) : null;
+      const aSurf = document.querySelector('[data-board="board-a"] .board-surface').getBoundingClientRect();
+      const bSurf = document.querySelector('[data-board="board-b"] .board-surface').getBoundingClientRect();
+      return {
+        route: linkGroup.dataset.linkRoute,
+        samples,
+        endScreen,
+        arrowTip,
+        aSurf: { top: aSurf.top, bottom: aSurf.bottom, right: aSurf.right },
+        bSurf: { left: bSurf.left, top: bSurf.top, bottom: bSurf.bottom },
+      };
+    });
+    assert.equal(midDrag.route, 'preview', '拖动中应走 preview 路由');
+    assert.ok(midDrag.arrowTip, '拖动中箭头路径应存在');
+    assert.ok(
+      Math.hypot(midDrag.arrowTip.x - midDrag.endScreen.x, midDrag.arrowTip.y - midDrag.endScreen.y) <= 1.5,
+      `拖动中箭头尖端应与连线终点重合 (${JSON.stringify(midDrag.arrowTip)} vs ${JSON.stringify(midDrag.endScreen)})`,
+    );
+    assert.ok(
+      Math.abs(midDrag.endScreen.x - midDrag.bSurf.left) <= 3,
+      `拖动中连线终点应贴合目标画板左侧边 (${midDrag.endScreen.x.toFixed(1)} vs ${midDrag.bSurf.left.toFixed(1)})`,
+    );
+    const minBoardTop = Math.min(midDrag.aSurf.top, midDrag.bSurf.top);
+    const maxBoardBottom = Math.max(midDrag.aSurf.bottom, midDrag.bSurf.bottom);
+    assert.ok(
+      midDrag.samples.every(pt => pt.y >= minBoardTop - 4 && pt.y <= maxBoardBottom + 4),
+      `拖动中连线不得绕飞到画板上方 (${JSON.stringify(midDrag.samples.map(p => Math.round(p.y)))})`,
+    );
+    // 拖回原位松手，保持后续用例初始几何不变
+    await b.mouse('mouseMoved', dragB.x, dragB.y, 'left', 1);
+    await b.mouse('mouseReleased', dragB.x, dragB.y, 'left');
+    await waitFor(() => b.evaluate(() => !document.querySelector('.canvas-plane[data-board-moving]')), '松手后退出拖动状态');
+    await sleep(250);
+
     // 2. 验证拖画板重叠松手后停在松手位置不自动弹开
     const dragInfo = await b.evaluate(() => {
       const dTitle = document.querySelector('[data-board="board-d"] .board-title').getBoundingClientRect();
