@@ -26,9 +26,20 @@ function createFixtureServer(promo = defaultPromo, serveRoot = fixturesDir) {
     if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
     if (url.pathname === '/astryx/theme.css') {
       // 演示页面共用的 Astryx stone 主题令牌由 build.mjs 预构建进 fixtures/theme.css，运行时零 node_modules 依赖。
-      const themeCss = await readFile(path.join(resolvedRoot, 'theme.css'), 'utf8');
-      res.writeHead(200, { 'Content-Type': mimeTypes['.css'], 'Cache-Control': 'no-store' });
-      return res.end(themeCss);
+      try {
+        let themeCss;
+        try {
+          themeCss = await readFile(path.join(resolvedRoot, 'theme.css'), 'utf8');
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error;
+          themeCss = await readFile(path.join(fixturesDir, 'theme.css'), 'utf8');
+        }
+        res.writeHead(200, { 'Content-Type': mimeTypes['.css'], 'Cache-Control': 'no-store' });
+        return res.end(themeCss);
+      } catch {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Not Found');
+      }
     }
 
     const rel = url.pathname === '/' ? 'home.html' : url.pathname.replace(/^\/+/, '');
