@@ -11,7 +11,7 @@
     "packages/server/src/control.mjs": 1107,
     "packages/server/src/host-wakeup.mjs": 1040,
     "packages/server/src/proxy.mjs": 856,
-    "packages/server/src/server.mjs": 1165,
+    "packages/server/src/server.mjs": 1153,
     "scripts/workflow.mjs": 1415
   }
 }

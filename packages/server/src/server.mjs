@@ -1,12 +1,11 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, realpathSync } from 'node:fs';
-import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
+import { lstat, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { pipeline } from 'node:stream/promises';
 import {
   CANVAS_HOSTNAME,
   allocateSlugInList,
@@ -18,7 +17,7 @@ import {
   samePath,
   verifyLockHolder,
 } from './control.mjs';
-import { loadProject, within } from './project.mjs';
+import { loadProject } from './project.mjs';
 import {
   DEFAULT_SERVER_PORT,
   isValidSlug,
@@ -30,7 +29,7 @@ import {
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { createLayoutGuard, handleLayoutGuardRoute } from './layout-guard.mjs';
-import { handleAssetsRoute } from './assets.mjs';
+import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
@@ -147,53 +146,6 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
       if (error.code !== 'ENOENT') console.error('无法释放实例锁', error.message);
     }
   };
-}
-
-async function checkedAsset(descDir, parts) {
-  const project = await realpath(path.dirname(descDir));
-  const expectedBase = path.join(project, 'canvas', 'assets');
-  const base = await realpath(path.join(descDir, 'assets'));
-  if (base !== expectedBase) return;
-  let file = base;
-  for (const part of parts) {
-    file = path.join(file, part);
-    if ((await lstat(file)).isSymbolicLink()) return;
-  }
-  if (!within(base, file) || await realpath(file) !== file) return;
-  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const opened = await handle.stat();
-    const named = await lstat(file);
-    if (opened.isFile() && named.dev === opened.dev && named.ino === opened.ino && await realpath(file) === file) {
-      return handle;
-    }
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
-  await handle.close();
-}
-
-async function serveAsset(response, descDir, parts) {
-  if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || /[\\\p{Cc}]/u.test(part))) {
-    return send(response, 403, '素材路径无效');
-  }
-  let handle;
-  try {
-    handle = await checkedAsset(descDir, parts);
-  } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return send(response, 404, '素材不存在');
-    throw error;
-  }
-  if (!handle) return send(response, 403, '素材路径无效');
-  const type = types[path.extname(parts.at(-1)).toLowerCase()];
-  const isImage = type?.startsWith('image/');
-  response.writeHead(200, {
-    'Content-Type': isImage ? type : 'application/octet-stream',
-    'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-    ...(!isImage && { 'Content-Disposition': 'attachment' }),
-  });
-  await pipeline(handle.createReadStream(), response);
 }
 
 function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
@@ -806,7 +758,7 @@ export async function start(options = {}) {
       return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo, layoutExternalChange: rt.events.layoutGuard.snapshot() });
     }
     if (subpath === '/api/events') return rt.events.connect(response);
-    if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'));
+    if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'), { send, types });
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
       const baseSources = routing ? frameSources(data, routing) : "'none'";
