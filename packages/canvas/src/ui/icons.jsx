@@ -10,7 +10,7 @@ import {
   Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Navigation,
   PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Plus,
-  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
+  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Sparkles, SquareDashed,
   SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
 } from 'lucide-react';
 import {
@@ -35,7 +35,7 @@ export const icons = Object.freeze({
   LockKeyhole, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
   MousePointer2, Navigation, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, PictureInPicture2,
   Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
-  SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Square: 'stop', SquareDashed, SquareSquare, Sun,
+  SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Sun,
   Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
 });
 

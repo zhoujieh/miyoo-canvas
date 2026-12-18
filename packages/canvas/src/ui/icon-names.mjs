@@ -10,7 +10,7 @@ export const iconNames = Object.freeze([
   'LockKeyhole', 'Menu', 'MessageSquare', 'MessageSquarePlus', 'MessagesSquare', 'Minus', 'Monitor', 'Moon',
   'MousePointer2', 'Navigation', 'PaintbrushVertical', 'PaintBucket', 'Palette', 'PanelLeft', 'PanelLeftClose', 'PanelLeftOpen', 'PanelRight', 'Paperclip', 'PictureInPicture2',
   'Pencil', 'Pin', 'PinOff', 'Plus', 'RectangleHorizontal', 'RectangleVertical', 'Redo2', 'RefreshCw', 'RotateCcw', 'Scan', 'Search', 'SendHorizontal',
-  'SeparatorHorizontal', 'SeparatorVertical', 'Share', 'ShoppingBag', 'Square', 'SquareDashed', 'SquareSquare', 'Sun',
+  'SeparatorHorizontal', 'SeparatorVertical', 'Share', 'ShoppingBag', 'Sparkles', 'Square', 'SquareDashed', 'SquareSquare', 'Sun',
   'Tags', 'Trash2', 'Type', 'Undo2', 'User', 'Users', 'Workflow', 'X',
 ]);
 

@@ -460,7 +460,7 @@ export function StyleInspector({
             label="展开为新画板"
             tooltip="展开为新画板"
             data-testid="inspector-expand-board"
-            icon={<Glyph name="ExternalLink" />}
+            icon={<Glyph name="Sparkles" />}
             isLoading={expandingElement}
             isDisabled={expandingElement || refreshed}
             onClick={() => { void onExpandElement(); }}

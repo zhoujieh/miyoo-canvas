@@ -553,6 +553,7 @@ test('sanitizeContextMenuElement 与 BoardContext 右键菜单条件展示及触
   });
   assert.equal(hitItems[0]?.id, 'expand-board-element');
   assert.equal(hitItems[0]?.label, '展开为新画板');
+  assert.equal(hitItems[0]?.icon?.props?.name, 'Sparkles');
   assert.equal(hitItems[1]?.type, 'divider');
   assert.equal(hitItems[2]?.label, '返回上一页');
   hitItems[0].onClick();

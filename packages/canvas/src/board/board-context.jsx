@@ -57,7 +57,7 @@ export function buildBoardContextItems({
         {
           id: 'expand-board-element',
           label: '展开为新画板',
-          icon: 'ExternalLink',
+          icon: 'Sparkles',
           isDisabled: expandingElement,
           onClick: () => {
             void onExpandElement({
