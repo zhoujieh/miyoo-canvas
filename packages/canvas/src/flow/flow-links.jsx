@@ -312,7 +312,8 @@ export const FlowLink = memo(function FlowLink({
   const clipW = Math.abs(direction.x) >= Math.abs(direction.y) ? outside + inside : 2 * spread;
   const clipH = Math.abs(direction.x) >= Math.abs(direction.y) ? 2 * spread : outside + inside;
 
-  const deleteSize = 20 / zoom;
+  const deleteSize = 18 / zoom;
+  const deleteIconSize = Number((9 / zoom).toFixed(2));
   const deleteAnchor = selected && !editing
     ? (position && label
         ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.72, y: position.center.y }
@@ -342,14 +343,14 @@ export const FlowLink = memo(function FlowLink({
           data-delete-link={data.id}
           aria-label="删除连线"
           title="删除连线"
-          style={{ width: deleteSize, height: deleteSize, fontSize: 11 / zoom }}
+          style={{ width: deleteSize, height: deleteSize }}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation();
             cancelFollow();
             void actions?.deleteLink?.(data.id);
           }}>
-          <Glyph name="X" size={Math.max(8, Math.round(11 / zoom))} />
+          <Glyph name="X" size={deleteIconSize} />
         </button>
       </div>
     </foreignObject>}

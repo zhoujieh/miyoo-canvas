@@ -72,21 +72,29 @@
   box-shadow: var(--elevation-floating);
 }
 .flow-link-delete {
-  display: inline-grid;
-  place-items: center;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
-  border: 1px solid var(--colors-border);
+  line-height: 0;
+  border: 1px solid var(--edge-weak);
   border-radius: 999px;
-  background: var(--colors-surface);
-  color: var(--colors-text-secondary);
+  background: var(--glass-surface-opaque, var(--colors-surface));
+  color: var(--colors-text-tertiary);
   cursor: pointer;
   pointer-events: auto;
   box-shadow: var(--elevation-floating);
 }
+.flow-link-delete svg {
+  display: block;
+  flex: none;
+  stroke-width: 1.65;
+}
 .flow-link-delete:hover {
-  background: var(--colors-danger);
-  border-color: var(--colors-danger);
-  color: var(--colors-white);
+  background: color-mix(in srgb, var(--colors-danger) 12%, var(--colors-surface));
+  border-color: color-mix(in srgb, var(--colors-danger) 36%, var(--colors-border));
+  color: var(--colors-danger);
 }
 html[data-input-modality="keyboard"] .flow-link-label:focus-visible,
 html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
