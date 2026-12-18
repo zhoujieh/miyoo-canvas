@@ -12,7 +12,7 @@
     "@astryxdesign/core": "0.7.28",
     "@astryxdesign/theme-neutral": "0.7.28",
     "@astryxdesign/theme-stone": "0.7.28",
-    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.1.0/zhoujieh-miyoo-design-0.1.0.tgz",
+    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.1.1/zhoujieh-miyoo-design-0.1.1.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },

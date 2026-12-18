@@ -34,7 +34,7 @@ npm run build
 | `@astryxdesign/theme-neutral` | `0.7.28` | MIT | `@zhoujieh/miyoo-design` 所需的 Astryx 基础中性主题 |
 | `@astryxdesign/theme-stone` | `0.7.28` | MIT | 演示商城 `stone` 主题令牌与图标集 |
 | `@astryxdesign/cli` | `0.7.28` | MIT | 开发期通过 `--zh --dense` 查询组件/模板/主题文档与主题工具 |
-| `@zhoujieh/miyoo-design` | `0.1.0`（公开 Release `.tgz`） | Apache-2.0 | `MiYooProvider` 主题接入与 Astryx 集成清单 |
+| `@zhoujieh/miyoo-design` | `0.1.1`（公开 Release `.tgz`） | Apache-2.0 | `MiYooProvider` 主题接入与 Astryx 集成清单 |
 | `react` | `19.2.0` | MIT | 构建期页面组件声明与渲染 |
 | `react-dom` | `19.2.0` | MIT | 构建期 `renderToStaticMarkup` 静态 HTML 预渲染 |
 | `esbuild` | `0.28.2` | MIT | 构建期 JSX 转译与打包（仅 `devDependencies`） |

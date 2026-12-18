@@ -80,7 +80,7 @@ motion:
 
 ## 4. `src/ui/` 单一组件收口原则与白名单例外
 
-- **组件与三方库收敛**：基础控件（`@astryxdesign/*`）、图标（`lucide*` / `morphicons`）、动效库（`motion*`）与 WebGL Shader（`@paper-design/shaders-react`）均须收敛于 `packages/canvas/src/ui/` 统一封装；业务目录只做状态编排与布局组合。
+- **组件与三方库收敛**：基础控件（`@astryxdesign/*`、`@zhoujieh/miyoo-design`）、图标（`lucide*` / `morphicons`）、动效库（`motion*`）与 WebGL Shader（`@paper-design/shaders-react`）均须收敛于 `packages/canvas/src/ui/` 统一封装；业务目录只做状态编排与布局组合。
 - **样式与内联 `style` 边界**：`src/ui/` 之外的业务 CSS 禁止写 `border-radius`、`box-shadow`、`transition`、`@keyframes` 与颜色字面量；`src/ui/` 之外的 `.jsx`/`.tsx` 内联 `style={{ ... }}` 仅放行动态坐标、尺寸、变换与 CSS 自定义属性（`--*`），禁止硬编码颜色字面量、`borderRadius`、`boxShadow`、`transition`。
 - **已验收白名单（与 `packages/canvas/audit/ui-boundary.mjs` 严格一一对应，新增禁扩）**：
 
@@ -118,7 +118,7 @@ motion:
 | Do's（应当） | Don'ts（禁止） |
 | --- | --- |
 | 全部颜色、圆角、间距、字阶与动效均引用 `tokens.css` 变量 | 在业务 CSS 或 JSX `style` 中硬编码 `#hex` / `rgb()` / 圆角 / 阴影 / `transition` |
-| 复用 `src/ui/` 封装的基础组件、图标与动效原语 | 在业务目录直接 `import` `@astryxdesign`、`lucide*`、`motion*` 或 Shader 库 |
+| 复用 `src/ui/` 封装的基础组件、图标与动效原语 | 在业务目录直接 `import` `@astryxdesign`、`@zhoujieh/miyoo-design`、`lucide*`、`motion*` 或 Shader 库 |
 | 毛玻璃浮层首帧 `opacity: 1` 直出，仅对 `transform` 做入场过渡 | 给带 `backdrop-filter` 的浮层或其透明父壳加 `opacity 0→1` 入场过渡 |
 | 双主题成对维护语义色，并验证 WCAG AA 对比度与减敏/降透回退 | 仅调整浅色主题或忽略 `prefers-reduced-motion` / `prefers-reduced-transparency` |
 

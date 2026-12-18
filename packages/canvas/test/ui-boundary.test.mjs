@@ -25,12 +25,13 @@ test('实测 仓库当前 packages/canvas/src 通过全部 UI 与第三方库边
 
 test('拦截 业务层直接引入基础组件库、图标库与受限第三方库', async () => {
   const errors = await withTempSrc({
-    'ui/controls.jsx': "import { Button } from '@astryxdesign/core';\nexport { Button };\n",
+    'ui/controls.jsx': "import { Button } from '@astryxdesign/core';\nimport { SegmentedControl } from '@zhoujieh/miyoo-design';\nexport { Button, SegmentedControl };\n",
     'flow/flow-adapter.jsx': "import '@xyflow/react/dist/style.css';\n",
     'flow/link-anchors.jsx': "import { useViewportStore } from '@xyflow/react';\n",
     'workspace/scene-nav.jsx': "import { DndContext } from '@dnd-kit/core';\n",
     'agents/agent-cursors.jsx': "import { PerfectCursor } from 'perfect-cursors';\n",
     'inspector/bad-astryx.jsx': "import { Button } from '@astryxdesign/core';\n",
+    'inspector/bad-miyoo.jsx': "import { SegmentedControl } from '@zhoujieh/miyoo-design';\n",
     'inspector/bad-icon.jsx': "import { Check } from 'lucide-react';\n",
     'inspector/bad-morph.jsx': "import 'morphicons';\n",
     'inspector/bad-flow.jsx': "import { ReactFlow } from '@xyflow/react';\n",
@@ -44,6 +45,7 @@ test('拦截 业务层直接引入基础组件库、图标库与受限第三方�
     'inspector/bad-dnd.jsx 在 workspace/scene-nav.jsx 之外直接引入 @dnd-kit',
     'inspector/bad-flow.jsx 在白名单模块之外直接引入 @xyflow/react',
     'inspector/bad-icon.jsx 直接引入图标库 lucide/morphicons',
+    'inspector/bad-miyoo.jsx 直接引入设计系统扩展包 @zhoujieh/miyoo-design',
     'inspector/bad-morph.jsx 直接引入图标库 lucide/morphicons',
   ]);
 });

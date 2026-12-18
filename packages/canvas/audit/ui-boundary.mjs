@@ -42,6 +42,11 @@ const libraryBoundaries = [
     message: '直接引入基础组件库 @astryxdesign',
   },
   {
+    pattern: packageImport('@zhoujieh\\/miyoo-design'),
+    allowed: relative => relative.startsWith('ui/'),
+    message: '直接引入设计系统扩展包 @zhoujieh/miyoo-design',
+  },
+  {
     pattern: packageImport('lucide(?:-react)?|morphicons'),
     allowed: relative => relative.startsWith('ui/'),
     message: '直接引入图标库 lucide/morphicons',

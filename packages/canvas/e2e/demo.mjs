@@ -105,10 +105,10 @@ try {
         if (dense) {
           if (count === 0) {
             await b.wait('[data-board]');
-            assert.equal(await b.query(`${trigger}[data-count="0"][data-single-icon="true"]`), true, '无待办时合体胶囊常驻并显示正圆占位');
-            assert.equal(await b.query(`${trigger} .change-sheet-trigger-count`), false, '无待办时不显示修改数量');
+            assert.equal(await b.query(trigger), false, '无待办时独立修改单入口按需隐藏');
           } else {
-            await waitFor(async () => await b.text(trigger) === count + ' 项修改', '左下修改数量');
+            const expectedBadge = count > 99 ? '99+' : String(count);
+            await waitFor(async () => (await b.text(`${trigger} .change-sheet-trigger-count`))?.trim() === expectedBadge, '工具栏修改单数量');
             await b.click(trigger);
             await b.wait('#unified-change-sheet-popover');
           }
@@ -119,10 +119,10 @@ try {
         await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
         await b.wait(plane + ':not([data-camera-moving])');
         if (count === 0) {
-          assert.equal(await b.query(`${trigger}[data-count="0"][data-single-icon="true"]`), true, '干净起点：没有评论与属性修改时显示正圆合体胶囊');
-          assert.equal(await b.query(`${trigger} .change-sheet-trigger-count`), false, '无待办时不显示修改数量');
+          assert.equal(await b.query(trigger), false, '干净起点：没有评论与属性修改时独立修改单入口按需隐藏');
         } else {
-          await waitFor(async () => await b.text(trigger) === count + ' 项修改', '左下修改数量');
+          const expectedBadge = count > 99 ? '99+' : String(count);
+          await waitFor(async () => (await b.text(`${trigger} .change-sheet-trigger-count`))?.trim() === expectedBadge, '工具栏修改单数量');
           await b.click(trigger);
           await b.wait('#unified-change-sheet-popover');
           await b.click(trigger);
@@ -215,7 +215,7 @@ try {
         await b.key('Enter');
         await waitFor(async () => await boardFrameDom('cart', selector => getComputedStyle(document.querySelector(selector)).fontSize, target) === '22px', '字号改为 22px');
         assert.notEqual(before, '22px');
-        await waitFor(async () => (await b.text(trigger)) === (count + 1) + ' 项修改', '修改后左下修改单入口出现');
+        await waitFor(async () => (await b.text(`${trigger} .change-sheet-trigger-count`))?.trim() === String(count + 1), '修改后工具栏修改单入口出现');
         console.log('实测 检查器在购物车画板选中底部结算栏并把字号', before, '改为 22px');
 
         // 退出编辑模式后逐组巡检：所有 url 画板的页面桥就绪，且无加载失败。
