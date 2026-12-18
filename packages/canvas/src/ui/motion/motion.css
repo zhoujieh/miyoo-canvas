@@ -147,7 +147,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   [data-motion-presence="row"]:not([data-motion-initial="false"]), [data-motion-collapse]:not([hidden]) { height: 0; opacity: 0; }
 }
 .ui-motion-collapse-content { display: flow-root; }
-[data-motion-crossfade], .inspector-feedback, .board-move-notice {
+[data-motion-crossfade], .inspector-feedback, .board-move-notice, .ui-external-layout-banner {
   animation: ui-motion-fade var(--motion-fast) var(--ease-out);
 }
 @keyframes ui-motion-fade { from { opacity: 0; } to { opacity: 1; } }

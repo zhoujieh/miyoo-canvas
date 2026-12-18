@@ -6,6 +6,7 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
+import { LayoutExternalBanner } from './canvas/layout-external-banner';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
@@ -58,7 +59,7 @@ function sessionStorageSafe() {
   try { return window.sessionStorage; } catch { return undefined; }
 }
 
-function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], layoutExternalChange = null, onRestoreExternalLayout = null, onDismissExternalLayout = null, slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const [statusControls, setStatusControls] = useState(null);
@@ -555,6 +556,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
+        <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
             inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
@@ -739,7 +741,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 function CanvasApp() {
   const state = useCanvasData();
   return state.data ? <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
-    oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
+    oversizedServices={state.oversizedServices} layoutExternalChange={state.layoutExternalChange} onRestoreExternalLayout={state.restoreExternalLayout} onDismissExternalLayout={state.dismissExternalLayout}
+    patchDocument={state.patchDocument} fileError={state.error}
     connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
     <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
   </Center>;

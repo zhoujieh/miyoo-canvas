@@ -29,6 +29,7 @@ import {
   resolveProjectLocation,
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
+import { createLayoutGuard, handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleAssetsRoute } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
@@ -195,7 +196,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -207,6 +208,9 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
+  const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
+  const layoutGuard = createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, onChange: state => broadcast(layoutExternalEvent(state)) });
+  void layoutGuard.prime();
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
@@ -250,6 +254,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
         snapshot = next;
         broadcast('data: ' + snapshot + '\n\n');
       }
+      await layoutGuard.observe(etags.layout);
       const nextChangesEtag = await readChangesEtag();
       if (nextChangesEtag !== changesEtag) {
         changesEtag = nextChangesEtag;
@@ -271,6 +276,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
     agents,
     sessionsBridge,
     previews,
+    layoutGuard,
     oversizedServices: () => [...oversized],
     notifyChangesUpdated: () => { void poll(); },
     markOversized(serviceId) {
@@ -286,6 +292,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
       response.write(agentsEvent(sessionsBridge.snapshot()));
       response.write(previewsEvent(previews.snapshot()));
       response.write(safeAreaEvent(oversizedSnapshot()));
+      response.write(layoutExternalEvent(layoutGuard.snapshot()));
       clients.add(response);
       response.on('close', () => clients.delete(response));
       void poll();
@@ -480,7 +487,7 @@ export async function start(options = {}) {
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
+      projectDir: meta.projectDir, profileDir, layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
     });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
@@ -749,6 +756,8 @@ export async function start(options = {}) {
       });
       if (result) return json(response, result.status, result.body, result.headers);
     }
+    const layoutGuardResult = await handleLayoutGuardRoute(request, { subpath, origin, layoutGuard: rt.events.layoutGuard, onRestored: rt.events.notifyChangesUpdated });
+    if (layoutGuardResult) return json(response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (request.method === 'PATCH') {
       const leaseToken = request.headers['x-miyoo-agent-token'];
@@ -774,6 +783,7 @@ export async function start(options = {}) {
         announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
         if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
+      if (status === 200 && name === 'layout' && body?.etag) rt.events.layoutGuard.recordKnownWrite(body.etag, body.data);
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();
       }
@@ -781,8 +791,9 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();
+      await rt.events.layoutGuard.observe(data.etags?.layout ?? null);
       const runtimeInfo = routing?.summary ? { ...routing.summary, oversizedServices: rt.events.oversizedServices() } : undefined;
-      return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo });
+      return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo, layoutExternalChange: rt.events.layoutGuard.snapshot() });
     }
     if (subpath === '/api/events') return rt.events.connect(response);
     if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'));
