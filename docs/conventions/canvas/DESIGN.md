@@ -1,85 +1,134 @@
-# 画板 UI 与交互约定（DESIGN）
+---
+colors:
+  canvas: "#F2F2F4"
+  surface: "#FFFFFF"
+  surface-sunken: "var(--fill-control)"
+  surface-hover: "var(--fill-hover)"
+  text: "#18181B"
+  text-secondary: "#52525B"
+  text-tertiary: "#6B6B74"
+  text-disabled: "#A1A1AA"
+  border: "#E4E4E7"
+  border-strong: "#D4D4D8"
+  primary: "#18181B"
+  on-primary: "#FFFFFF"
+  review: "#009BFF"
+  inspect: "#9533EC"
+  success: "#388360"
+  warning: "#B7791F"
+  danger: "#F24822"
+  review-guide: "#0D99FF"
+  cursor-outline: "#FFFFFF"
+  device-light: "#FFFFFF"
+  device-dark: "#1C2026"
+  device-cutout: "#08090A"
+  device-muted: "#52525B"
+rounded:
+  sm: 4px
+  md: 8px
+  lg: 12px
+  capsule: 22px
+  full: 9999px
+spacing:
+  xxs: 2px
+  xs: 4px
+  sm: 8px
+  md: 12px
+  lg: 16px
+  xl: 24px
+  xxl: 32px
+  grid-gap: 8px
+  grid-action: 24px
+  field-prefix: 20px
+  panel-header-height: 48px
+  section-header-height: 28px
+  list-row-height: 32px
+  field-height: 28px
+  tool-button-size: 32px
+motion:
+  fast: 120ms
+  base: 180ms
+  slow: 280ms
+  stack: 320ms
+  exit: 120ms
+---
 
-> 本文档固化 `packages/canvas/` 已定稿的界面与交互原则，所有基础视觉令牌以 [`packages/canvas/src/tokens.css`](../../../packages/canvas/src/tokens.css) 为唯一真相源，组件与样式边界由 `packages/canvas/audit/ui-boundary.mjs` 自动校验。
+# 画布设计系统规范（DESIGN）
 
-## 1. 画板容器原则
+> 本文档为 `packages/canvas/` 纯粹的设计系统规范。基础视觉令牌以 [`packages/canvas/src/tokens.css`](../../../packages/canvas/src/tokens.css) 为唯一真相源，顶部 YAML 令牌头与 `tokens.css` 由 `scripts/check-docs.mjs` 自动对账；组件与样式边界由 `packages/canvas/audit/ui-boundary.mjs` 守卫。
+>
+> **产品功能与交互流程规格**已拆分至同目录 `规格/`：@规格/画板容器与布局交互.md 、@规格/画布手势与辅助操作.md 、@规格/评论与头像规范.md 、@规格/修改单与Agent协作.md 。
 
-- **全屏容器与透明安全区**：画板在 App 容器下仅提供全屏容器（`packages/canvas/src/board/device-frame.jsx`），顶部状态栏与底部 Home 指示条以透明浮层（`data-overlay="true"`）叠在内容之上，不额外占位裁剪页面高度。
-- **如实透传环境事实**：通过 `packages/canvas/src/board/board-bridge.jsx` 与 `packages/server/src/bridge/container.js` 如实注入当前设备的安全区数值（`safeArea` / `env()`）、客户端类型、版本与 App 宿主标识；**不代画导航栏、不自动判断业务页面是否适配、不做静默回退**，容器适配细节见 `examples/container-adapters/README.md`。
+## 1. 视觉基调与全站毛玻璃材质
 
-## 2. 面板克制原则
+- **工具型轻盈基调**：工作台界面低噪、克制、高对比，画板设备外观（`--colors-device-*`）与工作台浅/深主题严格隔离，避免工作台装饰抢夺画板内容焦点。
+- **全站毛玻璃统一令牌**：浮层、侧栏面板、抽屉、弹窗、右键菜单与 Tooltip 的材质、边框与遮罩均由全局主题统一控制（`--glass-surface`、`--glass-filter`、`--elevation-float`、`--dialog-backdrop`，集中承载于 `packages/canvas/src/ui/shell.css`），业务模块不得私自覆写模糊半径、描边或阴影。
+- **毛玻璃层全局禁加 `opacity` 入场过渡**：所有带 `backdrop-filter` 的浮层/面板入场必须保持 `opacity: 1` 首帧直出，仅允许 `transform` 位移或微缩过渡（`packages/canvas/src/ui/motion/motion.css`），防止 Chromium 在 `opacity 0→1` 期间挂起毛玻璃模糊；透明外层容器亦不得施加 `opacity < 1` 阻断子层合成。
+- **液态玻璃与状态栏间距**：右侧竖向工具栏（`.canvas-controls .ui-tool-capsule`）悬停时切换至液态玻璃令牌（`--liquid-glass-surface` / `--liquid-glass-filter` / `--liquid-glass-shadow` / `--liquid-glass-bubble-bg`）；右下角状态按钮组（`.workspace-status-controls`）统一保持 `8px` 间距。
+- **透明降级**：在 `@supports not (backdrop-filter)` 或 `@media (prefers-reduced-transparency: reduce)` 下，毛玻璃与液态玻璃统一回退为 `--glass-surface-opaque` 且关闭模糊滤镜。
 
-- **面板零冗余文案**：检查器与浮层面板（`packages/canvas/src/inspector/inspector-panel.jsx`）只保留可操作控件与必要数据字段，不留任何说明性、引导性或状态性冗余文字；样式编辑直接面向设计属性操作。
-- **画板标题行定高与按需控件**：`.board-title-row`（`packages/canvas/src/workspace.css`）固定使用 `--field-height`（`28px`）高度不抖动；画板信息按钮仅在未处于多选（选中画板数 `< 2`）且悬浮、选中或聚焦时显现（多选时含悬停态一并隐藏），右侧返回箭头（`.board-title-back`，`packages/canvas/src/flow/flow-adapter.jsx`）仅在单选该画板且宿主栈可返回时显示。
+## 2. 双主题语义令牌体系
 
-## 3. 隐藏辅助内容后仍可操作
+- **双主题成对映射**：Light（`:root`）与 Dark（`:root[data-theme="dark"]`）必须成对定义全部核心语义色，禁止只改单一主题或留空回退。
+- **表面层级**：`--colors-canvas`（画布底）→ `--colors-surface`（卡片/面板面）→ `--fill-hover` / `--fill-selected` / `--fill-control`（交互态填充）→ `--glass-surface`（悬浮毛玻璃层）；设置侧边栏遵循「不透明面板 → 分组卡片（`--colors-canvas`）→ 控件（`--colors-surface` / `--fill-control` / `--fill-thumb`）」。
+- **文本与语义高亮**：四级中性文本（`--colors-text` 至 `--colors-text-disabled`），核心正文与次级文本对画布/表面背景在双主题下均须满足 WCAG AA（`≥ 4.5:1`）。语义色按职责严格分界：`--colors-primary` 主操作、`--colors-inspect` 元素检查与聚焦环（`--focus-ring`）、`--colors-review` 评论标注、`--colors-success` / `--colors-warning` / `--colors-danger` 状态反馈。
 
-- 点击右侧工具栏眼睛按钮或按 `⌘/Ctrl+.` 隐藏辅助内容（`overlays = false`，`packages/canvas/src/canvas/canvas-toolbar.jsx`）时，仅收起桌面侧栏、连线、对齐辅助线与被动标注钉；**仍可正常发起标注/评论及编辑元素/画板属性**（`packages/canvas/src/canvas/canvas.jsx`、`packages/canvas/src/review/canvas-review.jsx`）。
+## 3. 排版与紧凑尺寸密度
 
-## 4. 评论与头像
+- **字体与字阶**：正文走 `--typography-family` 系统无衬线字体栈，代码/数值走 `--typography-mono-family`。全站仅用 8 档语义字阶（`title-lg` 15/22、`title` / `body` 13/20、`label` / `label-strong` / `body-sm` 12/16、`caption` / `mono-sm` 11/14），并随 `:root[data-font-size="large" | "xlarge"]` 通过 `--ui-font-scale` 等比缩放。
+- **4/8px 栅格与定高控件**：间距严格落在 `2 / 4 / 8 / 12 / 16 / 24 / 32px` 阶梯（`--spacing-xxs` 至 `--spacing-xxl`）；核心控件定高为 `--section-header-height: 28px`、`--field-height: 28px`、`--list-row-height: 32px`、`--tool-button-size: 32px`。`.ui-panel-header` 实高 `40px` 与工作区顶栏偏移 `--panel-header-height: 48px` 保持语义分离；画板标题行 `.board-title-row` 强制定高 `var(--field-height)` 防抖动。
 
-- **头像展示规范**：就地评论气泡与修改单条目卡片复用 `CommentEntryCard` 与 `ReviewAvatar`（`packages/canvas/src/review/comment-components.jsx`），统一展示 28px 作者头像、名称与相对时间，列表操作收敛于右上角更多菜单。
-- **自定义与预设头像**：在右上角全局设置菜单「个人信息」（`packages/canvas/src/workspace/global-settings-menu.jsx`、`packages/canvas/src/review/review-author-popover.jsx`）中，支持上传自定义头像（PNG / JPEG / WebP，经 `packages/canvas/src/review/review-author.mjs` 校验与本地持久化），也支持选用内置 6 款 MiYoo 品牌风格插画头像（`packages/canvas/src/review/review-portraits.mjs`）。设置侧边栏采用「不透明面板 → 分组卡片（`--colors-canvas`）→ 控件（`--colors-surface` / `--fill-control` / `--fill-thumb`）」三级表面层级，间距按 4/8 栅格（面板与卡片内边距 16、行距 16、标签到控件 8），不使用重复的组标题。
+## 4. `src/ui/` 单一组件收口原则与白名单例外
 
-## 5. 修改单唯一入口
+- **组件与三方库收敛**：基础控件（`@astryxdesign/*`）、图标（`lucide*` / `morphicons`）、动效库（`motion*`）与 WebGL Shader（`@paper-design/shaders-react`）均须收敛于 `packages/canvas/src/ui/` 统一封装；业务目录只做状态编排与布局组合。
+- **样式与内联 `style` 边界**：`src/ui/` 之外的业务 CSS 禁止写 `border-radius`、`box-shadow`、`transition`、`@keyframes` 与颜色字面量；`src/ui/` 之外的 `.jsx`/`.tsx` 内联 `style={{ ... }}` 仅放行动态坐标、尺寸、变换与 CSS 自定义属性（`--*`），禁止硬编码颜色字面量、`borderRadius`、`boxShadow`、`transition`。
+- **已验收白名单（与 `packages/canvas/audit/ui-boundary.mjs` 严格一一对应，新增禁扩）**：
 
-- **统一展示与交接**：样式检查器属性改动、就地备注评论以及后续扩展类型，统一聚合至右侧工具栏独立首分组的修改单/Agent 状态入口与左侧展开的修改单浮层（`packages/canvas/src/canvas/canvas-toolbar.jsx`、`packages/canvas/src/inspector/unified-change-sheet.jsx`、`packages/canvas/src/inspector/change-sheet-model.mjs`），经同一套修改单批次闭环与协作 Agent 交接。
-- **逐项验收与沿原条目补评**：Agent 仅可回报至「待验证」（`done`），由用户对照页面刷新结果逐项标记「已验证」（`verified`）；若验收未通过，沿原条目继续回复评论描述修改点，不另起孤立任务。
-
-## 6. 动效标准
-
-- **统一动效实现**：标记落点、气泡展开、面板高度过渡、列表增删与回复相关动效统一通过 `packages/canvas/src/ui/motion/index.jsx`（接入 `motion` 库）与 `packages/canvas/src/ui/motion/motion.css` 实现。
-- **曲线与减敏**：动效遵循丝滑、连续、自然减速原则（使用 `--ease-out` / `--ease-in-out` 与 `--motion-fast` / `--motion-base` / `--motion-slow` / `--motion-stack` 时长令牌），不强制回弹，且严格响应 `@media (prefers-reduced-motion: reduce)`；非 `packages/canvas/src/ui/` 目录禁止私自编写 `transition` 或 `@keyframes`。
-
-### 6.1 交互反馈动效总表
-
-同一类交互在任何面板、任何位置使用同一套动效；新增交互先在下表找类别，没有对应行时先补表再写代码。
-
-**令牌**（定义于 `packages/canvas/src/tokens.css`，本次未新增令牌）：
-
-| 令牌 | 值 | 用途 |
+| 边界项 | 允许模块（相对 `packages/canvas/src/`） | 例外依据 |
 | --- | --- | --- |
-| `--motion-fast` | 120ms | 悬停、按下、选中、提示与小状态变化 |
-| `--motion-base` | 180ms | 面板、弹层、菜单进入；高度与选中滑块过渡 |
-| `--motion-slow` | 280ms | 标记等较大位移的确认动效 |
-| `--motion-stack` | 320ms | 设备页栈推入与弹出 |
-| `--motion-exit` | 120ms | 所有退出（消失）动效，短于进入 |
-| `--ease-out` | `cubic-bezier(.2,.8,.2,1)` | 进入、悬停、选中、自然减速 |
-| `--ease-in` | `cubic-bezier(.4,0,1,1)` | 退出（加速离场） |
-| `--ease-in-out` | `cubic-bezier(.4,0,.2,1)` | 尺寸、高度与滑块的连续变化 |
+| `@xyflow/react` | `flow/flow-adapter.jsx`、`flow/link-anchors.jsx` | 画布视口与连线引擎适配层 |
+| `@dnd-kit/*` | `workspace/scene-nav.jsx` | 左侧场景树拖拽排序 |
+| `perfect-cursors` | `agents/agent-cursors.jsx` | 协作 Agent 光标平滑插值 |
+| `motion/*` | `agents/agent-cursors.jsx`、`agents/agent-picker-popover.jsx`、`agents/agent-status-pill.jsx`、`agents/effort-elastic-slider.jsx`、`canvas/canvas-toolbar.jsx`、`review/review-tools.jsx` | 已验收物理微交互与 Dock 放大（后续新动效须收进 `ui/motion/`） |
+| `@paper-design/shaders-react` | `agents/agent-aurora-glow.jsx` | 画板 AI 工作态 `PulsingBorder` 流动光晕 |
+| 内联 `style` 外观属性 | `board/device-frame.jsx` | 加载骨架条使用 `borderRadius: 'var(--spacing-1)'` |
 
-**类别与标准动效**（「实现位置」指 `ui/motion/motion.css` 中的选择器组，或 `ui/motion/index.jsx` 的封装）：
+## 5. 交互动效规范
 
-| 交互类别 | 标准动效 | 时长 / 缓动令牌 | 实现位置 |
-| --- | --- | --- | --- |
-| 按钮、图标按钮、工具按钮：悬停 | 背景与前景色淡入，不位移、不缩放 | `--motion-fast` / `--ease-out` | `.ui-button`、`.ui-icon-button`、`.ui-tool-button` 等悬停组 |
-| 按钮、图标按钮：按下 | 背景即时加深为按下色，不缩放 | `--motion-fast` / `--ease-out` | `:active` 与同一过渡组 |
-| 列表行、菜单项、预设项、选项：悬停 | 填充淡入 `--fill-hover` | `--motion-fast` / `--ease-out` | 列表、菜单项、`.ui-preset-option`、`.ui-segmented` 未选项、`.canvas-token-option`、Agent 列表行等 |
-| 选中（`aria-pressed` / `aria-checked` / 当前项） | 背景与颜色淡入；分段控件滑块连续移动 | 颜色 `--motion-fast`；滑块 `--motion-base` / `--ease-in-out` | 按钮与分段组；`.ui-segment-thumb` |
-| 禁用 | 不响应悬停与按下，状态切换沿用同类控件的 `--motion-fast` | `--motion-fast` / `--ease-out` | 选择器排除 `:disabled` / `[aria-disabled="true"]` |
-| 侧栏、面板出现 | 透明度与轻微位移进入 | `--motion-base` / `--ease-out` | `.desktop-panel`、`[data-motion-presence]` |
-| 侧栏、面板消失 | 透明度与位移退出，短于进入 | `--motion-exit` / `--ease-in` | 同上 `[data-motion-exit]` |
-| 弹层（dialog、drawer）、菜单、气泡出现与消失 | 缩放或位移进入，退出反向；菜单按锚点方向展开 | 进入 `--motion-base`，退出 `--motion-exit` | `[popover]`、`dialog.ui-dialog` / `ui-drawer`、`menu-*` presence |
-| Tooltip | 只做透明度淡入淡出，无位移 | `--motion-fast` | `[popover][role="tooltip"]` |
-| 画布元素：选中 | 选中框透明度淡入 | `--motion-fast` / `--ease-out` | `.ui-board-selection` |
-| 画布元素：悬停高亮 | 标题信息、标记透明度淡入 | `--motion-fast` / `--ease-out` | `.board-title-info`、`.scene-edge-mark` |
-| 画布元素：拖拽 | 位置不做过渡；拖拽中关闭选中框与浮动面板过渡，松手后由布局刷新落位 | 无（`transition: none`） | `[data-board-moving]`、`[data-space-pan]` 与 `:active` 守卫 |
-| 画布元素：缩放 | 尺寸跟手，不做尺寸过渡（高频路径） | 无 | 手柄与尺寸直接写入 |
-| 画布元素：吸附 | 对齐与间距参考线透明度淡入，端点不插值 | `--motion-fast` / `--ease-out` | `.ui-alignment-layer [data-motion-presence="guide"]` |
-| 加载、成功、失败状态切换 | 状态徽标与提示淡入，提示轻微下落；连续状态（生成中）只用持续呼吸或旋转，不回弹 | 徽标 `--motion-base`；提示 `--motion-base` / `--motion-fast` | `.ui-change-state-badge`、`[data-motion-presence="notice"]`、`ui-motion-fade` |
-| 列表增删 | 行高度与透明度连续展开或收起 | 进入 `--motion-base` / `--ease-in-out`；退出 `--motion-exit` / `--ease-in` | `[data-motion-presence="row"]`、`[data-motion-collapse]` |
-| 评论指针：移动与停下 | 外层锚点零延迟贴合落点；内层按横向速度轻倾（≤±12°）与纵向微形变，停下后轻阻尼单次前点随即归零休眠（轻阻尼回正边界与 Dock/协作光标一致，不反复回弹） | 约 100ms 停下判定；轻阻尼（ζ≈0.8）连续积分（reduced-motion 跳过） | `usePointerMotion`（`ui/motion/index.jsx`）、`.canvas-comment-pointer-shell` |
-| 连线：悬停方向与点击定位 | 悬停当前连线轻度加粗并沿路径单向流光提示方向，移开即复原；点击定位时高亮脉冲冲向目标板，落点处双路细光带沿圆角边框包抄汇合后淡出卸载（reduced-motion 降级为静默加粗与淡入淡出） | 悬停周期 1150ms；点击全程约 620ms（脉冲 240ms + 边框双路包抄 460ms） | `.flow-link-pulse`、`.ui-board-arrival-glow`（`ui/motion/motion.css`） |
+- **统一实现与自然减速**：常规动效统一经 `packages/canvas/src/ui/motion/index.jsx` 与 `packages/canvas/src/ui/motion/motion.css` 声明。遵循自然减速原则：进入用 `--ease-out`（`cubic-bezier(.2,.8,.2,1)`），退出用 `--ease-in` 且 `--motion-exit: 120ms` 短于进入，尺寸/高度/滑块用 `--ease-in-out`，**不强制回弹**。
+- **常规动效与特色物理/Shader 分界**：
+  - 常规控件与浮层（悬停、按下、选中、侧栏、弹层、Tooltip、吸附参考线、列表增删、连线流光）严格使用 CSS 令牌过渡。
+  - **评论指针**：外层锚点零延迟贴合，内层 `.canvas-comment-pointer-shell` 由 `usePointerMotion` 按横向速度轻倾（`≤ ±12°`）与纵向微形变，停下约 `100ms` 轻阻尼（`ζ ≈ 0.8`）单次前点归零休眠。
+  - **AI 工作态光晕**：`PulsingBorder`（`packages/canvas/src/agents/agent-aurora-glow.jsx`）精准贴合 `.board-surface` 四周圆角，与常规 UI 动效明确分界，无 WebGL2 时自动降级。
+- **高频路径与减敏红线**：拖拽、缩放、平移、滚轮等高频路径禁止给 `transform` / `left` / `top` / `width` / `height` 加 `transition`（必要时用 `transition: none` 守卫）；所有过渡在 `@media (prefers-reduced-motion: reduce)` 下必须降级为瞬时切换或静默淡入。
 
-**共同规则**：
-- 进入用 `--ease-out`，退出用 `--ease-in` 且更短；尺寸与高度变化用 `--ease-in-out`。不使用弹簧与回弹曲线。
-- 高频路径（拖拽、缩放、平移、滚轮）上不得给 `transform`、`left`、`top`、`width`、`height` 加 `transition`；需要时用 `transition: none` 守卫。
-- 所有过渡必须在 `@media (prefers-reduced-motion: reduce)` 下降为淡入或直接无过渡。
-- 悬停、按下、选中类过渡在 `ui/` 内统一登记到 `motion.css` 的选择器组，业务目录只写布局与颜色令牌，不私写 `transition`。
+| 交互类别 | 标准行为 | 时长 / 缓动令牌 |
+| --- | --- | --- |
+| 按钮 / 列表行 / 菜单项悬停与按下 | 填充与前景色淡入，不位移、不缩放 | `--motion-fast` / `--ease-out` |
+| 选中态与分段滑块 | 颜色淡入；滑块连续平移动效 | `--motion-fast`；滑块 `--motion-base` / `--ease-in-out` |
+| 毛玻璃面板 / 弹层 / 菜单入场与退场 | 入场 `opacity: 1` 仅位移/微缩；退场同步淡出且更短 | 入 `--motion-base` / `--ease-out`；出 `--motion-exit` / `--ease-in` |
+| Tooltip / 选中框 / 吸附参考线 | 纯透明度淡入淡出，端点不插值 | `--motion-fast` / `--ease-out` |
+| 列表增删 | 行高与透明度连续展开或收起 | 入 `--motion-base` / `--ease-in-out`；出 `--motion-exit` / `--ease-in` |
+| 连线悬停与点击定位 | 悬停 1150ms 单向流光；点击脉冲 240ms + 目标板双路光带 460ms | 见 `ui/motion/motion.css`（减敏下静默高亮） |
 
-## 7. 视觉令牌参考
+## 6. 文案克制红线与 Do's and Don'ts
 
-- 全量 CSS 变量定义于 [`packages/canvas/src/tokens.css`](../../../packages/canvas/src/tokens.css)，并由 `packages/canvas/test/design-tokens.test.mjs` 守卫数值一致性，语义分为以下层次：
-  - **画布与表面层级**：`--colors-canvas`、`--colors-surface`、`--fill-hover` / `--fill-selected` / `--fill-control`、`--glass-surface` 与 `--elevation-*` 浮层边框阴影；通过 `:root[data-theme="dark"]` 提供深色主题完整映射。
-  - **文本与语义高亮**：`--colors-text*` 四级文本对比度，`--colors-review`（标注）、`--colors-inspect`（元素检查与聚焦环 `--focus-ring`）、`--colors-success` / `--colors-warning` / `--colors-danger` 状态色，以及与工作台隔离的 `--colors-device-*` 画板设备色。
-  - **字阶、尺寸与动效**：`--typography-*` 字阶体系（随 `:root[data-font-size="large" | "xlarge"]` 等比缩放 `--ui-font-scale`），`--rounded-*`、`--spacing-*`、`--panel-header-height` / `--field-height` / `--tool-button-size` 等栅格尺寸，以及 `--motion-*` 时长与缓动令牌。
+- **面板零冗余文案**：检查器、浮层与抽屉仅保留可操作控件与必要数据字段，不写说明性、引导性或状态性长句；设置侧边栏不重复写与外层语义相同的组标题。
+
+| Do's（应当） | Don'ts（禁止） |
+| --- | --- |
+| 全部颜色、圆角、间距、字阶与动效均引用 `tokens.css` 变量 | 在业务 CSS 或 JSX `style` 中硬编码 `#hex` / `rgb()` / 圆角 / 阴影 / `transition` |
+| 复用 `src/ui/` 封装的基础组件、图标与动效原语 | 在业务目录直接 `import` `@astryxdesign`、`lucide*`、`motion*` 或 Shader 库 |
+| 毛玻璃浮层首帧 `opacity: 1` 直出，仅对 `transform` 做入场过渡 | 给带 `backdrop-filter` 的浮层或其透明父壳加 `opacity 0→1` 入场过渡 |
+| 双主题成对维护语义色，并验证 WCAG AA 对比度与减敏/降透回退 | 仅调整浅色主题或忽略 `prefers-reduced-motion` / `prefers-reduced-transparency` |
+
+## 7. 自动化守卫矩阵
+
+| 守卫层级 | 校验入口 | 守卫范围 |
+| --- | --- | --- |
+| **静态脚本强守卫** | `scripts/check-docs.mjs` | `DESIGN.md` 行数/字符预算、YAML 令牌头 ↔ `tokens.css` 对账、`@规格/*.md` 与仓库路径存在性、`规格/*.md` 字符上限 |
+| **静态脚本强守卫** | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 组件/图标/`motion`/Shader 依赖进口边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观属性拦截 |
+| **静态脚本强守卫** | `packages/canvas/test/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、`.board-title-row` 定高与栅格变量 |
+| **静态脚本强守卫** | `scripts/check-repo-conventions.mjs` | 代码文件名 `kebab-case`、包版本一致性与仓库规范 |
+| **E2E 运行时守卫** | `packages/canvas/e2e/` | 真实浏览器下的毛玻璃渲染、键盘/手势、连线路由、修改单闭环与多主题截图回归 |
+| **人工设计评审** | PR 视觉与交互走查 | 信息层级密度、新交互手感、文案克制与白名单收敛决策 |
