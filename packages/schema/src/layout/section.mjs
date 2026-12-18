@@ -16,6 +16,7 @@ import {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_GAP,
   SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
   SECTION_MIN_RADIUS,
@@ -30,6 +31,7 @@ export {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_GAP,
   SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
   SECTION_MIN_RADIUS,
@@ -42,10 +44,29 @@ export {
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
 /**
- * 判断场景图节点是否为可交互的真实 Section 分组（排除 `:ungrouped` 等内部虚拟节点）。
+ * 判断场景图节点是否为可交互的画布 Section 容器（仅 `kind === 'section'`，排除场景分组与 `:ungrouped` 等虚拟节点）。
  */
 export function isSectionGroup(item) {
-  return Boolean(item && item.type === 'group' && typeof item.id === 'string' && item.id && !item.id.startsWith(':'));
+  return Boolean(
+    item
+    && item.type === 'group'
+    && item.kind === 'section'
+    && typeof item.id === 'string'
+    && item.id
+    && !item.id.startsWith(':'),
+  );
+}
+
+/**
+ * 获取 Section 所属父场景的世界坐标原点；顶层 Section 返回 `{ x: 0, y: 0 }`。
+ */
+export function sectionParentOrigin(model, section) {
+  if (!section?.parent) return { x: 0, y: 0 };
+  const parent = model?.groups?.get(section.parent) ?? model?.sections?.get(section.parent);
+  return {
+    x: finite(parent?.x) ? parent.x : 0,
+    y: finite(parent?.y) ? parent.y : 0,
+  };
 }
 
 /**
@@ -211,23 +232,32 @@ export function planSectionLayoutNodes({
   existingNodes = {},
   shiftChildrenBy = { x: 0, y: 0 },
   alwaysIncludeIds = null,
+  parentOrigin = { x: 0, y: 0 },
 }) {
   const items = [];
   const oldNode = existingNodes[section.id];
   const beforeSection = nodeRectOf(oldNode);
-  const afterSection = {
+  const originOffsetX = finite(parentOrigin?.x) ? parentOrigin.x : 0;
+  const originOffsetY = finite(parentOrigin?.y) ? parentOrigin.y : 0;
+  const afterWorld = {
     x: Math.round(nextFrame.x),
     y: Math.round(nextFrame.y),
     w: Math.max(SECTION_MIN_WIDTH, Math.round(nextFrame.w)),
     h: Math.max(SECTION_MIN_HEIGHT, Math.round(nextFrame.h)),
   };
+  const afterSection = {
+    x: Math.round(afterWorld.x - originOffsetX),
+    y: Math.round(afterWorld.y - originOffsetY),
+    w: afterWorld.w,
+    h: afterWorld.h,
+  };
   const oldOriginX = finite(section.x) ? section.x : 0;
   const oldOriginY = finite(section.y) ? section.y : 0;
   const isPureTranslate = hasExplicitSectionSize(oldNode)
-    && oldNode.x === oldOriginX
-    && oldNode.y === oldOriginY
-    && afterSection.x - oldOriginX === Math.round(shiftChildrenBy.x)
-    && afterSection.y - oldOriginY === Math.round(shiftChildrenBy.y);
+    && Math.round(originOffsetX + oldNode.x) === Math.round(oldOriginX)
+    && Math.round(originOffsetY + oldNode.y) === Math.round(oldOriginY)
+    && afterWorld.x - Math.round(oldOriginX) === Math.round(shiftChildrenBy.x)
+    && afterWorld.y - Math.round(oldOriginY) === Math.round(shiftChildrenBy.y);
 
   items.push({ id: section.id, before: beforeSection, after: afterSection });
 
@@ -239,8 +269,8 @@ export function planSectionLayoutNodes({
       const targetWorldX = child.x + dx;
       const targetWorldY = child.y + dy;
       const nextLocal = {
-        x: Math.round(targetWorldX - afterSection.x),
-        y: Math.round(targetWorldY - afterSection.y),
+        x: Math.round(targetWorldX - afterWorld.x),
+        y: Math.round(targetWorldY - afterWorld.y),
       };
       const existingChild = nodeRectOf(existingNodes[child.id]);
       const forceInclude = Boolean(alwaysIncludeIds?.has?.(child.id));
@@ -276,6 +306,7 @@ export function migrateLegacySections(canvas, layout, model) {
       nextFrame: section.frame,
       directChildren,
       existingNodes,
+      parentOrigin: sectionParentOrigin(model, section),
     });
     for (const item of items) {
       if (!Object.hasOwn(beforePatch, item.id)) beforePatch[item.id] = item.before;
@@ -306,7 +337,8 @@ export function collectDirectChildren(model, sectionId) {
 export function collectSectionBoards(model, sectionId, overrides = null) {
   const list = [];
   for (const board of model.boards?.values() ?? []) {
-    if (model.groupOf(board.id) !== sectionId) continue;
+    const owner = model.sectionOf ? model.sectionOf(board.id) : model.groupOf(board.id);
+    if (owner !== sectionId) continue;
     const override = overrides instanceof Map ? overrides.get(board.id) : overrides?.[board.id];
     list.push(override ? { ...board, ...override } : board);
   }
@@ -322,9 +354,10 @@ export function computeSectionExpandItems({ section, model, existingNodes = {}, 
   const boards = collectSectionBoards(model, section.id, boardOverrides);
   const content = sectionContentBounds(boards);
   if (!content) return null;
+  const parentOrigin = sectionParentOrigin(model, section);
   const current = {
-    x: existingNodes[section.id].x,
-    y: existingNodes[section.id].y,
+    x: parentOrigin.x + existingNodes[section.id].x,
+    y: parentOrigin.y + existingNodes[section.id].y,
     w: existingNodes[section.id].w,
     h: existingNodes[section.id].h,
   };
@@ -343,6 +376,7 @@ export function computeSectionExpandItems({ section, model, existingNodes = {}, 
     directChildren,
     existingNodes,
     alwaysIncludeIds: overrideIds,
+    parentOrigin,
   });
 }
 
@@ -454,6 +488,7 @@ export function findContainingSection(boardRect, sections, excludeId = null) {
   const list = sections instanceof Map ? sections.values() : sections;
   for (const section of list) {
     if (!section?.id || section.id === excludeId || !section.frame) continue;
+    if (section.type === 'group' && !isSectionGroup(section)) continue;
     const { x, y, w, h } = section.frame;
     if (cx >= x && cx <= x + w && cy >= y && cy <= y + h) {
       const area = w * h;
@@ -474,6 +509,7 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
   const { id, frame, delta, dropTargetId } = sectionPreview;
   const dx = delta?.x ?? 0;
   const dy = delta?.y ?? 0;
+  const inSection = nodeId => (model?.sectionOf ? model.sectionOf(nodeId) : model?.groupOf?.(nodeId)) === id;
   const captions = (scene.captions ?? []).map(caption => {
     if (caption.id === id && frame) {
       return { ...caption, frame: { ...caption.frame, ...frame } };
@@ -481,13 +517,13 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
     if (caption.id === dropTargetId) {
       return { ...caption, dropTarget: true };
     }
-    if ((dx || dy) && caption.type === 'page' && model?.groupOf?.(caption.id) === id) {
+    if ((dx || dy) && caption.type === 'page' && inSection(caption.id)) {
       return { ...caption, x: caption.x + dx, y: caption.y + dy };
     }
     return caption;
   });
   const boards = (dx || dy)
-    ? (scene.boards ?? []).map(board => (model?.groupOf?.(board.id) === id
+    ? (scene.boards ?? []).map(board => (inSection(board.id)
         ? { ...board, x: board.x + dx, y: board.y + dy }
         : board))
     : scene.boards;

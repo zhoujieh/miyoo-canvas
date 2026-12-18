@@ -8,6 +8,7 @@ import {
   BOARD_GRID,
   BOARD_HEADING_HEIGHT,
   OVERVIEW_ID,
+  SECTION_GAP,
   SECTION_MIN_HEIGHT,
   SECTION_MIN_WIDTH,
   SECTION_PADDING,
@@ -23,10 +24,9 @@ import {
   hasExplicitSectionSize,
   nodeRectOf,
   sectionContentBounds,
+  sectionParentOrigin,
   unionRects,
 } from './section.mjs';
-
-const SECTION_ARRANGE_GAP = 160;
 
 const alignGrid = value => Math.round(value / BOARD_GRID) * BOARD_GRID;
 
@@ -160,17 +160,23 @@ function planSectionArrange({ sectionId, model, links, existingNodes, colGap, ro
     // 同步收集间接后代画板（如 page 子板）确保外框完整包裹全部组内画板。
     const allBoards = [
       ...arrangedWorldBoards,
-      ...[...(model.boards?.values() ?? [])].filter(b => model.groupOf(b.id) === sectionId && b.parent !== sectionId),
+      ...[...(model.boards?.values() ?? [])].filter(b => {
+        const owner = model.sectionOf ? model.sectionOf(b.id) : model.groupOf(b.id);
+        return owner === sectionId && b.parent !== sectionId;
+      }),
     ];
     const content = sectionContentBounds(allBoards);
     if (content) {
-      const originX = existingNodes[sectionId].x;
-      const originY = existingNodes[sectionId].y;
-      const targetW = Math.max(SECTION_MIN_WIDTH, Math.round(Math.max(content.x + content.w - originX, content.w)));
-      const targetH = Math.max(SECTION_MIN_HEIGHT, Math.round(Math.max(content.y + content.h - originY, content.h)));
+      const parentOrigin = sectionParentOrigin(model, section);
+      const localOriginX = existingNodes[sectionId].x;
+      const localOriginY = existingNodes[sectionId].y;
+      const worldOriginX = parentOrigin.x + localOriginX;
+      const worldOriginY = parentOrigin.y + localOriginY;
+      const targetW = Math.max(SECTION_MIN_WIDTH, Math.round(Math.max(content.x + content.w - worldOriginX, content.w)));
+      const targetH = Math.max(SECTION_MIN_HEIGHT, Math.round(Math.max(content.y + content.h - worldOriginY, content.h)));
       const beforeSec = nodeRectOf(existingNodes[sectionId]);
-      const afterSec = { x: originX, y: originY, w: targetW, h: targetH };
-      nextFrame = afterSec;
+      const afterSec = { x: localOriginX, y: localOriginY, w: targetW, h: targetH };
+      nextFrame = { x: worldOriginX, y: worldOriginY, w: targetW, h: targetH };
       if (!sameNodeRect(beforeSec, afterSec)) {
         itemsById.set(sectionId, { id: sectionId, before: beforeSec, after: afterSec });
       }
@@ -246,8 +252,8 @@ export function planAutoArrange({
         itemsById.set(board.id, item);
         movedBoardIds.push(board.id);
       }
-      const gid = model.groupOf(board.id);
-      if (gid && model.sections?.has(gid)) touchedSections.add(gid);
+      const sid = model.sectionOf ? model.sectionOf(board.id) : model.groupOf(board.id);
+      if (sid && model.sections?.has(sid)) touchedSections.add(sid);
     }
 
     // 若整理后的选中画板超出其所属显式 Section，同步外扩该 Section。
@@ -302,13 +308,18 @@ export function planAutoArrange({
       return { items, movedBoardIds };
     }
 
-    if (scope.sceneId === OVERVIEW_ID) {
+    if (scope.sceneId === OVERVIEW_ID || model.groups?.has(scope.sceneId)) {
+      const isOverview = scope.sceneId === OVERVIEW_ID;
+      const parentGroup = isOverview ? null : model.groups.get(scope.sceneId);
+      const parentOriginY = Number.isFinite(parentGroup?.y) ? parentGroup.y : 0;
       const itemsById = new Map();
       const movedBoardIds = [];
-      const sections = [...(model.sections?.values() ?? [])];
+      const sections = [...(model.sections?.values() ?? [])].filter(sec => (
+        isOverview ? !sec.parent : sec.parent === scope.sceneId
+      ));
       let nextSectionY = 0;
 
-      // 先各自整理每个 Section 内部画板，再将显式 Section 纵向整齐排开避免彼此重叠。
+      // 先各自整理每个 Section 内部画板，再将显式 Section 纵向整齐排开（统一留出 SECTION_GAP = 320px 净距）。
       const orderedSections = [...sections].sort((a, b) => (a.frame.y - b.frame.y) || (a.frame.x - b.frame.x));
       let hasExplicitOrPlaced = false;
       for (const section of orderedSections) {
@@ -332,22 +343,24 @@ export function planAutoArrange({
           if (!sameNodeRect(beforeSec, afterSec)) {
             itemsById.set(section.id, { id: section.id, before: beforeSec, after: afterSec });
           }
-          nextSectionY = targetY + afterSec.h + SECTION_ARRANGE_GAP;
+          nextSectionY = targetY + afterSec.h + SECTION_GAP;
           hasExplicitOrPlaced = true;
         } else if (frame) {
-          nextSectionY = Math.max(nextSectionY, frame.y + frame.h + SECTION_ARRANGE_GAP);
+          const localBottom = frame.y + frame.h - parentOriginY;
+          nextSectionY = Math.max(nextSectionY, localBottom + SECTION_GAP);
           hasExplicitOrPlaced = true;
         }
       }
 
-      const ungroupedBoards = [...(model.boards?.values() ?? [])].filter(board => !board.parent);
-      if (ungroupedBoards.length) {
+      const freeBoards = [...(model.boards?.values() ?? [])].filter(board => (
+        isOverview ? !board.parent : board.parent === scope.sceneId
+      ));
+      if (freeBoards.length) {
         const startY = hasExplicitOrPlaced ? alignGrid(nextSectionY) : 0;
-        const arranged = arrangeBoardSet(ungroupedBoards, links, { startX: 0, startY, colGap, rowGap });
-        for (const board of ungroupedBoards) {
-          const worldPos = arranged.get(board.id);
-          if (!worldPos) continue;
-          const localPos = boardLocalPosition(model, board, worldPos);
+        const arranged = arrangeBoardSet(freeBoards, links, { startX: 0, startY, colGap, rowGap });
+        for (const board of freeBoards) {
+          const localPos = arranged.get(board.id);
+          if (!localPos) continue;
           const item = buildNodeItem(board.id, localPos, existingNodes);
           if (item) {
             itemsById.set(board.id, item);

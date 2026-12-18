@@ -10,6 +10,7 @@ import {
   OVERVIEW_ID,
   planAutoArrange,
   resolveContainerPlacementBox,
+  SECTION_GAP,
   SECTION_PADDING,
   SECTION_TOP_INSET,
   STANDARD_COL_GAP,
@@ -111,7 +112,7 @@ test('落位优先级：语义 after > 连线来源右侧 > 最近新增兄弟�
 
 test('createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全一致的容器语义', () => {
   const canvas = {
-    groups: [{ id: 'sec-a', title: '流程 A', kind: 'flow' }],
+    groups: [{ id: 'sec-a', title: '流程 A', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'b1', parent: 'sec-a', device: 'phone' },
@@ -154,7 +155,7 @@ test('createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全
 
 test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步推开邻居并外扩显式 Section', () => {
   const beforeCanvas = {
-    groups: [{ id: 'sec-a', title: '主流程', kind: 'flow' }],
+    groups: [{ id: 'sec-a', title: '主流程', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'b1', parent: 'sec-a', device: 'phone' },
@@ -192,7 +193,7 @@ test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步�
 
 test('planAutoArrange 支持按 Section、选中范围与总览整理，且保持幂等', () => {
   const canvas = {
-    groups: [{ id: 'sec-a', title: '登录流', kind: 'flow' }],
+    groups: [{ id: 'sec-a', title: '登录流', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'b1', parent: 'sec-a', device: { w: 320, h: 480 } },
@@ -253,8 +254,8 @@ test('planAutoArrange 支持按 Section、选中范围与总览整理，且保�
 test('总览视角含多个分组与未分组画板时，连续执行两次自动整理严格幂等且无坐标漂移', () => {
   const canvas = {
     groups: [
-      { id: 'sec-a', title: '分组 A', kind: 'flow' },
-      { id: 'sec-b', title: '分组 B', kind: 'free' },
+      { id: 'sec-a', title: '分组 A', kind: 'section' },
+      { id: 'sec-b', title: '分组 B', kind: 'section' },
     ],
     pages: [],
     scenes: [
@@ -293,12 +294,15 @@ test('总览视角含多个分组与未分组画板时，连续执行两次自�
   };
   const modelAfter1 = createSceneModel(canvas, { nodes: nodesAfter1 }, {});
 
-  // 未分组画板应排在所有分组下方且彼此不重叠
+  // 未分组画板应排在所有分组下方且彼此不重叠，相邻 Section 及 Section 与下方画板间距均为 SECTION_GAP (320)
+  const secA = modelAfter1.sections.get('sec-a');
+  const secB = modelAfter1.sections.get('sec-b');
+  assert.equal(secB.frame.y - (secA.frame.y + secA.frame.h), SECTION_GAP);
   const maxSectionBottom = Math.max(
     ...[...modelAfter1.sections.values()].map(sec => sec.frame.y + sec.frame.h),
   );
-  assert.ok(modelAfter1.boards.get('u1').y > maxSectionBottom);
-  assert.ok(modelAfter1.boards.get('u2').y > maxSectionBottom);
+  assert.equal(modelAfter1.boards.get('u1').y - maxSectionBottom, SECTION_GAP);
+  assert.equal(modelAfter1.boards.get('u2').y - maxSectionBottom, SECTION_GAP);
 
   // 第 2 次总览自动整理：必须严格幂等（0 变更，世界坐标完全一致）
   const plan2 = planAutoArrange({
@@ -337,7 +341,7 @@ test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlac
 
   // 2) 无 layout.nodes[section] 的旧版/隐式分组，现有 2 行画板起始于 x = 2000
   const canvasImplicit = {
-    groups: [{ id: 'sec-legacy', title: '旧版分组', kind: 'flow' }],
+    groups: [{ id: 'sec-legacy', title: '旧版分组', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'b1', parent: 'sec-legacy', device: 'phone' },
@@ -398,4 +402,165 @@ test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlac
   });
   const modelLegacyOrigin = createSceneModel(canvasImplicit, layoutLegacyOrigin, {});
   assert.equal(modelLegacyOrigin.boards.get('b5').x, 2000);
+});
+
+test('方案 A：场景与 Section 彻底解耦，嵌套 Section 正确展平且不生成 :ungrouped 导航项', () => {
+  const canvas = {
+    groups: [
+      { id: 'scene-main', title: '主场景', kind: 'flow' },
+      { id: 'scene-other', title: '次场景', kind: 'free' },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-main' },
+      { id: 'top-sec', title: '顶层区块', kind: 'section', nav: false },
+    ],
+    pages: [],
+    scenes: [
+      { id: 'b-free', parent: 'scene-main', device: { w: 320, h: 480 } },
+      { id: 'b-in-sub', parent: 'sub-sec', device: { w: 320, h: 480 } },
+      { id: 'b-loose', device: { w: 320, h: 480 } },
+      { id: 'b-top', parent: 'top-sec', device: { w: 320, h: 480 } },
+    ],
+    links: [],
+  };
+  const layout = {
+    nodes: {
+      'scene-main': { x: 100, y: 200 },
+      'sub-sec': { x: 50, y: 60, w: 600, h: 760 },
+      'b-in-sub': { x: 100, y: 144 },
+      'b-free': { x: 900, y: 0 },
+    },
+  };
+  const model = createSceneModel(canvas, layout, {});
+
+  // 场景不进入 sections；仅 kind === 'section' 进入 sections
+  assert.equal(model.sections.has('scene-main'), false);
+  assert.equal(model.sections.has('scene-other'), false);
+  assert.equal(model.sections.has('sub-sec'), true);
+  assert.equal(model.sections.has('top-sec'), true);
+
+  // 导航仅含场景，不含 Section 也不含虚拟 :ungrouped
+  const navIds = model.navigation.flatMap(g => g.items).map(i => i.id);
+  assert.deepEqual(navIds, ['scene-main', 'scene-other']);
+
+  // 进入 scene-main 视图不包含 scene-main 自身外框，仅含其子 Section 与画板
+  const mainView = model.scene('scene-main');
+  assert.deepEqual(mainView.captions.map(c => c.id), ['sub-sec']);
+  assert.deepEqual(mainView.boards.map(b => b.id).sort(), ['b-free', 'b-in-sub']);
+
+  // 嵌套 Section 世界坐标与 groupOf/sectionOf 口径
+  const sub = model.sections.get('sub-sec');
+  assert.deepEqual({ x: sub.frame.x, y: sub.frame.y, w: sub.frame.w, h: sub.frame.h }, { x: 150, y: 260, w: 600, h: 760 });
+  const bInSub = model.boards.get('b-in-sub');
+  assert.deepEqual({ x: bInSub.x, y: bInSub.y }, { x: 250, y: 404 });
+  assert.equal(model.groupOf('b-in-sub'), 'scene-main');
+  assert.equal(model.sectionOf('b-in-sub'), 'sub-sec');
+  assert.equal(model.groupOf('b-free'), 'scene-main');
+  assert.equal(model.sectionOf('b-free'), undefined);
+});
+
+test('SECTION_GAP = 320：多无显式坐标 Section 自动排布按真实外框留足 320px 净距，且场景内自动整理同样生效', () => {
+  assert.equal(SECTION_GAP, 320);
+
+  // 1) 顶层两个无显式坐标的 Section（含 100px 内间距与 44px 标题带）纵向排布
+  const verticalModel = createSceneModel({
+    groups: [
+      { id: 's1', title: 'S1', kind: 'section', nav: false },
+      { id: 's2', title: 'S2', kind: 'section', nav: false },
+    ],
+    scenes: [
+      { id: 'a1', parent: 's1', device: { w: 390, h: 844 } },
+      { id: 'b1', parent: 's2', device: { w: 390, h: 844 } },
+    ],
+  }, {}, {});
+  const s1 = verticalModel.sections.get('s1');
+  const s2 = verticalModel.sections.get('s2');
+  assert.equal(s2.frame.y - (s1.frame.y + s1.frame.h), SECTION_GAP);
+
+  // 2) 场景内两个无显式坐标的 Section（flow 横向排布）外框净距同样为 320px
+  const horizontalModel = createSceneModel({
+    groups: [
+      { id: 'sc', title: '主场景', kind: 'flow' },
+      { id: 'hs1', title: 'HS1', kind: 'section', nav: false, parent: 'sc' },
+      { id: 'hs2', title: 'HS2', kind: 'section', nav: false, parent: 'sc' },
+    ],
+    scenes: [
+      { id: 'ha1', parent: 'hs1', device: { w: 320, h: 480 } },
+      { id: 'hb1', parent: 'hs2', device: { w: 320, h: 480 } },
+    ],
+  }, {}, {});
+  const hs1 = horizontalModel.sections.get('hs1');
+  const hs2 = horizontalModel.sections.get('hs2');
+  assert.equal(hs2.frame.x - (hs1.frame.x + hs1.frame.w), SECTION_GAP);
+
+  // 3) 场景内 planAutoArrange 整理嵌套 Section 与自由画板，保持 320px 净距
+  const sceneCanvas = {
+    groups: [
+      { id: 'sc', title: '主场景', kind: 'flow' },
+      { id: 'ns1', title: 'NS1', kind: 'section', nav: false, parent: 'sc' },
+      { id: 'ns2', title: 'NS2', kind: 'section', nav: false, parent: 'sc' },
+    ],
+    scenes: [
+      { id: 'nb1', parent: 'ns1', device: { w: 320, h: 480 } },
+      { id: 'nb2', parent: 'ns2', device: { w: 320, h: 480 } },
+      { id: 'nf1', parent: 'sc', device: { w: 320, h: 480 } },
+    ],
+  };
+  const sceneLayout = {
+    nodes: {
+      sc: { x: 80, y: 120 },
+      ns1: { x: 200, y: 50, w: 520, h: 724 },
+      ns2: { x: 600, y: 900, w: 520, h: 724 },
+      nb1: { x: 100, y: 144 },
+      nb2: { x: 100, y: 144 },
+      nf1: { x: 1500, y: 20 },
+    },
+  };
+  const sm = createSceneModel(sceneCanvas, sceneLayout, {});
+  const plan = planAutoArrange({
+    model: sm,
+    links: [],
+    existingNodes: sceneLayout.nodes,
+    scope: { kind: 'scene', sceneId: 'sc' },
+  });
+  const nextNodes = { ...sceneLayout.nodes, ...Object.fromEntries(plan.items.map(i => [i.id, i.after])) };
+  assert.equal(nextNodes.ns2.y - (nextNodes.ns1.y + nextNodes.ns1.h), SECTION_GAP);
+  assert.equal(nextNodes.nf1.y - (nextNodes.ns2.y + nextNodes.ns2.h), SECTION_GAP);
+});
+
+test('不渲染跨 Section 及总览跨场景连线，保留同 Section 与 Section-自由画板连线且不改动原始 links', () => {
+  const canvas = {
+    groups: [
+      { id: 'sc-a', title: 'A', kind: 'flow' },
+      { id: 'sc-b', title: 'B', kind: 'flow' },
+      { id: 'sec-1', title: 'S1', kind: 'section', nav: false, parent: 'sc-a' },
+      { id: 'sec-2', title: 'S2', kind: 'section', nav: false, parent: 'sc-a' },
+      { id: 'top-sec', title: 'TS', kind: 'section', nav: false },
+    ],
+    scenes: [
+      { id: 'a1', parent: 'sec-1', device: { w: 200, h: 300 } },
+      { id: 'a2', parent: 'sec-1', device: { w: 200, h: 300 } },
+      { id: 'a3', parent: 'sec-2', device: { w: 200, h: 300 } },
+      { id: 'af', parent: 'sc-a', device: { w: 200, h: 300 } },
+      { id: 'b1', parent: 'sc-b', device: { w: 200, h: 300 } },
+      { id: 't1', parent: 'top-sec', device: { w: 200, h: 300 } },
+      { id: 'u1', device: { w: 200, h: 300 } },
+    ],
+    links: [
+      { id: 'same-sec', from: 'a1', to: 'a2' },
+      { id: 'cross-sec', from: 'a1', to: 'a3' },
+      { id: 'sec-to-free', from: 'a1', to: 'af' },
+      { id: 'cross-scene', from: 'af', to: 'b1' },
+      { id: 'top-sec-to-ungrouped', from: 't1', to: 'u1' },
+    ],
+  };
+  const model = createSceneModel(canvas, {}, {});
+
+  assert.deepEqual(
+    model.scene('sc-a').edges.map(e => e.id).sort(),
+    ['same-sec', 'sec-to-free'],
+  );
+  assert.deepEqual(
+    model.scene(OVERVIEW_ID).edges.map(e => e.id).sort(),
+    ['same-sec', 'sec-to-free', 'top-sec-to-ungrouped'],
+  );
+  assert.equal(canvas.links.length, 5);
 });

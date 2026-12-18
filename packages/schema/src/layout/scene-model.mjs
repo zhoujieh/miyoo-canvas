@@ -8,6 +8,7 @@ import {
   OVERVIEW_ID,
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_WIDTH,
+  SECTION_GAP,
   STANDARD_COL_GAP,
   STANDARD_ROW_GAP,
   UNGROUPED_ID,
@@ -22,13 +23,39 @@ import {
 
 export const overviewId = OVERVIEW_ID;
 
+function collectLocalBoards(items, ox = 0, oy = 0, out = []) {
+  for (const item of items ?? []) {
+    const x = ox + (item.x ?? 0);
+    const y = oy + (item.y ?? 0);
+    if (item.type === 'board') {
+      out.push({ x, y, w: item.w, h: item.h });
+    } else if (item.children?.length) {
+      collectLocalBoards(item.children, x, y, out);
+    }
+  }
+  return out;
+}
+
+function spanOf(entry, vertical) {
+  if (isSectionGroup(entry)) {
+    return {
+      isSection: true,
+      offset: vertical ? (entry.outerTop ?? 0) : (entry.outerLeft ?? 0),
+      size: vertical ? (entry.outerH ?? entry.h) : (entry.outerW ?? entry.w),
+    };
+  }
+  return { isSection: false, offset: 0, size: vertical ? entry.h : entry.w };
+}
+
 export function createSceneModel(canvas, layout, devices) {
   const children = new Map();
   const boards = new Map();
   const pages = new Map();
   const sections = new Map();
+  const groupsMap = new Map();
   const graph = new Map();
   const groupOf = new Map();
+  const sectionOf = new Map();
   const positions = layout?.nodes ?? {};
   const titleOf = item => item.title ?? item.id;
 
@@ -60,26 +87,43 @@ export function createSceneModel(canvas, layout, devices) {
       const hasPageToRight = item.type === 'page' && placed && items.some(sibling =>
         sibling.type === 'page' && Object.hasOwn(positions, sibling.id) &&
         positions[sibling.id].y === placed.y && positions[sibling.id].x > placed.x);
-      const childContainer = isSectionGroup(item)
+      const itemIsSection = isSectionGroup(item);
+      const childContainer = itemIsSection
         ? resolveContainerPlacementBox(placed)
         : null;
       const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight, childContainer);
-      const fallbackW = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_WIDTH : next.w;
-      const fallbackH = isSectionGroup(item) && !next.items.length ? SECTION_DEFAULT_HEIGHT : next.h;
-      return { ...item, placed, children: next.items, w: placed?.w ?? fallbackW, h: placed?.h ?? fallbackH };
+      const fallbackW = itemIsSection && !next.items.length ? SECTION_DEFAULT_WIDTH : next.w;
+      const fallbackH = itemIsSection && !next.items.length ? SECTION_DEFAULT_HEIGHT : next.h;
+      const measuredItem = { ...item, placed, children: next.items, w: placed?.w ?? fallbackW, h: placed?.h ?? fallbackH };
+      if (itemIsSection) {
+        const localPlaced = placed ? { ...placed, x: 0, y: 0 } : undefined;
+        const localFrame = computeSectionFrame({ x: 0, y: 0 }, collectLocalBoards(next.items), localPlaced);
+        measuredItem.outerLeft = localFrame.x;
+        measuredItem.outerTop = localFrame.y;
+        measuredItem.outerW = localFrame.w;
+        measuredItem.outerH = localFrame.h;
+      }
+      return measuredItem;
     });
 
-    let cursor = 0;
+    let cursorEnd = null;
+    let lastIsSection = false;
     let w = 0;
     let h = 0;
-    const placedItems = measured.filter(item => item.placed).toSorted((left, right) =>
-      vertical ? left.placed.y - right.placed.y : left.placed.x - right.placed.x);
+    const placedItems = measured.filter(item => item.placed).toSorted((left, right) => {
+      const leftStart = (vertical ? left.placed.y : left.placed.x) + spanOf(left, vertical).offset;
+      const rightStart = (vertical ? right.placed.y : right.placed.x) + spanOf(right, vertical).offset;
+      return leftStart - rightStart;
+    });
     // 保留声明/加入顺序供 findFlowPlacement 识别“最近新增兄弟”。
     const placedRects = measured
       .filter(item => item.placed)
-      .map(item => ({ id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h }));
+      .map(item => (isSectionGroup(item)
+        ? { id: item.id, x: item.placed.x + item.outerLeft, y: item.placed.y + item.outerTop, w: item.outerW, h: item.outerH }
+        : { id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h }));
 
     for (const item of measured) {
+      const itemSpan = spanOf(item, vertical);
       if (item.placed) {
         item.x = item.placed.x;
         item.y = item.placed.y;
@@ -96,33 +140,67 @@ export function createSceneModel(canvas, layout, devices) {
         item.y = pos.y;
         placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
       } else {
-        // 缺省位置按数组顺序，并避开同一容器内已手工指定的位置。
+        // 缺省位置按数组顺序，Section 按含内间距的真实外框计算并留足 SECTION_GAP 净距，避开已手工指定的位置。
+        const leadGap = cursorEnd === null ? 0 : (itemSpan.isSection || lastIsSection ? SECTION_GAP : spacing);
+        let desiredOuter = cursorEnd === null ? itemSpan.offset : cursorEnd + leadGap;
         for (const existing of placedItems) {
-          const start = vertical ? existing.placed.y : existing.placed.x;
-          const end = start + (vertical ? existing.h : existing.w);
-          if (cursor < end + spacing && cursor + (vertical ? item.h : item.w) + spacing > start) cursor = end + spacing;
+          const exSpan = spanOf(existing, vertical);
+          const pairGap = itemSpan.isSection || exSpan.isSection ? SECTION_GAP : spacing;
+          const exStart = (vertical ? existing.placed.y : existing.placed.x) + exSpan.offset;
+          const exEnd = exStart + exSpan.size;
+          if (desiredOuter < exEnd + pairGap && desiredOuter + itemSpan.size + pairGap > exStart) {
+            desiredOuter = exEnd + pairGap;
+          }
         }
-        item.x = vertical ? 0 : cursor;
-        item.y = vertical ? cursor : 0;
-        cursor += (vertical ? item.h : item.w) + spacing;
-        if (!root && !vertical) placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+        const pos = desiredOuter - itemSpan.offset;
+        item.x = vertical ? 0 : pos;
+        item.y = vertical ? pos : 0;
+        cursorEnd = desiredOuter + itemSpan.size;
+        lastIsSection = itemSpan.isSection;
+        if (!root && !vertical) {
+          placedRects.push(itemSpan.isSection
+            ? { id: item.id, x: item.x + item.outerLeft, y: item.y + item.outerTop, w: item.outerW, h: item.outerH }
+            : { id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+        }
       }
-      w = Math.max(w, item.x + item.w);
-      h = Math.max(h, item.y + item.h);
+      const itemRight = itemSpan.isSection ? item.x + item.outerLeft + item.outerW : item.x + item.w;
+      const itemBottom = itemSpan.isSection ? item.y + item.outerTop + item.outerH : item.y + item.h;
+      w = Math.max(w, itemRight);
+      h = Math.max(h, itemBottom);
     }
     return { items: measured, w, h };
   }
 
-  function flatten(items, x, y, group, hiddenInOverview = false) {
+  function flatten(items, x, y, group, hiddenInOverview = false, currentSection = null) {
     const entries = [];
     for (const item of items) {
       const world = { ...item, x: x + item.x, y: y + item.y, hiddenInOverview };
-      entries.push(world);
       groupOf.set(item.id, group);
-      if (item.type === 'board') boards.set(item.id, world);
-      else {
+      if (item.type === 'board') {
+        if (currentSection) sectionOf.set(item.id, currentSection);
+        boards.set(item.id, world);
+        entries.push(world);
+      } else if (item.type === 'group') {
+        const itemIsSection = isSectionGroup(item);
+        const nextSection = itemIsSection ? item.id : currentSection;
+        if (nextSection) sectionOf.set(item.id, nextSection);
+        const nested = flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed), nextSection);
+        if (itemIsSection) {
+          const secBoards = nested.filter(entry => entry.type === 'board');
+          const worldPlaced = item.placed ? { ...item.placed, x: world.x, y: world.y } : undefined;
+          world.frame = computeSectionFrame(world, secBoards, worldPlaced);
+          sections.set(item.id, world);
+          groupsMap.set(item.id, world);
+          entries.push(world);
+        } else {
+          groupsMap.set(item.id, world);
+        }
+        entries.push(...nested);
+      } else {
+        if (currentSection) sectionOf.set(item.id, currentSection);
         if (item.type === 'page') pages.set(item.id, world);
-        entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed)));
+        entries.push(world);
+        entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed), currentSection));
       }
     }
     return entries;
@@ -135,8 +213,14 @@ export function createSceneModel(canvas, layout, devices) {
   if (other.length) {
     // `:ungrouped` 始终锚定固定世界坐标原点 (0, 0)，消除动态原点与子板/外部分组的循环依赖。
     // 仅当全部未分组节点均未落盘坐标时，用已有真实分组底部留白作为缺省起始 Y 避免初始重叠。
-    const groupsBottom = topLevel.reduce((max, group) => Math.max(max, group.y + group.h), 0);
-    const defaultTop = topLevel.length ? groupsBottom + 400 : 0;
+    const hasTopSection = topLevel.some(isSectionGroup);
+    const groupsBottom = topLevel.reduce((max, group) => {
+      const bottom = isSectionGroup(group)
+        ? group.y + (group.outerTop ?? 0) + (group.outerH ?? group.h)
+        : group.y + group.h;
+      return Math.max(max, bottom);
+    }, 0);
+    const defaultTop = topLevel.length ? groupsBottom + (hasTopSection ? SECTION_GAP : 400) : 0;
     const next = arrange(other, 'flow', false, false, {
       explicit: false,
       left: null,
@@ -147,6 +231,7 @@ export function createSceneModel(canvas, layout, devices) {
       id: UNGROUPED_ID,
       type: 'group',
       title: '未分组',
+      nav: false,
       placed: undefined,
       children: next.items,
       x: 0,
@@ -156,14 +241,19 @@ export function createSceneModel(canvas, layout, devices) {
     });
   }
   for (const group of topLevel) {
-    const members = flatten(group.children, group.x, group.y, group.id);
-    if (isSectionGroup(group)) {
+    const isSec = isSectionGroup(group);
+    const members = flatten(group.children, group.x, group.y, group.id, false, isSec ? group.id : null);
+    if (isSec) {
       const groupBoards = members.filter(item => item.type === 'board');
-      group.frame = computeSectionFrame(group, groupBoards, group.placed);
+      const worldPlaced = group.placed ? { ...group.placed, x: group.x, y: group.y } : undefined;
+      group.frame = computeSectionFrame(group, groupBoards, worldPlaced);
       const sectionNode = { ...group, hiddenInOverview: false };
       sections.set(group.id, sectionNode);
+      groupsMap.set(group.id, sectionNode);
+      sectionOf.set(group.id, group.id);
       graph.set(group.id, [sectionNode, ...members]);
     } else {
+      if (group.id !== UNGROUPED_ID) groupsMap.set(group.id, { ...group, hiddenInOverview: false });
       graph.set(group.id, members);
     }
     groupOf.set(group.id, group.id);
@@ -186,7 +276,7 @@ export function createSceneModel(canvas, layout, devices) {
     });
   }
   const overview = topLevel.flatMap(group => [
-    ...(group.id === UNGROUPED_ID ? [] : [{ ...group, hiddenInOverview: false }]),
+    ...(isSectionGroup(group) ? [sections.get(group.id)] : []),
     ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
   ]);
   graph.set(OVERVIEW_ID, overview);
@@ -204,7 +294,7 @@ export function createSceneModel(canvas, layout, devices) {
     }
     return null;
   };
-  const isNavGroup = group => group.kind !== 'section' && group.nav !== false;
+  const isNavGroup = group => group.id !== UNGROUPED_ID && group.kind !== 'section' && group.nav !== false;
   const navGroups = topLevel.filter(isNavGroup);
   const navItem = group => ({
     id: group.id,
@@ -246,8 +336,9 @@ export function createSceneModel(canvas, layout, devices) {
     ?? OVERVIEW_ID;
 
   return {
-    navigation, boards, pages, sections, elements,
+    navigation, boards, pages, sections, groups: groupsMap, elements,
     groupOf: id => groupOf.get(id),
+    sectionOf: id => sectionOf.get(id),
     initialGroup,
     scene(id) {
       const items = graph.get(id) ?? [];
@@ -257,19 +348,34 @@ export function createSceneModel(canvas, layout, devices) {
       // 未指定 scene 的全局元素会在总览及每个分组视图中以同一世界坐标出现。
       const sceneElements = [...elements.values()].filter(element =>
         id === OVERVIEW_ID || !element.scene || element.scene === id);
+      const edges = (canvas?.links ?? []).filter(link => {
+        if (!ids.has(link.from) || !ids.has(link.to)) return false;
+        // 不渲染跨不同 Section（kind === 'section'）的连线；原始 canvas.json 数据保持不动。
+        const fromSection = sectionOf.get(link.from);
+        const toSection = sectionOf.get(link.to);
+        if (fromSection && toSection && fromSection !== toSection) return false;
+        if (id === OVERVIEW_ID) {
+          const fromGroup = groupOf.get(link.from);
+          const toGroup = groupOf.get(link.to);
+          const fromScene = fromGroup && fromGroup !== UNGROUPED_ID && !sections.has(fromGroup) ? fromGroup : null;
+          const toScene = toGroup && toGroup !== UNGROUPED_ID && !sections.has(toGroup) ? toGroup : null;
+          if (fromScene !== toScene) return false;
+        }
+        return true;
+      });
       return {
         id,
         boards: sceneBoards,
         captions: items.filter(item => item.type !== 'board'),
         elements: sceneElements,
-        edges: (canvas?.links ?? []).filter(link => ids.has(link.from) && ids.has(link.to)),
+        edges,
       };
     },
   };
 }
 
 /**
- * 将世界坐标换算为目标画板所属父容器（Section / Page / 未分组）的局部坐标。
+ * 将世界坐标换算为目标画板所属父容器（Section / 场景 / Page / 未分组）的局部坐标。
  */
 export function boardLocalPosition(model, board, position) {
   const group = model.groupOf(board.id);
@@ -277,8 +383,11 @@ export function boardLocalPosition(model, board, position) {
   if (!board.parent || parentId === UNGROUPED_ID) {
     return { x: position.x, y: position.y };
   }
-  const parent = model.scene(group).captions.find(caption => caption.id === parentId) ??
-    model.scene(OVERVIEW_ID).captions.find(caption => caption.id === parentId);
+  const parent = model.groups?.get(parentId)
+    ?? model.pages?.get(parentId)
+    ?? model.sections?.get(parentId)
+    ?? model.scene(group).captions.find(caption => caption.id === parentId)
+    ?? model.scene(OVERVIEW_ID).captions.find(caption => caption.id === parentId);
   return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };
 }
 
