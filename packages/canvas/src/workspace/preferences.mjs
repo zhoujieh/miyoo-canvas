@@ -9,7 +9,7 @@ export function createPreferencesStore(browser) {
   const listeners = new Set();
   let fontSize = 'standard';
   let canvasBg = 'default';
-  let hideDeviceNotch = false;
+  let hideDeviceNotch = true;
 
   try {
     const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);

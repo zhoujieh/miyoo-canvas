@@ -122,18 +122,6 @@
 .ui-board-device-row { display: flex; align-items: center; gap: var(--spacing-xs); min-inline-size: 0; }
 .ui-board-device-row .ui-board-select { flex: 1; min-inline-size: 0; }
 .ui-board-orientation-btn { flex: none; }
-.ui-board-default-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-xs); min-inline-size: 0; }
-.ui-board-default-actions .ui-button {
-  min-block-size: var(--grid-action);
-  block-size: var(--grid-action);
-  padding-inline: var(--spacing-sm);
-  font: var(--typography-body-sm);
-  color: var(--colors-text-secondary);
-}
-.ui-board-default-actions .ui-button:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: var(--fill-hover);
-  color: var(--colors-text);
-}
 .ui-board-properties .ui-board-select .astryx-selector { flex: 1; min-inline-size: 0; padding: 0; background: transparent; }
 .ui-panel-grid .ui-board-select .astryx-selector [role="combobox"] { padding-inline: 0; }
 .ui-panel-grid :is(.astryx-number-input, .astryx-text-input, .astryx-selector) {
@@ -535,7 +523,7 @@
   background: var(--fill-thumb);
   box-shadow: none;
 }
-.ui-dialog, .ui-drawer, [popover].astryx-popover, [popover].astryx-context-menu {
+.ui-dialog, .ui-drawer, .astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu {
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
 }
@@ -736,8 +724,8 @@ dialog.ui-shortcut-guide {
 .desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
-:is(dialog, .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
-[popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))) {
+:is(dialog, .astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu, [role="tooltip"]):not([hidden]),
+[popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -1067,7 +1055,8 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .global-settings-drawer .global-settings-card {
   padding: var(--spacing-lg);
   border-radius: var(--rounded-lg);
-  background: color-mix(in srgb, var(--colors-canvas) 72%, transparent);
+  background: var(--glass-card-surface);
+  border: 1px solid var(--glass-card-border);
 }
 .global-settings-drawer .global-settings-card .astryx-form-layout,
 .global-settings-drawer .global-settings-card .review-author-popover { gap: var(--spacing-lg); }
