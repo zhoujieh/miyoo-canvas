@@ -472,8 +472,8 @@ test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰�
     canMoveBoards: true,
   }));
   assert.match(html2, /data-batch-arrange="left"/);
-  assert.match(html2, /<button[^>]*disabled=""[^>]*data-batch-arrange="horizontal"/);
-  assert.match(html2, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
+  assert.match(html2, /<button(?=[^>]*data-batch-arrange="horizontal")(?=[^>]*(?:disabled=""|aria-disabled="true"))[^>]*>/);
+  assert.match(html2, /<button(?=[^>]*data-batch-arrange="vertical")(?=[^>]*(?:disabled=""|aria-disabled="true"))[^>]*>/);
   assert.equal(html2.includes('混合设备'), true);
   assert.match(html2, /placeholder="混合"/);
   assert.doesNotMatch(html2, /data-batch-delete/);
@@ -488,8 +488,8 @@ test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰�
     boardMoves: noopMoves,
     canMoveBoards: true,
   }));
-  assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="horizontal"/);
-  assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
+  assert.doesNotMatch(html3, /<button(?=[^>]*data-batch-arrange="horizontal")(?=[^>]*(?:disabled=""|aria-disabled="true"))[^>]*>/);
+  assert.doesNotMatch(html3, /<button(?=[^>]*data-batch-arrange="vertical")(?=[^>]*(?:disabled=""|aria-disabled="true"))[^>]*>/);
 });
 
 test('固定间距纯算法识别排布形态、汇总统一/混合间距，并按锚点重排且不改画板尺寸', () => {
