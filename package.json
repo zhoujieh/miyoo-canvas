@@ -41,6 +41,7 @@
     "release:branch": "node scripts/release-branch.mjs"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.28",
     "@astryxdesign/theme-stone": "0.7.28"
   }
 }

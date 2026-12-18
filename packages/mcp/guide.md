@@ -167,6 +167,6 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 2. **已接入 `miyoo-design` 的项目**：检测到项目依赖 `@zhoujieh/miyoo-design`（如官方演示项目或配置了自定义项目主题包的新项目）时，**先调用项目内 Astryx CLI 检索基础与扩展组件、页面模板及项目主题再写代码**，勿凭记忆猜测组件 API（支持 `--zh --dense --json`）：
    - 检索组件与文档：`npx astryx search <关键词> --json`、`npx astryx component <组件名> --zh --dense`、`npx astryx docs miyoo-adoption`；
    - 检索模板与主题：`npx astryx template list --json`、`npx astryx theme list --json`。
-3. **空白新项目（未指定组件库）**：当用户从零搭建页面且未指定技术栈/组件库时，默认引导按需安装**固定精确版本**的 Astryx 底座（`0.7.28`）与开源 `@zhoujieh/miyoo-design`（通过公开 GitHub Release `.tgz` 分发，可选用内置 `miyoo` / `studio` 主题或基于 `defineTheme()` 新建项目主题包）：
-   - 锁版安装依赖：`@astryxdesign/core@0.7.28`、`@astryxdesign/theme-neutral@0.7.28`、`https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.1.1/zhoujieh-miyoo-design-0.1.1.tgz` 及开发依赖 `@astryxdesign/cli@0.7.28`（不留 `^`/`~` 浮动前缀，并在 `astryx.config.mjs` 注册 `integrations: ['@zhoujieh/miyoo-design']`）；
+3. **空白新项目（未指定组件库）**：当用户从零搭建页面且未指定技术栈/组件库时，默认引导按需安装**固定精确版本**的 Astryx 底座（`0.7.28`）与开源 `@zhoujieh/miyoo-design`（通过公开 GitHub Release `.tgz` 分发，可选用内置 `miyoo` / `canvas` 主题或基于 `defineTheme()` 新建项目主题包）：
+   - 锁版安装依赖：`@astryxdesign/core@0.7.28`、`@astryxdesign/theme-neutral@0.7.28`、`https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.0/zhoujieh-miyoo-design-0.2.0.tgz` 及开发依赖 `@astryxdesign/cli@0.7.28`（不留 `^`/`~` 浮动前缀，并在 `astryx.config.mjs` 注册 `integrations: ['@zhoujieh/miyoo-design']`）；
    - 同时为项目生成一份轻量 `DESIGN.md` 红线页（记录所选主题/主色、字阶与圆角规则、组件边界），后续页面开发与修改单均以该 `DESIGN.md` 与 CLI 检索结果为准。
