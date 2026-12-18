@@ -261,11 +261,13 @@ test('clipboard-helper 写入系统剪贴板并处理空输入与命令回退', 
     };
   };
 
-  let darwinWritten = '';
+  let darwinWritten = null;
+  let darwinOptions = null;
   const darwinRes = await writeClipboardText('hello-miyoo', {
     platform: 'darwin',
-    spawn(cmd, args) {
+    spawn(cmd, args, options) {
       calls.push([cmd, args]);
+      darwinOptions = options;
       const child = createMockChild(0);
       const origEnd = child.stdin.end;
       child.stdin.end = (val) => {
@@ -277,7 +279,69 @@ test('clipboard-helper 写入系统剪贴板并处理空输入与命令回退', 
   });
   assert.deepEqual(darwinRes, { ok: true });
   assert.deepEqual(calls, [['pbcopy', []]]);
-  assert.equal(darwinWritten, 'hello-miyoo');
+  assert.equal(Buffer.isBuffer(darwinWritten), true);
+  assert.deepEqual(darwinWritten, Buffer.from('hello-miyoo', 'utf8'));
+  assert.equal(darwinOptions?.env?.LANG, 'en_US.UTF-8');
+  assert.equal(darwinOptions?.env?.LC_CTYPE, 'UTF-8');
+
+  // 模拟 macOS GUI 进程缺少 LANG/LC_ALL/LC_CTYPE 时复制中文提示词不乱码
+  const connectAiPrompt =
+    '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
+  const savedLocale = {
+    LANG: process.env.LANG,
+    LC_ALL: process.env.LC_ALL,
+    LC_CTYPE: process.env.LC_CTYPE,
+    MIYOO_TEST_KEEP: process.env.MIYOO_TEST_KEEP,
+  };
+  delete process.env.LANG;
+  delete process.env.LC_ALL;
+  delete process.env.LC_CTYPE;
+  process.env.MIYOO_TEST_KEEP = 'preserve-me';
+  try {
+    let zhWritten = null;
+    let zhOptions = null;
+    const zhRes = await writeClipboardText(connectAiPrompt, {
+      platform: 'darwin',
+      spawn(_cmd, _args, options) {
+        zhOptions = options;
+        const child = createMockChild(0);
+        const origEnd = child.stdin.end;
+        child.stdin.end = (val) => {
+          zhWritten = val;
+          origEnd(val);
+        };
+        return child;
+      },
+    });
+    assert.deepEqual(zhRes, { ok: true });
+    assert.equal(zhOptions?.env?.LANG, 'en_US.UTF-8');
+    assert.equal(zhOptions?.env?.LC_CTYPE, 'UTF-8');
+    assert.equal(zhOptions?.env?.MIYOO_TEST_KEEP, 'preserve-me');
+    assert.equal(Buffer.isBuffer(zhWritten), true);
+    assert.deepEqual(zhWritten, Buffer.from(connectAiPrompt, 'utf8'));
+    assert.equal(zhWritten.toString('utf8'), connectAiPrompt);
+  } finally {
+    for (const [key, val] of Object.entries(savedLocale)) {
+      if (val === undefined) delete process.env[key];
+      else process.env[key] = val;
+    }
+  }
+
+  // Windows 下优先使用 PowerShell UTF-8 Set-Clipboard，失败时回退 clip
+  const winCalls = [];
+  const winRes = await writeClipboardText(connectAiPrompt, {
+    platform: 'win32',
+    spawn(cmd, args) {
+      winCalls.push([cmd, args]);
+      if (cmd === 'powershell.exe') return createMockChild(1, 'powershell unavailable');
+      return createMockChild(0);
+    },
+  });
+  assert.deepEqual(winRes, { ok: true });
+  assert.equal(winCalls.length, 2);
+  assert.equal(winCalls[0][0], 'powershell.exe');
+  assert.match(winCalls[0][1].join(' '), /Encoding\]::UTF8.*Set-Clipboard/);
+  assert.deepEqual(winCalls[1], ['clip', []]);
 
   const linuxCalls = [];
   const linuxRes = await writeClipboardText('linux-text', {
