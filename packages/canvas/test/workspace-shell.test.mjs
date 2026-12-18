@@ -421,3 +421,45 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     globalThis.cancelAnimationFrame = prevCancelRaf;
   }
 });
+
+test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', () => {
+  const srcRoot = path.join(canvasRoot, 'src');
+  const motionCss = readFileSync(path.join(srcRoot, 'ui/motion/motion.css'), 'utf8');
+  const shellCss = readFileSync(path.join(srcRoot, 'ui/shell.css'), 'utf8');
+  const agentCss = readFileSync(path.join(srcRoot, 'ui/agent-presence.css'), 'utf8');
+  const tokensCss = readFileSync(path.join(srcRoot, 'tokens.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(srcRoot, 'ui/primitives.css'), 'utf8');
+  const pickerJsx = readFileSync(path.join(srcRoot, 'agents/agent-picker-popover.jsx'), 'utf8');
+  const statusPillJsx = readFileSync(path.join(srcRoot, 'agents/agent-status-pill.jsx'), 'utf8');
+
+  // 1) [popover] 外壳与 Presence 外层透传 opacity: 1，避免阻断子层 backdrop-filter
+  assert.match(motionCss, /\[popover\]:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;/);
+  assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \[role="tooltip"\]\)\)\s*\{\s*opacity:\s*1;\s*transform:\s*none;/);
+  assert.match(motionCss, /:is\(\.change-sheet-popover-layer, \.agent-picker-popover-layer\)\[data-motion-presence\]/);
+  assert.match(motionCss, /\.agent-picker-popover-layer > \.agent-picker-popover/);
+  assert.match(shellCss, /\.ui-glass[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
+
+  // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
+  assert.match(pickerJsx, /className="agent-picker-popover ui-glass"/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-avatar-popover--end ui-glass/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover ui-glass/);
+  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover agent-send-picker-popover ui-glass/);
+
+  const pickerRule = agentCss.match(/\.agent-picker-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(pickerRule, '应存在 .agent-picker-popover 规则');
+  assert.doesNotMatch(pickerRule, /\b(border|background|background-color|box-shadow)\s*:/);
+
+  const avatarPopoverRule = agentCss.match(/\.agent-avatar-popover\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(avatarPopoverRule, '应存在 .agent-avatar-popover 规则');
+  assert.doesNotMatch(avatarPopoverRule, /\b(border|background|background-color|box-shadow)\s*:/);
+
+  const pickerFooterRule = agentCss.match(/\.agent-picker-footer\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(pickerFooterRule, /background:\s*transparent;/);
+  assert.doesNotMatch(pickerFooterRule, /--glass-surface-opaque/);
+
+  // 3) 右侧工具栏 hover 柔光玻璃：blur(32px) 且去除噪点折射滤镜
+  assert.match(tokensCss, /--liquid-glass-filter:\s*blur\(32px\)\s+saturate\(1\.75\);/);
+  assert.doesNotMatch(tokensCss, /url\(#miyoo-liquid-glass\)/);
+  assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
+  assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
+});

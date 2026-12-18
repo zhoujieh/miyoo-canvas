@@ -416,13 +416,6 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   max-inline-size: 260px;
   padding: var(--spacing-1);
   border-radius: var(--rounded-lg);
-  background-color: var(--glass-surface);
-  color: var(--colors-text);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  box-shadow: var(--elevation-float);
-  border: 0;
-  isolation: isolate;
 }
 .agent-avatar-popover--end {
   left: auto;
@@ -896,10 +889,6 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-picker-popover {
   box-sizing: border-box;
   border-radius: var(--rounded-lg);
-  border: 1px solid var(--edge-weak);
-  background: var(--glass-surface-opaque, var(--colors-surface));
-  color: var(--colors-text);
-  box-shadow: var(--elevation-float);
   overflow: hidden;
   font: var(--typography-body-sm);
 }
@@ -1233,7 +1222,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   gap: 10px;
   padding: 10px 12px;
   border-block-start: 1px solid var(--edge-weak);
-  background: var(--glass-surface-opaque, var(--colors-surface));
+  background: transparent;
   flex: none;
 }
 .agent-picker-footer-effort {

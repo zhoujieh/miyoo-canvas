@@ -186,7 +186,7 @@ export function AgentAvatarStack({
       )}
     </div>
 
-    <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end" role="menu">
+    <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end ui-glass" role="menu">
       <div className="agent-avatar-popover-list">
         {overflow.map(agent => {
           const color = agentDisplayColor(agent);
@@ -390,7 +390,7 @@ export function AgentHoverTrigger({
       }}>
       {children}
       <Presence show={canShow && hoverOpen} motion={placement === 'start' ? 'menu-start' : 'menu-above-start'}
-        className={`agent-avatar-popover agent-hover-popover${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
+        className={`agent-avatar-popover agent-hover-popover ui-glass${placement === 'start' ? ' agent-hover-popover--start' : ''}`}
         role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
         <div className="agent-avatar-popover-list agent-hover-popover-list">
           {labeledAgents.map(agent => (
@@ -643,7 +643,7 @@ export function AgentSendPicker({
 
   const popoverNode = typeof document !== 'undefined' ? createPortal(
     <Presence show={open} motion={placement === 'below' ? 'menu-below' : 'menu-above'}
-      className="agent-avatar-popover agent-hover-popover agent-send-picker-popover"
+      className="agent-avatar-popover agent-hover-popover agent-send-picker-popover ui-glass"
       style={coords ?? undefined}
       role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
       onMouseEnter={handlePopoverMouseEnter}

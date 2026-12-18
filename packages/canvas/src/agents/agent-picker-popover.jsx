@@ -787,7 +787,7 @@ export function AgentPickerPopover({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <div ref={popoverRef} className="agent-picker-popover" data-agent-picker-surface={themeMode}>
+        <div ref={popoverRef} className="agent-picker-popover ui-glass" data-agent-picker-surface={themeMode}>
           <AgentPickerPanel {...panelProps} onClose={onClose} />
         </div>
       </Presence>

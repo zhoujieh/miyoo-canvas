@@ -19,9 +19,9 @@
   --motion-from: translate3d(8px, 0, 0) scale(.98);
   transform-origin: right center;
 }
-/* 透明定位外层不施加 opacity < 1，将入/退场过渡直接落在带 backdrop-filter 的 .change-sheet-popover 合成层上，首帧即出毛玻璃。 */
-.change-sheet-popover-layer[data-motion-presence="sheet"],
-.change-sheet-popover-layer[data-motion-presence="sheet"][data-motion-exit] {
+/* 透明定位外层不施加 opacity < 1，将入/退场过渡直接落在带 backdrop-filter 的 .change-sheet-popover / .agent-picker-popover 合成层上，首帧即出毛玻璃。 */
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-presence],
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-presence][data-motion-exit] {
   opacity: 1;
   transform: none;
   transition: none;
@@ -33,7 +33,22 @@
   transform-origin: right center;
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
-.change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover {
+.agent-picker-popover-layer > .agent-picker-popover {
+  --motion-from: translateY(6px) scale(.96);
+  opacity: 1;
+  transform: translateZ(0);
+  transform-origin: bottom right;
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+.agent-picker-popover-layer[data-motion-presence="menu-below"] > .agent-picker-popover {
+  --motion-from: translateY(-6px) scale(.96);
+  transform-origin: top right;
+}
+.agent-picker-popover-layer[data-motion-presence="menu-start"] > .agent-picker-popover {
+  --motion-from: translateX(6px) scale(.96);
+  transform-origin: right top;
+}
+:is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) {
   opacity: 0;
   transform: var(--motion-from);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
@@ -68,8 +83,8 @@
 }
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer), .desktop-panel:not([inert]),
-  .change-sheet-popover-layer:not([data-motion-initial="false"]) > .change-sheet-popover {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer), .desktop-panel:not([inert]),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
     opacity: 0;
     transform: var(--motion-from);
   }
@@ -156,7 +171,12 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   pointer-events: auto;
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
-[popover][role="tooltip"], [popover]:has([role="tooltip"]) {
+[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) {
+  opacity: 1;
+  transform: none;
+  transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+[popover][role="tooltip"], [popover]:has(> [role="tooltip"]) > [role="tooltip"] {
   --motion-from: none;
   transition-duration: var(--motion-fast);
 }
@@ -222,10 +242,13 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-motion-presence]:where(:not([data-motion-mini])), [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel, .desktop-panel[inert],
-  .change-sheet-popover-layer > .change-sheet-popover, .change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover,
-  :is([popover], dialog.ui-dialog, dialog.ui-drawer),
-  :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer)),
+  [data-motion-presence]:where(:not([data-motion-mini], .change-sheet-popover-layer, .agent-picker-popover-layer))[data-motion-exit],
+  .desktop-panel, .desktop-panel[inert],
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover),
+  :is([popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog, dialog.ui-drawer),
+  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
   [popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
   [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
   [data-motion-collapse], [data-motion-collapsed] {
@@ -236,7 +259,8 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
       display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
   }
   .desktop-panel, .desktop-panel[inert],
-  .change-sheet-popover-layer > .change-sheet-popover, .change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover { transition: opacity var(--motion-fast); }
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
+  :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) { transition: opacity var(--motion-fast); }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
   dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
   dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),

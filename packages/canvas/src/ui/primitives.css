@@ -230,17 +230,12 @@ button.ui-section-header { cursor: pointer; }
     backdrop-filter var(--motion-base) var(--ease-out);
 }
 @media (hover: hover) {
-  /* 右侧工具栏 hover 液态玻璃试点：高饱和通透毛玻璃 + 多层镜面高光描边；Chromium 叠加原生轻度折射滤镜，Safari 自动优雅降级。 */
+  /* 右侧工具栏 hover 柔光毛玻璃：加深模糊半径并收敛微弱高光边缘，深浅色主题均保持通透柔和。 */
   .workspace .canvas-controls .ui-tool-capsule:hover {
     background-color: var(--liquid-glass-surface);
     -webkit-backdrop-filter: var(--liquid-glass-filter);
     backdrop-filter: var(--liquid-glass-filter);
     box-shadow: var(--liquid-glass-shadow);
-  }
-  @supports not (-apple-pay-button-style: inherit) {
-    .workspace .canvas-controls .ui-tool-capsule:hover {
-      backdrop-filter: var(--liquid-glass-filter-refract);
-    }
   }
   .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"], :disabled, [aria-disabled="true"]):hover,
   .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"], :disabled, [aria-disabled="true"]):hover {
