@@ -1,5 +1,5 @@
 // src/main.mjs
-import { spawn as spawn2 } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import { constants as constants2, existsSync } from "node:fs";
 import {
   access,
@@ -220,7 +220,7 @@ async function hasValidCanvasProject(projectDir) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.6.0";
+var RUNTIME_VERSION = "0.7.0";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -1477,7 +1477,7 @@ function normalizeUpdateReceipt(receipt, {
 // src/changelog-helper.mjs
 import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
-var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*-\s*([^\s]+))?\s*$/;
+var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*(?:-\s*([^\s]+)|[（(]\s*([^）)]+?)\s*[）)]))?\s*$/;
 var SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
 var BULLET_RE = /^[-*]\s+(.+)$/;
 var FIX_PREFIX_RE = /^(?:修复|解决|优化|恢复|改进|修正|完善|避免|防止|消除|拿掉|去掉|清理|缓解|兼容)/;
@@ -1556,7 +1556,7 @@ function parseChangelogEntries(markdown) {
       flush();
       current = {
         version: headerMatch[1],
-        date: headerMatch[2] || null,
+        date: (headerMatch[2] || headerMatch[3] || "").trim() || null,
         lines: []
       };
       continue;
@@ -1631,6 +1631,69 @@ async function ensureServerForOpen({ origin, fetchStatus, controller }) {
   } catch (error) {
     return { ok: false, error: `\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${error?.message ?? error}` };
   }
+}
+
+// src/clipboard-helper.mjs
+import { spawn as spawn2 } from "node:child_process";
+function pipeToCommand(cmd, args, text, spawnImpl = spawn2) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    let child;
+    try {
+      child = spawnImpl(cmd, args, { stdio: ["pipe", "ignore", "pipe"] });
+    } catch (error) {
+      finish({ ok: false, error: error?.message ?? String(error) });
+      return;
+    }
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < 1e3) stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      finish({ ok: false, error: error?.message ?? String(error) });
+    });
+    child.on("close", (code) => {
+      if (code === 0) {
+        finish({ ok: true });
+      } else {
+        finish({ ok: false, error: stderr.trim() || `${cmd} exited with code ${code}` });
+      }
+    });
+    try {
+      child.stdin?.end(text);
+    } catch (error) {
+      finish({ ok: false, error: error?.message ?? String(error) });
+    }
+  });
+}
+function getClipboardCommands(platform) {
+  if (platform === "darwin") return [["pbcopy", []]];
+  if (platform === "win32") return [["clip", []]];
+  return [
+    ["wl-copy", []],
+    ["xclip", ["-selection", "clipboard"]],
+    ["xsel", ["--clipboard", "--input"]]
+  ];
+}
+async function writeClipboardText(text, deps = {}) {
+  if (typeof text !== "string" || text.length === 0) {
+    return { ok: false, error: "\u590D\u5236\u5185\u5BB9\u4E3A\u7A7A\u3002" };
+  }
+  const platform = deps.platform ?? process.platform;
+  const spawnImpl = deps.spawn ?? spawn2;
+  const commands = getClipboardCommands(platform);
+  let lastError = "\u5F53\u524D\u7CFB\u7EDF\u4E0D\u652F\u6301\u526A\u8D34\u677F\u5199\u5165\u3002";
+  for (const [cmd, args] of commands) {
+    const res = await pipeToCommand(cmd, args, text, spawnImpl);
+    if (res.ok) return { ok: true };
+    if (res.error) lastError = res.error;
+  }
+  return { ok: false, error: `\u5199\u5165\u526A\u8D34\u677F\u5931\u8D25\uFF1A${lastError}` };
 }
 
 // src/main.mjs
@@ -2337,6 +2400,10 @@ async function activate(orca) {
     });
     orca.panels.handle("miyoo.openOrcaTab", async () => openCanvasInOrcaTab());
     orca.panels.handle("miyoo.openSystem", async () => openCanvasInSystemBrowser());
+    orca.panels.handle("miyoo.copyText", async (input) => {
+      const text = typeof input?.text === "string" ? input.text : "";
+      return writeClipboardText(text);
+    });
     orca.panels.handle("miyoo.runUpdate", async (input) => {
       if (updateInFlight) {
         return { ok: false, status: "in_progress", message: "\u6B63\u5728\u66F4\u65B0\u4E2D\uFF0C\u8BF7\u52FF\u91CD\u590D\u64CD\u4F5C\u3002" };
@@ -2386,7 +2453,7 @@ async function activate(orca) {
         if (targetVersion) {
           args.push("--target", targetVersion);
         }
-        const child = spawn2(process.execPath, args, {
+        const child = spawn3(process.execPath, args, {
           detached: true,
           stdio: "ignore",
           env: { ...process.env }
