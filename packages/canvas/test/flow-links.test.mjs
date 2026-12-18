@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { computeLinkEmphasis, linkEmphasisState } from '../src/flow/flow-links-model.mjs';
 import { executeDeleteLinks, executePropertyCommit, planPropertyRestore } from '../src/canvas/property-history.mjs';
@@ -116,4 +117,35 @@ test('连线文字、沿线位置持久化与删除支持撤销和重做', async
   const redoDelete = planPropertyRestore(deleted.entry, current, true);
   assert.equal(redoDelete.ok, true);
   assert.deepEqual(redoDelete.canvasBody, { op: 'deleteLinks', ids: ['e1'] });
+});
+
+test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删除按钮去边框且按变量缩小居中叉号', () => {
+  const srgbToLinear = channel => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const contrastWithWhite = hex => {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const lum = 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
+    return (1 + 0.05) / (lum + 0.05);
+  };
+
+  const tokensCss = readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
+  const labelBgs = [...tokensCss.matchAll(/--flow-link-label-bg:\s*(#[0-9a-fA-F]{6})\s*;/g)].map(m => m[1]);
+  assert.ok(labelBgs.length >= 2, 'tokens.css 应定义浅色与深色主题 --flow-link-label-bg');
+  for (const hex of labelBgs) {
+    const ratio = contrastWithWhite(hex);
+    assert.ok(ratio >= 4.5, `白色文字在 ${hex} 上对比度必须 >= 4.5，实际 ${ratio.toFixed(2)}`);
+  }
+
+  const flowCss = readFileSync(new URL('../src/flow/flow-links.css', import.meta.url), 'utf8');
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*color:\s*var\(--colors-white\)/);
+  assert.match(flowCss, /\.flow-link-label\s*\{[^}]*background:\s*var\(--flow-link-label-bg/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*0/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*display:\s*grid/);
+  assert.match(flowCss, /\.flow-link-delete\s+svg\s*\{[^}]*width:\s*var\(--delete-icon-size\)/);
+  assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*color:\s*var\(--colors-danger\)/);
+  assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-danger\)/);
 });

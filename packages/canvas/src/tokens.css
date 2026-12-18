@@ -48,6 +48,8 @@
   --colors-pin-shadow: rgb(0 0 0 / 33.33%);
   --colors-cursor-shadow: rgb(0 0 0 / 24%);
   --canvas-highlight: var(--colors-inspect);
+  --flow-link-color: #7C22CE;
+  --flow-link-label-bg: #7C22CE;
 
   --ui-font-scale: 1;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
@@ -181,6 +183,8 @@
   --colors-review: #3DB0FF;
   --colors-review-guide: var(--colors-review);
   --colors-inspect: #B684FF;
+  --flow-link-color: #9352F5;
+  --flow-link-label-bg: #7E32DB;
   --colors-success: #4FB285;
   --colors-warning: #D9A441;
   --colors-danger: #FF7050;
@@ -232,12 +236,16 @@
   --canvas-dot: #3F3F46;
   --canvas-text: #F4F4F5;
   --canvas-highlight: #B684FF;
+  --flow-link-color: #9352F5;
+  --flow-link-label-bg: #7E32DB;
 }
 :root[data-theme="dark"][data-canvas-bg="charcoal"] {
   --canvas-bg: #27272A;
   --canvas-dot: #3F3F46;
   --canvas-text: #F4F4F5;
   --canvas-highlight: #B684FF;
+  --flow-link-color: #9352F5;
+  --flow-link-label-bg: #7E32DB;
 }
 
 [data-canvas-bg-swatch="default"] { --canvas-swatch: #F2F2F4; }

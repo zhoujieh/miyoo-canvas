@@ -1,5 +1,6 @@
 import {
   arrowPathOf,
+  buildLabelDistanceCandidates,
   buildRoundedOrthogonal,
   clampValue,
   offset,
@@ -746,7 +747,7 @@ export function horizontalChords(route, length = 18) {
 /**
  * 计算连线文字标签位置：
  * - 若传入自定义 labelPosition（0..1），严格贴合对应沿线弧长比例；
- * - 否则默认紧挨入口（源）画板展示，并自动避开画板与已占标签（同板多出线上下错开不重叠）。
+ * - 否则优先在足够长且远离拐角圆弧与端点的直线段中段落位，并避开画板与已占标签。
  */
 export function placeEdgeLabel(route, { width, collisionWidth = width, height, allowOffset = true }, obstacles, occupied, options = {}) {
   const boxAt = ({ x, y }) => ({
@@ -764,34 +765,23 @@ export function placeEdgeLabel(route, { width, collisionWidth = width, height, a
   }
 
   const total = route.length;
-  const minMargin = Math.min(total * 0.25, Math.max(collisionWidth / 2 + 16, 28));
-  // 默认紧挨入口（源）画板：优先在起点附近留出舒适呼吸感的位置
-  const preferred = total < collisionWidth + 32
-    ? total / 2
-    : clampValue(Math.max(collisionWidth / 2 + 22, 52), minMargin, Math.max(minMargin, total * 0.42));
-
-  const distCandidates = [preferred];
-  const stepSize = 10;
-  const maxForward = Math.max(preferred, total - minMargin);
-  for (let d = stepSize; preferred + d <= maxForward || preferred - d >= minMargin; d += stepSize) {
-    if (preferred + d <= maxForward) distCandidates.push(preferred + d);
-    if (preferred - d >= minMargin) distCandidates.push(preferred - d);
-  }
-  distCandidates.push(total / 2);
-
+  const { preferred, fallback } = buildLabelDistanceCandidates(route, { collisionWidth, height });
   const stepY = height + 6;
   const offsets = allowOffset ? [0, -stepY, stepY, -2 * stepY, 2 * stepY] : [0];
   let active = null;
 
-  for (const shift of offsets) {
-    for (const dist of distCandidates) {
-      const base = pointAtLength(route, dist);
-      const center = point(base.x, base.y + shift);
-      const box = boxAt(center);
-      if (obstacles.some(obstacle => overlaps(box, obstacle))) continue;
-      const fit = { center, box, t: total > 0 ? clampValue(dist / total, 0, 1) : 0.5 };
-      if (!occupied.some(other => overlaps(box, other))) return { rest: fit, active: fit };
-      if (!active && !occupied.some(other => contains(other, box) || contains(box, other))) active = fit;
+  for (const distList of [preferred, fallback]) {
+    if (!distList.length) continue;
+    for (const shift of offsets) {
+      for (const dist of distList) {
+        const base = pointAtLength(route, dist);
+        const center = point(base.x, base.y + shift);
+        const box = boxAt(center);
+        if (obstacles.some(obstacle => overlaps(box, obstacle))) continue;
+        const fit = { center, box, t: total > 0 ? clampValue(dist / total, 0, 1) : 0.5 };
+        if (!occupied.some(other => overlaps(box, other))) return { rest: fit, active: fit };
+        if (!active && !occupied.some(other => contains(other, box) || contains(box, other))) active = fit;
+      }
     }
   }
   return { rest: null, active };

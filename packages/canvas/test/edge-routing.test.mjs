@@ -268,7 +268,7 @@ test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', (
   }
 });
 
-test('placeEdgeLabel 默认紧挨入口画板，同板多出线上下错开，自定义 labelPosition 精确贴线', () => {
+test('placeEdgeLabel 优先落位在远离拐角的长直线段中段，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
   const target = board('b', 800, 0);
   const [r1, r2] = routeAllEdges([first, target], [
     { id: 'e1', from: 'a', to: 'b', label: '去结算' },
@@ -281,17 +281,45 @@ test('placeEdgeLabel 默认紧挨入口画板，同板多出线上下错开，�
   const p1 = placeEdgeLabel(r1.route, size, obstacles, occupied);
   assert.ok(p1.rest, '第一条标签应成功落位');
   occupied.push(p1.rest.box);
-  // 紧挨入口画板（距离起点明显小于距离终点）
-  const distToStart = Math.hypot(p1.rest.center.x - r1.route.start.x, p1.rest.center.y - r1.route.start.y);
-  const distToEnd = Math.hypot(p1.rest.center.x - r1.route.end.x, p1.rest.center.y - r1.route.end.y);
-  assert.ok(distToStart < distToEnd, `默认标签应紧挨入口画板: start=${distToStart}, end=${distToEnd}`);
+  // 水平直连线段上应落在中段附近，远离两端画板边缘
+  assert.ok(p1.rest.t >= 0.35 && p1.rest.t <= 0.65, `水平直连标签应落在直线中段: t=${p1.rest.t}`);
 
   const p2 = placeEdgeLabel(r2.route, size, obstacles, occupied);
   assert.ok(p2.rest, '第二条标签应成功落位');
-  // 两个标签包围盒绝不重叠
   const boxOverlap = p1.rest.box.left < p2.rest.box.right && p1.rest.box.right > p2.rest.box.left &&
     p1.rest.box.top < p2.rest.box.bottom && p1.rest.box.bottom > p2.rest.box.top;
   assert.equal(boxOverlap, false, '同画板多条出线标签不得重叠');
+
+  // 含短引出段 + 长中间直线段的折线：应避开拐角，落位在长直线段中段
+  const zRoute = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 48, y: 0 },
+    { x: 48, y: 360 },
+    { x: 96, y: 360 },
+  ], 24);
+  const pZ = placeEdgeLabel(zRoute, size, [], []);
+  assert.ok(pZ.rest, 'Z 形折线标签应成功落位');
+  assert.ok(Math.abs(pZ.rest.center.x - 48) < 1, `Z 形短引出段应优先落位到长竖直线段: x=${pZ.rest.center.x}`);
+  for (const { corner, radius } of zRoute.corners) {
+    assert.ok(
+      Math.hypot(pZ.rest.center.x - corner.x, pZ.rest.center.y - corner.y) > radius + size.height / 2,
+      `标签中心不得贴近拐角 (${corner.x},${corner.y})`,
+    );
+  }
+
+  // 跨板走廊拱桥折线：应落位在顶部/底部长水平走廊中段，远离左右两个拐角
+  const a = board('a', 0, 0, 200, 300);
+  const mid = board('mid', 320, 0, 200, 300);
+  const c = board('c', 640, 0, 200, 300);
+  const [corridorEdge] = routeAllEdges([a, mid, c], [{ id: 'e-ac', from: 'a', to: 'c', label: '跨板去 C' }]);
+  const pCorridor = placeEdgeLabel(corridorEdge.route, size, [a, mid, c].map(b => boardBounds(b, 4)), []);
+  assert.ok(pCorridor.rest, '跨板走廊标签应成功落位');
+  for (const { corner, radius } of corridorEdge.route.corners) {
+    assert.ok(
+      Math.hypot(pCorridor.rest.center.x - corner.x, pCorridor.rest.center.y - corner.y) > radius + size.collisionWidth / 2,
+      `跨板走廊标签应远离拐角 (${corner.x},${corner.y})`,
+    );
+  }
 
   // 自定义持久化 labelPosition 严格贴合对应路径点
   const custom = placeEdgeLabel(r1.route, size, obstacles, occupied, { labelPosition: 0.78 });
