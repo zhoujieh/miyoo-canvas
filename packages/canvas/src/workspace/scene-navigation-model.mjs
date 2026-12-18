@@ -68,3 +68,26 @@ export function computeElementLocatePan({ elementRect, boardRect, viewport, boun
     dy: axisLocateOffset(top, height, bounds.top, bounds.bottom),
   };
 }
+
+/**
+ * 左侧场景菜单是否显示顶部「全部场景」返回入口：
+ * 默认处于总览视图（`:overview`）时不显示；仅当已切入具体分组场景时显示一键返回总览。
+ */
+export function shouldShowOverviewEntry(groups = [], currentId = null, overviewId = ':overview') {
+  const hasGroups = Array.isArray(groups) && groups.some(group => (group?.items?.length ?? 0) > 0);
+  if (!hasGroups) return false;
+  return Boolean(currentId) && currentId !== overviewId;
+}
+
+/**
+ * 解析左侧场景项双击原位改名的提交结果：
+ * 空串或纯空格自动复原为原名称（不提交、不报错）；与原名相同时不提交；否则提交去首尾空格后的新名称。
+ */
+export function resolveInlineRename(draft, originalTitle = '') {
+  const original = String(originalTitle ?? '');
+  const trimmed = String(draft ?? '').trim();
+  if (!trimmed || trimmed === original) {
+    return { commit: false, value: original };
+  }
+  return { commit: true, value: trimmed };
+}

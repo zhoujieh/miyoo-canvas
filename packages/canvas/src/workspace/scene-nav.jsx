@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -6,8 +6,9 @@ import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
 import { Collapse, sortablePosition } from '../ui/motion';
 import { ListRow, SectionHeader } from '../ui';
-import { IconButton } from '../ui/controls';
+import { ContextMenu } from '../ui/controls';
 import { overviewId } from './scene-model.mjs';
+import { resolveInlineRename, shouldShowOverviewEntry } from './scene-navigation-model.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 
 export function useSceneOrder(scope, storage) {
@@ -19,28 +20,149 @@ export function useSceneOrder(scope, storage) {
   };
 }
 
-function SceneEntry({ scene, selected, onSwitch, onDeleteGroup, canSort, onKeyDown }) {
-  const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({ id: scene.id, disabled: !canSort });
+function SceneEntry({
+  scene,
+  selected,
+  editing,
+  onStartEdit,
+  onEndEdit,
+  onSwitch,
+  onRenameGroup,
+  onDissolveGroup,
+  onDeleteGroup,
+  canSort,
+  onKeyDown,
+}) {
+  const canManage = Boolean(scene.id && !scene.id.startsWith(':'));
+  const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({
+    id: scene.id,
+    disabled: !canSort || editing,
+  });
   const label = scene.title;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
-  const canDelete = Boolean(onDeleteGroup && scene.id && !scene.id.startsWith(':'));
-  return <div ref={setNodeRef} className="scene-nav-row" data-scene-order-id={scene.id}
-      data-scene-dragging={isDragging || undefined} data-scene-reorderable={canSort || undefined}
+  const [draft, setDraft] = useState(label);
+  const inputRef = useRef(null);
+  const finishedRef = useRef(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    setDraft(label);
+    finishedRef.current = false;
+    const raf = requestAnimationFrame(() => {
+      const node = inputRef.current;
+      if (node) {
+        node.focus({ preventScroll: true });
+        node.select();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editing, label]);
+
+  function finish(cancelled = false) {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onEndEdit?.();
+    if (cancelled) {
+      setDraft(label);
+      return;
+    }
+    const resolved = resolveInlineRename(draft, label);
+    setDraft(resolved.value);
+    if (resolved.commit) {
+      void onRenameGroup?.(scene.id, resolved.value);
+    }
+  }
+
+  const iconNode = <Glyph name={sceneNavGlyph(kind, scene.navIcon, scene)} />;
+  const rowContent = editing ? (
+    <div
+      className="ui-list-row scene-nav-item"
+      data-selected={selected || undefined}
+      data-scene-editing="true"
+    >
+      <span className="ui-list-icon" aria-hidden="true">{iconNode}</span>
+      <input
+        ref={inputRef}
+        type="text"
+        className="scene-nav-inline-input"
+        data-testid={`scene-rename-input-${scene.id}`}
+        aria-label="重命名分组"
+        value={draft}
+        onChange={event => setDraft(event.target.value)}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            finish(false);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            finish(true);
+          }
+        }}
+        onBlur={() => finish(false)}
+      />
+    </div>
+  ) : (
+    <ListRow
+      className="scene-nav-item"
+      text={label}
+      selected={selected}
+      tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
+      icon={iconNode}
+      aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onClick={() => onSwitch(scene)}
+      onDoubleClick={canManage && onRenameGroup ? event => {
+        event.stopPropagation();
+        onStartEdit?.(scene.id);
+      } : undefined}
+    />
+  );
+
+  const menuItems = canManage && !editing ? [
+    ...(onRenameGroup ? [{ id: 'scene-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartEdit?.(scene.id) }] : []),
+    ...(onDissolveGroup ? [{ id: 'scene-dissolve', label: '解散分组', icon: <Glyph name="SquareDashed" />, onClick: () => { void onDissolveGroup(scene.id); } }] : []),
+    ...(onDeleteGroup ? [{ id: 'scene-delete', label: '删除分组', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteGroup(scene.id); } }] : []),
+  ] : [];
+
+  return (
+    <div
+      ref={setNodeRef}
+      className="scene-nav-row"
+      data-scene-order-id={scene.id}
+      data-scene-dragging={isDragging || undefined}
+      data-scene-reorderable={(canSort && !editing) || undefined}
       style={sortablePosition(transform, transition)}
-      onKeyDown={onKeyDown} {...listeners}>
-      <ListRow className="scene-nav-item" text={label} selected={selected}
-        tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
-        icon={<Glyph name={sceneNavGlyph(kind, scene.navIcon, scene)} />}
-        aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-        actions={canDelete ? <IconButton size="sm" variant="ghost" label={`删除分组 ${label}`}
-          title="删除分组" data-testid={`scene-delete-${scene.id}`} icon={<Glyph name="Trash2" size={14} />}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); onDeleteGroup(scene.id); }} /> : undefined}
-        onClick={() => onSwitch(scene)} />
-    </div>;
+      onKeyDown={editing ? undefined : onKeyDown}
+      {...(editing ? {} : listeners)}
+    >
+      {menuItems.length > 0 ? (
+        <ContextMenu label={`分组 ${label} 操作`} menuWidth={160} size="sm" items={menuItems}>
+          {rowContent}
+        </ContextMenu>
+      ) : rowContent}
+    </div>
+  );
 }
 
-function SceneGroup({ title, items, current, onSwitch, onDeleteGroup, onReorder, expanded, onToggle }) {
+function SceneGroup({
+  title,
+  items,
+  current,
+  editingId,
+  onStartEdit,
+  onEndEdit,
+  onSwitch,
+  onRenameGroup,
+  onDissolveGroup,
+  onDeleteGroup,
+  onReorder,
+  expanded,
+  onToggle,
+}) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
@@ -76,25 +198,51 @@ function SceneGroup({ title, items, current, onSwitch, onDeleteGroup, onReorder,
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
         {items.map((scene, index) => <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id}
-          onSwitch={onSwitch} onDeleteGroup={onDeleteGroup} canSort={canSort} onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
+          editing={editingId === scene.id}
+          onStartEdit={onStartEdit}
+          onEndEdit={onEndEdit}
+          onSwitch={onSwitch}
+          onRenameGroup={onRenameGroup}
+          onDissolveGroup={onDissolveGroup}
+          onDeleteGroup={onDeleteGroup}
+          canSort={canSort}
+          onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
       </SortableContext>
       </DndContext>
     </Collapse>
   </section>;
 }
 
-export function Scenes({ scope, groups, current, onSwitch, onDeleteGroup, order }) {
+export function Scenes({
+  scope,
+  groups,
+  current,
+  onSwitch,
+  onRenameGroup,
+  onDissolveGroup,
+  onDeleteGroup,
+  order,
+}) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
-  const hasGroups = groups.some(group => group.items.length > 0);
+  const [editingId, setEditingId] = useState(null);
+  const showOverview = shouldShowOverviewEntry(groups, current?.id, overviewId);
   return <nav className="scene-nav" aria-label="场景列表">
-    {hasGroups && <div className="scene-nav-row" data-scene-order-id={overviewId}>
-      <ListRow className="scene-nav-overview-item" text="全部场景" selected={current?.id === overviewId}
+    {showOverview && <div className="scene-nav-row" data-scene-order-id={overviewId}>
+      <ListRow className="scene-nav-overview-item" text="全部场景" selected={false}
         icon={<Glyph name="LayoutGrid" />}
         onClick={() => onSwitch({ id: overviewId, title: '全部场景' })} />
     </div>}
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
         expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
-        current={current} onSwitch={onSwitch} onDeleteGroup={onDeleteGroup} onReorder={next => order.reorder(id, next)} />)}
+        current={current}
+        editingId={editingId}
+        onStartEdit={setEditingId}
+        onEndEdit={() => setEditingId(null)}
+        onSwitch={onSwitch}
+        onRenameGroup={onRenameGroup}
+        onDissolveGroup={onDissolveGroup}
+        onDeleteGroup={onDeleteGroup}
+        onReorder={next => order.reorder(id, next)} />)}
   </nav>;
 }

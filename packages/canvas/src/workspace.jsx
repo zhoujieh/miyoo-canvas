@@ -515,12 +515,21 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }
 
   const handleCreateGroup = (boardIds = []) => { void createWorkspaceGroup({ data, model, history, boardIds, onSelect: selectBoard, onChooseScene: chooseScene }); };
+  const handleRenameGroupNav = async (id, title) => {
+    const res = await history.updateGroup(id, { title });
+    if (res && !res.ok) history.report(res);
+  };
+  const handleDissolveGroupNav = async id => {
+    const res = await history.dissolveGroup(id);
+    if (res?.ok && selectedList.includes(id)) handleSelectBoard(null, true);
+    else if (res && !res.ok) history.report(res);
+  };
   const handleDeleteGroupNav = async id => {
     const res = await history.deleteGroup(id);
     if (res?.ok && selectedList.includes(id)) handleSelectBoard(null, true);
     else if (res && !res.ok) history.report(res);
   };
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onDeleteGroup={handleDeleteGroupNav} order={order} groups={model.navigation} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={handleRenameGroupNav} onDissolveGroup={handleDissolveGroupNav} onDeleteGroup={handleDeleteGroupNav} order={order} groups={model.navigation} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"

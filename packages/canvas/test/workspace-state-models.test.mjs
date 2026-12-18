@@ -5,6 +5,8 @@ import {
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
+  resolveInlineRename,
+  shouldShowOverviewEntry,
 } from '../src/workspace/scene-navigation-model.mjs';
 import {
   collectCspFrameOrigins,
@@ -99,6 +101,23 @@ test('scene-navigation-model: 初始场景优先级、默认画板与元素视�
   }), { dx: -150, dy: 0 });
 
   assert.deepEqual(computeElementLocatePan({ elementRect: null }), { dx: 0, dy: 0 });
+});
+
+test('scene-navigation-model: 默认总览隐藏「全部场景」入口与双击原位改名空值复原', () => {
+  const groups = [{ id: 'flow', items: [{ id: 'sec-1', title: '登录流程' }] }];
+  const emptyGroups = [{ id: 'flow', items: [] }];
+
+  // 总览视图默认不显示「全部场景」；切入具体分组时显示；无任何分组时不显示
+  assert.equal(shouldShowOverviewEntry(groups, ':overview'), false);
+  assert.equal(shouldShowOverviewEntry(groups, 'sec-1'), true);
+  assert.equal(shouldShowOverviewEntry(emptyGroups, 'sec-1'), false);
+  assert.equal(shouldShowOverviewEntry(groups, null), false);
+
+  // 原位改名：有效新名提交；空串、纯空格或未改动均复原原名且不提交
+  assert.deepEqual(resolveInlineRename('  新名称  ', '登录流程'), { commit: true, value: '新名称' });
+  assert.deepEqual(resolveInlineRename('', '登录流程'), { commit: false, value: '登录流程' });
+  assert.deepEqual(resolveInlineRename('   \t\n ', '登录流程'), { commit: false, value: '登录流程' });
+  assert.deepEqual(resolveInlineRename('登录流程', '登录流程'), { commit: false, value: '登录流程' });
 });
 
 test('selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {

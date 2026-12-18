@@ -126,7 +126,7 @@ button.ui-section-header { cursor: pointer; }
 .ui-list-row:hover { background: var(--fill-hover); }
 .ui-list-row[data-selected] { background: var(--fill-selected); }
 .ui-list-row[data-selected] .ui-list-meta { color: var(--colors-text-secondary); }
-.ui-list-icon { flex: none; inline-size: var(--spacing-lg); text-align: center; }
+.ui-list-icon { flex: none; inline-size: var(--spacing-lg); display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .ui-list-text { flex: 1; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-list-meta { color: var(--colors-text-tertiary); font: var(--typography-body-sm); text-align: end; font-variant-numeric: tabular-nums; }
 .ui-list-row.scene-nav-overview-item, .ui-list-row.scene-nav-item[data-selected] { font: var(--typography-title); }

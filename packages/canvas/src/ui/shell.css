@@ -1037,3 +1037,8 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .canvas-section-draw-preview {
   border-radius: var(--rounded-lg);
 }
+.scene-nav-inline-input,
+.scene-nav-inline-input:is(:focus, :focus-visible) {
+  border-radius: 0;
+  box-shadow: none;
+}
