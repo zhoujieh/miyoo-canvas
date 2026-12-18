@@ -321,7 +321,14 @@ test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlac
 
   const frameDerived = resolveContainerPlacementBox(
     { x: 500, y: 300 },
-    { x: 1952, y: 408, w: 1036, h: 1992, empty: false, explicit: false },
+    {
+      x: 500 + 1500 - SECTION_PADDING,
+      y: 300 + 200 - SECTION_TOP_INSET,
+      w: 940 + SECTION_PADDING * 2,
+      h: 1852 + SECTION_TOP_INSET + SECTION_PADDING,
+      empty: false,
+      explicit: false,
+    },
   );
   assert.equal(frameDerived.explicit, false);
   assert.equal(frameDerived.left, 1500);

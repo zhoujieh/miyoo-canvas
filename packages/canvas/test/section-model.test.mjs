@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  boardsCapturedBySectionRect,
   computeSectionExpandItems,
   computeSectionFrame,
   createSectionId,
@@ -10,18 +11,26 @@ import {
   migrateLegacySections,
   nextSectionTitle,
   planSectionLayoutNodes,
+  resizeRect,
   resizeSectionRect,
+  resolveGroupShortcutAction,
   SECTION_BOARD_HEADING,
   SECTION_DEFAULT_HEIGHT,
+  SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
   SECTION_MIN_HEIGHT,
   SECTION_MIN_WIDTH,
   SECTION_PADDING,
+  SECTION_TOP_INSET,
   sectionContentBounds,
 } from '../src/canvas/section-model.mjs';
+import { deviceGeometry, isCustomDeviceBoard } from '../src/board/devices.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 
-test('sectionContentBounds 计入 44px 画板标题带与 48px 四周内边距，空列表返回 null', () => {
+test('sectionContentBounds 计入 44px 画板标题带与统一 100px 四边视觉内间距，空列表返回 null', () => {
+  assert.equal(SECTION_PADDING, 100);
+  assert.equal(SECTION_TOP_INSET, 144);
+  assert.equal(SECTION_DEFAULT_RADIUS, 24);
   assert.equal(sectionContentBounds([]), null);
   const bounds = sectionContentBounds([
     { x: 100, y: 200, w: 300, h: 400 },
@@ -33,6 +42,11 @@ test('sectionContentBounds 计入 44px 画板标题带与 48px 四周内边距�
     w: (820 - 100) + SECTION_PADDING * 2,
     h: (740 - (200 - SECTION_BOARD_HEADING)) + SECTION_PADDING * 2,
   });
+  // 验证四边视觉留白严格均为 100px（顶边自画板标题带顶部 y-44 起算）
+  assert.equal(100 - bounds.x, 100);
+  assert.equal((200 - SECTION_BOARD_HEADING) - bounds.y, 100);
+  assert.equal((bounds.x + bounds.w) - 820, 100);
+  assert.equal((bounds.y + bounds.h) - 740, 100);
 });
 
 test('computeSectionFrame：空旧版分组使用默认最小尺寸；显式分组在子板超出时自动并集外扩', () => {
@@ -43,7 +57,7 @@ test('computeSectionFrame：空旧版分组使用默认最小尺寸；显式分�
 
   const explicit = computeSectionFrame(
     { x: 0, y: 0 },
-    [{ x: 100, y: 100, w: 200, h: 200 }],
+    [{ x: 120, y: 160, w: 200, h: 200 }],
     { x: 0, y: 0, w: 600, h: 500 },
   );
   assert.deepEqual(explicit, { x: 0, y: 0, w: 600, h: 500, empty: false, explicit: true });
@@ -133,8 +147,8 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
   };
   const layout = {
     nodes: {
-      exp: { x: 0, y: 0, w: 500, h: 600 },
-      'b-exp': { x: 48, y: 92 },
+      exp: { x: 0, y: 0, w: 500, h: 660 },
+      'b-exp': { x: SECTION_PADDING, y: SECTION_TOP_INSET },
       leg: { x: 1000, y: 0 },
       'b-leg': { x: 0, y: 0 },
     },
@@ -152,18 +166,18 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
     section: model.sections.get('exp'),
     model,
     existingNodes: layout.nodes,
-    boardOverrides: new Map([['b-exp', { x: 400, y: 92 }]]),
+    boardOverrides: new Map([['b-exp', { x: 400, y: SECTION_TOP_INSET }]]),
   });
   assert.ok(rightExpand);
   const secPatch = rightExpand.find(item => item.id === 'exp');
-  assert.deepEqual(secPatch.after, { x: 0, y: 0, w: 700 + SECTION_PADDING, h: 600 });
+  assert.deepEqual(secPatch.after, { x: 0, y: 0, w: 700 + SECTION_PADDING, h: 660 });
 
   // 向左拖出显式 Section 边界：x 左移，同时重写子画板相对坐标
   const leftExpand = computeSectionExpandItems({
     section: model.sections.get('exp'),
     model,
     existingNodes: layout.nodes,
-    boardOverrides: new Map([['b-exp', { x: -100, y: 92 }]]),
+    boardOverrides: new Map([['b-exp', { x: -100, y: SECTION_TOP_INSET }]]),
   });
   const leftSec = leftExpand.find(item => item.id === 'exp');
   const leftBoard = leftExpand.find(item => item.id === 'b-exp');
@@ -218,4 +232,41 @@ test('createSectionId 与 nextSectionTitle 生成合法且不冲突的标识与�
   assert.match(id, /^[a-z][a-z0-9_-]{1,63}$/);
   assert.equal(nextSectionTitle([]), '新分组');
   assert.equal(nextSectionTitle([{ title: '新分组' }, { title: '新分组 2' }]), '新分组 3');
+});
+
+test('resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', () => {
+  const origin = { x: 100, y: 100, w: 400, h: 300 };
+  assert.deepEqual(resizeRect(origin, 'e', { x: 80, y: 40 }, { minW: 120, minH: 120 }), { x: 100, y: 100, w: 480, h: 300 });
+  assert.deepEqual(resizeRect(origin, 'w', { x: -40, y: 40 }, { minW: 120, minH: 120 }), { x: 60, y: 100, w: 440, h: 300 });
+  assert.deepEqual(resizeRect(origin, 'n', { x: 40, y: -60 }, { minW: 120, minH: 120 }), { x: 100, y: 40, w: 400, h: 360 });
+  assert.deepEqual(resizeRect(origin, 's', { x: 40, y: 100 }, { minW: 120, minH: 120 }), { x: 100, y: 100, w: 400, h: 400 });
+  assert.deepEqual(resizeRect(origin, 'nw', { x: 360, y: 260 }, { minW: 120, minH: 120 }), { x: 380, y: 280, w: 120, h: 120 });
+
+  assert.equal(isCustomDeviceBoard({ device: { w: 400, h: 600 } }), true);
+  assert.equal(isCustomDeviceBoard({}, { device: { w: 500, h: 700 } }), true);
+  assert.equal(isCustomDeviceBoard({ device: 'iphone-15-pro' }), false);
+  assert.equal(isCustomDeviceBoard({ device: 'desktop' }), false);
+  assert.equal(isCustomDeviceBoard({}), false);
+  assert.equal(deviceGeometry({ device: { w: 400, h: 600 } }, undefined, undefined, {}).isCustomSize, true);
+  assert.equal(deviceGeometry({ device: 'iphone-15-pro' }, undefined, undefined, {}).isCustomSize, false);
+  assert.equal(deviceGeometry({ device: 'desktop' }, undefined, undefined, {}).isCustomSize, false);
+});
+
+test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组和 ⌘⇧G 智能切换', () => {
+  const boards = [
+    { id: 'b-in', x: 100, y: 100, w: 200, h: 200 },
+    { id: 'b-majority', x: 260, y: 100, w: 200, h: 200 },
+    { id: 'b-out', x: 600, y: 600, w: 200, h: 200 },
+  ];
+  const captured = boardsCapturedBySectionRect(boards, { x: 50, y: 50, w: 350, h: 350 });
+  assert.deepEqual(captured.map(b => b.id), ['b-in', 'b-majority']);
+
+  const mockModel = {
+    boards: new Map([['b1', {}], ['b2', {}]]),
+    sections: new Map([['sec-1', {}]]),
+  };
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel }), { action: 'group', boardIds: ['b1'] });
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel }), { action: 'group', boardIds: ['b1', 'b2'] });
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel }), { action: 'dissolve', sectionId: 'sec-1' });
+  assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel }), null);
 });

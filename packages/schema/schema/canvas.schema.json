@@ -51,6 +51,11 @@
           "kind": {
             "type": "string"
           },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 64
+          },
           "parent": {
             "oneOf": [
               {

@@ -83,6 +83,16 @@ test('resizeFreeElement 支持等比缩放图片与自由缩放文本，并限�
   // 四角等比：nw/ne/sw 同样保持比例；极端缩小时最小尺寸保护且比例不变形
   const nw = resizeFreeElement(imgOrigin, 'nw', { x: -100, y: 0 }, 1, { lockAspect: true });
   assert.deepEqual(nw, { x: 0, y: 50, w: 300, h: 150 });
+  // 四边自由缩放：n/s/e/w 均独立调整对应边
+  assert.deepEqual(resizeFreeElement(imgOrigin, 'e', { x: 60, y: 20 }, 1, { lockAspect: true }), { x: 100, y: 100, w: 260, h: 100 });
+  assert.deepEqual(resizeFreeElement(imgOrigin, 'w', { x: -40, y: 20 }, 1, { lockAspect: true }), { x: 60, y: 100, w: 240, h: 100 });
+  assert.deepEqual(resizeFreeElement(imgOrigin, 's', { x: 20, y: 50 }, 1, { lockAspect: true }), { x: 100, y: 100, w: 200, h: 150 });
+  assert.deepEqual(resizeFreeElement(imgOrigin, 'n', { x: 20, y: -30 }, 1, { lockAspect: true }), { x: 100, y: 70, w: 200, h: 130 });
+  // 自由文本支持上下边缘 n/s 调整高度并保持不小于内容自动高度
+  const txtSouth = resizeTextWidth({ x: 20, y: 40, w: 200, h: 50 }, 's', { x: 0, y: 70 }, 1, { measureHeight: () => 40 });
+  assert.deepEqual(txtSouth, { x: 20, y: 40, w: 200, maxW: 200, fixedWidth: true, h: 120 });
+  const txtNorth = resizeTextWidth({ x: 20, y: 40, w: 200, h: 50 }, 'n', { x: 0, y: -30 }, 1, { measureHeight: () => 40 });
+  assert.deepEqual(txtNorth, { x: 20, y: 10, w: 200, maxW: 200, fixedWidth: true, h: 80 });
   const wide = { x: 0, y: 0, w: 400, h: 40 };
   const tiny = resizeFreeElement(wide, 'se', { x: -9999, y: -9999 }, 1, { lockAspect: true, minW: 24, minH: 24 });
   assert.ok(tiny.w >= 24 && tiny.h >= 24);

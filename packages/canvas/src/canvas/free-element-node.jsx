@@ -8,9 +8,7 @@ import {
   renderedTextWidth,
 } from './free-elements-model.mjs';
 import { projectUrl } from './project-path.mjs';
-
-const cornerHandles = ['nw', 'ne', 'sw', 'se'];
-const textHandles = ['nw', 'ne', 'sw', 'se', 'e', 'w'];
+import { ResizeHandles } from './resize-handles';
 
 export const FreeElementNode = memo(function FreeElementNode({
   id,
@@ -78,7 +76,6 @@ export const FreeElementNode = memo(function FreeElementNode({
   }
 
   const fontSize = Number.isFinite(element.fontSize) ? element.fontSize : 16;
-  const handles = element.kind === 'text' ? textHandles : cornerHandles;
 
   return (
     <div
@@ -146,30 +143,24 @@ export const FreeElementNode = memo(function FreeElementNode({
       )}
 
       {selected && !editing && (
-        <div className="canvas-free-selection" aria-hidden="true">
-          {handles.map(handle => (
-            <button
-              key={handle}
-              type="button"
-              tabIndex={-1}
-              className={`canvas-free-handle canvas-free-handle--${handle} nodrag`}
-              data-element-resize-handle={handle}
-              data-element-id={id}
-              aria-label={`缩放 ${handle}`}
-              onPointerDown={event => {
-                event.stopPropagation();
-                onStartResize?.(event, element, handle);
-              }}
-              onDoubleClick={event => {
-                event.stopPropagation();
-                if ((handle === 'e' || handle === 'w') && element.kind === 'text' && isFixedWidthText(element)) {
-                  onResetTextAutoWidth?.(id);
-                }
-              }}
-              onClick={event => event.stopPropagation()}
-            />
-          ))}
-        </div>
+        <ResizeHandles
+          targetType="element"
+          targetId={id}
+          showCorners
+          className="canvas-free-selection"
+          ariaLabelPrefix="缩放"
+          onHandlePointerDown={(event, handle) => {
+            event.stopPropagation();
+            onStartResize?.(event, element, handle);
+          }}
+          onHandleDoubleClick={(event, handle) => {
+            event.stopPropagation();
+            if ((handle === 'e' || handle === 'w') && element.kind === 'text' && isFixedWidthText(element)) {
+              onResetTextAutoWidth?.(id);
+            }
+          }}
+          onHandleClick={event => event.stopPropagation()}
+        />
       )}
     </div>
   );

@@ -14,8 +14,11 @@
 import {
   SECTION_BOARD_HEADING,
   SECTION_DEFAULT_HEIGHT,
+  SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
+  SECTION_MIN_RADIUS,
   SECTION_MIN_WIDTH,
   SECTION_PADDING,
   SECTION_TOP_INSET,
@@ -25,8 +28,11 @@ import {
 export {
   SECTION_BOARD_HEADING,
   SECTION_DEFAULT_HEIGHT,
+  SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
+  SECTION_MIN_RADIUS,
   SECTION_MIN_WIDTH,
   SECTION_PADDING,
   SECTION_TOP_INSET,
@@ -341,10 +347,15 @@ export function computeSectionExpandItems({ section, model, existingNodes = {}, 
 }
 
 /**
- * 根据拖拽边角手柄与世界坐标位移计算 Section 缩放后的矩形；
- * 受最小尺寸与 `minBounds`（子画板包围盒）约束，避免裁切或遮挡组内画板。
+ * 通用 8 向（n/s/e/w 四边 + nw/ne/sw/se 四角）矩形缩放计算：
+ * 支持最小/最大尺寸约束、`minBounds` 内容最小包围盒保护以及可选网格吸附。
  */
-export function resizeSectionRect(origin, handle, delta, minBounds = null, { grid = 4, snap = true } = {}) {
+export function resizeRect(
+  origin,
+  handle,
+  delta,
+  { minW = 24, minH = 24, maxW = Infinity, maxH = Infinity, minBounds = null, grid = 4, snap = true } = {},
+) {
   const align = value => (snap ? Math.round(value / grid) * grid : Math.round(value));
   const dx = align(delta.x);
   const dy = align(delta.y);
@@ -369,16 +380,66 @@ export function resizeSectionRect(origin, handle, delta, minBounds = null, { gri
     if (handle.includes('s')) bottom = Math.max(bottom, minBottom);
   }
 
-  if (right - left < SECTION_MIN_WIDTH) {
-    if (handle.includes('w')) left = right - SECTION_MIN_WIDTH;
-    else right = left + SECTION_MIN_WIDTH;
+  if (right - left < minW) {
+    if (handle.includes('w')) left = right - minW;
+    else right = left + minW;
+  } else if (right - left > maxW) {
+    if (handle.includes('w')) left = right - maxW;
+    else right = left + maxW;
   }
-  if (bottom - top < SECTION_MIN_HEIGHT) {
-    if (handle.includes('n')) top = bottom - SECTION_MIN_HEIGHT;
-    else bottom = top + SECTION_MIN_HEIGHT;
+
+  if (bottom - top < minH) {
+    if (handle.includes('n')) top = bottom - minH;
+    else bottom = top + minH;
+  } else if (bottom - top > maxH) {
+    if (handle.includes('n')) top = bottom - maxH;
+    else bottom = top + maxH;
   }
 
   return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/**
+ * 根据拖拽边角手柄与世界坐标位移计算 Section 缩放后的矩形；
+ * 受最小尺寸与 `minBounds`（子画板包围盒）约束，避免裁切或遮挡组内画板。
+ */
+export function resizeSectionRect(origin, handle, delta, minBounds = null, { grid = 4, snap = true } = {}) {
+  return resizeRect(origin, handle, delta, {
+    minW: SECTION_MIN_WIDTH,
+    minH: SECTION_MIN_HEIGHT,
+    minBounds,
+    grid,
+    snap,
+  });
+}
+
+/**
+ * 检测自由框选绘制 Section 时应自动纳入该分组的画板：
+ * 画板中心点落入矩形内，或画板主体（≥ 50% 面积）与矩形重叠即纳组。
+ */
+export function boardsCapturedBySectionRect(boards, sectionRect) {
+  if (!Array.isArray(boards) || !sectionRect || !(sectionRect.w > 0) || !(sectionRect.h > 0)) return [];
+  const left = sectionRect.x;
+  const top = sectionRect.y;
+  const right = sectionRect.x + sectionRect.w;
+  const bottom = sectionRect.y + sectionRect.h;
+  const captured = [];
+  for (const board of boards) {
+    if (!board?.id || !finite(board.x) || !finite(board.y) || !finite(board.w) || !finite(board.h)) continue;
+    if (board.w <= 0 || board.h <= 0) continue;
+    const cx = board.x + board.w / 2;
+    const cy = board.y + board.h / 2;
+    if (cx >= left && cx <= right && cy >= top && cy <= bottom) {
+      captured.push(board);
+      continue;
+    }
+    const ix = Math.max(0, Math.min(right, board.x + board.w) - Math.max(left, board.x));
+    const iy = Math.max(0, Math.min(bottom, board.y + board.h) - Math.max(top, board.y));
+    if ((ix * iy) / (board.w * board.h) >= 0.5) {
+      captured.push(board);
+    }
+  }
+  return captured;
 }
 
 /**

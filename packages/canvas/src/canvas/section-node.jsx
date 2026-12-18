@@ -1,9 +1,8 @@
 import React, { memo } from 'react';
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-
-const borderSides = ['top', 'right', 'bottom', 'left'];
-const cornerHandles = ['nw', 'ne', 'sw', 'se'];
+import { ResizeHandles } from './resize-handles';
+import { SECTION_DEFAULT_RADIUS } from './section-model.mjs';
 
 function showTruncatedSectionTitle(event) {
   const button = event.currentTarget;
@@ -14,10 +13,9 @@ function showTruncatedSectionTitle(event) {
 
 /**
  * Figma 风格画布 Section（分组）容器节点：
- * - 带圆角边框与极浅半透明底色；空分组渲染为弱虚线框并支持直接点选/拖动。
+ * - 带圆角边框（默认 24px，可自定义）与极浅半透明底色；空分组渲染为弱虚线框并支持直接点选/拖动。
  * - 左上角外置胶囊标题，不同缩放比例下反向缩放保持清晰可读；右侧提供与画板一致的信息图标入口。
- * - 非空容器内部 `pointer-events: none`，不拦截画布空白框选；边框与标题胶囊可点选/拖动整组。
- * - 选中时展示四角缩放手柄。
+ * - 整组拖动由顶部标题胶囊及空 Section 内部空白区承载；四边与四角统一用于 8 向自由缩放。
  */
 export const SectionNode = memo(function SectionNode({
   id,
@@ -32,6 +30,7 @@ export const SectionNode = memo(function SectionNode({
   const frame = section.frame ?? { x: section.x ?? 0, y: section.y ?? 0, w: section.w ?? 480, h: section.h ?? 360, empty: true };
   const empty = Boolean(frame.empty);
   const title = section.title || id;
+  const radius = Number.isFinite(section.radius) ? section.radius : SECTION_DEFAULT_RADIUS;
 
   return (
     <section
@@ -43,7 +42,7 @@ export const SectionNode = memo(function SectionNode({
       data-section-moving={moving || undefined}
       data-section-drop-target={section.dropTarget || undefined}
       aria-label={`分组 ${title}`}
-      style={{ width: frame.w, height: frame.h }}
+      style={{ width: frame.w, height: frame.h, '--section-radius': `${radius}px` }}
     >
       <div className="section-heading">
         <div className="section-title-capsule" data-selected={selected || undefined}>
@@ -97,34 +96,17 @@ export const SectionNode = memo(function SectionNode({
       />
 
       {canMove && (
-        <div className="section-move-border" aria-hidden="true">
-          {borderSides.map(side => (
-            <i
-              key={side}
-              data-section-move-handle={side}
-              onClick={event => {
-                event.stopPropagation();
-                onSelect?.(id, true, { shiftKey: false });
-              }}
-            />
-          ))}
-        </div>
-      )}
-
-      {selected && canMove && (
-        <div className="section-resize-handles" aria-hidden="true">
-          {cornerHandles.map(handle => (
-            <button
-              key={handle}
-              type="button"
-              tabIndex={-1}
-              className={`section-resize-handle section-resize-handle--${handle} nodrag`}
-              data-section-resize-handle={handle}
-              data-section-id={id}
-              aria-label={`调整分组大小 ${handle}`}
-            />
-          ))}
-        </div>
+        <ResizeHandles
+          targetType="section"
+          targetId={id}
+          showCorners={selected}
+          className="section-resize-handles"
+          ariaLabelPrefix="调整分组大小"
+          onHandleClick={event => {
+            event.stopPropagation();
+            onSelect?.(id, true, { shiftKey: false });
+          }}
+        />
       )}
     </section>
   );

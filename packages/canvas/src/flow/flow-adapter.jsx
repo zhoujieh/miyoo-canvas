@@ -14,6 +14,7 @@ import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { linkEmphasisState } from './use-flow-links';
 import { FreeElementNode } from '../canvas/free-element-node';
+import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
 export const minimumZoom = 0.09;
@@ -170,7 +171,16 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} />
     <span className="ui-board-selection" aria-hidden="true" />
-    {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
+    {singlePressed && canMoveBoards && mode === 'preview' && board.device?.isCustomSize ? (
+      <ResizeHandles
+        targetType="board"
+        targetId={id}
+        showCorners
+        className="board-resize-handles"
+        ariaLabelPrefix="调整画板大小"
+        onHandleClick={event => event.stopPropagation()}
+      />
+    ) : pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
     </div>}
   </section>;

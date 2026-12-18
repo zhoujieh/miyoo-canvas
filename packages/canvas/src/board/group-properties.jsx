@@ -2,7 +2,8 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Button, HStack, Selector, Text, VStack } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { Field } from '../ui';
-import { InspectorSection } from '../inspector/canvas-inspector-controls';
+import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
+import { SECTION_DEFAULT_RADIUS, SECTION_MAX_RADIUS, SECTION_MIN_RADIUS } from '../canvas/section-model.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { writeMessage } from '../canvas/canvas-data';
@@ -27,9 +28,11 @@ export function GroupProperties({
   const [expanded, setExpanded] = usePanelState('miyoo-group-property-groups', ['基本']);
   const item = (data.canvas?.groups ?? []).find(group => group?.id === id);
   const [draftTitle, setDraftTitle] = useState(null);
+  const [draftRadius, setDraftRadius] = useState(null);
   const [error, setError] = useState('');
   const rootRef = useRef(null);
   const titleId = useId();
+  const radiusId = useId();
   const lastFocusRef = useRef(0);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
@@ -38,6 +41,7 @@ export function GroupProperties({
 
   useEffect(() => {
     setDraftTitle(null);
+    setDraftRadius(null);
     setError('');
   }, [id, data.etags?.canvas]);
 
@@ -65,19 +69,86 @@ export function GroupProperties({
 
   const savedTitle = item.title ?? '';
   const titleValue = draftTitle ?? savedTitle;
-  const dirty = draftTitle !== null && draftTitle !== savedTitle;
+  const savedRadius = Number.isFinite(item.radius) ? String(item.radius) : '';
+  const radiusValue = draftRadius ?? savedRadius;
+  const dirty = (draftTitle !== null && draftTitle !== savedTitle)
+    || (draftRadius !== null && draftRadius !== savedRadius);
 
-  async function submitTitle(event) {
-    event?.preventDefault();
-    if (!dirty || history.pending) return;
-    const trimmed = titleValue.trim();
-    const result = await history.updateGroup(id, { title: trimmed || null });
+  function parseRadiusInput(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return { ok: true, value: null };
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < SECTION_MIN_RADIUS || parsed > SECTION_MAX_RADIUS) {
+      return { ok: false, message: `圆角必须是 ${SECTION_MIN_RADIUS} 到 ${SECTION_MAX_RADIUS} 的数字。` };
+    }
+    return { ok: true, value: Math.round(parsed) };
+  }
+
+  async function commitRadius(raw) {
+    if (history.pending) return;
+    const parsed = parseRadiusInput(raw);
+    if (!parsed.ok) {
+      setError(parsed.message);
+      return;
+    }
+    const currentValue = Number.isFinite(item.radius) ? item.radius : null;
+    if (parsed.value === currentValue) {
+      setDraftRadius(null);
+      setError('');
+      return;
+    }
+    const result = await history.updateGroup(id, { radius: parsed.value });
     if (result?.ok) {
-      setDraftTitle(null);
+      setDraftRadius(null);
       setError('');
     } else if (result) {
       setError(result.diagnostics?.find(d => d.level === 'error')?.message ?? writeMessage(result));
     }
+  }
+
+  async function submitForm(event) {
+    event?.preventDefault();
+    if (!dirty || history.pending) return;
+    const changes = {};
+    if (draftTitle !== null && draftTitle !== savedTitle) {
+      const trimmed = titleValue.trim();
+      changes.title = trimmed || null;
+    }
+    if (draftRadius !== null && draftRadius !== savedRadius) {
+      const parsed = parseRadiusInput(radiusValue);
+      if (!parsed.ok) {
+        setError(parsed.message);
+        return;
+      }
+      changes.radius = parsed.value;
+    }
+    if (!Object.keys(changes).length) return;
+    const result = await history.updateGroup(id, changes);
+    if (result?.ok) {
+      setDraftTitle(null);
+      setDraftRadius(null);
+      setError('');
+    } else if (result) {
+      setError(result.diagnostics?.find(d => d.level === 'error')?.message ?? writeMessage(result));
+    }
+  }
+
+  function handleRadiusKeyDown(event) {
+    if (history.pending || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const typed = Number(event.currentTarget.value);
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
+      ? typed
+      : (Number.isFinite(item.radius) ? item.radius : SECTION_DEFAULT_RADIUS);
+    const next = stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, {
+      shift: event.shiftKey,
+      min: SECTION_MIN_RADIUS,
+      max: SECTION_MAX_RADIUS,
+    });
+    setError('');
+    setDraftRadius(String(next));
+    void commitRadius(String(next));
   }
 
   async function changeKind(nextKind) {
@@ -109,13 +180,14 @@ export function GroupProperties({
     <div ref={rootRef} className="inspector-fields ui-board-properties" data-group-properties={id}>
       <VStack gap={0}>
         <form
-          onSubmit={submitTitle}
+          onSubmit={submitForm}
           onKeyDown={event => {
             if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) {
               event.preventDefault();
             } else if (event.key === 'Escape' && dirty) {
               event.stopPropagation();
               setDraftTitle(null);
+              setDraftRadius(null);
               setError('');
             }
           }}
@@ -156,13 +228,36 @@ export function GroupProperties({
                 />
               </Field>
             </div>
+            <div className="ui-panel-grid-span-2">
+              <Field
+                id={radiusId}
+                icon={<span aria-hidden="true">R</span>}
+                unit="px"
+                aria-label="分组圆角"
+                inputMode="decimal"
+                placeholder={String(SECTION_DEFAULT_RADIUS)}
+                value={radiusValue}
+                readOnly={history.pending}
+                onChange={event => {
+                  setError('');
+                  const next = event.target.value;
+                  setDraftRadius(next === savedRadius ? null : next);
+                }}
+                onKeyDown={handleRadiusKeyDown}
+                onBlur={() => {
+                  if (draftRadius !== null && draftRadius !== savedRadius) {
+                    void commitRadius(draftRadius);
+                  }
+                }}
+              />
+            </div>
             {error && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{error}</Text>}
             {dirty && (
               <HStack gap={1} className="ui-panel-grid-span-2">
                 <ShortcutTooltip label="保存" shortcut={['⏎']}>
                   <Button size="sm" type="submit" variant="primary" isDisabled={history.pending}>保存</Button>
                 </ShortcutTooltip>
-                <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setDraftTitle(null); setError(''); }}>取消</Button>
+                <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setDraftTitle(null); setDraftRadius(null); setError(''); }}>取消</Button>
               </HStack>
             )}
           </InspectorSection>

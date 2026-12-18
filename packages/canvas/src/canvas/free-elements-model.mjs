@@ -199,18 +199,36 @@ export function resizeTextWidth(origin, handle, pixelDelta, zoom, {
 } = {}) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const dx = (pixelDelta?.x ?? 0) / safeZoom;
+  const dy = (pixelDelta?.y ?? 0) / safeZoom;
   const startW = Number.isFinite(origin?.w) ? origin.w : minW;
-  const delta = handle.includes('w') ? -dx : handle.includes('e') ? dx : 0;
-  const w = Math.max(minW, Math.round(startW + delta));
+  const startH = Number.isFinite(origin?.h) ? origin.h : minH;
+  const hasHorizontal = handle.includes('w') || handle.includes('e');
+  const hasVerticalOnly = !hasHorizontal && (handle.includes('n') || handle.includes('s'));
+  const deltaW = handle.includes('w') ? -dx : handle.includes('e') ? dx : 0;
+  const w = Math.max(minW, Math.round(startW + deltaW));
   const right = origin.x + startW;
-  const measured = typeof measureHeight === 'function' ? measureHeight(w) : origin.h;
+  const measured = typeof measureHeight === 'function' ? measureHeight(w) : startH;
+  const autoH = computeAutoTextHeight(measured, { minH });
+  if (hasVerticalOnly) {
+    const deltaH = handle.includes('n') ? -dy : dy;
+    const h = Math.max(autoH, Math.round(startH + deltaH));
+    const bottom = origin.y + startH;
+    return {
+      x: Math.round(origin.x),
+      y: Math.round(handle.includes('n') ? bottom - h : origin.y),
+      w,
+      maxW: w,
+      fixedWidth: true,
+      h,
+    };
+  }
   return {
     x: Math.round(handle.includes('w') ? right - w : origin.x),
     y: Math.round(origin.y),
     w,
     maxW: w,
     fixedWidth: true,
-    h: computeAutoTextHeight(measured, { minH }),
+    h: autoH,
   };
 }
 
@@ -459,7 +477,14 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       boards: scene.boards.map(board => {
         const batchPos = preview.positionsById?.[board.id];
         if (batchPos) return { ...board, ...batchPos };
-        if (board.id === preview.id) return { ...board, ...preview.position };
+        if (board.id === preview.id) {
+          const nextW = Number.isFinite(preview.position?.w) ? preview.position.w : board.w;
+          const nextH = Number.isFinite(preview.position?.h) ? preview.position.h : board.h;
+          const nextDevice = board.device && (nextW !== board.w || nextH !== board.h)
+            ? { ...board.device, w: nextW, h: nextH }
+            : board.device;
+          return { ...board, ...preview.position, device: nextDevice };
+        }
         return board;
       }),
     }),

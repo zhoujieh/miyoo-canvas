@@ -6,6 +6,7 @@ export {
   devicePresets,
   deviceSelectorCategory,
   isCustomDevice,
+  isCustomDeviceBoard,
   listedPresetsForCategory,
   resolveBoardSize,
 } from '@miyoo/schema/layout';

@@ -13,6 +13,7 @@ import { useFlowLinks } from '../flow/use-flow-links';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
 import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
+import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
 import { FreeTextToolbar } from './free-text-toolbar';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
@@ -22,15 +23,7 @@ import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.
 import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera } from '../ui/motion';
-
-import {
-  boardsInMarquee,
-  marqueeRect,
-  mergeMarqueeSelection,
-  normalizeSelection,
-  screenRectToWorld,
-  snapGroupDrag,
-} from './board-selection.mjs';
+import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, snapGroupDrag } from './board-selection.mjs';
 import { canvasDensity } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
@@ -361,6 +354,9 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const sections = useSections({ active, data, model, scene, mode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onChooseScene, onStopCamera: stopCamera });
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
+  const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
+  const boardResizeRef = useRef(boardResize);
+  boardResizeRef.current = boardResize;
   const follow = useCallback((id, animate) => {
     stopCamera();
     select(id, false);
@@ -487,7 +483,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         event.preventDefault();
         return;
       }
-      if (sectionsRef.current?.handleKeyDown(event)) return;
+      if (sectionsRef.current?.handleKeyDown(event) || boardResizeRef.current?.handleKeyDown(event)) return;
       if (event.key === 'Escape' && boardGesture.current) {
         stopBoardDrag();
         event.preventDefault();
@@ -753,6 +749,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     suppressBoardClick.current = false;
     const space = area.current.hasAttribute('data-space-pan');
     if (free.handlePointerDown(event, space)) return;
+    if (boardResize.handlePointerDown(event, space)) return;
     if (sections.handlePointerDown(event, space)) return;
     const handle = event.target.closest('[data-board-move-handle]');
     if (handle && !space) { startBoardDrag(event, handle); return; }
@@ -851,7 +848,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
-        free.moveElementGesture(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
+        free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
           if (event.target.closest?.('.board-hit-target') && !event.buttons &&
               event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
@@ -860,9 +857,9 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         }
       }}
       onPointerLeave={() => { if (mode === 'comment') setPointer(null); }}
-      onPointerUp={event => { void free.endElementGesture(event); void sections.handlePointerUp(event); void dropBoard(event); guides.end(event); endPan(event); }}
+      onPointerUp={event => { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event); void dropBoard(event); guides.end(event); endPan(event); }}
       onPointerCancel={event => {
-        free.stopElementGesture(); sections.stopGesture();
+        free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture();
         if (boardGesture.current?.id === event.pointerId) stopBoardDrag();
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}
@@ -881,12 +878,12 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (event.target === area.current) {
           const board = boardGesture.current;
           // 鼠标仍按着时捕获被意外释放：重新捕获继续手势。
-          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId) || sections.isRecapturable(event.pointerId))) {
+          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
           // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按抬起点落位，随后的 pointerup 即被忽略。
-          if (event.buttons === 0) { void free.endElementGesture(event); void sections.handlePointerUp(event); void dropBoard(event); } else { free.stopElementGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
+          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event); void dropBoard(event); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }

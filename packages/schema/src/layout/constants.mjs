@@ -12,13 +12,20 @@ export const STANDARD_COL_GAP = 160;
 export const STANDARD_ROW_GAP = 120;
 export const DEFAULT_FLOW_GAP = 188;
 
-export const SECTION_PADDING = 48;
+export const SECTION_PADDING = 100;
 export const SECTION_BOARD_HEADING = BOARD_HEADING_HEIGHT;
 export const SECTION_TOP_INSET = SECTION_PADDING + SECTION_BOARD_HEADING;
 export const SECTION_DEFAULT_WIDTH = 480;
 export const SECTION_DEFAULT_HEIGHT = 360;
 export const SECTION_MIN_WIDTH = 320;
 export const SECTION_MIN_HEIGHT = 240;
+export const SECTION_DEFAULT_RADIUS = 24;
+export const SECTION_MIN_RADIUS = 0;
+export const SECTION_MAX_RADIUS = 64;
+
+export const CUSTOM_BOARD_MIN_WIDTH = 120;
+export const CUSTOM_BOARD_MIN_HEIGHT = 120;
+export const CUSTOM_BOARD_MAX_SIZE = 4096;
 
 /**
  * 计算单块画板含上方标题带与可选外扩间距后的外接矩形。

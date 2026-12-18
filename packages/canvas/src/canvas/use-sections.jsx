@@ -177,6 +177,9 @@ export function useSections({
       stateRef.current.onStopCamera?.();
       drag.dragging = true;
       drag.zoom = stateRef.current.camera.current?.zoom || 1;
+      if (drag.kind === 'resize' && !stateRef.current.selectedList?.includes(drag.section.id)) {
+        stateRef.current.onSelect?.(drag.section.id, true, { shiftKey: false });
+      }
       try { drag.viewport?.setPointerCapture?.(drag.pointerId); } catch { /* 忽略 */ }
       if (stateRef.current.suppressBoardClick) stateRef.current.suppressBoardClick.current = true;
     }

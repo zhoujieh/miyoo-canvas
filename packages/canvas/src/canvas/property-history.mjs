@@ -327,6 +327,8 @@ export async function executePropertyCommit({
   base = {},
   order,
   avoidanceOptions,
+  nodePositionPatch = null,
+  skipAvoidance = false,
 }) {
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
@@ -363,15 +365,24 @@ export async function executePropertyCommit({
     ? Object.fromEntries(Object.keys(changes).map(key => [key, savedTarget?.[key] ?? null]))
     : null;
 
-  const avoidance = computeLayoutAvoidance({
-    beforeCanvas,
-    afterCanvas: result.data,
-    layout: beforeLayout,
-    devices: data.devices,
-    options: avoidanceOptions,
-  });
+  const avoidance = skipAvoidance
+    ? { before: {}, after: {} }
+    : computeLayoutAvoidance({
+        beforeCanvas,
+        afterCanvas: result.data,
+        layout: beforeLayout,
+        devices: data.devices,
+        options: avoidanceOptions,
+      });
 
-  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
+  const baseBeforeNodes = { ...avoidance.before };
+  const baseAfterNodes = { ...avoidance.after };
+  if (nodePositionPatch?.id && nodePositionPatch.after) {
+    baseBeforeNodes[nodePositionPatch.id] = nodePositionPatch.before ?? null;
+    baseAfterNodes[nodePositionPatch.id] = nodePositionPatch.after;
+  }
+
+  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: baseAfterNodes, beforeNodes: baseBeforeNodes, devices: data.devices });
   const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。');
 
   const changed = Boolean(

@@ -197,4 +197,20 @@ test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢�
   assert.equal(invalidAdd.status, 422);
   const invalidUpdate = await patch({ op: 'updateGroup', id: 'sec-free', changes: { kind: 'unknown' } });
   assert.equal(invalidUpdate.status, 422);
+
+  // 圆角 radius 支持 0..64 持久化与 null 清空，非法值返回 422
+  res = await patch({ op: 'updateGroup', id: 'sec-free', changes: { radius: 36 } });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups[0].radius, 36);
+
+  res = await patch({ op: 'updateGroup', id: 'sec-free', changes: { radius: null } });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups[0].radius, undefined);
+
+  const negRadius = await patch({ op: 'updateGroup', id: 'sec-free', changes: { radius: -1 } });
+  assert.equal(negRadius.status, 422);
+  const bigRadius = await patch({ op: 'updateGroup', id: 'sec-free', changes: { radius: 65 } });
+  assert.equal(bigRadius.status, 422);
 });

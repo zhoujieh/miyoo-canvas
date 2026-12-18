@@ -132,9 +132,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     }
   }
 
-  function save(target, changes, base) {
+  function save(target, changes, base, options = {}) {
     return runCommit(() => executePropertyCommit({
-      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(),
+      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), ...options,
     }));
   }
 

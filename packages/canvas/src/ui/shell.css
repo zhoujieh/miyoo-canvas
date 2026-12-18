@@ -1023,14 +1023,14 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   box-shadow: none;
 }
 
-/* Section 分组容器外形（圆角/阴影归 ui/）。 */
+/* Section 分组容器外形与 8 向缩放角标圆角（圆角/阴影归 ui/）。 */
 .section-surface {
-  border-radius: var(--rounded-lg);
+  border-radius: var(--section-radius, 24px);
 }
 .section-title-capsule {
   border-radius: var(--rounded-md);
   box-shadow: var(--elevation-floating);
 }
-.section-resize-handle {
+.canvas-resize-corner {
   border-radius: var(--rounded-sm);
 }

@@ -121,6 +121,11 @@ export function isCustomDevice(device) {
   return Boolean(device && typeof device === 'object' && !device.category && !device.kind);
 }
 
+export function isCustomDeviceBoard(scene, defaults = null) {
+  const rawDevice = scene?.device !== undefined ? scene.device : defaults?.device;
+  return isCustomDevice(rawDevice);
+}
+
 export function deviceSelectorCategory(device, customDevices = {}, hasDraftSize = false) {
   if (hasDraftSize || isCustomDevice(device)) return 'custom';
   return categoryForDevice(device, customDevices);
@@ -165,6 +170,7 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   }
   const presetId = typeof scene?.device === 'string' ? scene.device
     : (typeof defaults?.device === 'string' && !scene?.device ? defaults.device : null);
+  const isCustomSize = isCustomDeviceBoard(scene, defaults);
   const size = resolve(scene?.device) ?? resolve(defaults?.device) ?? devicePresets.phone;
   const kind = size.kind ?? 'none';
   const category = categoryForDevice(size, devices);
@@ -205,6 +211,7 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   return {
     w, h, kind, category, orientation, defaultOrientation, isPc,
     presetId,
+    isCustomSize,
     label: size.label ?? presetId ?? `${w} × ${h}`,
     radius: explicitRadius ?? (Math.min(w, h) * radiusRatio[kind]),
     top: top * vertical, bottom: bottom * vertical,

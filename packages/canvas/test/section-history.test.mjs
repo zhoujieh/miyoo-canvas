@@ -9,7 +9,8 @@ import {
   mergeSectionAutoExpand,
   planSectionRestore,
 } from '../src/canvas/section-history.mjs';
-import { executePropertyRestore } from '../src/canvas/property-history.mjs';
+import { SECTION_PADDING, SECTION_TOP_INSET } from '../src/canvas/section-model.mjs';
+import { executePropertyCommit, executePropertyRestore } from '../src/canvas/property-history.mjs';
 import { createSceneModel } from '../src/workspace/scene-model.mjs';
 import { applyGroupOp, GROUP_OPS } from '../../server/src/edits-groups.mjs';
 
@@ -213,14 +214,14 @@ test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，up
   const reparent = await executeReparentScenes({
     data: harness.state.data,
     patchDocument: harness.patchDocument,
-    moves: [{ id: 'b1', parent: 's2', world: { x: 900, y: 120 } }],
+    moves: [{ id: 'b1', parent: 's2', world: { x: 900, y: SECTION_TOP_INSET } }],
     getLayoutEtag: () => harness.state.data.etags.layout,
     order: 4,
   });
   assert.equal(reparent.ok, true);
   assert.equal(harness.state.data.canvas.scenes[0].parent, 's2');
-  assert.equal(harness.state.data.layout.nodes.s2.w, 548); // 900+200+48 - 600
-  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 300, y: 120 });
+  assert.equal(harness.state.data.layout.nodes.s2.w, 900 + 200 + SECTION_PADDING - 600);
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 300, y: SECTION_TOP_INSET });
 
   const undoReparent = await executePropertyRestore({ entry: reparent.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
   assert.equal(undoReparent.ok, true);
@@ -246,11 +247,100 @@ test('mergeSectionAutoExpand 在画板尺寸增大后自动外扩显式 Section'
     groups: [{ id: 's1', title: 'S1' }],
     scenes: [{ id: 'b1', parent: 's1', device: { w: 800, h: 600 } }],
   };
-  const beforeLayout = { nodes: { s1: { x: 0, y: 0, w: 500, h: 500 }, b1: { x: 48, y: 92 } } };
+  const beforeLayout = { nodes: { s1: { x: 0, y: 0, w: 500, h: 500 }, b1: { x: SECTION_PADDING, y: SECTION_TOP_INSET } } };
   const merged = mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes: {}, beforeNodes: {} });
-  assert.equal(merged.after.s1.w, 800 + 48 * 2);
-  assert.equal(merged.after.s1.h, 600 + 92 + 48);
+  assert.equal(merged.after.s1.w, 800 + SECTION_PADDING * 2);
+  assert.equal(merged.after.s1.h, 600 + SECTION_TOP_INSET + SECTION_PADDING);
   assert.deepEqual(merged.before.s1, { x: 0, y: 0, w: 500, h: 500 });
+});
+
+test('updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重做', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      groups: [{ id: 'sec-r', title: '圆角组' }],
+      scenes: [],
+    },
+    { schema: 'miyoo/0', nodes: { 'sec-r': { x: 0, y: 0, w: 480, h: 360 } } },
+  );
+  const setRadius = await executeUpdateGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-r',
+    changes: { radius: 40 },
+    order: 20,
+  });
+  assert.equal(setRadius.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, 40);
+
+  const undo = await executePropertyRestore({ entry: setRadius.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, undefined);
+
+  const redo = await executePropertyRestore({ entry: setRadius.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.equal(harness.state.data.canvas.groups[0].radius, 40);
+});
+
+test('自定义尺寸画板 8 向缩放通过 executePropertyCommit 原子持久化宽高与位置并支持一步撤销/重做', async () => {
+  let etagSeq = 1;
+  const state = {
+    data: {
+      canvas: {
+        schema: 'miyoo/0',
+        groups: [],
+        scenes: [{ id: 'cb1', title: '自定义板', source: { kind: 'placeholder' }, device: { w: 400, h: 300 } }],
+      },
+      layout: { schema: 'miyoo/0', nodes: { cb1: { x: 200, y: 150 } } },
+      devices: {},
+      etags: { canvas: 'c1', layout: 'l1' },
+    },
+  };
+  const patchDocument = async (name, body) => {
+    if (name === 'canvas' && body.scene === 'cb1') {
+      const next = structuredClone(state.data.canvas);
+      const scene = next.scenes[0];
+      if (body.changes.device) scene.device = { ...scene.device, ...body.changes.device };
+      state.data.canvas = next;
+      state.data.etags.canvas = `c${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.canvas };
+    }
+    if (name === 'layout') {
+      const next = structuredClone(state.data.layout);
+      for (const [id, val] of Object.entries(body.nodes)) {
+        if (val === null) delete next.nodes[id];
+        else next.nodes[id] = { ...next.nodes[id], ...val };
+      }
+      state.data.layout = next;
+      state.data.etags.layout = `l${++etagSeq}`;
+      return { ok: true, data: next, etag: state.data.etags.layout };
+    }
+    throw new Error('unexpected patch');
+  };
+
+  const commit = await executePropertyCommit({
+    data: state.data,
+    patchDocument,
+    target: { scene: 'cb1' },
+    changes: { device: { w: 480, h: 360 } },
+    base: { item: state.data.canvas.scenes[0], etag: state.data.etags.canvas },
+    order: 30,
+    nodePositionPatch: { id: 'cb1', before: { x: 200, y: 150 }, after: { x: 120, y: 90 } },
+    skipAvoidance: true,
+  });
+  assert.equal(commit.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 480, h: 360 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 120, y: 90 });
+
+  const undo = await executePropertyRestore({ entry: commit.entry, data: state.data, patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 400, h: 300 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 200, y: 150 });
+
+  const redo = await executePropertyRestore({ entry: commit.entry, data: state.data, patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.deepEqual(state.data.canvas.scenes[0].device, { w: 480, h: 360 });
+  assert.deepEqual(state.data.layout.nodes.cb1, { x: 120, y: 90 });
 });
 
 test('解散分组或将画板拖出分组转为未分组时（即使存在位于下方的新增分组）世界坐标严格原地不动', async () => {

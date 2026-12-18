@@ -507,9 +507,9 @@ export function useFreeElements({
     let autoWidthUntouched = false;
     if (g.kind === 'resize') {
       const next = resizeGeometry(g, delta);
-      // 自动宽文本的新宽度等于当前渲染宽度（如点住手柄原地抬起）视为未变化，不落盘固定宽、不进撤销栈。
-      autoWidthUntouched = isUntouchedAutoWidth(g.element, next.w);
-      // 拖动宽度后即落盘固定宽度 w。
+      // 自动宽文本的新宽度与高度/纵坐标均等于当前渲染值（如点住手柄原地抬起）视为未变化，不落盘固定宽、不进撤销栈。
+      autoWidthUntouched = isUntouchedAutoWidth(g.element, next.w) && next.h === beforeRect.h && next.y === beforeRect.y;
+      // 拖动宽度或高度后即落盘固定尺寸。
       afterRect = { x: next.x, y: next.y, w: next.w, h: next.h };
     } else {
       const snap = !event.altKey;

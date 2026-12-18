@@ -1,7 +1,9 @@
-const GROUP_FIELDS = ['id', 'title', 'kind'];
-const GROUP_PATCH_FIELDS = ['title', 'kind'];
+const GROUP_FIELDS = ['id', 'title', 'kind', 'radius'];
+const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius'];
 const GROUP_KINDS = new Set(['flow', 'state', 'free']);
 const MAX_TITLE_LENGTH = 200;
+const MIN_GROUP_RADIUS = 0;
+const MAX_GROUP_RADIUS = 64;
 
 export const GROUP_OPS = new Set([
   'addGroup',
@@ -21,6 +23,12 @@ function validateGroupTitle(title, at, reject) {
 function validateGroupKind(kind, at, reject) {
   if (kind !== null && (typeof kind !== 'string' || !GROUP_KINDS.has(kind))) {
     reject(422, 'STRUCTURE_INVALID', at, '分组类型必须是 flow、state 或 free');
+  }
+}
+
+function validateGroupRadius(radius, at, reject) {
+  if (radius !== null && (typeof radius !== 'number' || !Number.isFinite(radius) || radius < MIN_GROUP_RADIUS || radius > MAX_GROUP_RADIUS)) {
+    reject(422, 'STRUCTURE_INVALID', at, `分组圆角必须是 ${MIN_GROUP_RADIUS} 到 ${MAX_GROUP_RADIUS} 的数字`);
   }
 }
 
@@ -73,6 +81,9 @@ function applyAddGroup(data, body, helpers) {
   if (Object.hasOwn(body.group, 'kind') && body.group.kind !== undefined) {
     validateGroupKind(body.group.kind, `${groupAt}/kind`, reject);
   }
+  if (Object.hasOwn(body.group, 'radius') && body.group.radius !== undefined) {
+    validateGroupRadius(body.group.radius, `${groupAt}/radius`, reject);
+  }
   if (Object.hasOwn(body, 'index') && (!Number.isInteger(body.index) || body.index < 0)) {
     reject(422, 'PATCH_INVALID', '/canvas.json/index', '分组插入位置必须是非负整数');
   }
@@ -101,7 +112,7 @@ function applyAddGroup(data, body, helpers) {
   }
 
   const created = structuredClone(body.group);
-  for (const key of ['title', 'kind']) {
+  for (const key of ['title', 'kind', 'radius']) {
     if (created[key] === null) delete created[key];
   }
   data.groups ??= [];
@@ -128,6 +139,7 @@ function applyUpdateGroup(data, body, helpers) {
   requireObject(body.changes, GROUP_PATCH_FIELDS, at, true);
   if (Object.hasOwn(body.changes, 'title')) validateGroupTitle(body.changes.title, `${at}/title`, reject);
   if (Object.hasOwn(body.changes, 'kind')) validateGroupKind(body.changes.kind, `${at}/kind`, reject);
+  if (Object.hasOwn(body.changes, 'radius')) validateGroupRadius(body.changes.radius, `${at}/radius`, reject);
   assignFields(target, body.changes);
 }
 
