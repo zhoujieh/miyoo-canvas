@@ -239,6 +239,19 @@ export function BoardArrivalLayer({ width, height, linkId, start, end, children 
     width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
 }
 
+// This hidden 0x0 SVG hosts the native liquid glass refraction filter defs for the right toolbar hover pilot.
+export function LiquidGlassDefs() {
+  return <svg className="ui-liquid-glass-defs" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+      <filter id="miyoo-liquid-glass" x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2.4" result="softNoise" />
+        <feDisplacementMap in="SourceGraphic" in2="softNoise" scale="3.2" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>;
+}
+
 function AntigravityBrandArtwork() {
   const uid = useId().replace(/:/g, '');
   const id = index => `${uid}-antigravity-${index}`;

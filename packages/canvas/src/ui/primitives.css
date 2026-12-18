@@ -224,6 +224,29 @@ button.ui-section-header { cursor: pointer; }
   min-inline-size: var(--workspace-toolbar-width);
   inline-size: max-content;
   overflow: visible;
+  transition: background-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    -webkit-backdrop-filter var(--motion-base) var(--ease-out),
+    backdrop-filter var(--motion-base) var(--ease-out);
+}
+@media (hover: hover) {
+  /* 右侧工具栏 hover 液态玻璃试点：高饱和通透毛玻璃 + 多层镜面高光描边；Chromium 叠加原生轻度折射滤镜，Safari 自动优雅降级。 */
+  .workspace .canvas-controls .ui-tool-capsule:hover {
+    background-color: var(--liquid-glass-surface);
+    -webkit-backdrop-filter: var(--liquid-glass-filter);
+    backdrop-filter: var(--liquid-glass-filter);
+    box-shadow: var(--liquid-glass-shadow);
+  }
+  @supports not (-apple-pay-button-style: inherit) {
+    .workspace .canvas-controls .ui-tool-capsule:hover {
+      backdrop-filter: var(--liquid-glass-filter-refract);
+    }
+  }
+  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"], :disabled, [aria-disabled="true"]):hover,
+  .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"], :disabled, [aria-disabled="true"]):hover {
+    background-color: var(--liquid-glass-bubble-bg);
+    box-shadow: var(--liquid-glass-bubble-shadow);
+  }
 }
 .canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; overflow: visible; }
 .canvas-controls .canvas-dock-slot {
@@ -245,7 +268,8 @@ button.ui-section-header { cursor: pointer; }
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {
   transition: background-color var(--motion-fast-duration) var(--ease-out),
-    color var(--motion-fast-duration) var(--ease-out);
+    color var(--motion-fast-duration) var(--ease-out),
+    box-shadow var(--motion-fast-duration) var(--ease-out);
 }
 .canvas-controls .ui-tool-button[aria-pressed="true"],
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
@@ -267,6 +291,7 @@ button.ui-section-header { cursor: pointer; }
   100% { transform: scale(1) rotate(0deg); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .canvas-controls .ui-tool-capsule,
   .canvas-controls .ui-tool-button,
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }

@@ -34,7 +34,7 @@ import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unifie
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
-import { PanelShell, PanelClose, ToolButton } from './ui';
+import { LiquidGlassDefs, PanelShell, PanelClose, ToolButton } from './ui';
 import { Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
@@ -738,6 +738,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       />
     </Presence>
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
+    <LiquidGlassDefs />
   </div>;
 }
 

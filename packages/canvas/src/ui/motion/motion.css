@@ -3,20 +3,40 @@
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 [data-motion-presence]:where(:not([data-motion-mini])), .desktop-panel {
-  --motion-from: translate(0);
+  --motion-from: translateZ(0);
   opacity: 1;
+  transform: translateZ(0);
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
-.desktop-panel--left { --motion-from: translateX(-8px); }
-.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
+.desktop-panel--left { --motion-from: translate3d(-8px, 0, 0); }
+.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: translateZ(0); }
 [data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
 .ui-glass[data-motion-surface] { border-radius: var(--rounded-lg); }
 .canvas-inline-stage .canvas-inline-composer,
 .canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
 [data-motion-presence="sheet"] {
-  --motion-from: translateX(8px) scale(.98);
+  --motion-from: translate3d(8px, 0, 0) scale(.98);
   transform-origin: right center;
+}
+/* 透明定位外层不施加 opacity < 1，将入/退场过渡直接落在带 backdrop-filter 的 .change-sheet-popover 合成层上，首帧即出毛玻璃。 */
+.change-sheet-popover-layer[data-motion-presence="sheet"],
+.change-sheet-popover-layer[data-motion-presence="sheet"][data-motion-exit] {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+.change-sheet-popover-layer > .change-sheet-popover {
+  --motion-from: translate3d(8px, 0, 0) scale(.98);
+  opacity: 1;
+  transform: translateZ(0);
+  transform-origin: right center;
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+.change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover {
+  opacity: 0;
+  transform: var(--motion-from);
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
 }
 [data-motion-presence="menu-above"] {
   --motion-from: translateY(6px) scale(.96);
@@ -48,7 +68,8 @@
 }
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"]), .desktop-panel:not([inert]) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer), .desktop-panel:not([inert]),
+  .change-sheet-popover-layer:not([data-motion-initial="false"]) > .change-sheet-popover {
     opacity: 0;
     transform: var(--motion-from);
   }
@@ -56,7 +77,7 @@
 
 :is([popover], dialog.ui-dialog, dialog.ui-drawer) {
   --motion-from: scale(.96);
-  --motion-to: none;
+  --motion-to: translateZ(0);
   --motion-origin: center top;
   opacity: 0;
   transform: var(--motion-from);
@@ -64,6 +85,29 @@
   /* Retain native top-layer paint during exit without retaining focus or interaction. */
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in),
     display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+/* Astryx 透明定位壳不单独施加 opacity < 1，避免隔离内层 .astryx-popover / .astryx-context-menu / [role="tooltip"] 的 backdrop-filter。 */
+[popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) {
+  opacity: 1;
+  transform: none;
+  transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+[popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
+  --motion-from: scale(.96);
+  --motion-to: translateZ(0);
+  opacity: 0;
+  transform: var(--motion-from);
+  transform-origin: var(--motion-origin, center top);
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+}
+[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
+  opacity: 1;
+  transform: var(--motion-to);
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+[popover]:has(> [role="tooltip"]) > [role="tooltip"] {
+  --motion-from: translateZ(0);
+  transition-duration: var(--motion-fast);
 }
 :is(dialog.ui-dialog, dialog.ui-drawer) {
   --motion-from: scale(.97);
@@ -127,7 +171,8 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   transition-duration: var(--motion-base);
 }
 @starting-style {
-  :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
+  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
     opacity: 0;
     transform: var(--motion-from);
   }
@@ -178,15 +223,20 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   [data-motion-presence]:where(:not([data-motion-mini])), [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel, .desktop-panel[inert],
+  .change-sheet-popover-layer > .change-sheet-popover, .change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover,
   :is([popover], dialog.ui-dialog, dialog.ui-drawer),
   :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
+  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
   [data-motion-collapse], [data-motion-collapsed] {
     --motion-from: none;
+    --motion-to: none;
     transform: none;
     transition: opacity var(--motion-fast), visibility var(--motion-fast) allow-discrete,
       display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
   }
-  .desktop-panel, .desktop-panel[inert] { transition: opacity var(--motion-fast); }
+  .desktop-panel, .desktop-panel[inert],
+  .change-sheet-popover-layer > .change-sheet-popover, .change-sheet-popover-layer[data-motion-exit] > .change-sheet-popover { transition: opacity var(--motion-fast); }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
   dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
   dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),

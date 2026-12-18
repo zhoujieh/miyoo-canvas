@@ -731,18 +731,40 @@ dialog.ui-shortcut-guide::backdrop {
   font: var(--typography-body);
 }
 
-/* Astryx 的定位壳可能包含独立浮层面，材质只画在实际的面上。 */
+/* 毛玻璃材质统一承载在与动画同一合成层上，并提前声明 GPU 合成层，避免父层 opacity < 1 阻断子层 backdrop-filter 或 :popover-open 晚一拍才模糊。 */
 .ui-glass,
+.desktop-panel,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
-.ui-panel:not(dialog .ui-panel),
-:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
-[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {
+.ui-panel:not(dialog .ui-panel, .desktop-panel .ui-panel),
+:is(dialog:not(.global-settings-drawer), .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
+[popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   border: 0;
   box-shadow: var(--elevation-float);
+  isolation: isolate;
+}
+.desktop-panel {
+  border-radius: var(--rounded-lg);
+}
+.desktop-panel .ui-panel {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.ui-glass,
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
+  transform: translateZ(0);
+}
+.ui-liquid-glass-defs {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 :is(.ui-input, .ui-input :is(input, textarea, [role="combobox"]), .ui-button, .ui-icon-button,
@@ -817,6 +839,10 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: none;
 }
 .workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--liquid-glass-bubble-bg);
+  box-shadow: var(--liquid-glass-bubble-shadow);
+}
+.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"]:hover {
   box-shadow: none;
 }
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .change-sheet-trigger-count {
