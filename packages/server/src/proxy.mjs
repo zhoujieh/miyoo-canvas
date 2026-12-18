@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns';
@@ -116,6 +117,19 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
           : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
+        configHash: createHash('sha256').update(JSON.stringify({
+          id: service.id,
+          origin: service.origin,
+          proxy: service.proxy !== false,
+          label: service.label ?? null,
+          aliases: service.aliases ?? null,
+          originAgentCluster: service.originAgentCluster !== false,
+          safeAreaRewrite: service.safeAreaRewrite !== false,
+          shareCookies: service.shareCookies,
+          container: service.container ?? null,
+          themeVia: service.themeVia ?? null,
+          themeParam: service.themeParam ?? null,
+        })).digest('hex').slice(0, 16),
       })),
       previews: activePreviews,
       policy: { liveBudget: policy?.liveBudget ?? {} },

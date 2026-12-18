@@ -798,7 +798,11 @@ export async function start(options = {}) {
     if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'));
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
-      const sources = routing ? frameSources(data, routing) : "'none'";
+      const baseSources = routing ? frameSources(data, routing) : "'none'";
+      const projectProxyWildcard = meta.slug && host ? `http://*.${meta.slug}.${host}` : null;
+      const sources = projectProxyWildcard
+        ? (baseSources === "'none'" ? projectProxyWildcard : `${baseSources} ${projectProxyWildcard}`)
+        : baseSources;
       const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
       return await serveHtml(response, { pageToken, sources });
     }

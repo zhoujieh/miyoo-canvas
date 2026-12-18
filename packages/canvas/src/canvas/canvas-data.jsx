@@ -209,7 +209,7 @@ export function useBoardMoves(data, model, patchDocument) {
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }
 
-const documents = ['canvas', 'layout', 'annotations'];
+const documents = ['canvas', 'layout', 'annotations', 'profile'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 const noPreviews = [];
 const noOversized = [];

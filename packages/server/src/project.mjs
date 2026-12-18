@@ -13,7 +13,7 @@ export async function projectScope(descDir, profileDir) {
 export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
-  const etags = { canvas: null, layout: null, annotations: null };
+  const etags = { canvas: null, layout: null, annotations: null, profile: null };
   const issue = (name, code, message) => readDiagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
   async function document(dir, name, optional = false) {
     try {
