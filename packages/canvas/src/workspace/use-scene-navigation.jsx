@@ -54,7 +54,7 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
     actionsRef.current.closeNavigationDrawers?.();
     if (next.id === current.id) return;
     actionsRef.current.onLeaveReview?.();
-    cameraOrigin.current = cameraSession.view(current.id);
+    cameraOrigin.current = { sceneId: next.id };
     cameraSession.flush();
     cameraSession.select(next.id);
     actionsRef.current.onSwitchSceneBoard?.(firstBoard(model.scene(next.id)));

@@ -25,6 +25,7 @@ const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
 export function useFlowAdapter(initialCamera, onViewportChange) {
   const camera = useRef(initialCamera);
   const instance = useRef(null);
+  const viewportStore = useRef(null);
   const frame = useRef(0);
   const callback = useRef(onViewportChange);
   useLayoutEffect(() => { callback.current = onViewportChange; }, [onViewportChange]);
@@ -34,19 +35,28 @@ export function useFlowAdapter(initialCamera, onViewportChange) {
     function paint() {
       frame.current = 0;
       const viewport = viewportOf(camera.current);
-      void instance.current?.setViewport(viewport);
+      if (instance.current) void instance.current.setViewport(viewport);
+      else viewportStore.current?.setState({ transform: [viewport.x, viewport.y, viewport.zoom] });
       callback.current(viewport);
     }
     return {
       initialViewport: viewportOf(initialCamera),
+      bindViewportStore(store) {
+        viewportStore.current = store;
+      },
       init(flow) {
         instance.current = flow;
         paint();
       },
       getCamera: () => camera.current,
-      setCamera(next) {
+      setCamera(next, options) {
         camera.current = { ...next, s: clampZoom(next.s) };
-        if (!frame.current) frame.current = requestAnimationFrame(paint);
+        if (options?.immediate) {
+          cancelAnimationFrame(frame.current);
+          paint();
+        } else if (!frame.current) {
+          frame.current = requestAnimationFrame(paint);
+        }
         return camera.current;
       },
     };
@@ -54,9 +64,10 @@ export function useFlowAdapter(initialCamera, onViewportChange) {
 }
 
 // 已测量的节点使用世界坐标端口，避免尺寸观察器用空 DOM 端口覆盖。
-function PreserveStaticPorts() {
-  const { optionsStore, nodesStore } = useReactFlowStoreApi();
+function PreserveStaticPorts({ adapter }) {
+  const { optionsStore, nodesStore, viewportStore } = useReactFlowStoreApi();
   useLayoutEffect(() => {
+    adapter?.bindViewportStore(viewportStore);
     const { updateNodeInternals } = optionsStore.getState();
     optionsStore.setState({
       updateNodeInternals: updates => {
@@ -65,8 +76,11 @@ function PreserveStaticPorts() {
         if (dynamic.size) updateNodeInternals(dynamic);
       },
     });
-    return () => optionsStore.setState({ updateNodeInternals });
-  }, [nodesStore, optionsStore]);
+    return () => {
+      adapter?.bindViewportStore(null);
+      optionsStore.setState({ updateNodeInternals });
+    };
+  }, [adapter, nodesStore, optionsStore, viewportStore]);
   return null;
 }
 
@@ -412,7 +426,7 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
             nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
             panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
             zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-            <PreserveStaticPorts />
+            <PreserveStaticPorts adapter={adapter} />
             <LinkAnchorZoomGuard onChange={setZoomReady} />
           </ReactFlow>
         </FlowLinksContext.Provider>

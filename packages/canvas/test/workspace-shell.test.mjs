@@ -489,3 +489,58 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
   assert.match(workspaceCss, /\.workspace-status-controls\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
 });
+
+test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），不继承旧场景坐标且连切不衰减缩放', async () => {
+  const srcRoot = path.join(canvasRoot, 'src');
+  const { SCENE_ENTRY_SCALE, SCENE_FIT_CEILING, sceneEntryCamera } = await import('../src/canvas/camera-session.mjs');
+  const cameraSessionSource = readFileSync(path.join(srcRoot, 'canvas/camera-session.mjs'), 'utf8');
+  const navSource = readFileSync(path.join(srcRoot, 'workspace/use-scene-navigation.jsx'), 'utf8');
+  const canvasSource = readFileSync(path.join(srcRoot, 'canvas/canvas.jsx'), 'utf8');
+  const motionSource = readFileSync(path.join(srcRoot, 'ui/motion/index.jsx'), 'utf8');
+
+  assert.equal(SCENE_ENTRY_SCALE, 0.96);
+  assert.equal(SCENE_FIT_CEILING, 0.9);
+
+  // 含左右侧栏不对称遮挡的可视视口下，从 t=0 到 t=1 任意插值帧视口中心对应的世界坐标均恒定不漂移
+  const local = { left: 248, right: 1120, top: 48, bottom: 860 };
+  const centerX = (local.left + local.right) / 2;
+  const centerY = (local.top + local.bottom) / 2;
+  const clamp = z => Math.min(5, Math.max(0.02, z));
+
+  for (const target of [
+    { x: -180, y: -64, s: 0.85 },
+    { x: -420, y: 3600, s: 0.42 },
+    { x: 1280, y: -1950, s: 1.25 },
+  ]) {
+    const entry = sceneEntryCamera(target, local, clamp);
+    assert.ok(Math.abs(entry.s - target.s * 0.96) < 1e-9);
+    const targetWorldCenterX = target.x + centerX / target.s;
+    const targetWorldCenterY = target.y + centerY / target.s;
+
+    for (const t of [0, 0.2, 0.5, 0.8, 1]) {
+      const s = entry.s + (target.s - entry.s) * t;
+      const x = (entry.x * entry.s * (1 - t) + target.x * target.s * t) / s;
+      const y = (entry.y * entry.s * (1 - t) + target.y * target.s * t) / s;
+      const screenX = (targetWorldCenterX - x) * s;
+      const screenY = (targetWorldCenterY - y) * s;
+      assert.ok(Math.abs(screenX - centerX) < 1e-7, `t=${t} 横向中心不应漂移`);
+      assert.ok(Math.abs(screenY - centerY) < 1e-7, `t=${t} 纵向中心不应漂移`);
+    }
+  }
+
+  // 最小缩放边界钳制安全，不产生 NaN 或反向偏移
+  const minClamped = sceneEntryCamera({ x: 100, y: 200, s: 0.02 }, local, clamp);
+  assert.deepEqual(minClamped, { x: 100, y: 200, s: 0.02 });
+
+  // 场景切换默认对齐 Command+0（fit ceiling 0.9）全局适配视角，首帧 defaultViewport 直接以 96% 起点挂载防止 100%→96%→100% 回弹
+  assert.doesNotMatch(navSource, /cameraOrigin\.current\s*=\s*cameraSession\.view\(current\.id\)/);
+  assert.match(navSource, /cameraOrigin\.current\s*=\s*\{\s*sceneId:\s*next\.id\s*\}/);
+  assert.match(cameraSessionSource, /document\.getElementById\('workspace-panel-canvas'\)/);
+  assert.match(cameraSessionSource, /const fitTarget = fitSceneCamera\(slot, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
+  assert.match(cameraSessionSource, /const target = fitSceneCamera\(plane, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
+  assert.match(cameraSessionSource, /animateCamera\(adapter,\s*target,\s*frameRef,\s*plane,[\s\S]*?\{\s*pace:\s*'base',\s*ease:\s*'ease-out'\s*\}\)/);
+  assert.match(canvasSource, /if\s*\(!sceneEntering\.current\)\s*cameraSession\.update\(scene\.id,\s*viewport\)/);
+  assert.match(canvasSource, /runSceneEntryTransition\(\{/);
+  assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
+  assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
+});

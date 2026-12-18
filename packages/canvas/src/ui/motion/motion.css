@@ -111,17 +111,19 @@
   opacity: 0;
   transform: var(--motion-from);
   transform-origin: var(--motion-origin);
+  animation: none;
   /* Retain native top-layer paint during exit without retaining focus or interaction. */
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in),
     display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
-/* Astryx 透明定位壳不单独施加 opacity < 1，避免隔离内层 .astryx-popover / .astryx-context-menu / [role="tooltip"] 的 backdrop-filter。 */
-[popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) {
+/* Astryx 透明定位壳不单独施加 opacity < 1 或关键帧动画，避免隔离内层 .astryx-popover / .astryx-context-menu / .astryx-dropdown-menu / [role="tooltip"] 的 backdrop-filter。 */
+[popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) {
   opacity: 1;
   transform: none;
+  animation: none;
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
-[popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
+[popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
   --motion-from: scale(.96);
   --motion-to: translateZ(0);
   opacity: 0;
@@ -129,7 +131,7 @@
   transform-origin: var(--motion-origin, center top);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
 }
-[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
+[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
   opacity: 1;
   transform: var(--motion-to);
   transition: transform var(--motion-base) var(--ease-out);
@@ -185,9 +187,10 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   pointer-events: auto;
   transition: transform var(--motion-base) var(--ease-out);
 }
-[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) {
+[popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) {
   opacity: 1;
   transform: none;
+  animation: none;
   transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
 }
 [popover][role="tooltip"], [popover]:has(> [role="tooltip"]) > [role="tooltip"] {
@@ -205,8 +208,8 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   transition-duration: var(--motion-base);
 }
 @starting-style {
-  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]) {
+  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
     opacity: 1;
     transform: var(--motion-from);
   }
@@ -261,10 +264,10 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   .desktop-panel, .desktop-panel[inert],
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover),
-  :is([popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog, dialog.ui-drawer),
-  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
-  [popover]:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
-  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, [role="tooltip"]),
+  :is([popover]:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog, dialog.ui-drawer),
+  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [popover]:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]),
+  [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]),
   [data-motion-collapse], [data-motion-collapsed] {
     --motion-from: none;
     --motion-to: none;

@@ -22,7 +22,8 @@ import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
-import { animateCamera } from '../ui/motion';
+import { animateCamera, reducedMotion } from '../ui/motion';
+import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
 import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, snapGroupDrag } from './board-selection.mjs';
 import { canvasDensity } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
@@ -30,7 +31,6 @@ import { EmptyState } from '../ui';
 export { dispatchCanvasDeleteKeydown };
 
 const zoomStep = 1.25;
-const defaultCamera = { x: 0, y: 0, s: 0.6 };
 const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
 
 function broadcastBridgeCommand(bridges, cmd, payload, excludeFrame = null) {
@@ -47,28 +47,7 @@ function commandZoom(event) {
   if (event.key === '+' || event.key === '=') return 'zoom-in';
 }
 
-function titleGeometry(zoom) {
-  const scale = Math.max(0.8, Math.min(1.15, Math.sqrt(zoom)));
-  return { scale, height: Math.ceil(36 * scale) };
-}
-
-function fit(view, entries, ceiling) {
-  if (!entries.length) return defaultCamera;
-  const box = entry => (entry.type === 'group' && entry.frame ? entry.frame : entry.type === 'board' ? entry : { x: entry.x, y: entry.y, w: 1, h: 1 });
-  const minLeft = Math.min(...entries.map(e => box(e).x));
-  const minTop = Math.min(...entries.map(e => box(e).y));
-  const width = Math.max(1, ...entries.map(e => box(e).x + box(e).w - minLeft));
-  const height = Math.max(1, ...entries.map(e => box(e).y + box(e).h - minTop));
-  const { local } = measureViewport(view);
-  const availableWidth = Math.max(44, local.right - local.left);
-  const top = local.top + 36;
-  const usable = local.bottom - 22 - top;
-  const initial = clampZoom(Math.min(ceiling, (availableWidth - 44) / width, usable / height));
-  const zoom = clampZoom(Math.min(initial, (usable - titleGeometry(initial).height) / height));
-  const x = local.left + (availableWidth - width * zoom) / 2 - minLeft * zoom;
-  const y = Math.max(top, (usable - height * zoom + titleGeometry(zoom).height) / 2 + top) - minTop * zoom;
-  return { x: -x / zoom, y: -y / zoom, s: zoom };
-}
+const fit = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, clampZoom);
 
 export function Canvas({ data, model, onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
@@ -108,6 +87,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const [hostPick, setHostPickState] = useState(false);
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(clusterZoom.current);
+    sceneEntering.current = false;
     area.current?.removeAttribute('data-camera-moving');
   }, []);
   const setSpacePan = useCallback((next, sourceFrame = null) => {
@@ -166,11 +146,13 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     }
     return defaultCamera;
   });
-  const [initialCamera] = useState(() => cameraOrigin
-    ? { x: -cameraOrigin.x / cameraOrigin.zoom, y: -cameraOrigin.y / cameraOrigin.zoom, s: cameraOrigin.zoom }
-    : destination);
-  const behavior = useRef(destination !== defaultCamera || cameraOrigin ? 'free' : 'fit');
-  const fitCeiling = useRef(clampZoom(initialView?.zoom ?? 0.9));
+  const enteringScene = Boolean(cameraOrigin && (!cameraOrigin.sceneId || cameraOrigin.sceneId === scene.id));
+  const sceneEntering = useRef(false);
+  const fitCeiling = useRef(enteringScene ? SCENE_FIT_CEILING : clampZoom(initialView?.zoom ?? SCENE_FIT_CEILING));
+  const [initialCamera] = useState(() => resolveSceneMountCamera({
+    enteringScene, destination, scene, boardFocus, reduced: reducedMotion(), clamp: clampZoom,
+  }));
+  const behavior = useRef((!enteringScene && destination !== defaultCamera) || enteringScene ? 'free' : 'fit');
   const [zoom, setZoom] = useState(initialCamera.s);
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
   const sources = useMemo(() => {
@@ -255,7 +237,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     setZoom(viewport.zoom);
     updateLive();
     guidePaint.current?.();
-    cameraSession.update(scene.id, viewport);
+    if (!sceneEntering.current) cameraSession.update(scene.id, viewport);
   });
   const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing });
   const guidesRef = useRef(guides);
@@ -274,10 +256,12 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   }, [adapter, scene, primarySelected]);
 
   useLayoutEffect(() => {
-    if (!cameraOrigin) return;
-    const target = destination !== defaultCamera ? destination
-      : fit(area.current, [...scene.boards, ...scene.captions], fitCeiling.current);
-    animateCamera(adapter, target, clusterZoom, area.current);
+    if (!enteringScene || !area.current) return;
+    runSceneEntryTransition({
+      plane: area.current, scene, boardFocus, reduced: reducedMotion(), clamp: clampZoom,
+      adapter, animateCamera, frameRef: clusterZoom, behaviorRef: behavior,
+      fitCeilingRef: fitCeiling, sceneEnteringRef: sceneEntering, cameraSession,
+    });
   }, []);
 
   const fitRef = useRef(fitView);

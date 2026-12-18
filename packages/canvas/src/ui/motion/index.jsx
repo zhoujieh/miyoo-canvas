@@ -283,7 +283,7 @@ function bezier(value) {
   };
 }
 
-export function animateCamera(adapter, target, frame, surface, done = () => {}) {
+export function animateCamera(adapter, target, frame, surface, done = () => {}, options = {}) {
   cancelAnimationFrame(frame.current);
   if (reducedMotion()) {
     delete surface.dataset.cameraMoving;
@@ -292,8 +292,8 @@ export function animateCamera(adapter, target, frame, surface, done = () => {}) 
     return;
   }
   const root = document.documentElement;
-  const duration = milliseconds(root, 'slow');
-  const timing = bezier(token(root, 'ease-in-out'));
+  const duration = milliseconds(root, options.pace ?? 'slow');
+  const timing = bezier(token(root, options.ease ?? 'ease-in-out'));
   const previous = adapter.getCamera();
   surface.dataset.cameraMoving = '';
   const start = performance.now();
