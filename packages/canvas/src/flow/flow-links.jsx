@@ -58,7 +58,7 @@ export function flowLabelPositions(edges, boards) {
   };
 }
 
-function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidth, zoom, onCommit, onCancel }) {
+function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidth, onCommit, onCancel }) {
   const [value, setValue] = useState(initial ?? '');
   const inputRef = useRef(null);
   const settledRef = useRef(false);
@@ -81,20 +81,29 @@ function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, maxWidt
     onCancel();
   };
 
-  const screenFontSize = fontSize * zoom;
-  const { rawLines, longest } = measureLabelLines(value, screenFontSize);
-  const boxWidth = Math.max(maxWidth ?? 0, (longest + screenFontSize * 2.4) / zoom, 88 / zoom);
-  const boxHeight = Math.max(24 / zoom, ((Math.max(1, rawLines.length) * 1.3 + 0.6) * screenFontSize) / zoom);
+  const paddingX = fontSize * 1.0;
+  const defaultMaxWidth = fontSize * 19;
+  const wrapWidth = maxWidth ? Math.max(fontSize * 10, Math.min(maxWidth, defaultMaxWidth)) : defaultMaxWidth;
+  const available = Math.max(fontSize * 4, wrapWidth - paddingX);
+  const { lineWidths } = measureLabelLines(value, fontSize);
+  const wrappedLines = lineWidths.reduce((count, w) => count + Math.max(1, Math.ceil(Math.max(w, fontSize * 0.5) / available)), 0);
+  const boxWidth = wrapWidth;
+  const boxHeight = Math.max(fontSize * 1.9, (wrappedLines * 1.3 + 1.2) * fontSize);
   const sizerText = (value || '输入文字') + (value.endsWith('\n') ? '\u200b' : '');
 
   return <foreignObject className="flow-link-label-frame flow-link-editor-frame"
     x={center.x - boxWidth / 2} y={center.y - boxHeight / 2} width={boxWidth} height={boxHeight}>
-    <div className="flow-link-label-box" onPointerDown={event => event.stopPropagation()}>
-      <div className="flow-link-label flow-link-label--editing" style={{ fontSize }}>
+    <div className="flow-link-label-box">
+      <div
+        className="flow-link-label flow-link-label--editing"
+        style={{ fontSize }}
+        onPointerDown={event => event.stopPropagation()}
+      >
         <span className="flow-link-label-sizer" aria-hidden="true">{sizerText}</span>
         <textarea
           ref={inputRef}
           rows={1}
+          cols={1}
           className="flow-link-label-input"
           data-testid="flow-link-label-input"
           aria-label="编辑连线文字"
@@ -210,6 +219,17 @@ export const FlowLink = memo(function FlowLink({
     scheduleFollow();
   };
 
+  const handleLabelClick = event => {
+    event.stopPropagation();
+    cancelFollow();
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (event.detail >= 2) return;
+    actions?.selectLink?.(data.id, { follow: false });
+  };
+
   const handleLinkDoubleClick = event => {
     event.stopPropagation();
     cancelFollow();
@@ -254,6 +274,7 @@ export const FlowLink = memo(function FlowLink({
       cleanup();
       if (drag.moved) {
         suppressClickRef.current = true;
+        setTimeout(() => { suppressClickRef.current = false; }, 0);
         void actions?.commitLabelDrag?.(data.id, drag.lastT);
       }
     };
@@ -263,6 +284,7 @@ export const FlowLink = memo(function FlowLink({
       cleanup();
       if (drag.moved) {
         suppressClickRef.current = true;
+        setTimeout(() => { suppressClickRef.current = false; }, 0);
         actions?.previewLabelDrag?.(null);
       }
     };
@@ -309,7 +331,6 @@ export const FlowLink = memo(function FlowLink({
         center={editorCenter}
         fontSize={editorFontSize}
         maxWidth={label?.width}
-        zoom={zoom}
         onCommit={actions.commitEditLink}
         onCancel={actions.cancelEditLink}
       />}
@@ -326,7 +347,7 @@ export const FlowLink = memo(function FlowLink({
             onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
             onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
             onPointerDown={handleLabelPointerDown}
-            onClick={handleLinkClick}
+            onClick={handleLabelClick}
             onDoubleClick={handleLinkDoubleClick}
             style={{ fontSize: label.fontSize }}>{data.label}</button>
         </div>

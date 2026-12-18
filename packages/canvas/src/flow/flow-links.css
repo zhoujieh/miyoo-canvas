@@ -46,6 +46,10 @@
 .flow-link-delete-frame {
   overflow: visible;
 }
+.flow-link-editor-frame,
+.flow-link-editor-frame .flow-link-label-box {
+  pointer-events: none;
+}
 .flow-link-label-box,
 .flow-link-delete-box {
   display: grid;
@@ -80,6 +84,7 @@
 }
 .flow-link-label--editing {
   display: inline-grid;
+  grid-template-columns: minmax(0, auto);
   align-items: center;
   justify-items: center;
   cursor: text;
@@ -91,13 +96,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-align: center;
-  min-width: 2em;
+  min-width: 1em;
   pointer-events: none;
 }
 .flow-link-label-input {
   grid-area: 1 / 1;
   box-sizing: border-box;
-  width: 100%;
+  width: 0;
+  min-width: 100%;
   height: 100%;
   margin: 0;
   padding: 0;

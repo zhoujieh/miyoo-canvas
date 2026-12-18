@@ -418,7 +418,15 @@ try {
       return Number.isFinite(pos) && pos > 0.6;
     }, '沿线拖动文字标签并持久化 labelPosition');
 
-    // 5. 双击连线文字原位无换样式编辑：Enter 手动换行、高度自适应、失焦保存持久化，Esc 取消不落盘
+    // 5. 单击连线文字仅选中不跳转、双击原位编辑绝不跳画布、胶囊宽度随内容自适应且超长自动换行、Enter 手动换行、失焦保存与 Esc 取消
+    const readCamera = () => b.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('.canvas-plane'));
+      return {
+        x: cs.getPropertyValue('--miyoo-camera-x').trim(),
+        y: cs.getPropertyValue('--miyoo-camera-y').trim(),
+        z: cs.getPropertyValue('--miyoo-camera-zoom').trim(),
+      };
+    });
     const dblClickAt = async (x, y) => {
       await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
       await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
@@ -430,28 +438,62 @@ try {
       const el = document.querySelector('[data-link-label="l-ab"]');
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, height: r.height, bg: cs.backgroundColor, color: cs.color };
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height, bg: cs.backgroundColor, color: cs.color };
     });
+    const camBeforeLabelClick = await readCamera();
+    await b.mouse('mouseMoved', labelInfoBefore.x, labelInfoBefore.y, 'none');
+    await b.mouse('mousePressed', labelInfoBefore.x, labelInfoBefore.y, 'left', 1);
+    await b.mouse('mouseReleased', labelInfoBefore.x, labelInfoBefore.y, 'left');
+    await b.wait('[data-link-id="l-ab"][data-link-selected]');
+    await sleep(280);
+    assert.deepEqual(await readCamera(), camBeforeLabelClick, '单击连线文字仅选中连线，绝不触发镜头跳转');
+    assert.equal(await b.query('g[data-link-id="l-ab"][data-link-following]'), false, '单击连线文字不触发跳转脉冲');
+
     await dblClickAt(labelInfoBefore.x, labelInfoBefore.y);
     await b.wait('[data-testid="flow-link-label-input"]');
+    await sleep(260);
+    assert.deepEqual(await readCamera(), camBeforeLabelClick, '双击连线文字进入原位编辑，画布镜头绝不跳走');
     const editorMetrics1 = await b.evaluate(() => {
       const wrap = document.querySelector('.flow-link-label--editing');
       const input = document.querySelector('[data-testid="flow-link-label-input"]');
       const wrapCs = getComputedStyle(wrap);
       const inputCs = getComputedStyle(input);
+      const rect = wrap.getBoundingClientRect();
       return {
         wrapBg: wrapCs.backgroundColor,
         wrapColor: wrapCs.color,
         inputBg: inputCs.backgroundColor,
         inputBorder: inputCs.borderTopWidth,
-        height: wrap.getBoundingClientRect().height,
+        width: rect.width,
+        height: rect.height,
       };
     });
     assert.equal(editorMetrics1.wrapBg, labelInfoBefore.bg, '原位编辑底色应与展示态完全一致');
     assert.equal(editorMetrics1.wrapColor, labelInfoBefore.color, '原位编辑文字色应与展示态完全一致');
     assert.equal(editorMetrics1.inputBg, 'rgba(0, 0, 0, 0)', '原位编辑不应额外套白底输入框');
     assert.equal(editorMetrics1.inputBorder, '0px', '原位编辑输入框应无边框');
+    assert.ok(
+      Math.abs(editorMetrics1.width - labelInfoBefore.width) <= 8,
+      `编辑态胶囊宽度应随短文字自适应贴合展示态 (${labelInfoBefore.width.toFixed(1)} vs ${editorMetrics1.width.toFixed(1)})`,
+    );
 
+    // 超长连续文字应达到默认最大宽度后自动换行并撑开高度
+    await b.call('Input.insertText', { text: '这是一段超过默认最大宽度会自动换行的连线说明文字内容' });
+    const editorLong = await b.evaluate(() => {
+      const r = document.querySelector('.flow-link-label--editing').getBoundingClientRect();
+      return { width: r.width, height: r.height };
+    });
+    assert.ok(
+      editorLong.height > editorMetrics1.height + 6,
+      `超长连续文字应达到默认最大宽度自动换行并撑开高度 (${editorMetrics1.height.toFixed(1)} -> ${editorLong.height.toFixed(1)})`,
+    );
+
+    // 全选替换为手动换行文字
+    await b.evaluate(() => {
+      const el = document.querySelector('[data-testid="flow-link-label-input"]');
+      el.focus();
+      el.select();
+    });
     await b.call('Input.insertText', { text: '前往' });
     await b.keyEvent('Enter');
     await b.call('Input.insertText', { text: 'B 页' });
