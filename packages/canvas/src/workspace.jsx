@@ -11,15 +11,13 @@ import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
-import { BoardProperties, usePropertyHistory } from './board/board-properties';
-import { BatchBoardProperties } from './board/batch-board-properties';
+import { usePropertyHistory } from './board/board-properties';
 import { selectSingleBoard } from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel';
 import { measureViewport } from './workspace/viewport-insets.mjs';
-import { InspectorPanel } from './inspector/inspector-panel';
-import { overviewId } from './workspace/scene-model.mjs';
+import { WorkspaceInspector, createWorkspaceGroup } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
 import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
@@ -29,7 +27,7 @@ import { preferencesStore } from './workspace/preferences.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
-import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
+import { useStyleDrafts } from './inspector/style-drafts';
 import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
 import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unified-change-sheet';
@@ -123,8 +121,10 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     setSelectedIds,
     selectedList,
     selectedBoardIds,
+    selectedSection,
     selected,
     board,
+    sectionItem,
     floatingTarget,
     mode,
     boardFocus,
@@ -160,6 +160,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     openHelp,
     floatingHidden,
     setFloatingHidden,
+    titleFocusRequest,
     inspectorPinned,
     inspectorOpen,
     setInspectorOpen,
@@ -236,7 +237,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
   });
-  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || (mode === 'preview' && selectedBoardIds.length >= 2));
+  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || Boolean(sectionItem) || (mode === 'preview' && selectedBoardIds.length >= 2));
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open);
@@ -304,7 +305,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   bindPanelActions({
     mode,
-    selected,
+    selected: selected ?? selectedSection,
     selectedListLength: selectedList.length,
     changeSheet,
     review,
@@ -513,8 +514,13 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return { ok };
   }
 
-  const sceneNavProps = { scope: data.scope, current, onSwitch: chooseScene, order };
-  const scenes = <Scenes {...sceneNavProps} groups={model.navigation} />;
+  const handleCreateGroup = (boardIds = []) => { void createWorkspaceGroup({ data, model, history, boardIds, onSelect: selectBoard, onChooseScene: chooseScene }); };
+  const handleDeleteGroupNav = async id => {
+    const res = await history.deleteGroup(id);
+    if (res?.ok && selectedList.includes(id)) handleSelectBoard(null, true);
+    else if (res && !res.ok) history.report(res);
+  };
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onDeleteGroup={handleDeleteGroupNav} order={order} groups={model.navigation} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -525,33 +531,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
-  const inspector = mode === 'edit' && styles.element
-    ? <StyleInspector styles={styles} notice={fileError || styles.notice}
-      changeItems={changeSheet.state.items} agents={mergedAgents} targetAgent={inspectorTargetAgent}
-      needsAgentPick={inspectorNeedsAgentPick}
-      canCreateSession={agentLaunch.available}
-      launchContext={directLaunchContext}
-      onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement}
-      onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })}
-      onExpandElement={expandBoard.expandSelectedElement} expandingElement={expandBoard.expanding} />
-    : selectedBoardIds.length >= 2
-      ? <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
-        <BatchBoardProperties
-          data={data}
-          selectedIds={selectedBoardIds}
-          boards={model.boards}
-          history={history}
-          boardMoves={boardMoves}
-          canMoveBoards={scene.id !== overviewId}
-          onAfterDelete={() => handleSelectBoard(null, true)}
-        />
-      </InspectorPanel>
-      : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
-        <DraftRefresh styles={styles} />
-        <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
-          oversizedServices={oversizedServices} />
-      </InspectorPanel>;
-  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} />;
+  const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} oversizedServices={oversizedServices} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} onClearSelection={() => handleSelectBoard(null, true)} onGroupBoards={() => handleCreateGroup(selectedBoardIds)} />;
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateGroup={() => handleCreateGroup()} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>
@@ -575,9 +556,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
-        <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
+        <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
-            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : selected) : null}
+            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
             onSelect={handleSelectBoard}
             onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
             onDeleteSelected={handleDeleteSelectedBoards}
@@ -600,7 +581,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             expandingElement={expandBoard.expanding}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
-            boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
+            boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards
             cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
             agentTrigger={<AgentToolbarEntry
               connected={connected}

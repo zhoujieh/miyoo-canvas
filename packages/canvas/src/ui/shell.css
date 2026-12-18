@@ -981,6 +981,7 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: var(--spacing-sm);
   padding-block: var(--spacing-xs);
 }
 .canvas-bg-swatch {

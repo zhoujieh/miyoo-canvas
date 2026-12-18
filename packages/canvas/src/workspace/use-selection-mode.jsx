@@ -34,11 +34,13 @@ export function useSelectionMode({
 }) {
   const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? firstBoard(scene)));
   const selectedList = useMemo(
-    () => selectedIds.filter(id => model.boards.has(id) || model.elements?.has(id)),
-    [selectedIds, model.boards, model.elements],
+    () => selectedIds.filter(id => model.boards.has(id) || model.elements?.has(id) || model.sections?.has(id)),
+    [selectedIds, model.boards, model.elements, model.sections],
   );
   const selectedBoardIds = useMemo(() => selectedIds.filter(id => model.boards.has(id)), [selectedIds, model.boards]);
+  const selectedSectionIds = useMemo(() => selectedIds.filter(id => model.sections?.has(id)), [selectedIds, model.sections]);
   const selected = selectedBoardIds.length === 1 && selectedList.length === 1 ? selectedBoardIds[0] : null;
+  const selectedSection = selectedSectionIds.length === 1 && selectedList.length === 1 ? selectedSectionIds[0] : null;
   const [mode, setMode] = useState(() => (resumeEdit ? 'edit' : 'preview'));
   const [boardFocus, setBoardFocus] = useState(null);
   const [directPrompt, setDirectPrompt] = useState(null);
@@ -60,16 +62,19 @@ export function useSelectionMode({
   }, []);
 
   const board = selected ? model.boards.get(selected) : null;
+  const sectionItem = selectedSection ? model.sections?.get(selectedSection) : null;
   const floatingTarget = useMemo(() => {
     if (selectedBoardIds.length >= 2) {
       const boards = selectedBoardIds.map(id => model.boards.get(id)).filter(Boolean);
       return groupBounds(boards);
     }
+    if (sectionItem?.frame) return sectionItem.frame;
     return board;
-  }, [selectedBoardIds, model.boards, board]);
+  }, [selectedBoardIds, model.boards, board, sectionItem]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    if (entry?.kind !== 'deleteScenes' && entry?.kind !== 'deleteMixed' && entry?.kind !== 'addScene') return;
+    const restorable = ['deleteScenes', 'deleteMixed', 'addScene', 'addGroup', 'deleteGroup', 'dissolveGroup', 'reparentScenes'];
+    if (!restorable.includes(entry?.kind)) return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);
     setBoardFocus(null);
@@ -154,10 +159,10 @@ export function useSelectionMode({
       setDirectPrompt(null);
     }
     if (mode === 'preview') {
-      const boardSingleId = singleId && model.boards.has(singleId) ? singleId : null;
+      const inspectableSingleId = singleId && (model.boards.has(singleId) || model.sections?.has(singleId)) ? singleId : null;
       const next = selectBoardInspectorState(
         { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
-        { id: boardSingleId, count: boardSingleId ? 1 : nextIds.length, mode, user },
+        { id: inspectableSingleId, count: inspectableSingleId ? 1 : nextIds.length, mode, user },
       );
       setShowingBoard?.(next.showingBoard);
       setInspectorOpen?.(next.open);
@@ -224,8 +229,15 @@ export function useSelectionMode({
   async function handleDeleteSelectedBoards() {
     const { history } = actionsRef.current;
     if (history?.pending) return;
+    const sectionIds = selectedList.filter(id => model.sections?.has(id));
     const elementIds = selectedList.filter(id => model.elements?.has(id));
     const boardIds = selectedList.filter(id => model.boards.has(id));
+    if (sectionIds.length === 1 && !boardIds.length && !elementIds.length) {
+      const result = await history.deleteGroup(sectionIds[0]);
+      if (result?.ok) handleSelectBoard(null, true);
+      else if (result) history.report(result);
+      return;
+    }
     if (!elementIds.length && boardIds.length < 2) return;
     let result;
     if (elementIds.length && boardIds.length >= 2) {
@@ -266,8 +278,10 @@ export function useSelectionMode({
     setSelectedIds,
     selectedList,
     selectedBoardIds,
+    selectedSection,
     selected,
     board,
+    sectionItem,
     floatingTarget,
     mode,
     boardFocus,

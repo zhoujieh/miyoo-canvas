@@ -38,6 +38,7 @@ export function BatchBoardProperties({
   history,
   boardMoves,
   canMoveBoards,
+  onGroupSelected,
   onAfterDelete,
 }) {
   const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
@@ -360,6 +361,12 @@ export function BatchBoardProperties({
             </>
           ))}
           <div className="ui-board-batch-actions ui-panel-grid-span-2">
+            {onGroupSelected && (
+              <Button size="sm" variant="secondary" data-batch-group="" isDisabled={history.pending}
+                onClick={() => { void onGroupSelected(); }}>
+                创建分组
+              </Button>
+            )}
             <Button size="sm" variant="destructive" data-batch-delete="" isDisabled={history.pending}
               onClick={() => { void handleDelete(); }}>
               删除所选画板

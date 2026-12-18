@@ -57,9 +57,14 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ onToggle, narrow }) {
+export function ScenePanelHeader({ onToggle, narrow, onCreateGroup }) {
   return <PanelHeader className="workspace-scene-heading" title="场景"
-    actions={narrow ? <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} /> : undefined} />;
+    actions={<>
+      {onCreateGroup && <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建分组">
+        <ToolButton label="新建分组" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateGroup} />
+      </Tooltip>}
+      {narrow && <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} />}
+    </>} />;
 }
 
 function SceneEdgeTrigger({ open, onOpen, trigger }) {

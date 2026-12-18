@@ -27,6 +27,11 @@ export function buildBoardContextItems({
   onFocusBoard,
   onExpandElement,
   expandingElement = false,
+  onCreateGroup,
+  onInspectSection,
+  onDissolveSection,
+  onDeleteSection,
+  selectedBoardCount = 0,
   sources,
   navigate,
   reloadAll,
@@ -45,7 +50,13 @@ export function buildBoardContextItems({
   const prefix = [];
   const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 && !frame?.resumedRoute : !frame?.ready;
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
-  else if (menu?.boardId) {
+  else if (menu?.sectionId) {
+    prefix.push(
+      { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection?.(menu.sectionId, { keepOpen: true, focusTitle: true }) },
+      { id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection?.(menu.sectionId) },
+      { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection?.(menu.sectionId) },
+    );
+  } else if (menu?.boardId) {
     const canExpandTarget = Boolean(
       menu?.expandableElement?.expandable
       && menu?.expandableElement?.selector
@@ -84,11 +95,20 @@ export function buildBoardContextItems({
         isDisabled: !openUrl,
         onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
       },
+      ...(selectedBoardCount >= 1 && onCreateGroup ? [
+        { type: 'divider' },
+        { id: 'board-create-group', label: '创建分组', icon: 'SquareDashed', onClick: () => onCreateGroup() },
+      ] : []),
     );
   }
-  const canvasItems = !menu?.boardId && !menu?.guideId ? [{
+  const canvasItems = !menu?.boardId && !menu?.guideId && !menu?.sectionId ? [{
     type: 'divider',
-  }, {
+  }, ...(onCreateGroup ? [{
+    id: 'canvas-create-group',
+    label: '新建分组',
+    icon: 'SquareDashed',
+    onClick: () => onCreateGroup({ clientX: menu?.x, clientY: menu?.y }),
+  }] : []), {
     id: 'canvas-refresh-scene',
     label: refreshingScene ? '正在刷新当前场景…' : '刷新当前场景画板',
     icon: 'RefreshCw',
@@ -123,6 +143,11 @@ export function BoardContext({
   onRefreshAll,
   onExpandElement,
   expandingElement = false,
+  onCreateGroup,
+  onInspectSection,
+  onDissolveSection,
+  onDeleteSection,
+  selectedBoardCount = 0,
   guides,
   bridges,
   sources,
@@ -143,8 +168,9 @@ export function BoardContext({
       if (document.activeElement === document.body) plane.focus({ preventScroll: true });
       const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
       const boardId = event.target.closest('[data-board]')?.dataset.board;
+      const sectionId = !guideId && !boardId ? event.target.closest('[data-section]')?.dataset.section : undefined;
       const expandableElement = boardId && !guideId ? consumeContextMenuExpandableElement(event) : null;
-      flushSync(() => setMenu({ boardId, guideId, x: event.clientX, y: event.clientY, expandableElement }));
+      flushSync(() => setMenu({ boardId, guideId, sectionId, x: event.clientX, y: event.clientY, expandableElement }));
     };
     const keyboard = event => {
       if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
@@ -201,6 +227,11 @@ export function BoardContext({
     onFocusBoard,
     onExpandElement,
     expandingElement,
+    onCreateGroup,
+    onInspectSection,
+    onDissolveSection,
+    onDeleteSection,
+    selectedBoardCount,
     sources,
     navigate,
     reloadAll,

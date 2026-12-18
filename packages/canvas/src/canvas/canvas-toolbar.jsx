@@ -73,6 +73,8 @@ export function CanvasToolbar({
   mobile,
   overlays = true,
   onToggleOverlays,
+  onCreateGroup = null,
+  hasBoardSelection = false,
   agentTrigger = null,
   changeSheetTrigger = null,
 }) {
@@ -108,6 +110,12 @@ export function CanvasToolbar({
         onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} /></DockSlot>
       <DockSlot><ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
         onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>
+      {onCreateGroup && <DockSlot><ShortcutTooltip label={hasBoardSelection ? '创建分组' : '新建分组'}
+        shortcut={hasBoardSelection ? ['⌘', 'G'] : ['⇧', 'S']} placement="start">
+        <ToolButton label={hasBoardSelection ? '创建分组' : '新建分组'}
+          aria-keyshortcuts={hasBoardSelection ? 'Meta+G Control+G' : 'Shift+S'}
+          icon="SquareDashed" data-testid="toolbar-create-group" onClick={onCreateGroup} />
+      </ShortcutTooltip></DockSlot>}
       <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus"
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>
