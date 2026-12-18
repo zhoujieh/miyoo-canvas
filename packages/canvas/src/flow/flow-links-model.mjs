@@ -107,7 +107,7 @@ export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
   };
 }
 
-export const FLOW_LINK_FOLLOW_DURATION_MS = 620;
+export const FLOW_LINK_FOLLOW_DURATION_MS = 980;
 
 const EPS = 1e-6;
 const round2 = value => Math.round(value * 100) / 100;

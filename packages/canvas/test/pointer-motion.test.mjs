@@ -90,10 +90,10 @@ test('首次出现与 <3px 死区探针不唤醒 rAF，累计 >=3px 后唤醒', 
   assert.equal(controller.getState().hasRaf, true);
 });
 
-test('横向速度驱动方向正确且封顶在 ±12° 内，纯纵向移动产生面积守恒形变', async () => {
+test('横向速度驱动方向正确且封顶在 ±15.5° 内，纯纵向移动产生面积守恒形变', async () => {
   const { createPointerMotionController } = await loadBundledModule('src/ui/motion/index.jsx');
 
-  // 向右高速移动 -> 向左后仰（负角度），封顶 <= 12°
+  // 向右高速移动 -> 向左后仰（负角度），封顶 <= 15.5°
   const rightHarness = createClockHarness();
   const rightCtrl = createPointerMotionController(rightHarness.options);
   rightCtrl.setElement(rightHarness.element);
@@ -103,7 +103,7 @@ test('横向速度驱动方向正确且封顶在 ±12° 内，纯纵向移动产
     rightCtrl.update({ x: i * 40, y: 100 }, true);
   }
   const rightAngle = rightCtrl.getState().angle;
-  assert.ok(rightAngle < -4 && rightAngle >= -12, `expected negative capped tilt, got ${rightAngle}`);
+  assert.ok(rightAngle < -4 && rightAngle >= -15.5, `expected negative capped tilt, got ${rightAngle}`);
 
   // 向左移动 -> 向右后仰（正角度）
   const leftHarness = createClockHarness();
@@ -115,9 +115,9 @@ test('横向速度驱动方向正确且封顶在 ±12° 内，纯纵向移动产
     leftCtrl.update({ x: 400 - i * 40, y: 100 }, true);
   }
   const leftAngle = leftCtrl.getState().angle;
-  assert.ok(leftAngle > 4 && leftAngle <= 12, `expected positive capped tilt, got ${leftAngle}`);
+  assert.ok(leftAngle > 4 && leftAngle <= 15.5, `expected positive capped tilt, got ${leftAngle}`);
 
-  // 纯纵向移动 -> 角度近 0，scaleY 在 [0.95, 1.05] 且 scaleX = 1 / scaleY
+  // 纯纵向移动 -> 角度近 0，scaleY 在 [0.935, 1.066] 且 scaleX = 1 / scaleY
   const vertHarness = createClockHarness();
   const vertCtrl = createPointerMotionController(vertHarness.options);
   vertCtrl.setElement(vertHarness.element);
@@ -128,7 +128,7 @@ test('横向速度驱动方向正确且封顶在 ±12° 内，纯纵向移动产
   }
   const vertState = vertCtrl.getState();
   assert.ok(Math.abs(vertState.angle) < 0.1, `expected near-zero angle on vertical move, got ${vertState.angle}`);
-  assert.ok(vertState.scaleY > 1.01 && vertState.scaleY <= 1.051, `expected slight vertical stretch, got ${vertState.scaleY}`);
+  assert.ok(vertState.scaleY > 1.01 && vertState.scaleY <= 1.066, `expected slight vertical stretch, got ${vertState.scaleY}`);
   const match = vertHarness.element.style.transform.match(/scale\(([^,]+),\s*([^)]+)\)/);
   assert.ok(match);
   assert.ok(Math.abs(Number(match[1]) * Number(match[2]) - 1) < 0.002, 'expected area-conserving scaleX * scaleY ≈ 1');

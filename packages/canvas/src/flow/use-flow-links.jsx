@@ -36,12 +36,16 @@ export function useFlowLinks({
   }, []);
 
   const clearFollowingLink = useCallback(() => {
+    ++followSeqRef.current;
     clearTimeout(followTimerRef.current);
     followTimerRef.current = 0;
     setFollowingLink(null);
   }, []);
 
-  useEffect(() => () => clearTimeout(followTimerRef.current), []);
+  useEffect(() => () => {
+    ++followSeqRef.current;
+    clearTimeout(followTimerRef.current);
+  }, []);
 
   // 场景变化或连线被删除时，自动清理失效的连线状态
   const edgeIds = useMemo(() => new Set((scene.edges ?? []).map(edge => edge.id)), [scene.edges]);
@@ -86,21 +90,47 @@ export function useFlowLinks({
     if (!targetBoardId) return;
     clearTimeout(followTimerRef.current);
     followTimerRef.current = 0;
-    if (linkId) {
-      const seq = ++followSeqRef.current;
+    if (!linkId) {
+      onFollow?.(targetBoardId);
+      return;
+    }
+    const seq = ++followSeqRef.current;
+    let arrived = false;
+    const startArrival = () => {
+      if (arrived || followSeqRef.current !== seq) return;
+      arrived = true;
+      clearTimeout(followTimerRef.current);
       setFollowingLink({
         linkId,
         targetBoardId,
         arrivalPoint,
         targetSide,
         seq,
+        arrived: true,
       });
       followTimerRef.current = setTimeout(() => {
         followTimerRef.current = 0;
         setFollowingLink(prev => (prev?.seq === seq ? null : prev));
       }, FLOW_LINK_FOLLOW_DURATION_MS);
+    };
+    setFollowingLink({
+      linkId,
+      targetBoardId,
+      arrivalPoint,
+      targetSide,
+      seq,
+      arrived: false,
+    });
+    followTimerRef.current = setTimeout(() => {
+      if (followSeqRef.current !== seq) return;
+      followTimerRef.current = 0;
+      setFollowingLink(prev => (prev?.seq === seq ? null : prev));
+    }, 1500);
+    if (onFollow) {
+      onFollow(targetBoardId, true, startArrival);
+    } else {
+      startArrival();
     }
-    onFollow?.(targetBoardId);
   }, [onFollow]);
 
   const selectLink = useCallback((id, { follow = false, targetId } = {}) => {

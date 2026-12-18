@@ -386,7 +386,7 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const linkEmphasis = flowLinks?.emphasis;
   const arrivalGlow = useMemo(() => {
     const activeFollow = flowLinks?.followingLink;
-    if (!activeFollow) return null;
+    if (!activeFollow || !activeFollow.arrived) return null;
     if (activeFollow.arrivalPoint) return activeFollow;
     const routedEdge = edges.find(item => item.id === activeFollow.linkId);
     if (!routedEdge?.data) return activeFollow;

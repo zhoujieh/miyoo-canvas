@@ -358,12 +358,12 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 }
 .ui-board-arrival-ribbon {
   stroke-width: calc(var(--board-outline-width, 1.25px) * 1.4);
-  animation: ui-board-arrival-sweep 460ms cubic-bezier(0.22, 0.85, 0.28, 1) 130ms both;
+  animation: ui-board-arrival-sweep 950ms cubic-bezier(0.22, 0.85, 0.28, 1) both;
 }
 .ui-board-arrival-halo {
   stroke-width: calc(var(--board-outline-width, 1.25px) * 3.4);
   filter: blur(2.5px);
-  animation: ui-board-arrival-halo-sweep 460ms cubic-bezier(0.22, 0.85, 0.28, 1) 130ms both;
+  animation: ui-board-arrival-halo-sweep 950ms cubic-bezier(0.22, 0.85, 0.28, 1) both;
 }
 .ui-board-arrival-reduced {
   display: none;

@@ -323,9 +323,9 @@ export function useSelectionMarker(region, selected) {
 
 const POINTER_WAKE_DISTANCE = 3;
 const POINTER_STOP_DELAY_MS = 100;
-const POINTER_MAX_TILT_DEG = 11.5;
-const POINTER_VELOCITY_REF = 800;
-const POINTER_MAX_SCALE_DELTA = 0.05;
+const POINTER_MAX_TILT_DEG = 15;
+const POINTER_VELOCITY_REF = 680;
+const POINTER_MAX_SCALE_DELTA = 0.065;
 const POINTER_OMEGA = 22;
 const POINTER_ZETA = 0.8;
 

@@ -261,14 +261,15 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   guidesRef.current = guides;
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
 
-  const fitView = useCallback((which, id = primarySelected, animate = false) => {
+  const fitView = useCallback((which, id = primarySelected, animate = false, onComplete) => {
     const target = scene.boards.find(board => board.id === id) ?? scene.boards[0];
     const focus = which === 'focus' && Boolean(target);
     behavior.current = focus ? 'focus' : 'fit';
     const next = fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current);
-    if (!animate) return adapter.setCamera(next);
+    const prev = adapter.getCamera();
+    if (!animate || (Math.abs(prev.x - next.x) < 0.5 && Math.abs(prev.y - next.y) < 0.5 && Math.abs(prev.s - next.s) < 0.001)) return (adapter.setCamera(next), onComplete?.());
     behavior.current = 'free';
-    animateCamera(adapter, next, clusterZoom, area.current, () => { behavior.current = focus ? 'focus' : 'fit'; });
+    animateCamera(adapter, next, clusterZoom, area.current, () => { behavior.current = focus ? 'focus' : 'fit'; onComplete?.(); });
   }, [adapter, scene, primarySelected]);
 
   useLayoutEffect(() => {
@@ -357,10 +358,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardResizeRef = useRef(boardResize);
   boardResizeRef.current = boardResize;
-  const follow = useCallback((id, animate) => {
+  const follow = useCallback((id, animate, onComplete) => {
     stopCamera();
     select(id, false);
-    fitView('focus', id, animate ?? true);
+    fitView('focus', id, animate ?? true, onComplete);
   }, [select, fitView]);
   const selectedBoardIds = useMemo(() => new Set(selectedList.filter(id => scene.boards.some(b => b.id === id))), [scene.boards, selectedList]);
   const flowLinks = useFlowLinks({ active, scene, selectedBoardIds, area, cameraRef: camera, history: propertyHistory, onFollow: follow });

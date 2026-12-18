@@ -238,9 +238,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     boards: model.boards,
   });
   const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || Boolean(sectionItem) || (mode === 'preview' && selectedBoardIds.length >= 2));
-  const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
+  const floating = !inspectorPinned && !drawerLayout && (mode === 'edit' || showingBoard || !inspectorOpen);
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
-    mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open);
+    mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open, floating);
 
   function clearSelectedChangeItem() {
     const selectedId = changeSheet.state.selectedItemId;

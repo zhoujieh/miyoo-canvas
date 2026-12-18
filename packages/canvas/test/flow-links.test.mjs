@@ -183,8 +183,8 @@ test('元素锚点引线层高于画板内容层，节点容器不建多余层�
 
 test('连线 hover / 点击定位脉冲状态切换与恢复：仅作用于当前交互连线，编辑/拖拽时不触发，点击优先级高于悬停', () => {
   assert.ok(
-    FLOW_LINK_FOLLOW_DURATION_MS >= 500 && FLOW_LINK_FOLLOW_DURATION_MS <= 650,
-    `点击定位全时长应控制在 500–650ms，实际 ${FLOW_LINK_FOLLOW_DURATION_MS}ms`,
+    FLOW_LINK_FOLLOW_DURATION_MS >= 900 && FLOW_LINK_FOLLOW_DURATION_MS <= 1050,
+    `点击定位全时长应控制在 900–1050ms，实际 ${FLOW_LINK_FOLLOW_DURATION_MS}ms`,
   );
 
   // 常态无脉冲、不加粗
