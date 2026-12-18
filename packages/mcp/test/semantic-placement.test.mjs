@@ -28,7 +28,7 @@ test('MCP 语义相对定位 after：自动继承父容器、紧跟右侧落位�
   const { project, call } = await setupWorkspace(t);
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
-    groups: [{ id: 'sec-auth', title: '认证流程', kind: 'flow' }],
+    groups: [{ id: 'sec-auth', title: '认证流程', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'login', title: '登录', parent: 'sec-auth', source: { kind: 'placeholder' }, device: 'phone' },
@@ -78,8 +78,8 @@ test('MCP 显式 Section 容器宽度换行左对齐与 after 参数边界保护
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
     groups: [
-      { id: 'sec-a', title: '容器 A', kind: 'flow' },
-      { id: 'sec-b', title: '容器 B', kind: 'flow' },
+      { id: 'sec-a', title: '容器 A', kind: 'section' },
+      { id: 'sec-b', title: '容器 B', kind: 'section' },
     ],
     pages: [],
     scenes: [

@@ -7,7 +7,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **分组（group / Section）**：用户按需使用的可选容器，用于将多个画板归类为业务流程或功能模块（`kind` 可为 `flow`、`state`、`free`）。**AI 默认直接建画板（省略 `parent` 落入未分组画布），不要主动替用户套 Section**；仅在用户明确要求分组或归入已有分组时才传入 `parent`（及必要时的 `parentTitle`）。
 - **页面（page）**：可选中间层，对应路由页面或同组内的一组状态变体。
 - **场景 / 画板（scene / board）**：画布上最小展示单元，对应项目中的真实路由页面及其参数、主题、设备或交互状态（如默认态、加载态、空态、异常态）。
-- **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。
+- **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。**AI 仅在同一 Section / 同一场景内建连线，不要跨 Section 建连线**（画布会自动隐藏跨 Section / 跨场景连线，原始数据保留不删除）。
 
 ## 2. 什么时候该用哪些工具
 
@@ -145,7 +145,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 ## 9. 连线元素锚点规则（anchor）
 
-调用 `miyoo_upsert_link` 时，**连线要从触发它的元素连出**，通过 `anchor`（支持 `selector`、`text`、`point`、`side`、`route`）定位源画板内元素外缘四向中点：
+调用 `miyoo_upsert_link` 时，**仅在同一 Section / 同一场景内建连线（不跨 Section 建连线）**，且**连线要从触发它的元素连出**，通过 `anchor`（支持 `selector`、`text`、`point`、`side`、`route`）定位源画板内元素外缘四向中点：
 
 1. **尽量给稳定的 `selector`**：优先使用稳定的 `data-*` 属性（如 `[data-testid="submit-order"]`），其次使用唯一 `id`（如 `#cta`），避免依赖易变的 DOM 层级路径（如 `div > div:nth-child(3)`）；同源嵌套子帧可使用 `miyoo-frame:["#frame","#target"]`。无法定位选择器时再退而使用 `text` 或归一化坐标 `point`（`x` / `y` ∈ `[0, 1]`）；多路由画板可用 `route` 限定匹配路由。
 2. **默认留空才走板边**：**无法确定触发元素时才不写 `anchor`**（此时从源画板边缘连出）。
