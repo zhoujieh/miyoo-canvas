@@ -1027,10 +1027,6 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
 .section-surface {
   border-radius: var(--section-radius, 24px);
 }
-.section-title-capsule {
-  border-radius: var(--rounded-md);
-  box-shadow: var(--elevation-floating);
-}
 .canvas-resize-corner {
   border-radius: var(--rounded-sm);
 }

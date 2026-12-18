@@ -173,6 +173,10 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
   assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*block-size:\s*var\(--field-height\)/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*border:\s*0/);
+  assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
+  assert.equal(shellCss.includes('.section-title-capsule'), false, 'Section 标题不应残留胶囊圆角与阴影');
 
   const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
   assert.equal(boardProps.includes("section('连线'"), false);

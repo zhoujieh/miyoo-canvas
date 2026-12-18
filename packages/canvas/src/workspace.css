@@ -1103,52 +1103,65 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .section-heading {
   position: absolute;
   inset: auto auto 100% 0;
+  inline-size: calc(var(--section-heading-world-width) * var(--miyoo-camera-zoom, 1) / var(--board-title-scale, 1));
   zoom: calc(var(--board-title-scale, 1) / var(--miyoo-camera-zoom, 1));
   padding-block-end: var(--spacing-sm);
+  background: transparent;
   pointer-events: none;
 }
 .section-title-capsule {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--spacing-xxs);
-  max-inline-size: 320px;
-  min-block-size: var(--field-height);
-  padding-inline: var(--spacing-sm) var(--spacing-xs);
-  pointer-events: auto;
-  background-color: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-canvas));
-  border: 1px solid var(--colors-border);
-  color: var(--colors-text);
-}
-.section-title-capsule:hover {
-  border-color: var(--colors-border-strong);
-}
-.section-title-capsule[data-selected="true"] {
-  border-color: var(--canvas-highlight);
-  background-color: color-mix(in srgb, var(--canvas-highlight) 10%, var(--colors-surface));
-}
-.section-title-btn {
-  display: inline-flex;
-  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
   min-inline-size: 0;
-  max-inline-size: 100%;
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--workspace-canvas-text);
+  pointer-events: auto;
+}
+.section-title-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--workspace-canvas-text);
   font: var(--typography-title);
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+.section-title-btn:is(:hover, :active, [aria-pressed="true"]) {
+  background: transparent;
+}
+.section-title-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  margin-inline-start: auto;
 }
 .canvas-section[data-section-moving="true"] :is(.section-title-btn, .section-surface, [data-section-move-handle]) {
   cursor: grabbing;
 }
 .section-title-label {
   display: block;
+  flex: 1 1 auto;
   min-inline-size: 0;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: start;
+  color: var(--workspace-canvas-text);
 }
 .section-title-info {
   flex: none;
@@ -1156,7 +1169,7 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: none;
 }
 .section-title-capsule:hover .section-title-info,
-.canvas-section[data-section-selected="true"] .section-title-info,
+.canvas-section:is(:hover, [data-section-selected="true"]) .section-title-info,
 .section-title-info:is(:focus-visible, [aria-pressed="true"]) {
   opacity: 1;
   pointer-events: auto;

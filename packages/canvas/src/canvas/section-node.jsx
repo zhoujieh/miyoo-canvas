@@ -14,8 +14,8 @@ function showTruncatedSectionTitle(event) {
 /**
  * Figma 风格画布 Section（分组）容器节点：
  * - 带圆角边框（默认 24px，可自定义）与极浅半透明底色；空分组渲染为弱虚线框并支持直接点选/拖动。
- * - 左上角外置胶囊标题，不同缩放比例下反向缩放保持清晰可读；右侧提供与画板一致的信息图标入口。
- * - 整组拖动由顶部标题胶囊及空 Section 内部空白区承载；四边与四角统一用于 8 向自由缩放。
+ * - 左上角外置无框标题（与画板标题高度、字号及右侧信息图标对齐一致），不同缩放比例下反向缩放保持清晰可读。
+ * - 整组拖动由顶部标题及空 Section 内部空白区承载；四边与四角统一用于 8 向自由缩放。
  */
 export const SectionNode = memo(function SectionNode({
   id,
@@ -44,7 +44,7 @@ export const SectionNode = memo(function SectionNode({
       aria-label={`分组 ${title}`}
       style={{ width: frame.w, height: frame.h, '--section-radius': `${radius}px` }}
     >
-      <div className="section-heading">
+      <div className="section-heading" style={{ '--section-heading-world-width': `${frame.w}px` }}>
         <div className="section-title-capsule" data-selected={selected || undefined}>
           <button
             type="button"
@@ -66,21 +66,23 @@ export const SectionNode = memo(function SectionNode({
             <span className="section-title-label">{title}</span>
           </button>
           {onInspectSection && (
-            <IconButton
-              className="section-title-info nodrag"
-              size="sm"
-              variant="ghost"
-              label="分组信息"
-              title="分组信息"
-              data-testid="section-title-info"
-              aria-pressed={inspected}
-              icon={<Glyph name="Info" />}
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => {
-                event.stopPropagation();
-                onInspectSection(id);
-              }}
-            />
+            <div className="section-title-actions">
+              <IconButton
+                className="section-title-info nodrag"
+                size="sm"
+                variant="ghost"
+                label="分组信息"
+                title="分组信息"
+                data-testid="section-title-info"
+                aria-pressed={inspected}
+                icon={<Glyph name="Info" />}
+                onPointerDown={event => event.stopPropagation()}
+                onClick={event => {
+                  event.stopPropagation();
+                  onInspectSection(id);
+                }}
+              />
+            </div>
           )}
         </div>
       </div>
