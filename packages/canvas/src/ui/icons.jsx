@@ -1,6 +1,6 @@
 import React, { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
-import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import { canvasTheme as baseCanvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 import {
   Activity, AlignCenter, AlignCenterHorizontal, AlignCenterVertical,
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
@@ -39,9 +39,9 @@ export const icons = Object.freeze({
   Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
 });
 
-export const iconTheme = {
-  ...neutralTheme,
-  icons: { ...neutralTheme.icons, 'numberInput:stepperDown': <StepperChevron size="1em" aria-hidden="true" /> },
+export const canvasUiTheme = {
+  ...baseCanvasTheme,
+  icons: { ...baseCanvasTheme.icons, 'numberInput:stepperDown': <StepperChevron size="1em" aria-hidden="true" /> },
 };
 
 const morphIcons = {

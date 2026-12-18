@@ -53,7 +53,7 @@ export function StatusBar({ connected, hasAgents = false, registry, controlsRef,
             {toast.action && (
               <Button size="sm" variant="ghost" className="workspace-toast-action"
                 data-testid="workspace-toast-action"
-                disabled={Boolean(toast.action.disabled)}
+                isDisabled={Boolean(toast.action.disabled)}
                 onClick={toast.action.onClick}>
                 {toast.action.label}
               </Button>
