@@ -677,7 +677,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     scheduleBoardDrag(drag);
   }
 
-  function stopBoardDrag() {
+  function stopBoardDrag({ keepPreview = false } = {}) {
     const drag = boardGesture.current;
     if (!drag) return;
     boardGesture.current = null;
@@ -686,13 +686,25 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     cancelAnimationFrame(drag.frame);
     if (drag.viewport.hasPointerCapture(drag.id)) drag.viewport.releasePointerCapture(drag.id);
     if (drag.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
-    if (drag.dragging) setPreview(null);
+    if (drag.dragging && !keepPreview) setPreview(null);
     return drag;
+  }
+
+  async function commitDropPreview(lockedPreview, dropPayload, fallbackSave) {
+    setPreview(lockedPreview);
+    let saving = null;
+    try {
+      const handled = await sections.commitBoardDrop(dropPayload);
+      if (!handled) saving = fallbackSave();
+    } finally {
+      setPreview(current => (current === lockedPreview ? null : current));
+    }
+    await saving;
   }
 
   async function dropBoard(event) {
     if (boardGesture.current?.id !== event.pointerId) return;
-    const drag = stopBoardDrag();
+    const drag = stopBoardDrag({ keepPreview: true });
     if (!drag.dragging) {
       // 快速一拽缺少足够 pointermove：松手时按抬起点补激活（<4px 仍是点击；触摸拖动只能长按激活）。
       if (drag.touch || Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < 4) return;
@@ -704,18 +716,16 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     drag.snap = !event.altKey;
     if (drag.boards) {
       const { delta: desiredDelta } = dragPosition(drag);
-      if (desiredDelta.x === 0 && desiredDelta.y === 0) return;
+      if (desiredDelta.x === 0 && desiredDelta.y === 0) { setPreview(null); return; }
       const currentGroup = drag.boards.map(item => boardMoves.boards.get(item.id) ?? item);
       const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + desiredDelta.x, y: item.y + desiredDelta.y }]));
-      const handled = await sections.commitBoardDrop({ boards: drag.boards, positionsById, beforeMap: drag.beforeMap, etag: drag.etag });
-      const saving = handled ? null : boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag);
-      setPreview(null); await saving; return;
+      const locked = { ids: drag.movingIds, positionsById, moving: false, alignment: null, spacing: null };
+      return commitDropPreview(locked, { boards: drag.boards, positionsById, beforeMap: drag.beforeMap, etag: drag.etag }, () => boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag));
     }
     const { position: desired } = dragPosition(drag);
-    if (sameBoardPosition(drag.board, desired)) return;
-    const handled = await sections.commitBoardDrop({ boards: [drag.board], positionsById: { [drag.board.id]: desired }, beforeMap: { [drag.board.id]: drag.before }, etag: drag.etag });
-    const saving = handled ? null : boardMoves.move(drag.board, drag.before, desired, drag.etag);
-    setPreview(null); await saving;
+    if (sameBoardPosition(drag.board, desired)) { setPreview(null); return; }
+    const locked = { id: drag.board.id, position: desired, moving: false, alignment: null, spacing: null };
+    return commitDropPreview(locked, { boards: [drag.board], positionsById: { [drag.board.id]: desired }, beforeMap: { [drag.board.id]: drag.before }, etag: drag.etag }, () => boardMoves.move(drag.board, drag.before, desired, drag.etag));
   }
 
   function marqueeHits(start, end) {

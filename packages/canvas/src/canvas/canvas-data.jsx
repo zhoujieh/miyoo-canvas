@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
+import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
 import { projectUrl } from './project-path.mjs';
 
@@ -261,6 +262,8 @@ export function useCanvasData() {
   const failed = useRef(false);
   const sequence = useRef(0);
   const latestRefresh = useRef(null);
+  const deferredRefresh = useRef(null);
+  const flushRefreshRef = useRef(null);
 
   const receivePreviews = useCallback(event => {
     try {
@@ -300,6 +303,10 @@ export function useCanvasData() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
         if (sequence.current !== revision) return;
+        if (deferredRefresh.current?.isDeferred()) {
+          deferredRefresh.current.markDirty();
+          return;
+        }
         if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
         if (Array.isArray(data.runtime?.previews)) {
           const next = data.runtime.previews;
@@ -338,6 +345,10 @@ export function useCanvasData() {
     events.addEventListener('layout-external-change', receiveLayoutExternalChange);
     events.onopen = () => {
       setConnected(true);
+      if (deferredRefresh.current?.isDeferred()) {
+        deferredRefresh.current.markDirty();
+        return;
+      }
       void refresh(controller.signal);
     };
     events.onerror = () => {
@@ -345,7 +356,13 @@ export function useCanvasData() {
       resetPresence();
     };
     events.onmessage = event => {
-      if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
+      if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) {
+        if (deferredRefresh.current?.isDeferred()) {
+          deferredRefresh.current.markDirty();
+          return;
+        }
+        void refresh(controller.signal);
+      }
     };
     void refresh(controller.signal);
     return () => {
@@ -354,7 +371,20 @@ export function useCanvasData() {
     };
   }, [refresh, receiveAgents, receiveChanges, receiveLayoutExternalChange, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
-  async function sendPatch(name, body, etag) {
+  const flushRefresh = useCallback(async () => {
+    // An SSE refresh can supersede this request before the saved layout reaches the canvas.
+    let request = refresh();
+    await request;
+    while (latestRefresh.current !== request) {
+      request = latestRefresh.current;
+      await request;
+    }
+  }, [refresh]);
+  flushRefreshRef.current = flushRefresh;
+  deferredRefresh.current ??= createDeferredRefreshController(() => flushRefreshRef.current());
+  const withDeferredRefresh = useCallback(fn => deferredRefresh.current.run(fn), []);
+
+  async function sendPatch(name, body, etag, options) {
     const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
@@ -362,12 +392,10 @@ export function useCanvasData() {
     });
     const result = await response.json().catch(() => ({}));
     if (response.ok || response.status === 409) {
-      // An SSE refresh can supersede this request before the saved layout reaches the canvas.
-      let request = refresh();
-      await request;
-      while (latestRefresh.current !== request) {
-        request = latestRefresh.current;
-        await request;
+      if (options?.deferRefresh || deferredRefresh.current?.isDeferred()) {
+        deferredRefresh.current?.markDirty();
+      } else {
+        await flushRefresh();
       }
     }
     return { ...result, ok: response.ok, status: response.status };
@@ -395,8 +423,9 @@ export function useCanvasData() {
 
   function patchDocument(name, body, etag, options) {
     if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag, options.baseline);
-    return sendPatch(name, body, etag);
+    return sendPatch(name, body, etag, options);
   }
+  patchDocument.withDeferredRefresh = withDeferredRefresh;
 
   const data = useMemo(() => {
     if (!overrides || !state.data?.layout) return state.data;
@@ -433,7 +462,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, agents, connectedAgents, previews, oversizedServices,
     layoutExternalChange, restoreExternalLayout, dismissExternalLayout,
-    changesEventKey, patchDocument, refresh,
+    changesEventKey, patchDocument, withDeferredRefresh, refresh,
   };
 }
 

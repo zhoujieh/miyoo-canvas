@@ -255,6 +255,7 @@
 - `packages/canvas/src/canvas/free-text-toolbar.jsx`
 - `packages/canvas/src/canvas/layout-external-banner.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
+- `packages/canvas/src/canvas/deferred-refresh.mjs`
 - `packages/canvas/src/canvas/free-elements-model.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
 - `packages/canvas/src/canvas/resize-handles.jsx`

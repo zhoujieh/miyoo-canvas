@@ -759,37 +759,27 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
 export async function executePropertyRestore({ entry, data, patchDocument, redo = false }) {
   const plan = planPropertyRestore(entry, data, redo);
   if (!plan.ok) return plan;
-
-  const canvasEtag = data.etags?.canvas;
-  const layoutEtag = data.etags?.layout;
-  let canvasResult = { ok: true };
-  if (plan.canvasBody) {
-    try {
-      canvasResult = await patchDocument('canvas', plan.canvasBody, canvasEtag);
-    } catch {
-      return {
-        ok: false,
-        reason: 'network',
-        result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] },
-      };
+  const hasDualWrite = Boolean(plan.canvasBody && plan.layoutNodes);
+  const run = async () => {
+    if (plan.canvasBody) {
+      let canvasResult;
+      try {
+        canvasResult = await patchDocument('canvas', plan.canvasBody, data.etags?.canvas, hasDualWrite ? { deferRefresh: true } : undefined);
+      } catch {
+        return { ok: false, reason: 'network', result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] } };
+      }
+      if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
     }
-    if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
-  }
-
-  if (plan.layoutNodes) {
-    let layoutResult;
-    try {
-      layoutResult = await patchDocument('layout', { nodes: plan.layoutNodes }, layoutEtag);
-    } catch {
-      return {
-        ok: false,
-        reason: 'network',
-        partial: true,
-        result: { ok: false, diagnostics: [{ level: 'error', message: '无法还原相邻画板位置，请检查画板服务连接。' }] },
-      };
+    if (plan.layoutNodes) {
+      let layoutResult;
+      try {
+        layoutResult = await patchDocument('layout', { nodes: plan.layoutNodes }, data.etags?.layout);
+      } catch {
+        return { ok: false, reason: 'network', partial: true, result: { ok: false, diagnostics: [{ level: 'error', message: '无法还原相邻画板位置，请检查画板服务连接。' }] } };
+      }
+      if (!layoutResult?.ok) return { ok: false, reason: 'write', partial: true, result: layoutResult };
     }
-    if (!layoutResult?.ok) return { ok: false, reason: 'write', partial: true, result: layoutResult };
-  }
-
-  return { ok: true };
+    return { ok: true };
+  };
+  return hasDualWrite && typeof patchDocument?.withDeferredRefresh === 'function' ? patchDocument.withDeferredRefresh(run) : run();
 }
