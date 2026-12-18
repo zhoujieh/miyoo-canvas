@@ -220,7 +220,7 @@ async function hasValidCanvasProject(projectDir) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.7.0";
+var RUNTIME_VERSION = "0.8.0";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -1635,7 +1635,7 @@ async function ensureServerForOpen({ origin, fetchStatus, controller }) {
 
 // src/clipboard-helper.mjs
 import { spawn as spawn2 } from "node:child_process";
-function pipeToCommand(cmd, args, text, spawnImpl = spawn2) {
+function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.env) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
@@ -1643,9 +1643,14 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2) {
       settled = true;
       resolve(result);
     };
+    const env = {
+      ...baseEnv,
+      LANG: "en_US.UTF-8",
+      LC_CTYPE: "UTF-8"
+    };
     let child;
     try {
-      child = spawnImpl(cmd, args, { stdio: ["pipe", "ignore", "pipe"] });
+      child = spawnImpl(cmd, args, { stdio: ["pipe", "ignore", "pipe"], env });
     } catch (error) {
       finish({ ok: false, error: error?.message ?? String(error) });
       return;
@@ -1665,7 +1670,7 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2) {
       }
     });
     try {
-      child.stdin?.end(text);
+      child.stdin?.end(Buffer.from(text, "utf8"));
     } catch (error) {
       finish({ ok: false, error: error?.message ?? String(error) });
     }
@@ -1673,7 +1678,20 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2) {
 }
 function getClipboardCommands(platform) {
   if (platform === "darwin") return [["pbcopy", []]];
-  if (platform === "win32") return [["clip", []]];
+  if (platform === "win32") {
+    return [
+      [
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $input | Set-Clipboard"
+        ]
+      ],
+      ["clip", []]
+    ];
+  }
   return [
     ["wl-copy", []],
     ["xclip", ["-selection", "clipboard"]],
@@ -1686,10 +1704,11 @@ async function writeClipboardText(text, deps = {}) {
   }
   const platform = deps.platform ?? process.platform;
   const spawnImpl = deps.spawn ?? spawn2;
+  const baseEnv = deps.env ?? process.env;
   const commands = getClipboardCommands(platform);
   let lastError = "\u5F53\u524D\u7CFB\u7EDF\u4E0D\u652F\u6301\u526A\u8D34\u677F\u5199\u5165\u3002";
   for (const [cmd, args] of commands) {
-    const res = await pipeToCommand(cmd, args, text, spawnImpl);
+    const res = await pipeToCommand(cmd, args, text, spawnImpl, baseEnv);
     if (res.ok) return { ok: true };
     if (res.error) lastError = res.error;
   }
