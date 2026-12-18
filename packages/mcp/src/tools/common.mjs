@@ -208,10 +208,16 @@ export function checkDiagnostics(issues) {
   if (errors.length) throw new Error(errors.map(item => item.path + ' ' + item.message).join('\n'));
 }
 
-export function updatePosition(data, { boardId: id, x, y }) {
+export function updatePosition(data, { boardId: id, x, y, w, h }) {
   data.nodes ??= {};
   const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
-  data.nodes[id] = { ...position, ...(x !== undefined && { x }), ...(y !== undefined && { y }) };
+  data.nodes[id] = {
+    ...position,
+    ...(x !== undefined && { x }),
+    ...(y !== undefined && { y }),
+    ...(w !== undefined && { w }),
+    ...(h !== undefined && { h }),
+  };
   checkDiagnostics(validateDocument('layout', data));
   return data;
 }

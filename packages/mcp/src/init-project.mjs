@@ -9,6 +9,7 @@ import {
   readRecentProjects,
   samePath,
 } from '../../server/src/control.mjs';
+import { recordLayoutWriteJournal } from '../../server/src/layout-guard.mjs';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
@@ -277,7 +278,8 @@ export async function initProject({
     created.canvas = true;
   }
   if (!hasLayout) {
-    await write(layoutFile, layoutData, { expectedEtag: null });
+    const written = await write(layoutFile, layoutData, { expectedEtag: null });
+    await recordLayoutWriteJournal(profileDir, written.etag, 'mcp');
     created.layout = true;
   }
 

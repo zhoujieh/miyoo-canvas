@@ -1,12 +1,18 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
-import { computeLayoutAvoidance } from '../../../canvas/src/canvas/board-avoidance.mjs';
 import { autoBindSessionGroup, resolveBoardGroupId } from '../../../server/src/agent-sessions.mjs';
+import { recordLayoutWriteJournal } from '../../../server/src/layout-guard.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
 import { projectIdFor } from '../../../server/src/project-location.mjs';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
-import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
+import {
+  computeAutoPosition,
+  computeLayoutAvoidance,
+  DEVICE_PRESETS,
+  mergeSectionAutoExpand,
+  resolveBoardSize,
+} from '../layout-helper.mjs';
 import {
   agentId,
   boardId,
@@ -175,13 +181,21 @@ async function getState(file) {
 }
 
 async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
-  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
+  const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
+  const hasAfter = after !== undefined;
+  if (hasAfter && explicitPosition) {
+    throw new Error('after 与 x/y 不能同时传入，请优先使用语义定位参数 after');
+  }
+  if (hasAfter && after === id) {
+    throw new Error('after 不能指向当前画板自身：' + id);
+  }
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
   let applyExplicitPosition = false;
+  let applyAfter = null;
   let hasAvoidance = false;
   let priorCanvasSnapshot = null;
   let warnings = [];
@@ -192,11 +206,24 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
     const currentLayout = await readLayout(layoutFile);
     const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
-    const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
+    const afterBoard = hasAfter ? (priorCanvas.scenes ?? []).find(board => board.id === after) : null;
+    if (hasAfter && !afterBoard) {
+      throw new Error('after 指定的参考画板不存在：' + after);
+    }
+    const effectiveFields = { ...fields };
+    if (hasAfter && !existingScene && effectiveFields.parent === undefined && afterBoard.parent !== undefined) {
+      effectiveFields.parent = afterBoard.parent;
+    }
+    const parentChanged = effectiveFields.parent !== undefined && effectiveFields.parent !== existingScene?.parent;
+    const targetParent = effectiveFields.parent !== undefined ? effectiveFields.parent : existingScene?.parent;
     boardPlacedIntoGroup = !existingScene || parentChanged;
-    const ignoreExplicitPosition = Boolean(existingScene && !parentChanged && explicitPosition);
-    applyExplicitPosition = explicitPosition && !ignoreExplicitPosition;
-    shouldAutoPlace = !applyExplicitPosition && (!existingPos || parentChanged);
+    const ignorePositionHint = Boolean(existingScene && !parentChanged && (explicitPosition || hasAfter));
+    applyExplicitPosition = explicitPosition && !ignorePositionHint;
+    applyAfter = hasAfter && !ignorePositionHint ? after : null;
+    if (applyAfter && (targetParent ?? undefined) !== (afterBoard.parent ?? undefined)) {
+      throw new Error(`after 指定的参考画板「${after}」与目标画板不在同一父容器内`);
+    }
+    shouldAutoPlace = !applyExplicitPosition && (!existingPos || parentChanged || Boolean(applyAfter));
     const shouldRunAvoidance = Boolean(existingScene && !parentChanged && !shouldAutoPlace);
     priorCanvasSnapshot = shouldRunAvoidance ? structuredClone(priorCanvas) : null;
     let attemptWarnings = [];
@@ -205,14 +232,14 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
     const written = await patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
       canvas.scenes ??= [];
-      if (fields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
-        const hasGroup = (canvas.groups ?? []).some(item => item.id === fields.parent);
-        const hasPage = (canvas.pages ?? []).some(item => item.id === fields.parent);
+      if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
+        const hasGroup = (canvas.groups ?? []).some(item => item.id === effectiveFields.parent);
+        const hasPage = (canvas.pages ?? []).some(item => item.id === effectiveFields.parent);
         if (!hasGroup && !hasPage) {
           canvas.groups ??= [];
           canvas.groups.push({
-            id: fields.parent,
-            title: parentTitle ?? fields.parent,
+            id: effectiveFields.parent,
+            title: parentTitle ?? effectiveFields.parent,
             kind: parentKind ?? 'free',
           });
           boardPlacedIntoGroup = true;
@@ -220,7 +247,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       }
       const index = canvas.scenes.findIndex(board => board.id === id);
       const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
-      const board = { ...baseBoard, ...fields };
+      const board = { ...baseBoard, ...effectiveFields };
       if (fields.radius === null) delete board.radius;
       if (contextPatch !== undefined) {
         const mergedContext = normalizeContextPatch(baseBoard.context, contextPatch);
@@ -266,12 +293,24 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       attemptAvoidance = false;
       if (applyExplicitPosition) {
         const draft = structuredClone(currentLayout.data);
-        layoutPreview = updatePosition(draft, args);
+        updatePosition(draft, args);
+        const expanded = mergeSectionAutoExpand({
+          beforeLayout: currentLayout.data,
+          afterCanvas: canvas,
+          afterNodes: { [id]: draft.nodes[id] },
+          beforeNodes: {},
+          devices: profile?.devices ?? {},
+        });
+        for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+          if (nodeVal) updatePosition(draft, { boardId: nodeId, ...nodeVal });
+        }
+        layoutPreview = draft;
       } else if (shouldAutoPlace) {
         const size = resolveBoardSize(board, canvas, profile);
         const autoPos = computeAutoPosition({
           boardId: id,
           parent: board.parent,
+          after: applyAfter,
           w: size.w,
           h: size.h,
           canvas,
@@ -279,7 +318,18 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           profile,
         });
         const draft = structuredClone(currentLayout.data);
-        layoutPreview = updatePosition(draft, { boardId: id, ...autoPos });
+        updatePosition(draft, { boardId: id, ...autoPos });
+        const expanded = mergeSectionAutoExpand({
+          beforeLayout: currentLayout.data,
+          afterCanvas: canvas,
+          afterNodes: { [id]: autoPos },
+          beforeNodes: {},
+          devices: profile?.devices ?? {},
+        });
+        for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+          if (nodeVal) updatePosition(draft, { boardId: nodeId, ...nodeVal });
+        }
+        layoutPreview = draft;
       } else if (shouldRunAvoidance) {
         const avoidance = computeLayoutAvoidance({
           beforeCanvas: priorCanvasSnapshot,
@@ -287,11 +337,18 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           layout: currentLayout.data,
           devices: profile?.devices ?? {},
         });
-        if (avoidance.movedIds.length) {
+        const expanded = mergeSectionAutoExpand({
+          beforeLayout: currentLayout.data,
+          afterCanvas: canvas,
+          afterNodes: avoidance.after,
+          beforeNodes: avoidance.before,
+          devices: profile?.devices ?? {},
+        });
+        if (Object.keys(expanded.after).length) {
           attemptAvoidance = true;
           const draft = structuredClone(currentLayout.data);
-          for (const movedId of avoidance.movedIds) {
-            updatePosition(draft, { boardId: movedId, ...avoidance.after[movedId] });
+          for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+            if (nodeVal) updatePosition(draft, { boardId: nodeId, ...nodeVal });
           }
           layoutPreview = draft;
         }
@@ -313,12 +370,12 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
 
       const collected = [];
-      if (ignoreExplicitPosition) {
+      if (ignorePositionHint) {
         collected.push({
           level: 'warning',
           path: `/layout.json/nodes/${id}`,
           code: 'POSITION_IGNORED',
-          message: '画板位置由用户掌控，已忽略对已有画板传入的 x/y 坐标',
+          message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
         });
       }
       if (normalizedWarning) collected.push(normalizedWarning);
@@ -360,13 +417,26 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         const { data, etag } = await readLayout(layoutFile);
         checkDiagnostics(validateDocument('layout', data));
         if (applyExplicitPosition) {
+          const beforeSnapshot = structuredClone(data);
           updatePosition(data, args);
+          const expanded = mergeSectionAutoExpand({
+            beforeLayout: beforeSnapshot,
+            afterCanvas: latestCanvas.data,
+            afterNodes: { [id]: data.nodes[id] },
+            beforeNodes: {},
+            devices: profile?.devices ?? {},
+          });
+          for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+            if (nodeVal) updatePosition(data, { boardId: nodeId, ...nodeVal });
+          }
         } else if (shouldAutoPlace) {
+          const beforeSnapshot = structuredClone(data);
           const board = latestCanvas.data.scenes.find(item => item.id === id);
           const size = resolveBoardSize(board, latestCanvas.data, profile);
           const autoPos = computeAutoPosition({
             boardId: id,
             parent: board.parent,
+            after: applyAfter,
             w: size.w,
             h: size.h,
             canvas: latestCanvas.data,
@@ -374,18 +444,39 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
             profile,
           });
           updatePosition(data, { boardId: id, ...autoPos });
+          const expanded = mergeSectionAutoExpand({
+            beforeLayout: beforeSnapshot,
+            afterCanvas: latestCanvas.data,
+            afterNodes: { [id]: autoPos },
+            beforeNodes: {},
+            devices: profile?.devices ?? {},
+          });
+          for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+            if (nodeVal) updatePosition(data, { boardId: nodeId, ...nodeVal });
+          }
         } else if (hasAvoidance) {
+          const beforeSnapshot = structuredClone(data);
           const avoidance = computeLayoutAvoidance({
             beforeCanvas: priorCanvasSnapshot,
             afterCanvas: latestCanvas.data,
             layout: data,
             devices: profile?.devices ?? {},
           });
-          for (const movedId of avoidance.movedIds) {
-            updatePosition(data, { boardId: movedId, ...avoidance.after[movedId] });
+          const expanded = mergeSectionAutoExpand({
+            beforeLayout: beforeSnapshot,
+            afterCanvas: latestCanvas.data,
+            afterNodes: avoidance.after,
+            beforeNodes: avoidance.before,
+            devices: profile?.devices ?? {},
+          });
+          for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+            if (nodeVal) updatePosition(data, { boardId: nodeId, ...nodeVal });
           }
         }
-        return write(layoutFile, data, { expectedEtag: etag });
+        const written = await write(layoutFile, data, { expectedEtag: etag });
+        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
+        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        return written;
       });
     } catch (error) {
       throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
@@ -399,7 +490,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   };
 }
 
-async function removeTarget(file, args) {
+async function removeTarget(file, args, profileOpt, miyooHomeDir) {
   const { id, targetType, cascade = false } = args;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
@@ -474,7 +565,9 @@ async function removeTarget(file, args) {
       }
       if (changed) {
         checkDiagnostics(validateDocument('layout', data));
-        await write(layoutFile, data, { expectedEtag: etag });
+        const written = await write(layoutFile, data, { expectedEtag: etag });
+        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
+        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
       }
     });
   }
@@ -484,12 +577,13 @@ async function removeTarget(file, args) {
 
 export const boardTools = [
   tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
-  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。已有画板坐标由用户掌控，同父容器更新时传入 x/y 会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；不推荐传绝对坐标 x/y，优先省略坐标由容器自动落位，或传语义相对定位参数 after（紧跟指定画板右侧）。已有画板坐标由用户掌控，同父容器更新时传入位置参数会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
     boardId,
     title,
-    parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组。' },
+    parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组；新建画板省略 parent 且传入 after 时自动继承参考画板所属父容器。' },
     parentTitle: { ...title, description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
     parentKind: enumeration('flow', 'state', 'free'),
+    after: { ...boardId, description: '语义相对定位（推荐）：将新画板紧跟指定同容器参考画板右侧落位（有遮挡时向下避让）；与 x/y 互斥，仅对新画板或更换 parent 时生效。' },
     source: {
       type: 'object',
       maxDepth: 4,
@@ -526,8 +620,8 @@ export const boardTools = [
       description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
     },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
-    x: { ...number, description: '仅对新画板或更换 parent 时生效；已有画板同父容器更新传入会被忽略。' },
-    y: { ...number, description: '仅对新画板或更换 parent 时生效；已有画板同父容器更新传入会被忽略。' },
+    x: { ...number, description: '不推荐主动传入；仅对新画板或更换 parent 时生效（与 after 互斥），优先省略或使用 after 语义定位。' },
+    y: { ...number, description: '不推荐主动传入；仅对新画板或更换 parent 时生效（与 after 互斥），优先省略或使用 after 语义定位。' },
     status: enumeration('draft', 'ready', 'todo', 'deprecated'),
     'x-agent-status': enumeration('building', 'ready'),
     agentId,
@@ -559,7 +653,7 @@ export async function handleBoardTool(toolName, args, ctx) {
         placedIntoGroup = Boolean(meta?.placedIntoGroup);
       });
     }
-    if (toolName === 'miyoo_remove') return removeTarget(file, args);
+    if (toolName === 'miyoo_remove') return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir);
     throw new Error('未知工具：' + toolName);
   });
   if (toolName === 'miyoo_upsert_board' && placedIntoGroup && writtenCanvas && writtenProjectRoot && ctx.trustedCaller?.sessionId) {

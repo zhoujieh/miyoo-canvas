@@ -42,7 +42,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
-  - `canvasDir`、`boardId`、`parent`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
+  - `canvasDir`、`boardId`、`parent`、`after`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
   - `services[].label`、`label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
   - `sceneId`、`batchId`、`payloadHash` ≤ 128。
@@ -109,18 +109,19 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
   - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BetweenHorizontalStart`, `Bold`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Code`, `Copy`, `Crosshair`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Focus`, `Folder`, `FolderOpen`, `Globe`, `Hand`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Navigation`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Share`, `ShoppingBag`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Sun`, `Tags`, `Trash2`, `Type`, `Undo2`, `User`, `Users`, `Workflow`, `X`<!-- /icons -->。
 
-## 6. 默认摆放规则与调整办法
+## 6. 默认摆放规则与语义相对定位
 
-调用 `miyoo_upsert_board` 且未传 `x` / `y` 坐标时，系统按以下默认规则自动摆放：
+调用 `miyoo_upsert_board` 时**不推荐传绝对坐标 `x` / `y`**，请直接省略坐标（由容器自动落位）或传 `after: "<boardId>"` 语义相对定位：
 
 <!-- layout -->
-- 避开同一父节点下已有画板和上方 44px 标题带。
-- 从左向右排列，水平间距 160px，行宽超过 2400px 自动换行，垂直间距 120px（含标题带）。
-- 有连线指向新板且源板有位置时优先放在源板右侧（源板右缘加 160px）。
+- 避开同一父节点（Section / 页面）下已有画板和上方 44px 标题带，水平间距 160px，垂直间距 120px（含标题带）。
+- 落位优先顺序：语义相对定位 `after` 指定画板右侧 → 连线来源画板右侧 → 最近新增兄弟右侧 → 容器现有内容下方。
+- 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。
+- 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。
 <!-- /layout -->
 - **自动建父节点**：若指定的 `parent` 分组不存在且提供了 `parentTitle`（可选 `parentKind`），会先自动创建该父分组再建板。
-- **按需调整**：若需调整标题、设备（变大时会自动避让邻居）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
-- **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
+- **按需调整**：若需调整标题、设备（变大时会自动避让邻居并按需外扩显式 Section）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
+- **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` / `after` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；整体重排仅由用户在画布主动触发「自动整理」，**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
 
 ## 7. 改完自查
 

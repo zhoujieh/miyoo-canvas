@@ -74,7 +74,7 @@ const prompts = [
 const SERVER_INSTRUCTIONS =
   '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
   '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
-  '已有画板坐标由用户掌控（同父容器更新传入 x/y 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。';
+  '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。';
 
 function loadGuideText() {
   for (const rel of ['./guide.md', '../guide.md']) {
