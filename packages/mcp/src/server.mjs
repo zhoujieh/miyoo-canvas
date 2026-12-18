@@ -21,6 +21,7 @@ import { boardTools, handleBoardTool } from './tools/boards.mjs';
 import { linkTools, handleLinkTool } from './tools/links.mjs';
 import { changeTools, handleChangeTool } from './tools/changes.mjs';
 import { serviceTools, handleServiceTool } from './tools/services.mjs';
+import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
 import {
   DEFAULT_DEV_PORT,
   handleStatusTool,
@@ -37,6 +38,7 @@ const toolRegistry = new Map([
   ...linkTools.map(spec => [spec.name, { spec, handle: handleLinkTool }]),
   ...changeTools.map(spec => [spec.name, { spec, handle: handleChangeTool }]),
   ...serviceTools.map(spec => [spec.name, { spec, handle: handleServiceTool }]),
+  ...feedbackTools.map(spec => [spec.name, { spec, handle: handleFeedbackTool }]),
 ]);
 
 const TOOL_ORDER = [
@@ -55,6 +57,7 @@ const TOOL_ORDER = [
   'miyoo_get_changes',
   'miyoo_ack_changes',
   'miyoo_report_changes',
+  'miyoo_report_feedback',
 ];
 
 const tools = TOOL_ORDER.map(toolName => toolRegistry.get(toolName).spec);

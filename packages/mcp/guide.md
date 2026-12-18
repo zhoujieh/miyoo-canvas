@@ -20,6 +20,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 - **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
+- **提交问题反馈**：调用 `miyoo_report_feedback` 填写问题类型（`category`）、标题（`title`）、触发步骤（`steps`）、预期表现（`expected`）与实际表现（`actual`），自动采集本机画布运行态诊断并严格脱敏（移除账号密码、Cookie、Authorization、Token、本机绝对路径与内网域名），生成标准 Markdown 反馈正文与指向 `zhoujieh/miyoo-ux-canvas` 的 GitHub Issue 预填新建链接（默认导向 Backlog，绝不自动打 `ready` 标签，不依赖本机 `gh` 登录态，也不修改业务项目代码）。
 
 ## 3. 两种内容来源的标准做法
 
@@ -51,7 +52,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `project` ≤ 260。
   - `note` ≤ 500。
   - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`anchor.selector`、`anchor.route`、`results[].id` ≤ 512。
-  - `results[].summary` ≤ 1000。
+  - `results[].summary`、`expected`、`actual` ≤ 1000。
+  - `steps`、`notes` ≤ 2000。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
