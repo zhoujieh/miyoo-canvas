@@ -18,7 +18,6 @@ const { start } = packaged ? await import('../../server/dist/server.mjs') : awai
 const mcpEntry = fileURLToPath(new URL(packaged ? '../../mcp/dist/mcp-stdio.mjs' : '../../mcp/src/server.mjs', import.meta.url));
 const markers = process.argv.includes('--markers');
 const core = process.argv.includes('--core') || markers;
-const narrow = process.argv.includes('--narrow');
 const theme = process.argv.includes('--dark') ? 'dark' : 'light';
 const shotDir = process.env.MIYOO_E2E_SHOT_DIR || '';
 const plane = '.canvas-plane';
@@ -515,7 +514,7 @@ try {
 
     if (markers) {
       const { exerciseMarkers } = await import('./marker-motion.mjs');
-      await exerciseMarkers({ b, narrow, theme, stable, maybeShot, frameDom, shotDir, serverState });
+      await exerciseMarkers({ b, theme, stable, maybeShot, frameDom, shotDir, serverState });
       assert.equal(sendCalls.length, 0);
       return;
     }
@@ -914,7 +913,7 @@ try {
     assert.equal(checked.data.items.find(item => item.selector === '#cart-title').after, '24px');
     assert.equal(checked.summary.remaining, 2);
 
-    // 6. 在画布评论气泡中补评返修（仅保存）+ 迟到旧批回执拦截 + 打开独立修改单检验深色/窄屏布局 + 发送 batch2
+    // 6. 在画布评论气泡中补评返修（仅保存）+ 迟到旧批回执拦截 + 打开独立修改单检验深色布局 + 发送 batch2
     await b.click('[data-testid="inline-screen-pin"]');
     await b.wait(`${inlineBubble} textarea`);
     await b.fill(`${inlineBubble} textarea`, '件数数字字号再调小到 14px');
@@ -934,18 +933,6 @@ try {
     assert.ok(await b.query(`${sheetPopover} [data-testid="change-sheet-agent-send"]`), '补评后修改单底部直接展示 Agent 发送入口');
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill] });
     await maybeShot('03-dark-desktop-rework-verify.png');
-
-    await b.call('Emulation.setDeviceMetricsOverride', {
-      width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
-    });
-    await delay(200);
-    await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill] });
-    await maybeShot('04-narrow-mobile-sheet.png');
-
-    await b.call('Emulation.setDeviceMetricsOverride', {
-      width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
-    });
-    await stable();
 
     const commentItem1 = got1.batch.items.find(i => i.kind === 'comment');
     const stale = await mcpBound.tool('miyoo_report_changes', {
@@ -1153,7 +1140,7 @@ try {
     console.log('实测 统一修改单与就地评论 Stage B3 真 stdio MCP + Chromium CDP E2E 全链路通过');
 
     async function runCheckout() {
-      const name = theme + (narrow ? '-390' : '-1280');
+      const name = theme + '-1280';
       const shot = step => maybeShot(name + '-' + step + '.png');
       const style = '[data-change-item-id="style:cart::#buy-btn::borderRadius"]';
       const comment = '[data-change-item-id^="comment:"]';
@@ -1199,7 +1186,6 @@ try {
         }), true);
       };
       const hidden = () => b.wait('.canvas-controls button[aria-label^="显示"][aria-pressed="true"]');
-      if (narrow) await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await b.click('button[aria-label^="隐藏"][aria-keyshortcuts]');
       await hidden();
       await b.click('button[aria-label="聚焦当前页面"]');
@@ -1223,7 +1209,7 @@ try {
         return images.length === 6 && new Set(images.map(img => img.src)).size === 6 &&
           images.every(img => img.naturalWidth === img.naturalHeight && img.naturalWidth === 96 && img.width === img.height);
       }), '打包六款插画完整解码');
-      if (!narrow && theme === 'light') {
+      if (theme === 'light') {
         const upload = async file => {
           const { root } = await b.call('DOM.getDocument');
           const { nodeId } = await b.call('DOM.querySelector', { nodeId: root.nodeId, selector: author + ' input[type=file]' });
@@ -1267,23 +1253,16 @@ try {
       await editStyleNumericInput('外观', '圆角', '12');
       await count(1);
       await hidden();
-      if (!narrow) {
+      await assertTarget();
+      for (let i = 0; i < 2; i++) {
+        await b.key('.', 4);
+        await stable();
+        assert.equal(await b.query('#desktop-scenes[inert]'), i === 1);
+        await b.wait('[data-testid="selected-element"]');
         await assertTarget();
-        for (let i = 0; i < 2; i++) {
-          await b.key('.', 4);
-          await stable();
-          assert.equal(await b.query('#desktop-scenes[inert]'), i === 1);
-          await b.wait('[data-testid="selected-element"]');
-          await assertTarget();
-          await shot(i ? '02-edit-rehidden' : '02-edit-restored');
-        }
+        await shot(i ? '02-edit-rehidden' : '02-edit-restored');
       }
       await shot('02-edit-hidden');
-      if (narrow) {
-        await b.click('button[aria-label="关闭检查器"]');
-        await waitFor(async () => !await b.query('dialog[open]'), '窄屏属性抽屉关闭');
-        await stable();
-      }
       await b.focus(plane);
       await b.key('c');
       await b.wait(commentAuthorChip);

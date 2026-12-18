@@ -13,6 +13,7 @@
 - **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名规范、文档治理、来源登记与 MCP 指南同步）
 - **测试隔离**：所有测试必须使用临时端口与独立 `MIYOO_HOME`，禁止占用或影响常驻画布服务端口（`47631` / `47632`）。
 - **端到端测试**（统一 tier 清单见 [`packages/canvas/e2e/runner.mjs`](packages/canvas/e2e/runner.mjs)）：仅验证功能正确性，不测动效、掉帧或观感等主观体验；测试重在开发过程中做扎实，不把欠账攒到发版。
+  - **桌面端视口红线**：现阶段画布工作台仅面向桌面端，不新增工作台窄屏/`mobile: true` 视口测试用例（桌面画布内「手机设备画板容器」测试除外）。
   - **严格禁止无参数直跑 `runner.mjs` 或不设隔离直接单跑脚本**：`runner.mjs` 无参数仅打印帮助并退出非 0，每个脚本由 `runner.mjs` 统一分配并清理独立临时 `MIYOO_HOME` 及 `180s` 超时进程树回收（直接 `node packages/canvas/e2e/<name>.mjs` 必须先自行 `export MIYOO_HOME=$(mktemp -d)`）。
   - 日常改动：全量单测 `npm test` + 通过 `npm run test:e2e:only -- <脚本名>`（或 `node packages/canvas/e2e/runner.mjs --only <脚本名>[,<脚本名>]`、`--tier <tier>`；支持 `--list`、`--fail-fast`、`--timeout <sec>` 及 `--` 后参数透传）精准运行 1–3 个相关脚本，并随手同步受影响的旧脚本。
   - 发版门禁：运行 `npm run build`、`npm test`、`npm run lint` + 核心冒烟档（`npm run test:e2e:quick`，8 个核心脚本，`≤ 3` 分钟）；仅底层多项目/路由/代理/持久化大改时按需跑专项 `--tier` 或全量功能档 `npm run test:e2e:full`。
