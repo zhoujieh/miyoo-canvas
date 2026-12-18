@@ -32,7 +32,7 @@ function checkBindingSecurity(value, at, error) {
 }
 
 const enums = {
-  'group.kind': [['flow', 'state', 'free'], 'free'],
+  'group.kind': [['flow', 'state', 'free', 'section'], 'free'],
   'source.kind': [['url', 'image', 'placeholder'], 'placeholder'],
   'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
   theme: [['light', 'dark'], 'light'],

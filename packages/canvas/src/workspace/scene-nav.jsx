@@ -7,8 +7,7 @@ import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mj
 import { Collapse, sortablePosition } from '../ui/motion';
 import { ListRow, SectionHeader } from '../ui';
 import { ContextMenu } from '../ui/controls';
-import { overviewId } from './scene-model.mjs';
-import { resolveInlineRename, shouldShowOverviewEntry } from './scene-navigation-model.mjs';
+import { resolveInlineRename, resolveVisibleNavGroups } from './scene-navigation-model.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 
 export function useSceneOrder(scope, storage) {
@@ -152,6 +151,7 @@ function SceneEntry({
 
 function SceneGroup({
   title,
+  flat = false,
   items,
   current,
   editingId,
@@ -193,11 +193,8 @@ function SceneGroup({
     requestAnimationFrame(() => item.focus());
   }
 
-  return <section className="scene-nav-group" aria-label={title}>
-    <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
-      expanded={expanded} controls={key} onToggle={onToggle} />
-    <Collapse open={expanded} id={key}>
-      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
+  const listContent = (
+    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
         {items.map((scene, index) => <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id}
           editing={editingId === scene.id}
@@ -210,7 +207,18 @@ function SceneGroup({
           canSort={canSort}
           onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
       </SortableContext>
-      </DndContext>
+    </DndContext>
+  );
+
+  if (flat || !title) {
+    return <div className="scene-nav-flat" data-scene-nav-flat="true">{listContent}</div>;
+  }
+
+  return <section className="scene-nav-group" aria-label={title}>
+    <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
+      expanded={expanded} controls={key} onToggle={onToggle} />
+    <Collapse open={expanded} id={key}>
+      {listContent}
     </Collapse>
   </section>;
 }
@@ -227,14 +235,9 @@ export function Scenes({
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
   const [editingId, setEditingId] = useState(null);
-  const showOverview = shouldShowOverviewEntry(groups, current?.id, overviewId);
+  const visibleGroups = resolveVisibleNavGroups(groups);
   return <nav className="scene-nav" aria-label="场景列表">
-    {showOverview && <div className="scene-nav-row" data-scene-order-id={overviewId}>
-      <ListRow className="scene-nav-overview-item" text="全部场景" selected={false}
-        icon={<Glyph name="LayoutGrid" />}
-        onClick={() => onSwitch({ id: overviewId, title: '全部场景' })} />
-    </div>}
-    {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
+    {visibleGroups.map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
         expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
         current={current}

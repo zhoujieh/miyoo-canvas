@@ -65,20 +65,69 @@ test('视口结合四边多个浮层，忽略零面积和视口外元素，且�
   assert.deepEqual(visibleViewport(plane, [], screen), screen);
 });
 
-test('场景导航模型不生成全部场景折叠入口，始终动态列出具体场景分组', () => {
+test('场景导航模型移除全部场景与硬编码三分类，纯画布 Section 不污染左侧场景菜单', () => {
   const empty = createSceneModel({ groups: [], pages: [], scenes: [] }, {}, {});
   assert.equal(empty.navigation.some(group => group.id === overviewId), false);
-  assert.deepEqual(empty.navigation.flatMap(group => group.items), []);
+  assert.deepEqual(empty.navigation, []);
 
+  // 单类或未显式分类时直接一级平铺，不强行包裹「场景分组」折叠头
   const single = createSceneModel({
-    groups: [{ id: 'checkout', kind: 'flow', title: '结账流程' }],
+    groups: [
+      { id: 'checkout', kind: 'flow', title: '结账流程' },
+      { id: 'canvas-sec', kind: 'section', title: '画布分组 1' },
+    ],
     pages: [],
     scenes: [{ id: 'cart', parent: 'checkout', title: '购物车', device: 'iphone' }],
   }, {}, { iphone: { w: 390, h: 844 } });
   assert.equal(single.navigation.some(group => group.id === overviewId), false);
+  assert.equal(single.navigation.length, 1);
+  assert.equal(single.navigation[0].flat, true);
+  assert.equal(single.navigation[0].title, null);
   assert.deepEqual(single.navigation.flatMap(group => group.items), [
     { id: 'checkout', title: '结账流程', group: 'flow', navIcon: undefined },
   ]);
+  // 纯画布 Section 仍作为画布容器存在，但不进入左侧导航
+  assert.equal(single.sections.has('canvas-sec'), true);
+
+  // 存在多个显式分类时才按分类折叠展示（兼容旧项目 flow/state 与自定义 category）
+  const multi = createSceneModel({
+    groups: [
+      { id: 'checkout', kind: 'flow', title: '结账流程' },
+      { id: 'errors', kind: 'state', title: '异常状态' },
+      { id: 'misc', kind: 'free', title: '自由分组' },
+      { id: 'canvas-sec', kind: 'section', title: '画布容器' },
+    ],
+    pages: [],
+    scenes: [],
+  }, {}, {});
+  assert.deepEqual(multi.navigation.map(g => ({ id: g.id, title: g.title, flat: g.flat, ids: g.items.map(i => i.id) })), [
+    { id: 'flow', title: '用户使用场景', flat: false, ids: ['checkout'] },
+    { id: 'state', title: '交互状态展示', flat: false, ids: ['errors'] },
+    { id: 'uncategorized', title: null, flat: true, ids: ['misc'] },
+  ]);
+
+  // 自定义分类同样按需折叠展示
+  const customCats = createSceneModel({
+    groups: [
+      { id: 'g1', title: '首页', category: '前台页面' },
+      { id: 'g2', title: '权限', category: '后台管理' },
+    ],
+    pages: [],
+    scenes: [],
+  }, {}, {});
+  assert.deepEqual(customCats.navigation.map(g => ({ title: g.title, flat: g.flat, ids: g.items.map(i => i.id) })), [
+    { title: '前台页面', flat: false, ids: ['g1'] },
+    { title: '后台管理', flat: false, ids: ['g2'] },
+  ]);
+
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const sceneNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/scene-nav.jsx'), 'utf8');
+  assert.equal(sceneNav.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口');
+  assert.equal(sceneNav.includes('scene-nav-overview-item'), false);
+
+  const groupProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/group-properties.jsx'), 'utf8');
+  assert.equal(groupProps.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
+  assert.equal(groupProps.includes('kindOptions'), false);
 });
 
 test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {

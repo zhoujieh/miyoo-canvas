@@ -190,17 +190,65 @@ export function createSceneModel(canvas, layout, devices) {
     ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
   ]);
   graph.set(OVERVIEW_ID, overview);
-  const navItem = group => ({ id: group.id, title: group.title, group: group.kind, navIcon: group.navIcon });
-  const navigation = [
-    { id: 'flow', title: '用户使用场景', items: topLevel.filter(group => group.kind === 'flow').map(navItem) },
-    { id: 'state', title: '交互状态展示', items: topLevel.filter(group => group.kind === 'state').map(navItem) },
-    { id: 'free', title: '场景分组', items: topLevel.filter(group => group.kind !== 'flow' && group.kind !== 'state').map(navItem) },
-  ];
+  const EXPLICIT_CATEGORY_TITLES = {
+    flow: '用户使用场景',
+    state: '交互状态展示',
+  };
+  const explicitCategoryOf = group => {
+    if (typeof group?.category === 'string' && group.category.trim()) {
+      const title = group.category.trim();
+      return { id: `category:${title}`, title };
+    }
+    if (group?.kind === 'flow' || group?.kind === 'state') {
+      return { id: group.kind, title: EXPLICIT_CATEGORY_TITLES[group.kind] };
+    }
+    return null;
+  };
+  const isNavGroup = group => group.kind !== 'section' && group.nav !== false;
+  const navGroups = topLevel.filter(isNavGroup);
+  const navItem = group => ({
+    id: group.id,
+    title: group.title,
+    group: group.kind,
+    ...(typeof group.category === 'string' && group.category.trim() ? { category: group.category.trim() } : {}),
+    navIcon: group.navIcon,
+  });
+
+  const navigation = [];
+  if (navGroups.length) {
+    const categorized = new Map();
+    const uncategorized = [];
+    for (const group of navGroups) {
+      const cat = explicitCategoryOf(group);
+      if (cat) {
+        if (!categorized.has(cat.id)) categorized.set(cat.id, { id: cat.id, title: cat.title, flat: false, items: [] });
+        categorized.get(cat.id).items.push(navItem(group));
+      } else {
+        uncategorized.push(navItem(group));
+      }
+    }
+    // 仅当存在至少 2 个显式分类时才按分类折叠展示；未显式分类或仅单类时直接一级平铺，不强行包一层「场景分组」。
+    if (categorized.size < 2) {
+      navigation.push({ id: 'flat', title: null, flat: true, items: navGroups.map(navItem) });
+    } else {
+      navigation.push(...categorized.values());
+      if (uncategorized.length) {
+        navigation.push({ id: 'uncategorized', title: null, flat: true, items: uncategorized });
+      }
+    }
+  }
+
+  const focusGroup = groupOf.get(layout?.view?.focus);
+  const navGroupIds = new Set(navGroups.map(group => group.id));
+  const initialGroup = (focusGroup && navGroupIds.has(focusGroup) ? focusGroup : null)
+    ?? (focusGroup && sections.has(focusGroup) ? OVERVIEW_ID : null)
+    ?? navGroups[0]?.id
+    ?? OVERVIEW_ID;
 
   return {
     navigation, boards, pages, sections, elements,
     groupOf: id => groupOf.get(id),
-    initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? OVERVIEW_ID,
+    initialGroup,
     scene(id) {
       const items = graph.get(id) ?? [];
       const sceneBoards = items.filter(item => item.type === 'board');

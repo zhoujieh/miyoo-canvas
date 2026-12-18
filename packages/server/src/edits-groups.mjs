@@ -1,6 +1,6 @@
 const GROUP_FIELDS = ['id', 'title', 'kind', 'radius'];
 const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius'];
-const GROUP_KINDS = new Set(['flow', 'state', 'free']);
+const GROUP_KINDS = new Set(['flow', 'state', 'free', 'section']);
 const MAX_TITLE_LENGTH = 200;
 const MIN_GROUP_RADIUS = 0;
 const MAX_GROUP_RADIUS = 64;
@@ -22,7 +22,7 @@ function validateGroupTitle(title, at, reject) {
 
 function validateGroupKind(kind, at, reject) {
   if (kind !== null && (typeof kind !== 'string' || !GROUP_KINDS.has(kind))) {
-    reject(422, 'STRUCTURE_INVALID', at, '分组类型必须是 flow、state 或 free');
+    reject(422, 'STRUCTURE_INVALID', at, '分组类型必须是 flow、state、free 或 section');
   }
 }
 

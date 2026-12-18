@@ -138,7 +138,7 @@ export async function createWorkspaceGroup({ data, model, history, boardIds = []
     }
     frame = { x: 0, y: maxBottom > 0 ? Math.round(maxBottom + 160) : 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT };
   }
-  const result = await history.addGroup({ id, title }, frame, boards.map(b => b.id));
+  const result = await history.addGroup({ id, title, kind: 'section' }, frame, boards.map(b => b.id));
   if (!result?.ok) {
     if (result) history.report(result);
     return null;

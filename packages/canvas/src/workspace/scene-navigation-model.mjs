@@ -70,13 +70,18 @@ export function computeElementLocatePan({ elementRect, boardRect, viewport, boun
 }
 
 /**
- * 左侧场景菜单是否显示顶部「全部场景」返回入口：
- * 默认处于总览视图（`:overview`）时不显示；仅当已切入具体分组场景时显示一键返回总览。
+ * 过滤并规整左侧场景菜单的可见分组：
+ * - 忽略空分组；
+ * - 未显式指定标题或标记为 flat 的分组以一级平铺展示，不渲染折叠分类头。
  */
-export function shouldShowOverviewEntry(groups = [], currentId = null, overviewId = ':overview') {
-  const hasGroups = Array.isArray(groups) && groups.some(group => (group?.items?.length ?? 0) > 0);
-  if (!hasGroups) return false;
-  return Boolean(currentId) && currentId !== overviewId;
+export function resolveVisibleNavGroups(groups = []) {
+  if (!Array.isArray(groups)) return [];
+  return groups
+    .filter(group => (group?.items?.length ?? 0) > 0)
+    .map(group => ({
+      ...group,
+      flat: Boolean(group.flat || !group.title),
+    }));
 }
 
 /**

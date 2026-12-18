@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Button, HStack, Selector, Text, VStack } from '../ui/controls';
+import { Button, HStack, Text, VStack } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
@@ -8,14 +8,8 @@ import { usePanelState } from '../ui/use-panel-state';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { writeMessage } from '../canvas/canvas-data';
 
-const kindOptions = [
-  { value: '', label: '场景分组' },
-  { value: 'flow', label: '用户使用场景' },
-  { value: 'state', label: '交互状态展示' },
-];
-
 /**
- * 分组（Section）右侧设置面板：承载名称、类型与圆角设置（对齐画板设置面板极简形态）。
+ * 分组（Section）右侧设置面板：仅承载名称与圆角等画布容器自身属性（与左侧场景解耦）。
  */
 export function GroupProperties({
   data,
@@ -154,15 +148,6 @@ export function GroupProperties({
     void commitRadius(String(next));
   }
 
-  async function changeKind(nextKind) {
-    if (history.pending) return;
-    setError('');
-    const result = await history.updateGroup(id, { kind: nextKind || null });
-    if (result && !result.ok) {
-      setError(writeMessage(result));
-    }
-  }
-
   return (
     <div ref={rootRef} className="inspector-fields ui-board-properties" data-group-properties={id}>
       <VStack gap={0}>
@@ -198,22 +183,6 @@ export function GroupProperties({
                   setDraftTitle(next === savedTitle ? null : next);
                 }}
               />
-            </div>
-            <div className="ui-panel-grid-span-2">
-              <Field icon={<Glyph name="Layers" />} className="ui-board-select">
-                <Selector
-                  label="类型"
-                  aria-label="类型"
-                  isLabelHidden
-                  size="sm"
-                  variant="ghost"
-                  width="100%"
-                  value={item.kind ?? ''}
-                  options={kindOptions}
-                  isDisabled={history.pending}
-                  onChange={next => { void changeKind(next); }}
-                />
-              </Field>
             </div>
             <div className="ui-panel-grid-span-2">
               <Field

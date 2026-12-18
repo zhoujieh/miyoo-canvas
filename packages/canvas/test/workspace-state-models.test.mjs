@@ -6,7 +6,7 @@ import {
   resolveFirstBoardId,
   resolveInitialSceneId,
   resolveInlineRename,
-  shouldShowOverviewEntry,
+  resolveVisibleNavGroups,
 } from '../src/workspace/scene-navigation-model.mjs';
 import {
   collectCspFrameOrigins,
@@ -103,15 +103,17 @@ test('scene-navigation-model: 初始场景优先级、默认画板与元素视�
   assert.deepEqual(computeElementLocatePan({ elementRect: null }), { dx: 0, dy: 0 });
 });
 
-test('scene-navigation-model: 默认总览隐藏「全部场景」入口与双击原位改名空值复原', () => {
-  const groups = [{ id: 'flow', items: [{ id: 'sec-1', title: '登录流程' }] }];
-  const emptyGroups = [{ id: 'flow', items: [] }];
-
-  // 总览视图默认不显示「全部场景」；切入具体分组时显示；无任何分组时不显示
-  assert.equal(shouldShowOverviewEntry(groups, ':overview'), false);
-  assert.equal(shouldShowOverviewEntry(groups, 'sec-1'), true);
-  assert.equal(shouldShowOverviewEntry(emptyGroups, 'sec-1'), false);
-  assert.equal(shouldShowOverviewEntry(groups, null), false);
+test('scene-navigation-model: 规整平铺/分类导航分组与双击原位改名空值复原', () => {
+  const mixed = [
+    { id: 'empty', title: '空', items: [] },
+    { id: 'flat', title: null, flat: true, items: [{ id: 'sec-1', title: '登录流程' }] },
+    { id: 'flow', title: '用户使用场景', items: [{ id: 'sec-2', title: '结账' }] },
+  ];
+  assert.deepEqual(resolveVisibleNavGroups(mixed), [
+    { id: 'flat', title: null, flat: true, items: [{ id: 'sec-1', title: '登录流程' }] },
+    { id: 'flow', title: '用户使用场景', flat: false, items: [{ id: 'sec-2', title: '结账' }] },
+  ]);
+  assert.deepEqual(resolveVisibleNavGroups([]), []);
 
   // 原位改名：有效新名提交；空串、纯空格或未改动均复原原名且不提交
   assert.deepEqual(resolveInlineRename('  新名称  ', '登录流程'), { commit: true, value: '新名称' });

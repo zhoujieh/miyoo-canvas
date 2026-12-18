@@ -192,6 +192,12 @@ test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢�
   assert.deepEqual(restored.groups[0], { id: 'sec-free', title: '自由分组', kind: 'free' });
   assert.equal(restored.scenes[0].parent, 'sec-free');
 
+  // 纯画布容器 section 类型支持增删改且不报错
+  res = await patch({ op: 'addGroup', group: { id: 'sec-canvas', title: '画布容器', kind: 'section' } });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  assert.equal((await srv.readCanvas()).groups.find(g => g.id === 'sec-canvas')?.kind, 'section');
+
   // 非法类型仍返回 422
   const invalidAdd = await patch({ op: 'addGroup', group: { id: 'sec-bad', title: '非法', kind: 'unknown' } });
   assert.equal(invalidAdd.status, 422);

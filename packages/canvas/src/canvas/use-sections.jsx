@@ -290,7 +290,7 @@ export function useSections({
     }
 
     const result = await current.propertyHistory.addGroup(
-      { id, title },
+      { id, title, kind: 'section' },
       frame,
       pickedBoards.map(board => board.id),
     );
