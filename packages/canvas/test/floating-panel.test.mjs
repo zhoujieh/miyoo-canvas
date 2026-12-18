@@ -21,6 +21,26 @@ test('两侧都放不下时贴边并缩短面板，保留对象可见', () => {
   assert.deepEqual(result, { side: 'bottom', left: 360, top: 496, width: 280, height: 208 });
 });
 
+test('宽对象/Section 回退到下方且空间充裕时，紧贴目标下缘而非贴视口底边', () => {
+  const shortPanel = { width: 280, height: 200 };
+  const wideSection = box(120, 80, 880, 260);
+  assert.deepEqual(floatingPanelPosition(wideSection, viewport, [], shortPanel),
+    { side: 'bottom', left: 360, top: 276, ...shortPanel });
+});
+
+test('宽对象/Section 回退到上方且空间充裕时，紧贴目标上缘而非贴视口顶边，并继续避开障碍物', () => {
+  const shortPanel = { width: 280, height: 200 };
+  const wideBoard = box(120, 420, 880, 680);
+  assert.deepEqual(floatingPanelPosition(wideBoard, viewport, [], shortPanel),
+    { side: 'top', left: 360, top: 204, ...shortPanel });
+
+  const sidebar = box(0, 0, 380, 720);
+  const shifted = floatingPanelPosition(wideBoard, viewport, [sidebar], shortPanel);
+  assert.equal(shifted.side, 'top');
+  assert.equal(shifted.top, 204);
+  assert.ok(shifted.left >= sidebar.right + 16);
+});
+
 test('工具胶囊占住右边时，先尝试在同侧滑开放置', () => {
   const target = box(275, 100, 650, 240);
   const tools = box(900, 80, 980, 170);

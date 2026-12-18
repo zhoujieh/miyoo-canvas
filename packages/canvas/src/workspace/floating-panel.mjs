@@ -58,7 +58,7 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
 
   const sides = ['right', 'left', 'bottom', 'top'];
   for (const side of sides) {
-    const position = clearSpaces(spaces[side]).map(space => place(side, space, width, height, true)).find(Boolean);
+    const position = clearSpaces(spaces[side]).map(space => place(side, space, width, height)).find(Boolean);
     if (position) return position;
   }
   // A scrollable panel can use the space above or below a wide object.
@@ -67,7 +67,7 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
       const availableHeight = Math.min(height, space.bottom - space.top);
       const availableWidth = Math.min(width, space.right - space.left);
       if (availableHeight < Math.min(height, 160) || availableWidth < Math.min(width, 240)) continue;
-      const position = place(side, space, availableWidth, availableHeight, true);
+      const position = place(side, space, availableWidth, availableHeight);
       if (position) return position;
     }
   }
