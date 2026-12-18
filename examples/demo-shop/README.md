@@ -6,11 +6,38 @@
 
 ## 目录
 
+- `package.json` / `astryx.config.mjs`：演示商城独立依赖与 Astryx 集成配置（不纳入根仓 `workspaces`，与画布/插件依赖严格隔离）
+- `DESIGN.md`：[项目级设计规范](DESIGN.md)（`stone` 主题、390px 视口与文案克制红线）
+- `src/`：基于 `@zhoujieh/miyoo-design`（`MiYooProvider`）与 `@astryxdesign/core`（0.7.28）编写的 18 个商城页面源码、`shop.css`、`shop.js`
+- `build.mjs`：静态预构建脚本，将 `src/` 编译渲染为 `fixtures/*.html`，并将 `stone` 主题 CSS（`fixtures/theme.css`）与 Astryx 组件 CSS（`fixtures/astryx.css`）一并产出
 - `generate.mjs`：确定性生成 `canvas/canvas.json`、`layout.json`、`annotations.json`
-- `fixtures/`：商城页面与共用的 `shop.css`、`shop.js`；页面以 `data-astryx-theme="stone"` 启用 Astryx stone 主题，颜色、圆角、字体取自主题令牌，由 `serve.mjs` 从已安装的 `@astryxdesign/theme-stone` 提供 `/astryx/theme.css`；深浅色通过 `?theme=` 参数切换
+- `fixtures/`：预构建完成的 18 个商城页面与静态样式/脚本（`theme.css`、`astryx.css`、`shop.css`、`shop.js`）；运行时零 `node_modules` 依赖，深浅色通过 `?theme=` 参数切换
 - `fixtures/images/`：商品缩略图（本地 JPEG，宽约 600px，见下方「图片来源」）
-- `serve.mjs`：零依赖本地夹具服务（`demo-web`、`demo-raw`、两个多预览上游）
+- `serve.mjs`：零运行时依赖本地夹具服务（`demo-web`、`demo-raw`、两个多预览上游，直接从 `fixtures/` 提供 `/astryx/theme.css` 与全部静态资源）
 - 本机配置由 `scripts/demo-project.mjs` 生成：`profile.id` 取项目真实路径的 `projectIdFor`，不写死
+
+## 独立依赖与重构建
+
+仅在需要修改 `src/` 页面源码或升级演示商城主题/组件时，才需在 `examples/demo-shop/` 目录内安装依赖并重新构建（日常运行 `npm run demo`、`npm test` 与 E2E 直接使用已提交的 `fixtures/` 预构建产物，无需在演示目录内安装 `node_modules`）：
+
+```sh
+cd examples/demo-shop
+npm install
+npm run build
+```
+
+新增依赖清单（全部精确锁定版本，仅隔离在 `examples/demo-shop/package.json` 内）：
+
+| 包名 | 精确版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| `@astryxdesign/core` | `0.7.28` | MIT | 演示商城页面标准 UI 组件库与 StyleX 组件样式 |
+| `@astryxdesign/theme-neutral` | `0.7.28` | MIT | `@zhoujieh/miyoo-design` 所需的 Astryx 基础中性主题 |
+| `@astryxdesign/theme-stone` | `0.7.28` | MIT | 演示商城 `stone` 主题令牌与图标集 |
+| `@astryxdesign/cli` | `0.7.28` | MIT | 开发期通过 `--zh --dense` 查询组件/模板/主题文档与主题工具 |
+| `@zhoujieh/miyoo-design` | `0.1.0`（公开 Release `.tgz`） | Apache-2.0 | `MiYooProvider` 主题接入与 Astryx 集成清单 |
+| `react` | `19.2.0` | MIT | 构建期页面组件声明与渲染 |
+| `react-dom` | `19.2.0` | MIT | 构建期 `renderToStaticMarkup` 静态 HTML 预渲染 |
+| `esbuild` | `0.28.2` | MIT | 构建期 JSX 转译与打包（仅 `devDependencies`） |
 
 ## 启动
 

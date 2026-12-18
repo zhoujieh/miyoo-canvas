@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +6,6 @@ import { parseArgs } from 'node:util';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 export const fixturesDir = path.join(root, 'fixtures');
-const stoneThemeCss = createRequire(import.meta.url).resolve('@astryxdesign/theme-stone/theme.css');
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -27,8 +25,8 @@ function createFixtureServer(promo = defaultPromo, serveRoot = fixturesDir) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
     if (url.pathname === '/astryx/theme.css') {
-      // 演示页面共用的 Astryx stone 主题令牌，直接取自已安装的主题包，不复制进仓库。
-      const themeCss = await readFile(stoneThemeCss, 'utf8');
+      // 演示页面共用的 Astryx stone 主题令牌由 build.mjs 预构建进 fixtures/theme.css，运行时零 node_modules 依赖。
+      const themeCss = await readFile(path.join(resolvedRoot, 'theme.css'), 'utf8');
       res.writeHead(200, { 'Content-Type': mimeTypes['.css'], 'Cache-Control': 'no-store' });
       return res.end(themeCss);
     }
