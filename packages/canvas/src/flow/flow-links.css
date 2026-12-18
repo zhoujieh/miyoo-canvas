@@ -6,7 +6,7 @@
   pointer-events: none;
   opacity: 0.88;
 }
-.flow-link-dot { fill: var(--colors-white); }
+.flow-link-dot { fill: var(--colors-white); opacity: 1; }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
@@ -157,10 +157,12 @@ html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
   pointer-events: none;
 }
 
-.flow-viewport .react-flow__nodes { position: relative; z-index: 1; }
+/* 不在 .react-flow__nodes 上建层叠上下文，避免把 Section(-1) 抬到连线(0)之上或压住连线装饰层(2)。 */
+.flow-viewport .react-flow__nodes { position: relative; }
 .flow-link-leads {
   position: absolute;
   inset: 0;
+  z-index: 3;
   overflow: visible;
   pointer-events: none;
 }

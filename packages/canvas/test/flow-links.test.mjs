@@ -159,3 +159,17 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
   assert.match(flowJsx, /<textarea[\s\S]*data-testid="flow-link-label-input"/);
   assert.match(flowJsx, /className="flow-link-label flow-link-label--editing"/);
 });
+
+test('元素锚点引线层高于画板内容层，节点容器不建多余层叠上下文，起点圆点不透明白底清晰可见', () => {
+  const flowCss = readFileSync(new URL('../src/flow/flow-links.css', import.meta.url), 'utf8');
+  const agentCss = readFileSync(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
+
+  const boardSurfaceZ = Number(agentCss.match(/\.board-surface-wrap\s*>\s*\.board-surface\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+  const leadsZ = Number(flowCss.match(/\.flow-link-leads\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+  assert.ok(leadsZ > boardSurfaceZ, `.flow-link-leads z-index (${leadsZ}) 必须大于 .board-surface (${boardSurfaceZ})，避免引线与起点圆点被画板内容遮挡`);
+  assert.match(flowCss, /\.flow-link-leads\s*\{[^}]*pointer-events:\s*none/);
+  assert.match(flowCss, /\.flow-link-dot\s*\{[^}]*fill:\s*var\(--colors-white\)[^}]*opacity:\s*1/);
+
+  const nodesBlock = flowCss.match(/\.flow-viewport\s+\.react-flow__nodes\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.doesNotMatch(nodesBlock, /z-index\s*:/, '.react-flow__nodes 不得声明 z-index，避免建层叠上下文把 Section 抬到连线之上或压住自由元素');
+});

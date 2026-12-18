@@ -187,6 +187,85 @@ try {
     assert.equal(geom.labelStyle.textAlign, 'center', '连线标签文字应水平居中');
     assert.equal(geom.labelStyle.whiteSpace, 'pre-wrap', '连线标签应支持换行展示');
 
+    // 1a. 校验锚点引线与起点圆点真正叠在画板上方、无锚点连线起点圆点清晰可见且节点层不建多余层叠上下文
+    const blankPt = await b.evaluate(() => {
+      const r = document.querySelector('.canvas-plane').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width * 0.5), y: Math.round(r.bottom - 40) };
+    });
+    await b.mouse('mouseMoved', blankPt.x, blankPt.y, 'none');
+    await b.mouse('mousePressed', blankPt.x, blankPt.y, 'left', 1);
+    await b.mouse('mouseReleased', blankPt.x, blankPt.y, 'left', 1);
+    await waitFor(() => b.evaluate(() =>
+      document.querySelector('g[data-link-adornment="l-bc-empty"]')?.dataset.linkState === 'normal',
+    ), '清空选中后连线回到常态');
+    const leadStack = await b.evaluate(() => {
+      const toScreen = (el, x, y) => {
+        const pt = el.ownerSVGElement.createSVGPoint();
+        pt.x = x;
+        pt.y = y;
+        const s = pt.matrixTransform(el.getScreenCTM());
+        return { x: Math.round(s.x), y: Math.round(s.y) };
+      };
+      const leadsSvg = document.querySelector('[data-board="board-a"] .flow-link-leads');
+      const boardSurface = document.querySelector('[data-board="board-a"] .board-surface');
+      const nodesLayer = document.querySelector('.flow-viewport .react-flow__nodes');
+      const leadPath = document.querySelector('[data-board="board-a"] [data-link-lead="l-ab"] path.flow-link-lead');
+      const leadDot = document.querySelector('[data-board="board-a"] [data-link-lead="l-ab"] circle.flow-link-dot');
+      const plainDot = document.querySelector('g[data-link-adornment="l-bc-empty"] circle.flow-link-dot');
+      const leadMid = leadPath.getPointAtLength(leadPath.getTotalLength() * 0.5);
+      const leadDotR = Number(leadDot.getAttribute('r'));
+      const plainDotR = Number(plainDot.getAttribute('r'));
+      return {
+        leadsZ: Number(getComputedStyle(leadsSvg).zIndex),
+        surfaceZ: Number(getComputedStyle(boardSurface).zIndex),
+        nodesZ: getComputedStyle(nodesLayer).zIndex,
+        leadMidPt: toScreen(leadPath, leadMid.x, leadMid.y),
+        leadDotCenter: toScreen(leadDot, Number(leadDot.getAttribute('cx')), Number(leadDot.getAttribute('cy'))),
+        leadDotRing: toScreen(leadDot, Number(leadDot.getAttribute('cx')) + leadDotR, Number(leadDot.getAttribute('cy'))),
+        plainDotCenter: toScreen(plainDot, Number(plainDot.getAttribute('cx')), Number(plainDot.getAttribute('cy'))),
+        plainDotRing: toScreen(plainDot, Number(plainDot.getAttribute('cx')) + plainDotR, Number(plainDot.getAttribute('cy'))),
+      };
+    });
+    assert.ok(leadStack.leadsZ > leadStack.surfaceZ, `BoardLinkLeads 层级 (${leadStack.leadsZ}) 应高于画板内容层 (${leadStack.surfaceZ})`);
+    assert.equal(leadStack.nodesZ, 'auto', '.react-flow__nodes 不应创建多余层叠上下文');
+    const shot = await b.call('Page.captureScreenshot', { format: 'png' });
+    const pixels = await b.evaluate(async ({ data, pts }) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const sampleMinGreen = ({ x, y }) => {
+        let best = [255, 255, 255, 255];
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const p = [...ctx.getImageData(x + dx, y + dy, 1, 1).data];
+            if (p[1] < best[1]) best = p;
+          }
+        }
+        return best;
+      };
+      const sampleAt = ({ x, y }) => [...ctx.getImageData(x, y, 1, 1).data];
+      return {
+        leadMid: sampleMinGreen(pts.leadMidPt),
+        leadDotCenter: sampleAt(pts.leadDotCenter),
+        leadDotRing: sampleMinGreen(pts.leadDotRing),
+        plainDotCenter: sampleAt(pts.plainDotCenter),
+        plainDotRing: sampleMinGreen(pts.plainDotRing),
+      };
+    }, { data: shot.data, pts: leadStack });
+    const isAccent = ([r, g, b]) => b > g + 25 && r > g + 15;
+    assert.ok(isAccent(pixels.leadMid), `画板上方锚点引线像素应可见紫色，实际 ${JSON.stringify(pixels.leadMid)}`);
+    assert.ok(isAccent(pixels.leadDotRing), `锚点起点圆圈描边像素应可见紫色，实际 ${JSON.stringify(pixels.leadDotRing)}`);
+    assert.ok(pixels.leadDotCenter[0] > 240 && pixels.leadDotCenter[1] > 240 && pixels.leadDotCenter[2] > 240,
+      `锚点起点圆圈内部应为纯白空心，实际 ${JSON.stringify(pixels.leadDotCenter)}`);
+    assert.ok(isAccent(pixels.plainDotRing), `无锚点连线起点圆圈描边像素应可见紫色，实际 ${JSON.stringify(pixels.plainDotRing)}`);
+    assert.ok(pixels.plainDotCenter[0] > 240 && pixels.plainDotCenter[1] > 240 && pixels.plainDotCenter[2] > 240,
+      `无锚点连线起点圆圈内部应为纯白空心，实际 ${JSON.stringify(pixels.plainDotCenter)}`);
+
     // 1b. 回归 #142：拖动画板过程中连线实时跟随，不误判自环绕飞到画板上方，且箭头精确贴合目标画板左侧边
     const dragB = await b.evaluate(() => {
       const bTitle = document.querySelector('[data-board="board-b"] .board-title').getBoundingClientRect();
