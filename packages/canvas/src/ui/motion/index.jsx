@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
 import './motion.css';
 
-export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const token = (element, name) => getComputedStyle(element).getPropertyValue('--' + name).trim();
 const milliseconds = (element, name) => {
   const time = token(element, 'motion-' + name);

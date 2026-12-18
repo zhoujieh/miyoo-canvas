@@ -1,42 +1,42 @@
 import React, { useEffect, useRef } from 'react';
+import { motion } from 'motion/react';
 import { PanelHeader, PanelShell, SectionHeader } from '../ui';
-import { Dialog, KbdCombo, redoKeys, undoKeys } from '../ui/controls';
+import { Dialog, KbdCombo, Tooltip, redoKeys, undoKeys } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { reducedMotion } from '../ui/motion';
 
-const shortcutGroups = [
-  ['编辑', [
-    [['V'], '进入／切换元素编辑模式'],
-    [['T'], '进入／切换文本工具'],
-    [[['⌘', '点击'], ['⌃', '点击']], '进入属性编辑，点选画板内元素'],
-    [undoKeys, '撤销当前的属性或样式修改（输入框外）'],
-    [redoKeys, '重做当前的属性或样式修改（输入框外）'],
-    [[['Delete'], ['⌫']], '删除选中的画板、分组、自由元素或辅助线'],
-    [[['⌘', '⇧', 'G'], ['⌃', '⇧', 'G']], '将选中画板成组，或解散选中分组'],
-    [['⇧', 'S'], '进入／退出框选绘制分组模式'],
-    [[...undoKeys, ...redoKeys], '撤销／重做移动（输入框外）'],
+export const SHORTCUT_GROUPS = [
+  ['视图与导航', [
+    { keys: ['⌘', '0'], label: '显示全部' },
+    { keys: [['⌘', '+'], ['⌘', '=']], label: '放大画布' },
+    { keys: ['⌘', '−'], label: '缩小画布' },
+    { keys: ['␣'], label: '平移画布', hint: '按住空格并拖动以平移画布' },
+    { keys: ['⎋'], label: '关闭浮层', hint: '逐层关闭弹窗、元素点选、评论与检查器' },
+    { keys: ['?'], label: '快捷键一览' },
   ]],
-  ['标注', [
-    [['C'], '添加标注'],
-    [['⏎'], '交给 Agent（或提交属性／回复）'],
-    [[['⌘', '⏎'], ['⌃', '⏎']], '仅保存评论到修改单'],
-    [['⇧', '⏎'], '在评论中换行'],
+  ['编辑与撤销', [
+    { keys: ['V'], label: '元素编辑', hint: '进入或退出元素属性编辑模式' },
+    { keys: ['T'], label: '文本工具', hint: '进入或退出自由文本工具' },
+    { keys: [['⌘', '点击'], ['⌃', '点击']], label: '点选元素', hint: '进入属性编辑并直接点选画板内元素' },
+    { keys: undoKeys, label: '撤销', hint: '撤销属性、样式或画板移动（输入框外生效）' },
+    { keys: redoKeys, label: '重做', hint: '重做属性、样式或画板移动（输入框外生效）' },
+    { keys: [['Delete'], ['⌫']], label: '删除选中', hint: '删除选中的画板、分组、自由元素或辅助线' },
   ]],
-  ['视图', [
-    [['⌘', '0'], '显示全部'],
-    [[['⌘', '+'], ['⌘', '=']], '放大画布'],
-    [['⌘', '−'], '缩小画布'],
-    [['␣'], '按住空格并拖动以平移画布'],
+  ['画板与分组', [
+    { keys: [['⌘', '⇧', 'G'], ['⌃', '⇧', 'G']], label: '成组 / 解散', hint: '将选中画板成组，或解散当前选中分组' },
+    { keys: ['⇧', 'S'], label: '绘制分组', hint: '进入或退出框选绘制分组模式' },
+    { keys: ['⌥'], label: '禁用吸附', hint: '拖动画板或边框时按住关闭对齐吸附；触摸长按标题带拖动' },
+    { keys: [['ContextMenu'], ['⇧', 'F10']], label: '画板菜单', hint: '在当前焦点左下角打开画板操作菜单' },
+    { keys: [['⌥', '↑'], ['⌥', '↓']], label: '排序场景', hint: '在左侧场景栏内上移或下移当前场景' },
   ]],
-  ['场景', [
-    [['⌥'], '拖动画板：也可拖动选中边框，触摸长按标题带，按住修饰键关闭吸附'],
-    [[['⌘', '.'], ['⇥']], '收放场景菜单（使用跳格键时，焦点须位于画布或空白处）'],
-    [[['⌥', '↑'], ['⌥', '↓']], '场景栏内上移或下移场景'],
-  ]],
-  ['其他', [
-    [['⎋'], '逐层关闭弹窗、元素点选、评论与检查器'],
-    [[['ContextMenu'], ['⇧', 'F10']], '在焦点左下角打开画板操作菜单'],
-    [[['↑'], ['↓'], ['Home'], ['End']], '在菜单内移动焦点'],
-    [[['⏎'], ['␣']], '选择菜单项或激活聚焦按钮'],
-    [['?'], '打开快捷键一览'],
+  ['面板与协作', [
+    { keys: ['C'], label: '添加标注' },
+    { keys: ['⏎'], label: '交给 Agent', hint: '提交标注给 Agent，或确认属性修改与回复' },
+    { keys: [['⌘', '⏎'], ['⌃', '⏎']], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 Agent' },
+    { keys: ['⇧', '⏎'], label: '评论换行' },
+    { keys: [['⌘', '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；使用 Tab 时焦点须在画布空白处' },
+    { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
+    { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
   ]],
 ];
 
@@ -126,16 +126,34 @@ export function useReviewShortcuts(actions) {
 }
 
 export function ShortcutGuide({ open, setOpen }) {
+  const reduced = reducedMotion();
   return <Dialog className="ui-shortcut-guide" isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览"
-    width="min(480px, calc(100vw - 32px))" maxHeight="calc(100dvh - 64px)" padding={0}>
+    width="min(760px, calc(100vw - 32px))" maxHeight="min(72dvh, 560px)" padding={0}>
     <PanelShell header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}>
-      {shortcutGroups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
-        <SectionHeader title={group} />
-        {shortcuts.map(([keys, label]) => <div className="ui-shortcut-row" key={label}>
-          <span>{label}</span>
-          <KbdCombo keys={keys} />
-        </div>)}
-      </section>)}
+      <motion.div
+        key={open ? 'open' : 'closed'}
+        className="ui-shortcut-grid"
+        initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: reduced ? 0.06 : 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+      >
+        {SHORTCUT_GROUPS.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
+          <SectionHeader title={group} />
+          <div className="ui-shortcut-list">
+            {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
+              <span className="ui-shortcut-label">
+                <span>{label}</span>
+                {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
+                  <button type="button" className="ui-shortcut-hint" aria-label={`${label}说明：${hint}`}>
+                    <Glyph name="Info" size={12} />
+                  </button>
+                </Tooltip>}
+              </span>
+              <KbdCombo keys={keys} />
+            </div>)}
+          </div>
+        </section>)}
+      </motion.div>
     </PanelShell>
   </Dialog>;
 }
