@@ -17,8 +17,8 @@ import { FreeElementNode } from '../canvas/free-element-node';
 import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
-export const minimumZoom = 0.09;
-export const maximumZoom = 2;
+export const minimumZoom = 0.02;
+export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
 const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
 

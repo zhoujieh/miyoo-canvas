@@ -253,3 +253,9 @@ test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时�
   assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]\s*\{\s*cursor:\s*grab;\s*\}/);
   assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]:active\s*\{\s*cursor:\s*grabbing;\s*\}/);
 });
+
+test('画布缩放范围放宽至 2% ~ 500%', async () => {
+  const flowAdapterSource = readFileSync(new URL('../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
+  assert.match(flowAdapterSource, /export const minimumZoom = 0\.02;/);
+  assert.match(flowAdapterSource, /export const maximumZoom = 5;/);
+});
