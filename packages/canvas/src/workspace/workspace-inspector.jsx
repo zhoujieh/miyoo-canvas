@@ -9,9 +9,9 @@ import {
   nextSectionTitle,
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_WIDTH,
+  SECTION_GAP,
   sectionContentBounds,
 } from '../canvas/section-model.mjs';
-import { overviewId } from './scene-model.mjs';
 
 /**
  * 渲染右侧检查器内容：样式检查器 / 批量画板属性 / 分组（Section）属性 / 单画板属性。
@@ -110,7 +110,7 @@ export function WorkspaceInspector({
 /**
  * 工作区级分组创建辅助（供左侧场景栏 `+` 按钮与批量属性面板复用）。
  */
-export async function createWorkspaceGroup({ data, model, history, boardIds = [], onSelect, onChooseScene }) {
+export async function createWorkspaceGroup({ data, model, history, boardIds = [], parentSceneId = null, onSelect }) {
   if (history.pending || !data?.canvas) return null;
   const taken = new Set();
   for (const key of ['groups', 'pages', 'scenes', 'links', 'elements']) {
@@ -130,14 +130,14 @@ export async function createWorkspaceGroup({ data, model, history, boardIds = []
     for (const b of model.boards?.values() ?? []) {
       maxBottom = Math.max(maxBottom, b.y + b.h);
     }
-    frame = { x: 0, y: maxBottom > 0 ? Math.round(maxBottom + 160) : 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT };
+    frame = { x: 0, y: maxBottom > 0 ? Math.round(maxBottom + SECTION_GAP) : 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT };
   }
-  const result = await history.addGroup({ id, title, kind: 'section' }, frame, boards.map(b => b.id));
+  const parent = parentSceneId && !parentSceneId.startsWith(':') && !model.sections?.has(parentSceneId) ? parentSceneId : undefined;
+  const result = await history.addGroup({ id, title, kind: 'section', nav: false, ...(parent ? { parent } : {}) }, frame, boards.map(b => b.id));
   if (!result?.ok) {
     if (result) history.report(result);
     return null;
   }
-  onChooseScene?.({ id: overviewId, title: '全部场景' });
   onSelect?.(id, true);
   return id;
 }

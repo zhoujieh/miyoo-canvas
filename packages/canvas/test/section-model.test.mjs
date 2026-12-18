@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   boardsCapturedBySectionRect,
+  collectSectionSnapPeers,
   computeSectionExpandItems,
   computeSectionFrame,
   createSectionId,
@@ -25,6 +26,7 @@ import {
   sectionContentBounds,
 } from '../src/canvas/section-model.mjs';
 import { deviceGeometry, isCustomDeviceBoard } from '../src/board/devices.mjs';
+import { boardAlignment, snapBoardDrag } from '../src/canvas/canvas-guides.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 
 test('sectionContentBounds 计入 44px 画板标题带与统一 100px 四边视觉内间距，空列表返回 null', () => {
@@ -99,8 +101,8 @@ test('migrateLegacySections 平滑迁移旧版无 w/h 分组，且所有画板�
   const canvas = {
     defaults: { device: { w: 300, h: 400 } },
     groups: [
-      { id: 'legacy-flow', title: '旧流程', kind: 'flow' },
-      { id: 'empty-sec', title: '空分组' },
+      { id: 'legacy-flow', title: '旧流程', kind: 'section' },
+      { id: 'empty-sec', title: '空分组', kind: 'section' },
     ],
     pages: [{ id: 'p1', parent: 'legacy-flow' }],
     scenes: [
@@ -137,8 +139,8 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
   const canvas = {
     defaults: { device: { w: 300, h: 400 } },
     groups: [
-      { id: 'exp', title: '显式' },
-      { id: 'leg', title: '旧版' },
+      { id: 'exp', title: '显式', kind: 'section' },
+      { id: 'leg', title: '旧版', kind: 'section' },
     ],
     scenes: [
       { id: 'b-exp', parent: 'exp' },
@@ -211,7 +213,7 @@ test('findContainingSection 按画板中心点命中且重叠时优先面积最�
 test('mergeSectionPreview 同步平移 Section 容器与组内后代画板', () => {
   const canvas = {
     defaults: { device: { w: 200, h: 300 } },
-    groups: [{ id: 's1', title: 'S1' }],
+    groups: [{ id: 's1', title: 'S1', kind: 'section' }],
     scenes: [{ id: 'b1', parent: 's1' }, { id: 'b2' }],
   };
   const layout = { nodes: { s1: { x: 0, y: 0, w: 400, h: 500 }, b1: { x: 48, y: 92 }, b2: { x: 800, y: 0 } } };
@@ -269,4 +271,47 @@ test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳
   assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel }), { action: 'group', boardIds: ['b1', 'b2'] });
   assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel }), { action: 'dissolve', sectionId: 'sec-1' });
   assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel }), null);
+});
+
+test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并配合磁吸算法输出对齐与间距线', () => {
+  const canvas = {
+    defaults: { device: { w: 300, h: 400 } },
+    groups: [
+      { id: 'sc', title: '主场景', kind: 'flow' },
+      { id: 's1', title: 'S1', kind: 'section', nav: false, parent: 'sc' },
+      { id: 's2', title: 'S2', kind: 'section', nav: false, parent: 'sc' },
+    ],
+    scenes: [
+      { id: 'b-in-1', parent: 's1' },
+      { id: 'b-in-2', parent: 's2' },
+      { id: 'b-free', parent: 'sc' },
+    ],
+  };
+  const layout = {
+    nodes: {
+      sc: { x: 0, y: 0 },
+      s1: { x: 0, y: 0, w: 500, h: 644 },
+      'b-in-1': { x: 100, y: 144 },
+      s2: { x: 660, y: 0, w: 500, h: 644 },
+      'b-in-2': { x: 100, y: 144 },
+      'b-free': { x: 1400, y: 0 },
+    },
+  };
+  const model = createSceneModel(canvas, layout, {});
+  const scene = model.scene('sc');
+  const peers = collectSectionSnapPeers(model, scene, 's1');
+  assert.deepEqual(peers.map(p => p.id).sort(), ['b-free', 's2']);
+
+  // 拖动 s2 靠近 s1 右侧 160px（x=660）且顶边靠近 y=0 -> 吸附并输出对齐线与 160 间距提示
+  const peersForS2 = collectSectionSnapPeers(model, scene, 's2');
+  const box = { id: 's2', w: 500, h: 644 };
+  const snapped = snapBoardDrag({ x: 662, y: 2 }, box, peersForS2, 1, true);
+  assert.deepEqual(snapped.position, { x: 660, y: 0 });
+  assert.ok(snapped.spacing.some(g => g.label === '160'));
+  const align = boardAlignment({ ...box, ...snapped.position }, peersForS2, 1, { markers: true });
+  assert.ok(align.some(line => line.axis === 'y'));
+
+  // Alt 关闭磁吸时返回原始位置且无间距线
+  const unsnapped = snapBoardDrag({ x: 662, y: 2 }, box, peersForS2, 1, false);
+  assert.deepEqual(unsnapped, { position: { x: 662, y: 2 }, spacing: [] });
 });

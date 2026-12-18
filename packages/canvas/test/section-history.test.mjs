@@ -204,8 +204,8 @@ test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，up
       schema: 'miyoo/0',
       defaults: { device: { w: 200, h: 300 } },
       groups: [
-        { id: 's1', title: 'A' },
-        { id: 's2', title: 'B' },
+        { id: 's1', title: 'A', kind: 'section' },
+        { id: 's2', title: 'B', kind: 'section' },
       ],
       scenes: [{ id: 'b1', parent: 's1', source: { kind: 'placeholder' } }],
     },
@@ -244,7 +244,7 @@ test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，up
 test('mergeSectionAutoExpand 在画板尺寸增大后自动外扩显式 Section', () => {
   const afterCanvas = {
     schema: 'miyoo/0',
-    groups: [{ id: 's1', title: 'S1' }],
+    groups: [{ id: 's1', title: 'S1', kind: 'section' }],
     scenes: [{ id: 'b1', parent: 's1', device: { w: 800, h: 600 } }],
   };
   const beforeLayout = { nodes: { s1: { x: 0, y: 0, w: 500, h: 500 }, b1: { x: SECTION_PADDING, y: SECTION_TOP_INSET } } };
@@ -430,4 +430,71 @@ test('解散分组或将画板拖出分组转为未分组时（即使存在位�
   const undoDissolve = await executePropertyRestore({ entry: dissolve.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
   assert.equal(undoDissolve.ok, true);
   assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-top').parent, 'sec-top');
+});
+
+test('场景内子 Section（非原点父场景）创建、解散回退父场景、拖出与撤销/重做均保持世界坐标不变', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 200, h: 300 } },
+      groups: [{ id: 'sc-main', title: '主场景', kind: 'flow' }],
+      scenes: [{ id: 'b1', parent: 'sc-main', source: { kind: 'placeholder' } }],
+    },
+    { schema: 'miyoo/0', nodes: { 'sc-main': { x: 100, y: 200 }, b1: { x: 50, y: 80 } } },
+  );
+
+  // b1 初始世界坐标 (150, 280)
+  const worldBefore = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldBefore.x, y: worldBefore.y }, { x: 150, y: 280 });
+
+  // 在 sc-main 下创建子 Section（世界 frame x=120, y=220, w=400, h=500 -> 相对 sc-main 局部 x=20, y=20）
+  const addRes = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sub-sec', title: '子分组', kind: 'section', nav: false, parent: 'sc-main' },
+    frame: { x: 120, y: 220, w: 400, h: 500 },
+    sceneIds: ['b1'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 1,
+  });
+  assert.equal(addRes.ok, true);
+  assert.deepEqual(harness.state.data.layout.nodes['sub-sec'], { x: 20, y: 20, w: 400, h: 500 });
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 30, y: 60 });
+  const worldAfterAdd = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterAdd.x, y: worldAfterAdd.y }, { x: 150, y: 280 });
+
+  // 解散 sub-sec：sc-main 保留，b1 回到 sc-main 且世界坐标仍为 (150, 280)
+  const dissolveRes = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sub-sec',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 2,
+  });
+  assert.equal(dissolveRes.ok, true);
+  assert.deepEqual(harness.state.data.canvas.groups.map(g => g.id), ['sc-main']);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sc-main');
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 50, y: 80 });
+  const worldAfterDissolve = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterDissolve.x, y: worldAfterDissolve.y }, { x: 150, y: 280 });
+
+  // 撤销解散 -> 恢复 sub-sec 与 b1 相对坐标
+  const undoDissolve = await executePropertyRestore({ entry: dissolveRes.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undoDissolve.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sub-sec');
+  assert.equal(harness.state.data.canvas.groups.find(g => g.id === 'sub-sec')?.parent, 'sc-main');
+
+  // 将 b1 从 sub-sec 拖出回 sc-main 目标世界坐标 (600, 400) -> 相对 sc-main 局部 (500, 200)
+  const outRes = await executeReparentScenes({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    moves: [{ id: 'b1', parent: 'sc-main', world: { x: 600, y: 400 } }],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 3,
+  });
+  assert.equal(outRes.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].parent, 'sc-main');
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 500, y: 200 });
+  const worldAfterOut = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {}).boards.get('b1');
+  assert.deepEqual({ x: worldAfterOut.x, y: worldAfterOut.y }, { x: 600, y: 400 });
 });

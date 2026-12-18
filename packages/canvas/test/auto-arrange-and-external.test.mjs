@@ -93,7 +93,7 @@ test('右键菜单按上下文与类型清晰分组并提供整理、分组与�
 
 test('planAutoArrange 生成的节点补丁可压入移动历史栈并一步完整撤销/重做', () => {
   const canvas = {
-    groups: [{ id: 'sec-a', title: '分组 A', kind: 'flow' }],
+    groups: [{ id: 'sec-a', title: '分组 A', kind: 'section' }],
     pages: [],
     scenes: [
       { id: 'b1', parent: 'sec-a', device: { w: 320, h: 480 } },

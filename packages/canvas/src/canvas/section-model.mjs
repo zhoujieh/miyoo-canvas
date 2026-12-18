@@ -25,6 +25,7 @@ export {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_GAP,
   SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
   SECTION_MIN_RADIUS,
@@ -32,6 +33,7 @@ export {
   SECTION_PADDING,
   SECTION_TOP_INSET,
   sectionContentBounds,
+  sectionParentOrigin,
   UNGROUPED_ID,
   unionRects,
 } from '@miyoo/schema/layout';
@@ -52,4 +54,30 @@ export function resolveGroupShortcutAction({ selectedList = [], model = null } =
     return { action: 'group', boardIds };
   }
   return null;
+}
+
+/**
+ * 收集拖动 Section 时的对齐磁吸参考矩形：
+ * 当前视图内其他 Section 外框 + 不属于任何 Section 的自由画板。
+ */
+export function collectSectionSnapPeers(model, scene, sectionId) {
+  const peers = [];
+  for (const caption of scene?.captions ?? []) {
+    if (caption?.type === 'group' && caption.kind === 'section' && caption.frame && caption.id !== sectionId) {
+      peers.push({
+        id: caption.id,
+        x: caption.frame.x,
+        y: caption.frame.y,
+        w: caption.frame.w,
+        h: caption.frame.h,
+      });
+    }
+  }
+  for (const board of scene?.boards ?? []) {
+    const owner = model?.sectionOf ? model.sectionOf(board.id) : model?.groupOf?.(board.id);
+    if (owner === sectionId) continue;
+    if (owner && model?.sections?.has?.(owner)) continue;
+    peers.push({ id: board.id, x: board.x, y: board.y, w: board.w, h: board.h });
+  }
+  return peers;
 }

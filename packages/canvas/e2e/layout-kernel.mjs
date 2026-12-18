@@ -28,20 +28,24 @@ const initialCanvas = {
   title: '布局内核与还原验收',
   groups: [
     { id: 'sec-a', title: '登录流程', kind: 'flow' },
+    { id: 'sub-1', title: '区块一', kind: 'section', nav: false, parent: 'sec-a' },
+    { id: 'sub-2', title: '区块二', kind: 'section', nav: false, parent: 'sec-a' },
   ],
   pages: [],
   scenes: [
-    { id: 'b1', parent: 'sec-a', title: '登录', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
-    { id: 'b2', parent: 'sec-a', title: '注册', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
+    { id: 'b1', parent: 'sub-1', title: '登录', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
+    { id: 'b2', parent: 'sub-1', title: '注册', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
   ],
   links: [{ id: 'l1', from: 'b1', to: 'b2', kind: 'flow' }],
 };
 
-// 刻意将 b1/b2 错乱摆放，便于验证自动整理与一步撤销
+// 刻意将 b1/b2 与 sub-2 错乱摆放，便于验证自动整理、320px Section 净距与一步撤销
 const initialLayout = {
   schema: 'miyoo/0',
   nodes: {
-    'sec-a': { x: 0, y: 0, w: 1040, h: 740 },
+    'sec-a': { x: 0, y: 0 },
+    'sub-1': { x: 0, y: 0, w: 1040, h: 740 },
+    'sub-2': { x: 1200, y: 900, w: 480, h: 360 },
     b1: { x: 420, y: 180 },
     b2: { x: 100, y: 144 },
   },
@@ -98,13 +102,18 @@ try {
     const reappeared = await b.evaluate(sel => Boolean(document.querySelector(sel)), bannerSel);
     assert.equal(reappeared, false, '还原后不得触发二次误报');
 
-    // 2. 用户主动点击工具栏「自动整理」-> 排列整齐，再按 Cmd/Ctrl+Z 一步完整还原
+    // 2. 用户主动点击工具栏「自动整理」-> 排列整齐（相邻 Section 外框净距 320px），再按 Cmd/Ctrl+Z 一步完整还原
+    const hasOuterSceneBox = await b.evaluate(() => Boolean(document.querySelector('[data-section="sec-a"]')));
+    assert.equal(hasOuterSceneBox, false, '进入场景 sec-a 不得渲染外层 Section 容器框');
     await b.wait(arrangeBtnSel);
     await b.click(arrangeBtnSel);
     await waitFor(async () => {
       const l = await readJson(layoutFile);
-      return l.nodes.b1?.x === 100 && l.nodes.b1?.y === 144 && l.nodes.b2?.x === 580 && l.nodes.b2?.y === 144;
-    }, '点击自动整理后按连线拓扑与 Section 100px 内间距排列整齐');
+      const s1 = l.nodes['sub-1'];
+      const s2 = l.nodes['sub-2'];
+      return l.nodes.b1?.x === 100 && l.nodes.b1?.y === 144 && l.nodes.b2?.x === 580 && l.nodes.b2?.y === 144
+        && s1 && s2 && s2.y - (s1.y + s1.h) === 320;
+    }, '点击自动整理后按连线拓扑与 Section 100px 内间距、320px 外框净距排列整齐');
 
     // 按 Cmd/Ctrl+Z 一步撤销自动整理
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());

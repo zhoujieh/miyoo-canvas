@@ -7,6 +7,7 @@ import {
   nodeRectOf,
   planSectionLayoutNodes,
   sectionContentBounds,
+  sectionParentOrigin,
 } from '@miyoo/schema/layout';
 
 export { mergeSectionAutoExpand };
@@ -105,8 +106,14 @@ export async function executeAddGroup({
     w: Math.round(frame.w),
     h: Math.round(frame.h),
   };
+  const parentOrigin = sectionParentOrigin(model, group);
   beforeNodes[group.id] = nodeRectOf(existingNodes[group.id]);
-  afterNodes[group.id] = targetFrame;
+  afterNodes[group.id] = {
+    x: Math.round(targetFrame.x - parentOrigin.x),
+    y: Math.round(targetFrame.y - parentOrigin.y),
+    w: targetFrame.w,
+    h: targetFrame.h,
+  };
 
   for (const id of uniqueSceneIds) {
     const scene = sceneById.get(id);
@@ -275,14 +282,15 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     beforeNodes[id] = groupRect;
     afterNodes[id] = null;
   }
-  // `:ungrouped` 锚定固定世界坐标原点 (0, 0)，解散后直接写入子元素当前世界坐标即可原地保持不动。
+  // 解散后子元素回到 groupItem.parent（父场景或顶层 `:ungrouped`），按父容器原点写入局部坐标保持原世界坐标不变。
+  const parentOrigin = sectionParentOrigin(beforeModel, groupItem);
   for (const childId of [...sceneIds, ...pageIds]) {
     const world = beforeModel.boards.get(childId) ?? beforeModel.pages?.get(childId);
     if (!world) continue;
     beforeNodes[childId] = nodeRectOf(existingNodes[childId]);
     afterNodes[childId] = {
-      x: Math.round(world.x),
-      y: Math.round(world.y),
+      x: Math.round(world.x - parentOrigin.x),
+      y: Math.round(world.y - parentOrigin.y),
     };
   }
 
@@ -374,6 +382,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
       nextFrame,
       directChildren: collectDirectChildren(beforeModel, sectionId),
       existingNodes,
+      parentOrigin: sectionParentOrigin(beforeModel, section),
     });
     for (const item of plan) {
       beforeNodes[item.id] = item.before;
@@ -382,9 +391,16 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     sectionOrigins.set(sectionId, { x: Math.round(nextFrame.x), y: Math.round(nextFrame.y) });
   }
 
-  // `:ungrouped` 固定使用世界坐标原点 (0, 0)，拖出分组时直接写入目标世界坐标，绝不产生原点回弹。
+  // 按目标父容器（外扩后 Section / 父场景 / Page / 顶层原点）写入局部坐标，拖入拖出均不产生坐标漂移。
   for (const move of moves) {
-    const origin = move.parent ? (sectionOrigins.get(move.parent) ?? { x: 0, y: 0 }) : { x: 0, y: 0 };
+    let origin = { x: 0, y: 0 };
+    if (move.parent) {
+      const targetParent = sectionOrigins.get(move.parent)
+        ?? beforeModel.sections?.get(move.parent)
+        ?? beforeModel.groups?.get(move.parent)
+        ?? beforeModel.pages?.get(move.parent);
+      if (targetParent) origin = { x: targetParent.x ?? 0, y: targetParent.y ?? 0 };
+    }
     beforeNodes[move.id] = nodeRectOf(existingNodes[move.id]);
     afterNodes[move.id] = {
       x: Math.round(move.world.x - origin.x),

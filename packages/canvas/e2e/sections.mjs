@@ -29,15 +29,20 @@ const initialCanvas = {
   schema: 'miyoo/0',
   title: 'Section 验收',
   groups: [
-    { id: 'sec-a', title: '登录流程', kind: 'flow' },
-    { id: 'sec-empty', title: '空分组' },
+    { id: 'sec-a', title: '登录流程', kind: 'section', nav: false },
+    { id: 'sec-empty', title: '空分组', kind: 'section', nav: false },
+    { id: 'scene-main', title: '主场景', kind: 'flow' },
   ],
   pages: [],
   scenes: [
     { id: 'b1', parent: 'sec-a', title: '登录', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
     { id: 'b2', parent: 'sec-a', title: '注册', source: { kind: 'image', src: 'assets/screen.svg' }, device: 'iphone-15-pro' },
+    { id: 'b-sc-1', parent: 'scene-main', title: '场景首页', source: { kind: 'image', src: 'assets/screen.svg' }, device: { w: 320, h: 480 } },
   ],
-  links: [{ id: 'l1', from: 'b1', to: 'b2', kind: 'flow' }],
+  links: [
+    { id: 'l1', from: 'b1', to: 'b2', kind: 'flow' },
+    { id: 'l-cross', from: 'b1', to: 'b-sc-1', kind: 'navigate' },
+  ],
 };
 
 const initialLayout = {
@@ -46,7 +51,9 @@ const initialLayout = {
     'sec-a': { x: 0, y: 0, w: 1120, h: 1100 },
     b1: { x: 100, y: 144 },
     b2: { x: 580, y: 144 },
-    'sec-empty': { x: 1240, y: 0, w: 480, h: 360 },
+    'sec-empty': { x: 1440, y: 0, w: 480, h: 360 },
+    'scene-main': { x: 0, y: 1500 },
+    'b-sc-1': { x: 0, y: 0 },
   },
   view: { x: -80, y: -120, zoom: 0.45 },
 };
@@ -127,6 +134,17 @@ try {
     assert.equal(surfaceStyle.hasInlineDelete, false, '左侧场景菜单不应包含行内删除按钮');
     assert.equal(surfaceStyle.hasFlatNav, true, '未显式多分类时左侧场景应一级平铺展示');
     assert.equal(surfaceStyle.hasHardcodedGroupHeader, false, '不应强行渲染硬编码「场景分组」折叠头');
+    const decouplingFlags = await b.evaluate(() => ({
+      hasSceneBox: Boolean(document.querySelector('[data-section="scene-main"]')),
+      navIds: [...document.querySelectorAll('.scene-nav [data-scene-order-id]')].map(el => el.dataset.sceneOrderId),
+      hasSameLink: Boolean(document.querySelector('[data-link-id="l1"]')),
+      hasCrossLink: Boolean(document.querySelector('[data-link-id="l-cross"]')),
+    }));
+    assert.equal(decouplingFlags.hasSceneBox, false, '顶层场景（kind=flow）不得被包成外层 Section 容器框');
+    assert.deepEqual(decouplingFlags.navIds, ['scene-main'], '左侧导航仅展示场景，不展示 Section 也不生成 :ungrouped');
+    assert.equal(decouplingFlags.hasSameLink, true, '同 Section 内部连线应正常渲染');
+    assert.equal(decouplingFlags.hasCrossLink, false, '跨容器连线不得在画布渲染（原始数据仍保留）');
+    assert.ok((await readJson(canvasFile)).links.some(l => l.id === 'l-cross'), '原始 canvas.json 应保留跨容器连线数据');
 
     // 1b. 验证自定义画板支持 8 向缩放手柄，固定设备预设画板严格不支持拖动缩放
     await b.click(boardTitle('b1'));
@@ -214,6 +232,21 @@ try {
       return next.nodes['sec-a'].x === beforeLayout.nodes['sec-a'].x && next.nodes['sec-a'].y === beforeLayout.nodes['sec-a'].y;
     }, 'Cmd+Z 撤销 Section 拖动');
 
+    // 4b. 拖动 Section 与同排 sec-empty 对齐时实时显示对齐辅助线，松手立即清除
+    {
+      const [sx, sy] = await b.point(sectionTitle('sec-a'));
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy, button: 'none', buttons: 0 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', buttons: 1, clickCount: 1 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + 30, y: sy, button: 'left', buttons: 1 });
+      await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[data-board-alignment]'))), '拖动 Section 与其他 Section 顶边对齐时应渲染对齐辅助线');
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: sx + 30, y: sy, button: 'left', buttons: 0, clickCount: 1 });
+      await waitFor(() => b.evaluate(() => !document.querySelector('[data-board-alignment]')), '松手后 Section 对齐辅助线应立即清除');
+      await waitFor(async () => (await readJson(layoutFile)).nodes['sec-a'].x !== beforeLayout.nodes['sec-a'].x, '等待对齐拖动落盘');
+      await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+      await b.key('z', mod);
+      await waitFor(async () => (await readJson(layoutFile)).nodes['sec-a'].x === beforeLayout.nodes['sec-a'].x, '撤销对齐拖动恢复原位');
+    }
+
     // 5. 选中空分组按 Delete 删除，再 Cmd+Z 恢复
     await b.click(sectionTitle('sec-empty'));
     await b.wait(sectionSel('sec-empty') + '[data-section-selected="true"]');
@@ -236,7 +269,8 @@ try {
     await b.key('g', mod | shift);
     await waitFor(async () => {
       const [c, l] = await Promise.all([readJson(canvasFile), readJson(layoutFile)]);
-      return !c.groups.some(g => g.id === 'sec-a') && c.scenes.length === 2 && !c.scenes[0].parent && !l.nodes['sec-a'];
+      return !c.groups.some(g => g.id === 'sec-a') && c.scenes.some(s => s.id === 'b1' && !s.parent)
+        && c.scenes.some(s => s.id === 'b2' && !s.parent) && c.scenes.some(s => s.id === 'b-sc-1') && !l.nodes['sec-a'];
     }, 'Cmd/Ctrl+Shift+G 解散分组后保留画板并转为未分组');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '解散后外框 DOM 移除');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
@@ -256,7 +290,9 @@ try {
     await b.key('Delete');
     await waitFor(async () => {
       const [c, l] = await Promise.all([readJson(canvasFile), readJson(layoutFile)]);
-      return !c.groups.some(g => g.id === 'sec-a') && c.scenes.length === 0 && c.links.length === 0 && !l.nodes['sec-a'] && !l.nodes.b1 && !l.nodes.b2;
+      return !c.groups.some(g => g.id === 'sec-a') && !c.scenes.some(s => s.id === 'b1' || s.id === 'b2')
+        && !c.links.some(link => link.id === 'l1') && c.scenes.some(s => s.id === 'b-sc-1')
+        && !l.nodes['sec-a'] && !l.nodes.b1 && !l.nodes.b2;
     }, 'Delete 删除含画板的分组连同画板与连线一并删除');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), '删除后分组 DOM 移除');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
@@ -264,7 +300,8 @@ try {
     await b.key('z', mod);
     await waitFor(async () => {
       const [c, l] = await Promise.all([readJson(canvasFile), readJson(layoutFile)]);
-      return c.groups.some(g => g.id === 'sec-a') && c.scenes.length === 2 && c.links.length === 1 && Boolean(l.nodes['sec-a']);
+      return c.groups.some(g => g.id === 'sec-a') && c.scenes.some(s => s.id === 'b1')
+        && c.scenes.some(s => s.id === 'b2') && c.links.some(link => link.id === 'l1') && Boolean(l.nodes['sec-a']);
     }, 'Cmd+Z 撤销删除分组后完整恢复画板与连线');
 
     // 8. 多选画板按 Cmd/Ctrl+Shift+G 一键打组
@@ -283,7 +320,7 @@ try {
     await b.wait('[data-board="b2"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('g', mod | shift);
-    await waitFor(async () => (await readJson(canvasFile)).groups.length === 3, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
+    await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
     // 9. 点击左侧栏「+」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
@@ -302,23 +339,51 @@ try {
     await b.wait('[data-testid="section-draw-preview"]');
     await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: drawStart.x + 180, y: drawStart.y + 120, button: 'left', buttons: 0, clickCount: 1 });
     await b.wait(plane + '[data-mode="preview"]');
-    await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, '自由框选绘制创建新 Section 并自动退出绘制模式');
+    await waitFor(async () => (await readJson(canvasFile)).groups.length === 5, '自由框选绘制创建新 Section 并自动退出绘制模式');
 
     // 验证手动画布创建的纯画布 Section（kind: section）不污染左侧场景菜单
     const navIdsAfterDraw = await b.evaluate(() =>
       [...document.querySelectorAll('.scene-nav [data-scene-order-id]')].map(el => el.dataset.sceneOrderId));
-    assert.deepEqual(navIdsAfterDraw, ['sec-a', 'sec-empty'], '画布手动创建的纯画布 Section 不应出现在左侧场景菜单中');
+    assert.deepEqual(navIdsAfterDraw, ['scene-main'], '画布手动创建的纯画布 Section 不应出现在左侧场景菜单中');
 
-    // 10. 左侧场景菜单：切入分组后仍绝不显示「全部场景」，双击无框原位改名（空值复原、有效值落盘）
-    const navRow = '[data-scene-order-id="sec-a"] .scene-nav-item';
+    // 10. 切入具体场景 scene-main：无外层 Section 框；在场景内 ⌘⇧G 成组/解散挂载与回退 scene-main，不踢出总览也不污染左侧菜单
+    const navRow = '[data-scene-order-id="scene-main"] .scene-nav-item';
     await b.click(navRow);
     await waitFor(() => b.evaluate(() =>
-      document.querySelector('[data-scene-order-id="sec-a"] .scene-nav-item')?.hasAttribute('data-selected')), '切入 sec-a 场景');
-    const overviewAfterSwitch = await b.evaluate(() => Boolean(document.querySelector('.scene-nav-overview-item')));
-    assert.equal(overviewAfterSwitch, false, '切入具体场景后左侧菜单同样不得渲染「全部场景」入口');
+      document.querySelector('[data-scene-order-id="scene-main"] .scene-nav-item')?.hasAttribute('data-selected')), '切入 scene-main 场景');
+    await b.wait(boardTitle('b-sc-1'));
+    const sceneCleanFlags = await b.evaluate(() => ({
+      hasOverviewItem: Boolean(document.querySelector('.scene-nav-overview-item')),
+      hasSectionBox: Boolean(document.querySelector('[data-section]')),
+    }));
+    assert.equal(sceneCleanFlags.hasOverviewItem, false, '切入具体场景后左侧菜单同样不得渲染「全部场景」入口');
+    assert.equal(sceneCleanFlags.hasSectionBox, false, '进入场景后不得将场景自身包成外层 Section 容器框');
 
+    // 场景内选中 b-sc-1 按 ⌘⇧G 创建子 Section
+    await b.click(boardTitle('b-sc-1'));
+    await b.wait('[data-board="b-sc-1"][data-board-selected="true"]');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod | shift);
+    await waitFor(async () => (await readJson(canvasFile)).groups.some(g => g.parent === 'scene-main' && g.kind === 'section' && g.nav === false), '场景内 ⌘⇧G 创建挂载于 scene-main 的子 Section');
+    const stillInScene = await b.evaluate(() => document.querySelector('[data-scene-order-id="scene-main"] .scene-nav-item')?.hasAttribute('data-selected'));
+    assert.equal(stillInScene, true, '场景内创建 Section 后应留在当前场景，不得切出总览');
+    const navAfterChildSec = await b.evaluate(() => [...document.querySelectorAll('.scene-nav [data-scene-order-id]')].map(el => el.dataset.sceneOrderId));
+    assert.deepEqual(navAfterChildSec, ['scene-main'], '场景内子 Section 不得进入左侧场景菜单');
+
+    // 再次 ⌘⇧G 解散该子 Section：b-sc-1 回到 scene-main，scene-main 完好保留
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod | shift);
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      return !c.groups.some(g => g.parent === 'scene-main')
+        && c.groups.some(g => g.id === 'scene-main')
+        && c.scenes.find(s => s.id === 'b-sc-1')?.parent === 'scene-main';
+    }, '解散场景内子 Section 后画板回退到 scene-main 且父场景保留');
+    await waitFor(() => b.evaluate(() => !document.querySelector('[data-section]')), '解散后子 Section DOM 移除');
+
+    // 左侧场景项双击无框原位改名（空值复原、有效值落盘）
     await dblClick(b, navRow);
-    const inlineInput = '[data-testid="scene-rename-input-sec-a"]';
+    const inlineInput = '[data-testid="scene-rename-input-scene-main"]';
     await b.wait(inlineInput);
     await waitFor(() => b.evaluate(sel => document.activeElement?.matches?.(sel), inlineInput), '原位改名输入框已聚焦');
     const inputStyle = await b.evaluate(sel => {
@@ -332,7 +397,7 @@ try {
     await b.key('Backspace');
     await b.key('Enter');
     await waitFor(() => b.evaluate(sel => !document.querySelector(sel), inlineInput), '空值回车退出编辑');
-    assert.equal((await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.title, '登录流程', '空值编辑应自动复原原名称');
+    assert.equal((await readJson(canvasFile)).groups.find(g => g.id === 'scene-main')?.title, '主场景', '空值编辑应自动复原原名称');
 
     // 双击输入新名回车落盘
     await dblClick(b, navRow);
@@ -343,7 +408,7 @@ try {
     }, inlineInput), '再次双击聚焦并全选原位改名输入框');
     await b.call('Input.insertText', { text: '会员登录' });
     await b.key('Enter');
-    await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.title === '会员登录', '双击左侧场景原位改名持久化');
+    await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'scene-main')?.title === '会员登录', '双击左侧场景原位改名持久化');
 
     // 右键左侧场景项弹出菜单（含重命名 / 解散分组 / 删除分组）
     const navPt = await b.point(navRow);

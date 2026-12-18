@@ -150,6 +150,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   restore.current = restoreCanvas;
   const [preview, setPreview] = useState(null);
   const [elementPreview, setElementPreview] = useState(null);
+  const [sectionGuides, setSectionGuides] = useState(null);
   useLayoutEffect(() => stopCamera, [stopCamera]);
   useLayoutEffect(() => {
     if (!active) {
@@ -256,7 +257,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing });
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
@@ -349,10 +350,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     if (user) flowLinksRef.current?.clearLinkSelection();
     onSelect(id, user, options);
   }, [onSelect]);
-  const free = useFreeElements({
-    active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect: select, onElementPreview: setElementPreview,
-  });
-  const sections = useSections({ active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onChooseScene, onStopCamera: stopCamera });
+  const free = useFreeElements({ active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect: select, onElementPreview: setElementPreview });
+  const sections = useSections({ active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
