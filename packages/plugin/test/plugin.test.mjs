@@ -108,6 +108,83 @@ test('changelog-helper 正确解析 CHANGELOG 与 Release 正文并归类为新�
   assert.ok(loaded.history.length >= 1);
 });
 
+test('changelog-helper 兼容多种 Markdown 版本标题格式（括号日期、无前缀、无方括号与无日期）', () => {
+  const mixedMd = `# 版本更新记录
+
+## [v0.7.0] - 2026-12-18
+
+- 新增连线样式
+
+## v0.6.0 (2026-12-17)
+
+- 修复缩略图空白
+
+## 0.5.1（2026-12-17）
+
+- 优化启动速度
+
+## [0.5.0] (2026-12-16)
+
+- 支持多会话管理
+
+## [v0.4.1]（2026-12-16）
+
+- 修正快捷键冲突
+
+## v0.4.0-rc.1 (2026-12-15)
+
+- 新增预发布体验
+
+## v0.3.1
+
+- 优化画板渲染
+
+## [0.3.0]
+
+- 新增画布缩放
+
+## 0.2.0
+
+- 修复历史遗留问题
+`;
+
+  const entries = parseChangelogEntries(mixedMd);
+  assert.deepEqual(
+    entries.map(item => ({ version: item.version, date: item.date })),
+    [
+      { version: '0.7.0', date: '2026-12-18' },
+      { version: '0.6.0', date: '2026-12-17' },
+      { version: '0.5.1', date: '2026-12-17' },
+      { version: '0.5.0', date: '2026-12-16' },
+      { version: '0.4.1', date: '2026-12-16' },
+      { version: '0.4.0-rc.1', date: '2026-12-15' },
+      { version: '0.3.1', date: null },
+      { version: '0.3.0', date: null },
+      { version: '0.2.0', date: null },
+    ],
+  );
+  assert.deepEqual(entries[1].fixes, ['修复缩略图空白']);
+  assert.deepEqual(entries[6].fixes, ['优化画板渲染']);
+  assert.deepEqual(entries[8].fixes, ['修复历史遗留问题']);
+});
+
+test('真实仓回归守卫：根 CHANGELOG.md 最新解析版本与 package.json 一致', async () => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  const changelogMd = await readFile(path.join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  const entries = parseChangelogEntries(changelogMd);
+
+  assert.ok(entries.length > 0, 'CHANGELOG.md 应至少包含一个版本条目');
+  assert.equal(entries[0].version, pkg.version);
+
+  const loaded = await loadPluginChangelog(repoRoot, pkg.version);
+  assert.equal(loaded.current?.version, pkg.version);
+  const itemCount =
+    loaded.current.features.length +
+    loaded.current.fixes.length +
+    loaded.current.upgradeTips.length;
+  assert.ok(itemCount > 0, `版本 ${pkg.version} 应至少包含一条有效更新条目`);
+});
+
 test('canvas-open-helper 在服务跳过或抛错时不吞错并返回明确中文错误', async () => {
   const skippedRes = await ensureServerForOpen({
     origin: 'http://127.0.0.1:0',
