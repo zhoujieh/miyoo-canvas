@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -85,16 +85,33 @@ test('#32 允许字段预览确认、原子落盘与清除，且不篡改其他 
   assert.ok(preview.diffHash);
   assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, '预览阶段不得写入 profile.json');
 
-  // 2) diffHash 不匹配时拒绝落盘
-  await assert.rejects(
-    () => call('miyoo_configure_service', {
-      serviceId: 'mobile',
-      origin: 'http://127.0.0.1:5174',
-      confirm: true,
-      diffHash: '00000000deadbeef',
-    }),
-    /变更差异已漂移/,
-  );
+  // 2) confirm: true 但缺少 diffHash 或 diffHash 不匹配时拒绝落盘，并返回最新差异与 diffHash
+  const missingHash = await call('miyoo_configure_service', {
+    serviceId: 'mobile',
+    origin: 'http://127.0.0.1:5174',
+    confirm: true,
+  });
+  assert.equal(missingHash.ok, false);
+  assert.equal(missingHash.applied, false);
+  assert.equal(missingHash.requiresConfirmation, true);
+  assert.equal(missingHash.code, 'DIFF_HASH_REQUIRED');
+  assert.equal(missingHash.diff.after.id, 'mobile');
+  assert.ok(missingHash.diffHash);
+  assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, '缺少 diffHash 不得写入 profile.json');
+
+  const mismatchedHash = await call('miyoo_configure_service', {
+    serviceId: 'mobile',
+    origin: 'http://127.0.0.1:5174',
+    confirm: true,
+    diffHash: '00000000deadbeef',
+  });
+  assert.equal(mismatchedHash.ok, false);
+  assert.equal(mismatchedHash.applied, false);
+  assert.equal(mismatchedHash.requiresConfirmation, true);
+  assert.equal(mismatchedHash.code, 'DIFF_HASH_MISMATCH');
+  assert.equal(mismatchedHash.diff.after.id, 'mobile');
+  assert.ok(mismatchedHash.diffHash);
+  assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, 'diffHash 不匹配不得写入 profile.json');
 
   // 3) confirm: true 且 diffHash 匹配时落盘
   const applied = await call('miyoo_configure_service', {
@@ -118,6 +135,8 @@ test('#32 允许字段预览确认、原子落盘与清除，且不篡改其他 
   assert.equal(applied.ok, true);
   assert.equal(applied.applied, true);
   assert.equal(applied.action, 'create');
+  assert.equal(applied.hotReload.serverRunning, false);
+  assert.equal(applied.hotReload.effectiveImmediately, false);
 
   const saved = JSON.parse(await readFile(f.profileFile, 'utf8'));
   assert.equal(saved.id, f.projectId);
@@ -129,13 +148,21 @@ test('#32 允许字段预览确认、原子落盘与清除，且不篡改其他 
   assert.equal(saved.services[1].id, 'mobile');
   assert.equal(saved.services[1].container.defaults.version, '1.2.0');
 
-  // 4) 更新已有服务时允许省略 origin，并支持传 null 清除可选字段
+  // 4) 更新已有服务时允许省略 origin，并支持传 null 清除可选字段（先预览再带 diffHash 确认）
+  const updatePreview = await call('miyoo_configure_service', {
+    serviceId: 'mobile',
+    label: 'Mobile H5 v2',
+    aliases: null,
+    container: null,
+  });
+  assert.equal(updatePreview.applied, false);
   const updated = await call('miyoo_configure_service', {
     serviceId: 'mobile',
     label: 'Mobile H5 v2',
     aliases: null,
     container: null,
     confirm: true,
+    diffHash: updatePreview.diffHash,
   });
   assert.equal(updated.applied, true);
   assert.equal(updated.action, 'update');
@@ -185,14 +212,24 @@ test('#32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/未知�
     /账号或密码|无账密/,
   );
 
-  // 禁止 container 写入敏感键名或敏感值（Cookie/Authorization/Token/JWT/Password）
+  // 禁止 container 写入敏感键名（含驼峰复合键）或敏感值（Cookie/Authorization/X-API-Key/Token/JWT/Password）
   const sensitiveContainers = [
     { kind: 'app', storage: { access_token: 'abc' } },
     { kind: 'app', storage: { password: '123' } },
     { kind: 'app', storage: { cookie: 'a=b' } },
+    { kind: 'app', storage: { authToken: 'tok_camel_1' } },
+    { kind: 'app', storage: { clientSecret: 'sec_camel_2' } },
+    { kind: 'app', storage: { userPassword: 'pwd_camel_3' } },
+    { kind: 'app', storage: { sessionCookie: 'ck_camel_4' } },
+    { kind: 'app', storage: { xApiKey: 'ak_camel_5' } },
+    { kind: 'app', storage: { privateKey: 'pk_camel_6' } },
     { kind: 'app', query: { authorization: 'xyz' } },
+    { kind: 'app', query: { authToken: 'tok_query_1' } },
+    { kind: 'app', query: { xApiKey: 'ak_query_2' } },
     { kind: 'app', query: { note: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123' } },
+    { kind: 'app', query: { link: 'http://127.0.0.1:5173/cb?authToken=abc' } },
     { kind: 'app', userAgentAppend: 'Authorization: Basic dXNlcjpwYXNz' },
+    { kind: 'app', userAgentAppend: 'X-API-Key: secret_header_val' },
     { kind: 'app', label: 'ghp_1234567890abcdefghij1234567890' },
   ];
   for (const container of sensitiveContainers) {
@@ -208,15 +245,25 @@ test('#32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/未知�
     /禁止或未知字段/,
   );
 
-  // 禁止将 profile 指向项目 canvas/ 目录内
-  await assert.rejects(
-    () => configureService({
-      project: f.projectDir,
-      profile: path.join(f.descDir, 'sub'),
-      args: { serviceId: 'web', label: 'Bad', confirm: true },
-    }),
-    /不得写入项目 canvas/,
-  );
+  // 禁止将 profile 指向业务项目根目录、canvas/ 目录、其他子目录或符号链接绕过
+  const symlinkToRepo = path.join(f.root, 'symlink-into-repo');
+  await symlink(f.projectDir, symlinkToRepo);
+  for (const badProfileDir of [
+    f.projectDir,
+    path.join(f.projectDir, 'src', 'local-profile'),
+    path.join(f.descDir, 'sub'),
+    symlinkToRepo,
+    path.join(symlinkToRepo, 'nested'),
+  ]) {
+    await assert.rejects(
+      () => configureService({
+        project: f.projectDir,
+        profile: badProfileDir,
+        args: { serviceId: 'web', label: 'Bad', confirm: true },
+      }),
+      /不得写入业务项目目录|符号链接/,
+    );
+  }
 
   assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, '所有被拒请求均不得改动 profile.json');
 });
@@ -276,12 +323,12 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
   const upstreamPort = upstream.address().port;
   const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
 
-  // 启动隔离的临时端口画布服务
+  // 启动隔离的临时端口画布服务（使用正确的 miyooHome 参数）
   const app = await startServer({
     project: f.projectDir,
     profile: f.profileDir,
     port: 0,
-    miyooHomeDir: f.miyooHomeDir,
+    miyooHome: f.miyooHomeDir,
   });
   t.after(() => app.close());
 
@@ -292,7 +339,20 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
     miyooHomeDir: f.miyooHomeDir,
   });
 
-  // 修改前：/api/status 不包含 mobile 服务，代理子域返回 421
+  // 修改前：主文档 CSP 已允许同端口项目代理子域（不放宽外部来源），且根列表页保持 frame-src 'none'
+  const rootPageRes = await fetch(`${app.origin}/`);
+  assert.match(rootPageRes.headers.get('content-security-policy') ?? '', /\bframe-src 'none'(?:;|$)/);
+  const projectPageRes = await fetch(`${app.origin}/${app.slug}/`);
+  const projectCsp = projectPageRes.headers.get('content-security-policy') ?? '';
+  assert.ok(
+    projectCsp.includes(`http://*.${app.slug}.miyoo.localhost:${app.port}`),
+    `项目主文档 CSP frame-src 应允许同端口项目代理子域，实际: ${projectCsp}`,
+  );
+  assert.equal(projectCsp.includes('frame-src *'), false, 'CSP 不得放宽为全局通配符');
+
+  // 修改前：/api/status 不包含 mobile 服务，/api/canvas 暴露 profile etag，代理子域返回 421
+  const beforeCanvas = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
+  assert.ok(beforeCanvas.etags?.profile, '/api/canvas 应返回 etags.profile');
   const beforeStatus = await (await fetch(`${app.origin}/${app.slug}/api/status`)).json();
   assert.equal(beforeStatus.services.some(s => s.id === 'mobile'), false);
   const proxyHost = `mobile.${app.slug}.miyoo.localhost:${app.port}`;
@@ -332,12 +392,17 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
   });
   assert.equal(applied.applied, true);
   assert.equal(applied.hotReload.serverRunning, true);
+  assert.equal(applied.hotReload.projectRegistered, true);
   assert.equal(applied.hotReload.restarted, false);
+  assert.equal(applied.hotReload.effectiveImmediately, true);
 
-  // 服务未重启：/api/status、/<slug>/api/status、/<slug>/api/canvas 立即反映新服务与容器参数
+  // 服务未重启：/api/status、/<slug>/api/status、/<slug>/api/canvas 立即反映新服务、profile etag 与 configHash
   const rootStatus = await (await fetch(`${app.origin}/api/status`)).json();
   const slugStatus = await (await fetch(`${app.origin}/${app.slug}/api/status`)).json();
   const canvasData = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
+  assert.notEqual(canvasData.etags?.profile, beforeCanvas.etags?.profile, '更新 profile.json 后 etags.profile 应变化');
+  const mobileBeforeHash = canvasData.runtime.services.find(s => s.id === 'mobile')?.configHash;
+  assert.ok(mobileBeforeHash, '服务摘要应包含 configHash');
 
   for (const list of [rootStatus.services, slugStatus.services, canvasData.runtime.services]) {
     const svc = list.find(s => s.id === 'mobile');
@@ -360,20 +425,99 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
   assert.match(proxiedHtml, /Hello Hot Reload/);
   assert.match(proxiedHtml, /\/__miyoo\/bridge\.js/);
 
-  // 再次热更新容器参数（version -> 3.0.0），无需重启立即生效
+  // 再次热更新容器参数（version -> 3.0.0），先预览再带 diffHash 确认，无需重启立即生效且 configHash 变化
+  const updatePreview = await call('miyoo_configure_service', {
+    serviceId: 'mobile',
+    container: {
+      kind: 'app',
+      label: 'Mock App Shell v3',
+      defaults: { clientType: 'android', version: '3.0.0' },
+      query: { env: 'staging' },
+    },
+  });
   const updated = await call('miyoo_configure_service', {
     serviceId: 'mobile',
     container: {
       kind: 'app',
       label: 'Mock App Shell v3',
       defaults: { clientType: 'android', version: '3.0.0' },
+      query: { env: 'staging' },
     },
     confirm: true,
+    diffHash: updatePreview.diffHash,
   });
   assert.equal(updated.applied, true);
+  assert.equal(updated.hotReload.effectiveImmediately, true);
   const afterStatus = await (await fetch(`${app.origin}/${app.slug}/api/status`)).json();
+  const afterCanvas = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
   const updatedSvc = afterStatus.services.find(s => s.id === 'mobile');
   assert.equal(updatedSvc.container?.label, 'Mock App Shell v3');
   assert.equal(updatedSvc.container?.clientType, 'android');
   assert.equal(updatedSvc.container?.version, '3.0.0');
+  assert.notEqual(afterCanvas.etags?.profile, canvasData.etags?.profile, '再次更新后 etags.profile 应变化');
+  assert.notEqual(
+    afterCanvas.runtime.services.find(s => s.id === 'mobile')?.configHash,
+    mobileBeforeHash,
+    '容器参数变化后服务 configHash 应变化',
+  );
+});
+
+test('#32 无 canvas.json 时不误报校验错误，且 hotReload 如实反映项目是否已在服务注册', async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-cfg-nocanvas-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bareProject = path.join(root, 'bare-app');
+  const otherProject = path.join(root, 'other-app');
+  const miyooHomeDir = path.join(root, 'miyoo-home');
+  await mkdir(bareProject, { recursive: true });
+  await mkdir(path.join(otherProject, 'canvas'), { recursive: true });
+  await mkdir(miyooHomeDir, { recursive: true });
+
+  // otherProject 有 canvas.json 并启动隔离服务，bareProject 尚未创建 canvas/canvas.json
+  await writeFile(path.join(otherProject, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: 'Other App',
+    groups: [],
+    pages: [],
+    scenes: [],
+    links: [],
+  }, null, 2) + '\n');
+
+  const app = await startServer({
+    project: otherProject,
+    port: 0,
+    miyooHome: miyooHomeDir,
+  });
+  t.after(() => app.close());
+
+  const call = createCanvasTools({
+    project: bareProject,
+    server: app.origin,
+    miyooHomeDir,
+  });
+
+  const preview = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    origin: 'http://127.0.0.1:5178',
+    label: 'Bare Web',
+  });
+  assert.equal(preview.ok, true);
+  assert.equal(preview.applied, false);
+  assert.ok(preview.diffHash);
+
+  const applied = await call('miyoo_configure_service', {
+    serviceId: 'web',
+    origin: 'http://127.0.0.1:5178',
+    label: 'Bare Web',
+    confirm: true,
+    diffHash: preview.diffHash,
+  });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.applied, true);
+  assert.equal(applied.hotReload.serverRunning, true);
+  assert.equal(applied.hotReload.projectRegistered, false);
+  assert.equal(applied.hotReload.effectiveImmediately, false);
+
+  const profileFile = path.join(profileDirFor(projectIdFor(bareProject), miyooHomeDir), 'profile.json');
+  const saved = JSON.parse(await readFile(profileFile, 'utf8'));
+  assert.equal(saved.services[0].id, 'web');
 });

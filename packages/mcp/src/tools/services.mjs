@@ -3,10 +3,11 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { fetchServerStatus } from '../../../server/src/control.mjs';
+import { fetchServerStatus, localRequest, samePath } from '../../../server/src/control.mjs';
 import { projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
 import {
   boolean,
+  isSensitiveKey,
   label,
   object,
   resolveEffectiveProfileDir,
@@ -47,17 +48,22 @@ const CONTAINER_METHOD_KEYS = new Set(['response', 'as', 'action', 'urlPath', 'u
 const CONTAINER_LEGACY_KEYS = new Set(['webkitHandler', 'nativeObject', 'nativeMethod', 'calls']);
 const CONTAINER_LEGACY_CALL_KEYS = new Set(['action', 'urlPath', 'url', 'label', 'presentation']);
 
-const SENSITIVE_KEY_RE =
-  /(?:^|[_.-])(password|passwd|pwd|passphrase|secret|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authorization|cookie|cookies|set[_-]?cookie|session[_-]?id|sid|jwt|bearer|api[_-]?key|apikey|private[_-]?key|credential|credentials|account|username|user[_-]?name|login[_-]?id)(?:$|[_.-])/i;
-
 const SENSITIVE_VALUE_PATTERNS = [
   { label: 'Authorization/Bearer 凭证', re: /(?:^|[\s;])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/i },
   { label: 'JWT 令牌', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { label: 'Cookie/Authorization 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization)\s*[:=]/i },
+  { label: 'Cookie/Authorization/API-Key 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]/i },
   { label: '敏感访问令牌', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/ },
   { label: 'URL 内嵌账密', re: /https?:\/\/[^/\s@]+:[^/\s@]+@/i },
-  { label: 'URL 敏感查询参数', re: /[?&](?:token|access_token|refresh_token|password|passwd|pwd|secret|cookie|auth|authorization|api_key|apikey|jwt|session_id)=/i },
 ];
+
+function hasSensitiveUrlQueryParam(value) {
+  const re = /[?&]([A-Za-z0-9_.-]{1,64})=/g;
+  let match;
+  while ((match = re.exec(value)) !== null) {
+    if (isSensitiveKey(match[1])) return true;
+  }
+  return false;
+}
 
 export const serviceTools = [
   tool(
@@ -107,14 +113,14 @@ export const serviceTools = [
       },
       confirm: {
         ...boolean,
-        description: '是否确认落盘。默认 false（仅预览变更差异与 diffHash，不落盘）；确认后传 true 落盘并热生效。',
+        description: '是否确认落盘。默认 false（仅预览变更差异与 diffHash，不落盘）；确认后必须同时传入 confirm: true 与预览返回的 diffHash 才允许落盘并热生效。',
       },
       diffHash: {
         type: 'string',
         minLength: 8,
         maxLength: 64,
         pattern: '^[a-f0-9]{8,64}$',
-        description: '可选：预览返回的 diffHash，传 confirm: true 时用于核对变更未漂移。',
+        description: '预览返回的 diffHash；当 confirm: true 时必填，且必须与当前差异哈希精确匹配，否则拒绝落盘。',
       },
     },
     ['serviceId'],
@@ -139,6 +145,9 @@ function scanForSensitiveData(value, pointer) {
         throw new Error(`禁止写入敏感凭证（${rule.label}）：${pointer}`);
       }
     }
+    if (hasSensitiveUrlQueryParam(value)) {
+      throw new Error(`禁止写入敏感凭证（URL 敏感查询参数）：${pointer}`);
+    }
     return;
   }
   if (Array.isArray(value)) {
@@ -152,7 +161,7 @@ function scanForSensitiveData(value, pointer) {
       if (PROTOTYPE_KEYS.has(key)) {
         throw new Error(`禁止使用原型链保留字段：${pointer}.${key}`);
       }
-      if (SENSITIVE_KEY_RE.test(key)) {
+      if (isSensitiveKey(key)) {
         throw new Error(`禁止写入敏感凭证字段：${pointer}.${key}`);
       }
       scanForSensitiveData(entry, `${pointer}.${key}`);
@@ -303,8 +312,8 @@ async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
 
   const rawProfileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
   const profileDir = await resolveNearestExistingAncestor(rawProfileDir);
-  if (within(descReal, profileDir)) {
-    throw new Error('安全边界拒绝：本机 profile 配置不得写入项目 canvas/ 目录');
+  if (within(projectReal, profileDir) || within(descReal, profileDir)) {
+    throw new Error('安全边界拒绝：本机 profile 配置不得写入业务项目目录或其任意子目录');
   }
 
   const profileFile = path.join(profileDir, 'profile.json');
@@ -392,10 +401,11 @@ function checkServiceOriginOverlap(services) {
 async function validateCandidateProfile({ nextProfile, canvasData, profileDir, descDir }) {
   const docIssues = validateDocument('profile', nextProfile);
   const serviceIssues = checkServiceOriginOverlap(nextProfile.services ?? []);
-  const crossIssues = await validate(
-    { ...(canvasData ? { canvas: canvasData } : {}), profile: nextProfile },
+  const placeholderCanvas = { schema: SCHEMA_VERSION, title: 'placeholder', groups: [], pages: [], scenes: [], links: [] };
+  const crossIssues = (await validate(
+    { canvas: canvasData ?? placeholderCanvas, profile: nextProfile },
     { origin: 'local', profileDir, descDir, realpath },
-  );
+  )).filter(item => canvasData || !item.path.startsWith('/canvas.json'));
   const combined = [...docIssues, ...serviceIssues, ...crossIssues];
   const errors = combined.filter(item => item.level === 'error');
   if (errors.length) {
@@ -403,6 +413,49 @@ async function validateCandidateProfile({ nextProfile, canvasData, profileDir, d
     throw new Error('profile.json 校验失败，未落盘：\n' + unique.map(item => `${item.path} ${item.message}`).join('\n'));
   }
   return combined.filter(item => item.level === 'warning');
+}
+
+async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId }) {
+  if (!origin?.href) {
+    return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
+  }
+  const serverStatus = await fetchServerStatus(origin.href).catch(() => null);
+  if (!serverStatus?.ok) {
+    return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
+  }
+
+  let matchedSlug = null;
+  if (Array.isArray(serverStatus.projects)) {
+    for (const item of serverStatus.projects) {
+      if (!item?.slug) continue;
+      if (item.projectId === projectId || (item.projectDir && await samePath(item.projectDir, projectReal))) {
+        matchedSlug = item.slug;
+        break;
+      }
+    }
+  }
+  if (!matchedSlug && serverStatus.slug) {
+    if (serverStatus.projectId === projectId || (serverStatus.projectDir && await samePath(serverStatus.projectDir, projectReal))) {
+      matchedSlug = serverStatus.slug;
+    }
+  }
+  if (!matchedSlug) {
+    return { serverRunning: true, restarted: false, projectRegistered: false, effectiveImmediately: false };
+  }
+
+  const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch(() => null);
+  const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
+  const serviceVisible = Boolean(
+    projectStatus
+    && Array.isArray(projectStatus.services)
+    && projectStatus.services.some(svc => svc?.id === targetServiceId),
+  );
+  return {
+    serverRunning: true,
+    restarted: false,
+    projectRegistered: true,
+    effectiveImmediately: serviceVisible,
+  };
 }
 
 export async function configureService({ project, origin, profile, miyooHomeDir, args }) {
@@ -455,15 +508,31 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
       ...(proposal.warnings.length ? { warnings: proposal.warnings } : {}),
       nextStep: proposal.action === 'noop'
         ? '目标服务配置与当前一致，无需落盘。'
-        : '请先向用户展示上述 diff 变更差异并取得确认；确认后以相同参数并传入 confirm: true（建议附带 diffHash）再次调用 miyoo_configure_service 落盘。',
+        : '请先向用户展示上述 diff 变更差异并取得确认；确认后以相同参数并传入 confirm: true 与 diffHash 再次调用 miyoo_configure_service 落盘。',
     };
   }
 
   let committed = null;
+  let rejected = null;
   await retryConflict(async () => {
     const proposal = await computeProposal();
-    if (args.diffHash && args.diffHash !== proposal.diffHash) {
-      throw new Error(`变更差异已漂移（期望 diffHash=${args.diffHash}，当前=${proposal.diffHash}），请重新预览确认后再落盘`);
+    if (!args.diffHash || args.diffHash !== proposal.diffHash) {
+      rejected = {
+        ok: false,
+        applied: false,
+        requiresConfirmation: true,
+        code: !args.diffHash ? 'DIFF_HASH_REQUIRED' : 'DIFF_HASH_MISMATCH',
+        message: !args.diffHash
+          ? '确认落盘必须提供预览阶段返回的 diffHash，请先向用户展示 diff 并在确认后附带 diffHash 重试。'
+          : `变更差异已漂移（期望 diffHash=${args.diffHash}，当前=${proposal.diffHash}），请重新预览确认后再落盘。`,
+        action: proposal.action,
+        serviceId: args.serviceId,
+        diff: proposal.diff,
+        diffHash: proposal.diffHash,
+        ...(proposal.warnings.length ? { warnings: proposal.warnings } : {}),
+        nextStep: '请先向用户展示最新 diff 变更差异并取得确认；确认后以相同参数并传入 confirm: true 与最新 diffHash 再次调用 miyoo_configure_service 落盘。',
+      };
+      return;
     }
     if (proposal.action !== 'noop') {
       await mkdir(target.profileDir, { recursive: true });
@@ -486,7 +555,14 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     committed = proposal;
   });
 
-  const serverStatus = origin?.href ? await fetchServerStatus(origin.href).catch(() => null) : null;
+  if (rejected) return rejected;
+
+  const hotReload = await probeHotReloadStatus({
+    origin,
+    projectReal: target.projectReal,
+    projectId: target.projectId,
+    targetServiceId: args.serviceId,
+  });
   return {
     ok: true,
     applied: true,
@@ -496,11 +572,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     diffHash: committed.diffHash,
     service: committed.nextService,
     ...(committed.warnings.length ? { warnings: committed.warnings } : {}),
-    hotReload: {
-      serverRunning: Boolean(serverStatus?.ok),
-      restarted: false,
-      effectiveImmediately: true,
-    },
+    hotReload,
   };
 }
 
