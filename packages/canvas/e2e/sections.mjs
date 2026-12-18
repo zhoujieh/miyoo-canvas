@@ -178,13 +178,20 @@ try {
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.title === '账号认证', '分组重命名落盘');
     await waitFor(() => b.evaluate(() => !document.querySelector('[data-group-properties] button[type="submit"]')), '重命名提交按钮消失');
 
-    // 修改 Section 圆角为 40px 并实时生效，再 Cmd+Z 撤销圆角与重命名
-    const radiusSel = `${inspector} input[aria-label="分组圆角"]`;
-    await b.wait(radiusSel + ':not([readonly])');
-    await b.fill(radiusSel, '40');
-    await b.key('Enter');
-    await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.radius === 40, '分组圆角 40px 落盘');
-    await waitFor(() => b.evaluate(() => getComputedStyle(document.querySelector('[data-section="sec-a"] .section-surface')).borderTopLeftRadius === '40px'), 'Section 圆角实时反映在 DOM');
+    // 修改 Section 圆角为 48px 并实时生效，再 Cmd+Z 撤销圆角与重命名
+    const radiusSel = `${inspector} [aria-label="分组圆角"]`;
+    await b.wait(radiusSel);
+    await b.click(radiusSel);
+    const radiusOptPt = await waitFor(() => b.evaluate(() => {
+      const item = [...document.querySelectorAll('[popover]:popover-open [role="option"]')]
+        .find(node => node.textContent?.trim() === '48px');
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+    }), '分组圆角下拉出现 48px 选项');
+    await b.clickAt(...radiusOptPt);
+    await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'sec-a')?.radius === 48, '分组圆角 48px 落盘');
+    await waitFor(() => b.evaluate(() => getComputedStyle(document.querySelector('[data-section="sec-a"] .section-surface')).borderTopLeftRadius === '48px'), 'Section 圆角实时反映在 DOM');
 
     await b.key('Escape');
     await waitFor(() => b.evaluate(() => !document.querySelector('#canvas-inspector:not([inert])')), '关闭分组属性面板');

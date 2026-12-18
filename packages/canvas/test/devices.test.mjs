@@ -230,3 +230,80 @@ test('deviceGeometry 支持显式圆角（含 0 呈现直角），未配置时�
   assert.equal(deviceGeometry({ device: 'iphone-14', radius: 16 }, null, { radius: 0 }).radius, 16);
   assert.ok(deviceGeometry({ device: 'iphone-14' }).radius > 0);
 });
+
+test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史值，属性面板无保存/取消按钮与冗余提示', async () => {
+  const { DeviceSelector, buildBoardRadiusOptions } = await loadBundledModule('src/board/device-selector.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { GroupProperties, buildSectionRadiusOptions } = await loadBundledModule('src/board/group-properties.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  assert.deepEqual(
+    buildBoardRadiusOptions(null).map(o => o.label),
+    ['默认', '0px', '8px', '12px', '16px', '24px', '32px', '44px', '55px'],
+  );
+  assert.deepEqual(
+    buildBoardRadiusOptions(20).map(o => o.label),
+    ['默认', '0px', '8px', '12px', '16px', '20px', '24px', '32px', '44px', '55px'],
+  );
+  assert.deepEqual(
+    buildSectionRadiusOptions(null).map(o => o.label),
+    ['0px', '8px', '12px', '16px', '24px', '32px', '48px', '64px'],
+  );
+  assert.deepEqual(
+    buildSectionRadiusOptions(40).map(o => o.label),
+    ['0px', '8px', '12px', '16px', '24px', '32px', '40px', '48px', '64px'],
+  );
+
+  const selectorHtml = renderToStaticMarkup(React.createElement(DeviceSelector, {
+    device: 'iphone-14',
+    width: '390',
+    height: '844',
+    radius: null,
+    onCategory: () => {},
+    onSelect: () => {},
+    onOrientation: () => {},
+    onWidthChange: () => {},
+    onHeightChange: () => {},
+    onRadiusSelect: () => {},
+  }));
+  assert.match(selectorHtml, /aria-label="画板圆角"/);
+  assert.doesNotMatch(selectorHtml, /<select\b/i, '严禁使用原生 <select>');
+  assert.doesNotMatch(selectorHtml, /<input[^>]*aria-label="画板圆角"/, '画板圆角应为下拉选择而非文本框');
+
+  const groupHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
+    id: 'sec-1',
+    data: { canvas: { groups: [{ id: 'sec-1', title: '分组 A', radius: 40 }] } },
+    history: { pending: false, updateGroup: async () => ({ ok: true }) },
+  }));
+  assert.match(groupHtml, /aria-label="分组圆角"/);
+  assert.doesNotMatch(groupHtml, /<select\b/i);
+  assert.doesNotMatch(groupHtml, /<input[^>]*aria-label="分组圆角"/);
+  assert.doesNotMatch(groupHtml, />保存</);
+  assert.doesNotMatch(groupHtml, />取消</);
+  assert.doesNotMatch(groupHtml, /role="alert"/);
+
+  const boardHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
+    id: 's1',
+    data: {
+      canvas: { scenes: [{ id: 's1', title: '首页', device: 'phone' }], defaults: {} },
+      devices: {},
+      etags: { canvas: 'e1' },
+    },
+    boards: new Map([['s1', { id: 's1', w: 390, h: 844, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
+    history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
+  }));
+  assert.match(boardHtml, /aria-label="画板圆角"/);
+  assert.doesNotMatch(boardHtml, />保存</);
+  assert.doesNotMatch(boardHtml, />取消</);
+  assert.doesNotMatch(boardHtml, /tab-diagnostic/);
+  assert.doesNotMatch(boardHtml, /role="alert"/);
+  assert.doesNotMatch(boardHtml, /文件已变化|圆角必须是/);
+});

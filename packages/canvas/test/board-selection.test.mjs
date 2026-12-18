@@ -602,4 +602,8 @@ test('BatchBoardProperties 固定间距输入框随排布形态切换：单行/�
   assert.equal((grid.match(/data-batch-gap=/g) ?? []).length, 2);
   assert.match(grid, /aria-label="水平间距"/);
   assert.match(grid, /aria-label="垂直间距"/);
+  assert.match(grid, /aria-label="画板圆角"/);
+  assert.doesNotMatch(grid, />保存</);
+  assert.doesNotMatch(grid, />取消</);
+  assert.doesNotMatch(grid, /role="alert"/);
 });
