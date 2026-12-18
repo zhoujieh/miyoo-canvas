@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clampValue, projectPointOntoRoute } from './edge-geometry.mjs';
-import { computeLinkEmphasis, linkEmphasisState } from './flow-links-model.mjs';
+import { FLOW_LINK_FOLLOW_DURATION_MS, computeLinkEmphasis, linkEmphasisState } from './flow-links-model.mjs';
 
 export { computeLinkEmphasis, linkEmphasisState };
 
@@ -21,6 +21,9 @@ export function useFlowLinks({
   const [hoveredBoardId, setHoveredBoardId] = useState(null);
   const [editingLink, setEditingLink] = useState(null);
   const [draggingLabel, setDraggingLabel] = useState(null);
+  const [followingLink, setFollowingLink] = useState(null);
+  const followTimerRef = useRef(0);
+  const followSeqRef = useRef(0);
   const stateRef = useRef({ selectedLinkId: null, editingLink: null });
   stateRef.current = { selectedLinkId, editingLink };
   const latestRef = useRef({ edges: scene.edges, history });
@@ -32,6 +35,14 @@ export function useFlowLinks({
     return next;
   }, []);
 
+  const clearFollowingLink = useCallback(() => {
+    clearTimeout(followTimerRef.current);
+    followTimerRef.current = 0;
+    setFollowingLink(null);
+  }, []);
+
+  useEffect(() => () => clearTimeout(followTimerRef.current), []);
+
   // 场景变化或连线被删除时，自动清理失效的连线状态
   const edgeIds = useMemo(() => new Set((scene.edges ?? []).map(edge => edge.id)), [scene.edges]);
   useEffect(() => {
@@ -40,7 +51,8 @@ export function useFlowLinks({
     if (hoveredAnchorLinkId && !edgeIds.has(hoveredAnchorLinkId)) setHoveredAnchorLinkId(null);
     if (editingLink && !edgeIds.has(editingLink.id)) setEditingLink(null);
     if (draggingLabel && !edgeIds.has(draggingLabel.id)) setDraggingLabel(null);
-  }, [edgeIds, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, editingLink, draggingLabel]);
+    if (followingLink && !edgeIds.has(followingLink.linkId)) clearFollowingLink();
+  }, [edgeIds, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, editingLink, draggingLabel, followingLink, clearFollowingLink]);
 
   useEffect(() => {
     if (!active) {
@@ -49,8 +61,9 @@ export function useFlowLinks({
       setHoveredBoardId(null);
       setEditingLink(null);
       setDraggingLabel(null);
+      clearFollowingLink();
     }
-  }, [active]);
+  }, [active, clearFollowingLink]);
 
   const screenToWorld = useCallback((clientX, clientY) => {
     const viewport = area.current;
@@ -69,13 +82,34 @@ export function useFlowLinks({
     setEditingLink(null);
   }, []);
 
+  const triggerLinkFollow = useCallback(({ linkId, targetBoardId, arrivalPoint = null, targetSide = null } = {}) => {
+    if (!targetBoardId) return;
+    clearTimeout(followTimerRef.current);
+    followTimerRef.current = 0;
+    if (linkId) {
+      const seq = ++followSeqRef.current;
+      setFollowingLink({
+        linkId,
+        targetBoardId,
+        arrivalPoint,
+        targetSide,
+        seq,
+      });
+      followTimerRef.current = setTimeout(() => {
+        followTimerRef.current = 0;
+        setFollowingLink(prev => (prev?.seq === seq ? null : prev));
+      }, FLOW_LINK_FOLLOW_DURATION_MS);
+    }
+    onFollow?.(targetBoardId);
+  }, [onFollow]);
+
   const selectLink = useCallback((id, { follow = false, targetId } = {}) => {
     setSelectedLinkId(id);
     if (stateRef.current.editingLink && stateRef.current.editingLink.id !== id) {
       setEditingLink(null);
     }
-    if (follow && targetId) onFollow?.(targetId);
-  }, [onFollow]);
+    if (follow && targetId) triggerLinkFollow({ linkId: id, targetBoardId: targetId });
+  }, [triggerLinkFollow]);
 
   const startEditLink = useCallback((edge, route, clickClient) => {
     if (!edge?.id) return;
@@ -152,6 +186,14 @@ export function useFlowLinks({
     setEditingLink(prev => (prev?.id === id ? null : prev));
     setHoveredLinkId(prev => (prev === id ? null : prev));
     setHoveredAnchorLinkId(prev => (prev === id ? null : prev));
+    setFollowingLink(prev => {
+      if (prev?.linkId === id) {
+        clearTimeout(followTimerRef.current);
+        followTimerRef.current = 0;
+        return null;
+      }
+      return prev;
+    });
     return enqueueWrite(async () => {
       const { history: hist } = latestRef.current;
       if (!hist?.deleteLinks) return false;
@@ -169,7 +211,8 @@ export function useFlowLinks({
     selectedBoardIds,
     editingLinkId: editingLink?.id ?? null,
     draggingLinkId: draggingLabel?.id ?? null,
-  }), [scene.edges, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, hoveredBoardId, selectedBoardIds, editingLink, draggingLabel]);
+    followingLinkId: followingLink?.linkId ?? null,
+  }), [scene.edges, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, hoveredBoardId, selectedBoardIds, editingLink, draggingLabel, followingLink]);
 
   const handleKeyDown = useCallback((event, { active: isActive, mode, hasGuideSelection }) => {
     const { selectedLinkId: selId, editingLink: editing } = stateRef.current;
@@ -195,12 +238,15 @@ export function useFlowLinks({
     hoveredBoardId,
     editingLink,
     draggingLabel,
+    followingLink,
     emphasis,
     stateRef,
     setHoveredLinkId,
     setHoveredAnchorLinkId,
     setHoveredBoardId,
     selectLink,
+    triggerLinkFollow,
+    clearFollowingLink,
     clearLinkSelection,
     startEditLink,
     cancelEditLink,

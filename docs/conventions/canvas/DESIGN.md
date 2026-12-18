@@ -69,6 +69,7 @@
 | 加载、成功、失败状态切换 | 状态徽标与提示淡入，提示轻微下落；连续状态（生成中）只用持续呼吸或旋转，不回弹 | 徽标 `--motion-base`；提示 `--motion-base` / `--motion-fast` | `.ui-change-state-badge`、`[data-motion-presence="notice"]`、`ui-motion-fade` |
 | 列表增删 | 行高度与透明度连续展开或收起 | 进入 `--motion-base` / `--ease-in-out`；退出 `--motion-exit` / `--ease-in` | `[data-motion-presence="row"]`、`[data-motion-collapse]` |
 | 评论指针：移动与停下 | 外层锚点零延迟贴合落点；内层按横向速度轻倾（≤±12°）与纵向微形变，停下后轻阻尼单次前点随即归零休眠（轻阻尼回正边界与 Dock/协作光标一致，不反复回弹） | 约 100ms 停下判定；轻阻尼（ζ≈0.8）连续积分（reduced-motion 跳过） | `usePointerMotion`（`ui/motion/index.jsx`）、`.canvas-comment-pointer-shell` |
+| 连线：悬停方向与点击定位 | 悬停当前连线轻度加粗并沿路径单向流光提示方向，移开即复原；点击定位时高亮脉冲冲向目标板，落点处双路细光带沿圆角边框包抄汇合后淡出卸载（reduced-motion 降级为静默加粗与淡入淡出） | 悬停周期 1150ms；点击全程约 620ms（脉冲 240ms + 边框双路包抄 460ms） | `.flow-link-pulse`、`.ui-board-arrival-glow`（`ui/motion/motion.css`） |
 
 **共同规则**：
 - 进入用 `--ease-out`，退出用 `--ease-in` 且更短；尺寸与高度变化用 `--ease-in-out`。不使用弹簧与回弹曲线。

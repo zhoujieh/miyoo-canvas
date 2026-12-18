@@ -232,6 +232,13 @@ export function LinkLeadLayer({ width, height, children }) {
     viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
 }
 
+// This SVG hosts board-local target arrival border glow geometry, with no icon path or size variant.
+export function BoardArrivalLayer({ width, height, linkId, start, end, children }) {
+  return <svg className="ui-board-arrival-glow" data-board-arrival-glow={linkId}
+    data-arrival-start={`${start.x},${start.y}`} data-arrival-end={`${end.x},${end.y}`}
+    width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
+}
+
 function AntigravityBrandArtwork() {
   const uid = useId().replace(/:/g, '');
   const id = index => `${uid}-antigravity-${index}`;

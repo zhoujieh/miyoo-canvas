@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { computeLinkEmphasis, linkEmphasisState } from '../src/flow/flow-links-model.mjs';
+import {
+  FLOW_LINK_FOLLOW_DURATION_MS,
+  buildDualPerimeterPaths,
+  computeLinkEmphasis,
+  linkEmphasisState,
+  projectPointToRoundedRect,
+  resolveLinkPulseState,
+} from '../src/flow/flow-links-model.mjs';
 import { executeDeleteLinks, executePropertyCommit, planPropertyRestore } from '../src/canvas/property-history.mjs';
 
 const edges = [
@@ -172,4 +179,115 @@ test('元素锚点引线层高于画板内容层，节点容器不建多余层�
 
   const nodesBlock = flowCss.match(/\.flow-viewport\s+\.react-flow__nodes\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.doesNotMatch(nodesBlock, /z-index\s*:/, '.react-flow__nodes 不得声明 z-index，避免建层叠上下文把 Section 抬到连线之上或压住自由元素');
+});
+
+test('连线 hover / 点击定位脉冲状态切换与恢复：仅作用于当前交互连线，编辑/拖拽时不触发，点击优先级高于悬停', () => {
+  assert.ok(
+    FLOW_LINK_FOLLOW_DURATION_MS >= 500 && FLOW_LINK_FOLLOW_DURATION_MS <= 650,
+    `点击定位全时长应控制在 500–650ms，实际 ${FLOW_LINK_FOLLOW_DURATION_MS}ms`,
+  );
+
+  // 常态无脉冲、不加粗
+  assert.deepEqual(resolveLinkPulseState({}), { mode: null, strokeMultiplier: 1 });
+
+  // hover 时轻度加粗并启用 hover 流光脉冲
+  const hoverState = resolveLinkPulseState({ hovered: true });
+  assert.equal(hoverState.mode, 'hover');
+  assert.ok(hoverState.strokeMultiplier > 1 && hoverState.strokeMultiplier < 1.5);
+
+  // 移开 hover 立即恢复默认
+  assert.deepEqual(resolveLinkPulseState({ hovered: false }), { mode: null, strokeMultiplier: 1 });
+
+  // 编辑或拖动标签时不跑悬停脉冲
+  assert.deepEqual(resolveLinkPulseState({ hovered: true, editing: true }), { mode: null, strokeMultiplier: 1 });
+  assert.deepEqual(resolveLinkPulseState({ hovered: true, dragging: true }), { mode: null, strokeMultiplier: 1 });
+
+  // 点击定位（following）优先级高于 hover，且加粗更清晰
+  const followState = resolveLinkPulseState({ hovered: true, following: true });
+  assert.equal(followState.mode, 'follow');
+  assert.ok(followState.strokeMultiplier > hoverState.strokeMultiplier);
+
+  // computeLinkEmphasis 中 followingLinkId 锁定当前定位连线，弱化无关连线
+  const followingEmphasis = computeLinkEmphasis({
+    edges,
+    selectedBoardIds: new Set(['b']),
+    hoveredLinkId: 'e1',
+    followingLinkId: 'e2',
+  });
+  assert.equal(linkEmphasisState(followingEmphasis, 'e2'), 'highlighted');
+  assert.equal(linkEmphasisState(followingEmphasis, 'e1'), 'dimmed');
+  assert.equal(linkEmphasisState(followingEmphasis, 'e3'), 'dimmed');
+});
+
+test('目标画板落点双路包抄几何：从箭头落点分顺/逆时针各走半圈在对侧精确汇合，覆盖圆角、直角与缺省落点', () => {
+  const pathEndpoints = d => {
+    const startMatch = d.match(/^M\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/);
+    const nums = [...d.matchAll(/-?\d+(?:\.\d+)?/g)].map(m => Number(m[0]));
+    return {
+      start: { x: Number(startMatch[1]), y: Number(startMatch[2]) },
+      end: { x: nums[nums.length - 2], y: nums[nums.length - 1] },
+    };
+  };
+
+  // 1. 圆角画板左侧落点（非中点）
+  const w = 320;
+  const h = 640;
+  const r = 36;
+  const leftHit = buildDualPerimeterPaths({ width: w, height: h, radius: r, point: { x: 0, y: 180 }, side: 'left' });
+  assert.ok(leftHit);
+  const expectedPerimeter = 2 * (w - 2 * r) + 2 * (h - 2 * r) + 2 * Math.PI * r;
+  assert.ok(Math.abs(leftHit.perimeter - expectedPerimeter) < 1e-4);
+  assert.ok(Math.abs(leftHit.halfPerimeter - expectedPerimeter / 2) < 1e-4);
+  assert.deepEqual(leftHit.start, { x: 0, y: 180 });
+  assert.deepEqual(leftHit.end, { x: 320, y: 460 });
+
+  const cwEnds = pathEndpoints(leftHit.cwPath);
+  const ccwEnds = pathEndpoints(leftHit.ccwPath);
+  assert.deepEqual(cwEnds.start, leftHit.start);
+  assert.deepEqual(ccwEnds.start, leftHit.start);
+  assert.deepEqual(cwEnds.end, leftHit.end);
+  assert.deepEqual(ccwEnds.end, leftHit.end);
+  assert.match(leftHit.cwPath, /A 36 36 0 0 1 /);
+  assert.match(leftHit.ccwPath, /A 36 36 0 0 0 /);
+  assert.notEqual(leftHit.cwPath, leftHit.ccwPath);
+
+  // 2. 贴近圆角区域的落点应投影到圆弧上并保持对称汇合
+  const cornerProj = projectPointToRoundedRect({ width: w, height: h, radius: r, point: { x: 4, y: 4 } });
+  assert.ok(cornerProj.x > 0 && cornerProj.x < r && cornerProj.y > 0 && cornerProj.y < r);
+  const cornerPaths = buildDualPerimeterPaths({ width: w, height: h, radius: r, point: { x: 4, y: 4 } });
+  assert.ok(Math.abs(cornerPaths.start.x + cornerPaths.end.x - w) <= 0.05);
+  assert.ok(Math.abs(cornerPaths.start.y + cornerPaths.end.y - h) <= 0.05);
+
+  // 3. 无圆角矩形（radius = 0）且落点缺失时按 targetSide 回退到对应边中点
+  const rectPaths = buildDualPerimeterPaths({ width: 280, height: 420, radius: 0, point: null, side: 'top' });
+  assert.deepEqual(rectPaths.start, { x: 140, y: 0 });
+  assert.deepEqual(rectPaths.end, { x: 140, y: 420 });
+  assert.doesNotMatch(rectPaths.cwPath, /\bA\b/);
+  assert.doesNotMatch(rectPaths.ccwPath, /\bA\b/);
+  assert.equal(rectPaths.fullPath, 'M 0 0 L 280 0 L 280 420 L 0 420 Z');
+});
+
+test('连线脉冲与目标板包抄光带动效守卫：动画集中于 ui/motion/motion.css，完整支持 prefers-reduced-motion 降级', () => {
+  const flowCss = readFileSync(new URL('../src/flow/flow-links.css', import.meta.url), 'utf8');
+  const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
+  const flowJsx = readFileSync(new URL('../src/flow/flow-links.jsx', import.meta.url), 'utf8');
+
+  // 遵守 ui-boundary：flow-links.css 不写 transition 与 @keyframes
+  assert.doesNotMatch(flowCss, /@keyframes\b/, 'flow-links.css 不应包含 @keyframes');
+  assert.doesNotMatch(flowCss, /\btransition\s*:/, 'flow-links.css 不应包含 transition');
+
+  // 仅在交互态渲染归一化 pathLength="1" 脉冲路径
+  assert.match(flowJsx, /\{pulse\.mode && \(\s*<path[\s\S]*pathLength="1"[\s\S]*data-link-pulse=\{pulse\.mode\}/);
+
+  // motion.css 定义单向脉冲、双路包抄和 reduced-motion 静默淡入淡出
+  assert.match(motionCss, /@keyframes flow-link-pulse-hover/);
+  assert.match(motionCss, /@keyframes flow-link-pulse-follow/);
+  assert.match(motionCss, /@keyframes ui-board-arrival-sweep/);
+  assert.match(motionCss, /@keyframes ui-board-arrival-reduced/);
+
+  const reducedBlocks = motionCss.split('@media (prefers-reduced-motion: reduce)').slice(1);
+  const reducedBlock = reducedBlocks.find(block => /\.flow-link-pulse\s*\{/.test(block)) ?? '';
+  assert.match(reducedBlock, /\.flow-link-pulse\s*\{[^}]*animation:\s*none[^}]*opacity:\s*0/);
+  assert.match(reducedBlock, /\.ui-board-arrival-ribbon,\s*\.ui-board-arrival-halo\s*\{[^}]*display:\s*none/);
+  assert.match(reducedBlock, /\.ui-board-arrival-reduced\s*\{[^}]*display:\s*block/);
 });

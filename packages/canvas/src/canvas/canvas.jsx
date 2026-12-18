@@ -393,7 +393,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
         flowLinksRef.current?.setHoveredAnchorLinkId(null);
         const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);
-        if (edge) current.follow(edge.to);
+        if (edge) (flowLinksRef.current ? flowLinksRef.current.triggerLinkFollow({ linkId: edge.id, targetBoardId: edge.to }) : current.follow(edge.to));
       } else if (message.type === BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER) {
         const nextId = current.mode === 'preview' && typeof message.edgeId === 'string' && message.edgeId ? message.edgeId : null;
         flowLinksRef.current?.setHoveredAnchorLinkId(nextId);

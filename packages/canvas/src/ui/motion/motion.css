@@ -312,14 +312,102 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .flow-link-label-frame {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
+[data-link-hovered] .flow-link,
+[data-link-following] .flow-link {
+  transition: opacity var(--motion-fast) var(--ease-out), stroke-width var(--motion-fast) var(--ease-out);
+}
 .canvas-plane:is([data-board-moving], [data-space-pan]) :is([data-link-state], .flow-link, .flow-link-label-frame) {
   transition: none;
+}
+.flow-link-pulse--hover {
+  animation: flow-link-pulse-hover 1150ms cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+.flow-link-pulse--follow {
+  animation: flow-link-pulse-follow 240ms var(--ease-out) 1 both;
+}
+@keyframes flow-link-pulse-hover {
+  0% { stroke-dashoffset: 0.20; opacity: 0; }
+  14% { opacity: 0.72; }
+  72% { opacity: 0.68; }
+  88% { stroke-dashoffset: -1.04; opacity: 0; }
+  100% { stroke-dashoffset: -1.04; opacity: 0; }
+}
+@keyframes flow-link-pulse-follow {
+  0% { stroke-dashoffset: 0.26; opacity: 0; }
+  16% { opacity: 0.98; }
+  82% { opacity: 0.9; }
+  100% { stroke-dashoffset: -1.04; opacity: 0; }
+}
+
+.ui-board-arrival-glow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+.ui-board-arrival-ribbon,
+.ui-board-arrival-halo {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 1.05;
+  stroke-dashoffset: 1;
+}
+.ui-board-arrival-ribbon {
+  stroke-width: calc(var(--board-outline-width, 1.25px) * 1.4);
+  animation: ui-board-arrival-sweep 460ms cubic-bezier(0.22, 0.85, 0.28, 1) 130ms both;
+}
+.ui-board-arrival-halo {
+  stroke-width: calc(var(--board-outline-width, 1.25px) * 3.4);
+  filter: blur(2.5px);
+  animation: ui-board-arrival-halo-sweep 460ms cubic-bezier(0.22, 0.85, 0.28, 1) 130ms both;
+}
+.ui-board-arrival-reduced {
+  display: none;
+  fill: none;
+  stroke-width: calc(var(--board-outline-width, 1.25px) * 1.5);
+  stroke-linejoin: round;
+}
+@keyframes ui-board-arrival-sweep {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  14% { opacity: 0.92; }
+  68% { stroke-dashoffset: 0; opacity: 0.82; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes ui-board-arrival-halo-sweep {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  16% { opacity: 0.32; }
+  68% { stroke-dashoffset: 0; opacity: 0.24; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes ui-board-arrival-reduced {
+  0% { opacity: 0; }
+  22% { opacity: 0.65; }
+  100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-link-state],
   .flow-link,
-  .flow-link-label-frame {
+  .flow-link-label-frame,
+  [data-link-hovered] .flow-link,
+  [data-link-following] .flow-link {
     transition: none;
+  }
+  .flow-link-pulse {
+    animation: none;
+    opacity: 0;
+  }
+  .ui-board-arrival-ribbon,
+  .ui-board-arrival-halo {
+    display: none;
+    animation: none;
+  }
+  .ui-board-arrival-reduced {
+    display: block;
+    animation: ui-board-arrival-reduced 520ms var(--ease-out) both;
   }
 }
 .ui-motion-marker::before {

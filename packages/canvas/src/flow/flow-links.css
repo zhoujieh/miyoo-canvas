@@ -16,8 +16,25 @@
   cursor: pointer;
 }
 [data-link-state="highlighted"] .flow-link,
-[data-link-selected] .flow-link {
+[data-link-selected] .flow-link,
+[data-link-hovered] .flow-link,
+[data-link-following] .flow-link {
   opacity: 1;
+}
+.flow-link-pulse {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.flow-link-pulse--hover {
+  stroke: var(--flow-link-pulse-hover);
+  stroke-dasharray: 0.18 1.2;
+}
+.flow-link-pulse--follow {
+  stroke: var(--flow-link-pulse-follow);
+  stroke-dasharray: 0.26 1.2;
+  filter: drop-shadow(0 0 2.5px var(--flow-link-pulse-glow));
 }
 [data-link-state="dimmed"] {
   opacity: 0.18;

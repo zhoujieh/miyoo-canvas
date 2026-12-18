@@ -7,7 +7,7 @@ import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { previewBadge } from '../board/board-status.mjs';
-import { FlowLink, flowLabelPositions } from './flow-links';
+import { BoardArrivalGlow, FlowLink, flowLabelPositions } from './flow-links';
 import { routeAllEdges } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
@@ -88,9 +88,10 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
   const work = boardWork(board, agents, changeBatches);
   const showBoardGlow = shouldShowBoardGlow({ board, work });
+  const boardArrival = arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
   const preview = previewBadge(board, previews);
   const pressed = selectedSet.has(id);
   const singlePressed = pressed && selectedSet.size === 1;
@@ -171,6 +172,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} />
     <span className="ui-board-selection" aria-hidden="true" />
+    {boardArrival && <BoardArrivalGlow board={board} arrival={boardArrival} />}
     {singlePressed && canMoveBoards && mode === 'preview' && board.device?.isCustomSize ? (
       <ResizeHandles
         targetType="board"
@@ -267,6 +269,8 @@ const edgeTypes = { link: memo(function CanvasLink(props) {
   const emphasis = linkEmphasisState(flowLinks?.emphasis, id);
   const selected = flowLinks?.selectedLinkId === id;
   const hovered = flowLinks?.hoveredLinkId === id || flowLinks?.hoveredAnchorLinkId === id;
+  const following = flowLinks?.followingLink?.linkId === id;
+  const followingSeq = following ? flowLinks.followingLink.seq : 0;
   const editing = flowLinks?.editingLink?.id === id ? flowLinks.editingLink : null;
   const draggingT = flowLinks?.draggingLabel?.id === id ? flowLinks.draggingLabel.t : null;
   return <FlowLink
@@ -274,6 +278,8 @@ const edgeTypes = { link: memo(function CanvasLink(props) {
     zoom={zoom}
     selected={selected}
     hovered={hovered}
+    following={following}
+    followingSeq={followingSeq}
     emphasis={emphasis}
     editing={editing}
     draggingT={draggingT}
@@ -313,12 +319,13 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
     const { edge, source, target, start, end, sourceSide, targetSide, route, lead } = endpoint;
     const sourceHandle = `s:${edge.id}`;
     const targetHandle = `t:${edge.id}`;
+    const targetLocalEnd = { x: end.x - target.x, y: end.y - target.y };
     ports.get(source.id).push(port(sourceHandle, "source", sideToPosition[sourceSide] ?? Position.Right, start.x - source.x, start.y - source.y));
-    ports.get(target.id).push(port(targetHandle, "target", sideToPosition[targetSide] ?? Position.Left, end.x - target.x, end.y - target.y));
+    ports.get(target.id).push(port(targetHandle, "target", sideToPosition[targetSide] ?? Position.Left, targetLocalEnd.x, targetLocalEnd.y));
     return {
       id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) },
+      data: { ...edge, targetTitle: target.title, targetLocalEnd, targetSide, onFollow, route, hasLead: Boolean(lead) },
     };
   });
   const labelAt = isMoving ? noLabel : flowLabelPositions(edges, scene.boards);
@@ -377,9 +384,21 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const selectedSet = useMemo(() => toIdSet(selected), [selected]);
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
   const linkEmphasis = flowLinks?.emphasis;
+  const arrivalGlow = useMemo(() => {
+    const activeFollow = flowLinks?.followingLink;
+    if (!activeFollow) return null;
+    if (activeFollow.arrivalPoint) return activeFollow;
+    const routedEdge = edges.find(item => item.id === activeFollow.linkId);
+    if (!routedEdge?.data) return activeFollow;
+    return {
+      ...activeFollow,
+      arrivalPoint: routedEdge.data.targetLocalEnd ?? null,
+      targetSide: activeFollow.targetSide ?? routedEdge.data.targetSide ?? 'left',
+    };
+  }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

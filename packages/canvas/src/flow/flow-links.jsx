@@ -1,6 +1,7 @@
-import React, { memo, useEffect, useId, useRef, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOntoRoute } from './edge-routing.mjs';
-import { Glyph } from '../ui/icons';
+import { buildDualPerimeterPaths, resolveLinkPulseState } from './flow-links-model.mjs';
+import { BoardArrivalLayer, Glyph } from '../ui/icons';
 import './flow-links.css';
 
 function measureLabelLines(text, fontSize) {
@@ -127,6 +128,8 @@ export const FlowLink = memo(function FlowLink({
   zoom,
   selected,
   hovered,
+  following = false,
+  followingSeq = 0,
   emphasis = 'normal',
   editing = null,
   draggingT = null,
@@ -140,8 +143,14 @@ export const FlowLink = memo(function FlowLink({
   useEffect(() => () => clearTimeout(followTimerRef.current), []);
 
   const { path, mode, route } = { ...data.route, route: data.route };
-  const isHighlighted = emphasis === 'highlighted' || selected || hovered || Boolean(editing) || draggingT !== null;
-  const strokeWidth = 1.5 / zoom;
+  const pulse = resolveLinkPulseState({
+    hovered,
+    following,
+    editing: Boolean(editing),
+    dragging: draggingT !== null,
+  });
+  const isHighlighted = emphasis === 'highlighted' || selected || hovered || following || Boolean(editing) || draggingT !== null;
+  const strokeWidth = (1.5 / zoom) * pulse.strokeMultiplier;
   const hitWidth = 16 / zoom;
   const attributes = {
     'data-link-id': data.id,
@@ -150,6 +159,8 @@ export const FlowLink = memo(function FlowLink({
     'data-link-route': mode,
     'data-link-state': emphasis,
     'data-link-selected': selected ? '' : undefined,
+    'data-link-hovered': hovered ? '' : undefined,
+    'data-link-following': following ? '' : undefined,
   };
 
   if (zoom < 0.12) {
@@ -168,7 +179,16 @@ export const FlowLink = memo(function FlowLink({
     clearTimeout(followTimerRef.current);
     followTimerRef.current = setTimeout(() => {
       followTimerRef.current = 0;
-      data.onFollow?.(data.to);
+      if (actions?.triggerLinkFollow) {
+        actions.triggerLinkFollow({
+          linkId: data.id,
+          targetBoardId: data.to,
+          arrivalPoint: data.targetLocalEnd ?? null,
+          targetSide: data.targetSide ?? null,
+        });
+      } else {
+        data.onFollow?.(data.to);
+      }
     }, 200);
   };
   const cancelFollow = () => {
@@ -265,6 +285,17 @@ export const FlowLink = memo(function FlowLink({
       data-link-label-hidden={data.label && !position && !editing ? '' : undefined}
       style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
       <path d={path} className="flow-link" strokeWidth={strokeWidth} />
+      {pulse.mode && (
+        <path
+          key={pulse.mode === 'follow' ? `follow-${followingSeq}` : 'hover'}
+          d={path}
+          pathLength="1"
+          className={`flow-link-pulse flow-link-pulse--${pulse.mode}`}
+          data-link-pulse={pulse.mode}
+          strokeWidth={pulse.mode === 'follow' ? strokeWidth * 1.04 : strokeWidth * 0.9}
+          aria-hidden="true"
+        />
+      )}
       <path d={path} className="flow-link-hit" strokeWidth={hitWidth} aria-hidden="true"
         onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
         onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
@@ -334,7 +365,12 @@ export const FlowLink = memo(function FlowLink({
           })())
     : null;
 
-  return <g data-link-adornment={data.id} data-link-state={emphasis} data-link-selected={selected ? '' : undefined}>
+  return <g
+    data-link-adornment={data.id}
+    data-link-state={emphasis}
+    data-link-selected={selected ? '' : undefined}
+    data-link-hovered={hovered ? '' : undefined}
+    data-link-following={following ? '' : undefined}>
     <clipPath id={hitClip}>
       <rect x={clipX} y={clipY} width={clipW} height={clipH} />
     </clipPath>
@@ -369,4 +405,52 @@ export const FlowLink = memo(function FlowLink({
       </div>
     </foreignObject>}
   </g>;
+});
+
+export const BoardArrivalGlow = memo(function BoardArrivalGlow({ board, arrival }) {
+  const gradId = useId();
+  const geometry = useMemo(() => {
+    if (!arrival || !board) return null;
+    return buildDualPerimeterPaths({
+      width: board.w,
+      height: board.h,
+      radius: board.device?.radius ?? 0,
+      point: arrival.arrivalPoint,
+      side: arrival.targetSide ?? 'left',
+    });
+  }, [arrival, board]);
+
+  if (!arrival || !geometry) return null;
+  const { start, end, cwPath, ccwPath, fullPath } = geometry;
+
+  return (
+    <BoardArrivalLayer
+      key={arrival.seq}
+      width={board.w}
+      height={board.h}
+      linkId={arrival.linkId}
+      start={start}
+      end={end}
+    >
+      <defs>
+        <linearGradient
+          id={gradId}
+          gradientUnits="userSpaceOnUse"
+          x1={start.x}
+          y1={start.y}
+          x2={end.x}
+          y2={end.y}
+        >
+          <stop offset="0%" stopColor="var(--flow-arrival-start)" />
+          <stop offset="52%" stopColor="var(--flow-arrival-mid)" />
+          <stop offset="100%" stopColor="var(--flow-arrival-end)" />
+        </linearGradient>
+      </defs>
+      <path d={cwPath} pathLength="1" className="ui-board-arrival-halo" stroke={`url(#${gradId})`} />
+      <path d={ccwPath} pathLength="1" className="ui-board-arrival-halo" stroke={`url(#${gradId})`} />
+      <path d={cwPath} pathLength="1" className="ui-board-arrival-ribbon" data-arrival-branch="cw" stroke={`url(#${gradId})`} />
+      <path d={ccwPath} pathLength="1" className="ui-board-arrival-ribbon" data-arrival-branch="ccw" stroke={`url(#${gradId})`} />
+      <path d={fullPath} className="ui-board-arrival-reduced" stroke={`url(#${gradId})`} />
+    </BoardArrivalLayer>
+  );
 });

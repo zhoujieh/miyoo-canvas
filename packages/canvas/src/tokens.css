@@ -50,6 +50,12 @@
   --canvas-highlight: var(--colors-inspect);
   --flow-link-color: #7C22CE;
   --flow-link-label-bg: #7C22CE;
+  --flow-link-pulse-hover: color-mix(in srgb, var(--colors-white) 76%, var(--colors-review));
+  --flow-link-pulse-follow: color-mix(in srgb, var(--colors-white) 86%, var(--colors-review));
+  --flow-link-pulse-glow: color-mix(in srgb, var(--colors-inspect) 55%, var(--colors-review));
+  --flow-arrival-start: color-mix(in srgb, var(--colors-inspect) 76%, var(--colors-review));
+  --flow-arrival-mid: color-mix(in srgb, var(--colors-review) 72%, var(--colors-inspect));
+  --flow-arrival-end: color-mix(in srgb, var(--colors-inspect) 68%, var(--colors-danger));
 
   --ui-font-scale: 1;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
