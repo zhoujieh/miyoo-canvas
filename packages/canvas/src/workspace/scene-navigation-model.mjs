@@ -99,3 +99,18 @@ export function resolveInlineRename(draft, originalTitle = '') {
   }
   return { commit: true, value: trimmed };
 }
+
+/**
+ * 生成左侧「新建场景」默认标题：优先使用「新场景」，重名时依次递增「新场景 2」「新场景 3」…
+ */
+export function nextSceneTitle(groups = []) {
+  const used = new Set(
+    (Array.isArray(groups) ? groups : [])
+      .map(group => String(group?.title ?? '').trim())
+      .filter(Boolean),
+  );
+  if (!used.has('新场景')) return '新场景';
+  let index = 2;
+  while (used.has(`新场景 ${index}`)) index += 1;
+  return `新场景 ${index}`;
+}

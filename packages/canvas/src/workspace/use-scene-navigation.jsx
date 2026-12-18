@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createCameraSession } from '../canvas/camera-session.mjs';
+import { SECTION_DEFAULT_HEIGHT, SECTION_DEFAULT_WIDTH, createSectionId } from '../canvas/section-model.mjs';
 import { createSceneModel, overviewId } from './scene-model.mjs';
 import { useSceneOrder } from './scene-nav';
 import { sceneFromAddress } from './workspace-header';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
+  nextSceneTitle,
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
@@ -93,5 +95,61 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
     bindNavigationActions(actions) {
       actionsRef.current = actions;
     },
+  };
+}
+
+/**
+ * 左侧场景菜单的新建、重命名与删除动作，含默认激活改名与删后平滑切回首场景。
+ */
+export function useSceneActions({ data, history, current, entries, chooseScene, selectedList, onClearSelection }) {
+  const [editingSceneId, setEditingSceneId] = useState(null);
+
+  const renameScene = async (id, title) => {
+    const res = await history.updateGroup(id, { title });
+    if (res && !res.ok) history.report(res);
+  };
+
+  const deleteScene = async id => {
+    const fallback = current.id === id
+      ? entries.find(item => item.id !== id && !item.id.startsWith(':')) ?? null
+      : null;
+    const res = await history.deleteGroup(id);
+    if (res?.ok) {
+      if (selectedList.includes(id)) onClearSelection?.();
+      if (editingSceneId === id) setEditingSceneId(null);
+      if (fallback) chooseScene(fallback);
+    } else if (res && !res.ok) {
+      history.report(res);
+    }
+  };
+
+  const createScene = async () => {
+    if (history.pending || !data.canvas) return;
+    const taken = new Set([
+      ...(data.canvas.groups ?? []).map(item => item?.id),
+      ...(data.canvas.pages ?? []).map(item => item?.id),
+      ...(data.canvas.scenes ?? []).map(item => item?.id),
+    ].filter(Boolean));
+    const id = createSectionId(taken, 'scene');
+    const title = nextSceneTitle(data.canvas.groups ?? []);
+    const res = await history.addGroup(
+      { id, title, kind: 'free', nav: true },
+      { x: 0, y: 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT },
+      [],
+    );
+    if (!res?.ok) {
+      if (res) history.report(res);
+      return;
+    }
+    chooseScene({ id, title });
+    setEditingSceneId(id);
+  };
+
+  return {
+    editingSceneId,
+    setEditingSceneId,
+    renameScene,
+    deleteScene,
+    createScene,
   };
 }

@@ -27,7 +27,6 @@ function SceneEntry({
   onEndEdit,
   onSwitch,
   onRenameGroup,
-  onDissolveGroup,
   onDeleteGroup,
   canSort,
   onKeyDown,
@@ -125,8 +124,7 @@ function SceneEntry({
 
   const menuItems = canManage && !editing ? [
     ...(onRenameGroup ? [{ id: 'scene-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartEdit?.(scene.id) }] : []),
-    ...(onDissolveGroup ? [{ id: 'scene-dissolve', label: '解散分组', icon: <Glyph name="SquareDashed" />, onClick: () => { void onDissolveGroup(scene.id); } }] : []),
-    ...(onDeleteGroup ? [{ id: 'scene-delete', label: '删除分组', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteGroup(scene.id); } }] : []),
+    ...(onDeleteGroup ? [{ id: 'scene-delete', label: '删除场景', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteGroup(scene.id); } }] : []),
   ] : [];
 
   return (
@@ -159,7 +157,6 @@ function SceneGroup({
   onEndEdit,
   onSwitch,
   onRenameGroup,
-  onDissolveGroup,
   onDeleteGroup,
   onReorder,
   expanded,
@@ -202,7 +199,6 @@ function SceneGroup({
           onEndEdit={onEndEdit}
           onSwitch={onSwitch}
           onRenameGroup={onRenameGroup}
-          onDissolveGroup={onDissolveGroup}
           onDeleteGroup={onDeleteGroup}
           canSort={canSort}
           onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
@@ -229,12 +225,15 @@ export function Scenes({
   current,
   onSwitch,
   onRenameGroup,
-  onDissolveGroup,
   onDeleteGroup,
   order,
+  editingId: controlledEditingId,
+  onEditingIdChange,
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
-  const [editingId, setEditingId] = useState(null);
+  const [localEditingId, setLocalEditingId] = useState(null);
+  const editingId = controlledEditingId !== undefined ? controlledEditingId : localEditingId;
+  const setEditingId = onEditingIdChange ?? setLocalEditingId;
   const visibleGroups = resolveVisibleNavGroups(groups);
   return <nav className="scene-nav" aria-label="场景列表">
     {visibleGroups.map(({ id, items, ...group }) =>
@@ -246,7 +245,6 @@ export function Scenes({
         onEndEdit={() => setEditingId(null)}
         onSwitch={onSwitch}
         onRenameGroup={onRenameGroup}
-        onDissolveGroup={onDissolveGroup}
         onDeleteGroup={onDeleteGroup}
         onReorder={next => order.reorder(id, next)} />)}
   </nav>;

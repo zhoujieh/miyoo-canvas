@@ -212,4 +212,18 @@ test('外部布局提示条「一键还原」使用 primary 纯图标按钮并�
   assert.match(html, /data-glyph="RotateCcw"/);
   assert.doesNotMatch(html, />一键还原</);
   assert.match(html, /data-testid="layout-external-dismiss"/);
+
+  const headerSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/workspace/workspace-header.jsx'),
+    'utf8',
+  );
+  assert.ok(headerSource.includes('content="新建场景"'));
+  assert.ok(headerSource.includes('label="新建场景"'));
+
+  const sceneNavSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/workspace/scene-nav.jsx'),
+    'utf8',
+  );
+  assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
+  assert.ok(sceneNavSource.includes("label: '删除场景'"));
 });

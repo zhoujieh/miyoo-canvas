@@ -57,11 +57,11 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ onToggle, narrow, onCreateGroup }) {
+export function ScenePanelHeader({ onToggle, narrow, onCreateScene }) {
   return <PanelHeader className="workspace-scene-heading" title="场景"
     actions={<>
-      {onCreateGroup && <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建分组">
-        <ToolButton label="新建分组" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateGroup} />
+      {onCreateScene && <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">
+        <ToolButton label="新建场景" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateScene} />
       </Tooltip>}
       {narrow && <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} />}
     </>} />;

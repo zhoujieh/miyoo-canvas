@@ -40,7 +40,7 @@ import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
 import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
 import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
-import { useSceneNavigation } from './workspace/use-scene-navigation';
+import { useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
 import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
@@ -514,21 +514,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return { ok };
   }
 
-  const handleRenameGroupNav = async (id, title) => {
-    const res = await history.updateGroup(id, { title });
-    if (res && !res.ok) history.report(res);
-  };
-  const handleDissolveGroupNav = async id => {
-    const res = await history.dissolveGroup(id);
-    if (res?.ok && selectedList.includes(id)) handleSelectBoard(null, true);
-    else if (res && !res.ok) history.report(res);
-  };
-  const handleDeleteGroupNav = async id => {
-    const res = await history.deleteGroup(id);
-    if (res?.ok && selectedList.includes(id)) handleSelectBoard(null, true);
-    else if (res && !res.ok) history.report(res);
-  };
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={handleRenameGroupNav} onDissolveGroup={handleDissolveGroupNav} onDeleteGroup={handleDeleteGroupNav} order={order} groups={model.navigation} />;
+  const sceneActions = useSceneActions({
+    data,
+    history,
+    current,
+    entries: sceneNav.entries,
+    chooseScene,
+    selectedList,
+    onClearSelection: () => handleSelectBoard(null, true),
+  });
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -540,12 +535,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
   const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} />;
-  const handleStartSectionDraw = () => {
-    tabs.activate(canvasTabId);
-    if (drawerLayout) setNavigation(false);
-    changeMode(mode === 'section' ? 'preview' : 'section');
-  };
-  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateGroup={handleStartSectionDraw} />;
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={sceneActions.createScene} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>

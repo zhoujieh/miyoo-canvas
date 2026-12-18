@@ -330,9 +330,9 @@ try {
     await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
-    // 9. 点击左侧栏「+」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
-    await b.wait('[data-testid="scene-nav-add-group"]');
-    await b.click('[data-testid="scene-nav-add-group"]');
+    // 9. 点击底部工具栏「绘制分组」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
+    await b.wait('[data-testid="toolbar-create-group"]');
+    await b.click('[data-testid="toolbar-create-group"]');
     await b.wait(plane + '[data-mode="section"]');
     const drawCursor = await b.evaluate(() => getComputedStyle(document.querySelector('.canvas-plane')).cursor);
     assert.equal(drawCursor, 'crosshair', '绘制 Section 模式应显示十字光标');
@@ -378,6 +378,7 @@ try {
     assert.deepEqual(navAfterChildSec, ['scene-main'], '场景内子 Section 不得进入左侧场景菜单');
 
     // 再次 ⌘⇧G 解散该子 Section：b-sc-1 回到 scene-main，scene-main 完好保留
+    await b.wait('[data-section][data-section-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
     await b.key('g', mod | shift);
     await waitFor(async () => {
@@ -417,16 +418,63 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await readJson(canvasFile)).groups.find(g => g.id === 'scene-main')?.title === '会员登录', '双击左侧场景原位改名持久化');
 
-    // 右键左侧场景项弹出菜单（含重命名 / 解散分组 / 删除分组）
+    // 右键左侧场景项弹出菜单（含重命名 / 删除场景，无解散分组）
     const navPt = await b.point(navRow);
     await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: navPt[0], y: navPt[1], button: 'none', buttons: 0 });
     await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: navPt[0], y: navPt[1], button: 'right', buttons: 2, clickCount: 1 });
     await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: navPt[0], y: navPt[1], button: 'right', buttons: 0, clickCount: 1 });
     await waitFor(() => b.evaluate(() => {
-      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim());
-      return labels.includes('重命名') && labels.includes('解散分组') && labels.includes('删除分组');
-    }), '左侧场景项右键菜单包含重命名、解散分组与删除分组');
+      const labels = [...document.querySelectorAll('[popover]:popover-open [role="menuitem"]')].map(el => el.textContent?.trim());
+      return labels.includes('重命名') && labels.includes('删除场景') && !labels.includes('解散分组');
+    }), '左侧场景项右键菜单包含重命名与删除场景，不含解散分组');
     await b.key('Escape');
+
+    // 11. 点击左侧「+」新建场景：自动切入新场景并激活原位改名框、不输入保持默认文案、右键删除场景切回剩余首场景
+    await b.wait('[data-testid="scene-nav-add-group"][aria-label="新建场景"]');
+    await b.click('[data-testid="scene-nav-add-group"]');
+    await b.wait(plane + '[data-mode="preview"]');
+    let createdSceneId = null;
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      const created = (c.groups ?? []).find(g => g.kind === 'free' && g.nav === true && g.title === '新场景' && !g.parent);
+      if (!created) return false;
+      createdSceneId = created.id;
+      return true;
+    }, '点击新建场景创建 kind=free、nav=true 且无 parent 的默认场景');
+    await waitFor(() => b.evaluate(id => {
+      const row = document.querySelector(`[data-scene-order-id="${id}"]`);
+      const input = row?.querySelector('.scene-nav-inline-input');
+      const active = document.activeElement;
+      return Boolean(
+        row?.querySelector('[data-scene-editing="true"]')
+        && input
+        && active === input
+        && input.selectionStart === 0
+        && input.selectionEnd === input.value.length
+        && input.value === '新场景',
+      );
+    }, createdSceneId), '新建场景后立即激活并聚焦全选原位改名输入框');
+
+    // 不输入直接回车保持默认文案「新场景」
+    await b.key('Enter');
+    await waitFor(() => b.evaluate(id => !document.querySelector(`[data-scene-order-id="${id}"] .scene-nav-inline-input`), createdSceneId), '回车退出新建场景改名态');
+    assert.equal((await readJson(canvasFile)).groups.find(g => g.id === createdSceneId)?.title, '新场景', '未修改直接回车应保持默认名称');
+
+    // 右键新建场景并点击「删除场景」，平滑切回剩余首个场景 scene-main
+    const newNavRow = `[data-scene-order-id="${createdSceneId}"] .scene-nav-item`;
+    const newNavPt = await b.point(newNavRow);
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: newNavPt[0], y: newNavPt[1], button: 'none', buttons: 0 });
+    await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: newNavPt[0], y: newNavPt[1], button: 'right', buttons: 2, clickCount: 1 });
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: newNavPt[0], y: newNavPt[1], button: 'right', buttons: 0, clickCount: 1 });
+    await waitFor(() => b.evaluate(() => {
+      const item = [...document.querySelectorAll('[popover]:popover-open [role="menuitem"]')].find(el => el.textContent?.trim() === '删除场景');
+      if (!item) return false;
+      item.click();
+      return true;
+    }), '右键点击删除场景');
+    await waitFor(async () => !(await readJson(canvasFile)).groups.some(g => g.id === createdSceneId), '新建场景已从 canvas.json 删除');
+    await waitFor(() => b.evaluate(() =>
+      document.querySelector('[data-scene-order-id="scene-main"] .scene-nav-item')?.hasAttribute('data-selected')), '删除当前场景后平滑切回剩余首个场景 scene-main');
 
     assert.deepEqual(errors, [], `不应有运行时异常: ${errors.join('\n')}`);
     console.log('PASS sections.mjs');

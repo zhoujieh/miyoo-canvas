@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeElementLocatePan,
+  nextSceneTitle,
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
@@ -129,6 +130,11 @@ test('scene-navigation-model: 规整平铺/分类导航分组与双击原位改�
   assert.deepEqual(resolveInlineRename('', '登录流程'), { commit: false, value: '登录流程' });
   assert.deepEqual(resolveInlineRename('   \t\n ', '登录流程'), { commit: false, value: '登录流程' });
   assert.deepEqual(resolveInlineRename('登录流程', '登录流程'), { commit: false, value: '登录流程' });
+
+  assert.equal(nextSceneTitle([]), '新场景');
+  assert.equal(nextSceneTitle([{ title: '主场景' }]), '新场景');
+  assert.equal(nextSceneTitle([{ title: '新场景' }]), '新场景 2');
+  assert.equal(nextSceneTitle([{ title: '新场景' }, { title: '新场景 2' }]), '新场景 3');
 });
 
 test('selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {
