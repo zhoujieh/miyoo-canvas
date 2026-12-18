@@ -390,6 +390,59 @@ test('Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助
     active: true, mode: 'edit', hasGuideSelection: false, selectedCount: 2, onDelete: () => { calls++; },
   }), false);
   assert.equal(calls, 2);
+
+  // 回归 #143：单选画板（canDeleteSingle: true）按 Delete / Backspace 触发删除，且可编辑元素仍受保护
+  for (const key of ['Delete', 'Backspace']) {
+    const ev = makeEvent(key, div);
+    assert.equal(dispatchCanvasDeleteKeydown(ev, {
+      active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 1, canDeleteSingle: true, onDelete: () => { calls++; },
+    }), true);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.equal(calls, 4);
+
+  const editableDiv = { ...makeEl('div'), isContentEditable: true };
+  for (const el of [makeEl('input'), makeEl('textarea'), editableDiv, makeEl('div', ['[role="textbox"]'])]) {
+    const ev = makeEvent('Backspace', el);
+    assert.equal(dispatchCanvasDeleteKeydown(ev, {
+      active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 1, canDeleteSingle: true, onDelete: () => { calls++; },
+    }), false);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.equal(calls, 4);
+});
+
+test('单画板 executeBatchDelete 清理关联连线与坐标并支持一步撤销 (#143)', async () => {
+  const initialCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: '主流程' }],
+    pages: [],
+    scenes: [
+      { id: 's1', group: 'g1', title: 'S1', device: 'phone' },
+      { id: 's2', group: 'g1', title: 'S2', device: 'phone', variantOf: 's1' },
+    ],
+    links: [{ id: 'l1', from: 's1', to: 's2' }],
+  };
+  const initialLayout = { nodes: { s1: { x: 40, y: 80 }, s2: { x: 600, y: 80 } } };
+  const harness = createMemoryHarness(initialCanvas, initialLayout);
+
+  const deleted = await executeBatchDelete({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    ids: ['s1'],
+    order: 30,
+  });
+  assert.equal(deleted.ok, true);
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s2']);
+  assert.equal(harness.state.data.canvas.scenes[0].variantOf, undefined);
+  assert.deepEqual(harness.state.data.canvas.links, []);
+  assert.deepEqual(harness.state.data.layout.nodes, { s2: { x: 600, y: 80 } });
+
+  const undo = await executePropertyRestore({ entry: deleted.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s1', 's2']);
+  assert.equal(harness.state.data.canvas.scenes[1].variantOf, 's1');
+  assert.deepEqual(harness.state.data.canvas.links.map(l => l.id), ['l1']);
+  assert.deepEqual(harness.state.data.layout.nodes.s1, { x: 40, y: 80 });
 });
 
 test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰、3 个启用）及删除按钮', async () => {

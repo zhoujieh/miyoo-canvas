@@ -262,6 +262,59 @@ try {
         && Boolean(l.nodes.b1 && l.nodes.b2);
     }, 'Cmd/Ctrl+Z 一步完整恢复被删画板、连线、变体引用与坐标');
 
+    // 7. 回归 #143：单选画板按 Backspace / Delete 快捷删除并清理关联连线，Cmd/Ctrl+Z 一步恢复，面板输入框聚焦防误删
+    await b.click(titleOf('b1'));
+    await waitFor(async () => (await selectedIds()).join(',') === 'b1', '单选画板 b1');
+    const singleTitleInput = `${inspector} input[aria-label="画板名称"]`;
+    if (await b.query(singleTitleInput)) {
+      await b.focus(singleTitleInput);
+      await b.key('Backspace');
+      await b.key('Delete');
+      assert.equal((await readJson(canvasFile)).scenes.length, 3, '单选画板面板输入框聚焦时 Backspace/Delete 不误删画板');
+    }
+
+    await b.focus(plane);
+    await b.key('Backspace');
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      const l = await readJson(layoutFile);
+      return c.scenes.map(s => s.id).join(',') === 'b2,b3'
+        && (c.links ?? []).length === 1
+        && !l.nodes?.b1;
+    }, '单选画板 b1 按 Backspace 删除并清理关联连线');
+
+    await b.focus(plane);
+    await b.key('z', mod);
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      const l = await readJson(layoutFile);
+      return c.scenes.map(s => s.id).join(',') === 'b1,b2,b3'
+        && (c.links ?? []).length === 2
+        && Boolean(l.nodes?.b1);
+    }, 'Cmd/Ctrl+Z 一步恢复单删画板 b1、关联连线与坐标');
+
+    await b.click(titleOf('b2'));
+    await waitFor(async () => (await selectedIds()).join(',') === 'b2', '单选画板 b2');
+    await b.focus(plane);
+    await b.key('Delete');
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      const l = await readJson(layoutFile);
+      return c.scenes.map(s => s.id).join(',') === 'b1,b3'
+        && (c.links ?? []).length === 0
+        && !l.nodes?.b2;
+    }, '单选画板 b2 按 Delete 删除并清理关联连线');
+
+    await b.focus(plane);
+    await b.key('z', mod);
+    await waitFor(async () => {
+      const c = await readJson(canvasFile);
+      const l = await readJson(layoutFile);
+      return c.scenes.map(s => s.id).join(',') === 'b1,b2,b3'
+        && (c.links ?? []).length === 2
+        && Boolean(l.nodes?.b2);
+    }, 'Cmd/Ctrl+Z 一步恢复单删画板 b2 与连线');
+
     assert.deepEqual(errors, [], '浏览器过程无未捕获异常');
     console.log('画板框选、Shift 多选、批量拖动、对齐分布、改尺寸避让、删除与撤销端到端测试全部通过');
   });

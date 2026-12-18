@@ -90,6 +90,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const [marquee, setMarquee] = useState(null);
   const selectedListRef = useRef(selectedList);
   selectedListRef.current = selectedList;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
   const onDeleteSelectedRef = useRef(onDeleteSelected);
   onDeleteSelectedRef.current = onDeleteSelected;
   const cursorAgents = useMemo(
@@ -497,7 +499,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         mode: viewport.dataset.mode,
         hasGuideSelection: Boolean(guidesRef.current?.selected),
         selectedCount: selectedListRef.current.length,
-        canDeleteSingle: selectedListRef.current.some(id => scene.elements?.some(el => el.id === id) || sectionsRef.current?.hasSection(id)),
+        canDeleteSingle: selectedListRef.current.some(id =>
+          sceneRef.current.boards?.some(board => board.id === id) ||
+          sceneRef.current.elements?.some(el => el.id === id) ||
+          sectionsRef.current?.hasSection(id)),
         onDelete: () => onDeleteSelectedRef.current?.(),
       })) return;
       if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {

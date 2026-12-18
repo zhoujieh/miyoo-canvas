@@ -238,9 +238,9 @@ export function useSelectionMode({
       else if (result) history.report(result);
       return;
     }
-    if (!elementIds.length && boardIds.length < 2) return;
+    if (!elementIds.length && !boardIds.length) return;
     let result;
-    if (elementIds.length && boardIds.length >= 2) {
+    if (elementIds.length && boardIds.length) {
       result = await history.deleteMixed(boardIds, elementIds);
     } else if (elementIds.length) {
       result = await history.deleteElements(elementIds);
@@ -249,11 +249,6 @@ export function useSelectionMode({
     }
     if (!result?.ok) {
       if (result) history.report(result);
-      return;
-    }
-    if (boardIds.length === 1 && elementIds.length) {
-      setSelectedIds(boardIds);
-      setBoardFocus(null);
       return;
     }
     handleSelectBoard(null, true);
