@@ -523,10 +523,14 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
   const stack = useAppStackState(bridges, id);
   const rootRef = useRef(null);
   const lastFocusRef = useRef(0);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const setExpandedRef = useRef(setExpanded);
+  setExpandedRef.current = setExpanded;
   useEffect(() => {
     if (!focusTitleRequest || focusTitleRequest.id !== id || focusTitleRequest.seq === lastFocusRef.current) return;
     lastFocusRef.current = focusTitleRequest.seq;
-    setExpanded(prev => (prev.includes('基本') ? prev : [...prev, '基本']));
+    if (!expandedRef.current.includes('基本')) setExpandedRef.current([...expandedRef.current, '基本']);
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
@@ -538,7 +542,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
       });
     });
     return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
-  }, [focusTitleRequest, id, setExpanded]);
+  }, [focusTitleRequest, id]);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   if (!item) return null;
   const etag = data.etags.canvas;

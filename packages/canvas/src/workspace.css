@@ -1094,7 +1094,7 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: auto;
 }
 .section-move-border {
-  --section-grip: calc(8px / var(--miyoo-camera-zoom, 1));
+  --section-grip: calc(5px / var(--miyoo-camera-zoom, 1));
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1113,10 +1113,10 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   inset-block: 0;
   inline-size: var(--section-grip);
 }
-.section-move-border [data-section-move-handle="top"] { top: calc(var(--section-grip) / -2); }
-.section-move-border [data-section-move-handle="bottom"] { bottom: calc(var(--section-grip) / -2); }
-.section-move-border [data-section-move-handle="left"] { left: calc(var(--section-grip) / -2); }
-.section-move-border [data-section-move-handle="right"] { right: calc(var(--section-grip) / -2); }
+.section-move-border [data-section-move-handle="top"] { bottom: 100%; }
+.section-move-border [data-section-move-handle="bottom"] { top: 100%; }
+.section-move-border [data-section-move-handle="left"] { right: 100%; }
+.section-move-border [data-section-move-handle="right"] { left: 100%; }
 .section-resize-handles {
   position: absolute;
   inset: 0;

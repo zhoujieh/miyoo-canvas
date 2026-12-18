@@ -31,6 +31,10 @@ export function GroupProperties({
   const rootRef = useRef(null);
   const titleId = useId();
   const lastFocusRef = useRef(0);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const setExpandedRef = useRef(setExpanded);
+  setExpandedRef.current = setExpanded;
 
   useEffect(() => {
     setDraftTitle(null);
@@ -40,7 +44,7 @@ export function GroupProperties({
   useEffect(() => {
     if (!focusTitleRequest || focusTitleRequest.id !== id || focusTitleRequest.seq === lastFocusRef.current) return;
     lastFocusRef.current = focusTitleRequest.seq;
-    setExpanded(prev => (prev.includes('基本') ? prev : [...prev, '基本']));
+    if (!expandedRef.current.includes('基本')) setExpandedRef.current([...expandedRef.current, '基本']);
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
@@ -55,7 +59,7 @@ export function GroupProperties({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [focusTitleRequest, setExpanded]);
+  }, [focusTitleRequest, id]);
 
   if (!item) return null;
 

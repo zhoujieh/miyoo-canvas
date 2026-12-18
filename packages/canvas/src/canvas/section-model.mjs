@@ -134,6 +134,7 @@ export function planSectionLayoutNodes({
   directChildren = [],
   existingNodes = {},
   shiftChildrenBy = { x: 0, y: 0 },
+  alwaysIncludeIds = null,
 }) {
   const items = [];
   const oldNode = existingNodes[section.id];
@@ -166,7 +167,8 @@ export function planSectionLayoutNodes({
         y: Math.round(targetWorldY - afterSection.y),
       };
       const existingChild = nodeRectOf(existingNodes[child.id]);
-      if (existingChild && existingChild.x === nextLocal.x && existingChild.y === nextLocal.y) continue;
+      const forceInclude = Boolean(alwaysIncludeIds?.has?.(child.id));
+      if (!forceInclude && existingChild && existingChild.x === nextLocal.x && existingChild.y === nextLocal.y) continue;
       items.push({
         id: child.id,
         before: existingChild,
@@ -257,11 +259,15 @@ export function computeSectionExpandItems({ section, model, existingNodes = {}, 
     const override = boardOverrides instanceof Map ? boardOverrides.get(child.id) : boardOverrides?.[child.id];
     return override ? { ...child, ...override } : child;
   });
+  const overrideIds = boardOverrides instanceof Map
+    ? new Set(boardOverrides.keys())
+    : boardOverrides ? new Set(Object.keys(boardOverrides)) : null;
   return planSectionLayoutNodes({
     section,
     nextFrame: expanded,
     directChildren,
     existingNodes,
+    alwaysIncludeIds: overrideIds,
   });
 }
 

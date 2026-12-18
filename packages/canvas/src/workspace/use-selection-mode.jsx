@@ -68,7 +68,7 @@ export function useSelectionMode({
       const boards = selectedBoardIds.map(id => model.boards.get(id)).filter(Boolean);
       return groupBounds(boards);
     }
-    if (sectionItem?.frame) return sectionItem.frame;
+    if (sectionItem?.frame) return { id: sectionItem.id, ...sectionItem.frame };
     return board;
   }, [selectedBoardIds, model.boards, board, sectionItem]);
 

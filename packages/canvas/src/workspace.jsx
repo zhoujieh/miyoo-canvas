@@ -27,7 +27,6 @@ import { preferencesStore } from './workspace/preferences.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
-import { useStyleDrafts } from './inspector/style-drafts';
 import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
 import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unified-change-sheet';
