@@ -343,7 +343,6 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
     const svc = list.find(s => s.id === 'mobile');
     assert.ok(svc, '应立即可见新增的 mobile 服务');
     assert.equal(svc.label, 'Mobile Shell');
-    assert.deepEqual(svc.aliases, [`http://localhost:${upstreamPort}`]);
     assert.equal(svc.proxy, true);
     assert.equal(svc.proxyOrigin, `http://${proxyHost}`);
     assert.equal(svc.container?.kind, 'app');
@@ -351,6 +350,8 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
     assert.equal(svc.container?.clientType, 'ios');
     assert.equal(svc.container?.version, '2.1.0');
   }
+  const savedHotProfile = JSON.parse(await readFile(f.profileFile, 'utf8'));
+  assert.deepEqual(savedHotProfile.services.find(s => s.id === 'mobile')?.aliases, [`http://localhost:${upstreamPort}`]);
 
   // 服务未重启：代理路由立即转发上游页面并注入画布桥
   const proxiedRes = await fetch(`http://${proxyHost}/`);

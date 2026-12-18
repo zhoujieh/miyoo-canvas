@@ -102,7 +102,6 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
-        ...(Array.isArray(service.aliases) && service.aliases.length > 0 && { aliases: [...service.aliases] }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
         shareCookies: service.shareCookies,
