@@ -220,3 +220,66 @@ test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢�
   const bigRadius = await patch({ op: 'updateGroup', id: 'sec-free', changes: { radius: 65 } });
   assert.equal(bigRadius.status, 422);
 });
+
+test('场景下子 Section 支持 addGroup(parent/nav)、dissolveGroup 回退父场景与 deleteGroup 级联清理，且拒绝非法 parent', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [{ id: 'scene-a', title: '主场景', kind: 'flow' }],
+    scenes: [
+      { id: 'b1', parent: 'scene-a', title: '首页', source: { kind: 'placeholder' } },
+      { id: 'b2', parent: 'scene-a', title: '详情', source: { kind: 'placeholder' } },
+    ],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  // 1) 在 scene-a 下新建子 Section（kind: section, nav: false, parent: scene-a）包裹 b1
+  let res = await patch({
+    op: 'addGroup',
+    group: { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+    sceneIds: ['b1'],
+  });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.find(g => g.id === 'sub-sec'), {
+    id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a',
+  });
+  assert.equal(canvas.scenes.find(s => s.id === 'b1').parent, 'sub-sec');
+
+  // 2) 非法嵌套均返回 422
+  assert.equal((await patch({ op: 'addGroup', group: { id: 'bad-1', kind: 'flow', parent: 'scene-a' } })).status, 422);
+  assert.equal((await patch({ op: 'addGroup', group: { id: 'bad-2', kind: 'section', parent: 'sub-sec' } })).status, 422);
+  assert.equal((await patch({ op: 'addGroup', group: { id: 'bad-3', kind: 'section', parent: 'missing' } })).status, 422);
+  assert.equal((await patch({ op: 'updateGroup', id: 'scene-a', changes: { kind: 'section' } })).status, 422);
+  assert.equal((await patch({ op: 'updateGroup', id: 'sub-sec', changes: { nav: 'no' } })).status, 422);
+
+  // 3) 解散 sub-sec：保留 scene-a，并将 b1.parent 还原为 scene-a
+  res = await patch({ op: 'dissolveGroup', id: 'sub-sec' });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-a']);
+  assert.equal(canvas.scenes.find(s => s.id === 'b1').parent, 'scene-a');
+
+  // 4) 撤销恢复 sub-sec
+  res = await patch({
+    op: 'addGroup',
+    index: 1,
+    group: { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+    sceneIds: ['b1'],
+  });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+
+  // 5) 删除父场景 scene-a：级联清理子 Section 与画板，不留悬空 parent
+  res = await patch({ op: 'deleteGroup', id: 'scene-a' });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups, []);
+  assert.deepEqual(canvas.scenes, []);
+});

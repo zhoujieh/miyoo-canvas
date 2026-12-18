@@ -1,5 +1,5 @@
-const GROUP_FIELDS = ['id', 'title', 'kind', 'radius'];
-const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius'];
+const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav'];
+const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav'];
 const GROUP_KINDS = new Set(['flow', 'state', 'free', 'section']);
 const MAX_TITLE_LENGTH = 200;
 const MIN_GROUP_RADIUS = 0;
@@ -29,6 +29,30 @@ function validateGroupKind(kind, at, reject) {
 function validateGroupRadius(radius, at, reject) {
   if (radius !== null && (typeof radius !== 'number' || !Number.isFinite(radius) || radius < MIN_GROUP_RADIUS || radius > MAX_GROUP_RADIUS)) {
     reject(422, 'STRUCTURE_INVALID', at, `分组圆角必须是 ${MIN_GROUP_RADIUS} 到 ${MAX_GROUP_RADIUS} 的数字`);
+  }
+}
+
+function validateGroupNav(nav, at, reject) {
+  if (nav !== null && typeof nav !== 'boolean') {
+    reject(422, 'STRUCTURE_INVALID', at, '分组导航标记必须是布尔值');
+  }
+}
+
+function validateGroupParent(parent, groupId, effectiveKind, data, at, { requireId, reject }) {
+  if (parent === null || parent === undefined) return;
+  requireId(parent, at);
+  if (effectiveKind !== 'section') {
+    reject(422, 'PARENT_INVALID', at, '仅画布 Section（kind=section）可挂载到场景下');
+  }
+  if (parent === groupId) {
+    reject(422, 'PARENT_INVALID', at, 'Section 不能以自身为父节点');
+  }
+  const parentGroup = (data.groups ?? []).find(item => item?.id === parent);
+  if (!parentGroup) {
+    reject(422, 'PATCH_TARGET_MISSING', at, '目标父场景不存在');
+  }
+  if (parentGroup.kind === 'section' || parentGroup.parent) {
+    reject(422, 'PARENT_INVALID', at, 'Section 仅支持挂载在顶层场景下');
   }
 }
 
@@ -84,6 +108,12 @@ function applyAddGroup(data, body, helpers) {
   if (Object.hasOwn(body.group, 'radius') && body.group.radius !== undefined) {
     validateGroupRadius(body.group.radius, `${groupAt}/radius`, reject);
   }
+  if (Object.hasOwn(body.group, 'nav') && body.group.nav !== undefined) {
+    validateGroupNav(body.group.nav, `${groupAt}/nav`, reject);
+  }
+  if (Object.hasOwn(body.group, 'parent') && body.group.parent !== undefined) {
+    validateGroupParent(body.group.parent, body.group.id, body.group.kind, data, `${groupAt}/parent`, helpers);
+  }
   if (Object.hasOwn(body, 'index') && (!Number.isInteger(body.index) || body.index < 0)) {
     reject(422, 'PATCH_INVALID', '/canvas.json/index', '分组插入位置必须是非负整数');
   }
@@ -112,7 +142,7 @@ function applyAddGroup(data, body, helpers) {
   }
 
   const created = structuredClone(body.group);
-  for (const key of ['title', 'kind', 'radius']) {
+  for (const key of ['title', 'kind', 'radius', 'parent', 'nav']) {
     if (created[key] === null) delete created[key];
   }
   data.groups ??= [];
@@ -140,6 +170,15 @@ function applyUpdateGroup(data, body, helpers) {
   if (Object.hasOwn(body.changes, 'title')) validateGroupTitle(body.changes.title, `${at}/title`, reject);
   if (Object.hasOwn(body.changes, 'kind')) validateGroupKind(body.changes.kind, `${at}/kind`, reject);
   if (Object.hasOwn(body.changes, 'radius')) validateGroupRadius(body.changes.radius, `${at}/radius`, reject);
+  if (Object.hasOwn(body.changes, 'nav')) validateGroupNav(body.changes.nav, `${at}/nav`, reject);
+  const nextKind = Object.hasOwn(body.changes, 'kind') ? body.changes.kind : target.kind;
+  const nextParent = Object.hasOwn(body.changes, 'parent') ? body.changes.parent : target.parent;
+  if (Object.hasOwn(body.changes, 'parent') || (Object.hasOwn(body.changes, 'kind') && nextParent)) {
+    validateGroupParent(nextParent, target.id, nextKind, data, `${at}/parent`, helpers);
+  }
+  if (nextKind === 'section' && (data.groups ?? []).some(item => item?.parent === target.id)) {
+    reject(422, 'PARENT_INVALID', `${at}/kind`, '包含子 Section 的场景不能改为 Section');
+  }
   assignFields(target, body.changes);
 }
 
@@ -153,15 +192,26 @@ function applyDeleteGroup(data, body, helpers) {
   const exists = (data.groups ?? []).some(item => item?.id === body.id);
   if (!exists) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/groups', '分组已不存在');
 
+  const deletedGroupIds = new Set([body.id]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const group of data.groups ?? []) {
+      if (group?.id && group.parent && deletedGroupIds.has(group.parent) && !deletedGroupIds.has(group.id)) {
+        deletedGroupIds.add(group.id);
+        expanded = true;
+      }
+    }
+  }
   const deletedPageIds = new Set(
-    (data.pages ?? []).filter(page => page?.parent === body.id).map(page => page.id),
+    (data.pages ?? []).filter(page => deletedGroupIds.has(page?.parent)).map(page => page.id),
   );
   const deletedSceneIds = new Set(
     (data.scenes ?? [])
-      .filter(scene => scene?.parent === body.id || deletedPageIds.has(scene?.parent))
+      .filter(scene => deletedGroupIds.has(scene?.parent) || deletedPageIds.has(scene?.parent))
       .map(scene => scene.id),
   );
-  data.groups = (data.groups ?? []).filter(item => item?.id !== body.id);
+  data.groups = (data.groups ?? []).filter(item => !deletedGroupIds.has(item?.id));
   if (deletedPageIds.size && Array.isArray(data.pages)) {
     data.pages = data.pages.filter(item => !deletedPageIds.has(item?.id));
   }
@@ -170,7 +220,7 @@ function applyDeleteGroup(data, body, helpers) {
   }
   if (Array.isArray(data.links)) {
     data.links = data.links.filter(
-      link => link?.from !== body.id && link?.to !== body.id
+      link => !deletedGroupIds.has(link?.from) && !deletedGroupIds.has(link?.to)
         && !deletedPageIds.has(link?.from) && !deletedPageIds.has(link?.to),
     );
   }
@@ -204,15 +254,28 @@ function applyDissolveGroup(data, body, helpers) {
   if (data.groups !== undefined && !Array.isArray(data.groups)) {
     reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
   }
-  const exists = (data.groups ?? []).some(item => item?.id === body.id);
-  if (!exists) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/groups', '分组已不存在');
+  const target = (data.groups ?? []).find(item => item?.id === body.id);
+  if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/groups', '分组已不存在');
+  const fallbackParent = target.parent ?? undefined;
 
   data.groups = (data.groups ?? []).filter(item => item?.id !== body.id);
+  for (const group of data.groups) {
+    if (group?.parent === body.id) {
+      if (fallbackParent) group.parent = fallbackParent;
+      else delete group.parent;
+    }
+  }
   for (const page of data.pages ?? []) {
-    if (page?.parent === body.id) delete page.parent;
+    if (page?.parent === body.id) {
+      if (fallbackParent) page.parent = fallbackParent;
+      else delete page.parent;
+    }
   }
   for (const scene of data.scenes ?? []) {
-    if (scene?.parent === body.id) delete scene.parent;
+    if (scene?.parent === body.id) {
+      if (fallbackParent) scene.parent = fallbackParent;
+      else delete scene.parent;
+    }
   }
   if (Object.hasOwn(body, 'pageParents')) {
     applyParentOverrides(data.pages, body.pageParents, data, '/canvas.json/pageParents', helpers, false);
