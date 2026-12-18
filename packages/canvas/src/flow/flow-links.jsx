@@ -328,7 +328,10 @@ export const FlowLink = memo(function FlowLink({
   const deleteAnchor = selected && !editing
     ? (position && label
         ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.72, y: position.center.y }
-        : pointAtLength(route, route.length * 0.5))
+        : (() => {
+            const mid = pointAtLength(route, route.length * 0.5);
+            return { x: mid.x, y: mid.y - deleteSize * 0.9 };
+          })())
     : null;
 
   return <g data-link-adornment={data.id} data-link-state={emphasis} data-link-selected={selected ? '' : undefined}>

@@ -287,8 +287,7 @@
   font: var(--typography-caption);
 }
 .ui-board-properties .ui-text[data-type="caption"],
-:is(.scene-nav-group-heading, .canvas-style-inspector) .ui-section-count,
-.scene-nav-overview-item .ui-list-meta { color: var(--colors-text-secondary); }
+:is(.scene-nav-group-heading, .canvas-style-inspector) .ui-section-count { color: var(--colors-text-secondary); }
 .canvas-style-inspector .canvas-inspector-field :is(.astryx-number-input input, .astryx-text-input input) {
   font: var(--typography-mono-sm);
 }
@@ -461,6 +460,9 @@
 .ui-dialog, .ui-drawer, [popover].astryx-popover, [popover].astryx-context-menu {
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
+}
+.astryx-context-menu {
+  max-block-size: min(480px, calc(100dvh - 24px));
 }
 dialog :is(h1, h2, h3), [popover] :is(h1, h2, h3) { font: var(--typography-title-lg); }
 dialog :is(dt, dd) { font: var(--typography-body-sm); }

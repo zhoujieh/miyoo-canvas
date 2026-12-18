@@ -227,7 +227,12 @@ try {
       const s2 = c.scenes.find(s => s.id === 'b2');
       return s1?.device?.w === 700 && s2?.device?.w === 700 && l.nodes.b2.x >= l.nodes.b1.x + 700 + 48 && l.nodes.b3.x >= l.nodes.b2.x + 700 + 48;
     }, '批量改宽触发多画板与邻居局部避让无重叠');
-    await b.wait('[data-batch-delete]:not([disabled]):not([aria-disabled="true"])');
+    assert.equal(
+      await b.evaluate(() => Boolean(document.querySelector('[data-batch-delete], [data-batch-group], .ui-board-batch-actions'))),
+      false,
+      '多选画板属性面板应彻底移除底部操作按钮栏',
+    );
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -235,7 +240,32 @@ try {
       const c = await readJson(canvasFile);
       return c.scenes.find(s => s.id === 'b1')?.device === 'phone' && c.scenes.find(s => s.id === 'b2')?.device === 'phone';
     }, 'Cmd/Ctrl+Z 撤销批量设备尺寸修改');
-    await b.wait('[data-batch-delete]:not([disabled]):not([aria-disabled="true"])');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+
+    // 5b. 验证多选右键菜单包含分组后的「创建分组」「自动整理所选画板」「删除所选画板」，且右键批量删除支持撤销
+    await b.click(titleOf('b1'), 'right');
+    const deleteMenuPt = await waitFor(() => b.evaluate(() => {
+      const menu = document.querySelector('[popover]:popover-open [role="menu"][aria-label="画板操作"], [role="menu"][aria-label="画板操作"][popover]:popover-open');
+      if (!menu) return null;
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      const labels = items.map(el => el.textContent?.trim());
+      if (!labels.includes('创建分组') || !labels.includes('自动整理所选画板') || !labels.includes('删除所选画板')) return null;
+      const item = items.find(el => el.textContent?.trim() === '删除所选画板');
+      const r = item.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      if (!hit || (hit !== item && !item.contains(hit))) return null;
+      return [cx, cy];
+    }), '多选画板右键菜单按类型分组展示且「删除所选画板」完整可点击');
+    await b.clickAt(...deleteMenuPt);
+    await waitFor(async () => (await readJson(canvasFile)).scenes.length === 1, '右键「删除所选画板」删除 b1/b2');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
+    await b.focus(plane);
+    await b.key('z', mod);
+    await waitFor(async () => (await readJson(canvasFile)).scenes.length === 3, 'Cmd/Ctrl+Z 撤销右键批量删除');
+    await b.wait('button[aria-label="重做属性修改"]:not(:disabled)');
+    await b.wait('[data-batch-board-panel]');
 
     // 6. 输入框聚焦不触发 Delete/Backspace 删除；画布聚焦按 Delete 批量删除 + Cmd/Ctrl+Z 恢复画板与连线
     await b.focus(widthSel);
@@ -248,7 +278,7 @@ try {
       const c = await readJson(canvasFile);
       const l = await readJson(layoutFile);
       return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0
-        && !l.nodes?.b1 && !l.nodes?.b2 && !(await b.query('[data-batch-delete]'));
+        && !l.nodes?.b1 && !l.nodes?.b2 && !(await b.query('[data-batch-board-panel]'));
     }, 'Delete 批量删除 b1/b2 并清理关联连线');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled)');
 

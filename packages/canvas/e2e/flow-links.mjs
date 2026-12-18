@@ -137,7 +137,7 @@ try {
 
     await openFixedCamera();
 
-    // 1. 验证正交大圆角折线、跨板上下走廊、双向错开及默认标签紧挨入口画板
+    // 1. 验证正交大圆角折线、跨板上下走廊、双向错开、长直线段避拐角落位及白字高对比度居中样式
     const geom = await b.evaluate(() => {
       const paths = [...document.querySelectorAll('g[data-link-id] path.flow-link')].map(el => ({
         id: el.closest('g[data-link-id]').dataset.linkId,
@@ -146,14 +146,24 @@ try {
       }));
       const rect = sel => {
         const r = document.querySelector(sel).getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
       };
+      const labelEl = document.querySelector('[data-link-label="l-ab"]');
+      const labelCs = getComputedStyle(labelEl);
       return {
         paths,
         boardA: rect('[data-board="board-a"] .board-surface'),
         boardB: rect('[data-board="board-b"] .board-surface'),
+        boardC: rect('[data-board="board-c"] .board-surface'),
         labelAb: rect('[data-link-label="l-ab"]'),
         labelBa: rect('[data-link-label="l-ba"]'),
+        labelAc: rect('[data-link-label="l-ac"]'),
+        labelStyle: {
+          color: labelCs.color,
+          bg: labelCs.backgroundColor,
+          textAlign: labelCs.textAlign,
+          whiteSpace: labelCs.whiteSpace,
+        },
       };
     });
     for (const p of geom.paths) {
@@ -168,10 +178,14 @@ try {
       geom.labelAb.top < geom.labelBa.bottom && geom.labelAb.bottom > geom.labelBa.top;
     assert.equal(labelsOverlap, false, '双向连线文字标签不得重叠');
 
-    // 默认标签紧挨入口画板 board-a
-    const distA = Math.abs(geom.labelAb.cx - geom.boardA.right);
-    const distB = Math.abs(geom.labelAb.cx - geom.boardB.left);
-    assert.ok(distA < distB, `l-ab 默认标签应紧挨入口画板 A (${distA.toFixed(1)} vs ${distB.toFixed(1)})`);
+    // 标签落在长直线段中段、避开两端画板边与走廊拐角
+    assert.ok(geom.labelAb.left > geom.boardA.right + 12 && geom.labelAb.right < geom.boardB.left - 12,
+      'l-ab 标签应落在画板 A/B 之间的直线中段并远离画板边');
+    assert.ok(geom.labelAc.cx > geom.boardA.right && geom.labelAc.cx < geom.boardC.left,
+      '跨板走廊 l-ac 标签应落在长水平走廊中段、避开两侧拐角');
+    assert.equal(geom.labelStyle.color, 'rgb(255, 255, 255)', '连线标签文字应为白色');
+    assert.equal(geom.labelStyle.textAlign, 'center', '连线标签文字应水平居中');
+    assert.equal(geom.labelStyle.whiteSpace, 'pre-wrap', '连线标签应支持换行展示');
 
     // 1b. 回归 #142：拖动画板过程中连线实时跟随，不误判自环绕飞到画板上方，且箭头精确贴合目标画板左侧边
     const dragB = await b.evaluate(() => {
@@ -325,7 +339,7 @@ try {
       return Number.isFinite(pos) && pos > 0.6;
     }, '沿线拖动文字标签并持久化 labelPosition');
 
-    // 5. 双击连线文字就地编辑
+    // 5. 双击连线文字原位无换样式编辑：Enter 手动换行、高度自适应、失焦保存持久化，Esc 取消不落盘
     const dblClickAt = async (x, y) => {
       await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
       await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
@@ -333,17 +347,55 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 2 });
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 2 });
     };
-    const labelPt = await b.evaluate(() => {
+    const labelInfoBefore = await b.evaluate(() => {
+      const el = document.querySelector('[data-link-label="l-ab"]');
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, height: r.height, bg: cs.backgroundColor, color: cs.color };
+    });
+    await dblClickAt(labelInfoBefore.x, labelInfoBefore.y);
+    await b.wait('[data-testid="flow-link-label-input"]');
+    const editorMetrics1 = await b.evaluate(() => {
+      const wrap = document.querySelector('.flow-link-label--editing');
+      const input = document.querySelector('[data-testid="flow-link-label-input"]');
+      const wrapCs = getComputedStyle(wrap);
+      const inputCs = getComputedStyle(input);
+      return {
+        wrapBg: wrapCs.backgroundColor,
+        wrapColor: wrapCs.color,
+        inputBg: inputCs.backgroundColor,
+        inputBorder: inputCs.borderTopWidth,
+        height: wrap.getBoundingClientRect().height,
+      };
+    });
+    assert.equal(editorMetrics1.wrapBg, labelInfoBefore.bg, '原位编辑底色应与展示态完全一致');
+    assert.equal(editorMetrics1.wrapColor, labelInfoBefore.color, '原位编辑文字色应与展示态完全一致');
+    assert.equal(editorMetrics1.inputBg, 'rgba(0, 0, 0, 0)', '原位编辑不应额外套白底输入框');
+    assert.equal(editorMetrics1.inputBorder, '0px', '原位编辑输入框应无边框');
+
+    await b.call('Input.insertText', { text: '前往' });
+    await b.keyEvent('Enter');
+    await b.call('Input.insertText', { text: 'B 页' });
+    const editorHeight2 = await b.evaluate(() => document.querySelector('.flow-link-label--editing').getBoundingClientRect().height);
+    assert.ok(editorHeight2 > editorMetrics1.height + 4, `Enter 手动换行后胶囊高度应自然撑开 (${editorMetrics1.height} -> ${editorHeight2})`);
+
+    // 失焦即保存持久化
+    await b.evaluate(() => document.querySelector('[data-testid="flow-link-label-input"]')?.blur());
+    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-ab')?.label === '前往\nB 页', '失焦保存含换行连线文字并落盘');
+
+    // Esc 取消复原不保存
+    const labelPtAfter = await b.evaluate(() => {
       const r = document.querySelector('[data-link-label="l-ab"]').getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     });
-    await dblClickAt(labelPt.x, labelPt.y);
+    await dblClickAt(labelPtAfter.x, labelPtAfter.y);
     await b.wait('[data-testid="flow-link-label-input"]');
-    await b.call('Input.insertText', { text: '前往 B 页' });
-    await b.keyEvent('Enter');
-    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-ab')?.label === '前往 B 页', '双击连线文字就地编辑并落盘');
+    await b.call('Input.insertText', { text: '不应保存' });
+    await b.keyEvent('Escape');
+    await waitFor(() => b.evaluate(() => !document.querySelector('[data-testid="flow-link-label-input"]')), 'Esc 退出编辑态');
+    assert.equal((await readCanvas()).links.find(l => l.id === 'l-ab')?.label, '前往\nB 页', 'Esc 取消应复原原文字不落盘');
 
-    // 6. 无文字连线双击新增文字 + 单击选中后按 Backspace 删除连线（不误删画板）
+    // 6. 无文字连线双击新增文字（失焦保存）+ 校验无框缩小居中删除按钮 + 单击选中后按 Backspace 删除连线（不误删画板）
     const emptyLinePt = await b.evaluate(() => {
       const p = document.querySelector('g[data-link-id="l-bc-empty"] path.flow-link-hit');
       const mid = p.getPointAtLength(p.getTotalLength() * 0.5);
@@ -356,13 +408,32 @@ try {
     await dblClickAt(emptyLinePt.x, emptyLinePt.y);
     await b.wait('[data-testid="flow-link-label-input"]');
     await b.call('Input.insertText', { text: '直达 C' });
-    await b.keyEvent('Enter');
-    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-bc-empty')?.label === '直达 C', '无文字连线双击新增文字并落盘');
+    await b.evaluate(() => document.querySelector('[data-testid="flow-link-label-input"]')?.blur());
+    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-bc-empty')?.label === '直达 C', '无文字连线双击新增文字并失焦落盘');
     await b.wait('[data-link-label="l-bc-empty"]');
 
-    // 单击选中连线 l-bc-empty 后按 Backspace 删除
+    // 单击选中连线 l-bc-empty，校验无边框删除按钮与缩小居中叉号后按 Backspace 删除
     await b.wait('[data-link-id="l-bc-empty"][data-link-selected]');
-    await b.wait('[data-testid="flow-link-delete"][data-delete-link="l-bc-empty"]');
+    const delBtnSel = '[data-testid="flow-link-delete"][data-delete-link="l-bc-empty"]';
+    await b.wait(delBtnSel);
+    const delMetrics = await b.evaluate(sel => {
+      const btn = document.querySelector(sel);
+      const svg = btn.querySelector('svg');
+      const br = btn.getBoundingClientRect();
+      const sr = svg.getBoundingClientRect();
+      const cs = getComputedStyle(btn);
+      return {
+        borderW: cs.borderTopWidth,
+        btnW: br.width,
+        svgW: sr.width,
+        dx: Math.abs((sr.left + sr.width / 2) - (br.left + br.width / 2)),
+        dy: Math.abs((sr.top + sr.height / 2) - (br.top + br.height / 2)),
+      };
+    }, delBtnSel);
+    assert.equal(delMetrics.borderW, '0px', '连线删除按钮应无边框');
+    assert.ok(delMetrics.svgW < delMetrics.btnW * 0.55, `叉号图标应明显小于按钮直径 (${delMetrics.svgW.toFixed(1)} vs ${delMetrics.btnW.toFixed(1)})`);
+    assert.ok(delMetrics.dx <= 1 && delMetrics.dy <= 1, `叉号图标应严格居中在圆心 (dx=${delMetrics.dx.toFixed(2)}, dy=${delMetrics.dy.toFixed(2)})`);
+    await b.focus('.canvas-plane');
     await b.keyEvent('Backspace');
     await waitFor(async () => !(await readCanvas()).links.some(l => l.id === 'l-bc-empty'), '选中连线后按 Backspace 删除');
     assert.equal((await readCanvas()).scenes.length, 4, '删除连线绝不误删画板');
