@@ -88,6 +88,16 @@ const originalSelectors = [
   { selector: /^\.(?:board-(?:heading|surface)|device-)/, reason: '画板设备、内容和标题带保留原有形状' },
   { selector: /^\.canvas-screen-pin/, reason: '标注钉保留原有外形' },
 ];
+const astryxClassSelector = /\.astryx-[a-z0-9-]+/g;
+// 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
+export const astryxSelectorBaseline = Object.freeze({
+  'flow/flow-links.css': 1,
+  'review/review-inline.css': 1,
+  'ui/icons.css': 5,
+  'ui/motion/motion.css': 45,
+  'ui/shell.css': 90,
+  'workspace.css': 17,
+});
 
 function extractJsxStyleExpressions(source) {
   const expressions = [];
@@ -208,6 +218,15 @@ export async function uiBoundaryViolations(root = sourceRoot) {
             errors.push(relative + ' ' + boundary.message);
           }
         }
+      }
+      const astryxCount = css.match(astryxClassSelector)?.length ?? 0;
+      const astryxLimit = Object.hasOwn(astryxSelectorBaseline, relative) ? astryxSelectorBaseline[relative] : 0;
+      if (astryxCount > astryxLimit) {
+        errors.push(
+          astryxLimit === 0
+            ? `${relative} 禁止新增 .astryx-* 内部类名覆盖（发现 ${astryxCount} 处）`
+            : `${relative} .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxCount} 处，上限 ${astryxLimit} 处）`,
+        );
       }
     }
     if (relative.startsWith('ui/')) continue;

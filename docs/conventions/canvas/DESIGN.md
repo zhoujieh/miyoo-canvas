@@ -78,7 +78,16 @@ motion:
 - **字体与字阶**：正文走 `--typography-family` 系统无衬线字体栈，代码/数值走 `--typography-mono-family`。全站仅用 8 档语义字阶（`title-lg` 15/22、`title` / `body` 13/20、`label` / `label-strong` / `body-sm` 12/16、`caption` / `mono-sm` 11/14），并随 `:root[data-font-size="large" | "xlarge"]` 通过 `--ui-font-scale` 等比缩放。
 - **4/8px 栅格与定高控件**：间距严格落在 `2 / 4 / 8 / 12 / 16 / 24 / 32px` 阶梯（`--spacing-xxs` 至 `--spacing-xxl`）；核心控件定高为 `--section-header-height: 28px`、`--field-height: 28px`、`--list-row-height: 32px`、`--tool-button-size: 32px`。`.ui-panel-header` 实高 `40px` 与工作区顶栏偏移 `--panel-header-height: 48px` 保持语义分离；画板标题行 `.board-title-row` 强制定高 `var(--field-height)` 防抖动。
 
-## 4. `src/ui/` 单一组件收口原则与白名单例外
+## 4. `src/ui/` 单一组件收口原则、4 条工程铁律与白名单例外
+
+### 画布组件库与主题 4 条工程铁律
+
+1. **写 UI 前必跑 CLI 查资产**：新增或修改画布界面前，先在仓内运行 `npx astryx component <Name> --zh --dense`、`npx astryx search <关键词> --json` 或 `npx astryx theme list --json`（仓根已配 `astryx.config.mjs` 与 `@astryxdesign/cli` 开发依赖）查询现有基础组件、`@zhoujieh/miyoo-design` 工作台原语及标准 Props（如禁用态统一用 `isDisabled` 而非原生 `disabled`），严禁凭记忆盲猜属性或重复手搓已有基础件。
+2. **统一走 `MiYooProvider` + `canvasTheme` 主题机制**：画布工作台根与 Portal 挂载统一经 `packages/canvas/src/ui/controls.jsx` 导出的 `MiYooProvider` 与 `canvasTheme`（源自 `@zhoujieh/miyoo-design/themes/canvas` 的 `defineTheme` 构建产物）驱动浅/深主题；新增视觉或组件变体定制优先走 `canvasTheme` 语义令牌与组件槽位，严禁业务侧裸挂 `Theme` 或 `neutralTheme`。
+3. **存量触碰即收敛、严禁新增 `.astryx-*` 私改**：未列为画布专属层（毛玻璃合成层、多背景色板、画板设备框、连线与 AI 光晕）的历史样式包装与旧布局糖采取「增量必用原生组件与主题、存量改到哪处顺手收敛哪处」策略；严禁新写任何私抓 `.astryx-*` 内部类名的覆盖样式（由 `ui-boundary.mjs` 静态棘轮强守卫，未登记 CSS 上限为 `0`，存量 6 个基线文件只减不增）。
+4. **跨项目通用能力按需分层沉淀**：新交互、光效或动效原语先在画布产品内打磨定稿，仅当出现第 2 个真实跨项目消费方且完全剥离画布业务状态后，再补齐 `.doc.mjs`（重依赖按子路径 + optional peer 隔离）上浮至 `zhoujieh/miyoo-design`。
+
+### 收口边界与已验收白名单
 
 - **组件与三方库收敛**：基础控件（`@astryxdesign/*`、`@zhoujieh/miyoo-design`）、图标（`lucide*` / `morphicons`）、动效库（`motion*`）与 WebGL Shader（`@paper-design/shaders-react`）均须收敛于 `packages/canvas/src/ui/` 统一封装；业务目录只做状态编排与布局组合。
 - **样式与内联 `style` 边界**：`src/ui/` 之外的业务 CSS 禁止写 `border-radius`、`box-shadow`、`transition`、`@keyframes` 与颜色字面量；`src/ui/` 之外的 `.jsx`/`.tsx` 内联 `style={{ ... }}` 仅放行动态坐标、尺寸、变换与 CSS 自定义属性（`--*`），禁止硬编码颜色字面量、`borderRadius`、`boxShadow`、`transition`。
@@ -117,6 +126,8 @@ motion:
 
 | Do's（应当） | Don'ts（禁止） |
 | --- | --- |
+| 写 UI 前先跑 `npx astryx search` / `component --zh --dense` 查原语与标准 Props（如 `isDisabled`） | 凭记忆盲猜组件 Props（如误传 `disabled`）或重复手搓已有基础件 |
+| 工作台与 Portal 统一挂载 `MiYooProvider` + `canvasTheme`，新增变体优先走主题令牌与槽位 | 业务侧裸挂 `Theme` / `neutralTheme`，或在 CSS 中新增 `.astryx-*` 私有类名覆盖 |
 | 全部颜色、圆角、间距、字阶与动效均引用 `tokens.css` 变量 | 在业务 CSS 或 JSX `style` 中硬编码 `#hex` / `rgb()` / 圆角 / 阴影 / `transition` |
 | 复用 `src/ui/` 封装的基础组件、图标与动效原语 | 在业务目录直接 `import` `@astryxdesign`、`@zhoujieh/miyoo-design`、`lucide*`、`motion*` 或 Shader 库 |
 | 毛玻璃浮层首帧 `opacity: 1` 直出，仅对 `transform` 做入场过渡 | 给带 `backdrop-filter` 的浮层或其透明父壳加 `opacity 0→1` 入场过渡 |
@@ -127,7 +138,7 @@ motion:
 | 守卫层级 | 校验入口 | 守卫范围 |
 | --- | --- | --- |
 | **静态脚本强守卫** | `scripts/check-docs.mjs` | `DESIGN.md` 行数/字符预算、YAML 令牌头 ↔ `tokens.css` 对账、`@规格/*.md` 与仓库路径存在性、`规格/*.md` 字符上限 |
-| **静态脚本强守卫** | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 组件/图标/`motion`/Shader 依赖进口边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观属性拦截 |
+| **静态脚本强守卫** | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 组件/图标/`motion`/Shader 依赖进口边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观属性拦截、全量 `.css` 的 `.astryx-*` 选择器棘轮门禁（未登记文件上限 `0`，存量 6 个基线文件只减不增） |
 | **静态脚本强守卫** | `packages/canvas/test/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、`.board-title-row` 定高与栅格变量 |
 | **静态脚本强守卫** | `scripts/check-repo-conventions.mjs` | 代码文件名 `kebab-case`、包版本一致性与仓库规范 |
 | **E2E 运行时守卫** | `packages/canvas/e2e/` | 真实浏览器下的毛玻璃渲染、键盘/手势、连线路由、修改单闭环与多主题截图回归 |

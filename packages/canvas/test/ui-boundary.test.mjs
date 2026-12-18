@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { uiBoundaryViolations } from '../audit/ui-boundary.mjs';
+import { astryxSelectorBaseline, uiBoundaryViolations } from '../audit/ui-boundary.mjs';
 
 async function withTempSrc(files, run) {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-ui-boundary-'));
@@ -143,5 +143,30 @@ test('拦截 src/ui/ 外 JSX 内联 style 的硬编码颜色、圆角、阴影�
     'inspector/bad-rgb.tsx 内联 style 使用颜色字面量',
     'inspector/bad-shadow.jsx 内联 style 使用 boxShadow',
     'inspector/bad-transition.jsx 内联 style 使用 transition',
+  ]);
+});
+
+test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线文件只减不增且忽略注释', async () => {
+  const okErrors = await withTempSrc({
+    'inspector/comment-only.css': '/* .astryx-button { opacity: 1; } */\n.panel { color: var(--colors-text); }\n',
+    'ui/new-clean.css': '/* .astryx-popover */\n.ui-clean { color: var(--colors-text); }\n',
+    'flow/flow-links.css': '.flow-link .astryx-badge { color: var(--colors-text); }\n',
+    'review/review-inline.css': '.review-box { color: var(--colors-text); }\n',
+    'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'inspector/new-override.css': '.panel .astryx-button { padding: 0; }\n',
+    'ui/new-override.css': '.astryx-dialog, .astryx-popover { padding: 0; }\n',
+    'flow/flow-links.css': '.flow-link .astryx-badge, .flow-link .astryx-tag { color: var(--colors-text); }\n',
+    'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] + 1 }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
+  }, uiBoundaryViolations);
+
+  assert.deepEqual(badErrors, [
+    'flow/flow-links.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 2 处，上限 1 处）',
+    'inspector/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
+    'ui/icons.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 6 处，上限 5 处）',
+    'ui/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 2 处）',
   ]);
 });
