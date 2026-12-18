@@ -63,10 +63,14 @@ test('移除出视口停靠逻辑：完全在左侧外时不再反向贴右边�
   assert.notEqual(result.side, 'left');
 });
 
-test('浮动面板直接按新坐标就地显示，不再使用 FLIP snapshot/play 跨坐标飞移', async () => {
+test('浮动面板切换画板时不触发跨坐标飞移，仅在 Pin/取消 Pin 时播放位移动效', async () => {
   const { readFileSync } = await import('node:fs');
   const floatingSource = readFileSync(new URL('../src/workspace/floating-panel.jsx', import.meta.url), 'utf8');
+  const togglesSource = readFileSync(new URL('../src/workspace/use-panel-toggles.jsx', import.meta.url), 'utf8');
   const flowSource = readFileSync(new URL('../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
-  assert.equal(/motion\.(?:snapshot|play)|floatingMoving/.test(floatingSource), false);
+  // useFloatingPanel 自身不得调用 snapshot，确保切换选中画板不跨坐标飞移；但须调用 play 承接 Pin 快照
+  assert.equal(/motion(?:\?\.)?\.snapshot|floatingMoving/.test(floatingSource), false);
+  assert.match(floatingSource, /motion\?\.play\?\.\(panel\)/);
+  assert.match(togglesSource, /inspectorMotion\.snapshot\(inspectorRef\.current\)/);
   assert.match(flowSource, /board-multi-drag-layer[\s\S]*data-board-move-handle="surface"/);
 });

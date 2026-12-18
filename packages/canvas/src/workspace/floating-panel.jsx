@@ -31,6 +31,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       delete panel.dataset.floatingSide;
       delete panel.dataset.floatingHidden;
       onHiddenChange?.(false);
+      motion?.play?.(panel);
       return;
     }
     const slot = panel.parentElement;
@@ -135,6 +136,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     panel.addEventListener('click', schedule);
     document.addEventListener('toggle', schedule, true);
     place();
+    motion?.play?.(panel);
     return () => {
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
