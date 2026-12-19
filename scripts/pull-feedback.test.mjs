@@ -4,13 +4,19 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { SCHEMA_VERSION } from '@miyoo/schema';
+import { SCHEMA_VERSION, validate } from '@miyoo/schema';
+import { projectScope as serverProjectScope } from '../packages/server/src/project.mjs';
+import { profileDirFor, projectIdFor } from '../packages/server/src/project-location.mjs';
 import {
   computeLocalProjectScope,
   computeProjectScopeFromPaths,
   mergeAnnotations,
+  parseAndValidateSshTarget,
   pullFeedback,
+  resolveLocalProfileDir,
   syncWatermarkPath,
+  validateRemotePath,
+  validateSshHost,
 } from './pull-feedback.mjs';
 
 const VIDEO_ID_1 = '11111111-1111-4111-8111-111111111111';
@@ -378,4 +384,191 @@ test('pullFeedback 遇到同 UUID 但不同内容哈希的媒体时拒绝静默�
       /不同内容/,
     );
   });
+});
+
+test('pullFeedback 不传 --profile 时自动发现本机默认 MIYOO_HOME/projects/<id> 目录且哈希与服务端完全一致', async () => {
+  await withTempDir(async root => {
+    const localProject = path.join(root, 'my-demo-app');
+    const localDesc = path.join(localProject, 'canvas');
+    const localHome = path.join(root, 'miyoo-home');
+    const remoteProject = path.join(root, 'remote-demo');
+    const remoteDesc = path.join(remoteProject, 'canvas');
+    const remoteHome = path.join(root, 'remote-home');
+
+    await mkdir(localDesc, { recursive: true });
+    await mkdir(remoteDesc, { recursive: true });
+
+    // 按服务端完全一致的规则在本机 MIYOO_HOME/projects/<projectId> 下创建 profile.json
+    const { realpath } = await import('node:fs/promises');
+    const projectReal = await realpath(localProject);
+    const projectId = projectIdFor(projectReal);
+    const defaultProfileDir = profileDirFor(projectId, localHome);
+    await mkdir(defaultProfileDir, { recursive: true });
+    await writeFile(path.join(defaultProfileDir, 'profile.json'), JSON.stringify({
+      schema: SCHEMA_VERSION,
+      id: projectId,
+      slug: 'my-demo-app',
+      services: [],
+    }, null, 2) + '\n');
+
+    const remoteScope = 'c'.repeat(64);
+    await mkdir(path.join(remoteHome, 'review-media', remoteScope), { recursive: true });
+    const mp4Bytes = makeFakeMp4('auto-profile');
+    await writeFile(path.join(remoteHome, 'review-media', remoteScope, `${VIDEO_ID_1}.mp4`), mp4Bytes);
+    await writeFile(path.join(remoteDesc, 'annotations.json'), JSON.stringify({
+      schema: SCHEMA_VERSION,
+      items: [{
+        id: 'a-video',
+        scene: 'home',
+        point: { x: 0.4, y: 0.4 },
+        text: '带视频',
+        'x-attachments': [{ id: VIDEO_ID_1, kind: 'video', name: 'demo.mp4', mime: 'video/mp4' }],
+      }],
+    }, null, 2) + '\n');
+
+    const discovered = await resolveLocalProfileDir(localProject, { homeDir: localHome });
+    assert.equal(discovered, defaultProfileDir);
+
+    // 不传 profileDir 调用 pullFeedback
+    const res = await pullFeedback({
+      projectDir: localProject,
+      remote: remoteProject,
+      homeDir: localHome,
+      remoteHome,
+      remoteScope,
+    });
+
+    const expectedServerScope = await serverProjectScope(localDesc, defaultProfileDir);
+    assert.equal(res.localScope, expectedServerScope);
+    const localVideoPath = path.join(localHome, 'review-media', expectedServerScope, `${VIDEO_ID_1}.mp4`);
+    assert.equal(sha256(await readFile(localVideoPath)), sha256(mp4Bytes));
+  });
+});
+
+test('pullFeedback SSH/rsync 参数校验稳定拒绝前导 - 选项注入、控制字符与 shell 元字符', async () => {
+  for (const badHost of [
+    '-oProxyCommand=id',
+    'user@-badhost',
+    '-user@example.com',
+    'deploy@host;rm -rf /',
+    'deploy@host|cat /etc/passwd',
+    'deploy@host$(id)',
+    'deploy@host`id`',
+    'deploy@host\nid',
+    'deploy@host\0id',
+    'deploy@host name',
+  ]) {
+    assert.throws(() => validateSshHost(badHost), `必须拒绝恶意 host: ${badHost}`);
+  }
+  for (const badPath of [
+    '-oProxyCommand=id',
+    '/srv/miyoo;rm -rf /',
+    '/srv/miyoo|id',
+    '/srv/$(id)',
+    '/srv/`id`',
+    '/srv/a\nb',
+    '/srv/a\0b',
+    '/srv/miyoo/../etc/passwd',
+    '/srv/a b',
+  ]) {
+    assert.throws(() => validateRemotePath(badPath), `必须拒绝恶意 path: ${badPath}`);
+  }
+
+  assert.deepEqual(parseAndValidateSshTarget('deploy@192.0.2.10:/srv/miyoo/demo/'), {
+    host: 'deploy@192.0.2.10',
+    remotePath: '/srv/miyoo/demo',
+  });
+  assert.equal(validateRemotePath('~/.miyoo'), '~/.miyoo');
+
+  await withTempDir(async root => {
+    const localProject = path.join(root, 'proj');
+    await mkdir(path.join(localProject, 'canvas'), { recursive: true });
+    for (const badRemote of [
+      '-oProxyCommand=id:/srv/demo',
+      '-e:/srv/demo',
+      'deploy@example.com:/srv/demo;id',
+      'deploy@example.com:/srv/demo\nid',
+    ]) {
+      await assert.rejects(
+        () => pullFeedback({ projectDir: localProject, remote: badRemote, dryRun: true }),
+        /禁止|不安全|无效|元字符/,
+      );
+    }
+  });
+});
+
+test('mergeAnnotations 识别删评墓碑防评论复活且兼容 @miyoo/schema 校验', async () => {
+  const localDoc = {
+    schema: SCHEMA_VERSION,
+    items: [
+      {
+        id: 'note-a',
+        scene: 'home',
+        point: { x: 0.2, y: 0.2 },
+        text: '将被云端删除的标注 A',
+        status: 'open',
+      },
+      {
+        id: 'note-b',
+        scene: 'home',
+        point: { x: 0.6, y: 0.6 },
+        text: '保留标注 B',
+        status: 'open',
+        'x-replies': [
+          { id: 'rep-del', text: '将被删除回复', author: 'A', createdAt: '2026-12-19T00:00:00.000Z' },
+          { id: 'rep-keep', text: '保留回复', author: 'B', createdAt: '2026-12-19T00:01:00.000Z' },
+        ],
+      },
+    ],
+  };
+
+  // 云端删除了 note-a 与 rep-del 并留下墓碑
+  const remoteDoc = {
+    schema: SCHEMA_VERSION,
+    items: [
+      {
+        id: 'note-b',
+        scene: 'home',
+        point: { x: 0.6, y: 0.6 },
+        text: '保留标注 B',
+        status: 'open',
+        'x-replies': [
+          { id: 'rep-keep', text: '保留回复', author: 'B', createdAt: '2026-12-19T00:01:00.000Z' },
+        ],
+      },
+    ],
+    'x-deleted-annotations': [{ id: 'note-a', deletedAt: '2026-12-19T03:00:00.000Z' }],
+    'x-deleted-replies': [{ annotationId: 'note-b', replyId: 'rep-del', deletedAt: '2026-12-19T03:01:00.000Z' }],
+  };
+
+  const mergedRes = mergeAnnotations(localDoc, remoteDoc);
+  assert.equal(mergedRes.changed, true);
+  assert.equal(mergedRes.stats.removedItems, 1);
+  assert.equal(mergedRes.stats.removedReplies, 1);
+  assert.deepEqual(mergedRes.merged.items.map(i => i.id), ['note-b']);
+  assert.deepEqual(mergedRes.merged.items[0]['x-replies'].map(r => r.id), ['rep-keep']);
+  assert.equal(mergedRes.merged['x-deleted-annotations'].length, 1);
+  assert.equal(mergedRes.merged['x-deleted-replies'].length, 1);
+
+  // 幂等校验
+  const second = mergeAnnotations(mergedRes.merged, remoteDoc);
+  assert.equal(second.changed, false);
+  assert.deepEqual(second.merged, mergedRes.merged);
+
+  // 即使后续对方仍带着旧的未删 note-a，只要墓碑存在就绝不复活
+  const staleRemoteWithOldNoteA = {
+    schema: SCHEMA_VERSION,
+    items: localDoc.items,
+  };
+  const third = mergeAnnotations(mergedRes.merged, staleRemoteWithOldNoteA);
+  assert.equal(third.changed, false);
+  assert.deepEqual(third.merged.items.map(i => i.id), ['note-b']);
+  assert.deepEqual(third.merged.items[0]['x-replies'].map(r => r.id), ['rep-keep']);
+
+  // @miyoo/schema 校验带墓碑的 annotations.json 必须零 error/warning
+  const issues = await validate({
+    canvas: { schema: SCHEMA_VERSION, title: 'T', scenes: [{ id: 'home', title: 'Home', source: { kind: 'placeholder' } }] },
+    annotations: mergedRes.merged,
+  });
+  assert.equal(issues.filter(i => i.level === 'error' || i.level === 'warning').length, 0);
 });
