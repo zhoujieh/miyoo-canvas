@@ -39,7 +39,6 @@ import {
   deviceSelectorCategory,
   resolveBoardDefaults,
   resolveBoardSceneGroup,
-  resolveEffectiveDefaults,
 } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { Field } from '../ui';
@@ -484,20 +483,13 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min, max }));
   }
 
-  function isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize, sceneScopeOnly, sceneGroup }) {
+  function isMatchingEffectiveDefault({ board, data, followingDefault, hasDraftSize }) {
     if (hasDraftSize) return false;
+    if (followingDefault) return true;
     const effectiveDefaults = resolveBoardDefaults(item, data.canvas);
-    if (sceneScopeOnly && sceneGroup) {
-      if (!sceneGroup.defaults) return false;
-      if (followingDefault) return true;
-      const sceneEffective = resolveEffectiveDefaults(data.canvas.defaults, sceneGroup.defaults);
-      const sceneDefaultDevice = sceneEffective?.device ?? 'phone';
-      const sceneDefaultGeometry = deviceGeometry({}, null, sceneEffective, data.devices);
-      return same(item.device ?? sceneDefaultDevice, sceneDefaultDevice) && board.device.orientation === sceneDefaultGeometry.orientation;
-    }
-    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
-    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
-    const boardDevice = item.device ?? effectiveDefaults?.device ?? 'phone';
+    const defaultDevice = effectiveDefaults?.device ?? 'phone';
+    const defaultGeometry = deviceGeometry({}, null, effectiveDefaults, data.devices);
+    const boardDevice = item.device ?? defaultDevice;
     return same(boardDevice, defaultDevice) && board.device.orientation === defaultGeometry.orientation;
   }
 
@@ -551,20 +543,28 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     );
   }
 
-  function boardGlobal({ board, data, followingDefault, sceneGroup, sceneScopeOnly, onToggleSceneScopeOnly, onSetAsDefault, hideDeviceNotch, onToggleHideDeviceNotch }) {
+  function boardGlobal({ board, data, followingDefault, sceneGroup, onSetAsDefault, hideDeviceNotch, onToggleHideDeviceNotch }) {
     const raw = draft?.values.device;
-    const isDefaultSpec = isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize: raw !== undefined, sceneScopeOnly, sceneGroup });
-    const canSetAsDefault = !history.pending && !isDefaultSpec;
+    const isDefaultSpec = isMatchingEffectiveDefault({ board, data, followingDefault, hasDraftSize: raw !== undefined });
+    const showScopeSwitches = !isDefaultSpec;
     return (
       <VStack gap={1} className="ui-board-global-switches ui-panel-grid-span-2">
-        <Switch size="sm" label="设为画布默认" labelPosition="start" labelSpacing="spread" width="100%"
-          data-testid="board-global-set-default" value={isDefaultSpec} isDisabled={history.pending || !canSetAsDefault}
-          onChange={next => {
-            if (next && canSetAsDefault) void onSetAsDefault(raw, () => clearKey('device'), { sceneScopeOnly: Boolean(sceneScopeOnly && sceneGroup) });
-          }} />
-        <Switch size="sm" label="仅针对当前场景画布生效" labelPosition="start" labelSpacing="spread" width="100%"
-          data-testid="board-global-scene-scope" value={Boolean(sceneScopeOnly && sceneGroup)}
-          isDisabled={history.pending || !sceneGroup} onChange={onToggleSceneScopeOnly} />
+        {showScopeSwitches && (
+          <>
+            <Switch size="sm" label="全局画布生效" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="board-global-set-default" value={false} isDisabled={history.pending}
+              onChange={next => {
+                if (next && !history.pending) void onSetAsDefault(raw, () => clearKey('device'), { sceneScopeOnly: false });
+              }} />
+            {sceneGroup && (
+              <Switch size="sm" label="当前场景画布生效" labelPosition="start" labelSpacing="spread" width="100%"
+                data-testid="board-global-scene-scope" value={false} isDisabled={history.pending}
+                onChange={next => {
+                  if (next && !history.pending) void onSetAsDefault(raw, () => clearKey('device'), { sceneScopeOnly: true });
+                }} />
+            )}
+          </>
+        )}
         <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
           data-testid="board-global-hide-device-notch" value={hideDeviceNotch} onChange={onToggleHideDeviceNotch} />
       </VStack>
@@ -620,15 +620,6 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
   }, [focusTitleRequest, id]);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   const sceneGroup = item ? resolveBoardSceneGroup(item, data.canvas) : null;
-  const [sceneScopeOnly, setSceneScopeOnly] = useState(() => Boolean(sceneGroup?.defaults));
-  const lastSceneGroupId = useRef(sceneGroup?.id ?? null);
-  useEffect(() => {
-    const nextGroupId = sceneGroup?.id ?? null;
-    if (lastSceneGroupId.current !== nextGroupId) {
-      lastSceneGroupId.current = nextGroupId;
-      setSceneScopeOnly(Boolean(sceneGroup?.defaults));
-    }
-  }, [sceneGroup?.id, sceneGroup?.defaults]);
   if (!item) return null;
   const etag = data.etags.canvas;
   const board = boards.get(id);
@@ -756,8 +747,6 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
           data,
           followingDefault,
           sceneGroup,
-          sceneScopeOnly,
-          onToggleSceneScopeOnly: setSceneScopeOnly,
           onSetAsDefault: setAsDefault,
           hideDeviceNotch: Boolean(preferences.hideDeviceNotch),
           onToggleHideDeviceNotch: value => preferencesStore?.setHideDeviceNotch(value),

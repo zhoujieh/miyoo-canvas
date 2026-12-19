@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as lucide from 'lucide-react';
 import { iconNameSet } from '../src/ui/icon-names.mjs';
 import {
+  buildFullSceneIconCatalog,
   filterSceneIcons,
   isValidSceneNavIcon,
   SCENE_ICON_CATALOG,
@@ -88,6 +89,28 @@ test('#156-5 精选场景图标库全部在 lucide 与 iconNameSet 中登记，�
   // 英文关键词过滤与空结果
   assert.ok(filterSceneIcons('cart').some(item => item.name === 'ShoppingCart'));
   assert.deepEqual(filterSceneIcons('不存在的图标关键词xyz'), []);
+});
+
+test('#156 全量 Lucide 图标名校验、精选置顶合并与中英文搜索', () => {
+  const canonicalNames = Object.keys(lucide.icons ?? {}).sort();
+  assert.ok(canonicalNames.length >= 1500, 'lucide-react 应包含 1500+ 全量规范图标');
+  for (const name of canonicalNames) {
+    assert.equal(isValidSceneNavIcon(name), true, `schema 应接受合法 Lucide 图标：${name}`);
+    assert.equal(sceneNavGlyph('flow', name), name);
+  }
+  assert.equal(isValidSceneNavIcon('AlarmClock'), true);
+  assert.equal(isValidSceneNavIcon('Anchor'), true);
+  assert.equal(isValidSceneNavIcon('Icon'), false);
+  assert.equal(isValidSceneNavIcon('LucideProvider'), false);
+  assert.equal(isValidSceneNavIcon('NotARealIcon'), false);
+
+  const merged = buildFullSceneIconCatalog(canonicalNames);
+  assert.equal(merged.slice(0, SCENE_ICON_CATALOG.length).every((item, idx) => item.name === SCENE_ICON_CATALOG[idx].name), true, '常用中文图标应保持排在最前');
+  assert.equal(new Set(merged.map(item => item.name)).size, merged.length, '合并图标库不应出现重复项');
+  assert.ok(merged.length > 2000, '合并图标库应包含全量 Lucide 图标');
+  assert.ok(filterSceneIcons('alarm clock', merged).some(item => item.name === 'AlarmClock'));
+  assert.ok(filterSceneIcons('alarm-clock', merged).some(item => item.name === 'AlarmClock'));
+  assert.ok(filterSceneIcons('购物', merged).some(item => item.name === 'ShoppingBag'));
 });
 
 test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry 仅在文本溢出时按需显示 Tooltip', async () => {

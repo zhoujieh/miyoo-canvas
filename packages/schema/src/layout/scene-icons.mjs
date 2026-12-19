@@ -1,6 +1,9 @@
 /**
  * 左侧场景导航图标库白名单、历史兼容映射与中英文关键词索引（前后端共享单一真相源）。
  */
+import { LUCIDE_ICON_NAME_SET } from './lucide-icon-names.mjs';
+
+export { LUCIDE_ICON_NAME_SET };
 
 export const LEGACY_SCENE_NAV_ICONS = Object.freeze({
   daohang: 'Navigation',
@@ -99,7 +102,7 @@ export function resolveSceneNavIcon(configuredIcon) {
   if (typeof configuredIcon !== 'string') return null;
   const trimmed = configuredIcon.trim();
   if (!trimmed) return null;
-  if (SCENE_ICON_NAME_SET.has(trimmed)) return trimmed;
+  if (SCENE_ICON_NAME_SET.has(trimmed) || LUCIDE_ICON_NAME_SET.has(trimmed)) return trimmed;
   const stripped = trimmed.replace(/^icon-/, '');
   if (Object.hasOwn(LEGACY_SCENE_NAV_ICONS, stripped)) return LEGACY_SCENE_NAV_ICONS[stripped];
   return null;
@@ -109,11 +112,12 @@ export function isValidSceneNavIcon(value) {
   return resolveSceneNavIcon(value) !== null;
 }
 
-export function filterSceneIcons(query) {
+export function filterSceneIcons(query, catalog = SCENE_ICON_CATALOG) {
+  const source = Array.isArray(catalog) ? catalog : SCENE_ICON_CATALOG;
   const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!tokens.length) return SCENE_ICON_CATALOG;
-  return SCENE_ICON_CATALOG.filter(entry => {
-    const haystack = `${entry.label} ${entry.name} ${entry.keywords}`.toLowerCase();
+  if (!tokens.length) return source;
+  return source.filter(entry => {
+    const haystack = `${entry.label ?? ''} ${entry.name} ${entry.keywords ?? ''}`.toLowerCase();
     return tokens.every(token => haystack.includes(token));
   });
 }
