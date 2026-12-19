@@ -11,14 +11,21 @@ import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
+import { summarizeIdentities } from './identities.mjs';
+import {
+  applyIdentityToUpstreamHeaders,
+  applyPostUpstreamMock,
+  buildBoardSubdomainIndex,
+  collectBoardProxyOrigins,
+  handlePreUpstreamMock,
+  resolveBoardSubdomainTarget,
+  tapTrafficResponse,
+} from './proxy-scenarios.mjs';
+import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
+
+export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
-const safeAreaVars = {
-  'safe-area-inset-top': '--miyoo-safe-top',
-  'safe-area-inset-right': '--miyoo-safe-right',
-  'safe-area-inset-bottom': '--miyoo-safe-bottom',
-  'safe-area-inset-left': '--miyoo-safe-left',
-};
 
 function loadBridgeScript() {
   for (const rel of ['./bridge.js', '../dist/bridge.js', '../bridge.js']) {
@@ -71,7 +78,7 @@ export function serviceDiagnostics(services) {
   return diagnostics;
 }
 
-export function proxyRuntime(profile, host, previews = [], projectSlug) {
+export function proxyRuntime(profile, host, previews = [], projectSlug, scenarioContext = {}) {
   const services = new Map();
   const canvasOrigin = 'http://' + host;
   const resolvedSlug = typeof projectSlug === 'string' && isValidSlug(projectSlug)
@@ -93,9 +100,17 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
   }
   const policy = profile?.policy;
   const activePreviews = Array.isArray(previews) ? previews.map(preview => ({ ...preview })) : [];
+  const boardsBySubdomain = buildBoardSubdomainIndex(scenarioContext.scenes);
+  const mocks = scenarioContext.mocks instanceof Map ? scenarioContext.mocks : new Map();
+  const mockSummaries = Array.isArray(scenarioContext.mockSummaries) ? scenarioContext.mockSummaries : [];
+  const profileIdentities = profile?.identities && typeof profile.identities === 'object' ? profile.identities : {};
+  const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities);
   return {
     services, policy, canvasOrigin, projectSlug: resolvedSlug, projectCookieDomain,
     previews: activePreviews,
+    boardsBySubdomain,
+    mocks,
+    profileIdentities,
     summary: {
       id: profile?.id ?? null,
       slug: resolvedSlug,
@@ -132,12 +147,14 @@ export function proxyRuntime(profile, host, previews = [], projectSlug) {
         })).digest('hex').slice(0, 16),
       })),
       previews: activePreviews,
+      identities: identitySummaries,
+      mocks: mockSummaries,
       policy: { liveBudget: policy?.liveBudget ?? {} },
     },
   };
 }
 
-export function resolveProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
+function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
   if (!routing || typeof reqHost !== 'string') return { kind: 'invalid' };
   const main = routing.services.get(reqHost);
   if (main) return { kind: 'main', service: main };
@@ -170,11 +187,20 @@ export function resolveProxyTarget(routing, reqHost, previews = routing?.preview
   return { kind: 'invalid' };
 }
 
+export function resolveProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
+  const boardTarget = resolveBoardSubdomainTarget(routing, reqHost, previews, resolveBaseProxyTarget);
+  if (boardTarget) return boardTarget;
+  return resolveBaseProxyTarget(routing, reqHost, previews);
+}
+
 export function frameSources(data, runtime, previews = runtime.previews ?? runtime.summary?.previews ?? []) {
   const origins = new Set();
   const direct = new Map(runtime.summary.services.filter(service => !service.proxy).map(service => [service.id, service.origin]));
   for (const service of runtime.services.values()) if (service.proxyOrigin) origins.add(service.proxyOrigin);
   for (const preview of previews ?? []) if (preview?.proxyOrigin) origins.add(preview.proxyOrigin);
+  for (const boardOrigin of collectBoardProxyOrigins(data.view?.scenes, runtime.services, previews)) {
+    origins.add(boardOrigin);
+  }
   for (const board of data.view?.scenes ?? []) {
     if (board.source.kind !== 'url') continue;
     const origin = board.source.url ? new URL(board.source.url).origin : direct.get(board.source.service);
@@ -206,7 +232,7 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, source, target, upgrade, disableConditional = false) {
+function upstreamHeaders(request, source, target, upgrade, disableConditional = false, identitySession = null) {
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name];
@@ -231,7 +257,7 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
     headers.connection = 'Upgrade';
     headers.upgrade = 'websocket';
   }
-  return headers;
+  return applyIdentityToUpstreamHeaders(headers, identitySession);
 }
 
 function allowsWrite(request, service) {
@@ -306,113 +332,6 @@ function responseHeaders(response, target, path, service, policy) {
 
 const escapeAttribute = value => value.replace(/[&"'<>]/g, char =>
   ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' })[char]);
-
-function scanQuoted(source, start) {
-  const quote = source[start];
-  let index = start + 1;
-  while (index < source.length) {
-    if (source[index] === '\\') index += 2;
-    else if (source[index] === quote) return index + 1;
-    else index += 1;
-  }
-  return source.length;
-}
-
-export function rewriteSafeAreaCss(css) {
-  if (typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
-  let out = '';
-  let index = 0;
-  while (index < css.length) {
-    const ch = css[index];
-    if (ch === '/' && css[index + 1] === '*') {
-      const end = css.indexOf('*/', index + 2);
-      const next = end < 0 ? css.length : end + 2;
-      out += css.slice(index, next);
-      index = next;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const next = scanQuoted(css, index);
-      out += css.slice(index, next);
-      index = next;
-      continue;
-    }
-    if ((ch === 'e' || ch === 'E' || ch === 'c' || ch === 'C') && (index === 0 || !/[\w-]/.test(css[index - 1]))) {
-      const match = /^(?:env|constant)\s*\(/i.exec(css.slice(index));
-      if (match) {
-        const openParen = index + match[0].length - 1;
-        let scan = openParen + 1;
-        let depth = 1;
-        let commaAt = -1;
-        while (scan < css.length && depth > 0) {
-          const cur = css[scan];
-          if (cur === '/' && css[scan + 1] === '*') {
-            const end = css.indexOf('*/', scan + 2);
-            scan = end < 0 ? css.length : end + 2;
-            continue;
-          }
-          if (cur === '"' || cur === "'") {
-            scan = scanQuoted(css, scan);
-            continue;
-          }
-          if (cur === '(') depth += 1;
-          else if (cur === ')') {
-            depth -= 1;
-            if (depth === 0) break;
-          } else if (cur === ',' && depth === 1 && commaAt < 0) {
-            commaAt = scan;
-          }
-          scan += 1;
-        }
-        if (depth === 0) {
-          const arg = css.slice(openParen + 1, commaAt >= 0 ? commaAt : scan)
-            .replace(/\/\*[\s\S]*?\*\//g, '').trim().toLowerCase();
-          const token = safeAreaVars[arg];
-          if (token) {
-            const rawFallback = commaAt >= 0 ? css.slice(commaAt + 1, scan).trim() : '';
-            const fallback = rawFallback ? rewriteSafeAreaCss(rawFallback) : '0px';
-            out += `var(${token}, ${fallback})`;
-          } else {
-            out += match[0] + rewriteSafeAreaCss(css.slice(openParen + 1, scan)) + ')';
-          }
-          index = scan + 1;
-          continue;
-        }
-      }
-    }
-    out += ch;
-    index += 1;
-  }
-  return out;
-}
-
-export function rewriteSafeAreaHtml(html) {
-  if (typeof html !== 'string' || !/(?:env|constant)\s*\(/i.test(html)) return html;
-  const pattern = /<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|<style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/style\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-  let out = '';
-  let last = 0;
-  for (const match of html.matchAll(pattern)) {
-    out += html.slice(last, match.index);
-    const full = match[0];
-    if (match[1] !== undefined) {
-      const openEnd = full.indexOf('>') + 1;
-      const closeStart = full.lastIndexOf('<');
-      out += full.slice(0, openEnd) + rewriteSafeAreaCss(match[1]) + full.slice(closeStart);
-    } else if (match[2] !== undefined && /\bstyle\s*=/i.test(match[3])) {
-      const attrs = match[3].replace(/(^|\s)(style\s*=\s*)("([^"]*)"|'([^']*)')/gi, (all, lead, prefix, quoted, dq, sq) => {
-        const quote = dq !== undefined ? '"' : "'";
-        const value = dq !== undefined ? dq : sq;
-        if (!/(?:env|constant)\s*\(/i.test(value)) return all;
-        return lead + prefix + quote + rewriteSafeAreaCss(value) + quote;
-      });
-      out += '<' + match[2] + attrs + '>';
-    } else {
-      out += full;
-    }
-    last = match.index + full.length;
-  }
-  return out + html.slice(last);
-}
 
 function cspNonce(csp, directiveNames) {
   const matched = policies(csp).map(items =>
@@ -550,11 +469,11 @@ function lookupLoopback(hostname, options, callback) {
   });
 }
 
-function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false) {
+function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null) {
   const transport = target.protocol === 'https:' ? https : http;
   return transport.request(target, {
     path, method: request.method, lookup: lookupLoopback,
-    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional),
+    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional, identitySession),
   });
 }
 
@@ -730,127 +649,181 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     /\.(?:html?|css)(?:\?|$)/i.test(upstreamPath) ||
     /(?:text\/html|text\/css)/i.test(request.headers.accept ?? '')
   );
-  const upstream = upstreamRequest(request, target, service, upstreamPath, false, maybeRewritableRequest && rewriteEnabled);
-  upstream.on('error', fail);
-  upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
-  response.on('close', () => upstream.destroy());
-  request.on('error', () => upstream.destroy());
-  upstream.on('response', async result => {
-    try {
-      const status = result.statusCode;
-      const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
-      if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
-      if (readOnly && status >= 200 && status < 400 && status !== 304) {
-        headers['cache-control'] = 'no-store';
-        delete headers.etag;
-        delete headers['last-modified'];
-      }
-      const contentType = headers['content-type'] ?? '';
-      const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
-      const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
-      const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
-      const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
-      const declaredLength = Number(headers['content-length']);
-      const shouldBuffer = request.method !== 'HEAD' && status !== 206 && ![204, 205, 304].includes(status) &&
-        supportedEncoding && (isHtml || (isCss && rewriteEnabled));
+  const forwardToUpstream = (matchedRule = null, mockTag = null) => {
+    if (response.destroyed) return;
+    const isPatchRule = matchedRule?.mode === 'patch';
+    const upstream = upstreamRequest(
+      request,
+      target,
+      service,
+      upstreamPath,
+      false,
+      (maybeRewritableRequest && rewriteEnabled) || isPatchRule,
+      boardContext.identitySession,
+    );
+    upstream.on('error', fail);
+    upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
+    response.on('close', () => upstream.destroy());
+    request.on('error', () => upstream.destroy());
+    upstream.on('response', async result => {
+      try {
+        const status = result.statusCode;
+        if (result.headers['set-cookie']?.length) boardContext.recordSetCookies?.(result.headers['set-cookie']);
+        const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+        if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
+        if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
+        if (readOnly && status >= 200 && status < 400 && status !== 304) {
+          headers['cache-control'] = 'no-store';
+          delete headers.etag;
+          delete headers['last-modified'];
+        }
+        const contentType = headers['content-type'] ?? '';
+        const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
+        const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
+        const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
+        const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
+        const declaredLength = Number(headers['content-length']);
+        const shouldBuffer = request.method !== 'HEAD' && status !== 206 && ![204, 205, 304].includes(status) &&
+          supportedEncoding && (isPatchRule || isHtml || (isCss && rewriteEnabled));
 
-      if (!shouldBuffer) {
-        response.writeHead(status, headers);
-        response.flushHeaders();
-        await pipeline(result, response);
-        return;
-      }
+        if (!shouldBuffer) {
+          if (request.method !== 'HEAD' && status !== 204 && status !== 304) {
+            tapTrafficResponse(result, {
+              traffic: boardContext.traffic,
+              boardId: boardContext.boardId || null,
+              serviceId: service.id,
+              method: request.method,
+              url: upstreamPath,
+              status,
+              headers,
+              decompress: decompressBody,
+            });
+          }
+          response.writeHead(status, headers);
+          response.flushHeaders();
+          await pipeline(result, response);
+          return;
+        }
 
-      if (Number.isFinite(declaredLength) && declaredLength > maxRewriteBytes) {
-        boardContext.onOversized?.(service.id);
-        response.writeHead(status, headers);
-        response.flushHeaders();
-        await pipeline(result, response);
-        return;
-      }
-
-      const chunks = [];
-      let total = 0;
-      let oversized = false;
-      const iterator = result[Symbol.asyncIterator]();
-      while (true) {
-        const next = await iterator.next();
-        if (next.done) break;
-        const chunk = next.value;
-        total += chunk.length;
-        if (total > maxRewriteBytes) {
-          oversized = true;
+        if (Number.isFinite(declaredLength) && declaredLength > maxRewriteBytes) {
           boardContext.onOversized?.(service.id);
           response.writeHead(status, headers);
           response.flushHeaders();
-          const replay = Readable.from((async function* () {
-            yield* chunks;
-            yield chunk;
-            while (true) {
-              const rest = await iterator.next();
-              if (rest.done) break;
-              yield rest.value;
-            }
-          })());
-          await pipeline(replay, response);
+          await pipeline(result, response);
           return;
         }
-        chunks.push(chunk);
-      }
-      if (oversized) return;
 
-      const rawBuffer = Buffer.concat(chunks);
-      let decoded;
-      try {
-        decoded = decompressBody(rawBuffer, encoding);
-      } catch (error) {
-        if (error?.code === 'ERR_BUFFER_TOO_LARGE') boardContext.onOversized?.(service.id);
-        decoded = null;
-      }
-      if (!decoded) {
-        response.writeHead(status, headers).end(rawBuffer);
-        return;
-      }
+        const chunks = [];
+        let total = 0;
+        let oversized = false;
+        const iterator = result[Symbol.asyncIterator]();
+        while (true) {
+          const next = await iterator.next();
+          if (next.done) break;
+          const chunk = next.value;
+          total += chunk.length;
+          if (total > maxRewriteBytes) {
+            oversized = true;
+            boardContext.onOversized?.(service.id);
+            response.writeHead(status, headers);
+            response.flushHeaders();
+            const replay = Readable.from((async function* () {
+              yield* chunks;
+              yield chunk;
+              while (true) {
+                const rest = await iterator.next();
+                if (rest.done) break;
+                yield rest.value;
+              }
+            })());
+            await pipeline(replay, response);
+            return;
+          }
+          chunks.push(chunk);
+        }
+        if (oversized) return;
 
-      const text = decoded.toString('utf8');
-      let body, frame;
-      if (isHtml) {
-        const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
-        const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
-        const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
-          directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
-        frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
-          !(status >= 300 && status < 400 && headers.location) &&
-          boardContext.frames.issue(service.proxyOrigin);
-        if (frame) headers['cache-control'] = 'no-store';
-        body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
-        headers['content-type'] = 'text/html; charset=utf-8';
-      } else {
-        body = rewriteSafeAreaCss(text);
-        headers['content-type'] = 'text/css; charset=utf-8';
+        const rawBuffer = Buffer.concat(chunks);
+        if (isPatchRule) {
+          const patched = await applyPostUpstreamMock({
+            rule: matchedRule,
+            mockTag,
+            status,
+            headers,
+            rawBuffer,
+            encoding,
+            decompress: decompressBody,
+            response,
+          });
+          if (patched && !patched.aborted) {
+            response.writeHead(patched.status, patched.headers);
+            response.end(patched.payload);
+          }
+          return;
+        }
+
+        let decoded;
+        try {
+          decoded = decompressBody(rawBuffer, encoding);
+        } catch (error) {
+          if (error?.code === 'ERR_BUFFER_TOO_LARGE') boardContext.onOversized?.(service.id);
+          decoded = null;
+        }
+        if (!decoded) {
+          response.writeHead(status, headers).end(rawBuffer);
+          return;
+        }
+
+        const text = decoded.toString('utf8');
+        let body, frame;
+        if (isHtml) {
+          const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
+          const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
+          const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
+            directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
+          frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
+            !(status >= 300 && status < 400 && headers.location) &&
+            boardContext.frames.issue(service.proxyOrigin);
+          if (frame) headers['cache-control'] = 'no-store';
+          body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
+            { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
+          headers['content-type'] = 'text/html; charset=utf-8';
+        } else {
+          body = rewriteSafeAreaCss(text);
+          headers['content-type'] = 'text/css; charset=utf-8';
+        }
+        delete headers['content-encoding'];
+        if (typeof body !== 'string') delete headers['content-length'];
+        else headers['content-length'] = Buffer.byteLength(body);
+        for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
+        response.writeHead(status, headers);
+        if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame.nonce, body);
+        else response.end(body);
+      } catch {
+        fail();
       }
-      delete headers['content-encoding'];
-      if (typeof body !== 'string') delete headers['content-length'];
-      else headers['content-length'] = Buffer.byteLength(body);
-      for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
-      response.writeHead(status, headers);
-      if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame.nonce, body);
-      else response.end(body);
-    } catch {
-      fail();
-    }
-  });
-  request.pipe(upstream);
+    });
+    request.pipe(upstream);
+    request.resume();
+  };
+
+  if (boardContext.mockProfile) {
+    request.pause();
+    void handlePreUpstreamMock(request, response, upstreamPath, boardContext.mockProfile)
+      .then(({ handled, rule, mockTag }) => { if (!handled) forwardToUpstream(rule, mockTag); })
+      .catch(fail);
+    return;
+  }
+  forwardToUpstream();
 }
 
-export function proxyUpgrade(request, client, head, service, policy) {
+export function proxyUpgrade(request, client, head, service, policy, identitySession = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
   if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
-  const upstream = upstreamRequest(request, target, service, request.url, true);
+  const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
   let peer;
   const close = () => { upstream.destroy(); peer?.destroy(); client.destroy(); };
   client.on('error', close);

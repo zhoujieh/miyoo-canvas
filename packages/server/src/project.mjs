@@ -3,6 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, read, StoreError, validate } from '@miyoo/schema';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
+import { loadProjectMocks } from './mock-engine.mjs';
 import { projectIdFor, within } from './project-location.mjs';
 export { within };
 
@@ -13,7 +14,7 @@ export async function projectScope(descDir, profileDir) {
 export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
-  const etags = { canvas: null, layout: null, annotations: null, profile: null };
+  const etags = { canvas: null, layout: null, annotations: null, profile: null, mocks: null };
   const issue = (name, code, message) => readDiagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
   async function document(dir, name, optional = false) {
     try {
@@ -54,11 +55,14 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   const canvas = await document(descDir, 'canvas');
   const layout = await document(descDir, 'layout', true);
   const annotations = await document(descDir, 'annotations', true);
+  const loadedMocks = await loadProjectMocks(descDir);
+  etags.mocks = loadedMocks.etag;
   const documents = { canvas, layout, annotations, profile, overrides };
   const options = { origin: profileDir ? 'local' : 'repo', profileDir, descDir, realpath };
   const collect = async input => {
     const diagnostics = [
       ...readDiagnostics,
+      ...loadedMocks.diagnostics,
       ...(await validate(input, options)).filter(item => !readDiagnostics.some(prior => prior.path === item.path)),
     ];
     if (profile?.services && !diagnostics.some(item => item.level === 'error' && item.path.startsWith('/profile.json'))) {
@@ -83,13 +87,21 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
 
   const scope = await projectScope(descDir, profileDir);
+  const view = applyOverrides(canvas, overrides);
   return {
     canvas,
     layout: layout ?? null,
     annotations: annotations ?? null,
-    view: applyOverrides(canvas, overrides),
+    view,
     devices: profile?.devices ?? {},
     diagnostics, scope, etags,
-    ...(host && { routing: proxyRuntime(profile, host, previews, slug) }),
+    ...(host && {
+      routing: proxyRuntime(profile, host, previews, slug, {
+        scenes: view?.scenes ?? [],
+        identities: canvas?.identities ?? [],
+        mocks: loadedMocks.mocks,
+        mockSummaries: loadedMocks.summaries,
+      }),
+    }),
   };
 }

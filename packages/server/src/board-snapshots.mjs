@@ -382,7 +382,10 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const theme = (board.theme ?? defaults?.theme) === 'dark' ? 'dark' : 'light';
   const services = new Map(routing.summary.services.map(service => [service.id, service]));
   const previews = routing.summary.previews ?? routing.previews ?? [];
-  const source = liveSource({ ...board, theme }, services, previews);
+  const source = liveSource({ ...board, theme }, services, previews, {
+    identities: routing.summary.identities ?? [],
+    mocks: routing.summary.mocks ?? [],
+  });
   if (!source) return { status: 404 };
   if (source.offline) {
     return {
@@ -407,7 +410,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   if (app) input.app = { origin, ...(projectSlug && { slug: projectSlug }), id, bridgeOrigin: source.bridgeOrigin,
     params: [...Object.keys(service?.container?.query ?? {}), source.container.fullscreenParam].filter(Boolean) };
   const context = app ? createHash('sha256').update(JSON.stringify([device, service?.container])).digest('hex') : null;
-  const key = JSON.stringify([id, etags.canvas, upstream, input, context]);
+  const key = JSON.stringify([id, etags.canvas, upstream, input, context, source.configHash ?? null]);
   try {
     if (url.searchParams.get('invalidate') === '1') {
       snapshots.invalidateBoard?.(id);

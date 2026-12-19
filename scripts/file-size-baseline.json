@@ -10,7 +10,7 @@
     "packages/server/src/changes.mjs": 2587,
     "packages/server/src/control.mjs": 1107,
     "packages/server/src/host-wakeup.mjs": 1040,
-    "packages/server/src/proxy.mjs": 856,
+    "packages/server/src/proxy.mjs": 851,
     "packages/server/src/server.mjs": 1153,
     "scripts/workflow.mjs": 1415
   }

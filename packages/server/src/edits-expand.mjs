@@ -2,6 +2,24 @@ const NEW_SCENE_FIELDS = [
   'id', 'parent', 'title', 'source', 'device', 'radius', 'theme',
   'locale', 'data', 'status', 'context', 'embed', 'variantOf', 'notes',
 ];
+const SCENE_DATA_FIELDS = ['identity', 'mock', 'note', 'mode'];
+
+export function mergeSceneData(target, patchData, at, { object, requireObject, requireId, reject, assignFields }) {
+  requireObject(patchData, SCENE_DATA_FIELDS, at, false);
+  for (const key of ['identity', 'mock']) {
+    if (Object.hasOwn(patchData, key) && patchData[key] !== null) {
+      requireId(patchData[key], at + '/' + key);
+    }
+  }
+  for (const key of ['note', 'mode']) {
+    if (Object.hasOwn(patchData, key) && patchData[key] !== null && typeof patchData[key] !== 'string') {
+      reject(422, 'STRUCTURE_INVALID', at + '/' + key, '场景数据字段必须是字符串');
+    }
+  }
+  const next = object(target.data) ? { ...target.data } : {};
+  assignFields(next, patchData);
+  return Object.keys(next).length ? next : null;
+}
 const NEW_LINK_FIELDS = ['id', 'kind', 'from', 'to', 'label', 'labelPosition', 'anchor'];
 const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
 

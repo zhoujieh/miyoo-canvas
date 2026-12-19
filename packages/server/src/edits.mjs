@@ -3,14 +3,14 @@ import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
-import { applyAddLink, applyAddScene } from './edits-expand.mjs';
+import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
 import { applyGroupOp, GROUP_OPS } from './edits-groups.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'x-agent-status'];
+const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'data', 'x-agent-status'];
 const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -160,6 +160,9 @@ function applySceneChanges(target, rawChanges, at) {
   }
   if (Object.hasOwn(changes, 'context') && changes.context !== null) {
     changes.context = mergeContext(target, changes.context, at + '/context');
+  }
+  if (Object.hasOwn(changes, 'data') && changes.data !== null) {
+    changes.data = mergeSceneData(target, changes.data, at + '/data', { object, requireObject, requireId, reject, assignFields });
   }
   assignFields(target, changes);
 }
