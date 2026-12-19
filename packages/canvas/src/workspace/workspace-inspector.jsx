@@ -19,6 +19,7 @@ import {
  */
 export function WorkspaceInspector({
   mode,
+  showingBoard = false,
   styles,
   fileError,
   history,
@@ -61,6 +62,9 @@ export function WorkspaceInspector({
         expandingElement={expandBoard.expanding}
       />
     );
+  }
+  if (mode === 'edit' && !showingBoard) {
+    return null;
   }
   if (selectedBoardIds.length >= 2) {
     return (

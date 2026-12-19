@@ -114,7 +114,7 @@ export function useSelectionMode({
     }
     if (next === 'edit') {
       setShowingBoard?.(false);
-      setInspectorOpen?.(!drawerLayout || !styles?.frame?.ready);
+      setInspectorOpen?.(false);
       const editPrompt = board ? buildDirectConnectPrompt(board, runtimeServices, 'edit') : null;
       setDirectPrompt(prev => resolveDirectPromptNext({
         prevPrompt: prev,
@@ -138,7 +138,11 @@ export function useSelectionMode({
       setShowingBoard,
       setInspectorOpen,
     } = actionsRef.current;
-    if (!nextOrId && styles?.dismissSelection() && mode === 'edit') return;
+    if (!nextOrId && styles?.dismissSelection() && mode === 'edit') {
+      setShowingBoard?.(false);
+      setInspectorOpen?.(false);
+      return;
+    }
     const nextIds = resolveNextSelectedBoardIds(nextOrId, {
       currentSelectedIds: selectedList,
       mode,
@@ -210,7 +214,7 @@ export function useSelectionMode({
       setSelectedIds(selectSingleBoard(prompt.boardId));
       actionsRef.current.setShowingBoard?.(false);
       setMode('edit');
-      actionsRef.current.setInspectorOpen?.(true);
+      actionsRef.current.setInspectorOpen?.(false);
     } catch {
       setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
       showTransientStatus('接入画布代理失败，请检查画板服务连接', 4000);

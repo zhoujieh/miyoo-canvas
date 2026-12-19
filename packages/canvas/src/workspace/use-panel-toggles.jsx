@@ -143,7 +143,7 @@ export function usePanelToggles({
     else if (focusTitle && mode === 'edit' && styles?.element) styles.dismissSelection();
     if (id !== selected) selectBoard(id);
     const next = inspectBoardInspectorState(
-      { pinned: inspectorPinned, open: inspectorOpen && (mode !== 'preview' || showingBoard), showingBoard },
+      { pinned: inspectorPinned, open: inspectorOpen && showingBoard, showingBoard },
       { id, prevSelected: selected, keepOpen },
     );
     setShowingBoard(next.showingBoard);
