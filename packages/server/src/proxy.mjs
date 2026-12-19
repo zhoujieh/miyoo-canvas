@@ -115,7 +115,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
   const mocks = scenarioContext.mocks instanceof Map ? scenarioContext.mocks : new Map();
   const mockSummaries = Array.isArray(scenarioContext.mockSummaries) ? scenarioContext.mockSummaries : [];
   const profileIdentities = profile?.identities && typeof profile.identities === 'object' ? profile.identities : {};
-  const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities);
+  const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities, scenarioContext.isPublicReview ? { publicSafe: true, hmacKey: scenarioContext.identityHmacKey ?? null } : undefined);
   return {
     services, policy, canvasOrigin, canvasHost: host, protocol, flatSubdomains, projectSlug: resolvedSlug, projectCookieDomain,
     previews: activePreviews,
@@ -244,7 +244,8 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, source, target, upgrade, disableConditional = false, identitySession = null) {
+function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null) {
+  const source = service.proxyOrigin;
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name];
@@ -267,7 +268,7 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
   }
   stripInternalCookiesFromHeaders(headers);
   if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
-  return applyIdentityToUpstreamHeaders(headers, identitySession);
+  return applyIdentityToUpstreamHeaders(headers, identitySession, service);
 }
 
 function allowsWrite(request, service) {
@@ -314,7 +315,7 @@ export function rewriteSetCookie(cookie, cookieDomain, { secure = false } = {}) 
   return [nameValue, ...kept].join(';');
 }
 
-function responseHeaders(response, target, path, service, policy) {
+function responseHeaders(response, target, path, service, policy, filterSetCookies = null) {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
   if (removeFrame) delete headers['x-frame-options'];
@@ -337,9 +338,9 @@ function responseHeaders(response, target, path, service, policy) {
     }
   }
   if (headers['set-cookie']) {
-    const cookies = filterUpstreamSetCookies(Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']]);
-    if (cookies.length) headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
-    else delete headers['set-cookie'];
+    const raw = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
+    const next = filterSetCookies ? filterSetCookies(raw, rewriteSetCookie) : filterUpstreamSetCookies(raw).map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
+    if (next.length) headers['set-cookie'] = next; else delete headers['set-cookie'];
   }
   return headers;
 }
@@ -488,7 +489,7 @@ function upstreamRequest(request, target, service, path = request.url, upgrade =
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
     path, method: request.method, lookup: lookupFn,
-    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional, identitySession),
+    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession),
   });
 }
 
@@ -669,11 +670,11 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   );
   const forwardToUpstream = (matchedRule = null, mockTag = null) => {
     if (response.destroyed) return;
-    if (!readOnly && !allowsUpstreamWrite(service, pathname)) {
-      response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify({ ok: false, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
-      request.resume();
-      return;
+    const writeGate = readOnly ? null : (boardContext.checkWriteGate?.(pathname) ?? (allowsUpstreamWrite(service, pathname) ? null : { status: 403, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
+    if (writeGate) {
+      response.writeHead(writeGate.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(JSON.stringify({ ok: false, code: writeGate.code, message: writeGate.message }));
+      request.resume(); return;
     }
     if (target.static) {
       void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame }).catch(fail);
@@ -697,7 +698,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       try {
         const status = result.statusCode;
         if (result.headers['set-cookie']?.length) boardContext.recordSetCookies?.(result.headers['set-cookie']);
-        const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+        const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
         if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
         if (readOnly && status >= 200 && status < 400 && status !== 304) {

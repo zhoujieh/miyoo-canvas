@@ -1,4 +1,6 @@
+import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 
 export const LOCAL_CAPABILITIES = Object.freeze([
   'canvas:view',
@@ -145,6 +147,7 @@ export function buildCanvasApiResponse({
   layoutExternalChange = null,
   isPublicReview = false,
   session = null,
+  sessionSecret = null,
   maxMediaBytes = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
@@ -168,12 +171,17 @@ export function buildCanvasApiResponse({
       ...(service.themeParam ? { themeParam: service.themeParam } : {}),
       ...(service.configHash ? { configHash: service.configHash } : {}),
     }));
+    const safeIdentities = summarizeIdentities(
+      data?.canvas?.identities ?? [],
+      routing?.profileIdentities ?? {},
+      { publicSafe: true, hmacKey: sessionSecret },
+    );
     runtimeInfo = {
       id: baseSummary?.id ?? meta.slug,
       slug: meta.slug,
       services: safeServices,
       previews: [],
-      identities: [],
+      identities: safeIdentities,
       mocks: baseSummary?.mocks ?? [],
       policy: baseSummary?.policy ?? { liveBudget: {} },
       oversizedServices,
@@ -207,7 +215,7 @@ export function buildCanvasApiResponse({
   const diagnostics = Array.isArray(data.diagnostics)
     ? data.diagnostics.map(item => ({
       ...item,
-      message: scrubHostPaths(item.message, knownDirs),
+      message: redactHeadersAndSecrets(scrubHostPaths(item.message, knownDirs)),
     }))
     : [];
 

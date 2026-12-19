@@ -51,7 +51,8 @@ import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
-import { acquirePublicProxyUpgrade, enforcePublicProjectAccess, enforcePublicRootAccess, rejectUpgradeSocket, verifyProxySubdomainAccess, verifyProxyUpgradeSession } from './public-auth.mjs';
+import { acquirePublicProxyUpgrade, enforcePublicProjectAccess, enforcePublicRootAccess, rejectUpgradeSocket, verifyProxyUpgradeSession } from './public-auth.mjs';
+import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -456,7 +457,7 @@ export async function start(options = {}) {
       maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
     const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy();
-    const identityStore = network.isPublicReview ? null : createIdentityStore();
+    const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
     const traffic = network.isPublicReview ? null : createTrafficRecorder();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
@@ -475,7 +476,7 @@ export async function start(options = {}) {
       const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug, {
         publicProtocol: network.publicProtocol,
         flatSubdomains: network.useFlatSubdomains,
-        isPublicReview: network.isPublicReview,
+        isPublicReview: network.isPublicReview, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
         cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug) : null,
       });
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);
@@ -797,7 +798,7 @@ export async function start(options = {}) {
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
         data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
-        layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession,
+        layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
       });
       return json(response, data.canvas ? 200 : 422, payload);
     }
@@ -854,10 +855,10 @@ export async function start(options = {}) {
       try {
         const rt = await resolveRuntimeForProxyHost(hostMatch);
         if (!rt) return send(response, network.isPublicReview ? 401 : 421, network.isPublicReview ? '请先通过项目口令验证' : `Host 不匹配，请使用 ${boundNetwork.origin}`);
-        if (network.isPublicReview && !verifyProxySubdomainAccess({
-          request, response, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null,
-          globalSecret: cloudConfig.sessionSecret, send,
-        })) return;
+        const publicSession = network.isPublicReview ? authorizePublicProxyHttp({
+          request, response, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null, globalSecret: cloudConfig.sessionSecret, rateLimiter, send, json,
+        }) : null;
+        if (network.isPublicReview && !publicSession) return;
         rt.lastActivity = Date.now();
         const loaded = await rt.load();
         const { routing } = loaded;
@@ -867,7 +868,7 @@ export async function start(options = {}) {
         const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
           ...resolvedBoardContext,
-          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic }),
+          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
@@ -1017,7 +1018,7 @@ export async function start(options = {}) {
       if (response.headersSent) return response.destroy();
       if (error.status === 413) return json(response, 413, { message: error.message }, { Connection: 'close' });
       if (error.code === 'ENOENT') return send(response, 404, '文件不存在');
-      console.error(error.message);
+      console.error(redactHeadersAndSecrets(error.message));
       return send(response, 500, '文件操作失败');
     }
   });
@@ -1047,7 +1048,7 @@ export async function start(options = {}) {
         releaseWs = acquirePublicProxyUpgrade({ request, socket, expectedOrigin: resolved.service.proxyOrigin, rateLimiter });
         if (!releaseWs) return;
       }
-      const identitySession = resolved.identityId && rt.identityStore ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities) : null;
+      const identitySession = !network.isPublicReview && resolved.identityId && rt.identityStore ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities) : null;
       proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
     } catch {
       releaseWs?.();

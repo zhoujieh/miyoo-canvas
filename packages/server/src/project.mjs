@@ -132,11 +132,13 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     ...(host && {
       routing: proxyRuntime(effectiveRoutingProfile, host, previews, slug, {
         scenes: view?.scenes ?? [],
-        identities: runtimeOptions.isPublicReview ? [] : (canvas?.identities ?? []),
+        identities: canvas?.identities ?? [],
         mocks: loadedMocks.mocks,
         mockSummaries: loadedMocks.summaries,
         publicProtocol: runtimeOptions.publicProtocol,
         flatSubdomains: runtimeOptions.flatSubdomains,
+        isPublicReview: Boolean(runtimeOptions.isPublicReview),
+        identityHmacKey: runtimeOptions.sessionSecret ?? null,
       }),
     }),
   };

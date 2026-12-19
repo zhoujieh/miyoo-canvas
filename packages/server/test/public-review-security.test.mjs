@@ -338,7 +338,7 @@ test('MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解�
   );
 });
 
-test('public-review 禁用共享 identityStore 防跨访客串号，且转发上游前严格剥离 MiYoo 内部 Cookie', async t => {
+test('public-review 启用按访客隔离 identityStore 防跨访客串号，且转发上游前严格剥离 MiYoo 内部 Cookie', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-iso-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -451,8 +451,25 @@ test('public-review 禁用共享 identityStore 防跨访客串号，且转发上
   assert.equal((await rawReq(app.port, { path: '/vip', headers: { Host: boardHost, Cookie: cookieOther } })).status, 401);
   assert.equal(receivedRequests.length, 0);
 
-  // 2) 访客 A 访问带 data.identity 的 b-- 画板并获得上游 Set-Cookie（同时上游试图伪造 miyoo_review_session_demo 被剥离）
-  const loginARes = await rawReq(app.port, {
+  // 2) 非场景身份 p-- 子域（credentialMode: none）：转发上游剥离 MiYoo 内部 Cookie、保留访客自身业务 Cookie/Auth，并过滤上游伪造内部 Set-Cookie
+  const svcLoginRes = await rawReq(app.port, {
+    path: '/login-a',
+    headers: {
+      Host: svcHost,
+      Cookie: `${cookieA}; app_pref=dark`,
+      Authorization: 'Bearer token-of-visitor-A',
+    },
+  });
+  assert.equal(svcLoginRes.status, 200);
+  const svcSetCookies = Array.isArray(svcLoginRes.headers['set-cookie']) ? svcLoginRes.headers['set-cookie'] : [svcLoginRes.headers['set-cookie']];
+  assert.equal(svcSetCookies.length, 1);
+  assert.match(svcSetCookies[0], /^app_sid=secret-session-of-A;/);
+  assert.doesNotMatch(svcSetCookies.join('\n'), /miyoo_review_session/i);
+  assert.equal(receivedRequests[0].cookie, 'app_pref=dark');
+  assert.equal(receivedRequests[0].authorization, 'Bearer token-of-visitor-A');
+
+  // 3) 绑定 data.identity 的 b-- 画板：启用按访客隔离 Jar 与 Set-Cookie Vault（剥离浏览器 Cookie/Auth，零下发业务 Set-Cookie，访客 A/B 互不串号）
+  const boardLoginA = await rawReq(app.port, {
     path: '/login-a',
     headers: {
       Host: boardHost,
@@ -460,17 +477,20 @@ test('public-review 禁用共享 identityStore 防跨访客串号，且转发上
       Authorization: 'Bearer token-of-visitor-A',
     },
   });
-  assert.equal(loginARes.status, 200);
-  const setCookies = Array.isArray(loginARes.headers['set-cookie']) ? loginARes.headers['set-cookie'] : [loginARes.headers['set-cookie']];
-  assert.equal(setCookies.length, 1);
-  assert.match(setCookies[0], /^app_sid=secret-session-of-A;/);
-  assert.doesNotMatch(setCookies.join('\n'), /miyoo_review_session/i);
+  assert.equal(boardLoginA.status, 200);
+  assert.equal(boardLoginA.headers['set-cookie'], undefined);
+  assert.equal(receivedRequests[1].cookie, null);
+  assert.equal(receivedRequests[1].authorization, null);
 
-  // 上游收到的请求绝不含 MiYoo 评审内部 Cookie，且保留访客 A 自己的 app_pref 与 Authorization
-  assert.equal(receivedRequests[0].cookie, 'app_pref=dark');
-  assert.equal(receivedRequests[0].authorization, 'Bearer token-of-visitor-A');
+  // 访客 A 下一跳访问 b-- 画板收到自己的 Jar Cookie（不含上游伪造的 miyoo_review_session）
+  const resA2 = await rawReq(app.port, {
+    path: '/vip',
+    headers: { Host: boardHost, Cookie: cookieA },
+  });
+  assert.equal(resA2.status, 200);
+  assert.equal(JSON.parse(resA2.body).seenCookie, 'app_sid=secret-session-of-A');
 
-  // 3) 访客 B 访问同一个带 data.identity 的 b-- 画板：绝不会串到访客 A 的 app_sid 或 Authorization！
+  // 访客 B 访问同一个带 data.identity 的 b-- 画板：绝不会串到访客 A 的 app_sid，且浏览器自带 Cookie/Auth 被剥离
   const resB = await rawReq(app.port, {
     path: '/vip',
     headers: {
@@ -481,8 +501,8 @@ test('public-review 禁用共享 identityStore 防跨访客串号，且转发上
   });
   assert.equal(resB.status, 200);
   const seenByUpstreamForB = JSON.parse(resB.body);
-  assert.equal(seenByUpstreamForB.seenCookie, 'app_sid=session-of-B');
-  assert.equal(seenByUpstreamForB.seenAuth, 'Bearer token-of-visitor-B');
+  assert.equal(seenByUpstreamForB.seenCookie, null);
+  assert.equal(seenByUpstreamForB.seenAuth, null);
   assert.doesNotMatch(String(seenByUpstreamForB.seenCookie), /secret-session-of-A|miyoo_review_session|miyoo_reviewer_id/i);
 });
 
