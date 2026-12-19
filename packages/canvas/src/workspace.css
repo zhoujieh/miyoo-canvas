@@ -951,6 +951,9 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: none;
   cursor: crosshair;
 }
+.canvas-plane:not([data-mode="preview"]) :is(.section-surface, .section-resize-handles) {
+  pointer-events: none;
+}
 .canvas-section-draw-preview {
   position: absolute;
   pointer-events: none;
