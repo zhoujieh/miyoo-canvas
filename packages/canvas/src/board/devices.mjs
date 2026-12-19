@@ -8,7 +8,10 @@ export {
   isCustomDevice,
   isCustomDeviceBoard,
   listedPresetsForCategory,
+  resolveBoardDefaults,
+  resolveBoardSceneGroup,
   resolveBoardSize,
+  resolveEffectiveDefaults,
 } from '@miyoo/schema/layout';
 
 export function parseStatusBarColor(value) {

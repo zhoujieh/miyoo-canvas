@@ -300,6 +300,23 @@ function applyReparentScenes(data, body, helpers) {
 /**
  * 分发并原子应用 canvas.json 的分组（Section）编辑操作。
  */
+export function resolveDefaultsTarget(data, body, { requireId, reject }) {
+  if (!Object.hasOwn(body, 'defaultsGroup') || body.defaultsGroup === null) {
+    return { holder: data, at: '/canvas.json/defaults' };
+  }
+  requireId(body.defaultsGroup, '/canvas.json/defaultsGroup');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  const groupIndex = (data.groups ?? []).findIndex(item => item?.id === body.defaultsGroup);
+  const targetGroup = data.groups?.[groupIndex];
+  if (!targetGroup) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/defaultsGroup', '目标场景分组不存在');
+  if (targetGroup.kind === 'section' || targetGroup.parent) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/defaultsGroup', '仅顶层场景分组支持场景级默认配置');
+  }
+  return { holder: targetGroup, at: `/canvas.json/groups/${groupIndex}/defaults` };
+}
+
 export function applyGroupOp(data, body, helpers) {
   switch (body.op) {
     case 'addGroup': return applyAddGroup(data, body, helpers);

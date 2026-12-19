@@ -420,6 +420,11 @@ export async function validate(project, {
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;
       enumValue('group.kind', group.kind, at + '/kind');
+      if (group.defaults) {
+        devicePreset(group.defaults.device, at + '/defaults/device');
+        enumValue('context.orientation', group.defaults.orientation, at + '/defaults/orientation');
+        enumValue('theme', group.defaults.theme, at + '/defaults/theme');
+      }
       if (group.parent) {
         if (group.kind !== 'section') {
           error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');
