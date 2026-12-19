@@ -37,7 +37,7 @@ export function createCapabilityGate(runtime = null) {
   const canManageScenarios = has('scenarios:manage');
 
   const isOwnAnnotation = entry => Boolean(
-    viewerAuthorId && typeof entry?.['x-author-id'] === 'string' && entry['x-author-id'] === viewerAuthorId,
+    viewerAuthorId && typeof entry?.['x-reviewer-id'] === 'string' && entry['x-reviewer-id'] === viewerAuthorId,
   );
   const canEditAnnotation = entry => canWriteAnnotation && (canManageAnnotation || isOwnAnnotation(entry));
   const canDeleteAnnotation = entry => canEditAnnotation(entry);

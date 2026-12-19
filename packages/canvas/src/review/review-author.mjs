@@ -1,12 +1,72 @@
-import { DEFAULT_PORTRAIT_ID, defaultPortraitForName, isPresetPortraitId, portraitById } from './review-portraits.mjs';
+import { DEFAULT_PORTRAIT_ID, PRESET_PORTRAITS, defaultPortraitForName, isPresetPortraitId, portraitById } from './review-portraits.mjs';
 
 export const LEGACY_AUTHOR_KEY = 'miyoo-canvas-annotation-author';
 export const AUTHOR_PROFILE_KEY = 'miyoo-canvas-review-profile';
+export const REVIEWER_ENTRY_PREFIX = 'miyoo-public-reviewer-entered:';
 export const ALLOWED_AVATAR_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 export const AVATAR_ACCEPT = ALLOWED_AVATAR_TYPES.join(',');
 export const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_AVATAR_DATA_URL_BYTES = 256 * 1024;
 export const AVATAR_EXPORT_SIZE = 128;
+
+// 公网评审模式默认昵称词库（32 个无数字编号、具设计/产品感的中文名）。
+export const REVIEWER_DEFAULT_NICKNAMES = Object.freeze([
+  '云杉', '青岚', '拾光', '星尘', '白鹭', '橘光', '微澜', '初见',
+  '流萤', '清风', '望舒', '林间', '晨雾', '松风', '青瓷', '浅夏',
+  '书屿', '浮光', '知白', '霁月', '秋水', '南风', '远山', '山岚',
+  '晚照', '溪亭', '晴昼', '竹影', '海棠', '素月', '云岫', '暮雪',
+]);
+
+function stableStringHash(input) {
+  let hash = 2166136261;
+  const text = String(input ?? '');
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * 基于 `runtime.viewerAuthorId` 确定性地分配默认中文昵称与预设头像。
+ */
+export function derivePublicReviewerDefaults(viewerAuthorId) {
+  const seed = typeof viewerAuthorId === 'string' && viewerAuthorId.trim() ? viewerAuthorId.trim() : '';
+  if (!seed) {
+    return {
+      name: REVIEWER_DEFAULT_NICKNAMES[0],
+      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+    };
+  }
+  const hash = stableStringHash(seed);
+  const name = REVIEWER_DEFAULT_NICKNAMES[hash % REVIEWER_DEFAULT_NICKNAMES.length];
+  const portrait = PRESET_PORTRAITS[(hash >>> 5) % PRESET_PORTRAITS.length] ?? PRESET_PORTRAITS[0];
+  return {
+    name,
+    avatar: { kind: 'preset', id: portrait.id },
+  };
+}
+
+export function reviewerEntryKey(scope) {
+  return `${REVIEWER_ENTRY_PREFIX}${scope || 'default'}`;
+}
+
+export function hasConfirmedReviewerEntry(storage, scope) {
+  try {
+    return storage?.getItem(reviewerEntryKey(scope)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function confirmReviewerEntry(storage, scope) {
+  try {
+    storage?.setItem(reviewerEntryKey(scope), '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const DEFAULT_NAME = '我';
 const DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
@@ -74,10 +134,10 @@ export function normalizeAvatar(avatar, fallbackId = DEFAULT_PORTRAIT_ID) {
   return { kind: 'preset', id: safeFallbackId };
 }
 
-export function normalizeAuthorName(value) {
-  if (typeof value !== 'string') return DEFAULT_NAME;
+export function normalizeAuthorName(value, fallbackName = DEFAULT_NAME) {
+  if (typeof value !== 'string') return fallbackName;
   const trimmed = value.trim().slice(0, 40);
-  return trimmed || DEFAULT_NAME;
+  return trimmed || fallbackName;
 }
 
 export function avatarSourceOf(avatar, fallbackName = DEFAULT_NAME) {
@@ -90,7 +150,14 @@ export function avatarSourceOf(avatar, fallbackName = DEFAULT_NAME) {
   return defaultPortraitForName(fallbackName).src;
 }
 
-export function loadAuthorProfile(storage) {
+export function loadAuthorProfile(storage, options = {}) {
+  const defaultName = typeof options?.defaultName === 'string' && options.defaultName.trim()
+    ? options.defaultName.trim().slice(0, 40)
+    : DEFAULT_NAME;
+  const fallbackAvatarId = options?.defaultAvatar?.kind === 'preset' && isPresetPortraitId(options.defaultAvatar.id)
+    ? options.defaultAvatar.id
+    : DEFAULT_PORTRAIT_ID;
+  const defaultAvatar = { kind: 'preset', id: fallbackAvatarId };
   let legacyName = '';
   try {
     const rawLegacy = storage?.getItem(LEGACY_AUTHOR_KEY);
@@ -109,12 +176,13 @@ export function loadAuthorProfile(storage) {
   }
 
   if (!rawProfile) {
-    const name = legacyName || DEFAULT_NAME;
+    const useLegacy = legacyName && !(defaultName !== DEFAULT_NAME && legacyName === DEFAULT_NAME);
+    const name = useLegacy ? legacyName : defaultName;
     return {
       version: 1,
       name,
-      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
-      recoveredFromLegacy: Boolean(legacyName),
+      avatar: defaultAvatar,
+      recoveredFromLegacy: Boolean(useLegacy),
       recoveredFromCorrupt: false,
     };
   }
@@ -124,8 +192,12 @@ export function loadAuthorProfile(storage) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('invalid profile shape');
     }
-    const name = normalizeAuthorName(parsed.name ?? legacyName);
-    const avatar = normalizeAvatar(parsed.avatar, DEFAULT_PORTRAIT_ID);
+    const rawSavedName = parsed.name ?? legacyName;
+    const cleanedSaved = typeof rawSavedName === 'string' ? rawSavedName.trim() : '';
+    const name = cleanedSaved && !(defaultName !== DEFAULT_NAME && cleanedSaved === DEFAULT_NAME)
+      ? normalizeAuthorName(cleanedSaved, defaultName)
+      : defaultName;
+    const avatar = normalizeAvatar(parsed.avatar, fallbackAvatarId);
     const hadInvalidUpload = parsed.avatar?.kind === 'upload' && avatar.kind !== 'upload';
     const hadInvalidPreset = parsed.avatar?.kind === 'preset' && !isPresetPortraitId(parsed.avatar.id);
     return {
@@ -136,21 +208,28 @@ export function loadAuthorProfile(storage) {
       recoveredFromCorrupt: hadInvalidUpload || hadInvalidPreset,
     };
   } catch {
+    const useLegacy = legacyName && !(defaultName !== DEFAULT_NAME && legacyName === DEFAULT_NAME);
     return {
       version: 1,
-      name: legacyName || DEFAULT_NAME,
-      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
-      recoveredFromLegacy: Boolean(legacyName),
+      name: useLegacy ? legacyName : defaultName,
+      avatar: defaultAvatar,
+      recoveredFromLegacy: Boolean(useLegacy),
       recoveredFromCorrupt: true,
     };
   }
 }
 
-export function saveAuthorProfile(storage, profile) {
+export function saveAuthorProfile(storage, profile, options = {}) {
+  const defaultName = typeof options?.defaultName === 'string' && options.defaultName.trim()
+    ? options.defaultName.trim().slice(0, 40)
+    : DEFAULT_NAME;
+  const fallbackAvatarId = options?.defaultAvatar?.kind === 'preset' && isPresetPortraitId(options.defaultAvatar.id)
+    ? options.defaultAvatar.id
+    : DEFAULT_PORTRAIT_ID;
   const normalized = {
     version: 1,
-    name: normalizeAuthorName(profile?.name),
-    avatar: normalizeAvatar(profile?.avatar, DEFAULT_PORTRAIT_ID),
+    name: normalizeAuthorName(profile?.name, defaultName),
+    avatar: normalizeAvatar(profile?.avatar, fallbackAvatarId),
   };
   try {
     storage?.setItem(LEGACY_AUTHOR_KEY, normalized.name);

@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | 本机默认 (`local`) | 全部 7 项（`capabilities` 缺失时默认回退全量） | 完整编辑、Agent 协作、修改单、场景管理 |
 | 公网只读 (`Viewer`) | `["canvas:view"]` | 仅浏览画板与查看已有标注，隐藏编辑/标注/Agent/修改单/场景管理入口 |
-| 公网评论 (`Commenter`) | `["canvas:view", "annotation:write"]` | 可新增/回复标注（`Enter` 降级为纯保存评论，不直发 Agent）；仅当 `x-author-id` 匹配 `runtime.viewerAuthorId` 时可编辑/删除本人评论；无解决/验证按钮 |
+| 公网评论 (`Commenter`) | `["canvas:view", "annotation:write"]` | 可新增/回复标注（`Enter` 降级为纯保存评论，不直发 Agent）；仅当 `x-reviewer-id` 匹配 `runtime.viewerAuthorId` 时可编辑/删除本人评论；无解决/验证按钮 |
 
 ## 2. 环境变量说明
 

@@ -54,7 +54,7 @@ test('capabilities: runtime 未下发 capabilities 时默认按本机全量 7 �
   assert.equal(gate.canManageScenarios, true);
   assert.equal(gate.canResolveAnnotation, true);
   assert.equal(gate.canEditAnnotation({}), true);
-  assert.equal(gate.canDeleteAnnotation({ 'x-author-id': 'other' }), true);
+  assert.equal(gate.canDeleteAnnotation({ 'x-reviewer-id': 'other' }), true);
   assert.equal(gate.isPatchAllowed('canvas'), true);
   assert.equal(gate.isPatchAllowed('layout'), true);
   assert.equal(gate.isPatchAllowed('annotations'), true);
@@ -94,12 +94,12 @@ test('capabilities: 公网 Viewer 态仅允许只读查看', () => {
   assert.equal(gate.isPatchAllowed('canvas'), false);
   assert.equal(gate.isPatchAllowed('layout'), false);
   assert.equal(gate.isPatchAllowed('annotations'), false);
-  assert.equal(gate.canEditAnnotation({ 'x-author-id': 'anon-self' }), false);
-  assert.equal(gate.canDeleteAnnotation({ 'x-author-id': 'anon-self' }), false);
+  assert.equal(gate.canEditAnnotation({ 'x-reviewer-id': 'anon-self' }), false);
+  assert.equal(gate.canDeleteAnnotation({ 'x-reviewer-id': 'anon-self' }), false);
   assert.equal(gate.resolveCommentSubmitAction(true), 'none');
 });
 
-test('capabilities: 公网 Commenter 态仅允许本人 x-author-id 编辑删除并降级纯保存评论', () => {
+test('capabilities: 公网 Commenter 态仅允许本人 x-reviewer-id 编辑删除并降级纯保存评论', () => {
   const gate = createCapabilityGate({
     serverMode: 'public-review',
     capabilities: [...COMMENTER_CAPABILITIES],
@@ -121,12 +121,13 @@ test('capabilities: 公网 Commenter 态仅允许本人 x-author-id 编辑删除
   assert.equal(gate.isPatchAllowed('annotations'), true);
   assert.equal(gate.isPatchAllowed('canvas'), false);
   assert.equal(gate.isPatchAllowed('layout'), false);
-  // 严格比对 x-author-id
-  assert.equal(gate.canEditAnnotation({ 'x-author-id': 'anon-me' }), true);
-  assert.equal(gate.canDeleteAnnotation({ 'x-author-id': 'anon-me' }), true);
-  assert.equal(gate.canEditAnnotation({ 'x-author-id': 'anon-other' }), false);
-  assert.equal(gate.canDeleteAnnotation({ 'x-author-id': 'anon-other' }), false);
+  // 严格比对 x-reviewer-id（旧 x-author-id / authorId 不再匹配）
+  assert.equal(gate.canEditAnnotation({ 'x-reviewer-id': 'anon-me' }), true);
+  assert.equal(gate.canDeleteAnnotation({ 'x-reviewer-id': 'anon-me' }), true);
+  assert.equal(gate.canEditAnnotation({ 'x-reviewer-id': 'anon-other' }), false);
+  assert.equal(gate.canDeleteAnnotation({ 'x-reviewer-id': 'anon-other' }), false);
   assert.equal(gate.canEditAnnotation({}), false);
+  assert.equal(gate.canEditAnnotation({ 'x-author-id': 'anon-me' }), false);
   assert.equal(gate.canEditAnnotation({ authorId: 'anon-me' }), false);
   // 评论回车降级为纯保存
   assert.equal(gate.resolveCommentSubmitAction(true), 'save');
@@ -249,14 +250,14 @@ test('capabilities: InlineCommentBubble 在 Viewer / Commenter 下正确裁剪�
     point: { x: 0.5, y: 0.5 },
     text: '我的评论',
     author: '访客甲',
-    'x-author-id': 'anon-me',
+    'x-reviewer-id': 'anon-me',
     createdAt: '2026-12-19T00:00:00.000Z',
     'x-replies': [
       {
         id: 'r-other',
         text: '他人的回复',
         author: '访客乙',
-        'x-author-id': 'anon-other',
+        'x-reviewer-id': 'anon-other',
         createdAt: '2026-12-19T00:05:00.000Z',
       },
     ],

@@ -46,6 +46,8 @@ import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
 import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
+import { PublicAuthGate, PublicReviewerEntryDialog, shouldShowReviewerEntry } from './workspace/public-review-gates';
+import { confirmReviewerEntry, hasConfirmedReviewerEntry } from './review/review-author.mjs';
 import { useExpandBoard } from './flow/use-expand-board';
 import './tokens.css';
 import './workspace.css';
@@ -62,6 +64,11 @@ function sessionStorageSafe() {
 
 function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], layoutExternalChange = null, onRestoreExternalLayout = null, onDismissExternalLayout = null, slots = workspaceSlots, rightDockOpen = false }) {
   const capabilities = useMemo(() => createCapabilityGate(data.runtime), [data.runtime]);
+  const [reviewerEntryOpen, setReviewerEntryOpen] = useState(() => shouldShowReviewerEntry({
+    serverMode: capabilities.serverMode,
+    canWriteAnnotation: capabilities.canWriteAnnotation,
+    confirmed: hasConfirmedReviewerEntry(storage(), data.scope),
+  }));
   const title = data.view.title ?? 'MiYoo 画布';
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const [statusControls, setStatusControls] = useState(null);
@@ -734,12 +741,17 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       />
     </Presence>
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
+    {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
+      onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
+      onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
+      onEnter={() => { review.confirmAuthorProfile?.(); confirmReviewerEntry(storage(), data.scope); setReviewerEntryOpen(false); }} />}
     <LiquidGlassDefs />
   </div>;
 }
 
 function CanvasApp() {
   const state = useCanvasData();
+  if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
   return state.data ? <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
     oversizedServices={state.oversizedServices} layoutExternalChange={state.layoutExternalChange} onRestoreExternalLayout={state.restoreExternalLayout} onDismissExternalLayout={state.dismissExternalLayout}
     patchDocument={state.patchDocument} fileError={state.error}

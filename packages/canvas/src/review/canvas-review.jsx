@@ -9,6 +9,7 @@ import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attac
 import { markerCameraShift } from './review-geometry.mjs';
 import { InlineReviewOverlay } from './inline-review';
 import {
+  derivePublicReviewerDefaults,
   loadAuthorProfile,
   normalizeAuthorName,
   prepareUploadedAvatar,
@@ -79,13 +80,25 @@ export function useCanvasReview({
     [capabilitiesProp, data?.runtime],
   );
   const { canWriteAnnotation, canManageAnnotation, viewerAuthorId, canEditAnnotation, canDeleteAnnotation } = capabilities;
+  const reviewerDefaults = useMemo(
+    () => (capabilities.serverMode === 'public-review' && canWriteAnnotation
+      ? derivePublicReviewerDefaults(viewerAuthorId)
+      : null),
+    [capabilities.serverMode, canWriteAnnotation, viewerAuthorId],
+  );
+  const profileOptions = useMemo(
+    () => (reviewerDefaults ? { defaultName: reviewerDefaults.name, defaultAvatar: reviewerDefaults.avatar } : {}),
+    [reviewerDefaults],
+  );
+  const defaultAuthorName = reviewerDefaults?.name ?? '我';
+  const defaultAuthorAvatar = reviewerDefaults?.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID };
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(
     () => filterVisibleReviewItems(stored, changeItemsByAnnotationId),
     [stored, changeItemsByAnnotationId],
   );
   const replies = useReplyDrafts(stored);
-  const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
+  const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage, profileOptions));
   const [pinHighlight, setPinHighlight] = useState(null);
   const [rowHighlight, setRowHighlight] = useState(null);
   const [replying, setReplying] = useState(false);
@@ -102,7 +115,7 @@ export function useCanvasReview({
   const documentKey = frame?.documentKey;
   const rawNote = stored.find(item => item.id === active) ?? null;
   const note = items.find(item => item.id === active) ?? null;
-  const identity = normalizeAuthorName(authorProfile?.name);
+  const identity = normalizeAuthorName(authorProfile?.name, defaultAuthorName);
   const noteResolvedOrVerified = Boolean(active && rawNote && !note);
   const noteMissing = Boolean(active && (!rawNote || !boards.has(rawNote.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !noteResolvedOrVerified && !repliesOf(note).some(reply => reply.id === draft.replyId));
@@ -142,42 +155,42 @@ export function useCanvasReview({
   const persistProfile = useCallback((next, rawName = undefined) => {
     const normalized = {
       version: 1,
-      name: normalizeAuthorName(next.name),
-      avatar: next.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+      name: normalizeAuthorName(next.name, defaultAuthorName),
+      avatar: next.avatar ?? defaultAuthorAvatar,
     };
-    saveAuthorProfile(storage, normalized);
+    saveAuthorProfile(storage, normalized, profileOptions);
     setAuthorProfile({
       ...normalized,
       ...(rawName !== undefined ? { rawName } : {}),
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, defaultAuthorAvatar, profileOptions]);
 
   const changeAuthorName = useCallback(rawValue => {
     const raw = typeof rawValue === 'string' ? rawValue : '';
     setAuthorProfile(prev => {
-      const normalizedName = normalizeAuthorName(raw);
+      const normalizedName = normalizeAuthorName(raw, defaultAuthorName);
       const next = {
         version: 1,
         name: normalizedName,
-        avatar: prev?.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+        avatar: prev?.avatar ?? defaultAuthorAvatar,
       };
-      saveAuthorProfile(storage, next);
+      saveAuthorProfile(storage, next, profileOptions);
       return { ...next, rawName: raw };
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, defaultAuthorAvatar, profileOptions]);
 
   const selectAuthorPreset = useCallback(presetId => {
     setAuthorProfile(prev => {
       const next = {
         version: 1,
-        name: normalizeAuthorName(prev?.name),
+        name: normalizeAuthorName(prev?.name, defaultAuthorName),
         avatar: { kind: 'preset', id: presetId },
         ...(prev?.rawName !== undefined ? { rawName: prev.rawName } : {}),
       };
-      saveAuthorProfile(storage, next);
+      saveAuthorProfile(storage, next, profileOptions);
       return next;
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, profileOptions]);
 
   const uploadAuthorAvatar = useCallback(async file => {
     const avatar = await prepareUploadedAvatar(file);
@@ -187,9 +200,9 @@ export function useCanvasReview({
   const resetAuthorAvatar = useCallback(() => {
     persistProfile({
       name: authorProfile?.name,
-      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+      avatar: defaultAuthorAvatar,
     }, authorProfile?.rawName);
-  }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
+  }, [authorProfile?.name, authorProfile?.rawName, defaultAuthorAvatar, persistProfile]);
 
   function closeDraft({ discard = false } = {}) {
     if (!discard && draft?.type === 'add' && draft.text.trim()
@@ -545,6 +558,8 @@ export function useCanvasReview({
     canWriteAnnotation,
     canManageAnnotation,
     viewerAuthorId,
+    defaultAuthorName,
+    defaultAuthorAvatar,
     canEditEntry: canEditAnnotation,
     canDeleteEntry: canDeleteAnnotation,
     pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
@@ -559,6 +574,7 @@ export function useCanvasReview({
     inspectorMessage,
     author: identity,
     authorProfile,
+    confirmAuthorProfile: () => persistProfile(authorProfile, authorProfile?.rawName),
     replies,
     changeAuthor: changeAuthorName,
     changeAuthorName,
@@ -754,6 +770,7 @@ export function CanvasAnnotations({
       canWriteAnnotation={review.canWriteAnnotation ?? true}
       canManageAnnotation={review.canManageAnnotation ?? true}
       canEditEntry={review.canEditEntry ?? null}
+      defaultAuthorName={review.defaultAuthorName ?? '我'}
     />
   </MiYooProvider>, document.body);
 }

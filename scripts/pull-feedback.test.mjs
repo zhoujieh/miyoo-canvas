@@ -114,7 +114,7 @@ test('mergeAnnotations 按 annotation.id 与 reply.id 幂等并集合并且保�
             id: 'r-2',
             text: '云端新增追评',
             author: '评审人',
-            'x-author-id': 'anon-reviewer-1',
+            'x-reviewer-id': 'anon-reviewer-1',
             createdAt: '2026-12-19T01:00:00.000Z',
           },
         ],
@@ -126,7 +126,7 @@ test('mergeAnnotations 按 annotation.id 与 reply.id 幂等并集合并且保�
         text: '云端新增标注',
         status: 'open',
         author: '评审人',
-        'x-author-id': 'anon-reviewer-2',
+        'x-reviewer-id': 'anon-reviewer-2',
         createdAt: '2026-12-19T02:00:00.000Z',
       },
     ],
@@ -145,8 +145,8 @@ test('mergeAnnotations 按 annotation.id 与 reply.id 幂等并集合并且保�
   assert.equal(byId.get('a-shared')['x-verified'], true);
   assert.equal(byId.get('a-shared').text, '原评论');
   assert.deepEqual(byId.get('a-shared')['x-replies'].map(r => r.id), ['r-1', 'r-2']);
-  assert.equal(byId.get('a-shared')['x-replies'][1]['x-author-id'], 'anon-reviewer-1');
-  assert.equal(byId.get('a-remote-new')['x-author-id'], 'anon-reviewer-2');
+  assert.equal(byId.get('a-shared')['x-replies'][1]['x-reviewer-id'], 'anon-reviewer-1');
+  assert.equal(byId.get('a-remote-new')['x-reviewer-id'], 'anon-reviewer-2');
 
   // 重复执行必须完全幂等
   const second = mergeAnnotations(first.merged, remoteDoc);
@@ -208,7 +208,7 @@ test('pullFeedback 跨机 projectScope 重映射 MP4、原子落盘、重复幂�
               id: 'r-video',
               text: '附视频追评',
               author: '外部评审',
-              'x-author-id': 'anon-ext',
+              'x-reviewer-id': 'anon-ext',
               createdAt: '2026-12-19T03:00:00.000Z',
               'x-attachments': [{ id: VIDEO_ID_1, kind: 'video', name: 'demo.mp4', mime: 'video/mp4' }],
             },
@@ -221,7 +221,7 @@ test('pullFeedback 跨机 projectScope 重映射 MP4、原子落盘、重复幂�
           text: '云端视频标注',
           status: 'open',
           author: '外部评审',
-          'x-author-id': 'anon-ext',
+          'x-reviewer-id': 'anon-ext',
           createdAt: '2026-12-19T03:05:00.000Z',
           'x-attachments': [{ id: VIDEO_ID_2, kind: 'video', name: 'bug.mp4', mime: 'video/mp4' }],
         },

@@ -103,7 +103,7 @@ export function collectVideoIds(annotationsDoc) {
  * 按 `annotation.id` 与 `reply.id` 做结构化幂等并集合并：
  * - 保留本机未推标注；
  * - 保留本机已有标注的 `status`、`x-verified`、`verificationStatus` 及原字段不被云端覆盖；
- * - 并入云端新增标注与追评，保留全部字段（含 `x-author-id` / `x-author-avatar` / `x-attachments`）以触发 `sourceHash` 更新。
+ * - 并入云端新增标注与追评，保留全部字段（含 `x-reviewer-id` / `x-author-avatar` / `x-attachments`）以触发 `sourceHash` 更新。
  */
 export function mergeAnnotations(localDocInput, remoteDocInput) {
   const localDoc = normalizeAnnotationsDoc(localDocInput);

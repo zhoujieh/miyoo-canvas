@@ -159,6 +159,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   onUploadAuthorAvatar,
   onResetAuthorAvatar,
   placeholder,
+  defaultAuthorName = '我',
 }) {
   return <CommentComposerBar
     className="canvas-inline-composer"
@@ -177,7 +178,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     needsAgentPick={needsAgentPick}
     launchContext={launchContext}
     onSelectTargetAgent={onSelectTargetAgent}
-    leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
+    leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile} defaultName={defaultAuthorName}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
       placement="below" alignment="start" triggerLabel="设置评论头像与昵称" /> : null}
@@ -577,6 +578,7 @@ export function InlineReviewOverlay({
   canWriteAnnotation = true,
   canManageAnnotation = true,
   canEditEntry = null,
+  defaultAuthorName = '我',
 }) {
 
   const hoverTimer = useRef(null);
@@ -715,6 +717,7 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {canWriteAnnotation && isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
+                defaultAuthorName={defaultAuthorName}
                 hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
