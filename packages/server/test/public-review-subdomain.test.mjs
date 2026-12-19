@@ -46,7 +46,9 @@ test('resolveServerNetworkConfig 支持反向代理默认端口省略（:443 / :
   assert.equal(bound.origin, 'https://canvas.example.com');
   assert.equal(bound.matchHost('canvas.example.com').kind, 'main');
   assert.equal(bound.matchHost('canvas.example.com:443').kind, 'main');
-  assert.equal(bound.matchHost('CANVAS.EXAMPLE.COM:443').canonicalHost, 'canvas.example.com');
+  assert.equal(bound.matchHost('canvas.example.com:443').canonicalHost, 'canvas.example.com');
+  assert.equal(bound.matchHost('CANVAS.EXAMPLE.COM:443').kind, 'invalid');
+  assert.equal(bound.matchHost('canvas.example.com.').kind, 'invalid');
   assert.equal(bound.matchHost('canvas.example.com:47631').kind, 'invalid');
   assert.equal(bound.matchHost('canvas.example.com:80').kind, 'invalid');
 

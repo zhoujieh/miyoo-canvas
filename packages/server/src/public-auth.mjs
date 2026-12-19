@@ -1,0 +1,376 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { capabilitiesFor, checkPublicProjectRoute, checkPublicRootRoute } from './public-review-guard.mjs';
+import { extractClientIp } from './rate-limit.mjs';
+
+export const SESSION_COOKIE_NAME = 'miyoo_review_session';
+export const REVIEWER_COOKIE_NAME = 'miyoo_reviewer_id';
+const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ANON_SECRET_RE = /^[a-f0-9]{32}$/;
+
+function safeEqualText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+function tokenFingerprint(token) {
+  return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 12);
+}
+
+function signingKeyFor(slug, projectConfig, globalSecret) {
+  const secret = globalSecret || 'miyoo-public-review-session-v1';
+  const material = [slug, projectConfig?.viewToken ?? '', projectConfig?.reviewToken ?? ''].join('\0');
+  return createHmac('sha256', secret).update(material, 'utf8').digest();
+}
+
+function deriveViewerAuthorId(key, slug, anonSecret) {
+  const digest = createHmac('sha256', key)
+    .update(`reviewer:${slug}:${anonSecret}`, 'utf8')
+    .digest('hex')
+    .slice(0, 12);
+  return `anon-${digest}`;
+}
+
+function signPayload(key, payload) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', key).update(body, 'utf8').digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifySignedPayload(key, raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  const dot = raw.indexOf('.');
+  if (dot <= 0 || raw.indexOf('.', dot + 1) !== -1) return null;
+  const body = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  const expectedSig = createHmac('sha256', key).update(body, 'utf8').digest('base64url');
+  if (!safeEqualText(sig, expectedSig)) return null;
+  try {
+    return JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function matchProjectToken(projectConfig, candidate) {
+  if (!projectConfig || typeof candidate !== 'string' || !candidate) return null;
+  if (projectConfig.reviewToken && safeEqualText(candidate, projectConfig.reviewToken)) {
+    return { role: 'commenter', token: projectConfig.reviewToken };
+  }
+  if (projectConfig.viewToken && safeEqualText(candidate, projectConfig.viewToken)) {
+    return { role: 'viewer', token: projectConfig.viewToken };
+  }
+  return null;
+}
+
+function parseCookies(header) {
+  const map = new Map();
+  if (typeof header !== 'string' || !header) return map;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (name && !map.has(name)) map.set(name, val);
+  }
+  return map;
+}
+
+function buildCookieHeader(name, value, { slug, secure, ttlMs }) {
+  return [
+    `${name}=${value}`,
+    `Path=/${slug}/`,
+    'HttpOnly',
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+    `Max-Age=${Math.max(60, Math.floor(ttlMs / 1000))}`,
+  ].join('; ');
+}
+
+/**
+ * 签发项目级 Host-only 会话 Cookie（及 commenter 角色下的匿名归属签名 Cookie）。
+ * 严禁设置 Domain 属性，绝不跨子域污染门户。
+ */
+export function issueSessionCookie({
+  slug,
+  role,
+  matchedToken,
+  projectConfig,
+  globalSecret = null,
+  secure = false,
+  existingAnonSecret = null,
+  ttlMs = DEFAULT_SESSION_TTL_MS,
+}) {
+  const key = signingKeyFor(slug, projectConfig, globalSecret);
+  const exp = Date.now() + ttlMs;
+  const anonSecret = role === 'commenter'
+    ? (existingAnonSecret && ANON_SECRET_RE.test(existingAnonSecret) ? existingAnonSecret : randomBytes(16).toString('hex'))
+    : null;
+  const sessionValue = signPayload(key, {
+    v: 1,
+    s: slug,
+    r: role,
+    f: tokenFingerprint(matchedToken),
+    exp,
+  });
+  const sessionCookie = buildCookieHeader(SESSION_COOKIE_NAME, sessionValue, { slug, secure, ttlMs });
+  const cookieHeaders = [sessionCookie];
+  let viewerAuthorId = null;
+  if (anonSecret) {
+    const reviewerValue = signPayload(key, { v: 1, s: slug, a: anonSecret, exp });
+    cookieHeaders.push(buildCookieHeader(REVIEWER_COOKIE_NAME, reviewerValue, { slug, secure, ttlMs }));
+    viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
+  }
+  return {
+    cookieHeader: sessionCookie,
+    cookieHeaders,
+    session: { slug, role, viewerAuthorId, anonSecret },
+  };
+}
+
+function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret = null }) {
+  if (!projectConfig) return null;
+  const raw = parseCookies(request?.headers?.cookie).get(REVIEWER_COOKIE_NAME);
+  if (!raw) return null;
+  const key = signingKeyFor(slug, projectConfig, globalSecret);
+  const payload = verifySignedPayload(key, raw);
+  if (!payload || payload.v !== 1 || payload.s !== slug) return null;
+  if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
+  return typeof payload.a === 'string' && ANON_SECRET_RE.test(payload.a) ? payload.a : null;
+}
+
+/**
+ * 校验项目级签名会话 Cookie（及 commenter 的匿名归属签名 Cookie）；口令轮换、过期、篡改或跨项目重放均立即失效。
+ */
+export function verifySessionCookie(request, { slug, projectConfig, globalSecret = null }) {
+  if (!projectConfig) return null;
+  const cookies = parseCookies(request?.headers?.cookie);
+  const raw = cookies.get(SESSION_COOKIE_NAME);
+  if (!raw) return null;
+  const key = signingKeyFor(slug, projectConfig, globalSecret);
+  const payload = verifySignedPayload(key, raw);
+  if (!payload || payload.v !== 1 || payload.s !== slug) return null;
+  if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
+  if (payload.r !== 'viewer' && payload.r !== 'commenter') return null;
+
+  const expectedToken = payload.r === 'commenter' ? projectConfig.reviewToken : projectConfig.viewToken;
+  if (!expectedToken || payload.f !== tokenFingerprint(expectedToken)) return null;
+
+  let viewerAuthorId = null;
+  let anonSecret = null;
+  if (payload.r === 'commenter') {
+    const rawReviewer = cookies.get(REVIEWER_COOKIE_NAME);
+    const reviewerPayload = verifySignedPayload(key, rawReviewer);
+    if (!reviewerPayload || reviewerPayload.v !== 1 || reviewerPayload.s !== slug) return null;
+    if (typeof reviewerPayload.exp !== 'number' || reviewerPayload.exp <= Date.now()) return null;
+    if (typeof reviewerPayload.a !== 'string' || !ANON_SECRET_RE.test(reviewerPayload.a)) return null;
+    anonSecret = reviewerPayload.a;
+    viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
+  }
+  return { slug, role: payload.r, viewerAuthorId, anonSecret };
+}
+
+async function readAuthTokenFromBody(request) {
+  const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    total += chunk.length;
+    if (total > 8 * 1024) throw Object.assign(new Error('请求体过大'), { status: 413 });
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks, total).toString('utf8');
+  if (contentType === 'application/json') {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+  }
+  if (contentType === 'application/x-www-form-urlencoded') {
+    return new URLSearchParams(text).get('token')?.trim() ?? '';
+  }
+  return null;
+}
+
+/**
+ * 公网评审模式项目级鉴权、口令换 Cookie、能力门控与速率限制统一入口。
+ */
+export async function handlePublicAuthRequest({
+  request,
+  response,
+  slug,
+  title = slug,
+  subpath,
+  rawSearch,
+  projectConfig,
+  globalSecret = null,
+  origin,
+  secure = false,
+  routeDecision,
+  rateLimiter,
+  trustProxy = true,
+  send,
+  json,
+}) {
+  if (!projectConfig || (!projectConfig.viewToken && !projectConfig.reviewToken)) {
+    json(response, 403, { ok: false, code: 'PROJECT_UNAVAILABLE', message: '该项目未启用公网评审访问口令' });
+    return { handled: true };
+  }
+
+  const clientIp = extractClientIp(request, { trustProxy });
+
+  if (routeDecision.auth === 'login') {
+    const rate = rateLimiter.check('auth', clientIp);
+    if (!rate.allowed) {
+      json(response, 429, { ok: false, code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' }, {
+        'Retry-After': String(rate.retryAfterSec),
+      });
+      return { handled: true };
+    }
+    const fetchSite = request.headers['sec-fetch-site'];
+    if (request.headers.origin !== origin || (fetchSite !== undefined && fetchSite !== 'same-origin')) {
+      json(response, 403, { ok: false, code: 'ORIGIN_FORBIDDEN', message: '禁止跨站提交访问口令' });
+      return { handled: true };
+    }
+    let token;
+    try {
+      token = await readAuthTokenFromBody(request);
+    } catch (error) {
+      if (error?.status === 413) {
+        json(response, 413, { ok: false, message: '请求体过大' }, { Connection: 'close' });
+        return { handled: true };
+      }
+      json(response, 400, { ok: false, code: 'BAD_REQUEST', message: '请求体格式无效' });
+      return { handled: true };
+    }
+    if (token === null) {
+      json(response, 415, { ok: false, code: 'CONTENT_TYPE_UNSUPPORTED', message: '仅支持 application/json 或表单提交' });
+      return { handled: true };
+    }
+    const matched = matchProjectToken(projectConfig, token);
+    if (!matched) {
+      json(response, 401, { ok: false, error: 'invalid_token', code: 'INVALID_TOKEN', message: '访问口令无效' });
+      return { handled: true };
+    }
+    const existingAnonSecret = verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret });
+    const issued = issueSessionCookie({
+      slug,
+      role: matched.role,
+      matchedToken: matched.token,
+      projectConfig,
+      globalSecret,
+      secure,
+      existingAnonSecret,
+    });
+    json(response, 200, {
+      ok: true,
+      role: issued.session.role,
+      capabilities: capabilitiesFor({ isPublicReview: true, role: issued.session.role }),
+      viewerAuthorId: issued.session.viewerAuthorId,
+    }, { 'Set-Cookie': issued.cookieHeaders });
+    return { handled: true };
+  }
+
+  if (routeDecision.auth === 'page') {
+    const params = new URLSearchParams(rawSearch);
+    if (params.has('token')) {
+      const rate = rateLimiter.check('auth', clientIp);
+      if (!rate.allowed) {
+        send(response, 429, '请求过于频繁，请稍后再试', { 'Retry-After': String(rate.retryAfterSec) });
+        return { handled: true };
+      }
+      const queryToken = params.get('token') ?? '';
+      const matched = matchProjectToken(projectConfig, queryToken);
+      if (!matched) {
+        send(response, 401, '访问口令无效');
+        return { handled: true };
+      }
+      const existingAnonSecret = verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret });
+      const issued = issueSessionCookie({
+        slug,
+        role: matched.role,
+        matchedToken: matched.token,
+        projectConfig,
+        globalSecret,
+        secure,
+        existingAnonSecret,
+      });
+      params.delete('token');
+      const rest = params.toString();
+      const location = `/${slug}/${rest ? '?' + rest : ''}`;
+      response.writeHead(302, {
+        Location: location,
+        'Set-Cookie': issued.cookieHeaders,
+        'Referrer-Policy': 'no-referrer',
+      });
+      response.end();
+      return { handled: true };
+    }
+
+    const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+    // 未带有效会话访问 GET /<slug>/ 时放行返回前端 HTML 壳（不注入画布数据与代理来源），由前端调 /api/canvas 触发口令输入页。
+    return { handled: false, session, unauthenticatedShell: !session };
+  }
+
+  const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+  if (!session) {
+    const payload = subpath === '/api/canvas'
+      ? { ok: false, error: 'auth_required', authRequired: true, slug, title }
+      : { ok: false, error: 'auth_required', code: 'AUTH_REQUIRED', message: '请先通过项目口令验证' };
+    json(response, 401, payload);
+    return { handled: true };
+  }
+  if (routeDecision.auth === 'write' && session.role !== 'commenter') {
+    json(response, 403, { ok: false, code: 'CAPABILITY_DENIED', message: '当前仅具只读查看权限，无权执行写操作' });
+    return { handled: true };
+  }
+  if (routeDecision.rateKey === 'sse') {
+    const acquired = rateLimiter.acquireSse(clientIp);
+    if (!acquired.allowed) {
+      json(response, 429, { ok: false, code: 'SSE_LIMIT_EXCEEDED', message: '实时连接数已达上限' });
+      return { handled: true };
+    }
+    return { handled: false, session, releaseSse: acquired.release };
+  }
+  if (routeDecision.rateKey) {
+    const rate = rateLimiter.check(routeDecision.rateKey, clientIp);
+    if (!rate.allowed) {
+      json(response, 429, { ok: false, code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' }, {
+        'Retry-After': String(rate.retryAfterSec),
+      });
+      return { handled: true };
+    }
+  }
+  return { handled: false, session };
+}
+
+/**
+ * 组合项目路由 Default-Deny 白名单与公网双口令鉴权/限流守卫。
+ */
+export async function enforcePublicProjectAccess(params) {
+  const routeDecision = checkPublicProjectRoute(params.request.method, params.subpath);
+  if (!routeDecision.allowed) {
+    const headers = routeDecision.allow ? { Allow: routeDecision.allow } : undefined;
+    if (params.subpath === '/api' || params.subpath.startsWith('/api/')) {
+      params.json(params.response, routeDecision.status, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' }, headers);
+    } else {
+      params.send(params.response, routeDecision.status, routeDecision.status === 405 ? '请求方法不受支持' : '路径不存在', headers);
+    }
+    return { handled: true };
+  }
+  return handlePublicAuthRequest({ ...params, routeDecision });
+}
+
+/**
+ * 公网评审模式根路径守卫：命中非白名单路径时直接写出 403/404/405 响应并返回 true。
+ */
+export function enforcePublicRootAccess({ request, response, pathname, send, json }) {
+  const rootCheck = checkPublicRootRoute(request.method, pathname);
+  if (rootCheck.allowed) return false;
+  const headers = rootCheck.allow ? { Allow: rootCheck.allow } : undefined;
+  if (rootCheck.status === 403) {
+    json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' }, headers);
+  } else {
+    send(response, rootCheck.status, rootCheck.status === 405 ? '请求方法不受支持' : '路径不存在', headers);
+  }
+  return true;
+}

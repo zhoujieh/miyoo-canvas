@@ -39,7 +39,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   }
 
   let profile, overrides;
-  const effectiveProfileDir = runtimeOptions.isPublicReview ? null : profileDir;
+  const effectiveProfileDir = runtimeOptions.isPublicReview ? undefined : (profileDir ?? undefined);
   if (effectiveProfileDir && !readDiagnostics.length) {
     try {
       const projectReal = await realpath(projectDir);

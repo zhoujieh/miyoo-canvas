@@ -7,7 +7,7 @@ import { CANVAS_HOSTNAME } from './control.mjs';
 const VALID_SERVER_MODES = new Set(['local', 'public-review']);
 const VALID_PROTOCOLS = new Set(['http', 'https']);
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const HOST_HEADER_RE = /^([a-zA-Z0-9.-]+)(?::(\d{1,5}))?$/;
+const HOST_HEADER_RE = /^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::(\d{1,5}))?$/;
 
 const labelBase = '(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*';
 const labelDotPattern = `(?=[a-z0-9-]{2,30}\\.)${labelBase}`;
@@ -100,7 +100,8 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
       if (typeof rawHost !== 'string' || !rawHost) return { kind: 'invalid' };
       const match = HOST_HEADER_RE.exec(rawHost);
       if (!match) return { kind: 'invalid' };
-      const hostname = match[1].toLowerCase().replace(/\.+$/, '');
+      const hostname = match[1];
+      if (hostname.includes('..')) return { kind: 'invalid' };
       const portStr = match[2] ?? '';
       if (omitPort) {
         if (portStr !== '' && portStr !== String(defaultPort)) return { kind: 'invalid' };

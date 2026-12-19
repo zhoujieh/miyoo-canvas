@@ -49,39 +49,30 @@ import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { createFlatBoardRouteIndex, resolveServerNetworkConfig } from './public-host.mjs';
+import { buildCloudProfile, loadCloudConfig } from './cloud-config.mjs';
+import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
+import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
+import { createRateLimiter } from './rate-limit.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
-function resolveDefaultProject() {
-  const candidates = [
-    fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
-    fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
-    fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
-  ];
+function firstReadable(candidates, relFile, fallbackIndex = 0) {
   for (const dir of candidates) {
-    try {
-      accessSync(path.join(dir, 'canvas', 'canvas.json'), constants.R_OK);
-      return dir;
-    } catch { /* 尝试下一候选目录。 */ }
+    try { accessSync(path.join(dir, relFile), constants.R_OK); return dir; } catch { /* 尝试下一候选目录。 */ }
   }
-  return candidates[0];
+  return candidates.at(fallbackIndex);
 }
-const defaultProject = resolveDefaultProject();
-function resolveCanvasDist() {
-  const candidates = [
-    process.env.MIYOO_CANVAS_DIST,
-    fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
-    fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
-    fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
-  ].filter(Boolean);
-  for (const dir of candidates) {
-    try {
-      accessSync(path.join(dir, 'index.html'), constants.R_OK);
-      return dir;
-    } catch { /* 尝试下一候选目录。 */ }
-  }
-  return candidates.at(-1);
-}
+const defaultProject = firstReadable([
+  fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
+  fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
+  fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
+], path.join('canvas', 'canvas.json'), 0);
+const resolveCanvasDist = () => firstReadable([
+  process.env.MIYOO_CANVAS_DIST,
+  fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
+  fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
+  fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
+].filter(Boolean), 'index.html', -1);
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -152,7 +143,7 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
   };
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null, isPublicReview = false } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -165,8 +156,10 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
-  const layoutGuard = createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, onChange: state => broadcast(layoutExternalEvent(state)) });
-  void layoutGuard.prime();
+  const layoutGuard = isPublicReview
+    ? createDisabledLayoutGuard()
+    : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, onChange: state => broadcast(layoutExternalEvent(state)) });
+  if (!isPublicReview) void layoutGuard.prime();
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
@@ -220,17 +213,16 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
         snapshot = next;
         broadcast('data: ' + snapshot + '\n\n');
       }
-      await layoutGuard.observe(etags.layout, etags.canvas);
-      const nextChangesEtag = await readChangesEtag();
-      if (nextChangesEtag !== changesEtag) {
-        changesEtag = nextChangesEtag;
-        broadcast(changesEvent({ etag: changesEtag }));
-      }
-      const nextSessionsEtag = await readAgentSessionsEtag(effectiveProfileDir);
-      if (nextSessionsEtag !== sessionsEtag) {
-        sessionsEtag = nextSessionsEtag;
-        await sessionsBridge.reloadDoc();
-        broadcast(agentsEvent(sessionsBridge.snapshot()));
+      if (!isPublicReview) {
+        await layoutGuard.observe(etags.layout, etags.canvas);
+        const nextChangesEtag = await readChangesEtag();
+        if (nextChangesEtag !== changesEtag) { changesEtag = nextChangesEtag; broadcast(changesEvent({ etag: changesEtag })); }
+        const nextSessionsEtag = await readAgentSessionsEtag(effectiveProfileDir);
+        if (nextSessionsEtag !== sessionsEtag) {
+          sessionsEtag = nextSessionsEtag;
+          await sessionsBridge.reloadDoc();
+          broadcast(agentsEvent(sessionsBridge.snapshot()));
+        }
       }
     } finally {
       reading = false;
@@ -254,11 +246,13 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
-      response.write(presenceEvent(presence.snapshot()));
-      response.write(agentsEvent(sessionsBridge.snapshot()));
-      response.write(previewsEvent(previews.snapshot()));
+      if (!isPublicReview) {
+        response.write(presenceEvent(presence.snapshot()));
+        response.write(agentsEvent(sessionsBridge.snapshot()));
+        response.write(previewsEvent(previews.snapshot()));
+        response.write(layoutExternalEvent(layoutGuard.snapshot()));
+      }
       response.write(safeAreaEvent(oversizedSnapshot()));
-      response.write(layoutExternalEvent(layoutGuard.snapshot()));
       clients.add(response);
       response.on('close', () => clients.delete(response));
       void poll();
@@ -301,22 +295,23 @@ async function readOptionalJson(filePath) {
 }
 
 export async function start(options = {}) {
+  const network = resolveServerNetworkConfig(options);
   const {
     project = defaultProject,
     profile,
     port = defaultPort,
     lock = port > 0,
     idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
-    hostAdapter = createOrcaHostAdapter(),
-    directManager = createOrcaDirectManager(),
+    hostAdapter = network.isPublicReview ? null : createOrcaHostAdapter(),
+    directManager = network.isPublicReview ? { close() {} } : createOrcaDirectManager(),
   } = options;
+  const cloudConfig = await loadCloudConfig(options);
+  const rateLimiter = createRateLimiter(options.rateLimits);
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
   const capturedMiyooHome = miyooHome(options.miyooHome);
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
-
-  const network = resolveServerNetworkConfig(options);
   let release, host, boundNetwork, idleTimer;
   let lastActivity = Date.now(), closing = false;
   const proxyResponses = new Set(), frames = createFrameContexts(), flatBoardRoutes = createFlatBoardRouteIndex();
@@ -325,7 +320,7 @@ export async function start(options = {}) {
   const runtimes = new Map();
   const reconciledProjects = new Set();
   const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null, presenceHub = null } = {}) => {
-    if (reconciledProjects.has(meta.projectDir)) return;
+    if (network.isPublicReview || reconciledProjects.has(meta.projectDir)) return;
     reconciledProjects.add(meta.projectDir);
     await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
     const onDirectSettled = ({ sessionId } = {}) => sessionsBridge?.clearLaunching?.(sessionId);
@@ -448,18 +443,15 @@ export async function start(options = {}) {
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
+      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
     });
     const media = createReviewMedia({
-      projectDir: meta.projectDir,
-      descDir,
-      profileDir,
-      homeDir: capturedMiyooHome,
+      projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome, maxTotalBytes: options.maxMediaTotalBytes,
     });
     const snapshots = createBoardSnapshots();
     const snapshotImages = createSnapshotImageProxy();
     const identityStore = createIdentityStore();
-    const traffic = createTrafficRecorder();
+    const traffic = network.isPublicReview ? null : createTrafficRecorder();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -473,9 +465,12 @@ export async function start(options = {}) {
       }
     };
     const load = async () => {
+      const cloudProject = cloudConfig.projects.get(meta.slug) ?? null;
       const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug, {
         publicProtocol: network.publicProtocol,
         flatSubdomains: network.useFlatSubdomains,
+        isPublicReview: network.isPublicReview,
+        cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug) : null,
       });
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);
       logProfileDiagnostics(data.diagnostics);
@@ -501,8 +496,10 @@ export async function start(options = {}) {
       },
     };
     runtimes.set(meta.slug, runtime);
-    await events.sessionsBridge.reloadDoc().catch(() => {});
-    await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge, presenceHub: events.presence });
+    if (!network.isPublicReview) {
+      await events.sessionsBridge.reloadDoc().catch(() => {});
+      await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge, presenceHub: events.presence });
+    }
     return runtime;
   };
 
@@ -537,18 +534,22 @@ export async function start(options = {}) {
     return targetMeta ? getOrLoadRuntime(targetMeta) : null;
   };
 
-  try {
-    await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
-  } catch (error) {
-    console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`);
+  if (!network.isPublicReview) {
+    try { await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome }); }
+    catch (error) { console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`); }
+    await syncRegistry();
+  } else {
+    for (const cfg of cloudConfig.projects.values()) {
+      if (cfg.projectDir) await registerMeta({ projectDir: cfg.projectDir, profileDir: null, slug: cfg.slug, isBuiltin: false });
+    }
   }
-  await syncRegistry();
   let primaryMeta;
   if (explicitProjectProvided || projectsBySlug.size === 0) {
     const location = await resolveProjectLocation(project);
     primaryMeta = await registerMeta({
       projectDir: location.root,
-      profileDir: profile === undefined ? undefined : path.resolve(profile),
+      profileDir: network.isPublicReview ? null : (profile === undefined ? undefined : path.resolve(profile)),
+      slug: options.slug,
       isBuiltin: await isBuiltinExampleProject(location.root),
     });
   } else {
@@ -600,10 +601,21 @@ export async function start(options = {}) {
     });
   };
 
-  const handleProjectRequest = async (request, response, meta, subpath) => {
+  const handleProjectRequest = async (request, response, meta, subpath, rawSearch = '') => {
+    const origin = boundNetwork.origin;
+    let publicSession = null, releaseSse = null;
+    if (network.isPublicReview) {
+      const auth = await enforcePublicProjectAccess({
+        request, response, slug: meta.slug, title: meta.title, subpath, rawSearch, projectConfig: cloudConfig.projects.get(meta.slug) ?? null,
+        globalSecret: cloudConfig.sessionSecret, origin, secure: network.publicProtocol === 'https', rateLimiter, send, json,
+      });
+      if (auth.handled) return;
+      if (auth.unauthenticatedShell) return await serveHtml(response, { pageToken: null, sources: "'none'" });
+      publicSession = auth.session;
+      releaseSse = auth.releaseSse ?? null;
+    }
     const rt = await getOrLoadRuntime(meta);
     rt.lastActivity = Date.now();
-    const origin = boundNetwork.origin;
     const projectBase = '/' + meta.slug + '/';
 
     if (subpath === '/api/frame-context') {
@@ -643,7 +655,9 @@ export async function start(options = {}) {
       const { status, body, headers } = await handleOpenExternal(request, origin, { basePath: projectBase });
       return json(response, status, body, headers);
     }
-    if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
+    if (subpath === '/api/annotations/media') {
+      return await rt.media.handle(request, response, origin, { verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview });
+    }
     if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
       const { status, body, headers } = await handleAssetsRoute(request, subpath, {
         projectDir: meta.projectDir, descDir: rt.descDir, origin, load: rt.load, readJson: readJsonBody,
@@ -745,12 +759,10 @@ export async function start(options = {}) {
       }
       const name = /^\/api\/(canvas|layout|annotations)$/.exec(subpath)?.[1];
       const { status, body, targets, changesMutated } = await editDocument(request, {
-        projectDir: meta.projectDir,
-        profileDir: resolveEffectiveProfileDir(meta),
-        descDir: rt.descDir,
-        name,
-        origin,
-        media: rt.media,
+        projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), descDir: rt.descDir, name, origin, media: rt.media,
+        verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview,
+        publicActor: network.isPublicReview && publicSession ? { viewerAuthorId: publicSession.viewerAuthorId } : null,
+        skipChangesSync: network.isPublicReview, maxAnnotationItems: options.maxAnnotationItems, maxAnnotationBytes: options.maxAnnotationBytes,
       });
       const headerAgentId = request.headers['x-miyoo-agent'];
       const registeredConflict = !tokenAgent && validAgentId(headerAgentId) && Boolean(rt.events.agents.getRoutingCandidate(headerAgentId));
@@ -770,10 +782,16 @@ export async function start(options = {}) {
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
-      const runtimeInfo = routing?.summary ? { ...routing.summary, oversizedServices: rt.events.oversizedServices() } : undefined;
-      return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo, layoutExternalChange: rt.events.layoutGuard.snapshot() });
+      const payload = buildCanvasApiResponse({
+        data, routing, meta, oversizedServices: rt.events.oversizedServices(),
+        layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession,
+      });
+      return json(response, data.canvas ? 200 : 422, payload);
     }
-    if (subpath === '/api/events') return rt.events.connect(response);
+    if (subpath === '/api/events') {
+      if (releaseSse) response.once('close', releaseSse);
+      return rt.events.connect(response);
+    }
     if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'), { send, types });
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
@@ -807,6 +825,7 @@ export async function start(options = {}) {
     }
     if (pathname === '/api/frame-context') {
       if (!isMainHost) return send(response, 421);
+      if (network.isPublicReview) return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
       return send(response, frames.bind(request, boundNetwork.origin));
     }
     if (!isMainHost) {
@@ -870,6 +889,7 @@ export async function start(options = {}) {
       }
     }
     try {
+      if (network.isPublicReview && enforcePublicRootAccess({ request, response, pathname, send, json })) return;
       if (pathname === '/api/status') {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
         const fetchSite = request.headers['sec-fetch-site'];
@@ -992,17 +1012,13 @@ export async function start(options = {}) {
         const hasTrailing = slugMatch[2] !== undefined;
         const subpath = slugMatch[2] || '/';
         let meta = projectsBySlug.get(slug);
-        if (!meta) {
-          await syncRegistry();
-          meta = projectsBySlug.get(slug);
-        }
+        if (!meta && !network.isPublicReview) { await syncRegistry(); meta = projectsBySlug.get(slug); }
         if (!meta) return send(response, 404, '项目不存在');
         if (!hasTrailing && request.method === 'GET') {
-          const locationUrl = '/' + slug + '/' + (rawSearch ? '?' + rawSearch : '');
-          response.writeHead(302, { Location: locationUrl });
+          response.writeHead(302, { Location: '/' + slug + '/' + (rawSearch ? '?' + rawSearch : '') });
           return response.end();
         }
-        return await handleProjectRequest(request, response, meta, subpath);
+        return await handleProjectRequest(request, response, meta, subpath, rawSearch);
       }
       return send(response, 404, '路径不存在');
     } catch (error) {
@@ -1141,7 +1157,7 @@ async function main() {
     project: values.project,
     profile: values.profile,
     port,
-    lock: values.lock || port > 0,
+    lock: values.lock || (port > 0 && process.env.MIYOO_SERVER_MODE?.trim().toLowerCase() !== 'public-review'),
     idleMs,
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close());

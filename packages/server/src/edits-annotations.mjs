@@ -1,0 +1,178 @@
+import { MediaError } from './review-media.mjs';
+
+const MiB = 1024 ** 2;
+export const DEFAULT_MAX_ANNOTATION_ITEMS = 500;
+export const DEFAULT_MAX_ANNOTATION_BYTES = 16 * MiB;
+
+const ANNOTATION_FIELDS = [
+  'id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
+  'route', 'device', 'scrollY', 'sceneTitle',
+];
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * 校验公网评审模式下标注写请求的 X-Miyoo-Page-Token 与同源 Fetch Metadata。
+ */
+export function assertAnnotationWriteAuth(request, { verifyPageToken, requirePageToken, reject }) {
+  if (!requirePageToken) return;
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (fetchSite !== undefined && fetchSite !== 'same-origin') {
+    reject(403, 'CROSS_SITE_FORBIDDEN', '', '禁止跨站修改标注');
+  }
+  const pageToken = request.headers['x-miyoo-page-token'];
+  if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
+    reject(403, 'PAGE_TOKEN_INVALID', '', '可信画布页面令牌缺失或无效');
+  }
+}
+
+/**
+ * 执行标注文档变更（支持公网评审匿名作者签名凭证收窄与单项目条数/体积配额护栏）。
+ */
+export async function applyAnnotationEdit(
+  data,
+  body,
+  media,
+  {
+    requireObject,
+    requireId,
+    requireText,
+    requireDevice,
+    reject,
+    publicActor = null,
+    maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
+  },
+) {
+  requireObject(body, ['op', 'id', 'item', 'changes', 'reply', 'replyId', 'text'], '/annotations.json');
+  if (data.items !== undefined && !Array.isArray(data.items)) {
+    reject(422, 'STRUCTURE_INVALID', '/annotations.json/items', '现有标注列表格式无效');
+  }
+  data.items ??= [];
+
+  async function cleanAttachments(entry, at) {
+    if (!Object.hasOwn(entry, 'x-attachments')) return entry;
+    try {
+      return { ...entry, 'x-attachments': await media.sanitize(entry['x-attachments']) };
+    } catch (error) {
+      if (!(error instanceof MediaError)) throw error;
+      reject(422, 'PATCH_INVALID', at + '/x-attachments', error.message);
+    }
+  }
+
+  if (body.op === 'add') {
+    const at = '/annotations.json/items/' + data.items.length;
+    requireObject(body.item, ANNOTATION_FIELDS, at, true);
+    requireId(body.item.id, at + '/id');
+    requireText(body.item.text, at + '/text');
+    if (Object.hasOwn(body.item, 'device')) requireDevice(body.item.device, at + '/device');
+    if (publicActor) {
+      if (Object.hasOwn(body.item, 'status') && body.item.status !== 'open') {
+        reject(403, 'PUBLIC_FORBIDDEN', at + '/status', '公网评审访客无权创建非 open 状态标注');
+      }
+      if (Array.isArray(body.item['x-replies']) && body.item['x-replies'].length > 0) {
+        reject(403, 'PUBLIC_FORBIDDEN', at + '/x-replies', '公网评审访客不能在创建标注时附带回复');
+      }
+    }
+    if (data.items.some(item => item?.id === body.item.id)) {
+      reject(422, 'ID_DUPLICATE', '/annotations.json/items', '标注 ID 已存在');
+    }
+    if (Number.isInteger(maxAnnotationItems) && maxAnnotationItems > 0 && data.items.length >= maxAnnotationItems) {
+      reject(413, 'QUOTA_EXCEEDED', '/annotations.json/items', `单项目标注数量已达上限（${maxAnnotationItems} 条）`);
+    }
+    const item = await cleanAttachments(body.item, at);
+    if (Array.isArray(item['x-replies'])) {
+      item['x-replies'] = await Promise.all(item['x-replies'].map((reply, index) =>
+        isObject(reply) ? cleanAttachments(reply, at + '/x-replies/' + index) : reply));
+    }
+    if (publicActor) {
+      item['x-reviewer-id'] = publicActor.viewerAuthorId;
+    }
+    data.items.push(item);
+    return;
+  }
+
+  requireId(body.id, '/annotations.json/items');
+  const index = data.items.findIndex(item => item?.id === body.id);
+  if (index < 0) reject(422, 'PATCH_TARGET_MISSING', '/annotations.json/items', '标注已不存在');
+  const at = '/annotations.json/items/' + index;
+  const item = data.items[index];
+  const key = 'x-replies';
+  const repliesAt = at + '/' + key;
+
+  switch (body.op) {
+    case 'update':
+      requireObject(body.changes, ['text', 'status'], at);
+      if (publicActor) {
+        if (Object.hasOwn(body.changes, 'status')) {
+          reject(403, 'PUBLIC_FORBIDDEN', at + '/status', '公网评审访客无权修改标注状态');
+        }
+        if (item['x-reviewer-id'] !== publicActor.viewerAuthorId) {
+          reject(403, 'PUBLIC_FORBIDDEN', at, '仅可编辑本人创建的标注');
+        }
+      }
+      if (Object.hasOwn(body.changes, 'text')) requireText(body.changes.text, at + '/text');
+      Object.assign(item, body.changes);
+      break;
+    case 'delete':
+      if (publicActor && item['x-reviewer-id'] !== publicActor.viewerAuthorId) {
+        reject(403, 'PUBLIC_FORBIDDEN', at, '仅可删除本人创建的标注');
+      }
+      data.items.splice(index, 1);
+      break;
+    case 'reply': {
+      requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
+      const { id, text, author, createdAt } = body.reply;
+      requireId(id, repliesAt);
+      const reply = await cleanAttachments(body.reply, repliesAt);
+      requireText(text, repliesAt + '/text', Boolean(reply['x-attachments']?.length));
+      if (!(typeof author === 'string' &&
+            typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)))) {
+        reject(422, 'PATCH_INVALID', at + '/' + key, '回复需要内容、作者和时间');
+      }
+      if (item[key] !== undefined && !Array.isArray(item[key])) {
+        reject(422, 'PATCH_INVALID', at + '/' + key, '现有回复格式无效');
+      }
+      item[key] ??= [];
+      if (item[key].some(entry => entry?.id === id)) {
+        reject(422, 'ID_DUPLICATE', at + '/' + key, '回复 ID 已存在');
+      }
+      if (publicActor) {
+        reply['x-reviewer-id'] = publicActor.viewerAuthorId;
+      }
+      item[key].push(reply);
+      break;
+    }
+    case 'editReply':
+    case 'deleteReply': {
+      requireId(body.replyId, repliesAt);
+      const replies = item[key];
+      const target = Array.isArray(replies) ? replies.findIndex(reply => reply?.id === body.replyId) : -1;
+      if (target < 0) reject(422, 'PATCH_TARGET_MISSING', repliesAt, '回复已不存在');
+      const targetReply = replies[target];
+      if (publicActor && targetReply['x-reviewer-id'] !== publicActor.viewerAuthorId) {
+        reject(
+          403,
+          'PUBLIC_FORBIDDEN',
+          repliesAt + '/' + target,
+          body.op === 'deleteReply' ? '仅可删除本人发表的回复' : '仅可编辑本人发表的回复',
+        );
+      }
+      if (body.op === 'deleteReply') replies.splice(target, 1);
+      else {
+        const attachments = targetReply['x-attachments'];
+        requireText(body.text, repliesAt + '/' + target + '/text', Array.isArray(attachments) && attachments.length > 0);
+        targetReply.text = body.text;
+      }
+      break;
+    }
+    default:
+      reject(422, 'PATCH_INVALID', at, '标注操作无效');
+  }
+}
+
+export function assertAnnotationBytesQuota(nextData, maxAnnotationBytes, reject) {
+  if (!Number.isInteger(maxAnnotationBytes) || maxAnnotationBytes <= 0) return;
+  const serializedBytes = Buffer.byteLength(JSON.stringify(nextData, null, 2), 'utf8');
+  if (serializedBytes > maxAnnotationBytes) {
+    reject(413, 'QUOTA_EXCEEDED', '/annotations.json', '单项目标注文件体积已达上限');
+  }
+}

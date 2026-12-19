@@ -5,7 +5,13 @@ import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
 import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
 import { applyGroupOp, GROUP_OPS, resolveDefaultsTarget } from './edits-groups.mjs';
-import { MediaError } from './review-media.mjs';
+import {
+  applyAnnotationEdit,
+  assertAnnotationBytesQuota,
+  assertAnnotationWriteAuth,
+  DEFAULT_MAX_ANNOTATION_BYTES,
+  DEFAULT_MAX_ANNOTATION_ITEMS,
+} from './edits-annotations.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
@@ -18,8 +24,6 @@ const maxElementTextLength = 20000;
 const elementFields = ['id', 'kind', 'scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
 const elementPatchFields = ['scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
-const annotationFields = ['id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
-  'route', 'device', 'scrollY', 'sceneTitle'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 class EditError extends Error {
@@ -559,92 +563,16 @@ function editLayout(data, body) {
   }
 }
 
-async function editAnnotations(data, body, media) {
-  requireObject(body, ['op', 'id', 'item', 'changes', 'reply', 'replyId', 'text'], '/annotations.json');
-  if (data.items !== undefined && !Array.isArray(data.items)) {
-    reject(422, 'STRUCTURE_INVALID', '/annotations.json/items', '现有标注列表格式无效');
-  }
-  data.items ??= [];
-  async function cleanAttachments(entry, at) {
-    if (!Object.hasOwn(entry, 'x-attachments')) return entry;
-    try {
-      return { ...entry, 'x-attachments': await media.sanitize(entry['x-attachments']) };
-    } catch (error) {
-      if (!(error instanceof MediaError)) throw error;
-      reject(422, 'PATCH_INVALID', at + '/x-attachments', error.message);
-    }
-  }
-  if (body.op === 'add') {
-    const at = '/annotations.json/items/' + data.items.length;
-    requireObject(body.item, annotationFields, at, true);
-    requireId(body.item.id, at + '/id');
-    requireText(body.item.text, at + '/text');
-    if (Object.hasOwn(body.item, 'device')) requireDevice(body.item.device, at + '/device');
-    if (data.items.some(item => item?.id === body.item.id)) {
-      reject(422, 'ID_DUPLICATE', '/annotations.json/items', '标注 ID 已存在');
-    }
-    const item = await cleanAttachments(body.item, at);
-    if (Array.isArray(item['x-replies'])) {
-      item['x-replies'] = await Promise.all(item['x-replies'].map((reply, index) =>
-        object(reply) ? cleanAttachments(reply, at + '/x-replies/' + index) : reply));
-    }
-    data.items.push(item);
-    return;
-  }
-  requireId(body.id, '/annotations.json/items');
-  const index = data.items.findIndex(item => item?.id === body.id);
-  if (index < 0) reject(422, 'PATCH_TARGET_MISSING', '/annotations.json/items', '标注已不存在');
-  const at = '/annotations.json/items/' + index;
-  const item = data.items[index];
-  const key = 'x-replies';
-  const repliesAt = at + '/' + key;
-  switch (body.op) {
-    case 'update':
-      requireObject(body.changes, ['text', 'status'], at);
-      if (Object.hasOwn(body.changes, 'text')) requireText(body.changes.text, at + '/text');
-      Object.assign(item, body.changes);
-      break;
-    case 'delete':
-      data.items.splice(index, 1);
-      break;
-    case 'reply': {
-      requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
-      const { id, text, author, createdAt } = body.reply;
-      requireId(id, repliesAt);
-      const reply = await cleanAttachments(body.reply, repliesAt);
-      requireText(text, repliesAt + '/text', Boolean(reply['x-attachments']?.length));
-      if (!(typeof author === 'string' &&
-            typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)))) {
-        reject(422, 'PATCH_INVALID', at + '/' + key, '回复需要内容、作者和时间');
-      }
-      if (item[key] !== undefined && !Array.isArray(item[key])) {
-        reject(422, 'PATCH_INVALID', at + '/' + key, '现有回复格式无效');
-      }
-      item[key] ??= [];
-      if (item[key].some(reply => reply?.id === id)) {
-        reject(422, 'ID_DUPLICATE', at + '/' + key, '回复 ID 已存在');
-      }
-      item[key].push(reply);
-      break;
-    }
-    case 'editReply':
-    case 'deleteReply': {
-      requireId(body.replyId, repliesAt);
-      const replies = item[key];
-      const target = Array.isArray(replies) ? replies.findIndex(reply => reply?.id === body.replyId) : -1;
-      if (target < 0) reject(422, 'PATCH_TARGET_MISSING', repliesAt, '回复已不存在');
-      if (body.op === 'deleteReply') replies.splice(target, 1);
-      else {
-        const reply = replies[target];
-        const attachments = reply['x-attachments'];
-        requireText(body.text, repliesAt + '/' + target + '/text', Array.isArray(attachments) && attachments.length > 0);
-        reply.text = body.text;
-      }
-      break;
-    }
-    default:
-      reject(422, 'PATCH_INVALID', at, '标注操作无效');
-  }
+async function editAnnotations(data, body, media, options = {}) {
+  return applyAnnotationEdit(data, body, media, {
+    requireObject,
+    requireId,
+    requireText,
+    requireDevice,
+    reject,
+    publicActor: options.publicActor ?? null,
+    maxAnnotationItems: options.maxAnnotationItems ?? DEFAULT_MAX_ANNOTATION_ITEMS,
+  });
 }
 
 const edit = { canvas: editCanvas, layout: editLayout, annotations: editAnnotations };
@@ -692,11 +620,30 @@ async function latest(file) {
   }
 }
 
-export async function editDocument(request, { projectDir, profileDir, descDir, name, origin, media }) {
+export async function editDocument(
+  request,
+  {
+    projectDir,
+    profileDir,
+    descDir,
+    name,
+    origin,
+    media,
+    verifyPageToken = null,
+    requirePageToken = false,
+    publicActor = null,
+    skipChangesSync = false,
+    maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
+    maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
+  },
+) {
   let file;
   try {
     if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
     if (!writable.includes(name)) reject(403, 'PATH_FORBIDDEN', '', '不能写入此路径');
+    if (name === 'annotations') {
+      assertAnnotationWriteAuth(request, { verifyPageToken, requirePageToken, reject });
+    }
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
       reject(415, 'CONTENT_TYPE_UNSUPPORTED', '', '请求体必须是 application/json');
     }
@@ -711,7 +658,10 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
         await safeTarget(descDir, name);
         previous = data;
         const next = structuredClone(data);
-        await edit[name](next, body, media);
+        await edit[name](next, body, media, { publicActor, maxAnnotationItems });
+        if (name === 'annotations') {
+          assertAnnotationBytesQuota(next, maxAnnotationBytes, reject);
+        }
         const result = await loadProject(projectDir, profileDir, { name, data: next, original: data });
         const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
         const existing = new Set(result.previousDiagnostics.filter(issue => issue.level === 'error').map(errorKey));
@@ -757,7 +707,7 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
       const deletedNote = name === 'annotations' && body.op === 'delete'
         ? previous?.items?.find(entry => entry?.id === body.id) ?? null
         : null;
-      const statusEdit = name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
+      const statusEdit = !skipChangesSync && name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
       const changesMutated = statusEdit && await syncAnnotationStatusEdit(projectDir, {
         id: body.id, status: body.changes.status, etag: result.etag,
         previousStatus: previous.items?.find(item => item.id === body.id)?.status,
@@ -771,7 +721,7 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
       };
     }
     const saved = await (name === 'annotations' ? media.transaction(save) : save());
-    if (saved.status === 200 && name === 'annotations' && body.op === 'delete') {
+    if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
       const removal = await markAnnotationRemovedInChanges({
         projectDir,
         annotationId: body.id,
