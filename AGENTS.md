@@ -17,8 +17,8 @@
 - **端到端测试**（统一 tier 清单见 [`packages/canvas/e2e/runner.mjs`](packages/canvas/e2e/runner.mjs)）：仅验证功能正确性，不测动效、掉帧或观感等主观体验；测试重在开发过程中做扎实，不把欠账攒到发版。
   - **桌面端视口红线**：现阶段画布工作台仅面向桌面端，不新增工作台窄屏/`mobile: true` 视口测试用例（桌面画布内「手机设备画板容器」测试除外）。
   - **严格禁止无参数直跑 `runner.mjs` 或不设隔离直接单跑脚本**：`runner.mjs` 无参数仅打印帮助并退出非 0，每个脚本由 `runner.mjs` 统一分配并清理独立临时 `MIYOO_HOME` 及 `180s` 超时进程树回收（直接 `node packages/canvas/e2e/<name>.mjs` 必须先自行 `export MIYOO_HOME=$(mktemp -d)`）。
-  - 日常改动：全量单测 `npm test` + 通过 `npm run test:e2e:only -- <脚本名>`（或 `node packages/canvas/e2e/runner.mjs --only <脚本名>[,<脚本名>]`、`--tier <tier>`；支持 `--list`、`--fail-fast`、`--timeout <sec>` 及 `--` 后参数透传）精准运行 1–3 个相关脚本，并随手同步受影响的旧脚本。
-  - 发版门禁：运行 `npm run build`、`npm test`、`npm run lint` + 核心冒烟档（`npm run test:e2e:quick`，8 个核心脚本，`≤ 3` 分钟）；仅底层多项目/路由/代理/持久化大改时按需跑专项 `--tier` 或全量功能档 `npm run test:e2e:full`。
+  - 日常改动与中间返修：全量单测 `npm test` + `npm run lint` + 通过 `npm run test:e2e:only -- <脚本名>`（或 `node packages/canvas/e2e/runner.mjs --only <脚本名>[,<脚本名>]`、`--tier <tier>`；支持 `--list`、`--fail-fast`、`--timeout <sec>` 及 `--` 后参数透传）仅跑本模块精准 `1–2` 个相关脚本，并随手同步受影响的旧脚本。
+  - 验收与发版门禁：提请验收前仅跑 1 次核心冒烟档（`npm run test:e2e:quick`，8 个核心脚本，`≤ 3` 分钟）；**验收通过后零源码改动封板免重跑 E2E**，发版统一执行 `npm run release:publish -- <x.y.z>`（默认跑 `build`、`test`、`lint`、`check:conventions:dist`，按需传 `--with-e2e`）。仅底层多项目/路由/代理/持久化大改时按需跑专项 `--tier` 或全量功能档 `npm run test:e2e:full`。
   - 体验类与 `--perf` 帧率脚本归 `experience` tier（`npm run test:e2e:tier -- experience`），不进 `--quick` 与 `--full`，不为体验指标反复调阈值。
 
 ## 3. 分支、提交与交付
@@ -28,5 +28,5 @@
 
 ## 4. 本仓 Orca 协作入口
 - 日常按**版本工作区**推进：正式需求、排期与大功能由 MiYoo Bot 按建单逻辑统筹派工；交互 UI 小修小改与验收微调可由维护者直接在对应工作区通过普通编码 Agent 改完构建刷新预览，不再对日常改动强制走 [`scripts/workflow.mjs`](scripts/workflow.mjs) 重门禁（仅保留为存量单可选工具）。
-- 涉及多项目/路由、持久化、MCP 协议、并发与状态隔离、安全边界的**高风险改动**，合入 `main` 发版前须完成独立只读评审。
-- 编码 Worker 仅在受阻需拍板或最终交付时汇报；测试与构建输出只取尾部摘要，上下文涨至约 15 万或跨阶段时换新会话续做。
+- **三档降频评审与免机械复审**：纯 UI/样式/文案/体验返修/演示/文档脚本 **0 轮免审**；常规功能与画布状态逻辑 **1 轮内网审**（验收前统一审 1 次）；仅公网安全鉴权、代理转发、持久化与并发写、MCP 协议、多项目隔离 5 类红线走**高阶审**。定点修已知 P1（`≤ 4` 文件 + 精准回归单测）免机械复审，仅 P0 或大块核心架构返修才补 1 轮复审。
+- **发版与 Worker 降本约定**：封板发版由版本负责人会话整理日志后直接执行 `npm run release:publish`，不再另派 Stage 1/2 发版 Worker；同模块续做/返修优先复用原编码 Worker；编码 Worker 仅在受阻需拍板或最终交付时汇报（强制 `≤ 15` 行），测试与构建输出只取尾部摘要，上下文涨至约 15 万或跨阶段时换新会话续做。
