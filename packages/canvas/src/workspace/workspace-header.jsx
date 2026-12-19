@@ -5,6 +5,7 @@ import { Glyph } from '../ui/icons';
 import { useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
 import { isEmbeddedHostBrowser } from './host-browser.mjs';
+import { ThemeToggle } from './theme-toggle';
 import { projectUrl } from '../canvas/project-path.mjs';
 
 export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, globalSettings = null }) {
@@ -38,6 +39,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
       </Tooltip>,
     }] : []),
+    { id: 'theme', label: '主题切换', actions: <ThemeToggle /> },
     ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
   ];
 

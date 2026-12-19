@@ -347,10 +347,13 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*sections=\{globalSettingsSections\}/);
-  assert.match(menuSource, /id:\s*'theme'[\s\S]*label:\s*'主题外观'[\s\S]*global-settings-theme[\s\S]*isLabelHidden/);
+  assert.doesNotMatch(menuSource, /global-settings-theme/);
   assert.doesNotMatch(menuSource, /global-settings-a11y/);
   assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
   assert.doesNotMatch(menuSource, /hide-device-notch|global-settings-hide-device-notch/);
+
+  const headerSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
+  assert.match(headerSource, /<ThemeToggle\s*\/>/);
 
   const boardPropsSource = readFileSync(path.join(canvasRoot, 'src/board/board-properties.jsx'), 'utf8');
   assert.match(boardPropsSource, /画布全局[\s\S]*boardGlobal/);
