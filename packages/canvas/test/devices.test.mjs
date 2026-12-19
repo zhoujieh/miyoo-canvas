@@ -321,8 +321,8 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
     boards: new Map([['s2', { id: 's2', w: 768, h: 1024, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
     history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
   }));
-  const defaultSwitchBlock = boardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-hide-device-notch"/)?.[0] ?? '';
-  const customSwitchBlock = customBoardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-hide-device-notch"/)?.[0] ?? '';
+  const defaultSwitchBlock = boardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-scene-scope"/)?.[0] ?? '';
+  const customSwitchBlock = customBoardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-scene-scope"/)?.[0] ?? '';
   assert.match(defaultSwitchBlock, /checked=""|checked(?:=|\s|>)/);
   assert.match(defaultSwitchBlock, /disabled=""|disabled(?:=|\s|>)/);
   assert.doesNotMatch(customSwitchBlock, /<input[^>]*\bchecked\b/);
