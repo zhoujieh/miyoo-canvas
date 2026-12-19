@@ -21,6 +21,7 @@ import { boardTools, handleBoardTool } from './tools/boards.mjs';
 import { linkTools, handleLinkTool } from './tools/links.mjs';
 import { changeTools, handleChangeTool } from './tools/changes.mjs';
 import { serviceTools, handleServiceTool } from './tools/services.mjs';
+import { scenarioTools, handleScenarioTool } from './tools/scenarios.mjs';
 import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
 import {
   DEFAULT_DEV_PORT,
@@ -38,6 +39,7 @@ const toolRegistry = new Map([
   ...linkTools.map(spec => [spec.name, { spec, handle: handleLinkTool }]),
   ...changeTools.map(spec => [spec.name, { spec, handle: handleChangeTool }]),
   ...serviceTools.map(spec => [spec.name, { spec, handle: handleServiceTool }]),
+  ...scenarioTools.map(spec => [spec.name, { spec, handle: handleScenarioTool }]),
   ...feedbackTools.map(spec => [spec.name, { spec, handle: handleFeedbackTool }]),
 ]);
 
@@ -46,6 +48,9 @@ const TOOL_ORDER = [
   'miyoo_init_project',
   'miyoo_status',
   'miyoo_configure_service',
+  'miyoo_manage_identity',
+  'miyoo_upsert_mock',
+  'miyoo_record_mock',
   'miyoo_get_state',
   'miyoo_upsert_board',
   'miyoo_upsert_link',
