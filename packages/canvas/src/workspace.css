@@ -124,23 +124,28 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   background: transparent;
 }
 .board-title-actions {
+  position: absolute;
+  inset: 0 auto auto 100%;
+  z-index: 3;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: var(--spacing-xs);
-  flex: none;
-  margin-inline-start: auto;
-}
-.board-title-info {
-  flex: none;
+  padding-inline-start: var(--spacing-sm);
+  zoom: calc(var(--board-title-scale, 1) / var(--miyoo-camera-zoom, 1));
   opacity: 0;
   pointer-events: none;
 }
-.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-info,
-.board-title-info:is(:focus-visible, [aria-pressed="true"]) {
+.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-actions,
+.board-title-actions:focus-within,
+.board-title-actions:has([aria-pressed="true"]) {
   opacity: 1;
   pointer-events: auto;
 }
-.board-title-back { flex: none; }
+.board-title-info,
+.board-title-back {
+  flex: none;
+}
 .board-title-label { flex: 1 1 auto; }
 .board-title .agent-board-badge {
   flex: 0 1 auto;

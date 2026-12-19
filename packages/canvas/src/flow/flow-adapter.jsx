@@ -140,16 +140,6 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
         </button>
-        {(canGoBack || canInspectBoard) && <div className="board-title-actions">
-          {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
-            data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
-            onPointerDown={event => event.stopPropagation()}
-            onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
-          {canInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
-            title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
-            onPointerDown={event => event.stopPropagation()}
-            onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
-        </div>}
       </div>
     </div>
     <div className="board-surface-wrap" data-board-surface-wrap="">
@@ -188,6 +178,16 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           data-board-move-handle="surface" aria-label={'拖动或选中 ' + board.title}
           onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
       </div>
+      {(canGoBack || canInspectBoard) && <div className="board-title-actions">
+        {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+          data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
+        {canInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
+          title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
+      </div>}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} />
     <span className="ui-board-selection" aria-hidden="true" />

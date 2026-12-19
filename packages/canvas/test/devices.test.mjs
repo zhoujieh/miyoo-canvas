@@ -326,12 +326,15 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
     boards: new Map([['s2', { id: 's2', w: 768, h: 1024, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
     history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
   }));
-  assert.match(customBoardHtml, /data-testid="board-global-set-default"/);
   assert.match(customBoardHtml, /data-testid="board-global-scene-scope"/);
-  assert.match(customBoardHtml, /全局画布生效/);
-  assert.match(customBoardHtml, /当前场景画布生效/);
-  assert.doesNotMatch(customBoardHtml, /<input[^>]*data-testid="board-global-set-default"[^>]*\bchecked\b/);
-  assert.doesNotMatch(customBoardHtml, /<input[^>]*data-testid="board-global-scene-scope"[^>]*\bchecked\b/);
+  assert.doesNotMatch(customBoardHtml, /data-testid="board-global-set-default"/);
+  assert.match(customBoardHtml, /设为当前场景默认/);
+  assert.doesNotMatch(customBoardHtml, /全局画布生效/);
+  const customSwitchStart = customBoardHtml.indexOf('data-testid="board-global-scene-scope"');
+  const customSwitchInputStart = customBoardHtml.indexOf('<input', customSwitchStart);
+  const customSwitchInput = customBoardHtml.slice(customSwitchInputStart, customBoardHtml.indexOf('>', customSwitchInputStart) + 1);
+  assert.doesNotMatch(customSwitchInput, /\bchecked=/);
+  assert.doesNotMatch(customSwitchInput, /aria-disabled="true"/);
 
   const ungroupedCustomHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
     id: 's3',
@@ -343,6 +346,6 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
     boards: new Map([['s3', { id: 's3', w: 768, h: 1024, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
     history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
   }));
-  assert.match(ungroupedCustomHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(ungroupedCustomHtml, /data-testid="board-global-set-default"/);
   assert.doesNotMatch(ungroupedCustomHtml, /data-testid="board-global-scene-scope"/);
 });

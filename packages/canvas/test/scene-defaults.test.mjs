@@ -143,7 +143,7 @@ test('#156-1 仅当前场景默认支持原子提交与一步撤销/重做，不
   assert.equal(state.canvas.scenes[0].device, undefined);
 });
 
-test('#156 按需双开关：未偏离有效默认时隐藏，偏离后显示互斥双开关，无场景分组仅显示全局开关', async () => {
+test('#156 仅保留当前场景默认单开关：跟随场景默认时已开启并禁用，偏离后可点击设为当前场景默认，无场景分组隐藏', async () => {
   const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -177,23 +177,35 @@ test('#156 按需双开关：未偏离有效默认时隐藏，偏离后显示互
     history,
   }));
 
+  const sceneSwitchInput = html => {
+    const start = html.indexOf('data-testid="board-global-scene-scope"');
+    if (start < 0) return '';
+    const inputStart = html.indexOf('<input', start);
+    return inputStart < 0 ? '' : html.slice(inputStart, html.indexOf('>', inputStart) + 1);
+  };
+
   const followHtml = render('follow');
   assert.doesNotMatch(followHtml, /data-testid="board-global-set-default"/);
-  assert.doesNotMatch(followHtml, /data-testid="board-global-scene-scope"/);
+  assert.match(followHtml, /data-testid="board-global-scene-scope"/);
+  assert.match(sceneSwitchInput(followHtml), /\bchecked=/);
+  assert.match(sceneSwitchInput(followHtml), /aria-disabled="true"/);
+  assert.match(followHtml, /设为当前场景默认/);
   assert.match(followHtml, /data-testid="board-global-hide-device-notch"/);
 
   const sameAsSceneHtml = render('same-as-scene');
   assert.doesNotMatch(sameAsSceneHtml, /data-testid="board-global-set-default"/);
-  assert.doesNotMatch(sameAsSceneHtml, /data-testid="board-global-scene-scope"/);
+  assert.match(sceneSwitchInput(sameAsSceneHtml), /\bchecked=/);
+  assert.match(sceneSwitchInput(sameAsSceneHtml), /aria-disabled="true"/);
 
   const overrideHtml = render('override');
-  assert.match(overrideHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(overrideHtml, /data-testid="board-global-set-default"/);
   assert.match(overrideHtml, /data-testid="board-global-scene-scope"/);
-  assert.match(overrideHtml, /全局画布生效/);
-  assert.match(overrideHtml, /当前场景画布生效/);
+  assert.doesNotMatch(sceneSwitchInput(overrideHtml), /\bchecked=/);
+  assert.doesNotMatch(sceneSwitchInput(overrideHtml), /aria-disabled="true"/);
+  assert.doesNotMatch(overrideHtml, /全局画布生效/);
 
   const ungroupedHtml = render('ungrouped');
-  assert.match(ungroupedHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(ungroupedHtml, /data-testid="board-global-set-default"/);
   assert.doesNotMatch(ungroupedHtml, /data-testid="board-global-scene-scope"/);
 });
 

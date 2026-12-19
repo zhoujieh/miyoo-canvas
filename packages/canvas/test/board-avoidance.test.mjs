@@ -237,3 +237,34 @@ test('computeLayoutAvoidance 忽略纯缩小改动与无关布局计算', () => 
   const layout = { nodes: { a: { x: 0, y: 0 }, b: { x: 1600, y: 0 } } };
   assert.deepEqual(computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout }), { after: {}, before: {}, movedIds: [] });
 });
+
+test('纯变宽不会把右下角邻居错误向下推乱，全自动排布容器不写入硬编码避让坐标', () => {
+  const boards = [
+    { id: 'a', x: 0, y: 0, w: 390, h: 844 },
+    { id: 'b', x: 550, y: 900, w: 390, h: 844 },
+  ];
+  const res = resolveLocalAvoidance(boards, [{ id: 'a', w: 1440, h: 844 }]);
+  assert.equal(res.positions.b.y, 900, '高度未增加时应保持右下角邻居原有行 Y 坐标');
+  assert.ok(res.positions.b.x >= 1440 + 48, '应向右推开以避免水平重叠');
+
+  const beforeCanvas = {
+    groups: [{ id: 'g1', kind: 'flow' }],
+    scenes: [
+      { id: 'a', parent: 'g1', device: 'tablet' },
+      { id: 'b', parent: 'g1' },
+      { id: 'c', parent: 'g1' },
+    ],
+  };
+  const afterCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', defaults: { device: 'tablet' } }],
+    scenes: [
+      { id: 'a', parent: 'g1' },
+      { id: 'b', parent: 'g1' },
+      { id: 'c', parent: 'g1' },
+    ],
+  };
+  assert.deepEqual(
+    computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout: { schema: 'miyoo/0', nodes: {} } }),
+    { after: {}, before: {}, movedIds: [] },
+  );
+});
