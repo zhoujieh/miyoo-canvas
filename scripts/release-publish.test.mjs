@@ -116,7 +116,6 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
     version: null,
     stage: 'all',
     from: null,
-    withE2e: false,
     push: true,
     dryRun: false,
     json: false,
@@ -127,7 +126,6 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
     '0.10.2',
     '--stage=prepare',
     '--from', 'version/v0.10.2',
-    '--with-e2e',
     '--no-push',
     '--dry-run',
     '--json',
@@ -136,7 +134,6 @@ test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
   assert.equal(parsed.version, '0.10.2');
   assert.equal(parsed.stage, 'prepare');
   assert.equal(parsed.from, 'version/v0.10.2');
-  assert.equal(parsed.withE2e, true);
   assert.equal(parsed.push, false);
   assert.equal(parsed.dryRun, true);
   assert.equal(parsed.json, true);
@@ -207,9 +204,8 @@ test('prepare 阶段：拦截脏源码/缺日志、支持 dry-run、真实提交
     const dryRes = runPrepareStage({ version: '1.0.1', rootDir: env.workDir, dryRun: true });
     assert.equal(dryRes.dryRun, true);
     assert.equal(readJson(path.join(env.workDir, 'package.json')).version, '1.0.0');
-    assert.equal(dryRes.plan.some(s => s.includes('test:e2e:quick')), false);
 
-    // Real prepare with mocked command runner (default skips E2E)
+    // Real prepare with mocked command runner
     const ranCommands = [];
     const prepRes = runPrepareStage({
       version: '1.0.1',
@@ -231,18 +227,15 @@ test('prepare 阶段：拦截脏源码/缺日志、支持 dry-run、真实提交
     );
     assert.ok(formatSummary(prepRes).split('\n').length <= 10);
 
-    // Idempotent second prepare reuses HEAD and --with-e2e includes quick E2E
-    const ranE2eCommands = [];
+    // Idempotent second prepare reuses HEAD
     const rerun = runPrepareStage({
       version: '1.0.1',
       rootDir: env.workDir,
-      withE2e: true,
       push: false,
-      runCommand: (_cwd, cmd, args) => ranE2eCommands.push(`${cmd} ${args.join(' ')}`),
+      runCommand: () => {},
     });
     assert.equal(rerun.committed, false);
     assert.equal(rerun.commitSha, prepRes.commitSha);
-    assert.ok(ranE2eCommands.includes('npm run test:e2e:quick'));
   } finally {
     env.cleanup();
   }

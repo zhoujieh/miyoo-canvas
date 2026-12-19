@@ -2,7 +2,7 @@
 
 > **完整交互演示已迁至独立仓库**：[zhoujieh/miyoo-demo](https://github.com/zhoujieh/miyoo-demo)（基于 `@zhoujieh/miyoo-design` 与本地 HTTP 模拟接口，支持 Cookie 身份差异与错误/空态模拟）。
 
-本目录仅保留轻量化、零依赖、自包含的最小测试夹具，专供主仓 `npm test`（`scripts/demo-project.test.mjs`）与 E2E（`packages/canvas/e2e/demo.mjs`）验证画布分组、设备容器、安全区改写、导航栈、锚点连线与多预览心跳，不再存放重型静态演示页面、图片资产或独立前端构建链。
+本目录仅保留轻量化、零依赖、自包含的最小测试夹具，专供主仓 `npm test`（`scripts/demo-project.test.mjs`）验证画布分组、设备容器、安全区改写、导航栈、锚点连线与多预览心跳，不再存放重型静态演示页面、图片资产或独立前端构建链。
 
 ## 推荐：使用独立演示仓预览
 
@@ -28,5 +28,4 @@ npm run preview -- --project <miyoo-demo目录> [--profile <本机配置目录>]
 ```sh
 node packages/schema/src/cli.mjs examples/demo-shop/canvas
 node --test scripts/demo-project.test.mjs
-npm run test:e2e:only -- demo
 ```

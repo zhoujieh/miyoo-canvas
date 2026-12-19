@@ -4,7 +4,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withBrowser } from '../e2e/cdp.mjs';
+import { withBrowser } from './cdp.mjs';
 
 const canvasRoot = fileURLToPath(new URL('..', import.meta.url));
 const entryFile = fileURLToPath(new URL('./gallery-entry.jsx', import.meta.url));
