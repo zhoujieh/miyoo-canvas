@@ -17,6 +17,7 @@ import {
   readOriginParentMap,
   setSessionOriginParent,
 } from './section-scope-freeze.mjs';
+import { commitLayoutOrRollback } from './dual-write.mjs';
 
 export { clearSessionOriginParents, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
@@ -73,17 +74,6 @@ function checkLayoutBaseline(layoutDiff, nodes, redo) {
     if (!same(nodeRectOf(nodes?.[id]), expectedRect)) return false;
   }
   return true;
-}
-
-async function commitLayout(afterPatch, beforePatch, layoutEtag, patchDocument, message) {
-  if (!Object.keys(afterPatch).length) return { layoutDiff: null, layoutWarning: null };
-  try {
-    const res = await patchDocument('layout', { nodes: afterPatch }, layoutEtag);
-    if (res?.ok) return { layoutDiff: { before: beforePatch, after: afterPatch }, layoutWarning: null };
-    return { layoutDiff: null, layoutWarning: res };
-  } catch {
-    return { layoutDiff: null, layoutWarning: { ok: false, diagnostics: [{ level: 'error', message }] } };
-  }
 }
 
 function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
@@ -185,20 +175,31 @@ export async function executeAddGroup({
     }
     if (!result?.ok) return { ok: false, result };
 
-    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-    const { layoutDiff, layoutWarning } = await commitLayout(
-      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已创建，但保存布局失败。',
-    );
+    const layoutOutcome = await commitLayoutOrRollback({
+      afterPatch: afterNodes,
+      beforePatch: beforeNodes,
+      initialLayoutEtag: data.etags?.layout,
+      getLayoutEtag,
+      rollbackBody: {
+        op: 'dissolveGroup',
+        id: persistedGroup.id,
+        ...(beforeSceneParents.length ? { sceneParents: beforeSceneParents } : {}),
+      },
+      canvasEtag: result.etag ?? null,
+      patchDocument,
+      failureMessage: '保存分组布局失败',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
     return {
       ok: true,
       result,
-      layoutWarning,
+      layoutWarning: null,
       entry: {
         kind: 'addGroup',
         group: structuredClone(persistedGroup),
         sceneIds: uniqueSceneIds,
         beforeSceneParents,
-        layout: layoutDiff,
+        layout: layoutOutcome.layoutDiff,
         order,
       },
     };
@@ -299,14 +300,29 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     }
     if (!result?.ok) return { ok: false, result };
 
-    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-    const { layoutDiff, layoutWarning } = await commitLayout(
-      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已删除，但清理布局失败。',
-    );
+    const layoutOutcome = await commitLayoutOrRollback({
+      afterPatch: afterNodes,
+      beforePatch: beforeNodes,
+      initialLayoutEtag: data.etags?.layout,
+      getLayoutEtag,
+      rollbackBody: {
+        op: 'restoreGroup',
+        group: { index: groupIndex, item: groupItem },
+        ...(pages.length ? { pages } : {}),
+        ...(scenes.length ? { scenes } : {}),
+        ...(links.length ? { links } : {}),
+        ...(variants.length ? { variants } : {}),
+      },
+      canvasEtag: result.etag ?? null,
+      patchDocument,
+      failureMessage: '清理分组布局失败',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
+    clearSessionOriginParents(id);
     return {
       ok: true,
       result,
-      layoutWarning,
+      layoutWarning: null,
       entry: {
         kind: 'deleteGroup',
         group: { index: groupIndex, item: groupItem },
@@ -314,7 +330,7 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
         scenes,
         links,
         variants,
-        layout: layoutDiff,
+        layout: layoutOutcome.layoutDiff,
         order,
       },
     };
@@ -416,22 +432,35 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     }
     if (!result?.ok) return { ok: false, result };
 
-    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-    const { layoutDiff, layoutWarning } = await commitLayout(
-      afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已解散，但同步画板坐标失败。',
-    );
+    const layoutOutcome = await commitLayoutOrRollback({
+      afterPatch: afterNodes,
+      beforePatch: beforeNodes,
+      initialLayoutEtag: data.etags?.layout,
+      getLayoutEtag,
+      rollbackBody: {
+        op: 'addGroup',
+        group: groupItem,
+        index: groupIndex,
+        ...(sceneIds.length ? { sceneIds } : {}),
+        ...(pageIds.length ? { pageIds } : {}),
+      },
+      canvasEtag: result.etag ?? null,
+      patchDocument,
+      failureMessage: '同步解散画板坐标失败',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
     clearSessionOriginParents(id);
     return {
       ok: true,
       result,
-      layoutWarning,
+      layoutWarning: null,
       entry: {
         kind: 'dissolveGroup',
         group: { index: groupIndex, item: groupItem },
         sceneIds,
         pageIds,
         ...(restoreSceneParents.length ? { afterSceneParents: restoreSceneParents } : {}),
-        layout: layoutDiff,
+        layout: layoutOutcome.layoutDiff,
         order,
       },
     };
@@ -575,10 +604,17 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     }
     if (!result?.ok) return { ok: false, result };
 
-    const layoutEtag = getLayoutEtag?.() ?? data.etags?.layout;
-    const { layoutDiff, layoutWarning } = await commitLayout(
-      afterNodes, beforeNodes, layoutEtag, patchDocument, '画板分组已更新，但同步坐标失败。',
-    );
+    const layoutOutcome = await commitLayoutOrRollback({
+      afterPatch: afterNodes,
+      beforePatch: beforeNodes,
+      initialLayoutEtag: data.etags?.layout,
+      getLayoutEtag,
+      rollbackBody: { op: 'reparentScenes', items: beforeItems },
+      canvasEtag: result.etag ?? null,
+      patchDocument,
+      failureMessage: '同步画板分组坐标失败',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
     for (const op of pendingOriginOps) {
       if (op.kind === 'set') setSessionOriginParent(op.groupId, op.sceneId, op.pageId);
       else deleteSessionOriginParent(op.groupId, op.sceneId);
@@ -586,12 +622,12 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     return {
       ok: true,
       result,
-      layoutWarning,
+      layoutWarning: null,
       entry: {
         kind: 'reparentScenes',
         beforeItems,
         afterItems,
-        layout: layoutDiff,
+        layout: layoutOutcome.layoutDiff,
         order,
       },
     };
@@ -611,29 +647,23 @@ export function planSectionRestore(entry, data, redo = false) {
   if (entry.kind === 'addGroup') {
     const id = entry.group?.id;
     if (!id) return { ok: false, reason: 'missing' };
+    const redoBody = {
+      op: 'addGroup',
+      group: entry.group,
+      ...(entry.sceneIds?.length ? { sceneIds: entry.sceneIds } : {}),
+    };
+    const undoBody = {
+      op: 'dissolveGroup',
+      id,
+      ...(entry.beforeSceneParents?.length ? { sceneParents: entry.beforeSceneParents } : {}),
+    };
     if (redo) {
       if (groupIds.has(id)) return { ok: false, reason: 'stale' };
-      return {
-        ok: true,
-        canvasBody: {
-          op: 'addGroup',
-          group: entry.group,
-          ...(entry.sceneIds?.length ? { sceneIds: entry.sceneIds } : {}),
-        },
-        layoutNodes,
-      };
+      return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
     }
     const existing = groups.find(item => item?.id === id);
     if (!existing || !same(existing, entry.group)) return { ok: false, reason: 'stale' };
-    return {
-      ok: true,
-      canvasBody: {
-        op: 'dissolveGroup',
-        id,
-        ...(entry.beforeSceneParents?.length ? { sceneParents: entry.beforeSceneParents } : {}),
-      },
-      layoutNodes,
-    };
+    return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
   }
 
   if (entry.kind === 'updateGroup') {
@@ -652,55 +682,47 @@ export function planSectionRestore(entry, data, redo = false) {
   if (entry.kind === 'deleteGroup') {
     const id = entry.group?.item?.id;
     if (!id) return { ok: false, reason: 'missing' };
+    const redoBody = { op: 'deleteGroup', id };
+    const undoBody = {
+      op: 'restoreGroup',
+      group: entry.group,
+      ...(entry.pages?.length ? { pages: entry.pages } : {}),
+      ...(entry.scenes?.length ? { scenes: entry.scenes } : {}),
+      ...(entry.links?.length ? { links: entry.links } : {}),
+      ...(entry.variants?.length ? { variants: entry.variants } : {}),
+    };
     if (redo) {
       const current = groups.find(item => item?.id === id);
       if (!current || !same(current, entry.group.item)) return { ok: false, reason: 'stale' };
-      return { ok: true, canvasBody: { op: 'deleteGroup', id }, layoutNodes };
+      return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
     }
     if (groupIds.has(id)) return { ok: false, reason: 'stale' };
     const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
     if ((entry.scenes ?? []).some(saved => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
-    return {
-      ok: true,
-      canvasBody: {
-        op: 'restoreGroup',
-        group: entry.group,
-        ...(entry.pages?.length ? { pages: entry.pages } : {}),
-        ...(entry.scenes?.length ? { scenes: entry.scenes } : {}),
-        ...(entry.links?.length ? { links: entry.links } : {}),
-        ...(entry.variants?.length ? { variants: entry.variants } : {}),
-      },
-      layoutNodes,
-    };
+    return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
   }
 
   if (entry.kind === 'dissolveGroup') {
     const id = entry.group?.item?.id;
     if (!id) return { ok: false, reason: 'missing' };
+    const redoBody = {
+      op: 'dissolveGroup',
+      id,
+      ...(entry.afterSceneParents?.length ? { sceneParents: entry.afterSceneParents } : {}),
+    };
+    const undoBody = {
+      op: 'addGroup',
+      group: entry.group.item,
+      index: entry.group.index,
+      ...(entry.sceneIds?.length ? { sceneIds: entry.sceneIds } : {}),
+      ...(entry.pageIds?.length ? { pageIds: entry.pageIds } : {}),
+    };
     if (redo) {
       if (!groupIds.has(id)) return { ok: false, reason: 'stale' };
-      return {
-        ok: true,
-        canvasBody: {
-          op: 'dissolveGroup',
-          id,
-          ...(entry.afterSceneParents?.length ? { sceneParents: entry.afterSceneParents } : {}),
-        },
-        layoutNodes,
-      };
+      return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
     }
     if (groupIds.has(id)) return { ok: false, reason: 'stale' };
-    return {
-      ok: true,
-      canvasBody: {
-        op: 'addGroup',
-        group: entry.group.item,
-        index: entry.group.index,
-        ...(entry.sceneIds?.length ? { sceneIds: entry.sceneIds } : {}),
-        ...(entry.pageIds?.length ? { pageIds: entry.pageIds } : {}),
-      },
-      layoutNodes,
-    };
+    return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
   }
 
   if (entry.kind === 'reparentScenes') {
@@ -712,9 +734,12 @@ export function planSectionRestore(entry, data, redo = false) {
         return { ok: false, reason: 'stale' };
       }
     }
+    const redoBody = { op: 'reparentScenes', items: entry.afterItems };
+    const undoBody = { op: 'reparentScenes', items: entry.beforeItems };
     return {
       ok: true,
-      canvasBody: { op: 'reparentScenes', items: redo ? entry.afterItems : entry.beforeItems },
+      canvasBody: redo ? redoBody : undoBody,
+      rollbackCanvasBody: redo ? undoBody : redoBody,
       layoutNodes,
     };
   }

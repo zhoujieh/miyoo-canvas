@@ -649,9 +649,9 @@ test('双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新
   assert.equal(flushCount, 3);
   assert.deepEqual(renderedWorldHistory.at(-1), { x: 1320, y: 444, parent: 'sec-b' });
 
-  // 4) 第二步 layout 写入失败兜底：计数器可靠归零并仍触发 flush 同步磁盘状态
+  // 4) 第二步 layout 写入失败兜底：自动回滚第一步 canvas 改动，计数器可靠归零并仍触发 flush 同步磁盘状态
   failNextLayout = true;
-  const partialRes = await executeAddGroup({
+  const rollbackRes = await executeAddGroup({
     data: rendered,
     patchDocument: atomicPatchDocument,
     group: { id: 'sec-c', title: '分组 C', kind: 'section', nav: false },
@@ -660,8 +660,11 @@ test('双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新
     getLayoutEtag: () => rendered.etags.layout,
     order: 3,
   });
-  assert.equal(partialRes.ok, true);
-  assert.ok(partialRes.layoutWarning, '第二步失败应返回 layoutWarning');
+  assert.equal(rollbackRes.ok, false, '第二步失败应返回 ok: false');
+  assert.equal(rollbackRes.rolledBack, true, '第二步失败应自动回滚第一步 canvas 改动');
+  assert.match(rollbackRes.result.diagnostics[0].message, /已自动回滚/);
+  assert.equal(harness.state.data.canvas.groups.some(g => g.id === 'sec-c'), false, '新建的 sec-c 应已被回滚删除');
+  assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b1').parent, 'sec-b', 'b1 归属应回滚回 sec-b');
   assert.equal(controller.getDepth(), 0, '失败路径计数器也必须归零');
   assert.equal(controller.isDeferred(), false);
   assert.equal(flushCount, 4, '失败路径仍执行一次兜底刷新保持与磁盘一致');
@@ -895,4 +898,163 @@ test('解散分组回到原归属（✅6 / R13）：挂在 page 下的画板成�
   assert.equal(fallbackDissolve.ok, true);
   assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'p2').parent, 'sc-main');
   assert.deepEqual(worldOf('p2'), p2Before);
+});
+
+test('两步写盘失败兜底（✅7）：layout 409 自动拉取最新 etag 重试，重试失败/断网回滚全部 4 条分组路径与撤销路径', async () => {
+  const baseCanvas = {
+    schema: 'miyoo/0',
+    defaults: { device: { w: 200, h: 300 } },
+    groups: [
+      { id: 'sec-1', title: '分组 1', kind: 'section', nav: false },
+      { id: 'sec-2', title: '分组 2', kind: 'section', nav: false },
+    ],
+    scenes: [
+      { id: 'b1', parent: 'sec-1', source: { kind: 'placeholder' } },
+      { id: 'b2', source: { kind: 'placeholder' } },
+    ],
+  };
+  const baseLayout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'sec-1': { x: 0, y: 0, w: 400, h: 500 },
+      'sec-2': { x: 600, y: 0, w: 400, h: 500 },
+      b1: { x: 100, y: 144 },
+      b2: { x: 1200, y: 0 },
+    },
+  };
+
+  // 1) 409 冲突自动拉取最新 layout etag 重试成功
+  {
+    const harness = createHarness(baseCanvas, baseLayout);
+    // 模拟服务端 layout etag 已被并发更新为 l-server-new，而客户端闭包还持有 l1
+    let serverLayoutEtag = 'l-server-new';
+    const seenLayoutEtags = [];
+    const flakyPatch = async (name, body, etag) => {
+      if (name === 'layout') {
+        seenLayoutEtags.push(etag);
+        if (etag !== serverLayoutEtag) {
+          return { ok: false, status: 409, code: 'ETAG_CONFLICT', etag: serverLayoutEtag };
+        }
+        const res = await harness.patchDocument(name, body, etag);
+        serverLayoutEtag = res.etag;
+        return res;
+      }
+      return harness.patchDocument(name, body, etag);
+    };
+    const addRes = await executeAddGroup({
+      data: harness.state.data,
+      patchDocument: flakyPatch,
+      group: { id: 'sec-retry', title: '重试成功', kind: 'section', nav: false },
+      frame: { x: 1100, y: -144, w: 400, h: 544 },
+      sceneIds: ['b2'],
+      getLayoutEtag: () => 'l1',
+      order: 300,
+    });
+    assert.equal(addRes.ok, true);
+    assert.deepEqual(seenLayoutEtags, ['l1', 'l-server-new'], '遇到 409 应自动用最新 layout etag 重试并成功');
+    assert.equal(harness.state.data.canvas.groups.some(g => g.id === 'sec-retry'), true);
+    assert.equal(harness.state.data.layout.nodes['sec-retry'].x, 1100);
+  }
+
+  // 2) 409 持续冲突（超过最大重试上限）自动回滚 deleteGroup / dissolveGroup / reparentScenes
+  for (const scenario of ['deleteGroup', 'dissolveGroup', 'reparentScenes']) {
+    const harness = createHarness(baseCanvas, baseLayout);
+    const snapshotCanvas = structuredClone(harness.state.data.canvas);
+    let conflictSeq = 0;
+    let layoutAttempts = 0;
+    const always409LayoutPatch = async (name, body, etag) => {
+      if (name === 'layout') {
+        layoutAttempts += 1;
+        return { ok: false, status: 409, code: 'ETAG_CONFLICT', etag: `l-conflict-${++conflictSeq}` };
+      }
+      return harness.patchDocument(name, body, etag);
+    };
+    always409LayoutPatch.fetchLatestEtag = async docName => (
+      docName === 'canvas' ? harness.state.data.etags.canvas : `l-fetch-${++conflictSeq}`
+    );
+
+    let outcome;
+    if (scenario === 'deleteGroup') {
+      outcome = await executeDeleteGroup({
+        data: harness.state.data,
+        patchDocument: always409LayoutPatch,
+        id: 'sec-1',
+        getLayoutEtag: () => harness.state.data.etags.layout,
+        order: 301,
+      });
+    } else if (scenario === 'dissolveGroup') {
+      outcome = await executeDissolveGroup({
+        data: harness.state.data,
+        patchDocument: always409LayoutPatch,
+        id: 'sec-1',
+        getLayoutEtag: () => harness.state.data.etags.layout,
+        order: 302,
+      });
+    } else {
+      outcome = await executeReparentScenes({
+        data: harness.state.data,
+        patchDocument: always409LayoutPatch,
+        moves: [{ id: 'b1', parent: 'sec-2', world: { x: 700, y: 144 } }],
+        getLayoutEtag: () => harness.state.data.etags.layout,
+        order: 303,
+      });
+    }
+    assert.equal(outcome.ok, false, `${scenario} 持续 409 必须失败`);
+    assert.equal(outcome.rolledBack, true, `${scenario} 必须自动回滚第一步 canvas`);
+    assert.equal(layoutAttempts, 3, `${scenario} 应在首次尝试 + 最多 2 次重试后停止，避免死循环`);
+    assert.deepEqual(harness.state.data.canvas, snapshotCanvas, `${scenario} 回滚后 canvas.json 应与操作前完全一致`);
+  }
+
+  // 3) property-history executePropertyRestore 写 layout 改用最新 getLayoutEtag，且 409 重试失败时回滚第一步 canvas
+  {
+    const harness = createHarness(baseCanvas, baseLayout);
+    const dissolveRes = await executeDissolveGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      id: 'sec-1',
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 310,
+    });
+    assert.equal(dissolveRes.ok, true);
+
+    // 构造带旧闭包 data.etags.layout 的快照，但 getLayoutEtag 返回最新 etag
+    const staleClosureData = structuredClone(harness.state.data);
+    staleClosureData.etags.layout = 'l-stale-closure';
+    const liveLayoutEtag = harness.state.data.etags.layout;
+    const usedEtags = [];
+    const strictEtagPatch = async (name, body, etag) => {
+      if (name === 'layout') {
+        usedEtags.push(etag);
+        if (etag !== liveLayoutEtag) return { ok: false, status: 409, code: 'ETAG_CONFLICT' };
+      }
+      return harness.patchDocument(name, body, etag);
+    };
+    const undoRes = await executePropertyRestore({
+      entry: dissolveRes.entry,
+      data: staleClosureData,
+      patchDocument: strictEtagPatch,
+      redo: false,
+      getLayoutEtag: () => liveLayoutEtag,
+    });
+    assert.equal(undoRes.ok, true);
+    assert.deepEqual(usedEtags, [liveLayoutEtag], 'executePropertyRestore 必须直接读取最新 getLayoutEtag 而非旧闭包');
+    assert.equal(harness.state.data.canvas.groups.some(g => g.id === 'sec-1'), true);
+
+    // 重做撤销路径：layout 断网抛错时自动回滚第一步 canvas 改动
+    const canvasBeforeRedo = structuredClone(harness.state.data.canvas);
+    const brokenLayoutPatch = async (name, body, etag) => {
+      if (name === 'layout') throw new Error('network down');
+      return harness.patchDocument(name, body, etag);
+    };
+    const redoFailed = await executePropertyRestore({
+      entry: dissolveRes.entry,
+      data: harness.state.data,
+      patchDocument: brokenLayoutPatch,
+      redo: true,
+      getLayoutEtag: () => harness.state.data.etags.layout,
+    });
+    assert.equal(redoFailed.ok, false);
+    assert.equal(redoFailed.rolledBack, true);
+    assert.deepEqual(harness.state.data.canvas, canvasBeforeRedo, '撤销/重做第二步 layout 断网时必须回滚第一步 canvas');
+  }
 });
