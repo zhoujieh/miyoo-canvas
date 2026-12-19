@@ -368,13 +368,21 @@ test('clipboard-helper 写入系统剪贴板并处理空输入与命令回退', 
   assert.match(failRes.error, /pbcopy failed/);
 });
 
-test('panel.tsx 包含「连接 AI 到画板」卡片、精确提示词文案及复制反馈，且 main.mjs 注册 copyText', async () => {
+test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词、与 README 一致及复制反馈，且 main.mjs 注册 copyText', async () => {
   const panelSource = await readFile(path.join(pkgRoot, 'panels', 'panel.tsx'), 'utf8');
+  const readmeSource = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const mainSource = await readFile(path.join(pkgRoot, 'src', 'main.mjs'), 'utf8');
 
-  const expectedPrompt =
+  const expectedConnectPrompt =
     '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
-  assert.ok(panelSource.includes(expectedPrompt), 'panel.tsx 应包含精确的精简提示词文案');
+  const expectedInstallPrompt =
+    '请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
+
+  assert.ok(panelSource.includes(expectedConnectPrompt), 'panel.tsx 应包含连接画布提示词');
+  assert.ok(panelSource.includes(expectedInstallPrompt), 'panel.tsx 应包含通用安装插件提示词');
+  assert.ok(readmeSource.includes(expectedInstallPrompt), 'README.md 应包含与 panel.tsx 完全一致的通用安装插件提示词');
+  assert.ok(panelSource.includes('连接画布'), 'panel.tsx 应包含「连接画布」场景');
+  assert.ok(panelSource.includes('安装插件'), 'panel.tsx 应包含「安装插件」场景');
   assert.ok(panelSource.includes('已复制'), 'panel.tsx 应包含「已复制」反馈状态');
   assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.copyText['"]/);
 

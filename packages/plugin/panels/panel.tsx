@@ -95,10 +95,13 @@ const loadingAtom = atom<boolean>(true);
 const busyAtom = atom<boolean>(false);
 const errorAtom = atom<string | null>(null);
 const localReceiptAtom = atom<UpdateReceipt | null>(null);
-const copiedAtom = atom<boolean>(false);
+const copiedPromptAtom = atom<'connect' | 'install' | null>(null);
 
 export const CONNECT_AI_PROMPT =
   '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
+
+export const INSTALL_PLUGIN_PROMPT =
+  '请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
 
 let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -178,15 +181,15 @@ async function copyPromptToClipboard(text: string) {
   }
 }
 
-async function handleCopyPrompt() {
+async function handleCopyPrompt(target: 'connect' | 'install', text: string) {
   set(errorAtom, null);
   try {
-    await copyPromptToClipboard(CONNECT_AI_PROMPT);
-    set(copiedAtom, true);
+    await copyPromptToClipboard(text);
+    set(copiedPromptAtom, target);
     clearCopiedTimer();
     copiedResetTimer = setTimeout(() => {
       copiedResetTimer = null;
-      set(copiedAtom, false);
+      set(copiedPromptAtom, null);
     }, 2000);
   } catch (err) {
     set(errorAtom, err instanceof Error ? err.message : String(err));
@@ -235,7 +238,7 @@ export default function MiyooStatusPanel() {
   const busy = read(busyAtom);
   const actionError = read(errorAtom);
   const localReceipt = read(localReceiptAtom);
-  const copied = read(copiedAtom);
+  const copiedPrompt = read(copiedPromptAtom);
 
   if (loading && !state) {
     return (
@@ -459,28 +462,56 @@ export default function MiyooStatusPanel() {
       </Card>
 
       <Card title="连接 AI 到画板">
-        <Stack gap="xs">
-          <Text size="xs" muted>复制下方提示词，新开会话发给 AI：</Text>
-          <Box direction="row" gap="xs" align="center">
-            <Box grow minWidth={0}>
-              <Input
-                label="连接 AI 提示词"
-                labelHidden
-                value={CONNECT_AI_PROMPT}
-              />
+        <Stack gap="sm">
+          <Stack gap="xs">
+            <Text size="xs" weight="semibold">连接画布</Text>
+            <Text size="xs" muted>已安装后，新开会话发给 AI 连接当前项目：</Text>
+            <Box direction="row" gap="xs" align="center">
+              <Box grow minWidth={0}>
+                <Input
+                  label="连接画布提示词"
+                  labelHidden
+                  value={CONNECT_AI_PROMPT}
+                />
+              </Box>
+              <Box shrink={false}>
+                <Button
+                  variant={copiedPrompt === 'connect' ? 'solid' : 'outline'}
+                  tone={copiedPrompt === 'connect' ? 'success' : 'neutral'}
+                  size="sm"
+                  icon={copiedPrompt === 'connect' ? 'check' : 'copy'}
+                  onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
+                >
+                  {copiedPrompt === 'connect' ? '已复制' : '复制'}
+                </Button>
+              </Box>
             </Box>
-            <Box shrink={false}>
-              <Button
-                variant={copied ? 'solid' : 'outline'}
-                tone={copied ? 'success' : 'neutral'}
-                size="sm"
-                icon={copied ? 'check' : 'copy'}
-                onPress={() => void handleCopyPrompt()}
-              >
-                {copied ? '已复制' : '复制'}
-              </Button>
+          </Stack>
+          <Separator />
+          <Stack gap="xs">
+            <Text size="xs" weight="semibold">安装插件</Text>
+            <Text size="xs" muted>分享给同事或新环境，发给任意 Orca Agent 安装：</Text>
+            <Box direction="row" gap="xs" align="center">
+              <Box grow minWidth={0}>
+                <Input
+                  label="安装插件提示词"
+                  labelHidden
+                  value={INSTALL_PLUGIN_PROMPT}
+                />
+              </Box>
+              <Box shrink={false}>
+                <Button
+                  variant={copiedPrompt === 'install' ? 'solid' : 'outline'}
+                  tone={copiedPrompt === 'install' ? 'success' : 'neutral'}
+                  size="sm"
+                  icon={copiedPrompt === 'install' ? 'check' : 'copy'}
+                  onPress={() => void handleCopyPrompt('install', INSTALL_PLUGIN_PROMPT)}
+                >
+                  {copiedPrompt === 'install' ? '已复制' : '复制'}
+                </Button>
+              </Box>
             </Box>
-          </Box>
+          </Stack>
         </Stack>
       </Card>
 
