@@ -120,14 +120,14 @@ export function sanitizeString(value, pointer = 'body', redacted = []) {
   }
 
   // Inline Cookie / Set-Cookie / Authorization / Session headers in text
-  const headerLineRe = /(\b(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session|x-session-id|x-session-key|x-sid|api-key)\s*[:=]\s*)([^\r\n;]+)/gi;
+  const headerLineRe = /(\b(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session|x-session-id|x-session-key|x-sid|api-key)\s*[:=]\s*)([^\r\n]+)/gi;
   if (headerLineRe.test(next)) {
     next = next.replace(headerLineRe, (_, prefix) => `${prefix}${REDACTED_PLACEHOLDER}`);
     changed = true;
   }
 
   // Inline session / cookie / pwd key=value pairs in text
-  const inlineKvRe = /(\b(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd|(?:^|[\s;])(?:session|sid|pwd))\s*=\s*)([^\r\n;\s&,"']+)/gi;
+  const inlineKvRe = /((?:\b(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd)|(?:^|[\s;])(?:session|sid|pwd))\s*=\s*)([^\r\n;\s&,"']+)/gi;
   if (inlineKvRe.test(next)) {
     next = next.replace(inlineKvRe, (_, prefix) => `${prefix}${REDACTED_PLACEHOLDER}`);
     changed = true;

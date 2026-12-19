@@ -182,10 +182,17 @@ async function resolveSafeLocalProfileFile({ projectDir, profileDir, projectId, 
   return { profileDir: finalDirReal, profileFile: file, exists: Boolean(fileStat) };
 }
 
-async function readLocalProfileOptional(profileDir) {
-  if (!profileDir) return null;
+async function readLocalProfileOptional(projectDir, profileDir) {
+  if (!projectDir || !profileDir) return null;
   try {
-    return (await read(path.join(profileDir, 'profile.json'))).data;
+    const { projectReal, descReal, profileDir: safeDir, existed } = await resolveSafeLocalProfileDir(projectDir, profileDir);
+    if (!existed) return null;
+    const file = path.join(safeDir, 'profile.json');
+    const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
+    const fileReal = await realpath(file);
+    if (within(projectReal, fileReal) || within(descReal, fileReal)) return null;
+    return (await read(file)).data;
   } catch {
     return null;
   }
@@ -256,7 +263,7 @@ export async function handleScenariosRequest(request, {
     if (subpath === '/api/identities') {
       if (request.method === 'GET') {
         const data = await load();
-        const profile = await readLocalProfileOptional(profileDir);
+        const profile = await readLocalProfileOptional(meta.projectDir ?? path.dirname(descDir), profileDir);
         const identities = summarizeIdentities(data.canvas?.identities ?? [], profile?.identities ?? {});
         return { status: 200, body: { ok: true, identities } };
       }
@@ -294,7 +301,7 @@ export async function handleScenariosRequest(request, {
           if (errs.length) throw Object.assign(new Error(errs[0].message), { status: 422, diagnostics: errs });
         }, { expectedEtag: current.etag });
         onMutated?.();
-        const profile = await readLocalProfileOptional(profileDir);
+        const profile = await readLocalProfileOptional(meta.projectDir ?? path.dirname(descDir), profileDir);
         const updatedCanvas = (await read(canvasFile)).data;
         return {
           status: 200,
@@ -481,7 +488,7 @@ export async function handleScenariosRequest(request, {
           if (board?.source?.kind === 'url' && board.source.service) serviceId = board.source.service;
           if (!identityId && board?.data?.identity) identityId = board.data.identity;
         }
-        const profile = await readLocalProfileOptional(profileDir);
+        const profile = await readLocalProfileOptional(meta.projectDir ?? path.dirname(descDir), profileDir);
         const service = (profile?.services ?? []).find(item => item.id === serviceId);
         if (!service?.origin) {
           return { status: 404, body: { ok: false, message: '未找到近期代理流量，且缺少已登记的服务 serviceId 供主动录制' } };

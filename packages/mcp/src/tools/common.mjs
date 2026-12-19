@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
 import { localRequest, readRecentProjects, samePath } from '../../../server/src/control.mjs';
-import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
+import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -225,9 +225,20 @@ export function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
 }
 
 export async function readOptionalProfile(projectRoot, profile, miyooHomeDir) {
-  const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
+  const rawProfileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
-    return { profileDir, profile: (await read(path.join(profileDir, 'profile.json'))).data };
+    const { projectReal, descReal, profileDir, existed } = await resolveSafeLocalProfileDir(projectRoot, rawProfileDir);
+    if (!existed) return { profileDir: null, profile: undefined };
+    const file = path.join(profileDir, 'profile.json');
+    const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      return { profileDir: null, profile: undefined };
+    }
+    const fileReal = await realpath(file);
+    if (within(projectReal, fileReal) || within(descReal, fileReal)) {
+      return { profileDir: null, profile: undefined };
+    }
+    return { profileDir, profile: (await read(file)).data };
   } catch {
     return { profileDir: null, profile: undefined };
   }

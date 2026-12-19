@@ -140,6 +140,25 @@ test('miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', a
   assert.equal(listed.identities.length, 1);
   assert.doesNotMatch(JSON.stringify(listed), /local-vip-cookie-999/);
 
+  // 读路径同样拦截指向仓库内的 profile.json 文件级符号链接
+  const symlinkHost = path.join(path.dirname(profileDir), 'symlink-read-host');
+  await mkdir(symlinkHost, { recursive: true });
+  const repoProfile = path.join(projectDir, 'hidden-profile.json');
+  await writeFile(repoProfile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    identities: { vip: { cookies: { sid: 'repo-read-symlink-secret' } } },
+  }));
+  await symlink(repoProfile, path.join(symlinkHost, 'profile.json'));
+  const symlinkReadCall = createCanvasTools({
+    project: projectDir,
+    profile: symlinkHost,
+    server: 'http://miyoo.localhost:49991',
+    miyooHomeDir: path.dirname(profileDir),
+  });
+  const symlinkListed = await symlinkReadCall('miyoo_manage_identity', { action: 'list' });
+  assert.equal(symlinkListed.identities[0].configured, false);
+  assert.doesNotMatch(JSON.stringify(symlinkListed), /repo-read-symlink-secret/);
+
   await call('miyoo_manage_identity', { action: 'clear_credentials', identityId: 'vip' });
   const afterClear = await call('miyoo_manage_identity', { action: 'list' });
   assert.equal(afterClear.identities[0].configured, false);

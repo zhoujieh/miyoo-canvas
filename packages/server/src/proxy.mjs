@@ -690,7 +690,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           if (request.method !== 'HEAD' && status !== 204 && status !== 304) {
             tapTrafficResponse(result, {
               traffic: boardContext.traffic,
-              boardId: boardContext.boardId || null,
+              boardId: boardContext.trafficBoardId || boardContext.boardId || null,
               serviceId: service.id,
               method: request.method,
               url: upstreamPath,

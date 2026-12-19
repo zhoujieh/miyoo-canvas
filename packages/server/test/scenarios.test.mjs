@@ -544,6 +544,47 @@ test('P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿越与 /tmp
     loaded.diagnostics.some(item => item.code === 'PROFILE_IN_REPO' && item.level === 'error'),
     `预期拦截仓库内 profileDir，实际诊断：${JSON.stringify(loaded.diagnostics)}`,
   );
+
+  // 6) project.mjs loadProject 拦截 profile.json / overrides.json 文件级符号链接（指向仓内）
+  const safeSymlinkHost = path.join(outsideDir, 'symlink-file-host');
+  await mkdir(safeSymlinkHost, { recursive: true });
+  const repoSecretProfile = path.join(projectDir, 'hidden-profile.json');
+  const repoSecretOverrides = path.join(projectDir, 'hidden-overrides.json');
+  await writeFile(repoSecretProfile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectIdFor(projectDir),
+    services: [],
+    identities: { leaked: { cookies: { sid: 'repo-symlink-secret' } } },
+  }));
+  await writeFile(repoSecretOverrides, JSON.stringify({ schema: SCHEMA_VERSION }));
+  await symlink(repoSecretProfile, path.join(safeSymlinkHost, 'profile.json'));
+  await symlink(repoSecretOverrides, path.join(safeSymlinkHost, 'overrides.json'));
+  const loadedSymlinkFiles = await loadProject(projectDir, safeSymlinkHost);
+  assert.ok(
+    loadedSymlinkFiles.diagnostics.some(item => item.code === 'PROFILE_IN_REPO' && item.level === 'error' && item.path === '/profile.json'),
+    `预期拦截符号链接 profile.json，实际诊断：${JSON.stringify(loadedSymlinkFiles.diagnostics)}`,
+  );
+  assert.ok(
+    loadedSymlinkFiles.diagnostics.some(item => item.code === 'PROFILE_IN_REPO' && item.level === 'error' && item.path === '/overrides.json'),
+    `预期拦截符号链接 overrides.json，实际诊断：${JSON.stringify(loadedSymlinkFiles.diagnostics)}`,
+  );
+
+  // 7) scenarios-api.mjs GET /api/identities 与 POST /api/mocks/record 读路径拦截文件级符号链接
+  const { handleScenariosRequest } = await import('../src/scenarios-api.mjs');
+  const apiGet = await handleScenariosRequest(
+    { method: 'GET', headers: { host: '127.0.0.1:47631', 'sec-fetch-site': 'same-origin' } },
+    {
+      subpath: '/api/identities',
+      origin: 'http://127.0.0.1:47631',
+      meta: { projectId: projectIdFor(projectDir), projectDir, slug: 'shop' },
+      descDir: path.join(projectDir, 'canvas'),
+      profileDir: safeSymlinkHost,
+      load: async () => ({ canvas: { schema: SCHEMA_VERSION, identities: [{ id: 'leaked', name: 'Leaked' }] } }),
+    },
+  );
+  assert.equal(apiGet.status, 200);
+  assert.equal(apiGet.body.identities[0].configured, false);
+  assert.doesNotMatch(JSON.stringify(apiGet.body), /repo-symlink-secret/);
 });
 
 test('P0-2: canvas/mocks 响应体与 patch 凭据拦截为 CREDENTIAL_IN_REPO，不误杀 Basic account 与已脱敏占位', async t => {
@@ -630,6 +671,11 @@ test('P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / conn
       phpsessid: 'raw-phpsessid',
       url: 'https://example.com/app?connect.sid=q-csid&loginPwd=q-pwd&phpsessid=q-php&sessionKey=q-skey&tab=home',
       rawNote: 'JSESSIONID=inline-j; connect.sid=inline-c; Basic YWRtaW46c2VjcmV0; Basic account',
+      headerSampleA: 'Cookie: a=1; sid=secret-cookie-tail',
+      headerSampleB: 'Set-Cookie: sid=secret-set-cookie; Path=/; HttpOnly',
+      inlineSemicolon: 'a=1; sid=inline-sid-secret; session=inline-session-secret; pwd=inline-pwd-secret',
+      noteA: 'session=leading-session-secret',
+      noteB: 'pwd=leading-pwd-secret',
     },
   });
 
@@ -652,11 +698,18 @@ test('P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / conn
     'raw-session-val', 'raw-session-key-val', 'raw-jsessionid-val', 'raw-connect-sid-val',
     'raw-login-pwd', 'raw-pwd', 'raw-sid', 'raw-phpsessid',
     'q-csid', 'q-pwd', 'q-php', 'q-skey', 'inline-j', 'inline-c', 'YWRtaW46c2VjcmV0',
+    'secret-cookie-tail', 'secret-set-cookie', 'inline-sid-secret', 'inline-session-secret',
+    'inline-pwd-secret', 'leading-session-secret', 'leading-pwd-secret',
   ]) {
     assert.ok(!serialized.includes(secret), `脱敏结果不得残留：${secret}`);
   }
   assert.match(cleaned.body.url, /tab=home/);
   assert.match(cleaned.body.rawNote, /Basic account/);
+  assert.equal(cleaned.body.headerSampleA, 'Cookie: [REDACTED]');
+  assert.equal(cleaned.body.headerSampleB, 'Set-Cookie: [REDACTED]');
+  assert.equal(cleaned.body.inlineSemicolon, 'a=1; sid=[REDACTED]; session=[REDACTED]; pwd=[REDACTED]');
+  assert.equal(cleaned.body.noteA, 'session=[REDACTED]');
+  assert.equal(cleaned.body.noteB, 'pwd=[REDACTED]');
 });
 
 test('S1: 同板切换身份剥离旧 Authorization/跨身份头并下发子域存储清理头与 Host-only 过期 Cookie', async t => {

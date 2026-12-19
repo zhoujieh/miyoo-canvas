@@ -61,8 +61,23 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
       if (traversesProject) {
         issue('profile', 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
       } else {
-        profile = await document(profileDir, 'profile');
-        overrides = await document(profileDir, 'overrides', true);
+        for (const [name, optional] of [['profile', false], ['overrides', true]]) {
+          const targetFile = path.join(profileReal, name + '.json');
+          const fileStat = await lstat(targetFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+          if (fileStat) {
+            if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+              issue(name, 'PROFILE_IN_REPO', '本机配置文件必须是普通文件且不得为符号链接');
+              continue;
+            }
+            const fileReal = await realpath(targetFile);
+            if (within(projectReal, fileReal) || within(descReal, fileReal)) {
+              issue(name, 'PROFILE_IN_REPO', '本机配置文件不得位于项目仓库内');
+              continue;
+            }
+          }
+          if (name === 'profile') profile = await document(profileReal, 'profile', optional);
+          else overrides = await document(profileReal, 'overrides', optional);
+        }
       }
     } catch {
       issue('profile', 'FILE_READ_ERROR', '无法读取本机配置目录');

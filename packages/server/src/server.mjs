@@ -857,9 +857,11 @@ export async function start(options = {}) {
         const resolved = resolveProxyTarget(routing, reqHost, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
-          ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id),
+          ...resolvedBoardContext,
           ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic }),
+          trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),
