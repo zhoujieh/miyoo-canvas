@@ -44,6 +44,10 @@ import { createAgentRegistry } from './agents.mjs';
 import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSessionsEtag } from './agent-sessions-api.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
+import { createIdentityStore } from './identities.mjs';
+import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
+import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
+import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
@@ -209,7 +213,8 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
           if ((await lstat(pFile)).isFile()) profileEtag = createHash('sha256').update(await readFile(pFile)).digest('hex');
         } catch { /* profile.json 可能尚未创建。 */ }
       }
-      const etags = Object.fromEntries([...etagEntries, ['profile', profileEtag]]);
+      const mocksEtag = await computeMocksEtag(descDir).catch(() => null);
+      const etags = Object.fromEntries([...etagEntries, ['profile', profileEtag], ['mocks', mocksEtag]]);
       const next = JSON.stringify(etags);
       if (next !== snapshot) {
         snapshot = next;
@@ -458,6 +463,8 @@ export async function start(options = {}) {
     });
     const snapshots = createBoardSnapshots();
     const snapshotImages = createSnapshotImageProxy();
+    const identityStore = createIdentityStore();
+    const traffic = createTrafficRecorder();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -482,6 +489,8 @@ export async function start(options = {}) {
       media,
       snapshots,
       snapshotImages,
+      identityStore,
+      traffic,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
@@ -718,6 +727,13 @@ export async function start(options = {}) {
       });
       if (result) return json(response, result.status, result.body, result.headers);
     }
+    if (matchScenariosRoute(subpath)) {
+      const result = await handleScenariosRequest(request, {
+        subpath, origin, meta, descDir: rt.descDir, profileDir: resolveEffectiveProfileDir(meta), miyooHomeDir: capturedMiyooHome,
+        identityStore: rt.identityStore, traffic: rt.traffic, verifyPageToken: rt.verifyPageToken, readJson: readJsonBody, load: rt.load, onMutated: rt.events.notifyChangesUpdated,
+      });
+      if (result) return json(response, result.status, result.body, result.headers);
+    }
     const layoutGuardResult = await handleLayoutGuardRoute(request, { subpath, origin, layoutGuard: rt.events.layoutGuard, onRestored: rt.events.notifyChangesUpdated });
     if (layoutGuardResult) return json(response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
@@ -799,7 +815,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-image|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|snapshot-image$)/.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-image|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|snapshot-image$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       if (legacyMatch) {
@@ -841,8 +857,11 @@ export async function start(options = {}) {
         const resolved = resolveProxyTarget(routing, reqHost, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
-          ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
+          ...resolvedBoardContext,
+          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic }),
+          trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),
@@ -1011,7 +1030,10 @@ export async function start(options = {}) {
       const { routing } = await rt.load();
       const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
       if (resolved.kind !== 'main' && resolved.kind !== 'preview') return socket.destroy();
-      proxyUpgrade(request, socket, head, resolved.service, routing?.policy);
+      const identitySession = resolved.identityId
+        ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities)
+        : null;
+      proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
     } catch {
       socket.destroy();
     }
@@ -1047,8 +1069,9 @@ export async function start(options = {}) {
     const labelDotPattern = `(?=[a-z0-9-]{2,30}\\.)${labelBase}`;
     const labelDashPattern = `(?=[a-z0-9-]{2,30}--)${labelBase}`;
     const slugLabelPattern = `(?=[a-z0-9-]{2,24}\\.)${labelBase}`;
+    const boardLabelPattern = 'b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?';
     proxyHost = new RegExp(
-      `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDotPattern})\\.(?<slug>${slugLabelPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
+      `^(?:(?<boardLabel>${boardLabelPattern})\\.)?(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDotPattern})\\.(?<slug>${slugLabelPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
     );
     legacyProxyHost = new RegExp(
       `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDashPattern})--(?<projectId>${labelDotPattern})\\.${escapedCanvasHostname}:${boundPort}$`,

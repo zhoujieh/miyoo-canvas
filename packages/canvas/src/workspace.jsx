@@ -237,7 +237,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
   });
-  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || Boolean(sectionItem) || (mode === 'preview' && selectedBoardIds.length >= 2));
+  const hasInspector = mode === 'edit'
+    ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem))))
+    : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2));
   const floating = !inspectorPinned && !drawerLayout && (mode === 'edit' || showingBoard || !inspectorOpen);
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open, floating);
@@ -523,7 +525,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onUpdateGroupIcon={sceneActions.updateSceneIcon} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -534,7 +536,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
-  const inspector = <WorkspaceInspector mode={mode} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} />;
+  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} />;
   const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={sceneActions.createScene} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
@@ -562,7 +564,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
-            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
+            inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
             onSelect={handleSelectBoard}
             onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
             onDeleteSelected={handleDeleteSelectedBoards}
@@ -616,7 +618,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             /> : null} />
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
-          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (floating && floatingHidden)}>
+          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (mode === 'edit' && !styles.element && !showingBoard) || (floating && floatingHidden)}>
           {!floating && <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>}
           <LayoutPanel padding={0} isScrollable={false} resizable={floating ? undefined : editorPanel} role="complementary" label="检查器"
             className="desktop-panel-surface workspace-inspector">

@@ -2,6 +2,7 @@ import React from 'react';
 import { InspectorPanel } from '../inspector/inspector-panel';
 import { DraftRefresh, StyleInspector } from '../inspector/style-inspector';
 import { BoardProperties } from '../board/board-properties';
+import { BoardScenarioSection } from '../board/board-scenario-section';
 import { BatchBoardProperties } from '../board/batch-board-properties';
 import { GroupProperties } from '../board/group-properties';
 import {
@@ -18,6 +19,7 @@ import {
  */
 export function WorkspaceInspector({
   mode,
+  showingBoard = false,
   styles,
   fileError,
   history,
@@ -61,6 +63,9 @@ export function WorkspaceInspector({
       />
     );
   }
+  if (mode === 'edit' && !showingBoard) {
+    return null;
+  }
   if (selectedBoardIds.length >= 2) {
     return (
       <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
@@ -100,6 +105,12 @@ export function WorkspaceInspector({
           bridges={bridges}
           history={history}
           focusTitleRequest={titleFocusRequest}
+        />
+        <BoardScenarioSection
+          key={'scenario:' + selected}
+          data={data}
+          id={selected}
+          history={history}
         />
       </InspectorPanel>
     );

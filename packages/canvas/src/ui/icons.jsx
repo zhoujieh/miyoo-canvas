@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { canvasTheme as baseCanvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 import {
@@ -6,12 +6,12 @@ import {
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
-  BetweenHorizontalStart, Bold, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Code, Crosshair,
-  Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
-  LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Navigation,
-  PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Plus,
-  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Sparkles, SquareDashed,
-  SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
+  BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
+  Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
+  LockKeyhole, Mail, MapPin, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
+  Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, Phone, PictureInPicture2, Pin, PinOff, Plus,
+  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
+  SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, Zap,
 } from 'lucide-react';
 import {
   Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Monitor as MonitorData, Moon as MoonData,
@@ -28,15 +28,15 @@ export const icons = Object.freeze({
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft,
-  ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BetweenHorizontalStart, Bold, Check: 'check',
-  ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Code,
-  Copy: 'copy', Crosshair, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
-  EyeOff: 'eyeSlash', FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
-  LockKeyhole, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
-  MousePointer2, Navigation, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, PictureInPicture2,
-  Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
-  SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Sun,
-  Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
+  ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, Check: 'check',
+  ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
+  Copy: 'copy', Crosshair, Database, Download, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
+  EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
+  LockKeyhole, Mail, MapPin, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
+  MousePointer2, Music, Navigation, Package, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Phone, PictureInPicture2,
+  Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
+  SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Star, Store, Sun,
+  Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, X: 'close', Zap,
 });
 
 export const canvasUiTheme = {
@@ -50,8 +50,88 @@ const morphIcons = {
   RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };
 
+const LUCIDE_CHUNK_URL = '/ui/lucide-icons-chunk.js';
+const DYNAMIC_LUCIDE_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
+const EMPTY_LUCIDE_NAMES = Object.freeze([]);
+const dynamicIconComponentCache = new Map();
+let lucideLoadPromise = null;
+let lucideSnapshot = { loaded: false, icons: null, names: EMPTY_LUCIDE_NAMES };
+const lucideListeners = new Set();
+
+function notifyLucideListeners() {
+  for (const listener of lucideListeners) listener();
+}
+
+function subscribeLucideIcons(listener) {
+  lucideListeners.add(listener);
+  return () => lucideListeners.delete(listener);
+}
+
+function getLucideSnapshot() {
+  return lucideSnapshot;
+}
+
+function resolveDynamicLucideComponent(name) {
+  const cached = dynamicIconComponentCache.get(name);
+  if (cached) return cached;
+  const raw = lucideSnapshot.icons?.[name];
+  if (!raw) return undefined;
+  const component = Array.isArray(raw) ? createLucideIcon(name, raw) : raw;
+  dynamicIconComponentCache.set(name, component);
+  return component;
+}
+
+export function preloadLucideIcons() {
+  if (lucideSnapshot.loaded) return Promise.resolve(lucideSnapshot);
+  if (!lucideLoadPromise) {
+    const chunkUrl = LUCIDE_CHUNK_URL;
+    lucideLoadPromise = import(chunkUrl)
+      .then(mod => {
+        const iconMap = mod.icons && typeof mod.icons === 'object' ? mod.icons : mod;
+        const names = Object.freeze(Object.keys(iconMap).filter(name => DYNAMIC_LUCIDE_NAME_RE.test(name)).sort());
+        lucideSnapshot = { loaded: true, icons: iconMap, names };
+        notifyLucideListeners();
+        return lucideSnapshot;
+      })
+      .catch(error => {
+        lucideLoadPromise = null;
+        throw error;
+      });
+  }
+  return lucideLoadPromise;
+}
+
+export function useLucideIcons() {
+  return useSyncExternalStore(subscribeLucideIcons, getLucideSnapshot, getLucideSnapshot);
+}
+
+function LazyGlyph({ name, size, className, ref }) {
+  const snapshot = useLucideIcons();
+  useEffect(() => {
+    if (!snapshot.loaded) void preloadLucideIcons().catch(() => {});
+  }, [snapshot.loaded]);
+  const resolved = snapshot.loaded ? resolveDynamicLucideComponent(name) : undefined;
+  return <Icon icon={resolved} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+    className={className} data-glyph={name} data-glyph-size={size} />;
+}
+
 export function Glyph({ name, size = 16, className, ref }) {
-  return <Icon icon={icons[name]} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+  const staticIcon = icons[name];
+  if (staticIcon !== undefined) {
+    return <Icon icon={staticIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+      className={className} data-glyph={name} data-glyph-size={size} />;
+  }
+  if (lucideSnapshot.loaded) {
+    const lazyIcon = resolveDynamicLucideComponent(name);
+    if (lazyIcon !== undefined) {
+      return <Icon icon={lazyIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+        className={className} data-glyph={name} data-glyph-size={size} />;
+    }
+  }
+  if (typeof name === 'string' && DYNAMIC_LUCIDE_NAME_RE.test(name)) {
+    return <LazyGlyph name={name} size={size} className={className} ref={ref} />;
+  }
+  return <Icon icon={undefined} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 

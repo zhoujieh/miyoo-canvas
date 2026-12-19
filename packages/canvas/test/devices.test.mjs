@@ -302,7 +302,8 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
   }));
   assert.match(boardHtml, /aria-label="画板圆角"/);
   assert.match(boardHtml, />画布全局</);
-  assert.match(boardHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(boardHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(boardHtml, /data-testid="board-global-scene-scope"/);
   assert.match(boardHtml, /data-testid="board-global-hide-device-notch"/);
   assert.doesNotMatch(boardHtml, /ui-board-default-actions|data-board-set-default|data-board-follow-default/);
   assert.doesNotMatch(boardHtml, />保存</);
@@ -314,17 +315,37 @@ test('画板与 Section 圆角下拉选项匹配阶梯并兼容非预设历史�
   const customBoardHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
     id: 's2',
     data: {
-      canvas: { scenes: [{ id: 's2', title: '详情', device: 'tablet' }], defaults: { device: 'phone' } },
+      canvas: {
+        groups: [{ id: 'g1', title: '详情流程', kind: 'flow' }],
+        scenes: [{ id: 's2', title: '详情', parent: 'g1', device: 'tablet' }],
+        defaults: { device: 'phone' },
+      },
       devices: {},
       etags: { canvas: 'e2' },
     },
     boards: new Map([['s2', { id: 's2', w: 768, h: 1024, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
     history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
   }));
-  const defaultSwitchBlock = boardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-hide-device-notch"/)?.[0] ?? '';
-  const customSwitchBlock = customBoardHtml.match(/data-testid="board-global-set-default"[\s\S]*?data-testid="board-global-hide-device-notch"/)?.[0] ?? '';
-  assert.match(defaultSwitchBlock, /checked=""|checked(?:=|\s|>)/);
-  assert.match(defaultSwitchBlock, /disabled=""|disabled(?:=|\s|>)/);
-  assert.doesNotMatch(customSwitchBlock, /<input[^>]*\bchecked\b/);
-  assert.doesNotMatch(customSwitchBlock, /<input[^>]*\bdisabled\b/);
+  assert.match(customBoardHtml, /data-testid="board-global-scene-scope"/);
+  assert.doesNotMatch(customBoardHtml, /data-testid="board-global-set-default"/);
+  assert.match(customBoardHtml, /设为当前场景默认/);
+  assert.doesNotMatch(customBoardHtml, /全局画布生效/);
+  const customSwitchStart = customBoardHtml.indexOf('data-testid="board-global-scene-scope"');
+  const customSwitchInputStart = customBoardHtml.indexOf('<input', customSwitchStart);
+  const customSwitchInput = customBoardHtml.slice(customSwitchInputStart, customBoardHtml.indexOf('>', customSwitchInputStart) + 1);
+  assert.doesNotMatch(customSwitchInput, /\bchecked=/);
+  assert.doesNotMatch(customSwitchInput, /aria-disabled="true"/);
+
+  const ungroupedCustomHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
+    id: 's3',
+    data: {
+      canvas: { scenes: [{ id: 's3', title: '独立', device: 'tablet' }], defaults: { device: 'phone' } },
+      devices: {},
+      etags: { canvas: 'e3' },
+    },
+    boards: new Map([['s3', { id: 's3', w: 768, h: 1024, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
+    history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
+  }));
+  assert.doesNotMatch(ungroupedCustomHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(ungroupedCustomHtml, /data-testid="board-global-scene-scope"/);
 });

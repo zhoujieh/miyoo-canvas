@@ -4,6 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
+import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes'];
@@ -15,6 +16,121 @@ const forbiddenBindingKeys = new Set([
   'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
   'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
 ]);
+const repoCredentialKeyExact = new Set([
+  'cookie', 'cookies', 'setcookie', 'authorization', 'auth', 'bearer', 'token',
+  'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'csrftoken', 'xsrftoken',
+  'sessiontoken', 'bearertoken', 'oauthtoken', 'jwt',
+  'session', 'sessionid', 'sessionkey', 'sessid', 'sesskey',
+  'jsessionid', 'phpsessid', 'connectsid', 'sid',
+  'password', 'passwd', 'pwd', 'passphrase',
+  'secret', 'clientsecret', 'appsecret', 'apisecret',
+  'apikey', 'accesskey', 'secretkey', 'privatekey', 'signingkey', 'encryptionkey',
+  'credential', 'credentials', 'headers', 'authheader', 'authheaders', 'signature',
+]);
+const repoCredentialKeySuffix = /(?:password|passwd|passphrase|pwd|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|sessionkey|sessid|sesskey|jsessionid|phpsessid|connectsid)$/;
+const repoCredentialValuePatterns = [
+  /(?:^|[\s;,"'])bearer\s+[A-Za-z0-9._~+/=-]{6,}/i,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /(?:^|[\s;,"'])(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key|api-key)\s*[:=]\s*(?!\[REDACTED\](?:$|[\s;,"']))\S+/i,
+  /(?:^|[\s;,"'?&])(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd)\s*=\s*(?!\[REDACTED\](?:$|[\s;&,"']))[^\s;&,"']+/i,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/,
+  /https?:\/\/[^/\s@]+:[^/\s@]+@/i,
+];
+const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
+const identityIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
+const httpHeaderNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const forbiddenIdentityHeaders = new Set([
+  'host', 'cookie', 'set-cookie', 'content-length', 'transfer-encoding',
+  'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'proxy-authenticate',
+  'proxy-authorization', 'te', 'trailer',
+]);
+const unsafeHeaderChars = /[\r\n\0]/;
+
+export function isBasicAuthBase64(token) {
+  if (typeof token !== 'string' || token.length < 4 || token.length % 4 !== 0) return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(token)) return false;
+  const decoded = Buffer.from(token, 'base64').toString('utf8');
+  if (Buffer.from(decoded, 'utf8').toString('base64') !== token) return false;
+  return /^[^\x00-\x1f\x7f:]+:[^\x00-\x1f\x7f]*$/.test(decoded);
+}
+
+export function isRepoCredentialKey(key, { allowHeadersKey = false } = {}) {
+  if (typeof key !== 'string' || !key) return false;
+  const lower = key.toLowerCase();
+  if (allowHeadersKey && lower === 'headers') return false;
+  const normalized = lower.replace(/[-_.\s]+/g, '');
+  const withoutX = /^x[-_.]/.test(lower)
+    ? lower.slice(2).replace(/[-_.\s]+/g, '')
+    : (/^x[A-Z]/.test(key) ? key.slice(1).toLowerCase().replace(/[-_.\s]+/g, '') : normalized);
+  for (const candidate of [normalized, withoutX]) {
+    if (!candidate) continue;
+    if (allowHeadersKey && candidate === 'headers') continue;
+    if (repoCredentialKeyExact.has(candidate) || repoCredentialKeySuffix.test(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasRepoCredentialValue(value) {
+  if (typeof value !== 'string' || !value) return false;
+  if (repoCredentialValuePatterns.some(pattern => pattern.test(value))) return true;
+  basicAuthTokenPattern.lastIndex = 0;
+  let match;
+  while ((match = basicAuthTokenPattern.exec(value)) !== null) {
+    if (isBasicAuthBase64(match[1])) return true;
+  }
+  return false;
+}
+
+function isRedactedOrEmptyValue(value) {
+  if (value === null || value === undefined || value === '') return true;
+  if (typeof value === 'string') return value.trim() === '[REDACTED]';
+  return false;
+}
+
+export function findRepoCredentials(value, at = '', { allowRedactedValue = false, allowHeadersKey = false } = {}) {
+  const hits = [];
+  const walk = (node, pointer) => {
+    if (typeof node === 'string') {
+      if (hasRepoCredentialValue(node)) {
+        hits.push({
+          path: pointer,
+          code: 'CREDENTIAL_IN_REPO',
+          message: '项目仓库文件严禁包含 Cookie、Token、Authorization 等登录凭据',
+        });
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, pointer + '/' + index));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, child] of Object.entries(node)) {
+      const childAt = pointer + '/' + pointerPart(key);
+      if (isRepoCredentialKey(key, { allowHeadersKey })) {
+        if (!allowRedactedValue || !isRedactedOrEmptyValue(child)) {
+          hits.push({
+            path: childAt,
+            code: 'CREDENTIAL_IN_REPO',
+            message: '项目仓库文件严禁写入登录凭据字段，请改为保存在本机 profile.json',
+          });
+          continue;
+        }
+      }
+      walk(child, childAt);
+    }
+  };
+  walk(value, at);
+  return hits;
+}
+
+function checkRepoCredentials(value, at, error) {
+  for (const hit of findRepoCredentials(value, at)) {
+    error(hit.path, hit.code, hit.message);
+  }
+}
 
 function checkBindingSecurity(value, at, error) {
   if (Array.isArray(value)) {
@@ -291,6 +407,32 @@ export async function validate(project, {
     if (profile['x-agent-bindings']) {
       checkBindingSecurity(profile['x-agent-bindings'], '/profile.json/x-agent-bindings', error);
     }
+    if (profile.identities && typeof profile.identities === 'object') {
+      for (const [identityId, cred] of Object.entries(profile.identities)) {
+        const at = '/profile.json/identities/' + pointerPart(identityId);
+        if (!identityIdPattern.test(identityId)) {
+          error(at, 'STRUCTURE_INVALID', '身份 ID 格式无效');
+          continue;
+        }
+        if (typeof cred?.cookies === 'string' && unsafeHeaderChars.test(cred.cookies)) {
+          error(at + '/cookies', 'HEADER_INVALID', 'Cookie 凭据禁止包含换行或空字节');
+        } else if (cred?.cookies && typeof cred.cookies === 'object') {
+          for (const [cName, cVal] of Object.entries(cred.cookies)) {
+            if (!cName || unsafeHeaderChars.test(cName) || /[=;\s]/.test(cName) || unsafeHeaderChars.test(String(cVal))) {
+              error(at + '/cookies/' + pointerPart(cName), 'HEADER_INVALID', 'Cookie 键值格式无效');
+            }
+          }
+        }
+        if (cred?.headers && typeof cred.headers === 'object') {
+          for (const [hName, hVal] of Object.entries(cred.headers)) {
+            const lower = hName.toLowerCase();
+            if (!httpHeaderNamePattern.test(hName) || forbiddenIdentityHeaders.has(lower) || lower.startsWith('proxy-') || unsafeHeaderChars.test(String(hVal))) {
+              error(at + '/headers/' + pointerPart(hName), 'HEADER_INVALID', '身份请求头名称或取值不允许');
+            }
+          }
+        }
+      }
+    }
   }
   if (canvas && !trustedProfileSupplied && project.profile === undefined) {
     report('info', '/profile.json', 'LOCAL_PROFILE_MISSING', '未指定可信本机配置，跳过服务登记检查');
@@ -393,15 +535,32 @@ export async function validate(project, {
     }
   }
 
-  function isDirectOrUnbridgedUrl(scene) {
+  function isUnproxiedUrl(scene) {
     const source = scene.source;
     const service = sourceIsRelativeUrl(source) ? services.get(source.service) : undefined;
-    return scene.embed?.bridge === false || !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false));
+    return !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false));
   }
 
-  function mockBridge(scene, at) {
-    if (scene.data?.mode === 'mock' && isDirectOrUnbridgedUrl(scene)) {
-      warning(at + '/data/mode', 'MOCK_WITHOUT_BRIDGE', '模拟状态需要桥，当前回退为真实渲染');
+  function isDirectOrUnbridgedUrl(scene) {
+    return scene.embed?.bridge === false || isUnproxiedUrl(scene);
+  }
+
+  const identityIds = new Set();
+  function checkSceneScenarioData(scene, at) {
+    if (!scene.data || typeof scene.data !== 'object') return;
+    const identityId = typeof scene.data.identity === 'string' && scene.data.identity ? scene.data.identity : null;
+    const mockId = typeof scene.data.mock === 'string' && scene.data.mock ? scene.data.mock : null;
+    if (identityId) {
+      const hasLocalCred = Boolean(profile?.identities && Object.hasOwn(profile.identities, identityId));
+      if (!identityIds.has(identityId) && !hasLocalCred) {
+        warning(at + '/data/identity', 'IDENTITY_UNREGISTERED', '场景身份未在项目 identities 中登记');
+      }
+      if (scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+        warning(at + '/data/identity', 'IDENTITY_REQUIRES_PROXY', '场景身份隔离在代理层生效，直连画板无法切换账号凭据');
+      }
+    }
+    if (mockId && scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+      warning(at + '/data/mock', 'MOCK_REQUIRES_PROXY', '接口模拟在代理层生效，直连画板无法触发接口模拟');
     }
   }
 
@@ -413,13 +572,34 @@ export async function validate(project, {
   }
 
   if (canvas) {
+    checkRepoCredentials(canvas, '/canvas.json', error);
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
+    let defaultIdentityCount = 0;
+    for (const [index, identity] of (canvas.identities ?? []).entries()) {
+      const at = '/canvas.json/identities/' + index;
+      if (identityIds.has(identity.id)) error(at + '/id', 'ID_DUPLICATE', '场景身份 ID 重复');
+      else identityIds.add(identity.id);
+      if (identity.isDefault === true) {
+        defaultIdentityCount += 1;
+        if (defaultIdentityCount > 1) {
+          warning(at + '/isDefault', 'IDENTITY_MULTIPLE_DEFAULT', '多个场景身份标记为默认，将取首个默认身份');
+        }
+      }
+    }
     const groupsById = new Map((canvas.groups ?? []).map(group => [group.id, group]));
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;
       enumValue('group.kind', group.kind, at + '/kind');
+      if (group.navIcon !== undefined && !isValidSceneNavIcon(group.navIcon)) {
+        warning(at + '/navIcon', 'ENUM_UNKNOWN', '未知的场景导航图标，回退为默认图标');
+      }
+      if (group.defaults) {
+        devicePreset(group.defaults.device, at + '/defaults/device');
+        enumValue('context.orientation', group.defaults.orientation, at + '/defaults/orientation');
+        enumValue('theme', group.defaults.theme, at + '/defaults/theme');
+      }
       if (group.parent) {
         if (group.kind !== 'section') {
           error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');
@@ -445,7 +625,7 @@ export async function validate(project, {
       enumValue('data.mode', scene.data?.mode, at + '/data/mode');
       checkContext(scene.context, at + '/context');
       checkSource(scene.source, at + '/source');
-      mockBridge(scene, at);
+      checkSceneScenarioData(scene, at);
       checkAppHostBridge(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
       (scene.code ?? []).forEach((location, number) => {
@@ -540,7 +720,7 @@ export async function validate(project, {
       const scene = canvas.scenes.find(item => item.id === id);
       const mergedContext = overlay.context ? { ...scene.context, ...overlay.context } : scene.context;
       const merged = { ...scene, ...(overlay.source && { source: overlay.source }), context: mergedContext };
-      if (overlay.source) mockBridge(merged, at);
+      if (overlay.source) checkSceneScenarioData(merged, at);
       checkAppHostBridge(merged, at);
     }
   }

@@ -1,23 +1,35 @@
+import {
+  filterSceneIcons,
+  isValidSceneNavIcon,
+  LEGACY_SCENE_NAV_ICONS,
+  resolveSceneNavIcon,
+  SCENE_ICON_CATALOG,
+  SCENE_ICON_NAME_SET,
+} from '@miyoo/schema/layout';
+
 const defaultIcons = { flow: 'Workflow', page: 'FileText', section: 'Folder' };
 
-export const sceneNavIcons = Object.freeze({
-  daohang: 'Navigation',
-  ren: 'User',
-  duoren: 'Users',
-  xiaochuanghuifu: 'PictureInPicture2',
-  suo: 'LockKeyhole',
-  fenxiangjiu: 'Share',
-  zhuangxiu: 'PaintbrushVertical',
-  renwu: 'ClipboardCheck',
-  guidang: 'FolderOpen',
-  mulu: 'List',
-  lianjie: 'Link',
-  shijian: 'Clock',
-  biji: 'FileText',
-  biaoqianfenzu: 'Tags',
-  bijiheji: 'Layers',
-  fabushangpin: 'ShoppingBag',
-});
+export const sceneNavIcons = LEGACY_SCENE_NAV_ICONS;
+export { filterSceneIcons, isValidSceneNavIcon, resolveSceneNavIcon, SCENE_ICON_CATALOG, SCENE_ICON_NAME_SET };
+
+function formatLucideKeywords(name) {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase();
+}
+
+export function buildFullSceneIconCatalog(lucideNames) {
+  if (!Array.isArray(lucideNames) || lucideNames.length === 0) return SCENE_ICON_CATALOG;
+  const extras = [];
+  for (const name of lucideNames) {
+    if (SCENE_ICON_NAME_SET.has(name)) continue;
+    const spaced = formatLucideKeywords(name);
+    extras.push({
+      name,
+      label: name,
+      keywords: `${spaced} ${spaced.replaceAll(' ', '-')}`,
+    });
+  }
+  return [...SCENE_ICON_CATALOG, ...extras];
+}
 
 const semanticIcons = [
   [/购物|商城|商品|加购|结账|结算|支付|买|cart|shop|store|checkout|pay|product/i, 'ShoppingBag'],
@@ -55,7 +67,7 @@ function matchSemanticIcon(scene) {
 }
 
 export function sceneNavGlyph(kind, configuredIcon, scene) {
-  const configured = typeof configuredIcon === 'string' ? configuredIcon.replace(/^icon-/, '') : '';
-  if (Object.hasOwn(sceneNavIcons, configured)) return sceneNavIcons[configured];
+  const resolved = resolveSceneNavIcon(configuredIcon);
+  if (resolved) return resolved;
   return matchSemanticIcon(scene) ?? defaultIcons[kind] ?? defaultIcons.section;
 }

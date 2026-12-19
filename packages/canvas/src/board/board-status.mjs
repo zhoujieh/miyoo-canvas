@@ -40,3 +40,43 @@ export function previewBadge(board, previews = []) {
     title: text + '（' + preview.origin + '）',
   };
 }
+
+/**
+ * 计算画板标题行上的场景身份与接口模拟角标：
+ * - 非默认场景身份显示身份名；
+ * - 挂载模拟方案（或兼容旧 data.mode === 'mock'）显示「模拟」。
+ */
+export function scenarioBadges(board, { identities = [], mocks = [] } = {}) {
+  const badges = [];
+  const identityId = typeof board?.data?.identity === 'string' && board.data.identity ? board.data.identity : null;
+  if (identityId) {
+    const identity = (identities ?? []).find(item => item.id === identityId) ?? null;
+    if (!identity?.isDefault) {
+      const label = identity?.name || identityId;
+      const credSuffix = identity ? (identity.configured ? '' : '（未配置本机凭据）') : '（未登记身份）';
+      badges.push({
+        kind: 'identity',
+        id: identityId,
+        text: label,
+        title: `场景身份：${label}${credSuffix}`,
+        missing: !identity,
+      });
+    }
+  }
+  const mockId = typeof board?.data?.mock === 'string' && board.data.mock ? board.data.mock : null;
+  const legacyMock = !mockId && board?.data?.mode === 'mock';
+  if (mockId || legacyMock) {
+    const mock = mockId ? ((mocks ?? []).find(item => item.id === mockId) ?? null) : null;
+    const title = mockId
+      ? (mock ? `模拟方案：${mock.name}` : `模拟方案缺失：${mockId}`)
+      : '模拟模式';
+    badges.push({
+      kind: 'mock',
+      id: mockId ?? 'legacy-mock',
+      text: '模拟',
+      title,
+      missing: Boolean(mockId && !mock),
+    });
+  }
+  return badges;
+}

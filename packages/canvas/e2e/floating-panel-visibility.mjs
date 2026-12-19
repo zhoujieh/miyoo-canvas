@@ -152,7 +152,8 @@ try {
       return {
         headingBg: getComputedStyle(heading).backgroundColor,
         titleBg: getComputedStyle(title).backgroundColor,
-        rightDiff: Math.abs(iRect.right - sRect.right),
+        outsideRightGap: iRect.left - sRect.right,
+        topDiff: Math.abs(iRect.top - sRect.top),
         headingWidthDiff: Math.abs(hRect.width - sRect.width),
         rowGap: sRect.top - rRect.bottom,
         hoverAnchor: [rRect.left + 12, rRect.top + rRect.height / 2],
@@ -161,7 +162,8 @@ try {
     assert.equal(titlePos.headingBg, 'rgba(0, 0, 0, 0)', '画板标题栏容器应透明无底色');
     assert.equal(titlePos.titleBg, 'rgba(0, 0, 0, 0)', '画板标题按钮应透明无底色');
     assert.ok(titlePos.headingWidthDiff <= 1.5, `画板标题栏应与画板同宽，实测差值 ${titlePos.headingWidthDiff}`);
-    assert.ok(titlePos.rightDiff <= 1.5, `右侧 (i) 按钮应与画板右缘对齐，实测差值 ${titlePos.rightDiff}`);
+    assert.ok(titlePos.outsideRightGap >= 4, `右侧 (i) 按钮应位于画板右缘外侧，实测间距 ${titlePos.outsideRightGap}`);
+    assert.ok(titlePos.topDiff <= 1.5, `右侧 (i) 按钮应与画板顶边齐平，实测差值 ${titlePos.topDiff}`);
     assert.ok(titlePos.rowGap >= 6, `标题行与画板顶边应保留舒适间距，实测 ${titlePos.rowGap}`);
     await b.mouse('mouseMoved', ...titlePos.hoverAnchor, 'none');
     assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel + ' .board-title')).backgroundColor, first),

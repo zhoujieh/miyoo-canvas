@@ -32,7 +32,14 @@ import {
   executeUpdateGroup,
 } from '../canvas/section-history.mjs';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { categoryForDevice, defaultDeviceForCategory, deviceGeometry, deviceSelectorCategory } from './devices.mjs';
+import {
+  categoryForDevice,
+  defaultDeviceForCategory,
+  deviceGeometry,
+  deviceSelectorCategory,
+  resolveBoardDefaults,
+  resolveBoardSceneGroup,
+} from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
@@ -141,13 +148,14 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     }));
   }
 
-  function saveDefaults(defaultsPatch, sceneClear, base) {
+  function saveDefaults(defaultsPatch, sceneClear, base, { defaultsGroup = null } = {}) {
     return runCommit(() => executePropertyCommit({
       data,
       patchDocument,
       target: sceneClear ? { scene: sceneClear.scene } : null,
       changes: sceneClear?.changes ?? null,
       defaultsPatch,
+      defaultsGroup,
       base,
       order: historyOrder(),
     }));
@@ -475,12 +483,14 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min, max }));
   }
 
-  function isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize }) {
+  function isMatchingEffectiveDefault({ board, data, followingDefault, hasDraftSize }) {
     if (hasDraftSize) return false;
     if (followingDefault) return true;
-    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
-    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
-    return same(item.device ?? defaultDevice, defaultDevice) && board.device.orientation === defaultGeometry.orientation;
+    const effectiveDefaults = resolveBoardDefaults(item, data.canvas);
+    const defaultDevice = effectiveDefaults?.device ?? 'phone';
+    const defaultGeometry = deviceGeometry({}, null, effectiveDefaults, data.devices);
+    const boardDevice = item.device ?? defaultDevice;
+    return same(boardDevice, defaultDevice) && board.device.orientation === defaultGeometry.orientation;
   }
 
   function device({ board, data, followingDefault, onSelect, onCategory, onOrientation, onRadiusSelect, onFollowDefault }) {
@@ -489,7 +499,7 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
     const savedRadius = item.radius ?? (typeof item.device === 'object' ? item.device?.radius : undefined);
     const radiusValue = Number.isFinite(savedRadius) ? savedRadius : null;
-    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
+    const defaultDevice = resolveBoardDefaults(item, data.canvas)?.device ?? 'phone';
     const handleSizeKeyDown = (event, currentVal, applyVal) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === 'Enter') {
@@ -533,36 +543,21 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     );
   }
 
-  function boardGlobal({ board, data, followingDefault, onSetAsDefault, hideDeviceNotch, onToggleHideDeviceNotch }) {
+  function boardGlobal({ board, data, followingDefault, sceneGroup, onSetAsDefault, hideDeviceNotch, onToggleHideDeviceNotch }) {
     const raw = draft?.values.device;
-    const hasDraftSize = raw !== undefined;
-    const isDefaultSpec = isMatchingDefaultSpec({ board, data, followingDefault, hasDraftSize });
+    const isDefaultSpec = isMatchingEffectiveDefault({ board, data, followingDefault, hasDraftSize: raw !== undefined });
     const canSetAsDefault = !history.pending && !isDefaultSpec;
     return (
       <VStack gap={1} className="ui-board-global-switches ui-panel-grid-span-2">
-        <Switch
-          size="sm"
-          label="设为画布默认"
-          labelPosition="start"
-          labelSpacing="spread"
-          width="100%"
-          data-testid="board-global-set-default"
-          value={isDefaultSpec}
-          isDisabled={history.pending || !canSetAsDefault}
-          onChange={next => {
-            if (next && canSetAsDefault) void onSetAsDefault(raw, () => clearKey('device'));
-          }}
-        />
-        <Switch
-          size="sm"
-          label="隐藏设备刘海"
-          labelPosition="start"
-          labelSpacing="spread"
-          width="100%"
-          data-testid="board-global-hide-device-notch"
-          value={hideDeviceNotch}
-          onChange={onToggleHideDeviceNotch}
-        />
+        {sceneGroup && (
+          <Switch size="sm" label="设为当前场景默认" labelPosition="start" labelSpacing="spread" width="100%"
+            data-testid="board-global-scene-scope" value={isDefaultSpec} isDisabled={history.pending || !canSetAsDefault}
+            onChange={next => {
+              if (next && canSetAsDefault) void onSetAsDefault(raw, () => clearKey('device'));
+            }} />
+        )}
+        <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
+          data-testid="board-global-hide-device-notch" value={hideDeviceNotch} onChange={onToggleHideDeviceNotch} />
       </VStack>
     );
   }
@@ -615,9 +610,11 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
   }, [focusTitleRequest, id]);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
+  const sceneGroup = item ? resolveBoardSceneGroup(item, data.canvas) : null;
   if (!item) return null;
   const etag = data.etags.canvas;
   const board = boards.get(id);
+  const effectiveDefaults = resolveBoardDefaults(item, data.canvas);
   const followingDefault = !item.device && !item.context?.orientation;
   const section = (title, content) => <InspectorSection title={title} expanded={expanded.includes(title)}
     onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}>
@@ -632,7 +629,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const base = { item, etag };
     const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
     if (!item.device) {
-      const currentDevice = data.canvas.defaults?.device ?? 'phone';
+      const currentDevice = effectiveDefaults?.device ?? 'phone';
       const changes = {
         device: currentDevice,
         context: { orientation: orientation === defaultOrientation ? null : orientation },
@@ -666,7 +663,8 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     if (!result.ok) history.report(result);
   }
   async function setAsDefault(rawDraftDevice, clearDeviceDraft) {
-    let nextDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
+    if (!sceneGroup?.id) return;
+    let nextDevice = item.device ?? effectiveDefaults?.device ?? 'phone';
     let nextOrientation;
     if (rawDraftDevice !== undefined) {
       const trimmed = rawDraftDevice.trim();
@@ -694,7 +692,12 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
         ...(item.context?.orientation !== undefined ? { context: { orientation: null } } : {}),
       },
     };
-    const result = await history.saveDefaults({ device: nextDevice, orientation: nextOrientation }, sceneClear, { item, etag });
+    const result = await history.saveDefaults(
+      { device: nextDevice, orientation: nextOrientation },
+      sceneClear,
+      { item, etag },
+      { defaultsGroup: sceneGroup.id },
+    );
     if (result.ok) clearDeviceDraft?.();
     else history.report(result);
   }
@@ -702,7 +705,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     void saveDevice(next, { item, etag });
   }
   async function selectCategory(nextCategory, clearDeviceDraft) {
-    const currentDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
+    const currentDevice = item.device ?? effectiveDefaults?.device ?? 'phone';
     const currentCategory = deviceSelectorCategory(currentDevice, data.devices);
     clearDeviceDraft?.();
     if (nextCategory === currentCategory) return;
@@ -734,6 +737,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
           board,
           data,
           followingDefault,
+          sceneGroup,
           onSetAsDefault: setAsDefault,
           hideDeviceNotch: Boolean(preferences.hideDeviceNotch),
           onToggleHideDeviceNotch: value => preferencesStore?.setHideDeviceNotch(value),

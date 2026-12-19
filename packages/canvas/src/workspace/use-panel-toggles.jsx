@@ -143,7 +143,7 @@ export function usePanelToggles({
     else if (focusTitle && mode === 'edit' && styles?.element) styles.dismissSelection();
     if (id !== selected) selectBoard(id);
     const next = inspectBoardInspectorState(
-      { pinned: inspectorPinned, open: inspectorOpen && (mode !== 'preview' || showingBoard), showingBoard },
+      { pinned: inspectorPinned, open: inspectorOpen && showingBoard, showingBoard },
       { id, prevSelected: selected, keepOpen },
     );
     setShowingBoard(next.showingBoard);
@@ -197,8 +197,10 @@ export function usePanelToggles({
     const target = resolveCanvasRestoreTarget({
       historyPending: history.pending,
       boardMovesPending: boardMoves.pending,
+      stylePending: styles.pending,
       boardMovesOrder: boardMoves[order],
       historyOrder: history[order],
+      styleOrder: styles[order],
       hasStyleElement: Boolean(styles.element),
       mode,
     });

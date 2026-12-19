@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   closeInspectorState,
   initialInspectorState,
@@ -7,6 +11,7 @@ import {
   selectBoardInspectorState,
   togglePinInspectorState,
 } from '../src/workspace/inspector-state.mjs';
+import { buildAndStop, canvasRoot, createNodeBundlePlugin } from './esbuild-test-helper.mjs';
 
 test('默认未固定时：选中画板不自动打开，点击入口打开，再点/切选/点空白/点关闭均收起', () => {
   let state = initialInspectorState({ pinned: false, hasBoard: true });
@@ -72,4 +77,108 @@ test('双击标题传入 keepOpen 时：面板已打开保持打开，不因 tog
 
   state = inspectBoardInspectorState(state, { id: 'b1', prevSelected: 'b1', keepOpen: true });
   assert.deepEqual(state, { pinned: false, open: true, showingBoard: true });
+});
+
+async function loadWorkspaceInspector() {
+  const stubPlugin = {
+    name: 'stub-inspector-children',
+    setup(plugin) {
+      const stubs = new Map([
+        ['../inspector/inspector-panel', `import React from 'react'; export const InspectorPanel = ({ title, children }) => React.createElement('div', { 'data-stub': 'inspector-panel', 'data-title': title }, children);`],
+        ['../inspector/style-inspector', `import React from 'react'; export const StyleInspector = () => React.createElement('div', { 'data-stub': 'style-inspector' }); export const DraftRefresh = () => null;`],
+        ['../board/board-properties', `import React from 'react'; export const BoardProperties = () => React.createElement('div', { 'data-stub': 'board-properties' });`],
+        ['../board/board-scenario-section', `import React from 'react'; export const BoardScenarioSection = () => null;`],
+        ['../board/batch-board-properties', `import React from 'react'; export const BatchBoardProperties = () => React.createElement('div', { 'data-stub': 'batch-board-properties' });`],
+        ['../board/group-properties', `import React from 'react'; export const GroupProperties = () => React.createElement('div', { 'data-stub': 'group-properties' });`],
+      ]);
+      plugin.onResolve({ filter: /^\.\.\// }, args => {
+        if (stubs.has(args.path)) return { path: args.path, namespace: 'stub-child' };
+        return null;
+      });
+      plugin.onLoad({ filter: /.*/, namespace: 'stub-child' }, args => ({
+        contents: stubs.get(args.path),
+        loader: 'js',
+      }));
+    },
+  };
+  const result = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/workspace/workspace-inspector.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [stubPlugin, createNodeBundlePlugin()],
+    loader: { '.jsx': 'jsx', '.css': 'empty' },
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')}`);
+}
+
+test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属性面板，仅主动触发 showingBoard 时才打开', async () => {
+  const { WorkspaceInspector } = await loadWorkspaceInspector();
+  const baseProps = {
+    fileError: null,
+    history: {},
+    boardMoves: {},
+    data: { canvas: {} },
+    model: { boards: new Map([['b1', { id: 'b1', title: '首页' }]]) },
+    bridges: new Map(),
+    selected: 'b1',
+    selectedBoardIds: ['b1'],
+    selectedSection: null,
+    board: { id: 'b1', title: '首页' },
+    sectionItem: null,
+    titleFocusRequest: null,
+    changeItems: [],
+    mergedAgents: [],
+    expandBoard: { expandSelectedElement: () => {}, expanding: false },
+  };
+
+  // edit 模式无选中元素且未主动触发画板信息 → 空输出，绝不渲染 BoardProperties
+  const blurredEditHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
+    ...baseProps,
+    mode: 'edit',
+    showingBoard: false,
+    styles: { element: null },
+  }));
+  assert.equal(blurredEditHtml, '');
+
+  // edit 模式选中元素 → 渲染 StyleInspector
+  const selectedElementHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
+    ...baseProps,
+    mode: 'edit',
+    showingBoard: false,
+    styles: { element: { selector: '.btn' } },
+  }));
+  assert.ok(selectedElementHtml.includes('data-stub="style-inspector"'));
+  assert.ok(!selectedElementHtml.includes('data-stub="board-properties"'));
+
+  // edit 模式用户主动触发画板信息（showingBoard=true）→ 允许渲染 BoardProperties
+  const explicitEditBoardHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
+    ...baseProps,
+    mode: 'edit',
+    showingBoard: true,
+    styles: { element: null },
+  }));
+  assert.ok(explicitEditBoardHtml.includes('data-stub="board-properties"'));
+
+  // preview 模式主动触发画板信息（showingBoard=true）→ 正常渲染 BoardProperties
+  const previewBoardHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
+    ...baseProps,
+    mode: 'preview',
+    showingBoard: true,
+    styles: { element: null },
+  }));
+  assert.ok(previewBoardHtml.includes('data-stub="board-properties"'));
+
+  // 工作区容器层：edit 模式未选元素且未主动查看画板信息时，不打开 inspector，且失焦/点空白收起
+  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
+  assert.ok(workspaceSource.includes('Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem)))'));
+  assert.ok(workspaceSource.includes('showingBoard={showingBoard}'));
+  assert.ok(workspaceSource.includes('inspectedBoardId={inspectorOpen && showingBoard ?'));
+
+  const selectionSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-selection-mode.jsx'), 'utf8');
+  assert.match(selectionSource, /if \(next === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);/);
+  assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
 });

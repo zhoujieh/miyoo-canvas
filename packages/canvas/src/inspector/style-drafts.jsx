@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
+import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
@@ -83,11 +84,11 @@ export function useStyleDrafts({
     setHistory(next);
   }
 
-  function run(operation) {
+  function run(operation, { preserveNotice = false } = {}) {
     jobs.current += 1;
     setPending(true);
     const result = queue.current.then(async () => {
-      setNotice('');
+      if (!preserveNotice) setNotice('');
       await operation();
       return true;
     }).catch(error => {
@@ -236,7 +237,7 @@ export function useStyleDrafts({
       void run(async () => {
         if (target.documentKey !== key || target.state.route !== route) return;
         await replay(id, target);
-      });
+      }, { preserveNotice: true });
     }
   }, [active, bridges, revision, drafts]);
 
@@ -320,7 +321,7 @@ export function useStyleDrafts({
           displayed.current.set(sceneId, { frame: target, key: target.documentKey, route: target.state.route, owner: target.pageOwner });
         }
       }
-    });
+    }, { preserveNotice: true });
   }, [sheetItems, sheetLoaded, boards, bridges, pending, noteSyncing]);
 
   function reapply() {
@@ -498,7 +499,7 @@ export function useStyleDrafts({
       }
       const after = elementDraft(saved.current, sceneId, target.selector, page.route);
       if (!sameStylePatch(before, after)) {
-        saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta }));
+        saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta, order: historyOrder() }));
       }
       await onSyncDraftChange?.({
         page,
@@ -513,7 +514,7 @@ export function useStyleDrafts({
   function restore(redo = false) {
     if (!jobs.current && !moveHistory(steps.current, redo)) return false;
     void run(async () => {
-      const next = moveHistory(steps.current, redo);
+      const next = moveHistory(steps.current, redo, historyOrder());
       if (!next) return;
       const { page, target, before, after, sharedMeta } = next.action;
       const value = redo ? after : before;
@@ -663,6 +664,7 @@ export function useStyleDrafts({
     handoff, drafts, locate, edit, note, clear, pruneDeliveredForScene, notice, pending, restore,
     flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
+    undoOrder: history.undo.at(-1)?.order, redoOrder: history.redo.at(-1)?.undone,
     selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
   };
 }

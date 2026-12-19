@@ -73,7 +73,12 @@ await mergePatchLayout(layoutFile, {
 | warning | `ANNOTATION_SCENE_MISSING` | 标注保留为孤立标注 |
 | warning | `OVERRIDE_SCENE_MISSING` | 覆盖项找不到匹配的场景 |
 | warning | `ENUM_UNKNOWN` | 枚举取值保留，消费方使用兼容回退 |
-| warning | `MOCK_WITHOUT_BRIDGE` | 模拟状态缺少桥 |
+| error | `CREDENTIAL_IN_REPO` | 项目仓库文件包含 Cookie、Token、Authorization 等敏感凭据 |
+| error | `HEADER_INVALID` | 本机身份 Cookie 或请求头格式非法 |
+| warning | `IDENTITY_UNREGISTERED` | 画板引用的场景身份未登记 |
+| warning | `IDENTITY_REQUIRES_PROXY` | 场景身份隔离需要代理，直连画板不生效 |
+| warning | `IDENTITY_MULTIPLE_DEFAULT` | 多个场景身份同时标记为默认 |
+| warning | `MOCK_REQUIRES_PROXY` | 接口模拟在代理层生效，直连画板不触发模拟 |
 | warning | `APP_HOST_WITHOUT_BRIDGE` | App 宿主上下文在直连或无桥模式下无法注入容器桥 |
 | warning | `DEVICE_PRESET_UNKNOWN` | 设备预设未登记 |
 | info | `UNKNOWN_FIELD` | 保留未知字段，扩展建议使用 `x-` |

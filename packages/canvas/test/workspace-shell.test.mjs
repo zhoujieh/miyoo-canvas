@@ -171,12 +171,16 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
   assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
+  assert.ok(flowAdapter.indexOf('className="board-surface-wrap"') < flowAdapter.indexOf('className="board-title-actions"'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
   assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
   assert.equal(flowAdapter.includes('board-subtitle'), false);
   assert.equal(flowAdapter.includes('board-detail'), false);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
   assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*inset:\s*0 auto auto 100%/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*zoom:\s*calc\(var\(--board-title-scale,\s*1\)\s*\/\s*var\(--miyoo-camera-zoom,\s*1\)\)/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*block-size:\s*var\(--field-height\)/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*border:\s*0/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
@@ -263,6 +267,12 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
         hookStore.effects.push(fn);
       }
     },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
     useId() {
       return 'test-id';
     },
@@ -294,6 +304,8 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const useState = R.useState;
               export const useRef = R.useRef;
               export const useEffect = R.useEffect;
+              export const useCallback = R.useCallback;
+              export const useMemo = R.useMemo;
               export const useId = R.useId;
             `,
             loader: 'js',
@@ -317,6 +329,14 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
               export const Glyph = () => null;
+              export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
+              export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
+              export const Button = props => ({ type: 'Button', props });
+              export const HStack = props => ({ type: 'HStack', props });
+              export const VStack = props => ({ type: 'VStack', props });
+              export const Popover = props => ({ type: 'Popover', props });
+              export const Text = props => ({ type: 'Text', props });
+              export const TextInput = props => ({ type: 'TextInput', props });
               export const ListRow = props => ({ type: 'ListRow', props });
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });

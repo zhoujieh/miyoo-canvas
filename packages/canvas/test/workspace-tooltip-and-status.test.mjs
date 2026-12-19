@@ -33,6 +33,20 @@ test('状态栏连接状态 Pill 与图标按钮使用相同的 --field-height �
   assert.equal(iconBtn.get('block-size'), 'var(--field-height)');
 });
 
+test('右下角提示条位于状态栏之上且 z-index 高于状态栏，避免被右下角按钮遮挡', () => {
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
+  const notice = blockFor(workspaceCss, '.board-move-notice');
+  const statusZ = Number(statusbar.get('z-index'));
+  const noticeZ = Number(notice.get('z-index'));
+  assert.ok(Number.isFinite(statusZ) && Number.isFinite(noticeZ) && noticeZ > statusZ, '提示条层级须高于底部状态栏');
+  assert.equal(
+    notice.get('inset'),
+    'auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto',
+    '提示条底部须抬高至 --workspace-bottom-clearance 以上避开右下角状态栏按钮',
+  );
+});
+
 function withEmbeddedHostWindow(fn) {
   const hadWindow = Object.hasOwn(globalThis, 'window');
   const prevWindow = globalThis.window;
@@ -100,11 +114,11 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[1], /aria-label="属性编辑"/);
   assert.match(buttons[1], /aria-keyshortcuts="V"/);
   assert.match(buttons[1], /aria-pressed="false"/);
-  assert.match(buttons[2], /aria-label="文本"/);
-  assert.match(buttons[2], /aria-keyshortcuts="T"/);
+  assert.match(buttons[2], /aria-label="添加标注"/);
+  assert.match(buttons[2], /aria-keyshortcuts="C"/);
   assert.match(buttons[2], /aria-pressed="false"/);
-  assert.match(buttons[3], /aria-label="添加标注"/);
-  assert.match(buttons[3], /aria-keyshortcuts="C"/);
+  assert.match(buttons[3], /aria-label="文本"/);
+  assert.match(buttons[3], /aria-keyshortcuts="T"/);
   assert.match(buttons[3], /aria-pressed="false"/);
   assert.match(markup, /data-glyph="Hand"/);
   assert.match(markup, /data-glyph="MousePointer2"/);
@@ -411,7 +425,7 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
     changeSheetTrigger: sheetBtn,
   }));
   const groups = [...markup.matchAll(/<div role="group" aria-label="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(groups, ['Agent 与修改单', '模式', '视图']);
+  assert.deepEqual(groups, ['Agent 与修改单', '模式', '元素', '视图']);
   assert.match(markup, /data-testid="agent-toolbar-trigger"[\s\S]*data-testid="change-sheet-trigger"/, 'Agent 入口位于修改单入口正上方且归属同一首分组');
   assert.match(markup, /data-testid="change-sheet-trigger"[^>]*data-layout="toolbar"/);
   assert.match(markup, /<span class="change-sheet-trigger-count">3<\/span>/);

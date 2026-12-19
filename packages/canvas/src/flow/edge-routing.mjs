@@ -1,36 +1,14 @@
 import {
-  arrowPathOf,
-  buildLabelDistanceCandidates,
-  buildRoundedOrthogonal,
-  clampValue,
-  offset,
-  point,
-  pointAtLength,
-  projectPointOntoRoute,
-  roundCoord,
-  sampleRoutePoints,
-  sideNormals,
-  simplifyOrthogonal,
+  arrowPathOf, buildLabelDistanceCandidates, buildRoundedOrthogonal, clampValue, offset,
+  point, pointAtLength, projectPointOntoRoute, roundCoord, sampleRoutePoints, sideNormals, simplifyOrthogonal,
 } from './edge-geometry.mjs';
 import {
-  anchorSideThreshold,
-  boardElementRect,
-  buildAnchorLead,
-  chooseAnchorSide,
-  elementSideMidpoint,
+  anchorSideThreshold, boardElementRect, buildAnchorLead, chooseAnchorSide, elementSideMidpoint,
 } from './edge-anchor-lead.mjs';
 
 export {
-  anchorSideThreshold,
-  arrowPathOf,
-  boardElementRect,
-  buildAnchorLead,
-  buildRoundedOrthogonal,
-  chooseAnchorSide,
-  elementSideMidpoint,
-  pointAtLength,
-  projectPointOntoRoute,
-  sampleRoutePoints,
+  anchorSideThreshold, arrowPathOf, boardElementRect, buildAnchorLead, buildRoundedOrthogonal,
+  chooseAnchorSide, elementSideMidpoint, pointAtLength, projectPointOntoRoute, sampleRoutePoints,
 };
 
 const CLEARANCE = 10;
@@ -68,6 +46,10 @@ function segmentHitsBox(a, b, box) {
     exit = Math.min(exit, Math.max(first, last));
   }
   return enter < exit - 1e-6;
+}
+
+function segmentHitsBoxes(a, b, boxes) {
+  return boxes.some(box => segmentHitsBox(a, b, box));
 }
 
 function polylineHitsBoxes(pts, boxes, skipFirst = null, skipLast = null) {
@@ -256,7 +238,33 @@ function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
   }
 }
 
-export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null) {
+function edgeSafeSpan(board, verticalEdge) {
+  const pad = verticalEdge ? Math.min(20, board.h * 0.1) : Math.min(24, board.w * 0.12);
+  return {
+    minPos: (verticalEdge ? board.y : board.x) + pad,
+    maxPos: (verticalEdge ? board.y + board.h : board.x + board.w) - pad,
+  };
+}
+
+function tryAlignParallelTarget(source, target, plan, start, end, boards) {
+  if (plan.corridor || source.id === target.id) return false;
+  const horiz = (plan.sourceSide === 'right' && plan.targetSide === 'left' && end.x > start.x) ||
+    (plan.sourceSide === 'left' && plan.targetSide === 'right' && start.x > end.x);
+  const vert = (plan.sourceSide === 'bottom' && plan.targetSide === 'top' && end.y > start.y) ||
+    (plan.sourceSide === 'top' && plan.targetSide === 'bottom' && start.y > end.y);
+  if (!horiz && !vert) return false;
+  const { minPos, maxPos } = edgeSafeSpan(target, horiz);
+  const coord = horiz ? start.y : start.x;
+  if (coord < minPos || coord > maxPos) return false;
+  const candidateEnd = horiz ? point(end.x, coord) : point(coord, end.y);
+  const others = boards.filter(b => b.id !== source.id && b.id !== target.id).map(b => boardBounds(b, CLEARANCE));
+  if (segmentHitsBoxes(start, candidateEnd, others)) return false;
+  if (horiz) end.y = coord;
+  else end.x = coord;
+  return true;
+}
+
+export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null, { alignParallel = true } = {}) {
   const byId = new Map(boards.map(board => [board.id, board]));
   const lookupAnchor = id => (resolvedAnchors instanceof Map ? resolvedAnchors.get(id) : resolvedAnchors?.[id]);
 
@@ -305,26 +313,16 @@ export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null) {
       start = point(source.x + lead.end.x, source.y + lead.end.y);
     }
 
+    // 相邻且平行且无障碍时，将目标端口对齐源起点坐标，避免多余 Z 字折弯
+    const alignedParallel = alignParallel && tryAlignParallelTarget(source, target, plan, start, end, boards);
+
     // 同一对画板直接左右/上下双向互连时，给反向边施加初始偏向使其与正向平行分离
     const biBias = isBidirectional && !plan.corridor ? (plan.back ? 14 : -14) : 0;
 
     return {
-      edge,
-      index: idx,
-      source,
-      target,
-      back: plan.back,
-      sourceSide: plan.sourceSide,
-      targetSide: plan.targetSide,
-      corridor: plan.corridor,
-      corridorY: plan.corridorY,
-      isBidirectional,
-      biBias,
-      start,
-      end,
-      elemRect,
-      side,
-      lead,
+      edge, index: idx, source, target, back: plan.back, sourceSide: plan.sourceSide, targetSide: plan.targetSide,
+      corridor: plan.corridor, corridorY: plan.corridorY, isBidirectional, biBias, alignedParallel,
+      start, end, elemRect, side, lead,
     };
   });
 
@@ -337,7 +335,7 @@ export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null) {
     const pt = isSource ? item.start : item.end;
     const otherPt = isSource ? item.end : item.start;
     const raw = verticalEdge ? pt.y : pt.x;
-    const hasCustomAnchor = isSource && (Boolean(item.elemRect) || item.edge.anchor?.point);
+    const hasCustomAnchor = (isSource || item.alignedParallel) && (Boolean(item.elemRect) || Boolean(item.edge.anchor?.point));
     const desired = hasCustomAnchor ? raw : raw + item.biBias;
     const sortKey = verticalEdge ? otherPt.y : otherPt.x;
     list.push({
@@ -360,9 +358,7 @@ export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null) {
 
   for (const bucket of sideBuckets.values()) {
     const { board, verticalEdge } = bucket[0];
-    const pad = verticalEdge ? Math.min(20, board.h * 0.1) : Math.min(24, board.w * 0.12);
-    const minPos = (verticalEdge ? board.y : board.x) + pad;
-    const maxPos = (verticalEdge ? board.y + board.h : board.x + board.w) - pad;
+    const { minPos, maxPos } = edgeSafeSpan(board, verticalEdge);
     if (bucket.length === 1) {
       // 单条边保留自身坐标（不强加 biBias，避免无双向时偏移）
       const only = bucket[0];
@@ -644,7 +640,7 @@ export function routeEdge({
  * 批量路由整个场景的全部连线：统一分配端口错开、同通道垂直转折错开与上下走廊分层轨道。
  */
 export function routeAllEdges(boards, edges, resolvedAnchors = null, { moving = false } = {}) {
-  const endpoints = allocateEdgeEndpoints(boards, edges, resolvedAnchors);
+  const endpoints = allocateEdgeEndpoints(boards, edges, resolvedAnchors, { alignParallel: !moving });
   if (moving) {
     return endpoints.map(ep => ({
       ...ep,

@@ -164,6 +164,31 @@
   color: var(--colors-text-secondary);
   font: var(--typography-body-sm);
 }
+.scenario-board-badge {
+  flex: 0 1 auto;
+  max-inline-size: 38%;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-inline-start: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--rounded-full);
+  font: var(--typography-caption);
+  line-height: 18px;
+}
+.scenario-board-badge[data-scenario-badge="mock"] {
+  background: color-mix(in srgb, var(--colors-warning) 16%, var(--colors-surface));
+  color: var(--colors-warning);
+}
+.scenario-board-badge[data-scenario-badge="identity"] {
+  background: color-mix(in srgb, var(--colors-inspect) 14%, var(--colors-surface));
+  color: var(--colors-inspect);
+}
+.scenario-board-badge[data-scenario-missing="true"] {
+  background: color-mix(in srgb, var(--colors-danger) 14%, var(--colors-surface));
+  color: var(--colors-danger);
+}
 .agent-board-skeleton { display: none; }
 .device-content:has(> .agent-board-skeleton) > .pending-board { visibility: hidden; }
 .device-content:has(> .pending-board) > .agent-board-skeleton {

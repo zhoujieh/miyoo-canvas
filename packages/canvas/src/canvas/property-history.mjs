@@ -1,12 +1,7 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
-import {
-  executeAddLink,
-  executeAddScene,
-  planAddLinkRestore,
-  planAddSceneRestore,
-} from '../flow/expand-board-model.mjs';
+import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
 
 export { executeAddLink, executeAddScene, executeDeleteLinks };
 
@@ -20,17 +15,10 @@ export const targetOf = (canvas, target) => {
     : canvas.links?.find(item => item.id === target.link);
 };
 
-const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
-  ? { x: node.x, y: node.y }
-  : null);
+const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y) ? { x: node.x, y: node.y } : null);
 
 const rectOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
-  ? {
-      x: node.x,
-      y: node.y,
-      ...(Number.isFinite(node.w) ? { w: node.w } : {}),
-      ...(Number.isFinite(node.h) ? { h: node.h } : {}),
-    }
+  ? { x: node.x, y: node.y, ...(Number.isFinite(node.w) ? { w: node.w } : {}), ...(Number.isFinite(node.h) ? { h: node.h } : {}) }
   : null);
 
 function deviceRestoreDiff(nextDevice, currentDevice) {
@@ -59,21 +47,21 @@ function contextRestoreDiff(nextContext, currentContext) {
 export function restoredSceneIds(entry, redo = false) {
   if (!entry) return [];
   if (isSectionHistoryEntry(entry)) return restoredSectionIds(entry, redo);
-  if (entry.kind === 'batchUpdate') {
-    return (entry.items ?? []).map(item => item.id).filter(Boolean);
-  }
+  if (entry.kind === 'batchUpdate') return (entry.items ?? []).map(item => item.id).filter(Boolean);
   if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
     return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
   }
-  if (entry.kind === 'addScene') {
-    return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
-  }
+  if (entry.kind === 'addScene') return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
   return entry.target?.scene ? [entry.target.scene] : [];
 }
 
 /**
  * 校验并规划属性面板修改的撤销/重做补丁，同步还原 canvas.json 与避让/删除产生的 layout.json 变更。
  */
+function defaultsHolderOf(canvas, defaultsGroup) {
+  return defaultsGroup ? (canvas?.groups ?? []).find(item => item?.id === defaultsGroup) ?? null : canvas;
+}
+
 export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
   if (isSectionHistoryEntry(entry)) return planSectionRestore(entry, data, redo);
@@ -217,6 +205,9 @@ export function planPropertyRestore(entry, data, redo = false) {
       if (Object.hasOwn(changes, 'context')) {
         changes.context = contextRestoreDiff(changes.context, currentTarget.context);
       }
+      if (Object.hasOwn(changes, 'data')) {
+        changes.data = contextRestoreDiff(changes.data, currentTarget.data);
+      }
       scenes.push({ scene: item.id, changes });
     }
     return { ok: true, canvasBody: { scenes }, layoutNodes };
@@ -254,7 +245,9 @@ export function planPropertyRestore(entry, data, redo = false) {
 
   if (entry.defaults) {
     const expectedDefaults = redo ? entry.defaults.before : entry.defaults.after;
-    const currentDefaults = data.canvas?.defaults ?? {};
+    const defaultsHolder = defaultsHolderOf(data.canvas, entry.defaultsGroup);
+    if (entry.defaultsGroup && !defaultsHolder) return { ok: false, reason: 'stale' };
+    const currentDefaults = defaultsHolder?.defaults ?? {};
     for (const [key, value] of Object.entries(expectedDefaults)) {
       if (!same(value, currentDefaults[key] ?? null)) return { ok: false, reason: 'stale' };
     }
@@ -271,21 +264,20 @@ export function planPropertyRestore(entry, data, redo = false) {
 
   const canvasBody = {};
   if (entry.defaults) {
+    const defaultsHolder = defaultsHolderOf(data.canvas, entry.defaultsGroup);
     const nextDefaults = { ...(redo ? entry.defaults.after : entry.defaults.before) };
     if (Object.hasOwn(nextDefaults, 'device')) {
-      nextDefaults.device = deviceRestoreDiff(nextDefaults.device, data.canvas?.defaults?.device);
+      nextDefaults.device = deviceRestoreDiff(nextDefaults.device, defaultsHolder?.defaults?.device);
     }
     canvasBody.defaults = nextDefaults;
+    if (entry.defaultsGroup) canvasBody.defaultsGroup = entry.defaultsGroup;
   }
 
   if (entry.target) {
     const changes = { ...(redo ? entry.after : entry.before) };
-    if (Object.hasOwn(changes, 'device')) {
-      changes.device = deviceRestoreDiff(changes.device, currentTarget.device);
-    }
-    if (Object.hasOwn(changes, 'context')) {
-      changes.context = contextRestoreDiff(changes.context, currentTarget.context);
-    }
+    if (Object.hasOwn(changes, 'device')) changes.device = deviceRestoreDiff(changes.device, currentTarget.device);
+    if (Object.hasOwn(changes, 'context')) changes.context = contextRestoreDiff(changes.context, currentTarget.context);
+    if (Object.hasOwn(changes, 'data')) changes.data = contextRestoreDiff(changes.data, currentTarget.data);
     Object.assign(canvasBody, entry.target, { changes });
   }
 
@@ -324,6 +316,7 @@ export async function executePropertyCommit({
   target = null,
   changes = null,
   defaultsPatch = null,
+  defaultsGroup = null,
   base = {},
   order,
   avoidanceOptions,
@@ -333,8 +326,9 @@ export async function executePropertyCommit({
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
   const layoutEtag = data.etags?.layout;
+  const beforeDefaultsHolder = defaultsHolderOf(beforeCanvas, defaultsGroup);
   const beforeDefaults = defaultsPatch
-    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, beforeCanvas.defaults?.[key] ?? null]))
+    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, beforeDefaultsHolder?.defaults?.[key] ?? null]))
     : null;
   const baseTargetItem = target ? (base.item ?? targetOf(beforeCanvas, target) ?? {}) : null;
   const beforeTarget = target && changes
@@ -343,6 +337,7 @@ export async function executePropertyCommit({
 
   const body = {
     ...(defaultsPatch && { defaults: defaultsPatch }),
+    ...(defaultsPatch && defaultsGroup && { defaultsGroup }),
     ...(target && changes && { ...target, changes }),
   };
 
@@ -357,8 +352,9 @@ export async function executePropertyCommit({
   }
   if (!result?.ok) return { ok: false, result };
 
+  const afterDefaultsHolder = defaultsHolderOf(result.data, defaultsGroup);
   const afterDefaults = defaultsPatch
-    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, result.data.defaults?.[key] ?? null]))
+    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, afterDefaultsHolder?.defaults?.[key] ?? null]))
     : null;
   const savedTarget = target ? targetOf(result.data, target) : null;
   const afterTarget = target && changes
@@ -395,6 +391,7 @@ export async function executePropertyCommit({
     ? {
         target,
         defaults: defaultsPatch ? { before: beforeDefaults, after: afterDefaults } : null,
+        ...(defaultsPatch && defaultsGroup ? { defaultsGroup } : {}),
         before: beforeTarget,
         after: afterTarget,
         layout: layoutDiff,

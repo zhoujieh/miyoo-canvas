@@ -3,14 +3,14 @@ import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
-import { applyAddLink, applyAddScene } from './edits-expand.mjs';
-import { applyGroupOp, GROUP_OPS } from './edits-groups.mjs';
+import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
+import { applyGroupOp, GROUP_OPS, resolveDefaultsTarget } from './edits-groups.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'x-agent-status'];
+const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'data', 'x-agent-status'];
 const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -161,6 +161,9 @@ function applySceneChanges(target, rawChanges, at) {
   if (Object.hasOwn(changes, 'context') && changes.context !== null) {
     changes.context = mergeContext(target, changes.context, at + '/context');
   }
+  if (Object.hasOwn(changes, 'data') && changes.data !== null) {
+    changes.data = mergeSceneData(target, changes.data, at + '/data', { object, requireObject, requireId, reject, assignFields });
+  }
   assignFields(target, changes);
 }
 
@@ -274,12 +277,12 @@ function editCanvas(data, body) {
     applyGroupOp(data, body, { object, reject, requireObject, requireId, assignFields, collectCanvasIds, removeScenesById, resolveRestoredItems, restoreScenesPayload });
     return;
   }
-  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'scenes', 'op', 'ids', 'sceneIds', 'elementIds', 'links', 'variants', 'element', 'elements', 'id'], '/canvas.json');
-  const hasScene = Object.hasOwn(body, 'scene');
-  const hasLink = Object.hasOwn(body, 'link');
-  const hasDefaults = Object.hasOwn(body, 'defaults');
-  const hasScenes = Object.hasOwn(body, 'scenes');
-  const hasOp = Object.hasOwn(body, 'op');
+  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'defaultsGroup', 'scenes', 'op', 'ids', 'sceneIds', 'elementIds', 'links', 'variants', 'element', 'elements', 'id'], '/canvas.json');
+  const hasScene = Object.hasOwn(body, 'scene'), hasLink = Object.hasOwn(body, 'link');
+  const hasDefaults = Object.hasOwn(body, 'defaults'), hasScenes = Object.hasOwn(body, 'scenes'), hasOp = Object.hasOwn(body, 'op');
+  if (Object.hasOwn(body, 'defaultsGroup') && !hasDefaults) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/defaultsGroup', 'defaultsGroup 必须与 defaults 一起提供');
+  }
 
   if (hasOp) {
     const allowScene = body.op === 'addScene';
@@ -488,9 +491,9 @@ function editCanvas(data, body) {
   }
 
   if (hasDefaults) {
-    const defaultsAt = '/canvas.json/defaults';
+    const { holder: defaultsHolder, at: defaultsAt } = resolveDefaultsTarget(data, body, { requireId, reject });
     requireObject(body.defaults, ['device', 'orientation', 'radius'], defaultsAt, true);
-    if (data.defaults !== undefined && !object(data.defaults)) {
+    if (defaultsHolder.defaults !== undefined && !object(defaultsHolder.defaults)) {
       reject(422, 'STRUCTURE_INVALID', defaultsAt, '现有默认值格式无效');
     }
     const defaultsChanges = { ...body.defaults };
@@ -500,12 +503,12 @@ function editCanvas(data, body) {
         !['portrait', 'landscape'].includes(defaultsChanges.orientation)) {
       reject(422, 'PATCH_INVALID', defaultsAt + '/orientation', '屏幕方向必须是 portrait 或 landscape');
     }
-    if (object(data.defaults?.device) && object(defaultsChanges.device)) {
-      defaultsChanges.device = { ...data.defaults.device, ...defaultsChanges.device };
+    if (object(defaultsHolder.defaults?.device) && object(defaultsChanges.device)) {
+      defaultsChanges.device = { ...defaultsHolder.defaults.device, ...defaultsChanges.device };
     }
-    data.defaults ??= {};
-    assignFields(data.defaults, defaultsChanges);
-    if (!Object.keys(data.defaults).length) delete data.defaults;
+    defaultsHolder.defaults ??= {};
+    assignFields(defaultsHolder.defaults, defaultsChanges);
+    if (!Object.keys(defaultsHolder.defaults).length) delete defaultsHolder.defaults;
   }
 
   if (!hasScene && !hasLink) return;

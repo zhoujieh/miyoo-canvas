@@ -2,6 +2,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
 import { autoBindSessionGroup, resolveBoardGroupId } from '../../../server/src/agent-sessions.mjs';
+import { summarizeIdentities } from '../../../server/src/identities.mjs';
+import { loadProjectMocks } from '../../../server/src/mock-engine.mjs';
 import { recordLayoutWriteJournal } from '../../../server/src/layout-guard.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
 import { projectIdFor } from '../../../server/src/project-location.mjs';
@@ -148,14 +150,21 @@ function findMatchingProxiedService(profile, urlOrigin) {
   return null;
 }
 
-async function getState(file) {
-  const [canvas, layout] = await Promise.all([read(await file('canvas')), readLayout(await file('layout'))]);
+async function getState(file, profileOpt, miyooHomeDir) {
+  const canvasFile = await file('canvas');
+  const [canvas, layout, { profile }, loadedMocks] = await Promise.all([
+    read(canvasFile),
+    readLayout(await file('layout')),
+    readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir),
+    loadProjectMocks(path.dirname(canvasFile)),
+  ]);
   checkDiagnostics(validateDocument('canvas', canvas.data));
   checkDiagnostics(validateDocument('layout', layout.data));
   const positionOf = ({ id, parent, title: itemTitle }) => ({
     id, parent, title: itemTitle, position: Object.hasOwn(layout.data.nodes ?? {}, id) ? layout.data.nodes[id] : null,
   });
-  const { groups = [], pages = [], scenes = [], links = [] } = canvas.data;
+  const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas.data;
+  const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
   return {
     groups: groups.map(group => ({ ...positionOf(group), kind: group.kind })),
     pages: pages.map(positionOf),
@@ -165,6 +174,7 @@ async function getState(file) {
       device: board.device,
       ...(board.radius !== undefined && { radius: board.radius }),
       ...(board.context !== undefined && { context: board.context }),
+      ...(board.data !== undefined && { data: board.data }),
       'x-agent-status': board['x-agent-status'],
       ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
       ...(board.status !== undefined && { status: board.status }),
@@ -177,11 +187,13 @@ async function getState(file) {
       ...(link.label !== undefined && { label: link.label }),
       ...(link.anchor !== undefined && { anchor: link.anchor }),
     })),
+    ...(identitySummaries.length ? { identities: identitySummaries } : {}),
+    ...(loadedMocks.summaries.length ? { mocks: loadedMocks.summaries } : {}),
   };
 }
 
 async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
-  const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
+  const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, identity, mock, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const hasAfter = after !== undefined;
   if (hasAfter && explicitPosition) {
@@ -256,6 +268,15 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       }
       if (preview === null) delete board['x-preview'];
       else if (preview !== undefined) board['x-preview'] = preview;
+      if (identity !== undefined || mock !== undefined) {
+        const nextData = object(board.data) ? { ...board.data } : {};
+        if (identity === null) delete nextData.identity;
+        else if (identity !== undefined) nextData.identity = identity;
+        if (mock === null) delete nextData.mock;
+        else if (mock !== undefined) nextData.mock = mock;
+        if (Object.keys(nextData).length) board.data = nextData;
+        else delete board.data;
+      }
 
       let normalizedWarning = null;
       const targetIndex = index < 0 ? canvas.scenes.length : index;
@@ -620,6 +641,8 @@ export const boardTools = [
       description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
     },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
+    identity: { anyOf: [boardId, { type: 'null' }], description: '绑定的场景账号身份 ID（写入 data.identity）；传 null 恢复默认身份；省略则保持原样。' },
+    mock: { anyOf: [boardId, { type: 'null' }], description: '挂载的代理层接口模拟方案 ID（对应 canvas/mocks/<id>.json，写入 data.mock）；传 null 卸载；省略则保持原样。' },
     x: { ...number, description: '不推荐主动传入；仅对新画板或更换 parent 时生效（与 after 互斥），优先省略或使用 after 语义定位。' },
     y: { ...number, description: '不推荐主动传入；仅对新画板或更换 parent 时生效（与 after 互斥），优先省略或使用 after 语义定位。' },
     status: enumeration('draft', 'ready', 'todo', 'deprecated'),
@@ -639,7 +662,7 @@ export const boardTools = [
 export async function handleBoardTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_state') {
     await ctx.waitForPendingWrite();
-    return getState(await projectFiles(ctx.project));
+    return getState(await projectFiles(ctx.project), ctx.profile, ctx.miyooHomeDir);
   }
   let writtenCanvas = null;
   let writtenProjectRoot = null;

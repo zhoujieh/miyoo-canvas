@@ -1,0 +1,87 @@
+/**
+ * 画板级代理子域标签与来源构造工具（纯 JS，无 Node 依赖，前后端共享）。
+ * 格式：`b--<boardKey>.<service>.<slug>.miyoo.localhost:<port>`
+ * 或带预览：`b--<boardKey>.<previewId>.<service>.<slug>.miyoo.localhost:<port>`
+ */
+
+export const BOARD_SUBDOMAIN_PREFIX = 'b--';
+
+const BOARD_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
+const DIRECT_LABEL_PATTERN = /^[a-z][a-z0-9-]{1,59}$/;
+const VALID_SUBDOMAIN_LABEL_PATTERN = /^b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?$/;
+
+function fnv1a32(input, seed) {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
+function stableHash10(input) {
+  const hi = fnv1a32(input, 0x811c9dc5).toString(16).padStart(8, '0');
+  const lo = fnv1a32('miyoo:' + input, 0x9e3779b1).toString(16).padStart(8, '0');
+  return (hi + lo).slice(0, 10);
+}
+
+/**
+ * 将画板 ID 映射为确定、无碰撞且符合 DNS 标签规范的 `b--` 前缀子域标签（<= 63 字符）。
+ * - 常规单连字符 ID（无 `_` / `--`，长度 <= 59）直出 `b--<id>`；
+ * - 含 `_` / `--` 或超长 ID 输出 `b--<normalizedPrefix>--<hash10>`，与常规分支互不碰撞。
+ */
+export function boardSubdomainLabel(boardId) {
+  if (typeof boardId !== 'string' || !BOARD_ID_PATTERN.test(boardId)) {
+    return null;
+  }
+  if (DIRECT_LABEL_PATTERN.test(boardId) && !boardId.includes('--') && !boardId.endsWith('-')) {
+    return `${BOARD_SUBDOMAIN_PREFIX}${boardId}`;
+  }
+  const hash = stableHash10(boardId);
+  let prefix = boardId
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+  if (!prefix) prefix = 'board';
+  return `${BOARD_SUBDOMAIN_PREFIX}${prefix}--${hash}`;
+}
+
+export function isBoardSubdomainLabel(label) {
+  return typeof label === 'string' &&
+    label.length >= 5 &&
+    label.length <= 63 &&
+    label.startsWith(BOARD_SUBDOMAIN_PREFIX) &&
+    VALID_SUBDOMAIN_LABEL_PATTERN.test(label);
+}
+
+/**
+ * 基于服务或预览代理 origin 拼接画板级代理 origin。
+ */
+export function buildBoardProxyOrigin(baseProxyOrigin, boardId) {
+  const label = boardSubdomainLabel(boardId);
+  if (!label || typeof baseProxyOrigin !== 'string' || !baseProxyOrigin) return null;
+  const parsed = URL.parse(baseProxyOrigin);
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null;
+  if (parsed.username || parsed.password || parsed.origin !== baseProxyOrigin) return null;
+  const portPart = parsed.port ? `:${parsed.port}` : '';
+  return `${parsed.protocol}//${label}.${parsed.hostname}${portPart}`;
+}
+
+export function effectiveBoardIdentityId(board) {
+  const raw = board?.data?.identity;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+export function effectiveBoardMockId(board) {
+  const raw = board?.data?.mock;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+/**
+ * 未配置身份与模拟方案的画板保持既有服务级代理域名，确保零回归。
+ */
+export function boardNeedsIsolatedSubdomain(board) {
+  return Boolean(effectiveBoardIdentityId(board) || effectiveBoardMockId(board));
+}

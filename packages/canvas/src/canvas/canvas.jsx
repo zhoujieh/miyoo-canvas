@@ -158,7 +158,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const sources = useMemo(() => {
     const services = new Map(runtime?.services.map(service => [service.id, service]));
     return new Map(scene.boards.flatMap(board => {
-      const source = liveSource(board, services, previews);
+      const source = liveSource(board, services, previews, runtime);
       if (!source) return [];
       const service = board.source?.kind === 'url' && board.source.service ? services.get(board.source.service) : null;
       const enriched = service?.proxy && service.themeVia === 'query' && service.themeParam
@@ -882,10 +882,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
-      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={onExpandElement} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }} onAutoArrange={scope => { void sections.autoArrange(scope); }} onDeleteBoards={ids => { void onDeleteSelected?.(ids); }} onInspectSection={onInspectBoard} onDissolveSection={id => { void sections.dissolveGroup(id); }} onDeleteSection={id => { void sections.deleteGroup(id); }}>
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={onExpandElement} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }} onAutoArrange={scope => { void sections.autoArrange(scope); }} onDeleteBoards={ids => { void onDeleteSelected?.(ids); }} onInspectSection={onInspectBoard} onDissolveSection={id => { void sections.dissolveGroup(id); }} onDeleteSection={id => { void sections.deleteGroup(id); }}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
-          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
+          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />

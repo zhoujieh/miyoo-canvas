@@ -124,23 +124,33 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   background: transparent;
 }
 .board-title-actions {
+  position: absolute;
+  inset: 0 auto auto 100%;
+  z-index: 3;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: var(--spacing-xs);
-  flex: none;
-  margin-inline-start: auto;
-}
-.board-title-info {
-  flex: none;
+  padding-inline-start: var(--spacing-sm);
+  zoom: calc(var(--board-title-scale, 1) / var(--miyoo-camera-zoom, 1));
   opacity: 0;
-  pointer-events: none;
-}
-.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-info,
-.board-title-info:is(:focus-visible, [aria-pressed="true"]) {
-  opacity: 1;
   pointer-events: auto;
 }
-.board-title-back { flex: none; }
+.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-actions,
+.board-title-actions:focus-within,
+.board-title-actions:has([aria-pressed="true"]) {
+  opacity: 1;
+}
+.board-title-info,
+.board-title-back {
+  flex: none;
+  pointer-events: none;
+}
+.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-actions :is(.board-title-info, .board-title-back),
+.board-title-actions:focus-within :is(.board-title-info, .board-title-back),
+.board-title-actions:has([aria-pressed="true"]) :is(.board-title-info, .board-title-back) {
+  pointer-events: auto;
+}
 .board-title-label { flex: 1 1 auto; }
 .board-title .agent-board-badge {
   flex: 0 1 auto;
@@ -813,10 +823,16 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .board-move-border [data-board-move-handle="left"] { right: 100%; }
 .board-move-border [data-board-move-handle="right"] { left: 100%; }
 .board-move-notice {
-  position: absolute; inset: auto var(--spacing-4) var(--spacing-4) auto; z-index: 3;
+  position: absolute;
+  inset: auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto;
+  z-index: 6;
+  margin: 0;
+  max-inline-size: min(420px, calc(100vw - 2 * var(--workspace-gutter)));
   pointer-events: none;
-  font: var(--typography-caption); color: var(--colors-text);
-  background: var(--colors-surface); padding: var(--spacing-2) var(--spacing-3);
+  font: var(--typography-caption);
+  color: var(--colors-text);
+  background: var(--colors-surface);
+  padding: var(--spacing-2) var(--spacing-3);
 }
 .project-library-page {
   min-height: 100dvh;

@@ -1,47 +1,21 @@
 import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
-import { Glyph, MorphGlyph } from '../ui/icons';
+import { Glyph } from '../ui/icons';
 import { Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
-import { themeStore } from './theme.mjs';
 import { preferencesStore } from './preferences.mjs';
 
-const noopSubscribe = () => () => {};
-const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
-const getServerThemeSnapshot = () => defaultThemeSnapshot;
 const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: true };
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 
 export function useGlobalSettingsSections() {
-  const themeControlId = useId();
   const fontSizeControlId = useId();
-  const themeSnapshot = useSyncExternalStore(
-    themeStore ? themeStore.subscribe : noopSubscribe,
-    themeStore ? themeStore.getSnapshot : getServerThemeSnapshot,
-    getServerThemeSnapshot,
-  );
-  const themePreference = themeSnapshot?.preference ?? 'system';
-  const themeIconName = themePreference === 'system' ? 'Monitor' : themePreference === 'dark' ? 'Moon' : 'Sun';
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
 
   return useMemo(() => [
-    {
-      id: 'theme',
-      label: '主题外观',
-      icon: <MorphGlyph kind="theme" name={themeIconName} size={14} />,
-      content: <FormField label="主题外观" inputID={themeControlId} isGroupLabel width="100%">
-        <SegmentedControl id={themeControlId} size="sm" layout="fill" label="主题外观" data-testid="global-settings-theme"
-          value={themePreference}
-          onChange={value => themeStore?.setPreference(value)}>
-          <SegmentedControlItem value="system" label="跟随系统" isLabelHidden icon={<Glyph name="Monitor" size={14} />} />
-          <SegmentedControlItem value="light" label="浅色" isLabelHidden icon={<Glyph name="Sun" size={14} />} />
-          <SegmentedControlItem value="dark" label="深色" isLabelHidden icon={<Glyph name="Moon" size={14} />} />
-        </SegmentedControl>
-      </FormField>,
-    },
     {
       id: 'font-size',
       label: '字体大小',
@@ -56,13 +30,13 @@ export function useGlobalSettingsSections() {
         </SegmentedControl>
       </FormField>,
     },
-  ], [fontSizeControlId, preferences.fontSize, themeControlId, themeIconName, themePreference]);
+  ], [fontSizeControlId, preferences.fontSize]);
 }
 
 /**
  * 右上角头像全局设置入口：
- * - 触发器仅保留用户头像，与顶栏地球图标同行对齐；
- * - 点击头像（或 Enter/Space）直接打开右侧全局设置侧边栏（Drawer），集中展示并切换个人信息、主题外观与字体大小；
+ * - 触发器仅保留用户头像，与顶栏主题切换及地球图标同行对齐；
+ * - 点击头像（或 Enter/Space）直接打开右侧全局设置侧边栏（Drawer），集中展示并切换个人信息与字体大小；
  * - 再次点击、点击遮罩、关闭按钮或按 Esc 均可关闭侧边栏。
  */
 export function GlobalSettingsMenu({

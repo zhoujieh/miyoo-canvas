@@ -232,10 +232,15 @@ test('panel-toggles-model: 场景栏开关、浮层动作、Escape 决策与撤�
 
   assert.equal(resolveCanvasRestoreTarget({ historyPending: true }), 'busy');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesPending: true }), 'boardMoves', '保存中撤销交给 boardMoves 排队执行');
+  assert.equal(resolveCanvasRestoreTarget({ stylePending: true, boardMovesOrder: 5, historyOrder: 3 }), 'styles', '样式修改进行中撤销交给 styles 排队执行');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'edit' }), 'styles');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'preview' }), 'history');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 3 }), 'boardMoves');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 2, historyOrder: 3 }), 'history');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 3, styleOrder: 7, hasStyleElement: true, mode: 'edit' }), 'styles', '编辑模式最新样式修改优先于更早的画板移动与属性历史');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 3, styleOrder: 7, mode: 'preview' }), 'styles', '退出编辑模式后最新样式修改仍按时间戳优先撤销/重做');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 8, historyOrder: 3, styleOrder: 7, hasStyleElement: true, mode: 'edit' }), 'boardMoves', '更晚的画板移动仍优先撤销画板移动');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 9, styleOrder: 7, hasStyleElement: true, mode: 'edit' }), 'history', '更晚的属性历史仍优先撤销属性历史');
 });
 
 test('agent-selection-model: 目标过滤、派单路由决策、元素可派发筛选与标题补充', () => {

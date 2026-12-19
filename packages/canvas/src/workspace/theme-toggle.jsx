@@ -28,5 +28,6 @@ export function ThemeToggle() {
   const label = '主题：' + options[preference];
   const iconName = iconNames[preference] ?? 'Monitor';
   return <IconButton className="workspace-pill" size="sm" variant="ghost" label={label} tooltip={label}
+    data-testid="workspace-theme-toggle"
     icon={<MorphGlyph kind="theme" name={iconName} />} onClick={() => themeStore?.cycle()} />;
 }

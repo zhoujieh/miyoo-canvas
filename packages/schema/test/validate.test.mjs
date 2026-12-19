@@ -236,16 +236,130 @@ test('Section 允许挂载在顶层场景下（parent + nav: false），拒绝�
   check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/4/parent');
 });
 
-test('直连、显式关闭桥和未知服务影响 mock，代码根只提示', async () => {
+test('既有 data.mode 不再误报 MOCK_WITHOUT_BRIDGE，直连身份与模拟给出代理提示，代码根只提示', async () => {
   const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173', proxy: false };
-  const issues = await validate({
+  const legacyIssues = await validate({
     profile: { ...profile, codeRoot: '../code', services: [service] },
     canvas: urlScene({ service: service.id, path: '/' }, { data: { mode: 'mock' } }),
   }, local);
-  check(issues, 'MOCK_WITHOUT_BRIDGE', 'warning');
-  check(issues, 'CODEROOT_RELATIVE_ESCAPE', 'warning');
-  check(issues, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
-  assert.deepEqual(errors(issues), []);
+  assert.ok(!legacyIssues.some(item => item.code === 'MOCK_WITHOUT_BRIDGE'), '收口 data.mode 后不得再误报 MOCK_WITHOUT_BRIDGE');
+  check(legacyIssues, 'CODEROOT_RELATIVE_ESCAPE', 'warning');
+  check(legacyIssues, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
+  assert.deepEqual(errors(legacyIssues), []);
+
+  const scenarioIssues = await validate({
+    profile: { ...profile, services: [service] },
+    canvas: {
+      ...urlScene({ service: service.id, path: '/' }, { data: { identity: 'vip', mock: 'empty-cart' } }),
+      identities: [{ id: 'vip', name: 'VIP 会员' }],
+    },
+  }, local);
+  check(scenarioIssues, 'IDENTITY_REQUIRES_PROXY', 'warning');
+  check(scenarioIssues, 'MOCK_REQUIRES_PROXY', 'warning');
+  assert.deepEqual(errors(scenarioIssues), []);
+});
+
+test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json 校验凭据头合法性', async () => {
+  const leakedIdentity = await validate({
+    canvas: {
+      ...canvas,
+      identities: [{ id: 'vip', name: 'VIP', cookie: 'sid=secret' }],
+    },
+  });
+  check(leakedIdentity, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/cookie');
+
+  const leakedSceneData = await validate({
+    canvas: {
+      ...canvas,
+      scenes: [{ ...first, data: { note: 'Authorization: Bearer supersecret123456' } }],
+    },
+  });
+  check(leakedSceneData, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/note');
+
+  const validLocal = await validate({
+    profile: {
+      ...profile,
+      identities: {
+        vip: {
+          cookies: { sid: 'vip-123' },
+          headers: { Authorization: 'Bearer local-only-token' },
+          updatedAt: '2026-12-18T10:00:00Z',
+        },
+      },
+    },
+    canvas: {
+      ...canvas,
+      identities: [{ id: 'vip', name: 'VIP 会员' }],
+      scenes: [{ ...first, data: { identity: 'vip', mock: 'empty-cart' } }],
+    },
+  }, local);
+  assert.deepEqual(errors(validLocal), []);
+  assert.ok(!validLocal.some(item => item.code === 'IDENTITY_UNREGISTERED'));
+
+  const badHeader = await validate({
+    profile: {
+      ...profile,
+      identities: {
+        vip: {
+          cookies: 'sid=bad\r\nInjected: 1',
+          headers: { Host: 'evil.example', 'X-Bad': 'a\nb', 'Proxy-Authorization': 'Basic YWRtaW46c2VjcmV0' },
+        },
+      },
+    },
+    canvas,
+  }, local);
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/cookies');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Host');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/X-Bad');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Proxy-Authorization');
+});
+
+test('P0-2: CREDENTIAL_IN_REPO 覆盖 x-*/驼峰键与 scenes[].notes，且不误杀 Basic account 等普通英文', async () => {
+  const leakedVariants = await validate({
+    canvas: {
+      ...canvas,
+      identities: [
+        { id: 'vip', name: 'VIP', xApiKey: 'key-1', 'x-auth-token': 'tok-1' },
+      ],
+      scenes: [{
+        ...first,
+        notes: '调试时请用 Basic YWRtaW46c2VjcmV0 登录',
+        data: {
+          accessToken: 'at-1',
+          refreshToken: 'rt-1',
+          sessionId: 'sess-1',
+          loginPwd: 'p123',
+        },
+      }],
+    },
+  });
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/xApiKey');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/x-auth-token');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/notes');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/accessToken');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/refreshToken');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/sessionId');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/loginPwd');
+
+  const safeEnglish = await validate({
+    canvas: {
+      ...canvas,
+      title: 'Basic account overview',
+      identities: [
+        { id: 'basic-user', name: 'Basic account', description: 'Use basic layout and Basic settings for onboarding' },
+      ],
+      scenes: [{
+        ...first,
+        title: 'Basic layout screen',
+        notes: 'This is a basic layout for Basic account with Basic settings and Basic overview.',
+        data: {
+          identity: 'basic-user',
+          note: 'Basic account default view',
+        },
+      }],
+    },
+  });
+  assert.deepEqual(errors(safeEnglish), []);
 });
 
 test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {
@@ -507,6 +621,57 @@ test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举'
 
   check(validateDocument('canvas', { ...canvas, defaults: { orientation: 123 } }),
     'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
+});
+
+test('canvas.groups[].defaults 支持场景级默认设备/方向/主题校验', async () => {
+  const valid = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '订单', kind: 'flow', defaults: { device: 'tablet', orientation: 'landscape', theme: 'dark' } }],
+    },
+  }, local);
+  assert.deepEqual(valid, []);
+
+  const warned = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '订单', kind: 'flow', defaults: { device: 'future-pad', orientation: 'diagonal' } }],
+    },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'DEVICE_PRESET_UNKNOWN', 'warning', '/canvas.json/groups/0/defaults/device');
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/defaults/orientation');
+
+  check(validateDocument('canvas', {
+    ...canvas,
+    groups: [{ id: 'g-1', defaults: { radius: -5 } }],
+  }), 'STRUCTURE_INVALID', 'error', '/canvas.json/groups/0/defaults/radius');
+});
+
+test('canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键，未知值给 warning', async () => {
+  const valid = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [
+        { id: 'g-1', title: '购物', kind: 'flow', navIcon: 'ShoppingCart' },
+        { id: 'g-2', title: '导航', kind: 'flow', navIcon: 'icon-daohang' },
+      ],
+    },
+  }, local);
+  assert.deepEqual(valid, []);
+
+  const warned = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '未知', kind: 'flow', navIcon: 'UnknownGlyphName' }],
+    },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/navIcon');
 });
 
 test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {

@@ -154,6 +154,37 @@ dialog.ui-dialog.ui-shortcut-guide {
   --motion-from: translateY(20px) scale(.985);
   --motion-origin: center bottom;
 }
+dialog.ui-dialog.ui-shortcut-guide:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  --motion-to: translateY(0) scale(1);
+  opacity: 0;
+  transform: var(--motion-from);
+  transition: opacity var(--motion-exit) var(--ease-in-out), transform var(--motion-exit) var(--ease-in-out),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+dialog.ui-dialog.ui-shortcut-guide[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  opacity: 1;
+  transform: var(--motion-to);
+  pointer-events: auto;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  opacity: 0;
+  transform: var(--motion-from);
+  pointer-events: none;
+  transition: opacity var(--motion-exit) var(--ease-in-out), transform var(--motion-exit) var(--ease-in-out),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-in-out),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+@starting-style {
+  dialog.ui-dialog.ui-shortcut-guide[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+    opacity: 1;
+    transform: var(--motion-from);
+  }
+}
 dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
   --motion-from: translateX(calc(100% + var(--spacing-sm)));
   --motion-to: translateX(0);
@@ -258,7 +289,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   .agent-launch-provider-btn, [role="menuitem"], [role="option"]) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.board-title-info, .section-title-info, .scene-edge-trigger .scene-edge-mark {
+.board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
@@ -283,6 +314,9 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer) > :is(.change-sheet-popover, .agent-picker-popover),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer)[data-motion-exit] > :is(.change-sheet-popover, .agent-picker-popover) { transition: opacity var(--motion-fast); }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
+  dialog.ui-dialog.ui-shortcut-guide:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
+  dialog.ui-dialog.ui-shortcut-guide[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
+  dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
   dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
   dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
   dialog.ui-drawer.global-settings-drawer[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
@@ -292,10 +326,12 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
     transition: opacity var(--motion-fast) var(--ease-out), visibility var(--motion-fast) allow-discrete,
       display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
   }
+  dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop,
   dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
     transition-duration: var(--motion-fast);
   }
   @starting-style {
+    dialog.ui-dialog.ui-shortcut-guide[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
     dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
       opacity: 1;
       transform: none;
@@ -304,7 +340,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button, .ui-shortcut-hint) { transition: none; }
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-drawer .review-portrait-option, .agent-connect-trigger, .agent-avatar-popover-item,
-    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-info, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
+    .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
   .workspace-connection > span { animation-duration: var(--motion-fast); }
   [data-motion-presence="row"][data-motion-exit] { transition: opacity var(--motion-fast); }
 }

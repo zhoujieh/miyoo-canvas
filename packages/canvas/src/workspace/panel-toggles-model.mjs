@@ -60,16 +60,29 @@ export function resolveEscapeInspectorPlan({
 export function resolveCanvasRestoreTarget({
   historyPending = false,
   boardMovesPending = false,
+  stylePending = false,
   boardMovesOrder = undefined,
   historyOrder = undefined,
+  styleOrder = undefined,
   hasStyleElement = false,
   mode = 'preview',
 } = {}) {
   if (historyPending) return 'busy';
   // 画板/自由元素保存进行中：撤销/重做交给 boardMoves 排到保存之后执行，不吞。
   if (boardMovesPending) return 'boardMoves';
-  if (boardMovesOrder === undefined) {
+  if (stylePending) return 'styles';
+  if (
+    styleOrder !== undefined
+    && styleOrder >= (boardMovesOrder ?? -Infinity)
+    && styleOrder >= (historyOrder ?? -Infinity)
+  ) {
+    return 'styles';
+  }
+  if (boardMovesOrder === undefined && styleOrder === undefined) {
     return hasStyleElement && mode === 'edit' ? 'styles' : 'history';
+  }
+  if (boardMovesOrder === undefined) {
+    return 'history';
   }
   return boardMovesOrder > (historyOrder ?? -Infinity) ? 'boardMoves' : 'history';
 }

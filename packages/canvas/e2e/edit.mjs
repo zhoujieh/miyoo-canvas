@@ -133,13 +133,18 @@ try {
     await shot('p5a-preview');
     const originalRect = await planeRect();
     await b.click(action('属性编辑'));
+    await mode('edit');
+    assert.equal(await b.query(inspectorPanel + ':not([inert])'), false, '进入 V 模式未选中元素时不应自动打开检查器');
+    assert.deepEqual(await planeRect(), originalRect);
+    await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(inspectorPanel + ':not([inert])');
     assert.deepEqual(await planeRect(), originalRect);
     await shot('p5a-inspector');
     await b.click(action('关闭检查器'));
-    await b.wait(inspectorPanel + '[inert]');
+    await waitFor(async () => !(await b.query(inspectorPanel + ':not([inert])')), 'V 模式关闭检查器');
     assert.deepEqual(await planeRect(), originalRect);
     await b.key('v');
+    await mode('preview');
     await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(inspectorPanel + ':not([inert])');
     await b.key('Escape');
@@ -421,6 +426,7 @@ try {
     await b.focus(plane);
     await b.click(action('属性编辑'));
     await mode('edit');
+    await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(titleInput);
     await shot('edit');
     await b.fill(titleInput, 'P3 属性修改');
