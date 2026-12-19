@@ -420,3 +420,109 @@ test('多条锚点引线端口间距 >= 16px，未解析锚点回退板边', () 
   assert.equal(typeof arrowPathOf({ x: 520, y: 400 }, { x: 1, y: 0 }, 4), 'string');
   assert.ok(edgeEndpoints(boards[0], boards[1]).start.x === 390);
 });
+
+test('相邻平行画板默认直连不拐弯（#156）：左右/上下相邻、触发元素对齐直出、多线防重叠', () => {
+  // 1. 左右相邻平行：源画板触发元素 y=220，目标画板对齐 y=220 笔直水平直连
+  const left = board('left', 0, 0, 390, 844);
+  const right = board('right', 520, 80, 390, 844);
+  const resolvedLeft = new Map([
+    ['e-lr', { status: 'resolved', rect: { x: 240, y: 200, w: 120, h: 40 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [lr] = routeAllEdges([left, right], [{ id: 'e-lr', from: 'left', to: 'right', label: '直连去右' }], resolvedLeft);
+  assert.equal(lr.route.mode, 'default');
+  assert.equal(lr.route.polyline.length, 2);
+  assert.equal(lr.route.corners.length, 0);
+  assert.equal(lr.route.start.y, 220);
+  assert.equal(lr.route.end.y, 220);
+  assert.deepEqual(lr.route.direction, { x: 1, y: 0 });
+  assert.equal(horizontalChords(lr.route), true);
+
+  const labelFit = placeEdgeLabel(lr.route, { width: 64, collisionWidth: 64, height: 20 }, [left, right].map(b => boardBounds(b, 4)), []);
+  assert.ok(labelFit.rest);
+  assert.equal(Math.round(labelFit.rest.center.y), 220);
+
+  // 反向右到左平行直连
+  const [rl] = routeAllEdges([left, right], [{ id: 'e-rl', from: 'right', to: 'left' }]);
+  assert.equal(rl.route.polyline.length, 2);
+  assert.equal(rl.route.corners.length, 0);
+  assert.equal(rl.route.start.y, rl.route.end.y);
+  assert.deepEqual(rl.route.direction, { x: -1, y: 0 });
+
+  // 2. 上下相邻平行（横向略错开但仍在安全范围内）：目标对齐源 x 笔直垂直直连
+  const top = board('top', 0, 0, 390, 600);
+  const bottom = board('bottom', 80, 740, 390, 600);
+  const [tb] = routeAllEdges([top, bottom], [{ id: 'e-tb', from: 'top', to: 'bottom' }]);
+  assert.equal(tb.sourceSide, 'bottom');
+  assert.equal(tb.targetSide, 'top');
+  assert.equal(tb.route.polyline.length, 2);
+  assert.equal(tb.route.corners.length, 0);
+  assert.equal(tb.route.start.x, 195);
+  assert.equal(tb.route.end.x, 195);
+  assert.deepEqual(tb.route.direction, { x: 0, y: 1 });
+
+  // 上下反向（下到上）+ 触发元素对齐直出
+  const resolvedBot = new Map([
+    ['e-bt', { status: 'resolved', rect: { x: 100, y: 10, w: 120, h: 40 }, viewport: { w: 390, h: 600 } }],
+  ]);
+  const [bt] = routeAllEdges([top, bottom], [{ id: 'e-bt', from: 'bottom', to: 'top', anchor: { side: 'top' } }], resolvedBot);
+  assert.equal(bt.sourceSide, 'top');
+  assert.equal(bt.targetSide, 'bottom');
+  assert.equal(bt.route.polyline.length, 2);
+  assert.equal(bt.route.corners.length, 0);
+  assert.equal(bt.route.start.x, bt.route.end.x);
+  assert.deepEqual(bt.route.direction, { x: 0, y: -1 });
+
+  // 3. 同一对相邻画板多条连线：不同触发元素各自水平直出不重叠
+  const multiResolved = new Map([
+    ['m1', { status: 'resolved', rect: { x: 240, y: 180, w: 120, h: 40 }, viewport: { w: 390, h: 844 } }],
+    ['m2', { status: 'resolved', rect: { x: 240, y: 520, w: 120, h: 40 }, viewport: { w: 390, h: 844 } }],
+  ]);
+  const [m1, m2] = routeAllEdges([left, right], [
+    { id: 'm1', from: 'left', to: 'right' },
+    { id: 'm2', from: 'left', to: 'right' },
+  ], multiResolved);
+  assert.equal(m1.route.polyline.length, 2);
+  assert.equal(m2.route.polyline.length, 2);
+  assert.ok(Math.abs(m1.route.start.y - m2.route.start.y) >= 16);
+
+  // 未绑定锚点的同向多条连线保持错开间距且各自直连
+  const [u1, u2] = routeAllEdges([left, right], [
+    { id: 'u1', from: 'left', to: 'right' },
+    { id: 'u2', from: 'left', to: 'right' },
+  ]);
+  assert.equal(u1.route.polyline.length, 2);
+  assert.equal(u2.route.polyline.length, 2);
+  assert.ok(Math.abs(u1.route.start.y - u2.route.start.y) >= 16);
+
+  // 双向连线中一条有元素锚点、一条无锚点时，两条各自保持笔直且无 biBias 抖动
+  const [biAnchored, biPlain] = routeAllEdges([left, right], [
+    { id: 'e-lr', from: 'left', to: 'right' },
+    { id: 'e-rl', from: 'right', to: 'left' },
+  ], resolvedLeft);
+  assert.equal(biAnchored.route.polyline.length, 2);
+  assert.equal(biAnchored.route.start.y, 220);
+  assert.equal(biAnchored.route.end.y, 220);
+  assert.equal(biPlain.route.polyline.length, 2);
+  assert.equal(biPlain.route.start.y, biPlain.route.end.y);
+});
+
+test('相邻平行直连边界（#156）：中间有障碍画板或错开超安全范围时仍保持正交折线避让', () => {
+  // 1. 中间有画板阻挡直连水平线（即使未完全挡住中心 Z 形通道），不得直穿障碍画板
+  const left = board('left', 0, 0, 200, 500);
+  const right = board('right', 560, 0, 200, 500);
+  const blocker = board('blocker', 280, 320, 140, 160);
+  const resolvedLow = new Map([
+    ['blocked', { status: 'resolved', rect: { x: 80, y: 380, w: 100, h: 40 }, viewport: { w: 200, h: 500 } }],
+  ]);
+  const [blocked] = routeAllEdges([left, blocker, right], [{ id: 'blocked', from: 'left', to: 'right' }], resolvedLow);
+  assert.ok(blocked.route.polyline.length >= 4, '被障碍画板阻挡直连时不应强行拉直线');
+  assertClearOfObstacles(blocked.route, [blocker]);
+
+  // 2. 错开画板（起点坐标落在目标画板安全范围外）仍保持正交 Z 形折线
+  const staggeredA = board('sa', 0, 0, 140, 180);
+  const staggeredB = board('sb', 420, 140, 140, 180);
+  const [staggered] = routeAllEdges([staggeredA, staggeredB], [{ id: 'e-stag', from: 'sa', to: 'sb' }]);
+  assert.equal(staggered.route.mode, 'default');
+  assert.equal(staggered.route.corners.length, 2);
+  assertOrthogonalPolyline(staggered.route.polyline);
+});
