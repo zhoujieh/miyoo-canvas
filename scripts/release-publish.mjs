@@ -13,7 +13,7 @@ export const ALLOWED_PREPARE_DIRTY_FILES = new Set([
   'docs/release/未发布变更.md',
 ]);
 
-export const USAGE = '用法：npm run release:publish -- <x.y.z> [--stage prepare|publish|all] [--from <branch>] [--with-e2e] [--no-push] [--dry-run] [--json] [--root <dir>] [--help]';
+export const USAGE = '用法：npm run release:publish -- <x.y.z> [--stage prepare|publish|all] [--from <branch>] [--no-push] [--dry-run] [--json] [--root <dir>] [--help]';
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -129,23 +129,18 @@ function checkLocalTagState(rootDir, version, runGit) {
   return { tagName, exists: true, matchesHead: tagCommit === headCommit, tagCommit };
 }
 
-function getPrepareGateCommands(withE2e) {
-  const commands = [
+function getPrepareGateCommands() {
+  return [
     ['npm', ['run', 'build']],
     ['npm', ['test']],
     ['npm', ['run', 'lint']],
     ['npm', ['run', 'check:conventions:dist']],
   ];
-  if (withE2e) {
-    commands.push(['npm', ['run', 'test:e2e:quick']]);
-  }
-  return commands;
 }
 
 export function runPrepareStage({
   version,
   rootDir = defaultRoot,
-  withE2e = false,
   push = true,
   dryRun = false,
   quiet = false,
@@ -177,7 +172,7 @@ export function runPrepareStage({
     throw new Error('当前处于游离 HEAD 状态，请先切换到版本分支或 main');
   }
 
-  const gateCommands = getPrepareGateCommands(withE2e);
+  const gateCommands = getPrepareGateCommands();
   const plan = [
     `bumpReleaseVersion(${version})`,
     ...gateCommands.map(([cmd, args]) => `${cmd} ${args.join(' ')}`),
@@ -192,7 +187,6 @@ export function runPrepareStage({
       version,
       branch: currentBranch,
       dryRun: true,
-      withE2e,
       push,
       allowedDirtyFiles: statusFiles,
       plan,
@@ -236,7 +230,6 @@ export function runPrepareStage({
     version,
     branch: currentBranch,
     dryRun: false,
-    withE2e,
     push,
     committed,
     commitSha,
@@ -379,7 +372,6 @@ export function runReleasePublish({
   version,
   stage = 'all',
   from = null,
-  withE2e = false,
   push = true,
   dryRun = false,
   quiet = false,
@@ -399,7 +391,7 @@ export function runReleasePublish({
 
   const resolvedRoot = path.resolve(rootDir);
   if (stage === 'prepare') {
-    return runPrepareStage({ version, rootDir: resolvedRoot, withE2e, push, dryRun, quiet, runGit, runCommand, bumpVersion });
+    return runPrepareStage({ version, rootDir: resolvedRoot, push, dryRun, quiet, runGit, runCommand, bumpVersion });
   }
   if (stage === 'publish') {
     return runPublishStage({
@@ -426,7 +418,6 @@ export function runReleasePublish({
     const prepareResult = runPrepareStage({
       version,
       rootDir: resolvedRoot,
-      withE2e,
       push,
       dryRun,
       quiet,
@@ -473,7 +464,6 @@ export function runReleasePublish({
   const prepareResult = runPrepareStage({
     version,
     rootDir: resolvedRoot,
-    withE2e,
     push,
     dryRun,
     quiet,
@@ -532,7 +522,6 @@ export function parseCliArgs(argv) {
     version: null,
     stage: 'all',
     from: null,
-    withE2e: false,
     push: true,
     dryRun: false,
     json: false,
@@ -545,9 +534,7 @@ export function parseCliArgs(argv) {
     if (arg === '--help' || arg === '-h') {
       return { ...parsed, help: true };
     }
-    if (arg === '--with-e2e') {
-      parsed.withE2e = true;
-    } else if (arg === '--no-push') {
+    if (arg === '--no-push') {
       parsed.push = false;
     } else if (arg === '--dry-run') {
       parsed.dryRun = true;
@@ -601,7 +588,7 @@ export function formatSummary(result) {
   const mode = result.dryRun ? ' [DRY-RUN]' : '';
   const lines = [`release:publish v${result.version} (${result.stage})${mode} — OK`];
   if (result.stage === 'prepare') {
-    lines.push(`- branch: ${result.branch}, e2e: ${result.withE2e ? 'quick' : 'skip'}, push: ${result.push}`);
+    lines.push(`- branch: ${result.branch}, push: ${result.push}`);
     if (result.dryRun) {
       lines.push(`- steps: ${result.plan.length} (${result.plan.slice(0, 3).join(' -> ')}${result.plan.length > 3 ? ' -> ...' : ''})`);
     } else {
@@ -637,7 +624,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         version: opts.version,
         stage: opts.stage,
         from: opts.from,
-        withE2e: opts.withE2e,
         push: opts.push,
         dryRun: opts.dryRun,
         quiet: opts.json,

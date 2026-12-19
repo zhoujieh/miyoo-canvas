@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { waitFor } from '../cdp.mjs';
+import { waitFor } from './cdp.mjs';
 import { frameSummary } from './frame-intervals.mjs';
 
 const plane = '.canvas-plane';

@@ -6,9 +6,9 @@ import { hoverDesignLink, runDesignStates, runLinkZoomStates, runSelectionLabelZ
 import { agentPalette } from '../src/agents/agent-palette.mjs';
 import { sceneNavIcons } from '../src/workspace/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
-import { iconNetwork, morphKinds, verifyIconState } from '../e2e/icon-motion.mjs';
+import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
 import { startGalleryServer } from './gallery.mjs';
-import { withBrowser } from '../e2e/cdp.mjs';
+import { withBrowser } from './cdp.mjs';
 
 // 固定快照，取自 DESIGN.md 的 colors 前置表和 Dark mode 表。
 const lightTokens = ["#F2F2F4", "#FAFAFB", "#FFFFFF", "#E4E4E6", "#EFEFF0", "#787880", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",

@@ -9,8 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvasTools } from '../../mcp/src/server.mjs';
 import { start } from '../../server/src/server.mjs';
-import { removeTempDir, waitFor, withBrowser } from '../e2e/cdp.mjs';
-import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from '../e2e/fixtures/board-drag.mjs';
+import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
+import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from './board-drag.mjs';
 
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18', 'S21', 'S22'];
 const dimensions = [[1440, 900], [1024, 720]];
