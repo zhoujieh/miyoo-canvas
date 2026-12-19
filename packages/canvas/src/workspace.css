@@ -134,17 +134,22 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   padding-inline-start: var(--spacing-sm);
   zoom: calc(var(--board-title-scale, 1) / var(--miyoo-camera-zoom, 1));
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
 }
 .canvas-board:is(:hover, [data-board-selected="true"]) .board-title-actions,
 .board-title-actions:focus-within,
 .board-title-actions:has([aria-pressed="true"]) {
   opacity: 1;
-  pointer-events: auto;
 }
 .board-title-info,
 .board-title-back {
   flex: none;
+  pointer-events: none;
+}
+.canvas-board:is(:hover, [data-board-selected="true"]) .board-title-actions :is(.board-title-info, .board-title-back),
+.board-title-actions:focus-within :is(.board-title-info, .board-title-back),
+.board-title-actions:has([aria-pressed="true"]) :is(.board-title-info, .board-title-back) {
+  pointer-events: auto;
 }
 .board-title-label { flex: 1 1 auto; }
 .board-title .agent-board-badge {
