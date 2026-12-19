@@ -1,0 +1,230 @@
+import { isValidSlug } from './project-location.mjs';
+
+export const LOCAL_CAPABILITIES = Object.freeze([
+  'canvas:view',
+  'canvas:edit',
+  'annotation:write',
+  'annotation:manage',
+  'agent:collaborate',
+  'changes:manage',
+  'scenarios:manage',
+]);
+
+export const PUBLIC_VIEWER_CAPABILITIES = Object.freeze([
+  'canvas:view',
+]);
+
+export const PUBLIC_COMMENTER_CAPABILITIES = Object.freeze([
+  'canvas:view',
+  'annotation:write',
+]);
+
+const UI_ASSET_RE = /^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/;
+const ABSOLUTE_PATH_RE = /(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
+
+export function capabilitiesFor({ isPublicReview, role = null }) {
+  if (!isPublicReview) return [...LOCAL_CAPABILITIES];
+  if (role === 'commenter') return [...PUBLIC_COMMENTER_CAPABILITIES];
+  if (role === 'viewer') return [...PUBLIC_VIEWER_CAPABILITIES];
+  return [];
+}
+
+/**
+ * 公网评审模式根路径 Default-Deny 白名单：仅放行静态 UI 资源与合法项目入口 `/<slug>...`。
+ */
+export function checkPublicRootRoute(method, pathname) {
+  if (UI_ASSET_RE.test(pathname)) {
+    return method === 'GET'
+      ? { allowed: true, kind: 'ui-asset' }
+      : { allowed: false, status: 405, allow: 'GET' };
+  }
+  if (pathname === '/' || pathname === '/api' || pathname.startsWith('/api/')) {
+    return { allowed: false, status: pathname.startsWith('/api') ? 403 : 404 };
+  }
+  const slugMatch = /^\/([^/]+)(\/.*)?$/.exec(pathname);
+  if (slugMatch && isValidSlug(slugMatch[1])) {
+    return {
+      allowed: true,
+      kind: 'project',
+      slug: slugMatch[1],
+      hasTrailing: slugMatch[2] !== undefined,
+      subpath: slugMatch[2] || '/',
+    };
+  }
+  return { allowed: false, status: 404 };
+}
+
+/**
+ * 公网评审模式项目内路由 Default-Deny 白名单：除显式白名单外一律物理拒绝（403/404）。
+ */
+export function checkPublicProjectRoute(method, subpath) {
+  if (subpath === '/') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'page' }
+      : { allowed: false, status: 405, allow: 'GET' };
+  }
+  if (subpath === '/api/auth') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'login', rateKey: 'auth' }
+      : { allowed: false, status: 405, allow: 'POST' };
+  }
+  if (subpath.startsWith('/assets/')) {
+    return method === 'GET' || method === 'HEAD'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 405, allow: 'GET, HEAD' };
+  }
+  if (subpath === '/api/canvas') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/events') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view', rateKey: 'sse' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/frame-context') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/annotations/media') {
+    if (method === 'GET' || method === 'HEAD') {
+      return { allowed: true, auth: 'view' };
+    }
+    if (method === 'POST') {
+      return { allowed: true, auth: 'write', rateKey: 'media' };
+    }
+    return { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/snapshot-image') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/annotations') {
+    return method === 'PATCH'
+      ? { allowed: true, auth: 'write', rateKey: 'annotations' }
+      : { allowed: false, status: 403 };
+  }
+  return {
+    allowed: false,
+    status: subpath === '/api' || subpath.startsWith('/api/') ? 403 : 404,
+  };
+}
+
+function scrubHostPaths(text, knownDirs = []) {
+  if (typeof text !== 'string' || !text) return text;
+  let out = text;
+  for (const dir of knownDirs) {
+    if (typeof dir === 'string' && dir.length > 1) {
+      out = out.split(dir).join('<redacted>');
+    }
+  }
+  return out.replace(ABSOLUTE_PATH_RE, '<redacted>');
+}
+
+/**
+ * 组装 `/<slug>/api/canvas` 响应体与统一能力门控 runtime 对象，并在公网模式下彻底剔除宿主机路径。
+ */
+export function buildCanvasApiResponse({
+  data,
+  routing,
+  meta,
+  oversizedServices = [],
+  layoutExternalChange = null,
+  isPublicReview = false,
+  session = null,
+}) {
+  const serverMode = isPublicReview ? 'public-review' : 'local';
+  const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
+  const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
+
+  const baseSummary = routing?.summary ?? null;
+  let runtimeInfo;
+  if (isPublicReview) {
+    const safeServices = (baseSummary?.services ?? []).map(service => ({
+      id: service.id,
+      proxy: service.proxy !== false,
+      proxyOrigin: service.proxyOrigin ?? null,
+      ...(typeof service.label === 'string' ? { label: service.label } : {}),
+      originAgentCluster: service.originAgentCluster !== false,
+      safeAreaRewrite: service.safeAreaRewrite !== false,
+      shareCookies: false,
+      container: service.container ?? null,
+      themeVia: service.themeVia ?? null,
+      ...(service.themeParam ? { themeParam: service.themeParam } : {}),
+      ...(service.configHash ? { configHash: service.configHash } : {}),
+    }));
+    runtimeInfo = {
+      id: baseSummary?.id ?? meta.slug,
+      slug: meta.slug,
+      services: safeServices,
+      previews: [],
+      identities: [],
+      mocks: baseSummary?.mocks ?? [],
+      policy: baseSummary?.policy ?? { liveBudget: {} },
+      oversizedServices,
+      serverMode,
+      capabilities,
+      viewerAuthorId,
+    };
+  } else {
+    runtimeInfo = {
+      ...(baseSummary ?? { id: null, slug: meta.slug, services: [], previews: [], identities: [], mocks: [], policy: { liveBudget: {} } }),
+      oversizedServices,
+      serverMode,
+      capabilities,
+      viewerAuthorId,
+    };
+  }
+
+  if (!isPublicReview) {
+    return {
+      ...data,
+      slug: meta.slug,
+      title: meta.title,
+      runtime: runtimeInfo,
+      layoutExternalChange,
+    };
+  }
+
+  const knownDirs = [meta.projectDir, meta.profileDir].filter(Boolean);
+  const diagnostics = Array.isArray(data.diagnostics)
+    ? data.diagnostics.map(item => ({
+      ...item,
+      message: scrubHostPaths(item.message, knownDirs),
+    }))
+    : [];
+
+  return {
+    canvas: data.canvas ?? null,
+    layout: data.layout ?? null,
+    annotations: data.annotations ?? null,
+    view: data.view ?? null,
+    devices: data.devices ?? {},
+    diagnostics,
+    etags: data.etags ? {
+      canvas: data.etags.canvas ?? null,
+      layout: data.etags.layout ?? null,
+      annotations: data.etags.annotations ?? null,
+      mocks: data.etags.mocks ?? null,
+    } : undefined,
+    slug: meta.slug,
+    title: meta.title,
+    runtime: runtimeInfo,
+    layoutExternalChange: null,
+  };
+}
+
+/**
+ * 公网模式空壳 layoutGuard，启动时物理禁用外部直改监听与还原能力。
+ */
+export function createDisabledLayoutGuard() {
+  return {
+    prime: async () => {},
+    observe: async () => {},
+    recordKnownPatch: () => {},
+    snapshot: () => null,
+  };
+}

@@ -24,6 +24,8 @@ import {
   tapTrafficResponse,
 } from './proxy-scenarios.mjs';
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
+import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
+import { serveStaticUpstream } from './static-upstream.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -483,14 +485,18 @@ function lookupLoopback(hostname, options, callback) {
 
 function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null) {
   const transport = target.protocol === 'https:' ? https : http;
+  const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
-    path, method: request.method, lookup: lookupLoopback,
+    path, method: request.method, lookup: lookupFn,
     headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional, identitySession),
   });
 }
 
 function targetFor(service) {
-  return service?.proxyOrigin && loopbackOrigin(service.origin);
+  if (!service?.proxyOrigin) return null;
+  if (service.upstreamType === 'static') return { static: true };
+  if (service.upstreamType === 'remote') return parseControlledRemoteTarget(service.origin, { allowPrivateTarget: Boolean(service.allowPrivateTarget) });
+  return loopbackOrigin(service.origin);
 }
 
 function requestPath(url) {
@@ -663,6 +669,16 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   );
   const forwardToUpstream = (matchedRule = null, mockTag = null) => {
     if (response.destroyed) return;
+    if (!readOnly && !allowsUpstreamWrite(service, pathname)) {
+      response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(JSON.stringify({ ok: false, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
+      request.resume();
+      return;
+    }
+    if (target.static) {
+      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame }).catch(fail);
+      return;
+    }
     const isPatchRule = matchedRule?.mode === 'patch';
     const upstream = upstreamRequest(
       request,
@@ -833,7 +849,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy, identitySession = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
+  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
