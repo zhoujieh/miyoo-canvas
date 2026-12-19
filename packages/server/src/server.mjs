@@ -1026,20 +1026,23 @@ export async function start(options = {}) {
     const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
     const allowedKinds = network.isPublicReview ? ['flat-service', 'flat-board'] : ['multi-proxy', 'flat-service', 'flat-board'];
     if (!release || !allowedKinds.includes(hostMatch.kind)) return socket.destroy();
+    if (socket.readableEnded || !socket.writable) return socket.destroy();
     upgrades.add(socket);
     socket.once('close', () => upgrades.delete(socket));
+    socket.once('end', () => socket.destroy());
     socket.on('error', () => socket.destroy());
     let releaseWs = null;
     try {
       const rt = await resolveRuntimeForProxyHost(hostMatch);
       if (!rt) return network.isPublicReview ? rejectUpgradeSocket(socket, 401) : socket.destroy();
+      if (socket.destroyed || socket.readableEnded || !socket.writable) return socket.destroy();
       if (network.isPublicReview && !verifyProxyUpgradeSession({
         request, socket, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null, globalSecret: cloudConfig.sessionSecret,
       })) return;
       rt.lastActivity = Date.now();
       const { routing } = await rt.load();
       const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
-      if ((resolved.kind !== 'main' && resolved.kind !== 'preview') || resolved.service.upstreamType === 'static' || socket.destroyed) return socket.destroy();
+      if ((resolved.kind !== 'main' && resolved.kind !== 'preview') || resolved.service.upstreamType === 'static' || socket.destroyed || socket.readableEnded || !socket.writable) return socket.destroy();
       if (network.isPublicReview) {
         releaseWs = acquirePublicProxyUpgrade({ request, socket, expectedOrigin: resolved.service.proxyOrigin, rateLimiter });
         if (!releaseWs) return;

@@ -9,6 +9,8 @@ import { test } from 'node:test';
 import { buildBoardProxyOrigin, flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { loadCloudConfig, lookupPublicOnly } from '../src/cloud-config.mjs';
 import { projectScope } from '../src/project.mjs';
+import { proxyUpgrade } from '../src/proxy.mjs';
+import { acquirePublicProxyUpgrade } from '../src/public-auth.mjs';
 import { start } from '../src/server.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
@@ -1068,5 +1070,212 @@ test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/�
   assert.equal(wsAfterRelease.kind, 'upgrade');
   assert.equal(wsAfterRelease.status, 101);
   t.after(() => wsAfterRelease.socket.destroy());
+});
+
+test('public-review 代理 WS 并发名额防半开泄漏：早到 FIN（P1-1）与上游非 101 拒绝（P1-2）均释放名额', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-ws-leak-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const seenWs = [];
+  let non101Count = 0;
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+  });
+  const echoSockets = new Set();
+  upstream.on('upgrade', (req, socket) => {
+    echoSockets.add(socket);
+    socket.once('close', () => echoSockets.delete(socket));
+    socket.on('end', () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    if (req.url === '/reject') {
+      non101Count += 1;
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    seenWs.push({ url: req.url });
+    const accept = createHash('sha1').update((req.headers['sec-websocket-key'] ?? '') + WS_PROTOCOL_GUID).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n'
+      + 'Connection: Upgrade\r\n'
+      + 'Upgrade: websocket\r\n'
+      + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    socket.on('data', chunk => {
+      if (!socket.destroyed) socket.write(Buffer.concat([Buffer.from('echo:'), chunk]));
+    });
+  });
+  const closeUpstream = () => {
+    for (const s of echoSockets) s.destroy();
+    upstream.closeAllConnections?.();
+    return new Promise(resolve => upstream.close(resolve));
+  };
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(closeUpstream);
+  const upstreamPort = upstream.address().port;
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  // 同步守卫单测：readableEnded / !writable 的半开 socket 不得扣减名额或连接上游
+  for (const state of [{ readableEnded: true, writable: true }, { readableEnded: false, writable: false }]) {
+    let destroyed = false;
+    let acquiredCalled = false;
+    const fakeSocket = {
+      destroyed: false,
+      readableEnded: state.readableEnded,
+      writable: state.writable,
+      destroy() { destroyed = true; this.destroyed = true; },
+      once() {},
+      on() {},
+    };
+    const release = acquirePublicProxyUpgrade({
+      request: { headers: { origin: 'https://p.example.com' } },
+      socket: fakeSocket,
+      expectedOrigin: 'https://p.example.com',
+      rateLimiter: { acquireWs() { acquiredCalled = true; return { allowed: true, release() {} }; } },
+    });
+    assert.equal(release, null);
+    assert.equal(destroyed, true);
+    assert.equal(acquiredCalled, false);
+
+    let proxyDestroyed = false;
+    const fakeClient = {
+      destroyed: false,
+      readableEnded: state.readableEnded,
+      writable: state.writable,
+      destroy() { proxyDestroyed = true; this.destroyed = true; },
+      on() {},
+    };
+    proxyUpgrade(
+      { method: 'GET', url: '/ws', headers: { upgrade: 'websocket', host: 'p.example.com' } },
+      fakeClient,
+      Buffer.alloc(0),
+      { id: 'app', origin: upstreamOrigin, proxyOrigin: 'https://p.example.com' },
+      null,
+    );
+    assert.equal(proxyDestroyed, true);
+  }
+  assert.equal(seenWs.length, 0);
+
+  const projectDir = path.join(tmp, 'proj');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'WS Leak Guard',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', service: 'app', path: '/' } }],
+  }, null, 2));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    rateLimits: { wsConcurrent: 1 },
+    cloudConfig: {
+      sessionSecret: 'ws-leak-secret-0123456789abcdef',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'demo-view',
+          reviewToken: 'demo-review',
+          upstreams: {
+            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'block', allowPrivateTarget: true },
+          },
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const authRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'demo-view' }),
+  });
+  assert.equal(authRes.status, 200);
+  const demoCookie = cookiePairHeader(authRes.headers['set-cookie']);
+
+  const svcHost = `${flatServiceSubdomainLabel('app', 'demo')}.canvas.example.com`;
+  const svcOrigin = `https://${svcHost}`;
+
+  // P1-1 端到端：wsConcurrent=1 时，客户端发 Upgrade 后立即发 FIN（半开）多次，后续同 IP 合法 WS 不得被 429 阻塞
+  const p11Ip = '203.0.113.80';
+  for (let i = 0; i < 3; i += 1) {
+    await new Promise((resolve, reject) => {
+      const sock = net.connect(app.port, '127.0.0.1');
+      sock.once('error', () => resolve());
+      sock.once('close', resolve);
+      sock.once('connect', () => {
+        sock.write(
+          'GET /ws HTTP/1.1\r\n'
+          + `Host: ${svcHost}\r\n`
+          + `Origin: ${svcOrigin}\r\n`
+          + `Cookie: ${demoCookie}\r\n`
+          + `X-Forwarded-For: ${p11Ip}\r\n`
+          + 'Connection: Upgrade\r\n'
+          + 'Upgrade: websocket\r\n'
+          + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+          + 'Sec-WebSocket-Version: 13\r\n\r\n',
+        );
+        sock.end();
+      });
+      setTimeout(() => { sock.destroy(); reject(new Error('早到 FIN 连接未及时关闭')); }, 2000).unref();
+    });
+  }
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  const wsAfterEarlyFin = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': p11Ip },
+  });
+  assert.equal(wsAfterEarlyFin.kind, 'upgrade');
+  assert.equal(wsAfterEarlyFin.status, 101);
+  wsAfterEarlyFin.socket.destroy();
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  // P1-2 端到端：wsConcurrent=1 时，上游返回 404（非 101）且客户端保持半开不发 FIN，服务端销毁 socket 后同 IP 合法 WS 不得被 429 阻塞
+  const p12Ip = '203.0.113.81';
+  const raw404 = await new Promise((resolve, reject) => {
+    const sock = net.connect({ port: app.port, host: '127.0.0.1', allowHalfOpen: true });
+    let data = '';
+    const timer = setTimeout(() => {
+      sock.destroy();
+      reject(new Error('上游非 101 拒绝后半开客户端未在预期时间内收到响应'));
+    }, 2000);
+    sock.on('data', chunk => { data += chunk.toString('utf8'); });
+    sock.once('error', () => { clearTimeout(timer); resolve(data); });
+    sock.once('end', () => {
+      clearTimeout(timer);
+      // 故意不调用 sock.end()/sock.destroy()，保持客户端半开直到测试结束
+      t.after(() => sock.destroy());
+      resolve(data);
+    });
+    sock.once('connect', () => {
+      sock.write(
+        'GET /reject HTTP/1.1\r\n'
+        + `Host: ${svcHost}\r\n`
+        + `Origin: ${svcOrigin}\r\n`
+        + `Cookie: ${demoCookie}\r\n`
+        + `X-Forwarded-For: ${p12Ip}\r\n`
+        + 'Connection: Upgrade\r\n'
+        + 'Upgrade: websocket\r\n'
+        + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+        + 'Sec-WebSocket-Version: 13\r\n\r\n',
+      );
+    });
+  });
+  assert.match(raw404, /^HTTP\/1\.1 404 Upgrade Rejected\r\n/);
+  assert.equal(non101Count, 1);
+  // 等待服务端回调/兜底销毁完成并触发名额释放
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  const wsAfterNon101 = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': p12Ip },
+  });
+  assert.equal(wsAfterNon101.kind, 'upgrade');
+  assert.equal(wsAfterNon101.status, 101);
+  t.after(() => wsAfterNon101.socket.destroy());
 });
 

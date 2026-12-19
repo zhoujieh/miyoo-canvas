@@ -261,9 +261,8 @@ const UPGRADE_STATUS_TEXT = {
 /**
  * 拒绝代理 WebSocket Upgrade：写出标准 HTTP 错误状态并销毁 socket，防止半开悬挂连接。
  */
-export function rejectUpgradeSocket(socket, status) {
+export function rejectUpgradeSocket(socket, status, reason = UPGRADE_STATUS_TEXT[status] ?? 'Forbidden') {
   if (!socket || socket.destroyed) return;
-  const reason = UPGRADE_STATUS_TEXT[status] ?? 'Forbidden';
   try {
     if (socket.writable) {
       socket.end(
@@ -272,9 +271,10 @@ export function rejectUpgradeSocket(socket, status) {
           if (!socket.destroyed) socket.destroy();
         },
       );
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!socket.destroyed) socket.destroy();
       }, 1000).unref();
+      socket.once?.('close', () => clearTimeout(timer));
       return;
     }
   } catch { /* socket 已进入关闭态时直接销毁 */ }
@@ -314,7 +314,10 @@ export function acquirePublicProxyUpgrade({
   rateLimiter,
   trustProxy = true,
 }) {
-  if (!socket || socket.destroyed) return null;
+  if (!socket || socket.destroyed || socket.readableEnded || !socket.writable) {
+    socket?.destroy();
+    return null;
+  }
   const fetchSite = request.headers['sec-fetch-site'];
   if (
     (expectedOrigin && request.headers.origin !== undefined && request.headers.origin !== expectedOrigin)

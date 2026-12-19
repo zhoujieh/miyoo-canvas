@@ -25,7 +25,7 @@ import {
 } from './proxy-scenarios.mjs';
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
-import { filterUpstreamSetCookies, stripInternalCookiesFromHeaders } from './public-auth.mjs';
+import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import { serveStaticUpstream } from './static-upstream.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
@@ -850,24 +850,24 @@ export function proxyUpgrade(request, client, head, service, policy, identitySes
   const target = targetFor(service);
   const pathname = requestPath(request.url);
   if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
-      request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
-
+      request.headers.upgrade?.toLowerCase() !== 'websocket' || !client || client.destroyed || client.readableEnded || !client.writable) return client?.destroy();
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
   let peer;
-  const close = () => { upstream.destroy(); peer?.destroy(); client.destroy(); };
-  client.on('error', close);
-  client.on('end', close);
-  client.on('close', close);
+  let handshakeTimer;
+  const close = () => { clearTimeout(handshakeTimer); upstream.destroy(); peer?.destroy(); client.destroy(); };
+  handshakeTimer = setTimeout(close, 15_000).unref();
+  for (const ev of ['error', 'end', 'close']) client.on(ev, close);
   upstream.on('error', close);
   upstream.on('response', response => {
-    response.destroy();
-    client.end('HTTP/1.1 ' + response.statusCode + ' Upgrade Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    clearTimeout(handshakeTimer); response.destroy();
+    if (client.destroyed) return close();
+    rejectUpgradeSocket(client, response.statusCode, 'Upgrade Rejected');
   });
   upstream.on('upgrade', (response, socket, buffered) => {
+    clearTimeout(handshakeTimer);
+    if (client.destroyed || client.readableEnded || !client.writable) { socket.destroy(); return client.destroy(); }
     peer = socket;
-    socket.on('error', close);
-    socket.on('end', close);
-    socket.on('close', close);
+    for (const ev of ['error', 'end', 'close']) socket.on(ev, close);
     const headers = responseHeaders(response, target, request.url, service, policy);
     const lines = Object.entries({ ...headers, connection: 'Upgrade', upgrade: 'websocket' })
       .flatMap(([name, value]) => [value].flat().map(item => name + ': ' + item));
