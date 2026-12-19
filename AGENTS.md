@@ -14,12 +14,12 @@
 - **构建**：`npm run build`
 - **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名规范、文档治理、来源登记与 MCP 指南同步）
 - **测试隔离**：所有测试必须使用临时端口与独立 `MIYOO_HOME`，禁止占用或影响常驻画布服务端口（`47631` / `47632`）。
-- **端到端测试**（统一 tier 清单见 [`packages/canvas/e2e/runner.mjs`](packages/canvas/e2e/runner.mjs)）：仅验证功能正确性，不测动效、掉帧或观感等主观体验；测试重在开发过程中做扎实，不把欠账攒到发版。
+- **端到端测试（按需极简底线，不再日常强跑）**（统一 tier 清单见 [`packages/canvas/e2e/runner.mjs`](packages/canvas/e2e/runner.mjs)）：
+  - **测试分工**：自动化测试全面收口到 `npm test` 单测（专保核心业务逻辑、数据持久化/撤销、安全鉴权隔离、代理与 MCP 协议）；**彻底停写、停维护交互/UI 类 E2E，取消日常与常规发版强制 `test:e2e:quick`**，所有画布交互、排版、面板与体验均由维护者在预览环境亲手验收，存量交互 E2E 原地冻结。
+  - **仅按需触发浏览器底线验证**：仅当改动涉及 **iframe 反向代理、真实 Cookie 跨域、桥接通信或前端打包入口** 等 Node 单测无法模拟的浏览器内核机制时，按需用 `npm run test:e2e:only -- <脚本名>` 跑 1–2 个底线脚本（如不白屏或 `proxy-cookies`）。
   - **桌面端视口红线**：现阶段画布工作台仅面向桌面端，不新增工作台窄屏/`mobile: true` 视口测试用例（桌面画布内「手机设备画板容器」测试除外）。
   - **严格禁止无参数直跑 `runner.mjs` 或不设隔离直接单跑脚本**：`runner.mjs` 无参数仅打印帮助并退出非 0，每个脚本由 `runner.mjs` 统一分配并清理独立临时 `MIYOO_HOME` 及 `180s` 超时进程树回收（直接 `node packages/canvas/e2e/<name>.mjs` 必须先自行 `export MIYOO_HOME=$(mktemp -d)`）。
-  - 日常改动与中间返修：全量单测 `npm test` + `npm run lint` + 通过 `npm run test:e2e:only -- <脚本名>`（或 `node packages/canvas/e2e/runner.mjs --only <脚本名>[,<脚本名>]`、`--tier <tier>`；支持 `--list`、`--fail-fast`、`--timeout <sec>` 及 `--` 后参数透传）仅跑本模块精准 `1–2` 个相关脚本，并随手同步受影响的旧脚本。
-  - 验收与发版门禁：提请验收前仅跑 1 次核心冒烟档（`npm run test:e2e:quick`，8 个核心脚本，`≤ 3` 分钟）；**验收通过后零源码改动封板免重跑 E2E**，发版统一执行 `npm run release:publish -- <x.y.z>`（默认跑 `build`、`test`、`lint`、`check:conventions:dist`，按需传 `--with-e2e`）。仅底层多项目/路由/代理/持久化大改时按需跑专项 `--tier` 或全量功能档 `npm run test:e2e:full`。
-  - 体验类与 `--perf` 帧率脚本归 `experience` tier（`npm run test:e2e:tier -- experience`），不进 `--quick` 与 `--full`，不为体验指标反复调阈值。
+  - **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（运行 `build`、`npm test`、`lint`、`check:conventions:dist`；默认不跑 E2E，仅改代理/iframe 底层需兜底时按需加 `--with-e2e`）。
 
 ## 3. 分支、提交与交付
 - 日常按版本工作区/分支（如 `version/v0.x.y`、热修 `hotfix/v0.x.y`）持续推进并及时推送上游，禁止强推（`--force`）；每完成一个小改动打清晰 commit（关联 Issue 时包含 `Refs #<n>`；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`）。
