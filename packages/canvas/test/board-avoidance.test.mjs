@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeLayoutAvoidance, resolveLocalAvoidance } from '../src/canvas/board-avoidance.mjs';
+import { computeLayoutAvoidance, mergeSectionAutoExpand, resolveLocalAvoidance, resolveSectionAvoidance } from '../src/canvas/board-avoidance.mjs';
 import {
   commitPropertyHistory,
   executePropertyCommit,
@@ -267,4 +267,81 @@ test('纯变宽不会把右下角邻居错误向下推乱，全自动排布容�
     computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout: { schema: 'miyoo/0', nodes: {} } }),
     { after: {}, before: {}, movedIds: [] },
   );
+});
+
+test('二轮 ✅4：mergeSectionAutoExpand 在组内画板变大撑开分组后自动推开右侧冲突分组（含子页与子板）', () => {
+  const beforeCanvas = {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'sc-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-a', title: 'A组', kind: 'section', nav: false, parent: 'sc-main' },
+      { id: 'sec-b', title: 'B组', kind: 'section', nav: false, parent: 'sc-main' },
+    ],
+    pages: [{ id: 'p-in-b', title: 'B子页', parent: 'sec-b' }],
+    scenes: [
+      { id: 'a1', parent: 'sec-a', device: 'phone' },
+      { id: 'b1', parent: 'p-in-b', device: 'phone' },
+      { id: 'free-far', parent: 'sc-main', device: 'phone' },
+    ],
+  };
+  const afterCanvas = structuredClone(beforeCanvas);
+  afterCanvas.scenes.find(s => s.id === 'a1').device = 'desktop'; // 390x844 -> 1440x900
+
+  const beforeLayout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'sc-main': { x: 0, y: 0 },
+      'sec-a': { x: 0, y: 0, w: 590, h: 1088 },
+      a1: { x: 100, y: 144 },
+      'sec-b': { x: 700, y: 0, w: 590, h: 1088 },
+      'p-in-b': { x: 100, y: 144 },
+      b1: { x: 0, y: 0 },
+      'free-far': { x: 3500, y: 0 },
+    },
+  };
+
+  const expanded = mergeSectionAutoExpand({
+    beforeLayout,
+    afterCanvas,
+    afterNodes: {},
+    beforeNodes: {},
+  });
+
+  // sec-a 应外扩到 w = 100 + 1440 + 100 = 1640
+  assert.equal(expanded.after['sec-a'].w, 1640);
+  // sec-b 应整体右推到 1640 + 48 = 1688（子页与子板相对 sec-b 同步平移，无需改写子坐标）
+  assert.equal(expanded.after['sec-b'].x, 1688);
+  assert.equal(expanded.after['sec-b'].w, 590);
+  assert.equal(expanded.before['sec-b'].x, 700);
+  assert.equal(Object.hasOwn(expanded.after, 'free-far'), false, '不冲突对象应保持 0px 位移');
+  assert.equal(Object.hasOwn(expanded.after, 'p-in-b'), false);
+  assert.equal(Object.hasOwn(expanded.after, 'b1'), false);
+
+  // 直接校验 resolveSectionAvoidance 对垂直重叠下推
+  const vCanvas = {
+    schema: 'miyoo/0',
+    defaults: { device: { w: 200, h: 300 } },
+    groups: [
+      { id: 's-top', title: '上', kind: 'section', nav: false },
+      { id: 's-bot', title: '下', kind: 'section', nav: false },
+    ],
+    scenes: [],
+  };
+  const vLayout = {
+    schema: 'miyoo/0',
+    nodes: {
+      's-top': { x: 0, y: 0, w: 400, h: 300 },
+      's-bot': { x: 0, y: 260, w: 400, h: 300 },
+    },
+  };
+  const vModel = createSceneModel(vCanvas, vLayout, {});
+  const vRes = resolveSectionAvoidance({
+    model: vModel,
+    existingNodes: vLayout.nodes,
+    seedSectionIds: ['s-top'],
+    beforeNodes: {},
+    afterNodes: {},
+  });
+  assert.deepEqual(vRes.movedIds, ['s-bot']);
+  assert.equal(vRes.after['s-bot'].y, 300 + 44 + 48, '垂直冲突应向下推开并留出标题带与 48px 安全距');
 });

@@ -28,10 +28,9 @@ import {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
-  SECTION_MIN_HEIGHT,
-  SECTION_MIN_WIDTH,
+  SECTION_DRAW_MIN_HEIGHT,
+  SECTION_DRAW_MIN_WIDTH,
   SECTION_NESTED_NOTICE,
-  SECTION_OVERLAP_NOTICE,
   SECTION_PADDING,
   SECTION_SKIP_NESTED_NOTICE,
   SECTION_TOP_INSET,
@@ -200,10 +199,10 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
   assert.equal(leftBoard.after.x, SECTION_PADDING);
 });
 
-test('resizeSectionRect 受最小尺寸与子板包围盒约束', () => {
+test('resizeSectionRect 受手绘最小尺寸与子板包围盒约束', () => {
   const origin = { x: 0, y: 0, w: 600, h: 500 };
   const shrunkEmpty = resizeSectionRect(origin, 'se', { x: -500, y: -500 }, null);
-  assert.deepEqual(shrunkEmpty, { x: 0, y: 0, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT });
+  assert.deepEqual(shrunkEmpty, { x: 0, y: 0, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
 
   const minBounds = { x: 20, y: 40, w: 460, h: 380 };
   const clamped = resizeSectionRect(origin, 'nw', { x: 200, y: 200 }, minBounds);
@@ -267,7 +266,7 @@ test('resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', (
   assert.equal(deviceGeometry({ device: 'desktop' }, undefined, undefined, {}).isCustomSize, false);
 });
 
-test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组和 ⌘⇧G 智能切换', () => {
+test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组及 ⌘G 成组 / ⌘⇧G 解散拆分', () => {
   const boards = [
     { id: 'b-in', x: 100, y: 100, w: 200, h: 200 },
     { id: 'b-majority', x: 260, y: 100, w: 200, h: 200 },
@@ -280,10 +279,12 @@ test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳
     boards: new Map([['b1', {}], ['b2', {}]]),
     sections: new Map([['sec-1', {}]]),
   };
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel }), { action: 'group', boardIds: ['b1'] });
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel }), { action: 'group', boardIds: ['b1', 'b2'] });
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel }), { action: 'dissolve', sectionId: 'sec-1' });
-  assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel }), null);
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel, shift: false }), { action: 'group', boardIds: ['b1'] });
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel, shift: false }), { action: 'group', boardIds: ['b1', 'b2'] });
+  assert.equal(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel, shift: false }), null, '⌘G 选中分组不应解散');
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel, shift: true }), { action: 'dissolve', sectionId: 'sec-1' });
+  assert.equal(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel, shift: true }), null, '⌘⇧G 选中画板不再成组');
+  assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel, shift: false }), null);
 });
 
 test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并配合磁吸算法输出对齐与间距线', () => {
@@ -352,9 +353,11 @@ test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真�
   assert.deepEqual(classified.blocked.map(b => b.id), ['b-grouped']);
   assert.deepEqual(classified.blockedSectionIds, ['sec-existing']);
 
-  // 3) resolveDrawnSectionFrame：空框套最小尺寸保底；命中画板时画板不动、框自动撑大包住全部命中画板
+  // 3) resolveDrawnSectionFrame：空框套手绘最小尺寸 160×100；命中画板时画板不动、框按原始手绘框与画板包围盒取并集
   const tinyEmpty = resolveDrawnSectionFrame({ x: 50, y: 60, w: 80, h: 90 }, []);
-  assert.deepEqual(tinyEmpty, { x: 50, y: 60, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT });
+  assert.deepEqual(tinyEmpty, { x: 50, y: 60, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
+  const customEmpty = resolveDrawnSectionFrame({ x: 50, y: 60, w: 200, h: 120 }, []);
+  assert.deepEqual(customEmpty, { x: 50, y: 60, w: 200, h: 120 });
 
   const plan = planSectionDrawPreview({ boards, worldRect, sectionOf });
   assert.deepEqual(plan.capturedIds, ['b-edge', 'b-touch']);
@@ -524,7 +527,7 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
     warning: SECTION_SKIP_NESTED_NOTICE,
   });
 
-  // 6) 手绘空框与现有 Section 严格重叠 -> 阻止生成重叠空分组
+  // 6) 手绘空框与现有 Section 重叠 -> 不再硬拦截（改由建组后局部避让自动推开）
   const overlapDraw = resolveGroupCreationPlan({
     boardIds: [],
     model,
@@ -533,9 +536,9 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
     worldRect: { x: 50, y: 50, w: 120, h: 120 },
     existingSections,
   });
-  assert.equal(overlapDraw.ok, false);
-  assert.equal(overlapDraw.reason, 'overlap');
-  assert.equal(overlapDraw.message, SECTION_OVERLAP_NOTICE);
+  assert.equal(overlapDraw.ok, true);
+  assert.equal(overlapDraw.reason, null);
+  assert.equal(overlapDraw.message, null);
 
   // 7) 手绘空框在现有 Section 外侧且无重叠 -> 允许创建
   const adjacentDraw = resolveGroupCreationPlan({
@@ -549,33 +552,7 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
   assert.equal(adjacentDraw.ok, true);
   assert.equal(adjacentDraw.parentSceneId, null);
 
-  // 8) 小空框（40×40 < 320×240）贴近已有分组左侧 50px：保底撑大后与已有分组重叠 -> 拦截
-  const tinyNearExisting = resolveGroupCreationPlan({
-    boardIds: [],
-    model,
-    activeSceneId: overviewId,
-    source: 'draw',
-    worldRect: { x: -90, y: 0, w: 40, h: 40 },
-    frame: { x: -90, y: 0, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT },
-    existingSections,
-  });
-  assert.equal(tinyNearExisting.ok, false);
-  assert.equal(tinyNearExisting.reason, 'overlap');
-  assert.equal(tinyNearExisting.message, SECTION_OVERLAP_NOTICE);
-
-  // 未传 frame 时也按最小尺寸保底复查重叠
-  const tinyNearExistingFallback = resolveGroupCreationPlan({
-    boardIds: [],
-    model,
-    activeSceneId: overviewId,
-    source: 'draw',
-    worldRect: { x: -90, y: 0, w: 40, h: 40 },
-    existingSections,
-  });
-  assert.equal(tinyNearExistingFallback.ok, false);
-  assert.equal(tinyNearExistingFallback.reason, 'overlap');
-
-  // 9) 混合碰板但最终包裹自由画板的 frame 仍与已有 Section 重叠 -> 拦截，绝不静默画出重叠框
+  // 8) 混合碰板即使最终包裹自由画板的 frame 与已有 Section 重叠 -> 允许建组并提示跳过已入组画板（后续自动避让）
   const mixedStillOverlaps = resolveGroupCreationPlan({
     boardIds: ['a-free-1'],
     blockedCount: 1,
@@ -585,20 +562,28 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
     frame: { x: 250, y: 0, w: 400, h: 500 },
     existingSections,
   });
-  assert.equal(mixedStillOverlaps.ok, false);
-  assert.equal(mixedStillOverlaps.reason, 'overlap');
-  assert.equal(mixedStillOverlaps.message, SECTION_OVERLAP_NOTICE);
+  assert.equal(mixedStillOverlaps.ok, true);
+  assert.equal(mixedStillOverlaps.warning, SECTION_SKIP_NESTED_NOTICE);
 
-  // 10) 小空框（40×40）贴近自由画板左侧 50px：planSectionDrawPreview 对保底后的 320×240 frame 复查碰板并自动包板
+  // 9) 小空框（40×40）贴近自由画板左侧 50px：直接使用原始 worldRect 分类，不提前套 320×240 撑大吸板
   const tinyNearFreeBoards = [{ id: 'free-b', x: 150, y: 80, w: 200, h: 300 }];
   const tinyPlan = planSectionDrawPreview({
     boards: tinyNearFreeBoards,
     worldRect: { x: 100, y: 100, w: 40, h: 40 },
     sectionOf: () => null,
   });
-  assert.deepEqual(tinyPlan.capturedIds, ['free-b'], '保底撑大后碰到的自由画板应被纳入并高亮，避免空框悬盖');
-  assert.ok(tinyPlan.frame.x <= 150 - SECTION_PADDING);
-  assert.ok(tinyPlan.frame.x + tinyPlan.frame.w >= 350 + SECTION_PADDING);
+  assert.deepEqual(tinyPlan.capturedIds, [], '原始手绘框未碰到画板时不应被最小尺寸放大后误抓画板');
+  assert.deepEqual(tinyPlan.frame, { x: 100, y: 100, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
+
+  // 10) 小手绘框（20×20）擦到自由画板右缘时：并集取原始手绘框与画板包围盒，不提前套 320×240
+  const tinyTouchPlan = planSectionDrawPreview({
+    boards: tinyNearFreeBoards,
+    worldRect: { x: 345, y: 100, w: 20, h: 20 },
+    sectionOf: () => null,
+  });
+  assert.deepEqual(tinyTouchPlan.capturedIds, ['free-b']);
+  assert.equal(tinyTouchPlan.frame.x, 150 - SECTION_PADDING);
+  assert.equal(tinyTouchPlan.frame.x + tinyTouchPlan.frame.w, 350 + SECTION_PADDING);
 });
 
 test('createWorkspaceGroup 总览继承原场景、拦截跨场景与已有分组内画板', async () => {

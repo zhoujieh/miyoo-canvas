@@ -196,7 +196,7 @@ try {
     await shiftClick(boardTitle('u2'));
     await b.wait('[data-board="u2"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.key('g', mod | shift);
+    await b.key('g', mod);
     await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, 'P1-1 总览初始成组');
     await waitRafs(b, 4);
     const frozenAfterOverviewAdd = await readJson(layoutFile);
@@ -269,7 +269,7 @@ try {
     await waitRafs(b, 4);
     assertBoardsUnmoved(await readBoardRects(b, unplacedIds), baseRects, unplacedIds, '删除 2 个空分组后');
 
-    // 2. 手绘仅轻触 u2 与 u3 边缘（未盖住中心且面积 < 50%）：预览框实时撑大包住 u2+u3 并高亮，松手 0 跳动，6 块板 0px 位移
+    // 2. 手绘仅轻触 u2 与 u3 边缘（未盖住中心且面积 < 50%）：拖动时实线选框 1:1 跟手且实时高亮 u2+u3，松手后自动按标准留白包住 u2+u3，6 块板 0px 位移
     const edgeCoords = await b.evaluate(() => {
       const u2 = document.querySelector('[data-board="u2"] .board-surface').getBoundingClientRect();
       const u3 = document.querySelector('[data-board="u3"] .board-surface').getBoundingClientRect();
@@ -284,7 +284,7 @@ try {
         u3: plain(u3),
       };
     });
-    const edgeDraw = await drawSection(b, edgeCoords.x1, edgeCoords.y1, edgeCoords.x2, edgeCoords.y2, {
+    await drawSection(b, edgeCoords.x1, edgeCoords.y1, edgeCoords.x2, edgeCoords.y2, {
       holdCheck: async previewRect => {
         const highlight = await b.evaluate(() => {
           const ids = ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'];
@@ -294,11 +294,12 @@ try {
         assert.equal(highlight.u3, true, '拖动预览期间被碰到的 u3 应实时高亮');
         assert.equal(highlight.u1, false, '未碰到的 u1 不应高亮');
         assert.equal(highlight.u4, false, '未碰到的 u4 不应高亮');
+        const expectedW = edgeCoords.x2 - edgeCoords.x1;
+        const expectedH = edgeCoords.y2 - edgeCoords.y1;
         assert.ok(
-          previewRect.left < edgeCoords.u2.left && previewRect.right > edgeCoords.u3.right,
-          `预览框拖动期间应自动水平外扩包住 u2/u3: preview=${JSON.stringify(previewRect)}, u2=${JSON.stringify(edgeCoords.u2)}, u3=${JSON.stringify(edgeCoords.u3)}`,
+          Math.abs(previewRect.width - expectedW) <= 2 && Math.abs(previewRect.height - expectedH) <= 2,
+          `拖动期间选框应 1:1 紧贴起点到鼠标，不提前猛跳外扩: preview=${JSON.stringify(previewRect)}, expected=${expectedW}x${expectedH}`,
         );
-        assert.ok(previewRect.top < edgeCoords.u2.top && previewRect.bottom > edgeCoords.u3.bottom, '预览框拖动期间应自动垂直外扩包住 u2/u3');
         return highlight;
       },
     });
@@ -314,14 +315,12 @@ try {
 
     const landedRect = await b.evaluate(id => {
       const r = document.querySelector(`[data-section="${id}"] .section-surface`).getBoundingClientRect();
-      return { left: r.left, top: r.top, width: r.width, height: r.height };
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
     }, edgeSec.id);
     assert.ok(
-      Math.abs(landedRect.left - edgeDraw.previewRect.left) <= 2
-      && Math.abs(landedRect.top - edgeDraw.previewRect.top) <= 2
-      && Math.abs(landedRect.width - edgeDraw.previewRect.width) <= 2
-      && Math.abs(landedRect.height - edgeDraw.previewRect.height) <= 2,
-      `松手后外框应与预览 0 跳动: preview=${JSON.stringify(edgeDraw.previewRect)}, landed=${JSON.stringify(landedRect)}`,
+      landedRect.left < edgeCoords.u2.left && landedRect.right > edgeCoords.u3.right
+      && landedRect.top < edgeCoords.u2.top && landedRect.bottom > edgeCoords.u3.bottom,
+      `松手后外框应自动按标准留白包住 u2 与 u3: landed=${JSON.stringify(landedRect)}`,
     );
     assertBoardsUnmoved(await readBoardRects(b, unplacedIds), baseRects, unplacedIds, '碰板归组松手后');
 
@@ -378,40 +377,81 @@ try {
     await b.wait(boardTitle('u2'));
     await waitRafs(b, 4);
 
-    // 总览下选中 u1 与 u2 按 ⌘⇧G -> 继承 parent: 'g-unplaced'
+    // 总览下选中 u1 与 u2 按 ⌘G -> 继承 parent: 'g-unplaced'
     await b.click(boardTitle('u1'));
     await b.wait('[data-board="u1"][data-board-selected="true"]');
     await shiftClick(boardTitle('u2'));
     await b.wait('[data-board="u2"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.key('g', mod | shift);
-    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, '总览 ⌘⇧G 成组落盘');
+    await b.key('g', mod);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, '总览 ⌘G 成组落盘');
     const overviewSec = (await readJson(canvasFile)).groups.find(g => g.kind === 'section');
     assert.equal(overviewSec.parent, 'g-unplaced', '总览下选中同一场景画板成组应继承原场景 parent');
     await b.wait(`[data-section="${overviewSec.id}"]`);
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
-    // 已有分组内再按 ⌘⇧G -> 拦截不生成重叠分组并显示提示
+    // 已有分组内再按 ⌘G -> 拦截不生成嵌套分组并显示提示
     await b.click(boardTitle('u1'));
     await b.wait('[data-board="u1"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.key('g', mod | shift);
+    await b.key('g', mod);
     await b.wait('[data-testid="section-notice"]');
     assert.match(await b.text('[data-testid="section-notice"]'), /暂不支持嵌套分组/, '应提示暂不支持嵌套分组');
     assert.equal((await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length, 1, '不应生成重叠嵌套分组');
 
-    // P1-2a：混合碰板时 u3 距 u2 仅 160px（< 200px），仅包裹 u3 的新框仍会与 overviewSec 重叠 -> 拦截且不建重叠框
+    // P1-2a：混合碰板时 u3 距 u2 仅 160px（新框与 overviewSec 重叠）-> 跳过 u2 仅建 u3 分组并自动右推避让留出 48px 安全距，⌘Z 精确复原
+    const layoutBeforeTight = await readJson(layoutFile);
     const tightMixedCoords = await b.evaluate(() => {
       const u2 = document.querySelector('[data-board="u2"] .board-surface').getBoundingClientRect();
       const u3 = document.querySelector('[data-board="u3"] .board-surface').getBoundingClientRect();
       return { x1: u2.right - 16, y1: u2.top + 8, x2: u3.left + 16, y2: u3.top + 40 };
     });
     await drawSection(b, tightMixedCoords.x1, tightMixedCoords.y1, tightMixedCoords.x2, tightMixedCoords.y2);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 2, 'P1-2a 混合碰板不再硬拦截重叠，仅对自由画板 u3 建组');
     await waitFor(
-      () => b.evaluate(() => (document.querySelector('[data-testid="section-notice"]')?.textContent ?? '').includes('暂不支持嵌套或重叠分组')),
-      'P1-2a 混合碰板但新框仍与已有分组重叠时应拦截提示',
+      () => b.evaluate(() => (document.querySelector('[data-testid="section-notice"]')?.textContent ?? '').includes('已跳过其他分组内的画板')),
+      'P1-2a 混合碰板应提示已跳过已有分组内画板',
     );
-    assert.equal((await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length, 1, 'P1-2a 不得静默生成重叠分组框');
+    const tightCanvas = await readJson(canvasFile);
+    const tightSec = tightCanvas.groups.find(g => g.kind === 'section' && g.id !== overviewSec.id);
+    await waitFor(async () => Boolean((await readJson(layoutFile)).nodes[tightSec.id]), 'P1-2a 等待新分组布局落盘');
+    const tightLayout = await readJson(layoutFile);
+    assert.equal(tightCanvas.scenes.find(s => s.id === 'u2')?.parent, overviewSec.id, 'P1-2a 已有分组内 u2 不得被静默抢走');
+    assert.equal(tightCanvas.scenes.find(s => s.id === 'u3')?.parent, tightSec.id, 'P1-2a 自由画板 u3 归入新分组');
+    const tA = tightLayout.nodes[overviewSec.id];
+    const tB = tightLayout.nodes[tightSec.id];
+    assert.ok(tB.x >= tA.x + tA.w + 48, `P1-2a 新分组应自动向右避让留出 >=48px 安全距: A=${JSON.stringify(tA)}, B=${JSON.stringify(tB)}`);
+    // ⌘Z 精确撤销并恢复 u3 原位置
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('z', mod);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, 'P1-2a Cmd+Z 撤销自动避让建组');
+    await waitRafs(b, 4);
+    assert.deepEqual((await readJson(layoutFile)).nodes.u3, layoutBeforeTight.nodes.u3, 'P1-2a 撤销后 u3 应回到原位');
+
+    // P1-2a-2：同一排相邻两组先后按 ⌘G 成组（u1+u2 已成组 -> 再选 u3+u4 按 ⌘G）-> 右侧分组连同内部画板右推留出 >=48px 安全距，⌘Z 精准复原
+    await b.wait(boardTitle('u3'));
+    await b.wait(boardTitle('u4'));
+    await b.click(boardTitle('u3'));
+    await b.wait('[data-board="u3"][data-board-selected="true"]');
+    await shiftClick(boardTitle('u4'));
+    await b.wait('[data-board="u4"][data-board-selected="true"]');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 2, 'P1-2a-2 相邻第二组 ⌘G 成组不卡手');
+    const adjCanvas = await readJson(canvasFile);
+    const adjSec = adjCanvas.groups.find(g => g.kind === 'section' && g.id !== overviewSec.id);
+    await waitFor(async () => Boolean((await readJson(layoutFile)).nodes[adjSec.id]), 'P1-2a-2 等待相邻新分组布局落盘');
+    const adjLayout = await readJson(layoutFile);
+    const adjA = adjLayout.nodes[overviewSec.id];
+    const adjB = adjLayout.nodes[adjSec.id];
+    assert.ok(adjB.x >= adjA.x + adjA.w + 48, `P1-2a-2 右侧分组应右推留出 >=48px 安全距: A=${JSON.stringify(adjA)}, B=${JSON.stringify(adjB)}`);
+    assert.equal(adjB.x - (adjA.x + adjA.w), 48, 'P1-2a-2 右侧分组应精确留出 48px 安全距');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('z', mod);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, 'P1-2a-2 Cmd+Z 撤销相邻第二组');
+    await waitRafs(b, 4);
+    assert.deepEqual((await readJson(layoutFile)).nodes.u3, layoutBeforeTight.nodes.u3, 'P1-2a-2 撤销后 u3 精准复原');
+    assert.deepEqual((await readJson(layoutFile)).nodes.u4, layoutBeforeTight.nodes.u4, 'P1-2a-2 撤销后 u4 精准复原');
 
     // P1-2b：切回 g-unplaced 将 u3 下移到与 overviewSec 留足间距，再手绘同时碰到 u2（已有分组内）与自由画板 u3 -> 仅归入 u3 且两分组严格不重叠
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=g-unplaced' });
@@ -486,7 +526,7 @@ try {
     await b.click(boardTitle('b-page-1'));
     await b.wait('[data-board="b-page-1"][data-board-selected="true"]');
     await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
-    await b.key('g', mod | shift);
+    await b.key('g', mod);
     await waitFor(async () => (await readJson(canvasFile)).scenes.find(s => s.id === 'b-page-1')?.parent !== 'p-sub', '页内画板 b-page-1 成组');
     const pageSecId = (await readJson(canvasFile)).scenes.find(s => s.id === 'b-page-1')?.parent;
     await b.wait(`[data-section="${pageSecId}"] [data-testid="section-title"]`);

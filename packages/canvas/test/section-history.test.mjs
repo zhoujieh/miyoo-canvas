@@ -1431,3 +1431,129 @@ test('P2-2 回归：resolveLatestEtag 优先取 patchDocument.getLatestEtag(name
   });
   assert.equal(resolved, 'l-fresh-ref');
 });
+
+test('二轮 ✅4：executeAddGroup 自动避让相邻冲突分组（含子板/子页）及级联自由画板，并支持单步 ⌘Z 精确还原', async () => {
+  // 同一排相邻两组画板 + 右侧自由画板 + 远处不冲突画板
+  const makeBase = () => ({
+    canvas: {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 320, h: 480 } },
+      groups: [{ id: 'sc-main', title: '主场景', kind: 'flow' }],
+      pages: [],
+      scenes: [
+        { id: 'b1', parent: 'sc-main', source: { kind: 'placeholder' } },
+        { id: 'b2', parent: 'sc-main', source: { kind: 'placeholder' } },
+        { id: 'b3', parent: 'sc-main', source: { kind: 'placeholder' } },
+        { id: 'b4', parent: 'sc-main', source: { kind: 'placeholder' } },
+        { id: 'b5', parent: 'sc-main', source: { kind: 'placeholder' } },
+        { id: 'b-far', parent: 'sc-main', source: { kind: 'placeholder' } },
+      ],
+    },
+    layout: {
+      schema: 'miyoo/0',
+      nodes: {
+        'sc-main': { x: 0, y: 0 },
+        b1: { x: 0, y: 0 },
+        b2: { x: 480, y: 0 },
+        b3: { x: 960, y: 0 },
+        b4: { x: 1440, y: 0 },
+        b5: { x: 1920, y: 0 },
+        'b-far': { x: 3000, y: 0 },
+      },
+    },
+  });
+
+  // 顺序 A：先成组左侧 (b1, b2) -> 再成组右侧 (b3, b4)
+  {
+    const base = makeBase();
+    const harness = createHarness(base.canvas, base.layout);
+    const first = await executeAddGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      group: { id: 'sec-left', title: '左组', kind: 'section', nav: false, parent: 'sc-main' },
+      frame: { x: -100, y: -144, w: 1000, h: 724 },
+      sceneIds: ['b1', 'b2'],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 800,
+    });
+    assert.equal(first.ok, true);
+    const layoutAfterFirst = structuredClone(harness.state.data.layout);
+
+    const second = await executeAddGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      group: { id: 'sec-right', title: '右组', kind: 'section', nav: false, parent: 'sc-main' },
+      frame: { x: 860, y: -144, w: 1000, h: 724 },
+      sceneIds: ['b3', 'b4'],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 801,
+    });
+    assert.equal(second.ok, true);
+    const model = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+    const leftF = model.sections.get('sec-left').frame;
+    const rightF = model.sections.get('sec-right').frame;
+    assert.equal(leftF.x, -100, '左侧分组保持不动');
+    assert.equal(rightF.x, leftF.x + leftF.w + 48, '右侧分组应向右推开留出 48px 安全距');
+    assert.equal(model.boards.get('b3').x, 960 + 88, '右侧分组内部画板 b3 随组整体平移');
+    assert.equal(model.boards.get('b4').x, 1440 + 88, '右侧分组内部画板 b4 随组整体平移');
+    assert.equal(model.boards.get('b5').x, rightF.x + rightF.w + 48, '右侧自由画板 b5 应级联向右推开');
+    assert.equal(model.boards.get('b-far').x, 3000, '不冲突画板 b-far 保持 0px 位移');
+
+    const undoSecond = await executePropertyRestore({
+      entry: second.entry,
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      redo: false,
+    });
+    assert.equal(undoSecond.ok, true, '单步 ⌘Z 应精确还原');
+    assert.deepEqual(harness.state.data.layout, layoutAfterFirst);
+    assert.equal(harness.state.data.canvas.groups.some(g => g.id === 'sec-right'), false);
+    assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b3').parent, 'sc-main');
+  }
+
+  // 顺序 B：先成组右侧 (b3, b4) -> 再成组左侧 (b1, b2)
+  {
+    const base = makeBase();
+    const harness = createHarness(base.canvas, base.layout);
+    const first = await executeAddGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      group: { id: 'sec-right', title: '右组', kind: 'section', nav: false, parent: 'sc-main' },
+      frame: { x: 860, y: -144, w: 1000, h: 724 },
+      sceneIds: ['b3', 'b4'],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 810,
+    });
+    assert.equal(first.ok, true);
+    const layoutAfterFirst = structuredClone(harness.state.data.layout);
+
+    const second = await executeAddGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      group: { id: 'sec-left', title: '左组', kind: 'section', nav: false, parent: 'sc-main' },
+      frame: { x: -100, y: -144, w: 1000, h: 724 },
+      sceneIds: ['b1', 'b2'],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 811,
+    });
+    assert.equal(second.ok, true);
+    const model = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+    const leftF = model.sections.get('sec-left').frame;
+    const rightF = model.sections.get('sec-right').frame;
+    assert.equal(leftF.x, -100, '左侧新分组保持原地不动');
+    assert.equal(rightF.x, leftF.x + leftF.w + 48, '右侧已有分组应向右推开留出 48px 安全距');
+    assert.equal(model.boards.get('b3').x, 960 + 88);
+    assert.equal(model.boards.get('b4').x, 1440 + 88);
+    assert.equal(model.boards.get('b5').x, rightF.x + rightF.w + 48);
+    assert.equal(model.boards.get('b-far').x, 3000);
+
+    const undoSecond = await executePropertyRestore({
+      entry: second.entry,
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      redo: false,
+    });
+    assert.equal(undoSecond.ok, true, '单步 ⌘Z 应精确还原');
+    assert.deepEqual(harness.state.data.layout, layoutAfterFirst);
+  }
+});

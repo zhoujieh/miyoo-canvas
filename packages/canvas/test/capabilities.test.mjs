@@ -145,8 +145,13 @@ test('capabilities: filterShortcutGroups 按能力隐藏已禁用快捷键', asy
   assert.ok(!viewerLabels.includes('添加标注'));
   assert.ok(!viewerLabels.includes('交给 Agent'));
   assert.ok(!viewerLabels.includes('删除选中'));
-  assert.ok(!viewerLabels.includes('成组 / 解散'));
+  assert.ok(!viewerLabels.includes('成组'));
+  assert.ok(!viewerLabels.includes('解散分组'));
   assert.ok(!viewerLabels.includes('绘制分组'));
+
+  const fullLabels = labelsOf(filterShortcutGroups(SHORTCUT_GROUPS, createCapabilityGate(undefined)));
+  assert.ok(fullLabels.includes('成组'));
+  assert.ok(fullLabels.includes('解散分组'));
 
   const commenterLabels = labelsOf(filterShortcutGroups(SHORTCUT_GROUPS, createCapabilityGate({ capabilities: ['canvas:view', 'annotation:write'] })));
   assert.ok(commenterLabels.includes('添加标注'));
