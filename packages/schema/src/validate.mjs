@@ -4,6 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
+import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes'];
@@ -591,6 +592,14 @@ export async function validate(project, {
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;
       enumValue('group.kind', group.kind, at + '/kind');
+      if (group.navIcon !== undefined && !isValidSceneNavIcon(group.navIcon)) {
+        warning(at + '/navIcon', 'ENUM_UNKNOWN', '未知的场景导航图标，回退为默认图标');
+      }
+      if (group.defaults) {
+        devicePreset(group.defaults.device, at + '/defaults/device');
+        enumValue('context.orientation', group.defaults.orientation, at + '/defaults/orientation');
+        enumValue('theme', group.defaults.theme, at + '/defaults/theme');
+      }
       if (group.parent) {
         if (group.kind !== 'section') {
           error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');

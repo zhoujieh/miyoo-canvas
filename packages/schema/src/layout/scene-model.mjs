@@ -13,7 +13,7 @@ import {
   STANDARD_ROW_GAP,
   UNGROUPED_ID,
 } from './constants.mjs';
-import { deviceGeometry } from './devices.mjs';
+import { deviceGeometry, resolveEffectiveDefaults } from './devices.mjs';
 import { findFlowPlacement } from './placement.mjs';
 import {
   computeSectionFrame,
@@ -67,20 +67,20 @@ export function createSceneModel(canvas, layout, devices) {
     }
   }
 
-  function arrange(items, kind = 'flow', root = false, stack = false, containerBox = null) {
+  function arrange(items, kind = 'flow', root = false, stack = false, containerBox = null, inheritedDefaults = canvas?.defaults) {
     const vertical = root || kind === 'state' || stack;
     const spacing = root || vertical ? 400 : DEFAULT_FLOW_GAP;
     const measured = items.map(item => {
       const placed = Object.hasOwn(positions, item.id) ? positions[item.id] : undefined;
       if (item.type === 'board') {
-        const device = deviceGeometry(item, placed, canvas?.defaults, devices);
+        const device = deviceGeometry(item, placed, inheritedDefaults, devices);
         return {
           ...item,
           placed,
           device,
           w: device.w,
           h: device.h,
-          theme: (item.theme ?? canvas?.defaults?.theme) === 'dark' ? 'dark' : 'light',
+          theme: (item.theme ?? inheritedDefaults?.theme) === 'dark' ? 'dark' : 'light',
         };
       }
       // 同排且固定位置的页面各自占一列，缺省子板向下排，避免侵占下一页。
@@ -91,7 +91,10 @@ export function createSceneModel(canvas, layout, devices) {
       const childContainer = itemIsSection
         ? resolveContainerPlacementBox(placed)
         : null;
-      const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight, childContainer);
+      const nextDefaults = item.type === 'group' && !itemIsSection && item.defaults
+        ? resolveEffectiveDefaults(inheritedDefaults, item.defaults)
+        : inheritedDefaults;
+      const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight, childContainer, nextDefaults);
       const fallbackW = itemIsSection && !next.items.length ? SECTION_DEFAULT_WIDTH : next.w;
       const fallbackH = itemIsSection && !next.items.length ? SECTION_DEFAULT_HEIGHT : next.h;
       const measuredItem = { ...item, placed, children: next.items, w: placed?.w ?? fallbackW, h: placed?.h ?? fallbackH };

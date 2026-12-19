@@ -1,23 +1,15 @@
+import {
+  filterSceneIcons,
+  isValidSceneNavIcon,
+  LEGACY_SCENE_NAV_ICONS,
+  resolveSceneNavIcon,
+  SCENE_ICON_CATALOG,
+} from '@miyoo/schema/layout';
+
 const defaultIcons = { flow: 'Workflow', page: 'FileText', section: 'Folder' };
 
-export const sceneNavIcons = Object.freeze({
-  daohang: 'Navigation',
-  ren: 'User',
-  duoren: 'Users',
-  xiaochuanghuifu: 'PictureInPicture2',
-  suo: 'LockKeyhole',
-  fenxiangjiu: 'Share',
-  zhuangxiu: 'PaintbrushVertical',
-  renwu: 'ClipboardCheck',
-  guidang: 'FolderOpen',
-  mulu: 'List',
-  lianjie: 'Link',
-  shijian: 'Clock',
-  biji: 'FileText',
-  biaoqianfenzu: 'Tags',
-  bijiheji: 'Layers',
-  fabushangpin: 'ShoppingBag',
-});
+export const sceneNavIcons = LEGACY_SCENE_NAV_ICONS;
+export { filterSceneIcons, isValidSceneNavIcon, resolveSceneNavIcon, SCENE_ICON_CATALOG };
 
 const semanticIcons = [
   [/购物|商城|商品|加购|结账|结算|支付|买|cart|shop|store|checkout|pay|product/i, 'ShoppingBag'],
@@ -55,7 +47,7 @@ function matchSemanticIcon(scene) {
 }
 
 export function sceneNavGlyph(kind, configuredIcon, scene) {
-  const configured = typeof configuredIcon === 'string' ? configuredIcon.replace(/^icon-/, '') : '';
-  if (Object.hasOwn(sceneNavIcons, configured)) return sceneNavIcons[configured];
+  const resolved = resolveSceneNavIcon(configuredIcon);
+  if (resolved) return resolved;
   return matchSemanticIcon(scene) ?? defaultIcons[kind] ?? defaultIcons.section;
 }

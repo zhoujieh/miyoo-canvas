@@ -117,7 +117,14 @@ function FontSizeField({ item, onChange }) {
     const next = formatNumber(parsed);
     setDraft(next);
     if (next === displayValue) return;
-    onChange(next + 'px', interaction.current);
+    const result = onChange(next + 'px', interaction.current);
+    if (result && typeof result.then === 'function') {
+      result.then(ok => {
+        if (ok === false && !interaction.current) setDraft(displayValue);
+      }, () => {
+        if (!interaction.current) setDraft(displayValue);
+      });
+    }
   }
 
   function onKeyDown(event) {

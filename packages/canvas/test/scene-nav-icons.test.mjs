@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import * as lucide from 'lucide-react';
-import { sceneNavGlyph, sceneNavIcons } from '../src/workspace/scene-nav-icons.mjs';
+import { iconNameSet } from '../src/ui/icon-names.mjs';
+import {
+  filterSceneIcons,
+  isValidSceneNavIcon,
+  SCENE_ICON_CATALOG,
+  sceneNavGlyph,
+  sceneNavIcons,
+} from '../src/workspace/scene-nav-icons.mjs';
+import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 
 const configuredIcons = {
   daohang: 'Navigation', ren: 'User', duoren: 'Users', xiaochuanghuifu: 'PictureInPicture2',
@@ -45,4 +56,73 @@ test('未显式配置图标时按场景语义自动匹配图标，显式配置�
   }
   assert.equal(sceneNavGlyph('flow', 'icon-ren', { id: 'shopping', title: '购物主流程' }), 'User');
   assert.equal(sceneNavGlyph('flow', undefined, { id: 'unmatched-id', title: '未匹配名称' }), 'Workflow');
+});
+
+test('#156-5 精选场景图标库全部在 lucide 与 iconNameSet 中登记，且支持中英文搜索与白名单校验', () => {
+  assert.ok(SCENE_ICON_CATALOG.length >= 50, '精选图标库应包含丰富常用图标');
+  for (const entry of SCENE_ICON_CATALOG) {
+    assert.ok(lucide[entry.name], `lucide 缺少图标：${entry.name}`);
+    assert.equal(iconNameSet.has(entry.name), true, `icon-names.mjs 缺少图标：${entry.name}`);
+    assert.equal(isValidSceneNavIcon(entry.name), true);
+    assert.equal(sceneNavGlyph('flow', entry.name), entry.name);
+  }
+  assert.equal(isValidSceneNavIcon('icon-daohang'), true);
+  assert.equal(isValidSceneNavIcon('daohang'), true);
+  assert.equal(isValidSceneNavIcon('NotARealIcon'), false);
+  assert.equal(isValidSceneNavIcon(''), false);
+
+  // 中文关键词过滤
+  for (const [kw, expectedName] of [
+    ['购物', 'ShoppingBag'],
+    ['订单', 'ClipboardCheck'],
+    ['用户', 'User'],
+    ['设置', 'Settings'],
+    ['消息', 'MessagesSquare'],
+    ['搜索', 'Search'],
+    ['数据', 'BarChart3'],
+    ['文档', 'FileText'],
+  ]) {
+    const hits = filterSceneIcons(kw);
+    assert.ok(hits.some(item => item.name === expectedName), `搜索「${kw}」应命中 ${expectedName}`);
+  }
+  // 英文关键词过滤与空结果
+  assert.ok(filterSceneIcons('cart').some(item => item.name === 'ShoppingCart'));
+  assert.deepEqual(filterSceneIcons('不存在的图标关键词xyz'), []);
+});
+
+test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry 仅在文本溢出时按需显示 Tooltip', async () => {
+  const savedWindow = globalThis.window;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.window = {
+    document: { documentElement: { dataset: {} } },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const { SceneIconPicker } = await loadBundledModule('src/workspace/scene-icon-picker.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const html = renderToStaticMarkup(React.createElement(SceneIconPicker, {
+      sceneId: 'orders',
+      sceneTitle: '订单管理',
+      currentIcon: 'ClipboardCheck',
+      hasCustomIcon: true,
+      onSelect: () => {},
+    }));
+    assert.ok(html.includes('data-testid="scene-icon-trigger-orders"'));
+    assert.ok(html.includes('aria-label="更换「订单管理」图标"'));
+    assert.ok(html.includes('data-glyph="ClipboardCheck"'));
+
+    const navSrc = await readFile(new URL('../src/workspace/scene-nav.jsx', import.meta.url), 'utf8');
+    assert.match(navSrc, /scrollWidth > textEl\.clientWidth \+ 1/);
+    assert.match(navSrc, /tooltip=\{isTruncated \? displayLabel : undefined\}/);
+    assert.match(navSrc, /<SceneIconPicker/);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.requestAnimationFrame = savedRaf;
+    globalThis.cancelAnimationFrame = savedCancelRaf;
+  }
 });

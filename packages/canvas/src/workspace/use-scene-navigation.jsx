@@ -110,6 +110,12 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     return res;
   };
 
+  const updateSceneIcon = async (id, navIcon) => {
+    const res = await history.updateGroup(id, { navIcon: navIcon ?? null });
+    if (res && !res.ok) history.report(res);
+    return res;
+  };
+
   const deleteScene = async id => {
     const fallback = current.id === id
       ? entries.find(item => item.id !== id && !item.id.startsWith(':')) ?? null
@@ -150,6 +156,7 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     editingSceneId,
     setEditingSceneId,
     renameScene,
+    updateSceneIcon,
     deleteScene,
     createScene,
   };

@@ -623,6 +623,57 @@ test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举'
     'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
 });
 
+test('canvas.groups[].defaults 支持场景级默认设备/方向/主题校验', async () => {
+  const valid = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '订单', kind: 'flow', defaults: { device: 'tablet', orientation: 'landscape', theme: 'dark' } }],
+    },
+  }, local);
+  assert.deepEqual(valid, []);
+
+  const warned = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '订单', kind: 'flow', defaults: { device: 'future-pad', orientation: 'diagonal' } }],
+    },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'DEVICE_PRESET_UNKNOWN', 'warning', '/canvas.json/groups/0/defaults/device');
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/defaults/orientation');
+
+  check(validateDocument('canvas', {
+    ...canvas,
+    groups: [{ id: 'g-1', defaults: { radius: -5 } }],
+  }), 'STRUCTURE_INVALID', 'error', '/canvas.json/groups/0/defaults/radius');
+});
+
+test('canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键，未知值给 warning', async () => {
+  const valid = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [
+        { id: 'g-1', title: '购物', kind: 'flow', navIcon: 'ShoppingCart' },
+        { id: 'g-2', title: '导航', kind: 'flow', navIcon: 'icon-daohang' },
+      ],
+    },
+  }, local);
+  assert.deepEqual(valid, []);
+
+  const warned = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '未知', kind: 'flow', navIcon: 'UnknownGlyphName' }],
+    },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/navIcon');
+});
+
 test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
   const makeProfile = (methodSpec, legacySpec) => ({
     ...profile,

@@ -263,6 +263,12 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
         hookStore.effects.push(fn);
       }
     },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
     useId() {
       return 'test-id';
     },
@@ -294,6 +300,8 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const useState = R.useState;
               export const useRef = R.useRef;
               export const useEffect = R.useEffect;
+              export const useCallback = R.useCallback;
+              export const useMemo = R.useMemo;
               export const useId = R.useId;
             `,
             loader: 'js',
@@ -317,6 +325,12 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
               export const Glyph = () => null;
+              export const Button = props => ({ type: 'Button', props });
+              export const HStack = props => ({ type: 'HStack', props });
+              export const VStack = props => ({ type: 'VStack', props });
+              export const Popover = props => ({ type: 'Popover', props });
+              export const Text = props => ({ type: 'Text', props });
+              export const TextInput = props => ({ type: 'TextInput', props });
               export const ListRow = props => ({ type: 'ListRow', props });
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });

@@ -259,3 +259,22 @@ test('画布缩放范围放宽至 2% ~ 500%', async () => {
   assert.match(flowAdapterSource, /export const minimumZoom = 0\.02;/);
   assert.match(flowAdapterSource, /export const maximumZoom = 5;/);
 });
+
+test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-motion', async () => {
+  const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const openMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
+  const closingMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: false, setOpen: () => {} }));
+  assert.match(openMarkup, /data-state="open"/);
+  assert.match(closingMarkup, /data-state="closing"/);
+
+  const reviewToolsSource = readFileSync(new URL('../src/review/review-tools.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(reviewToolsSource, /key=\{open \? 'open' : 'closed'\}/);
+
+  const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in-out\)/);
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\]::backdrop[\s\S]*opacity:\s*0/);
+  assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transform:\s*none/);
+});

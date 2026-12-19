@@ -224,9 +224,58 @@ export function deviceGeometry(scene, layout, defaults, devices) {
 }
 
 /**
+ * 合并画布全局默认与当前场景默认：当前场景默认优先于全局默认。
+ * 若当前场景默认显式覆盖了设备但未指定方向，不沿用全局默认中针对另一设备的横竖屏设置。
+ */
+export function resolveEffectiveDefaults(canvasDefaults, sceneDefaults) {
+  if (!sceneDefaults || typeof sceneDefaults !== 'object') return canvasDefaults ?? undefined;
+  if (!canvasDefaults || typeof canvasDefaults !== 'object') return sceneDefaults;
+  const merged = { ...canvasDefaults, ...sceneDefaults };
+  if (Object.hasOwn(sceneDefaults, 'device') && !Object.hasOwn(sceneDefaults, 'orientation')) {
+    delete merged.orientation;
+  }
+  return merged;
+}
+
+/**
+ * 查找画板所属的顶层场景分组（跳过 page 与 section 容器）。
+ */
+export function resolveBoardSceneGroup(board, canvas) {
+  if (!board?.parent || !canvas) return null;
+  const pagesById = new Map((canvas.pages ?? []).map(item => [item?.id, item]));
+  const groupsById = new Map((canvas.groups ?? []).map(item => [item?.id, item]));
+  const visited = new Set();
+  let currentId = board.parent;
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const page = pagesById.get(currentId);
+    if (page) {
+      currentId = page.parent;
+      continue;
+    }
+    const group = groupsById.get(currentId);
+    if (!group) return null;
+    if (group.kind === 'section' || group.parent) {
+      currentId = group.parent;
+      continue;
+    }
+    return group;
+  }
+  return null;
+}
+
+/**
+ * 解析单个画板生效的默认配置（优先级：当前场景默认 > 画布全局默认）。
+ */
+export function resolveBoardDefaults(board, canvas) {
+  const sceneGroup = resolveBoardSceneGroup(board, canvas);
+  return resolveEffectiveDefaults(canvas?.defaults, sceneGroup?.defaults);
+}
+
+/**
  * 解析画板的最终渲染宽高（与 deviceGeometry 保持唯一口径）。
  */
 export function resolveBoardSize(board, canvas, profile) {
-  const geometry = deviceGeometry(board ?? {}, undefined, canvas?.defaults, profile?.devices ?? {});
+  const geometry = deviceGeometry(board ?? {}, undefined, resolveBoardDefaults(board, canvas), profile?.devices ?? {});
   return { w: geometry.w, h: geometry.h };
 }

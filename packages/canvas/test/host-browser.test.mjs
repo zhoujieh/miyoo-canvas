@@ -130,16 +130,17 @@ test('WorkspaceHeader 在独立系统浏览器下隐藏外开入口与空胶囊�
     onStatus: () => {},
   };
 
-  // 独立 Chrome 且无 globalSettings -> 不渲染空 ToolCapsule
+  // 独立 Chrome 且无 globalSettings -> 隐藏外开入口，仍保留常驻主题切换按钮
   const standaloneNoSettings = withMockWindow(makeTopWindow({
     navigator: {
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36',
     },
   }), () => renderToStaticMarkup(React.createElement(WorkspaceHeader, baseProps)));
-  assert.doesNotMatch(standaloneNoSettings, /workspace-top-actions/);
+  assert.match(standaloneNoSettings, /workspace-top-actions/);
+  assert.match(standaloneNoSettings, /workspace-theme-toggle/);
   assert.doesNotMatch(standaloneNoSettings, /在系统浏览器打开/);
 
-  // 独立 Chrome 且存在 globalSettings -> 仅渲染单分组 ToolCapsule，无地球按钮
+  // 独立 Chrome 且存在 globalSettings -> 渲染主题切换与全局设置，无地球按钮
   const standaloneWithSettings = withMockWindow(makeTopWindow({
     navigator: {
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36',
@@ -149,6 +150,7 @@ test('WorkspaceHeader 在独立系统浏览器下隐藏外开入口与空胶囊�
     globalSettings: React.createElement('button', { type: 'button', 'data-testid': 'settings-btn' }, '设置'),
   })));
   assert.match(standaloneWithSettings, /workspace-top-actions/);
+  assert.match(standaloneWithSettings, /workspace-theme-toggle/);
   assert.doesNotMatch(standaloneWithSettings, /在系统浏览器打开/);
   assert.doesNotMatch(standaloneWithSettings, /data-glyph="Globe"/);
   assert.match(standaloneWithSettings, /data-testid="settings-btn"/);

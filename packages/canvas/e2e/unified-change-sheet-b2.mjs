@@ -559,11 +559,10 @@ try {
       fontSize: parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize),
       triggerHeight: document.querySelector('[data-testid="global-settings-trigger"]')?.getBoundingClientRect().height ?? 0,
     }));
-    await openSettingsDrawer('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
+    await openSettingsDrawer('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-font-size"]');
     const drawerLayout = await b.evaluate(() => {
       const drawer = document.querySelector('[data-testid="global-settings-drawer"]');
       const rect = drawer?.getBoundingClientRect();
-      const themeRadios = [...(drawer?.querySelectorAll('[data-testid="global-settings-theme"] [role="radio"]') ?? [])];
       const portraitBtns = [...(drawer?.querySelectorAll('.review-portrait-grid > button') ?? [])];
       const uploadBtn = drawer?.querySelector('.review-portrait-grid > [data-testid="review-avatar-upload"]');
       const firstRect = portraitBtns[0]?.getBoundingClientRect();
@@ -576,8 +575,8 @@ try {
         hasDialog: Boolean(document.querySelector('[data-testid="global-settings-dialog"]')),
         hasProfile: Boolean(drawer?.querySelector('[data-testid="global-settings-profile-panel"]')),
         hasA11y: Boolean(drawer?.querySelector('[data-testid="global-settings-a11y"]')),
+        hasDuplicateTheme: Boolean(drawer?.querySelector('[data-testid="global-settings-theme"]')),
         hasFontSize: Boolean(drawer?.querySelector('[data-testid="global-settings-font-size"]')),
-        themeIconOnly: themeRadios.length === 3 && themeRadios.every(el => el.textContent.trim() === '' && Boolean(el.querySelector('svg'))),
         insetTop: rect ? Math.abs(rect.top - 8) <= 2 : false,
         insetRight: rect ? Math.abs((window.innerWidth - rect.right) - 8) <= 2 : false,
         insetBottom: rect ? Math.abs((window.innerHeight - rect.bottom) - 8) <= 2 : false,
@@ -597,7 +596,7 @@ try {
           const blur = style.backdropFilter || style.webkitBackdropFilter || '';
           return Boolean(bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' && blur.includes('blur('));
         })() : false,
-        controlHeights: ['.global-settings-card .astryx-text-input', '[data-testid="global-settings-theme"]', '[data-testid="global-settings-font-size"]']
+        controlHeights: ['.global-settings-card .astryx-text-input', '[data-testid="global-settings-font-size"]']
           .map(sel => Math.round(drawer?.querySelector(sel)?.getBoundingClientRect().height ?? 0)),
         singleAvatarRow: Boolean(portraitBtns.length === 7 && portraitBtns.every(el => Math.abs(el.getBoundingClientRect().top - firstRect.top) <= 1)),
       };
@@ -605,19 +604,16 @@ try {
     assert.equal(drawerLayout.hasMenu, false, '点击头像不再先弹出下拉菜单');
     assert.equal(drawerLayout.hasDialog, false, '不再使用居中弹窗');
     assert.equal(drawerLayout.hasA11y, false, '已移除无障碍模式设置');
-    assert.equal(drawerLayout.hasProfile && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示个人信息、主题与字体大小设置');
-    assert.equal(drawerLayout.themeIconOnly, true, '主题切换组件仅用图标展示不用文字');
+    assert.equal(drawerLayout.hasDuplicateTheme, false, '全局设置抽屉不再重复展示主题外观项');
+    assert.equal(drawerLayout.hasProfile && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示个人信息与字体大小设置');
     assert.equal(drawerLayout.insetTop && drawerLayout.insetRight && drawerLayout.insetBottom, true, '全局设置侧边栏四周预留 8px 间距');
     assert.equal(drawerLayout.rounded, true, '全局设置侧边栏采用圆角悬浮卡片');
     assert.equal(drawerLayout.uploadInRow, true, '上传头像圆形入口与头像列表同排且位于末尾');
     assert.equal(drawerLayout.cards, 2, '设置按个人资料/外观分为两张分组卡片');
     assert.equal(drawerLayout.noGroupTitles, true, '不再重复组标题');
     assert.equal(drawerLayout.panelGlass, true, '面板使用毛玻璃表面');
-    assert.deepEqual(drawerLayout.controlHeights, [36, 36, 36], '输入框与分段控件统一 36px 高');
+    assert.deepEqual(drawerLayout.controlHeights, [36, 36], '输入框与分段控件统一 36px 高');
     assert.equal(drawerLayout.singleAvatarRow, true, '6 个头像 + 上传入口同排不换行');
-    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
-    await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
-    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="system"]');
 
     await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="large"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'large'), '大号字体生效');
@@ -628,6 +624,17 @@ try {
     assert.ok(largeMetrics.fontSize > baseMetrics.fontSize, `大号字体应放大界面字号 (${largeMetrics.fontSize} > ${baseMetrics.fontSize})`);
     assert.ok(largeMetrics.triggerHeight > baseMetrics.triggerHeight, `大号字体应同步放大整体控件与布局尺寸 (${largeMetrics.triggerHeight} > ${baseMetrics.triggerHeight})`);
     await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
+
+    // 右上角常驻主题切换按钮三态循环：跟随系统 → 浅色 → 深色 → 跟随系统
+    await b.wait('[data-testid="workspace-theme-toggle"][aria-label="主题：跟随系统"]');
+    await b.click('[data-testid="workspace-theme-toggle"]');
+    await b.wait('[data-testid="workspace-theme-toggle"][aria-label="主题：浅色"]');
+    await b.click('[data-testid="workspace-theme-toggle"]');
+    await b.wait('[data-testid="workspace-theme-toggle"][aria-label="主题：深色"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
+    await b.click('[data-testid="workspace-theme-toggle"]');
+    await b.wait('[data-testid="workspace-theme-toggle"][aria-label="主题：跟随系统"]');
 
     await b.call('Page.reload');
     await b.wait(plane);
@@ -758,12 +765,10 @@ try {
 
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
-    await b.click(`${commentAuthorChip} button`);
-    await waitDrawerSettled('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
-    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
+    // 跟随系统 → 浅色 → 深色
+    await b.click('[data-testid="workspace-theme-toggle"]');
+    await b.click('[data-testid="workspace-theme-toggle"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '深色主题生效');
-    await b.key('Escape');
-    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
     await b.click('button[aria-label="显示全部"]');
     await stable();
     const hoverHome = await getBoardPoint('home');

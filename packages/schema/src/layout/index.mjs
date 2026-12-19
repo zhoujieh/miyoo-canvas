@@ -12,3 +12,4 @@ export * from './placement.mjs';
 export * from './scene-model.mjs';
 export * from './avoidance.mjs';
 export * from './tidy.mjs';
+export * from './scene-icons.mjs';

@@ -16,23 +16,7 @@
       "type": "string"
     },
     "defaults": {
-      "type": "object",
-      "properties": {
-        "device": {
-          "$ref": "#/$defs/device"
-        },
-        "orientation": {
-          "type": "string"
-        },
-        "radius": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 512
-        },
-        "theme": {
-          "type": "string"
-        }
-      }
+      "$ref": "#/$defs/defaults"
     },
     "identities": {
       "type": "array",
@@ -81,10 +65,18 @@
           "nav": {
             "type": "boolean"
           },
+          "navIcon": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "radius": {
             "type": "number",
             "minimum": 0,
             "maximum": 64
+          },
+          "defaults": {
+            "$ref": "#/$defs/defaults"
           },
           "parent": {
             "oneOf": [
@@ -578,6 +570,25 @@
               }
             }
           }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/device"
+        },
+        "orientation": {
+          "type": "string"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "theme": {
+          "type": "string"
         }
       }
     }
