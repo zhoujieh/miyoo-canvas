@@ -483,7 +483,7 @@ try {
         && c.scenes.some(s => s.id === 'b2') && c.links.some(link => link.id === 'l1') && Boolean(l.nodes['sec-a']);
     }, 'Cmd+Z 撤销删除分组后完整恢复画板与连线');
 
-    // 8. 多选画板按 Cmd/Ctrl+Shift+G 一键打组
+    // 8. 已有分组内多选画板按 ⌘⇧G 拦截防嵌套；解散 sec-a 后再多选 b1+b2 按 ⌘⇧G 一键打组
     await b.wait(boardTitle('b1'));
     await b.wait(boardTitle('b2'));
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])').catch(() => {});
@@ -493,6 +493,25 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers: shift });
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, modifiers: shift });
     };
+    const groupsBeforeStep8 = (await readJson(canvasFile)).groups.length;
+    await b.click(boardTitle('b1'));
+    await b.wait('[data-board="b1"][data-board-selected="true"]');
+    await shiftClick(boardTitle('b2'));
+    await b.wait('[data-board="b2"][data-board-selected="true"]');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod | shift);
+    await b.wait('[data-testid="section-notice"]');
+    assert.equal((await readJson(canvasFile)).groups.length, groupsBeforeStep8, '已有分组内画板按 ⌘⇧G 不应生成重叠嵌套分组');
+
+    // 先解散 sec-a，再多选自由画板 b1+b2 按 ⌘⇧G 一键打组
+    await b.click(sectionTitle('sec-a'));
+    await b.wait(sectionSel('sec-a') + '[data-section-selected="true"]');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod | shift);
+    await waitFor(async () => !(await readJson(canvasFile)).groups.some(g => g.id === 'sec-a'), '解散 sec-a 释放 b1 与 b2');
+    await waitFor(() => b.evaluate(() => !document.querySelector('[data-section="sec-a"]')), 'sec-a 解散后外框 DOM 移除');
+
+    const groupsAfterDissolve = (await readJson(canvasFile)).groups.length;
     await b.click(boardTitle('b1'));
     await b.wait('[data-board="b1"][data-board-selected="true"]');
     await shiftClick(boardTitle('b2'));
@@ -501,12 +520,13 @@ try {
     await waitRafs(b, 2);
     await startBoardTrack(b, 'b2');
     await b.key('g', mod | shift);
-    await waitFor(async () => (await readJson(canvasFile)).groups.length === 4, 'Cmd/Ctrl+Shift+G 多选画板一键创建新分组');
+    await waitFor(async () => (await readJson(canvasFile)).groups.length === groupsAfterDissolve + 1, 'Cmd/Ctrl+Shift+G 多选自由画板一键创建新分组');
     await waitRafs(b, 4);
     await stopBoardTrack(b, '⌘⇧G 多选画板成组');
     await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
 
     // 9. 点击底部工具栏「绘制分组」进入自由框选绘制 Section 模式（crosshair），拖框创建空 Section
+    const groupsBeforeDraw = (await readJson(canvasFile)).groups.length;
     await b.wait('[data-testid="toolbar-create-group"]');
     await b.click('[data-testid="toolbar-create-group"]');
     await b.wait(plane + '[data-mode="section"]');
@@ -522,7 +542,7 @@ try {
     await b.wait('[data-testid="section-draw-preview"]');
     await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: drawStart.x + 180, y: drawStart.y + 120, button: 'left', buttons: 0, clickCount: 1 });
     await b.wait(plane + '[data-mode="preview"]');
-    await waitFor(async () => (await readJson(canvasFile)).groups.length === 5, '自由框选绘制创建新 Section 并自动退出绘制模式');
+    await waitFor(async () => (await readJson(canvasFile)).groups.length === groupsBeforeDraw + 1, '自由框选绘制创建新 Section 并自动退出绘制模式');
 
     // 验证手动画布创建的纯画布 Section（kind: section）不污染左侧场景菜单
     const navIdsAfterDraw = await b.evaluate(() =>
