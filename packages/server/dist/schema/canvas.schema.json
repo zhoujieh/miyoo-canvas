@@ -16,21 +16,32 @@
       "type": "string"
     },
     "defaults": {
-      "type": "object",
-      "properties": {
-        "device": {
-          "$ref": "#/$defs/device"
-        },
-        "orientation": {
-          "type": "string"
-        },
-        "radius": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 512
-        },
-        "theme": {
-          "type": "string"
+      "$ref": "#/$defs/defaults"
+    },
+    "identities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -54,10 +65,18 @@
           "nav": {
             "type": "boolean"
           },
+          "navIcon": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "radius": {
             "type": "number",
             "minimum": 0,
             "maximum": 64
+          },
+          "defaults": {
+            "$ref": "#/$defs/defaults"
           },
           "parent": {
             "oneOf": [
@@ -133,8 +152,16 @@
           "data": {
             "type": "object",
             "properties": {
+              "identity": {
+                "$ref": "#/$defs/id"
+              },
+              "mock": {
+                "$ref": "#/$defs/id"
+              },
               "mode": {
-                "type": "string"
+                "type": "string",
+                "deprecated": true,
+                "description": "已收口兼容字段：模拟接口请改用 data.mock 挂载 canvas/mocks/ 下的模拟方案。"
               },
               "note": {
                 "type": "string"
@@ -543,6 +570,25 @@
               }
             }
           }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/device"
+        },
+        "orientation": {
+          "type": "string"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "theme": {
+          "type": "string"
         }
       }
     }

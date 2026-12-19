@@ -1,11 +1,12 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "requiredFiles": [
     "canvas-dist/apple-touch-icon.png",
     "canvas-dist/favicon.svg",
     "canvas-dist/icon-192.png",
     "canvas-dist/icon-512.png",
     "canvas-dist/index.html",
+    "canvas-dist/lucide-icons-chunk.js",
     "canvas-dist/status-battery-JX5L3OY5.svg",
     "canvas-dist/status-cellular-ES6KW3Z6.svg",
     "canvas-dist/status-wifi-SMFBRCYW.svg",

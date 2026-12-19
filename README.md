@@ -1,12 +1,36 @@
 # MiYoo ux Canvas
 
-通用设计展示画布，通过本机服务查看画板、添加评论和编辑画板属性。
+面向 AI Coding 的通用设计展示画布：在本地查看页面画板、点选改样式、就地留评论并直发 Agent 修改。
+
+## 5 分钟上手
+
+> 只需 **装 → 说 → 点** 三步，不绑定特定 Agent，在任意 Orca Agent 会话即可完成。
+
+### 1. 装：复制下方提示词发给任意 Orca Agent
+
+```text
+请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。
+```
+
+### 2. 说：新开会话，对 Agent 说第一句话
+
+安装完成后，**新开一个 Agent 会话**以加载 MiYoo 工具，发送：
+
+```text
+用 MiYoo 画布看看我的项目
+```
+
+### 3. 点：打开画布开始协作
+
+在 Orca 右侧打开 MiYoo 面板点击 **「在 Orca 打开画布」**（或在浏览器打开），即可按 `V` 点选元素改样式、按 `C` 就地留评论并直发 Agent。
+
+---
 
 - 任务追踪与协作看板：以 [GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 及仓库关联看板为准。
 - 版本变更记录：见 [`CHANGELOG.md`](CHANGELOG.md)（未发布条目见 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)）。
 - 协作与流程约定：见 [`AGENTS.md`](AGENTS.md)。
 
-## 怎么跑
+## 本地开发与怎么跑
 
 需要 Node.js 22.13.0 或更新版本。在仓库根目录执行：
 
@@ -19,7 +43,7 @@ npm run preview
 
 ### 演示与预览入口
 
-- **演示商城（推荐）**：`npm run demo` 把 `examples/demo-shop`（以电商 App 的不同场景分 6 组、30 块真实页面画板）生成到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理；`npm run demo -- --prepare` 只生成不启动，之后用开发预览打开，预览会自带上游服务。详见 [`examples/demo-shop/README.md`](examples/demo-shop/README.md)。
+- **演示商城（推荐）**：`npm run demo` 把 `examples/demo-shop`（以电商 App 的不同场景分 6 组、30 块真实页面画板）生成到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理；`npm run demo -- --prepare` 只生成不启动，之后用开发预览打开，预览会自带上游服务。详见 [`examples/demo-shop/README.md`](examples/demo-shop/README.md)，独立演示项目仓库见 [zhoujieh/miyoo-demo](https://github.com/zhoujieh/miyoo-demo)。
 - **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离），默认加载内置 `schema-v0` 夹具（`packages/server/test/fixtures/schema-v0`）；可用 `-- --project <目录> --profile <本机配置目录>` 打开指定项目（如 `.demo/project`）。
 - **旧版密集示例**：`npm run demo:dense` 仅启动 14 块画板的密集布局夹具（`packages/canvas/test/fixtures/dense-v0`）；也可先 `npm run build` 后执行 `npm start -- --project packages/canvas/test/fixtures/dense-v0`（或 `packages/server/test/fixtures/schema-v0`）。
 
