@@ -16,6 +16,8 @@ import {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_DRAW_MIN_HEIGHT,
+  SECTION_DRAW_MIN_WIDTH,
   SECTION_GAP,
   SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
@@ -31,6 +33,8 @@ export {
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
+  SECTION_DRAW_MIN_HEIGHT,
+  SECTION_DRAW_MIN_WIDTH,
   SECTION_GAP,
   SECTION_MAX_RADIUS,
   SECTION_MIN_HEIGHT,
@@ -242,8 +246,8 @@ export function planSectionLayoutNodes({
   const afterWorld = {
     x: Math.round(nextFrame.x),
     y: Math.round(nextFrame.y),
-    w: Math.max(SECTION_MIN_WIDTH, Math.round(nextFrame.w)),
-    h: Math.max(SECTION_MIN_HEIGHT, Math.round(nextFrame.h)),
+    w: Math.max(SECTION_DRAW_MIN_WIDTH, Math.round(nextFrame.w)),
+    h: Math.max(SECTION_DRAW_MIN_HEIGHT, Math.round(nextFrame.h)),
   };
   const afterSection = {
     x: Math.round(afterWorld.x - originOffsetX),
@@ -439,8 +443,8 @@ export function resizeRect(
  */
 export function resizeSectionRect(origin, handle, delta, minBounds = null, { grid = 4, snap = true } = {}) {
   return resizeRect(origin, handle, delta, {
-    minW: SECTION_MIN_WIDTH,
-    minH: SECTION_MIN_HEIGHT,
+    minW: SECTION_DRAW_MIN_WIDTH,
+    minH: SECTION_DRAW_MIN_HEIGHT,
     minBounds,
     grid,
     snap,
@@ -509,14 +513,15 @@ export function classifySectionDrawCapture(boards, sectionRect, { model = null, 
 }
 
 /**
- * 单一真相计算手绘 Section 的最终世界坐标落盘框 `frame`（拖动预览与松手落盘共用）：
- * - 空框按最小尺寸保底；
- * - 命中画板时画板原地不动，外框自动撑大（并集外扩）包住全部命中画板及 `SECTION_PADDING` / `SECTION_TOP_INSET`。
+ * 单一真相计算手绘 Section 的最终世界坐标落盘框 `frame`：
+ * - 空框按手绘最小尺寸 `SECTION_DRAW_MIN_WIDTH × SECTION_DRAW_MIN_HEIGHT` 保底；
+ * - 命中画板时画板原地不动，外框按原始手绘框与命中画板包围盒取并集（不提前套用空框最小尺寸保底）；
+ * - `contentOnly: true`（混合碰板）时仅包裹命中画板包围盒。
  */
 export function resolveDrawnSectionFrame(
   worldRect,
   capturedBoards = [],
-  { minW = SECTION_MIN_WIDTH, minH = SECTION_MIN_HEIGHT, contentOnly = false } = {},
+  { minW = SECTION_DRAW_MIN_WIDTH, minH = SECTION_DRAW_MIN_HEIGHT, contentOnly = false } = {},
 ) {
   if (!worldRect || !finite(worldRect.x) || !finite(worldRect.y) || !finite(worldRect.w) || !finite(worldRect.h)) {
     return null;
@@ -530,26 +535,33 @@ export function resolveDrawnSectionFrame(
       h: Math.round(content.h),
     };
   }
-  const baseFrame = {
+  if (content) {
+    const rawFrame = {
+      x: Math.round(worldRect.x),
+      y: Math.round(worldRect.y),
+      w: Math.max(0, Math.round(worldRect.w)),
+      h: Math.max(0, Math.round(worldRect.h)),
+    };
+    const merged = unionRects(rawFrame, content);
+    return {
+      x: Math.round(merged.x),
+      y: Math.round(merged.y),
+      w: Math.round(merged.w),
+      h: Math.round(merged.h),
+    };
+  }
+  return {
     x: Math.round(worldRect.x),
     y: Math.round(worldRect.y),
     w: Math.max(minW, Math.round(worldRect.w)),
     h: Math.max(minH, Math.round(worldRect.h)),
   };
-  if (!content) return baseFrame;
-  const merged = unionRects(baseFrame, content);
-  return {
-    x: Math.round(merged.x),
-    y: Math.round(merged.y),
-    w: Math.round(merged.w),
-    h: Math.round(merged.h),
-  };
 }
 
 /**
- * 手绘 Section 预览与松手落盘统一规划纯函数：
- * 同步返回最终落盘框 `frame`、将被归入的 `captured` 画板以及已在其他分组内的 `blocked` 画板。
- * - 小空框（`< minW×minH`）先套最小尺寸保底并对最终框复查碰板，确保预览与松手 100% 一致；
+ * 手绘 Section 松手落盘统一规划纯函数：
+ * 直接使用原始手绘矩形 `worldRect` 进行碰板分类，返回最终落盘框 `frame`、将被归入的 `captured` 画板以及已在其他分组内的 `blocked` 画板。
+ * - 空框按 `SECTION_DRAW_MIN_WIDTH × SECTION_DRAW_MIN_HEIGHT` 保底；
  * - 混合碰板（同时碰到已有分组内画板与自由画板）时仅包裹自由画板，不并入伸入已有分组的原始 `worldRect`。
  */
 export function planSectionDrawPreview({
@@ -557,20 +569,10 @@ export function planSectionDrawPreview({
   worldRect = null,
   model = null,
   sectionOf = null,
-  minW = SECTION_MIN_WIDTH,
-  minH = SECTION_MIN_HEIGHT,
+  minW = SECTION_DRAW_MIN_WIDTH,
+  minH = SECTION_DRAW_MIN_HEIGHT,
 } = {}) {
-  let capture = classifySectionDrawCapture(boards, worldRect, { model, sectionOf });
-  if (
-    capture.touched.length === 0
-    && worldRect
-    && (worldRect.w < minW || worldRect.h < minH)
-  ) {
-    const minFrame = resolveDrawnSectionFrame(worldRect, [], { minW, minH });
-    if (minFrame) {
-      capture = classifySectionDrawCapture(boards, minFrame, { model, sectionOf });
-    }
-  }
+  const capture = classifySectionDrawCapture(boards, worldRect, { model, sectionOf });
   const hasMixedBlocked = capture.blocked.length > 0 && capture.eligible.length > 0;
   const frame = resolveDrawnSectionFrame(worldRect, capture.eligible, {
     minW,
