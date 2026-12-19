@@ -34,6 +34,33 @@
         }
       }
     },
+    "identities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
     "groups": {
       "type": "array",
       "items": {
@@ -133,8 +160,16 @@
           "data": {
             "type": "object",
             "properties": {
+              "identity": {
+                "$ref": "#/$defs/id"
+              },
+              "mock": {
+                "$ref": "#/$defs/id"
+              },
               "mode": {
-                "type": "string"
+                "type": "string",
+                "deprecated": true,
+                "description": "已收口兼容字段：模拟接口请改用 data.mock 挂载 canvas/mocks/ 下的模拟方案。"
               },
               "note": {
                 "type": "string"

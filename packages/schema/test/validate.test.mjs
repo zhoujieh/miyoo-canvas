@@ -236,16 +236,81 @@ test('Section 允许挂载在顶层场景下（parent + nav: false），拒绝�
   check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/4/parent');
 });
 
-test('直连、显式关闭桥和未知服务影响 mock，代码根只提示', async () => {
+test('既有 data.mode 不再误报 MOCK_WITHOUT_BRIDGE，直连身份与模拟给出代理提示，代码根只提示', async () => {
   const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173', proxy: false };
-  const issues = await validate({
+  const legacyIssues = await validate({
     profile: { ...profile, codeRoot: '../code', services: [service] },
     canvas: urlScene({ service: service.id, path: '/' }, { data: { mode: 'mock' } }),
   }, local);
-  check(issues, 'MOCK_WITHOUT_BRIDGE', 'warning');
-  check(issues, 'CODEROOT_RELATIVE_ESCAPE', 'warning');
-  check(issues, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
-  assert.deepEqual(errors(issues), []);
+  assert.ok(!legacyIssues.some(item => item.code === 'MOCK_WITHOUT_BRIDGE'), '收口 data.mode 后不得再误报 MOCK_WITHOUT_BRIDGE');
+  check(legacyIssues, 'CODEROOT_RELATIVE_ESCAPE', 'warning');
+  check(legacyIssues, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
+  assert.deepEqual(errors(legacyIssues), []);
+
+  const scenarioIssues = await validate({
+    profile: { ...profile, services: [service] },
+    canvas: {
+      ...urlScene({ service: service.id, path: '/' }, { data: { identity: 'vip', mock: 'empty-cart' } }),
+      identities: [{ id: 'vip', name: 'VIP 会员' }],
+    },
+  }, local);
+  check(scenarioIssues, 'IDENTITY_REQUIRES_PROXY', 'warning');
+  check(scenarioIssues, 'MOCK_REQUIRES_PROXY', 'warning');
+  assert.deepEqual(errors(scenarioIssues), []);
+});
+
+test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json 校验凭据头合法性', async () => {
+  const leakedIdentity = await validate({
+    canvas: {
+      ...canvas,
+      identities: [{ id: 'vip', name: 'VIP', cookie: 'sid=secret' }],
+    },
+  });
+  check(leakedIdentity, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/cookie');
+
+  const leakedSceneData = await validate({
+    canvas: {
+      ...canvas,
+      scenes: [{ ...first, data: { note: 'Authorization: Bearer supersecret123456' } }],
+    },
+  });
+  check(leakedSceneData, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/note');
+
+  const validLocal = await validate({
+    profile: {
+      ...profile,
+      identities: {
+        vip: {
+          cookies: { sid: 'vip-123' },
+          headers: { Authorization: 'Bearer local-only-token' },
+          updatedAt: '2026-12-18T10:00:00Z',
+        },
+      },
+    },
+    canvas: {
+      ...canvas,
+      identities: [{ id: 'vip', name: 'VIP 会员' }],
+      scenes: [{ ...first, data: { identity: 'vip', mock: 'empty-cart' } }],
+    },
+  }, local);
+  assert.deepEqual(errors(validLocal), []);
+  assert.ok(!validLocal.some(item => item.code === 'IDENTITY_UNREGISTERED'));
+
+  const badHeader = await validate({
+    profile: {
+      ...profile,
+      identities: {
+        vip: {
+          cookies: 'sid=bad\r\nInjected: 1',
+          headers: { Host: 'evil.example', 'X-Bad': 'a\nb' },
+        },
+      },
+    },
+    canvas,
+  }, local);
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/cookies');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Host');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/X-Bad');
 });
 
 test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {

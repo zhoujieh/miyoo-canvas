@@ -9,6 +9,7 @@
   },
   "exports": {
     ".": "./src/index.mjs",
+    "./board-subdomain": "./src/board-subdomain.mjs",
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./layout": "./src/layout/index.mjs"
   },

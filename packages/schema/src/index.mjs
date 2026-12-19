@@ -1,6 +1,15 @@
 export { applyOverrides, effectiveEnum, SCHEMA_VERSION, validate, validateDocument } from './validate.mjs';
 export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
 export {
+  BOARD_SUBDOMAIN_PREFIX,
+  boardNeedsIsolatedSubdomain,
+  boardSubdomainLabel,
+  buildBoardProxyOrigin,
+  effectiveBoardIdentityId,
+  effectiveBoardMockId,
+  isBoardSubdomainLabel,
+} from './board-subdomain.mjs';
+export {
   BRIDGE_CHANNEL,
   BRIDGE_COMMANDS,
   BRIDGE_ENVELOPE_FIELDS,
