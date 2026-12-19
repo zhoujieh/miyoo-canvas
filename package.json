@@ -38,7 +38,8 @@
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
     "release:bump": "node scripts/release-bump.mjs",
-    "release:branch": "node scripts/release-branch.mjs"
+    "release:branch": "node scripts/release-branch.mjs",
+    "release:publish": "node scripts/release-publish.mjs"
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.28",

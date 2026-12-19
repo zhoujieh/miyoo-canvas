@@ -1,0 +1,656 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildReleaseBranch, DEFAULT_RELEASE_BRANCH } from './release-branch.mjs';
+import { bumpReleaseVersion, isValidSemver } from './release-bump.mjs';
+
+const defaultRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+
+export const ALLOWED_STAGES = new Set(['prepare', 'publish', 'all']);
+export const ALLOWED_PREPARE_DIRTY_FILES = new Set([
+  'CHANGELOG.md',
+  'docs/release/未发布变更.md',
+]);
+
+export const USAGE = '用法：npm run release:publish -- <x.y.z> [--stage prepare|publish|all] [--from <branch>] [--with-e2e] [--no-push] [--dry-run] [--json] [--root <dir>] [--help]';
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizePosix(filePath) {
+  return filePath.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function safeRealpath(targetPath) {
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+export function hasChangelogVersion(changelogText, version) {
+  if (typeof changelogText !== 'string' || !isValidSemver(version)) return false;
+  const headingPattern = new RegExp(`^##\\s+(?:\\[?v?${escapeRegExp(version)}\\]?)(?:\\s|$)`, 'm');
+  return headingPattern.test(changelogText);
+}
+
+export function parsePorcelainStatusZ(output) {
+  if (!output) return [];
+  const tokens = output.split('\0');
+  const files = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i];
+    if (!entry) continue;
+    const status = entry.slice(0, 2);
+    const filePath = entry.slice(3);
+    if (filePath) {
+      files.push(normalizePosix(filePath));
+    }
+    if (status.includes('R') || status.includes('C')) {
+      i += 1;
+    }
+  }
+  return Array.from(new Set(files));
+}
+
+export function getUnexpectedDirtyFiles(files, allowed = ALLOWED_PREPARE_DIRTY_FILES) {
+  return files.filter(file => !allowed.has(normalizePosix(file)));
+}
+
+export function parseWorktreeList(porcelainOutput) {
+  if (!porcelainOutput) return [];
+  const worktrees = [];
+  let current = null;
+  for (const rawLine of porcelainOutput.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (current) worktrees.push(current);
+      current = null;
+      continue;
+    }
+    if (line.startsWith('worktree ')) {
+      if (current) worktrees.push(current);
+      current = { path: line.slice('worktree '.length), head: null, branch: null };
+    } else if (current && line.startsWith('HEAD ')) {
+      current.head = line.slice('HEAD '.length);
+    } else if (current && line.startsWith('branch ')) {
+      current.branch = line.slice('branch '.length);
+    }
+  }
+  if (current) worktrees.push(current);
+  return worktrees;
+}
+
+export function findBranchWorktree(worktrees, branchName, currentRoot) {
+  const targetRef = branchName.startsWith('refs/') ? branchName : `refs/heads/${branchName}`;
+  const currentReal = safeRealpath(currentRoot);
+  return worktrees.find(wt => wt.branch === targetRef && safeRealpath(wt.path) !== currentReal) ?? null;
+}
+
+function defaultRunGit(rootDir, args) {
+  return execFileSync('git', args, {
+    cwd: rootDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trimEnd();
+}
+
+function defaultRunCommand(rootDir, cmd, args, { quiet = false } = {}) {
+  execFileSync(cmd, args, {
+    cwd: rootDir,
+    stdio: quiet ? 'ignore' : 'inherit',
+  });
+}
+
+function readPackageVersion(rootDir) {
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (!existsSync(pkgPath)) {
+    throw new Error('缺少根目录 package.json');
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  return pkg.version;
+}
+
+function checkLocalTagState(rootDir, version, runGit) {
+  const tagName = `v${version}`;
+  let tagCommit = null;
+  try {
+    tagCommit = runGit(rootDir, ['rev-parse', '--verify', '--quiet', `refs/tags/${tagName}^{commit}`]).trim() || null;
+  } catch {
+    tagCommit = null;
+  }
+  if (!tagCommit) {
+    return { tagName, exists: false, matchesHead: false, tagCommit: null };
+  }
+  const headCommit = runGit(rootDir, ['rev-parse', 'HEAD']).trim();
+  return { tagName, exists: true, matchesHead: tagCommit === headCommit, tagCommit };
+}
+
+function getPrepareGateCommands(withE2e) {
+  const commands = [
+    ['npm', ['run', 'build']],
+    ['npm', ['test']],
+    ['npm', ['run', 'lint']],
+    ['npm', ['run', 'check:conventions:dist']],
+  ];
+  if (withE2e) {
+    commands.push(['npm', ['run', 'test:e2e:quick']]);
+  }
+  return commands;
+}
+
+export function runPrepareStage({
+  version,
+  rootDir = defaultRoot,
+  withE2e = false,
+  push = true,
+  dryRun = false,
+  quiet = false,
+  runGit = defaultRunGit,
+  runCommand = defaultRunCommand,
+  bumpVersion = bumpReleaseVersion,
+}) {
+  if (!isValidSemver(version)) {
+    throw new Error(`非法版本号 "${version}"：须符合 semver 格式（例如 0.10.2，不要带 v 前缀）`);
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const statusFiles = parsePorcelainStatusZ(runGit(resolvedRoot, ['status', '--porcelain=v1', '-z', '-uall']));
+  const unexpectedDirty = getUnexpectedDirtyFiles(statusFiles);
+  if (unexpectedDirty.length > 0) {
+    throw new Error(`工作区存在未预期的改动，无法执行 prepare：${unexpectedDirty.join(', ')}`);
+  }
+
+  const changelogPath = path.join(resolvedRoot, 'CHANGELOG.md');
+  if (!existsSync(changelogPath)) {
+    throw new Error('缺少根目录 CHANGELOG.md');
+  }
+  const changelogText = readFileSync(changelogPath, 'utf8');
+  if (!hasChangelogVersion(changelogText, version)) {
+    throw new Error(`CHANGELOG.md 缺少目标版本标题（期望匹配 ^##\\s+(?:\\[?v?${version}\\]?)(?:\\s|$)）`);
+  }
+
+  const currentBranch = runGit(resolvedRoot, ['branch', '--show-current']).trim();
+  if (!currentBranch) {
+    throw new Error('当前处于游离 HEAD 状态，请先切换到版本分支或 main');
+  }
+
+  const gateCommands = getPrepareGateCommands(withE2e);
+  const plan = [
+    `bumpReleaseVersion(${version})`,
+    ...gateCommands.map(([cmd, args]) => `${cmd} ${args.join(' ')}`),
+    `commit "release: prepare v${version}" (if changed)`,
+    ...(push ? [`git push -u origin ${currentBranch}`] : []),
+  ];
+
+  if (dryRun) {
+    return {
+      ok: true,
+      stage: 'prepare',
+      version,
+      branch: currentBranch,
+      dryRun: true,
+      withE2e,
+      push,
+      allowedDirtyFiles: statusFiles,
+      plan,
+    };
+  }
+
+  const bumpResult = bumpVersion(version, resolvedRoot);
+  for (const [cmd, args] of gateCommands) {
+    runCommand(resolvedRoot, cmd, args, { quiet });
+  }
+
+  const postStatusFiles = parsePorcelainStatusZ(runGit(resolvedRoot, ['status', '--porcelain=v1', '-z', '-uall']));
+  const filesToStage = Array.from(new Set([
+    ...bumpResult.updatedFiles.map(normalizePosix),
+    ...postStatusFiles.filter(file => ALLOWED_PREPARE_DIRTY_FILES.has(file)),
+  ])).filter(file => existsSync(path.join(resolvedRoot, file)));
+
+  if (filesToStage.length > 0) {
+    runGit(resolvedRoot, ['add', '--', ...filesToStage]);
+  }
+
+  const stagedRaw = runGit(resolvedRoot, ['diff', '--cached', '--name-only']).trim();
+  const stagedFiles = stagedRaw ? stagedRaw.split(/\r?\n/).filter(Boolean) : [];
+  let committed = false;
+  let commitSha;
+  if (stagedFiles.length > 0) {
+    runGit(resolvedRoot, ['commit', '-m', `release: prepare v${version}`]);
+    committed = true;
+    commitSha = runGit(resolvedRoot, ['rev-parse', 'HEAD']).trim();
+  } else {
+    commitSha = runGit(resolvedRoot, ['rev-parse', 'HEAD']).trim();
+  }
+
+  if (push) {
+    runGit(resolvedRoot, ['push', '-u', 'origin', currentBranch]);
+  }
+
+  return {
+    ok: true,
+    stage: 'prepare',
+    version,
+    branch: currentBranch,
+    dryRun: false,
+    withE2e,
+    push,
+    committed,
+    commitSha,
+    updatedFiles: bumpResult.updatedFiles,
+    stagedFiles,
+  };
+}
+
+export function runPublishStage({
+  version,
+  rootDir = defaultRoot,
+  from = null,
+  push = true,
+  dryRun = false,
+  quiet = false,
+  skipVersionCheck = false,
+  releaseBranch = DEFAULT_RELEASE_BRANCH,
+  runGit = defaultRunGit,
+  runCommand = defaultRunCommand,
+  buildBranch = buildReleaseBranch,
+}) {
+  if (!isValidSemver(version)) {
+    throw new Error(`非法版本号 "${version}"：须符合 semver 格式（例如 0.10.2，不要带 v 前缀）`);
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const statusFiles = parsePorcelainStatusZ(runGit(resolvedRoot, ['status', '--porcelain=v1', '-z', '-uall']));
+  if (statusFiles.length > 0) {
+    throw new Error(`工作区不干净，无法执行 publish：${statusFiles.join(', ')}`);
+  }
+
+  const currentBranch = runGit(resolvedRoot, ['branch', '--show-current']).trim();
+  if (currentBranch !== 'main') {
+    throw new Error(`publish 阶段必须在 main 分支运行，当前分支为：${currentBranch || '(detached HEAD)'}`);
+  }
+
+  if (from) {
+    if (from === 'main') {
+      throw new Error('--from 不能指定为 main 本身');
+    }
+    try {
+      runGit(resolvedRoot, ['rev-parse', '--verify', '--quiet', from]);
+    } catch {
+      throw new Error(`--from 分支或提交不存在：${from}`);
+    }
+  }
+
+  const tagState = checkLocalTagState(resolvedRoot, version, runGit);
+  if (tagState.exists && !tagState.matchesHead) {
+    throw new Error(`本地 Tag ${tagState.tagName} 已存在且指向其他提交 (${tagState.tagCommit.slice(0, 7)})`);
+  }
+
+  if (!skipVersionCheck && !from) {
+    const pkgVersion = readPackageVersion(resolvedRoot);
+    if (pkgVersion !== version) {
+      throw new Error(`根目录 package.json 版本号为 ${pkgVersion}，与目标版本 ${version} 不一致`);
+    }
+  }
+
+  const plan = [
+    ...(from ? [`git merge --no-ff ${from} -m "Merge ${from}: release v${version}"`] : []),
+    `verify package.json version === ${version}`,
+    'npm run build',
+    `buildReleaseBranch(${releaseBranch})`,
+    `git tag ${tagState.tagName} (idempotent if HEAD matches)`,
+    ...(push ? [`git push origin main ${tagState.tagName} ${releaseBranch}`] : []),
+  ];
+
+  if (dryRun) {
+    return {
+      ok: true,
+      stage: 'publish',
+      version,
+      branch: currentBranch,
+      from,
+      dryRun: true,
+      push,
+      tagName: tagState.tagName,
+      tagReused: tagState.exists && tagState.matchesHead,
+      plan,
+    };
+  }
+
+  let merged = false;
+  if (from) {
+    try {
+      runGit(resolvedRoot, ['merge', '--no-ff', from, '-m', `Merge ${from}: release v${version}`]);
+      merged = true;
+    } catch (error) {
+      try {
+        runGit(resolvedRoot, ['merge', '--abort']);
+      } catch {
+        // Ignore abort failure when merge did not enter conflict state.
+      }
+      throw new Error(`合并分支 ${from} 到 main 失败，已中止合并：${error.message}`);
+    }
+  }
+
+  const pkgVersion = readPackageVersion(resolvedRoot);
+  if (pkgVersion !== version) {
+    throw new Error(`根目录 package.json 版本号为 ${pkgVersion}，与目标版本 ${version} 不一致`);
+  }
+
+  runCommand(resolvedRoot, 'npm', ['run', 'build'], { quiet });
+  const branchResult = buildBranch({ rootDir: resolvedRoot, branch: releaseBranch, checkDist: true });
+
+  const postTagState = checkLocalTagState(resolvedRoot, version, runGit);
+  let tagReused = false;
+  if (postTagState.exists) {
+    if (!postTagState.matchesHead) {
+      throw new Error(`本地 Tag ${postTagState.tagName} 已存在且指向其他提交 (${postTagState.tagCommit.slice(0, 7)})`);
+    }
+    tagReused = true;
+  } else {
+    runGit(resolvedRoot, ['tag', postTagState.tagName]);
+  }
+
+  if (push) {
+    runGit(resolvedRoot, ['push', 'origin', 'main', postTagState.tagName, releaseBranch]);
+  }
+
+  const commitSha = runGit(resolvedRoot, ['rev-parse', 'HEAD']).trim();
+  return {
+    ok: true,
+    stage: 'publish',
+    version,
+    branch: currentBranch,
+    from,
+    merged,
+    dryRun: false,
+    push,
+    commitSha,
+    tagName: postTagState.tagName,
+    tagReused,
+    releaseBranch: branchResult.branch,
+    releaseCommitSha: branchResult.commitSha,
+  };
+}
+
+export function runReleasePublish({
+  version,
+  stage = 'all',
+  from = null,
+  withE2e = false,
+  push = true,
+  dryRun = false,
+  quiet = false,
+  rootDir = defaultRoot,
+  releaseBranch = DEFAULT_RELEASE_BRANCH,
+  runGit = defaultRunGit,
+  runCommand = defaultRunCommand,
+  bumpVersion = bumpReleaseVersion,
+  buildBranch = buildReleaseBranch,
+}) {
+  if (!isValidSemver(version)) {
+    throw new Error(`非法版本号 "${version}"：须符合 semver 格式（例如 0.10.2，不要带 v 前缀）`);
+  }
+  if (!ALLOWED_STAGES.has(stage)) {
+    throw new Error(`不支持的阶段 "${stage}"，可选：prepare | publish | all`);
+  }
+
+  const resolvedRoot = path.resolve(rootDir);
+  if (stage === 'prepare') {
+    return runPrepareStage({ version, rootDir: resolvedRoot, withE2e, push, dryRun, quiet, runGit, runCommand, bumpVersion });
+  }
+  if (stage === 'publish') {
+    return runPublishStage({
+      version,
+      rootDir: resolvedRoot,
+      from,
+      push,
+      dryRun,
+      quiet,
+      releaseBranch,
+      runGit,
+      runCommand,
+      buildBranch,
+    });
+  }
+
+  // stage === 'all'
+  const currentBranch = runGit(resolvedRoot, ['branch', '--show-current']).trim();
+  if (!currentBranch) {
+    throw new Error('当前处于游离 HEAD 状态，请先切换到版本分支或 main');
+  }
+
+  if (currentBranch === 'main') {
+    const prepareResult = runPrepareStage({
+      version,
+      rootDir: resolvedRoot,
+      withE2e,
+      push,
+      dryRun,
+      quiet,
+      runGit,
+      runCommand,
+      bumpVersion,
+    });
+    const publishResult = runPublishStage({
+      version,
+      rootDir: resolvedRoot,
+      from: null,
+      push,
+      dryRun,
+      quiet,
+      skipVersionCheck: dryRun,
+      releaseBranch,
+      runGit,
+      runCommand,
+      buildBranch,
+    });
+    return {
+      ok: true,
+      stage: 'all',
+      version,
+      branch: currentBranch,
+      dryRun,
+      push,
+      prepare: prepareResult,
+      publish: publishResult,
+    };
+  }
+
+  const worktrees = parseWorktreeList(runGit(resolvedRoot, ['worktree', 'list', '--porcelain']));
+  const occupied = findBranchWorktree(worktrees, 'main', resolvedRoot);
+  if (occupied) {
+    throw new Error([
+      `main 分支已在其他 worktree 检出（${occupied.path}），无法在当前分支一步完成 all 发版。`,
+      `请改为两步执行：`,
+      `1) 在当前版本工作区：npm run release:publish -- ${version} --stage prepare`,
+      `2) 在主仓 main 分支：npm run release:publish -- ${version} --stage publish --from ${currentBranch}`,
+    ].join('\n'));
+  }
+
+  const prepareResult = runPrepareStage({
+    version,
+    rootDir: resolvedRoot,
+    withE2e,
+    push,
+    dryRun,
+    quiet,
+    runGit,
+    runCommand,
+    bumpVersion,
+  });
+
+  if (dryRun) {
+    return {
+      ok: true,
+      stage: 'all',
+      version,
+      branch: currentBranch,
+      dryRun: true,
+      push,
+      prepare: prepareResult,
+      plan: [
+        ...prepareResult.plan,
+        'git checkout main',
+        `publish --from ${currentBranch}`,
+      ],
+    };
+  }
+
+  runGit(resolvedRoot, ['checkout', 'main']);
+  const publishResult = runPublishStage({
+    version,
+    rootDir: resolvedRoot,
+    from: currentBranch,
+    push,
+    dryRun: false,
+    quiet,
+    releaseBranch,
+    runGit,
+    runCommand,
+    buildBranch,
+  });
+
+  return {
+    ok: true,
+    stage: 'all',
+    version,
+    branch: 'main',
+    from: currentBranch,
+    dryRun: false,
+    push,
+    prepare: prepareResult,
+    publish: publishResult,
+  };
+}
+
+export function parseCliArgs(argv) {
+  const parsed = {
+    help: false,
+    version: null,
+    stage: 'all',
+    from: null,
+    withE2e: false,
+    push: true,
+    dryRun: false,
+    json: false,
+    rootDir: defaultRoot,
+  };
+  const positional = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      return { ...parsed, help: true };
+    }
+    if (arg === '--with-e2e') {
+      parsed.withE2e = true;
+    } else if (arg === '--no-push') {
+      parsed.push = false;
+    } else if (arg === '--dry-run') {
+      parsed.dryRun = true;
+    } else if (arg === '--json') {
+      parsed.json = true;
+    } else if (arg === '--stage') {
+      const next = argv[++i];
+      if (!next) throw new Error('--stage 缺少参数');
+      parsed.stage = next;
+    } else if (arg.startsWith('--stage=')) {
+      const val = arg.slice('--stage='.length);
+      if (!val) throw new Error('--stage 缺少参数');
+      parsed.stage = val;
+    } else if (arg === '--from') {
+      const next = argv[++i];
+      if (!next) throw new Error('--from 缺少分支名');
+      parsed.from = next;
+    } else if (arg.startsWith('--from=')) {
+      const val = arg.slice('--from='.length);
+      if (!val) throw new Error('--from 缺少分支名');
+      parsed.from = val;
+    } else if (arg === '--root') {
+      const next = argv[++i];
+      if (!next) throw new Error('--root 缺少目录参数');
+      parsed.rootDir = path.resolve(next);
+    } else if (arg.startsWith('--root=')) {
+      const val = arg.slice('--root='.length);
+      if (!val) throw new Error('--root 缺少目录参数');
+      parsed.rootDir = path.resolve(val);
+    } else if (arg.startsWith('-')) {
+      throw new Error(`不支持的参数：${arg}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (positional.length !== 1) {
+    throw new Error(USAGE);
+  }
+  parsed.version = positional[0];
+  if (!isValidSemver(parsed.version)) {
+    throw new Error(`非法版本号 "${parsed.version}"：须符合 semver 格式（例如 0.10.2，不要带 v 前缀）`);
+  }
+  if (!ALLOWED_STAGES.has(parsed.stage)) {
+    throw new Error(`不支持的阶段 "${parsed.stage}"，可选：prepare | publish | all`);
+  }
+  return parsed;
+}
+
+export function formatSummary(result) {
+  const mode = result.dryRun ? ' [DRY-RUN]' : '';
+  const lines = [`release:publish v${result.version} (${result.stage})${mode} — OK`];
+  if (result.stage === 'prepare') {
+    lines.push(`- branch: ${result.branch}, e2e: ${result.withE2e ? 'quick' : 'skip'}, push: ${result.push}`);
+    if (result.dryRun) {
+      lines.push(`- steps: ${result.plan.length} (${result.plan.slice(0, 3).join(' -> ')}${result.plan.length > 3 ? ' -> ...' : ''})`);
+    } else {
+      lines.push(`- commit: ${result.commitSha.slice(0, 7)} (${result.committed ? 'created' : 'reused'})`);
+    }
+  } else if (result.stage === 'publish') {
+    lines.push(`- branch: ${result.branch}${result.from ? `, from: ${result.from}` : ''}, push: ${result.push}`);
+    if (result.dryRun) {
+      lines.push(`- tag: ${result.tagName}${result.tagReused ? ' (reused)' : ''}, steps: ${result.plan.length}`);
+    } else {
+      lines.push(`- commit: ${result.commitSha.slice(0, 7)}, tag: ${result.tagName}${result.tagReused ? ' (reused)' : ''}, release: ${result.releaseCommitSha.slice(0, 7)}`);
+    }
+  } else {
+    lines.push(`- branch: ${result.branch}${result.from ? `, from: ${result.from}` : ''}, push: ${result.push}`);
+    if (result.dryRun) {
+      const steps = result.plan ?? [...result.prepare.plan, ...result.publish.plan];
+      lines.push(`- steps: ${steps.length} (prepare -> publish)`);
+    } else {
+      lines.push(`- prepare: ${result.prepare.commitSha.slice(0, 7)} (${result.prepare.committed ? 'created' : 'reused'})`);
+      lines.push(`- publish: ${result.publish.commitSha.slice(0, 7)}, tag: ${result.publish.tagName}${result.publish.tagReused ? ' (reused)' : ''}, release: ${result.publish.releaseCommitSha.slice(0, 7)}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try {
+    const opts = parseCliArgs(process.argv.slice(2));
+    if (opts.help) {
+      console.log(USAGE);
+    } else {
+      const result = runReleasePublish({
+        version: opts.version,
+        stage: opts.stage,
+        from: opts.from,
+        withE2e: opts.withE2e,
+        push: opts.push,
+        dryRun: opts.dryRun,
+        quiet: opts.json,
+        rootDir: opts.rootDir,
+      });
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(formatSummary(result));
+      }
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
