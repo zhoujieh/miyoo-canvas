@@ -17,6 +17,7 @@ import {
 } from './review-author.mjs';
 import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
+import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 const newId = () => 'a-' + crypto.randomUUID();
 const timestamp = () => new Date().toISOString();
@@ -71,7 +72,13 @@ export function useCanvasReview({
   onDirectDispatchComment,
   onRecallItem,
   onDismissActive,
+  capabilities: capabilitiesProp,
 }) {
+  const capabilities = useMemo(
+    () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
+    [capabilitiesProp, data?.runtime],
+  );
+  const { canWriteAnnotation, canManageAnnotation, viewerAuthorId, canEditAnnotation, canDeleteAnnotation } = capabilities;
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(
     () => filterVisibleReviewItems(stored, changeItemsByAnnotationId),
@@ -251,7 +258,7 @@ export function useCanvasReview({
   }
 
   function add(board, point, domAnchor) {
-    if (busy.current) return;
+    if (!canWriteAnnotation || busy.current) return;
     closeDraft();
     setSavedId(null);
     selectBoard(board.id);
@@ -282,7 +289,7 @@ export function useCanvasReview({
   const addFromFrame = useRef(null);
   addFromFrame.current = add;
   useEffect(() => {
-    if (!documentKey || mode !== 'comment') return;
+    if (!canWriteAnnotation || !documentKey || mode !== 'comment') return;
     // 镜头跳变或浮层退场时，按下可能命中父文档的 iframe 元素，
     // 而释放落在子文档。只接续父页实际收到的手势，子文档事件不会冒泡到这里。
     let press;
@@ -394,6 +401,7 @@ export function useCanvasReview({
   }
 
   function edit(item, reply) {
+    if (!canEditAnnotation(reply ?? item)) return;
     setMessage('');
     setDraft({
       type: 'edit',
@@ -413,9 +421,10 @@ export function useCanvasReview({
     const rawText = typeof textOrEvent === 'string' ? textOrEvent : draft.text;
     const text = String(rawText ?? '').trim();
     const editingReply = draft.replyId && repliesOf(note).find(reply => reply.id === draft.replyId);
+    const adding = draft.type === 'add';
+    if (adding ? !canWriteAnnotation : !canEditAnnotation(editingReply ?? note)) return Promise.resolve(false);
     if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return Promise.resolve(false);
     const { id, replyId } = draft;
-    const adding = draft.type === 'add';
     const body = adding ? {
       op: 'add',
       item: {
@@ -476,7 +485,7 @@ export function useCanvasReview({
     if (typeof event?.preventDefault === 'function') {
       event.preventDefault();
     }
-    if (!note) return Promise.resolve(false);
+    if (!canWriteAnnotation || !note) return Promise.resolve(false);
     const id = note.id;
     const { text, attachments, waiting } = replies.get(id);
     if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return Promise.resolve(false);
@@ -519,6 +528,7 @@ export function useCanvasReview({
   }
 
   function resolveComment(id) {
+    if (!canManageAnnotation) return;
     const item = changeItemsByAnnotationId?.get(id);
     if (item && (item.status !== 'pending' || item.activeBatchId || item.deliveredRevision)) return;
     return update({ op: 'update', id, changes: { status: 'resolved' } }, data.etags.annotations, {
@@ -532,6 +542,11 @@ export function useCanvasReview({
   return {
     items,
     stored,
+    canWriteAnnotation,
+    canManageAnnotation,
+    viewerAuthorId,
+    canEditEntry: canEditAnnotation,
+    canDeleteEntry: canDeleteAnnotation,
     pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
     active,
     replying,
@@ -563,10 +578,17 @@ export function useCanvasReview({
     edit,
     cancelEdit: () => setDraft(null),
     setContent: text => setDraft(previous => previous && previous.id === draft?.id ? { ...previous, text } : previous),
-    requestDelete: (item, reply) => { setMessage(''); setRemove({ id: item.id, replyId: reply?.id }); },
+    requestDelete: (item, reply) => {
+      if (!canDeleteAnnotation(reply ?? item)) return;
+      setMessage('');
+      setRemove({ id: item.id, replyId: reply?.id });
+    },
     cancelDelete: () => setRemove(null),
     confirmDelete: () => {
       const { id, replyId } = remove;
+      const targetItem = stored.find(entry => entry.id === id);
+      const targetReply = replyId ? repliesOf(targetItem).find(reply => reply.id === replyId) : null;
+      if (!canDeleteAnnotation(targetReply ?? targetItem)) return Promise.resolve(false);
       const body = replyId ? { op: 'deleteReply', id, replyId } : { op: 'delete', id };
       return update(body, data.etags.annotations, {
         saved() {
@@ -729,6 +751,9 @@ export function CanvasAnnotations({
       onSelectAuthorPreset={review.selectAuthorPreset}
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
+      canWriteAnnotation={review.canWriteAnnotation ?? true}
+      canManageAnnotation={review.canManageAnnotation ?? true}
+      canEditEntry={review.canEditEntry ?? null}
     />
   </MiYooProvider>, document.body);
 }

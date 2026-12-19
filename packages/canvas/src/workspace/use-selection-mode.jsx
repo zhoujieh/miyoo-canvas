@@ -8,6 +8,7 @@ import {
   saveConnectProxyResume,
 } from '../board/direct-board-connect.mjs';
 import { selectBoardInspectorState } from './inspector-state.mjs';
+import { createCapabilityGate } from './capabilities.mjs';
 import {
   collectCspFrameOrigins,
   resolveDirectPromptNext,
@@ -31,7 +32,12 @@ export function useSelectionMode({
   sessionStorage,
   canvasActive,
   showTransientStatus,
+  capabilities: capabilitiesProp,
 }) {
+  const capabilities = useMemo(
+    () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
+    [capabilitiesProp, data?.runtime],
+  );
   const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? firstBoard(scene)));
   const selectedList = useMemo(
     () => selectedIds.filter(id => model.boards.has(id) || model.elements?.has(id) || model.sections?.has(id)),
@@ -41,7 +47,10 @@ export function useSelectionMode({
   const selectedSectionIds = useMemo(() => selectedIds.filter(id => model.sections?.has(id)), [selectedIds, model.sections]);
   const selected = selectedBoardIds.length === 1 && selectedList.length === 1 ? selectedBoardIds[0] : null;
   const selectedSection = selectedSectionIds.length === 1 && selectedList.length === 1 ? selectedSectionIds[0] : null;
-  const [mode, setMode] = useState(() => (resumeEdit ? 'edit' : 'preview'));
+  const [mode, setMode] = useState(() => (resumeEdit && capabilities.canEditCanvas ? 'edit' : 'preview'));
+  useEffect(() => {
+    if (!capabilities.canChangeMode(mode)) setMode('preview');
+  }, [capabilities, mode]);
   const [boardFocus, setBoardFocus] = useState(null);
   const [directPrompt, setDirectPrompt] = useState(null);
   const runtimeServices = useMemo(
@@ -93,6 +102,7 @@ export function useSelectionMode({
   }, [mode]);
 
   function handlePickElement({ boardId: pickedBoardId, enterEdit } = {}) {
+    if (!capabilities.canEditCanvas) return;
     const { review, setShowingBoard, setInspectorOpen } = actionsRef.current;
     if (pickedBoardId && pickedBoardId !== selected) {
       if (selected) bridges.get(selected)?.request?.(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(() => {});
@@ -107,6 +117,7 @@ export function useSelectionMode({
   }
 
   function changeMode(next) {
+    if (!capabilities.canChangeMode(next)) return;
     const { review, styles, drawerLayout, setShowingBoard, setInspectorOpen } = actionsRef.current;
     if (next !== mode) {
       review?.leave();
@@ -174,6 +185,7 @@ export function useSelectionMode({
   }
 
   const handleUnbridgedEditAttempt = useCallback((targetBoardId, trigger = 'edit') => {
+    if (!capabilities.canEditCanvas) return;
     const targetBoard = model.boards.get(targetBoardId);
     if (!targetBoard) return;
     const prompt = buildDirectConnectPrompt(targetBoard, runtimeServices, trigger);
@@ -183,7 +195,7 @@ export function useSelectionMode({
       nextPrompt: prompt,
       boardId: targetBoardId,
     }));
-  }, [model.boards, runtimeServices]);
+  }, [capabilities.canEditCanvas, model.boards, runtimeServices]);
 
   const handleConnectDirectBoard = useCallback(async prompt => {
     if (!prompt?.boardId || !prompt?.origin) return;
@@ -231,6 +243,7 @@ export function useSelectionMode({
   ), [directPrompt, handleConnectDirectBoard]);
 
   async function handleDeleteSelectedBoards(explicitBoardIds = null) {
+    if (!capabilities.canEditCanvas) return;
     const { history } = actionsRef.current;
     if (history?.pending) return;
     if (Array.isArray(explicitBoardIds) && explicitBoardIds.length) {

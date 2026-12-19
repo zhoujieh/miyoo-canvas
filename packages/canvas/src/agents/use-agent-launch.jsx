@@ -14,6 +14,7 @@ export function generateClientLaunchId() {
  */
 export function useAgentLaunch({
   connected = true,
+  enabled = true,
   storage = null,
   onNotify = null,
   adapter = defaultAgentCatalogAdapter,
@@ -42,9 +43,9 @@ export function useAgentLaunch({
   }, [adapter]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || !enabled) return;
     void fetchCatalog({ force: false });
-  }, [connected, fetchCatalog]);
+  }, [connected, enabled, fetchCatalog]);
 
   const ensureModels = useCallback(async (agentId, { force = false } = {}) => {
     if (!agentId) return [];

@@ -4,6 +4,7 @@ import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-gu
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
 import { projectUrl } from './project-path.mjs';
+import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -385,6 +386,9 @@ export function useCanvasData() {
   const withDeferredRefresh = useCallback(fn => deferredRefresh.current.run(fn), []);
 
   async function sendPatch(name, body, etag, options) {
+    if (!createCapabilityGate(current.current?.runtime).isPatchAllowed(name)) {
+      return { ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改' }] };
+    }
     const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
@@ -403,6 +407,9 @@ export function useCanvasData() {
 
   // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
   function patchLayoutOptimistic(body, etag, baseline) {
+    if (!createCapabilityGate(current.current?.runtime).isPatchAllowed('layout')) {
+      return Promise.resolve({ ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改布局' }] });
+    }
     layoutQueue.current ??= createLayoutSaveQueue({
       send: (payload, useEtag) => sendPatch('layout', payload, useEtag),
       getLatestEtag: () => current.current?.etags?.layout,
@@ -440,6 +447,9 @@ export function useCanvasData() {
   }, [state.data, overrides]);
 
   const restoreExternalLayout = useCallback(async () => {
+    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) {
+      return { ok: false, status: 403, message: '当前模式不允许还原布局' };
+    }
     const response = await fetch(projectUrl('/api/layout/restore-external'), { method: 'POST' });
     const result = await response.json().catch(() => ({}));
     if (response.ok) {
@@ -456,6 +466,7 @@ export function useCanvasData() {
 
   const dismissExternalLayout = useCallback(async () => {
     setLayoutExternalChange(idleExternalLayout);
+    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) return;
     await fetch(projectUrl('/api/layout/dismiss-external'), { method: 'POST' }).catch(() => {});
   }, []);
 

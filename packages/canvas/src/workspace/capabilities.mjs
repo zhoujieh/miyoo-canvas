@@ -1,0 +1,115 @@
+export const ALL_CAPABILITIES = Object.freeze([
+  'canvas:view',
+  'canvas:edit',
+  'annotation:write',
+  'annotation:manage',
+  'agent:collaborate',
+  'changes:manage',
+  'scenarios:manage',
+]);
+
+export const VIEWER_CAPABILITIES = Object.freeze(['canvas:view']);
+
+export const COMMENTER_CAPABILITIES = Object.freeze(['canvas:view', 'annotation:write']);
+
+/**
+ * 基于 `/<slug>/api/canvas` 下发的 `runtime` 创建前端统一能力门控。
+ * 当 `runtime?.capabilities` 为 `undefined` 时，按本机全量 7 项能力回退，保证旧环境与存量测试零回归。
+ */
+export function createCapabilityGate(runtime = null) {
+  const serverMode = runtime?.serverMode === 'public-review' ? 'public-review' : 'local';
+  const viewerAuthorId = typeof runtime?.viewerAuthorId === 'string' && runtime.viewerAuthorId.trim()
+    ? runtime.viewerAuthorId.trim()
+    : null;
+  const rawList = runtime?.capabilities === undefined
+    ? ALL_CAPABILITIES
+    : (Array.isArray(runtime.capabilities) ? runtime.capabilities.filter(cap => typeof cap === 'string') : []);
+  const capabilities = new Set(rawList);
+  const list = Object.freeze([...capabilities]);
+  const has = cap => capabilities.has(cap);
+
+  const canViewCanvas = has('canvas:view');
+  const canEditCanvas = has('canvas:edit');
+  const canWriteAnnotation = has('annotation:write');
+  const canManageAnnotation = has('annotation:manage');
+  const canCollaborateAgent = has('agent:collaborate');
+  const canManageChanges = has('changes:manage');
+  const canManageScenarios = has('scenarios:manage');
+
+  const isOwnAnnotation = entry => Boolean(
+    viewerAuthorId && typeof entry?.['x-author-id'] === 'string' && entry['x-author-id'] === viewerAuthorId,
+  );
+  const canEditAnnotation = entry => canWriteAnnotation && (canManageAnnotation || isOwnAnnotation(entry));
+  const canDeleteAnnotation = entry => canEditAnnotation(entry);
+
+  function canChangeMode(targetMode) {
+    if (targetMode === 'preview') return true;
+    if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section') return canEditCanvas;
+    if (targetMode === 'comment') return canWriteAnnotation;
+    return false;
+  }
+
+  function isPatchAllowed(docName) {
+    if (docName === 'canvas' || docName === 'layout') return canEditCanvas;
+    if (docName === 'annotations') return canWriteAnnotation;
+    return true;
+  }
+
+  function resolveCommentSubmitAction(hasDirectHandler = false) {
+    if (canCollaborateAgent && hasDirectHandler) return 'direct';
+    if (canWriteAnnotation) return 'save';
+    return 'none';
+  }
+
+  return Object.freeze({
+    serverMode,
+    viewerAuthorId,
+    list,
+    capabilities,
+    has,
+    can: has,
+    canViewCanvas,
+    canEditCanvas,
+    canWriteAnnotation,
+    canManageAnnotation,
+    canCollaborateAgent,
+    canManageChanges,
+    canManageScenarios,
+    canResolveAnnotation: canManageAnnotation,
+    canEditAnnotation,
+    canDeleteAnnotation,
+    canChangeMode,
+    isPatchAllowed,
+    resolveCommentSubmitAction,
+  });
+}
+
+const EDIT_SHORTCUT_LABELS = new Set([
+  '元素编辑',
+  '文本工具',
+  '点选元素',
+  '撤销',
+  '重做',
+  '删除选中',
+  '成组 / 解散',
+  '绘制分组',
+  '禁用吸附',
+  '排序场景',
+]);
+
+/**
+ * 按能力门控过滤快捷键指南条目，避免在无权限模式下展示已禁用的操作。
+ */
+export function filterShortcutGroups(groups, gate) {
+  if (!gate) return groups;
+  return groups.map(([group, shortcuts]) => {
+    const filtered = shortcuts.filter(item => {
+      if (!gate.canEditCanvas && EDIT_SHORTCUT_LABELS.has(item.label)) return false;
+      if (!gate.canWriteAnnotation && (item.label === '添加标注' || item.label === '评论换行' || item.label === '仅存修改单' || item.label === '交给 Agent')) return false;
+      if (!gate.canCollaborateAgent && (item.label === '交给 Agent' || item.label === '仅存修改单')) return false;
+      if (!gate.canManageChanges && item.label === '仅存修改单') return false;
+      return true;
+    });
+    return [group, filtered];
+  }).filter(([, shortcuts]) => shortcuts.length > 0);
+}

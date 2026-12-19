@@ -238,6 +238,9 @@ export function InlineCommentBubble({
   onResolve,
   onRecall,
   onDismiss,
+  canWriteAnnotation = true,
+  canManageAnnotation = true,
+  canEditEntry = null,
 }) {
   const [previewAttachment, setPreviewAttachment] = useState(null);
   const fileInputRef = useRef(null);
@@ -270,7 +273,9 @@ export function InlineCommentBubble({
     || note.status === 'resolved'
     || changeItem?.status === 'verified'
     || Boolean(changeItem?.legacyResolved);
-  const canComplete = !isInFlight && !isVerified;
+  const canComplete = canManageAnnotation && !isInFlight && !isVerified;
+  const allowEdit = entry => (typeof canEditEntry === 'function' ? Boolean(canEditEntry(entry)) : canWriteAnnotation);
+  const canEditMain = allowEdit(note);
 
   function submitEdit(event) {
     event?.preventDefault?.();
@@ -300,7 +305,7 @@ export function InlineCommentBubble({
     }}
     onClick={event => {
       event.stopPropagation();
-      if (replying || editingDraft || previewAttachment || !event.currentTarget.contains(event.target) ||
+      if (!canWriteAnnotation || replying || editingDraft || previewAttachment || !event.currentTarget.contains(event.target) ||
           event.target.closest('button, form, input, textarea, a, [role="menu"], dialog, [popover], .annotation-images') ||
           !window.getSelection()?.isCollapsed) return;
       onBeginReply?.();
@@ -321,10 +326,10 @@ export function InlineCommentBubble({
           {relativeAnnotationTime(note.createdAt)}
         </Text>
       </div>
-      <CommentActionMenu disabled={pending}
+      {canEditMain && <CommentActionMenu disabled={pending}
         onEdit={() => onStartEdit?.(note, null)}
-        onDelete={() => onRequestDelete?.(note, null)} />
-      {changeItem?.batch?.recallable && onRecall && (
+        onDelete={() => onRequestDelete?.(note, null)} />}
+      {canManageAnnotation && changeItem?.batch?.recallable && onRecall && (
         <IconButton size="sm" variant="ghost" label="撤回排队" tooltip="撤回排队"
           data-testid="comment-recall-action" isDisabled={pending}
           icon={<Glyph name="Undo2" />} onClick={() => onRecall(changeItem.id)} />
@@ -342,7 +347,7 @@ export function InlineCommentBubble({
             else onResolve?.(note.id);
           }} />
       )}
-      {isInFlight && onMarkHandled && changeItem && (
+      {canManageAnnotation && isInFlight && onMarkHandled && changeItem && (
         <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
           data-testid="comment-mark-handled-action" isDisabled={pending}
           icon={<Glyph name="Check" />} onClick={() => onMarkHandled(note)} />
@@ -390,9 +395,9 @@ export function InlineCommentBubble({
                   {relativeAnnotationTime(reply.createdAt)}
                 </Text>
               </div>
-              <CommentActionMenu disabled={pending}
+              {allowEdit(reply) && <CommentActionMenu disabled={pending}
                 onEdit={() => onStartEdit?.(note, reply)}
-                onDelete={() => onRequestDelete?.(note, reply)} />
+                onDelete={() => onRequestDelete?.(note, reply)} />}
             </div>
             <div className="canvas-inline-card-body">
               {editingReply ? (
@@ -420,7 +425,7 @@ export function InlineCommentBubble({
       </div>
     )}
 
-    {replying && <>
+    {canWriteAnnotation && replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
       <CommentComposerBar
@@ -569,6 +574,9 @@ export function InlineReviewOverlay({
   onSelectAuthorPreset,
   onUploadAuthorAvatar,
   onResetAuthorAvatar,
+  canWriteAnnotation = true,
+  canManageAnnotation = true,
+  canEditEntry = null,
 }) {
 
   const hoverTimer = useRef(null);
@@ -671,28 +679,28 @@ export function InlineReviewOverlay({
     const commentItemId = changeItemsByAnnotationId?.get(pin.id)?.id ?? `comment:${pin.id}`;
     return !activeCursorItemIds.has(commentItemId);
   });
-  const visibleParked = showPassivePins
+  const visibleParked = canWriteAnnotation && showPassivePins
     ? (suppressedBoards ? parked.filter(entry => !suppressedBoards.has(entry?.scene ?? entry?.anchor?.scene)) : parked)
     : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
-    {(showPassivePins || visiblePins.length > 0 || isAdding) && (
+    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && isAdding)) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
-        onPinLeave={leavePin} draft={draft} draftPoint={draftPoint} parked={visibleParked}
+        onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
         onResumeDraft={onResumeDraft} />
     )}
 
-    <CommentPointerAvatar visible={commentMode}
+    <CommentPointerAvatar visible={canWriteAnnotation && commentMode}
       point={pointer} authorProfile={authorProfile} />
 
     <Presence show={shown} motion="anchor" className="ui-annotation-presence">
       {surfacePos && shown && (
         <div className="canvas-inline-surface"
           data-testid={previewNote ? 'inline-pin-hover-preview' : undefined}
-          data-stage={isAdding ? 'compose' : replying && !previewNote ? 'reply' : 'read'}
+          data-stage={canWriteAnnotation && isAdding ? 'compose' : canWriteAnnotation && replying && !previewNote ? 'reply' : 'read'}
           onPointerEnter={cancelLeave} onPointerMove={cancelLeave} onPointerLeave={leavePin}
           data-placement={surfacePos.placement}
           style={{
@@ -703,9 +711,9 @@ export function InlineReviewOverlay({
             maxHeight: surfacePos.maxHeight + 'px',
           }}>
           {previewNote && <div className="canvas-pin-bridge" style={hoverBridge(surfacePoint, surfacePos, height)} />}
-          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={isAdding}
+          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={canWriteAnnotation && isAdding}
             preview={Boolean(previewNote)} onMeasure={setHeight}>
-            {isAdding ? (
+            {canWriteAnnotation && isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
                 hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
@@ -717,18 +725,21 @@ export function InlineReviewOverlay({
               <InlineCommentBubble key={viewing.id} note={viewing}
                 changeItem={changeItemsByAnnotationId?.get(viewing.id) ?? null}
                 authorProfile={authorProfile}
-                replying={Boolean(activeNote && replying)} onBeginReply={() => onOpen?.(viewing)}
+                replying={Boolean(canWriteAnnotation && activeNote && replying)} onBeginReply={canWriteAnnotation ? () => onOpen?.(viewing) : undefined}
                 onInteract={previewNote ? () => onOpen?.(viewing, false) : undefined}
                 editingDraft={draft} replyDraft={replyDraft} pending={pending}
                 message={message} drifted={drifted} canVerify={canVerify}
+                canWriteAnnotation={canWriteAnnotation}
+                canManageAnnotation={canManageAnnotation}
+                canEditEntry={canEditEntry}
                 onChangeEditText={onChangeDraftText} onSaveEdit={onSaveEdit} onCancelEdit={onCancelEdit}
                 onStartEdit={onStartEdit} onRequestDelete={onRequestDelete}
-                onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
-                onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
-                onSendReplyDirect={onSendReplyDirect}
+                onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={canWriteAnnotation ? onEnqueueReplyFiles : undefined}
+                onRemoveReplyAttachment={canWriteAnnotation ? onRemoveReplyAttachment : undefined} onSendReply={canWriteAnnotation ? onSendReply : undefined}
+                onSendReplyDirect={canWriteAnnotation ? onSendReplyDirect : undefined}
                 hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, viewing.scene ?? null)}
-                onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
+                onMarkVerified={canManageAnnotation ? onMarkVerified : undefined} onCompleteComment={canManageAnnotation ? onCompleteComment : undefined} onMarkHandled={canManageAnnotation ? onMarkHandled : undefined} onResolve={canManageAnnotation ? onResolve : undefined} onRecall={canManageAnnotation ? onRecallItem : undefined}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}
           </ExpandingSurface>

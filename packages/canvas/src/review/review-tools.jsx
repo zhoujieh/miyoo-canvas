@@ -4,6 +4,7 @@ import { PanelHeader, PanelShell, SectionHeader } from '../ui';
 import { Dialog, KbdCombo, Tooltip, redoKeys, undoKeys } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { reducedMotion } from '../ui/motion';
+import { filterShortcutGroups } from '../workspace/capabilities.mjs';
 
 export const SHORTCUT_GROUPS = [
   ['视图与导航', [
@@ -76,11 +77,15 @@ function openLayer() {
 
 export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer())) {
   if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || hasOpenLayer()) return false;
-  const { active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore } = actions;
+  const {
+    active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore,
+    canEditCanvas = true, canWriteAnnotation = true,
+  } = actions;
   const key = event.key.toLowerCase();
   const editable = editingEvent(event);
   let handled = true;
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
+    if (!canEditCanvas) return false;
     handled = restore(event.shiftKey);
   } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
     togglePanels();
@@ -96,10 +101,16 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   } else if (editable) return false;
   else if (key === '?') openHelp();
   else if (event.shiftKey) return false;
-  else if (key === 'v') changeMode(mode === 'edit' ? 'preview' : 'edit');
-  else if (key === 't') changeMode(mode === 'text' ? 'preview' : 'text');
-  else if (key === 'c') changeMode('comment');
-  else handled = false;
+  else if (key === 'v') {
+    if (!canEditCanvas) return false;
+    changeMode(mode === 'edit' ? 'preview' : 'edit');
+  } else if (key === 't') {
+    if (!canEditCanvas) return false;
+    changeMode(mode === 'text' ? 'preview' : 'text');
+  } else if (key === 'c') {
+    if (!canWriteAnnotation) return false;
+    changeMode('comment');
+  } else handled = false;
   if (handled) event.preventDefault();
   return handled;
 }
@@ -125,8 +136,9 @@ export function useReviewShortcuts(actions) {
   }, []);
 }
 
-export function ShortcutGuide({ open, setOpen }) {
+export function ShortcutGuide({ open, setOpen, capabilities = null }) {
   const reduced = reducedMotion();
+  const visibleGroups = filterShortcutGroups(SHORTCUT_GROUPS, capabilities);
   return <Dialog className="ui-shortcut-guide" data-state={open ? 'open' : 'closing'} isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览"
     width="min(760px, calc(100vw - 32px))" maxHeight="min(72dvh, 560px)" padding={0}>
     <PanelShell header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}>
@@ -138,7 +150,7 @@ export function ShortcutGuide({ open, setOpen }) {
           ? { duration: reduced ? 0.06 : 0.18, ease: [0.2, 0.8, 0.2, 1] }
           : { duration: reduced ? 0.06 : 0.12, ease: [0.4, 0, 0.2, 1] }}
       >
-        {SHORTCUT_GROUPS.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
+        {visibleGroups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
           <SectionHeader title={group} />
           <div className="ui-shortcut-list">
             {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
