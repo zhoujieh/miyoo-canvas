@@ -1,11 +1,64 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { assertValidPublicSessionSecret } from './cloud-config.mjs';
 import { capabilitiesFor, checkPublicProjectRoute, checkPublicRootRoute } from './public-review-guard.mjs';
 import { extractClientIp } from './rate-limit.mjs';
 
 export const SESSION_COOKIE_NAME = 'miyoo_review_session';
 export const REVIEWER_COOKIE_NAME = 'miyoo_reviewer_id';
+const INTERNAL_COOKIE_PREFIXES = [SESSION_COOKIE_NAME, REVIEWER_COOKIE_NAME];
 const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ANON_SECRET_RE = /^[a-f0-9]{32}$/;
+
+export function sessionCookieNameFor(slug) {
+  return slug ? `${SESSION_COOKIE_NAME}_${slug}` : SESSION_COOKIE_NAME;
+}
+
+export function reviewerCookieNameFor(slug) {
+  return slug ? `${REVIEWER_COOKIE_NAME}_${slug}` : REVIEWER_COOKIE_NAME;
+}
+
+export function isInternalMiyooCookieName(name) {
+  if (typeof name !== 'string' || !name) return false;
+  const lower = name.trim().toLowerCase();
+  return INTERNAL_COOKIE_PREFIXES.some(prefix => lower === prefix || lower.startsWith(`${prefix}_`));
+}
+
+/**
+ * 转发上游前严格剥离所有 MiYoo 评审内部 Cookie（miyoo_review_session* / miyoo_reviewer_id*），防止凭据透传给业务后端。
+ */
+export function stripInternalMiyooCookies(cookieHeader) {
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return null;
+  const kept = [];
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    const name = (eq >= 0 ? trimmed.slice(0, eq) : trimmed).trim();
+    if (isInternalMiyooCookieName(name)) continue;
+    kept.push(trimmed);
+  }
+  return kept.length ? kept.join('; ') : null;
+}
+
+export function stripInternalCookiesFromHeaders(headers) {
+  if (typeof headers?.cookie !== 'string') return;
+  const cleaned = stripInternalMiyooCookies(headers.cookie);
+  if (cleaned) headers.cookie = cleaned;
+  else delete headers.cookie;
+}
+
+/**
+ * 过滤上游响应中试图覆盖 MiYoo 评审内部 Cookie 的 Set-Cookie 头。
+ */
+export function filterUpstreamSetCookies(cookies) {
+  return cookies.filter(cookie => {
+    if (typeof cookie !== 'string') return false;
+    const nameValue = cookie.split(';', 1)[0];
+    const eq = nameValue.indexOf('=');
+    const name = (eq >= 0 ? nameValue.slice(0, eq) : nameValue).trim();
+    return !isInternalMiyooCookieName(name);
+  });
+}
 
 function safeEqualText(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -19,7 +72,7 @@ function tokenFingerprint(token) {
 }
 
 function signingKeyFor(slug, projectConfig, globalSecret) {
-  const secret = globalSecret || 'miyoo-public-review-session-v1';
+  const secret = assertValidPublicSessionSecret(globalSecret);
   const material = [slug, projectConfig?.viewToken ?? '', projectConfig?.reviewToken ?? ''].join('\0');
   return createHmac('sha256', secret).update(material, 'utf8').digest();
 }
@@ -77,10 +130,14 @@ function parseCookies(header) {
   return map;
 }
 
-function buildCookieHeader(name, value, { slug, secure, ttlMs }) {
+function buildCookieHeader(name, value, { cookieDomain = null, secure, ttlMs }) {
+  const domainAttr = typeof cookieDomain === 'string' && cookieDomain.includes('.')
+    ? [`Domain=.${cookieDomain.replace(/^\.+/, '')}`]
+    : [];
   return [
     `${name}=${value}`,
-    `Path=/${slug}/`,
+    'Path=/',
+    ...domainAttr,
     'HttpOnly',
     'SameSite=Lax',
     ...(secure ? ['Secure'] : []),
@@ -89,8 +146,8 @@ function buildCookieHeader(name, value, { slug, secure, ttlMs }) {
 }
 
 /**
- * 签发项目级 Host-only 会话 Cookie（及 commenter 角色下的匿名归属签名 Cookie）。
- * 严禁设置 Domain 属性，绝不跨子域污染门户。
+ * 签发项目级签名会话 Cookie（及 commenter 角色下的匿名归属签名 Cookie）。
+ * 作用域限定在画布基域及单层代理子域（Domain=.<baseDomain>），绝不设为父根域污染主门户。
  */
 export function issueSessionCookie({
   slug,
@@ -98,6 +155,7 @@ export function issueSessionCookie({
   matchedToken,
   projectConfig,
   globalSecret = null,
+  cookieDomain = null,
   secure = false,
   existingAnonSecret = null,
   ttlMs = DEFAULT_SESSION_TTL_MS,
@@ -114,12 +172,12 @@ export function issueSessionCookie({
     f: tokenFingerprint(matchedToken),
     exp,
   });
-  const sessionCookie = buildCookieHeader(SESSION_COOKIE_NAME, sessionValue, { slug, secure, ttlMs });
+  const sessionCookie = buildCookieHeader(sessionCookieNameFor(slug), sessionValue, { cookieDomain, secure, ttlMs });
   const cookieHeaders = [sessionCookie];
   let viewerAuthorId = null;
   if (anonSecret) {
     const reviewerValue = signPayload(key, { v: 1, s: slug, a: anonSecret, exp });
-    cookieHeaders.push(buildCookieHeader(REVIEWER_COOKIE_NAME, reviewerValue, { slug, secure, ttlMs }));
+    cookieHeaders.push(buildCookieHeader(reviewerCookieNameFor(slug), reviewerValue, { cookieDomain, secure, ttlMs }));
     viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
   }
   return {
@@ -131,7 +189,7 @@ export function issueSessionCookie({
 
 function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
-  const raw = parseCookies(request?.headers?.cookie).get(REVIEWER_COOKIE_NAME);
+  const raw = parseCookies(request?.headers?.cookie).get(reviewerCookieNameFor(slug));
   if (!raw) return null;
   const key = signingKeyFor(slug, projectConfig, globalSecret);
   const payload = verifySignedPayload(key, raw);
@@ -146,7 +204,7 @@ function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret =
 export function verifySessionCookie(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
   const cookies = parseCookies(request?.headers?.cookie);
-  const raw = cookies.get(SESSION_COOKIE_NAME);
+  const raw = cookies.get(sessionCookieNameFor(slug));
   if (!raw) return null;
   const key = signingKeyFor(slug, projectConfig, globalSecret);
   const payload = verifySignedPayload(key, raw);
@@ -160,7 +218,7 @@ export function verifySessionCookie(request, { slug, projectConfig, globalSecret
   let viewerAuthorId = null;
   let anonSecret = null;
   if (payload.r === 'commenter') {
-    const rawReviewer = cookies.get(REVIEWER_COOKIE_NAME);
+    const rawReviewer = cookies.get(reviewerCookieNameFor(slug));
     const reviewerPayload = verifySignedPayload(key, rawReviewer);
     if (!reviewerPayload || reviewerPayload.v !== 1 || reviewerPayload.s !== slug) return null;
     if (typeof reviewerPayload.exp !== 'number' || reviewerPayload.exp <= Date.now()) return null;
@@ -169,6 +227,42 @@ export function verifySessionCookie(request, { slug, projectConfig, globalSecret
     viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
   }
   return { slug, role: payload.r, viewerAuthorId, anonSecret };
+}
+
+/**
+ * 公网评审模式代理子域（p-- / b--）访问鉴权：必须持对应项目的有效评审会话 Cookie（至少 view 角色），否则一律拒绝。
+ */
+export function verifyProxySubdomainAccess({
+  request,
+  response,
+  slug,
+  projectConfig,
+  globalSecret = null,
+  send,
+}) {
+  if (!projectConfig || (!projectConfig.viewToken && !projectConfig.reviewToken)) {
+    send(response, 403, '该项目未启用公网评审访问口令');
+    return null;
+  }
+  const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+  if (!session) {
+    send(response, 401, '请先通过项目口令验证');
+    return null;
+  }
+  return session;
+}
+
+function extractSyncTokenFromRequest(request) {
+  const auth = request.headers.authorization;
+  if (typeof auth === 'string') {
+    const match = /^Bearer\s+(\S+)$/i.exec(auth.trim());
+    if (match) return match[1];
+  }
+  const headerToken = request.headers['x-miyoo-sync-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  return '';
 }
 
 async function readAuthTokenFromBody(request) {
@@ -203,6 +297,8 @@ export async function handlePublicAuthRequest({
   rawSearch,
   projectConfig,
   globalSecret = null,
+  cookieDomain = null,
+  syncToken = null,
   origin,
   secure = false,
   routeDecision,
@@ -211,12 +307,44 @@ export async function handlePublicAuthRequest({
   send,
   json,
 }) {
+  const clientIp = extractClientIp(request, { trustProxy });
+
+  if (routeDecision.auth === 'sync') {
+    if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
+      json(response, 403, { ok: false, code: 'ORIGIN_FORBIDDEN', message: '禁止浏览器来源访问同步接口' });
+      return { handled: true };
+    }
+    const rate = rateLimiter.check('sync', clientIp);
+    if (!rate.allowed) {
+      json(response, 429, { ok: false, code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' }, {
+        'Retry-After': String(rate.retryAfterSec),
+      });
+      return { handled: true };
+    }
+    const effectiveSyncToken = projectConfig?.syncToken || syncToken || null;
+    if (!effectiveSyncToken) {
+      json(response, 403, { ok: false, code: 'SYNC_DISABLED', message: '该项目未配置同步令牌 syncToken，禁止访问同步接口' });
+      return { handled: true };
+    }
+    if (
+      (projectConfig?.viewToken && safeEqualText(effectiveSyncToken, projectConfig.viewToken))
+      || (projectConfig?.reviewToken && safeEqualText(effectiveSyncToken, projectConfig.reviewToken))
+    ) {
+      json(response, 403, { ok: false, code: 'SYNC_TOKEN_INVALID_CONFIG', message: 'syncToken 不得与访问口令相同' });
+      return { handled: true };
+    }
+    const provided = extractSyncTokenFromRequest(request);
+    if (!provided || !safeEqualText(provided, effectiveSyncToken)) {
+      json(response, 401, { ok: false, code: 'INVALID_SYNC_TOKEN', message: '同步令牌缺失或无效' });
+      return { handled: true };
+    }
+    return { handled: false, session: { slug, role: 'sync', viewerAuthorId: null, anonSecret: null } };
+  }
+
   if (!projectConfig || (!projectConfig.viewToken && !projectConfig.reviewToken)) {
     json(response, 403, { ok: false, code: 'PROJECT_UNAVAILABLE', message: '该项目未启用公网评审访问口令' });
     return { handled: true };
   }
-
-  const clientIp = extractClientIp(request, { trustProxy });
 
   if (routeDecision.auth === 'login') {
     const rate = rateLimiter.check('auth', clientIp);
@@ -258,6 +386,7 @@ export async function handlePublicAuthRequest({
       matchedToken: matched.token,
       projectConfig,
       globalSecret,
+      cookieDomain,
       secure,
       existingAnonSecret,
     });
@@ -291,6 +420,7 @@ export async function handlePublicAuthRequest({
         matchedToken: matched.token,
         projectConfig,
         globalSecret,
+        cookieDomain,
         secure,
         existingAnonSecret,
       });

@@ -25,6 +25,7 @@ import {
 } from './proxy-scenarios.mjs';
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
+import { filterUpstreamSetCookies, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import { serveStaticUpstream } from './static-upstream.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
@@ -264,10 +265,8 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
       headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
     }
   }
-  if (upgrade) {
-    headers.connection = 'Upgrade';
-    headers.upgrade = 'websocket';
-  }
+  stripInternalCookiesFromHeaders(headers);
+  if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
   return applyIdentityToUpstreamHeaders(headers, identitySession);
 }
 
@@ -338,8 +337,9 @@ function responseHeaders(response, target, path, service, policy) {
     }
   }
   if (headers['set-cookie']) {
-    const cookies = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
-    headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
+    const cookies = filterUpstreamSetCookies(Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']]);
+    if (cookies.length) headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
+    else delete headers['set-cookie'];
   }
   return headers;
 }

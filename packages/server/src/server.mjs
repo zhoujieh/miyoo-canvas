@@ -38,7 +38,7 @@ import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
-import { createReviewMedia } from './review-media.mjs';
+import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { createAgentRegistry } from './agents.mjs';
 import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSessionsEtag } from './agent-sessions-api.mjs';
@@ -48,10 +48,11 @@ import { createIdentityStore } from './identities.mjs';
 import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
-import { createFlatBoardRouteIndex, resolveServerNetworkConfig } from './public-host.mjs';
-import { buildCloudProfile, loadCloudConfig } from './cloud-config.mjs';
+import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
+import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
-import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
+import { enforcePublicProjectAccess, enforcePublicRootAccess, verifyProxySubdomainAccess } from './public-auth.mjs';
+import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
@@ -306,6 +307,7 @@ export async function start(options = {}) {
     directManager = network.isPublicReview ? { close() {} } : createOrcaDirectManager(),
   } = options;
   const cloudConfig = await loadCloudConfig(options);
+  if (network.isPublicReview) assertValidPublicSessionSecret(cloudConfig.sessionSecret);
   const rateLimiter = createRateLimiter(options.rateLimits);
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
@@ -445,12 +447,16 @@ export async function start(options = {}) {
     const events = projectEvents(descDir, {
       projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
     });
-    const media = createReviewMedia({
-      projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome, maxTotalBytes: options.maxMediaTotalBytes,
+    const maxMediaBytes = resolveEffectiveMaxMediaBytes({
+      isPublicReview: network.isPublicReview, cloudProject: cloudConfig.projects.get(meta.slug) ?? null, cloudConfig,
+      overrideBytes: options.maxMediaBytes, localDefaultBytes: DEFAULT_MAX_VIDEO_BYTES, publicDefaultBytes: DEFAULT_PUBLIC_MAX_VIDEO_BYTES,
     });
-    const snapshots = createBoardSnapshots();
-    const snapshotImages = createSnapshotImageProxy();
-    const identityStore = createIdentityStore();
+    const media = createReviewMedia({
+      projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
+      maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
+    });
+    const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy();
+    const identityStore = network.isPublicReview ? null : createIdentityStore();
     const traffic = network.isPublicReview ? null : createTrafficRecorder();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
@@ -607,7 +613,8 @@ export async function start(options = {}) {
     if (network.isPublicReview) {
       const auth = await enforcePublicProjectAccess({
         request, response, slug: meta.slug, title: meta.title, subpath, rawSearch, projectConfig: cloudConfig.projects.get(meta.slug) ?? null,
-        globalSecret: cloudConfig.sessionSecret, origin, secure: network.publicProtocol === 'https', rateLimiter, send, json,
+        globalSecret: cloudConfig.sessionSecret, cookieDomain: network.baseDomain, syncToken: cloudConfig.syncToken,
+        origin, secure: network.publicProtocol === 'https', rateLimiter, send, json,
       });
       if (auth.handled) return;
       if (auth.unauthenticatedShell) return await serveHtml(response, { pageToken: null, sources: "'none'" });
@@ -616,6 +623,12 @@ export async function start(options = {}) {
     }
     const rt = await getOrLoadRuntime(meta);
     rt.lastActivity = Date.now();
+    if (network.isPublicReview && subpath === '/api/sync/annotations') {
+      return await handlePublicSyncAnnotations(request, response, {
+        rt, projectDir: meta.projectDir, descDir: rt.descDir, profileDir: resolveEffectiveProfileDir(meta),
+        maxAnnotationItems: options.maxAnnotationItems, maxAnnotationBytes: options.maxAnnotationBytes, json,
+      });
+    }
     const projectBase = '/' + meta.slug + '/';
 
     if (subpath === '/api/frame-context') {
@@ -783,7 +796,7 @@ export async function start(options = {}) {
       const { routing, ...data } = await rt.load();
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
-        data, routing, meta, oversizedServices: rt.events.oversizedServices(),
+        data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
         layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession,
       });
       return json(response, data.canvas ? 200 : 422, payload);
@@ -834,38 +847,17 @@ export async function start(options = {}) {
         return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
       if (hostMatch.kind === 'legacy-proxy') {
-        if (!['GET', 'HEAD'].includes(request.method)) {
-          return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-        }
-        if (typeof request.url !== 'string' || !request.url.startsWith('/') || request.url.startsWith('//') || /[\\#\r\n]/.test(request.url)) {
-          return send(response, 400, '请求路径无效');
-        }
-        try {
-          const rt = await resolveRuntimeForLegacyHost(hostMatch.projectId);
-          if (!rt) return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-          rt.lastActivity = Date.now();
-          const loaded = await rt.load();
-          const serviceSummary = loaded.routing?.summary?.services?.find(
-            item => item.id === hostMatch.service && item.proxy !== false,
-          );
-          if (!serviceSummary?.proxyOrigin) {
-            return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-          }
-          const targetOrigin = hostMatch.previewId
-            ? `${network.publicProtocol}://${hostMatch.previewId}.${serviceSummary.id}.${rt.meta.slug}.${host}`
-            : serviceSummary.proxyOrigin;
-          response.writeHead(302, { Location: targetOrigin + request.url });
-          return response.end();
-        } catch {
-          if (response.headersSent) return response.destroy();
-          return send(response, 502, '无法加载代理服务');
-        }
+        return handleLegacyProxyRedirect({ request, response, hostMatch, network, host, boundNetwork, resolveRuntimeForLegacyHost, send });
       }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
         const rt = await resolveRuntimeForProxyHost(hostMatch);
-        if (!rt) return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
+        if (!rt) return send(response, network.isPublicReview ? 401 : 421, network.isPublicReview ? '请先通过项目口令验证' : `Host 不匹配，请使用 ${boundNetwork.origin}`);
+        if (network.isPublicReview && !verifyProxySubdomainAccess({
+          request, response, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null,
+          globalSecret: cloudConfig.sessionSecret, send,
+        })) return;
         rt.lastActivity = Date.now();
         const loaded = await rt.load();
         const { routing } = loaded;

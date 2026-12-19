@@ -29,7 +29,9 @@
 | `MIYOO_BIND_HOST` | `127.0.0.1` | 服务监听地址，仅允许本机反代访问，避免裸露公网端口 |
 | `MIYOO_PORT` | `47631` | 服务端监听端口 |
 | `MIYOO_HOME` | `/srv/miyoo/home` | 服务端运行时目录（含 `review-media/` MP4 附件目录） |
-| `MIYOO_CLOUD_CONFIG` | `/srv/miyoo/config/cloud-config.json` | 项目 Token 与上游映射配置文件路径 |
+| `MIYOO_CLOUD_CONFIG` | `/srv/miyoo/config/cloud-config.json` | 项目 Token、密钥、配额与上游映射配置文件路径 |
+| `MIYOO_SESSION_SECRET` | `<YOUR_SESSION_SECRET>` | 可选环境变量兜底，未在 `cloud-config.json` 配置 `sessionSecret` 时生效（公网模式缺失或过短将直接拒绝启动） |
+| `MIYOO_SYNC_TOKEN` | `<YOUR_SYNC_TOKEN>` | 可选环境变量兜底，供 `scripts/publish.mjs` 走服务端 CAS 同步端点鉴权 |
 
 ## 3. 单层通配符 DNS 与证书（DNS-01）
 
@@ -42,6 +44,9 @@
 ## 4. 服务端配置与 systemd 部署
 
 1. 复制 [`templates/cloud-config.example.json`](templates/cloud-config.example.json) 到 `/srv/miyoo/config/cloud-config.json`，权限设为 `0600`：
+   - `sessionSecret`：**必填**，用于 HMAC 签发项目级评审会话 Cookie 与匿名归属 Cookie（至少 16 位高熵随机串，缺失或仍为占位符时服务端启动即 fail-fast 报错）。可使用 `openssl rand -hex 32` 生成。
+   - `syncToken`：独立的发布同步令牌（支持顶层全局或单项目覆盖，严禁与 `viewToken`/`reviewToken` 相同），仅用于 `scripts/publish.mjs` 调用 `GET/PUT /<slug>/api/sync/annotations` 执行持锁 CAS 写入。可使用 `openssl rand -hex 32` 生成。
+   - `maxMediaBytes`：公网模式单文件 MP4 上传上限（字节），默认 `52428800`（50 MiB），支持顶层与单项目覆盖；同时保留单项目 500 MiB 媒体总配额。
    - `viewToken`：只读访问令牌（`<REPLACE_WITH_VIEW_TOKEN>`）
    - `reviewToken`：允许评论/回复令牌（`<REPLACE_WITH_REVIEW_TOKEN>`）
    - `upstreams.<service>`：支持 `remote`（强制推荐 `"writePolicy": "block"` 拦截写请求）与 `static`（托管纯前端构建产物，`spaFallback: true`）
@@ -78,15 +83,17 @@ node scripts/pull-feedback.mjs \
 ### 5.2 发布白名单文件到云端（`scripts/publish.mjs`）
 
 ```sh
-node scripts/publish.mjs \
+MIYOO_SYNC_TOKEN="<YOUR_SYNC_TOKEN>" node scripts/publish.mjs \
   --project /path/to/local/demo-project \
   --target deploy@<YOUR_SERVER_IP>:/srv/miyoo/projects/demo-project \
+  --sync-url https://canvas.example.com/demo-project \
   --dist /path/to/local/demo-project/dist \
   --target-dist deploy@<YOUR_SERVER_IP>:/srv/miyoo/upstreams/demo-project/dist
 ```
 
 同步行为：
 
-- **推前防冲刷守卫**：推送前强制检查远端 `annotations.json` 是否存在本机未拉取的新增标注或追评；若有则**硬拒绝**并提示先执行 `pull-feedback.mjs`（应急覆盖才显式传入 `--force-overwrite-remote`）。
+- **服务端持锁 CAS 写入与推前防冲刷守卫**：配置 `--sync-url` 与 `syncToken` 后，`annotations.json` 通过服务端 `GET/PUT /<slug>/api/sync/annotations` 持 `store.mjs` 文件锁校验 `If-Match` ETag（CAS）写入；推送期间若有访客并发新增评论或未拉取增量/删评墓碑，服务端返回 `409 Conflict` 硬拒绝覆盖并提示先执行 `pull-feedback.mjs`（应急覆盖才显式传入 `--force-overwrite-remote`）。
+- **墓碑删除联动清理云端附件**：本机删除评论/回复会写入轻量墓碑（`x-deleted-annotations` / `x-deleted-replies`），推送到云端后不仅防止已删评论复活，服务端还会联动安全删除不再被引用的云端 MP4 附件文件。
 - **严格白名单**：仅同步 `canvas.json`、`layout.json`、`annotations.json`、`assets/`、`mocks/`、`thumbnails/`、`snapshots/` 及可选静态构建目录，**严禁推送** `profile.json`、`overrides.json`、`changes.json`、`agent-sessions.json` 等本机状态文件。
 - 可先加 `--dry-run` 预览待同步文件清单（仍会执行推前防冲刷校验）。

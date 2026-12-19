@@ -153,8 +153,8 @@ export function buildScenarioProxyContext({ resolved, routing, identityStore, tr
     : null;
   return {
     identitySession,
-    recordSetCookies: identityId
-      ? setCookies => identityStore?.recordSetCookies(identityId, setCookies, routing?.profileIdentities)
+    recordSetCookies: identityId && identityStore
+      ? setCookies => identityStore.recordSetCookies(identityId, setCookies, routing?.profileIdentities)
       : null,
     applyStorageIsolation: boardId && identityStore?.consumeBoardStorageReset
       ? headers => applyBoardStorageIsolationHeaders(headers, identityStore.consumeBoardStorageReset(boardId))

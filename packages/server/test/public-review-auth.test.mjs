@@ -6,7 +6,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../src/server.mjs';
 import { LOCAL_CAPABILITIES, PUBLIC_COMMENTER_CAPABILITIES, PUBLIC_VIEWER_CAPABILITIES } from '../src/public-review-guard.mjs';
-import { issueSessionCookie, REVIEWER_COOKIE_NAME, SESSION_COOKIE_NAME, verifySessionCookie } from '../src/public-auth.mjs';
+import {
+  issueSessionCookie,
+  reviewerCookieNameFor,
+  sessionCookieNameFor,
+  verifySessionCookie,
+} from '../src/public-auth.mjs';
+import { DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from '../src/review-media.mjs';
 import { extractClientIp } from '../src/rate-limit.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
@@ -138,12 +144,13 @@ test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only C
   assert.equal(viewExchange.headers['referrer-policy'], 'no-referrer');
   const viewSetCookies = viewExchange.headers['set-cookie'];
   assert.equal(viewSetCookies.length, 1);
-  assert.match(viewSetCookies[0], new RegExp(`^${SESSION_COOKIE_NAME}=`));
-  assert.match(viewSetCookies[0], /Path=\/demo\//);
+  assert.match(viewSetCookies[0], new RegExp(`^${sessionCookieNameFor('demo')}=`));
+  assert.match(viewSetCookies[0], /Path=\//);
+  assert.match(viewSetCookies[0], /Domain=\.canvas\.example\.com/);
+  assert.doesNotMatch(viewSetCookies[0], /Domain=\.example\.com(?:;|$)/i);
   assert.match(viewSetCookies[0], /HttpOnly/);
   assert.match(viewSetCookies[0], /SameSite=Lax/);
   assert.match(viewSetCookies[0], /Secure/);
-  assert.doesNotMatch(viewSetCookies[0], /Domain=/i);
 
   const viewCookie = cookiePairHeader(viewSetCookies);
   const viewCanvas = await rawReq(app.port, { path: '/demo/api/canvas', headers: { Host: mainHost, Cookie: viewCookie } });
@@ -152,12 +159,13 @@ test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only C
   assert.equal(viewData.runtime.serverMode, 'public-review');
   assert.deepEqual(viewData.runtime.capabilities, [...PUBLIC_VIEWER_CAPABILITIES]);
   assert.equal(viewData.runtime.viewerAuthorId, null);
+  assert.equal(viewData.runtime.maxMediaBytes, DEFAULT_PUBLIC_MAX_VIDEO_BYTES);
 
   // 跨项目 Cookie 隔离：demo 的 Cookie 不能访问 other
   const crossProj = await rawReq(app.port, { path: '/other/api/canvas', headers: { Host: mainHost, Cookie: viewCookie } });
   assert.equal(crossProj.status, 401);
 
-  // 只读 Viewer 禁止写标注和上传视频
+  // 只读 Viewer 禁止写标注、上传视频和调用 /api/snapshot-image（收窄为 annotation:write）
   const viewerHtml = await rawReq(app.port, { path: '/demo/', headers: { Host: mainHost, Cookie: viewCookie } });
   const viewerPageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(viewerHtml.body)?.[1];
   assert.ok(viewerPageToken);
@@ -172,6 +180,18 @@ test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only C
     body: JSON.stringify({ op: 'add', item: { id: 'v1', scene: 'home', point: { x: 0.1, y: 0.1 }, text: 'hi' } }),
   });
   assert.equal(viewerWrite.status, 403);
+
+  const viewerSnapshotImage = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/snapshot-image',
+    headers: {
+      Host: mainHost, Origin: mainOrigin, Referer: `${mainOrigin}/demo/`, 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': viewerPageToken, 'Content-Type': 'application/json', Cookie: viewCookie,
+    },
+    body: JSON.stringify({ boardId: 'home', url: 'https://cdn.example.com/a.png' }),
+  });
+  assert.equal(viewerSnapshotImage.status, 403);
+  assert.equal(JSON.parse(viewerSnapshotImage.body).code, 'CAPABILITY_DENIED');
 
   // 3) POST /demo/api/auth 校验 reviewToken 种下会话 Cookie + 匿名归属 Cookie（miyoo_reviewer_id）
   const wrongAuth = await rawReq(app.port, {
@@ -195,8 +215,8 @@ test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only C
   assert.deepEqual(authABody.capabilities, [...PUBLIC_COMMENTER_CAPABILITIES]);
   assert.match(authABody.viewerAuthorId, /^anon-[0-9a-f]{12}$/);
   assert.equal(authA.headers['set-cookie'].length, 2);
-  assert.ok(authA.headers['set-cookie'].some(c => c.startsWith(`${SESSION_COOKIE_NAME}=`) && !/Domain=/i.test(c) && /HttpOnly/.test(c) && /Secure/.test(c)));
-  assert.ok(authA.headers['set-cookie'].some(c => c.startsWith(`${REVIEWER_COOKIE_NAME}=`) && !/Domain=/i.test(c) && /HttpOnly/.test(c) && /Secure/.test(c)));
+  assert.ok(authA.headers['set-cookie'].some(c => c.startsWith(`${sessionCookieNameFor('demo')}=`) && /Domain=\.canvas\.example\.com/.test(c) && /HttpOnly/.test(c) && /Secure/.test(c)));
+  assert.ok(authA.headers['set-cookie'].some(c => c.startsWith(`${reviewerCookieNameFor('demo')}=`) && /Domain=\.canvas\.example\.com/.test(c) && /HttpOnly/.test(c) && /Secure/.test(c)));
   const cookieA = cookiePairHeader(authA.headers['set-cookie']);
 
   // 访客 B 独立签发不同匿名归属 Cookie
@@ -516,6 +536,84 @@ test('未设置公网环境变量时本机默认模式 100% 零回归并下发�
   assert.equal(data.runtime.serverMode, 'local');
   assert.deepEqual(data.runtime.capabilities, [...LOCAL_CAPABILITIES]);
   assert.equal(data.runtime.viewerAuthorId, null);
+  assert.equal(data.runtime.maxMediaBytes, DEFAULT_MAX_VIDEO_BYTES);
+});
+
+test('public-review 模式缺少或弱 sessionSecret 启动即 fail-fast 报错，且支持可配置单文件 MP4 体积上限', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-secret-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const demoDir = await createProjectFixture(tmp, 'demo', 'Secret Demo');
+
+  for (const badSecret of [undefined, '', 'short', '<REPLACE_WITH_SESSION_SECRET>']) {
+    await assert.rejects(
+      () => start({
+        port: 0,
+        lock: false,
+        miyooHome: path.join(tmp, 'home'),
+        serverMode: 'public-review',
+        baseDomain: 'canvas.example.com',
+        publicProtocol: 'https',
+        cloudConfig: {
+          ...(badSecret !== undefined ? { sessionSecret: badSecret } : {}),
+          projects: { demo: { projectDir: demoDir, viewToken: 'v-tok', reviewToken: 'r-tok' } },
+        },
+      }),
+      /sessionSecret/,
+    );
+  }
+
+  // 可配置单文件 MP4 上限（如 1024 字节），超限时返回 413 且 runtime.maxMediaBytes 下发一致
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home-media'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'valid-secret-0123456789abcdef',
+      maxMediaBytes: 2048,
+      projects: {
+        demo: { projectDir: demoDir, viewToken: 'v-tok', reviewToken: 'r-tok', maxMediaBytes: 1024 },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const authRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: 'canvas.example.com', Origin: 'https://canvas.example.com', 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'r-tok' }),
+  });
+  const cookie = cookiePairHeader(authRes.headers['set-cookie']);
+  const canvasRes = await rawReq(app.port, { path: '/demo/api/canvas', headers: { Host: 'canvas.example.com', Cookie: cookie } });
+  assert.equal(JSON.parse(canvasRes.body).runtime.maxMediaBytes, 1024);
+
+  const htmlRes = await rawReq(app.port, { path: '/demo/', headers: { Host: 'canvas.example.com', Cookie: cookie } });
+  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlRes.body)?.[1];
+  const tooBig = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/annotations/media?id=11111111-1111-4111-8111-111111111111',
+    headers: {
+      Host: 'canvas.example.com', Origin: 'https://canvas.example.com', 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'video/mp4', Cookie: cookie,
+    },
+    body: minimalValidMp4(1200),
+  });
+  assert.equal(tooBig.status, 413);
+  assert.match(tooBig.body, /1 KiB/);
+
+  const okUpload = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/annotations/media?id=11111111-1111-4111-8111-111111111111',
+    headers: {
+      Host: 'canvas.example.com', Origin: 'https://canvas.example.com', 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'video/mp4', Cookie: cookie,
+    },
+    body: minimalValidMp4(200),
+  });
+  assert.equal(okUpload.status, 200);
 });
 
 test('签名 Cookie 篡改拒认、口令轮换即时失效、匿名归属 Cookie 复用与 X-Forwarded-For 最右端防伪造', () => {
@@ -529,6 +627,7 @@ test('签名 Cookie 篡改拒认、口令轮换即时失效、匿名归属 Cooki
     matchedToken: 'review-v1',
     projectConfig: cfgV1,
     globalSecret: secret,
+    cookieDomain: 'canvas.example.com',
     secure: true,
   });
   const cookieHeader = issued.cookieHeaders.map(c => c.split(';', 1)[0]).join('; ');
@@ -536,8 +635,9 @@ test('签名 Cookie 篡改拒认、口令轮换即时失效、匿名归属 Cooki
   assert.equal(verified?.role, 'commenter');
   assert.equal(verified?.viewerAuthorId, issued.session.viewerAuthorId);
 
-  // 篡改签名或仅提供伪造的 miyoo_reviewer_id 一律拒绝
-  const tampered = cookieHeader.replace(new RegExp(`${REVIEWER_COOKIE_NAME}=[^;]+`), `${REVIEWER_COOKIE_NAME}=ZmFrZQ.invalidsig`);
+  // 篡改签名或仅提供伪造的 miyoo_reviewer_id_<slug> 一律拒绝
+  const reviewerCookie = reviewerCookieNameFor('demo');
+  const tampered = cookieHeader.replace(new RegExp(`${reviewerCookie}=[^;]+`), `${reviewerCookie}=ZmFrZQ.invalidsig`);
   assert.equal(verifySessionCookie({ headers: { cookie: tampered } }, { slug: 'demo', projectConfig: cfgV1, globalSecret: secret }), null);
 
   // 轮换 reviewToken 后旧 commenter 会话即时失效

@@ -99,13 +99,18 @@ export function checkPublicProjectRoute(method, subpath) {
   }
   if (subpath === '/api/snapshot-image') {
     return method === 'POST'
-      ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
+      ? { allowed: true, auth: 'write', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
       : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/sync/annotations') {
+    return method === 'GET' || method === 'PUT'
+      ? { allowed: true, auth: 'sync', rateKey: 'sync' }
+      : { allowed: false, status: 405, allow: 'GET, PUT' };
   }
   return {
     allowed: false,
@@ -135,10 +140,12 @@ export function buildCanvasApiResponse({
   layoutExternalChange = null,
   isPublicReview = false,
   session = null,
+  maxMediaBytes = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
+  const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
 
   const baseSummary = routing?.summary ?? null;
   let runtimeInfo;
@@ -168,6 +175,7 @@ export function buildCanvasApiResponse({
       serverMode,
       capabilities,
       viewerAuthorId,
+      ...mediaLimitField,
     };
   } else {
     runtimeInfo = {
@@ -176,6 +184,7 @@ export function buildCanvasApiResponse({
       serverMode,
       capabilities,
       viewerAuthorId,
+      ...mediaLimitField,
     };
   }
 

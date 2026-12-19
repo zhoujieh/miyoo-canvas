@@ -10,6 +10,43 @@ const ANNOTATION_FIELDS = [
 ];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+export const DELETED_ANNOTATIONS_KEY = 'x-deleted-annotations';
+export const DELETED_REPLIES_KEY = 'x-deleted-replies';
+
+function recordAnnotationTombstone(data, id, deletedAt = new Date().toISOString()) {
+  const existing = Array.isArray(data[DELETED_ANNOTATIONS_KEY])
+    ? data[DELETED_ANNOTATIONS_KEY].filter(entry => entry && typeof entry.id === 'string' && entry.id !== id)
+    : [];
+  existing.push({ id, deletedAt });
+  data[DELETED_ANNOTATIONS_KEY] = existing;
+}
+
+function clearAnnotationTombstone(data, id) {
+  if (!Array.isArray(data[DELETED_ANNOTATIONS_KEY])) return;
+  const next = data[DELETED_ANNOTATIONS_KEY].filter(entry => entry && entry.id !== id);
+  if (next.length) data[DELETED_ANNOTATIONS_KEY] = next;
+  else delete data[DELETED_ANNOTATIONS_KEY];
+}
+
+function recordReplyTombstone(data, annotationId, replyId, deletedAt = new Date().toISOString()) {
+  const existing = Array.isArray(data[DELETED_REPLIES_KEY])
+    ? data[DELETED_REPLIES_KEY].filter(
+        entry => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
+      )
+    : [];
+  existing.push({ annotationId, replyId, deletedAt });
+  data[DELETED_REPLIES_KEY] = existing;
+}
+
+function clearReplyTombstone(data, annotationId, replyId) {
+  if (!Array.isArray(data[DELETED_REPLIES_KEY])) return;
+  const next = data[DELETED_REPLIES_KEY].filter(
+    entry => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
+  );
+  if (next.length) data[DELETED_REPLIES_KEY] = next;
+  else delete data[DELETED_REPLIES_KEY];
+}
+
 /**
  * 校验公网评审模式下标注写请求的 X-Miyoo-Page-Token 与同源 Fetch Metadata。
  */
@@ -86,6 +123,7 @@ export async function applyAnnotationEdit(
     if (publicActor) {
       item['x-reviewer-id'] = publicActor.viewerAuthorId;
     }
+    clearAnnotationTombstone(data, item.id);
     data.items.push(item);
     return;
   }
@@ -117,6 +155,7 @@ export async function applyAnnotationEdit(
         reject(403, 'PUBLIC_FORBIDDEN', at, '仅可删除本人创建的标注');
       }
       data.items.splice(index, 1);
+      recordAnnotationTombstone(data, body.id);
       break;
     case 'reply': {
       requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
@@ -138,6 +177,7 @@ export async function applyAnnotationEdit(
       if (publicActor) {
         reply['x-reviewer-id'] = publicActor.viewerAuthorId;
       }
+      clearReplyTombstone(data, body.id, id);
       item[key].push(reply);
       break;
     }
@@ -156,8 +196,10 @@ export async function applyAnnotationEdit(
           body.op === 'deleteReply' ? '仅可删除本人发表的回复' : '仅可编辑本人发表的回复',
         );
       }
-      if (body.op === 'deleteReply') replies.splice(target, 1);
-      else {
+      if (body.op === 'deleteReply') {
+        replies.splice(target, 1);
+        recordReplyTombstone(data, body.id, body.replyId);
+      } else {
         const attachments = targetReply['x-attachments'];
         requireText(body.text, repliesAt + '/' + target + '/text', Array.isArray(attachments) && attachments.length > 0);
         targetReply.text = body.text;

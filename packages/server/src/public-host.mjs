@@ -226,3 +226,37 @@ export function createFlatBoardRouteIndex() {
     },
   };
 }
+
+/**
+ * 处理本机历史 `<service>--<projectId>` 代理子域的 302 迁移重定向。
+ */
+export async function handleLegacyProxyRedirect({
+  request, response, hostMatch, network, host, boundNetwork, resolveRuntimeForLegacyHost, send,
+}) {
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
+  }
+  if (typeof request.url !== 'string' || !request.url.startsWith('/') || request.url.startsWith('//') || /[\\#\r\n]/.test(request.url)) {
+    return send(response, 400, '请求路径无效');
+  }
+  try {
+    const rt = await resolveRuntimeForLegacyHost(hostMatch.projectId);
+    if (!rt) return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
+    rt.lastActivity = Date.now();
+    const loaded = await rt.load();
+    const serviceSummary = loaded.routing?.summary?.services?.find(
+      item => item.id === hostMatch.service && item.proxy !== false,
+    );
+    if (!serviceSummary?.proxyOrigin) {
+      return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
+    }
+    const targetOrigin = hostMatch.previewId
+      ? `${network.publicProtocol}://${hostMatch.previewId}.${serviceSummary.id}.${rt.meta.slug}.${host}`
+      : serviceSummary.proxyOrigin;
+    response.writeHead(302, { Location: targetOrigin + request.url });
+    return response.end();
+  } catch {
+    if (response.headersSent) return response.destroy();
+    return send(response, 502, '无法加载代理服务');
+  }
+}

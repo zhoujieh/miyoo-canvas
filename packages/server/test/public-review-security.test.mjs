@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildBoardProxyOrigin, flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import { loadCloudConfig, lookupPublicOnly } from '../src/cloud-config.mjs';
+import { projectScope } from '../src/project.mjs';
 import { start } from '../src/server.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
@@ -188,13 +189,19 @@ test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSock
   const svcLabel = flatServiceSubdomainLabel('demo-static', 'demo');
   assert.equal(canvasJson.runtime.services[0].proxyOrigin, `https://${svcLabel}.canvas.example.com`);
 
-  // 4) 静态上游与画板隔离 b--<hash12> + mock 端到端通过 server.mjs 正常工作
+  // 4) 代理子域 p-- 与 b-- 在 public-review 必须校验项目会话 Cookie；无 Cookie 返回 401，持有效 Cookie 放行
   const boardOrigin = buildBoardProxyOrigin(`https://${svcLabel}.canvas.example.com`, 'home');
   const boardHost = new URL(boardOrigin).host;
-  const staticHtml = await rawReq(app.port, { path: '/orders/123', headers: { Host: boardHost } });
+  const svcHost = `${svcLabel}.canvas.example.com`;
+  const unauthSvc = await rawReq(app.port, { path: '/', headers: { Host: svcHost } });
+  assert.equal(unauthSvc.status, 401);
+  const unauthBoard = await rawReq(app.port, { path: '/orders/123', headers: { Host: boardHost } });
+  assert.equal(unauthBoard.status, 401);
+
+  const staticHtml = await rawReq(app.port, { path: '/orders/123', headers: { Host: boardHost, Cookie: cookie } });
   assert.equal(staticHtml.status, 200);
   assert.match(staticHtml.body, /STATIC_APP/);
-  const mockedApi = await rawReq(app.port, { path: '/api/items', headers: { Host: boardHost } });
+  const mockedApi = await rawReq(app.port, { path: '/api/items', headers: { Host: boardHost, Cookie: cookie } });
   assert.equal(mockedApi.status, 200);
   assert.deepEqual(JSON.parse(mockedApi.body), { ok: true, items: [1, 2] });
 
@@ -311,4 +318,298 @@ test('MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解�
     () => new Promise((resolve, reject) => lookupPublicOnly('localhost', {}, (err, addr) => (err ? reject(err) : resolve(addr)))),
     /受限内网或回环地址/,
   );
+});
+
+test('public-review 禁用共享 identityStore 防跨访客串号，且转发上游前严格剥离 MiYoo 内部 Cookie', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-iso-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const receivedRequests = [];
+  const upstream = http.createServer((req, res) => {
+    receivedRequests.push({
+      url: req.url,
+      cookie: req.headers.cookie ?? null,
+      authorization: req.headers.authorization ?? null,
+    });
+    if (req.url === '/login-a') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': [
+          'app_sid=secret-session-of-A; Path=/; HttpOnly',
+          'miyoo_review_session_demo=forged-by-upstream; Path=/',
+        ],
+      });
+      res.end(JSON.stringify({ user: 'A' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      seenCookie: req.headers.cookie ?? null,
+      seenAuth: req.headers.authorization ?? null,
+    }));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+
+  const projectDir = path.join(tmp, 'proj');
+  const otherDir = path.join(tmp, 'other-proj');
+  const descDir = path.join(projectDir, 'canvas');
+  const otherDescDir = path.join(otherDir, 'canvas');
+  await mkdir(descDir, { recursive: true });
+  await mkdir(otherDescDir, { recursive: true });
+  await writeFile(path.join(descDir, 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Isolation Demo',
+    identities: [{ id: 'vip', name: 'VIP' }],
+    scenes: [
+      { id: 'home', title: 'Home', source: { kind: 'url', service: 'shop', path: '/home' } },
+      { id: 'vip-board', title: 'VIP Board', source: { kind: 'url', service: 'shop', path: '/vip' }, data: { identity: 'vip' } },
+    ],
+  }, null, 2));
+  await writeFile(path.join(otherDescDir, 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Other Demo',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'iso-test-secret-0123456789abcdef',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'view-tok',
+          reviewToken: 'review-tok',
+          upstreams: {
+            shop: { type: 'remote', target: upstreamOrigin, writePolicy: 'block', allowPrivateTarget: true },
+          },
+        },
+        other: {
+          projectDir: otherDir,
+          viewToken: 'other-view-tok',
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const login = async (slug, token) => {
+    const res = await rawReq(app.port, {
+      method: 'POST',
+      path: `/${slug}/api/auth`,
+      headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(res.status, 200);
+    return cookiePairHeader(res.headers['set-cookie']);
+  };
+
+  const cookieA = await login('demo', 'review-tok');
+  const cookieB = await login('demo', 'view-tok');
+  const cookieOther = await login('other', 'other-view-tok');
+
+  // 触发项目加载建立 flatBoardRoutes
+  const canvasRes = await rawReq(app.port, { path: '/demo/api/canvas', headers: { Host: mainHost, Cookie: cookieA } });
+  assert.equal(canvasRes.status, 200);
+
+  const svcLabel = flatServiceSubdomainLabel('shop', 'demo');
+  const svcHost = `${svcLabel}.canvas.example.com`;
+  const boardOrigin = buildBoardProxyOrigin(`https://${svcHost}`, 'vip-board');
+  const boardHost = new URL(boardOrigin).host;
+
+  // 1) 无 Cookie 或其他项目 Cookie 访问 p-- 与 b-- 一律返回 401
+  assert.equal((await rawReq(app.port, { path: '/home', headers: { Host: svcHost } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/vip', headers: { Host: boardHost } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/home', headers: { Host: svcHost, Cookie: cookieOther } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/vip', headers: { Host: boardHost, Cookie: cookieOther } })).status, 401);
+  assert.equal(receivedRequests.length, 0);
+
+  // 2) 访客 A 访问带 data.identity 的 b-- 画板并获得上游 Set-Cookie（同时上游试图伪造 miyoo_review_session_demo 被剥离）
+  const loginARes = await rawReq(app.port, {
+    path: '/login-a',
+    headers: {
+      Host: boardHost,
+      Cookie: `${cookieA}; app_pref=dark`,
+      Authorization: 'Bearer token-of-visitor-A',
+    },
+  });
+  assert.equal(loginARes.status, 200);
+  const setCookies = Array.isArray(loginARes.headers['set-cookie']) ? loginARes.headers['set-cookie'] : [loginARes.headers['set-cookie']];
+  assert.equal(setCookies.length, 1);
+  assert.match(setCookies[0], /^app_sid=secret-session-of-A;/);
+  assert.doesNotMatch(setCookies.join('\n'), /miyoo_review_session/i);
+
+  // 上游收到的请求绝不含 MiYoo 评审内部 Cookie，且保留访客 A 自己的 app_pref 与 Authorization
+  assert.equal(receivedRequests[0].cookie, 'app_pref=dark');
+  assert.equal(receivedRequests[0].authorization, 'Bearer token-of-visitor-A');
+
+  // 3) 访客 B 访问同一个带 data.identity 的 b-- 画板：绝不会串到访客 A 的 app_sid 或 Authorization！
+  const resB = await rawReq(app.port, {
+    path: '/vip',
+    headers: {
+      Host: boardHost,
+      Cookie: `${cookieB}; app_sid=session-of-B`,
+      Authorization: 'Bearer token-of-visitor-B',
+    },
+  });
+  assert.equal(resB.status, 200);
+  const seenByUpstreamForB = JSON.parse(resB.body);
+  assert.equal(seenByUpstreamForB.seenCookie, 'app_sid=session-of-B');
+  assert.equal(seenByUpstreamForB.seenAuth, 'Bearer token-of-visitor-B');
+  assert.doesNotMatch(String(seenByUpstreamForB.seenCookie), /secret-session-of-A|miyoo_review_session|miyoo_reviewer_id/i);
+});
+
+test('公网 /api/sync/annotations 仅接受独立 syncToken、支持 store 锁 CAS 冲突拒写，并联动清理墓碑对应 MP4', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-sync-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const projectDir = path.join(tmp, 'proj');
+  const descDir = path.join(projectDir, 'canvas');
+  const miyooHome = path.join(tmp, 'home');
+  await mkdir(descDir, { recursive: true });
+  await writeFile(path.join(descDir, 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Sync Demo',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+
+  const vidDeleted = '11111111-1111-4111-8111-111111111111';
+  const vidKept = '22222222-2222-4222-8222-222222222222';
+  await writeFile(path.join(descDir, 'annotations.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    items: [
+      {
+        id: 'note-video-del',
+        scene: 'home',
+        point: { x: 0.2, y: 0.2 },
+        text: '将删除的视频评论',
+        status: 'open',
+        'x-attachments': [{ id: vidDeleted, kind: 'video', name: 'del.mp4', mime: 'video/mp4' }],
+      },
+      {
+        id: 'note-video-keep',
+        scene: 'home',
+        point: { x: 0.6, y: 0.6 },
+        text: '保留的视频评论',
+        status: 'open',
+        'x-attachments': [{ id: vidKept, kind: 'video', name: 'keep.mp4', mime: 'video/mp4' }],
+      },
+    ],
+  }, null, 2));
+
+  // 在云端 review-media 目录放置两个 MP4 文件
+  const scope = await projectScope(descDir, undefined);
+  const mediaDir = path.join(miyooHome, 'review-media', scope);
+  await mkdir(mediaDir, { recursive: true });
+  await writeFile(path.join(mediaDir, `${vidDeleted}.mp4`), Buffer.from('mp4-del'));
+  await writeFile(path.join(mediaDir, `${vidKept}.mp4`), Buffer.from('mp4-keep'));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome,
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'sync-test-secret-0123456789abcdef',
+      syncToken: 'sync-only-super-token-0123456789',
+      projects: {
+        demo: { projectDir, viewToken: 'view-tok', reviewToken: 'review-tok' },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+
+  // 1) 匿名、viewToken、reviewToken、浏览器 Origin 与会话 Cookie 均被拒绝
+  assert.equal((await rawReq(app.port, { path: '/demo/api/sync/annotations', headers: { Host: mainHost } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/demo/api/sync/annotations', headers: { Host: mainHost, Authorization: 'Bearer view-tok' } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/demo/api/sync/annotations', headers: { Host: mainHost, Authorization: 'Bearer review-tok' } })).status, 401);
+  assert.equal((await rawReq(app.port, { path: '/demo/api/sync/annotations', headers: { Host: mainHost, Origin: mainOrigin, Authorization: 'Bearer sync-only-super-token-0123456789' } })).status, 403);
+
+  // 2) 合法 syncToken 拉取当前版本与 ETag
+  const getRes = await rawReq(app.port, {
+    path: '/demo/api/sync/annotations',
+    headers: { Host: mainHost, Authorization: 'Bearer sync-only-super-token-0123456789' },
+  });
+  assert.equal(getRes.status, 200);
+  const initialSync = JSON.parse(getRes.body);
+  assert.ok(initialSync.etag);
+
+  // 3) 模拟推送窗口内云端访客并发新增一条评论 -> 旧 ETag 的 PUT 必须返回 409 Conflict，新评论不丢
+  const authRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'review-tok' }),
+  });
+  const reviewerCookie = cookiePairHeader(authRes.headers['set-cookie']);
+  const htmlRes = await rawReq(app.port, { path: '/demo/', headers: { Host: mainHost, Cookie: reviewerCookie } });
+  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlRes.body)?.[1];
+  const addConcurrent = await rawReq(app.port, {
+    method: 'PATCH',
+    path: '/demo/api/annotations',
+    headers: {
+      Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'application/json',
+      'If-Match': `"${initialSync.etag}"`, Cookie: reviewerCookie,
+    },
+    body: JSON.stringify({ op: 'add', item: { id: 'note-concurrent', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '并发新增评论' } }),
+  });
+  assert.equal(addConcurrent.status, 200);
+  const latestEtag = JSON.parse(addConcurrent.body).etag;
+
+  const stalePut = await rawReq(app.port, {
+    method: 'PUT',
+    path: '/demo/api/sync/annotations',
+    headers: {
+      Host: mainHost,
+      Authorization: 'Bearer sync-only-super-token-0123456789',
+      'Content-Type': 'application/json',
+      'If-Match': `"${initialSync.etag}"`,
+    },
+    body: JSON.stringify({ data: initialSync.data }),
+  });
+  assert.equal(stalePut.status, 409);
+  assert.equal(JSON.parse(stalePut.body).code, 'ETAG_CONFLICT');
+
+  // 4) 拉取最新后携带删评墓碑推送删除 note-video-del -> 评论消失且云端对应 MP4 被物理删除，保留评论的 MP4 完好
+  const afterConflict = JSON.parse((await rawReq(app.port, {
+    path: '/demo/api/sync/annotations',
+    headers: { Host: mainHost, Authorization: 'Bearer sync-only-super-token-0123456789' },
+  })).body);
+  assert.ok(afterConflict.data.items.some(item => item.id === 'note-concurrent'));
+  const nextDoc = {
+    schema: 'miyoo/0',
+    items: afterConflict.data.items.filter(item => item.id !== 'note-video-del'),
+    'x-deleted-annotations': [{ id: 'note-video-del', deletedAt: '2026-12-19T04:00:00.000Z' }],
+  };
+  const putOk = await rawReq(app.port, {
+    method: 'PUT',
+    path: '/demo/api/sync/annotations',
+    headers: {
+      Host: mainHost,
+      Authorization: 'Bearer sync-only-super-token-0123456789',
+      'Content-Type': 'application/json',
+      'If-Match': `"${latestEtag}"`,
+    },
+    body: JSON.stringify({ data: nextDoc }),
+  });
+  assert.equal(putOk.status, 200);
+  const savedItems = JSON.parse(putOk.body).data.items;
+  assert.equal(savedItems.some(item => item.id === 'note-video-del'), false);
+  assert.equal(savedItems.some(item => item.id === 'note-concurrent'), true);
+  assert.deepEqual(await readdir(mediaDir), [`${vidKept}.mp4`]);
 });

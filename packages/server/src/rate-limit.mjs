@@ -6,6 +6,7 @@ const DEFAULT_LIMITS = {
   annotations: { max: 30, windowMs: 60_000 },
   media: { max: 10, windowMs: 60_000 },
   'snapshot-image': { max: 60, windowMs: 60_000 },
+  sync: { max: 30, windowMs: 60_000 },
   sseConcurrent: 8,
 };
 
@@ -35,6 +36,7 @@ export function createRateLimiter(overrides = {}) {
     annotations: { ...DEFAULT_LIMITS.annotations, ...(overrides.annotations ?? {}) },
     media: { ...DEFAULT_LIMITS.media, ...(overrides.media ?? {}) },
     'snapshot-image': { ...DEFAULT_LIMITS['snapshot-image'], ...(overrides['snapshot-image'] ?? {}) },
+    sync: { ...DEFAULT_LIMITS.sync, ...(overrides.sync ?? {}) },
     sseConcurrent: Number.isInteger(overrides.sseConcurrent) && overrides.sseConcurrent > 0
       ? overrides.sseConcurrent
       : DEFAULT_LIMITS.sseConcurrent,

@@ -96,6 +96,24 @@ test('cloud-config 校验远程上游 SSRF 护栏与 writePolicy 策略', async 
   assert.equal(allowsUpstreamWrite(authSvc, '/api/auth/login'), true);
   assert.equal(allowsUpstreamWrite(authSvc, '/api/session/refresh'), true);
   assert.equal(allowsUpstreamWrite(authSvc, '/api/orders'), false);
+  // 路径穿越与编码绕过变形一律稳定拦截
+  for (const traversal of [
+    '/api/auth/login/../admin',
+    '/api/session/../orders',
+    '/api/session/./refresh',
+    '/api/session/%2e%2e/admin',
+    '/api/session/%2E%2E/admin',
+    '/api/session/%2f../admin',
+    '/api/session/a%2fb',
+    '/api/session//refresh',
+    '/api/session\\..\\admin',
+    '/api/session/%5c../admin',
+    '/api/session/%252e%252e/admin',
+    '/api/session/..;/admin',
+    '/api/auth/login%00',
+  ]) {
+    assert.equal(allowsUpstreamWrite(authSvc, traversal), false, `allow-auth 必须拦截穿越变形: ${traversal}`);
+  }
   assert.equal(allowsUpstreamWrite({ writePolicy: undefined }, '/api/orders'), true);
 });
 
@@ -364,7 +382,10 @@ test('public-review-guard Default-Deny 白名单与能力门控契约严格一�
   assert.equal(checkPublicProjectRoute('HEAD', '/api/annotations/media').allowed, true);
   assert.equal(checkPublicProjectRoute('POST', '/api/annotations/media').auth, 'write');
   assert.equal(checkPublicProjectRoute('POST', '/api/snapshot-image').allowed, true);
+  assert.equal(checkPublicProjectRoute('POST', '/api/snapshot-image').auth, 'write');
   assert.equal(checkPublicProjectRoute('PATCH', '/api/annotations').auth, 'write');
+  assert.equal(checkPublicProjectRoute('GET', '/api/sync/annotations').auth, 'sync');
+  assert.equal(checkPublicProjectRoute('PUT', '/api/sync/annotations').auth, 'sync');
 
   for (const [method, subpath] of [
     ['GET', '/api/previews'],
