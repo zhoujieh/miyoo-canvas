@@ -555,6 +555,14 @@ export async function handlePublicAuthRequest({
     return { handled: true };
   }
 
+  const revokeCurrentSession = async () => {
+    const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+    if (session?.visitorKey) {
+      revokeVisitorSession(session.visitorKey, session.exp);
+      await onLogout?.(session.visitorKey, session);
+    }
+  };
+
   if (routeDecision.auth === 'login') {
     const rate = rateLimiter.check('auth', clientIp);
     if (!rate.allowed) {
@@ -588,6 +596,7 @@ export async function handlePublicAuthRequest({
       json(response, 401, { ok: false, error: 'invalid_token', code: 'INVALID_TOKEN', message: '访问口令无效' });
       return { handled: true };
     }
+    await revokeCurrentSession();
     const existingAnonSecret = verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret });
     const issued = issueSessionCookie({
       slug,
@@ -621,11 +630,7 @@ export async function handlePublicAuthRequest({
       json(response, 403, { ok: false, code: 'ORIGIN_FORBIDDEN', message: '禁止跨站执行登出操作' });
       return { handled: true };
     }
-    const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
-    if (session?.visitorKey) {
-      revokeVisitorSession(session.visitorKey, session.exp);
-      await onLogout?.(session.visitorKey, session);
-    }
+    await revokeCurrentSession();
     json(response, 200, { ok: true }, {
       'Set-Cookie': buildLogoutCookieHeaders({ slug, cookieDomain, secure }),
     });
@@ -646,6 +651,7 @@ export async function handlePublicAuthRequest({
         send(response, 401, '访问口令无效');
         return { handled: true };
       }
+      await revokeCurrentSession();
       const existingAnonSecret = verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret });
       const issued = issueSessionCookie({
         slug,

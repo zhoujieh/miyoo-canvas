@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { acquirePublicProxyUpgrade, rejectUpgradeSocket, verifyProxyUpgradeSession } from './public-auth.mjs';
-import { checkPublicProxyWsWriteGate } from './public-proxy-policy.mjs';
+import { checkPublicProxyWsWriteGate, isScenarioOnlyContext } from './public-proxy-policy.mjs';
 
 function tokenDigest(value) {
   return typeof value === 'string' && value
@@ -65,6 +65,12 @@ export function createPublicWsRegistry() {
 
 function isUsableSocket(socket) {
   return Boolean(socket && !socket.destroyed && !socket.readableEnded && socket.writable);
+}
+
+function extractUpgradePathname(url) {
+  return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url)
+    ? url.split('?', 1)[0]
+    : null;
 }
 
 /**
@@ -135,9 +141,20 @@ export async function handleWsUpgradeRequest({
       return proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
     }
 
+    const pathname = extractUpgradePathname(request.url);
+    if (!pathname) {
+      return rejectUpgradeSocket(socket, 400, 'Bad Request');
+    }
+    const isScenarioOnly = isScenarioOnlyContext({
+      isPublicReview: true,
+      service: resolved.service,
+      effectiveIdentityId: resolved?.identityId || resolved?.service?.defaultIdentity || null,
+    });
     const writeGate = checkPublicProxyWsWriteGate({
       service: resolved.service,
+      pathname,
       role: publicSession.role,
+      isScenarioOnly,
     });
     if (!writeGate.allowed) {
       return rejectUpgradeSocket(socket, writeGate.status ?? 403);

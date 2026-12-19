@@ -43,12 +43,16 @@ function compileDenyPattern(pattern) {
 export function normalizeDenyCheckPath(rawPath) {
   const decoded = normalizeWritePolicyPath(rawPath);
   if (!decoded) return null;
-  const segments = decoded.split('/').slice(1).map(seg => seg.split(';', 1)[0]);
-  for (const segment of segments) {
+  const rawSegments = decoded.split('/').slice(1);
+  const segments = rawSegments.map(seg => seg.split(';', 1)[0]);
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i];
     if (segment === '.' || segment === '..') return null;
+    if (segment === '' && rawSegments[i].includes(';')) return null;
   }
   let clean = '/' + segments.join('/');
   if (clean.length > 1 && clean.endsWith('/')) clean = clean.slice(0, -1);
+  if (clean.includes('//')) return null;
   return clean.toLowerCase();
 }
 
@@ -101,29 +105,36 @@ export function checkPublicProxyWriteGate({
   const denyList = isScenarioOnly
     ? [...DEFAULT_SCENARIO_DENY_WRITE_PATHS, ...customDeny]
     : customDeny;
-  if (denyList.length && isDeniedWritePath(pathname, denyList)) {
+  if (
+    (denyList.length && isDeniedWritePath(pathname, denyList))
+    || (pathname !== undefined && !normalizeWritePolicyPath(pathname))
+  ) {
     return {
       status: 403,
       code: 'SCENARIO_AUTH_PROTECTED',
       message: '场景账号模式下禁止访问登出、改密或账密认证写接口',
     };
   }
-  if (role === 'viewer' && service.viewerWritePolicy && service.viewerWritePolicy !== 'inherit') {
-    if (service.viewerWritePolicy === 'block') {
+  if (role === 'viewer') {
+    const effectiveViewerPolicy = (service.viewerWritePolicy && service.viewerWritePolicy !== 'inherit')
+      ? service.viewerWritePolicy
+      : service.writePolicy;
+    if (effectiveViewerPolicy === 'block') {
       return {
         status: 403,
         code: 'VIEWER_WRITE_BLOCKED',
         message: '当前只读查看角色禁止向远程上游发送写请求',
       };
     }
-    if (service.viewerWritePolicy === 'allow-auth') {
-      if (!allowsUpstreamWrite({ ...service, writePolicy: 'allow-auth' }, pathname)) {
-        return {
-          status: 403,
-          code: 'VIEWER_WRITE_BLOCKED',
-          message: '当前只读查看角色禁止向远程上游发送写请求',
-        };
-      }
+    if (
+      effectiveViewerPolicy === 'allow-auth'
+      && (!pathname || !allowsUpstreamWrite({ ...service, writePolicy: 'allow-auth' }, pathname))
+    ) {
+      return {
+        status: 403,
+        code: 'VIEWER_WRITE_BLOCKED',
+        message: '当前只读查看角色禁止向远程上游发送写请求',
+      };
     }
   }
   if (!allowsUpstreamWrite(service, pathname)) {
@@ -137,15 +148,18 @@ export function checkPublicProxyWriteGate({
 }
 
 /**
- * 供公网 WebSocket Upgrade 复用的角色写策略门控钩子（Step 3 接入）。
+ * 供公网 WebSocket Upgrade 复用的写策略门控钩子，与 HTTP 写门控共享同一套判定逻辑。
  */
-export function checkPublicProxyWsWriteGate({ service, role = null } = {}) {
+export function checkPublicProxyWsWriteGate({
+  service,
+  pathname,
+  role = null,
+  isScenarioOnly = false,
+} = {}) {
   if (!service) return { allowed: false, status: 403, code: 'UPSTREAM_WRITE_BLOCKED' };
-  if (role === 'viewer' && (service.viewerWritePolicy === 'block' || service.viewerWritePolicy === 'allow-auth')) {
-    return { allowed: false, status: 403, code: 'VIEWER_WRITE_BLOCKED' };
-  }
-  if (service.writePolicy && service.writePolicy === 'block') {
-    return { allowed: false, status: 403, code: 'UPSTREAM_WRITE_BLOCKED' };
+  const denied = checkPublicProxyWriteGate({ service, pathname, role, isScenarioOnly });
+  if (denied) {
+    return { allowed: false, status: denied.status, code: denied.code };
   }
   return { allowed: true };
 }

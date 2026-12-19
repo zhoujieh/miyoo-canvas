@@ -31,6 +31,8 @@ import {
 } from '../src/public-auth.mjs';
 import {
   checkPublicProxyWsWriteGate,
+  isDeniedWritePath,
+  normalizeDenyCheckPath,
   redactHeadersAndSecrets,
   resolvePublicPhishingMode,
 } from '../src/public-proxy-policy.mjs';
@@ -2009,4 +2011,250 @@ test('防钓鱼轻提示：本机模式零注入零提示，公网模式按 cred
   const localHtml = await rawReq(localApp.port, { path: '/', headers: { Host: localHost } });
   assert.equal(localHtml.status, 200);
   assert.doesNotMatch(localHtml.body, /data-miyoo-phishing-mode/);
+});
+
+test('P1-01/P2-01/P2-02 回归: WS 写门控对齐、降级重登清旧会话与存量 WS、矩阵空段 fail-closed', async t => {
+  // 1) P2-02: 纯矩阵参数空段 fail-closed（直接返回 null 并触发 deny 拦截）
+  assert.equal(normalizeDenyCheckPath('/api/;v=1/custom/destroy'), null);
+  assert.equal(normalizeDenyCheckPath('/api/;v=1/'), null);
+  assert.equal(normalizeDenyCheckPath('/api/;v=1'), null);
+  assert.equal(normalizeDenyCheckPath('/api/logout;v=1'), '/api/logout');
+  assert.equal(isDeniedWritePath('/api/;v=1/custom/destroy', ['/api/other']), true);
+
+  // 2) P1-01 单测: allow-auth + viewerWritePolicy=inherit、未传 pathname、denyWritePaths 与穿越变形
+  const allowAuthSvc = {
+    writePolicy: 'allow-auth',
+    viewerWritePolicy: 'inherit',
+    allowWritePaths: ['/ws/auth', '/ws/live/*'],
+    denyWritePaths: ['/ws/admin'],
+  };
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/other', role: 'viewer' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/other', role: 'viewer' }).code, 'VIEWER_WRITE_BLOCKED');
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, role: 'viewer' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/other', role: 'commenter' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/other', role: 'commenter' }).code, 'UPSTREAM_WRITE_BLOCKED');
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/auth', role: 'viewer' }).allowed, true);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/live/room', role: 'viewer' }).allowed, true);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/admin', role: 'commenter' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/admin', role: 'commenter' }).code, 'SCENARIO_AUTH_PROTECTED');
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/%2e%2e/auth', role: 'commenter' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: allowAuthSvc, pathname: '/ws/%2e%2e/auth', role: 'commenter' }).code, 'SCENARIO_AUTH_PROTECTED');
+  assert.equal(checkPublicProxyWsWriteGate({ service: { writePolicy: 'allow-all' }, pathname: '/ws/%2e%2e/secret', role: 'commenter' }).allowed, false);
+  assert.equal(checkPublicProxyWsWriteGate({ service: { writePolicy: 'allow-all' }, pathname: '/ws/login', role: 'commenter', isScenarioOnly: true }).code, 'SCENARIO_AUTH_PROTECTED');
+
+  // 3) P2-01 单测: POST /api/auth 与 GET /?token= 降级重登时吊销旧会话并触发 onLogout 清理旧 visitorKey
+  const cfg = { slug: 'demo', viewToken: 'view-reg', reviewToken: 'review-reg' };
+  const secret = 'regression-session-secret-0123456789';
+  const evicted = [];
+  const rateLimiter = createRateLimiter();
+  const callAuth = async ({ method, subpath, rawSearch = '', cookie = '', body = null }) => {
+    let status = 0;
+    let headers = {};
+    let payload = null;
+    const req = {
+      method,
+      headers: {
+        origin: 'https://canvas.example.com',
+        'sec-fetch-site': 'same-origin',
+        ...(cookie ? { cookie } : {}),
+        ...(body !== null ? { 'content-type': 'application/json' } : {}),
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      iterator: async function* () {
+        if (body !== null) yield Buffer.from(body, 'utf8');
+      },
+    };
+    const res = {
+      writeHead(code, h) { status = code; headers = h; },
+      end(data) { payload = data; },
+    };
+    await enforcePublicProjectAccess({
+      request: req,
+      response: res,
+      slug: 'demo',
+      subpath,
+      rawSearch,
+      projectConfig: cfg,
+      globalSecret: secret,
+      cookieDomain: 'canvas.example.com',
+      origin: 'https://canvas.example.com',
+      secure: true,
+      rateLimiter,
+      onLogout: key => evicted.push(key),
+      send: (_res, code, text, h = {}) => { status = code; payload = text; headers = h; },
+      json: (_res, code, data, h = {}) => { status = code; payload = data; headers = h; },
+    });
+    return { status, headers, payload };
+  };
+
+  const commenter1 = issueSessionCookie({
+    slug: 'demo', role: 'commenter', matchedToken: cfg.reviewToken, projectConfig: cfg, globalSecret: secret, cookieDomain: 'canvas.example.com', secure: true,
+  });
+  const postSwitch = await callAuth({
+    method: 'POST',
+    subpath: '/api/auth',
+    cookie: cookiePairHeader(commenter1.cookieHeaders),
+    body: JSON.stringify({ token: cfg.viewToken }),
+  });
+  assert.equal(postSwitch.status, 200);
+  assert.equal(postSwitch.payload.role, 'viewer');
+  assert.deepEqual(evicted, [commenter1.session.visitorKey]);
+  assert.equal(verifySessionCookie({ headers: { cookie: cookiePairHeader(commenter1.cookieHeaders) } }, { slug: 'demo', projectConfig: cfg, globalSecret: secret }), null);
+
+  const commenter2 = issueSessionCookie({
+    slug: 'demo', role: 'commenter', matchedToken: cfg.reviewToken, projectConfig: cfg, globalSecret: secret, cookieDomain: 'canvas.example.com', secure: true,
+  });
+  const getSwitch = await callAuth({
+    method: 'GET',
+    subpath: '/',
+    rawSearch: `token=${cfg.viewToken}`,
+    cookie: cookiePairHeader(commenter2.cookieHeaders),
+  });
+  assert.equal(getSwitch.status, 302);
+  assert.deepEqual(evicted, [commenter1.session.visitorKey, commenter2.session.visitorKey]);
+  assert.equal(verifySessionCookie({ headers: { cookie: cookiePairHeader(commenter2.cookieHeaders) } }, { slug: 'demo', projectConfig: cfg, globalSecret: secret }), null);
+
+  // 4) 端到端回归: WS allow-auth 继承 / denyWritePaths / %2e%2e 403 / 降级重登断开存量 WS 并清空旧 Jar 桶 / 矩阵空段 HTTP 403
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-sec-reg-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const wsSockets = new Set();
+  const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/mutate-jar') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'sid=MUTATED; Path=/' });
+      res.end('{}');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, url: req.url, cookie: req.headers.cookie ?? null }));
+  });
+  upstream.on('upgrade', (req, socket) => {
+    wsSockets.add(socket);
+    socket.once('close', () => wsSockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+    const accept = createHash('sha1').update((req.headers['sec-websocket-key'] ?? '') + WS_GUID).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const s of wsSockets) s.destroy();
+    upstream.closeAllConnections?.();
+    return new Promise(resolve => upstream.close(resolve));
+  });
+  const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+  const projectDir = path.join(tmp, 'proj');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Security Reg',
+    identities: [{ id: 'vip', name: 'VIP', isDefault: true }],
+    scenes: [
+      { id: 'auth-board', title: 'Auth WS', source: { kind: 'url', service: 'authws', path: '/' }, data: { identity: 'vip' } },
+      { id: 'open-board', title: 'Open WS', source: { kind: 'url', service: 'openws', path: '/' }, data: { identity: 'vip' } },
+    ],
+  }, null, 2));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'sec-reg-e2e-secret-0123456789abc',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'reg-view',
+          reviewToken: 'reg-review',
+          identities: { vip: { cookies: { sid: 'SEED_VIP' } } },
+          upstreams: {
+            authws: {
+              type: 'remote',
+              target: upstreamOrigin,
+              writePolicy: 'allow-auth',
+              viewerWritePolicy: 'inherit',
+              allowWritePaths: ['/ws/auth'],
+              denyWritePaths: ['/ws/admin'],
+              credentialMode: 'scenario-only',
+              defaultIdentity: 'vip',
+              allowPrivateTarget: true,
+            },
+            openws: {
+              type: 'remote',
+              target: upstreamOrigin,
+              writePolicy: 'allow-all',
+              denyWritePaths: ['/api/custom/destroy'],
+              credentialMode: 'scenario-only',
+              defaultIdentity: 'vip',
+              allowPrivateTarget: true,
+            },
+          },
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const loginReq = async (token, existingCookie = '') => {
+    const res = await rawReq(app.port, {
+      method: 'POST',
+      path: '/demo/api/auth',
+      headers: {
+        Host: mainHost,
+        Origin: mainOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+        ...(existingCookie ? { Cookie: existingCookie } : {}),
+      },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(res.status, 200);
+    return cookiePairHeader(res.headers['set-cookie']);
+  };
+
+  const commenterCookie = await loginReq('reg-review');
+  const viewerCookie = await loginReq('reg-view');
+  const authOrigin = `https://${flatServiceSubdomainLabel('authws', 'demo')}.canvas.example.com`;
+  const authHost = new URL(authOrigin).host;
+  const openOrigin = `https://${flatServiceSubdomainLabel('openws', 'demo')}.canvas.example.com`;
+  const openHost = new URL(openOrigin).host;
+
+  // allow-auth + inherit: 未命中 403，命中 101，denyWritePaths 与 %2e%2e 403，非法路径 400
+  assert.equal((await openWsUpgrade(app.port, { path: '/ws/other', headers: { Host: authHost, Origin: authOrigin, Cookie: viewerCookie } })).status, 403);
+  const allowedViewerWs = await openWsUpgrade(app.port, { path: '/ws/auth', headers: { Host: authHost, Origin: authOrigin, Cookie: viewerCookie } });
+  assert.equal(allowedViewerWs.kind, 'upgrade');
+  assert.equal(allowedViewerWs.status, 101);
+  allowedViewerWs.socket.destroy();
+
+  assert.equal((await openWsUpgrade(app.port, { path: '/ws/admin', headers: { Host: authHost, Origin: authOrigin, Cookie: commenterCookie } })).status, 403);
+  assert.equal((await openWsUpgrade(app.port, { path: '/ws/%2e%2e/auth', headers: { Host: authHost, Origin: authOrigin, Cookie: commenterCookie } })).status, 403);
+  assert.equal((await openWsUpgrade(app.port, { path: '/ws/login', headers: { Host: openHost, Origin: openOrigin, Cookie: commenterCookie } })).status, 403);
+  assert.equal((await openWsUpgrade(app.port, { path: '//evil/ws', headers: { Host: openHost, Origin: openOrigin, Cookie: commenterCookie } })).status, 400);
+
+  // HTTP 纯矩阵参数空段拦截 403 SCENARIO_AUTH_PROTECTED
+  const matrixRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/api/;v=1/custom/destroy',
+    headers: { Host: openHost, Origin: openOrigin, 'Sec-Fetch-Site': 'same-origin', Cookie: commenterCookie },
+    body: '{}',
+  });
+  assert.equal(matrixRes.status, 403);
+  assert.equal(JSON.parse(matrixRes.body).code, 'SCENARIO_AUTH_PROTECTED');
+
+  // commenter 改写 Jar 并建立存量 WS，随后同浏览器携带旧 Cookie 降级重登为 viewer：存量 WS 断开、旧会话 401、新会话 Jar 重置回 SEED_VIP
+  await rawReq(app.port, { path: '/mutate-jar', headers: { Host: openHost, Cookie: commenterCookie } });
+  const liveCommenterWs = await openWsUpgrade(app.port, { path: '/ws/live', headers: { Host: openHost, Origin: openOrigin, Cookie: commenterCookie } });
+  assert.equal(liveCommenterWs.kind, 'upgrade');
+  t.after(() => liveCommenterWs.socket.destroy());
+  const wsClosed = new Promise(resolve => liveCommenterWs.socket.once('close', resolve));
+
+  const downgradedCookie = await loginReq('reg-view', commenterCookie);
+  await wsClosed;
+  assert.equal((await rawReq(app.port, { path: '/check', headers: { Host: openHost, Cookie: commenterCookie } })).status, 401);
+  const afterDowngrade = JSON.parse((await rawReq(app.port, { path: '/check', headers: { Host: openHost, Cookie: downgradedCookie } })).body);
+  assert.equal(afterDowngrade.cookie, 'sid=SEED_VIP');
 });
