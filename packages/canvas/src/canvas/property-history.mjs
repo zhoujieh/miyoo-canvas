@@ -1,5 +1,5 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
-import { commitLayoutOrRollback, commitLayoutWithRetry } from './dual-write.mjs';
+import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps } from './dual-write.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
@@ -756,9 +756,11 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
 export async function executePropertyRestore({ entry, data, patchDocument, redo = false, getLayoutEtag = null }) {
   const plan = planPropertyRestore(entry, data, redo);
   if (!plan.ok) return plan;
-  const hasDualWrite = Boolean(plan.canvasBody && plan.layoutNodes);
+  const extraBodies = plan.extraCanvasBodies ?? [];
+  const hasDualWrite = Boolean(plan.canvasBody && (plan.layoutNodes || extraBodies.length > 0));
   const run = async () => {
     let canvasEtag = null;
+    let appliedRollbacks = [];
     if (plan.canvasBody) {
       let canvasResult;
       try {
@@ -768,12 +770,22 @@ export async function executePropertyRestore({ entry, data, patchDocument, redo 
       }
       if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
       canvasEtag = canvasResult.etag ?? null;
+      if (plan.rollbackCanvasBody) appliedRollbacks.push(plan.rollbackCanvasBody);
+    }
+    if (extraBodies.length > 0) {
+      const extraOutcome = await runExtraCanvasSteps({
+        steps: extraBodies, initialCanvasEtag: canvasEtag, fallbackCanvasEtag: data.etags?.canvas,
+        appliedRollbacks, patchDocument, networkErrorPrefix: '无法更新分组原归属', rollbackTargetLabel: '撤销/重做改动',
+      });
+      if (!extraOutcome.ok) return extraOutcome;
+      canvasEtag = extraOutcome.canvasEtag;
+      appliedRollbacks = extraOutcome.rollbacks;
     }
     if (plan.layoutNodes) {
-      const outcome = plan.rollbackCanvasBody
+      const outcome = appliedRollbacks.length > 0
         ? await commitLayoutOrRollback({
             afterPatch: plan.layoutNodes, initialLayoutEtag: data.etags?.layout, getLayoutEtag,
-            rollbackBody: plan.rollbackCanvasBody, canvasEtag, patchDocument,
+            rollbackBodies: [...appliedRollbacks].reverse(), canvasEtag, patchDocument,
             failureMessage: '无法还原布局坐标', rollbackTargetLabel: '撤销/重做改动',
           })
         : await commitLayoutWithRetry({

@@ -9,16 +9,43 @@ export const ORIGIN_PARENTS_FIELD = 'x-origin-parents';
 // 同会话内通过 reparentScenes 拖入已有 Section 的原页面归属运行态映射（groupId -> Map<sceneId, pageId>）。
 const sessionOriginParents = new Map();
 
-export function readOriginParentMap(groupId, groupItem = null) {
-  const merged = new Map();
+/**
+ * 读取 groupItem 上持久化的原页面归属映射：
+ * - 新格式为固定属性名对象数组 `[{ id, parent }]`（避免动态画板 ID 作为 JSON key 触发凭据校验）；
+ * - 兼容读取旧版 `{ [sceneId]: pageId }` 对象格式。
+ */
+export function readPersistedOriginParents(groupItem = null) {
+  const map = new Map();
   const persisted = groupItem?.[ORIGIN_PARENTS_FIELD];
-  if (persisted && typeof persisted === 'object' && !Array.isArray(persisted)) {
+  if (Array.isArray(persisted)) {
+    for (const entry of persisted) {
+      if (typeof entry?.id === 'string' && typeof entry?.parent === 'string' && entry.id && entry.parent) {
+        map.set(entry.id, entry.parent);
+      }
+    }
+  } else if (persisted && typeof persisted === 'object') {
     for (const [sceneId, parentId] of Object.entries(persisted)) {
       if (typeof sceneId === 'string' && typeof parentId === 'string' && sceneId && parentId) {
-        merged.set(sceneId, parentId);
+        map.set(sceneId, parentId);
       }
     }
   }
+  return map;
+}
+
+/**
+ * 将原页面归属 Map 序列化为固定属性名的对象数组 `[{ id, parent }]`（空映射返回 null 以便删键）。
+ */
+export function serializeOriginParents(map) {
+  if (!map || !(map instanceof Map) || map.size === 0) return null;
+  return [...map.entries()]
+    .filter(([id, parent]) => typeof id === 'string' && typeof parent === 'string' && id && parent)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, parent]) => ({ id, parent }));
+}
+
+export function readOriginParentMap(groupId, groupItem = null) {
+  const merged = readPersistedOriginParents(groupItem);
   const runtime = sessionOriginParents.get(groupId);
   if (runtime) {
     for (const [sceneId, parentId] of runtime.entries()) {
@@ -26,6 +53,56 @@ export function readOriginParentMap(groupId, groupItem = null) {
     }
   }
   return merged;
+}
+
+/**
+ * 根据 reparentScenes 迁移列表计算各 Section 需要持久化的 `x-origin-parents` 增量补丁（对象数组或 null）。
+ */
+export function planReparentOriginUpdates({ moves, sceneById, groupsById, pageIdSet, same }) {
+  const pendingOriginOps = [];
+  const originMapByGroup = new Map();
+  const ensureOriginMap = groupId => {
+    let map = originMapByGroup.get(groupId);
+    if (!map) {
+      map = readOriginParentMap(groupId, groupsById.get(groupId));
+      originMapByGroup.set(groupId, map);
+    }
+    return map;
+  };
+  for (const move of moves) {
+    const scene = sceneById.get(move.id);
+    if (!scene) continue;
+    const prevParent = scene.parent ?? null;
+    const nextParent = move.parent ?? null;
+    if (prevParent === nextParent) continue;
+    const prevGroup = prevParent ? groupsById.get(prevParent) : null;
+    const nextGroup = nextParent ? groupsById.get(nextParent) : null;
+    if (nextGroup?.kind === 'section') {
+      if (prevParent && pageIdSet.has(prevParent)) {
+        ensureOriginMap(nextParent).set(move.id, prevParent);
+        pendingOriginOps.push({ groupId: nextParent, sceneId: move.id });
+      } else if (prevGroup?.kind === 'section') {
+        const carried = ensureOriginMap(prevParent).get(move.id);
+        if (carried) {
+          ensureOriginMap(nextParent).set(move.id, carried);
+          pendingOriginOps.push({ groupId: nextParent, sceneId: move.id });
+        }
+      }
+    }
+    if (prevGroup?.kind === 'section') {
+      ensureOriginMap(prevParent).delete(move.id);
+      pendingOriginOps.push({ groupId: prevParent, sceneId: move.id });
+    }
+  }
+  const originGroupUpdates = [];
+  for (const [groupId, map] of originMapByGroup.entries()) {
+    const groupItem = groupsById.get(groupId);
+    if (!groupItem) continue;
+    const rawBefore = groupItem[ORIGIN_PARENTS_FIELD] ?? null;
+    const after = serializeOriginParents(map);
+    if (!same(rawBefore, after)) originGroupUpdates.push({ id: groupId, before: rawBefore, after });
+  }
+  return { originGroupUpdates, pendingOriginOps };
 }
 
 export function setSessionOriginParent(groupId, sceneId, pageId) {
@@ -88,6 +165,28 @@ export function freezeUnplacedScopeNodes({
   const groupsById = new Map((canvas?.groups ?? []).map(item => [item?.id, item]));
   const pagesById = new Map((canvas?.pages ?? []).map(item => [item?.id, item]));
 
+  let touchesRoot = false;
+  const freezeRootScope = () => {
+    for (const group of canvas?.groups ?? []) {
+      if (!group?.id || group.parent || group.kind === 'section') continue;
+      const rendered = model.groups?.get(group.id);
+      if (!rendered) continue;
+      recordFreezeNode(group.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+    }
+    for (const page of canvas?.pages ?? []) {
+      if (!page?.id || page.parent) continue;
+      const rendered = model.pages?.get(page.id);
+      if (!rendered) continue;
+      recordFreezeNode(page.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+    }
+    for (const scene of canvas?.scenes ?? []) {
+      if (!scene?.id || scene.parent) continue;
+      const rendered = model.boards?.get(scene.id);
+      if (!rendered) continue;
+      recordFreezeNode(scene.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+    }
+  };
+
   const freezeContainerAncestors = containerId => {
     let curId = containerId;
     const seen = new Set();
@@ -110,6 +209,7 @@ export function freezeUnplacedScopeNodes({
           }
         }
         curId = group.parent ?? null;
+        if (!curId) touchesRoot = true;
         continue;
       }
       const page = pagesById.get(curId);
@@ -127,6 +227,7 @@ export function freezeUnplacedScopeNodes({
           );
         }
         curId = page.parent ?? null;
+        if (!curId) touchesRoot = true;
         continue;
       }
       break;
@@ -135,24 +236,7 @@ export function freezeUnplacedScopeNodes({
 
   for (const scopeParent of scopeParents) {
     if (scopeParent === null || scopeParent === undefined) {
-      for (const group of canvas?.groups ?? []) {
-        if (!group?.id || group.parent || group.kind === 'section') continue;
-        const rendered = model.groups?.get(group.id);
-        if (!rendered) continue;
-        recordFreezeNode(group.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
-      }
-      for (const page of canvas?.pages ?? []) {
-        if (!page?.id || page.parent) continue;
-        const rendered = model.pages?.get(page.id);
-        if (!rendered) continue;
-        recordFreezeNode(page.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
-      }
-      for (const scene of canvas?.scenes ?? []) {
-        if (!scene?.id || scene.parent) continue;
-        const rendered = model.boards?.get(scene.id);
-        if (!rendered) continue;
-        recordFreezeNode(scene.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
-      }
+      touchesRoot = true;
       continue;
     }
 
@@ -184,5 +268,9 @@ export function freezeUnplacedScopeNodes({
         afterNodes,
       );
     }
+  }
+
+  if (touchesRoot) {
+    freezeRootScope();
   }
 }

@@ -360,13 +360,14 @@ test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真�
   assert.deepEqual(plan.capturedIds, ['b-edge', 'b-touch']);
   assert.deepEqual(plan.blockedIds, ['b-grouped']);
   assert.deepEqual(plan.blockedSectionIds, ['sec-existing']);
-  // 外框包住 worldRect 与 eligible（b-edge x=395..595, b-touch x=400..600, y=100..400 含顶部 144/四边 100）
-  assert.equal(plan.frame.x, Math.min(100, 395 - SECTION_PADDING));
-  assert.equal(plan.frame.y, Math.min(100, 100 - SECTION_TOP_INSET));
+  // 混合碰板：外框仅包裹 eligible 自由画板（b-edge x=395..595, b-touch x=400..600, y=100..400 含顶部 144/四边 100），
+  // 不再并入伸入已有分组区域的原始 worldRect（x=100）
+  assert.equal(plan.frame.x, 395 - SECTION_PADDING);
+  assert.equal(plan.frame.y, 100 - SECTION_TOP_INSET);
   assert.equal(plan.frame.x + plan.frame.w, 600 + SECTION_PADDING);
   assert.equal(plan.frame.y + plan.frame.h, 400 + SECTION_PADDING);
   // 预览与落盘复算结果 100% 相等
-  assert.deepEqual(plan.frame, resolveDrawnSectionFrame(worldRect, plan.captured));
+  assert.deepEqual(plan.frame, resolveDrawnSectionFrame(worldRect, plan.captured, { contentOnly: true }));
 
   // 4) resolveGroupParentForBoards：总览里同场景成组继承原场景，跨场景拒绝混编
   const model = createSceneModel(
@@ -547,6 +548,57 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
   });
   assert.equal(adjacentDraw.ok, true);
   assert.equal(adjacentDraw.parentSceneId, null);
+
+  // 8) 小空框（40×40 < 320×240）贴近已有分组左侧 50px：保底撑大后与已有分组重叠 -> 拦截
+  const tinyNearExisting = resolveGroupCreationPlan({
+    boardIds: [],
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    worldRect: { x: -90, y: 0, w: 40, h: 40 },
+    frame: { x: -90, y: 0, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT },
+    existingSections,
+  });
+  assert.equal(tinyNearExisting.ok, false);
+  assert.equal(tinyNearExisting.reason, 'overlap');
+  assert.equal(tinyNearExisting.message, SECTION_OVERLAP_NOTICE);
+
+  // 未传 frame 时也按最小尺寸保底复查重叠
+  const tinyNearExistingFallback = resolveGroupCreationPlan({
+    boardIds: [],
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    worldRect: { x: -90, y: 0, w: 40, h: 40 },
+    existingSections,
+  });
+  assert.equal(tinyNearExistingFallback.ok, false);
+  assert.equal(tinyNearExistingFallback.reason, 'overlap');
+
+  // 9) 混合碰板但最终包裹自由画板的 frame 仍与已有 Section 重叠 -> 拦截，绝不静默画出重叠框
+  const mixedStillOverlaps = resolveGroupCreationPlan({
+    boardIds: ['a-free-1'],
+    blockedCount: 1,
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    frame: { x: 250, y: 0, w: 400, h: 500 },
+    existingSections,
+  });
+  assert.equal(mixedStillOverlaps.ok, false);
+  assert.equal(mixedStillOverlaps.reason, 'overlap');
+  assert.equal(mixedStillOverlaps.message, SECTION_OVERLAP_NOTICE);
+
+  // 10) 小空框（40×40）贴近自由画板左侧 50px：planSectionDrawPreview 对保底后的 320×240 frame 复查碰板并自动包板
+  const tinyNearFreeBoards = [{ id: 'free-b', x: 150, y: 80, w: 200, h: 300 }];
+  const tinyPlan = planSectionDrawPreview({
+    boards: tinyNearFreeBoards,
+    worldRect: { x: 100, y: 100, w: 40, h: 40 },
+    sectionOf: () => null,
+  });
+  assert.deepEqual(tinyPlan.capturedIds, ['free-b'], '保底撑大后碰到的自由画板应被纳入并高亮，避免空框悬盖');
+  assert.ok(tinyPlan.frame.x <= 150 - SECTION_PADDING);
+  assert.ok(tinyPlan.frame.x + tinyPlan.frame.w >= 350 + SECTION_PADDING);
 });
 
 test('createWorkspaceGroup 总览继承原场景、拦截跨场景与已有分组内画板', async () => {

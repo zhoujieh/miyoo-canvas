@@ -14,10 +14,12 @@ import {
   deleteSessionOriginParent,
   freezeUnplacedScopeNodes,
   ORIGIN_PARENTS_FIELD,
+  planReparentOriginUpdates,
   readOriginParentMap,
-  setSessionOriginParent,
+  readPersistedOriginParents,
+  serializeOriginParents,
 } from './section-scope-freeze.mjs';
-import { commitLayoutOrRollback } from './dual-write.mjs';
+import { commitLayoutOrRollback, runExtraCanvasSteps } from './dual-write.mjs';
 
 export { clearSessionOriginParents, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
@@ -43,6 +45,16 @@ export function restoredSectionIds(entry, redo = false) {
   if (entry.kind === 'dissolveGroup') return redo ? (entry.sceneIds ?? []) : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'reparentScenes') return (entry.afterItems ?? []).map(item => item.id).filter(Boolean);
   return [];
+}
+
+function withPreservedSize(existingNode, x, y) {
+  const prev = nodeRectOf(existingNode);
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    ...(Number.isFinite(prev?.w) ? { w: prev.w } : {}),
+    ...(Number.isFinite(prev?.h) ? { h: prev.h } : {}),
+  };
 }
 
 function toNodePatch(target, previous) {
@@ -103,7 +115,7 @@ export async function executeAddGroup({
   const sceneById = new Map((beforeCanvas.scenes ?? []).map(item => [item.id, item]));
   const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
   const beforeSceneParents = [];
-  const originParents = {};
+  const originParentMap = readPersistedOriginParents(group);
   const afterNodes = {};
   const beforeNodes = {};
   const scopeParents = new Set([group.parent ?? null]);
@@ -131,13 +143,10 @@ export async function executeAddGroup({
     beforeSceneParents.push({ id, parent: prevParent });
     scopeParents.add(prevParent);
     if (prevParent && pageIdSet.has(prevParent)) {
-      originParents[id] = prevParent;
+      originParentMap.set(id, prevParent);
     }
     beforeNodes[id] = nodeRectOf(existingNodes[id]);
-    afterNodes[id] = {
-      x: Math.round(board.x - targetFrame.x),
-      y: Math.round(board.y - targetFrame.y),
-    };
+    afterNodes[id] = withPreservedSize(existingNodes[id], board.x - targetFrame.x, board.y - targetFrame.y);
   }
 
   // 写前按需固化：父场景自身 + 同容器（及来源容器）未固化兄弟
@@ -151,14 +160,9 @@ export async function executeAddGroup({
     afterNodes,
   });
 
-  const persistedGroup = Object.keys(originParents).length > 0
-    ? {
-        ...group,
-        [ORIGIN_PARENTS_FIELD]: {
-          ...(group?.[ORIGIN_PARENTS_FIELD] && typeof group[ORIGIN_PARENTS_FIELD] === 'object' ? group[ORIGIN_PARENTS_FIELD] : {}),
-          ...originParents,
-        },
-      }
+  const serializedOriginParents = serializeOriginParents(originParentMap);
+  const persistedGroup = serializedOriginParents
+    ? { ...group, [ORIGIN_PARENTS_FIELD]: serializedOriginParents }
     : group;
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
@@ -387,19 +391,13 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
       targetOrigin = { x: originPage.x, y: originPage.y };
     }
     beforeNodes[scene.id] = nodeRectOf(existingNodes[scene.id]);
-    afterNodes[scene.id] = {
-      x: Math.round(world.x - targetOrigin.x),
-      y: Math.round(world.y - targetOrigin.y),
-    };
+    afterNodes[scene.id] = withPreservedSize(existingNodes[scene.id], world.x - targetOrigin.x, world.y - targetOrigin.y);
   }
   for (const page of directPages) {
     const world = beforeModel.pages?.get(page.id);
     if (!world) continue;
     beforeNodes[page.id] = nodeRectOf(existingNodes[page.id]);
-    afterNodes[page.id] = {
-      x: Math.round(world.x - parentOrigin.x),
-      y: Math.round(world.y - parentOrigin.y),
-    };
+    afterNodes[page.id] = withPreservedSize(existingNodes[page.id], world.x - parentOrigin.x, world.y - parentOrigin.y);
   }
 
   // 写前按需固化：父场景自身 + 同容器（及目标恢复页面）未固化兄弟，防止解散后兄弟重排错乱（R5）
@@ -486,8 +484,6 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
   const scopeParents = new Set();
   const groupsById = new Map((beforeCanvas.groups ?? []).map(item => [item?.id, item]));
   const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
-  const pendingOriginOps = [];
-
   for (const move of moves) {
     const scene = sceneById.get(move.id);
     if (!scene) continue;
@@ -501,20 +497,6 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const nextGroup = nextParent ? groupsById.get(nextParent) : null;
     if (prevGroup?.kind === 'section') scopeParents.add(prevGroup.parent ?? null);
     if (nextGroup?.kind === 'section') scopeParents.add(nextGroup.parent ?? null);
-
-    // 运行态跟踪从页面移入 Section 或跨 Section 迁移的原页面归属
-    if (nextGroup?.kind === 'section') {
-      if (prevParent && pageIdSet.has(prevParent)) {
-        pendingOriginOps.push({ kind: 'set', groupId: nextParent, sceneId: move.id, pageId: prevParent });
-      } else if (prevGroup?.kind === 'section' && prevParent !== nextParent) {
-        const carried = readOriginParentMap(prevParent, prevGroup).get(move.id);
-        if (carried) pendingOriginOps.push({ kind: 'set', groupId: nextParent, sceneId: move.id, pageId: carried });
-      }
-    }
-    if (prevGroup?.kind === 'section' && prevParent !== nextParent) {
-      pendingOriginOps.push({ kind: 'delete', groupId: prevParent, sceneId: move.id });
-    }
-
     if (nextParent) {
       const list = affectedSections.get(nextParent) ?? [];
       list.push(move);
@@ -522,6 +504,9 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     }
   }
   if (!afterItems.length) return { ok: true, entry: null };
+  const { originGroupUpdates, pendingOriginOps } = planReparentOriginUpdates({
+    moves, sceneById, groupsById, pageIdSet, same,
+  });
 
   const beforeNodes = {};
   const afterNodes = {};
@@ -572,10 +557,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
       if (targetParent) origin = { x: targetParent.x ?? 0, y: targetParent.y ?? 0 };
     }
     beforeNodes[move.id] = nodeRectOf(existingNodes[move.id]);
-    afterNodes[move.id] = {
-      x: Math.round(move.world.x - origin.x),
-      y: Math.round(move.world.y - origin.y),
-    };
+    afterNodes[move.id] = withPreservedSize(existingNodes[move.id], move.world.x - origin.x, move.world.y - origin.y);
   }
 
   // 写前按需固化：来源与目标容器（及所属父场景）中尚未落盘的节点
@@ -590,34 +572,54 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
   });
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
-  return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
+  const hasDeferred = hasLayoutPatch || originGroupUpdates.length > 0;
+  return runAtomicDualWrite(patchDocument, hasDeferred, async () => {
     let result;
     try {
       result = await patchDocument(
         'canvas',
         { op: 'reparentScenes', items: afterItems },
         data.etags?.canvas,
-        hasLayoutPatch ? { deferRefresh: true } : undefined,
+        hasDeferred ? { deferRefresh: true } : undefined,
       );
     } catch {
       return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法更新画板分组归属，请检查画板服务连接。' }] } };
     }
     if (!result?.ok) return { ok: false, result };
 
+    let latestCanvasEtag = result.etag ?? null;
+    let appliedRollbacks = [{ op: 'reparentScenes', items: beforeItems }];
+    if (originGroupUpdates.length > 0) {
+      const originOutcome = await runExtraCanvasSteps({
+        steps: originGroupUpdates.map(update => ({
+          body: { op: 'updateGroup', id: update.id, changes: { [ORIGIN_PARENTS_FIELD]: update.after } },
+          rollbackBody: { op: 'updateGroup', id: update.id, changes: { [ORIGIN_PARENTS_FIELD]: update.before } },
+        })),
+        initialCanvasEtag: latestCanvasEtag,
+        fallbackCanvasEtag: data.etags?.canvas,
+        appliedRollbacks,
+        patchDocument,
+        networkErrorPrefix: '同步分组原归属失败',
+        rollbackTargetLabel: '分组改动',
+      });
+      if (!originOutcome.ok) return originOutcome;
+      latestCanvasEtag = originOutcome.canvasEtag;
+      appliedRollbacks = originOutcome.rollbacks;
+    }
+
     const layoutOutcome = await commitLayoutOrRollback({
       afterPatch: afterNodes,
       beforePatch: beforeNodes,
       initialLayoutEtag: data.etags?.layout,
       getLayoutEtag,
-      rollbackBody: { op: 'reparentScenes', items: beforeItems },
-      canvasEtag: result.etag ?? null,
+      rollbackBodies: [...appliedRollbacks].reverse(),
+      canvasEtag: latestCanvasEtag,
       patchDocument,
       failureMessage: '同步画板分组坐标失败',
     });
     if (!layoutOutcome.ok) return layoutOutcome;
     for (const op of pendingOriginOps) {
-      if (op.kind === 'set') setSessionOriginParent(op.groupId, op.sceneId, op.pageId);
-      else deleteSessionOriginParent(op.groupId, op.sceneId);
+      deleteSessionOriginParent(op.groupId, op.sceneId);
     }
     return {
       ok: true,
@@ -627,6 +629,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
         kind: 'reparentScenes',
         beforeItems,
         afterItems,
+        ...(originGroupUpdates.length ? { originGroupUpdates } : {}),
         layout: layoutOutcome.layoutDiff,
         order,
       },
@@ -734,12 +737,34 @@ export function planSectionRestore(entry, data, redo = false) {
         return { ok: false, reason: 'stale' };
       }
     }
+    const groupsById = new Map(groups.map(item => [item?.id, item]));
+    const extraCanvasBodies = [];
+    for (const update of entry.originGroupUpdates ?? []) {
+      const currentGroup = groupsById.get(update.id);
+      const expectedOrigin = redo ? update.before : update.after;
+      if (!currentGroup || !same(currentGroup[ORIGIN_PARENTS_FIELD] ?? null, expectedOrigin)) {
+        return { ok: false, reason: 'stale' };
+      }
+      extraCanvasBodies.push({
+        body: {
+          op: 'updateGroup',
+          id: update.id,
+          changes: { [ORIGIN_PARENTS_FIELD]: redo ? update.after : update.before },
+        },
+        rollbackBody: {
+          op: 'updateGroup',
+          id: update.id,
+          changes: { [ORIGIN_PARENTS_FIELD]: redo ? update.before : update.after },
+        },
+      });
+    }
     const redoBody = { op: 'reparentScenes', items: entry.afterItems };
     const undoBody = { op: 'reparentScenes', items: entry.beforeItems };
     return {
       ok: true,
       canvasBody: redo ? redoBody : undoBody,
       rollbackCanvasBody: redo ? undoBody : redoBody,
+      ...(extraCanvasBodies.length ? { extraCanvasBodies } : {}),
       layoutNodes,
     };
   }

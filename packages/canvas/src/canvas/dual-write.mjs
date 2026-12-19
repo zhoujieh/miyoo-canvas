@@ -16,12 +16,12 @@ export async function resolveLatestEtag({
     const fetched = await patchDocument.fetchLatestEtag(name).catch(() => null);
     if (fetched) return fetched;
   }
-  const fromGetter = typeof getEtag === 'function' ? getEtag() : null;
-  if (fromGetter) return fromGetter;
   if (typeof patchDocument?.getLatestEtag === 'function') {
     const cached = patchDocument.getLatestEtag(name);
     if (cached) return cached;
   }
+  const fromGetter = typeof getEtag === 'function' ? getEtag() : null;
+  if (fromGetter) return fromGetter;
   if (!preferFetch && typeof patchDocument?.fetchLatestEtag === 'function') {
     const fetched = await patchDocument.fetchLatestEtag(name).catch(() => null);
     if (fetched) return fetched;
@@ -141,7 +141,99 @@ export async function rollbackCanvasPatch({
 }
 
 /**
- * 执行两步写盘的第 2 步 layout 写入；若 409 重试后仍失败或断网，自动回滚第 1 步 canvas 并返回明确错误提示。
+ * 按顺序回滚多步 canvas 改动（用于 reparentScenes + x-origin-parents 等组合写盘），
+ * 每步串联最新 etag 并返回是否全部回滚成功。
+ */
+export async function rollbackCanvasSequence({
+  rollbackBodies = [],
+  initialCanvasEtag = null,
+  getCanvasEtag = null,
+  patchDocument,
+  maxRetries = DEFAULT_MAX_ROLLBACK_RETRIES,
+}) {
+  const steps = (rollbackBodies ?? []).filter(Boolean);
+  if (!steps.length) return { ok: false, skipped: true };
+  let etag = initialCanvasEtag;
+  let allOk = true;
+  let lastResult = null;
+  for (const rollbackBody of steps) {
+    const outcome = await rollbackCanvasPatch({
+      rollbackBody,
+      initialCanvasEtag: etag,
+      getCanvasEtag,
+      patchDocument,
+      maxRetries,
+    });
+    if (!outcome.ok) allOk = false;
+    if (outcome.result?.etag) etag = outcome.result.etag;
+    lastResult = outcome.result ?? lastResult;
+  }
+  return { ok: allOk, result: lastResult };
+}
+
+/**
+ * 顺序执行附加 canvas 写盘步骤（如 reparentScenes 后同步更新 x-origin-parents）；
+ * 任一步失败时按逆序回滚已生效的 canvas 步骤。
+ */
+export async function runExtraCanvasSteps({
+  steps = [],
+  initialCanvasEtag = null,
+  fallbackCanvasEtag = null,
+  appliedRollbacks = [],
+  patchDocument,
+  networkErrorPrefix = '无法更新分组原归属',
+  rollbackTargetLabel = '改动',
+}) {
+  let canvasEtag = initialCanvasEtag;
+  const rollbacks = [...appliedRollbacks];
+  for (const step of steps) {
+    let extraResult;
+    try {
+      extraResult = await patchDocument('canvas', step.body, canvasEtag ?? fallbackCanvasEtag, { deferRefresh: true });
+    } catch {
+      const rb = rollbacks.length
+        ? await rollbackCanvasSequence({ rollbackBodies: [...rollbacks].reverse(), initialCanvasEtag: canvasEtag, patchDocument })
+        : { ok: false };
+      return {
+        ok: false,
+        reason: 'network',
+        rolledBack: Boolean(rb.ok),
+        partial: !rb.ok,
+        canvasEtag,
+        rollbacks,
+        result: {
+          ok: false,
+          diagnostics: [{
+            level: 'error',
+            message: rb.ok
+              ? `${networkErrorPrefix}，已自动回滚${rollbackTargetLabel}，请重试。`
+              : `${networkErrorPrefix}，且自动回滚失败，请刷新画布核对状态。`,
+          }],
+        },
+      };
+    }
+    if (!extraResult?.ok) {
+      const rb = rollbacks.length
+        ? await rollbackCanvasSequence({ rollbackBodies: [...rollbacks].reverse(), initialCanvasEtag: extraResult?.etag ?? canvasEtag, patchDocument })
+        : { ok: false };
+      return {
+        ok: false,
+        reason: 'write',
+        rolledBack: Boolean(rb.ok),
+        partial: !rb.ok,
+        canvasEtag: extraResult?.etag ?? canvasEtag,
+        rollbacks,
+        result: extraResult,
+      };
+    }
+    canvasEtag = extraResult.etag ?? canvasEtag;
+    if (step.rollbackBody) rollbacks.push(step.rollbackBody);
+  }
+  return { ok: true, canvasEtag, rollbacks };
+}
+
+/**
+ * 执行两步写盘的第 2 步 layout 写入；若 409 重试后仍失败或断网，自动回滚第 1 步（或多步）canvas 并返回明确错误提示。
  */
 export async function commitLayoutOrRollback({
   afterPatch,
@@ -149,6 +241,7 @@ export async function commitLayoutOrRollback({
   initialLayoutEtag = null,
   getLayoutEtag = null,
   rollbackBody = null,
+  rollbackBodies = null,
   canvasEtag = null,
   getCanvasEtag = null,
   patchDocument,
@@ -169,12 +262,19 @@ export async function commitLayoutOrRollback({
     return { ok: true, layoutDiff: layoutOutcome.layoutDiff, layoutResult: layoutOutcome.result };
   }
 
-  const rollbackOutcome = await rollbackCanvasPatch({
-    rollbackBody,
-    initialCanvasEtag: canvasEtag,
-    getCanvasEtag,
-    patchDocument,
-  });
+  const rollbackOutcome = Array.isArray(rollbackBodies) && rollbackBodies.length > 0
+    ? await rollbackCanvasSequence({
+        rollbackBodies,
+        initialCanvasEtag: canvasEtag,
+        getCanvasEtag,
+        patchDocument,
+      })
+    : await rollbackCanvasPatch({
+        rollbackBody,
+        initialCanvasEtag: canvasEtag,
+        getCanvasEtag,
+        patchDocument,
+      });
 
   const baseReason = layoutOutcome.result?.status === 409
     ? `${failureMessage}（布局文件版本冲突）`

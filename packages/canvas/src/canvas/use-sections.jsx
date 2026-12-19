@@ -340,6 +340,7 @@ export function useSections({
       activeSceneId: current.scene?.id ?? null,
       source,
       worldRect,
+      frame: explicitFrame,
       blockedCount,
       existingSections,
     });

@@ -29,6 +29,7 @@ const initialCanvas = {
   title: '未固化场景分组验收',
   groups: [
     { id: 'g-unplaced', title: '未固化场景', kind: 'flow' },
+    { id: 'g-unplaced-after', title: '未固化后方场景', kind: 'flow' },
     { id: 'g-after', title: '后方已落盘场景', kind: 'flow' },
     { id: 'g-page-scene', title: '页面归属场景', kind: 'flow' },
   ],
@@ -43,6 +44,19 @@ const initialCanvas = {
       source: { kind: 'image', src: 'assets/screen.svg' },
       device: { w: 320, h: 480 },
     })),
+    {
+      id: 'b-unplaced-after',
+      parent: 'g-unplaced-after',
+      title: '未落盘后方板',
+      source: { kind: 'image', src: 'assets/screen.svg' },
+      device: { w: 320, h: 480 },
+    },
+    {
+      id: 'top-free',
+      title: '顶层未分组板',
+      source: { kind: 'image', src: 'assets/screen.svg' },
+      device: { w: 320, h: 480 },
+    },
     {
       id: 'b-after',
       parent: 'g-after',
@@ -71,9 +85,9 @@ const initialCanvas = {
 const initialLayout = {
   schema: 'miyoo/0',
   nodes: {
-    'g-after': { x: 0, y: 1200 },
+    'g-after': { x: 0, y: 2000 },
     'b-after': { x: 0, y: 0 },
-    'g-page-scene': { x: 0, y: 2000 },
+    'g-page-scene': { x: 0, y: 2800 },
     'p-sub': { x: 0, y: 0 },
     'b-page-1': { x: 0, y: 0 },
     'b-page-free': { x: 520, y: 0 },
@@ -161,6 +175,46 @@ try {
     const errors = [];
     b.on('Runtime.exceptionThrown', params => errors.push(params.exceptionDetails.exception?.description || 'exception'));
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    const shiftClick = async selector => {
+      const [x, y] = await b.point(selector);
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, modifiers: shift });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers: shift });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, modifiers: shift });
+    };
+
+    // 0. P1-1：初始多顶层未落盘场景 + :ungrouped 画板，在总览下对 g-unplaced 成组 -> 同步固化后方未落盘场景与未分组画板且 0px 位移，⌘Z 完全还原
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=.' });
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.wait(plane + '[data-board-move-enabled="true"]');
+    const overviewCheckIds = [...unplacedIds, 'b-unplaced-after', 'top-free'];
+    for (const id of overviewCheckIds) await b.wait(boardTitle(id));
+    await waitRafs(b, 5);
+    const overviewBaseRects = await readBoardRects(b, overviewCheckIds);
+    await b.click(boardTitle('u1'));
+    await b.wait('[data-board="u1"][data-board-selected="true"]');
+    await shiftClick(boardTitle('u2'));
+    await b.wait('[data-board="u2"][data-board-selected="true"]');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('g', mod | shift);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 1, 'P1-1 总览初始成组');
+    await waitRafs(b, 4);
+    const frozenAfterOverviewAdd = await readJson(layoutFile);
+    assert.ok(frozenAfterOverviewAdd.nodes['g-unplaced'], 'P1-1 应固化父场景 g-unplaced');
+    assert.ok(frozenAfterOverviewAdd.nodes['g-unplaced-after'], 'P1-1 应同步固化未落盘顶层兄弟场景 g-unplaced-after');
+    assert.ok(frozenAfterOverviewAdd.nodes['top-free'], 'P1-1 应同步固化未落盘 :ungrouped 画板 top-free');
+    assertBoardsUnmoved(await readBoardRects(b, overviewCheckIds), overviewBaseRects, overviewCheckIds, 'P1-1 初始成组后');
+    await b.wait('button[aria-label="撤销属性修改"]:not(:disabled):not([aria-disabled="true"])');
+    await b.evaluate(() => document.querySelector('.canvas-plane')?.focus());
+    await b.key('z', mod);
+    await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 0, 'P1-1 Cmd+Z 撤销初始成组');
+    await waitRafs(b, 4);
+    const layoutAfterOverviewUndo = await readJson(layoutFile);
+    assert.equal(layoutAfterOverviewUndo.nodes['g-unplaced'], undefined, 'P1-1 撤销后 g-unplaced 应回到未落盘');
+    assert.equal(layoutAfterOverviewUndo.nodes['g-unplaced-after'], undefined, 'P1-1 撤销后 g-unplaced-after 应回到未落盘');
+    assert.equal(layoutAfterOverviewUndo.nodes['top-free'], undefined, 'P1-1 撤销后 top-free 应回到未落盘');
+    assertBoardsUnmoved(await readBoardRects(b, overviewCheckIds), overviewBaseRects, overviewCheckIds, 'P1-1 撤销后');
+
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=g-unplaced' });
     await b.wait(plane + '[data-mode="preview"]');
     await b.wait(plane + '[data-board-move-enabled="true"]');
@@ -325,12 +379,6 @@ try {
     await waitRafs(b, 4);
 
     // 总览下选中 u1 与 u2 按 ⌘⇧G -> 继承 parent: 'g-unplaced'
-    const shiftClick = async selector => {
-      const [x, y] = await b.point(selector);
-      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, modifiers: shift });
-      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers: shift });
-      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, modifiers: shift });
-    };
     await b.click(boardTitle('u1'));
     await b.wait('[data-board="u1"][data-board-selected="true"]');
     await shiftClick(boardTitle('u2'));
@@ -352,11 +400,53 @@ try {
     assert.match(await b.text('[data-testid="section-notice"]'), /暂不支持嵌套分组/, '应提示暂不支持嵌套分组');
     assert.equal((await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length, 1, '不应生成重叠嵌套分组');
 
-    // 手绘同时碰到已有分组内的 u2 与自由画板 u3 -> 仅归入 u3，不抢走 u2
-    const mixedCoords = await b.evaluate(() => {
+    // P1-2a：混合碰板时 u3 距 u2 仅 160px（< 200px），仅包裹 u3 的新框仍会与 overviewSec 重叠 -> 拦截且不建重叠框
+    const tightMixedCoords = await b.evaluate(() => {
       const u2 = document.querySelector('[data-board="u2"] .board-surface').getBoundingClientRect();
       const u3 = document.querySelector('[data-board="u3"] .board-surface').getBoundingClientRect();
       return { x1: u2.right - 16, y1: u2.top + 8, x2: u3.left + 16, y2: u3.top + 40 };
+    });
+    await drawSection(b, tightMixedCoords.x1, tightMixedCoords.y1, tightMixedCoords.x2, tightMixedCoords.y2);
+    await waitFor(
+      () => b.evaluate(() => (document.querySelector('[data-testid="section-notice"]')?.textContent ?? '').includes('暂不支持嵌套或重叠分组')),
+      'P1-2a 混合碰板但新框仍与已有分组重叠时应拦截提示',
+    );
+    assert.equal((await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length, 1, 'P1-2a 不得静默生成重叠分组框');
+
+    // P1-2b：切回 g-unplaced 将 u3 下移到与 overviewSec 留足间距，再手绘同时碰到 u2（已有分组内）与自由画板 u3 -> 仅归入 u3 且两分组严格不重叠
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=g-unplaced' });
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.wait(boardTitle('u2'));
+    await b.wait(boardTitle('u3'));
+    await b.wait(`[data-section="${overviewSec.id}"]`);
+    await waitRafs(b, 4);
+    const u3Before = (await readJson(layoutFile)).nodes.u3;
+    // 通过画布 API 将 u3 下移至 overviewSec 底边下方（留足顶部标题带 144px + 额外间距，保证仅包裹 u3 的新框不与 overviewSec 重叠）
+    const curLayout = await readJson(layoutFile);
+    const overviewSecNode = curLayout.nodes[overviewSec.id];
+    const u3TargetY = overviewSecNode.y + overviewSecNode.h + 180;
+    const moveRes = await b.evaluate(async ({ slug, origin, node }) => {
+      const stateRes = await fetch(`${origin}/${slug}/api/canvas`);
+      const state = await stateRes.json();
+      const res = await fetch(`${origin}/${slug}/api/layout`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', 'If-Match': `"${state.etags.layout}"` },
+        body: JSON.stringify({ nodes: { u3: node } }),
+      });
+      return res.status;
+    }, { slug: app.slug, origin: app.origin, node: { x: u3Before.x - 480, y: u3TargetY } });
+    assert.equal(moveRes, 200, '准备混合碰板测试位置');
+    await b.call('Page.reload', { ignoreCache: true });
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.wait(boardTitle('u2'));
+    await b.wait(boardTitle('u3'));
+    await b.wait(`[data-section="${overviewSec.id}"]`);
+    await waitRafs(b, 5);
+
+    const mixedCoords = await b.evaluate(() => {
+      const u2 = document.querySelector('[data-board="u2"] .board-surface').getBoundingClientRect();
+      const u3 = document.querySelector('[data-board="u3"] .board-surface').getBoundingClientRect();
+      return { x1: u2.right - 12, y1: u2.bottom - 16, x2: u3.right - 64, y2: u3.top + 20 };
     });
     await drawSection(b, mixedCoords.x1, mixedCoords.y1, mixedCoords.x2, mixedCoords.y2);
     await waitFor(async () => (await readJson(canvasFile)).groups.filter(g => g.kind === 'section').length === 2, '混合手绘仅对自由画板建组');
@@ -369,6 +459,20 @@ try {
     assert.equal(mixedCanvas.scenes.find(s => s.id === 'u2')?.parent, overviewSec.id, '已有分组内 u2 不得被静默抢走');
     assert.equal(mixedCanvas.scenes.find(s => s.id === 'u3')?.parent, secondSec.id, '自由画板 u3 应归入新分组');
     assert.equal(secondSec.parent, 'g-unplaced', '新分组同样应继承 g-unplaced');
+
+    // 显式断言新建 secondSec 与 overviewSec 外框严格不重叠
+    const mixedLayout = await readJson(layoutFile);
+    const secRectA = mixedLayout.nodes[overviewSec.id];
+    const secRectB = mixedLayout.nodes[secondSec.id];
+    const strictlyOverlaps = secRectA.x < secRectB.x + secRectB.w
+      && secRectA.x + secRectA.w > secRectB.x
+      && secRectA.y < secRectB.y + secRectB.h
+      && secRectA.y + secRectA.h > secRectB.y;
+    assert.equal(
+      strictlyOverlaps,
+      false,
+      `secondSec 与 overviewSec 必须严格不重叠: overviewSec=${JSON.stringify(secRectA)}, secondSec=${JSON.stringify(secRectB)}`,
+    );
 
     // 切回 g-unplaced 确认 u1/u2/u3 全部仍在原场景
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/?scene=g-unplaced' });

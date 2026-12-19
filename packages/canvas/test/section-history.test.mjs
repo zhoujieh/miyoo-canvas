@@ -16,6 +16,8 @@ import { executePropertyCommit, executePropertyRestore } from '../src/canvas/pro
 import { createSceneModel } from '../src/workspace/scene-model.mjs';
 import { createDeferredRefreshController } from '../src/canvas/deferred-refresh.mjs';
 import { applyGroupOp, GROUP_OPS } from '../../server/src/edits-groups.mjs';
+import { resolveLatestEtag } from '../src/canvas/dual-write.mjs';
+import { validate } from '../../schema/src/index.mjs';
 
 function createHarness(initialCanvas, initialLayout = { schema: 'miyoo/0', nodes: {} }) {
   let etagSeq = 1;
@@ -838,7 +840,7 @@ test('解散分组回到原归属（✅6 / R13）：挂在 page 下的画板成�
     order: 200,
   });
   assert.equal(addRes.ok, true);
-  assert.deepEqual(harness.state.data.canvas.groups.find(g => g.id === 'sec-p')[ORIGIN_PARENTS_FIELD], { p2: 'page-1' });
+  assert.deepEqual(harness.state.data.canvas.groups.find(g => g.id === 'sec-p')[ORIGIN_PARENTS_FIELD], [{ id: 'p2', parent: 'page-1' }]);
   assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'p2').parent, 'sec-p');
   assert.deepEqual(worldOf('p2'), p2Before);
 
@@ -1057,4 +1059,375 @@ test('两步写盘失败兜底（✅7）：layout 409 自动拉取最新 etag �
     assert.equal(redoFailed.rolledBack, true);
     assert.deepEqual(harness.state.data.canvas, canvasBeforeRedo, '撤销/重做第二步 layout 断网时必须回滚第一步 canvas');
   }
+});
+
+test('P0-1 回归：页面下 auth / reset-password / user-session 画板成组写入对象数组 x-origin-parents，通过真实 validate 零错误', async () => {
+  clearSessionOriginParents();
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 300, h: 400 } },
+      groups: [{ id: 'sc-auth', title: '登录流程', kind: 'flow' }],
+      pages: [{ id: 'page-login', title: '登录页', parent: 'sc-auth' }],
+      scenes: [
+        { id: 'auth', parent: 'page-login', source: { kind: 'placeholder' } },
+        { id: 'reset-password', parent: 'page-login', source: { kind: 'placeholder' } },
+        { id: 'user-session', parent: 'page-login', source: { kind: 'placeholder' } },
+      ],
+    },
+    { schema: 'miyoo/0', nodes: {} },
+  );
+
+  const addRes = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sec-cred', title: '凭据相关', kind: 'section', nav: false, parent: 'sc-auth' },
+    frame: { x: -100, y: -144, w: 1400, h: 644 },
+    sceneIds: ['auth', 'reset-password', 'user-session'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 400,
+  });
+  assert.equal(addRes.ok, true);
+  const savedGroup = harness.state.data.canvas.groups.find(g => g.id === 'sec-cred');
+  assert.ok(Array.isArray(savedGroup[ORIGIN_PARENTS_FIELD]), 'x-origin-parents 必须写为固定属性名的对象数组');
+  assert.deepEqual(savedGroup[ORIGIN_PARENTS_FIELD], [
+    { id: 'auth', parent: 'page-login' },
+    { id: 'reset-password', parent: 'page-login' },
+    { id: 'user-session', parent: 'page-login' },
+  ]);
+
+  const diagnostics = await validate({ canvas: harness.state.data.canvas });
+  const errors = diagnostics.filter(item => item.level === 'error');
+  assert.deepEqual(errors, [], `不应触发 CREDENTIAL_IN_REPO 或任何校验错误: ${JSON.stringify(errors)}`);
+});
+
+test('P1-1 回归：场景内建/删/解散分组触达顶层容器时，同步固化其余未落盘顶层场景与未分组画板且 ⌘Z 完全还原', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 300, h: 400 } },
+      groups: [
+        { id: 'sc-first', title: '未落盘场景 A', kind: 'flow' },
+        { id: 'sc-second', title: '未落盘场景 B', kind: 'flow' },
+      ],
+      scenes: [
+        { id: 'a1', parent: 'sc-first', source: { kind: 'placeholder' } },
+        { id: 'a2', parent: 'sc-first', source: { kind: 'placeholder' } },
+        { id: 'b1', parent: 'sc-second', source: { kind: 'placeholder' } },
+        { id: 'top-free', source: { kind: 'placeholder' } },
+      ],
+    },
+    { schema: 'miyoo/0', nodes: {} },
+  );
+
+  const snapshotWorld = () => {
+    const m = createSceneModel(harness.state.data.canvas, harness.state.data.layout, {});
+    return Object.fromEntries([...m.boards.entries()].map(([id, b]) => [id, { x: b.x, y: b.y }]));
+  };
+  const beforeWorld = snapshotWorld();
+
+  const addRes = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sec-a', title: 'A 内分组', kind: 'section', nav: false, parent: 'sc-first' },
+    frame: { x: beforeWorld.a1.x - 100, y: beforeWorld.a1.y - 144, w: 500, h: 644 },
+    sceneIds: ['a1'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 500,
+  });
+  assert.equal(addRes.ok, true);
+  assert.ok(harness.state.data.layout.nodes['sc-first'], '应固化当前父场景 sc-first');
+  assert.ok(harness.state.data.layout.nodes['sc-second'], '应同步固化未落盘顶层兄弟场景 sc-second');
+  assert.deepEqual(harness.state.data.layout.nodes['top-free'], beforeWorld['top-free'], '应同步固化未落盘 :ungrouped 画板');
+  assert.equal(addRes.entry.layout.before['sc-second'], null);
+  assert.equal(addRes.entry.layout.before['top-free'], null);
+  assert.deepEqual(snapshotWorld(), beforeWorld, '成组后所有画板世界坐标必须 0px 位移');
+
+  // ⌘Z 撤销：所有固化条目精确还原为未落盘（undefined），0px 位移
+  const undoRes = await executePropertyRestore({
+    entry: addRes.entry,
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    redo: false,
+  });
+  assert.equal(undoRes.ok, true);
+  assert.equal(harness.state.data.layout.nodes['sc-first'], undefined);
+  assert.equal(harness.state.data.layout.nodes['sc-second'], undefined);
+  assert.equal(harness.state.data.layout.nodes['top-free'], undefined);
+  assert.deepEqual(snapshotWorld(), beforeWorld, '撤销后世界坐标必须 0px 位移');
+
+  // 再次成组后，模拟 sc-second 与 top-free 仍未落盘时解散/删除分组，同样必须固化两者
+  const redoRes = await executePropertyRestore({
+    entry: addRes.entry,
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    redo: true,
+  });
+  assert.equal(redoRes.ok, true);
+  delete harness.state.data.layout.nodes['sc-second'];
+  delete harness.state.data.layout.nodes['top-free'];
+  const beforeDissolveWorld = snapshotWorld();
+
+  const dissolveRes = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-a',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 501,
+  });
+  assert.equal(dissolveRes.ok, true);
+  assert.ok(harness.state.data.layout.nodes['sc-second'], '解散分组应同步固化未落盘顶层兄弟场景');
+  assert.deepEqual(harness.state.data.layout.nodes['top-free'], beforeDissolveWorld['top-free'], '解散分组应同步固化未落盘 :ungrouped 画板');
+  assert.deepEqual(snapshotWorld(), beforeDissolveWorld, '解散后所有画板 0px 位移');
+});
+
+test('P1-3 回归：reparentScenes 持久化维护 x-origin-parents（拖出再拖回不回窜、拖入刷新仍回原页面、解散撤销再解散仍回原页面、写盘失败完整回滚）', async () => {
+  clearSessionOriginParents();
+  const baseCanvas = {
+    schema: 'miyoo/0',
+    defaults: { device: { w: 300, h: 400 } },
+    groups: [
+      { id: 'sc-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-1', title: '分组 1', kind: 'section', nav: false, parent: 'sc-main' },
+    ],
+    pages: [{ id: 'page-1', title: '子页面', parent: 'sc-main' }],
+    scenes: [
+      { id: 'p1', parent: 'page-1', source: { kind: 'placeholder' } },
+      { id: 'p2', parent: 'page-1', source: { kind: 'placeholder' } },
+    ],
+  };
+  const baseLayout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'sc-main': { x: 0, y: 0 },
+      'sec-1': { x: 0, y: 0, w: 600, h: 700 },
+      'page-1': { x: 900, y: 0 },
+      p1: { x: 0, y: 0 },
+      p2: { x: 460, y: 0 },
+    },
+  };
+
+  // (a) 从 page-1 拖入已有 sec-1 -> 模拟刷新（清空内存）-> 解散 -> 仍回 page-1
+  {
+    const harness = createHarness(baseCanvas, baseLayout);
+    const dragIn = await executeReparentScenes({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      moves: [{ id: 'p1', parent: 'sec-1', world: { x: 100, y: 144 } }],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 600,
+    });
+    assert.equal(dragIn.ok, true);
+    assert.deepEqual(
+      harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD],
+      [{ id: 'p1', parent: 'page-1' }],
+      '拖入已有分组应持久化 x-origin-parents 数组',
+    );
+    clearSessionOriginParents();
+
+    // 解散 -> 撤销 -> 清空内存模拟刷新 -> 再解散，仍必须回到 page-1
+    const dissolve1 = await executeDissolveGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      id: 'sec-1',
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 601,
+    });
+    assert.equal(dissolve1.ok, true);
+    assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'p1').parent, 'page-1');
+
+    const undoDissolve = await executePropertyRestore({
+      entry: dissolve1.entry,
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      redo: false,
+    });
+    assert.equal(undoDissolve.ok, true);
+    assert.deepEqual(
+      harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD],
+      [{ id: 'p1', parent: 'page-1' }],
+      '撤销解散应完整保留持久化 x-origin-parents',
+    );
+    clearSessionOriginParents();
+
+    const dissolve2 = await executeDissolveGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      id: 'sec-1',
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 602,
+    });
+    assert.equal(dissolve2.ok, true);
+    assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'p1').parent, 'page-1', '二次解散仍应回到原页面');
+  }
+
+  // (b) 拖出 sec-1 成为场景自由画板 -> 持久化清理 x-origin-parents -> 再拖回 sec-1 -> 解散回到 sc-main 不回窜
+  {
+    const harness = createHarness(baseCanvas, baseLayout);
+    const dragIn = await executeReparentScenes({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      moves: [{ id: 'p1', parent: 'sec-1', world: { x: 100, y: 144 } }],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 610,
+    });
+    assert.equal(dragIn.ok, true);
+
+    const dragOut = await executeReparentScenes({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      moves: [{ id: 'p1', parent: 'sc-main', world: { x: 1800, y: 0 } }],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 611,
+    });
+    assert.equal(dragOut.ok, true);
+    assert.equal(
+      harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD],
+      undefined,
+      '拖出分组应持久化清理该画板的 x-origin-parents 条目',
+    );
+
+    // 撤销拖出 -> 还原 x-origin-parents；重做拖出 -> 再次清理
+    const undoOut = await executePropertyRestore({
+      entry: dragOut.entry,
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      redo: false,
+    });
+    assert.equal(undoOut.ok, true);
+    assert.deepEqual(
+      harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD],
+      [{ id: 'p1', parent: 'page-1' }],
+    );
+    const redoOut = await executePropertyRestore({
+      entry: dragOut.entry,
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      redo: true,
+    });
+    assert.equal(redoOut.ok, true);
+    assert.equal(harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD], undefined);
+
+    // 再拖回 sec-1（此时来源是 sc-main 而非 page-1），解散应回到 sc-main
+    const dragBack = await executeReparentScenes({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      moves: [{ id: 'p1', parent: 'sec-1', world: { x: 100, y: 144 } }],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 612,
+    });
+    assert.equal(dragBack.ok, true);
+    assert.equal(harness.state.data.canvas.groups.find(g => g.id === 'sec-1')[ORIGIN_PARENTS_FIELD], undefined);
+
+    const dissolve = await executeDissolveGroup({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      id: 'sec-1',
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 613,
+    });
+    assert.equal(dissolve.ok, true);
+    assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'p1').parent, 'sc-main', '不得因脏归属误回窜 page-1');
+  }
+
+  // (c) 第 2 步 layout 写盘失败时，完整回滚 reparentScenes 与 x-origin-parents
+  {
+    const harness = createHarness(baseCanvas, baseLayout);
+    const snapshotCanvas = structuredClone(harness.state.data.canvas);
+    const brokenLayoutPatch = async (name, body, etag) => {
+      if (name === 'layout') throw new Error('network down');
+      return harness.patchDocument(name, body, etag);
+    };
+    const failed = await executeReparentScenes({
+      data: harness.state.data,
+      patchDocument: brokenLayoutPatch,
+      moves: [{ id: 'p1', parent: 'sec-1', world: { x: 100, y: 144 } }],
+      getLayoutEtag: () => harness.state.data.etags.layout,
+      order: 620,
+    });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.rolledBack, true);
+    assert.deepEqual(harness.state.data.canvas, snapshotCanvas, 'layout 失败应同时回滚 parent 与 x-origin-parents');
+  }
+});
+
+test('P2-1 回归：afterNodes[id] 保留原有 w / h，避免紧接 ⌘Z 误判 stale', async () => {
+  const harness = createHarness(
+    {
+      schema: 'miyoo/0',
+      defaults: { device: { w: 300, h: 400 } },
+      groups: [{ id: 'sc-main', title: '主场景', kind: 'flow' }],
+      scenes: [
+        { id: 'b1', parent: 'sc-main', source: { kind: 'placeholder' } },
+      ],
+    },
+    {
+      schema: 'miyoo/0',
+      nodes: {
+        'sc-main': { x: 0, y: 0 },
+        b1: { x: 200, y: 200, w: 360, h: 640 },
+      },
+    },
+  );
+
+  const addRes = await executeAddGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    group: { id: 'sec-sized', title: '带尺寸画板', kind: 'section', nav: false, parent: 'sc-main' },
+    frame: { x: 100, y: 56, w: 560, h: 884 },
+    sceneIds: ['b1'],
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 700,
+  });
+  assert.equal(addRes.ok, true);
+  assert.deepEqual(addRes.entry.layout.after.b1, { x: 100, y: 144, w: 360, h: 640 });
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 100, y: 144, w: 360, h: 640 });
+
+  const undoAdd = await executePropertyRestore({
+    entry: addRes.entry,
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    redo: false,
+  });
+  assert.equal(undoAdd.ok, true, '紧接 ⌘Z 不得因缺少 w/h 误判 stale');
+  assert.deepEqual(harness.state.data.layout.nodes.b1, { x: 200, y: 200, w: 360, h: 640 });
+
+  // 解散路径同样保留 w/h
+  await executePropertyRestore({
+    entry: addRes.entry,
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    redo: true,
+  });
+  const dissolveRes = await executeDissolveGroup({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    id: 'sec-sized',
+    getLayoutEtag: () => harness.state.data.etags.layout,
+    order: 701,
+  });
+  assert.equal(dissolveRes.ok, true);
+  assert.deepEqual(dissolveRes.entry.layout.after.b1, { x: 200, y: 200, w: 360, h: 640 });
+  const undoDissolve = await executePropertyRestore({
+    entry: dissolveRes.entry,
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    redo: false,
+  });
+  assert.equal(undoDissolve.ok, true, '解散后紧接 ⌘Z 不得误判 stale');
+});
+
+test('P2-2 回归：resolveLatestEtag 优先取 patchDocument.getLatestEtag(name)，避免 deferredRefresh 窗口内多余 409', async () => {
+  const patchDocument = {
+    getLatestEtag: name => (name === 'layout' ? 'l-fresh-ref' : null),
+    fetchLatestEtag: async () => 'l-network-fetch',
+  };
+  const resolved = await resolveLatestEtag({
+    getEtag: () => 'l-stale-render-ref',
+    patchDocument,
+    name: 'layout',
+    fallback: 'l-fallback',
+    preferFetch: false,
+  });
+  assert.equal(resolved, 'l-fresh-ref');
 });

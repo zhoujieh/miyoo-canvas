@@ -516,10 +516,19 @@ export function classifySectionDrawCapture(boards, sectionRect, { model = null, 
 export function resolveDrawnSectionFrame(
   worldRect,
   capturedBoards = [],
-  { minW = SECTION_MIN_WIDTH, minH = SECTION_MIN_HEIGHT } = {},
+  { minW = SECTION_MIN_WIDTH, minH = SECTION_MIN_HEIGHT, contentOnly = false } = {},
 ) {
   if (!worldRect || !finite(worldRect.x) || !finite(worldRect.y) || !finite(worldRect.w) || !finite(worldRect.h)) {
     return null;
+  }
+  const content = sectionContentBounds(capturedBoards);
+  if (contentOnly && content) {
+    return {
+      x: Math.round(content.x),
+      y: Math.round(content.y),
+      w: Math.round(content.w),
+      h: Math.round(content.h),
+    };
   }
   const baseFrame = {
     x: Math.round(worldRect.x),
@@ -527,7 +536,6 @@ export function resolveDrawnSectionFrame(
     w: Math.max(minW, Math.round(worldRect.w)),
     h: Math.max(minH, Math.round(worldRect.h)),
   };
-  const content = sectionContentBounds(capturedBoards);
   if (!content) return baseFrame;
   const merged = unionRects(baseFrame, content);
   return {
@@ -541,6 +549,8 @@ export function resolveDrawnSectionFrame(
 /**
  * 手绘 Section 预览与松手落盘统一规划纯函数：
  * 同步返回最终落盘框 `frame`、将被归入的 `captured` 画板以及已在其他分组内的 `blocked` 画板。
+ * - 小空框（`< minW×minH`）先套最小尺寸保底并对最终框复查碰板，确保预览与松手 100% 一致；
+ * - 混合碰板（同时碰到已有分组内画板与自由画板）时仅包裹自由画板，不并入伸入已有分组的原始 `worldRect`。
  */
 export function planSectionDrawPreview({
   boards = [],
@@ -550,8 +560,23 @@ export function planSectionDrawPreview({
   minW = SECTION_MIN_WIDTH,
   minH = SECTION_MIN_HEIGHT,
 } = {}) {
-  const capture = classifySectionDrawCapture(boards, worldRect, { model, sectionOf });
-  const frame = resolveDrawnSectionFrame(worldRect, capture.eligible, { minW, minH });
+  let capture = classifySectionDrawCapture(boards, worldRect, { model, sectionOf });
+  if (
+    capture.touched.length === 0
+    && worldRect
+    && (worldRect.w < minW || worldRect.h < minH)
+  ) {
+    const minFrame = resolveDrawnSectionFrame(worldRect, [], { minW, minH });
+    if (minFrame) {
+      capture = classifySectionDrawCapture(boards, minFrame, { model, sectionOf });
+    }
+  }
+  const hasMixedBlocked = capture.blocked.length > 0 && capture.eligible.length > 0;
+  const frame = resolveDrawnSectionFrame(worldRect, capture.eligible, {
+    minW,
+    minH,
+    contentOnly: hasMixedBlocked,
+  });
   return {
     frame,
     captured: capture.eligible,

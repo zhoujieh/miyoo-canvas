@@ -1,4 +1,4 @@
-import { resolveGroupParentForBoards } from '@miyoo/schema/layout';
+import { resolveGroupParentForBoards, SECTION_MIN_HEIGHT, SECTION_MIN_WIDTH } from '@miyoo/schema/layout';
 
 export {
   boardsCapturedBySectionRect,
@@ -89,6 +89,7 @@ export function resolveGroupCreationPlan({
   activeSceneId = null,
   source = 'select',
   worldRect = null,
+  frame = null,
   blockedCount = 0,
   existingSections = null,
 } = {}) {
@@ -106,8 +107,16 @@ export function resolveGroupCreationPlan({
     if (!eligibleIds.length && totalBlocked > 0) {
       return { ok: false, reason: 'nested', message: SECTION_NESTED_NOTICE, boardIds: [], parentSceneId: null, warning: null };
     }
-    if (!eligibleIds.length && worldRect && Array.isArray(existingSections) && existingSections.length > 0) {
-      const overlaps = existingSections.some(sec => sec?.frame && rectsOverlapStrictly(worldRect, sec.frame));
+    const checkRect = frame ?? (worldRect
+      ? {
+          x: Math.round(worldRect.x),
+          y: Math.round(worldRect.y),
+          w: Math.max(SECTION_MIN_WIDTH, Math.round(worldRect.w)),
+          h: Math.max(SECTION_MIN_HEIGHT, Math.round(worldRect.h)),
+        }
+      : null);
+    if (checkRect && Array.isArray(existingSections) && existingSections.length > 0) {
+      const overlaps = existingSections.some(sec => sec?.frame && rectsOverlapStrictly(checkRect, sec.frame));
       if (overlaps) {
         return { ok: false, reason: 'overlap', message: SECTION_OVERLAP_NOTICE, boardIds: [], parentSceneId: null, warning: null };
       }
