@@ -171,12 +171,16 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
   assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
+  assert.ok(flowAdapter.indexOf('className="board-surface-wrap"') < flowAdapter.indexOf('className="board-title-actions"'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
   assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
   assert.equal(flowAdapter.includes('board-subtitle'), false);
   assert.equal(flowAdapter.includes('board-detail'), false);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
   assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
   assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*inset:\s*0 auto auto 100%/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(workspaceCss, /\.board-title-actions\s*\{[^}]*zoom:\s*calc\(var\(--board-title-scale,\s*1\)\s*\/\s*var\(--miyoo-camera-zoom,\s*1\)\)/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*block-size:\s*var\(--field-height\)/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*border:\s*0/);
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
