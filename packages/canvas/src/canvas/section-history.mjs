@@ -9,8 +9,16 @@ import {
   sectionContentBounds,
   sectionParentOrigin,
 } from '@miyoo/schema/layout';
+import {
+  clearSessionOriginParents,
+  deleteSessionOriginParent,
+  freezeUnplacedScopeNodes,
+  ORIGIN_PARENTS_FIELD,
+  readOriginParentMap,
+  setSessionOriginParent,
+} from './section-scope-freeze.mjs';
 
-export { mergeSectionAutoExpand };
+export { clearSessionOriginParents, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -103,9 +111,12 @@ export async function executeAddGroup({
   const model = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
   const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
   const sceneById = new Map((beforeCanvas.scenes ?? []).map(item => [item.id, item]));
+  const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
   const beforeSceneParents = [];
+  const originParents = {};
   const afterNodes = {};
   const beforeNodes = {};
+  const scopeParents = new Set([group.parent ?? null]);
 
   const targetFrame = {
     x: Math.round(frame.x),
@@ -126,7 +137,12 @@ export async function executeAddGroup({
     const scene = sceneById.get(id);
     const board = model.boards.get(id);
     if (!scene || !board) continue;
-    beforeSceneParents.push({ id, parent: scene.parent ?? null });
+    const prevParent = scene.parent ?? null;
+    beforeSceneParents.push({ id, parent: prevParent });
+    scopeParents.add(prevParent);
+    if (prevParent && pageIdSet.has(prevParent)) {
+      originParents[id] = prevParent;
+    }
     beforeNodes[id] = nodeRectOf(existingNodes[id]);
     afterNodes[id] = {
       x: Math.round(board.x - targetFrame.x),
@@ -134,13 +150,34 @@ export async function executeAddGroup({
     };
   }
 
+  // 写前按需固化：父场景自身 + 同容器（及来源容器）未固化兄弟
+  freezeUnplacedScopeNodes({
+    model,
+    canvas: beforeCanvas,
+    existingNodes,
+    scopeParents,
+    excludeIds: new Set([group.id, ...uniqueSceneIds]),
+    beforeNodes,
+    afterNodes,
+  });
+
+  const persistedGroup = Object.keys(originParents).length > 0
+    ? {
+        ...group,
+        [ORIGIN_PARENTS_FIELD]: {
+          ...(group?.[ORIGIN_PARENTS_FIELD] && typeof group[ORIGIN_PARENTS_FIELD] === 'object' ? group[ORIGIN_PARENTS_FIELD] : {}),
+          ...originParents,
+        },
+      }
+    : group;
+
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
     let result;
     try {
       result = await patchDocument('canvas', {
         op: 'addGroup',
-        group,
+        group: persistedGroup,
         ...(uniqueSceneIds.length ? { sceneIds: uniqueSceneIds } : {}),
       }, data.etags?.canvas, hasLayoutPatch ? { deferRefresh: true } : undefined);
     } catch {
@@ -158,7 +195,7 @@ export async function executeAddGroup({
       layoutWarning,
       entry: {
         kind: 'addGroup',
-        group: structuredClone(group),
+        group: structuredClone(persistedGroup),
         sceneIds: uniqueSceneIds,
         beforeSceneParents,
         layout: layoutDiff,
@@ -226,6 +263,7 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     .filter(item => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
     .map(item => ({ id: item.id, variantOf: item.variantOf }));
 
+  const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
   const beforeNodes = {};
   const afterNodes = {};
   for (const nodeId of [id, ...pageIds, ...sceneIds]) {
@@ -235,6 +273,16 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
       afterNodes[nodeId] = null;
     }
   }
+  // 写前按需固化：删除分组前固化所属父场景及同容器未固化兄弟（顶层时固化未固化场景与未分组画板）
+  freezeUnplacedScopeNodes({
+    model: beforeModel,
+    canvas: beforeCanvas,
+    existingNodes,
+    scopeParents: new Set([groupItem.parent ?? null]),
+    excludeIds: new Set([id, ...pageIds, ...sceneIds]),
+    beforeNodes,
+    afterNodes,
+  });
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
@@ -292,6 +340,8 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
   const directPages = (beforeCanvas.pages ?? []).filter(item => item?.parent === id);
   const sceneIds = directScenes.map(item => item.id);
   const pageIds = directPages.map(item => item.id);
+  const pagesById = new Map((beforeCanvas.pages ?? []).map(item => [item?.id, item]));
+  const originParentMap = readOriginParentMap(id, groupItem);
 
   const beforeNodes = {};
   const afterNodes = {};
@@ -300,17 +350,52 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     beforeNodes[id] = groupRect;
     afterNodes[id] = null;
   }
-  // 解散后子元素回到 groupItem.parent（父场景或顶层 `:ungrouped`），按父容器原点写入局部坐标保持原世界坐标不变。
+
+  // 解散后子元素优先回到原归属页面（若原页面仍存在），否则回到 groupItem.parent（父场景或顶层 `:ungrouped`），
+  // 均按目标父容器世界原点换算局部坐标以保持原世界坐标严格不变。
   const parentOrigin = sectionParentOrigin(beforeModel, groupItem);
-  for (const childId of [...sceneIds, ...pageIds]) {
-    const world = beforeModel.boards.get(childId) ?? beforeModel.pages?.get(childId);
+  const restoreSceneParents = [];
+  const scopeParents = new Set([groupItem.parent ?? null]);
+
+  for (const scene of directScenes) {
+    const world = beforeModel.boards.get(scene.id);
     if (!world) continue;
-    beforeNodes[childId] = nodeRectOf(existingNodes[childId]);
-    afterNodes[childId] = {
+    const originPageId = originParentMap.get(scene.id);
+    const originPage = originPageId && pagesById.has(originPageId)
+      ? beforeModel.pages?.get(originPageId)
+      : null;
+    let targetOrigin = parentOrigin;
+    if (originPage) {
+      restoreSceneParents.push({ id: scene.id, parent: originPageId });
+      scopeParents.add(originPageId);
+      targetOrigin = { x: originPage.x, y: originPage.y };
+    }
+    beforeNodes[scene.id] = nodeRectOf(existingNodes[scene.id]);
+    afterNodes[scene.id] = {
+      x: Math.round(world.x - targetOrigin.x),
+      y: Math.round(world.y - targetOrigin.y),
+    };
+  }
+  for (const page of directPages) {
+    const world = beforeModel.pages?.get(page.id);
+    if (!world) continue;
+    beforeNodes[page.id] = nodeRectOf(existingNodes[page.id]);
+    afterNodes[page.id] = {
       x: Math.round(world.x - parentOrigin.x),
       y: Math.round(world.y - parentOrigin.y),
     };
   }
+
+  // 写前按需固化：父场景自身 + 同容器（及目标恢复页面）未固化兄弟，防止解散后兄弟重排错乱（R5）
+  freezeUnplacedScopeNodes({
+    model: beforeModel,
+    canvas: beforeCanvas,
+    existingNodes,
+    scopeParents,
+    excludeIds: new Set([id, ...sceneIds, ...pageIds]),
+    beforeNodes,
+    afterNodes,
+  });
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
@@ -318,7 +403,11 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     try {
       result = await patchDocument(
         'canvas',
-        { op: 'dissolveGroup', id },
+        {
+          op: 'dissolveGroup',
+          id,
+          ...(restoreSceneParents.length ? { sceneParents: restoreSceneParents } : {}),
+        },
         data.etags?.canvas,
         hasLayoutPatch ? { deferRefresh: true } : undefined,
       );
@@ -331,6 +420,7 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
     const { layoutDiff, layoutWarning } = await commitLayout(
       afterNodes, beforeNodes, layoutEtag, patchDocument, '分组已解散，但同步画板坐标失败。',
     );
+    clearSessionOriginParents(id);
     return {
       ok: true,
       result,
@@ -340,6 +430,7 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
         group: { index: groupIndex, item: groupItem },
         sceneIds,
         pageIds,
+        ...(restoreSceneParents.length ? { afterSceneParents: restoreSceneParents } : {}),
         layout: layoutDiff,
         order,
       },
@@ -363,6 +454,10 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
   const beforeItems = [];
   const afterItems = [];
   const affectedSections = new Map();
+  const scopeParents = new Set();
+  const groupsById = new Map((beforeCanvas.groups ?? []).map(item => [item?.id, item]));
+  const pageIdSet = new Set((beforeCanvas.pages ?? []).map(item => item?.id).filter(Boolean));
+  const pendingOriginOps = [];
 
   for (const move of moves) {
     const scene = sceneById.get(move.id);
@@ -371,6 +466,26 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const nextParent = move.parent ?? null;
     beforeItems.push({ id: move.id, parent: prevParent });
     afterItems.push({ id: move.id, parent: nextParent });
+    scopeParents.add(prevParent);
+    scopeParents.add(nextParent);
+    const prevGroup = prevParent ? groupsById.get(prevParent) : null;
+    const nextGroup = nextParent ? groupsById.get(nextParent) : null;
+    if (prevGroup?.kind === 'section') scopeParents.add(prevGroup.parent ?? null);
+    if (nextGroup?.kind === 'section') scopeParents.add(nextGroup.parent ?? null);
+
+    // 运行态跟踪从页面移入 Section 或跨 Section 迁移的原页面归属
+    if (nextGroup?.kind === 'section') {
+      if (prevParent && pageIdSet.has(prevParent)) {
+        pendingOriginOps.push({ kind: 'set', groupId: nextParent, sceneId: move.id, pageId: prevParent });
+      } else if (prevGroup?.kind === 'section' && prevParent !== nextParent) {
+        const carried = readOriginParentMap(prevParent, prevGroup).get(move.id);
+        if (carried) pendingOriginOps.push({ kind: 'set', groupId: nextParent, sceneId: move.id, pageId: carried });
+      }
+    }
+    if (prevGroup?.kind === 'section' && prevParent !== nextParent) {
+      pendingOriginOps.push({ kind: 'delete', groupId: prevParent, sceneId: move.id });
+    }
+
     if (nextParent) {
       const list = affectedSections.get(nextParent) ?? [];
       list.push(move);
@@ -434,6 +549,17 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     };
   }
 
+  // 写前按需固化：来源与目标容器（及所属父场景）中尚未落盘的节点
+  freezeUnplacedScopeNodes({
+    model: beforeModel,
+    canvas: beforeCanvas,
+    existingNodes,
+    scopeParents,
+    excludeIds: new Set(Object.keys(afterNodes)),
+    beforeNodes,
+    afterNodes,
+  });
+
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
     let result;
@@ -453,6 +579,10 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const { layoutDiff, layoutWarning } = await commitLayout(
       afterNodes, beforeNodes, layoutEtag, patchDocument, '画板分组已更新，但同步坐标失败。',
     );
+    for (const op of pendingOriginOps) {
+      if (op.kind === 'set') setSessionOriginParent(op.groupId, op.sceneId, op.pageId);
+      else deleteSessionOriginParent(op.groupId, op.sceneId);
+    }
     return {
       ok: true,
       result,
@@ -549,7 +679,15 @@ export function planSectionRestore(entry, data, redo = false) {
     if (!id) return { ok: false, reason: 'missing' };
     if (redo) {
       if (!groupIds.has(id)) return { ok: false, reason: 'stale' };
-      return { ok: true, canvasBody: { op: 'dissolveGroup', id }, layoutNodes };
+      return {
+        ok: true,
+        canvasBody: {
+          op: 'dissolveGroup',
+          id,
+          ...(entry.afterSceneParents?.length ? { sceneParents: entry.afterSceneParents } : {}),
+        },
+        layoutNodes,
+      };
     }
     if (groupIds.has(id)) return { ok: false, reason: 'stale' };
     return {

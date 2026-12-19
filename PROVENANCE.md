@@ -265,6 +265,7 @@
 - `packages/canvas/src/canvas/section-history.mjs`
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`
+- `packages/canvas/src/canvas/section-scope-freeze.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
 - `packages/canvas/src/canvas/use-sections.jsx`
