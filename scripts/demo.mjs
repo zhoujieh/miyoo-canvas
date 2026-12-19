@@ -125,6 +125,7 @@ async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePo
   }
 
   console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
+  console.log('提示：当前为内置最小测试夹具，完整交互演示请见独立仓库 https://github.com/zhoujieh/miyoo-demo');
   console.log('静态服务：');
   console.log(`  demo-web:  ${fixtures.webOrigin}`);
   console.log(`  demo-raw:  ${fixtures.rawOrigin}`);
@@ -158,7 +159,7 @@ async function prepareOnly({ demoRoot, projectDir, profileDir, force, webPort, r
     ...(webPort === undefined ? {} : { webOrigin: origin(webPort) }),
     ...(rawPort === undefined ? {} : { rawOrigin: origin(rawPort) }),
   });
-  console.log(`已生成 ${prepared.boardCount} 块画板、${prepared.linkCount} 条连线`);
+  console.log(`已生成 ${prepared.boardCount} 块画板、${prepared.linkCount} 条连线（内置最小测试夹具；完整演示见 https://github.com/zhoujieh/miyoo-demo）`);
   console.log(`启动：npm run preview -- --project ${path.relative(process.cwd(), projectDir) || projectDir} --profile ${path.relative(process.cwd(), profileDir) || profileDir}`);
 }
 
