@@ -1,4 +1,5 @@
 export {
+  ALLOWED_CANVAS_IDENTITY_KEYS,
   applyOverrides,
   effectiveEnum,
   findRepoCredentials,

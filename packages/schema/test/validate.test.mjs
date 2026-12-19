@@ -792,3 +792,38 @@ test('连线 labelPosition 支持 0..1 区间数值并拦截越界值', () => {
     'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/labelPosition',
   );
 });
+
+test('canvas.json identities[] 严检白名单（仅允许 id/name/description/isDefault），额外字段直接报错', async () => {
+  const valid = await validate({
+    canvas: {
+      ...canvas,
+      identities: [
+        { id: 'vip', name: 'VIP 会员', description: '预配测试号', isDefault: true },
+      ],
+    },
+  });
+  assert.deepEqual(errors(valid), []);
+
+  const extraFields = await validate({
+    canvas: {
+      ...canvas,
+      identities: [
+        { id: 'vip', name: 'VIP', note: 'internal-note', updatedAt: '2026-12-19T00:00:00Z', 'x-extra': 'raw' },
+      ],
+    },
+  });
+  check(extraFields, 'IDENTITY_FIELD_NOT_ALLOWED', 'error', '/canvas.json/identities/0/note');
+  check(extraFields, 'IDENTITY_FIELD_NOT_ALLOWED', 'error', '/canvas.json/identities/0/updatedAt');
+  check(extraFields, 'IDENTITY_FIELD_NOT_ALLOWED', 'error', '/canvas.json/identities/0/x-extra');
+
+  const credFields = await validate({
+    canvas: {
+      ...canvas,
+      identities: [
+        { id: 'vip', name: 'VIP', cookies: { sid: 's1' }, headers: { Authorization: 'Bearer tok123456' } },
+      ],
+    },
+  });
+  check(credFields, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/cookies');
+  check(credFields, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/headers');
+});

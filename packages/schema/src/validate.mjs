@@ -7,6 +7,7 @@ import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
+export const ALLOWED_CANVAS_IDENTITY_KEYS = Object.freeze(new Set(['id', 'name', 'description', 'isDefault']));
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes'];
 const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -581,6 +582,13 @@ export async function validate(project, {
       const at = '/canvas.json/identities/' + index;
       if (identityIds.has(identity.id)) error(at + '/id', 'ID_DUPLICATE', '场景身份 ID 重复');
       else identityIds.add(identity.id);
+      for (const key of Object.keys(identity)) {
+        if (ALLOWED_CANVAS_IDENTITY_KEYS.has(key)) continue;
+        const fieldAt = at + '/' + pointerPart(key);
+        if (!issues.some(item => item.level === 'error' && item.path === fieldAt)) {
+          error(fieldAt, 'IDENTITY_FIELD_NOT_ALLOWED', 'canvas.json 的 identities 仅允许 id、name、description、isDefault 字段');
+        }
+      }
       if (identity.isDefault === true) {
         defaultIdentityCount += 1;
         if (defaultIdentityCount > 1) {

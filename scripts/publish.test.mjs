@@ -444,3 +444,84 @@ test('publishProject 本地目录与公网服务端 CAS 写入：并发新增评
     assert.deepEqual(await readdir(cloudMediaDir), [`${vidKeep}.mp4`]);
   });
 });
+
+test('publishProject 严禁推送 cloud-config.json/credentials.json，并在推前扫描拦截未脱敏凭据与非法身份字段', async () => {
+  await withTempDir(async root => {
+    const localProject = path.join(root, 'local-proj');
+    const localHome = path.join(root, 'local-home');
+    const targetProject = path.join(root, 'remote-proj');
+
+    await seedLocalProject(localProject);
+    await mkdir(localHome, { recursive: true });
+    const desc = path.join(localProject, 'canvas');
+
+    // 1) cloud-config.json / credentials.json 无论在根目录还是白名单子目录均被 FORBIDDEN_BASENAMES 排除
+    await writeFile(path.join(desc, 'cloud-config.json'), '{"sessionSecret":"top-secret-1234567890"}\n');
+    await writeFile(path.join(desc, 'credentials.json'), '{"vip":{"cookies":{"sid":"secret"}}}\n');
+    await writeFile(path.join(desc, 'mocks', 'cloud-config.json'), '{"leaked":true}\n');
+    await writeFile(path.join(desc, 'assets', 'credentials.json'), '{"leaked":true}\n');
+
+    const collected = await collectPublishFiles(desc);
+    assert.equal(collected.some(file => file.includes('cloud-config.json') || file.includes('credentials.json')), false);
+
+    // 2) mocks/*.json 已脱敏 [REDACTED] 头可正常放行
+    await writeFile(path.join(desc, 'mocks', 'safe-redacted.json'), JSON.stringify({
+      id: 'safe-redacted',
+      rules: [{
+        id: 'r1',
+        match: { method: 'GET', path: '/api/me' },
+        mode: 'replace',
+        headers: { 'content-type': 'application/json', authorization: '[REDACTED]', cookie: '[REDACTED]' },
+        body: { ok: true },
+      }],
+    }, null, 2));
+    const safeDry = await publishProject({ projectDir: localProject, target: targetProject, homeDir: localHome, dryRun: true });
+    assert.equal(safeDry.dryRun, true);
+
+    // 3) mocks/*.json 含未脱敏 Authorization / Cookie / Set-Cookie 头 -> PublishGuardError 硬阻断
+    await writeFile(path.join(desc, 'mocks', 'leaked-auth.json'), JSON.stringify({
+      id: 'leaked-auth',
+      rules: [{
+        id: 'r1',
+        match: { method: 'GET', path: '/api/me' },
+        mode: 'replace',
+        headers: { Authorization: 'Bearer real-secret-token-999', 'Set-Cookie': 'sid=real-session-cookie; Path=/' },
+        body: { ok: true },
+      }],
+    }, null, 2));
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: targetProject, homeDir: localHome }),
+      error => {
+        assert.ok(error instanceof PublishGuardError);
+        assert.equal(error.code, 'CREDENTIAL_IN_PUBLISH');
+        assert.equal(error.message.includes('real-secret-token-999'), false, '报错不得回显明文凭据');
+        assert.equal(error.message.includes('real-session-cookie'), false, '报错不得回显明文 Cookie');
+        return true;
+      },
+    );
+    await rm(path.join(desc, 'mocks', 'leaked-auth.json'));
+
+    // 4) canvas.json identities[] 含额外非白名单字段或凭据字段 -> PublishGuardError 硬阻断
+    await writeFile(path.join(desc, 'canvas.json'), JSON.stringify({
+      schema: SCHEMA_VERSION,
+      title: 'Demo',
+      identities: [{ id: 'vip', name: 'VIP', extraField: 'not-allowed' }],
+    }, null, 2));
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: targetProject, homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+    );
+
+    await writeFile(path.join(desc, 'canvas.json'), JSON.stringify({
+      schema: SCHEMA_VERSION,
+      title: 'Demo',
+      identities: [{ id: 'vip', name: 'VIP', cookies: { sid: 'leaked-sid' } }],
+    }, null, 2));
+    await assert.rejects(
+      () => publishProject({ projectDir: localProject, target: targetProject, homeDir: localHome }),
+      error => error instanceof PublishGuardError && error.code === 'CREDENTIAL_IN_PUBLISH',
+    );
+    // 确认未写入远端目标
+    await assert.rejects(() => stat(path.join(targetProject, 'canvas', 'canvas.json')));
+  });
+});

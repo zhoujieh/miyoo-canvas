@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { copyFile, lstat, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { ALLOWED_CANVAS_IDENTITY_KEYS, findRepoCredentials, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { findUnpulledAnnotations } from '../packages/server/src/public-sync.mjs';
 import {
   buildSyncWatermark,
@@ -36,6 +36,8 @@ export const FORBIDDEN_BASENAMES = new Set([
   'overrides.json',
   'changes.json',
   'agent-sessions.json',
+  'cloud-config.json',
+  'credentials.json',
 ]);
 
 const IGNORED_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
@@ -92,6 +94,53 @@ async function walkRegularFiles(baseDir, relPrefix, out) {
     } else if (info.isFile()) {
       out.push(rel);
     }
+  }
+}
+
+/**
+ * 推前扫描待发布 `canvas.json` 与 `mocks/*.json` 是否含未脱敏凭据或非法身份字段，命中即抛 PublishGuardError 硬阻断。
+ */
+export async function scanPublishCredentials(descDir, files) {
+  const findings = [];
+  for (const rel of files) {
+    const isCanvas = rel === 'canvas.json';
+    const isMock = rel.startsWith('mocks/') && rel.endsWith('.json');
+    if (!isCanvas && !isMock) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(await readFile(path.join(descDir, rel), 'utf8'));
+    } catch {
+      findings.push({ path: '/' + rel, code: 'JSON_INVALID' });
+      continue;
+    }
+    if (isCanvas) {
+      for (const hit of findRepoCredentials(parsed, '/canvas.json')) {
+        findings.push({ path: hit.path, code: hit.code });
+      }
+      if (Array.isArray(parsed?.identities)) {
+        for (const [index, identity] of parsed.identities.entries()) {
+          if (!identity || typeof identity !== 'object' || Array.isArray(identity)) continue;
+          for (const key of Object.keys(identity)) {
+            if (ALLOWED_CANVAS_IDENTITY_KEYS.has(key)) continue;
+            const fieldPath = `/canvas.json/identities/${index}/${key}`;
+            if (!findings.some(item => item.path === fieldPath)) {
+              findings.push({ path: fieldPath, code: 'IDENTITY_FIELD_NOT_ALLOWED' });
+            }
+          }
+        }
+      }
+    } else if (isMock) {
+      for (const hit of findRepoCredentials(parsed, '/' + rel, { allowRedactedValue: true, allowHeadersKey: true })) {
+        findings.push({ path: hit.path, code: hit.code });
+      }
+    }
+  }
+  if (findings.length) {
+    const sample = findings.slice(0, 5).map(item => item.path).join(', ');
+    throw new PublishGuardError(
+      `拒绝推送：检测到待发布文件包含未脱敏凭据或非法身份字段（${sample}），请脱敏或移除后再发布`,
+      { code: 'CREDENTIAL_IN_PUBLISH', findings },
+    );
   }
 }
 
@@ -364,6 +413,7 @@ export async function publishProject({
   }
 
   const files = await collectPublishFiles(localDescDir);
+  await scanPublishCredentials(localDescDir, files);
   let distFiles = [];
   if (distDir) {
     const resolvedDist = path.resolve(distDir);
