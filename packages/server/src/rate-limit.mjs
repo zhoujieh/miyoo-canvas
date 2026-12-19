@@ -7,6 +7,8 @@ const DEFAULT_LIMITS = {
   media: { max: 10, windowMs: 60_000 },
   'snapshot-image': { max: 60, windowMs: 60_000 },
   sync: { max: 30, windowMs: 60_000 },
+  proxyWrite: { max: 120, windowMs: 60_000 },
+  proxyTotal: { max: 600, windowMs: 60_000 },
   sseConcurrent: 8,
   wsConcurrent: 20,
 };
@@ -38,6 +40,8 @@ export function createRateLimiter(overrides = {}) {
     media: { ...DEFAULT_LIMITS.media, ...(overrides.media ?? {}) },
     'snapshot-image': { ...DEFAULT_LIMITS['snapshot-image'], ...(overrides['snapshot-image'] ?? {}) },
     sync: { ...DEFAULT_LIMITS.sync, ...(overrides.sync ?? {}) },
+    proxyWrite: { ...DEFAULT_LIMITS.proxyWrite, ...(overrides.proxyWrite ?? {}) },
+    proxyTotal: { ...DEFAULT_LIMITS.proxyTotal, ...(overrides.proxyTotal ?? {}) },
     sseConcurrent: Number.isInteger(overrides.sseConcurrent) && overrides.sseConcurrent > 0
       ? overrides.sseConcurrent
       : DEFAULT_LIMITS.sseConcurrent,

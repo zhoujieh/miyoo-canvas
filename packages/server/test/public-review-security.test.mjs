@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -326,6 +326,7 @@ test('MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解�
       },
     },
   }));
+  await chmod(cfgFile, 0o600);
   const loaded = await loadCloudConfig({}, { MIYOO_CLOUD_CONFIG: cfgFile });
   assert.equal(loaded.configured, true);
   assert.equal(loaded.projects.get('demo').upstreams.get('demo-static').staticRoot, path.join(tmp, 'dist'));
