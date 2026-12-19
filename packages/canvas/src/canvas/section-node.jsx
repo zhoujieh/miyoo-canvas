@@ -13,9 +13,9 @@ function showTruncatedSectionTitle(event) {
 
 /**
  * Figma 风格画布 Section（分组）容器节点：
- * - 带圆角边框（默认 24px，可自定义）与极浅半透明底色；空分组渲染为弱虚线框并支持直接点选/拖动。
+ * - 带圆角边框（默认 24px，可自定义）与极浅半透明底色；空分组渲染为弱虚线框。
  * - 左上角外置无框标题（与画板标题高度、字号及右侧信息图标对齐一致），不同缩放比例下反向缩放保持清晰可读。
- * - 整组拖动由顶部标题及空 Section 内部空白区承载；四边与四角统一用于 8 向自由缩放。
+ * - 整组拖动由顶部标题及分组内部空白区承载；四边与四角用于 8 向自由缩放，双击四边自适应贴合组内画板。
  */
 export const SectionNode = memo(function SectionNode({
   id,
@@ -26,6 +26,7 @@ export const SectionNode = memo(function SectionNode({
   canMove = true,
   onSelect,
   onInspectSection,
+  onFitSection,
 }) {
   const frame = section.frame ?? { x: section.x ?? 0, y: section.y ?? 0, w: section.w ?? 480, h: section.h ?? 360, empty: true };
   const empty = Boolean(frame.empty);
@@ -90,11 +91,11 @@ export const SectionNode = memo(function SectionNode({
       <div
         className="section-surface"
         data-section-surface=""
-        data-section-move-handle={empty && canMove ? 'surface' : undefined}
-        onClick={empty ? event => {
+        data-section-move-handle={canMove ? 'surface' : undefined}
+        onClick={event => {
           event.stopPropagation();
           onSelect?.(id, true, { shiftKey: false });
-        } : undefined}
+        }}
       />
 
       {canMove && (
@@ -108,6 +109,11 @@ export const SectionNode = memo(function SectionNode({
             event.stopPropagation();
             onSelect?.(id, true, { shiftKey: false });
           }}
+          onHandleDoubleClick={onFitSection ? (event, handle) => {
+            if (handle !== 'n' && handle !== 's' && handle !== 'e' && handle !== 'w') return;
+            event.stopPropagation();
+            onFitSection(id);
+          } : undefined}
         />
       )}
     </section>

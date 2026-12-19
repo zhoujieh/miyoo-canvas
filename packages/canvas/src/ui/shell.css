@@ -1241,7 +1241,9 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   border-radius: var(--rounded-sm);
 }
 .canvas-section-draw-preview {
-  border-radius: var(--rounded-lg);
+  border: 1px solid var(--colors-inspect);
+  background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
+  border-radius: var(--rounded-sm);
 }
 .scene-nav-inline-input,
 .scene-nav-inline-input:is(:focus, :focus-visible) {

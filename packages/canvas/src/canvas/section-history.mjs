@@ -6,6 +6,7 @@ import {
   mergeSectionAutoExpand,
   nodeRectOf,
   planSectionLayoutNodes,
+  resolveSectionAvoidance,
   sectionContentBounds,
   sectionParentOrigin,
 } from '@miyoo/schema/layout';
@@ -164,6 +165,30 @@ export async function executeAddGroup({
   const persistedGroup = serializedOriginParents
     ? { ...group, [ORIGIN_PARENTS_FIELD]: serializedOriginParents }
     : group;
+
+  // 自动生成分组时执行同容器外框重叠局部避让，并并入同一次写盘与撤销记录。
+  const afterCanvas = structuredClone(beforeCanvas);
+  afterCanvas.groups = [...(afterCanvas.groups ?? []), persistedGroup];
+  if (uniqueSceneIds.length) {
+    const memberSet = new Set(uniqueSceneIds);
+    for (const scene of afterCanvas.scenes ?? []) {
+      if (memberSet.has(scene?.id)) scene.parent = persistedGroup.id;
+    }
+  }
+  const mergedNodes = { ...existingNodes };
+  for (const [id, val] of Object.entries(afterNodes)) {
+    if (val === null) delete mergedNodes[id];
+    else mergedNodes[id] = { ...mergedNodes[id], ...val };
+  }
+  const afterModel = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, data.devices ?? {});
+  resolveSectionAvoidance({
+    model: afterModel,
+    existingNodes: mergedNodes,
+    originalNodes: existingNodes,
+    seedSectionIds: [persistedGroup.id],
+    beforeNodes,
+    afterNodes,
+  });
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
