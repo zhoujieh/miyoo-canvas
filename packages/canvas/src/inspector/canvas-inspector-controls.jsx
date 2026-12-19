@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from '../ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
@@ -37,13 +37,16 @@ export function CssInput({ item, icon, color, onChange }) {
   const [invalid, setInvalid] = useState(false);
   const interaction = useRef(null);
   const lastTarget = useRef(item.targetKey);
+  const pendingValid = useRef(false);
   useEffect(() => {
     if (lastTarget.current !== item.targetKey) {
       lastTarget.current = item.targetKey;
       interaction.current = null;
+      pendingValid.current = false;
       setDraft(displayValue);
       setInvalid(false);
     } else if (!interaction.current) {
+      pendingValid.current = false;
       setDraft(displayValue);
       setInvalid(false);
     }
@@ -56,8 +59,10 @@ export function CssInput({ item, icon, color, onChange }) {
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
       onBlur={() => {
         interaction.current = null;
-        setDraft(displayValue);
-        setInvalid(false);
+        if (invalid || !pendingValid.current) {
+          setDraft(displayValue);
+          setInvalid(false);
+        }
       }}
       onChange={input => {
         setDraft(input);
@@ -67,7 +72,23 @@ export function CssInput({ item, icon, color, onChange }) {
         const valid = !text || (isStyleValue(item.property, input) &&
           (!token || Boolean(resolved && isStyleValue(item.property, resolved))));
         setInvalid(!valid);
-        if (valid) onChange(input.trim() || null, interaction.current);
+        pendingValid.current = Boolean(valid && text);
+        if (valid) {
+          const result = onChange(text || null, interaction.current);
+          if (result && typeof result.then === 'function') {
+            result.then(ok => {
+              if (ok === false && !interaction.current) {
+                pendingValid.current = false;
+                setDraft(displayValue);
+              }
+            }, () => {
+              if (!interaction.current) {
+                pendingValid.current = false;
+                setDraft(displayValue);
+              }
+            });
+          }
+        }
       }} />
   </StackItem>;
 }
@@ -82,23 +103,93 @@ export function stepNumericValue(base, direction, { step = 1, shift = false, min
 
 export function AxisInput({ icon, label, value, onChange, units = null, min, max, step = 1, disabled, placeholder, targetKey }) {
   const interaction = useRef(null);
-  useEffect(() => { interaction.current = null; }, [targetKey]);
+  const inputRef = useRef(null);
+  const pendingCommits = useRef(0);
+  const justCommittedRef = useRef(false);
+  const restoreFocusRef = useRef(false);
+  const [optimistic, setOptimistic] = useState(null);
+  const [resetEpoch, setResetEpoch] = useState(0);
+
+  const hasPendingCommit = pendingCommits.current > 0;
+  const activeOptimistic = optimistic && optimistic.targetKey === targetKey && (hasPendingCommit || Object.is(optimistic.base, value))
+    ? optimistic.next
+    : null;
+  const effectiveValue = activeOptimistic !== null ? activeOptimistic : value;
+
+  useEffect(() => {
+    interaction.current = null;
+    pendingCommits.current = 0;
+    justCommittedRef.current = false;
+    setOptimistic(null);
+  }, [targetKey]);
+
+  useEffect(() => {
+    if (optimistic && pendingCommits.current === 0 && (optimistic.targetKey !== targetKey || !Object.is(optimistic.base, value))) {
+      setOptimistic(null);
+    }
+  }, [optimistic, targetKey, value]);
+
+  useLayoutEffect(() => {
+    if (!restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const input = inputRef.current;
+    if (input && document.activeElement !== input) {
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      input.setSelectionRange?.(end, end);
+    }
+  }, [resetEpoch]);
+
+  function commitValue(next, { resetPending = false } = {}) {
+    if (!Number.isFinite(next)) return;
+    justCommittedRef.current = true;
+    setOptimistic({ targetKey, base: value, next });
+    if (resetPending) {
+      restoreFocusRef.current = true;
+      setResetEpoch(epoch => epoch + 1);
+    }
+    const result = onChange(next, interaction.current);
+    if (result && typeof result.then === 'function') {
+      pendingCommits.current += 1;
+      const finish = () => {
+        pendingCommits.current = Math.max(0, pendingCommits.current - 1);
+        if (pendingCommits.current === 0) {
+          setOptimistic(curr => (curr && curr.targetKey === targetKey && Object.is(curr.next, next) ? null : curr));
+        }
+      };
+      result.then(finish, finish);
+    }
+  }
+
   function onKeyDown(event) {
     if (disabled || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     const typed = Number(event.currentTarget.value);
     const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
-      ? typed : (Number.isFinite(value) ? value : 0);
+      ? typed : (Number.isFinite(effectiveValue) ? effectiveValue : 0);
     const next = stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { step, shift: true, min, max });
-    onChange(next, interaction.current);
+    commitValue(next, { resetPending: true });
   }
+
   return <StackItem size="fill">
-    <NumberInput label={label} isLabelHidden startIcon={prefixIcon(icon)} size="sm" width="100%"
-      value={value} isDisabled={disabled} placeholder={placeholder}
-      onChange={next => { if (Number.isFinite(next)) onChange(next, interaction.current); }}
-      onFocus={() => { interaction.current = crypto.randomUUID(); }}
-      onBlur={() => { interaction.current = null; }}
+    <NumberInput key={`${targetKey ?? ''}:${resetEpoch}`} ref={inputRef}
+      label={label} isLabelHidden startIcon={prefixIcon(icon)} size="sm" width="100%"
+      value={effectiveValue} isDisabled={disabled} placeholder={placeholder}
+      onChange={next => { commitValue(next); }}
+      onEnter={() => {
+        if (!justCommittedRef.current) return;
+        justCommittedRef.current = false;
+        restoreFocusRef.current = true;
+        setResetEpoch(epoch => epoch + 1);
+      }}
+      onFocus={() => {
+        if (!interaction.current) interaction.current = crypto.randomUUID();
+      }}
+      onBlur={() => {
+        justCommittedRef.current = false;
+        if (!restoreFocusRef.current) interaction.current = null;
+      }}
       onKeyDown={onKeyDown}
       hasNumberSteppers={false} isWheelEnabled={false}
       formatValue={number => String(Number(number.toFixed(1)))}
@@ -198,7 +289,7 @@ export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, m
     const updated = updateFourSide(latestSides.current ?? tokens, index, next);
     if (!updated) return;
     latestSides.current = updated;
-    onChange(formatFourSides(updated), group);
+    return onChange(formatFourSides(updated), group);
   };
 
   const renderSide = (side, fallbackIndex) => {
@@ -217,7 +308,7 @@ export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, m
       onChange={(next, group) => {
         const unified = formatSideValue(next);
         latestSides.current = [unified, unified, unified, unified];
-        onChange(formatFourSides(latestSides.current), group);
+        return onChange(formatFourSides(latestSides.current), group);
       }} />
   </div>;
 
