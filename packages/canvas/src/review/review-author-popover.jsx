@@ -41,12 +41,13 @@ export function ReviewAuthorEditor({
   error: controlledError,
   onErrorChange,
   showHeader = true,
+  defaultName = '我',
 }) {
   const [internalError, setInternalError] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
   const avatarGroupId = useId();
-  const name = normalizeAuthorName(profile?.name);
+  const name = normalizeAuthorName(profile?.name, defaultName);
   const avatar = profile?.avatar;
   const isCustomUpload = avatar?.kind === 'upload';
   const error = controlledError !== undefined ? controlledError : internalError;
@@ -77,8 +78,8 @@ export function ReviewAuthorEditor({
     </HStack>}
     <FormLayout>
       <TextInput size="sm" width="100%" label="昵称"
-        value={name === '我' && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
-        placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
+        value={name === defaultName && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
+        placeholder={defaultName} isDisabled={disabled} onChange={value => onChangeName?.(value)} />
       <FormField label="头像" inputID={avatarGroupId} isGroupLabel width="100%"
         status={error ? { type: 'error', message: error } : undefined}>
         <div id={avatarGroupId} className="review-portrait-grid" role="group" aria-label="预设头像">
@@ -129,17 +130,18 @@ export function ReviewAuthorPopover({
   alignment = 'end',
   showNameInTrigger = false,
   disabled = false,
+  defaultName = '我',
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
-  const name = normalizeAuthorName(profile?.name);
+  const name = normalizeAuthorName(profile?.name, defaultName);
   const avatar = profile?.avatar;
 
   return <Popover label={triggerLabel} placement={placement} alignment={alignment} width={276}
     isOpen={open} onOpenChange={next => { setOpen(next); if (!next) setError(''); }}
     content={open && <ReviewAuthorEditor profile={profile} onChangeName={onChangeName}
       onSelectPreset={onSelectPreset} onUploadFile={onUploadFile} onResetAvatar={onResetAvatar}
-      disabled={disabled} error={error} onErrorChange={setError} />}>
+      disabled={disabled} error={error} onErrorChange={setError} defaultName={defaultName} />}>
     {showNameInTrigger ? <Button size="sm" variant="ghost" className="review-author-trigger"
       aria-label={triggerLabel} title={triggerLabel}>
       <HStack gap={0.5} align="center">

@@ -214,7 +214,7 @@ export function useSections({
 
   const handlePointerDown = useCallback((event, space) => {
     const current = stateRef.current;
-    if (gestureRef.current || space || !event.isPrimary || event.button !== 0) return false;
+    if (!current.canMoveBoards || gestureRef.current || space || !event.isPrimary || event.button !== 0) return false;
     if (current.mode === 'section') {
       if (event.target.closest?.('[data-canvas-controls]')) return false;
       const point = { x: event.clientX, y: event.clientY };
@@ -302,7 +302,7 @@ export function useSections({
 
   const createGroup = useCallback(async ({ boardIds = null, worldPoint = null, frame: explicitFrame = null } = {}) => {
     const current = stateRef.current;
-    if (current.propertyHistory?.pending || !current.data?.canvas || !current.model) return null;
+    if (!current.canMoveBoards || current.propertyHistory?.pending || !current.data?.canvas || !current.model) return null;
     const candidateIds = boardIds ?? current.selectedList.filter(id => current.model.boards.has(id));
     const pickedBoards = [...new Set(candidateIds)]
       .map(id => current.model.boards.get(id))
@@ -419,7 +419,7 @@ export function useSections({
 
   const dissolveGroup = useCallback(async id => {
     const current = stateRef.current;
-    if (!id || current.propertyHistory?.pending) return null;
+    if (!current.canMoveBoards || !id || current.propertyHistory?.pending) return null;
     const result = await current.propertyHistory.dissolveGroup(id);
     if (result?.ok) {
       if (current.selectedList.includes(id)) current.onSelect?.(null, true);
@@ -431,7 +431,7 @@ export function useSections({
 
   const deleteGroup = useCallback(async id => {
     const current = stateRef.current;
-    if (!id || current.propertyHistory?.pending) return null;
+    if (!current.canMoveBoards || !id || current.propertyHistory?.pending) return null;
     const result = await current.propertyHistory.deleteGroup(id);
     if (result?.ok) {
       if (current.selectedList.includes(id)) current.onSelect?.(null, true);
@@ -447,6 +447,7 @@ export function useSections({
     const onKeyDown = event => {
       if (event.defaultPrevented || event.repeat || composingEvent(event) || editingEvent(event) || openLayerPresent()) return;
       const current = stateRef.current;
+      if (!current.canMoveBoards) return;
       const key = event.key.toLowerCase();
       if (!event.altKey && event.shiftKey && event.metaKey !== event.ctrlKey && key === 'g') {
         if (current.mode !== 'preview') return;
@@ -468,7 +469,7 @@ export function useSections({
   // 拖动画板落位时：总览或场景视角下支持同场景跨 Section 拖入/拖出改归属；显式 Section 内超出边界则自动外扩。
   const commitBoardDrop = useCallback(async ({ boards, positionsById, beforeMap, etag }) => {
     const current = stateRef.current;
-    if (!current.model || !current.data || !boards?.length) return false;
+    if (!current.canMoveBoards || !current.model || !current.data || !boards?.length) return false;
     const existingNodes = current.data.layout?.nodes ?? {};
 
     const canReparent = current.scene.id === overviewId || isSceneContainer(current.model, current.scene.id);
@@ -558,7 +559,7 @@ export function useSections({
 
   const autoArrange = useCallback(async (scopeOverride = null) => {
     const current = stateRef.current;
-    if (!current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
+    if (!current?.canMoveBoards || !current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
     const selectedBoards = (current.selectedList ?? []).filter(id => current.model.boards?.has(id));
     let scope = scopeOverride;
     if (!scope) {

@@ -1,0 +1,92 @@
+# 公网评审模式（`public-review`）部署与同步指南
+
+本文档说明如何将 MiYoo ux Canvas 部署为只读 / 受控评论的公网评审实例，并通过 `scripts/publish.mjs` 与 `scripts/pull-feedback.mjs` 完成本机与云端的无冲突双向同步。
+
+> **安全提示**：本文档全部使用占位符（如 `canvas.example.com`、`<YOUR_SERVER_IP>`、`<YOUR_SECRET>`）。部署前请替换为你的实际域名、路径与高熵随机 Token，严禁将真实凭据提交到代码仓。
+
+## 1. 架构概览与能力裁剪
+
+公网模式（`MIYOO_SERVER_MODE=public-review`）下，后端仅绑定本机回环地址 `127.0.0.1`，通过 Caddy 终结 HTTPS 并转发单层通配符域名：
+
+- 主域：`https://canvas.example.com/<slug>/`
+- 画板代理域：`https://<board-label>.canvas.example.com`（单层子域，只需一张 `*.canvas.example.com` 证书）
+
+后端通过 `/<slug>/api/canvas` 下发 `runtime.capabilities`、`runtime.serverMode` 与 `runtime.viewerAuthorId`，前端自动裁剪 UI 与交互：
+
+| 模式 | `capabilities` | 权限说明 |
+| --- | --- | --- |
+| 本机默认 (`local`) | 全部 7 项（`capabilities` 缺失时默认回退全量） | 完整编辑、Agent 协作、修改单、场景管理 |
+| 公网只读 (`Viewer`) | `["canvas:view"]` | 仅浏览画板与查看已有标注，隐藏编辑/标注/Agent/修改单/场景管理入口 |
+| 公网评论 (`Commenter`) | `["canvas:view", "annotation:write"]` | 可新增/回复标注（`Enter` 降级为纯保存评论，不直发 Agent）；仅当 `x-reviewer-id` 匹配 `runtime.viewerAuthorId` 时可编辑/删除本人评论；无解决/验证按钮 |
+
+## 2. 环境变量说明
+
+| 变量 | 示例值 | 说明 |
+| --- | --- | --- |
+| `MIYOO_SERVER_MODE` | `public-review` | 开启公网评审模式；未设置时保持本机 `local` 模式（`47631`/`47632`） |
+| `MIYOO_BASE_DOMAIN` | `canvas.example.com` | 公网根域名，用于生成画板单层子域与 CORS/Origin 校验 |
+| `MIYOO_PUBLIC_PROTOCOL` | `https` | 对外暴露协议，建议生产环境固定 `https` |
+| `MIYOO_BIND_HOST` | `127.0.0.1` | 服务监听地址，仅允许本机反代访问，避免裸露公网端口 |
+| `MIYOO_PORT` | `47631` | 服务端监听端口 |
+| `MIYOO_HOME` | `/srv/miyoo/home` | 服务端运行时目录（含 `review-media/` MP4 附件目录） |
+| `MIYOO_CLOUD_CONFIG` | `/srv/miyoo/config/cloud-config.json` | 项目 Token 与上游映射配置文件路径 |
+
+## 3. 单层通配符 DNS 与证书（DNS-01）
+
+1. 在 DNS 服务商处添加两条解析记录指向 `<YOUR_SERVER_IP>`：
+   - `A` 记录：`canvas.example.com` -> `<YOUR_SERVER_IP>`
+   - `A` 记录：`*.canvas.example.com` -> `<YOUR_SERVER_IP>`
+2. 因为通配符证书需要 DNS-01 校验，请使用带对应 DNS 插件的 Caddy 构建（按服务商文档配置 API Token 环境变量，**不要**写入仓库）。
+3. 复制模板文件 [`templates/Caddyfile.example`](templates/Caddyfile.example) 到 `/etc/caddy/Caddyfile`，替换域名与 DNS 插件配置后启动 Caddy。
+
+## 4. 服务端配置与 systemd 部署
+
+1. 复制 [`templates/cloud-config.example.json`](templates/cloud-config.example.json) 到 `/srv/miyoo/config/cloud-config.json`，权限设为 `0600`：
+   - `viewToken`：只读访问令牌（`<REPLACE_WITH_VIEW_TOKEN>`）
+   - `reviewToken`：允许评论/回复令牌（`<REPLACE_WITH_REVIEW_TOKEN>`）
+   - `upstreams.<service>`：支持 `remote`（强制推荐 `"writePolicy": "block"` 拦截写请求）与 `static`（托管纯前端构建产物，`spaFallback: true`）
+2. 复制 [`templates/miyoo-server.service.example`](templates/miyoo-server.service.example) 到 `/etc/systemd/system/miyoo-server.service`，替换 `<YOUR_SERVER_USER>` 与实际路径。
+3. 启动服务：
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now miyoo-server
+   sudo systemctl status miyoo-server
+   ```
+
+## 5. 本机与云端无冲突同步（`publish` / `pull-feedback`）
+
+### 5.1 拉取云端评论与视频附件（`scripts/pull-feedback.mjs`）
+
+在推送更新前，先拉取云端评审增量：
+
+```sh
+node scripts/pull-feedback.mjs \
+  --project /path/to/local/demo-project \
+  --remote deploy@<YOUR_SERVER_IP>:/srv/miyoo/projects/demo-project \
+  --home ~/.miyoo \
+  --remote-home /srv/miyoo/home \
+  --remote-desc-dir /srv/miyoo/projects/demo-project/canvas
+```
+
+同步行为：
+
+- **跨机 MP4 媒体重映射**：将远端 `<remoteScope>` 下的 MP4 自动复制到本机 `projectScope(localDescDir, localProfileDir)` 目录（同哈希跳过，避免跨机绝对路径哈希失配导致视频 404）。
+- **结构化幂等并集合并**：按 `annotation.id` 与 `reply.id` 合并，保留本机未推标注以及已有标注的 `status` / `x-verified`；远端新增标注与追评完整并入，重复执行幂等。
+- **原子落盘与水位记录**：通过 `@miyoo/schema` `store.mjs` 持锁原子更新 `annotations.json`，同步指纹写入 `MIYOO_HOME/sync-state/`（不污染项目仓库）。
+- 可先加 `--dry-run` 预览。
+
+### 5.2 发布白名单文件到云端（`scripts/publish.mjs`）
+
+```sh
+node scripts/publish.mjs \
+  --project /path/to/local/demo-project \
+  --target deploy@<YOUR_SERVER_IP>:/srv/miyoo/projects/demo-project \
+  --dist /path/to/local/demo-project/dist \
+  --target-dist deploy@<YOUR_SERVER_IP>:/srv/miyoo/upstreams/demo-project/dist
+```
+
+同步行为：
+
+- **推前防冲刷守卫**：推送前强制检查远端 `annotations.json` 是否存在本机未拉取的新增标注或追评；若有则**硬拒绝**并提示先执行 `pull-feedback.mjs`（应急覆盖才显式传入 `--force-overwrite-remote`）。
+- **严格白名单**：仅同步 `canvas.json`、`layout.json`、`annotations.json`、`assets/`、`mocks/`、`thumbnails/`、`snapshots/` 及可选静态构建目录，**严禁推送** `profile.json`、`overrides.json`、`changes.json`、`agent-sessions.json` 等本机状态文件。
+- 可先加 `--dry-run` 预览待同步文件清单（仍会执行推前防冲刷校验）。

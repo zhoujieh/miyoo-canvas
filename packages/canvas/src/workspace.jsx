@@ -45,6 +45,9 @@ import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
 import { useAgentSelection } from './workspace/use-agent-selection';
+import { createCapabilityGate } from './workspace/capabilities.mjs';
+import { PublicAuthGate, PublicReviewerEntryDialog, shouldShowReviewerEntry } from './workspace/public-review-gates';
+import { confirmReviewerEntry, hasConfirmedReviewerEntry } from './review/review-author.mjs';
 import { useExpandBoard } from './flow/use-expand-board';
 import './tokens.css';
 import './workspace.css';
@@ -60,6 +63,12 @@ function sessionStorageSafe() {
 }
 
 function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], layoutExternalChange = null, onRestoreExternalLayout = null, onDismissExternalLayout = null, slots = workspaceSlots, rightDockOpen = false }) {
+  const capabilities = useMemo(() => createCapabilityGate(data.runtime), [data.runtime]);
+  const [reviewerEntryOpen, setReviewerEntryOpen] = useState(() => shouldShowReviewerEntry({
+    serverMode: capabilities.serverMode,
+    canWriteAnnotation: capabilities.canWriteAnnotation,
+    confirmed: hasConfirmedReviewerEntry(storage(), data.scope),
+  }));
   const title = data.view.title ?? 'MiYoo 画布';
   const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
   const [statusControls, setStatusControls] = useState(null);
@@ -116,6 +125,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sessionStorage: sessionStorageSafe(),
     canvasActive,
     showTransientStatus,
+    capabilities,
   });
   const {
     setSelectedIds,
@@ -184,13 +194,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const mergedAgents = useMemo(() => mergeConnectedAndPresence(connectedAgents, agents), [connectedAgents, agents]);
   const changeSheet = useChangeSheet({
-    projectIdHint: data.scope,
-    changesEventKey,
-    annotationsEtag: data.etags?.annotations,
-    canvasEtag: data.etags?.canvas,
-    connected,
-    patchDocument,
-    agents: mergedAgents,
+    projectIdHint: data.scope, changesEventKey, annotationsEtag: data.etags?.annotations,
+    canvasEtag: data.etags?.canvas, connected, patchDocument, agents: mergedAgents,
+    enabled: capabilities.canManageChanges,
   });
   const changeItemsByAnnotationId = useMemo(() => {
     const map = new Map();
@@ -202,22 +208,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return map;
   }, [changeSheet.state.items]);
   const review = useCanvasReview({
-    data,
-    patchDocument,
-    storage: storage(),
-    selectBoard,
-    boards: model.boards,
-    bridges,
-    mode,
-    selected,
-    changeItemsByAnnotationId,
-    onDirectDispatchComment: handleDirectDispatchComment,
-    onRecallItem: id => changeSheet.recallItems([id]),
+    data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
+    changeItemsByAnnotationId, capabilities,
+    onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
+    onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
     onDismissActive: () => {
-      if (changeSheet.state.selectedItemId) {
-        ++locating.current;
-        changeSheet.selectItem(null);
-      }
+      if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
     },
   });
   const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreProperty });
@@ -237,9 +233,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
   });
-  const hasInspector = mode === 'edit'
-    ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem))))
-    : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2));
+  const hasInspector = capabilities.canEditCanvas
+    ? (mode === 'edit'
+      ? (Boolean(styles.element) || (showingBoard && (Boolean(board) || Boolean(sectionItem))))
+      : (mode === 'preview' && (Boolean(board) || Boolean(sectionItem) || selectedBoardIds.length >= 2)))
+    : (capabilities.canManageScenarios && mode === 'preview' && Boolean(board) && Boolean(selected));
   const floating = !inspectorPinned && !drawerLayout && (mode === 'edit' || showingBoard || !inspectorOpen);
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open, floating);
@@ -267,6 +265,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   useReviewShortcuts({
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
+    canEditCanvas: capabilities.canEditCanvas,
+    canWriteAnnotation: capabilities.canWriteAnnotation,
     dismissInspector: escapeInspector,
     dismissExpanded: () => clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
@@ -426,7 +426,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }
 
   const sessionActions = useAgentSessionActions({ onNotify: showTransientStatus });
-  const agentLaunch = useAgentLaunch({ connected, storage: storage(), onNotify: showTransientStatus });
+  const agentLaunch = useAgentLaunch({ connected, enabled: capabilities.canCollaborateAgent, storage: storage(), onNotify: showTransientStatus });
 
   const {
     activeSelectedTargetAgentId,
@@ -455,12 +455,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     model,
     entries,
     selected, board, currentGroupId: current.id, currentGroupTitle: current.title,
-    canCreateSession: agentLaunch.available,
+    canCreateSession: capabilities.canCollaborateAgent && agentLaunch.available,
     showTransientStatus, clearBrowserStatus,
   });
 
   const backlogItems = useMemo(() => selectChangeSheetBacklogItems(changeSheet.state), [changeSheet.state]);
-  const showChangeSheetEntry = shouldShowChangeSheetEntry({
+  const showChangeSheetEntry = capabilities.canManageChanges && shouldShowChangeSheetEntry({
     state: changeSheet.state,
     backlogItems,
     reviewStored: review.stored,
@@ -485,7 +485,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }), [agentLaunch, current.id, current.title]);
 
   async function handleDirectDispatchComment(annotationId, targetAgentId = null, options = null) {
-    if (!annotationId) return { ok: false };
+    if (!capabilities.canCollaborateAgent || !annotationId) return { ok: false };
     if (options?.launchConfig && agentLaunch.launchSession) {
       const boardId = options.boardId ?? selected ?? null;
       const inferredGroupId = (boardId && model?.groupOf?.(boardId)) || current.id || null;
@@ -525,7 +525,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onUpdateGroupIcon={sceneActions.updateSceneIcon} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -536,8 +536,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
-  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={agentLaunch.available} directLaunchContext={directLaunchContext} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} expandBoard={expandBoard} />;
-  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={sceneActions.createScene} />;
+  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={capabilities.canCollaborateAgent ? handleDirectDispatchElement : undefined} onDirectLaunch={capabilities.canCollaborateAgent ? (args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })) : undefined} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>
@@ -545,7 +545,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   </>;
   const globalSettingsSections = useGlobalSettingsSections();
   return <div className="workspace">
-    <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
+    <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
         onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus}
@@ -561,14 +561,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
-        <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />
+        {capabilities.canEditCanvas && <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />}
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
             inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
             onSelect={handleSelectBoard}
             onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
             onDeleteSelected={handleDeleteSelectedBoards}
-            onInspectBoard={inspectBoard} title={current.title}
+            onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
             suppressedBoardIds={suppressedAnnotationBoardIds}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
@@ -576,20 +576,21 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             mobile={drawerLayout}
             cameraControlRef={cameraControlRef}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
-            hasWakeableAgent={hasWakeableAgent} canCreateSession={agentLaunch.available}
-            directTargetAgent={commentTargetAgent} directNeedsAgentPick={commentNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
-            onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
-            onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
+            hasWakeableAgent={capabilities.canCollaborateAgent && hasWakeableAgent} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available}
+            directTargetAgent={capabilities.canCollaborateAgent ? commentTargetAgent : null} directNeedsAgentPick={capabilities.canCollaborateAgent && commentNeedsAgentPick} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} directAgents={capabilities.canCollaborateAgent ? mergedAgents : []} onSelectDirectTargetAgent={capabilities.canCollaborateAgent ? handleSelectTargetAgent : null}
+            onMarkVerified={capabilities.canManageAnnotation ? handleVerifyNote : undefined} onCompleteComment={capabilities.canManageAnnotation ? handleCompleteNote : undefined}
+            onMarkHandled={capabilities.canManageChanges && capabilities.canManageAnnotation ? (note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }) : undefined}
             onRefreshScene={refreshCurrentScene}
             refreshingScene={refreshingScene}
             onRefreshAll={refreshData}
-            onExpandElement={expandBoard.expandSelectedElement}
+            onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
             expandingElement={expandBoard.expanding}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
-            boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards
+            boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
+            canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
             cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
-            agentTrigger={<AgentToolbarEntry
+            agentTrigger={capabilities.canCollaborateAgent ? <AgentToolbarEntry
               connected={connected}
               agents={mergedAgents}
               recentAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
@@ -602,7 +603,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
               storage={storage()}
               onSelectSession={agent => handleSelectTargetAgent(agent, selected)}
               onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
-            />}
+            /> : null}
             changeSheetTrigger={showChangeSheetEntry ? <ChangeSheetToolbarButton
               count={backlogItems.length}
               open={canvasActive && changeSheet.open}
@@ -627,7 +628,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         </div>}
       </section>
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
-      <RightDock open={rightDockOpen} registry={slots} />
+      <RightDock open={capabilities.canCollaborateAgent && rightDockOpen} registry={slots} />
       {!drawerLayout && <DesktopScenePanel expanded={desktopScenesOpen} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
         resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length === 0}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
@@ -643,7 +644,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     </main>
     <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={statusToast}
       showConnectionStatus={false} />
-    <Presence show={canvasActive && changeSheet.open} motion="sheet" className="change-sheet-popover-layer">
+    <Presence show={canvasActive && capabilities.canManageChanges && changeSheet.open} motion="sheet" className="change-sheet-popover-layer">
       <UnifiedChangeSheet
         styles={styles} review={review} narrow={drawerLayout}
         state={changeSheet.state}
@@ -739,13 +740,18 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         onResetAuthorAvatar={review.resetAuthorAvatar}
       />
     </Presence>
-    <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
+    <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
+    {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
+      onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
+      onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
+      onEnter={() => { review.confirmAuthorProfile?.(); confirmReviewerEntry(storage(), data.scope); setReviewerEntryOpen(false); }} />}
     <LiquidGlassDefs />
   </div>;
 }
 
 function CanvasApp() {
   const state = useCanvasData();
+  if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
   return state.data ? <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
     oversizedServices={state.oversizedServices} layoutExternalChange={state.layoutExternalChange} onRestoreExternalLayout={state.restoreExternalLayout} onDismissExternalLayout={state.dismissExternalLayout}
     patchDocument={state.patchDocument} fileError={state.error}

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'local']);
+const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'deploy', 'local']);
 const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
 const allowedRoleRootFiles = {
   plan: new Set(['方案v5.md']),

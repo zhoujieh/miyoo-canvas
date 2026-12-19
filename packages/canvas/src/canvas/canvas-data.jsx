@@ -4,6 +4,7 @@ import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-gu
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
 import { projectUrl } from './project-path.mjs';
+import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -258,6 +259,9 @@ export function useCanvasData() {
   const [overrides, setOverrides] = useState(null);
   const layoutQueue = useRef(null);
   const [connected, setConnected] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authPending, setAuthPending] = useState(false);
   const current = useRef(null);
   const failed = useRef(false);
   const sequence = useRef(0);
@@ -300,9 +304,19 @@ export function useCanvasData() {
     async function load() {
       try {
         const response = await fetch(projectUrl('/api/canvas'), { signal });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401 && data?.authRequired) {
+          if (sequence.current !== revision) return;
+          current.current = null;
+          failed.current = true;
+          setAuthRequired(true);
+          setState({ data: null });
+          return;
+        }
         if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
         if (sequence.current !== revision) return;
+        setAuthRequired(false);
+        setAuthError('');
         if (deferredRefresh.current?.isDeferred()) {
           deferredRefresh.current.markDirty();
           return;
@@ -336,6 +350,7 @@ export function useCanvasData() {
 
   useEffect(() => {
     const controller = new AbortController();
+    if (authRequired) return () => controller.abort();
     const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
     events.addEventListener('agents', receiveAgents);
@@ -369,7 +384,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receiveAgents, receiveChanges, receiveLayoutExternalChange, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [authRequired, refresh, receiveAgents, receiveChanges, receiveLayoutExternalChange, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.
@@ -385,6 +400,9 @@ export function useCanvasData() {
   const withDeferredRefresh = useCallback(fn => deferredRefresh.current.run(fn), []);
 
   async function sendPatch(name, body, etag, options) {
+    if (!createCapabilityGate(current.current?.runtime).isPatchAllowed(name)) {
+      return { ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改' }] };
+    }
     const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
@@ -403,6 +421,9 @@ export function useCanvasData() {
 
   // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
   function patchLayoutOptimistic(body, etag, baseline) {
+    if (!createCapabilityGate(current.current?.runtime).isPatchAllowed('layout')) {
+      return Promise.resolve({ ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改布局' }] });
+    }
     layoutQueue.current ??= createLayoutSaveQueue({
       send: (payload, useEtag) => sendPatch('layout', payload, useEtag),
       getLatestEtag: () => current.current?.etags?.layout,
@@ -440,6 +461,9 @@ export function useCanvasData() {
   }, [state.data, overrides]);
 
   const restoreExternalLayout = useCallback(async () => {
+    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) {
+      return { ok: false, status: 403, message: '当前模式不允许还原布局' };
+    }
     const response = await fetch(projectUrl('/api/layout/restore-external'), { method: 'POST' });
     const result = await response.json().catch(() => ({}));
     if (response.ok) {
@@ -456,11 +480,47 @@ export function useCanvasData() {
 
   const dismissExternalLayout = useCallback(async () => {
     setLayoutExternalChange(idleExternalLayout);
+    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) return;
     await fetch(projectUrl('/api/layout/dismiss-external'), { method: 'POST' }).catch(() => {});
   }, []);
 
+  const submitAuthToken = useCallback(async token => {
+    const trimmed = String(token ?? '').trim();
+    if (!trimmed) {
+      setAuthError('请输入访问口令');
+      return { ok: false, message: '请输入访问口令' };
+    }
+    setAuthPending(true);
+    setAuthError('');
+    try {
+      const response = await fetch(projectUrl('/api/auth'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: trimmed }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = result?.message || result?.error || '口令无效或已过期，请检查后重试';
+        setAuthError(message);
+        return { ok: false, message };
+      }
+      setAuthRequired(false);
+      setAuthError('');
+      failed.current = false;
+      await refresh();
+      return { ok: true };
+    } catch {
+      const message = '无法连接评审服务，请稍后重试';
+      setAuthError(message);
+      return { ok: false, message };
+    } finally {
+      setAuthPending(false);
+    }
+  }, [refresh]);
+
   return {
-    ...state, data, connected, agents, connectedAgents, previews, oversizedServices,
+    ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
+    agents, connectedAgents, previews, oversizedServices,
     layoutExternalChange, restoreExternalLayout, dismissExternalLayout,
     changesEventKey, patchDocument, withDeferredRefresh, refresh,
   };

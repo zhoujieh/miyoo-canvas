@@ -9,6 +9,7 @@ import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attac
 import { markerCameraShift } from './review-geometry.mjs';
 import { InlineReviewOverlay } from './inline-review';
 import {
+  derivePublicReviewerDefaults,
   loadAuthorProfile,
   normalizeAuthorName,
   prepareUploadedAvatar,
@@ -17,6 +18,7 @@ import {
 } from './review-author.mjs';
 import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
+import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 const newId = () => 'a-' + crypto.randomUUID();
 const timestamp = () => new Date().toISOString();
@@ -71,14 +73,32 @@ export function useCanvasReview({
   onDirectDispatchComment,
   onRecallItem,
   onDismissActive,
+  capabilities: capabilitiesProp,
 }) {
+  const capabilities = useMemo(
+    () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
+    [capabilitiesProp, data?.runtime],
+  );
+  const { canWriteAnnotation, canManageAnnotation, viewerAuthorId, canEditAnnotation, canDeleteAnnotation } = capabilities;
+  const reviewerDefaults = useMemo(
+    () => (capabilities.serverMode === 'public-review' && canWriteAnnotation
+      ? derivePublicReviewerDefaults(viewerAuthorId)
+      : null),
+    [capabilities.serverMode, canWriteAnnotation, viewerAuthorId],
+  );
+  const profileOptions = useMemo(
+    () => (reviewerDefaults ? { defaultName: reviewerDefaults.name, defaultAvatar: reviewerDefaults.avatar } : {}),
+    [reviewerDefaults],
+  );
+  const defaultAuthorName = reviewerDefaults?.name ?? '我';
+  const defaultAuthorAvatar = reviewerDefaults?.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID };
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(
     () => filterVisibleReviewItems(stored, changeItemsByAnnotationId),
     [stored, changeItemsByAnnotationId],
   );
   const replies = useReplyDrafts(stored);
-  const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
+  const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage, profileOptions));
   const [pinHighlight, setPinHighlight] = useState(null);
   const [rowHighlight, setRowHighlight] = useState(null);
   const [replying, setReplying] = useState(false);
@@ -95,7 +115,7 @@ export function useCanvasReview({
   const documentKey = frame?.documentKey;
   const rawNote = stored.find(item => item.id === active) ?? null;
   const note = items.find(item => item.id === active) ?? null;
-  const identity = normalizeAuthorName(authorProfile?.name);
+  const identity = normalizeAuthorName(authorProfile?.name, defaultAuthorName);
   const noteResolvedOrVerified = Boolean(active && rawNote && !note);
   const noteMissing = Boolean(active && (!rawNote || !boards.has(rawNote.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !noteResolvedOrVerified && !repliesOf(note).some(reply => reply.id === draft.replyId));
@@ -135,42 +155,42 @@ export function useCanvasReview({
   const persistProfile = useCallback((next, rawName = undefined) => {
     const normalized = {
       version: 1,
-      name: normalizeAuthorName(next.name),
-      avatar: next.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+      name: normalizeAuthorName(next.name, defaultAuthorName),
+      avatar: next.avatar ?? defaultAuthorAvatar,
     };
-    saveAuthorProfile(storage, normalized);
+    saveAuthorProfile(storage, normalized, profileOptions);
     setAuthorProfile({
       ...normalized,
       ...(rawName !== undefined ? { rawName } : {}),
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, defaultAuthorAvatar, profileOptions]);
 
   const changeAuthorName = useCallback(rawValue => {
     const raw = typeof rawValue === 'string' ? rawValue : '';
     setAuthorProfile(prev => {
-      const normalizedName = normalizeAuthorName(raw);
+      const normalizedName = normalizeAuthorName(raw, defaultAuthorName);
       const next = {
         version: 1,
         name: normalizedName,
-        avatar: prev?.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+        avatar: prev?.avatar ?? defaultAuthorAvatar,
       };
-      saveAuthorProfile(storage, next);
+      saveAuthorProfile(storage, next, profileOptions);
       return { ...next, rawName: raw };
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, defaultAuthorAvatar, profileOptions]);
 
   const selectAuthorPreset = useCallback(presetId => {
     setAuthorProfile(prev => {
       const next = {
         version: 1,
-        name: normalizeAuthorName(prev?.name),
+        name: normalizeAuthorName(prev?.name, defaultAuthorName),
         avatar: { kind: 'preset', id: presetId },
         ...(prev?.rawName !== undefined ? { rawName: prev.rawName } : {}),
       };
-      saveAuthorProfile(storage, next);
+      saveAuthorProfile(storage, next, profileOptions);
       return next;
     });
-  }, [storage]);
+  }, [storage, defaultAuthorName, profileOptions]);
 
   const uploadAuthorAvatar = useCallback(async file => {
     const avatar = await prepareUploadedAvatar(file);
@@ -180,9 +200,9 @@ export function useCanvasReview({
   const resetAuthorAvatar = useCallback(() => {
     persistProfile({
       name: authorProfile?.name,
-      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+      avatar: defaultAuthorAvatar,
     }, authorProfile?.rawName);
-  }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
+  }, [authorProfile?.name, authorProfile?.rawName, defaultAuthorAvatar, persistProfile]);
 
   function closeDraft({ discard = false } = {}) {
     if (!discard && draft?.type === 'add' && draft.text.trim()
@@ -251,7 +271,7 @@ export function useCanvasReview({
   }
 
   function add(board, point, domAnchor) {
-    if (busy.current) return;
+    if (!canWriteAnnotation || busy.current) return;
     closeDraft();
     setSavedId(null);
     selectBoard(board.id);
@@ -282,7 +302,7 @@ export function useCanvasReview({
   const addFromFrame = useRef(null);
   addFromFrame.current = add;
   useEffect(() => {
-    if (!documentKey || mode !== 'comment') return;
+    if (!canWriteAnnotation || !documentKey || mode !== 'comment') return;
     // 镜头跳变或浮层退场时，按下可能命中父文档的 iframe 元素，
     // 而释放落在子文档。只接续父页实际收到的手势，子文档事件不会冒泡到这里。
     let press;
@@ -394,6 +414,7 @@ export function useCanvasReview({
   }
 
   function edit(item, reply) {
+    if (!canEditAnnotation(reply ?? item)) return;
     setMessage('');
     setDraft({
       type: 'edit',
@@ -413,9 +434,10 @@ export function useCanvasReview({
     const rawText = typeof textOrEvent === 'string' ? textOrEvent : draft.text;
     const text = String(rawText ?? '').trim();
     const editingReply = draft.replyId && repliesOf(note).find(reply => reply.id === draft.replyId);
+    const adding = draft.type === 'add';
+    if (adding ? !canWriteAnnotation : !canEditAnnotation(editingReply ?? note)) return Promise.resolve(false);
     if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return Promise.resolve(false);
     const { id, replyId } = draft;
-    const adding = draft.type === 'add';
     const body = adding ? {
       op: 'add',
       item: {
@@ -476,7 +498,7 @@ export function useCanvasReview({
     if (typeof event?.preventDefault === 'function') {
       event.preventDefault();
     }
-    if (!note) return Promise.resolve(false);
+    if (!canWriteAnnotation || !note) return Promise.resolve(false);
     const id = note.id;
     const { text, attachments, waiting } = replies.get(id);
     if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return Promise.resolve(false);
@@ -519,6 +541,7 @@ export function useCanvasReview({
   }
 
   function resolveComment(id) {
+    if (!canManageAnnotation) return;
     const item = changeItemsByAnnotationId?.get(id);
     if (item && (item.status !== 'pending' || item.activeBatchId || item.deliveredRevision)) return;
     return update({ op: 'update', id, changes: { status: 'resolved' } }, data.etags.annotations, {
@@ -532,6 +555,13 @@ export function useCanvasReview({
   return {
     items,
     stored,
+    canWriteAnnotation,
+    canManageAnnotation,
+    viewerAuthorId,
+    defaultAuthorName,
+    defaultAuthorAvatar,
+    canEditEntry: canEditAnnotation,
+    canDeleteEntry: canDeleteAnnotation,
     pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
     active,
     replying,
@@ -544,6 +574,7 @@ export function useCanvasReview({
     inspectorMessage,
     author: identity,
     authorProfile,
+    confirmAuthorProfile: () => persistProfile(authorProfile, authorProfile?.rawName),
     replies,
     changeAuthor: changeAuthorName,
     changeAuthorName,
@@ -563,10 +594,17 @@ export function useCanvasReview({
     edit,
     cancelEdit: () => setDraft(null),
     setContent: text => setDraft(previous => previous && previous.id === draft?.id ? { ...previous, text } : previous),
-    requestDelete: (item, reply) => { setMessage(''); setRemove({ id: item.id, replyId: reply?.id }); },
+    requestDelete: (item, reply) => {
+      if (!canDeleteAnnotation(reply ?? item)) return;
+      setMessage('');
+      setRemove({ id: item.id, replyId: reply?.id });
+    },
     cancelDelete: () => setRemove(null),
     confirmDelete: () => {
       const { id, replyId } = remove;
+      const targetItem = stored.find(entry => entry.id === id);
+      const targetReply = replyId ? repliesOf(targetItem).find(reply => reply.id === replyId) : null;
+      if (!canDeleteAnnotation(targetReply ?? targetItem)) return Promise.resolve(false);
       const body = replyId ? { op: 'deleteReply', id, replyId } : { op: 'delete', id };
       return update(body, data.etags.annotations, {
         saved() {
@@ -729,6 +767,10 @@ export function CanvasAnnotations({
       onSelectAuthorPreset={review.selectAuthorPreset}
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
+      canWriteAnnotation={review.canWriteAnnotation ?? true}
+      canManageAnnotation={review.canManageAnnotation ?? true}
+      canEditEntry={review.canEditEntry ?? null}
+      defaultAuthorName={review.defaultAuthorName ?? '我'}
     />
   </MiYooProvider>, document.body);
 }
