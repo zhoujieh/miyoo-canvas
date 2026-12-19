@@ -564,3 +564,189 @@ test('不渲染跨 Section 及总览跨场景连线，保留同 Section 与 Sect
   );
   assert.equal(canvas.links.length, 5);
 });
+
+test('布局内核隔离 Section（R1/R2/R3/R4/R6/R10/R11）：Section 不参与未固化画板/场景自动排队与推移', () => {
+  // 1) R1/R2/R3：未落盘 flow 场景含 6 块未落盘画板，插入 1 个及 2 个纵向错开空 Section，6 块画板 0px 位移
+  const sixBoards = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map(id => ({
+    id, parent: 'sc-flow', device: { w: 390, h: 844 },
+  }));
+  const baseCanvas = {
+    groups: [{ id: 'sc-flow', title: '账号模拟', kind: 'flow' }],
+    scenes: sixBoards,
+  };
+  const baseModel = createSceneModel(baseCanvas, {}, {});
+  const basePos = Object.fromEntries(sixBoards.map(b => [b.id, { x: baseModel.boards.get(b.id).x, y: baseModel.boards.get(b.id).y }]));
+
+  const oneSecModel = createSceneModel(
+    {
+      ...baseCanvas,
+      groups: [...baseCanvas.groups, { id: 'sec-1', title: '空分组 1', kind: 'section', nav: false, parent: 'sc-flow' }],
+    },
+    { nodes: { 'sec-1': { x: 372, y: 717, w: 480, h: 360 } } },
+    {},
+  );
+  for (const b of sixBoards) {
+    assert.deepEqual(
+      { x: oneSecModel.boards.get(b.id).x, y: oneSecModel.boards.get(b.id).y },
+      basePos[b.id],
+      `插入第 1 个空 Section 后画板 ${b.id} 不得位移`,
+    );
+  }
+
+  const twoSecModel = createSceneModel(
+    {
+      ...baseCanvas,
+      groups: [
+        ...baseCanvas.groups,
+        { id: 'sec-1', title: '空分组 1', kind: 'section', nav: false, parent: 'sc-flow' },
+        { id: 'sec-2', title: '空分组 2', kind: 'section', nav: false, parent: 'sc-flow' },
+      ],
+    },
+    {
+      nodes: {
+        'sec-1': { x: 372, y: 717, w: 480, h: 360 },
+        'sec-2': { x: 960, y: 1200, w: 480, h: 360 },
+      },
+    },
+    {},
+  );
+  for (const b of sixBoards) {
+    assert.deepEqual(
+      { x: twoSecModel.boards.get(b.id).x, y: twoSecModel.boards.get(b.id).y },
+      basePos[b.id],
+      `插入第 2 个纵向错开空 Section 后画板 ${b.id} 不得塌陷竖排或位移`,
+    );
+  }
+
+  // 2) R4/R6：中间 2 块画板编入 Section，即便其余 4 块仍未落盘，最左侧画板仍从 x=0 横排，不跳到 Section 右侧也不上跳 -144px
+  const groupedCanvas = {
+    groups: [
+      { id: 'sc-flow', title: '账号模拟', kind: 'flow' },
+      { id: 'sec-mid', title: '中间组', kind: 'section', nav: false, parent: 'sc-flow' },
+    ],
+    scenes: [
+      { id: 'm1', parent: 'sc-flow', device: { w: 390, h: 844 } },
+      { id: 'm2', parent: 'sec-mid', device: { w: 390, h: 844 } },
+      { id: 'm3', parent: 'sec-mid', device: { w: 390, h: 844 } },
+      { id: 'm4', parent: 'sc-flow', device: { w: 390, h: 844 } },
+    ],
+  };
+  const groupedModel = createSceneModel(
+    groupedCanvas,
+    {
+      nodes: {
+        'sec-mid': { x: 450, y: -144, w: 1140, h: 1088 },
+        m2: { x: 100, y: 144 },
+        m3: { x: 650, y: 144 },
+      },
+    },
+    {},
+  );
+  assert.equal(groupedModel.boards.get('m1').x, 0);
+  assert.equal(groupedModel.boards.get('m1').y, 0);
+  assert.equal(groupedModel.boards.get('m4').y, 0);
+
+  // 3) R11：kind='state' 竖排未落盘场景插入空 Section，画板 0px 位移
+  const stateBase = createSceneModel(
+    {
+      groups: [{ id: 'sc-state', title: '状态页', kind: 'state' }],
+      scenes: [
+        { id: 'st1', parent: 'sc-state', device: { w: 390, h: 844 } },
+        { id: 'st2', parent: 'sc-state', device: { w: 390, h: 844 } },
+      ],
+    },
+    {},
+    {},
+  );
+  const stateWithSec = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-state', title: '状态页', kind: 'state' },
+        { id: 'sec-st', title: '状态框', kind: 'section', nav: false, parent: 'sc-state' },
+      ],
+      scenes: [
+        { id: 'st1', parent: 'sc-state', device: { w: 390, h: 844 } },
+        { id: 'st2', parent: 'sc-state', device: { w: 390, h: 844 } },
+      ],
+    },
+    { nodes: { 'sec-st': { x: 588, y: 200, w: 480, h: 360 } } },
+    {},
+  );
+  assert.deepEqual(
+    { x: stateWithSec.boards.get('st1').x, y: stateWithSec.boards.get('st1').y },
+    { x: stateBase.boards.get('st1').x, y: stateBase.boards.get('st1').y },
+  );
+  assert.deepEqual(
+    { x: stateWithSec.boards.get('st2').x, y: stateWithSec.boards.get('st2').y },
+    { x: stateBase.boards.get('st2').x, y: stateBase.boards.get('st2').y },
+  );
+
+  // 4) R10：顶层（:overview）新增顶层 Section，未落盘普通场景与 :ungrouped 未分组画板均 0px 位移
+  const topBase = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-a', title: 'A', kind: 'flow' },
+        { id: 'sc-b', title: 'B', kind: 'state' },
+      ],
+      scenes: [
+        { id: 'a1', parent: 'sc-a', device: { w: 390, h: 844 } },
+        { id: 'b1', parent: 'sc-b', device: { w: 390, h: 844 } },
+        { id: 'free1', device: { w: 390, h: 844 } },
+      ],
+    },
+    {},
+    {},
+  );
+  const topWithSec = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-a', title: 'A', kind: 'flow' },
+        { id: 'sc-b', title: 'B', kind: 'state' },
+        { id: 'top-sec', title: '顶层空框', kind: 'section', nav: false },
+      ],
+      scenes: [
+        { id: 'a1', parent: 'sc-a', device: { w: 390, h: 844 } },
+        { id: 'b1', parent: 'sc-b', device: { w: 390, h: 844 } },
+        { id: 'free1', device: { w: 390, h: 844 } },
+      ],
+    },
+    { nodes: { 'top-sec': { x: 200, y: 100, w: 600, h: 1200 } } },
+    {},
+  );
+  for (const id of ['a1', 'b1', 'free1']) {
+    assert.deepEqual(
+      { x: topWithSec.boards.get(id).x, y: topWithSec.boards.get(id).y },
+      { x: topBase.boards.get(id).x, y: topBase.boards.get(id).y },
+      `顶层新增 Section 后 ${id} 必须 0px 位移`,
+    );
+  }
+
+  // 5) R7：未落盘父场景位于已落盘场景之前，添加高 Section 扩大高度时，固化父场景坐标后原地不动
+  const r7Canvas = {
+    groups: [
+      { id: 'sc-unplaced', title: '前置场景', kind: 'flow' },
+      { id: 'sc-placed', title: '后置场景', kind: 'flow' },
+      { id: 'sec-tall', title: '高框', kind: 'section', nav: false, parent: 'sc-unplaced' },
+    ],
+    scenes: [
+      { id: 'u1', parent: 'sc-unplaced', device: { w: 390, h: 844 } },
+      { id: 'p1', parent: 'sc-placed', device: { w: 390, h: 844 } },
+    ],
+  };
+  const r7Frozen = createSceneModel(
+    r7Canvas,
+    {
+      nodes: {
+        'sc-unplaced': { x: 0, y: 0 },
+        u1: { x: 0, y: 0 },
+        'sc-placed': { x: 0, y: 1500 },
+        p1: { x: 0, y: 0 },
+        'sec-tall': { x: 0, y: 1000, w: 480, h: 600 },
+      },
+    },
+    {},
+  );
+  assert.equal(r7Frozen.groups.get('sc-unplaced').y, 0);
+  assert.equal(r7Frozen.boards.get('u1').y, 0);
+  assert.equal(r7Frozen.sections.get('sec-tall').frame.y, 1000);
+});

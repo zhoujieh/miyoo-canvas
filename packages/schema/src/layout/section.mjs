@@ -448,32 +448,159 @@ export function resizeSectionRect(origin, handle, delta, minBounds = null, { gri
 }
 
 /**
+ * 判断两个矩形是否相交（含边界接触）。
+ */
+export function rectsIntersect(a, b) {
+  if (!a || !b) return false;
+  if (!finite(a.x) || !finite(a.y) || !finite(a.w) || !finite(a.h) || a.w <= 0 || a.h <= 0) return false;
+  if (!finite(b.x) || !finite(b.y) || !finite(b.w) || !finite(b.h) || b.w <= 0 || b.h <= 0) return false;
+  return a.x <= b.x + b.w
+    && a.x + a.w >= b.x
+    && a.y <= b.y + b.h
+    && a.y + a.h >= b.y;
+}
+
+/**
  * 检测自由框选绘制 Section 时应自动纳入该分组的画板：
- * 画板中心点落入矩形内，或画板主体（≥ 50% 面积）与矩形重叠即纳组。
+ * 手绘矩形只要碰到画板（矩形相交，含边界接触）即命中，不再要求包住画板中心或 ≥ 50% 面积。
  */
 export function boardsCapturedBySectionRect(boards, sectionRect) {
   if (!Array.isArray(boards) || !sectionRect || !(sectionRect.w > 0) || !(sectionRect.h > 0)) return [];
-  const left = sectionRect.x;
-  const top = sectionRect.y;
-  const right = sectionRect.x + sectionRect.w;
-  const bottom = sectionRect.y + sectionRect.h;
   const captured = [];
   for (const board of boards) {
-    if (!board?.id || !finite(board.x) || !finite(board.y) || !finite(board.w) || !finite(board.h)) continue;
-    if (board.w <= 0 || board.h <= 0) continue;
-    const cx = board.x + board.w / 2;
-    const cy = board.y + board.h / 2;
-    if (cx >= left && cx <= right && cy >= top && cy <= bottom) {
-      captured.push(board);
-      continue;
-    }
-    const ix = Math.max(0, Math.min(right, board.x + board.w) - Math.max(left, board.x));
-    const iy = Math.max(0, Math.min(bottom, board.y + board.h) - Math.max(top, board.y));
-    if ((ix * iy) / (board.w * board.h) >= 0.5) {
+    if (!board?.id) continue;
+    if (rectsIntersect(sectionRect, board)) {
       captured.push(board);
     }
   }
   return captured;
+}
+
+/**
+ * 对手绘 Section 碰到的画板按是否已在其他分组内进行分类：
+ * - `touched`: 所有与手绘框相交的画板；
+ * - `eligible`: 尚未归属任何 Section、可归入新分组的画板；
+ * - `blocked`: 已在其他 Section 内、禁止静默抢板的画板；
+ * - `blockedSectionIds`: 被阻塞画板所属的去重 Section ID 列表。
+ */
+export function classifySectionDrawCapture(boards, sectionRect, { model = null, sectionOf = null } = {}) {
+  const touched = boardsCapturedBySectionRect(boards, sectionRect);
+  const resolveSection = typeof sectionOf === 'function'
+    ? sectionOf
+    : (id => model?.sectionOf?.(id) ?? null);
+  const eligible = [];
+  const blocked = [];
+  const blockedSectionSet = new Set();
+  for (const board of touched) {
+    const ownerSection = resolveSection(board.id);
+    if (ownerSection) {
+      blocked.push(board);
+      blockedSectionSet.add(ownerSection);
+    } else {
+      eligible.push(board);
+    }
+  }
+  return {
+    touched,
+    eligible,
+    blocked,
+    blockedSectionIds: [...blockedSectionSet],
+  };
+}
+
+/**
+ * 单一真相计算手绘 Section 的最终世界坐标落盘框 `frame`（拖动预览与松手落盘共用）：
+ * - 空框按最小尺寸保底；
+ * - 命中画板时画板原地不动，外框自动撑大（并集外扩）包住全部命中画板及 `SECTION_PADDING` / `SECTION_TOP_INSET`。
+ */
+export function resolveDrawnSectionFrame(
+  worldRect,
+  capturedBoards = [],
+  { minW = SECTION_MIN_WIDTH, minH = SECTION_MIN_HEIGHT } = {},
+) {
+  if (!worldRect || !finite(worldRect.x) || !finite(worldRect.y) || !finite(worldRect.w) || !finite(worldRect.h)) {
+    return null;
+  }
+  const baseFrame = {
+    x: Math.round(worldRect.x),
+    y: Math.round(worldRect.y),
+    w: Math.max(minW, Math.round(worldRect.w)),
+    h: Math.max(minH, Math.round(worldRect.h)),
+  };
+  const content = sectionContentBounds(capturedBoards);
+  if (!content) return baseFrame;
+  const merged = unionRects(baseFrame, content);
+  return {
+    x: Math.round(merged.x),
+    y: Math.round(merged.y),
+    w: Math.round(merged.w),
+    h: Math.round(merged.h),
+  };
+}
+
+/**
+ * 手绘 Section 预览与松手落盘统一规划纯函数：
+ * 同步返回最终落盘框 `frame`、将被归入的 `captured` 画板以及已在其他分组内的 `blocked` 画板。
+ */
+export function planSectionDrawPreview({
+  boards = [],
+  worldRect = null,
+  model = null,
+  sectionOf = null,
+  minW = SECTION_MIN_WIDTH,
+  minH = SECTION_MIN_HEIGHT,
+} = {}) {
+  const capture = classifySectionDrawCapture(boards, worldRect, { model, sectionOf });
+  const frame = resolveDrawnSectionFrame(worldRect, capture.eligible, { minW, minH });
+  return {
+    frame,
+    captured: capture.eligible,
+    capturedIds: capture.eligible.map(board => board.id),
+    blocked: capture.blocked,
+    blockedIds: capture.blocked.map(board => board.id),
+    blockedSectionIds: capture.blockedSectionIds,
+    touched: capture.touched,
+  };
+}
+
+/**
+ * 解析待编组画板在当前视图下的分组父场景归属：
+ * - 画板全部属于同一场景 S -> 继承 `parentSceneId: S`（总览里成组不偷画板）；
+ * - 画板全部为顶层未分组画板 -> `parentSceneId: null`；
+ * - 画板跨多个不同场景（或混杂顶层与场景画板）-> `{ ok: false, reason: 'cross-scene', conflictSceneIds }`；
+ * - 空列表按 `activeSceneId` 判定（真实场景归该场景，总览返回 `null`）。
+ */
+export function resolveGroupParentForBoards({ boardIds = [], model = null, activeSceneId = null } = {}) {
+  const isRealScene = id => Boolean(
+    typeof id === 'string' && id && !id.startsWith(':') && !model?.sections?.has?.(id),
+  );
+  const uniqueIds = [...new Set((boardIds ?? []).filter(Boolean))];
+  if (!uniqueIds.length) {
+    return {
+      ok: true,
+      parentSceneId: isRealScene(activeSceneId) ? activeSceneId : null,
+      conflictSceneIds: [],
+    };
+  }
+  const ownerSet = new Set();
+  for (const id of uniqueIds) {
+    const groupId = model?.groupOf?.(id) ?? null;
+    ownerSet.add(isRealScene(groupId) ? groupId : null);
+  }
+  if (ownerSet.size > 1) {
+    return {
+      ok: false,
+      reason: 'cross-scene',
+      parentSceneId: null,
+      conflictSceneIds: [...ownerSet].map(item => item ?? UNGROUPED_ID),
+    };
+  }
+  const [onlyOwner] = ownerSet;
+  return {
+    ok: true,
+    parentSceneId: onlyOwner ?? null,
+    conflictSceneIds: [],
+  };
 }
 
 /**

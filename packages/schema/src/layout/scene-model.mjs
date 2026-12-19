@@ -110,22 +110,27 @@ export function createSceneModel(canvas, layout, devices) {
     });
 
     let cursorEnd = null;
-    let lastIsSection = false;
+    let sectionCursorEnd = null;
     let w = 0;
     let h = 0;
-    const placedItems = measured.filter(item => item.placed).toSorted((left, right) => {
-      const leftStart = (vertical ? left.placed.y : left.placed.x) + spanOf(left, vertical).offset;
-      const rightStart = (vertical ? right.placed.y : right.placed.x) + spanOf(right, vertical).offset;
-      return leftStart - rightStart;
-    });
-    // 保留声明/加入顺序供 findFlowPlacement 识别“最近新增兄弟”。
+
+    // 布局内核隔离 Section：
+    // 第 1 阶段仅排非 Section 节点（普通画板、页面、场景），严禁混入 Section 作为锚点或碰撞障碍；
+    // 第 2 阶段再排 Section（已落盘取显式坐标；未落盘旧版 Section 按 SECTION_GAP 避让所有已确定位置的节点）。
+    const nonSectionPlacedItems = measured
+      .filter(item => item.placed && !isSectionGroup(item))
+      .toSorted((left, right) => {
+        const leftStart = vertical ? left.placed.y : left.placed.x;
+        const rightStart = vertical ? right.placed.y : right.placed.x;
+        return leftStart - rightStart;
+      });
+    // 保留声明/加入顺序供 findFlowPlacement 识别“最近新增兄弟”（不含任何 Section）。
     const placedRects = measured
-      .filter(item => item.placed)
-      .map(item => (isSectionGroup(item)
-        ? { id: item.id, x: item.placed.x + item.outerLeft, y: item.placed.y + item.outerTop, w: item.outerW, h: item.outerH }
-        : { id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h }));
+      .filter(item => item.placed && !isSectionGroup(item))
+      .map(item => ({ id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h }));
 
     for (const item of measured) {
+      if (isSectionGroup(item)) continue;
       const itemSpan = spanOf(item, vertical);
       if (item.placed) {
         item.x = item.placed.x;
@@ -143,29 +148,63 @@ export function createSceneModel(canvas, layout, devices) {
         item.y = pos.y;
         placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
       } else {
-        // 缺省位置按数组顺序，Section 按含内间距的真实外框计算并留足 SECTION_GAP 净距，避开已手工指定的位置。
-        const leadGap = cursorEnd === null ? 0 : (itemSpan.isSection || lastIsSection ? SECTION_GAP : spacing);
+        // 缺省位置按数组顺序，仅避开已手工指定的非 Section 节点，不受任何 Section 影响。
+        const leadGap = cursorEnd === null ? 0 : spacing;
         let desiredOuter = cursorEnd === null ? itemSpan.offset : cursorEnd + leadGap;
-        for (const existing of placedItems) {
+        for (const existing of nonSectionPlacedItems) {
           const exSpan = spanOf(existing, vertical);
-          const pairGap = itemSpan.isSection || exSpan.isSection ? SECTION_GAP : spacing;
           const exStart = (vertical ? existing.placed.y : existing.placed.x) + exSpan.offset;
           const exEnd = exStart + exSpan.size;
-          if (desiredOuter < exEnd + pairGap && desiredOuter + itemSpan.size + pairGap > exStart) {
-            desiredOuter = exEnd + pairGap;
+          if (desiredOuter < exEnd + spacing && desiredOuter + itemSpan.size + spacing > exStart) {
+            desiredOuter = exEnd + spacing;
           }
         }
         const pos = desiredOuter - itemSpan.offset;
         item.x = vertical ? 0 : pos;
         item.y = vertical ? pos : 0;
         cursorEnd = desiredOuter + itemSpan.size;
-        lastIsSection = itemSpan.isSection;
         if (!root && !vertical) {
-          placedRects.push(itemSpan.isSection
-            ? { id: item.id, x: item.x + item.outerLeft, y: item.y + item.outerTop, w: item.outerW, h: item.outerH }
-            : { id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+          placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
         }
       }
+    }
+
+    for (const item of measured) {
+      if (!isSectionGroup(item) || !item.placed) continue;
+      item.x = item.placed.x;
+      item.y = item.placed.y;
+    }
+
+    const unplacedSections = measured.filter(item => isSectionGroup(item) && !item.placed);
+    if (unplacedSections.length) {
+      const sectionObstacles = measured
+        .filter(item => !isSectionGroup(item) || item.placed)
+        .toSorted((left, right) => {
+          const leftStart = (vertical ? left.y : left.x) + spanOf(left, vertical).offset;
+          const rightStart = (vertical ? right.y : right.x) + spanOf(right, vertical).offset;
+          return leftStart - rightStart;
+        });
+      for (const item of unplacedSections) {
+        const itemSpan = spanOf(item, vertical);
+        const leadGap = sectionCursorEnd === null ? 0 : SECTION_GAP;
+        let desiredOuter = sectionCursorEnd === null ? itemSpan.offset : sectionCursorEnd + leadGap;
+        for (const existing of sectionObstacles) {
+          const exSpan = spanOf(existing, vertical);
+          const exStart = (vertical ? existing.y : existing.x) + exSpan.offset;
+          const exEnd = exStart + exSpan.size;
+          if (desiredOuter < exEnd + SECTION_GAP && desiredOuter + itemSpan.size + SECTION_GAP > exStart) {
+            desiredOuter = exEnd + SECTION_GAP;
+          }
+        }
+        const pos = desiredOuter - itemSpan.offset;
+        item.x = vertical ? 0 : pos;
+        item.y = vertical ? pos : 0;
+        sectionCursorEnd = desiredOuter + itemSpan.size;
+      }
+    }
+
+    for (const item of measured) {
+      const itemSpan = spanOf(item, vertical);
       const itemRight = itemSpan.isSection ? item.x + item.outerLeft + item.outerW : item.x + item.w;
       const itemBottom = itemSpan.isSection ? item.y + item.outerTop + item.outerH : item.y + item.h;
       w = Math.max(w, itemRight);
@@ -215,15 +254,10 @@ export function createSceneModel(canvas, layout, devices) {
   const topLevel = arrange(groups, 'flow', true).items;
   if (other.length) {
     // `:ungrouped` 始终锚定固定世界坐标原点 (0, 0)，消除动态原点与子板/外部分组的循环依赖。
-    // 仅当全部未分组节点均未落盘坐标时，用已有真实分组底部留白作为缺省起始 Y 避免初始重叠。
-    const hasTopSection = topLevel.some(isSectionGroup);
-    const groupsBottom = topLevel.reduce((max, group) => {
-      const bottom = isSectionGroup(group)
-        ? group.y + (group.outerTop ?? 0) + (group.outerH ?? group.h)
-        : group.y + group.h;
-      return Math.max(max, bottom);
-    }, 0);
-    const defaultTop = topLevel.length ? groupsBottom + (hasTopSection ? SECTION_GAP : 400) : 0;
+    // 仅用非 Section 顶层场景底部留白作为缺省起始 Y，确保顶层 Section 绝不推移未固化未分组画板。
+    const topScenes = topLevel.filter(group => !isSectionGroup(group));
+    const groupsBottom = topScenes.reduce((max, group) => Math.max(max, group.y + group.h), 0);
+    const defaultTop = topScenes.length ? groupsBottom + 400 : 0;
     const next = arrange(other, 'flow', false, false, {
       explicit: false,
       left: null,

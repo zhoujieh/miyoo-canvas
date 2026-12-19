@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   boardsCapturedBySectionRect,
+  classifySectionDrawCapture,
   collectSectionSnapPeers,
   computeSectionExpandItems,
   computeSectionFrame,
@@ -11,9 +12,13 @@ import {
   mergeSectionPreview,
   migrateLegacySections,
   nextSectionTitle,
+  planSectionDrawPreview,
   planSectionLayoutNodes,
+  rectsIntersect,
   resizeRect,
   resizeSectionRect,
+  resolveDrawnSectionFrame,
+  resolveGroupParentForBoards,
   resolveGroupShortcutAction,
   SECTION_BOARD_HEADING,
   SECTION_DEFAULT_HEIGHT,
@@ -314,4 +319,77 @@ test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并�
   // Alt 关闭磁吸时返回原始位置且无间距线
   const unsnapped = snapBoardDrag({ x: 662, y: 2 }, box, peersForS2, 1, false);
   assert.deepEqual(unsnapped, { position: { x: 662, y: 2 }, spacing: [] });
+});
+
+test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真相计算（✅3/✅4/✅5）', () => {
+  // 1) 矩形相交：仅擦到 1px 边角或刚好边界接触即命中，不要求中心点或 >= 50% 面积
+  assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 100, y: 50, w: 50, h: 50 }), true);
+  assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 101, y: 50, w: 50, h: 50 }), false);
+
+  const boards = [
+    { id: 'b-edge', x: 395, y: 100, w: 200, h: 300 }, // 仅相交 5px（2.5% 面积）
+    { id: 'b-touch', x: 400, y: 100, w: 200, h: 300 }, // 刚好贴边 x=400
+    { id: 'b-grouped', x: 120, y: 120, w: 200, h: 300 }, // 已在已有 Section 内
+    { id: 'b-far', x: 900, y: 900, w: 200, h: 300 }, // 不相交
+  ];
+  const worldRect = { x: 100, y: 100, w: 300, h: 200 }; // [100..400, 100..300]
+
+  const touched = boardsCapturedBySectionRect(boards, worldRect);
+  assert.deepEqual(touched.map(b => b.id), ['b-edge', 'b-touch', 'b-grouped']);
+
+  // 2) classifySectionDrawCapture 清晰区分可归入与已在其他分组内的画板
+  const sectionOf = id => (id === 'b-grouped' ? 'sec-existing' : null);
+  const classified = classifySectionDrawCapture(boards, worldRect, { sectionOf });
+  assert.deepEqual(classified.eligible.map(b => b.id), ['b-edge', 'b-touch']);
+  assert.deepEqual(classified.blocked.map(b => b.id), ['b-grouped']);
+  assert.deepEqual(classified.blockedSectionIds, ['sec-existing']);
+
+  // 3) resolveDrawnSectionFrame：空框套最小尺寸保底；命中画板时画板不动、框自动撑大包住全部命中画板
+  const tinyEmpty = resolveDrawnSectionFrame({ x: 50, y: 60, w: 80, h: 90 }, []);
+  assert.deepEqual(tinyEmpty, { x: 50, y: 60, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT });
+
+  const plan = planSectionDrawPreview({ boards, worldRect, sectionOf });
+  assert.deepEqual(plan.capturedIds, ['b-edge', 'b-touch']);
+  assert.deepEqual(plan.blockedIds, ['b-grouped']);
+  assert.deepEqual(plan.blockedSectionIds, ['sec-existing']);
+  // 外框包住 worldRect 与 eligible（b-edge x=395..595, b-touch x=400..600, y=100..400 含顶部 144/四边 100）
+  assert.equal(plan.frame.x, Math.min(100, 395 - SECTION_PADDING));
+  assert.equal(plan.frame.y, Math.min(100, 100 - SECTION_TOP_INSET));
+  assert.equal(plan.frame.x + plan.frame.w, 600 + SECTION_PADDING);
+  assert.equal(plan.frame.y + plan.frame.h, 400 + SECTION_PADDING);
+  // 预览与落盘复算结果 100% 相等
+  assert.deepEqual(plan.frame, resolveDrawnSectionFrame(worldRect, plan.captured));
+
+  // 4) resolveGroupParentForBoards：总览里同场景成组继承原场景，跨场景拒绝混编
+  const model = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-a', title: 'A', kind: 'flow' },
+        { id: 'sc-b', title: 'B', kind: 'flow' },
+      ],
+      scenes: [
+        { id: 'a1', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'a2', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'b1', parent: 'sc-b', device: { w: 200, h: 300 } },
+        { id: 'u1', device: { w: 200, h: 300 } },
+      ],
+    },
+    {},
+    {},
+  );
+  assert.deepEqual(
+    resolveGroupParentForBoards({ boardIds: ['a1', 'a2'], model, activeSceneId: overviewId }),
+    { ok: true, parentSceneId: 'sc-a', conflictSceneIds: [] },
+  );
+  assert.deepEqual(
+    resolveGroupParentForBoards({ boardIds: ['u1'], model, activeSceneId: overviewId }),
+    { ok: true, parentSceneId: null, conflictSceneIds: [] },
+  );
+  const cross = resolveGroupParentForBoards({ boardIds: ['a1', 'b1'], model, activeSceneId: overviewId });
+  assert.equal(cross.ok, false);
+  assert.equal(cross.reason, 'cross-scene');
+  assert.deepEqual(cross.conflictSceneIds.sort(), ['sc-a', 'sc-b']);
+  const mixedWithUngrouped = resolveGroupParentForBoards({ boardIds: ['a1', 'u1'], model, activeSceneId: overviewId });
+  assert.equal(mixedWithUngrouped.ok, false);
+  assert.equal(mixedWithUngrouped.reason, 'cross-scene');
 });
