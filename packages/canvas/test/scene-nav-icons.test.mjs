@@ -119,7 +119,16 @@ test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry �
     const navSrc = await readFile(new URL('../src/workspace/scene-nav.jsx', import.meta.url), 'utf8');
     assert.match(navSrc, /scrollWidth > textEl\.clientWidth \+ 1/);
     assert.match(navSrc, /tooltip=\{isTruncated \? displayLabel : undefined\}/);
-    assert.match(navSrc, /<SceneIconPicker/);
+    assert.match(navSrc, /<span className="scene-nav-icon-slot">\s*<SceneIconPicker/);
+
+    const shellCss = await readFile(new URL('../src/ui/shell.css', import.meta.url), 'utf8');
+    const slotMatch = shellCss.match(/\.scene-nav-icon-slot\s*\{[^}]+\}/);
+    assert.ok(slotMatch, 'shell.css 应定义 .scene-nav-icon-slot 脱离文档流定位 Popover 包装层');
+    assert.match(slotMatch[0], /position:\s*absolute;/);
+    assert.match(slotMatch[0], /inset-inline-start:\s*-3px;/);
+    const triggerMatch = shellCss.match(/\.scene-nav-icon-trigger\s*\{[^}]+\}/);
+    assert.ok(triggerMatch, 'shell.css 应定义 .scene-nav-icon-trigger');
+    assert.doesNotMatch(triggerMatch[0], /position:\s*absolute;/);
   } finally {
     globalThis.window = savedWindow;
     globalThis.requestAnimationFrame = savedRaf;

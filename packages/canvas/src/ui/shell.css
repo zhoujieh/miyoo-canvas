@@ -777,12 +777,19 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
 }
 .scene-nav-row[data-scene-dragging] { z-index: 2; border-radius: var(--rounded-md); background: var(--colors-surface); }
 .scene-nav-icon-placeholder { display: block; inline-size: var(--spacing-lg); block-size: var(--spacing-lg); }
-.scene-nav-icon-trigger {
+.scene-nav-icon-slot {
   position: absolute;
-  inset-inline-start: calc(var(--spacing-sm) - 3px);
+  inset-inline-start: -3px;
   inset-block-start: 50%;
   transform: translateY(-50%);
   z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+}
+.scene-nav-icon-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;

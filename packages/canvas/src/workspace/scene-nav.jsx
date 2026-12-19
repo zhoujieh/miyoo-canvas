@@ -201,13 +201,15 @@ export function SceneEntry({
         </ContextMenu>
       ) : rowContent}
       {canEditIcon && (
-        <SceneIconPicker
-          sceneId={scene.id}
-          sceneTitle={displayLabel}
-          currentIcon={glyphName}
-          hasCustomIcon={Boolean(scene.navIcon)}
-          onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }}
-        />
+        <span className="scene-nav-icon-slot">
+          <SceneIconPicker
+            sceneId={scene.id}
+            sceneTitle={displayLabel}
+            currentIcon={glyphName}
+            hasCustomIcon={Boolean(scene.navIcon)}
+            onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }}
+          />
+        </span>
       )}
     </div>
   );
