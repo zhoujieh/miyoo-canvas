@@ -1,0 +1,55 @@
+{
+  "sessionSecret": "<REPLACE_WITH_SESSION_SECRET>",
+  "syncToken": "<REPLACE_WITH_SYNC_TOKEN>",
+  "maxMediaBytes": 52428800,
+  "credentialsFile": "./credentials.example.json",
+  "projects": {
+    "demo-project": {
+      "viewToken": "<REPLACE_WITH_VIEW_TOKEN>",
+      "reviewToken": "<REPLACE_WITH_REVIEW_TOKEN>",
+      "syncToken": "<REPLACE_WITH_PROJECT_SYNC_TOKEN_OPTIONAL>",
+      "identities": {
+        "vip": {
+          "cookies": {
+            "session_token": "$ENV:MIYOO_DEMO_VIP_COOKIE"
+          },
+          "headers": {
+            "X-Test-Identity": "vip"
+          }
+        }
+      },
+      "upstreams": {
+        "app": {
+          "type": "remote",
+          "target": "https://staging.example.com",
+          "writePolicy": "allow-all",
+          "credentialMode": "scenario-only",
+          "defaultIdentity": "vip",
+          "viewerWritePolicy": "inherit",
+          "denyWritePaths": [
+            "*/account/profile*"
+          ],
+          "exposeCookieNames": [
+            "XSRF-TOKEN"
+          ],
+          "headers": {
+            "X-Staging-Bypass-Token": "$ENV:MIYOO_STAGING_BYPASS_TOKEN"
+          }
+        },
+        "sandbox-login": {
+          "type": "remote",
+          "target": "https://sandbox.example.com",
+          "writePolicy": "allow-all",
+          "credentialMode": "visitor-login",
+          "viewerWritePolicy": "block"
+        },
+        "demo-static": {
+          "type": "static",
+          "root": "/srv/miyoo/upstreams/demo-project/dist",
+          "spaFallback": true,
+          "credentialMode": "none"
+        }
+      }
+    }
+  }
+}

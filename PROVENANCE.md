@@ -245,6 +245,8 @@
 - `packages/canvas/src/workspace/agent-selection-model.mjs`
 - `packages/canvas/src/workspace/board-refresh-model.mjs`
 - `packages/canvas/src/workspace/canvas-background.mjs`
+- `packages/canvas/src/workspace/capabilities.mjs`
+- `packages/canvas/src/workspace/public-review-gates.jsx`
 - `packages/canvas/src/workspace/use-scene-navigation.jsx`
 - `packages/canvas/src/workspace/use-selection-mode.jsx`
 - `packages/canvas/src/workspace/use-panel-toggles.jsx`
@@ -275,6 +277,7 @@
 - `packages/server/src/bridge/messaging.js`
 - `packages/server/src/bridge/navigation.js`
 - `packages/server/src/bridge/nested.js`
+- `packages/server/src/bridge/phishing-hint.js`
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`
 - `packages/server/src/bridge/styles.js`

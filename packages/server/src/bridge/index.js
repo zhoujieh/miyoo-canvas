@@ -5,6 +5,7 @@ import { installMeasureModule } from './measure.js';
 import { installMessagingModule } from './messaging.js';
 import { installNavigationModule } from './navigation.js';
 import { installNestedModule } from './nested.js';
+import { installPhishingHint } from './phishing-hint.js';
 import { installSelectionModule } from './selection.js';
 import { installSnapshotModule } from './snapshot.js';
 import { installStylesModule } from './styles.js';
@@ -27,6 +28,7 @@ function installBridge(entry) {
     } catch { /* 跨源父页不能作为同源设计桥。 */ }
     return null;
   }
+  installPhishingHint(document, script?.dataset?.miyooPhishingMode);
   const canvasOrigin = parentBridgeOrigin() ?? script?.dataset.miyooCanvasOrigin;
   if (!canvasOrigin || window.parent === window || document.documentElement.hasAttribute('data-miyoo-bridge')) return;
   document.documentElement.setAttribute('data-miyoo-bridge', '');

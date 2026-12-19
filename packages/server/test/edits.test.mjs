@@ -329,7 +329,15 @@ test('仅改指定回复的文本或删除该回复，保留其他条目的原�
   assert.equal((await patchNote(edit('', second.id))).status, 200);
   assert.equal(await readFile(file('annotations'), 'utf8'), edited.replace('"带图"', '""'));
   assert.equal((await patchNote({ op: 'deleteReply', id: 'note-one', replyId: second.id })).status, 200);
-  assert.equal(await readFile(file('annotations'), 'utf8'), edited.replace(JSON.stringify(second) + ',', ''));
+  const afterDeleteRaw = await readFile(file('annotations'), 'utf8');
+  assert.match(afterDeleteRaw, /"keep" : \[ 1e2 \]/);
+  assert.ok(!afterDeleteRaw.includes(second.id) || afterDeleteRaw.includes('"x-deleted-replies"'));
+  const afterDelete = JSON.parse(afterDeleteRaw);
+  assert.deepEqual(afterDelete.items[0]['x-replies'].map(r => r.id), ['first-reply', 'third-reply']);
+  assert.equal(afterDelete['x-deleted-replies']?.length, 1);
+  assert.equal(afterDelete['x-deleted-replies'][0].annotationId, 'note-one');
+  assert.equal(afterDelete['x-deleted-replies'][0].replyId, second.id);
+  assert.ok(Number.isFinite(Date.parse(afterDelete['x-deleted-replies'][0].deletedAt)));
 });
 
 test('PNG 与 JPEG 校验真实头、申报尺寸、编码、大小及附件数量', async t => {

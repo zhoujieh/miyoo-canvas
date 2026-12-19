@@ -5,7 +5,9 @@ import {
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
   effectiveBoardMockId,
+  flatBoardSubdomainLabel,
   isBoardSubdomainLabel,
+  isFlatBoardSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
 import {
   applyDeepPatch,
@@ -13,6 +15,14 @@ import {
   MAX_MOCK_DELAY_MS,
   serializeMockBody,
 } from './mock-engine.mjs';
+import { collectManagedHeaderNames } from './identities.mjs';
+import { filterUpstreamSetCookies } from './public-auth.mjs';
+import {
+  checkPublicProxyWriteGate,
+  filterPublicProxyResponseSetCookies,
+  isScenarioOnlyContext,
+  resolvePublicPhishingMode,
+} from './public-proxy-policy.mjs';
 
 /**
  * 为项目构建画板子域索引（b--<boardKey> -> board）及扩展 frame-src 来源集合。
@@ -52,8 +62,26 @@ export function collectBoardProxyOrigins(scenes = [], services, previews = []) {
   return origins;
 }
 
+export function buildFlatBoardSubdomainIndex(canvasScenes = [], services, slug) {
+  const byLabel = new Map();
+  if (!slug) return byLabel;
+  const serviceIds = new Set();
+  for (const svc of services?.values?.() ?? []) {
+    if (svc?.id && svc.proxy !== false) serviceIds.add(svc.id);
+  }
+  for (const scene of Array.isArray(canvasScenes) ? canvasScenes : []) {
+    if (!scene?.id || scene.source?.kind !== 'url' || !scene.source.service) continue;
+    if (!serviceIds.has(scene.source.service) || !boardNeedsIsolatedSubdomain(scene)) continue;
+    const label = flatBoardSubdomainLabel(scene.source.service, slug, scene.id);
+    if (label && !byLabel.has(label)) {
+      byLabel.set(label, { board: scene, serviceId: scene.source.service, slug });
+    }
+  }
+  return byLabel;
+}
+
 /**
- * 解析带 `b--<boardKey>.` 前缀的画板级代理目标；非 `b--` 前缀返回 null 交回既有逻辑。
+ * 解析带 `b--<boardKey>.` 或公网单层 `b--<hash12>.` 前缀的画板级代理目标；非 `b--` 前缀返回 null 交回既有逻辑。
  */
 export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveBase) {
   if (!routing || typeof reqHost !== 'string') return null;
@@ -61,6 +89,35 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
   if (dot <= 0) return null;
   const label = reqHost.slice(0, dot);
   if (!label.startsWith('b--')) return null;
+  const proto = routing.protocol === 'https' ? 'https' : 'http';
+  if (routing.flatSubdomains && isFlatBoardSubdomainLabel(label)) {
+    const restHost = reqHost.slice(dot + 1);
+    if (routing.canvasHost && restHost !== routing.canvasHost) return { kind: 'invalid' };
+    const entry = routing.flatBoardsByLabel?.get(label) ?? null;
+    if (!entry?.board) return { kind: 'invalid' };
+    let baseService = null;
+    for (const svc of routing.services?.values?.() ?? []) {
+      if (svc.id === entry.serviceId && svc.proxy !== false) {
+        baseService = svc;
+        break;
+      }
+    }
+    if (!baseService) return { kind: 'invalid' };
+    const identityId = effectiveBoardIdentityId(entry.board);
+    const mockId = effectiveBoardMockId(entry.board);
+    return {
+      kind: 'main',
+      board: entry.board,
+      identityId,
+      mockId,
+      service: {
+        ...baseService,
+        proxyOrigin: `${proto}://${reqHost}`,
+        // 公网单层画板隔离代理强制 Host-only Cookie，绝不跨子域共享。
+        cookieDomain: null,
+      },
+    };
+  }
   if (!isBoardSubdomainLabel(label)) return { kind: 'invalid' };
   const baseHost = reqHost.slice(dot + 1);
   const base = resolveBase(routing, baseHost, previews);
@@ -83,7 +140,7 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
     mockId,
     service: {
       ...base.service,
-      proxyOrigin: 'http://' + reqHost,
+      proxyOrigin: `${proto}://${reqHost}`,
       // 绑定场景身份的画板强制 Host-only Cookie，绝不回写到 <slug>.miyoo.localhost 共享域。
       cookieDomain: identityId ? null : base.service.cookieDomain,
     },
@@ -91,24 +148,79 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
 }
 
 /**
- * 为代理请求组装身份隔离会话、Set-Cookie 回写回调、模拟方案与脱敏流量采集器。
+ * 为代理请求组装身份隔离会话、Set-Cookie 回写与 Vault 过滤、公网写策略门控、模拟方案与脱敏流量采集器。
  */
-export function buildScenarioProxyContext({ resolved, routing, identityStore, traffic }) {
+export function buildScenarioProxyContext({
+  resolved,
+  routing,
+  identityStore,
+  traffic,
+  publicSession = null,
+  isPublicReview = false,
+}) {
   const boardId = resolved?.board?.id ?? null;
-  const identityId = resolved?.identityId ?? null;
-  if (boardId) {
-    identityStore?.observeBoardIdentity?.(boardId, identityId, routing?.profileIdentities);
+  const effectiveIdentityId = resolved?.identityId || resolved?.service?.defaultIdentity || null;
+  const isScenarioOnly = isScenarioOnlyContext({ isPublicReview, service: resolved?.service, effectiveIdentityId });
+  const hasVisitorScope = !isPublicReview || Boolean(publicSession?.visitorKey);
+  const visitorScope = isPublicReview
+    ? (publicSession?.visitorKey ? { visitorKey: publicSession.visitorKey, sessionExp: publicSession.exp ?? null } : null)
+    : undefined;
+
+  if (boardId && hasVisitorScope) {
+    identityStore?.observeBoardIdentity?.(boardId, effectiveIdentityId, routing?.profileIdentities, visitorScope);
   }
-  const identitySession = identityId
-    ? identityStore?.prepareUpstream(identityId, routing?.profileIdentities) ?? null
-    : null;
+  let identitySession = null;
+  if (effectiveIdentityId && hasVisitorScope) {
+    identitySession = identityStore?.prepareUpstream(effectiveIdentityId, routing?.profileIdentities, visitorScope) ?? null;
+  } else if (isScenarioOnly) {
+    identitySession = {
+      identityId: null,
+      visitorKey: publicSession?.visitorKey ?? null,
+      cookieHeader: null,
+      headers: [],
+      managedHeaderNames: collectManagedHeaderNames(routing?.profileIdentities),
+    };
+  }
   return {
+    effectiveIdentityId,
+    isScenarioOnly,
+    phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
-    recordSetCookies: identityId
-      ? setCookies => identityStore?.recordSetCookies(identityId, setCookies, routing?.profileIdentities)
+    recordSetCookies: effectiveIdentityId && identityStore && hasVisitorScope
+      ? setCookies => {
+          const safe = filterUpstreamSetCookies(Array.isArray(setCookies) ? setCookies : [setCookies]);
+          if (!safe.length) return false;
+          return identityStore.recordSetCookies(effectiveIdentityId, safe, routing?.profileIdentities, visitorScope);
+        }
       : null,
-    applyStorageIsolation: boardId && identityStore?.consumeBoardStorageReset
-      ? headers => applyBoardStorageIsolationHeaders(headers, identityStore.consumeBoardStorageReset(boardId))
+    filterSetCookies: isPublicReview
+      ? (rawSetCookies, rewriteSetCookie) => filterPublicProxyResponseSetCookies(rawSetCookies, {
+          service: resolved?.service,
+          isScenarioOnly,
+          rewriteSetCookie,
+        })
+      : null,
+    checkWriteGate: isPublicReview
+      ? pathname => checkPublicProxyWriteGate({
+          service: resolved?.service,
+          pathname,
+          role: publicSession?.role ?? null,
+          isScenarioOnly,
+        })
+      : null,
+    applyStorageIsolation: boardId && identityStore?.consumeBoardStorageReset && hasVisitorScope
+      ? headers => {
+          const plan = identityStore.consumeBoardStorageReset(boardId, visitorScope);
+          if (!plan) return headers;
+          if (isScenarioOnly) {
+            const exposed = new Set(Array.isArray(resolved?.service?.exposeCookieNames) ? resolved.service.exposeCookieNames : []);
+            return applyBoardStorageIsolationHeaders(headers, {
+              ...plan,
+              expireCookieNames: (plan.expireCookieNames ?? []).filter(name => exposed.has(name)),
+            });
+          }
+          return applyBoardStorageIsolationHeaders(headers, plan);
+        }
       : null,
     mockProfile: resolved?.mockId ? (routing?.mocks?.get(resolved.mockId) ?? null) : null,
     traffic,
@@ -148,20 +260,26 @@ export function applyBoardStorageIsolationHeaders(headers, resetPlan) {
  * 只要画板绑定了 identityId，就剥离浏览器自带 Cookie、Authorization 及其他身份已声明的认证头，
  * 防止父域共享 Cookie 或旧身份 Authorization 残留串号。
  */
-export function applyIdentityToUpstreamHeaders(headers, identitySession) {
-  if (!identitySession) return headers;
-  delete headers.authorization;
-  delete headers['proxy-authorization'];
-  for (const name of identitySession.managedHeaderNames ?? []) {
-    delete headers[name];
+export function applyIdentityToUpstreamHeaders(headers, identitySession, service = null) {
+  if (identitySession) {
+    delete headers.authorization;
+    delete headers['proxy-authorization'];
+    for (const name of identitySession.managedHeaderNames ?? []) {
+      delete headers[name];
+    }
+    if (identitySession.cookieHeader) {
+      headers.cookie = identitySession.cookieHeader;
+    } else {
+      delete headers.cookie;
+    }
   }
-  if (identitySession.cookieHeader) {
-    headers.cookie = identitySession.cookieHeader;
-  } else {
-    delete headers.cookie;
-  }
-  for (const [name, value] of identitySession.headers ?? []) {
+  for (const [name, value] of service?.upstreamHeaders ?? []) {
     headers[name] = value;
+  }
+  if (identitySession) {
+    for (const [name, value] of identitySession.headers ?? []) {
+      headers[name] = value;
+    }
   }
   return headers;
 }

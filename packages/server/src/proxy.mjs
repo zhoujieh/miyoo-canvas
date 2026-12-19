@@ -12,16 +12,21 @@ import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
+import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import {
   applyIdentityToUpstreamHeaders,
   applyPostUpstreamMock,
   buildBoardSubdomainIndex,
+  buildFlatBoardSubdomainIndex,
   collectBoardProxyOrigins,
   handlePreUpstreamMock,
   resolveBoardSubdomainTarget,
   tapTrafficResponse,
 } from './proxy-scenarios.mjs';
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
+import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
+import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
+import { serveStaticUpstream } from './static-upstream.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -80,35 +85,42 @@ export function serviceDiagnostics(services) {
 
 export function proxyRuntime(profile, host, previews = [], projectSlug, scenarioContext = {}) {
   const services = new Map();
-  const canvasOrigin = 'http://' + host;
+  const protocol = scenarioContext.publicProtocol === 'https' ? 'https' : 'http';
+  const flatSubdomains = Boolean(scenarioContext.flatSubdomains);
+  const canvasOrigin = `${protocol}://${host}`;
   const resolvedSlug = typeof projectSlug === 'string' && isValidSlug(projectSlug)
     ? projectSlug
     : (isValidSlug(profile?.slug) ? profile.slug : (isValidSlug(profile?.id) ? profile.id : null));
-  const canvasHostname = URL.parse('http://' + host)?.hostname ?? String(host ?? '').split(':')[0];
-  const projectCookieDomain = resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null;
+  const canvasHostname = URL.parse(`${protocol}://${host}`)?.hostname ?? String(host ?? '').split(':')[0];
+  const projectCookieDomain = flatSubdomains ? null : (resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null);
   for (const service of profile?.services ?? []) {
     if (!resolvedSlug) continue;
-    const proxyHost = `${service.id}.${resolvedSlug}.${host}`;
-    const shareCookies = service.shareCookies !== false;
+    const prefix = flatSubdomains ? flatServiceSubdomainLabel(service.id, resolvedSlug) : `${service.id}.${resolvedSlug}`;
+    if (!prefix) continue;
+    const proxyHost = `${prefix}.${host}`;
+    const shareCookies = !flatSubdomains && service.shareCookies !== false;
     const cookieDomain = service.proxy === false || !shareCookies ? null : projectCookieDomain;
     services.set(proxyHost, {
       ...service,
       shareCookies,
       cookieDomain,
-      proxyOrigin: service.proxy === false ? null : 'http://' + proxyHost,
+      secureCookie: protocol === 'https',
+      proxyOrigin: service.proxy === false ? null : `${protocol}://${proxyHost}`,
     });
   }
   const policy = profile?.policy;
   const activePreviews = Array.isArray(previews) ? previews.map(preview => ({ ...preview })) : [];
   const boardsBySubdomain = buildBoardSubdomainIndex(scenarioContext.scenes);
+  const flatBoardsByLabel = flatSubdomains ? buildFlatBoardSubdomainIndex(scenarioContext.scenes, services, resolvedSlug) : new Map();
   const mocks = scenarioContext.mocks instanceof Map ? scenarioContext.mocks : new Map();
   const mockSummaries = Array.isArray(scenarioContext.mockSummaries) ? scenarioContext.mockSummaries : [];
   const profileIdentities = profile?.identities && typeof profile.identities === 'object' ? profile.identities : {};
-  const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities);
+  const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities, scenarioContext.isPublicReview ? { publicSafe: true, hmacKey: scenarioContext.identityHmacKey ?? null } : undefined);
   return {
-    services, policy, canvasOrigin, projectSlug: resolvedSlug, projectCookieDomain,
+    services, policy, canvasOrigin, canvasHost: host, protocol, flatSubdomains, projectSlug: resolvedSlug, projectCookieDomain,
     previews: activePreviews,
     boardsBySubdomain,
+    flatBoardsByLabel,
     mocks,
     profileIdentities,
     summary: {
@@ -164,7 +176,7 @@ function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?
     const baseHost = reqHost.slice(dot + 1);
     const baseService = routing.services.get(baseHost);
     if (validPreviewId(previewId) && baseService && baseService.proxy !== false) {
-      const expectedProxyOrigin = 'http://' + reqHost;
+      const expectedProxyOrigin = `${routing.protocol === 'https' ? 'https' : 'http'}://${reqHost}`;
       const now = Date.now();
       const preview = (previews ?? []).find(item =>
         item.previewId === previewId &&
@@ -232,7 +244,8 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, source, target, upgrade, disableConditional = false, identitySession = null) {
+function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null) {
+  const source = service.proxyOrigin;
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name];
@@ -253,11 +266,9 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
       headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
     }
   }
-  if (upgrade) {
-    headers.connection = 'Upgrade';
-    headers.upgrade = 'websocket';
-  }
-  return applyIdentityToUpstreamHeaders(headers, identitySession);
+  stripInternalCookiesFromHeaders(headers);
+  if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
+  return applyIdentityToUpstreamHeaders(headers, identitySession, service);
 }
 
 function allowsWrite(request, service) {
@@ -273,13 +284,14 @@ function policies(header) {
 
 const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
-export function rewriteSetCookie(cookie, cookieDomain) {
+export function rewriteSetCookie(cookie, cookieDomain, { secure = false } = {}) {
   if (typeof cookie !== 'string') return cookie;
   const parts = cookie.split(';');
   const nameValue = parts[0];
   const isHostPrefix = /^__host-/i.test(nameValue.trimStart());
   const kept = [];
   let hasDomain = false;
+  let hasSecure = false;
   let insertAt = -1;
   for (let i = 1; i < parts.length; i++) {
     const part = parts[i];
@@ -293,15 +305,17 @@ export function rewriteSetCookie(cookie, cookieDomain) {
       }
       continue;
     }
+    if (key === 'secure') hasSecure = true;
     kept.push(part);
   }
   if (hasDomain && cookieDomain && !isHostPrefix) {
     kept.splice(insertAt, 0, ' Domain=' + cookieDomain);
   }
+  if (secure && !hasSecure) kept.push(' Secure');
   return [nameValue, ...kept].join(';');
 }
 
-function responseHeaders(response, target, path, service, policy) {
+function responseHeaders(response, target, path, service, policy, filterSetCookies = null) {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
   if (removeFrame) delete headers['x-frame-options'];
@@ -324,8 +338,9 @@ function responseHeaders(response, target, path, service, policy) {
     }
   }
   if (headers['set-cookie']) {
-    const cookies = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
-    headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain));
+    const raw = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
+    const next = filterSetCookies ? filterSetCookies(raw, rewriteSetCookie) : filterUpstreamSetCookies(raw).map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
+    if (next.length) headers['set-cookie'] = next; else delete headers['set-cookie'];
   }
   return headers;
 }
@@ -394,7 +409,7 @@ function containerPayload(service, context, isPc) {
 }
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null } = options;
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
   const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
@@ -423,7 +438,7 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
       (bound?.stack ? ' data-miyoo-stack="true"' : '') +
-      themeParamAttr + styleNonceAttr +
+      themeParamAttr + styleNonceAttr + (['scenario-only', 'visitor-login', 'none'].includes(phishingMode) ? ' data-miyoo-phishing-mode="' + phishingMode + '"' : '') +
       (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
   }
 
@@ -471,14 +486,18 @@ function lookupLoopback(hostname, options, callback) {
 
 function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null) {
   const transport = target.protocol === 'https:' ? https : http;
+  const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
-    path, method: request.method, lookup: lookupLoopback,
-    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional, identitySession),
+    path, method: request.method, lookup: lookupFn,
+    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession),
   });
 }
 
 function targetFor(service) {
-  return service?.proxyOrigin && loopbackOrigin(service.origin);
+  if (!service?.proxyOrigin) return null;
+  if (service.upstreamType === 'static') return { static: true };
+  if (service.upstreamType === 'remote') return parseControlledRemoteTarget(service.origin, { allowPrivateTarget: Boolean(service.allowPrivateTarget) });
+  return loopbackOrigin(service.origin);
 }
 
 function requestPath(url) {
@@ -641,7 +660,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     if (response.headersSent) response.destroy();
     else if (request.headers['sec-fetch-dest'] === 'iframe') {
       response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
-        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled }));
+        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled, phishingMode: boardContext.phishingMode ?? null }));
     } else response.writeHead(502).end('上游连接失败');
   };
   const maybeRewritableRequest = readOnly && (
@@ -651,6 +670,16 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   );
   const forwardToUpstream = (matchedRule = null, mockTag = null) => {
     if (response.destroyed) return;
+    const writeGate = readOnly ? null : (boardContext.checkWriteGate?.(pathname) ?? (allowsUpstreamWrite(service, pathname) ? null : { status: 403, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
+    if (writeGate) {
+      response.writeHead(writeGate.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(JSON.stringify({ ok: false, code: writeGate.code, message: writeGate.message }));
+      request.resume(); return;
+    }
+    if (target.static) {
+      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame }).catch(fail);
+      return;
+    }
     const isPatchRule = matchedRule?.mode === 'patch';
     const upstream = upstreamRequest(
       request,
@@ -669,7 +698,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       try {
         const status = result.statusCode;
         if (result.headers['set-cookie']?.length) boardContext.recordSetCookies?.(result.headers['set-cookie']);
-        const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+        const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
         if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
         if (readOnly && status >= 200 && status < 400 && status !== 304) {
@@ -786,7 +815,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
             boardContext.frames.issue(service.proxyOrigin);
           if (frame) headers['cache-control'] = 'no-store';
           body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-            { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
+            { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null });
           headers['content-type'] = 'text/html; charset=utf-8';
           boardContext.applyStorageIsolation?.(headers);
         } else {
@@ -818,29 +847,29 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   forwardToUpstream();
 }
 
-export function proxyUpgrade(request, client, head, service, policy, identitySession = null) {
+export function proxyUpgrade(request, client, head, service, policy, identitySession = null, wsHooks = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
-      request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
-
+  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
+      request.headers.upgrade?.toLowerCase() !== 'websocket' || !client || client.destroyed || client.readableEnded || !client.writable) return client?.destroy();
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
   let peer;
-  const close = () => { upstream.destroy(); peer?.destroy(); client.destroy(); };
-  client.on('error', close);
-  client.on('end', close);
-  client.on('close', close);
+  let handshakeTimer;
+  const close = () => { clearTimeout(handshakeTimer); upstream.destroy(); peer?.destroy(); client.destroy(); };
+  handshakeTimer = setTimeout(close, 15_000).unref();
+  for (const ev of ['error', 'end', 'close']) client.on(ev, close);
   upstream.on('error', close);
   upstream.on('response', response => {
-    response.destroy();
-    client.end('HTTP/1.1 ' + response.statusCode + ' Upgrade Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    clearTimeout(handshakeTimer); response.destroy();
+    if (client.destroyed) return close();
+    rejectUpgradeSocket(client, response.statusCode, 'Upgrade Rejected');
   });
   upstream.on('upgrade', (response, socket, buffered) => {
-    peer = socket;
-    socket.on('error', close);
-    socket.on('end', close);
-    socket.on('close', close);
-    const headers = responseHeaders(response, target, request.url, service, policy);
+    clearTimeout(handshakeTimer);
+    if (client.destroyed || client.readableEnded || !client.writable) { socket.destroy(); return client.destroy(); }
+    peer = socket; for (const ev of ['error', 'end', 'close']) socket.on(ev, close);
+    if (response.headers['set-cookie']?.length) wsHooks?.recordSetCookies?.(response.headers['set-cookie']);
+    const headers = responseHeaders(response, target, request.url, service, policy, wsHooks?.filterSetCookies ?? null);
     const lines = Object.entries({ ...headers, connection: 'Upgrade', upgrade: 'websocket' })
       .flatMap(([name, value]) => [value].flat().map(item => name + ': ' + item));
     client.write(['HTTP/1.1 101 Switching Protocols', ...lines, '', ''].join('\r\n'));

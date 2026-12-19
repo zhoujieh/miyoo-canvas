@@ -9,7 +9,9 @@ import { crc32 } from 'node:zlib';
 import { projectScope, within } from './project.mjs';
 
 const MiB = 1024 ** 2;
-const maxVideoBytes = 25 * MiB;
+export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
+export const DEFAULT_PUBLIC_MAX_VIDEO_BYTES = 50 * MiB;
+const DEFAULT_MAX_TOTAL_MEDIA_BYTES = 500 * MiB;
 const day = 24 * 60 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const validId = id => typeof id === 'string' && uuid.test(id);
@@ -123,14 +125,21 @@ async function resolvedLocation(file) {
   }
 }
 
-async function uploadBytes(request) {
-  const tooLarge = () => new MediaError(413, '视频不能超过 25 MiB');
-  if (Number(request.headers['content-length']) > maxVideoBytes) throw tooLarge();
+function formatBytesLimit(bytes) {
+  if (bytes >= MiB && bytes % MiB === 0) return `${bytes / MiB} MiB`;
+  if (bytes >= MiB) return `${(bytes / MiB).toFixed(1).replace(/\.0$/, '')} MiB`;
+  if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+  return `${bytes} 字节`;
+}
+
+async function uploadBytes(request, maxBytes) {
+  const tooLarge = () => new MediaError(413, `视频不能超过 ${formatBytesLimit(maxBytes)}`);
+  if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
   const chunks = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > maxVideoBytes) throw tooLarge();
+    if (length > maxBytes) throw tooLarge();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, length);
@@ -151,7 +160,17 @@ function byteRange(header, size) {
   return { start: Number(first), end: last === null || last >= total ? size - 1 : Number(last) };
 }
 
-export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) {
+export function createReviewMedia({
+  projectDir,
+  descDir,
+  profileDir,
+  homeDir,
+  maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES,
+  maxTotalBytes = DEFAULT_MAX_TOTAL_MEDIA_BYTES,
+}) {
+  const effectiveMaxVideoBytes = Number.isSafeInteger(maxVideoBytes) && maxVideoBytes > 0
+    ? maxVideoBytes
+    : DEFAULT_MAX_VIDEO_BYTES;
   const runtime = path.resolve(homeDir || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'review-media');
   const repository = fileURLToPath(new URL('../../../', import.meta.url));
   let tail = Promise.resolve();
@@ -192,10 +211,44 @@ export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) 
     return clean;
   }
 
+  async function currentMediaBytes(dir, excludeName = null) {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    let total = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.mp4') || entry.name === excludeName) continue;
+      const info = await lstat(path.join(dir, entry.name)).catch(() => null);
+      if (info?.isFile()) total += info.size;
+    }
+    return total;
+  }
+
   async function publish(id, bytes) {
     const dir = await directory();
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const target = path.join(dir, mediaPath(id));
+    const fileName = mediaPath(id);
+    const target = path.join(dir, fileName);
+    const existing = await openRegular(target);
+    if (existing) {
+      try {
+        if ((await existing.stat()).size === bytes.length && (await existing.readFile()).equals(bytes)) {
+          const now = new Date();
+          await existing.utimes(now, now);
+          return;
+        }
+        throw new MediaError(409, '视频 ID 已被不同内容占用');
+      } finally {
+        await existing.close();
+      }
+    }
+    if (Number.isInteger(maxTotalBytes) && maxTotalBytes > 0) {
+      const usedBytes = await currentMediaBytes(dir, fileName);
+      if (usedBytes + bytes.length > maxTotalBytes) {
+        throw new MediaError(413, '项目视频总存储配额已满');
+      }
+    }
     const tmp = target + '.' + randomUUID() + '.tmp';
     const upload = await open(tmp, 'wx', 0o600);
     try {
@@ -262,15 +315,23 @@ export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) 
     }
   }
 
-  async function handle(request, response, origin) {
+  async function handle(request, response, origin, { verifyPageToken = null, requirePageToken = false } = {}) {
     try {
       const ids = new URL(request.url, origin).searchParams.getAll('id');
       const [id] = ids;
       if (ids.length !== 1 || !validId(id)) throw new MediaError(400, '视频 ID 无效');
       if (request.method === 'POST') {
         if (request.headers.origin !== origin) throw new MediaError(403, 'Origin 不匹配');
+        if (requirePageToken) {
+          const fetchSite = request.headers['sec-fetch-site'];
+          if (fetchSite !== undefined && fetchSite !== 'same-origin') throw new MediaError(403, '禁止跨站上传视频');
+          const pageToken = request.headers['x-miyoo-page-token'];
+          if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
+            throw new MediaError(403, '可信画布页面令牌缺失或无效');
+          }
+        }
         if (request.headers['content-type'] !== 'video/mp4') throw new MediaError(415, '仅支持 video/mp4');
-        const bytes = await uploadBytes(request);
+        const bytes = await uploadBytes(request, effectiveMaxVideoBytes);
         if (!validMp4(bytes)) throw new MediaError(400, 'MP4 容器格式无效');
         await transaction(() => publish(id, bytes));
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -310,5 +371,5 @@ export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) 
     }
   }
 
-  return { transaction, sanitize, collect, handle };
+  return { transaction, sanitize, collect, handle, maxVideoBytes: effectiveMaxVideoBytes };
 }

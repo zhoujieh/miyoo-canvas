@@ -14,6 +14,7 @@ export function useFlowLinks({
   cameraRef,
   history,
   onFollow,
+  canEditCanvas = true,
 }) {
   const [selectedLinkId, setSelectedLinkId] = useState(null);
   const [hoveredLinkId, setHoveredLinkId] = useState(null);
@@ -26,8 +27,8 @@ export function useFlowLinks({
   const followSeqRef = useRef(0);
   const stateRef = useRef({ selectedLinkId: null, editingLink: null });
   stateRef.current = { selectedLinkId, editingLink };
-  const latestRef = useRef({ edges: scene.edges, history });
-  latestRef.current = { edges: scene.edges, history };
+  const latestRef = useRef({ edges: scene.edges, history, canEditCanvas });
+  latestRef.current = { edges: scene.edges, history, canEditCanvas };
   const writeQueueRef = useRef(Promise.resolve());
   const enqueueWrite = useCallback(task => {
     const next = writeQueueRef.current.then(() => task(), () => task());
@@ -166,6 +167,7 @@ export function useFlowLinks({
 
   const commitEditLink = useCallback((id, rawText, newLabelPosition) => {
     setEditingLink(null);
+    if (!latestRef.current.canEditCanvas) return Promise.resolve();
     return enqueueWrite(async () => {
       const { edges, history: hist } = latestRef.current;
       const edge = (edges ?? []).find(item => item.id === id);
@@ -186,12 +188,13 @@ export function useFlowLinks({
   }, [enqueueWrite]);
 
   const previewLabelDrag = useCallback((id, t) => {
+    if (!latestRef.current.canEditCanvas) return;
     if (!id) setDraggingLabel(null);
     else setDraggingLabel({ id, t: roundPosition(t) });
   }, []);
 
   const commitLabelDrag = useCallback((id, t) => {
-    if (!id || !Number.isFinite(t)) {
+    if (!latestRef.current.canEditCanvas || !id || !Number.isFinite(t)) {
       setDraggingLabel(null);
       return Promise.resolve();
     }
@@ -211,7 +214,7 @@ export function useFlowLinks({
   }, [enqueueWrite]);
 
   const deleteLink = useCallback(id => {
-    if (!id) return Promise.resolve(false);
+    if (!id || !latestRef.current.canEditCanvas) return Promise.resolve(false);
     setSelectedLinkId(prev => (prev === id ? null : prev));
     setEditingLink(prev => (prev?.id === id ? null : prev));
     setHoveredLinkId(prev => (prev === id ? null : prev));
@@ -252,7 +255,7 @@ export function useFlowLinks({
       event.preventDefault();
       return true;
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && isActive && mode === 'preview' &&
+    if (latestRef.current.canEditCanvas && (event.key === 'Delete' || event.key === 'Backspace') && isActive && mode === 'preview' &&
         !hasGuideSelection && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !editing) {
       event.preventDefault();
       void deleteLink(selId);

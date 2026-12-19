@@ -1,0 +1,28 @@
+# MiYoo ux Canvas 公网评审部署示例（Caddy）
+# 说明：
+# - 仅需单层通配符证书：canvas.example.com 与 *.canvas.example.com
+# - 须使用支持 DNS-01 校验的 Caddy 构建（按所选 DNS 服务商配置对应环境变量）
+# - 反向代理保留原始 Host 与 X-Forwarded-Proto，后端监听 127.0.0.1:47631
+
+{
+	email admin@example.com
+}
+
+canvas.example.com, *.canvas.example.com {
+	tls {
+		dns <YOUR_DNS_PROVIDER> {env.<YOUR_DNS_API_TOKEN_ENV>}
+	}
+
+	encode zstd gzip
+
+	# 上传视频附件默认上限为 50 MiB，留出请求体余量
+	request_body {
+		max_size 60MB
+	}
+
+	reverse_proxy 127.0.0.1:47631 {
+		header_up Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}

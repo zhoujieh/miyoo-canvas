@@ -79,6 +79,8 @@ export function CanvasToolbar({
   autoArrangeLabel = '自动整理',
   agentTrigger = null,
   changeSheetTrigger = null,
+  canEditCanvas = true,
+  canWriteAnnotation = true,
 }) {
   const overlaysLabel = mobile
     ? (overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡')
@@ -96,6 +98,7 @@ export function CanvasToolbar({
     pointerY.set(reducedMotion || coarse || event.pointerType === 'touch' ? Infinity : event.clientY);
   };
   const hasTopGroup = Boolean(agentTrigger || changeSheetTrigger);
+  const hasCreateGroup = Boolean(canEditCanvas || onCreateGroup);
   const groups = [
     ...(hasTopGroup ? [{
       id: 'changes',
@@ -108,22 +111,22 @@ export function CanvasToolbar({
     { id: 'mode', label: '模式', actions: <>
       <DockSlot><ModeTool label="预览 / 抓手" shortcut="␣" ariaKeyShortcuts="Space" selected={Boolean(spacePanning)}
         icon="Hand" onClick={() => onMode('preview')} /></DockSlot>
-      <DockSlot><ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
-        onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} /></DockSlot>
-      <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
+      {canEditCanvas && <DockSlot><ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
+        onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} /></DockSlot>}
+      {canWriteAnnotation && <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus"
-        onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>
+        onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>}
     </> },
-    { id: 'create', label: '元素', actions: <>
-      <DockSlot><ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
-        onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>
+    ...(hasCreateGroup ? [{ id: 'create', label: '元素', actions: <>
+      {canEditCanvas && <DockSlot><ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
+        onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>}
       {onCreateGroup && <DockSlot><ShortcutTooltip label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
         shortcut={['⇧', 'S']} placement="start">
         <ToolButton label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
           aria-keyshortcuts="Shift+S" selected={!spacePanning && mode === 'section'}
           icon="SquareDashed" data-testid="toolbar-create-group" onClick={onCreateGroup} />
       </ShortcutTooltip></DockSlot>}
-    </> },
+    </> }] : []),
     { id: 'view', label: '视图', actions: <>
       {onAutoArrange && <DockSlot>
         <Tooltip focusTrigger="always" hasHoverIndication={false} placement="start" content={autoArrangeLabel}>

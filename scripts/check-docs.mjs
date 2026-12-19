@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'local']);
+const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'deploy', 'local']);
 const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
 const allowedRoleRootFiles = {
   plan: new Set(['方案v5.md']),
@@ -269,10 +269,12 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
   }
 
   {
-    // 已登记的 MIYOO_* 环境变量（含 #28 新增：AGENT_ID/ORCA_SESSION_ID 用于 MCP 修改单调用者身份，PROFILE 指定配置目录，E2E_SHOT_DIR 指定 E2E 截图输出目录）
+    // 已登记的 MIYOO_* 环境变量（含 #28 新增：AGENT_ID/ORCA_SESSION_ID 用于 MCP 修改单调用者身份，PROFILE 指定配置目录，E2E_SHOT_DIR 指定 E2E 截图输出目录；#157 新增公网评审台参数）
     const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
       'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
-      'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR'].map(name => 'MIYOO_' + name));
+      'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR',
+      'BASE_DOMAIN', 'PUBLIC_PROTOCOL', 'BIND_HOST', 'SERVER_MODE', 'CLOUD_CONFIG',
+      'SESSION_SECRET', 'SYNC_TOKEN'].map(name => 'MIYOO_' + name));
     for (const dir of ['packages', 'scripts']) {
       const baseDir = path.join(rootDir, dir);
       if (!existsSync(baseDir)) continue;

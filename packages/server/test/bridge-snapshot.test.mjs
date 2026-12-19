@@ -70,6 +70,40 @@ test('shouldProxyExternalUrl 与 isSafeImageDataUrl 正确过滤同源、本地�
   assert.equal(isSafeImageDataUrl(TRANSPARENT_PIXEL), true);
 });
 
+test('shouldProxyExternalUrl 对自定义基域同基域子域图片放行，同时仍拦截无关本地与内网域名', () => {
+  const publicCanvasOrigin = 'https://canvas.example.com';
+  const publicPageOrigin = 'https://p--web--demo.canvas.example.com';
+  const publicPageHref = publicPageOrigin + '/home';
+  assert.equal(
+    shouldProxyExternalUrl('https://p--cdn--demo.canvas.example.com/a.png', publicPageHref, publicPageOrigin, publicCanvasOrigin),
+    'https://p--cdn--demo.canvas.example.com/a.png',
+  );
+  assert.equal(
+    shouldProxyExternalUrl('https://canvas.example.com/demo/assets/logo.png', publicPageHref, publicPageOrigin, publicCanvasOrigin),
+    'https://canvas.example.com/demo/assets/logo.png',
+  );
+  assert.equal(
+    shouldProxyExternalUrl('http://127.0.0.1:8080/a.png', publicPageHref, publicPageOrigin, publicCanvasOrigin),
+    null,
+  );
+  assert.equal(
+    shouldProxyExternalUrl('http://evil.internal/a.png', publicPageHref, publicPageOrigin, publicCanvasOrigin),
+    null,
+  );
+
+  // 非默认自定义 .localhost / .local 基域下的同基域子域图片不再被硬编码 .endsWith('.localhost') 误拦截
+  const customLocalCanvas = 'https://review.dev.localhost';
+  const customLocalPage = 'https://p--web--demo.review.dev.localhost';
+  assert.equal(
+    shouldProxyExternalUrl('https://p--img--demo.review.dev.localhost/hero.png', customLocalPage + '/', customLocalPage, customLocalCanvas),
+    'https://p--img--demo.review.dev.localhost/hero.png',
+  );
+  assert.equal(
+    shouldProxyExternalUrl('https://other.localhost/secret.png', customLocalPage + '/', customLocalPage, customLocalCanvas),
+    null,
+  );
+});
+
 test('markSnapshotDirty 节流上报并保留高优先级原因（route/auth/image），不含任何敏感载荷', () => {
   const signals = [];
   const timers = [];

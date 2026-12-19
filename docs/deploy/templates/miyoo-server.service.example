@@ -1,0 +1,35 @@
+# /etc/systemd/system/miyoo-server.service
+# 说明：替换 <YOUR_SERVER_USER> 与实际路径后执行 systemctl daemon-reload && systemctl enable --now miyoo-server
+
+[Unit]
+Description=MiYoo ux Canvas (public-review mode)
+After=network.target
+
+[Service]
+Type=simple
+User=<YOUR_SERVER_USER>
+Group=<YOUR_SERVER_USER>
+WorkingDirectory=/srv/miyoo/app
+
+Environment=NODE_ENV=production
+Environment=MIYOO_HOME=/srv/miyoo/home
+Environment=MIYOO_SERVER_MODE=public-review
+Environment=MIYOO_BASE_DOMAIN=canvas.example.com
+Environment=MIYOO_PUBLIC_PROTOCOL=https
+Environment=MIYOO_BIND_HOST=127.0.0.1
+Environment=MIYOO_PORT=47631
+Environment=MIYOO_CLOUD_CONFIG=/srv/miyoo/config/cloud-config.json
+
+ExecStart=/usr/bin/node /srv/miyoo/app/packages/server/src/server.mjs
+Restart=on-failure
+RestartSec=3
+
+# 基础进程加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/miyoo/home /srv/miyoo/projects
+
+[Install]
+WantedBy=multi-user.target

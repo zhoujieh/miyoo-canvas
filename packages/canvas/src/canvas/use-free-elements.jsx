@@ -137,6 +137,7 @@ export function useFreeElements({
   boardMoves,
   onSelect,
   onElementPreview,
+  canEditCanvas = true,
 }) {
   const scene = useMeasuredTextScene(rawScene);
   const [editingElementId, setEditingElementId] = useState(null);
@@ -146,7 +147,7 @@ export function useFreeElements({
   const frameRef = useRef(0);
 
   const latestRef = useRef({});
-  latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement };
+  latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement, canEditCanvas };
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
@@ -159,7 +160,7 @@ export function useFreeElements({
   useEffect(() => {
     async function onPaste(event) {
       const current = latestRef.current;
-      if (!canHandleCanvasPaste(event, {
+      if (!current.canEditCanvas || !canHandleCanvasPaste(event, {
         active: current.active,
         hasOpenLayer: openLayerPresent(),
         isEditing: editingEvent(event),
@@ -533,6 +534,7 @@ export function useFreeElements({
   }
 
   function handlePointerDown(event, space) {
+    if (!canEditCanvas) return false;
     if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
         !event.target.closest('[data-canvas-controls], [data-element], textarea')) {
       event.preventDefault();
@@ -566,12 +568,12 @@ export function useFreeElements({
     endElementGesture,
     recapture: pointerId => Boolean(gestureRef.current?.dragging && gestureRef.current.pointerId === pointerId),
     flowProps: {
-      editingElementId,
-      onStartEditElement: setEditingElementId,
-      onCommitElementText,
-      onCancelElementEdit,
-      onStartResizeElement: startElementResize,
-      onResetTextAutoWidth: id => { void resetTextAutoWidth([id]); },
+      editingElementId: canEditCanvas ? editingElementId : null,
+      onStartEditElement: canEditCanvas ? setEditingElementId : undefined,
+      onCommitElementText: canEditCanvas ? onCommitElementText : undefined,
+      onCancelElementEdit: canEditCanvas ? onCancelElementEdit : undefined,
+      onStartResizeElement: canEditCanvas ? startElementResize : undefined,
+      onResetTextAutoWidth: canEditCanvas ? (id => { void resetTextAutoWidth([id]); }) : undefined,
     },
   };
 }

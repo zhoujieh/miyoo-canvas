@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/mcp",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -12,5 +12,5 @@
     "build": "node build.mjs",
     "test": "node --test"
   },
-  "dependencies": { "@miyoo/schema": "0.9.0" }
+  "dependencies": { "@miyoo/schema": "0.10.0" }
 }

@@ -11,7 +11,7 @@ export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
 }
 
-export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug) {
+export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug, runtimeOptions = {}) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
   const etags = { canvas: null, layout: null, annotations: null, profile: null, mocks: null };
@@ -39,14 +39,15 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   }
 
   let profile, overrides;
-  if (profileDir && !readDiagnostics.length) {
+  const effectiveProfileDir = runtimeOptions.isPublicReview ? undefined : (profileDir ?? undefined);
+  if (effectiveProfileDir && !readDiagnostics.length) {
     try {
       const projectReal = await realpath(projectDir);
       const descReal = await realpath(descDir);
-      const profileReal = await realpath(profileDir);
-      let traversesProject = within(projectReal, profileReal) || within(descReal, profileReal) || within(projectReal, path.resolve(profileDir));
+      const profileReal = await realpath(effectiveProfileDir);
+      let traversesProject = within(projectReal, profileReal) || within(descReal, profileReal) || within(projectReal, path.resolve(effectiveProfileDir));
       if (!traversesProject) {
-        let cur = path.resolve(profileDir);
+        let cur = path.resolve(effectiveProfileDir);
         for (;;) {
           const curReal = await realpath(cur).catch(() => null);
           if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
@@ -90,7 +91,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   const loadedMocks = await loadProjectMocks(descDir);
   etags.mocks = loadedMocks.etag;
   const documents = { canvas, layout, annotations, profile, overrides };
-  const options = { origin: profileDir ? 'local' : 'repo', profileDir, descDir, realpath };
+  const options = { origin: effectiveProfileDir ? 'local' : 'repo', profileDir: effectiveProfileDir, descDir, realpath };
   const collect = async input => {
     const diagnostics = [
       ...readDiagnostics,
@@ -118,8 +119,9 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   const diagnostics = await collect(documents);
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
 
-  const scope = await projectScope(descDir, profileDir);
+  const scope = await projectScope(descDir, effectiveProfileDir);
   const view = applyOverrides(canvas, overrides);
+  const effectiveRoutingProfile = runtimeOptions.isPublicReview ? (runtimeOptions.cloudProfile ?? null) : profile;
   return {
     canvas,
     layout: layout ?? null,
@@ -128,11 +130,15 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     devices: profile?.devices ?? {},
     diagnostics, scope, etags,
     ...(host && {
-      routing: proxyRuntime(profile, host, previews, slug, {
+      routing: proxyRuntime(effectiveRoutingProfile, host, previews, slug, {
         scenes: view?.scenes ?? [],
         identities: canvas?.identities ?? [],
         mocks: loadedMocks.mocks,
         mockSummaries: loadedMocks.summaries,
+        publicProtocol: runtimeOptions.publicProtocol,
+        flatSubdomains: runtimeOptions.flatSubdomains,
+        isPublicReview: Boolean(runtimeOptions.isPublicReview),
+        identityHmacKey: runtimeOptions.sessionSecret ?? null,
       }),
     }),
   };

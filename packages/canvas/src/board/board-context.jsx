@@ -75,17 +75,17 @@ export function buildBoardContextItems({
     ];
   } else if (menu?.sectionId) {
     groups = [
-      [
-        { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection?.(menu.sectionId, { keepOpen: true, focusTitle: true }) },
-      ],
+      ...(onInspectSection ? [[
+        { id: 'section-inspect', label: '分组信息', icon: 'Info', onClick: () => onInspectSection(menu.sectionId, { keepOpen: true, focusTitle: true }) },
+      ]] : []),
       [
         ...(onAutoArrange ? [{ id: 'section-auto-arrange', label: '自动整理分组', icon: 'LayoutGrid', onClick: () => onAutoArrange({ kind: 'section', sectionId: menu.sectionId }) }] : []),
-        { id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection?.(menu.sectionId) },
+        ...(onDissolveSection ? [{ id: 'section-dissolve', label: '解散分组', icon: 'SquareDashed', onClick: () => onDissolveSection(menu.sectionId) }] : []),
       ],
       guideItems,
-      [
-        { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection?.(menu.sectionId) },
-      ],
+      ...(onDeleteSection ? [[
+        { id: 'section-delete', label: '删除分组', icon: 'Trash2', onClick: () => onDeleteSection(menu.sectionId) },
+      ]] : []),
     ];
   } else if (menu?.boardId) {
     const inMultiSelection = selectedBoardIds.length >= 2 && selectedBoardIds.includes(menu.boardId);
@@ -268,6 +268,7 @@ export function BoardContext({
   data,
   runtime,
   propertyHistory,
+  canManageScenarios = true,
   children,
 }) {
   const [menu, setMenu] = useState(null);
@@ -333,7 +334,7 @@ export function BoardContext({
     onRefreshAll?.();
   };
   const boardItem = menu?.boardId ? (data?.canvas?.scenes?.find(scene => scene.id === menu.boardId) ?? null) : null;
-  const onChangeScenario = propertyHistory && data?.etags?.canvas ? (targetId, change) => {
+  const onChangeScenario = canManageScenarios && propertyHistory && data?.etags?.canvas ? (targetId, change) => {
     if (propertyHistory.pending) return;
     const targetItem = data.canvas?.scenes?.find(scene => scene.id === targetId);
     if (!targetItem) return;

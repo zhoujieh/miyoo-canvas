@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { PanelHeader, PanelShell } from '../ui';
 import { Button, Dialog, IconButton } from '../ui/controls';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const MiB = 1024 ** 2;
+export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
 const imageTypes = ['image/png', 'image/jpeg'];
 const videoType = 'video/mp4';
 export const attachmentAccept = [...imageTypes, videoType].join(',');
@@ -13,6 +14,13 @@ export const attachmentsOf = item => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && (entry.kind === 'image' || entry.kind === 'video'))
   : [];
 const empty = { text: '', attachments: [], waiting: 0, error: '' };
+
+export function formatVideoSizeLimit(bytes) {
+  if (bytes >= MiB && bytes % MiB === 0) return `${bytes / MiB} MiB`;
+  if (bytes >= MiB) return `${(bytes / MiB).toFixed(1).replace(/\.0$/, '')} MiB`;
+  if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+  return `${bytes} 字节`;
+}
 
 function readImage(file) {
   return new Promise((resolve, reject) => {
@@ -23,12 +31,13 @@ function readImage(file) {
   });
 }
 
-async function prepare(file) {
+export async function prepareAttachment(file, { maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES } = {}) {
   const id = crypto.randomUUID();
   const mime = file.type;
   const name = file.name.replace(/[\p{Cc}]/gu, '').trim().slice(0, 120);
   if (mime === videoType) {
-    if (!file.size || file.size > 25 * MiB) throw new Error('MP4 视频须小于或等于 25 MiB');
+    const limit = Number.isFinite(maxVideoBytes) && maxVideoBytes > 0 ? maxVideoBytes : DEFAULT_MAX_VIDEO_BYTES;
+    if (!file.size || file.size > limit) throw new Error(`MP4 视频须小于或等于 ${formatVideoSizeLimit(limit)}`);
     return { id, kind: 'video', name: name || '视频.mp4', mime, file };
   }
   if (!imageTypes.includes(mime)) throw new Error('仅支持 PNG、JPEG 图片与 MP4 视频');
@@ -44,11 +53,13 @@ async function prepare(file) {
     mime, width, height, dataUrl: await readImage(file) };
 }
 
-export function useReplyDrafts(items) {
+export function useReplyDrafts(items, { maxVideoBytes } = {}) {
   const queue = useRef(Promise.resolve());
   const [drafts, setDrafts] = useState(() => new Map());
   const currentItems = useRef(items);
   currentItems.current = items;
+  const maxVideoBytesRef = useRef(maxVideoBytes);
+  maxVideoBytesRef.current = maxVideoBytes;
 
   function change(id, update) {
     setDrafts(previous => {
@@ -84,7 +95,7 @@ export function useReplyDrafts(items) {
       const prepared = [];
       let error = files.length > 4 ? '每条回复最多添加 4 个附件' : '';
       for (const file of files.slice(0, 4)) {
-        try { prepared.push(await prepare(file)); }
+        try { prepared.push(await prepareAttachment(file, { maxVideoBytes: maxVideoBytesRef.current })); }
         catch (failure) { error = failure.message; }
       }
       change(id, draft => {
@@ -106,12 +117,14 @@ export function useReplyDrafts(items) {
   };
 }
 
-export async function submitAttachments(attachments) {
+export async function submitAttachments(attachments, { fetchImpl = fetch, doc } = {}) {
   const result = [];
   for (const { file, ...meta } of attachments) {
     if (file) {
-      const response = await fetch(mediaURL(meta.id), {
-        method: 'POST', headers: { 'Content-Type': videoType }, body: file,
+      const response = await fetchImpl(mediaURL(meta.id), {
+        method: 'POST',
+        headers: withPageTokenHeaders({ 'Content-Type': videoType }, doc),
+        body: file,
       });
       if (!response.ok) throw new Error((await response.text()) || '视频上传失败');
     }

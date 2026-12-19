@@ -21,6 +21,9 @@ test('右键菜单按上下文与类型清晰分组并提供整理、分组与�
     menu: { sectionId: 'sec-a', x: 10, y: 20 },
     guides,
     onAutoArrange,
+    onInspectSection() {},
+    onDissolveSection() {},
+    onDeleteSection() {},
   });
   const secArrange = secItems.find(item => item.id === 'section-auto-arrange');
   assert.ok(secArrange);

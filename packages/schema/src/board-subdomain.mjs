@@ -1,14 +1,22 @@
 /**
- * 画板级代理子域标签与来源构造工具（纯 JS，无 Node 依赖，前后端共享）。
- * 格式：`b--<boardKey>.<service>.<slug>.miyoo.localhost:<port>`
- * 或带预览：`b--<boardKey>.<previewId>.<service>.<slug>.miyoo.localhost:<port>`
+ * 画板级与单层扁平代理子域标签及来源构造工具（纯 JS，无 Node 依赖，前后端共享）。
+ * - 本机多级格式：`b--<boardKey>.<service>.<slug>.miyoo.localhost:<port>`
+ *   或带预览：`b--<boardKey>.<previewId>.<service>.<slug>.miyoo.localhost:<port>`
+ * - 公网单层扁平格式（仅需 1 张 `*.<baseDomain>` 通配符证书）：
+ *   - 服务级：`p--<service>--<slug>.<baseDomain>`
+ *   - 画板隔离级：`b--<hash12>.<baseDomain>`
  */
 
 export const BOARD_SUBDOMAIN_PREFIX = 'b--';
+export const FLAT_SERVICE_SUBDOMAIN_PREFIX = 'p--';
 
 const BOARD_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const DIRECT_LABEL_PATTERN = /^[a-z][a-z0-9-]{1,59}$/;
 const VALID_SUBDOMAIN_LABEL_PATTERN = /^b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?$/;
+const FLAT_BOARD_LABEL_PATTERN = /^b--[0-9a-f]{12}$/;
+const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_SERVICE_IDS = new Set(['canvas', 'www', 'api', 'miyoo']);
+const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function fnv1a32(input, seed) {
   let hash = seed >>> 0;
@@ -23,6 +31,65 @@ function stableHash10(input) {
   const hi = fnv1a32(input, 0x811c9dc5).toString(16).padStart(8, '0');
   const lo = fnv1a32('miyoo:' + input, 0x9e3779b1).toString(16).padStart(8, '0');
   return (hi + lo).slice(0, 10);
+}
+
+function stableHash12(input) {
+  const hi = fnv1a32('miyoo-flat:' + input, 0x811c9dc5).toString(16).padStart(8, '0');
+  const lo = fnv1a32('miyoo-board:' + input, 0x9e3779b1).toString(16).padStart(8, '0');
+  return (hi + lo).slice(0, 12);
+}
+
+function validServiceId(value) {
+  return typeof value === 'string' &&
+    value.length >= 2 &&
+    value.length <= 30 &&
+    !value.includes('--') &&
+    SERVICE_ID_PATTERN.test(value) &&
+    !RESERVED_SERVICE_IDS.has(value);
+}
+
+function validFlatSlug(value) {
+  return typeof value === 'string' &&
+    value.length >= 2 &&
+    value.length <= 24 &&
+    SLUG_PATTERN.test(value);
+}
+
+/**
+ * 构造公网单层服务代理子域标签：`p--<service>--<slug>`（长度 <= 59 <= 63，双向可逆）。
+ */
+export function flatServiceSubdomainLabel(serviceId, slug) {
+  if (!validServiceId(serviceId) || !validFlatSlug(slug)) return null;
+  const label = `${FLAT_SERVICE_SUBDOMAIN_PREFIX}${serviceId}--${slug}`;
+  return label.length <= 63 ? label : null;
+}
+
+/**
+ * 反向解析 `p--<service>--<slug>` 单层服务子域标签，非法返回 null。
+ */
+export function parseFlatServiceSubdomainLabel(label) {
+  if (typeof label !== 'string' || label.length > 63 || !label.startsWith(FLAT_SERVICE_SUBDOMAIN_PREFIX)) {
+    return null;
+  }
+  const rest = label.slice(FLAT_SERVICE_SUBDOMAIN_PREFIX.length);
+  const parts = rest.split('--');
+  if (parts.length !== 2) return null;
+  const [serviceId, slug] = parts;
+  if (!validServiceId(serviceId) || !validFlatSlug(slug)) return null;
+  return { serviceId, slug };
+}
+
+/**
+ * 构造公网单层画板隔离代理子域标签：`b--<hash12>`（15 字符，确定性映射）。
+ */
+export function flatBoardSubdomainLabel(serviceId, slug, boardId) {
+  const serviceLabel = flatServiceSubdomainLabel(serviceId, slug);
+  if (!serviceLabel || typeof boardId !== 'string' || !BOARD_ID_PATTERN.test(boardId)) return null;
+  return `${BOARD_SUBDOMAIN_PREFIX}${stableHash12(`${serviceLabel}\0${boardId}`)}`;
+}
+
+export function isFlatBoardSubdomainLabel(label) {
+  return typeof label === 'string' && FLAT_BOARD_LABEL_PATTERN.test(label);
 }
 
 /**
@@ -58,14 +125,30 @@ export function isBoardSubdomainLabel(label) {
 
 /**
  * 基于服务或预览代理 origin 拼接画板级代理 origin。
+ * - 若基础代理 origin 为单层扁平服务子域（`p--<service>--<slug>.<baseDomain>`），
+ *   则替换为单层画板隔离标签 `b--<hash12>.<baseDomain>`，确保仅需单层通配符证书 `*.<baseDomain>`。
+ * - 否则沿用本机多级子域格式 `b--<boardKey>.<baseHost>`。
  */
 export function buildBoardProxyOrigin(baseProxyOrigin, boardId) {
-  const label = boardSubdomainLabel(boardId);
-  if (!label || typeof baseProxyOrigin !== 'string' || !baseProxyOrigin) return null;
+  if (typeof boardId !== 'string' || !BOARD_ID_PATTERN.test(boardId)) return null;
+  if (typeof baseProxyOrigin !== 'string' || !baseProxyOrigin) return null;
   const parsed = URL.parse(baseProxyOrigin);
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null;
   if (parsed.username || parsed.password || parsed.origin !== baseProxyOrigin) return null;
   const portPart = parsed.port ? `:${parsed.port}` : '';
+  const dot = parsed.hostname.indexOf('.');
+  if (dot > 0) {
+    const firstLabel = parsed.hostname.slice(0, dot);
+    const flatService = parseFlatServiceSubdomainLabel(firstLabel);
+    if (flatService) {
+      const flatLabel = flatBoardSubdomainLabel(flatService.serviceId, flatService.slug, boardId);
+      if (!flatLabel) return null;
+      const baseDomain = parsed.hostname.slice(dot + 1);
+      return `${parsed.protocol}//${flatLabel}.${baseDomain}${portPart}`;
+    }
+  }
+  const label = boardSubdomainLabel(boardId);
+  if (!label) return null;
   return `${parsed.protocol}//${label}.${parsed.hostname}${portPart}`;
 }
 

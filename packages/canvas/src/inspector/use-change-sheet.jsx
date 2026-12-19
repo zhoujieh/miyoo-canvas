@@ -151,6 +151,7 @@ export function useChangeSheet({
   connected,
   patchDocument,
   agents = [],
+  enabled = true,
 }) {
   const [serverPayload, setServerPayload] = useState(null);
   const [open, setOpen] = useState(false);
@@ -214,10 +215,11 @@ export function useChangeSheet({
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     void enqueue(() => fetchChanges().catch(err => {
       if (connected) setError(err.message);
     }));
-  }, [enqueue, fetchChanges, changesEventKey, annotationsEtag, canvasEtag, connected]);
+  }, [enabled, enqueue, fetchChanges, changesEventKey, annotationsEtag, canvasEtag, connected]);
 
   const agentsById = useMemo(
     () => new Map((agents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a])),

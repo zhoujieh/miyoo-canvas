@@ -43,8 +43,10 @@ export function WorkspaceInspector({
   onDirectDispatch,
   onDirectLaunch,
   expandBoard,
+  canEditCanvas = true,
+  canManageScenarios = true,
 }) {
-  if (mode === 'edit' && styles.element) {
+  if (canEditCanvas && mode === 'edit' && styles.element) {
     return (
       <StyleInspector
         styles={styles}
@@ -66,7 +68,7 @@ export function WorkspaceInspector({
   if (mode === 'edit' && !showingBoard) {
     return null;
   }
-  if (selectedBoardIds.length >= 2) {
+  if (canEditCanvas && selectedBoardIds.length >= 2) {
     return (
       <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
         <BatchBoardProperties
@@ -80,7 +82,7 @@ export function WorkspaceInspector({
       </InspectorPanel>
     );
   }
-  if (sectionItem && selectedSection) {
+  if (canEditCanvas && sectionItem && selectedSection) {
     return (
       <InspectorPanel title={sectionItem.title || selectedSection} notice={fileError || history.notice || boardMoves.notice}>
         <GroupProperties
@@ -93,11 +95,11 @@ export function WorkspaceInspector({
       </InspectorPanel>
     );
   }
-  if (board && selected) {
+  if (board && selected && (canEditCanvas || canManageScenarios)) {
     return (
       <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
-        <DraftRefresh styles={styles} />
-        <BoardProperties
+        {canEditCanvas && <DraftRefresh styles={styles} />}
+        {canEditCanvas && <BoardProperties
           key={selected}
           data={data}
           id={selected}
@@ -105,13 +107,13 @@ export function WorkspaceInspector({
           bridges={bridges}
           history={history}
           focusTitleRequest={titleFocusRequest}
-        />
-        <BoardScenarioSection
+        />}
+        {canManageScenarios && <BoardScenarioSection
           key={'scenario:' + selected}
           data={data}
           id={selected}
           history={history}
-        />
+        />}
       </InspectorPanel>
     );
   }

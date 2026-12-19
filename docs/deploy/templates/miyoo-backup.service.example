@@ -1,0 +1,25 @@
+# /etc/systemd/system/miyoo-backup.service
+# 说明：配合 miyoo-backup.timer 使用；替换 <YOUR_SERVER_USER> 后执行 systemctl daemon-reload
+
+[Unit]
+Description=MiYoo ux Canvas daily local backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=<YOUR_SERVER_USER>
+Group=<YOUR_SERVER_USER>
+
+Environment=MIYOO_ROOT=/srv/miyoo
+Environment=BACKUP_DIR=/srv/miyoo/backups
+Environment=RETENTION_DAYS=7
+
+ExecStart=/usr/local/bin/miyoo-backup.sh
+
+# 基础进程加固（仅对备份目录可写，业务数据目录只读）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/miyoo/projects /srv/miyoo/home
+ReadWritePaths=/srv/miyoo/backups

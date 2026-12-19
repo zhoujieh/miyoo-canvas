@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# /usr/local/bin/miyoo-backup.sh
+# 说明：每日打包 /srv/miyoo/projects/*/canvas（含 annotations.json）与 /srv/miyoo/home/review-media
+# 仅保留服务器本地最近 7 天备份，不配置异地或对象存储同步。
+set -euo pipefail
+
+MIYOO_ROOT="${MIYOO_ROOT:-/srv/miyoo}"
+BACKUP_DIR="${BACKUP_DIR:-${MIYOO_ROOT}/backups}"
+RETENTION_DAYS="${RETENTION_DAYS:-7}"
+
+mkdir -p "${BACKUP_DIR}"
+
+timestamp="$(date +%Y%m%d-%H%M%S)"
+tmp_archive="${BACKUP_DIR}/.miyoo-backup-${timestamp}.tar.gz.tmp"
+final_archive="${BACKUP_DIR}/miyoo-backup-${timestamp}.tar.gz"
+
+cleanup_tmp() {
+  rm -f "${tmp_archive}"
+}
+trap cleanup_tmp EXIT
+
+targets=()
+shopt -s nullglob
+for canvas_dir in "${MIYOO_ROOT}"/projects/*/canvas; do
+  if [ -d "${canvas_dir}" ]; then
+    targets+=("${canvas_dir#${MIYOO_ROOT}/}")
+  fi
+done
+
+if [ -d "${MIYOO_ROOT}/home/review-media" ]; then
+  targets+=("home/review-media")
+fi
+
+if [ "${#targets[@]}" -eq 0 ]; then
+  echo "[miyoo-backup] 未发现可备份目录（projects/*/canvas 或 home/review-media），跳过本次打包" >&2
+  exit 0
+fi
+
+tar -czf "${tmp_archive}" -C "${MIYOO_ROOT}" "${targets[@]}"
+mv "${tmp_archive}" "${final_archive}"
+chmod 0640 "${final_archive}"
+
+# 自动清理超过保留天数的历史备份包
+find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'miyoo-backup-*.tar.gz' -mtime "+${RETENTION_DAYS}" -delete
