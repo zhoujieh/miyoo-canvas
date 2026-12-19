@@ -813,10 +813,18 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .board-move-border [data-board-move-handle="left"] { right: 100%; }
 .board-move-border [data-board-move-handle="right"] { left: 100%; }
 .board-move-notice {
-  position: absolute; inset: auto var(--spacing-4) var(--spacing-4) auto; z-index: 3;
+  position: absolute;
+  inset: auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto;
+  z-index: 6;
+  margin: 0;
+  max-inline-size: min(420px, calc(100vw - 2 * var(--workspace-gutter)));
   pointer-events: none;
-  font: var(--typography-caption); color: var(--colors-text);
-  background: var(--colors-surface); padding: var(--spacing-2) var(--spacing-3);
+  font: var(--typography-caption);
+  color: var(--colors-text);
+  background: var(--colors-surface);
+  border-radius: var(--rounded-md);
+  box-shadow: var(--elevation-float);
+  padding: var(--spacing-2) var(--spacing-3);
 }
 .project-library-page {
   min-height: 100dvh;

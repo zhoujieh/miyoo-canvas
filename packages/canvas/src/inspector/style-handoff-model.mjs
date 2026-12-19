@@ -89,12 +89,17 @@ export function recordHistory(history, action) {
   return { undo, redo: [] };
 }
 
-export function moveHistory(history, redo) {
+export function moveHistory(history, redo, timestamp) {
   const from = redo ? 'redo' : 'undo';
   const to = redo ? 'undo' : 'redo';
   const action = history[from].at(-1);
   if (!action) return undefined;
-  const moved = action.group ? { ...action, group: undefined } : action;
+  const moved = { ...action };
+  if (moved.group) moved.group = undefined;
+  if (timestamp !== undefined) {
+    if (redo) moved.order = timestamp;
+    else moved.undone = timestamp;
+  }
   return { action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], moved] } };
 }
 

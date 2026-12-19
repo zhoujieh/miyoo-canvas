@@ -197,8 +197,10 @@ export function usePanelToggles({
     const target = resolveCanvasRestoreTarget({
       historyPending: history.pending,
       boardMovesPending: boardMoves.pending,
+      stylePending: styles.pending,
       boardMovesOrder: boardMoves[order],
       historyOrder: history[order],
+      styleOrder: styles[order],
       hasStyleElement: Boolean(styles.element),
       mode,
     });

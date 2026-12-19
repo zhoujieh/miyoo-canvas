@@ -33,6 +33,20 @@ test('状态栏连接状态 Pill 与图标按钮使用相同的 --field-height �
   assert.equal(iconBtn.get('block-size'), 'var(--field-height)');
 });
 
+test('右下角提示条位于状态栏之上且 z-index 高于状态栏，避免被右下角按钮遮挡', () => {
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
+  const notice = blockFor(workspaceCss, '.board-move-notice');
+  const statusZ = Number(statusbar.get('z-index'));
+  const noticeZ = Number(notice.get('z-index'));
+  assert.ok(Number.isFinite(statusZ) && Number.isFinite(noticeZ) && noticeZ > statusZ, '提示条层级须高于底部状态栏');
+  assert.equal(
+    notice.get('inset'),
+    'auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto',
+    '提示条底部须抬高至 --workspace-bottom-clearance 以上避开右下角状态栏按钮',
+  );
+});
+
 function withEmbeddedHostWindow(fn) {
   const hadWindow = Object.hasOwn(globalThis, 'window');
   const prevWindow = globalThis.window;

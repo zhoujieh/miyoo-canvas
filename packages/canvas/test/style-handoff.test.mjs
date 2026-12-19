@@ -148,3 +148,15 @@ test('同板两路由复用选择器和属性，正反序编辑、合并和删�
     assert.equal(buildHandoff(drafts).pages[0].route, detail.route);
   }
 });
+
+test('moveHistory 撤销/重做记录时间戳，便于与画板移动和属性历史按顺序仲裁', () => {
+  const initial = { undo: [{ page, target, before: undefined, after: undefined, order: 100 }], redo: [] };
+  const undone = moveHistory(initial, false, 200);
+  assert.equal(undone.history.undo.length, 0);
+  assert.equal(undone.history.redo[0].undone, 200);
+  assert.equal(undone.history.redo[0].order, 100);
+
+  const redone = moveHistory(undone.history, true, 300);
+  assert.equal(redone.history.redo.length, 0);
+  assert.equal(redone.history.undo[0].order, 300);
+});
