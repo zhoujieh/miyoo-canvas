@@ -357,7 +357,8 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const boardPropsSource = readFileSync(path.join(canvasRoot, 'src/board/board-properties.jsx'), 'utf8');
   assert.match(boardPropsSource, /画布全局[\s\S]*boardGlobal/);
-  assert.match(boardPropsSource, /label="设为画布默认"[\s\S]*data-testid="board-global-set-default"/);
+  assert.match(boardPropsSource, /label="全局画布生效"[\s\S]*data-testid="board-global-set-default"/);
+  assert.match(boardPropsSource, /label="当前场景画布生效"[\s\S]*data-testid="board-global-scene-scope"/);
   assert.match(boardPropsSource, /label="隐藏设备刘海"[\s\S]*data-testid="board-global-hide-device-notch"/);
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');

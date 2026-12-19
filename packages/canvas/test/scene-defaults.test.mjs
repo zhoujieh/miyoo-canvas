@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createSceneModel, resolveBoardDefaults, resolveBoardSceneGroup, resolveBoardSize } from '@miyoo/schema/layout';
 import { executePropertyCommit, executePropertyRestore, planPropertyRestore } from '../src/canvas/property-history.mjs';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
 
 test('#156-1 优先级遵循 单板配置 > 当前场景默认 > 画布全局默认，跨场景互不影响', () => {
   const canvas = {
@@ -139,3 +142,58 @@ test('#156-1 仅当前场景默认支持原子提交与一步撤销/重做，不
   assert.deepEqual(state.canvas.groups[0].defaults, { device: 'ipad-air' });
   assert.equal(state.canvas.scenes[0].device, undefined);
 });
+
+test('#156 按需双开关：未偏离有效默认时隐藏，偏离后显示互斥双开关，无场景分组仅显示全局开关', async () => {
+  const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const history = { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} };
+  const makeBoards = entries => new Map(entries.map(([id, w, h, orientation = 'portrait']) => [
+    id,
+    { id, w, h, device: { orientation, defaultOrientation: 'portrait', isPc: false, orientationLocked: false } },
+  ]));
+  const baseCanvas = {
+    schema: 'miyoo/0',
+    defaults: { device: 'phone' },
+    groups: [{ id: 'scene-a', title: '场景 A', kind: 'flow', defaults: { device: 'tablet' } }],
+    scenes: [
+      { id: 'follow', title: '跟随场景默认', parent: 'scene-a', source: { kind: 'placeholder' } },
+      { id: 'same-as-scene', title: '同场景默认', parent: 'scene-a', device: 'tablet', source: { kind: 'placeholder' } },
+      { id: 'override', title: '偏离场景默认', parent: 'scene-a', device: 'iphone-se', source: { kind: 'placeholder' } },
+      { id: 'ungrouped', title: '无分组偏离', device: 'tablet', source: { kind: 'placeholder' } },
+    ],
+  };
+  const boards = makeBoards([
+    ['follow', 768, 1024],
+    ['same-as-scene', 768, 1024],
+    ['override', 375, 667],
+    ['ungrouped', 768, 1024],
+  ]);
+  const render = id => renderToStaticMarkup(React.createElement(BoardProperties, {
+    id,
+    data: { canvas: baseCanvas, devices: {}, etags: { canvas: 'e1' } },
+    boards,
+    history,
+  }));
+
+  const followHtml = render('follow');
+  assert.doesNotMatch(followHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(followHtml, /data-testid="board-global-scene-scope"/);
+  assert.match(followHtml, /data-testid="board-global-hide-device-notch"/);
+
+  const sameAsSceneHtml = render('same-as-scene');
+  assert.doesNotMatch(sameAsSceneHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(sameAsSceneHtml, /data-testid="board-global-scene-scope"/);
+
+  const overrideHtml = render('override');
+  assert.match(overrideHtml, /data-testid="board-global-set-default"/);
+  assert.match(overrideHtml, /data-testid="board-global-scene-scope"/);
+  assert.match(overrideHtml, /全局画布生效/);
+  assert.match(overrideHtml, /当前场景画布生效/);
+
+  const ungroupedHtml = render('ungrouped');
+  assert.match(ungroupedHtml, /data-testid="board-global-set-default"/);
+  assert.doesNotMatch(ungroupedHtml, /data-testid="board-global-scene-scope"/);
+});
+
