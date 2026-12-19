@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
@@ -205,7 +206,7 @@ test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSock
   assert.equal(mockedApi.status, 200);
   assert.deepEqual(JSON.parse(mockedApi.body), { ok: true, items: [1, 2] });
 
-  // 5) 代理 WebSocket Upgrade 在 public-review 模式物理断开
+  // 5) 未鉴权代理子域与主站 WebSocket Upgrade 在 public-review 模式一律被拒绝（401 / 物理断开）
   const wsClosed = await new Promise(resolve => {
     const socket = net.connect(app.port, '127.0.0.1', () => {
       socket.write(
@@ -218,6 +219,20 @@ test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSock
     socket.on('error', () => resolve(received));
   });
   assert.doesNotMatch(wsClosed, /101 Switching Protocols/);
+  assert.match(wsClosed, /^HTTP\/1\.1 401 Unauthorized/);
+
+  const mainWsClosed = await new Promise(resolve => {
+    const socket = net.connect(app.port, '127.0.0.1', () => {
+      socket.write(
+        `GET /demo/api/events HTTP/1.1\r\nHost: ${mainHost}\r\nCookie: ${cookie}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+      );
+    });
+    let received = '';
+    socket.on('data', chunk => { received += chunk.toString('utf8'); });
+    socket.on('close', () => resolve(received));
+    socket.on('error', () => resolve(received));
+  });
+  assert.doesNotMatch(mainWsClosed, /101 Switching Protocols/);
 
   // 6) SSE /api/events 不泄露内部事件，且实施单 IP 并发连接上限（第 3 条返回 429）
   const openSse = () => new Promise((resolve, reject) => {
@@ -613,3 +628,445 @@ test('公网 /api/sync/annotations 仅接受独立 syncToken、支持 store 锁 
   assert.equal(savedItems.some(item => item.id === 'note-concurrent'), true);
   assert.deepEqual(await readdir(mediaDir), [`${vidKept}.mp4`]);
 });
+
+const WS_PROTOCOL_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+function openWsUpgrade(port, { path: reqPath = '/ws', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const key = 'dGhlIHNhbXBsZSBub25jZQ==';
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      method: 'GET',
+      path: reqPath,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': key,
+        'Sec-WebSocket-Version': '13',
+        ...headers,
+      },
+    });
+    req.on('upgrade', (res, socket, head) => resolve({ kind: 'upgrade', status: res.statusCode, res, socket, head }));
+    req.on('response', res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ kind: 'response', status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', err => resolve({ kind: 'closed', error: err }));
+    req.end();
+  });
+}
+
+function attachEchoWsUpstream(server, recordedUpgrades) {
+  const sockets = new Set();
+  server.on('upgrade', (req, socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    socket.on('end', () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    recordedUpgrades.push({
+      url: req.url,
+      host: req.headers.host ?? null,
+      origin: req.headers.origin ?? null,
+      cookie: req.headers.cookie ?? null,
+    });
+    const accept = createHash('sha1').update((req.headers['sec-websocket-key'] ?? '') + WS_PROTOCOL_GUID).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Connection: Upgrade\r\n' +
+      'Upgrade: websocket\r\n' +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    socket.on('data', chunk => {
+      if (!socket.destroyed) socket.write(Buffer.concat([Buffer.from('echo:'), chunk]));
+    });
+  });
+  return () => {
+    for (const s of sockets) s.destroy();
+    server.closeAllConnections?.();
+    return new Promise(resolve => server.close(resolve));
+  };
+}
+
+test('public-review 模式下经 p-- 代理子域完成完整业务登录、表单/写接口提交与 WebSocket 双向收发（writePolicy: allow-all）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-e2e-ops-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const seenHttp = [];
+  const seenWs = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const bodyText = Buffer.concat(chunks).toString('utf8');
+      seenHttp.push({
+        method: req.method,
+        url: req.url,
+        host: req.headers.host ?? null,
+        origin: req.headers.origin ?? null,
+        referer: req.headers.referer ?? null,
+        cookie: req.headers.cookie ?? null,
+        body: bodyText,
+      });
+      const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+      if (req.method === 'POST' && req.url === '/api/login') {
+        res.writeHead(302, {
+          Location: `${upstreamOrigin}/dashboard?welcome=1`,
+          'Set-Cookie': 'biz_sid=u100; Domain=.staging.example.com; Path=/; HttpOnly',
+          'Content-Type': 'text/html; charset=utf-8',
+        });
+        res.end('Redirecting...');
+        return;
+      }
+      if (req.method === 'GET' && req.url.startsWith('/dashboard')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head></head><body>DASHBOARD_OK:${req.headers.cookie ?? ''}</body></html>`);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        ok: true,
+        method: req.method,
+        url: req.url,
+        cookie: req.headers.cookie ?? null,
+        body: bodyText,
+      }));
+    });
+  });
+  const closeUpstream = attachEchoWsUpstream(upstream, seenWs);
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(closeUpstream);
+  const upstreamPort = upstream.address().port;
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const projectDir = path.join(tmp, 'proj');
+  const descDir = path.join(projectDir, 'canvas');
+  await mkdir(descDir, { recursive: true });
+  await writeFile(path.join(descDir, 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Full Ops Demo',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', service: 'app', path: '/dashboard' } }],
+  }, null, 2));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'full-ops-secret-0123456789abcdef',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'view-tok',
+          reviewToken: 'review-tok',
+          upstreams: {
+            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'allow-all', allowPrivateTarget: true },
+          },
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const svcHost = `${flatServiceSubdomainLabel('app', 'demo')}.canvas.example.com`;
+  const svcOrigin = `https://${svcHost}`;
+
+  // 1) 即使仅持 viewToken（只读画布访客）也可在被代理业务页面完成登录、表单提交与 WS 实时通信
+  const authRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'view-tok' }),
+  });
+  assert.equal(authRes.status, 200);
+  const viewerCookie = cookiePairHeader(authRes.headers['set-cookie']);
+
+  // 2) 业务登录表单 POST -> 302 Location 改写为代理子域 + Set-Cookie 剥离 Domain 并补齐 Secure
+  const loginRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/api/login',
+    headers: {
+      Host: svcHost,
+      Origin: svcOrigin,
+      Referer: `${svcOrigin}/login`,
+      'Sec-Fetch-Site': 'same-origin',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Cookie: viewerCookie,
+    },
+    body: 'user=alice&pass=demo',
+  });
+  assert.equal(loginRes.status, 302);
+  assert.equal(loginRes.headers.location, `${svcOrigin}/dashboard?welcome=1`);
+  const bizSetCookies = Array.isArray(loginRes.headers['set-cookie']) ? loginRes.headers['set-cookie'] : [loginRes.headers['set-cookie']];
+  assert.deepEqual(bizSetCookies, ['biz_sid=u100; Path=/; HttpOnly; Secure']);
+  assert.equal(seenHttp[0].host, `127.0.0.1:${upstreamPort}`);
+  assert.equal(seenHttp[0].origin, upstreamOrigin);
+  assert.equal(seenHttp[0].referer, `${upstreamOrigin}/login`);
+  assert.equal(seenHttp[0].cookie, null);
+  assert.equal(seenHttp[0].body, 'user=alice&pass=demo');
+
+  // 3) 跟随 302 跳转访问 /dashboard：保留业务 biz_sid，剥离 MiYoo 评审会话 Cookie
+  const dashRes = await rawReq(app.port, {
+    path: '/dashboard?welcome=1',
+    headers: { Host: svcHost, Cookie: `${viewerCookie}; biz_sid=u100` },
+  });
+  assert.equal(dashRes.status, 200);
+  assert.match(dashRes.body, /DASHBOARD_OK:biz_sid=u100/);
+  assert.doesNotMatch(dashRes.body, /miyoo_review_session|miyoo_reviewer_id/i);
+
+  // 4) 表单与接口 POST / PUT / PATCH / DELETE 全部放行并透传请求体与业务 Cookie
+  for (const [method, reqPath, payload] of [
+    ['POST', '/api/orders', JSON.stringify({ sku: 'A1', qty: 2 })],
+    ['PUT', '/api/profile', JSON.stringify({ nick: 'Alice' })],
+    ['PATCH', '/api/item/1', JSON.stringify({ done: true })],
+    ['DELETE', '/api/item/1', ''],
+  ]) {
+    const r = await rawReq(app.port, {
+      method,
+      path: reqPath,
+      headers: {
+        Host: svcHost,
+        Origin: svcOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+        Cookie: `${viewerCookie}; biz_sid=u100`,
+      },
+      body: payload,
+    });
+    assert.equal(r.status, 200, `${method} ${reqPath} 应放行`);
+    const parsed = JSON.parse(r.body);
+    assert.equal(parsed.method, method);
+    assert.equal(parsed.cookie, 'biz_sid=u100');
+    assert.equal(parsed.body, payload);
+  }
+
+  // 5) 经 p-- 代理子域建立 WebSocket 连接并完成双向收发（使用 commenter 双内部 Cookie 验证严格剥离）
+  const commenterAuth = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'review-tok' }),
+  });
+  assert.equal(commenterAuth.status, 200);
+  const commenterCookie = cookiePairHeader(commenterAuth.headers['set-cookie']);
+  assert.match(commenterCookie, /miyoo_review_session_demo=/);
+  assert.match(commenterCookie, /miyoo_reviewer_id_demo=/);
+
+  const ws = await openWsUpgrade(app.port, {
+    path: '/ws?room=live',
+    headers: {
+      Host: svcHost,
+      Origin: svcOrigin,
+      'Sec-Fetch-Site': 'same-origin',
+      Cookie: `${commenterCookie}; biz_sid=u100`,
+    },
+  });
+  assert.equal(ws.kind, 'upgrade');
+  assert.equal(ws.status, 101);
+  t.after(() => ws.socket.destroy());
+
+  assert.equal(seenWs.length, 1);
+  assert.equal(seenWs[0].url, '/ws?room=live');
+  assert.equal(seenWs[0].host, `127.0.0.1:${upstreamPort}`);
+  assert.equal(seenWs[0].origin, upstreamOrigin);
+  assert.equal(seenWs[0].cookie, 'biz_sid=u100');
+  assert.doesNotMatch(String(seenWs[0].cookie), /miyoo_review_session|miyoo_reviewer_id/i);
+
+  const echoed = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('WS 双向回声超时')), 3000);
+    ws.socket.once('data', chunk => {
+      clearTimeout(timer);
+      resolve(chunk.toString('utf8'));
+    });
+    ws.socket.write('hello-public-ws');
+  });
+  assert.equal(echoed, 'echo:hello-public-ws');
+});
+
+test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/主站拒连、b-- 隔离与单 IP 并发限流释放', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-ws-sec-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const seenWs = [];
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+  });
+  const closeUpstream = attachEchoWsUpstream(upstream, seenWs);
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(closeUpstream);
+  const upstreamPort = upstream.address().port;
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const projectDir = path.join(tmp, 'proj');
+  const otherDir = path.join(tmp, 'other');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(path.join(otherDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'WS Sec Demo',
+    identities: [{ id: 'vip', name: 'VIP' }],
+    scenes: [
+      { id: 'home', title: 'Home', source: { kind: 'url', service: 'app', path: '/' } },
+      { id: 'vip-board', title: 'VIP Board', source: { kind: 'url', service: 'app', path: '/vip' }, data: { identity: 'vip' } },
+    ],
+  }, null, 2));
+  await writeFile(path.join(otherDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Other',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    rateLimits: { wsConcurrent: 2 },
+    cloudConfig: {
+      sessionSecret: 'ws-sec-secret-0123456789abcdef',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'demo-view',
+          reviewToken: 'demo-review',
+          upstreams: {
+            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'block', allowPrivateTarget: true },
+          },
+        },
+        other: {
+          projectDir: otherDir,
+          viewToken: 'other-view',
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const login = async (slug, token) => {
+    const res = await rawReq(app.port, {
+      method: 'POST',
+      path: `/${slug}/api/auth`,
+      headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(res.status, 200);
+    return cookiePairHeader(res.headers['set-cookie']);
+  };
+
+  const demoCookie = await login('demo', 'demo-review');
+  const otherCookie = await login('other', 'other-view');
+
+  const svcHost = `${flatServiceSubdomainLabel('app', 'demo')}.canvas.example.com`;
+  const svcOrigin = `https://${svcHost}`;
+  const boardOrigin = buildBoardProxyOrigin(svcOrigin, 'vip-board');
+  const boardHost = new URL(boardOrigin).host;
+
+  // 1) 未带 Cookie、伪造 Cookie 或跨项目 Cookie 发起 p-- / b-- Upgrade 一律返回 401，绝不触达上游
+  for (const targetHost of [svcHost, boardHost]) {
+    const noCookie = await openWsUpgrade(app.port, { headers: { Host: targetHost, Origin: `https://${targetHost}` } });
+    assert.equal(noCookie.kind, 'response');
+    assert.equal(noCookie.status, 401);
+
+    const badCookie = await openWsUpgrade(app.port, {
+      headers: { Host: targetHost, Origin: `https://${targetHost}`, Cookie: 'miyoo_review_session_demo=tampered.sig' },
+    });
+    assert.equal(badCookie.kind, 'response');
+    assert.equal(badCookie.status, 401);
+
+    const wrongProject = await openWsUpgrade(app.port, {
+      headers: { Host: targetHost, Origin: `https://${targetHost}`, Cookie: otherCookie },
+    });
+    assert.equal(wrongProject.kind, 'response');
+    assert.equal(wrongProject.status, 401);
+  }
+  assert.equal(seenWs.length, 0);
+
+  // 2) 主站 Upgrade 即使持有效 commenter Cookie 仍一律物理拒绝
+  const mainUpgrade = await openWsUpgrade(app.port, {
+    path: '/demo/api/events',
+    headers: { Host: mainHost, Origin: mainOrigin, Cookie: demoCookie },
+  });
+  assert.notEqual(mainUpgrade.kind, 'upgrade');
+  assert.equal(seenWs.length, 0);
+
+  // 3) 跨源 Origin 发起代理 WS Upgrade 被拒绝 403
+  const crossOriginWs = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: 'https://evil.example.com', Cookie: demoCookie },
+  });
+  assert.equal(crossOriginWs.kind, 'response');
+  assert.equal(crossOriginWs.status, 403);
+  assert.equal(seenWs.length, 0);
+
+  // 4) 合法会话访问带 data.identity 的 b-- 画板子域 WS：不依赖 identityStore，剥离内部 Cookie 并双向收发
+  const boardWs = await openWsUpgrade(app.port, {
+    path: '/live',
+    headers: {
+      Host: boardHost,
+      Origin: boardOrigin,
+      Cookie: `${demoCookie}; visitor_tok=v-alpha`,
+      'X-Forwarded-For': '203.0.113.50',
+    },
+  });
+  assert.equal(boardWs.kind, 'upgrade');
+  assert.equal(boardWs.status, 101);
+  t.after(() => boardWs.socket.destroy());
+  assert.equal(seenWs.length, 1);
+  assert.equal(seenWs[0].host, `127.0.0.1:${upstreamPort}`);
+  assert.equal(seenWs[0].origin, upstreamOrigin);
+  assert.equal(seenWs[0].cookie, 'visitor_tok=v-alpha');
+
+  const boardEcho = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('b-- WS 回声超时')), 3000);
+    boardWs.socket.once('data', chunk => {
+      clearTimeout(timer);
+      resolve(chunk.toString('utf8'));
+    });
+    boardWs.socket.write('ping-board');
+  });
+  assert.equal(boardEcho, 'echo:ping-board');
+
+  // 5) 单 IP 并发 WS 上限（wsConcurrent=2）：第 2 条成功且仅含内部 Cookie 时上游收不到 Cookie 头；第 3 条返回 429，另一 IP 不受影响，断连后名额立即释放
+  const ws2 = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': '203.0.113.50' },
+  });
+  assert.equal(ws2.kind, 'upgrade');
+  t.after(() => ws2.socket.destroy());
+  assert.equal(seenWs.length, 2);
+  assert.equal(seenWs[1].cookie, null);
+
+  const ws3Limited = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': '203.0.113.50' },
+  });
+  assert.equal(ws3Limited.kind, 'response');
+  assert.equal(ws3Limited.status, 429);
+
+  const otherIpWs = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': '203.0.113.51' },
+  });
+  assert.equal(otherIpWs.kind, 'upgrade');
+  t.after(() => otherIpWs.socket.destroy());
+
+  // 断开第 1 条连接并等待关闭传播后，原 IP 再次建连应恢复成功
+  const closedPromise = new Promise(resolve => boardWs.socket.once('close', resolve));
+  boardWs.socket.destroy();
+  await closedPromise;
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  const wsAfterRelease = await openWsUpgrade(app.port, {
+    headers: { Host: svcHost, Origin: svcOrigin, Cookie: demoCookie, 'X-Forwarded-For': '203.0.113.50' },
+  });
+  assert.equal(wsAfterRelease.kind, 'upgrade');
+  assert.equal(wsAfterRelease.status, 101);
+  t.after(() => wsAfterRelease.socket.destroy());
+});
+

@@ -51,7 +51,7 @@ import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
-import { enforcePublicProjectAccess, enforcePublicRootAccess, verifyProxySubdomainAccess } from './public-auth.mjs';
+import { acquirePublicProxyUpgrade, enforcePublicProjectAccess, enforcePublicRootAccess, rejectUpgradeSocket, verifyProxySubdomainAccess, verifyProxyUpgradeSession } from './public-auth.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -1024,24 +1024,30 @@ export async function start(options = {}) {
   const upgrades = new Set();
   server.on('upgrade', async (request, socket, head) => {
     const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
-    if (!release || network.isPublicReview || !['multi-proxy', 'flat-service', 'flat-board'].includes(hostMatch.kind)) {
-      return socket.destroy();
-    }
+    const allowedKinds = network.isPublicReview ? ['flat-service', 'flat-board'] : ['multi-proxy', 'flat-service', 'flat-board'];
+    if (!release || !allowedKinds.includes(hostMatch.kind)) return socket.destroy();
     upgrades.add(socket);
     socket.once('close', () => upgrades.delete(socket));
     socket.on('error', () => socket.destroy());
+    let releaseWs = null;
     try {
       const rt = await resolveRuntimeForProxyHost(hostMatch);
-      if (!rt) return socket.destroy();
+      if (!rt) return network.isPublicReview ? rejectUpgradeSocket(socket, 401) : socket.destroy();
+      if (network.isPublicReview && !verifyProxyUpgradeSession({
+        request, socket, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null, globalSecret: cloudConfig.sessionSecret,
+      })) return;
       rt.lastActivity = Date.now();
       const { routing } = await rt.load();
       const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
-      if (resolved.kind !== 'main' && resolved.kind !== 'preview') return socket.destroy();
-      const identitySession = resolved.identityId
-        ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities)
-        : null;
+      if ((resolved.kind !== 'main' && resolved.kind !== 'preview') || resolved.service.upstreamType === 'static' || socket.destroyed) return socket.destroy();
+      if (network.isPublicReview) {
+        releaseWs = acquirePublicProxyUpgrade({ request, socket, expectedOrigin: resolved.service.proxyOrigin, rateLimiter });
+        if (!releaseWs) return;
+      }
+      const identitySession = resolved.identityId && rt.identityStore ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities) : null;
       proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
     } catch {
+      releaseWs?.();
       socket.destroy();
     }
   });

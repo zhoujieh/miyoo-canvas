@@ -252,6 +252,88 @@ export function verifyProxySubdomainAccess({
   return session;
 }
 
+const UPGRADE_STATUS_TEXT = {
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  429: 'Too Many Requests',
+};
+
+/**
+ * 拒绝代理 WebSocket Upgrade：写出标准 HTTP 错误状态并销毁 socket，防止半开悬挂连接。
+ */
+export function rejectUpgradeSocket(socket, status) {
+  if (!socket || socket.destroyed) return;
+  const reason = UPGRADE_STATUS_TEXT[status] ?? 'Forbidden';
+  try {
+    if (socket.writable) {
+      socket.end(
+        `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+        () => {
+          if (!socket.destroyed) socket.destroy();
+        },
+      );
+      setTimeout(() => {
+        if (!socket.destroyed) socket.destroy();
+      }, 1000).unref();
+      return;
+    }
+  } catch { /* socket 已进入关闭态时直接销毁 */ }
+  socket.destroy();
+}
+
+/**
+ * 公网评审模式代理子域（p-- / b--）WebSocket Upgrade 会话校验（与 HTTP 代理保持一致，至少 view 角色）。
+ */
+export function verifyProxyUpgradeSession({
+  request,
+  socket,
+  slug,
+  projectConfig,
+  globalSecret = null,
+}) {
+  if (!projectConfig || (!projectConfig.viewToken && !projectConfig.reviewToken)) {
+    rejectUpgradeSocket(socket, 403);
+    return null;
+  }
+  const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+  if (!session) {
+    rejectUpgradeSocket(socket, 401);
+    return null;
+  }
+  return session;
+}
+
+/**
+ * 公网评审模式代理子域 WebSocket Origin 校验与单 IP 并发连接限流。
+ * 成功时返回幂等 release 函数并自动绑定 socket close/error 释放，防计数泄漏。
+ */
+export function acquirePublicProxyUpgrade({
+  request,
+  socket,
+  expectedOrigin = null,
+  rateLimiter,
+  trustProxy = true,
+}) {
+  if (!socket || socket.destroyed) return null;
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (
+    (expectedOrigin && request.headers.origin !== undefined && request.headers.origin !== expectedOrigin)
+    || (fetchSite !== undefined && fetchSite !== 'same-origin')
+  ) {
+    rejectUpgradeSocket(socket, 403);
+    return null;
+  }
+  const clientIp = extractClientIp(request, { trustProxy });
+  const acquired = rateLimiter.acquireWs(clientIp);
+  if (!acquired.allowed) {
+    rejectUpgradeSocket(socket, 429);
+    return null;
+  }
+  socket.once('close', acquired.release);
+  socket.once('error', acquired.release);
+  return acquired.release;
+}
+
 function extractSyncTokenFromRequest(request) {
   const auth = request.headers.authorization;
   if (typeof auth === 'string') {

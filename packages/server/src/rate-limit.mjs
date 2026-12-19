@@ -8,6 +8,7 @@ const DEFAULT_LIMITS = {
   'snapshot-image': { max: 60, windowMs: 60_000 },
   sync: { max: 30, windowMs: 60_000 },
   sseConcurrent: 8,
+  wsConcurrent: 20,
 };
 
 /**
@@ -28,7 +29,7 @@ export function extractClientIp(request, { trustProxy = false } = {}) {
 }
 
 /**
- * 有界内存单 IP 速率限制与 SSE 并发连接限制器（零外部依赖）。
+ * 有界内存单 IP 速率限制与 SSE/WebSocket 并发连接限制器（零外部依赖）。
  */
 export function createRateLimiter(overrides = {}) {
   const limits = {
@@ -40,10 +41,14 @@ export function createRateLimiter(overrides = {}) {
     sseConcurrent: Number.isInteger(overrides.sseConcurrent) && overrides.sseConcurrent > 0
       ? overrides.sseConcurrent
       : DEFAULT_LIMITS.sseConcurrent,
+    wsConcurrent: Number.isInteger(overrides.wsConcurrent) && overrides.wsConcurrent > 0
+      ? overrides.wsConcurrent
+      : DEFAULT_LIMITS.wsConcurrent,
   };
 
   const windows = new Map();
   const sseByIp = new Map();
+  const wsByIp = new Map();
 
   function sweepExpired(now) {
     if (windows.size < MAX_BUCKETS) return;
@@ -74,25 +79,33 @@ export function createRateLimiter(overrides = {}) {
     return { allowed: true, remaining: rule.max - entry.count };
   }
 
-  function acquireSse(ip) {
+  function acquireConcurrent(counterMap, maxConcurrent, ip) {
     const key = ip || 'unknown';
-    const current = sseByIp.get(key) ?? 0;
-    if (current >= limits.sseConcurrent) {
+    const current = counterMap.get(key) ?? 0;
+    if (current >= maxConcurrent) {
       return { allowed: false };
     }
-    sseByIp.set(key, current + 1);
+    counterMap.set(key, current + 1);
     let released = false;
     return {
       allowed: true,
       release() {
         if (released) return;
         released = true;
-        const next = (sseByIp.get(key) ?? 1) - 1;
-        if (next <= 0) sseByIp.delete(key);
-        else sseByIp.set(key, next);
+        const next = (counterMap.get(key) ?? 1) - 1;
+        if (next <= 0) counterMap.delete(key);
+        else counterMap.set(key, next);
       },
     };
   }
 
-  return { check, acquireSse };
+  function acquireSse(ip) {
+    return acquireConcurrent(sseByIp, limits.sseConcurrent, ip);
+  }
+
+  function acquireWs(ip) {
+    return acquireConcurrent(wsByIp, limits.wsConcurrent, ip);
+  }
+
+  return { check, acquireSse, acquireWs };
 }
