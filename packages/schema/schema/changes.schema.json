@@ -24,7 +24,7 @@
     },
     "selectedItemId": {
       "anyOf": [
-        { "type": "string", "minLength": 1, "maxLength": 512 },
+        { "type": "string", "minLength": 1, "maxLength": 2048 },
         { "type": "null" }
       ]
     },
@@ -44,7 +44,7 @@
           "id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 512
+            "maxLength": 2048
           },
           "kind": {
             "type": "string",
@@ -413,7 +413,7 @@
                 "sceneId"
               ],
               "properties": {
-                "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+                "id": { "type": "string", "minLength": 1, "maxLength": 2048 },
                 "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "revision": { "type": "integer", "minimum": 1 },
                 "sceneId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" },

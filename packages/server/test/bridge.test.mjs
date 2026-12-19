@@ -2215,3 +2215,96 @@ test('支持 window.navigation.canGoBack 的浏览器：首层无历史拦截并
   assert.equal(c.getNativeBackCalls(), 1);
   assert.equal(c.signals.filter(m => m.type === 'back-boundary').length, 0);
 });
+
+test('#154 selectorOf 对包含大量 StyleX 原子类的节点生成精简且唯一的语义选择器', async () => {
+  const listeners = new Map();
+  const replies = [];
+  const origin = 'https://canvas.example';
+  const parent = { postMessage: message => replies.push(message) };
+  const atomicClasses = Array.from({ length: 55 }, (_, i) => `x${(i + 10000000).toString(36)}`);
+  const card = {
+    localName: 'div',
+    id: '',
+    classList: ['astryx-card', ...atomicClasses],
+    isConnected: true,
+    style: style({ padding: '11px' }),
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    closest: () => null,
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 200, height: 100 }),
+    getClientRects: () => [1],
+  };
+  const stack = {
+    localName: 'div',
+    id: '',
+    classList: ['astryx-stack', 'x78zum5', 'xdt5ytf', 'x1qjc9v5'],
+    parentElement: card,
+    isConnected: true,
+    style: style({ padding: '11px' }),
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+    closest: () => null,
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 180, height: 80 }),
+    getClientRects: () => [1],
+  };
+  const section = {
+    localName: 'section',
+    id: 'checkout',
+    classList: [],
+    children: [card],
+    parentElement: null,
+    hasAttribute: () => false,
+    getAttribute: () => null,
+  };
+  card.parentElement = section;
+  card.children = [stack];
+  const card2 = {
+    localName: 'div',
+    id: '',
+    classList: ['astryx-card', ...atomicClasses],
+    parentElement: section,
+    children: [],
+  };
+  section.children = [card, card2];
+
+  const matchSelector = candidate => {
+    if (candidate === 'div.astryx-stack.x78zum5.xdt5ytf.x1qjc9v5') return [stack, {}];
+    if (candidate === 'div.astryx-card > div.astryx-stack.x78zum5.xdt5ytf.x1qjc9v5') return [stack, {}];
+    if (candidate === 'div.astryx-card:nth-of-type(1) > div.astryx-stack.x78zum5.xdt5ytf.x1qjc9v5') return [stack];
+    if (candidate === 'div.astryx-stack') return [stack, {}];
+    if (candidate === 'div.astryx-card > div.astryx-stack') return [stack, {}];
+    if (candidate === 'div.astryx-card:nth-of-type(1) > div.astryx-stack') return [stack];
+    if (candidate === '#checkout > div.astryx-stack') return [stack, {}];
+    return [];
+  };
+  const document = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style({}), scrollWidth: 200, scrollHeight: 100 },
+    currentScript: { dataset: { miyooCanvasOrigin: origin } },
+    elementFromPoint: () => stack,
+    elementsFromPoint: () => [stack],
+    querySelector: sel => matchSelector(sel)[0] ?? null,
+    querySelectorAll: sel => matchSelector(sel),
+    addEventListener() {},
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  const location = { href: origin + '/', pathname: '/', search: '', hash: '' };
+  const window = { parent, addEventListener: (name, fn) => listeners.set(name, fn) };
+  runInNewContext(source, {
+    window, document, MutationObserver: class { observe() {} }, requestAnimationFrame() {}, location,
+    history: { pushState() {} }, devicePixelRatio: 1,
+    CSS: { escape: value => String(value), supports: () => true },
+    getComputedStyle: () => ({ getPropertyValue: () => '11px' }),
+  });
+  const send = data => listeners.get('message')({ source: parent, origin, data: {
+    channel: 'miyoo-bridge/1', frameId: 'frame', token: 'secret', ...data,
+  } });
+  await send({ type: 'init' });
+  await send({ id: 'pick-1', type: 'request', cmd: 'pickAt', payload: { x: 10, y: 10 } });
+  const reply = replies.find(item => item.id === 'pick-1');
+  assert.equal(reply.ok, true);
+  assert.equal(reply.result.selector, 'div.astryx-card:nth-of-type(1) > div.astryx-stack.x78zum5.xdt5ytf.x1qjc9v5');
+  assert.ok(reply.result.selector.length < 100);
+});

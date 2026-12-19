@@ -279,3 +279,47 @@ test('profile schema 校验正式 agentBindings 字段、禁止并存冲突及�
   assert.ok(warnIssues.some(item => item.code === 'AGENT_BINDING_SERVICE_MISSING' && item.level === 'warning'));
   assert.ok(warnIssues.some(item => item.code === 'AGENT_BINDING_SCENE_MISSING' && item.level === 'warning'));
 });
+
+test('#154 changes schema 支持超 512 字符的长选择器条目 id（上限 2048）', () => {
+  const longId = `style:confirm::div.${'a'.repeat(580)}::padding`;
+  const doc = {
+    schema: 'miyoo/0',
+    projectId: 'shop-1234abcd',
+    selectedItemId: longId,
+    items: [
+      {
+        id: longId,
+        kind: 'style',
+        projectId: 'shop-1234abcd',
+        sceneId: 'confirm',
+        prop: 'padding',
+        before: '11px',
+        after: '32px',
+        status: 'pending',
+        revision: 1,
+      },
+    ],
+    batches: [
+      {
+        batchId: 'batch-long',
+        projectId: 'shop-1234abcd',
+        status: 'notified',
+        frozenAt: '2026-12-19T05:00:00.000Z',
+        payloadHash: 'a'.repeat(64),
+        frozenItems: [
+          {
+            id: longId,
+            kind: 'style',
+            revision: 1,
+            sceneId: 'confirm',
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(validateDocument('changes', doc), []);
+
+  const tooLong = structuredClone(doc);
+  tooLong.items[0].id = 'x'.repeat(2049);
+  assert.ok(validateDocument('changes', tooLong).some(item => item.level === 'error'));
+});

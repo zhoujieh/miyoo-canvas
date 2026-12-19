@@ -83,11 +83,11 @@ export function useStyleDrafts({
     setHistory(next);
   }
 
-  function run(operation) {
+  function run(operation, { preserveNotice = false } = {}) {
     jobs.current += 1;
     setPending(true);
     const result = queue.current.then(async () => {
-      setNotice('');
+      if (!preserveNotice) setNotice('');
       await operation();
       return true;
     }).catch(error => {
@@ -236,7 +236,7 @@ export function useStyleDrafts({
       void run(async () => {
         if (target.documentKey !== key || target.state.route !== route) return;
         await replay(id, target);
-      });
+      }, { preserveNotice: true });
     }
   }, [active, bridges, revision, drafts]);
 
@@ -320,7 +320,7 @@ export function useStyleDrafts({
           displayed.current.set(sceneId, { frame: target, key: target.documentKey, route: target.state.route, owner: target.pageOwner });
         }
       }
-    });
+    }, { preserveNotice: true });
   }, [sheetItems, sheetLoaded, boards, bridges, pending, noteSyncing]);
 
   function reapply() {

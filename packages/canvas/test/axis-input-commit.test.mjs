@@ -64,3 +64,10 @@ test('#154 AxisInput 渲染 NumberInput 并正确透传 value、units、min/max 
     globalThis.cancelAnimationFrame = savedCancelRaf;
   }
 });
+
+test('#154 style-drafts hydrate 同步回滚时保留编辑错误提示，避免静默闪回', async () => {
+  const draftsSrc = await readFile(path.join(canvasRoot, 'src/inspector/style-drafts.jsx'), 'utf8');
+  assert.match(draftsSrc, /function run\(operation, \{ preserveNotice = false \} = \{\}\)/);
+  assert.match(draftsSrc, /if \(!preserveNotice\) setNotice\(''\);/);
+  assert.match(draftsSrc, /\}, \{ preserveNotice: true \}\);/);
+});
