@@ -1,14 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { Glyph } from '../ui/icons';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Glyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
 import { Button, HStack, Popover, Text, TextInput, VStack } from '../ui/controls';
-import { filterSceneIcons } from './scene-nav-icons.mjs';
+import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
+
+const INITIAL_ICON_BATCH = 96;
+const ICON_BATCH_STEP = 72;
+const SCROLL_PREFETCH_THRESHOLD = 280;
 
 function stopRowEvent(event) {
   event.stopPropagation();
 }
 
 /**
- * 左侧场景菜单图标选择浮层（复用全局毛玻璃 Popover 材质，支持中英文关键词实时搜索与恢复默认）。
+ * 左侧场景菜单图标选择浮层（复用全局毛玻璃 Popover 材质，全量 Lucide 图标懒加载与滚动预加载）。
  */
 export function SceneIconPicker({
   sceneId,
@@ -20,11 +24,43 @@ export function SceneIconPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const filtered = useMemo(() => filterSceneIcons(query), [query]);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_ICON_BATCH);
+  const gridRef = useRef(null);
+  const lucide = useLucideIcons();
+
+  const fullCatalog = useMemo(() => buildFullSceneIconCatalog(lucide.names), [lucide.names]);
+  const filtered = useMemo(() => filterSceneIcons(query, fullCatalog), [query, fullCatalog]);
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_ICON_BATCH);
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+  }, [query, open]);
+
+  useEffect(() => {
+    if (open && !lucide.loaded) {
+      void preloadLucideIcons().catch(() => {});
+    }
+  }, [open, lucide.loaded]);
+
+  function handlePrefetch() {
+    if (!disabled && !lucide.loaded) {
+      void preloadLucideIcons().catch(() => {});
+    }
+  }
 
   function handleOpenChange(nextOpen) {
     setOpen(nextOpen);
-    if (!nextOpen) setQuery('');
+    if (nextOpen) handlePrefetch();
+    else setQuery('');
+  }
+
+  function handleGridScroll(event) {
+    if (visibleCount >= filtered.length) return;
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+    if (scrollHeight - scrollTop - clientHeight <= SCROLL_PREFETCH_THRESHOLD) {
+      setVisibleCount(count => Math.min(filtered.length, count + ICON_BATCH_STEP));
+    }
   }
 
   function pick(iconName) {
@@ -57,17 +93,24 @@ export function SceneIconPicker({
             isLabelHidden
             size="sm"
             width="100%"
-            placeholder="搜索图标（如：购物、订单、用户）"
+            placeholder="搜索图标（如：购物、订单、alarm）"
             startIcon={<Glyph name="Search" size={14} />}
             value={query}
             onChange={setQuery}
             hasAutoFocus
             data-testid="scene-icon-search"
           />
-          {filtered.length > 0 ? (
-            <div className="scene-icon-picker-grid" role="listbox" aria-label="图标库">
-              {filtered.map(entry => {
+          {visibleItems.length > 0 ? (
+            <div
+              ref={gridRef}
+              className="scene-icon-picker-grid"
+              role="listbox"
+              aria-label="图标库"
+              onScroll={handleGridScroll}
+            >
+              {visibleItems.map(entry => {
                 const selected = entry.name === currentIcon;
+                const label = entry.label === entry.name ? entry.name : `${entry.label}（${entry.name}）`;
                 return (
                   <button
                     key={entry.name}
@@ -77,8 +120,8 @@ export function SceneIconPicker({
                     data-selected={selected || undefined}
                     data-icon-name={entry.name}
                     className="scene-icon-picker-item"
-                    title={`${entry.label}（${entry.name}）`}
-                    aria-label={`${entry.label} ${entry.name}`}
+                    title={label}
+                    aria-label={entry.label === entry.name ? entry.name : `${entry.label} ${entry.name}`}
                     onClick={() => pick(entry.name)}
                   >
                     <Glyph name={entry.name} size={16} />
@@ -112,6 +155,8 @@ export function SceneIconPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
+        onPointerEnter={handlePrefetch}
+        onFocus={handlePrefetch}
         onPointerDown={stopRowEvent}
         onMouseDown={stopRowEvent}
         onTouchStart={stopRowEvent}

@@ -325,6 +325,8 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
               export const Glyph = () => null;
+              export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
+              export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
               export const Button = props => ({ type: 'Button', props });
               export const HStack = props => ({ type: 'HStack', props });
               export const VStack = props => ({ type: 'VStack', props });
