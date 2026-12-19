@@ -12,10 +12,12 @@ import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
+import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
 import {
   applyIdentityToUpstreamHeaders,
   applyPostUpstreamMock,
   buildBoardSubdomainIndex,
+  buildFlatBoardSubdomainIndex,
   collectBoardProxyOrigins,
   handlePreUpstreamMock,
   resolveBoardSubdomainTarget,
@@ -80,35 +82,42 @@ export function serviceDiagnostics(services) {
 
 export function proxyRuntime(profile, host, previews = [], projectSlug, scenarioContext = {}) {
   const services = new Map();
-  const canvasOrigin = 'http://' + host;
+  const protocol = scenarioContext.publicProtocol === 'https' ? 'https' : 'http';
+  const flatSubdomains = Boolean(scenarioContext.flatSubdomains);
+  const canvasOrigin = `${protocol}://${host}`;
   const resolvedSlug = typeof projectSlug === 'string' && isValidSlug(projectSlug)
     ? projectSlug
     : (isValidSlug(profile?.slug) ? profile.slug : (isValidSlug(profile?.id) ? profile.id : null));
-  const canvasHostname = URL.parse('http://' + host)?.hostname ?? String(host ?? '').split(':')[0];
-  const projectCookieDomain = resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null;
+  const canvasHostname = URL.parse(`${protocol}://${host}`)?.hostname ?? String(host ?? '').split(':')[0];
+  const projectCookieDomain = flatSubdomains ? null : (resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null);
   for (const service of profile?.services ?? []) {
     if (!resolvedSlug) continue;
-    const proxyHost = `${service.id}.${resolvedSlug}.${host}`;
-    const shareCookies = service.shareCookies !== false;
+    const prefix = flatSubdomains ? flatServiceSubdomainLabel(service.id, resolvedSlug) : `${service.id}.${resolvedSlug}`;
+    if (!prefix) continue;
+    const proxyHost = `${prefix}.${host}`;
+    const shareCookies = !flatSubdomains && service.shareCookies !== false;
     const cookieDomain = service.proxy === false || !shareCookies ? null : projectCookieDomain;
     services.set(proxyHost, {
       ...service,
       shareCookies,
       cookieDomain,
-      proxyOrigin: service.proxy === false ? null : 'http://' + proxyHost,
+      secureCookie: protocol === 'https',
+      proxyOrigin: service.proxy === false ? null : `${protocol}://${proxyHost}`,
     });
   }
   const policy = profile?.policy;
   const activePreviews = Array.isArray(previews) ? previews.map(preview => ({ ...preview })) : [];
   const boardsBySubdomain = buildBoardSubdomainIndex(scenarioContext.scenes);
+  const flatBoardsByLabel = flatSubdomains ? buildFlatBoardSubdomainIndex(scenarioContext.scenes, services, resolvedSlug) : new Map();
   const mocks = scenarioContext.mocks instanceof Map ? scenarioContext.mocks : new Map();
   const mockSummaries = Array.isArray(scenarioContext.mockSummaries) ? scenarioContext.mockSummaries : [];
   const profileIdentities = profile?.identities && typeof profile.identities === 'object' ? profile.identities : {};
   const identitySummaries = summarizeIdentities(scenarioContext.identities, profileIdentities);
   return {
-    services, policy, canvasOrigin, projectSlug: resolvedSlug, projectCookieDomain,
+    services, policy, canvasOrigin, canvasHost: host, protocol, flatSubdomains, projectSlug: resolvedSlug, projectCookieDomain,
     previews: activePreviews,
     boardsBySubdomain,
+    flatBoardsByLabel,
     mocks,
     profileIdentities,
     summary: {
@@ -164,7 +173,7 @@ function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?
     const baseHost = reqHost.slice(dot + 1);
     const baseService = routing.services.get(baseHost);
     if (validPreviewId(previewId) && baseService && baseService.proxy !== false) {
-      const expectedProxyOrigin = 'http://' + reqHost;
+      const expectedProxyOrigin = `${routing.protocol === 'https' ? 'https' : 'http'}://${reqHost}`;
       const now = Date.now();
       const preview = (previews ?? []).find(item =>
         item.previewId === previewId &&
@@ -273,13 +282,14 @@ function policies(header) {
 
 const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
-export function rewriteSetCookie(cookie, cookieDomain) {
+export function rewriteSetCookie(cookie, cookieDomain, { secure = false } = {}) {
   if (typeof cookie !== 'string') return cookie;
   const parts = cookie.split(';');
   const nameValue = parts[0];
   const isHostPrefix = /^__host-/i.test(nameValue.trimStart());
   const kept = [];
   let hasDomain = false;
+  let hasSecure = false;
   let insertAt = -1;
   for (let i = 1; i < parts.length; i++) {
     const part = parts[i];
@@ -293,11 +303,13 @@ export function rewriteSetCookie(cookie, cookieDomain) {
       }
       continue;
     }
+    if (key === 'secure') hasSecure = true;
     kept.push(part);
   }
   if (hasDomain && cookieDomain && !isHostPrefix) {
     kept.splice(insertAt, 0, ' Domain=' + cookieDomain);
   }
+  if (secure && !hasSecure) kept.push(' Secure');
   return [nameValue, ...kept].join(';');
 }
 
@@ -325,7 +337,7 @@ function responseHeaders(response, target, path, service, policy) {
   }
   if (headers['set-cookie']) {
     const cookies = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
-    headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain));
+    headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain, { secure: Boolean(service.secureCookie) }));
   }
   return headers;
 }

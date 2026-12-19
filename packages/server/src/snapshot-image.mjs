@@ -421,9 +421,13 @@ function assertAuthorized(request, origin, { slug, verifyPageToken }) {
   if (request.method !== 'POST') {
     throw new SnapshotImageError(405, '请求方法不受支持', { Allow: 'POST' });
   }
-  const expectedHost = new URL(origin).host;
-  if (request.headers.host && request.headers.host !== expectedHost) {
-    throw new SnapshotImageError(421, 'Host 不匹配');
+  const originUrl = new URL(origin);
+  const expectedHost = originUrl.host;
+  if (request.headers.host) {
+    const incomingUrl = URL.parse(`${originUrl.protocol}//${request.headers.host}`);
+    if (!incomingUrl || incomingUrl.host !== expectedHost) {
+      throw new SnapshotImageError(421, 'Host 不匹配');
+    }
   }
   if (request.headers.origin !== origin) {
     throw new SnapshotImageError(403, 'Origin 不匹配');

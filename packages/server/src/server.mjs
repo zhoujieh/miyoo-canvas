@@ -48,10 +48,10 @@ import { createIdentityStore } from './identities.mjs';
 import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
+import { createFlatBoardRouteIndex, resolveServerNetworkConfig } from './public-host.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
-const escapedCanvasHostname = CANVAS_HOSTNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function resolveDefaultProject() {
   const candidates = [
     fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
@@ -316,15 +316,10 @@ export async function start(options = {}) {
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
 
-  let release;
-  let host;
-  let proxyHost;
-  let legacyProxyHost;
-  let lastActivity = Date.now();
-  let closing = false;
-  let idleTimer;
-  const proxyResponses = new Set();
-  const frames = createFrameContexts();
+  const network = resolveServerNetworkConfig(options);
+  let release, host, boundNetwork, idleTimer;
+  let lastActivity = Date.now(), closing = false;
+  const proxyResponses = new Set(), frames = createFrameContexts(), flatBoardRoutes = createFlatBoardRouteIndex();
 
   const projectsBySlug = new Map();
   const runtimes = new Map();
@@ -478,7 +473,11 @@ export async function start(options = {}) {
       }
     };
     const load = async () => {
-      const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug);
+      const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug, {
+        publicProtocol: network.publicProtocol,
+        flatSubdomains: network.useFlatSubdomains,
+      });
+      if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);
       logProfileDiagnostics(data.diagnostics);
       return data;
     };
@@ -507,12 +506,13 @@ export async function start(options = {}) {
     return runtime;
   };
 
-  const resolveRuntimeForProxyHost = async reqHost => {
-    const match = proxyHost.exec(reqHost ?? '');
-    const hostSlug = match?.groups?.slug;
+  const resolveRuntimeForProxyHost = async hostMatch => {
+    const hostSlug = await flatBoardRoutes.resolveSlug(hostMatch, {
+      projectsBySlug, getOrLoadRuntime, syncRegistry, allowRegistrySync: !network.isPublicReview,
+    });
     if (hostSlug && isValidSlug(hostSlug)) {
       let targetMeta = projectsBySlug.get(hostSlug);
-      if (!targetMeta) {
+      if (!targetMeta && !network.isPublicReview) {
         await syncRegistry();
         targetMeta = projectsBySlug.get(hostSlug);
       }
@@ -603,7 +603,7 @@ export async function start(options = {}) {
   const handleProjectRequest = async (request, response, meta, subpath) => {
     const rt = await getOrLoadRuntime(meta);
     rt.lastActivity = Date.now();
-    const origin = 'http://' + host;
+    const origin = boundNetwork.origin;
     const projectBase = '/' + meta.slug + '/';
 
     if (subpath === '/api/frame-context') {
@@ -778,10 +778,7 @@ export async function start(options = {}) {
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
       const baseSources = routing ? frameSources(data, routing) : "'none'";
-      const projectProxyWildcard = meta.slug && host ? `http://*.${meta.slug}.${host}` : null;
-      const sources = projectProxyWildcard
-        ? (baseSources === "'none'" ? projectProxyWildcard : `${baseSources} ${projectProxyWildcard}`)
-        : baseSources;
+      const sources = boundNetwork.buildFrameSrcCsp(baseSources, meta.slug);
       const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
       return await serveHtml(response, { pageToken, sources });
     }
@@ -793,11 +790,10 @@ export async function start(options = {}) {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
     const reqHost = request.headers.host ?? '';
-    const isMainHost = Boolean(host && reqHost === host);
-    const isNewProxy = Boolean(host && !isMainHost && proxyHost.test(reqHost));
-    const legacyMatch = host && !isMainHost && !isNewProxy ? legacyProxyHost.exec(reqHost) : null;
-    if (!host || (!isMainHost && !isNewProxy && !legacyMatch)) {
-      return send(response, 421, host ? `Host 不匹配，请使用 http://${host}` : 'Host 不匹配');
+    const hostMatch = boundNetwork ? boundNetwork.matchHost(reqHost) : { kind: 'invalid' };
+    const isMainHost = hostMatch.kind === 'main';
+    if (!host || hostMatch.kind === 'invalid') {
+      return send(response, 421, boundNetwork ? `Host 不匹配，请使用 ${boundNetwork.origin}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
     const qIdx = request.url.indexOf('?');
@@ -811,33 +807,33 @@ export async function start(options = {}) {
     }
     if (pathname === '/api/frame-context') {
       if (!isMainHost) return send(response, 421);
-      return send(response, frames.bind(request, 'http://' + host));
+      return send(response, frames.bind(request, boundNetwork.origin));
     }
     if (!isMainHost) {
       lastActivity = Date.now();
       if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-image|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|snapshot-image$)/.test(pathname)) {
-        return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
-      if (legacyMatch) {
+      if (hostMatch.kind === 'legacy-proxy') {
         if (!['GET', 'HEAD'].includes(request.method)) {
-          return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+          return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
         }
         if (typeof request.url !== 'string' || !request.url.startsWith('/') || request.url.startsWith('//') || /[\\#\r\n]/.test(request.url)) {
           return send(response, 400, '请求路径无效');
         }
         try {
-          const rt = await resolveRuntimeForLegacyHost(legacyMatch.groups.projectId);
-          if (!rt) return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+          const rt = await resolveRuntimeForLegacyHost(hostMatch.projectId);
+          if (!rt) return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
           rt.lastActivity = Date.now();
           const loaded = await rt.load();
           const serviceSummary = loaded.routing?.summary?.services?.find(
-            item => item.id === legacyMatch.groups.service && item.proxy !== false,
+            item => item.id === hostMatch.service && item.proxy !== false,
           );
           if (!serviceSummary?.proxyOrigin) {
-            return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+            return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
           }
-          const targetOrigin = legacyMatch.groups.previewId
-            ? `http://${legacyMatch.groups.previewId}.${serviceSummary.id}.${rt.meta.slug}.${host}`
+          const targetOrigin = hostMatch.previewId
+            ? `${network.publicProtocol}://${hostMatch.previewId}.${serviceSummary.id}.${rt.meta.slug}.${host}`
             : serviceSummary.proxyOrigin;
           response.writeHead(302, { Location: targetOrigin + request.url });
           return response.end();
@@ -849,14 +845,14 @@ export async function start(options = {}) {
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
-        const rt = await resolveRuntimeForProxyHost(reqHost);
-        if (!rt) return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        const rt = await resolveRuntimeForProxyHost(hostMatch);
+        if (!rt) return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
         rt.lastActivity = Date.now();
         const loaded = await rt.load();
         const { routing } = loaded;
-        const resolved = resolveProxyTarget(routing, reqHost, rt.events.previews.active());
+        const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
-        if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
         const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
           ...resolvedBoardContext,
@@ -890,7 +886,7 @@ export async function start(options = {}) {
           version: RUNTIME_VERSION,
           pid: process.pid,
           port: server.address().port,
-          origin: 'http://' + host,
+          origin: boundNetwork.origin,
           slug: primaryMeta?.slug ?? null,
           projectDir: primaryMeta?.projectDir ?? null,
           profileDir: primaryMeta ? resolveEffectiveProfileDir(primaryMeta) ?? null : null,
@@ -1019,16 +1015,19 @@ export async function start(options = {}) {
   });
   const upgrades = new Set();
   server.on('upgrade', async (request, socket, head) => {
-    if (!release || !proxyHost.test(request.headers.host ?? '')) return socket.destroy();
+    const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
+    if (!release || network.isPublicReview || !['multi-proxy', 'flat-service', 'flat-board'].includes(hostMatch.kind)) {
+      return socket.destroy();
+    }
     upgrades.add(socket);
     socket.once('close', () => upgrades.delete(socket));
     socket.on('error', () => socket.destroy());
     try {
-      const rt = await resolveRuntimeForProxyHost(request.headers.host);
+      const rt = await resolveRuntimeForProxyHost(hostMatch);
       if (!rt) return socket.destroy();
       rt.lastActivity = Date.now();
       const { routing } = await rt.load();
-      const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
+      const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
       if (resolved.kind !== 'main' && resolved.kind !== 'preview') return socket.destroy();
       const identitySession = resolved.identityId
         ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities)
@@ -1061,21 +1060,11 @@ export async function start(options = {}) {
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, '127.0.0.1', resolve);
+      server.listen(port, network.bindHost, resolve);
     });
     const boundPort = server.address().port;
-    host = CANVAS_HOSTNAME + ':' + boundPort;
-    const labelBase = '(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*';
-    const labelDotPattern = `(?=[a-z0-9-]{2,30}\\.)${labelBase}`;
-    const labelDashPattern = `(?=[a-z0-9-]{2,30}--)${labelBase}`;
-    const slugLabelPattern = `(?=[a-z0-9-]{2,24}\\.)${labelBase}`;
-    const boardLabelPattern = 'b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?';
-    proxyHost = new RegExp(
-      `^(?:(?<boardLabel>${boardLabelPattern})\\.)?(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDotPattern})\\.(?<slug>${slugLabelPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
-    );
-    legacyProxyHost = new RegExp(
-      `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDashPattern})--(?<projectId>${labelDotPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
-    );
+    boundNetwork = network.bind(boundPort);
+    host = boundNetwork.host;
     release = lock
       ? await acquireLock(boundPort, {
           version: RUNTIME_VERSION,
@@ -1122,7 +1111,7 @@ export async function start(options = {}) {
     server,
     directManager,
     port: server.address().port,
-    origin: 'http://' + host,
+    origin: boundNetwork.origin,
     slug: primaryMeta?.slug ?? null,
     projectDir: primaryMeta?.projectDir ?? null,
     profileDir: primaryMeta?.profileDir ?? null,

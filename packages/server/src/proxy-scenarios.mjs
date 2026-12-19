@@ -5,7 +5,9 @@ import {
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
   effectiveBoardMockId,
+  flatBoardSubdomainLabel,
   isBoardSubdomainLabel,
+  isFlatBoardSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
 import {
   applyDeepPatch,
@@ -52,8 +54,26 @@ export function collectBoardProxyOrigins(scenes = [], services, previews = []) {
   return origins;
 }
 
+export function buildFlatBoardSubdomainIndex(canvasScenes = [], services, slug) {
+  const byLabel = new Map();
+  if (!slug) return byLabel;
+  const serviceIds = new Set();
+  for (const svc of services?.values?.() ?? []) {
+    if (svc?.id && svc.proxy !== false) serviceIds.add(svc.id);
+  }
+  for (const scene of Array.isArray(canvasScenes) ? canvasScenes : []) {
+    if (!scene?.id || scene.source?.kind !== 'url' || !scene.source.service) continue;
+    if (!serviceIds.has(scene.source.service) || !boardNeedsIsolatedSubdomain(scene)) continue;
+    const label = flatBoardSubdomainLabel(scene.source.service, slug, scene.id);
+    if (label && !byLabel.has(label)) {
+      byLabel.set(label, { board: scene, serviceId: scene.source.service, slug });
+    }
+  }
+  return byLabel;
+}
+
 /**
- * 解析带 `b--<boardKey>.` 前缀的画板级代理目标；非 `b--` 前缀返回 null 交回既有逻辑。
+ * 解析带 `b--<boardKey>.` 或公网单层 `b--<hash12>.` 前缀的画板级代理目标；非 `b--` 前缀返回 null 交回既有逻辑。
  */
 export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveBase) {
   if (!routing || typeof reqHost !== 'string') return null;
@@ -61,6 +81,35 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
   if (dot <= 0) return null;
   const label = reqHost.slice(0, dot);
   if (!label.startsWith('b--')) return null;
+  const proto = routing.protocol === 'https' ? 'https' : 'http';
+  if (routing.flatSubdomains && isFlatBoardSubdomainLabel(label)) {
+    const restHost = reqHost.slice(dot + 1);
+    if (routing.canvasHost && restHost !== routing.canvasHost) return { kind: 'invalid' };
+    const entry = routing.flatBoardsByLabel?.get(label) ?? null;
+    if (!entry?.board) return { kind: 'invalid' };
+    let baseService = null;
+    for (const svc of routing.services?.values?.() ?? []) {
+      if (svc.id === entry.serviceId && svc.proxy !== false) {
+        baseService = svc;
+        break;
+      }
+    }
+    if (!baseService) return { kind: 'invalid' };
+    const identityId = effectiveBoardIdentityId(entry.board);
+    const mockId = effectiveBoardMockId(entry.board);
+    return {
+      kind: 'main',
+      board: entry.board,
+      identityId,
+      mockId,
+      service: {
+        ...baseService,
+        proxyOrigin: `${proto}://${reqHost}`,
+        // 公网单层画板隔离代理强制 Host-only Cookie，绝不跨子域共享。
+        cookieDomain: null,
+      },
+    };
+  }
   if (!isBoardSubdomainLabel(label)) return { kind: 'invalid' };
   const baseHost = reqHost.slice(dot + 1);
   const base = resolveBase(routing, baseHost, previews);
@@ -83,7 +132,7 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
     mockId,
     service: {
       ...base.service,
-      proxyOrigin: 'http://' + reqHost,
+      proxyOrigin: `${proto}://${reqHost}`,
       // 绑定场景身份的画板强制 Host-only Cookie，绝不回写到 <slug>.miyoo.localhost 共享域。
       cookieDomain: identityId ? null : base.service.cookieDomain,
     },

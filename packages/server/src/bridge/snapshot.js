@@ -243,10 +243,22 @@ export function isSafeImageDataUrl(raw) {
   return typeof raw === 'string' && SAFE_DATA_IMAGE_RE.test(raw);
 }
 
+function isSameCustomBaseDomain(host, canvasOrigin) {
+  if (!host || typeof canvasOrigin !== 'string' || !canvasOrigin) return false;
+  let baseHost;
+  try {
+    baseHost = new URL(canvasOrigin).hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return false;
+  }
+  if (!baseHost || LOCAL_HOSTNAMES.has(baseHost) || baseHost === 'miyoo.localhost') return false;
+  return host === baseHost || host.endsWith('.' + baseHost);
+}
+
 /**
  * Return true if a URL is a cross-origin HTTP(S) image worth requesting via the canvas proxy.
  */
-export function shouldProxyExternalUrl(raw, pageHref, pageOrigin) {
+export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin = null) {
   if (typeof raw !== 'string' || !raw || raw.startsWith('data:') || raw.startsWith('blob:') || raw.startsWith('#')) {
     return null;
   }
@@ -260,7 +272,13 @@ export function shouldProxyExternalUrl(raw, pageHref, pageOrigin) {
   if (parsed.username || parsed.password) return null;
   if (pageOrigin && parsed.origin === pageOrigin) return null;
   const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-  if (!host || LOCAL_HOSTNAMES.has(host) || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+  if (!host || LOCAL_HOSTNAMES.has(host)) {
+    return null;
+  }
+  if (isSameCustomBaseDomain(host, canvasOrigin)) {
+    return parsed.href;
+  }
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     return null;
   }
   return parsed.href;
@@ -420,7 +438,7 @@ export function installSnapshotModule(ctx) {
       try { parsed = new URL(raw, baseHref); } catch { return { kind: 'drop' }; }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { kind: 'drop' };
       if (parsed.origin === pageOrigin) return { kind: 'same-origin', url: parsed.href };
-      const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin);
+      const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin, ctx.canvasOrigin);
       return external ? { kind: 'external', url: external } : { kind: 'drop' };
     };
 
@@ -497,7 +515,7 @@ export function installSnapshotModule(ctx) {
         if (dataUrl) clone.setAttribute('src', dataUrl);
         else clone.removeAttribute('src');
       } catch {
-        const external = shouldProxyExternalUrl(src, pageHref, pageOrigin);
+        const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, ctx.canvasOrigin);
         if (external) {
           const visible = isInViewport(orig, width, height);
           deferredImgs.push({ clone, url: external, visible });

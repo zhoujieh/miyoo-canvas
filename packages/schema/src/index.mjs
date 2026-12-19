@@ -12,12 +12,17 @@ export {
 export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
 export {
   BOARD_SUBDOMAIN_PREFIX,
+  FLAT_SERVICE_SUBDOMAIN_PREFIX,
   boardNeedsIsolatedSubdomain,
   boardSubdomainLabel,
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
   effectiveBoardMockId,
+  flatBoardSubdomainLabel,
+  flatServiceSubdomainLabel,
   isBoardSubdomainLabel,
+  isFlatBoardSubdomainLabel,
+  parseFlatServiceSubdomainLabel,
 } from './board-subdomain.mjs';
 export {
   BRIDGE_CHANNEL,
