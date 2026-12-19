@@ -81,7 +81,10 @@ if (isMain) {
     console.log(`画廊已启动：${gallery.url}`);
     process.on('SIGINT', async () => { await gallery.close(); process.exit(0); });
   } else {
-    const outputDir = fileURLToPath(new URL('../../../.artifacts/shots/p21b-shots/', import.meta.url));
+    const outIdx = process.argv.indexOf('--out');
+    const outputDir = outIdx !== -1 && process.argv[outIdx + 1]
+      ? path.resolve(process.argv[outIdx + 1])
+      : fileURLToPath(new URL('../../../.artifacts/shots/gallery/', import.meta.url));
     await mkdir(outputDir, { recursive: true });
     const profile = await mkdtemp(path.join(tmpdir(), 'miyoo-gallery-cdp-'));
     try {
