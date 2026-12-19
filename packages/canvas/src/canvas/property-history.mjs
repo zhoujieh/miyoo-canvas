@@ -1,12 +1,7 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
-import {
-  executeAddLink,
-  executeAddScene,
-  planAddLinkRestore,
-  planAddSceneRestore,
-} from '../flow/expand-board-model.mjs';
+import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
 
 export { executeAddLink, executeAddScene, executeDeleteLinks };
 
@@ -20,17 +15,10 @@ export const targetOf = (canvas, target) => {
     : canvas.links?.find(item => item.id === target.link);
 };
 
-const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
-  ? { x: node.x, y: node.y }
-  : null);
+const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y) ? { x: node.x, y: node.y } : null);
 
 const rectOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
-  ? {
-      x: node.x,
-      y: node.y,
-      ...(Number.isFinite(node.w) ? { w: node.w } : {}),
-      ...(Number.isFinite(node.h) ? { h: node.h } : {}),
-    }
+  ? { x: node.x, y: node.y, ...(Number.isFinite(node.w) ? { w: node.w } : {}), ...(Number.isFinite(node.h) ? { h: node.h } : {}) }
   : null);
 
 function deviceRestoreDiff(nextDevice, currentDevice) {
@@ -59,15 +47,11 @@ function contextRestoreDiff(nextContext, currentContext) {
 export function restoredSceneIds(entry, redo = false) {
   if (!entry) return [];
   if (isSectionHistoryEntry(entry)) return restoredSectionIds(entry, redo);
-  if (entry.kind === 'batchUpdate') {
-    return (entry.items ?? []).map(item => item.id).filter(Boolean);
-  }
+  if (entry.kind === 'batchUpdate') return (entry.items ?? []).map(item => item.id).filter(Boolean);
   if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
     return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
   }
-  if (entry.kind === 'addScene') {
-    return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
-  }
+  if (entry.kind === 'addScene') return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
   return entry.target?.scene ? [entry.target.scene] : [];
 }
 
@@ -291,15 +275,9 @@ export function planPropertyRestore(entry, data, redo = false) {
 
   if (entry.target) {
     const changes = { ...(redo ? entry.after : entry.before) };
-    if (Object.hasOwn(changes, 'device')) {
-      changes.device = deviceRestoreDiff(changes.device, currentTarget.device);
-    }
-    if (Object.hasOwn(changes, 'context')) {
-      changes.context = contextRestoreDiff(changes.context, currentTarget.context);
-    }
-    if (Object.hasOwn(changes, 'data')) {
-      changes.data = contextRestoreDiff(changes.data, currentTarget.data);
-    }
+    if (Object.hasOwn(changes, 'device')) changes.device = deviceRestoreDiff(changes.device, currentTarget.device);
+    if (Object.hasOwn(changes, 'context')) changes.context = contextRestoreDiff(changes.context, currentTarget.context);
+    if (Object.hasOwn(changes, 'data')) changes.data = contextRestoreDiff(changes.data, currentTarget.data);
     Object.assign(canvasBody, entry.target, { changes });
   }
 
