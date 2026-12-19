@@ -1,0 +1,14 @@
+# /etc/systemd/system/miyoo-backup.timer
+# 说明：每天凌晨 03:30 触发 miyoo-backup.service 执行本地备份与 7 天旧包清理
+# 启用命令：sudo systemctl daemon-reload && sudo systemctl enable --now miyoo-backup.timer
+
+[Unit]
+Description=Daily local backup timer for MiYoo ux Canvas
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

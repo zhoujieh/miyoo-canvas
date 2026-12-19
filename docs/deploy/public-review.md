@@ -97,3 +97,68 @@ MIYOO_SYNC_TOKEN="<YOUR_SYNC_TOKEN>" node scripts/publish.mjs \
 - **墓碑删除联动清理云端附件**：本机删除评论/回复会写入轻量墓碑（`x-deleted-annotations` / `x-deleted-replies`），推送到云端后不仅防止已删评论复活，服务端还会联动安全删除不再被引用的云端 MP4 附件文件。
 - **严格白名单**：仅同步 `canvas.json`、`layout.json`、`annotations.json`、`assets/`、`mocks/`、`thumbnails/`、`snapshots/` 及可选静态构建目录，**严禁推送** `profile.json`、`overrides.json`、`changes.json`、`agent-sessions.json` 等本机状态文件。
 - 可先加 `--dry-run` 预览待同步文件清单（仍会执行推前防冲刷校验）。
+
+## 6. 每日备份启用与恢复演练
+
+本节提供服务器**本地**每日自动备份方案（仅打包到 `/srv/miyoo/backups` 并保留最近 7 天，不包含异地或对象存储配置）：
+
+- 备份范围：`/srv/miyoo/projects/*/canvas`（含 `annotations.json` 等画布与标注数据）以及 `/srv/miyoo/home/review-media/`（服务端运行时评论媒体附件目录）。
+- 保留策略：自动清理超过 7 天的历史 `.tar.gz` 备份包。
+
+### 6.1 启用 `systemd` 每日备份定时器
+
+1. 安装备份脚本并准备本地备份目录：
+   ```sh
+   sudo install -m 0755 docs/deploy/templates/miyoo-backup.sh.example /usr/local/bin/miyoo-backup.sh
+   sudo mkdir -p /srv/miyoo/backups
+   sudo chown <YOUR_SERVER_USER>:<YOUR_SERVER_USER> /srv/miyoo/backups
+   ```
+2. 复制 [`templates/miyoo-backup.service.example`](templates/miyoo-backup.service.example) 与 [`templates/miyoo-backup.timer.example`](templates/miyoo-backup.timer.example) 到 `/etc/systemd/system/miyoo-backup.service` 与 `/etc/systemd/system/miyoo-backup.timer`，将 `<YOUR_SERVER_USER>` 替换为实际运行用户。
+3. 启用定时器并手动执行一次首备验证：
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now miyoo-backup.timer
+   sudo systemctl list-timers miyoo-backup.timer
+   sudo systemctl start miyoo-backup.service
+   ls -lh /srv/miyoo/backups
+   ```
+
+### 6.2 备份校验与恢复演练
+
+演练恢复时**务必先在隔离临时目录检验**，确认备份包完整后再决定是否停服覆盖线上数据：
+
+1. **只读校验压缩包完整性与目录结构**：
+   ```sh
+   BACKUP_FILE="/srv/miyoo/backups/miyoo-backup-<YYYYMMDD-HHMMSS>.tar.gz"
+   gzip -t "$BACKUP_FILE"
+   tar -tzf "$BACKUP_FILE" | head -n 30
+   ```
+2. **在隔离临时目录解压并核对关键文件（不触碰线上目录）**：
+   ```sh
+   RESTORE_TEST_DIR=$(mktemp -d)
+   tar -xzf "$BACKUP_FILE" -C "$RESTORE_TEST_DIR"
+   node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' \
+     "$RESTORE_TEST_DIR/projects/<slug>/canvas/annotations.json"
+   ls -lh "$RESTORE_TEST_DIR/home/review-media"
+   rm -rf "$RESTORE_TEST_DIR"
+   ```
+3. **停服后精确恢复（防止并发写入覆盖）**：
+   ```sh
+   # 1) 停止服务端并先为当前线上数据留存一份应急快照
+   sudo systemctl stop miyoo-server
+   sudo tar -czf "/srv/miyoo/backups/pre-restore-$(date +%Y%m%d-%H%M%S).tar.gz" \
+     -C /srv/miyoo projects home/review-media
+
+   # 2) 解压到隔离目录后按项目/目录精确拷回（避免误删其他项目）
+   RESTORE_STAGE_DIR=$(mktemp -d)
+   tar -xzf "$BACKUP_FILE" -C "$RESTORE_STAGE_DIR"
+   sudo cp -a "$RESTORE_STAGE_DIR/projects/<slug>/canvas/." /srv/miyoo/projects/<slug>/canvas/
+   sudo cp -a "$RESTORE_STAGE_DIR/home/review-media/." /srv/miyoo/home/review-media/
+   rm -rf "$RESTORE_STAGE_DIR"
+
+   # 3) 恢复属主权限并重启服务
+   sudo chown -R <YOUR_SERVER_USER>:<YOUR_SERVER_USER> /srv/miyoo/projects /srv/miyoo/home/review-media
+   sudo systemctl start miyoo-server
+   sudo systemctl status miyoo-server
+   ```
+
