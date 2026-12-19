@@ -36,7 +36,7 @@ function BoardContent({ board }) {
   }
 
   return <section className="pending-board">
-    {board.data?.mode === 'mock' && <Text size="sm">模拟</Text>}
+    {(board.data?.mock || board.data?.mode === 'mock') && <Text size="sm">模拟</Text>}
     <Text weight="semibold">{board.title}</Text>
     {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
     <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : '实时页面未接入'}</Text>

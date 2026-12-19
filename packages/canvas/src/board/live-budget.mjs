@@ -1,4 +1,11 @@
-export function liveSource(board, services, previews = []) {
+import {
+  boardNeedsIsolatedSubdomain,
+  buildBoardProxyOrigin,
+  effectiveBoardIdentityId,
+  effectiveBoardMockId,
+} from '@miyoo/schema/board-subdomain';
+
+export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board.source;
   if (source.kind !== 'url') return null;
   if (source.url) return { url: source.url };
@@ -15,11 +22,26 @@ export function liveSource(board, services, previews = []) {
     if (!preview) return { offline: true, previewId };
     origin = preview.proxyOrigin;
   }
+  const identityId = effectiveBoardIdentityId(board);
+  const mockId = effectiveBoardMockId(board);
+  if (service.proxy && boardNeedsIsolatedSubdomain(board)) {
+    origin = buildBoardProxyOrigin(origin, board.id) ?? origin;
+  }
   // 服务路径已经过 schema 校验。再次限定来源，避免 URL 解析把路径变成主机。
   const url = new URL(origin + source.path);
   if (url.origin !== origin) return null;
   if (service.proxy && service.themeVia === 'query' && service.themeParam) {
     url.searchParams.set(service.themeParam, board.theme);
+  }
+  let configHash = service.configHash;
+  if (service.proxy && (identityId || mockId)) {
+    const identityHash = identityId
+      ? (scenarios?.identities?.find(item => item.id === identityId)?.configHash ?? '')
+      : '';
+    const mockHash = mockId
+      ? (scenarios?.mocks?.find(item => item.id === mockId)?.configHash ?? '')
+      : '';
+    configHash = [service.configHash ?? '', identityId ?? '', identityHash, mockId ?? '', mockHash].join('|');
   }
   return {
     url: url.href,
@@ -27,8 +49,10 @@ export function liveSource(board, services, previews = []) {
     ...(service.proxy && board.embed?.bridge === false && { disabledBridgeOrigin: origin }),
     themeVia: service.themeVia,
     ...(service.container && { container: service.container }),
-    ...(service.configHash && { configHash: service.configHash }),
+    ...(configHash && { configHash }),
     ...(previewId && { previewId }),
+    ...(identityId && { identityId }),
+    ...(mockId && { mockId }),
   };
 }
 

@@ -10,6 +10,7 @@ import { preferencesStore } from '../workspace/preferences.mjs';
 import { consumeContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
+import { buildScenarioDataPatch } from './board-scenario-section';
 
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
@@ -46,6 +47,10 @@ export function buildBoardContextItems({
   selectedBoardIds = [],
   selectedBoardCount = 0,
   sources,
+  boardItem = null,
+  identities = [],
+  mocks = [],
+  onChangeScenario,
   navigate,
   reloadAll,
   addGuide,
@@ -134,13 +139,60 @@ export function buildBoardContextItems({
         onClick: () => onAutoArrange({ kind: 'selection' }),
       }] : []),
     ];
+    const scenarioGroup = [];
+    if (!isMulti && onChangeScenario && boardItem?.source?.kind === 'url' && sources?.get(menu.boardId)?.bridgeOrigin) {
+      const activeIdentity = boardItem.data?.identity || null;
+      const activeMock = boardItem.data?.mock || null;
+      if (identities.length > 0 || activeIdentity) {
+        scenarioGroup.push({
+          id: 'board-switch-identity',
+          label: '切换身份',
+          icon: 'User',
+          items: [
+            {
+              id: 'board-identity-default',
+              label: '默认身份',
+              endContent: !activeIdentity ? <Glyph name="Check" /> : undefined,
+              onClick: () => onChangeScenario(menu.boardId, { identity: null }),
+            },
+            ...identities.map(entry => ({
+              id: 'board-identity-' + entry.id,
+              label: entry.configured ? entry.name : `${entry.name}（未配凭据）`,
+              endContent: activeIdentity === entry.id ? <Glyph name="Check" /> : undefined,
+              onClick: () => onChangeScenario(menu.boardId, { identity: entry.id }),
+            })),
+          ],
+        });
+      }
+      if (mocks.length > 0 || activeMock) {
+        scenarioGroup.push({
+          id: 'board-switch-mock',
+          label: '接口模拟',
+          icon: 'Activity',
+          items: [
+            {
+              id: 'board-mock-none',
+              label: '无（真实接口）',
+              endContent: !activeMock ? <Glyph name="Check" /> : undefined,
+              onClick: () => onChangeScenario(menu.boardId, { mock: null }),
+            },
+            ...mocks.map(entry => ({
+              id: 'board-mock-' + entry.id,
+              label: entry.name,
+              endContent: activeMock === entry.id ? <Glyph name="Check" /> : undefined,
+              onClick: () => onChangeScenario(menu.boardId, { mock: entry.id }),
+            })),
+          ],
+        });
+      }
+    }
     const dangerGroup = onDeleteBoards ? [{
       id: 'board-delete',
       label: isMulti ? '删除所选画板' : '删除画板',
       icon: 'Trash2',
       onClick: () => onDeleteBoards(targetBoardIds),
     }] : [];
-    groups = [expandGroup, navGroup, organizeGroup, guideItems, dangerGroup];
+    groups = [expandGroup, navGroup, scenarioGroup, organizeGroup, guideItems, dangerGroup];
   } else {
     groups = [
       [
@@ -213,6 +265,9 @@ export function BoardContext({
   guides,
   bridges,
   sources,
+  data,
+  runtime,
+  propertyHistory,
   children,
 }) {
   const [menu, setMenu] = useState(null);
@@ -277,6 +332,17 @@ export function BoardContext({
     for (const id of boardIds) bridges.invalidateSnapshots?.(id);
     onRefreshAll?.();
   };
+  const boardItem = menu?.boardId ? (data?.canvas?.scenes?.find(scene => scene.id === menu.boardId) ?? null) : null;
+  const onChangeScenario = propertyHistory && data?.etags?.canvas ? (targetId, change) => {
+    if (propertyHistory.pending) return;
+    const targetItem = data.canvas?.scenes?.find(scene => scene.id === targetId);
+    if (!targetItem) return;
+    const dataPatch = buildScenarioDataPatch(targetItem.data, change);
+    if (!dataPatch) return;
+    void propertyHistory.save({ scene: targetId }, { data: dataPatch }, { item: targetItem, etag: data.etags.canvas }).then(res => {
+      if (!res?.ok) propertyHistory.report(res);
+    });
+  } : null;
   const items = buildBoardContextItems({
     menu,
     frame,
@@ -298,6 +364,10 @@ export function BoardContext({
     selectedBoardIds,
     selectedBoardCount,
     sources,
+    boardItem,
+    identities: runtime?.identities ?? [],
+    mocks: runtime?.mocks ?? [],
+    onChangeScenario,
     navigate,
     reloadAll,
     addGuide: add,

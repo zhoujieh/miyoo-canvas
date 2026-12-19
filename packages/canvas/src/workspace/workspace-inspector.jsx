@@ -2,6 +2,7 @@ import React from 'react';
 import { InspectorPanel } from '../inspector/inspector-panel';
 import { DraftRefresh, StyleInspector } from '../inspector/style-inspector';
 import { BoardProperties } from '../board/board-properties';
+import { BoardScenarioSection } from '../board/board-scenario-section';
 import { BatchBoardProperties } from '../board/batch-board-properties';
 import { GroupProperties } from '../board/group-properties';
 import {
@@ -100,6 +101,12 @@ export function WorkspaceInspector({
           bridges={bridges}
           history={history}
           focusTitleRequest={titleFocusRequest}
+        />
+        <BoardScenarioSection
+          key={'scenario:' + selected}
+          data={data}
+          id={selected}
+          history={history}
         />
       </InspectorPanel>
     );

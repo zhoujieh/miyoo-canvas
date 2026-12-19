@@ -217,6 +217,9 @@ export function planPropertyRestore(entry, data, redo = false) {
       if (Object.hasOwn(changes, 'context')) {
         changes.context = contextRestoreDiff(changes.context, currentTarget.context);
       }
+      if (Object.hasOwn(changes, 'data')) {
+        changes.data = contextRestoreDiff(changes.data, currentTarget.data);
+      }
       scenes.push({ scene: item.id, changes });
     }
     return { ok: true, canvasBody: { scenes }, layoutNodes };
@@ -285,6 +288,9 @@ export function planPropertyRestore(entry, data, redo = false) {
     }
     if (Object.hasOwn(changes, 'context')) {
       changes.context = contextRestoreDiff(changes.context, currentTarget.context);
+    }
+    if (Object.hasOwn(changes, 'data')) {
+      changes.data = contextRestoreDiff(changes.data, currentTarget.data);
     }
     Object.assign(canvasBody, entry.target, { changes });
   }
