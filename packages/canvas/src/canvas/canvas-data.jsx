@@ -3,7 +3,7 @@ import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
@@ -405,7 +405,7 @@ export function useCanvasData() {
     }
     const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
+      headers: withPageTokenHeaders({ 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' }),
       body: JSON.stringify(body),
     });
     const result = await response.json().catch(() => ({}));

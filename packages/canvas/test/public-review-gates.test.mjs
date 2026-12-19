@@ -165,3 +165,49 @@ test('submitPublicAuthGate 仅在口令验证成功时触发 onAuthenticated 刷
     else globalThis.window = prevWindow;
   }
 });
+
+test('submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareAttachment 同步校验可配置单文件上限', async () => {
+  const { prepareAttachment, submitAttachments, DEFAULT_MAX_VIDEO_BYTES } = await loadBundledModule('src/review/review-attachments.jsx');
+  const { readFile } = await import('node:fs/promises');
+
+  // 1) canvas-data.jsx sendPatch 必须使用 withPageTokenHeaders 携带 X-Miyoo-Page-Token
+  const canvasDataSrc = await readFile(new URL('../src/canvas/canvas-data.jsx', import.meta.url), 'utf8');
+  assert.match(canvasDataSrc, /withPageTokenHeaders\(\{\s*'Content-Type': 'application\/json'/);
+
+  // 2) submitAttachments 从 meta[name="miyoo-page-token"] 读取并随 POST /api/annotations/media 携带请求头
+  const fakeDoc = {
+    querySelector: sel => (sel === 'meta[name="miyoo-page-token"]'
+      ? { getAttribute: attr => (attr === 'content' ? 'pub-page-token-xyz' : null) }
+      : null),
+  };
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, text: async () => '{"ok":true}' };
+  };
+  const fakeFile = new Blob(['mp4'], { type: 'video/mp4' });
+  const uploaded = await submitAttachments(
+    [{ id: '11111111-1111-4111-8111-111111111111', kind: 'video', name: 'clip.mp4', mime: 'video/mp4', file: fakeFile }],
+    { fetchImpl: fakeFetch, doc: fakeDoc },
+  );
+  assert.equal(uploaded.length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers['Content-Type'], 'video/mp4');
+  assert.equal(calls[0].init.headers['X-Miyoo-Page-Token'], 'pub-page-token-xyz');
+
+  // 3) prepareAttachment 默认 25 MiB（本机零回归），公网透传 50 MiB 或自定义上限时按配置校验并给出明确中文提示
+  assert.equal(DEFAULT_MAX_VIDEO_BYTES, 25 * 1024 * 1024);
+  const thirtyMibVideo = { name: 'big.mp4', type: 'video/mp4', size: 30 * 1024 * 1024 };
+  await assert.rejects(
+    () => prepareAttachment(thirtyMibVideo),
+    /MP4 视频须小于或等于 25 MiB/,
+  );
+  const okPublic50 = await prepareAttachment(thirtyMibVideo, { maxVideoBytes: 50 * 1024 * 1024 });
+  assert.equal(okPublic50.kind, 'video');
+  const sixtyMibVideo = { name: 'huge.mp4', type: 'video/mp4', size: 60 * 1024 * 1024 };
+  await assert.rejects(
+    () => prepareAttachment(sixtyMibVideo, { maxVideoBytes: 50 * 1024 * 1024 }),
+    /MP4 视频须小于或等于 50 MiB/,
+  );
+});

@@ -97,7 +97,7 @@ export function useCanvasReview({
     () => filterVisibleReviewItems(stored, changeItemsByAnnotationId),
     [stored, changeItemsByAnnotationId],
   );
-  const replies = useReplyDrafts(stored);
+  const replies = useReplyDrafts(stored, { maxVideoBytes: data?.runtime?.maxMediaBytes });
   const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage, profileOptions));
   const [pinHighlight, setPinHighlight] = useState(null);
   const [rowHighlight, setRowHighlight] = useState(null);
