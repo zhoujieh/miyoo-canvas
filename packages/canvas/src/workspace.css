@@ -822,8 +822,6 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   font: var(--typography-caption);
   color: var(--colors-text);
   background: var(--colors-surface);
-  border-radius: var(--rounded-md);
-  box-shadow: var(--elevation-float);
   padding: var(--spacing-2) var(--spacing-3);
 }
 .project-library-page {
