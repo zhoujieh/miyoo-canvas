@@ -11,7 +11,7 @@
         "app": {
           "type": "remote",
           "target": "https://staging.example.com",
-          "writePolicy": "block"
+          "writePolicy": "allow-all"
         },
         "demo-static": {
           "type": "static",

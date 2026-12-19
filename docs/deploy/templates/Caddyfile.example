@@ -15,9 +15,9 @@ canvas.example.com, *.canvas.example.com {
 
 	encode zstd gzip
 
-	# 上传视频附件上限为 25 MiB，留出请求体余量
+	# 上传视频附件默认上限为 50 MiB，留出请求体余量
 	request_body {
-		max_size 30MB
+		max_size 60MB
 	}
 
 	reverse_proxy 127.0.0.1:47631 {

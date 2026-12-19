@@ -49,7 +49,7 @@
    - `maxMediaBytes`：公网模式单文件 MP4 上传上限（字节），默认 `52428800`（50 MiB），支持顶层与单项目覆盖；同时保留单项目 500 MiB 媒体总配额。
    - `viewToken`：只读访问令牌（`<REPLACE_WITH_VIEW_TOKEN>`）
    - `reviewToken`：允许评论/回复令牌（`<REPLACE_WITH_REVIEW_TOKEN>`）
-   - `upstreams.<service>`：支持 `remote`（强制推荐 `"writePolicy": "block"` 拦截写请求）与 `static`（托管纯前端构建产物，`spaFallback: true`）
+   - `upstreams.<service>`：支持 `remote`（代码默认 `"writePolicy": "block"`，支持 `block` / `allow-auth` / `allow-all` 三档；配置示例显式设为 `"writePolicy": "allow-all"` 以放行被代理业务页面的登录、表单与接口写操作）与 `static`（托管纯前端构建产物，`spaFallback: true`）
 2. 复制 [`templates/miyoo-server.service.example`](templates/miyoo-server.service.example) 到 `/etc/systemd/system/miyoo-server.service`，替换 `<YOUR_SERVER_USER>` 与实际路径。
 3. 启动服务：
    ```sh
