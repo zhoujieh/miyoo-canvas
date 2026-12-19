@@ -75,6 +75,16 @@ export function isScenarioOnlyContext({ isPublicReview = false, service = null, 
 }
 
 /**
+ * 解析注入 bridge 的防钓鱼提示模式；本机默认模式返回 null（100% 不展示任何提示）。
+ */
+export function resolvePublicPhishingMode({ isPublicReview = false, service = null, isScenarioOnly = false } = {}) {
+  if (!isPublicReview) return null;
+  if (isScenarioOnly) return 'scenario-only';
+  if (service?.credentialMode === 'visitor-login') return 'visitor-login';
+  return 'none';
+}
+
+/**
  * 公网 HTTP 代理写门控（置于 mock-engine 纯内存短路之后）：
  * 1) scenario-only 下无视角色拦截 denyWritePaths -> 403 SCENARIO_AUTH_PROTECTED；
  * 2) viewerWritePolicy 角色门控 -> 403 VIEWER_WRITE_BLOCKED；

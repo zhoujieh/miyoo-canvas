@@ -51,7 +51,8 @@ import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
-import { acquirePublicProxyUpgrade, enforcePublicProjectAccess, enforcePublicRootAccess, rejectUpgradeSocket, verifyProxyUpgradeSession } from './public-auth.mjs';
+import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
+import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgrade.mjs';
 import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
@@ -317,7 +318,7 @@ export async function start(options = {}) {
   const serverInstanceId = randomUUID();
   let release, host, boundNetwork, idleTimer;
   let lastActivity = Date.now(), closing = false;
-  const proxyResponses = new Set(), frames = createFrameContexts(), flatBoardRoutes = createFlatBoardRouteIndex();
+  const proxyResponses = new Set(), frames = createFrameContexts(), flatBoardRoutes = createFlatBoardRouteIndex(), wsRegistry = createPublicWsRegistry();
 
   const projectsBySlug = new Map();
   const runtimes = new Map();
@@ -473,6 +474,7 @@ export async function start(options = {}) {
     };
     const load = async () => {
       const cloudProject = cloudConfig.projects.get(meta.slug) ?? null;
+      if (network.isPublicReview) wsRegistry.disconnectStale(meta.slug, cloudProject);
       const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug, {
         publicProtocol: network.publicProtocol,
         flatSubdomains: network.useFlatSubdomains,
@@ -498,7 +500,7 @@ export async function start(options = {}) {
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close(); identityStore?.close?.();
+        events.close(); identityStore?.close?.(); wsRegistry.disconnectProject(meta.slug);
         await snapshots.close();
       },
     };
@@ -615,7 +617,7 @@ export async function start(options = {}) {
       const auth = await enforcePublicProjectAccess({
         request, response, slug: meta.slug, title: meta.title, subpath, rawSearch, projectConfig: cloudConfig.projects.get(meta.slug) ?? null,
         globalSecret: cloudConfig.sessionSecret, cookieDomain: network.baseDomain, syncToken: cloudConfig.syncToken,
-        origin, secure: network.publicProtocol === 'https', rateLimiter, send, json, onLogout: key => runtimes.get(meta.slug)?.identityStore?.evictVisitor?.(key),
+        origin, secure: network.publicProtocol === 'https', rateLimiter, send, json, onLogout: key => { runtimes.get(meta.slug)?.identityStore?.evictVisitor?.(key); wsRegistry.disconnectVisitor(meta.slug, key); },
       });
       if (auth.handled) return;
       if (auth.unauthenticatedShell) return await serveHtml(response, { pageToken: null, sources: "'none'" });
@@ -1023,38 +1025,10 @@ export async function start(options = {}) {
     }
   });
   const upgrades = new Set();
-  server.on('upgrade', async (request, socket, head) => {
-    const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
-    const allowedKinds = network.isPublicReview ? ['flat-service', 'flat-board'] : ['multi-proxy', 'flat-service', 'flat-board'];
-    if (!release || !allowedKinds.includes(hostMatch.kind)) return socket.destroy();
-    if (socket.readableEnded || !socket.writable) return socket.destroy();
-    upgrades.add(socket);
-    socket.once('close', () => upgrades.delete(socket));
-    socket.once('end', () => socket.destroy());
-    socket.on('error', () => socket.destroy());
-    let releaseWs = null;
-    try {
-      const rt = await resolveRuntimeForProxyHost(hostMatch);
-      if (!rt) return network.isPublicReview ? rejectUpgradeSocket(socket, 401) : socket.destroy();
-      if (socket.destroyed || socket.readableEnded || !socket.writable) return socket.destroy();
-      if (network.isPublicReview && !verifyProxyUpgradeSession({
-        request, socket, slug: rt.meta.slug, projectConfig: cloudConfig.projects.get(rt.meta.slug) ?? null, globalSecret: cloudConfig.sessionSecret,
-      })) return;
-      rt.lastActivity = Date.now();
-      const { routing } = await rt.load();
-      const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
-      if ((resolved.kind !== 'main' && resolved.kind !== 'preview') || resolved.service.upstreamType === 'static' || socket.destroyed || socket.readableEnded || !socket.writable) return socket.destroy();
-      if (network.isPublicReview) {
-        releaseWs = acquirePublicProxyUpgrade({ request, socket, expectedOrigin: resolved.service.proxyOrigin, rateLimiter });
-        if (!releaseWs) return;
-      }
-      const identitySession = !network.isPublicReview && resolved.identityId && rt.identityStore ? rt.identityStore.prepareUpstream(resolved.identityId, routing.profileIdentities) : null;
-      proxyUpgrade(request, socket, head, resolved.service, routing?.policy, identitySession);
-    } catch {
-      releaseWs?.();
-      socket.destroy();
-    }
-  });
+  server.on('upgrade', (request, socket, head) => void handleWsUpgradeRequest({
+    request, socket, head, boundNetwork, release, network, cloudConfig, rateLimiter,
+    resolveRuntimeForProxyHost, resolveProxyTarget, proxyUpgrade, wsRegistry, upgrades,
+  }));
 
   close = async () => {
     if (closing) return;
@@ -1067,6 +1041,7 @@ export async function start(options = {}) {
     runtimes.clear();
     frames.close();
     for (const response of proxyResponses) response.destroy();
+    wsRegistry.closeAll();
     for (const socket of upgrades) socket.destroy();
     if (server.listening) {
       server.closeIdleConnections?.();

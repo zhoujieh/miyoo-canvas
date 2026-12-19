@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildBoardProxyOrigin, flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { getPhishingHintCopy, installPhishingHint } from '../src/bridge/phishing-hint.js';
 import { loadCloudConfig } from '../src/cloud-config.mjs';
 import {
   applySetCookieToJar,
@@ -31,7 +32,9 @@ import {
 import {
   checkPublicProxyWsWriteGate,
   redactHeadersAndSecrets,
+  resolvePublicPhishingMode,
 } from '../src/public-proxy-policy.mjs';
+import { createPublicWsRegistry } from '../src/public-ws-upgrade.mjs';
 import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
 import { createRateLimiter } from '../src/rate-limit.mjs';
 import { start } from '../src/server.mjs';
@@ -1510,4 +1513,500 @@ test('AC-10: /<slug>/api/canvas 零凭据泄密、0644 配置启动 fail-fast、
   assert.equal(redactedObj.cookie, '[REDACTED]');
   assert.equal(redactedObj.authorization, '[REDACTED]');
   assert.equal(redactedObj.host, 'staging.example.com');
+});
+
+function openWsUpgrade(port, { path: reqPath = '/ws', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'GET',
+      path: reqPath,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        'Sec-WebSocket-Version': '13',
+        ...headers,
+      },
+    });
+    req.on('response', res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({
+        kind: 'response',
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    req.on('upgrade', (res, socket, head) => resolve({ kind: 'upgrade', status: res.statusCode, res, socket, head }));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function createFakeDom({ readyState = 'complete', hasBody = true } = {}) {
+  const listeners = new Map();
+  const makeNode = (tagName = 'div') => {
+    const attrs = new Map();
+    const children = [];
+    const styleMap = new Map();
+    const node = {
+      tagName: tagName.toUpperCase(),
+      localName: tagName.toLowerCase(),
+      textContent: '',
+      children,
+      parentNode: null,
+      style: {
+        setProperty(k, v) { styleMap.set(k, v); },
+        getPropertyValue(k) { return styleMap.get(k) ?? ''; },
+        get display() { return styleMap.get('display') ?? ''; },
+        set display(v) { styleMap.set('display', v); },
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(child) {
+        child.parentNode = node;
+        children.push(child);
+        return child;
+      },
+      remove() {
+        if (!node.parentNode) return;
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx >= 0) node.parentNode.children.splice(idx, 1);
+        node.parentNode = null;
+      },
+      querySelectorByAttr(attr) {
+        if (attrs.has(attr)) return node;
+        for (const child of children) {
+          const hit = child.querySelectorByAttr(attr);
+          if (hit) return hit;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+  const documentElement = makeNode('html');
+  const body = hasBody ? makeNode('body') : null;
+  if (body) documentElement.appendChild(body);
+  return {
+    readyState,
+    documentElement,
+    body,
+    createElement: tag => makeNode(tag),
+    addEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      if (!listeners.has(key)) listeners.set(key, []);
+      listeners.get(key).push(fn);
+    },
+    removeEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = listeners.get(key);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatch(type, event, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      for (const fn of [...(listeners.get(key) ?? [])]) fn(event);
+    },
+    findBanner() {
+      return documentElement.querySelectorByAttr('data-miyoo-phishing-banner');
+    },
+    findToast() {
+      return documentElement.querySelectorByAttr('data-miyoo-phishing-toast');
+    },
+    listenerCount() {
+      let total = 0;
+      for (const list of listeners.values()) total += list.length;
+      return total;
+    },
+  };
+}
+
+test('AC-07: 公网 WS 五步门控（401 / CSWSH 403 / viewerWritePolicy 403 / 429 / 隔离 Jar 注入 / 101 Set-Cookie Vault / 登出与轮换断连）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-ac07-ws-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const seenHttp = [];
+  const seenWs = [];
+  const wsSockets = new Set();
+  const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  const upstream = http.createServer((req, res) => {
+    seenHttp.push({ url: req.url, cookie: req.headers.cookie ?? null, auth: req.headers.authorization ?? null });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, auth: req.headers.authorization ?? null }));
+  });
+  upstream.on('upgrade', (req, socket) => {
+    wsSockets.add(socket);
+    socket.once('close', () => wsSockets.delete(socket));
+    socket.on('end', () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    seenWs.push({
+      url: req.url,
+      cookie: req.headers.cookie ?? null,
+      auth: req.headers.authorization ?? null,
+      tenant: req.headers['x-tenant'] ?? null,
+      origin: req.headers.origin ?? null,
+    });
+    const accept = createHash('sha1').update((req.headers['sec-websocket-key'] ?? '') + WS_GUID).digest('base64');
+    const setCookies = req.url === '/ws-strict'
+      ? ['sid=WS_STRICT_SESSION; Path=/; HttpOnly']
+      : [
+          'sid=WS_NEW_SESSION; Path=/; HttpOnly; Domain=.staging.example.com',
+          'XSRF-TOKEN=ws-csrf-ok; Path=/; Domain=.staging.example.com',
+          'miyoo_review_session_demo=forged; Domain=.canvas.example.com',
+        ];
+    socket.write([
+      'HTTP/1.1 101 Switching Protocols',
+      'Connection: Upgrade',
+      'Upgrade: websocket',
+      `Sec-WebSocket-Accept: ${accept}`,
+      ...setCookies.map(c => `Set-Cookie: ${c}`),
+      '',
+      '',
+    ].join('\r\n'));
+    socket.on('data', chunk => {
+      if (!socket.destroyed) socket.write(Buffer.concat([Buffer.from('echo:'), chunk]));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const s of wsSockets) s.destroy();
+    upstream.closeAllConnections?.();
+    return new Promise(resolve => upstream.close(resolve));
+  });
+  const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+
+  const projectDir = path.join(tmp, 'proj');
+  const otherDir = path.join(tmp, 'other');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(path.join(otherDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'AC-07 WS',
+    identities: [{ id: 'vip', name: 'VIP', isDefault: true }],
+    scenes: [
+      { id: 'vip-board', title: 'VIP Board', source: { kind: 'url', service: 'shop', path: '/vip' }, data: { identity: 'vip' } },
+      { id: 'strict-board', title: 'Strict', source: { kind: 'url', service: 'strict', path: '/s' }, data: { identity: 'vip' } },
+      { id: 'blocked-board', title: 'Blocked', source: { kind: 'url', service: 'blocked', path: '/b' } },
+    ],
+  }, null, 2));
+  await writeFile(path.join(otherDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Other',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', url: 'https://example.com/' } }],
+  }, null, 2));
+
+  const sessionSecret = 'ac07-ws-secret-0123456789abcdef';
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    rateLimits: { wsConcurrent: 2 },
+    cloudConfig: {
+      sessionSecret,
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'ac07-view',
+          reviewToken: 'ac07-review',
+          identities: {
+            vip: {
+              cookies: { sid: 'SEED_VIP' },
+              headers: { Authorization: 'Bearer VIP_WS_TOKEN', 'X-Tenant': 'staging-vip' },
+            },
+          },
+          upstreams: {
+            shop: {
+              type: 'remote',
+              target: upstreamOrigin,
+              writePolicy: 'allow-all',
+              credentialMode: 'scenario-only',
+              defaultIdentity: 'vip',
+              exposeCookieNames: ['XSRF-TOKEN'],
+              allowPrivateTarget: true,
+            },
+            strict: {
+              type: 'remote',
+              target: upstreamOrigin,
+              writePolicy: 'allow-all',
+              viewerWritePolicy: 'block',
+              credentialMode: 'scenario-only',
+              defaultIdentity: 'vip',
+              allowPrivateTarget: true,
+            },
+            blocked: {
+              type: 'remote',
+              target: upstreamOrigin,
+              writePolicy: 'block',
+              allowPrivateTarget: true,
+            },
+          },
+        },
+        other: {
+          projectDir: otherDir,
+          viewToken: 'other-view',
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const login = async (slug, token) => {
+    const res = await rawReq(app.port, {
+      method: 'POST',
+      path: `/${slug}/api/auth`,
+      headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(res.status, 200);
+    const list = Array.isArray(res.headers['set-cookie']) ? res.headers['set-cookie'] : [res.headers['set-cookie']];
+    return list.map(item => item.split(';', 1)[0]).join('; ');
+  };
+
+  const cookieA = await login('demo', 'ac07-review');
+  const cookieStrict = await login('demo', 'ac07-review');
+  const cookieB = await login('demo', 'ac07-view');
+  const otherCookie = await login('other', 'other-view');
+
+  const shopOrigin = `https://${flatServiceSubdomainLabel('shop', 'demo')}.canvas.example.com`;
+  const boardOrigin = buildBoardProxyOrigin(shopOrigin, 'vip-board');
+  const boardHost = new URL(boardOrigin).host;
+  const strictOrigin = `https://${flatServiceSubdomainLabel('strict', 'demo')}.canvas.example.com`;
+  const strictHost = new URL(strictOrigin).host;
+  const blockedOrigin = `https://${flatServiceSubdomainLabel('blocked', 'demo')}.canvas.example.com`;
+  const blockedHost = new URL(blockedOrigin).host;
+
+  // 1) 无会话 / 他项目 Cookie -> 401
+  assert.equal((await openWsUpgrade(app.port, { headers: { Host: boardHost, Origin: boardOrigin } })).status, 401);
+  assert.equal((await openWsUpgrade(app.port, { headers: { Host: boardHost, Origin: boardOrigin, Cookie: otherCookie } })).status, 401);
+
+  // 2) 跨源 Origin / 主站 Origin / 缺失 Origin -> 403（防 CSWSH）
+  for (const badOrigin of ['https://evil.example', mainOrigin, undefined]) {
+    const headers = { Host: boardHost, Cookie: cookieA };
+    if (badOrigin !== undefined) headers.Origin = badOrigin;
+    const res = await openWsUpgrade(app.port, { headers });
+    assert.equal(res.kind, 'response');
+    assert.equal(res.status, 403);
+  }
+  assert.equal(seenWs.length, 0);
+
+  // 3) viewerWritePolicy: "block" 下 viewer -> 403，commenter -> 101；writePolicy: "block" -> 403
+  assert.equal((await openWsUpgrade(app.port, { headers: { Host: strictHost, Origin: strictOrigin, Cookie: cookieB } })).status, 403);
+  assert.equal((await openWsUpgrade(app.port, { headers: { Host: blockedHost, Origin: blockedOrigin, Cookie: cookieA } })).status, 403);
+  const strictCommenterWs = await openWsUpgrade(app.port, {
+    path: '/ws-strict',
+    headers: { Host: strictHost, Origin: strictOrigin, Cookie: cookieStrict, 'X-Forwarded-For': '198.51.100.71' },
+  });
+  assert.equal(strictCommenterWs.kind, 'upgrade');
+  assert.equal(strictCommenterWs.status, 101);
+  strictCommenterWs.socket.destroy();
+  await new Promise(resolve => setTimeout(resolve, 30));
+
+  // 4) 合法同源 Origin -> 101；上游收到访客专属隔离 Jar Cookie/Header 且无 miyoo_* / 浏览器脏 Cookie；
+  //    101 Set-Cookie 被 Vault 收入 Jar，浏览器仅收到白名单 exposeCookieNames（Host-only + Secure）
+  const wsA = await openWsUpgrade(app.port, {
+    headers: {
+      Host: boardHost,
+      Origin: boardOrigin,
+      Cookie: `${cookieA}; evil_client=1`,
+      'X-Forwarded-For': '198.51.100.70',
+    },
+  });
+  assert.equal(wsA.kind, 'upgrade');
+  assert.equal(wsA.status, 101);
+  t.after(() => wsA.socket.destroy());
+
+  const upstreamWsA = seenWs.at(-1);
+  assert.equal(upstreamWsA.cookie, 'sid=SEED_VIP');
+  assert.equal(upstreamWsA.auth, 'Bearer VIP_WS_TOKEN');
+  assert.equal(upstreamWsA.tenant, 'staging-vip');
+  assert.equal(upstreamWsA.origin, upstreamOrigin);
+
+  const clientSetCookies = [wsA.res.headers['set-cookie']].flat().filter(Boolean);
+  assert.equal(clientSetCookies.length, 1);
+  assert.match(clientSetCookies[0], /^XSRF-TOKEN=ws-csrf-ok;/);
+  assert.match(clientSetCookies[0], /;\s*Secure\b/i);
+  assert.doesNotMatch(clientSetCookies[0], /Domain=/i);
+  assert.doesNotMatch(clientSetCookies.join('\n'), /sid=|WS_NEW_SESSION|miyoo_/i);
+
+  // 验证 101 Set-Cookie 已被写入访客 A 的隔离 Jar，而访客 B 仍保持 SEED_VIP
+  const httpA = await rawReq(app.port, { path: '/vip', headers: { Host: boardHost, Cookie: cookieA } });
+  const httpB = await rawReq(app.port, { path: '/vip', headers: { Host: boardHost, Cookie: cookieB } });
+  assert.equal(JSON.parse(httpA.body).cookie, 'sid=WS_NEW_SESSION; XSRF-TOKEN=ws-csrf-ok');
+  assert.equal(JSON.parse(httpB.body).cookie, 'sid=SEED_VIP');
+  assert.ok(seenHttp.length >= 2);
+
+  // 5) 单 IP wsConcurrent=2 超限返回 429
+  const ws2 = await openWsUpgrade(app.port, {
+    headers: { Host: boardHost, Origin: boardOrigin, Cookie: cookieB, 'X-Forwarded-For': '198.51.100.70' },
+  });
+  assert.equal(ws2.kind, 'upgrade');
+  t.after(() => ws2.socket.destroy());
+  const wsLimited = await openWsUpgrade(app.port, {
+    headers: { Host: boardHost, Origin: boardOrigin, Cookie: cookieB, 'X-Forwarded-For': '198.51.100.70' },
+  });
+  assert.equal(wsLimited.kind, 'response');
+  assert.equal(wsLimited.status, 429);
+
+  // 6) 主动登出立即断开该访客存量公网 WS（不影响另一访客 WS）
+  const wsAClosed = new Promise(resolve => wsA.socket.once('close', resolve));
+  const logoutRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/auth/logout',
+    headers: { Host: mainHost, Origin: mainOrigin, 'Sec-Fetch-Site': 'same-origin', Cookie: cookieA },
+  });
+  assert.equal(logoutRes.status, 200);
+  await wsAClosed;
+  assert.equal(ws2.socket.destroyed, false);
+
+  // 7) wsRegistry 口令轮换清理：仅断开 token 摘要失配的旧连接
+  const reg = createPublicWsRegistry();
+  let destroyedOld = false;
+  let destroyedCurrent = false;
+  const fakeOld = { destroyed: false, once() {}, destroy() { destroyedOld = true; this.destroyed = true; } };
+  const fakeCurrent = { destroyed: false, once() {}, destroy() { destroyedCurrent = true; this.destroyed = true; } };
+  reg.track(fakeOld, { slug: 'demo', visitorKey: 'v1', projectConfig: { viewToken: 'old-v', reviewToken: 'old-r' } });
+  reg.track(fakeCurrent, { slug: 'demo', visitorKey: 'v2', projectConfig: { viewToken: 'new-v', reviewToken: 'new-r' } });
+  assert.equal(reg.disconnectStale('demo', { viewToken: 'new-v', reviewToken: 'new-r' }), 1);
+  assert.equal(destroyedOld, true);
+  assert.equal(destroyedCurrent, false);
+});
+
+test('防钓鱼轻提示：本机模式零注入零提示，公网模式按 credentialMode 展示常驻条与密码框聚焦提示', async t => {
+  // 1) 模式解析与文案单测
+  assert.equal(resolvePublicPhishingMode({ isPublicReview: false, service: { credentialMode: 'visitor-login' }, isScenarioOnly: false }), null);
+  assert.equal(resolvePublicPhishingMode({ isPublicReview: true, service: { credentialMode: 'scenario-only' }, isScenarioOnly: true }), 'scenario-only');
+  assert.equal(resolvePublicPhishingMode({ isPublicReview: true, service: { credentialMode: 'visitor-login' }, isScenarioOnly: true }), 'scenario-only');
+  assert.equal(resolvePublicPhishingMode({ isPublicReview: true, service: { credentialMode: 'visitor-login' }, isScenarioOnly: false }), 'visitor-login');
+  assert.equal(resolvePublicPhishingMode({ isPublicReview: true, service: { credentialMode: 'none' }, isScenarioOnly: false }), 'none');
+  assert.equal(getPhishingHintCopy(null), null);
+  assert.equal(getPhishingHintCopy(''), null);
+
+  // 2) 本机模式（空 mode）在 DOM 中完全不挂载节点也不注册监听
+  const localDom = createFakeDom();
+  const localHandle = installPhishingHint(localDom, '');
+  assert.equal(localHandle.installed, false);
+  assert.equal(localDom.findBanner(), null);
+  assert.equal(localDom.findToast(), null);
+  assert.equal(localDom.listenerCount(), 0);
+
+  // 3) scenario-only：无顶部常驻条，聚焦 <input type="password"> 显示预配测试号轻提示，失焦隐藏
+  const scenarioDom = createFakeDom();
+  const scenarioHandle = installPhishingHint(scenarioDom, 'scenario-only');
+  assert.equal(scenarioHandle.installed, true);
+  assert.equal(scenarioDom.findBanner(), null);
+  scenarioDom.dispatch('focusin', { target: { tagName: 'INPUT', type: 'text' } }, true);
+  assert.equal(scenarioDom.findToast(), null);
+  const pwdTarget = { tagName: 'INPUT', type: 'password' };
+  scenarioDom.dispatch('focusin', { target: pwdTarget }, true);
+  assert.equal(scenarioDom.findToast()?.textContent, '已预配测试号，请勿输入真实密码');
+  scenarioDom.dispatch('focusout', { target: pwdTarget }, true);
+  assert.equal(scenarioDom.findToast()?.style.display, 'none');
+  scenarioHandle.destroy();
+
+  // 4) visitor-login：常驻顶部轻提示条 + 聚焦密码框提示
+  const visitorDom = createFakeDom();
+  const visitorHandle = installPhishingHint(visitorDom, 'visitor-login');
+  assert.equal(visitorHandle.installed, true);
+  assert.equal(visitorDom.findBanner()?.textContent, '公网评审代理中，请勿输入真实密码');
+  visitorDom.dispatch('focusin', { target: pwdTarget }, true);
+  assert.equal(visitorDom.findToast()?.textContent, '公网评审代理中，请勿输入真实密码');
+  visitorHandle.destroy();
+  assert.equal(visitorDom.findBanner(), null);
+
+  // 5) 端到端 HTML 注入核对：公网下带 data-miyoo-phishing-mode，本机下零属性注入
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-phishing-e2e-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const htmlUpstream = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html><head></head><body><input type="password"></body></html>');
+  });
+  await new Promise(resolve => htmlUpstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => htmlUpstream.close(resolve)));
+  const upstreamOrigin = `http://127.0.0.1:${htmlUpstream.address().port}`;
+
+  const projectDir = path.join(tmp, 'proj');
+  const profileDir = path.join(tmp, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Phishing Hint',
+    identities: [{ id: 'vip', name: 'VIP' }],
+    scenes: [
+      { id: 'scen', title: 'Scenario', source: { kind: 'url', service: 'scen', path: '/' }, data: { identity: 'vip' } },
+      { id: 'vis', title: 'Visitor', source: { kind: 'url', service: 'vis', path: '/' } },
+    ],
+  }, null, 2));
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: 'local-phish',
+    services: [{ id: 'scen', origin: upstreamOrigin }],
+  }, null, 2));
+
+  const pubApp = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'pub-home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'phishing-hint-secret-0123456789ab',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'phish-view',
+          identities: { vip: { cookies: { sid: 's1' } } },
+          upstreams: {
+            scen: { type: 'remote', target: upstreamOrigin, credentialMode: 'scenario-only', defaultIdentity: 'vip', allowPrivateTarget: true },
+            vis: { type: 'remote', target: upstreamOrigin, credentialMode: 'visitor-login', allowPrivateTarget: true },
+          },
+        },
+      },
+    },
+  });
+  t.after(() => pubApp.close());
+
+  const loginRes = await rawReq(pubApp.port, {
+    method: 'POST',
+    path: '/demo/api/auth',
+    headers: { Host: 'canvas.example.com', Origin: 'https://canvas.example.com', 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'phish-view' }),
+  });
+  const cookie = [loginRes.headers['set-cookie']].flat().map(item => item.split(';', 1)[0]).join('; ');
+  const scenHtml = await rawReq(pubApp.port, { path: '/', headers: { Host: `${flatServiceSubdomainLabel('scen', 'demo')}.canvas.example.com`, Cookie: cookie } });
+  const visHtml = await rawReq(pubApp.port, { path: '/', headers: { Host: `${flatServiceSubdomainLabel('vis', 'demo')}.canvas.example.com`, Cookie: cookie } });
+  assert.match(scenHtml.body, /data-miyoo-phishing-mode="scenario-only"/);
+  assert.match(visHtml.body, /data-miyoo-phishing-mode="visitor-login"/);
+
+  const localApp = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'local-home'),
+    project: projectDir,
+    profile: profileDir,
+  });
+  t.after(() => localApp.close());
+  const localCanvas = await rawReq(localApp.port, {
+    path: `/${localApp.slug}/api/canvas`,
+    headers: { Host: new URL(localApp.origin).host },
+  });
+  assert.equal(localCanvas.status, 200);
+  const localScen = JSON.parse(localCanvas.body).runtime.services.find(s => s.id === 'scen');
+  const localHost = new URL(localScen.proxyOrigin).host;
+  const localHtml = await rawReq(localApp.port, { path: '/', headers: { Host: localHost } });
+  assert.equal(localHtml.status, 200);
+  assert.doesNotMatch(localHtml.body, /data-miyoo-phishing-mode/);
 });

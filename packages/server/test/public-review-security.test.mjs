@@ -961,7 +961,7 @@ test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/�
           viewToken: 'demo-view',
           reviewToken: 'demo-review',
           upstreams: {
-            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'block', allowPrivateTarget: true },
+            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'allow-all', allowPrivateTarget: true },
           },
         },
         other: {
@@ -1030,7 +1030,7 @@ test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/�
   assert.equal(crossOriginWs.status, 403);
   assert.equal(seenWs.length, 0);
 
-  // 4) 合法会话访问带 data.identity 的 b-- 画板子域 WS：不依赖 identityStore，剥离内部 Cookie 并双向收发
+  // 4) 合法会话访问带 data.identity 的 b-- 画板子域 WS：启用场景隔离 Jar，剥离浏览器与内部 Cookie 并双向收发
   const boardWs = await openWsUpgrade(app.port, {
     path: '/live',
     headers: {
@@ -1046,7 +1046,7 @@ test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/�
   assert.equal(seenWs.length, 1);
   assert.equal(seenWs[0].host, `127.0.0.1:${upstreamPort}`);
   assert.equal(seenWs[0].origin, upstreamOrigin);
-  assert.equal(seenWs[0].cookie, 'visitor_tok=v-alpha');
+  assert.equal(seenWs[0].cookie, null);
 
   const boardEcho = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('b-- WS 回声超时')), 3000);
@@ -1200,7 +1200,7 @@ test('public-review 代理 WS 并发名额防半开泄漏：早到 FIN（P1-1）
           viewToken: 'demo-view',
           reviewToken: 'demo-review',
           upstreams: {
-            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'block', allowPrivateTarget: true },
+            app: { type: 'remote', target: upstreamOrigin, writePolicy: 'allow-all', allowPrivateTarget: true },
           },
         },
       },

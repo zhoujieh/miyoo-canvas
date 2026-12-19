@@ -443,7 +443,7 @@ export function acquirePublicProxyUpgrade({
   }
   const fetchSite = request.headers['sec-fetch-site'];
   if (
-    (expectedOrigin && request.headers.origin !== undefined && request.headers.origin !== expectedOrigin)
+    (expectedOrigin && request.headers.origin !== expectedOrigin)
     || (fetchSite !== undefined && fetchSite !== 'same-origin')
   ) {
     rejectUpgradeSocket(socket, 403);

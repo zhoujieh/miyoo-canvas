@@ -21,6 +21,7 @@ import {
   checkPublicProxyWriteGate,
   filterPublicProxyResponseSetCookies,
   isScenarioOnlyContext,
+  resolvePublicPhishingMode,
 } from './public-proxy-policy.mjs';
 
 /**
@@ -183,6 +184,7 @@ export function buildScenarioProxyContext({
   return {
     effectiveIdentityId,
     isScenarioOnly,
+    phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
     recordSetCookies: effectiveIdentityId && identityStore && hasVisitorScope
       ? setCookies => {

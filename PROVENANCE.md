@@ -277,6 +277,7 @@
 - `packages/server/src/bridge/messaging.js`
 - `packages/server/src/bridge/navigation.js`
 - `packages/server/src/bridge/nested.js`
+- `packages/server/src/bridge/phishing-hint.js`
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`
 - `packages/server/src/bridge/styles.js`

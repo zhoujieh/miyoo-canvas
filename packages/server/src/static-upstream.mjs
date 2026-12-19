@@ -162,7 +162,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       ? boardContext.frames.issue(service.proxyOrigin)
       : null;
     const body = helpers.injectBridge(rewritten, null, runtime.canvasOrigin, false, {
-      safeArea, isPc, rewriteEnabled, themeParam, frame,
+      safeArea, isPc, rewriteEnabled, themeParam, frame, phishingMode: boardContext.phishingMode ?? null,
     });
     boardContext.applyStorageIsolation?.(headers);
     if (typeof body !== 'string') {
