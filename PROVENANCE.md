@@ -259,12 +259,14 @@
 - `packages/canvas/src/canvas/layout-external-banner.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
 - `packages/canvas/src/canvas/deferred-refresh.mjs`
+- `packages/canvas/src/canvas/dual-write.mjs`
 - `packages/canvas/src/canvas/free-elements-model.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
 - `packages/canvas/src/canvas/resize-handles.jsx`
 - `packages/canvas/src/canvas/section-history.mjs`
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`
+- `packages/canvas/src/canvas/section-scope-freeze.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
 - `packages/canvas/src/canvas/use-sections.jsx`

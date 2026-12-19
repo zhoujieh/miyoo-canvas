@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   boardsCapturedBySectionRect,
+  classifySectionDrawCapture,
   collectSectionSnapPeers,
   computeSectionExpandItems,
   computeSectionFrame,
@@ -11,20 +12,31 @@ import {
   mergeSectionPreview,
   migrateLegacySections,
   nextSectionTitle,
+  planSectionDrawPreview,
   planSectionLayoutNodes,
+  rectsIntersect,
+  rectsOverlapStrictly,
   resizeRect,
   resizeSectionRect,
+  resolveDrawnSectionFrame,
+  resolveGroupCreationPlan,
+  resolveGroupParentForBoards,
   resolveGroupShortcutAction,
+  resolveSectionDrawPointerPoint,
   SECTION_BOARD_HEADING,
+  SECTION_CROSS_SCENE_NOTICE,
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_RADIUS,
   SECTION_DEFAULT_WIDTH,
-  SECTION_MIN_HEIGHT,
-  SECTION_MIN_WIDTH,
+  SECTION_DRAW_MIN_HEIGHT,
+  SECTION_DRAW_MIN_WIDTH,
+  SECTION_NESTED_NOTICE,
   SECTION_PADDING,
+  SECTION_SKIP_NESTED_NOTICE,
   SECTION_TOP_INSET,
   sectionContentBounds,
 } from '../src/canvas/section-model.mjs';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { deviceGeometry, isCustomDeviceBoard } from '../src/board/devices.mjs';
 import { boardAlignment, snapBoardDrag } from '../src/canvas/canvas-guides.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
@@ -187,10 +199,10 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
   assert.equal(leftBoard.after.x, SECTION_PADDING);
 });
 
-test('resizeSectionRect 受最小尺寸与子板包围盒约束', () => {
+test('resizeSectionRect 受手绘最小尺寸与子板包围盒约束', () => {
   const origin = { x: 0, y: 0, w: 600, h: 500 };
   const shrunkEmpty = resizeSectionRect(origin, 'se', { x: -500, y: -500 }, null);
-  assert.deepEqual(shrunkEmpty, { x: 0, y: 0, w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT });
+  assert.deepEqual(shrunkEmpty, { x: 0, y: 0, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
 
   const minBounds = { x: 20, y: 40, w: 460, h: 380 };
   const clamped = resizeSectionRect(origin, 'nw', { x: 200, y: 200 }, minBounds);
@@ -254,7 +266,7 @@ test('resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', (
   assert.equal(deviceGeometry({ device: 'desktop' }, undefined, undefined, {}).isCustomSize, false);
 });
 
-test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组和 ⌘⇧G 智能切换', () => {
+test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组及 ⌘G 成组 / ⌘⇧G 解散拆分', () => {
   const boards = [
     { id: 'b-in', x: 100, y: 100, w: 200, h: 200 },
     { id: 'b-majority', x: 260, y: 100, w: 200, h: 200 },
@@ -267,10 +279,12 @@ test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳
     boards: new Map([['b1', {}], ['b2', {}]]),
     sections: new Map([['sec-1', {}]]),
   };
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel }), { action: 'group', boardIds: ['b1'] });
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel }), { action: 'group', boardIds: ['b1', 'b2'] });
-  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel }), { action: 'dissolve', sectionId: 'sec-1' });
-  assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel }), null);
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel, shift: false }), { action: 'group', boardIds: ['b1'] });
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['b1', 'b2'], model: mockModel, shift: false }), { action: 'group', boardIds: ['b1', 'b2'] });
+  assert.equal(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel, shift: false }), null, '⌘G 选中分组不应解散');
+  assert.deepEqual(resolveGroupShortcutAction({ selectedList: ['sec-1'], model: mockModel, shift: true }), { action: 'dissolve', sectionId: 'sec-1' });
+  assert.equal(resolveGroupShortcutAction({ selectedList: ['b1'], model: mockModel, shift: true }), null, '⌘⇧G 选中画板不再成组');
+  assert.equal(resolveGroupShortcutAction({ selectedList: [], model: mockModel, shift: false }), null);
 });
 
 test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并配合磁吸算法输出对齐与间距线', () => {
@@ -314,4 +328,329 @@ test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并�
   // Alt 关闭磁吸时返回原始位置且无间距线
   const unsnapped = snapBoardDrag({ x: 662, y: 2 }, box, peersForS2, 1, false);
   assert.deepEqual(unsnapped, { position: { x: 662, y: 2 }, spacing: [] });
+});
+
+test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真相计算（✅3/✅4/✅5）', () => {
+  // 1) 矩形相交：仅擦到 1px 边角或刚好边界接触即命中，不要求中心点或 >= 50% 面积
+  assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 100, y: 50, w: 50, h: 50 }), true);
+  assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 101, y: 50, w: 50, h: 50 }), false);
+
+  const boards = [
+    { id: 'b-edge', x: 395, y: 100, w: 200, h: 300 }, // 仅相交 5px（2.5% 面积）
+    { id: 'b-touch', x: 400, y: 100, w: 200, h: 300 }, // 刚好贴边 x=400
+    { id: 'b-grouped', x: 120, y: 120, w: 200, h: 300 }, // 已在已有 Section 内
+    { id: 'b-far', x: 900, y: 900, w: 200, h: 300 }, // 不相交
+  ];
+  const worldRect = { x: 100, y: 100, w: 300, h: 200 }; // [100..400, 100..300]
+
+  const touched = boardsCapturedBySectionRect(boards, worldRect);
+  assert.deepEqual(touched.map(b => b.id), ['b-edge', 'b-touch', 'b-grouped']);
+
+  // 2) classifySectionDrawCapture 清晰区分可归入与已在其他分组内的画板
+  const sectionOf = id => (id === 'b-grouped' ? 'sec-existing' : null);
+  const classified = classifySectionDrawCapture(boards, worldRect, { sectionOf });
+  assert.deepEqual(classified.eligible.map(b => b.id), ['b-edge', 'b-touch']);
+  assert.deepEqual(classified.blocked.map(b => b.id), ['b-grouped']);
+  assert.deepEqual(classified.blockedSectionIds, ['sec-existing']);
+
+  // 3) resolveDrawnSectionFrame：空框套手绘最小尺寸 160×100；命中画板时画板不动、框按原始手绘框与画板包围盒取并集
+  const tinyEmpty = resolveDrawnSectionFrame({ x: 50, y: 60, w: 80, h: 90 }, []);
+  assert.deepEqual(tinyEmpty, { x: 50, y: 60, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
+  const customEmpty = resolveDrawnSectionFrame({ x: 50, y: 60, w: 200, h: 120 }, []);
+  assert.deepEqual(customEmpty, { x: 50, y: 60, w: 200, h: 120 });
+
+  const plan = planSectionDrawPreview({ boards, worldRect, sectionOf });
+  assert.deepEqual(plan.capturedIds, ['b-edge', 'b-touch']);
+  assert.deepEqual(plan.blockedIds, ['b-grouped']);
+  assert.deepEqual(plan.blockedSectionIds, ['sec-existing']);
+  // 混合碰板：外框仅包裹 eligible 自由画板（b-edge x=395..595, b-touch x=400..600, y=100..400 含顶部 144/四边 100），
+  // 不再并入伸入已有分组区域的原始 worldRect（x=100）
+  assert.equal(plan.frame.x, 395 - SECTION_PADDING);
+  assert.equal(plan.frame.y, 100 - SECTION_TOP_INSET);
+  assert.equal(plan.frame.x + plan.frame.w, 600 + SECTION_PADDING);
+  assert.equal(plan.frame.y + plan.frame.h, 400 + SECTION_PADDING);
+  // 预览与落盘复算结果 100% 相等
+  assert.deepEqual(plan.frame, resolveDrawnSectionFrame(worldRect, plan.captured, { contentOnly: true }));
+
+  // 4) resolveGroupParentForBoards：总览里同场景成组继承原场景，跨场景拒绝混编
+  const model = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-a', title: 'A', kind: 'flow' },
+        { id: 'sc-b', title: 'B', kind: 'flow' },
+      ],
+      scenes: [
+        { id: 'a1', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'a2', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'b1', parent: 'sc-b', device: { w: 200, h: 300 } },
+        { id: 'u1', device: { w: 200, h: 300 } },
+      ],
+    },
+    {},
+    {},
+  );
+  assert.deepEqual(
+    resolveGroupParentForBoards({ boardIds: ['a1', 'a2'], model, activeSceneId: overviewId }),
+    { ok: true, parentSceneId: 'sc-a', conflictSceneIds: [] },
+  );
+  assert.deepEqual(
+    resolveGroupParentForBoards({ boardIds: ['u1'], model, activeSceneId: overviewId }),
+    { ok: true, parentSceneId: null, conflictSceneIds: [] },
+  );
+  const cross = resolveGroupParentForBoards({ boardIds: ['a1', 'b1'], model, activeSceneId: overviewId });
+  assert.equal(cross.ok, false);
+  assert.equal(cross.reason, 'cross-scene');
+  assert.deepEqual(cross.conflictSceneIds.sort(), ['sc-a', 'sc-b']);
+  const mixedWithUngrouped = resolveGroupParentForBoards({ boardIds: ['a1', 'u1'], model, activeSceneId: overviewId });
+  assert.equal(mixedWithUngrouped.ok, false);
+  assert.equal(mixedWithUngrouped.reason, 'cross-scene');
+});
+
+test('resolveSectionDrawPointerPoint 防护 lostpointercapture 把终点拉回 (0, 0)', () => {
+  const drag = { origin: { x: 100, y: 120 }, point: { x: 420, y: 360 } };
+  // 正常 pointerup 使用事件坐标
+  assert.deepEqual(
+    resolveSectionDrawPointerPoint(drag, { clientX: 430, clientY: 370 }, { lostCapture: false }),
+    { x: 430, y: 370 },
+  );
+  // lostpointercapture 携带 (0, 0) 或其他坐标时保留最后合法 drag.point
+  assert.deepEqual(
+    resolveSectionDrawPointerPoint(drag, { clientX: 0, clientY: 0 }, { lostCapture: true }),
+    { x: 420, y: 360 },
+  );
+  assert.deepEqual(
+    resolveSectionDrawPointerPoint(drag, { clientX: 10, clientY: 10 }, { lostCapture: true }),
+    { x: 420, y: 360 },
+  );
+  // 正常 pointerup 若事件坐标缺失/非数值则回退 drag.point
+  assert.deepEqual(
+    resolveSectionDrawPointerPoint(drag, { clientX: NaN, clientY: undefined }, { lostCapture: false }),
+    { x: 420, y: 360 },
+  );
+});
+
+test('rectsOverlapStrictly 仅严格面积重叠返回 true，贴边返回 false', () => {
+  assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 100, h: 100 }, { x: 100, y: 0, w: 100, h: 100 }), false);
+  assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 100, h: 100 }, { x: 99, y: 50, w: 100, h: 100 }), true);
+  assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 0, h: 100 }, { x: 0, y: 0, w: 100, h: 100 }), false);
+});
+
+test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截与防嵌套防重叠', () => {
+  const model = createSceneModel(
+    {
+      groups: [
+        { id: 'sc-a', title: '场景A', kind: 'flow' },
+        { id: 'sc-b', title: '场景B', kind: 'flow' },
+        { id: 'sec-in-a', title: '已有分组', kind: 'section', nav: false, parent: 'sc-a' },
+      ],
+      scenes: [
+        { id: 'a-free-1', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'a-free-2', parent: 'sc-a', device: { w: 200, h: 300 } },
+        { id: 'a-grouped', parent: 'sec-in-a', device: { w: 200, h: 300 } },
+        { id: 'b-free', parent: 'sc-b', device: { w: 200, h: 300 } },
+      ],
+    },
+    {
+      nodes: {
+        'sec-in-a': { x: 0, y: 0, w: 400, h: 500 },
+        'a-grouped': { x: 100, y: 144 },
+      },
+    },
+    {},
+  );
+  const existingSections = [...model.sections.values()];
+
+  // 1) 总览选中同一场景自由画板 -> 继承原场景 parentSceneId: 'sc-a'
+  const sameScene = resolveGroupCreationPlan({
+    boardIds: ['a-free-1', 'a-free-2'],
+    model,
+    activeSceneId: overviewId,
+    source: 'select',
+  });
+  assert.deepEqual(sameScene, {
+    ok: true,
+    reason: null,
+    message: null,
+    boardIds: ['a-free-1', 'a-free-2'],
+    parentSceneId: 'sc-a',
+    warning: null,
+  });
+
+  // 2) 总览选中跨场景画板 -> 阻止混编并给轻提示
+  const cross = resolveGroupCreationPlan({
+    boardIds: ['a-free-1', 'b-free'],
+    model,
+    activeSceneId: overviewId,
+    source: 'select',
+  });
+  assert.equal(cross.ok, false);
+  assert.equal(cross.reason, 'cross-scene');
+  assert.equal(cross.message, SECTION_CROSS_SCENE_NOTICE);
+
+  // 3) 选中画板已在已有分组内（⌘⇧G / 右键 / workspace-inspector）-> 阻止嵌套抢板
+  const nestedSelect = resolveGroupCreationPlan({
+    boardIds: ['a-grouped', 'a-free-1'],
+    model,
+    activeSceneId: overviewId,
+    source: 'select',
+  });
+  assert.equal(nestedSelect.ok, false);
+  assert.equal(nestedSelect.reason, 'nested');
+  assert.equal(nestedSelect.message, SECTION_NESTED_NOTICE);
+
+  // 4) 手绘仅碰到已有分组内画板 -> 阻止嵌套抢板
+  const nestedDrawOnly = resolveGroupCreationPlan({
+    boardIds: [],
+    blockedCount: 1,
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+  });
+  assert.equal(nestedDrawOnly.ok, false);
+  assert.equal(nestedDrawOnly.reason, 'nested');
+  assert.equal(nestedDrawOnly.message, SECTION_NESTED_NOTICE);
+
+  // 5) 手绘同时碰到自由画板与已有分组内画板 -> 仅归入自由画板并给跳过提示
+  const mixedDraw = resolveGroupCreationPlan({
+    boardIds: ['a-free-1'],
+    blockedCount: 1,
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+  });
+  assert.deepEqual(mixedDraw, {
+    ok: true,
+    reason: null,
+    message: null,
+    boardIds: ['a-free-1'],
+    parentSceneId: 'sc-a',
+    warning: SECTION_SKIP_NESTED_NOTICE,
+  });
+
+  // 6) 手绘空框与现有 Section 重叠 -> 不再硬拦截（改由建组后局部避让自动推开）
+  const overlapDraw = resolveGroupCreationPlan({
+    boardIds: [],
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    worldRect: { x: 50, y: 50, w: 120, h: 120 },
+    existingSections,
+  });
+  assert.equal(overlapDraw.ok, true);
+  assert.equal(overlapDraw.reason, null);
+  assert.equal(overlapDraw.message, null);
+
+  // 7) 手绘空框在现有 Section 外侧且无重叠 -> 允许创建
+  const adjacentDraw = resolveGroupCreationPlan({
+    boardIds: [],
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    worldRect: { x: 400, y: 0, w: 320, h: 240 },
+    existingSections,
+  });
+  assert.equal(adjacentDraw.ok, true);
+  assert.equal(adjacentDraw.parentSceneId, null);
+
+  // 8) 混合碰板即使最终包裹自由画板的 frame 与已有 Section 重叠 -> 允许建组并提示跳过已入组画板（后续自动避让）
+  const mixedStillOverlaps = resolveGroupCreationPlan({
+    boardIds: ['a-free-1'],
+    blockedCount: 1,
+    model,
+    activeSceneId: overviewId,
+    source: 'draw',
+    frame: { x: 250, y: 0, w: 400, h: 500 },
+    existingSections,
+  });
+  assert.equal(mixedStillOverlaps.ok, true);
+  assert.equal(mixedStillOverlaps.warning, SECTION_SKIP_NESTED_NOTICE);
+
+  // 9) 小空框（40×40）贴近自由画板左侧 50px：直接使用原始 worldRect 分类，不提前套 320×240 撑大吸板
+  const tinyNearFreeBoards = [{ id: 'free-b', x: 150, y: 80, w: 200, h: 300 }];
+  const tinyPlan = planSectionDrawPreview({
+    boards: tinyNearFreeBoards,
+    worldRect: { x: 100, y: 100, w: 40, h: 40 },
+    sectionOf: () => null,
+  });
+  assert.deepEqual(tinyPlan.capturedIds, [], '原始手绘框未碰到画板时不应被最小尺寸放大后误抓画板');
+  assert.deepEqual(tinyPlan.frame, { x: 100, y: 100, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
+
+  // 10) 小手绘框（20×20）擦到自由画板右缘时：并集取原始手绘框与画板包围盒，不提前套 320×240
+  const tinyTouchPlan = planSectionDrawPreview({
+    boards: tinyNearFreeBoards,
+    worldRect: { x: 345, y: 100, w: 20, h: 20 },
+    sectionOf: () => null,
+  });
+  assert.deepEqual(tinyTouchPlan.capturedIds, ['free-b']);
+  assert.equal(tinyTouchPlan.frame.x, 150 - SECTION_PADDING);
+  assert.equal(tinyTouchPlan.frame.x + tinyTouchPlan.frame.w, 350 + SECTION_PADDING);
+});
+
+test('createWorkspaceGroup 总览继承原场景、拦截跨场景与已有分组内画板', async () => {
+  const { createWorkspaceGroup } = await loadBundledModule('src/workspace/workspace-inspector.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const canvas = {
+    groups: [
+      { id: 'sc-a', title: '场景A', kind: 'flow' },
+      { id: 'sc-b', title: '场景B', kind: 'flow' },
+      { id: 'sec-a', title: '已有分组', kind: 'section', nav: false, parent: 'sc-a' },
+    ],
+    scenes: [
+      { id: 'a1', parent: 'sc-a', device: { w: 200, h: 300 } },
+      { id: 'a2', parent: 'sc-a', device: { w: 200, h: 300 } },
+      { id: 'ag', parent: 'sec-a', device: { w: 200, h: 300 } },
+      { id: 'b1', parent: 'sc-b', device: { w: 200, h: 300 } },
+    ],
+  };
+  const model = createSceneModel(canvas, {}, {});
+  const data = { canvas };
+  const added = [];
+  const reported = [];
+  const history = {
+    pending: false,
+    addGroup: async (group, frame, ids) => {
+      added.push({ group, frame, ids });
+      return { ok: true };
+    },
+    report: result => reported.push(result),
+  };
+
+  // 同场景画板在总览下成组 -> 继承 parent: 'sc-a'
+  const createdId = await createWorkspaceGroup({
+    data,
+    model,
+    history,
+    boardIds: ['a1', 'a2'],
+    parentSceneId: overviewId,
+  });
+  assert.ok(createdId);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].group.parent, 'sc-a');
+  assert.deepEqual(added[0].ids, ['a1', 'a2']);
+
+  // 跨场景混编 -> 拦截并 report 提示，不写盘
+  const crossId = await createWorkspaceGroup({
+    data,
+    model,
+    history,
+    boardIds: ['a1', 'b1'],
+    parentSceneId: overviewId,
+  });
+  assert.equal(crossId, null);
+  assert.equal(added.length, 1);
+  assert.equal(reported.at(-1)?.diagnostics?.[0]?.message, SECTION_CROSS_SCENE_NOTICE);
+
+  // 已在分组内的画板 -> 拦截并 report 提示，不写盘
+  const nestedId = await createWorkspaceGroup({
+    data,
+    model,
+    history,
+    boardIds: ['ag'],
+    parentSceneId: overviewId,
+  });
+  assert.equal(nestedId, null);
+  assert.equal(added.length, 1);
+  assert.equal(reported.at(-1)?.diagnostics?.[0]?.message, SECTION_NESTED_NOTICE);
 });

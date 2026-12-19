@@ -951,13 +951,14 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: none;
   cursor: crosshair;
 }
+.canvas-plane:not([data-mode="preview"]) :is(.section-surface, .section-resize-handles) {
+  pointer-events: none;
+}
 .canvas-section-draw-preview {
   position: absolute;
   pointer-events: none;
   z-index: 6;
   box-sizing: border-box;
-  border: 1.5px dashed var(--canvas-highlight);
-  background: color-mix(in srgb, var(--canvas-highlight) 8%, transparent);
 }
 .canvas-free-element {
   position: relative;
@@ -1095,14 +1096,15 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .section-surface {
   position: absolute;
   inset: 0;
-  pointer-events: none;
+  pointer-events: auto;
   box-sizing: border-box;
   background-color: color-mix(in srgb, var(--colors-text) 3%, transparent);
   border: var(--board-outline-idle, 1px) solid color-mix(in srgb, var(--colors-border-strong) 80%, transparent);
 }
-.canvas-section[data-section-empty="true"] .section-surface {
-  pointer-events: auto;
+.section-surface[data-section-move-handle="surface"] {
   cursor: grab;
+}
+.canvas-section[data-section-empty="true"] .section-surface {
   background-color: color-mix(in srgb, var(--colors-text) 1.5%, transparent);
   border-style: dashed;
   border-color: var(--colors-border-strong);

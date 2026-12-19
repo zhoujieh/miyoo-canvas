@@ -11,7 +11,13 @@ import {
   boardBounds,
 } from './constants.mjs';
 import { boardLocalPosition, createSceneModel } from './scene-model.mjs';
-import { computeSectionExpandItems, nodeRectOf } from './section.mjs';
+import {
+  collectDirectChildren,
+  computeSectionExpandItems,
+  nodeRectOf,
+  planSectionLayoutNodes,
+  sectionParentOrigin,
+} from './section.mjs';
 
 const sameCoordinate = (a, b) => a === b || Boolean(a && b && a.x === b.x && a.y === b.y);
 
@@ -195,11 +201,189 @@ export function computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout, devi
   return { after: afterPatch, before: beforePatch, movedIds };
 }
 
+function ownerContainerOfBoard(model, board) {
+  let cur = board?.parent ?? null;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (model?.sections?.has?.(cur)) return undefined;
+    const group = model?.groups?.get?.(cur);
+    if (group && group.kind !== 'section') return group.id;
+    const page = model?.pages?.get?.(cur);
+    if (page) {
+      cur = page.parent ?? null;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
 /**
- * 画板新增、移动或改尺寸避让后，自动外扩包含越界子画板的显式 Section。
+ * 分组局部避让纯算法：仅在自动生成分组或组内画板变大触发分组自动外扩时调用。
+ * 在同容器（同一父场景或顶层 `:overview`）内，将发生重叠（含安全距 `BOARD_CLEARANCE`）的
+ * 右侧/下方对象顺势推开（推开分组时连同其全部子画板/子页面整体平移），支持级联推开右侧/下方邻居；
+ * 不冲突对象 0px 位移，并保留原有 `w/h`。
+ * 直接将避让补丁合入传入的 `beforeNodes` / `afterNodes`，返回 `{ movedIds, before, after }`。
+ */
+export function resolveSectionAvoidance({
+  model,
+  canvas,
+  existingNodes = {},
+  originalNodes = existingNodes,
+  seedSectionIds = [],
+  beforeNodes = {},
+  afterNodes = {},
+  options = {},
+}) {
+  const seedSet = new Set((seedSectionIds ?? []).filter(id => id && model?.sections?.has?.(id)));
+  if (!seedSet.size) return { movedIds: [], before: beforeNodes, after: afterNodes };
+
+  const clearance = options.clearance ?? BOARD_CLEARANCE;
+  const headingHeight = options.headingHeight ?? BOARD_HEADING_HEIGHT;
+  const snap = Boolean(options.snap);
+  const grid = options.grid ?? BOARD_GRID;
+  const align = value => (snap ? Math.ceil(value / grid) * grid : Math.round(value));
+
+  const containers = new Set();
+  for (const id of seedSet) {
+    const sec = model.sections.get(id);
+    containers.add(sec?.parent ?? null);
+  }
+
+  const byOrder = (a, b) => (a.oldY - b.oldY) || (a.oldX - b.oldX) || ((a.isSeed ? 1 : 0) - (b.isSeed ? 1 : 0)) || a.id.localeCompare(b.id);
+  const movedIds = [];
+
+  for (const containerKey of containers) {
+    const items = [];
+    const byId = new Map();
+    const seedQueue = [];
+
+    for (const section of model.sections?.values?.() ?? []) {
+      if ((section.parent ?? null) !== containerKey || !section.frame) continue;
+      const isSeed = seedSet.has(section.id);
+      const entry = {
+        id: section.id,
+        kind: 'section',
+        isSeed,
+        oldX: section.frame.x,
+        oldY: section.frame.y,
+        oldW: section.frame.w,
+        oldH: section.frame.h,
+        x: section.frame.x,
+        y: section.frame.y,
+        w: section.frame.w,
+        h: section.frame.h,
+      };
+      items.push(entry);
+      byId.set(entry.id, entry);
+      if (isSeed) seedQueue.push(entry);
+    }
+
+    for (const board of model.boards?.values?.() ?? []) {
+      const owner = ownerContainerOfBoard(model, board);
+      if (owner !== containerKey) continue;
+      const entry = {
+        id: board.id,
+        kind: 'board',
+        isSeed: false,
+        oldX: board.x,
+        oldY: board.y,
+        oldW: board.w,
+        oldH: board.h,
+        x: board.x,
+        y: board.y,
+        w: board.w,
+        h: board.h,
+      };
+      items.push(entry);
+      byId.set(entry.id, entry);
+    }
+
+    if (items.length < 2 || !seedQueue.length) continue;
+
+    const queue = seedQueue.toSorted(byOrder);
+    const queued = new Set(queue.map(item => item.id));
+    const ordered = items.toSorted(byOrder);
+    const maxSteps = items.length * items.length * 4 + 64;
+    let steps = 0;
+
+    while (queue.length && steps++ < maxSteps) {
+      const current = queue.shift();
+      queued.delete(current.id);
+
+      for (const other of ordered) {
+        if (other.id === current.id) continue;
+        const anchor = byOrder(current, other) <= 0 ? current : other;
+        const pushed = anchor === current ? other : current;
+        if (!overlapsWithClearance(anchor, pushed, clearance, headingHeight)) continue;
+
+        const dxNeed = Math.max(0, align(anchor.x + anchor.w + clearance) - pushed.x);
+        const dyNeed = Math.max(0, align(anchor.y + anchor.h + headingHeight + clearance) - pushed.y);
+        if (dxNeed === 0 && dyNeed === 0) continue;
+
+        if (dyNeed < dxNeed) {
+          pushed.y += dyNeed;
+        } else {
+          pushed.x += dxNeed;
+        }
+        if (!queued.has(pushed.id)) {
+          queue.push(pushed);
+          queued.add(pushed.id);
+        }
+        // 若被推开的不是 current，则继续以最新位置检查 current 的其他邻居（current 本身坐标未变无需重入队）。
+      }
+    }
+
+    for (const entry of ordered) {
+      const dx = entry.x - entry.oldX;
+      const dy = entry.y - entry.oldY;
+      if (dx === 0 && dy === 0) continue;
+      movedIds.push(entry.id);
+
+      if (entry.kind === 'section') {
+        const peerSection = model.sections.get(entry.id);
+        const patchItems = planSectionLayoutNodes({
+          section: peerSection,
+          nextFrame: { x: entry.x, y: entry.y, w: entry.oldW, h: entry.oldH },
+          directChildren: collectDirectChildren(model, entry.id),
+          existingNodes,
+          shiftChildrenBy: { x: dx, y: dy },
+          parentOrigin: sectionParentOrigin(model, peerSection),
+        });
+        for (const item of patchItems) {
+          if (!Object.hasOwn(beforeNodes, item.id)) {
+            beforeNodes[item.id] = nodeRectOf(originalNodes[item.id]);
+          }
+          afterNodes[item.id] = item.after;
+        }
+      } else {
+        const board = model.boards.get(entry.id);
+        if (!board) continue;
+        const localAfter = boardLocalPosition(model, board, { x: entry.x, y: entry.y });
+        const prev = nodeRectOf(existingNodes[entry.id]);
+        if (!Object.hasOwn(beforeNodes, entry.id)) {
+          beforeNodes[entry.id] = nodeRectOf(originalNodes[entry.id]);
+        }
+        afterNodes[entry.id] = {
+          x: Math.round(localAfter.x),
+          y: Math.round(localAfter.y),
+          ...(Number.isFinite(prev?.w) ? { w: prev.w } : {}),
+          ...(Number.isFinite(prev?.h) ? { h: prev.h } : {}),
+        };
+      }
+    }
+  }
+
+  return { movedIds, before: beforeNodes, after: afterNodes };
+}
+
+/**
+ * 画板新增、移动或改尺寸避让后，自动外扩包含越界子画板的显式 Section，
+ * 并对刚外扩的分组执行同容器局部避让（推开右侧/下方冲突分组与自由画板）。
  * 供前端画布属性提交与 MCP 落位共同调用，保证 Section 尺寸唯一口径。
  */
-export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {} }) {
+export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {}, options = {} }) {
   const existingNodes = beforeLayout?.nodes ?? {};
   const mergedNodes = { ...existingNodes };
   for (const [id, val] of Object.entries(afterNodes ?? {})) {
@@ -209,13 +393,29 @@ export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, 
   const model = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
   const nextAfter = { ...(afterNodes ?? {}) };
   const nextBefore = { ...(beforeNodes ?? {}) };
+  const expandedSectionIds = [];
   for (const section of model.sections?.values() ?? []) {
     const items = computeSectionExpandItems({ section, model, existingNodes: mergedNodes });
     if (!items) continue;
+    expandedSectionIds.push(section.id);
     for (const item of items) {
       if (!Object.hasOwn(nextBefore, item.id)) nextBefore[item.id] = nodeRectOf(existingNodes[item.id]);
       nextAfter[item.id] = item.after;
+      mergedNodes[item.id] = { ...mergedNodes[item.id], ...item.after };
     }
+  }
+  if (expandedSectionIds.length > 0) {
+    const expandedModel = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
+    resolveSectionAvoidance({
+      model: expandedModel,
+      canvas: afterCanvas,
+      existingNodes: mergedNodes,
+      originalNodes: existingNodes,
+      seedSectionIds: expandedSectionIds,
+      beforeNodes: nextBefore,
+      afterNodes: nextAfter,
+      options,
+    });
   }
   return { after: nextAfter, before: nextBefore };
 }

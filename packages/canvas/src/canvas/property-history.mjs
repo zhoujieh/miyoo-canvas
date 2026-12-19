@@ -1,4 +1,5 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
+import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps } from './dual-write.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
@@ -292,19 +293,11 @@ export function commitPropertyHistory(history, entry, redo, undoneOrder) {
     : { past: past.slice(0, -1), future: [...future, { ...entry, undone: undoneOrder }] };
 }
 
-async function commitLayoutPatch(nodesPatch, beforePatch, layoutEtag, patchDocument, message) {
-  let layoutDiff = null;
-  let layoutWarning = null;
-  if (Object.keys(nodesPatch).length > 0) {
-    try {
-      const layoutResult = await patchDocument('layout', { nodes: nodesPatch }, layoutEtag);
-      if (layoutResult?.ok) layoutDiff = { before: beforePatch, after: nodesPatch };
-      else layoutWarning = layoutResult;
-    } catch {
-      layoutWarning = { ok: false, diagnostics: [{ level: 'error', message }] };
-    }
-  }
-  return { layoutDiff, layoutWarning };
+async function commitLayoutPatch(nodesPatch, beforePatch, layoutEtag, patchDocument, message, getLayoutEtag = null) {
+  const outcome = await commitLayoutWithRetry({
+    afterPatch: nodesPatch, beforePatch, initialEtag: layoutEtag, getLayoutEtag, patchDocument, failureMessage: message,
+  });
+  return outcome.ok ? { layoutDiff: outcome.layoutDiff, layoutWarning: null } : { layoutDiff: null, layoutWarning: outcome.result };
 }
 
 /**
@@ -322,6 +315,7 @@ export async function executePropertyCommit({
   avoidanceOptions,
   nodePositionPatch = null,
   skipAvoidance = false,
+  getLayoutEtag = null,
 }) {
   const beforeCanvas = structuredClone(data.canvas);
   const beforeLayout = structuredClone(data.layout);
@@ -379,7 +373,7 @@ export async function executePropertyCommit({
   }
 
   const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: baseAfterNodes, beforeNodes: baseBeforeNodes, devices: data.devices });
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。');
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。', getLayoutEtag);
 
   const changed = Boolean(
     (defaultsPatch && !same(beforeDefaults, afterDefaults)) ||
@@ -411,6 +405,7 @@ export async function executeBatchPropertyCommit({
   updates,
   order,
   avoidanceOptions,
+  getLayoutEtag = null,
 }) {
   const validUpdates = (updates ?? []).filter(item => item?.scene && item?.changes && Object.keys(item.changes).length > 0);
   if (!validUpdates.length) return { ok: true, entry: null };
@@ -452,7 +447,7 @@ export async function executeBatchPropertyCommit({
   });
 
   const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。');
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。', getLayoutEtag);
 
   const entry = items.length > 0 || layoutDiff
     ? { kind: 'batchUpdate', items, layout: layoutDiff, order }
@@ -464,7 +459,7 @@ export async function executeBatchPropertyCommit({
 /**
  * 批量删除多个画板并清理其关联连线与显式布局坐标，生成可一步完整撤销的记录。
  */
-export async function executeBatchDelete({ data, patchDocument, ids, order }) {
+export async function executeBatchDelete({ data, patchDocument, ids, order, getLayoutEtag = null }) {
   const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!uniqueIds.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的画板。' }] } };
@@ -517,6 +512,7 @@ export async function executeBatchDelete({ data, patchDocument, ids, order }) {
     layoutEtag,
     patchDocument,
     '画板已删除，但清理布局坐标失败。',
+    getLayoutEtag,
   );
 
   const entry = {
@@ -534,7 +530,7 @@ export async function executeBatchDelete({ data, patchDocument, ids, order }) {
 /**
  * 创建自由元素并写入画布与布局坐标，生成可撤销记录。
  */
-export async function executeAddElement({ data, patchDocument, element, rect, order }) {
+export async function executeAddElement({ data, patchDocument, element, rect, order, getLayoutEtag = null }) {
   const beforeElements = data.canvas?.elements ?? [];
   const index = beforeElements.length;
   const result = await patchDocument('canvas', { op: 'addElement', element }, data.etags?.canvas);
@@ -546,6 +542,7 @@ export async function executeAddElement({ data, patchDocument, element, rect, or
     data.etags?.layout,
     patchDocument,
     '自由元素已创建，但保存位置尺寸失败。',
+    getLayoutEtag,
   );
   return {
     ok: true,
@@ -564,7 +561,7 @@ export async function executeAddElement({ data, patchDocument, element, rect, or
 /**
  * 更新自由元素内容（如文本）并同步更新其自动布局尺寸（如高度 h），生成可一步撤销的记录。
  */
-export async function executeUpdateElement({ data, patchDocument, id, changes = {}, layoutPatch = null, order }) {
+export async function executeUpdateElement({ data, patchDocument, id, changes = {}, layoutPatch = null, order, getLayoutEtag = null }) {
   const current = (data.canvas?.elements ?? []).find(item => item?.id === id);
   if (!current) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标元素不存在。' }] } };
@@ -603,6 +600,7 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
       data.etags?.layout,
       patchDocument,
       '元素内容已更新，但同步布局尺寸失败。',
+      getLayoutEtag,
     );
     layoutDiff = committed.layoutDiff;
     layoutWarning = committed.layoutWarning;
@@ -618,7 +616,7 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
 /**
  * 批量删除自由元素并清理其布局坐标，生成可一步完整撤销的记录。
  */
-export async function executeDeleteElements({ data, patchDocument, ids, order }) {
+export async function executeDeleteElements({ data, patchDocument, ids, order, getLayoutEtag = null }) {
   const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
   if (!uniqueIds.length) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的元素。' }] } };
@@ -648,6 +646,7 @@ export async function executeDeleteElements({ data, patchDocument, ids, order })
     data.etags?.layout,
     patchDocument,
     '元素已删除，但清理布局坐标失败。',
+    getLayoutEtag,
   );
   return {
     ok: true,
@@ -665,7 +664,7 @@ export async function executeDeleteElements({ data, patchDocument, ids, order })
 /**
  * 原子删除选中的多个画板与自由元素，生成一条可一步完整撤销/重做的历史记录。
  */
-export async function executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order }) {
+export async function executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order, getLayoutEtag = null }) {
   const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
   const uniqueElementIds = [...new Set((elementIds ?? []).filter(Boolean))];
   if (!uniqueSceneIds.length || !uniqueElementIds.length) {
@@ -733,6 +732,7 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
     layoutEtag,
     patchDocument,
     '选中内容已删除，但清理布局坐标失败。',
+    getLayoutEtag,
   );
   return {
     ok: true,
@@ -751,13 +751,16 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
 }
 
 /**
- * 一步还原属性修改及连带发生的局部避让位移。
+ * 一步还原属性修改及连带发生的局部避让位移；写 layout 时改用最新 layout etag，支持 409 重试与分组失败回滚。
  */
-export async function executePropertyRestore({ entry, data, patchDocument, redo = false }) {
+export async function executePropertyRestore({ entry, data, patchDocument, redo = false, getLayoutEtag = null }) {
   const plan = planPropertyRestore(entry, data, redo);
   if (!plan.ok) return plan;
-  const hasDualWrite = Boolean(plan.canvasBody && plan.layoutNodes);
+  const extraBodies = plan.extraCanvasBodies ?? [];
+  const hasDualWrite = Boolean(plan.canvasBody && (plan.layoutNodes || extraBodies.length > 0));
   const run = async () => {
+    let canvasEtag = null;
+    let appliedRollbacks = [];
     if (plan.canvasBody) {
       let canvasResult;
       try {
@@ -766,15 +769,30 @@ export async function executePropertyRestore({ entry, data, patchDocument, redo 
         return { ok: false, reason: 'network', result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] } };
       }
       if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
+      canvasEtag = canvasResult.etag ?? null;
+      if (plan.rollbackCanvasBody) appliedRollbacks.push(plan.rollbackCanvasBody);
+    }
+    if (extraBodies.length > 0) {
+      const extraOutcome = await runExtraCanvasSteps({
+        steps: extraBodies, initialCanvasEtag: canvasEtag, fallbackCanvasEtag: data.etags?.canvas,
+        appliedRollbacks, patchDocument, networkErrorPrefix: '无法更新分组原归属', rollbackTargetLabel: '撤销/重做改动',
+      });
+      if (!extraOutcome.ok) return extraOutcome;
+      canvasEtag = extraOutcome.canvasEtag;
+      appliedRollbacks = extraOutcome.rollbacks;
     }
     if (plan.layoutNodes) {
-      let layoutResult;
-      try {
-        layoutResult = await patchDocument('layout', { nodes: plan.layoutNodes }, data.etags?.layout);
-      } catch {
-        return { ok: false, reason: 'network', partial: true, result: { ok: false, diagnostics: [{ level: 'error', message: '无法还原相邻画板位置，请检查画板服务连接。' }] } };
-      }
-      if (!layoutResult?.ok) return { ok: false, reason: 'write', partial: true, result: layoutResult };
+      const outcome = appliedRollbacks.length > 0
+        ? await commitLayoutOrRollback({
+            afterPatch: plan.layoutNodes, initialLayoutEtag: data.etags?.layout, getLayoutEtag,
+            rollbackBodies: [...appliedRollbacks].reverse(), canvasEtag, patchDocument,
+            failureMessage: '无法还原布局坐标', rollbackTargetLabel: '撤销/重做改动',
+          })
+        : await commitLayoutWithRetry({
+            afterPatch: plan.layoutNodes, initialEtag: data.etags?.layout, getLayoutEtag, patchDocument,
+            failureMessage: '无法还原相邻画板位置，请检查画板服务连接。',
+          });
+      if (!outcome.ok) return { ...outcome, partial: outcome.partial ?? true };
     }
     return { ok: true };
   };

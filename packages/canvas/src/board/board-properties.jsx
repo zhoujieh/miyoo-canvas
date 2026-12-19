@@ -142,9 +142,11 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     }
   }
 
+  const getLayoutEtag = () => dataRef.current?.etags?.layout ?? null;
+
   function save(target, changes, base, options = {}) {
     return runCommit(() => executePropertyCommit({
-      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), ...options,
+      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
     }));
   }
 
@@ -158,46 +160,47 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
       defaultsGroup,
       base,
       order: historyOrder(),
+      getLayoutEtag,
     }));
   }
 
   function saveBatch(updates) {
     return runCommit(() => executeBatchPropertyCommit({
-      data, patchDocument, updates, order: historyOrder(),
+      data, patchDocument, updates, order: historyOrder(), getLayoutEtag,
     }));
   }
 
   function removeBatch(ids) {
     return runCommit(
-      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder() }),
+      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '画板已删除，但清理布局失败。',
     );
   }
 
   function addElement(element, rect) {
     return runCommit(
-      () => executeAddElement({ data, patchDocument, element, rect, order: historyOrder() }),
+      () => executeAddElement({ data, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
       '自由元素已创建，但保存布局失败。',
     );
   }
 
   function updateElement(id, changes, layoutPatch = null) {
     return runCommit(
-      () => executeUpdateElement({ data, patchDocument, id, changes, layoutPatch, order: historyOrder() }),
+      () => executeUpdateElement({ data, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
       '元素内容已更新，但同步布局尺寸失败。',
     );
   }
 
   function deleteElements(ids) {
     return runCommit(
-      () => executeDeleteElements({ data, patchDocument, ids, order: historyOrder() }),
+      () => executeDeleteElements({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '元素已删除，但清理布局失败。',
     );
   }
 
   function deleteMixed(sceneIds, elementIds) {
     return runCommit(
-      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder() }),
+      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
@@ -291,7 +294,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     busy.current = true;
     setPending(true);
     setNotice('');
-    void executePropertyRestore({ entry, data, patchDocument, redo }).then(outcome => {
+    void executePropertyRestore({ entry, data, patchDocument, redo, getLayoutEtag }).then(outcome => {
       if (outcome.ok) {
         setHistory(old => commitPropertyHistory(old, entry, redo, historyOrder()));
         onRestore?.(restoredSceneIds(entry, redo), entry, redo);

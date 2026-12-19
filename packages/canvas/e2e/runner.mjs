@@ -34,6 +34,7 @@ export const SCRIPTS = [
   { file: 'edit.mjs', tier: 'canvas', quick: true, quickArgs: ['--smoke'] },
   { file: 'board-selection.mjs', tier: 'canvas' },
   { file: 'sections.mjs', tier: 'canvas' },
+  { file: 'sections-unplaced-layout.mjs', tier: 'canvas' },
   { file: 'layout-kernel.mjs', tier: 'canvas' },
   { file: 'free-elements.mjs', tier: 'canvas' },
   { file: 'free-text-commit.mjs', tier: 'canvas' },

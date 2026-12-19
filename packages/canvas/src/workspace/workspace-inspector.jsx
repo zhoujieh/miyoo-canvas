@@ -8,6 +8,7 @@ import { GroupProperties } from '../board/group-properties';
 import {
   createSectionId,
   nextSectionTitle,
+  resolveGroupCreationPlan,
   SECTION_DEFAULT_HEIGHT,
   SECTION_DEFAULT_WIDTH,
   SECTION_GAP,
@@ -125,13 +126,23 @@ export function WorkspaceInspector({
  */
 export async function createWorkspaceGroup({ data, model, history, boardIds = [], parentSceneId = null, onSelect }) {
   if (history.pending || !data?.canvas) return null;
+  const plan = resolveGroupCreationPlan({
+    boardIds,
+    model,
+    activeSceneId: parentSceneId,
+    source: 'select',
+  });
+  if (!plan.ok) {
+    history.report?.({ ok: false, diagnostics: [{ level: 'error', message: plan.message }] });
+    return null;
+  }
   const taken = new Set();
   for (const key of ['groups', 'pages', 'scenes', 'links', 'elements']) {
     for (const item of data.canvas[key] ?? []) if (item?.id) taken.add(item.id);
   }
   const id = createSectionId(taken, 'section');
   const title = nextSectionTitle(data.canvas.groups ?? []);
-  const boards = boardIds.map(bid => model.boards.get(bid)).filter(Boolean);
+  const boards = plan.boardIds.map(bid => model.boards.get(bid)).filter(Boolean);
   let frame;
   if (boards.length) {
     frame = sectionContentBounds(boards);
@@ -145,8 +156,8 @@ export async function createWorkspaceGroup({ data, model, history, boardIds = []
     }
     frame = { x: 0, y: maxBottom > 0 ? Math.round(maxBottom + SECTION_GAP) : 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT };
   }
-  const parent = parentSceneId && !parentSceneId.startsWith(':') && !model.sections?.has(parentSceneId) ? parentSceneId : undefined;
-  const result = await history.addGroup({ id, title, kind: 'section', nav: false, ...(parent ? { parent } : {}) }, frame, boards.map(b => b.id));
+  const parent = plan.parentSceneId ?? undefined;
+  const result = await history.addGroup({ id, title, kind: 'section', nav: false, ...(parent ? { parent } : {}) }, frame, plan.boardIds);
   if (!result?.ok) {
     if (result) history.report(result);
     return null;

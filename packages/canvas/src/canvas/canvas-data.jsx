@@ -263,6 +263,7 @@ export function useCanvasData() {
   const [authError, setAuthError] = useState('');
   const [authPending, setAuthPending] = useState(false);
   const current = useRef(null);
+  const latestEtags = useRef({ canvas: null, layout: null, annotations: null });
   const failed = useRef(false);
   const sequence = useRef(0);
   const latestRefresh = useRef(null);
@@ -317,6 +318,9 @@ export function useCanvasData() {
         if (sequence.current !== revision) return;
         setAuthRequired(false);
         setAuthError('');
+        if (data?.etags && typeof data.etags === 'object') {
+          latestEtags.current = { ...latestEtags.current, ...data.etags };
+        }
         if (deferredRefresh.current?.isDeferred()) {
           deferredRefresh.current.markDirty();
           return;
@@ -409,6 +413,9 @@ export function useCanvasData() {
       body: JSON.stringify(body),
     });
     const result = await response.json().catch(() => ({}));
+    if ((response.ok || response.status === 409) && typeof result?.etag === 'string' && result.etag) {
+      latestEtags.current[name] = result.etag;
+    }
     if (response.ok || response.status === 409) {
       if (options?.deferRefresh || deferredRefresh.current?.isDeferred()) {
         deferredRefresh.current?.markDirty();
@@ -417,6 +424,20 @@ export function useCanvasData() {
       }
     }
     return { ...result, ok: response.ok, status: response.status };
+  }
+
+  async function fetchLatestEtag(name) {
+    try {
+      const response = await fetch(projectUrl('/api/canvas'));
+      if (!response.ok) return latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
+      const payload = await response.json().catch(() => null);
+      if (payload?.etags && typeof payload.etags === 'object') {
+        latestEtags.current = { ...latestEtags.current, ...payload.etags };
+      }
+      return payload?.etags?.[name] ?? latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
+    } catch {
+      return latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
+    }
   }
 
   // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
@@ -447,6 +468,8 @@ export function useCanvasData() {
     return sendPatch(name, body, etag, options);
   }
   patchDocument.withDeferredRefresh = withDeferredRefresh;
+  patchDocument.getLatestEtag = name => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
+  patchDocument.fetchLatestEtag = fetchLatestEtag;
 
   const data = useMemo(() => {
     if (!overrides || !state.data?.layout) return state.data;
