@@ -523,7 +523,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={sceneActions.renameScene} onUpdateGroupIcon={sceneActions.updateSceneIcon} onDeleteGroup={sceneActions.deleteScene} order={order} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"

@@ -776,6 +776,75 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   border-radius: var(--rounded-lg);
 }
 .scene-nav-row[data-scene-dragging] { z-index: 2; border-radius: var(--rounded-md); background: var(--colors-surface); }
+.scene-nav-icon-placeholder { display: block; inline-size: var(--spacing-lg); block-size: var(--spacing-lg); }
+.scene-nav-icon-trigger {
+  position: absolute;
+  inset-inline-start: calc(var(--spacing-sm) - 3px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.scene-nav-icon-trigger:is(:hover, [data-open="true"]) {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-nav-icon-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.scene-icon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+  max-block-size: 224px;
+  overflow-y: auto;
+  padding: var(--spacing-xxs);
+}
+.scene-icon-picker-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.scene-icon-picker-item:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.scene-icon-picker-item[data-selected] {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+.scene-icon-picker-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.scene-icon-picker-empty {
+  padding: var(--spacing-md) var(--spacing-xs);
+  text-align: center;
+}
+.scene-icon-picker-footer {
+  padding-block-start: var(--spacing-xs);
+  border-block-start: 1px solid var(--colors-border);
+}
 .canvas-controls .astryx-button {
   inline-size: 100%;
   min-inline-size: 0;

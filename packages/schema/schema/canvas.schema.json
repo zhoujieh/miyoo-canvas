@@ -38,6 +38,11 @@
           "nav": {
             "type": "boolean"
           },
+          "navIcon": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "radius": {
             "type": "number",
             "minimum": 0,

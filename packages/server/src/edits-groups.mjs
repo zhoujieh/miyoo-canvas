@@ -1,5 +1,7 @@
-const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav'];
-const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav'];
+import { isValidSceneNavIcon } from '@miyoo/schema/layout';
+
+const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav', 'navIcon'];
+const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon'];
 const GROUP_KINDS = new Set(['flow', 'state', 'free', 'section']);
 const MAX_TITLE_LENGTH = 200;
 const MIN_GROUP_RADIUS = 0;
@@ -35,6 +37,12 @@ function validateGroupRadius(radius, at, reject) {
 function validateGroupNav(nav, at, reject) {
   if (nav !== null && typeof nav !== 'boolean') {
     reject(422, 'STRUCTURE_INVALID', at, '分组导航标记必须是布尔值');
+  }
+}
+
+function validateGroupNavIcon(navIcon, at, reject) {
+  if (navIcon !== null && (typeof navIcon !== 'string' || !isValidSceneNavIcon(navIcon))) {
+    reject(422, 'STRUCTURE_INVALID', at, '分组导航图标必须是受支持的图标名称或 null');
   }
 }
 
@@ -111,6 +119,9 @@ function applyAddGroup(data, body, helpers) {
   if (Object.hasOwn(body.group, 'nav') && body.group.nav !== undefined) {
     validateGroupNav(body.group.nav, `${groupAt}/nav`, reject);
   }
+  if (Object.hasOwn(body.group, 'navIcon') && body.group.navIcon !== undefined) {
+    validateGroupNavIcon(body.group.navIcon, `${groupAt}/navIcon`, reject);
+  }
   if (Object.hasOwn(body.group, 'parent') && body.group.parent !== undefined) {
     validateGroupParent(body.group.parent, body.group.id, body.group.kind, data, `${groupAt}/parent`, helpers);
   }
@@ -142,7 +153,7 @@ function applyAddGroup(data, body, helpers) {
   }
 
   const created = structuredClone(body.group);
-  for (const key of ['title', 'kind', 'radius', 'parent', 'nav']) {
+  for (const key of ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon']) {
     if (created[key] === null) delete created[key];
   }
   data.groups ??= [];
@@ -171,6 +182,7 @@ function applyUpdateGroup(data, body, helpers) {
   if (Object.hasOwn(body.changes, 'kind')) validateGroupKind(body.changes.kind, `${at}/kind`, reject);
   if (Object.hasOwn(body.changes, 'radius')) validateGroupRadius(body.changes.radius, `${at}/radius`, reject);
   if (Object.hasOwn(body.changes, 'nav')) validateGroupNav(body.changes.nav, `${at}/nav`, reject);
+  if (Object.hasOwn(body.changes, 'navIcon')) validateGroupNavIcon(body.changes.navIcon, `${at}/navIcon`, reject);
   const nextKind = Object.hasOwn(body.changes, 'kind') ? body.changes.kind : target.kind;
   const nextParent = Object.hasOwn(body.changes, 'parent') ? body.changes.parent : target.parent;
   if (Object.hasOwn(body.changes, 'parent') || (Object.hasOwn(body.changes, 'kind') && nextParent)) {

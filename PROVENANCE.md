@@ -238,6 +238,7 @@
 - `packages/canvas/src/board/device-selector.jsx`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`
+- `packages/canvas/src/workspace/scene-icon-picker.jsx`
 - `packages/canvas/src/workspace/scene-navigation-model.mjs`
 - `packages/canvas/src/workspace/selection-mode-model.mjs`
 - `packages/canvas/src/workspace/panel-toggles-model.mjs`

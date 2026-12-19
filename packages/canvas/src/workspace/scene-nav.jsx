@@ -1,8 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { sceneNavGlyph } from './scene-nav-icons.mjs';
+import { SceneIconPicker } from './scene-icon-picker';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
 import { Collapse, sortablePosition } from '../ui/motion';
 import { ListRow, SectionHeader } from '../ui';
@@ -27,6 +28,7 @@ export function SceneEntry({
   onEndEdit,
   onSwitch,
   onRenameGroup,
+  onUpdateGroupIcon,
   onDeleteGroup,
   canSort,
   onKeyDown,
@@ -41,8 +43,38 @@ export function SceneEntry({
   const [pendingTitle, setPendingTitle] = useState(null);
   const displayLabel = pendingTitle && pendingTitle.base === label ? pendingTitle.value : label;
   const [draft, setDraft] = useState(displayLabel);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const rowRef = useRef(null);
   const inputRef = useRef(null);
   const finishedRef = useRef(false);
+
+  const setMergedRef = useCallback(node => {
+    rowRef.current = node;
+    setNodeRef(node);
+  }, [setNodeRef]);
+
+  const measureOverflow = useCallback(() => {
+    const textEl = rowRef.current?.querySelector('.ui-list-text');
+    if (!textEl) {
+      setIsTruncated(false);
+      return;
+    }
+    const overflow = textEl.scrollWidth > textEl.clientWidth + 1;
+    setIsTruncated(prev => (prev === overflow ? prev : overflow));
+  }, []);
+
+  useEffect(() => {
+    if (editing) {
+      setIsTruncated(false);
+      return;
+    }
+    measureOverflow();
+    const textEl = rowRef.current?.querySelector('.ui-list-text');
+    if (!textEl || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measureOverflow);
+    observer.observe(textEl);
+    return () => observer.disconnect();
+  }, [displayLabel, editing, measureOverflow]);
 
   useEffect(() => {
     if (pendingTitle && pendingTitle.base !== label) {
@@ -94,7 +126,9 @@ export function SceneEntry({
     }
   }
 
-  const iconNode = <Glyph name={sceneNavGlyph(kind, scene.navIcon, scene)} />;
+  const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
+  const iconNode = <Glyph name={glyphName} />;
+  const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
   const rowContent = editing ? (
     <div
       className="ui-list-row scene-nav-item"
@@ -132,9 +166,11 @@ export function SceneEntry({
       className="scene-nav-item"
       text={displayLabel}
       selected={selected}
-      tooltip={canSort ? displayLabel + ' · Alt+↑ / Alt+↓ 排序' : displayLabel}
-      icon={iconNode}
+      tooltip={isTruncated ? displayLabel : undefined}
+      icon={canEditIcon ? <span className="scene-nav-icon-placeholder" aria-hidden="true" /> : iconNode}
       aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onPointerEnter={measureOverflow}
+      onFocus={measureOverflow}
       onClick={() => onSwitch(scene)}
       onDoubleClick={canManage && onRenameGroup ? event => {
         event.stopPropagation();
@@ -150,7 +186,7 @@ export function SceneEntry({
 
   return (
     <div
-      ref={setNodeRef}
+      ref={setMergedRef}
       className="scene-nav-row"
       data-scene-order-id={scene.id}
       data-scene-dragging={isDragging || undefined}
@@ -164,6 +200,15 @@ export function SceneEntry({
           {rowContent}
         </ContextMenu>
       ) : rowContent}
+      {canEditIcon && (
+        <SceneIconPicker
+          sceneId={scene.id}
+          sceneTitle={displayLabel}
+          currentIcon={glyphName}
+          hasCustomIcon={Boolean(scene.navIcon)}
+          onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }}
+        />
+      )}
     </div>
   );
 }
@@ -178,6 +223,7 @@ function SceneGroup({
   onEndEdit,
   onSwitch,
   onRenameGroup,
+  onUpdateGroupIcon,
   onDeleteGroup,
   onReorder,
   expanded,
@@ -220,6 +266,7 @@ function SceneGroup({
           onEndEdit={onEndEdit}
           onSwitch={onSwitch}
           onRenameGroup={onRenameGroup}
+          onUpdateGroupIcon={onUpdateGroupIcon}
           onDeleteGroup={onDeleteGroup}
           canSort={canSort}
           onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
@@ -246,6 +293,7 @@ export function Scenes({
   current,
   onSwitch,
   onRenameGroup,
+  onUpdateGroupIcon,
   onDeleteGroup,
   order,
   editingId: controlledEditingId,
@@ -266,6 +314,7 @@ export function Scenes({
         onEndEdit={() => setEditingId(null)}
         onSwitch={onSwitch}
         onRenameGroup={onRenameGroup}
+        onUpdateGroupIcon={onUpdateGroupIcon}
         onDeleteGroup={onDeleteGroup}
         onReorder={next => order.reorder(id, next)} />)}
   </nav>;
