@@ -114,11 +114,11 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[1], /aria-label="属性编辑"/);
   assert.match(buttons[1], /aria-keyshortcuts="V"/);
   assert.match(buttons[1], /aria-pressed="false"/);
-  assert.match(buttons[2], /aria-label="文本"/);
-  assert.match(buttons[2], /aria-keyshortcuts="T"/);
+  assert.match(buttons[2], /aria-label="添加标注"/);
+  assert.match(buttons[2], /aria-keyshortcuts="C"/);
   assert.match(buttons[2], /aria-pressed="false"/);
-  assert.match(buttons[3], /aria-label="添加标注"/);
-  assert.match(buttons[3], /aria-keyshortcuts="C"/);
+  assert.match(buttons[3], /aria-label="文本"/);
+  assert.match(buttons[3], /aria-keyshortcuts="T"/);
   assert.match(buttons[3], /aria-pressed="false"/);
   assert.match(markup, /data-glyph="Hand"/);
   assert.match(markup, /data-glyph="MousePointer2"/);
@@ -425,7 +425,7 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
     changeSheetTrigger: sheetBtn,
   }));
   const groups = [...markup.matchAll(/<div role="group" aria-label="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(groups, ['Agent 与修改单', '模式', '视图']);
+  assert.deepEqual(groups, ['Agent 与修改单', '模式', '元素', '视图']);
   assert.match(markup, /data-testid="agent-toolbar-trigger"[\s\S]*data-testid="change-sheet-trigger"/, 'Agent 入口位于修改单入口正上方且归属同一首分组');
   assert.match(markup, /data-testid="change-sheet-trigger"[^>]*data-layout="toolbar"/);
   assert.match(markup, /<span class="change-sheet-trigger-count">3<\/span>/);

@@ -110,6 +110,11 @@ export function CanvasToolbar({
         icon="Hand" onClick={() => onMode('preview')} /></DockSlot>
       <DockSlot><ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
         onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} /></DockSlot>
+      <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
+        selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus"
+        onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>
+    </> },
+    { id: 'create', label: '元素', actions: <>
       <DockSlot><ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
         onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} /></DockSlot>
       {onCreateGroup && <DockSlot><ShortcutTooltip label={mode === 'section' ? '退出绘制分组' : '绘制分组'}
@@ -118,9 +123,6 @@ export function CanvasToolbar({
           aria-keyshortcuts="Shift+S" selected={!spacePanning && mode === 'section'}
           icon="SquareDashed" data-testid="toolbar-create-group" onClick={onCreateGroup} />
       </ShortcutTooltip></DockSlot>}
-      <DockSlot><ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
-        selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus"
-        onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></DockSlot>
     </> },
     { id: 'view', label: '视图', actions: <>
       {onAutoArrange && <DockSlot>
