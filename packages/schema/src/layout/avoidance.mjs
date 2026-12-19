@@ -96,10 +96,11 @@ export function resolveLocalAvoidance(boards, resized, options = {}) {
 
       const wasBelow = peer.oldY >= mover.oldY + mover.oldH;
       const wasRight = peer.oldX >= mover.oldX + mover.oldW;
+      const grewDown = mover.y + mover.h > mover.oldY + mover.oldH;
 
       let nextX = peer.x;
       let nextY = peer.y;
-      if (wasBelow) {
+      if (wasBelow && !(wasRight && !grewDown)) {
         const prevGapY = peer.oldY - (mover.oldY + mover.oldH + headingHeight);
         const gapY = targetGap(prevGapY, clearance, maxRowGap);
         nextY = Math.max(peer.y, align(mover.y + mover.h + headingHeight + gapY));
@@ -172,6 +173,11 @@ export function computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout, devi
 
   for (const [containerKey, resized] of resizedByContainer.entries()) {
     const groupBoards = beforeContainers.get(containerKey) ?? [];
+    const hasExplicitPosition = groupBoards.some(item => (
+      Object.hasOwn(nodes, item.id) && nodes[item.id] && Number.isFinite(nodes[item.id].x) && Number.isFinite(nodes[item.id].y)
+    ));
+    // 容器内全部画板均为自动流式排布时，afterModel 会按最新尺寸重排，避免把自动排布画板钉死到 layout.json。
+    if (!hasExplicitPosition) continue;
     const result = resolveLocalAvoidance(groupBoards, resized, options);
     for (const id of result.movedIds) {
       const board = beforeModel.boards.get(id);
