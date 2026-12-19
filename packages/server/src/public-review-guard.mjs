@@ -68,6 +68,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'login', rateKey: 'auth' }
       : { allowed: false, status: 405, allow: 'POST' };
   }
+  if (subpath === '/api/auth/logout') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'logout', rateKey: 'auth' }
+      : { allowed: false, status: 405, allow: 'POST' };
+  }
   if (subpath.startsWith('/assets/')) {
     return method === 'GET' || method === 'HEAD'
       ? { allowed: true, auth: 'view' }

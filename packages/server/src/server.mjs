@@ -497,7 +497,7 @@ export async function start(options = {}) {
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close();
+        events.close(); identityStore?.close?.();
         await snapshots.close();
       },
     };
@@ -614,7 +614,7 @@ export async function start(options = {}) {
       const auth = await enforcePublicProjectAccess({
         request, response, slug: meta.slug, title: meta.title, subpath, rawSearch, projectConfig: cloudConfig.projects.get(meta.slug) ?? null,
         globalSecret: cloudConfig.sessionSecret, cookieDomain: network.baseDomain, syncToken: cloudConfig.syncToken,
-        origin, secure: network.publicProtocol === 'https', rateLimiter, send, json,
+        origin, secure: network.publicProtocol === 'https', rateLimiter, send, json, onLogout: key => runtimes.get(meta.slug)?.identityStore?.evictVisitor?.(key),
       });
       if (auth.handled) return;
       if (auth.unauthenticatedShell) return await serveHtml(response, { pageToken: null, sources: "'none'" });

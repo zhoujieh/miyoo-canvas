@@ -5,9 +5,14 @@ import { extractClientIp } from './rate-limit.mjs';
 
 export const SESSION_COOKIE_NAME = 'miyoo_review_session';
 export const REVIEWER_COOKIE_NAME = 'miyoo_reviewer_id';
-const INTERNAL_COOKIE_PREFIXES = [SESSION_COOKIE_NAME, REVIEWER_COOKIE_NAME];
+const INTERNAL_MIYOO_COOKIE_RE = /^(?:__(?:host|secure)-)?miyoo_/i;
 const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_VERSION = 2;
+const SESSION_ID_RE = /^[a-f0-9]{32}$/;
 const ANON_SECRET_RE = /^[a-f0-9]{32}$/;
+const MAX_REVOKED_SESSIONS = 4096;
+
+const revokedVisitorSessions = new Map();
 
 export function sessionCookieNameFor(slug) {
   return slug ? `${SESSION_COOKIE_NAME}_${slug}` : SESSION_COOKIE_NAME;
@@ -19,8 +24,7 @@ export function reviewerCookieNameFor(slug) {
 
 export function isInternalMiyooCookieName(name) {
   if (typeof name !== 'string' || !name) return false;
-  const lower = name.trim().toLowerCase();
-  return INTERNAL_COOKIE_PREFIXES.some(prefix => lower === prefix || lower.startsWith(`${prefix}_`));
+  return INTERNAL_MIYOO_COOKIE_RE.test(name.trim());
 }
 
 /**
@@ -85,6 +89,51 @@ function deriveViewerAuthorId(key, slug, anonSecret) {
   return `anon-${digest}`;
 }
 
+/**
+ * 服务端派生按访客隔离的 Cookie Jar 桶键（24 位 hex），严禁使用公开可见的 x-reviewer-id。
+ */
+export function deriveVisitorKey(signingKey, slug, tokenFp, sid) {
+  if (
+    !signingKey
+    || typeof slug !== 'string' || !slug
+    || typeof tokenFp !== 'string' || !tokenFp
+    || typeof sid !== 'string' || !sid
+  ) {
+    return null;
+  }
+  return createHmac('sha256', signingKey)
+    .update(`jar:${slug}:${tokenFp}:${sid}`, 'utf8')
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function revokeVisitorSession(visitorKey, exp, now = Date.now()) {
+  if (typeof visitorKey !== 'string' || !visitorKey) return;
+  const deadline = typeof exp === 'number' && Number.isFinite(exp) ? exp : now + DEFAULT_SESSION_TTL_MS;
+  if (deadline <= now) return;
+  if (revokedVisitorSessions.size >= MAX_REVOKED_SESSIONS) {
+    for (const [k, v] of revokedVisitorSessions) {
+      if (v <= now) revokedVisitorSessions.delete(k);
+    }
+    while (revokedVisitorSessions.size >= MAX_REVOKED_SESSIONS) {
+      revokedVisitorSessions.delete(revokedVisitorSessions.keys().next().value);
+    }
+  }
+  revokedVisitorSessions.delete(visitorKey);
+  revokedVisitorSessions.set(visitorKey, deadline);
+}
+
+function isVisitorSessionRevoked(visitorKey, now = Date.now()) {
+  if (!visitorKey) return false;
+  const exp = revokedVisitorSessions.get(visitorKey);
+  if (exp === undefined) return false;
+  if (exp <= now) {
+    revokedVisitorSessions.delete(visitorKey);
+    return false;
+  }
+  return true;
+}
+
 function signPayload(key, payload) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = createHmac('sha256', key).update(body, 'utf8').digest('base64url');
@@ -117,17 +166,25 @@ export function matchProjectToken(projectConfig, candidate) {
   return null;
 }
 
-function parseCookies(header) {
-  const map = new Map();
-  if (typeof header !== 'string' || !header) return map;
-  for (const part of header.split(';')) {
+/**
+ * 解析请求 Cookie 头中所有与 targetName 精确匹配的候选值（按出现顺序返回数组）。
+ * 用于逐一验签防同名 Cookie Tossing（如代理子域恶意 JS 前置脏 Cookie 覆盖主站 HttpOnly 会话）。
+ */
+export function parseCookieCandidates(header, targetName) {
+  const candidates = [];
+  const rawHeader = Array.isArray(header) ? header.join('; ') : header;
+  if (typeof rawHeader !== 'string' || !rawHeader || typeof targetName !== 'string' || !targetName) {
+    return candidates;
+  }
+  for (const part of rawHeader.split(';')) {
     const eq = part.indexOf('=');
     if (eq <= 0) continue;
     const name = part.slice(0, eq).trim();
+    if (name !== targetName) continue;
     const val = part.slice(eq + 1).trim();
-    if (name && !map.has(name)) map.set(name, val);
+    if (val) candidates.push(val);
   }
-  return map;
+  return candidates;
 }
 
 function buildCookieHeader(name, value, { cookieDomain = null, secure, ttlMs }) {
@@ -145,9 +202,35 @@ function buildCookieHeader(name, value, { cookieDomain = null, secure, ttlMs }) 
   ].join('; ');
 }
 
+function buildClearCookieHeader(name, { cookieDomain = null, secure = false }) {
+  const domainAttr = typeof cookieDomain === 'string' && cookieDomain.includes('.')
+    ? [`Domain=.${cookieDomain.replace(/^\.+/, '')}`]
+    : [];
+  return [
+    `${name}=`,
+    'Path=/',
+    ...domainAttr,
+    'HttpOnly',
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ].join('; ');
+}
+
 /**
- * 签发项目级签名会话 Cookie（及 commenter 角色下的匿名归属签名 Cookie）。
- * 作用域限定在画布基域及单层代理子域（Domain=.<baseDomain>），绝不设为父根域污染主门户。
+ * 构造主动登出的清除 Cookie 头（Max-Age=0 同时清除会话与匿名归属 Cookie）。
+ */
+export function buildLogoutCookieHeaders({ slug, cookieDomain = null, secure = false }) {
+  return [
+    buildClearCookieHeader(sessionCookieNameFor(slug), { cookieDomain, secure }),
+    buildClearCookieHeader(reviewerCookieNameFor(slug), { cookieDomain, secure }),
+  ];
+}
+
+/**
+ * 签发项目级 v2 签名会话 Cookie（含 128-bit 随机 sid 与 visitorKey，以及 commenter 匿名归属签名 Cookie）。
+ * 作用域限定在画布基域及单层代理子域（Domain=.<baseDomain>），重登/切角色自动轮换新 sid 防会话固定。
  */
 export function issueSessionCookie({
   slug,
@@ -162,14 +245,17 @@ export function issueSessionCookie({
 }) {
   const key = signingKeyFor(slug, projectConfig, globalSecret);
   const exp = Date.now() + ttlMs;
+  const sid = randomBytes(16).toString('hex');
+  const fp = tokenFingerprint(matchedToken);
   const anonSecret = role === 'commenter'
     ? (existingAnonSecret && ANON_SECRET_RE.test(existingAnonSecret) ? existingAnonSecret : randomBytes(16).toString('hex'))
     : null;
   const sessionValue = signPayload(key, {
-    v: 1,
+    v: SESSION_VERSION,
     s: slug,
     r: role,
-    f: tokenFingerprint(matchedToken),
+    f: fp,
+    j: sid,
     exp,
   });
   const sessionCookie = buildCookieHeader(sessionCookieNameFor(slug), sessionValue, { cookieDomain, secure, ttlMs });
@@ -180,53 +266,90 @@ export function issueSessionCookie({
     cookieHeaders.push(buildCookieHeader(reviewerCookieNameFor(slug), reviewerValue, { cookieDomain, secure, ttlMs }));
     viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
   }
+  const visitorKey = deriveVisitorKey(key, slug, fp, sid);
   return {
     cookieHeader: sessionCookie,
     cookieHeaders,
-    session: { slug, role, viewerAuthorId, anonSecret },
+    session: { slug, role, sid, visitorKey, exp, viewerAuthorId, anonSecret },
   };
 }
 
 function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
-  const raw = parseCookies(request?.headers?.cookie).get(reviewerCookieNameFor(slug));
-  if (!raw) return null;
+  const candidates = parseCookieCandidates(request?.headers?.cookie, reviewerCookieNameFor(slug));
+  if (!candidates.length) return null;
   const key = signingKeyFor(slug, projectConfig, globalSecret);
-  const payload = verifySignedPayload(key, raw);
-  if (!payload || payload.v !== 1 || payload.s !== slug) return null;
-  if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
-  return typeof payload.a === 'string' && ANON_SECRET_RE.test(payload.a) ? payload.a : null;
+  const now = Date.now();
+  for (const raw of candidates) {
+    const payload = verifySignedPayload(key, raw);
+    if (!payload || payload.v !== 1 || payload.s !== slug) continue;
+    if (typeof payload.exp !== 'number' || payload.exp <= now) continue;
+    if (typeof payload.a === 'string' && ANON_SECRET_RE.test(payload.a)) {
+      return payload.a;
+    }
+  }
+  return null;
 }
 
 /**
- * 校验项目级签名会话 Cookie（及 commenter 的匿名归属签名 Cookie）；口令轮换、过期、篡改或跨项目重放均立即失效。
+ * 校验项目级 v2 签名会话 Cookie（及 commenter 的匿名归属签名 Cookie）。
+ * 对同名 Cookie 全候选逐一验签并采信首个合法未过期且未登出的票据，免疫跨子域 Cookie Tossing；
+ * 拒认无 j 的 v1 旧票据，口令轮换、过期、篡改或跨项目重放均立即失效。
  */
 export function verifySessionCookie(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
-  const cookies = parseCookies(request?.headers?.cookie);
-  const raw = cookies.get(sessionCookieNameFor(slug));
-  if (!raw) return null;
+  const cookieHeader = request?.headers?.cookie;
+  const sessionCandidates = parseCookieCandidates(cookieHeader, sessionCookieNameFor(slug));
+  if (!sessionCandidates.length) return null;
   const key = signingKeyFor(slug, projectConfig, globalSecret);
-  const payload = verifySignedPayload(key, raw);
-  if (!payload || payload.v !== 1 || payload.s !== slug) return null;
-  if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
-  if (payload.r !== 'viewer' && payload.r !== 'commenter') return null;
+  const now = Date.now();
+  let cachedAnonSecret;
+  const resolveAnonSecret = () => {
+    if (cachedAnonSecret !== undefined) return cachedAnonSecret;
+    cachedAnonSecret = null;
+    for (const rawReviewer of parseCookieCandidates(cookieHeader, reviewerCookieNameFor(slug))) {
+      const reviewerPayload = verifySignedPayload(key, rawReviewer);
+      if (!reviewerPayload || reviewerPayload.v !== 1 || reviewerPayload.s !== slug) continue;
+      if (typeof reviewerPayload.exp !== 'number' || reviewerPayload.exp <= now) continue;
+      if (typeof reviewerPayload.a === 'string' && ANON_SECRET_RE.test(reviewerPayload.a)) {
+        cachedAnonSecret = reviewerPayload.a;
+        break;
+      }
+    }
+    return cachedAnonSecret;
+  };
 
-  const expectedToken = payload.r === 'commenter' ? projectConfig.reviewToken : projectConfig.viewToken;
-  if (!expectedToken || payload.f !== tokenFingerprint(expectedToken)) return null;
+  for (const raw of sessionCandidates) {
+    const payload = verifySignedPayload(key, raw);
+    if (!payload || payload.v !== SESSION_VERSION || payload.s !== slug) continue;
+    if (typeof payload.exp !== 'number' || payload.exp <= now) continue;
+    if (payload.r !== 'viewer' && payload.r !== 'commenter') continue;
+    if (typeof payload.j !== 'string' || !SESSION_ID_RE.test(payload.j)) continue;
 
-  let viewerAuthorId = null;
-  let anonSecret = null;
-  if (payload.r === 'commenter') {
-    const rawReviewer = cookies.get(reviewerCookieNameFor(slug));
-    const reviewerPayload = verifySignedPayload(key, rawReviewer);
-    if (!reviewerPayload || reviewerPayload.v !== 1 || reviewerPayload.s !== slug) return null;
-    if (typeof reviewerPayload.exp !== 'number' || reviewerPayload.exp <= Date.now()) return null;
-    if (typeof reviewerPayload.a !== 'string' || !ANON_SECRET_RE.test(reviewerPayload.a)) return null;
-    anonSecret = reviewerPayload.a;
-    viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
+    const expectedToken = payload.r === 'commenter' ? projectConfig.reviewToken : projectConfig.viewToken;
+    if (!expectedToken || payload.f !== tokenFingerprint(expectedToken)) continue;
+
+    const visitorKey = deriveVisitorKey(key, slug, payload.f, payload.j);
+    if (!visitorKey || isVisitorSessionRevoked(visitorKey, now)) continue;
+
+    let viewerAuthorId = null;
+    let anonSecret = null;
+    if (payload.r === 'commenter') {
+      anonSecret = resolveAnonSecret();
+      if (!anonSecret) continue;
+      viewerAuthorId = deriveViewerAuthorId(key, slug, anonSecret);
+    }
+    return {
+      slug,
+      role: payload.r,
+      sid: payload.j,
+      visitorKey,
+      exp: payload.exp,
+      viewerAuthorId,
+      anonSecret,
+    };
   }
-  return { slug, role: payload.r, viewerAuthorId, anonSecret };
+  return null;
 }
 
 /**
@@ -389,6 +512,7 @@ export async function handlePublicAuthRequest({
   routeDecision,
   rateLimiter,
   trustProxy = true,
+  onLogout = null,
   send,
   json,
 }) {
@@ -481,6 +605,30 @@ export async function handlePublicAuthRequest({
       capabilities: capabilitiesFor({ isPublicReview: true, role: issued.session.role }),
       viewerAuthorId: issued.session.viewerAuthorId,
     }, { 'Set-Cookie': issued.cookieHeaders });
+    return { handled: true };
+  }
+
+  if (routeDecision.auth === 'logout') {
+    const rate = rateLimiter.check('auth', clientIp);
+    if (!rate.allowed) {
+      json(response, 429, { ok: false, code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' }, {
+        'Retry-After': String(rate.retryAfterSec),
+      });
+      return { handled: true };
+    }
+    const fetchSite = request.headers['sec-fetch-site'];
+    if (request.headers.origin !== origin || (fetchSite !== undefined && fetchSite !== 'same-origin')) {
+      json(response, 403, { ok: false, code: 'ORIGIN_FORBIDDEN', message: '禁止跨站执行登出操作' });
+      return { handled: true };
+    }
+    const session = verifySessionCookie(request, { slug, projectConfig, globalSecret });
+    if (session?.visitorKey) {
+      revokeVisitorSession(session.visitorKey, session.exp);
+      await onLogout?.(session.visitorKey, session);
+    }
+    json(response, 200, { ok: true }, {
+      'Set-Cookie': buildLogoutCookieHeaders({ slug, cookieDomain, secure }),
+    });
     return { handled: true };
   }
 
