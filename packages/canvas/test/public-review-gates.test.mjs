@@ -132,3 +132,36 @@ test('PublicReviewerEntryDialog 预填产品化昵称与头像且提供「进入
   assert.match(html, /data-testid="review-author-popover"/);
   assert.doesNotMatch(html, /placeholder="我"/);
 });
+
+test('submitPublicAuthGate 仅在口令验证成功时触发 onAuthenticated 刷新回调', async () => {
+  const { submitPublicAuthGate, defaultReloadPage } = await loadBundledModule('src/workspace/public-review-gates.jsx');
+
+  let reloaded = 0;
+  const failResult = await submitPublicAuthGate({
+    token: 'wrong-token',
+    onSubmit: async () => ({ ok: false, message: '口令无效' }),
+    onAuthenticated: () => { reloaded += 1; },
+  });
+  assert.deepEqual(failResult, { ok: false, message: '口令无效' });
+  assert.equal(reloaded, 0, '验证失败时不得触发整页刷新');
+
+  const okResult = await submitPublicAuthGate({
+    token: 'valid-token',
+    onSubmit: async () => ({ ok: true }),
+    onAuthenticated: () => { reloaded += 1; },
+  });
+  assert.deepEqual(okResult, { ok: true });
+  assert.equal(reloaded, 1, '验证成功后必须触发整页刷新以获取 miyoo-page-token 与完整 frame-src CSP');
+
+  // defaultReloadPage 在存在 window.location.reload 时调用之
+  const prevWindow = globalThis.window;
+  let winReloads = 0;
+  globalThis.window = { location: { reload: () => { winReloads += 1; } } };
+  try {
+    defaultReloadPage();
+    assert.equal(winReloads, 1);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});

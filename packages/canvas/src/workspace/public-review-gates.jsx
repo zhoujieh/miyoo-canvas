@@ -15,10 +15,31 @@ export function shouldShowReviewerEntry({ serverMode, canWriteAnnotation, confir
 }
 
 /**
+ * 默认整页刷新回调：口令登录种下 HttpOnly Cookie 后，重新拉取 HTML 壳以获取 miyoo-page-token 与完整 frame-src CSP。
+ */
+export function defaultReloadPage() {
+  if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+    window.location.reload();
+  }
+}
+
+/**
+ * 提交公网口令，仅在返回 `{ ok: true }` 后触发整页刷新回调。
+ */
+export async function submitPublicAuthGate({ token, onSubmit, onAuthenticated = defaultReloadPage }) {
+  const result = await onSubmit?.(token);
+  if (result?.ok) {
+    onAuthenticated?.();
+  }
+  return result;
+}
+
+/**
  * 极简公网口令输入页（严格复用 ui/controls 与 miyoo-design PanelShell 原语，零手写野样式）。
  */
 export function PublicAuthGate({
   onSubmit,
+  onAuthenticated = defaultReloadPage,
   error = '',
   pending = false,
   title = '输入访问口令',
@@ -37,7 +58,7 @@ export function PublicAuthGate({
     }
     if (pending) return;
     setLocalError('');
-    await onSubmit?.(trimmed);
+    await submitPublicAuthGate({ token: trimmed, onSubmit, onAuthenticated });
   }
 
   return (

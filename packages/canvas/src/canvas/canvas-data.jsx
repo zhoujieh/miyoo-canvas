@@ -504,10 +504,8 @@ export function useCanvasData() {
         setAuthError(message);
         return { ok: false, message };
       }
-      setAuthRequired(false);
       setAuthError('');
       failed.current = false;
-      await refresh();
       return { ok: true };
     } catch {
       const message = '无法连接评审服务，请稍后重试';
@@ -516,7 +514,7 @@ export function useCanvasData() {
     } finally {
       setAuthPending(false);
     }
-  }, [refresh]);
+  }, []);
 
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
