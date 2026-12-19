@@ -94,7 +94,11 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
  * 为代理请求组装身份隔离会话、Set-Cookie 回写回调、模拟方案与脱敏流量采集器。
  */
 export function buildScenarioProxyContext({ resolved, routing, identityStore, traffic }) {
+  const boardId = resolved?.board?.id ?? null;
   const identityId = resolved?.identityId ?? null;
+  if (boardId) {
+    identityStore?.observeBoardIdentity?.(boardId, identityId, routing?.profileIdentities);
+  }
   const identitySession = identityId
     ? identityStore?.prepareUpstream(identityId, routing?.profileIdentities) ?? null
     : null;
@@ -103,17 +107,54 @@ export function buildScenarioProxyContext({ resolved, routing, identityStore, tr
     recordSetCookies: identityId
       ? setCookies => identityStore?.recordSetCookies(identityId, setCookies, routing?.profileIdentities)
       : null,
+    applyStorageIsolation: boardId && identityStore?.consumeBoardStorageReset
+      ? headers => applyBoardStorageIsolationHeaders(headers, identityStore.consumeBoardStorageReset(boardId))
+      : null,
     mockProfile: resolved?.mockId ? (routing?.mocks?.get(resolved.mockId) ?? null) : null,
     traffic,
   };
 }
 
 /**
+ * 同画板切换身份后的首份 HTML 响应注入子域存储清理头与旧 Host-only Cookie 过期指令，
+ * 仅作用于当前 `b--` 画板子域，不触及父域共享 Cookie。
+ */
+export function applyBoardStorageIsolationHeaders(headers, resetPlan) {
+  if (!resetPlan || !headers || typeof headers !== 'object') return headers;
+  if (resetPlan.clearStorage) {
+    headers['clear-site-data'] = '"storage"';
+  }
+  const expireNames = Array.isArray(resetPlan.expireCookieNames) ? resetPlan.expireCookieNames : [];
+  if (expireNames.length) {
+    const existing = headers['set-cookie']
+      ? (Array.isArray(headers['set-cookie']) ? [...headers['set-cookie']] : [headers['set-cookie']])
+      : [];
+    const freshlySet = new Set(
+      existing
+        .map(raw => String(raw).split(';', 1)[0]?.split('=', 1)[0]?.trim())
+        .filter(Boolean),
+    );
+    for (const name of expireNames) {
+      if (!name || freshlySet.has(name)) continue;
+      existing.push(`${name}=; Path=/; Max-Age=0`);
+    }
+    if (existing.length) headers['set-cookie'] = existing;
+  }
+  return headers;
+}
+
+/**
  * 向上游请求头注入隔离后的场景身份 Cookie 与认证头；
- * 只要画板绑定了 identityId，就绝不透传浏览器自带 Cookie（防止父域共享 Cookie 串号）。
+ * 只要画板绑定了 identityId，就剥离浏览器自带 Cookie、Authorization 及其他身份已声明的认证头，
+ * 防止父域共享 Cookie 或旧身份 Authorization 残留串号。
  */
 export function applyIdentityToUpstreamHeaders(headers, identitySession) {
   if (!identitySession) return headers;
+  delete headers.authorization;
+  delete headers['proxy-authorization'];
+  for (const name of identitySession.managedHeaderNames ?? []) {
+    delete headers[name];
+  }
   if (identitySession.cookieHeader) {
     headers.cookie = identitySession.cookieHeader;
   } else {
@@ -123,6 +164,52 @@ export function applyIdentityToUpstreamHeaders(headers, identitySession) {
     headers[name] = value;
   }
   return headers;
+}
+
+const MAX_SHORT_CIRCUIT_DRAIN_BYTES = 256 * 1024;
+const SHORT_CIRCUIT_DRAIN_TIMEOUT_MS = 1000;
+
+/**
+ * POST/PUT/PATCH 等带请求体的请求被模拟规则短路时，安全排空已暂停的请求流；
+ * 若请求体超限或超时未完成，则标记关闭连接，防止 HTTP/1.1 Keep-Alive 复用时发生帧错位。
+ */
+function drainRequestForShortCircuit(request, { maxBytes = MAX_SHORT_CIRCUIT_DRAIN_BYTES, timeoutMs = SHORT_CIRCUIT_DRAIN_TIMEOUT_MS } = {}) {
+  if (!request || request.complete || request.readableEnded || request.destroyed) {
+    return Promise.resolve({ closeConnection: false });
+  }
+  return new Promise(resolve => {
+    let settled = false;
+    let total = 0;
+    const finish = closeConnection => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      request.off('data', onData);
+      request.off('end', onEnd);
+      request.off('error', onClose);
+      request.off('close', onClose);
+      resolve({ closeConnection });
+    };
+    const onData = chunk => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        request.pause();
+        finish(true);
+      }
+    };
+    const onEnd = () => finish(false);
+    const onClose = () => finish(!request.complete);
+    const timer = setTimeout(() => {
+      request.pause();
+      finish(true);
+    }, timeoutMs);
+    timer.unref?.();
+    request.on('data', onData);
+    request.once('end', onEnd);
+    request.once('error', onClose);
+    request.once('close', onClose);
+    request.resume();
+  });
 }
 
 function clampDelay(ms) {
@@ -157,11 +244,15 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
   const mockTag = `${mockProfile.id}/${rule.id}`;
 
   if (rule.mode === 'replace') {
-    const alive = await waitDelay(rule.delayMs, response);
+    const [alive, drain] = await Promise.all([
+      waitDelay(rule.delayMs, response),
+      drainRequestForShortCircuit(request),
+    ]);
     if (!alive) return { matched: true, handled: true, rule };
     const status = rule.status ?? 200;
     const { headers, payload } = serializeMockBody(rule.body, rule.headers);
     headers['x-miyoo-mock'] = mockTag;
+    if (drain.closeConnection) headers.connection = 'close';
     response.writeHead(status, headers);
     response.end(request.method === 'HEAD' ? undefined : payload);
     return { matched: true, handled: true, rule };
@@ -169,23 +260,34 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
 
   if (rule.mode === 'fault') {
     const fault = rule.fault ?? 'http-error';
-    const alive = await waitDelay(rule.delayMs, response);
-    if (!alive) return { matched: true, handled: true, rule };
     if (fault === 'disconnect') {
+      const alive = await waitDelay(rule.delayMs, response);
+      if (!alive) return { matched: true, handled: true, rule };
       if (!response.destroyed) response.destroy();
       if (request.socket && !request.socket.destroyed) request.socket.destroy();
       return { matched: true, handled: true, rule };
     }
     if (fault === 'http-error') {
+      const [alive, drain] = await Promise.all([
+        waitDelay(rule.delayMs, response),
+        drainRequestForShortCircuit(request),
+      ]);
+      if (!alive) return { matched: true, handled: true, rule };
       const status = rule.status ?? 500;
       const body = rule.body !== undefined ? rule.body : { error: 'MOCK_HTTP_ERROR', status };
       const { headers, payload } = serializeMockBody(body, rule.headers);
       headers['x-miyoo-mock'] = mockTag;
+      if (drain.closeConnection) headers.connection = 'close';
       response.writeHead(status, headers);
       response.end(request.method === 'HEAD' ? undefined : payload);
       return { matched: true, handled: true, rule };
     }
     if (fault === 'business-error') {
+      const [alive, drain] = await Promise.all([
+        waitDelay(rule.delayMs, response),
+        drainRequestForShortCircuit(request),
+      ]);
+      if (!alive) return { matched: true, handled: true, rule };
       const status = rule.status ?? 200;
       const body = rule.body !== undefined
         ? rule.body
@@ -196,11 +298,14 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
           };
       const { headers, payload } = serializeMockBody(body, rule.headers);
       headers['x-miyoo-mock'] = mockTag;
+      if (drain.closeConnection) headers.connection = 'close';
       response.writeHead(status, headers);
       response.end(request.method === 'HEAD' ? undefined : payload);
       return { matched: true, handled: true, rule };
     }
     // fault === 'delay'：已等待 delayMs，继续透明转发给真实上游。
+    const alive = await waitDelay(rule.delayMs, response);
+    if (!alive) return { matched: true, handled: true, rule };
     return { matched: true, handled: false, rule, mockTag };
   }
 

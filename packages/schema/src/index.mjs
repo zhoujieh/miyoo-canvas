@@ -1,4 +1,14 @@
-export { applyOverrides, effectiveEnum, SCHEMA_VERSION, validate, validateDocument } from './validate.mjs';
+export {
+  applyOverrides,
+  effectiveEnum,
+  findRepoCredentials,
+  hasRepoCredentialValue,
+  isBasicAuthBase64,
+  isRepoCredentialKey,
+  SCHEMA_VERSION,
+  validate,
+  validateDocument,
+} from './validate.mjs';
 export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
 export {
   BOARD_SUBDOMAIN_PREFIX,

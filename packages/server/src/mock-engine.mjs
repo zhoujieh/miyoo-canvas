@@ -1,12 +1,13 @@
-import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SCHEMA_VERSION } from '@miyoo/schema';
+import { findRepoCredentials, hasRepoCredentialValue, SCHEMA_VERSION } from '@miyoo/schema';
 import { assertSafeExistingTarget, within } from './project-location.mjs';
 import { hasForbiddenMockHeaders, sanitizeRecordedResponse } from './mock-sanitizer.mjs';
 
 export const MOCK_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 export const MAX_MOCK_DELAY_MS = 60_000;
+const MAX_MOCK_PATH_LENGTH = 512;
 const VALID_MODES = new Set(['replace', 'patch', 'fault']);
 const VALID_FAULTS = new Set(['delay', 'disconnect', 'http-error', 'business-error']);
 const VALID_PATH_MATCHES = new Set(['exact', 'prefix', 'glob']);
@@ -23,94 +24,123 @@ function plainObject(value) {
 }
 
 /**
- * 校验单份模拟方案内容（schema、规则模式、路径与敏感头红线）。
+ * 校验单份模拟方案内容（schema、规则模式、路径与敏感头/响应体凭据红线），返回结构化诊断列表。
  */
-export function validateMockProfile(doc, expectedId = null) {
-  const errors = [];
+export function validateMockProfileIssues(doc, expectedId = null) {
+  const issues = [];
+  const push = (code, at, message) => issues.push({ code, path: at, message });
   if (!plainObject(doc)) {
-    return ['模拟方案必须是 JSON 对象'];
+    return [{ code: 'MOCK_INVALID', path: '', message: '模拟方案必须是 JSON 对象' }];
   }
   if (doc.schema !== SCHEMA_VERSION) {
-    errors.push(`schema 必须为 ${SCHEMA_VERSION}`);
+    push('MOCK_INVALID', '/schema', `schema 必须为 ${SCHEMA_VERSION}`);
   }
   if (!isValidMockId(doc.id)) {
-    errors.push('模拟方案 id 格式无效');
+    push('MOCK_INVALID', '/id', '模拟方案 id 格式无效');
   } else if (expectedId && doc.id !== expectedId) {
-    errors.push(`模拟方案 id (${doc.id}) 与文件名 (${expectedId}) 不一致`);
+    push('MOCK_INVALID', '/id', `模拟方案 id (${doc.id}) 与文件名 (${expectedId}) 不一致`);
   }
   if (doc.name !== undefined && (typeof doc.name !== 'string' || !doc.name.trim() || doc.name.length > 80)) {
-    errors.push('模拟方案 name 必须为 1..80 字符的非空字符串');
+    push('MOCK_INVALID', '/name', '模拟方案 name 必须为 1..80 字符的非空字符串');
+  } else if (typeof doc.name === 'string' && hasRepoCredentialValue(doc.name)) {
+    push('CREDENTIAL_IN_REPO', '/name', '模拟方案名称严禁包含登录凭据');
   }
   if (doc.description !== undefined && (typeof doc.description !== 'string' || doc.description.length > 300)) {
-    errors.push('模拟方案 description 必须为不超过 300 字符的字符串');
+    push('MOCK_INVALID', '/description', '模拟方案 description 必须为不超过 300 字符的字符串');
+  } else if (typeof doc.description === 'string' && hasRepoCredentialValue(doc.description)) {
+    push('CREDENTIAL_IN_REPO', '/description', '模拟方案说明严禁包含登录凭据');
   }
   if (!Array.isArray(doc.rules)) {
-    errors.push('模拟方案 rules 必须是数组');
-    return errors;
+    push('MOCK_INVALID', '/rules', '模拟方案 rules 必须是数组');
+    return issues;
   }
   if (doc.rules.length > 100) {
-    errors.push('单个模拟方案最多包含 100 条规则');
+    push('MOCK_INVALID', '/rules', '单个模拟方案最多包含 100 条规则');
   }
   for (let i = 0; i < doc.rules.length; i++) {
     const rule = doc.rules[i];
     const at = `rules[${i}]`;
+    const ptr = `/rules/${i}`;
     if (!plainObject(rule)) {
-      errors.push(`${at} 必须是对象`);
+      push('MOCK_INVALID', ptr, `${at} 必须是对象`);
       continue;
     }
     if (!plainObject(rule.match) || typeof rule.match.path !== 'string' || !rule.match.path.startsWith('/')) {
-      errors.push(`${at}.match.path 必须是以 / 开头的字符串`);
+      push('MOCK_INVALID', `${ptr}/match/path`, `${at}.match.path 必须是以 / 开头的字符串`);
+    } else if (rule.match.path.length > MAX_MOCK_PATH_LENGTH) {
+      push('MOCK_INVALID', `${ptr}/match/path`, `${at}.match.path 长度不得超过 ${MAX_MOCK_PATH_LENGTH}`);
     }
     if (rule.match?.pathMatch !== undefined && !VALID_PATH_MATCHES.has(rule.match.pathMatch)) {
-      errors.push(`${at}.match.pathMatch 必须是 exact、prefix 或 glob`);
+      push('MOCK_INVALID', `${ptr}/match/pathMatch`, `${at}.match.pathMatch 必须是 exact、prefix 或 glob`);
     }
     if (rule.match?.method !== undefined) {
       const methods = Array.isArray(rule.match.method) ? rule.match.method : [rule.match.method];
       if (!methods.length || methods.some(m => typeof m !== 'string' || !/^(\*|[A-Za-z][A-Za-z0-9-]*)$/.test(m))) {
-        errors.push(`${at}.match.method 格式无效`);
+        push('MOCK_INVALID', `${ptr}/match/method`, `${at}.match.method 格式无效`);
       }
     }
     if (rule.match?.query !== undefined && !plainObject(rule.match.query)) {
-      errors.push(`${at}.match.query 必须是对象`);
+      push('MOCK_INVALID', `${ptr}/match/query`, `${at}.match.query 必须是对象`);
     }
     if (!VALID_MODES.has(rule.mode)) {
-      errors.push(`${at}.mode 必须是 replace、patch 或 fault`);
+      push('MOCK_INVALID', `${ptr}/mode`, `${at}.mode 必须是 replace、patch 或 fault`);
     }
     if (rule.mode === 'fault') {
       const fault = rule.fault ?? 'http-error';
       if (!VALID_FAULTS.has(fault)) {
-        errors.push(`${at}.fault 必须是 delay、disconnect、http-error 或 business-error`);
+        push('MOCK_INVALID', `${ptr}/fault`, `${at}.fault 必须是 delay、disconnect、http-error 或 business-error`);
       }
     }
     if (rule.delayMs !== undefined && (!Number.isFinite(rule.delayMs) || rule.delayMs < 0 || rule.delayMs > MAX_MOCK_DELAY_MS)) {
-      errors.push(`${at}.delayMs 必须在 0..${MAX_MOCK_DELAY_MS} 之间`);
+      push('MOCK_INVALID', `${ptr}/delayMs`, `${at}.delayMs 必须在 0..${MAX_MOCK_DELAY_MS} 之间`);
     }
     if (rule.status !== undefined && (!Number.isInteger(rule.status) || rule.status < 100 || rule.status > 599)) {
-      errors.push(`${at}.status 必须是 100..599 的整数`);
+      push('MOCK_INVALID', `${ptr}/status`, `${at}.status 必须是 100..599 的整数`);
     }
     if (rule.headers !== undefined) {
       if (!plainObject(rule.headers)) {
-        errors.push(`${at}.headers 必须是对象`);
+        push('MOCK_INVALID', `${ptr}/headers`, `${at}.headers 必须是对象`);
       } else {
         const forbidden = hasForbiddenMockHeaders(rule.headers);
         if (forbidden.length) {
-          errors.push(`${at}.headers 严禁包含敏感凭证响应头：${forbidden.join(', ')}`);
+          push('CREDENTIAL_IN_REPO', `${ptr}/headers`, `${at}.headers 严禁包含敏感凭证响应头：${forbidden.join(', ')}`);
         }
         for (const [hName, hVal] of Object.entries(rule.headers)) {
-          if (!HTTP_HEADER_NAME_PATTERN.test(hName) || UNSAFE_HEADER_CHARS.test(String(hVal ?? ''))) {
-            errors.push(`${at}.headers.${hName} 名称或取值非法`);
+          const valStr = String(hVal ?? '');
+          if (!HTTP_HEADER_NAME_PATTERN.test(hName) || UNSAFE_HEADER_CHARS.test(valStr)) {
+            push('MOCK_INVALID', `${ptr}/headers/${hName}`, `${at}.headers.${hName} 名称或取值非法`);
+          } else if (hasRepoCredentialValue(valStr)) {
+            push('CREDENTIAL_IN_REPO', `${ptr}/headers/${hName}`, `${at}.headers.${hName} 严禁包含登录凭据`);
           }
         }
       }
     }
-    if (rule.patch !== undefined && !plainObject(rule.patch)) {
-      errors.push(`${at}.patch 必须是 JSON 对象`);
+    if (rule.body !== undefined) {
+      for (const hit of findRepoCredentials(rule.body, `${ptr}/body`, { allowRedactedValue: true, allowHeadersKey: true })) {
+        push('CREDENTIAL_IN_REPO', hit.path, `${at}.body ${hit.message}`);
+      }
+    }
+    if (rule.patch !== undefined) {
+      if (!plainObject(rule.patch)) {
+        push('MOCK_INVALID', `${ptr}/patch`, `${at}.patch 必须是 JSON 对象`);
+      } else {
+        for (const hit of findRepoCredentials(rule.patch, `${ptr}/patch`, { allowRedactedValue: true, allowHeadersKey: true })) {
+          push('CREDENTIAL_IN_REPO', hit.path, `${at}.patch ${hit.message}`);
+        }
+      }
     }
     if (rule.unset !== undefined && (!Array.isArray(rule.unset) || rule.unset.some(item => typeof item !== 'string' || !item))) {
-      errors.push(`${at}.unset 必须是字符串路径数组`);
+      push('MOCK_INVALID', `${ptr}/unset`, `${at}.unset 必须是字符串路径数组`);
     }
   }
-  return errors;
+  return issues;
+}
+
+/**
+ * 校验单份模拟方案内容（schema、规则模式、路径与敏感头/响应体凭据红线）。
+ */
+export function validateMockProfile(doc, expectedId = null) {
+  return validateMockProfileIssues(doc, expectedId).map(item => item.message);
 }
 
 export function mocksDirFor(descDir) {
@@ -192,14 +222,26 @@ export async function loadProjectMocks(descDir) {
       diagnostics.push({ level: 'warning', path: `/mocks/${id}.json`, code: 'MOCK_INVALID', message: '模拟方案不是有效 JSON' });
       continue;
     }
-    const validationErrors = validateMockProfile(parsed, id);
-    if (validationErrors.length) {
-      diagnostics.push({
-        level: 'warning',
-        path: `/mocks/${id}.json`,
-        code: 'MOCK_INVALID',
-        message: validationErrors[0],
-      });
+    const validationIssues = validateMockProfileIssues(parsed, id);
+    if (validationIssues.length) {
+      const credentialIssues = validationIssues.filter(item => item.code === 'CREDENTIAL_IN_REPO');
+      if (credentialIssues.length) {
+        for (const credIssue of credentialIssues) {
+          diagnostics.push({
+            level: 'error',
+            path: `/mocks/${id}.json${credIssue.path}`,
+            code: 'CREDENTIAL_IN_REPO',
+            message: credIssue.message,
+          });
+        }
+      } else {
+        diagnostics.push({
+          level: 'warning',
+          path: `/mocks/${id}.json${validationIssues[0].path}`,
+          code: 'MOCK_INVALID',
+          message: validationIssues[0].message,
+        });
+      }
       continue;
     }
     const configHash = createHash('sha256').update(raw).digest('hex').slice(0, 16);
@@ -231,7 +273,8 @@ export async function saveMockProfile(descDir, mockProfile) {
     err.status = 422;
     throw err;
   }
-  const dir = mocksDirFor(descDir);
+  const baseReal = await realpath(descDir);
+  const dir = mocksDirFor(baseReal);
   const dirStat = await lstat(dir).catch(e => (e.code === 'ENOENT' ? null : Promise.reject(e)));
   if (dirStat?.isSymbolicLink()) {
     const err = new Error('canvas/mocks 禁止符号链接');
@@ -240,7 +283,7 @@ export async function saveMockProfile(descDir, mockProfile) {
   }
   if (!dirStat) await mkdir(dir, { recursive: true });
   const target = path.join(dir, `${mockProfile.id}.json`);
-  await assertSafeExistingTarget(descDir, target, { expectFile: true });
+  await assertSafeExistingTarget(baseReal, target, { expectFile: true });
   const normalized = {
     schema: SCHEMA_VERSION,
     id: mockProfile.id,
@@ -249,7 +292,16 @@ export async function saveMockProfile(descDir, mockProfile) {
     ...(mockProfile.recordedAt ? { recordedAt: mockProfile.recordedAt } : {}),
     rules: mockProfile.rules,
   };
-  await writeFile(target, JSON.stringify(normalized, null, 2) + '\n', 'utf8');
+  const payload = JSON.stringify(normalized, null, 2) + '\n';
+  const tempFile = path.join(dir, `.${mockProfile.id}.${process.pid}.${randomUUID()}.tmp`);
+  await writeFile(tempFile, payload, { encoding: 'utf8', flag: 'wx', mode: 0o644 });
+  try {
+    await assertSafeExistingTarget(baseReal, target, { expectFile: true });
+    await rename(tempFile, target);
+  } catch (error) {
+    await unlink(tempFile).catch(() => {});
+    throw error;
+  }
   return { file: target, profile: normalized };
 }
 
@@ -259,8 +311,9 @@ export async function deleteMockProfile(descDir, mockId) {
     err.status = 400;
     throw err;
   }
-  const target = path.join(mocksDirFor(descDir), `${mockId}.json`);
-  await assertSafeExistingTarget(descDir, target, { expectFile: true });
+  const baseReal = await realpath(descDir);
+  const target = path.join(mocksDirFor(baseReal), `${mockId}.json`);
+  await assertSafeExistingTarget(baseReal, target, { expectFile: true });
   try {
     await unlink(target);
     return true;
@@ -270,9 +323,34 @@ export async function deleteMockProfile(descDir, mockId) {
   }
 }
 
-function globToRegExp(pattern) {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp('^' + escaped + '$');
+/**
+ * 多项式时间通配符匹配（仅支持 `*` 匹配任意字符序列），彻底避免正则回溯 ReDoS。
+ */
+export function matchGlobPath(pathname, pattern) {
+  if (typeof pathname !== 'string' || typeof pattern !== 'string') return false;
+  if (pattern.length > MAX_MOCK_PATH_LENGTH) return false;
+  let pi = 0;
+  let si = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (si < pathname.length) {
+    if (pi < pattern.length && pattern[pi] === pathname[si]) {
+      pi += 1;
+      si += 1;
+    } else if (pi < pattern.length && pattern[pi] === '*') {
+      while (pi < pattern.length && pattern[pi] === '*') pi += 1;
+      starIdx = pi - 1;
+      matchIdx = si;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx += 1;
+      si = matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi += 1;
+  return pi === pattern.length;
 }
 
 function matchesPath(pathname, pattern, mode = 'exact') {
@@ -280,7 +358,7 @@ function matchesPath(pathname, pattern, mode = 'exact') {
     return pathname === pattern || pathname.startsWith(pattern.endsWith('/') ? pattern : pattern + '/');
   }
   if (mode === 'glob') {
-    return globToRegExp(pattern).test(pathname);
+    return matchGlobPath(pathname, pattern);
   }
   return pathname === pattern;
 }
@@ -431,11 +509,11 @@ export function createTrafficRecorder({ maxEntries = 50, maxBodyBytes = 512 * 10
       if (entries.length > maxEntries) entries.shift();
       return entry;
     },
-    list({ boardId = null, serviceId = null, path: filterPath = null, method = null } = {}) {
+    list({ boardId = null, serviceId = null, path: filterPath = null, method = null, unisolatedOnly = false } = {}) {
       const upperMethod = method ? String(method).toUpperCase() : null;
       return entries
         .filter(item =>
-          (!boardId || item.boardId === boardId) &&
+          (unisolatedOnly ? item.boardId === null : (!boardId || item.boardId === boardId)) &&
           (!serviceId || item.serviceId === serviceId) &&
           (!filterPath || item.path === filterPath) &&
           (!upperMethod || upperMethod === '*' || item.method === upperMethod))

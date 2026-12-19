@@ -302,7 +302,7 @@ test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json �
       identities: {
         vip: {
           cookies: 'sid=bad\r\nInjected: 1',
-          headers: { Host: 'evil.example', 'X-Bad': 'a\nb' },
+          headers: { Host: 'evil.example', 'X-Bad': 'a\nb', 'Proxy-Authorization': 'Basic YWRtaW46c2VjcmV0' },
         },
       },
     },
@@ -311,6 +311,55 @@ test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json �
   check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/cookies');
   check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Host');
   check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/X-Bad');
+  check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Proxy-Authorization');
+});
+
+test('P0-2: CREDENTIAL_IN_REPO 覆盖 x-*/驼峰键与 scenes[].notes，且不误杀 Basic account 等普通英文', async () => {
+  const leakedVariants = await validate({
+    canvas: {
+      ...canvas,
+      identities: [
+        { id: 'vip', name: 'VIP', xApiKey: 'key-1', 'x-auth-token': 'tok-1' },
+      ],
+      scenes: [{
+        ...first,
+        notes: '调试时请用 Basic YWRtaW46c2VjcmV0 登录',
+        data: {
+          accessToken: 'at-1',
+          refreshToken: 'rt-1',
+          sessionId: 'sess-1',
+          loginPwd: 'p123',
+        },
+      }],
+    },
+  });
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/xApiKey');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/x-auth-token');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/notes');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/accessToken');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/refreshToken');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/sessionId');
+  check(leakedVariants, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/scenes/0/data/loginPwd');
+
+  const safeEnglish = await validate({
+    canvas: {
+      ...canvas,
+      title: 'Basic account overview',
+      identities: [
+        { id: 'basic-user', name: 'Basic account', description: 'Use basic layout and Basic settings for onboarding' },
+      ],
+      scenes: [{
+        ...first,
+        title: 'Basic layout screen',
+        notes: 'This is a basic layout for Basic account with Basic settings and Basic overview.',
+        data: {
+          identity: 'basic-user',
+          note: 'Basic account default view',
+        },
+      }],
+    },
+  });
+  assert.deepEqual(errors(safeEnglish), []);
 });
 
 test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {

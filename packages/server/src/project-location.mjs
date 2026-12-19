@@ -267,6 +267,84 @@ export async function assertSafeExistingTarget(baseDir, targetPath, { expectDir 
   return targetPath;
 }
 
+export async function resolvePathThroughExistingAncestor(rawPath) {
+  let probe = path.resolve(rawPath);
+  const missing = [];
+  for (;;) {
+    const entry = await lstat(probe).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+    if (entry) {
+      return { existingPath: probe, existingStat: entry, missing };
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) {
+      throw Object.assign(new Error('本机配置路径无效'), { status: 400 });
+    }
+    missing.unshift(path.basename(probe));
+    probe = parent;
+  }
+}
+
+/**
+ * 校验本机 profile 目录绝不落入项目仓库（含祖先 realpath 解析、macOS /tmp 别名归一化、符号链接穿越防护）。
+ */
+export async function resolveSafeLocalProfileDir(projectDir, rawProfileDir) {
+  const projectReal = await realpath(projectDir);
+  const descReal = await realpath(path.join(projectReal, 'canvas')).catch(() => path.join(projectReal, 'canvas'));
+  const resolvedInput = path.resolve(rawProfileDir);
+
+  // 1. 词法路径直接落入项目仓库或描述目录时立即拒绝。
+  if (within(projectReal, resolvedInput) || within(path.resolve(projectDir), resolvedInput) || within(descReal, resolvedInput)) {
+    throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
+  }
+
+  // 2. 沿父目录向上找到最近已存在节点，取 realpath 拼接剩余段，同时核查整条已存在祖先链均不穿过项目仓库。
+  const { existingPath, existingStat, missing } = await resolvePathThroughExistingAncestor(resolvedInput);
+  let ancestorReal;
+  try {
+    ancestorReal = await realpath(existingPath);
+  } catch {
+    throw Object.assign(new Error('本机配置路径包含无效或悬空的符号链接'), { status: 400 });
+  }
+  const targetReal = missing.length ? path.join(ancestorReal, ...missing) : ancestorReal;
+  if (
+    within(projectReal, ancestorReal) ||
+    within(projectReal, targetReal) ||
+    within(descReal, ancestorReal) ||
+    within(descReal, targetReal)
+  ) {
+    throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
+  }
+
+  // 逐级检查已存在祖先是否途经项目仓库（防止 projectDir/link-out/sub 绕过）。
+  let cur = existingPath;
+  for (;;) {
+    const curReal = await realpath(cur).catch(() => null);
+    if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
+      throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+
+  // 3. 禁止末端目录本身为符号链接；若祖先已存在则其真实目标必须是普通目录。
+  if (missing.length === 0) {
+    if (existingStat.isSymbolicLink()) {
+      throw Object.assign(new Error('本机配置目录禁止符号链接'), { status: 400 });
+    }
+    if (!existingStat.isDirectory()) {
+      throw Object.assign(new Error('本机配置目录必须是普通目录'), { status: 400 });
+    }
+  } else {
+    const resolvedStat = await stat(ancestorReal);
+    if (!resolvedStat.isDirectory()) {
+      throw Object.assign(new Error('本机配置目录祖先路径必须是普通目录'), { status: 400 });
+    }
+  }
+
+  return { projectReal, descReal, profileDir: targetReal, existed: missing.length === 0 };
+}
+
 /**
  * 校验项目目录下是否存在有效的 canvas/canvas.json 文件（普通文件且可解析为 JSON 对象）。
  */

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
-import { projectIdFor } from '../src/project-location.mjs';
+import { loadProject } from '../src/project.mjs';
+import { projectIdFor, resolveSafeLocalProfileDir } from '../src/project-location.mjs';
 import { sanitizeRecordedResponse } from '../src/mock-sanitizer.mjs';
-import { applyDeepPatch } from '../src/mock-engine.mjs';
+import { applyDeepPatch, matchGlobPath, saveMockProfile } from '../src/mock-engine.mjs';
 
 const exampleCanvas = new URL('./fixtures/schema-v0/canvas', import.meta.url);
 
@@ -475,4 +476,408 @@ test('sanitizeRecordedResponse 清洗非 JSON 文本中的 Bearer / Cookie 敏�
   assert.equal(cleaned.headers['set-cookie'], undefined);
   assert.equal(cleaned.headers.authorization, undefined);
   assert.doesNotMatch(cleaned.body, /abcdef123456|sid=xyz/);
+});
+
+test('P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿越与 /tmp 别名，loadProject 拦截整个 projectDir', async t => {
+  const rawBase = await mkdtemp(path.join(tmpdir(), 'miyoo-p01-'));
+  const baseReal = await realpath(rawBase);
+  const projectDir = path.join(baseReal, 'repo');
+  const outsideDir = path.join(baseReal, 'outside');
+  await Promise.all([
+    cp(exampleCanvas, path.join(projectDir, 'canvas'), { recursive: true }),
+    mkdir(outsideDir, { recursive: true }),
+  ]);
+  t.after(() => rm(baseReal, { recursive: true, force: true }));
+
+  // 1) 外部父级符号链接指向仓库内部 + 尚不存在的子目录 -> 403 拒绝
+  const linkIntoRepo = path.join(outsideDir, 'link-to-repo');
+  await symlink(projectDir, linkIntoRepo);
+  await assert.rejects(
+    () => resolveSafeLocalProfileDir(projectDir, path.join(linkIntoRepo, 'nested', 'profile')),
+    err => err.status === 403 && /安全边界拒绝/.test(err.message),
+  );
+
+  // 2) 仓库内符号链接指向外部 + 子目录 -> 403 拒绝
+  const linkOut = path.join(projectDir, 'link-out');
+  await symlink(outsideDir, linkOut);
+  await assert.rejects(
+    () => resolveSafeLocalProfileDir(projectDir, path.join(linkOut, 'sneaky')),
+    err => err.status === 403 && /安全边界拒绝/.test(err.message),
+  );
+
+  // 3) 末端目录本身为符号链接（即使指向外部） -> 400 拒绝
+  const linkToOutside = path.join(outsideDir, 'link-outside');
+  const realTarget = path.join(outsideDir, 'real-profile');
+  await mkdir(realTarget, { recursive: true });
+  await symlink(realTarget, linkToOutside);
+  await assert.rejects(
+    () => resolveSafeLocalProfileDir(projectDir, linkToOutside),
+    err => err.status === 400 && /符号链接/.test(err.message),
+  );
+
+  // 4) macOS /tmp -> /private/tmp 路径别名（使用真实 /tmp 临时目录实测）
+  const tmpRaw = await mkdtemp(path.join('/tmp', 'miyoo-tmp-alias-'));
+  const tmpReal = await realpath(tmpRaw);
+  const tmpProject = path.join(tmpReal, 'proj');
+  await cp(exampleCanvas, path.join(tmpProject, 'canvas'), { recursive: true });
+  t.after(() => rm(tmpReal, { recursive: true, force: true }));
+
+  const aliasIntoRepo = path.join('/tmp', path.basename(tmpReal), 'proj', 'sub-profile');
+  await assert.rejects(
+    () => resolveSafeLocalProfileDir(tmpProject, aliasIntoRepo),
+    err => err.status === 403 && /安全边界拒绝/.test(err.message),
+  );
+  const aliasOutside = path.join('/tmp', path.basename(tmpReal), 'safe-profile');
+  const safeRes = await resolveSafeLocalProfileDir(tmpProject, aliasOutside);
+  assert.equal(safeRes.profileDir, path.join(tmpReal, 'safe-profile'));
+
+  // 5) project.mjs loadProject 拦截位于 projectDir 任意子目录（不仅是 canvas/）的 profileDir
+  const inRepoProfile = path.join(projectDir, 'local-profile');
+  await mkdir(inRepoProfile, { recursive: true });
+  await writeFile(path.join(inRepoProfile, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectIdFor(projectDir),
+    services: [],
+  }));
+  const loaded = await loadProject(projectDir, inRepoProfile);
+  assert.ok(
+    loaded.diagnostics.some(item => item.code === 'PROFILE_IN_REPO' && item.level === 'error'),
+    `预期拦截仓库内 profileDir，实际诊断：${JSON.stringify(loaded.diagnostics)}`,
+  );
+});
+
+test('P0-2: canvas/mocks 响应体与 patch 凭据拦截为 CREDENTIAL_IN_REPO，不误杀 Basic account 与已脱敏占位', async t => {
+  const f = await createScenarioFixture(t, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{}');
+  });
+
+  // 1) 通过 PUT API 写入含凭据键或凭据值的 body/patch/headers 被 422 拒绝
+  const leakBody = await httpRequest(f.app.port, '/shop/api/mocks/leak-body', {
+    method: 'PUT',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: '含敏感字段',
+      rules: [{ match: { path: '/api/u' }, mode: 'replace', body: { data: { xApiKey: 'k-secret', sessionId: 's-1' } } }],
+    }),
+  });
+  assert.equal(leakBody.status, 422);
+
+  const leakHeaderVal = await httpRequest(f.app.port, '/shop/api/mocks/leak-hdr', {
+    method: 'PUT',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: '含敏感头值',
+      rules: [{ match: { path: '/api/u' }, mode: 'replace', headers: { 'X-Debug': 'Basic YWRtaW46c2VjcmV0' }, body: {} }],
+    }),
+  });
+  assert.equal(leakHeaderVal.status, 422);
+
+  // 2) 普通英文 "Basic account" / "basic layout" 与已脱敏 "[REDACTED]" 正常通过
+  const safeMock = await httpRequest(f.app.port, '/shop/api/mocks/safe-basic', {
+    method: 'PUT',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Basic account plan',
+      description: 'Use basic layout for starter tier',
+      rules: [{
+        match: { path: '/api/plan' },
+        mode: 'replace',
+        body: { title: 'Basic account', layout: 'basic layout', password: '[REDACTED]', accessToken: '' },
+      }],
+    }),
+  });
+  assert.equal(safeMock.status, 200);
+
+  // 3) 绕过 API 直接落盘含凭据的 mocks JSON 时，loadProject 报 CREDENTIAL_IN_REPO error 阻断加载
+  await mkdir(path.join(f.projectDir, 'canvas', 'mocks'), { recursive: true });
+  await writeFile(path.join(f.projectDir, 'canvas', 'mocks', 'disk-leak.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: 'disk-leak',
+    name: '磁盘泄密',
+    rules: [{ match: { path: '/api/u' }, mode: 'patch', patch: { data: { accessToken: 'raw-token-leak' } } }],
+  }));
+  const loaded = await loadProject(f.projectDir, f.profileDir);
+  assert.ok(
+    loaded.diagnostics.some(item => item.code === 'CREDENTIAL_IN_REPO' && item.level === 'error' && item.path.startsWith('/mocks/disk-leak.json')),
+    `预期报 CREDENTIAL_IN_REPO，实际：${JSON.stringify(loaded.diagnostics)}`,
+  );
+});
+
+test('P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / connect.sid / loginPwd / pwd / sid / phpsessid 变体', () => {
+  const cleaned = sanitizeRecordedResponse({
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'x-session': 'raw-h-session',
+      'x-session-key': 'raw-h-skey',
+      'x-sid': 'raw-h-sid',
+      jsessionid: 'RAW_JSESS_1',
+      phpsessid: 'RAW_PHPSESS_1',
+      'connect.sid': 's%3Araw-connect-sid',
+      'x-trace-id': 'trace-keep-1',
+    },
+    body: {
+      title: 'Basic account',
+      subtitle: 'basic layout',
+      session: 'raw-session-val',
+      sessionKey: 'raw-session-key-val',
+      jsessionid: 'raw-jsessionid-val',
+      'connect.sid': 'raw-connect-sid-val',
+      loginPwd: 'raw-login-pwd',
+      pwd: 'raw-pwd',
+      sid: 'raw-sid',
+      phpsessid: 'raw-phpsessid',
+      url: 'https://example.com/app?connect.sid=q-csid&loginPwd=q-pwd&phpsessid=q-php&sessionKey=q-skey&tab=home',
+      rawNote: 'JSESSIONID=inline-j; connect.sid=inline-c; Basic YWRtaW46c2VjcmV0; Basic account',
+    },
+  });
+
+  assert.equal(cleaned.headers['x-session'], undefined);
+  assert.equal(cleaned.headers['x-session-key'], undefined);
+  assert.equal(cleaned.headers['x-sid'], undefined);
+  assert.equal(cleaned.headers.jsessionid, undefined);
+  assert.equal(cleaned.headers.phpsessid, undefined);
+  assert.equal(cleaned.headers['connect.sid'], undefined);
+  assert.equal(cleaned.headers['x-trace-id'], 'trace-keep-1');
+
+  assert.equal(cleaned.body.title, 'Basic account');
+  assert.equal(cleaned.body.subtitle, 'basic layout');
+  for (const key of ['session', 'sessionKey', 'jsessionid', 'connect.sid', 'loginPwd', 'pwd', 'sid', 'phpsessid']) {
+    assert.equal(cleaned.body[key], '[REDACTED]', `字段 ${key} 应脱敏`);
+  }
+  const serialized = JSON.stringify(cleaned);
+  for (const secret of [
+    'raw-h-session', 'raw-h-skey', 'raw-h-sid', 'RAW_JSESS_1', 'RAW_PHPSESS_1', 'raw-connect-sid',
+    'raw-session-val', 'raw-session-key-val', 'raw-jsessionid-val', 'raw-connect-sid-val',
+    'raw-login-pwd', 'raw-pwd', 'raw-sid', 'raw-phpsessid',
+    'q-csid', 'q-pwd', 'q-php', 'q-skey', 'inline-j', 'inline-c', 'YWRtaW46c2VjcmV0',
+  ]) {
+    assert.ok(!serialized.includes(secret), `脱敏结果不得残留：${secret}`);
+  }
+  assert.match(cleaned.body.url, /tab=home/);
+  assert.match(cleaned.body.rawNote, /Basic account/);
+});
+
+test('S1: 同板切换身份剥离旧 Authorization/跨身份头并下发子域存储清理头与 Host-only 过期 Cookie', async t => {
+  const f = await createScenarioFixture(t, (req, res) => {
+    if (req.url === '/api/me') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({
+        cookie: req.headers.cookie ?? '',
+        authorization: req.headers.authorization ?? '',
+        tier: req.headers['x-user-tier'] ?? '',
+      }));
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html><body>ok</body></html>');
+  });
+
+  // 1) 首次以 vip 身份访问 home-vip，不触发 Clear-Site-Data
+  const firstHtml = await httpRequest(f.app.port, '/', {
+    headers: { Host: f.boardHost('home-vip') },
+  });
+  assert.equal(firstHtml.status, 200);
+  assert.equal(firstHtml.headers['clear-site-data'], undefined);
+
+  // 2) 将同一块画板 home-vip 的身份从 vip 切换为 guest
+  const canvasPath = path.join(f.projectDir, 'canvas', 'canvas.json');
+  const doc = JSON.parse(await readFile(canvasPath, 'utf8'));
+  const targetScene = doc.scenes.find(s => s.id === 'home-vip');
+  targetScene.data.identity = 'guest';
+  await writeFile(canvasPath, JSON.stringify(doc, null, 2));
+
+  // 3) 即使浏览器/页面仍残留旧 Authorization 与 X-User-Tier，切换为 guest 后发往上游时必须全部剥离
+  const afterSwitchApi = await httpRequest(f.app.port, '/api/me', {
+    headers: {
+      Host: f.boardHost('home-vip'),
+      Authorization: 'Bearer stale-vip-token',
+      'X-User-Tier': 'vip',
+      Cookie: 'sid=stale-cookie',
+    },
+  });
+  const mePayload = JSON.parse(afterSwitchApi.body);
+  assert.equal(mePayload.authorization, '');
+  assert.equal(mePayload.tier, '');
+  assert.equal(mePayload.cookie, '');
+
+  // 4) 切换后的首份 HTML 响应携带 Clear-Site-Data: "storage" 与旧 Host-only Cookie 过期指令（无 Domain）
+  const afterSwitchHtml = await httpRequest(f.app.port, '/', {
+    headers: { Host: f.boardHost('home-vip') },
+  });
+  assert.equal(afterSwitchHtml.status, 200);
+  assert.equal(afterSwitchHtml.headers['clear-site-data'], '"storage"');
+  const setCookies = afterSwitchHtml.headers['set-cookie'] ?? [];
+  assert.ok(setCookies.some(c => /^sid=; Path=\/; Max-Age=0$/.test(c)), `应过期旧 Host-only sid，实际：${JSON.stringify(setCookies)}`);
+  assert.ok(setCookies.some(c => /^tier=; Path=\/; Max-Age=0$/.test(c)), `应过期旧 Host-only tier，实际：${JSON.stringify(setCookies)}`);
+
+  // 5) 同一身份再次刷新不再重复下发 Clear-Site-Data
+  const secondHtml = await httpRequest(f.app.port, '/', {
+    headers: { Host: f.boardHost('home-vip') },
+  });
+  assert.equal(secondHtml.headers['clear-site-data'], undefined);
+});
+
+test('S2: 录制请求过滤逐跳头且未隔离画板支持 fromRecent 录制而不串读隔离画板流量', async t => {
+  let seenRecordHeaders = null;
+  const f = await createScenarioFixture(t, (req, res) => {
+    if (req.url === '/api/hop-check') {
+      seenRecordHeaders = { ...req.headers };
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: true }));
+    }
+    if (req.url === '/api/unisolated-feed') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ feed: ['default-item'] }));
+    }
+    if (req.url === '/api/vip-only') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ secret: 'vip-only-data' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{}');
+  });
+
+  // 1) 主动录制时过滤 hop-by-hop headers（含 connection/keep-alive/transfer-encoding/upgrade/proxy-* 及 connection 指定头）
+  const hopRec = await httpRequest(f.app.port, '/shop/api/mocks/record', {
+    method: 'POST',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mockId: 'hop-test',
+      serviceId: 'shop-web',
+      path: '/api/hop-check',
+      fromRecent: false,
+      requestHeaders: {
+        Connection: 'keep-alive, X-Custom-Hop',
+        'Keep-Alive': 'timeout=5',
+        'Transfer-Encoding': 'chunked',
+        Upgrade: 'websocket',
+        'Proxy-Connection': 'keep-alive',
+        'Proxy-Authorization': 'Basic YWRtaW46c2VjcmV0',
+        'Proxy-Custom': 'drop-me',
+        'X-Custom-Hop': 'drop-by-connection',
+        'X-Safe-Header': 'keep-me',
+      },
+    }),
+  });
+  assert.equal(hopRec.status, 200);
+  assert.equal(seenRecordHeaders['keep-alive'], undefined);
+  assert.equal(seenRecordHeaders['transfer-encoding'], undefined);
+  assert.equal(seenRecordHeaders.upgrade, undefined);
+  assert.equal(seenRecordHeaders['proxy-connection'], undefined);
+  assert.equal(seenRecordHeaders['proxy-authorization'], undefined);
+  assert.equal(seenRecordHeaders['proxy-custom'], undefined);
+  assert.equal(seenRecordHeaders['x-custom-hop'], undefined);
+  assert.equal(seenRecordHeaders['x-safe-header'], 'keep-me');
+
+  // 2) 未隔离画板 home-default 经默认服务子域访问 /api/unisolated-feed 后，fromRecent=true 可成功命中
+  const unisolatedCall = await httpRequest(f.app.port, '/api/unisolated-feed', {
+    headers: { Host: f.serviceHost },
+  });
+  assert.equal(unisolatedCall.status, 200);
+
+  const recUnisolated = await httpRequest(f.app.port, '/shop/api/mocks/record', {
+    method: 'POST',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mockId: 'unisolated-mock',
+      boardId: 'home-default',
+      path: '/api/unisolated-feed',
+      fromRecent: true,
+    }),
+  });
+  assert.equal(recUnisolated.status, 200);
+  assert.deepEqual(JSON.parse(recUnisolated.body).rule.body, { feed: ['default-item'] });
+
+  // 3) 隔离画板 home-vip 访问 /api/vip-only，未隔离画板 home-default fromRecent=true 不得串读
+  const vipCall = await httpRequest(f.app.port, '/api/vip-only', {
+    headers: { Host: f.boardHost('home-vip') },
+  });
+  assert.equal(vipCall.status, 200);
+
+  const crossBoardMiss = await httpRequest(f.app.port, '/shop/api/mocks/record', {
+    method: 'POST',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mockId: 'cross-miss',
+      boardId: 'home-default',
+      path: '/api/vip-only',
+      fromRecent: true,
+    }),
+  });
+  assert.equal(crossBoardMiss.status, 404);
+});
+
+test('S3: mocks 原子写入无残留临时文件、Glob 防 ReDoS、POST 短路模拟排空请求流保持 Keep-Alive 复用正常', async t => {
+  const f = await createScenarioFixture(t, (req, res) => {
+    if (req.url === '/api/passthrough') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ alive: true }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{}');
+  });
+
+  // 1) Glob 匹配防 ReDoS
+  assert.equal(matchGlobPath('/api/users/42/orders', '/api/users/*/orders'), true);
+  assert.equal(matchGlobPath('/api/users/42/profile', '/api/users/*/orders'), false);
+  const redosPattern = '/' + 'a*'.repeat(40) + 'b';
+  const redosInput = '/' + 'a'.repeat(100);
+  const t0 = performance.now();
+  assert.equal(matchGlobPath(redosInput, redosPattern), false);
+  assert.ok(performance.now() - t0 < 50, '对抗性 Glob 匹配必须在 50ms 内完成');
+
+  // 2) 原子写入 canvas/mocks/cart-scenarios.json 无 .tmp 残留
+  await saveMockProfile(path.join(f.projectDir, 'canvas'), {
+    schema: SCHEMA_VERSION,
+    id: 'cart-scenarios',
+    name: 'POST 短路测试',
+    rules: [
+      {
+        id: 'post-submit',
+        match: { method: 'POST', path: '/api/submit' },
+        mode: 'replace',
+        status: 200,
+        body: { ok: true, mocked: true },
+      },
+    ],
+  });
+  const mockFiles = await readdir(path.join(f.projectDir, 'canvas', 'mocks'));
+  assert.deepEqual(mockFiles.filter(name => name.endsWith('.tmp')), []);
+
+  // 3) 同一 Keep-Alive 单连接上先发带大请求体的 POST 命中短路模拟，再紧接发 GET 验证连接无残留错位
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  const keepAliveReq = (reqPath, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: f.app.port, path: reqPath, method, headers, agent }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+
+  const boardOrigin = `http://${f.boardHost('home-mocked')}`;
+  const largeBody = JSON.stringify({ payload: 'x'.repeat(16 * 1024) });
+  const postRes = await keepAliveReq('/api/submit', {
+    method: 'POST',
+    headers: {
+      Host: f.boardHost('home-mocked'),
+      Origin: boardOrigin,
+      'Content-Type': 'application/json',
+      'Content-Length': String(Buffer.byteLength(largeBody)),
+    },
+    body: largeBody,
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(JSON.parse(postRes.body).mocked, true);
+
+  const nextGet = await keepAliveReq('/api/passthrough', {
+    method: 'GET',
+    headers: { Host: f.boardHost('home-mocked') },
+  });
+  assert.equal(nextGet.status, 200);
+  assert.equal(JSON.parse(nextGet.body).alive, true);
 });

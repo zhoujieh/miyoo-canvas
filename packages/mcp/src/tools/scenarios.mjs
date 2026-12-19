@@ -6,7 +6,7 @@ import path from 'node:path';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { localRequest } from '../../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
+import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
 import {
   isValidIdentityId,
   normalizeCredentialCookies,
@@ -130,34 +130,20 @@ async function resolveSafeLocalProfileTarget({ project, profile, miyooHomeDir })
   const location = await resolveProjectLocation(project);
   const projectReal = await realpath(location.root);
   const projectId = projectIdFor(projectReal);
-  const descDir = path.join(projectReal, 'canvas');
-  const descReal = await realpath(descDir).catch(() => descDir);
   const rawProfileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
-
-  let probe = path.resolve(rawProfileDir);
-  const segments = [];
-  for (;;) {
-    const entry = await lstat(probe).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-    if (entry) {
-      if (entry.isSymbolicLink()) throw new Error('本机配置目录及其祖先路径禁止符号链接');
-      if (!entry.isDirectory()) throw new Error('本机配置目录必须是普通目录');
-      const ancestorReal = await realpath(probe);
-      probe = segments.length ? path.join(ancestorReal, ...segments) : ancestorReal;
-      break;
-    }
-    const parent = path.dirname(probe);
-    if (parent === probe) throw new Error('本机配置路径无效');
-    segments.unshift(path.basename(probe));
-    probe = parent;
-  }
-  const profileDir = probe;
-  if (within(projectReal, profileDir) || within(descReal, profileDir)) {
-    throw new Error('安全边界拒绝：场景账号凭据严禁写入业务项目仓库或其子目录');
-  }
+  const { descReal, profileDir, existed } = await resolveSafeLocalProfileDir(projectReal, rawProfileDir);
   const profileFile = path.join(profileDir, 'profile.json');
-  const fileStat = await lstat(profileFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
-    throw new Error('本机 profile.json 必须是普通文件且不得为符号链接');
+  const fileStat = existed
+    ? await lstat(profileFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)))
+    : null;
+  if (fileStat) {
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      throw new Error('本机 profile.json 必须是普通文件且不得为符号链接');
+    }
+    const fileReal = await realpath(profileFile);
+    if (within(projectReal, fileReal) || within(descReal, fileReal)) {
+      throw new Error('安全边界拒绝：场景账号凭据严禁写入业务项目仓库或其子目录');
+    }
   }
   return { projectReal, projectId, descDir: descReal, profileDir, profileFile, exists: Boolean(fileStat) };
 }
@@ -320,6 +306,14 @@ async function handleManageIdentity(args, ctx) {
       miyooHomeDir: ctx.miyooHomeDir,
     });
     await mkdir(target.profileDir, { recursive: true, mode: 0o700 });
+    const dirStat = await lstat(target.profileDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error('本机配置目录必须是普通目录且禁止符号链接');
+    }
+    const dirReal = await realpath(target.profileDir);
+    if (within(target.projectReal, dirReal) || within(target.descDir, dirReal)) {
+      throw new Error('安全边界拒绝：场景账号凭据严禁写入业务项目仓库或其子目录');
+    }
     const clear = action === 'clear_credentials';
     const cred = clear ? null : {
       ...(args.cookies !== undefined ? { cookies: args.cookies } : {}),

@@ -1,3 +1,5 @@
+import { isBasicAuthBase64 } from '@miyoo/schema';
+
 /**
  * 脱敏录制清洗器：录制真实接口返回为模拟底稿时，自动剥离/脱敏敏感头与敏感字段，防止凭据入仓。
  */
@@ -14,24 +16,29 @@ const SENSITIVE_HEADER_NAMES = new Set([
   'cookie', 'set-cookie', 'authorization', 'proxy-authorization',
   'proxy-authenticate', 'www-authenticate', 'x-api-key', 'api-key',
   'x-auth-token', 'x-access-token', 'x-refresh-token', 'x-csrf-token',
-  'x-xsrf-token', 'x-session-id', 'x-session-token', 'x-secret',
-  'x-signature', 'token', 'access-token', 'refresh-token',
+  'x-xsrf-token', 'x-session', 'x-session-id', 'x-session-key',
+  'x-session-token', 'x-sid', 'x-secret', 'x-signature',
+  'token', 'access-token', 'refresh-token',
+  'session', 'session-key', 'jsessionid', 'phpsessid', 'connect.sid', 'sid',
 ]);
 
-const SENSITIVE_HEADER_PATTERN = /(?:cookie|auth|token|secret|password|passwd|pwd|credential|session|api[-_]?key|private[-_]?key|signature|jwt)/i;
+const SENSITIVE_HEADER_PATTERN = /(?:cookie|auth|token|secret|password|passwd|pwd|credential|session|sessid|sesskey|jsessionid|phpsessid|connect\.?sid|(?:^|[-_.])sid(?:$|[-_.])|api[-_]?key|private[-_]?key|signature|jwt)/i;
 
 const SENSITIVE_KEY_EXACT = new Set([
   'password', 'passwd', 'pwd', 'passphrase',
   'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken',
-  'csrftoken', 'xsrftoken', 'sessiontoken', 'bearertoken', 'jwt',
+  'csrftoken', 'xsrftoken', 'sessiontoken', 'bearertoken', 'oauthtoken', 'jwt',
   'secret', 'clientsecret', 'appsecret', 'apisecret',
   'privatekey', 'signingkey', 'encryptionkey',
   'apikey', 'accesskey', 'secretkey',
   'authorization', 'cookie', 'cookies', 'setcookie',
-  'credential', 'credentials', 'sessionid', 'sid',
+  'credential', 'credentials',
+  'session', 'sessionid', 'sessionkey', 'sessid', 'sesskey',
+  'jsessionid', 'phpsessid', 'connectsid', 'sid',
+  'signature',
 ]);
 
-const SENSITIVE_KEY_PATTERN = /(?:password|passwd|passphrase|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|^pwd$|^jwt$|^sid$)/i;
+const SENSITIVE_KEY_PATTERN = /(?:password|passwd|passphrase|pwd|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|sessionkey|sessid|sesskey|jsessionid|phpsessid|connectsid|^session$|^jwt$|^sid$)/i;
 
 export function isSensitiveHeaderName(name) {
   if (typeof name !== 'string' || !name) return false;
@@ -41,8 +48,18 @@ export function isSensitiveHeaderName(name) {
 
 export function isSensitiveFieldName(key) {
   if (typeof key !== 'string' || !key) return false;
-  const normalized = key.toLowerCase().replace(/[-_\s]+/g, '');
-  return SENSITIVE_KEY_EXACT.has(normalized) || SENSITIVE_KEY_PATTERN.test(normalized);
+  const lower = key.toLowerCase();
+  const normalized = lower.replace(/[-_.\s]+/g, '');
+  const withoutX = /^x[-_.]/.test(lower)
+    ? lower.slice(2).replace(/[-_.\s]+/g, '')
+    : (/^x[A-Z]/.test(key) ? key.slice(1).toLowerCase().replace(/[-_.\s]+/g, '') : normalized);
+  for (const candidate of [normalized, withoutX]) {
+    if (!candidate) continue;
+    if (SENSITIVE_KEY_EXACT.has(candidate) || SENSITIVE_KEY_PATTERN.test(candidate)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function hasForbiddenMockHeaders(headers) {
@@ -80,12 +97,20 @@ export function sanitizeString(value, pointer = 'body', redacted = []) {
     changed = true;
   }
 
-  // Bearer / Basic auth
-  const authRe = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
-  if (authRe.test(next)) {
-    next = next.replace(authRe, (_, scheme) => `${scheme} ${REDACTED_PLACEHOLDER}`);
+  // Bearer auth
+  const bearerRe = /\b(bearer)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+  if (bearerRe.test(next)) {
+    next = next.replace(bearerRe, (_, scheme) => `${scheme} ${REDACTED_PLACEHOLDER}`);
     changed = true;
   }
+
+  // HTTP Basic auth（仅脱敏符合 Base64 user:pass 凭据格式的值，避免误伤 "Basic account" 等普通文案）
+  const basicRe = /\b(basic)\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
+  next = next.replace(basicRe, (full, scheme, token) => {
+    if (!isBasicAuthBase64(token)) return full;
+    changed = true;
+    return `${scheme} ${REDACTED_PLACEHOLDER}`;
+  });
 
   // Known cloud / API keys
   const keyRe = /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/g;
@@ -94,10 +119,17 @@ export function sanitizeString(value, pointer = 'body', redacted = []) {
     changed = true;
   }
 
-  // Inline Cookie / Set-Cookie / Authorization headers in text
-  const headerLineRe = /(\b(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]\s*)([^\r\n;]+)/gi;
+  // Inline Cookie / Set-Cookie / Authorization / Session headers in text
+  const headerLineRe = /(\b(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session|x-session-id|x-session-key|x-sid|api-key)\s*[:=]\s*)([^\r\n;]+)/gi;
   if (headerLineRe.test(next)) {
     next = next.replace(headerLineRe, (_, prefix) => `${prefix}${REDACTED_PLACEHOLDER}`);
+    changed = true;
+  }
+
+  // Inline session / cookie / pwd key=value pairs in text
+  const inlineKvRe = /(\b(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd|(?:^|[\s;])(?:session|sid|pwd))\s*=\s*)([^\r\n;\s&,"']+)/gi;
+  if (inlineKvRe.test(next)) {
+    next = next.replace(inlineKvRe, (_, prefix) => `${prefix}${REDACTED_PLACEHOLDER}`);
     changed = true;
   }
 

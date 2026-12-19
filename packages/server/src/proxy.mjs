@@ -788,6 +788,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
             { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
           headers['content-type'] = 'text/html; charset=utf-8';
+          boardContext.applyStorageIsolation?.(headers);
         } else {
           body = rewriteSafeAreaCss(text);
           headers['content-type'] = 'text/css; charset=utf-8';

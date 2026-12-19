@@ -41,8 +41,25 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   let profile, overrides;
   if (profileDir && !readDiagnostics.length) {
     try {
-      if (within(await realpath(descDir), await realpath(profileDir))) {
-        issue('profile', 'PROFILE_IN_REPO', '本机配置目录必须与描述目录分离');
+      const projectReal = await realpath(projectDir);
+      const descReal = await realpath(descDir);
+      const profileReal = await realpath(profileDir);
+      let traversesProject = within(projectReal, profileReal) || within(descReal, profileReal) || within(projectReal, path.resolve(profileDir));
+      if (!traversesProject) {
+        let cur = path.resolve(profileDir);
+        for (;;) {
+          const curReal = await realpath(cur).catch(() => null);
+          if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
+            traversesProject = true;
+            break;
+          }
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+      }
+      if (traversesProject) {
+        issue('profile', 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
       } else {
         profile = await document(profileDir, 'profile');
         overrides = await document(profileDir, 'overrides', true);

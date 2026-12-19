@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -104,7 +104,7 @@ test('miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', a
   const profileText = await readFile(path.join(profileDir, 'profile.json'), 'utf8');
   assert.match(profileText, /local-vip-cookie-999/);
 
-  // 3) 拒绝将 profile 指向项目仓库内部目录
+  // 3) 拒绝将 profile 指向项目仓库内部目录（含符号链接穿越与 /tmp 别名）
   const unsafeCall = createCanvasTools({
     project: projectDir,
     server: 'http://miyoo.localhost:49991',
@@ -115,6 +115,22 @@ test('miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', a
       action: 'set_credentials',
       identityId: 'vip',
       cookies: { sid: 'escape' },
+    }),
+    /安全边界拒绝/,
+  );
+
+  const linkToProject = path.join(path.dirname(projectDir), 'link-into-app');
+  await symlink(projectDir, linkToProject);
+  const symlinkEscapeCall = createCanvasTools({
+    project: projectDir,
+    server: 'http://miyoo.localhost:49991',
+    profile: path.join(linkToProject, 'uncreated-sub'),
+  });
+  await assert.rejects(
+    () => symlinkEscapeCall('miyoo_manage_identity', {
+      action: 'set_credentials',
+      identityId: 'vip',
+      cookies: { sid: 'symlink-escape' },
     }),
     /安全边界拒绝/,
   );

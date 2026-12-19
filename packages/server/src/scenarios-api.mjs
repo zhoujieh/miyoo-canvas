@@ -4,8 +4,8 @@ import { lookup } from 'node:dns';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
-import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
-import { profileDirFor, within } from './project-location.mjs';
+import { boardNeedsIsolatedSubdomain, patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { profileDirFor, resolveSafeLocalProfileDir, within } from './project-location.mjs';
 import {
   isValidIdentityId,
   normalizeCredentialCookies,
@@ -22,6 +22,13 @@ import { sanitizeRecordedResponse } from './mock-sanitizer.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
+const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const UNSAFE_HEADER_CHARS = /[\r\n\0]/;
+const RECORD_HOP_BY_HOP_HEADERS = new Set([
+  'host', 'content-length', 'accept-encoding',
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
 
 function checkSameOrigin(request, origin, verifyPageToken, mutating = false) {
   const fetchSite = request.headers['sec-fetch-site'];
@@ -70,13 +77,39 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
     throw Object.assign(new Error('录制接口路径无效'), { status: 400 });
   }
   const headers = { 'accept-encoding': 'identity', host: target.host };
-  for (const [k, v] of Object.entries(requestHeaders ?? {})) {
-    const lower = k.toLowerCase();
-    if (lower === 'host' || lower === 'content-length') continue;
-    headers[lower] = String(v);
+  const rawReqHeaders = requestHeaders && typeof requestHeaders === 'object' && !Array.isArray(requestHeaders)
+    ? requestHeaders
+    : {};
+  const connectionHopHeaders = new Set();
+  for (const [k, v] of Object.entries(rawReqHeaders)) {
+    if (k.toLowerCase() === 'connection') {
+      for (const token of String(v ?? '').split(',')) {
+        const trimmed = token.trim().toLowerCase();
+        if (trimmed) connectionHopHeaders.add(trimmed);
+      }
+    }
   }
-  if (identitySession?.cookieHeader) headers.cookie = identitySession.cookieHeader;
-  for (const [k, v] of identitySession?.headers ?? []) headers[k] = v;
+  for (const [k, v] of Object.entries(rawReqHeaders)) {
+    const lower = k.toLowerCase();
+    const text = String(v ?? '');
+    if (
+      !HTTP_HEADER_NAME_PATTERN.test(k) ||
+      UNSAFE_HEADER_CHARS.test(text) ||
+      RECORD_HOP_BY_HOP_HEADERS.has(lower) ||
+      connectionHopHeaders.has(lower) ||
+      lower.startsWith('proxy-')
+    ) {
+      continue;
+    }
+    headers[lower] = text;
+  }
+  if (identitySession) {
+    delete headers.cookie;
+    delete headers.authorization;
+    for (const managed of identitySession.managedHeaderNames ?? []) delete headers[managed];
+    if (identitySession.cookieHeader) headers.cookie = identitySession.cookieHeader;
+    for (const [k, v] of identitySession.headers ?? []) headers[k] = v;
+  }
 
   let payload = null;
   if (requestBody !== null && requestBody !== undefined && !['GET', 'HEAD'].includes(method.toUpperCase())) {
@@ -122,23 +155,31 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
 }
 
 async function resolveSafeLocalProfileFile({ projectDir, profileDir, projectId, miyooHomeDir }) {
-  const projectReal = await realpath(projectDir);
-  const descReal = await realpath(path.join(projectReal, 'canvas')).catch(() => path.join(projectReal, 'canvas'));
-  const targetDir = path.resolve(profileDir || profileDirFor(projectId, miyooHomeDir));
-  if (within(projectReal, targetDir) || within(descReal, targetDir)) {
+  const rawTargetDir = profileDir || profileDirFor(projectId, miyooHomeDir);
+  const { projectReal, descReal, profileDir: targetDir, existed } = await resolveSafeLocalProfileDir(projectDir, rawTargetDir);
+  if (!existed) {
+    await mkdir(targetDir, { recursive: true, mode: 0o700 });
+  }
+  const finalDirStat = await lstat(targetDir);
+  if (finalDirStat.isSymbolicLink() || !finalDirStat.isDirectory()) {
+    throw Object.assign(new Error('本机配置目录必须是普通目录且禁止符号链接'), { status: 400 });
+  }
+  const finalDirReal = await realpath(targetDir);
+  if (within(projectReal, finalDirReal) || within(descReal, finalDirReal)) {
     throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
   }
-  const dirStat = await lstat(targetDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (dirStat?.isSymbolicLink()) {
-    throw Object.assign(new Error('本机配置目录禁止符号链接'), { status: 400 });
-  }
-  if (!dirStat) await mkdir(targetDir, { recursive: true, mode: 0o700 });
-  const file = path.join(targetDir, 'profile.json');
+  const file = path.join(finalDirReal, 'profile.json');
   const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
-    throw Object.assign(new Error('本机 profile.json 必须是普通文件且不得为符号链接'), { status: 400 });
+  if (fileStat) {
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      throw Object.assign(new Error('本机 profile.json 必须是普通文件且不得为符号链接'), { status: 400 });
+    }
+    const fileReal = await realpath(file);
+    if (within(projectReal, fileReal) || within(descReal, fileReal)) {
+      throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
+    }
   }
-  return { profileDir: targetDir, profileFile: file, exists: Boolean(fileStat) };
+  return { profileDir: finalDirReal, profileFile: file, exists: Boolean(fileStat) };
 }
 
 async function readLocalProfileOptional(profileDir) {
@@ -396,22 +437,47 @@ export async function handleScenariosRequest(request, {
       const parsedReqPath = URL.parse(reqPath, 'http://localhost');
       if (!parsedReqPath) return { status: 422, body: { ok: false, message: '接口路径无效' } };
 
+      let loadedData = null;
+      const getLoadedData = async () => {
+        if (!loadedData) loadedData = await load();
+        return loadedData;
+      };
+
+      const targetBoardId = typeof body.boardId === 'string' && body.boardId ? body.boardId : null;
+      const explicitServiceId = typeof body.serviceId === 'string' && body.serviceId ? body.serviceId : null;
+
       let recorded = null;
       if (body.fromRecent !== false && traffic) {
         recorded = traffic.findLatest({
-          boardId: typeof body.boardId === 'string' ? body.boardId : null,
-          serviceId: typeof body.serviceId === 'string' ? body.serviceId : null,
+          boardId: targetBoardId,
+          serviceId: explicitServiceId,
           path: parsedReqPath.pathname,
           method: reqMethod,
         });
+        // 未隔离画板走服务级默认子域，其代理流量以 boardId=null 记录；按画板所属 serviceId 精准回退，且严禁跨界读取其他隔离画板流量。
+        if (!recorded && targetBoardId) {
+          const data = await getLoadedData();
+          const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
+          if (board && !boardNeedsIsolatedSubdomain(board)) {
+            const fallbackServiceId = explicitServiceId || (board.source?.kind === 'url' ? board.source.service : null);
+            if (fallbackServiceId) {
+              recorded = traffic.findLatest({
+                unisolatedOnly: true,
+                serviceId: fallbackServiceId,
+                path: parsedReqPath.pathname,
+                method: reqMethod,
+              });
+            }
+          }
+        }
       }
 
       if (!recorded && body.fromRecent !== true) {
-        const data = await load();
-        let serviceId = typeof body.serviceId === 'string' ? body.serviceId : null;
+        const data = await getLoadedData();
+        let serviceId = explicitServiceId;
         let identityId = typeof body.identityId === 'string' ? body.identityId : null;
-        if (!serviceId && typeof body.boardId === 'string') {
-          const board = data.canvas?.scenes?.find(item => item.id === body.boardId);
+        if (!serviceId && targetBoardId) {
+          const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
           if (board?.source?.kind === 'url' && board.source.service) serviceId = board.source.service;
           if (!identityId && board?.data?.identity) identityId = board.data.identity;
         }
