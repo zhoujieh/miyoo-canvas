@@ -834,7 +834,11 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
     [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
   );
-  const effectiveSelected = marquee ? marquee.selection : selectedList;
+  const effectiveSelected = marquee
+    ? marquee.selection
+    : sections.drawPreview
+      ? sections.drawPreview.capturedIds
+      : selectedList;
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
@@ -877,8 +881,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
-          // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按抬起点落位，随后的 pointerup 即被忽略。
-          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event); void dropBoard(event); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
+          // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按合法抬起点落位，随后的 pointerup 即被忽略。
+          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
@@ -900,8 +904,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         hasFixedWidth={toolbarHasFixedWidth} onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
         onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       {canCollaborateAgent && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
-      {(boardMoves.notice || free.pasteNotice)
-        ? <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>
+      {(boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice))
+        ? <p className="board-move-notice" role="alert" data-testid={!boardMoves.notice && !free.pasteNotice && (sections.notice || (!inspectedBoardId && propertyHistory?.notice)) ? 'section-notice' : undefined}>{boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice)}</p>
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
