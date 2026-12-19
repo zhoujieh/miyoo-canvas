@@ -43,20 +43,49 @@
 
 ## 4. 服务端配置与 systemd 部署
 
-1. 复制 [`templates/cloud-config.example.json`](templates/cloud-config.example.json) 到 `/srv/miyoo/config/cloud-config.json`，权限设为 `0600`：
+> **环境与风控红线**：公网评审台**严禁绑定生产真实环境**，必须绑定测试/预发环境；请将评审机出口 IP 或专属标识头（如 `upstreams.<service>.headers` 中的 `X-Staging-Bypass-Token`）加入预发 WAF 白名单；预配测试号须在测试环境关闭「单端登录互踢」，避免多访客复用种子会话时互相顶号。
+
+1. 复制 [`templates/cloud-config.example.json`](templates/cloud-config.example.json) 到 `/srv/miyoo/config/cloud-config.json`，并严格将权限设为 `0600`（`chmod 600`；若引用了 `credentialsFile`，该文件同样须为 `0600`/`0400` 且禁止软链，否则服务端启动时直接 fail-fast 拒绝启动）：
    - `sessionSecret`：**必填**，用于 HMAC 签发项目级评审会话 Cookie 与匿名归属 Cookie（至少 16 位高熵随机串，缺失或仍为占位符时服务端启动即 fail-fast 报错）。可使用 `openssl rand -hex 32` 生成。
    - `syncToken`：独立的发布同步令牌（支持顶层全局或单项目覆盖，严禁与 `viewToken`/`reviewToken` 相同），仅用于 `scripts/publish.mjs` 调用 `GET/PUT /<slug>/api/sync/annotations` 执行持锁 CAS 写入。可使用 `openssl rand -hex 32` 生成。
    - `maxMediaBytes`：公网模式单文件 MP4 上传上限（字节），默认 `52428800`（50 MiB），支持顶层与单项目覆盖；同时保留单项目 500 MiB 媒体总配额。
    - `viewToken`：只读访问令牌（`<REPLACE_WITH_VIEW_TOKEN>`）
    - `reviewToken`：允许评论/回复令牌（`<REPLACE_WITH_REVIEW_TOKEN>`）
-   - `upstreams.<service>`：支持 `remote`（代码默认 `"writePolicy": "block"`，支持 `block` / `allow-auth` / `allow-all` 三档；配置示例显式设为 `"writePolicy": "allow-all"` 以放行被代理业务页面的登录、表单与接口写操作）与 `static`（托管纯前端构建产物，`spaFallback: true`）
+   - `credentialsFile` / `projects.<slug>.identities`：预配测试号种子凭据仅保存在受控配置文件或外部机密文件中（绝不写入 `canvas.json` 或参与 `publish.mjs` 同步），结构为 `{ cookies, headers }`。所有字符串值均支持 `"$ENV:VAR_NAME"` 从进程环境变量（如 systemd `EnvironmentFile`）读取，缺失或为空串时启动直接报错退出。
+   - `upstreams.<service>`：支持 `remote`（代码默认 `"writePolicy": "block"`，支持 `block` / `allow-auth` / `allow-all` 三档；配置示例显式设为 `"writePolicy": "allow-all"` 以放行被代理业务页面的登录、表单与接口写操作）与 `static`（托管纯前端构建产物，`spaFallback: true`）：
+     - `credentialMode`：凭据策略，代码默认 `"none"`（仅适用静态页或公开免登页）。
+       - `"scenario-only"`：已预配测试号的服务使用；强制走按访客内存隔离的 Cookie Jar，丢弃浏览器业务 Cookie/Authorization，默认拦截全部上游 `Set-Cookie` 不下发浏览器（包含 WebSocket 101 握手）；页面密码框聚焦时轻提示「已预配测试号，请勿输入真实密码」。
+       - `"visitor-login"`：确需访客各自登录独立测试号时显式开启（不可与 `defaultIdentity` 混用）；上游 `Set-Cookie` 强制剥离 `Domain` 改为子域 Host-only + `Secure`；代理页顶部常驻轻提示条「公网评审代理中，请勿输入真实密码」。
+       - `"none"`：不注入预配测试号；密码框聚焦时同样轻提示「公网评审代理中，请勿输入真实密码」。
+     - `defaultIdentity`：可选，指定服务级默认预配身份 ID（与画板级 `data.identity` 配合生效，均按访客隔离 Jar 独立存储）。
+     - `viewerWritePolicy`：可选，`viewer` 只读角色的上游写门控（`"inherit"` | `"block"` | `"allow-auth"`，默认 `"inherit"` 跟随 `writePolicy`）。设为 `"block"` 时，`viewer` 可正常 `GET` 渲染场景页，但非安全写请求与 WebSocket Upgrade 返回 `403`。
+     - `denyWritePaths`：可选，追加禁写路径模式。`scenario-only` 模式下默认内置拦截登出、登录、改密、注销与解绑等破坏测试号生命周期的接口（返回 `403 SCENARIO_AUTH_PROTECTED`），无视角色生效。
+     - `exposeCookieNames`：可选，双提交 CSRF 白名单（如 `["XSRF-TOKEN"]`，默认 `[]`）。命中白名单且非内部 `miyoo_*` 的 Cookie 会剥离 `Domain` 转为当前代理子域 Host-only + `Secure` 下发浏览器供前端读取，主认证会话 Cookie 仍仅留服务端 Jar。
+     - `headers`：可选，上游固定受信请求头（支持 `"$ENV:VAR_NAME"`），例如向预发 WAF 传递固定标识头以豁免同出口 IP 频控；黑名单头（`host`/`cookie`/`set-cookie`/`connection`/`upgrade`/`proxy-*` 等）启动时会被拦截。
 2. 复制 [`templates/miyoo-server.service.example`](templates/miyoo-server.service.example) 到 `/etc/systemd/system/miyoo-server.service`，替换 `<YOUR_SERVER_USER>` 与实际路径。
-3. 启动服务：
+3. 确认配置文件权限并启动服务：
    ```sh
+   chmod 600 /srv/miyoo/config/cloud-config.json
    sudo systemctl daemon-reload
    sudo systemctl enable --now miyoo-server
    sudo systemctl status miyoo-server
    ```
+
+### 4.1 无公网 80/443 时的真域名 HTTPS 本地验收（SSH 端口转发）
+
+在正式放开公网 80/443 前，可通过 SSH 端口转发 + 本机 `/etc/hosts` 映射完成真域名 HTTPS 全链路体验：
+
+1. 在本机 `/etc/hosts` 临时添加主域与待测单层子域映射（验收完删除）：
+   ```text
+   127.0.0.1 canvas.example.com
+   127.0.0.1 p--<service-hash>.canvas.example.com
+   127.0.0.1 b--<board-hash>.canvas.example.com
+   ```
+2. 通过 SSH 将远端 Caddy `443` 端口转发到本机（如遇权限限制可先转发至本机 `8443` 并在浏览器访问 `https://canvas.example.com:8443/<slug>/`）：
+   ```sh
+   sudo ssh -N -L 443:127.0.0.1:443 deploy@<YOUR_SERVER_IP>
+   ```
+3. 浏览器打开 `https://canvas.example.com/<slug>/`，验证口令登录、代理子域隔离 Jar、WebSocket 连接与防钓鱼轻提示；验收结束后关闭 SSH 隧道并清理 `/etc/hosts` 临时条目。
 
 ## 5. 本机与云端无冲突同步（`publish` / `pull-feedback`）
 
