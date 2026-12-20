@@ -107,9 +107,9 @@ motion:
 ## 5. 动效克制与分层
 
 - **统一节奏（自然减速、不强制回弹）**：5 档时长为 `fast 120ms`（悬停/选中/Tooltip）、`base 180ms`（面板/弹层/滑块/列表展开）、`slow 280ms`（镜头平移/位置切换）、`stack 320ms`（页面栈推入弹出）、`exit 120ms`（退场更短）；3 条曲线为入场 `--ease-out`、退场 `--ease-in`、尺寸与滑块 `--ease-in-out`。
-- **实现分工（动效优先用 Motion 能力）**：
-  1. **动态/布局动效优先 `motion` 原生能力**：涉及列表重排、跨容器拖拽让位、退场卸载、打断反向衔接与面板高度变化等动效，优先使用 `motion` 原生能力（如 `LayoutGroup`、`layout`、`animate`，经 `packages/canvas/src/ui/motion/index.jsx` 统一出口），且不与拖拽库抢 `transform`。
-  2. **基础状态用纯 CSS 过渡**：纯悬停、选中、颜色与轻量折叠统一声明在 `packages/canvas/src/ui/motion/motion.css`。
+- **实现铁律（凡涉及动效，优先用 Motion 能力，不要自己写）**：
+  1. **动效一律优先 `motion` 原生能力**：凡涉及到动效的地方（进退场、折展、位移、重排、跨容器拖拽让位、连续状态过渡等），一律优先采用 `motion` 库原生能力（`motion.*`、`AnimatePresence`、`LayoutGroup`、`layout`、`animate`，统一经 `packages/canvas/src/ui/motion/index.jsx` 出口），禁止自己手写动画逻辑、手拼 FLIP 或另造生硬过渡，拖拽排序时亦不与拖拽库抢 `transform`。
+  2. **仅纯色静态态可留轻量 CSS 过渡**：无位移/尺寸/重排的极简填充与前景色 hover/选中态可在 `packages/canvas/src/ui/motion/motion.css` 引用统一时长与曲线令牌。
   3. **物理/光效严格限域**：轻阻尼、弹簧与 Shader 仅用于极少数强调状态感知的特色触点，不泛化到常规表单与控件。
 - **三条硬红线**：
   1. **毛玻璃浮层入场禁透明度渐变**：带 `backdrop-filter` 的层必须首帧 `opacity: 1` 直出，入场仅做轻微位移或微缩（透明外层壳亦不得设 `opacity < 1`），退场再同步淡出。
