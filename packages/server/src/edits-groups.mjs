@@ -231,6 +231,9 @@ function applyDeleteGroup(data, body, helpers) {
   if (deletedSceneIds.size) {
     removeScenesById(data, deletedSceneIds);
   }
+  if (Array.isArray(data.elements)) {
+    data.elements = data.elements.filter(item => !(item?.scene && deletedGroupIds.has(item.scene)));
+  }
   if (Array.isArray(data.links)) {
     data.links = data.links.filter(
       link => !deletedGroupIds.has(link?.from) && !deletedGroupIds.has(link?.to)
@@ -241,13 +244,14 @@ function applyDeleteGroup(data, body, helpers) {
 
 function applyRestoreGroup(data, body, helpers) {
   const { requireObject, collectCanvasIds, resolveRestoredItems, restoreScenesPayload, reject } = helpers;
-  requireObject(body, ['op', 'group', 'pages', 'scenes', 'links', 'variants'], '/canvas.json');
+  requireObject(body, ['op', 'group', 'subGroups', 'pages', 'scenes', 'links', 'variants', 'elements'], '/canvas.json');
   if (data.groups !== undefined && !Array.isArray(data.groups)) {
     reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
   }
   const existingIds = collectCanvasIds(data);
   data.groups ??= [];
-  resolveRestoredItems([body.group], data.groups, existingIds, '/canvas.json/groups');
+  const groupsToRestore = [body.group, ...(Array.isArray(body.subGroups) ? body.subGroups : [])];
+  resolveRestoredItems(groupsToRestore, data.groups, existingIds, '/canvas.json/groups');
   if (Array.isArray(body.pages) && body.pages.length) {
     data.pages ??= [];
     resolveRestoredItems(body.pages, data.pages, existingIds, '/canvas.json/pages');
@@ -257,6 +261,10 @@ function applyRestoreGroup(data, body, helpers) {
   } else if (Array.isArray(body.links) && body.links.length) {
     data.links ??= [];
     resolveRestoredItems(body.links, data.links, existingIds, '/canvas.json/links');
+  }
+  if (Array.isArray(body.elements) && body.elements.length) {
+    data.elements ??= [];
+    resolveRestoredItems(body.elements, data.elements, existingIds, '/canvas.json/elements');
   }
 }
 

@@ -57,8 +57,23 @@ export function planReorderGroupsRestore(entry, data, redo = false) {
   };
 }
 
+function collectCascadeGroupIds(groups = [], rootId) {
+  const deletedGroupIds = new Set([rootId]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const group of groups ?? []) {
+      if (group?.id && group.parent && deletedGroupIds.has(group.parent) && !deletedGroupIds.has(group.id)) {
+        deletedGroupIds.add(group.id);
+        expanded = true;
+      }
+    }
+  }
+  return deletedGroupIds;
+}
+
 /**
- * 删除分组（连同容器框、组内子页面/画板及关联连线），同步清理 layout.json。
+ * 删除分组（连同子 Section、组内子页面/画板、归属自由元素及关联连线），同步清理 layout.json。
  */
 export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEtag, order }) {
   const beforeCanvas = structuredClone(data.canvas);
@@ -70,20 +85,28 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '分组已不存在。' }] } };
   }
 
+  const deletedGroupIds = collectCascadeGroupIds(beforeCanvas.groups, id);
+  const subGroups = (beforeCanvas.groups ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item?.id !== id && deletedGroupIds.has(item?.id));
   const pages = (beforeCanvas.pages ?? [])
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item?.parent === id);
+    .filter(({ item }) => deletedGroupIds.has(item?.parent));
   const pageIds = new Set(pages.map(entry => entry.item.id));
   const scenes = (beforeCanvas.scenes ?? [])
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item?.parent === id || pageIds.has(item?.parent));
+    .filter(({ item }) => deletedGroupIds.has(item?.parent) || pageIds.has(item?.parent));
   const sceneIds = new Set(scenes.map(entry => entry.item.id));
+  const elements = (beforeCanvas.elements ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item?.scene && deletedGroupIds.has(item.scene));
+  const elementIds = new Set(elements.map(entry => entry.item.id));
   const links = (beforeCanvas.links ?? [])
     .map((item, index) => ({ item, index }))
     .filter(({ item }) =>
       sceneIds.has(item?.from) || sceneIds.has(item?.to)
       || pageIds.has(item?.from) || pageIds.has(item?.to)
-      || item?.from === id || item?.to === id,
+      || deletedGroupIds.has(item?.from) || deletedGroupIds.has(item?.to),
     );
   const variants = (beforeCanvas.scenes ?? [])
     .filter(item => item && !sceneIds.has(item.id) && sceneIds.has(item.variantOf))
@@ -92,7 +115,8 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
   const beforeModel = createSceneModel(data.view ?? beforeCanvas, beforeLayout, data.devices ?? {});
   const beforeNodes = {};
   const afterNodes = {};
-  for (const nodeId of [id, ...pageIds, ...sceneIds]) {
+  const deletedNodeIds = new Set([...deletedGroupIds, ...pageIds, ...sceneIds, ...elementIds]);
+  for (const nodeId of deletedNodeIds) {
     const rect = nodeRectOf(existingNodes[nodeId]);
     if (rect) {
       beforeNodes[nodeId] = rect;
@@ -105,10 +129,21 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     canvas: beforeCanvas,
     existingNodes,
     scopeParents: new Set([groupItem.parent ?? null]),
-    excludeIds: new Set([id, ...pageIds, ...sceneIds]),
+    excludeIds: deletedNodeIds,
     beforeNodes,
     afterNodes,
   });
+
+  const rollbackBody = {
+    op: 'restoreGroup',
+    group: { index: groupIndex, item: groupItem },
+    ...(subGroups.length ? { subGroups } : {}),
+    ...(pages.length ? { pages } : {}),
+    ...(scenes.length ? { scenes } : {}),
+    ...(links.length ? { links } : {}),
+    ...(variants.length ? { variants } : {}),
+    ...(elements.length ? { elements } : {}),
+  };
 
   const hasLayoutPatch = Object.keys(afterNodes).length > 0;
   return runAtomicDualWrite(patchDocument, hasLayoutPatch, async () => {
@@ -130,20 +165,13 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
       beforePatch: beforeNodes,
       initialLayoutEtag: data.etags?.layout,
       getLayoutEtag,
-      rollbackBody: {
-        op: 'restoreGroup',
-        group: { index: groupIndex, item: groupItem },
-        ...(pages.length ? { pages } : {}),
-        ...(scenes.length ? { scenes } : {}),
-        ...(links.length ? { links } : {}),
-        ...(variants.length ? { variants } : {}),
-      },
+      rollbackBody,
       canvasEtag: result.etag ?? null,
       patchDocument,
       failureMessage: '清理分组布局失败',
     });
     if (!layoutOutcome.ok) return layoutOutcome;
-    clearSessionOriginParents(id);
+    for (const groupId of deletedGroupIds) clearSessionOriginParents(groupId);
     return {
       ok: true,
       result,
@@ -151,10 +179,12 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
       entry: {
         kind: 'deleteGroup',
         group: { index: groupIndex, item: groupItem },
+        ...(subGroups.length ? { subGroups } : {}),
         pages,
         scenes,
         links,
         variants,
+        ...(elements.length ? { elements } : {}),
         layout: layoutOutcome.layoutDiff,
         order,
       },
@@ -174,10 +204,12 @@ export function planDeleteGroupRestore(entry, data, redo, layoutNodes) {
   const undoBody = {
     op: 'restoreGroup',
     group: entry.group,
+    ...(entry.subGroups?.length ? { subGroups: entry.subGroups } : {}),
     ...(entry.pages?.length ? { pages: entry.pages } : {}),
     ...(entry.scenes?.length ? { scenes: entry.scenes } : {}),
     ...(entry.links?.length ? { links: entry.links } : {}),
     ...(entry.variants?.length ? { variants: entry.variants } : {}),
+    ...(entry.elements?.length ? { elements: entry.elements } : {}),
   };
   if (redo) {
     const current = groups.find(item => item?.id === id);
@@ -185,7 +217,10 @@ export function planDeleteGroupRestore(entry, data, redo, layoutNodes) {
     return { ok: true, canvasBody: redoBody, rollbackCanvasBody: undoBody, layoutNodes };
   }
   if (groupIds.has(id)) return { ok: false, reason: 'stale' };
+  if ((entry.subGroups ?? []).some(saved => groupIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
   const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
   if ((entry.scenes ?? []).some(saved => sceneIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
+  const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
+  if ((entry.elements ?? []).some(saved => elementIds.has(saved?.item?.id))) return { ok: false, reason: 'stale' };
   return { ok: true, canvasBody: undoBody, rollbackCanvasBody: redoBody, layoutNodes };
 }

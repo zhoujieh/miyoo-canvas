@@ -159,3 +159,44 @@ test('[MCP] MCP 建板默认不自动创建 Section 分组：省略 parent 直�
   assert.equal(second.board.parent, undefined);
   assert.equal(second.position.x, first.position.x + 390 + STANDARD_COL_GAP);
 });
+
+test('[MCP] miyoo_get_state 区分左侧导航场景与 Section，自动新建场景带 nav: true（#170）', async t => {
+  const { project, call } = await setupWorkspace(t, 'miyoo-nav-scene-mcp-');
+  await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [
+      { id: 'scene-auth', title: '登录认证', kind: 'free', nav: true },
+      { id: 'sec-oauth', title: '第三方登录', kind: 'section', nav: false, parent: 'scene-auth' },
+    ],
+    pages: [],
+    scenes: [],
+    links: [],
+  }, null, 2));
+  await writeFile(path.join(project, 'canvas/layout.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {},
+  }, null, 2));
+
+  const state = await call('miyoo_get_state', {});
+  const auth = state.groups.find(g => g.id === 'scene-auth');
+  const oauth = state.groups.find(g => g.id === 'sec-oauth');
+  assert.equal(auth.role, 'scene');
+  assert.equal(auth.nav, true);
+  assert.equal(oauth.role, 'section');
+  assert.equal(oauth.nav, false);
+
+  await call('miyoo_upsert_board', {
+    boardId: 'cart',
+    title: '购物车',
+    parent: 'scene-shop',
+    parentTitle: '商城购物',
+  });
+  const after = await readJson(path.join(project, 'canvas/canvas.json'));
+  const shop = after.groups.find(g => g.id === 'scene-shop');
+  assert.equal(shop.nav, true);
+  assert.equal(shop.kind, 'free');
+
+  const upsertTool = boardTools.find(item => item.name === 'miyoo_upsert_board');
+  assert.match(upsertTool.description, /nav:\s*true/);
+  assert.match(upsertTool.description, /role="scene"/);
+});

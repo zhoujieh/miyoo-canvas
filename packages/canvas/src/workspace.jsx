@@ -39,8 +39,9 @@ import { Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
 import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
+import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
-import { useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
+import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
 import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
@@ -52,7 +53,6 @@ import { useExpandBoard } from './flow/use-expand-board';
 import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
-
 
 function storage() {
   try { return window.localStorage; } catch { return undefined; }
@@ -215,7 +215,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
     },
   });
-  const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreProperty });
+  const handleRestoreWithScene = useCallback((ids, entry, redo) => {
+    handleRestoreProperty(ids, entry, redo);
+    applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
+  }, [handleRestoreProperty, chooseScene, current.id, entries]);
+  const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreWithScene });
   const boardMoves = useBoardMoves(data, model, patchDocument);
 
   const styles = useStyleDrafts({
@@ -616,6 +620,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
                 changeSheet.toggleOpen();
               }}
             /> : null} />
+        {entries.length === 0 && <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} hasConnectedAgent={capabilities.canCollaborateAgent && mergedAgents.length > 0} onCreateScene={sceneActions.createScene} onNotify={showTransientStatus} onOpenAgent={() => document.querySelector('[data-testid="agent-toolbar-trigger"]')?.click()} />}
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
           data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (mode === 'edit' && !styles.element && !showingBoard) || (floating && floatingHidden)}>

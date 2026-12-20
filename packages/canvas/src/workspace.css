@@ -529,6 +529,16 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .workspace-scene-heading { flex: none; }
 [data-slot="left-entry"]:not(:empty) + .workspace-scene-directory { margin-block-start: var(--spacing-md); }
 .workspace-scene-directory:not(:has(.scene-nav-group, .scene-nav-flat)) { display: none; }
+.workspace-empty-scenes-guide {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-xl);
+  pointer-events: auto;
+  background: var(--workspace-canvas-background);
+}
 [data-slot="left-entry"] .ui-list-row { font: var(--typography-body); }
 [data-slot="left-footer"] { flex: none; padding-block: var(--spacing-sm); }
 

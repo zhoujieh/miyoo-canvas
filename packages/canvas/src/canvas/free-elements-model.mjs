@@ -380,7 +380,7 @@ function collectEntryAssetSrcs(entry, out) {
     }
     return;
   }
-  if (entry.kind === 'deleteElements' || entry.kind === 'deleteMixed') {
+  if (entry.kind === 'deleteElements' || entry.kind === 'deleteMixed' || entry.kind === 'deleteGroup') {
     for (const saved of entry.elements ?? []) {
       const item = saved?.item;
       if (item?.kind === 'image' && typeof item.src === 'string' && item.src.startsWith('assets/')) {

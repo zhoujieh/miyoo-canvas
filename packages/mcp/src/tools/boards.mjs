@@ -166,7 +166,16 @@ async function getState(file, profileOpt, miyooHomeDir) {
   const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas.data;
   const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
   return {
-    groups: groups.map(group => ({ ...positionOf(group), kind: group.kind })),
+    groups: groups.map(group => {
+      const isSection = group.kind === 'section' || Boolean(group.parent);
+      const isNavScene = !isSection && group.nav !== false;
+      return {
+        ...positionOf(group),
+        kind: group.kind,
+        nav: group.nav ?? !isSection,
+        role: isNavScene ? 'scene' : 'section',
+      };
+    }),
     pages: pages.map(positionOf),
     boards: scenes.map(board => ({
       ...positionOf(board),
@@ -249,10 +258,12 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         const hasPage = (canvas.pages ?? []).some(item => item.id === effectiveFields.parent);
         if (!hasGroup && !hasPage) {
           canvas.groups ??= [];
+          const resolvedKind = parentKind ?? 'free';
           canvas.groups.push({
             id: effectiveFields.parent,
             title: parentTitle ?? effectiveFields.parent,
-            kind: parentKind ?? 'free',
+            kind: resolvedKind,
+            ...(resolvedKind !== 'section' ? { nav: true } : {}),
           });
           boardPlacedIntoGroup = true;
         }
@@ -597,12 +608,12 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
 }
 
 export const boardTools = [
-  tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
-  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；不推荐传绝对坐标 x/y，优先省略坐标由容器自动落位，或传语义相对定位参数 after（紧跟指定画板右侧）。已有画板坐标由用户掌控，同父容器更新时传入位置参数会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
+  tool('miyoo_get_state', '读取画板项目的分组（明确区分 role="scene" 的顶层左侧导航场景与 role="section" 的子分组）、页面、画板、连线及父节点内的布局坐标。'),
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。放画板前请先调用 miyoo_get_state 查看现有左侧导航场景（role="scene"），默认自动选择语义最匹配的已有场景作为 parent；若无匹配场景或场景列表为空，请传入新 parent 与 parentTitle 自动先新建顶层场景（nav: true）再放入该画板，不要默认裸丢到未分组画布。新画板省略 source 时使用占位源；不推荐传绝对坐标 x/y，优先省略坐标由容器自动落位，或传语义相对定位参数 after（紧跟指定画板右侧）。已有画板坐标由用户掌控，同父容器更新时传入位置参数会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
     boardId,
     title,
-    parent: { ...boardId, description: '可选。已有分组（Section）或页面的 ID；分组为用户按需功能，默认请省略让画板直接落入未分组画布，仅在用户明确要求分组时再传入（搭配 parentTitle 且分组不存在时自动创建父分组）；新建画板省略 parent 且传入 after 时自动继承参考画板所属父容器。' },
-    parentTitle: { ...title, description: '仅在用户明确要求创建新分组且 parent 分组不存在时用于自动创建父分组的标题。' },
+    parent: { ...boardId, description: '推荐。目标顶层左侧导航场景（role="scene"）、子分组 Section（role="section"）或页面 ID。新建画板前先查看现有左侧场景，默认选择语义最匹配的已有场景；若无匹配或场景为空，搭配 parentTitle 自动新建顶层场景（nav: true）后再放入；省略 parent 且传入 after 时自动继承参考画板所属父容器。' },
+    parentTitle: { ...title, description: '当没有匹配的现有左侧场景且 parent 不存在时，用于自动新建顶层导航场景（nav: true）的标题。' },
     parentKind: enumeration('flow', 'state', 'free'),
     after: { ...boardId, description: '语义相对定位（推荐）：将新画板紧跟指定同容器参考画板右侧落位（有遮挡时向下避让）；与 x/y 互斥，仅对新画板或更换 parent 时生效。' },
     source: {

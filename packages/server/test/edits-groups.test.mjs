@@ -313,3 +313,53 @@ test('[持久化] reorderGroups：重排顶层场景顺序并保留未列入 Sec
   const canvas = await srv.readCanvas();
   assert.deepEqual(canvas.groups.map(g => g.id), ['scene-c', 'sub-sec', 'scene-a', 'scene-b']);
 });
+
+test('[持久化] deleteGroup 与 restoreGroup：完整级联清理并恢复子 Section、画板与自由元素（#170）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true },
+    ],
+    scenes: [
+      { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } },
+    ],
+    elements: [
+      { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' },
+      { id: 'el-sub', kind: 'text', scene: 'sub-sec', text: '子区块便签' },
+      { id: 'el-b', kind: 'text', scene: 'scene-b', text: 'B 便签' },
+    ],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  let res = await patch({ op: 'deleteGroup', id: 'scene-a' });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b']);
+  assert.deepEqual(canvas.scenes, []);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-b']);
+
+  res = await patch({
+    op: 'restoreGroup',
+    group: { index: 0, item: { id: 'scene-a', title: '场景 A', kind: 'free', nav: true } },
+    subGroups: [{ index: 1, item: { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' } }],
+    scenes: [{ index: 0, item: { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } } }],
+    elements: [
+      { index: 0, item: { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' } },
+      { index: 1, item: { id: 'el-sub', kind: 'text', scene: 'sub-sec', text: '子区块便签' } },
+    ],
+  });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-a', 'sub-sec', 'scene-b']);
+  assert.deepEqual(canvas.scenes.map(s => s.id), ['b-a']);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-a', 'el-sub', 'el-b']);
+});

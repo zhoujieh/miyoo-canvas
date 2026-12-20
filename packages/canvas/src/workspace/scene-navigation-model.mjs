@@ -114,3 +114,16 @@ export function nextSceneTitle(groups = []) {
   while (used.has(`新场景 ${index}`)) index += 1;
   return `新场景 ${index}`;
 }
+
+/**
+ * 按左侧菜单当前顺序计算删除场景后的就近切换目标：
+ * 优先紧挨着的下一个场景；若删除的是最后一个则切到紧挨着的上一个；无剩余场景时返回 null。
+ */
+export function resolveNeighborSceneAfterDelete(entries = [], deletedId) {
+  const navEntries = (Array.isArray(entries) ? entries : []).filter(item => item?.id && !String(item.id).startsWith(':'));
+  const index = navEntries.findIndex(item => item.id === deletedId);
+  if (index < 0) return navEntries[0] ?? null;
+  if (index + 1 < navEntries.length) return navEntries[index + 1];
+  if (index - 1 >= 0) return navEntries[index - 1];
+  return null;
+}

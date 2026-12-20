@@ -9,6 +9,7 @@ import {
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
+  resolveNeighborSceneAfterDelete,
 } from './scene-navigation-model.mjs';
 
 /**
@@ -115,13 +116,15 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
 
   const deleteScene = async id => {
     const fallback = current.id === id
-      ? entries.find(item => item.id !== id && !item.id.startsWith(':')) ?? null
+      ? resolveNeighborSceneAfterDelete(entries, id)
       : null;
     const res = await history.deleteGroup(id);
     if (res?.ok) {
       if (selectedList.includes(id)) onClearSelection?.();
       if (editingSceneId === id) setEditingSceneId(null);
-      if (fallback) chooseScene(fallback);
+      if (current.id === id) {
+        chooseScene(fallback ?? { id: overviewId, title: '全部场景' });
+      }
     } else if (res && !res.ok) {
       history.report(res);
     }
@@ -164,4 +167,19 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     createScene,
     reorderScenes,
   };
+}
+
+/**
+ * 包装属性历史恢复回调：撤销删除导航场景时切回原场景，重做删除当前场景时就近切到相邻场景。
+ */
+export function applySceneRestoreTransition(entry, redo, { currentId, entries, chooseScene }) {
+  if (entry?.kind !== 'deleteGroup') return;
+  const item = entry.group?.item;
+  if (!item?.id || item.kind === 'section' || item.nav === false) return;
+  if (!redo) {
+    chooseScene({ id: item.id, title: item.title ?? item.id });
+  } else if (currentId === item.id) {
+    const next = resolveNeighborSceneAfterDelete(entries, item.id);
+    chooseScene(next ?? { id: overviewId, title: '全部场景' });
+  }
 }
