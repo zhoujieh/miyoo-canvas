@@ -89,6 +89,49 @@ const originalSelectors = [
   { selector: /^\.canvas-screen-pin/, reason: '标注钉保留原有外形' },
 ];
 const astryxClassSelector = /\.astryx-[a-z0-9-]+/g;
+const capsuleContainerSelector = /\.(?:ui-tool-capsule|workspace-topbar|workspace-pill)\b/;
+const nestedGlassChildSelector = /\.(?:workspace-pill|workspace-connection|ui-glass|ui-tool-capsule)\b/;
+function hasForbiddenCapsuleGlass(body) {
+  for (const decl of body.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon === -1) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const value = decl.slice(colon + 1).trim().toLowerCase();
+    if (!value || value === 'none') continue;
+    if (prop === 'backdrop-filter' || prop === '-webkit-backdrop-filter' || prop === 'box-shadow') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function capsuleNestingViolations(source, relative) {
+  const found = [];
+  if (/\.[jt]sx$/.test(relative) && /<ToolCapsule\b/.test(source)) {
+    const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    for (const match of clean.matchAll(/<ThemeToggle\b([^>]*)\/?>/g)) {
+      if (!/\binCapsule\b/.test(match[1])) {
+        found.push(`${relative} 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill`);
+      }
+    }
+  }
+  if (relative.endsWith('.css')) {
+    const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!hasForbiddenCapsuleGlass(body)) continue;
+      for (const part of rawSelector.trim().split(/,(?![^()]*\))/)) {
+        const trimmed = part.trim();
+        const tokens = trimmed.split(/\s+(?![^()]*\))/);
+        if (tokens.length < 2) continue;
+        const ancestor = tokens.slice(0, -1).join(' ');
+        const leaf = tokens[tokens.length - 1];
+        if (!capsuleContainerSelector.test(ancestor) || !nestedGlassChildSelector.test(leaf)) continue;
+        found.push(`${relative} ${trimmed} 禁止在胶囊或顶栏内叠加毛玻璃或阴影`);
+      }
+    }
+  }
+  return found;
+}
 // 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
 export const astryxSelectorBaseline = Object.freeze({
   'flow/flow-links.css': 1,
@@ -228,6 +271,10 @@ export async function uiBoundaryViolations(root = sourceRoot) {
             : `${relative} .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxCount} 处，上限 ${astryxLimit} 处）`,
         );
       }
+      errors.push(...capsuleNestingViolations(source, relative));
+    }
+    if (/\.[jt]sx$/.test(relative)) {
+      errors.push(...capsuleNestingViolations(source, relative));
     }
     if (relative.startsWith('ui/')) continue;
     if (/\.[jt]sx$/.test(relative)) {

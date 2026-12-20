@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Tooltip } from '../ui/controls';
+import { Button, Tooltip } from '../ui/controls';
 import { AgentBrandGlyph, AgentPlaceholderGlyph } from '../ui/icons';
-import { Pill } from '../ui';
 import { AgentAuroraGlow } from './agent-aurora-glow';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { AgentPickerPopover } from './agent-picker-popover';
@@ -92,11 +91,13 @@ export function AgentToolbarEntry({
   };
 
   const button = (
-    <Pill
+    <Button
       ref={triggerRef}
-      as="button"
+      size="sm"
+      variant="ghost"
       type="button"
-      className="workspace-connection agent-toolbar-trigger"
+      className="agent-toolbar-trigger"
+      label={ariaLabel}
       data-testid="agent-toolbar-trigger"
       data-layout="toolbar"
       data-connected={isConnected ? 'true' : 'false'}
@@ -142,7 +143,7 @@ export function AgentToolbarEntry({
           </span>
         )}
       </span>
-    </Pill>
+    </Button>
   );
 
   return (

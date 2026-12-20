@@ -353,7 +353,7 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   assert.doesNotMatch(menuSource, /hide-device-notch|global-settings-hide-device-notch/);
 
   const headerSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
-  assert.match(headerSource, /<ThemeToggle\s*\/>/);
+  assert.match(headerSource, /<ThemeToggle\s+inCapsule\s*\/>/);
 
   const boardPropsSource = readFileSync(path.join(canvasRoot, 'src/board/board-properties.jsx'), 'utf8');
   assert.match(boardPropsSource, /画布全局[\s\S]*boardGlobal/);

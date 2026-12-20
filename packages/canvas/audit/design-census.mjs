@@ -455,6 +455,12 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('glassMaterial', input, css(input).backgroundColor);
     }
   }
+  for (const nested of nodes.filter(node => node.matches(':is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule)'))) {
+    const style = css(nested);
+    if (nested.matches('.workspace-pill') || (style.backdropFilter && style.backdropFilter !== 'none') || (style.boxShadow && style.boxShadow !== 'none')) {
+      issue('glassMaterial', nested, { kind: 'nestedCapsuleMaterial', backdrop: style.backdropFilter, shadow: style.boxShadow });
+    }
+  }
   const toolContrast = [];
   for (const icon of icons.filter(node => node.closest('.ui-tool-capsule button'))) {
     const button = icon.closest('button');
