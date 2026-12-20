@@ -296,7 +296,7 @@ function defaultLookupAll(hostname) {
   });
 }
 
-async function resolvePinnedAddresses(target, lookupAll) {
+export async function resolvePinnedAddresses(target, lookupAll = defaultLookupAll) {
   if (target.ipKind) {
     if (isBlockedIp(target.hostname)) throw new SnapshotImageError(403, '禁止访问内网或受限地址');
     return [{ address: target.hostname, family: target.ipKind }];

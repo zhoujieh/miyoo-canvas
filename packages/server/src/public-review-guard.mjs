@@ -109,6 +109,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'write', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/voice/summarize') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'write', rateKey: 'voice' }
+      : { allowed: false, status: 403 };
+  }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
@@ -149,11 +154,13 @@ export function buildCanvasApiResponse({
   session = null,
   sessionSecret = null,
   maxMediaBytes = null,
+  voiceSummarizeEnabled = false,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
   const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
+  const voiceCapabilityField = { voiceSummarizeEnabled: Boolean(voiceSummarizeEnabled) };
 
   const baseSummary = routing?.summary ?? null;
   let runtimeInfo;
@@ -189,6 +196,7 @@ export function buildCanvasApiResponse({
       capabilities,
       viewerAuthorId,
       ...mediaLimitField,
+      ...voiceCapabilityField,
     };
   } else {
     runtimeInfo = {
@@ -198,6 +206,7 @@ export function buildCanvasApiResponse({
       capabilities,
       viewerAuthorId,
       ...mediaLimitField,
+      ...voiceCapabilityField,
     };
   }
 

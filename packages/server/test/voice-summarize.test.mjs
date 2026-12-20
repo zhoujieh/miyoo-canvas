@@ -1,0 +1,453 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { SCHEMA_VERSION } from '@miyoo/schema';
+import { start } from '../src/server.mjs';
+import {
+  DEFAULT_VOICE_SYSTEM_PROMPT,
+  isServerVoiceSummarizeConfigured,
+  parseVoiceSummarizeResponse,
+  validateAndPinVoiceEndpoint,
+} from '../src/voice-summarize.mjs';
+
+const FIXTURE_CANVAS_DIR = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
+
+function buildMinimalWebm() {
+  const docType = Buffer.from('webm', 'ascii');
+  const docElem = Buffer.concat([Buffer.from([0x42, 0x82, 0x80 | docType.length]), docType]);
+  const header = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80 | docElem.length]), docElem]);
+  const segment = Buffer.from([0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xec, 0x84, 0, 0, 0, 0]);
+  return Buffer.concat([header, segment]);
+}
+
+function buildMinimalWav() {
+  const buf = Buffer.alloc(44);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(16000, 24);
+  buf.writeUInt32LE(32000, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(0, 40);
+  return buf;
+}
+
+async function fetchPageToken(projectBase) {
+  const res = await fetch(`${projectBase}/`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html);
+  assert.ok(match, 'HTML 应下发 miyoo-page-token');
+  return match[1];
+}
+
+async function setupLocalServer(t, voiceSummarizerOptions = {}) {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-voice-test-'));
+  const projectDir = path.join(tmp, 'proj');
+  const homeDir = path.join(tmp, 'home');
+  await cp(FIXTURE_CANVAS_DIR, path.join(projectDir, 'canvas'), { recursive: true });
+
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = homeDir;
+  let app;
+  try {
+    app = await start({ project: projectDir, port: 0, voiceSummarizerOptions });
+  } finally {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+  }
+  t.after(async () => {
+    await app.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  return {
+    app,
+    origin: app.origin,
+    projectBase: `${app.origin}/${app.slug}`,
+    port: app.server.address().port,
+  };
+}
+
+test('[业务] voice-summarize：系统提示词、能力位与结果解析（含 code fence 与静音拦截） → 行为准确', () => {
+  assert.ok(DEFAULT_VOICE_SYSTEM_PROMPT.includes('短话直出'));
+  assert.ok(DEFAULT_VOICE_SYSTEM_PROMPT.includes('长聊取拍板'));
+  assert.ok(DEFAULT_VOICE_SYSTEM_PROMPT.includes('待确认：'));
+
+  assert.equal(isServerVoiceSummarizeConfigured({}), false);
+  assert.equal(isServerVoiceSummarizeConfigured({ MIYOO_VOICE_API_KEY: 'test-key' }), true);
+  assert.equal(isServerVoiceSummarizeConfigured({ MIYOO_VOICE_API_BASE_URL: 'http://127.0.0.1:8080/v1' }), true);
+
+  const geminiRaw = JSON.stringify({
+    candidates: [{
+      content: {
+        parts: [{ text: '```json\n{"status":"ok","summary":"按钮间距改为 8px","transcript":"嗯把这个按钮间距改成 8px"}\n```' }],
+      },
+    }],
+  });
+  assert.deepEqual(parseVoiceSummarizeResponse(geminiRaw, 'gemini'), {
+    status: 'ok',
+    summary: '按钮间距改为 8px',
+    transcript: '嗯把这个按钮间距改成 8px',
+  });
+
+  const emptyRaw = JSON.stringify({
+    choices: [{ message: { content: '{"status":"empty","summary":"","transcript":""}' } }],
+  });
+  assert.deepEqual(parseVoiceSummarizeResponse(emptyRaw, 'openai'), {
+    status: 'empty',
+    summary: '',
+    transcript: '',
+  });
+});
+
+test('[鉴权] voice-summarize：出站 SSRF 防护、DNS Pinning 与 MiYoo 自身端口拦截 → 严格拒绝非法目标', async () => {
+  // 自定义外部地址强制 https
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://api.example.com/v1/chat/completions', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 400 && err.code === 'VOICE_HTTPS_REQUIRED',
+  );
+
+  // 内网字面量 IP 拒绝
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('https://169.254.169.254/latest/meta-data', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 403 && err.code === 'VOICE_SSRF_BLOCKED',
+  );
+
+  // DNS 解析出私网 IP 拒绝（防 DNS Rebinding）
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('https://rebind.example.com/v1', {
+      isCustom: true,
+      selfPort: 47631,
+      lookupAll: async () => [{ address: '10.0.0.5', family: 4 }],
+    }),
+    err => err.status === 403 && err.code === 'VOICE_SSRF_BLOCKED',
+  );
+
+  // 本地推理指向 MiYoo 自身监听端口必须拦截
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://127.0.0.1:47631/api/status', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
+  );
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://localhost:47631/v1', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
+  );
+
+  // 本地推理指向其他端口放行
+  const localPinned = await validateAndPinVoiceEndpoint('http://127.0.0.1:11434/v1/chat/completions', {
+    isCustom: true,
+    selfPort: 47631,
+  });
+  assert.equal(localPinned.isLocalInference, true);
+  assert.equal(localPinned.port, 11434);
+
+  // 公网域名 DNS Pinning 通过
+  const publicPinned = await validateAndPinVoiceEndpoint('https://generativelanguage.googleapis.com/v1beta', {
+    isCustom: true,
+    selfPort: 47631,
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+  });
+  assert.equal(publicPinned.pinnedAddresses[0].address, '142.250.190.42');
+});
+
+test('[鉴权] voice-summarize：入站全模式鉴权（Token/Origin/Sec-Fetch-Site/Agent头）、Gemini x-goog-api-key 与脱敏 → 全链路守护', async t => {
+  const capturedCalls = [];
+  const loggedErrors = [];
+  const secretKey = 'AIzaSyTestSecretKey1234567890';
+  const webm = buildMinimalWebm();
+
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: { MIYOO_VOICE_API_KEY: secretKey, MIYOO_VOICE_MODEL: 'gemini-2.5-flash' },
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+    logger: { error: msg => loggedErrors.push(msg) },
+    requestImpl: async req => {
+      capturedCalls.push(req);
+      if (req.headers['x-goog-api-key'] === 'trigger-upstream-error') {
+        return { status: 401, text: `Invalid key: trigger-upstream-error and ${secretKey}` };
+      }
+      return {
+        status: 200,
+        text: JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"顶部标题加粗","transcript":"把顶部标题加粗一点"}' }] } }],
+        }),
+      };
+    },
+  });
+
+  // /api/canvas 仅下发布尔能力位，不含密钥
+  const canvasData = await (await fetch(`${projectBase}/api/canvas`)).json();
+  assert.equal(canvasData.runtime.voiceSummarizeEnabled, true);
+  assert.equal(JSON.stringify(canvasData).includes(secretKey), false);
+
+  const pageToken = await fetchPageToken(projectBase);
+
+  // 1. 缺 Page Token 拒绝 403
+  const noTokenRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'audio/webm' },
+    body: webm,
+  });
+  assert.equal(noTokenRes.status, 403);
+
+  // 2. 跨站 Sec-Fetch-Site 拒绝 403
+  const crossSiteRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'cross-site',
+      'X-Miyoo-Page-Token': pageToken,
+      'Content-Type': 'audio/webm',
+    },
+    body: webm,
+  });
+  assert.equal(crossSiteRes.status, 403);
+
+  // 3. Agent 代理头拒绝 403
+  const agentProxyRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Agent': 'claude-1',
+      'Content-Type': 'audio/webm',
+    },
+    body: webm,
+  });
+  assert.equal(agentProxyRes.status, 403);
+
+  // 4. 正常 Gemini 提炼：key 走 x-goog-api-key 头，URL 无 key
+  const okRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'Content-Type': 'audio/webm;codecs=opus',
+    },
+    body: webm,
+  });
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.deepEqual(okBody, { status: 'ok', summary: '顶部标题加粗', transcript: '把顶部标题加粗一点' });
+  assert.equal(capturedCalls[0].headers['x-goog-api-key'], secretKey);
+  assert.equal(capturedCalls[0].url.search, '');
+
+  // 5. 上游错误日志与响应体均彻底脱敏，不泄露密钥
+  const errRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Voice-Api-Key': 'trigger-upstream-error',
+      'Content-Type': 'audio/webm',
+    },
+    body: webm,
+  });
+  assert.equal(errRes.status, 502);
+  const errText = await errRes.text();
+  assert.equal(errText.includes('trigger-upstream-error'), false);
+  assert.equal(errText.includes(secretKey), false);
+  assert.equal(loggedErrors.some(line => line.includes(secretKey) || line.includes('trigger-upstream-error')), false);
+  assert.equal(loggedErrors.some(line => line.includes('[miyoo-voice]') && line.includes('<redacted>')), true);
+});
+
+test('[鉴权] voice-summarize：上游 3xx 重定向物理禁止跟随与并发上限 3+6 → 精确拦截', async t => {
+  // 真实本地 HTTP 服务返回 302 重定向
+  const redirectServer = http.createServer((_req, res) => {
+    res.writeHead(302, { Location: 'http://127.0.0.1:9999/steal' });
+    res.end();
+  });
+  await new Promise(resolve => redirectServer.listen(0, '127.0.0.1', resolve));
+  const redirectPort = redirectServer.address().port;
+  t.after(() => new Promise(resolve => redirectServer.close(resolve)));
+
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: {},
+    logger: { error: () => {} },
+  });
+  const pageToken = await fetchPageToken(projectBase);
+
+  const redirectRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Voice-Api-Base-Url': `http://127.0.0.1:${redirectPort}/v1/chat/completions`,
+      'X-Miyoo-Voice-Model': 'gpt-4o-audio-preview',
+      'Content-Type': 'audio/wav',
+    },
+    body: buildMinimalWav(),
+  });
+  assert.equal(redirectRes.status, 502);
+  const redirectBody = await redirectRes.json();
+  assert.equal(redirectBody.code, 'VOICE_UPSTREAM_REDIRECT_FORBIDDEN');
+});
+
+test('[鉴权] voice-summarize：全局并发信号量（maxConcurrent=1, maxQueue=1） → 超队返回 429', async t => {
+  const waiters = [];
+  const entered = [];
+  let notifyEntered = null;
+  const waitForEnterCount = count => new Promise(resolve => {
+    if (entered.length >= count) return resolve();
+    notifyEntered = () => { if (entered.length >= count) resolve(); };
+  });
+
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: { MIYOO_VOICE_API_KEY: 'k-test' },
+    maxConcurrent: 1,
+    maxQueue: 1,
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+    requestImpl: () => new Promise(resolve => {
+      entered.push(true);
+      notifyEntered?.();
+      waiters.push(() => resolve({
+        status: 200,
+        text: JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"ok","transcript":"ok"}' }] } }] }),
+      }));
+    }),
+  });
+  const pageToken = await fetchPageToken(projectBase);
+  const webm = buildMinimalWebm();
+  const post = () => fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'audio/webm' },
+    body: webm,
+  });
+
+  const p1 = post();
+  await waitForEnterCount(1);
+  const p2 = post();
+  // p2 正在排队，发 p3 应立即命中并发上限 429（最多重试数次等 p2 入队）
+  let r3;
+  for (let i = 0; i < 10; i += 1) {
+    r3 = await post();
+    if (r3.status === 429) break;
+  }
+  assert.equal(r3.status, 429);
+
+  waiters.shift()();
+  const r1 = await p1;
+  assert.equal(r1.status, 200);
+  await waitForEnterCount(2);
+  waiters.shift()();
+  const r2 = await p2;
+  assert.equal(r2.status, 200);
+});
+
+test('[鉴权] voice-summarize：公网评审模式禁用个人 API 配置并强制单 IP 6 次/分限流 → 403 与 429', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-voice-public-'));
+  const projectDir = path.join(tmp, 'proj');
+  const homeDir = path.join(tmp, 'home');
+  await cp(FIXTURE_CANVAS_DIR, path.join(projectDir, 'canvas'), { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = homeDir;
+  let app;
+  try {
+    app = await start({
+      port: 0,
+      serverMode: 'public-review',
+      cloudConfig: {
+        sessionSecret: 'pub-voice-test-session-secret-9f8e7d6c5b4a3210',
+        projects: {
+          'pub-voice': {
+            projectDir,
+            reviewToken: 'rev-secret-1234',
+            viewToken: 'view-secret-1234',
+          },
+        },
+      },
+      voiceSummarizerOptions: {
+        env: { MIYOO_VOICE_API_KEY: 'srv-voice-key' },
+        lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+        requestImpl: async () => ({
+          status: 200,
+          text: JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"公网要点","transcript":"公网原话"}' }] } }] }),
+        }),
+      },
+    });
+  } finally {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+  }
+  t.after(async () => {
+    await app.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const origin = app.origin;
+  const projectBase = `${origin}/pub-voice`;
+
+  // 登录 commenter 会话
+  const authRes = await fetch(`${projectBase}/api/auth`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'rev-secret-1234' }),
+  });
+  assert.equal(authRes.status, 200);
+  const cookie = authRes.headers.getSetCookie().map(c => c.split(';', 1)[0]).join('; ');
+
+  const htmlRes = await fetch(`${projectBase}/`, { headers: { Cookie: cookie } });
+  assert.equal(htmlRes.status, 200);
+  const html = await htmlRes.text();
+  const tokenMatch = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})"/i.exec(html);
+  assert.ok(tokenMatch, '公网登录页应下发 miyoo-page-token');
+  const pageToken = tokenMatch[1];
+  const webm = buildMinimalWebm();
+
+  // 1. 携带自定义 API 头直接 403 PUBLIC_CUSTOM_API_FORBIDDEN
+  const customRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      Cookie: cookie,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Voice-Api-Key': 'user-own-key',
+      'Content-Type': 'audio/webm',
+    },
+    body: webm,
+  });
+  assert.equal(customRes.status, 403);
+  const customBody = await customRes.json();
+  assert.equal(customBody.code, 'PUBLIC_CUSTOM_API_FORBIDDEN');
+
+  // 2. 单 IP 6 次/分限流（前 1 次已计入，再发 5 次成功，第 7 次返回 429）
+  for (let i = 0; i < 5; i += 1) {
+    const okRes = await fetch(`${projectBase}/api/voice/summarize`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        Cookie: cookie,
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Miyoo-Page-Token': pageToken,
+        'Content-Type': 'audio/webm',
+      },
+      body: webm,
+    });
+    assert.equal(okRes.status, 200);
+  }
+  const limitedRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      Cookie: cookie,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'Content-Type': 'audio/webm',
+    },
+    body: webm,
+  });
+  assert.equal(limitedRes.status, 429);
+});

@@ -274,7 +274,8 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
       'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
       'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR',
       'BASE_DOMAIN', 'PUBLIC_PROTOCOL', 'BIND_HOST', 'SERVER_MODE', 'CLOUD_CONFIG',
-      'SESSION_SECRET', 'SYNC_TOKEN'].map(name => 'MIYOO_' + name));
+      'SESSION_SECRET', 'SYNC_TOKEN',
+      'VOICE_API_BASE_URL', 'VOICE_API_KEY', 'VOICE_MODEL', 'VOICE_SYSTEM_PROMPT'].map(name => 'MIYOO_' + name));
     for (const dir of ['packages', 'scripts']) {
       const baseDir = path.join(rootDir, dir);
       if (!existsSync(baseDir)) continue;
