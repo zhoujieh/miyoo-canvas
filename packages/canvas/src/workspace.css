@@ -514,16 +514,15 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
 [data-slot="left-entry"]:not(:empty) + .workspace-scene-directory { margin-block-start: var(--spacing-md); }
-.workspace-scene-directory:not(:has(.scene-nav-group, .scene-nav-flat)) { display: none; }
-.workspace-empty-scenes-guide {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  padding: var(--spacing-xl);
-  pointer-events: auto;
-  background: var(--workspace-canvas-background);
+.workspace-scene-directory:not(:has(.scene-nav-group, .scene-nav-flat, .workspace-scene-empty-guide)) { display: none; }
+.workspace-scene-empty-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding-block: var(--spacing-md);
+  text-align: center;
 }
 [data-slot="left-entry"] .ui-list-row { font: var(--typography-body); }
 [data-slot="left-footer"] { flex: none; padding-block: var(--spacing-sm); }

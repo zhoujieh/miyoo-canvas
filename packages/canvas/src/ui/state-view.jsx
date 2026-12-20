@@ -48,25 +48,25 @@ export function StateView({
 
   let actionNodes = actionsProp;
   if (!actionNodes && spec) {
+    const hasReload = spec.allowedActions.includes('reload');
     const items = [];
     for (const action of spec.allowedActions) {
       if (action === 'retry' && onRetry) {
         items.push(<Button key="retry" size="sm" variant="primary" className="nodrag" label="重试" onClick={onRetry} />);
       } else if (action === 'open-external' && onOpenExternal) {
-        items.push(<Button key="open-external" size="sm" variant="ghost" className="nodrag" label="新窗口打开" onClick={onOpenExternal} />);
+        items.push(<Button key="open-external" size="sm" variant="secondary" className="nodrag" label="新窗口打开" onClick={onOpenExternal} />);
       } else if (action === 'reload' && onReload) {
         items.push(<Button key="reload" size="sm" variant="primary" className="nodrag" label="重新加载" onClick={onReload} />);
       } else if (action === 'back-projects' && onBackToProjects) {
-        items.push(<Button key="back-projects" size="sm" variant="ghost" className="nodrag" label="返回项目列表" onClick={onBackToProjects} />);
+        items.push(<Button key="back-projects" size="sm" variant="secondary" className="nodrag" label="返回项目列表" onClick={onBackToProjects} />);
       } else if (action === 'copy-ai' && spec.showCopyAi) {
         items.push(
           <Button
             key="copy-ai"
             size="sm"
-            variant="ghost"
+            variant={hasReload ? 'secondary' : 'primary'}
             className="nodrag"
-            label={copied ? '已复制' : '复制给 AI'}
-            icon={<Glyph name={copied ? 'Check' : 'Copy'} size={14} />}
+            label={copied ? '已复制' : '复制给AI'}
             onClick={() => { void handleCopyAi(); }}
           />,
         );

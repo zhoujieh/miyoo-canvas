@@ -52,7 +52,7 @@ test('[业务] 7 种错误态均输出纯人话文案且不外露技术细节，
     const spec = resolveStateViewSpec(kind, { isPublicReview: false });
     assert.ok(localHtml.includes(spec.title), `${kind} 缺少标题`);
     assert.ok(localHtml.includes(spec.description), `${kind} 缺少引导语`);
-    assert.ok(localHtml.includes('复制给 AI'), `${kind} 本地模式应显示复制给 AI`);
+    assert.ok(localHtml.includes('复制给AI'), `${kind} 本地模式应显示复制给AI`);
     assert.doesNotMatch(localHtml, /ECONNREFUSED|5173|502|Error stack|details/i, `${kind} 不得在界面外露技术细节`);
 
     const publicHtml = renderToStaticMarkup(React.createElement(StateView, {
@@ -65,7 +65,7 @@ test('[业务] 7 种错误态均输出纯人话文案且不外露技术细节，
       onReload: () => {},
       onBackToProjects: () => {},
     }));
-    assert.ok(!publicHtml.includes('复制给 AI'), `${kind} 公网模式必须隐藏复制给 AI`);
+    assert.ok(!publicHtml.includes('复制给AI'), `${kind} 公网模式必须隐藏复制给AI`);
     assert.ok(!publicHtml.includes('新窗口打开'), `${kind} 公网模式不得显示新窗口打开`);
     assert.ok(!publicHtml.includes('返回项目列表'), `${kind} 公网模式不得显示返回项目列表`);
     assert.doesNotMatch(publicHtml, /本地|127\.0\.0\.1|5173|ECONNREFUSED/, `${kind} 公网模式不得泄露内部信息`);
@@ -131,17 +131,33 @@ test('[业务] StateView 与 EmptyScenesGuide 直接向原生 EmptyState actions
   const { StateView } = await loadBundledModule('src/ui/state-view.jsx', { shimReactDom: true, jsx: 'automatic' });
   const { EmptyScenesGuide } = await loadBundledModule('src/workspace/empty-scenes-guide.jsx', { shimReactDom: true, jsx: 'automatic' });
 
-  const svHtml = renderToStaticMarkup(React.createElement(StateView, {
-    kind: 'upstream-down', isCompact: true, onRetry: () => {},
-  }));
-  assert.equal(svHtml.includes('ui-state-view-actions'), false, '不应再包一层冲突的 .ui-state-view-actions');
-  assert.ok(svHtml.includes('重试') && svHtml.includes('复制给 AI'));
+  for (const kind of ['upstream-down', 'page-load-failed', 'preview-offline', 'image-failed', 'unconnected']) {
+    const html = renderToStaticMarkup(React.createElement(StateView, {
+      kind, isCompact: true, isPublicReview: false, onRetry: () => {}, onOpenExternal: () => {},
+    }));
+    assert.equal(html.includes('ui-state-view-actions'), false, '不应再包一层冲突的 .ui-state-view-actions');
+    assert.equal(html.includes('>重试<'), false, `${kind} 不应再展示重试按钮`);
+    assert.ok(html.includes('复制给AI'), `${kind} 应保留复制给AI 按钮`);
+    assert.equal(resolveStateViewSpec(kind, { isPublicReview: true }).allowedActions.includes('retry'), false, `${kind} 公网模式同样不含重试`);
+  }
+
+  for (const kind of ['canvas-open-failed', 'project-list-failed']) {
+    const html = renderToStaticMarkup(React.createElement(StateView, {
+      kind, isPublicReview: false, onReload: () => {}, onBackToProjects: () => {},
+    }));
+    assert.ok(html.includes('重新加载') && html.includes('返回项目列表') && html.includes('复制给AI'), `${kind} 应保留入口级按钮`);
+    const pubHtml = renderToStaticMarkup(React.createElement(StateView, {
+      kind, isPublicReview: true, onReload: () => {}, onBackToProjects: () => {},
+    }));
+    assert.ok(pubHtml.includes('重新加载') && !pubHtml.includes('复制给AI'), `${kind} 公网模式保留重新加载并隐藏复制给AI`);
+  }
 
   const egHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, {
     canEditCanvas: true, onCreateScene: () => {},
   }));
   assert.ok(egHtml.includes('用 AI 创建') && egHtml.includes('手动新建场景'));
   assert.ok(egHtml.includes('empty-scenes-ai-btn') && egHtml.includes('empty-scenes-manual-btn'));
+  assert.ok(egHtml.indexOf('empty-scenes-manual-btn') < egHtml.indexOf('empty-scenes-ai-btn'), '手动新建场景应排在用 AI 创建上方');
 
   const roHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, { canEditCanvas: false }));
   assert.equal(roHtml.includes('手动新建场景'), false);
