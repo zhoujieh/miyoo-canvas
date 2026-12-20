@@ -17,7 +17,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
-- **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
+- **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；同一会话改多块画板或单画板多任务时会自动展开为多个光标并在 `targets[]` 中合并维护。如需精确定位或提前清除，仍可选用 `miyoo_set_presence`（兼容单目标，也支持 `targets[]` / `boardIds[]`）或 `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 - **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
 - **场景账号与代理层接口模拟**：
@@ -50,15 +50,16 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
-  - `services[].label`、`label`、`name` ≤ 80。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`linkId`、`from`、`to`、`id`、`targets[].boardId` ≤ 64。
+  - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
-  - `sceneId`、`batchId`、`payloadHash` ≤ 128。
+  - `sceneId`、`targets[].sceneId`、`targets[].itemId`、`batchId`、`payloadHash` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
+  - `targets[].targetKey`、`targets[].route` ≤ 256。
   - `project` ≤ 260。
   - `description` ≤ 300。
   - `note` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`results[].id` ≤ 512。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `steps`、`notes` ≤ 2000。
   - `cookies` ≤ 16384。
@@ -76,6 +77,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `anchor` 深度 ≤ 2、属性数 ≤ 5、字节数 ≤ 2048。
   - `anchor.point` 深度 ≤ 2、属性数 ≤ 2、字节数 ≤ 128。
+  - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 512、字节数 ≤ 16384。
+  - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 512、字节数 ≤ 4096。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->

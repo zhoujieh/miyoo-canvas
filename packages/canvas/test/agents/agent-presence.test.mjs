@@ -11,7 +11,9 @@ const {
   cursorWorldPoint,
   boardWork,
   shouldShowBoardGlow,
+  collectActiveGlowBoardIds,
   deriveAgentCursors,
+  expandAgentCursorTargets,
   resolveElementWorldBox,
   resolveAgentCursorPosition,
   agentAction,
@@ -36,6 +38,7 @@ const {
   pickElementWanderPoint,
   pickWanderPoint,
   resolveAgentWanderRegion,
+  resolveCursorOverlapOffsets,
   shouldSnapCursorToTarget,
 } = await loadBundledModule(
   'src/agents/agent-cursors.jsx',
@@ -378,6 +381,81 @@ test('[业务] Issue #132: 精简为仅整板级光效（无元素互斥）', ()
     shouldShowBoardGlow({ board: boardReady, work: { color: '#435AA8', text: 'Claude · 处理中', agents: [] } }),
     true,
   );
+});
+
+test('[业务] expandAgentCursorTargets：按 (agentId, targetKey) 展开多目标并兼容旧单目标（#165）', () => {
+  const scene = {
+    id: 'scene-1',
+    boards: [
+      { id: 'board-a', x: 0, y: 0, w: 300, h: 600 },
+      { id: 'board-b', x: 400, y: 0, w: 300, h: 600 },
+    ],
+  };
+  const sessionAgents = deriveAgentCursors({
+    presenceAgents: [
+      {
+        agentId: 'orca-c1',
+        name: 'Claude',
+        agentType: 'claude',
+        boardId: 'board-a',
+        action: 'editing',
+        targets: [
+          { targetKey: 'item:i1', boardId: 'board-a', itemId: 'i1', selector: '.btn-1', action: 'editing' },
+          { targetKey: 'item:i2', boardId: 'board-a', itemId: 'i2', selector: '.btn-2', action: 'editing' },
+          { targetKey: 'item:i3', boardId: 'board-b', itemId: 'i3', action: 'thinking' },
+        ],
+      },
+      {
+        agentId: 'orca-legacy',
+        name: 'Codex',
+        agentType: 'codex',
+        boardId: 'board-a',
+        action: 'editing',
+      },
+    ],
+  });
+  assert.equal(sessionAgents.length, 2);
+
+  const expanded = expandAgentCursorTargets(sessionAgents);
+  assert.equal(expanded.length, 4);
+  assert.deepEqual(
+    expanded.map(entry => entry.cursorKey),
+    ['orca-c1::item:i1', 'orca-c1::item:i2', 'orca-c1::item:i3', 'orca-legacy::board:board-a'],
+  );
+
+  // 同画板光效按 boardId 去重，且 board-a 中同会话多任务不重复计数
+  assert.deepEqual(collectActiveGlowBoardIds(sessionAgents), ['board-a', 'board-b']);
+  const boardAWork = boardWork(scene.boards[0], sessionAgents);
+  assert.equal(boardAWork.agents.length, 2);
+  assert.equal(boardAWork.title, 'Claude · 修改中、Codex · 修改中');
+  const boardBWork = boardWork(scene.boards[1], sessionAgents);
+  assert.equal(boardBWork.agents.length, 1);
+  assert.equal(boardBWork.text, 'Claude · 思考中');
+
+  const html = renderCursors({ agents: expanded, scene, elementBoxes: {} });
+  assert.equal((html.match(/data-agent-cursor="orca-c1"/g) ?? []).length, 3);
+  assert.match(html, /data-target-key="item:i1"/);
+  assert.match(html, /data-target-key="item:i2"/);
+  assert.match(html, /data-target-key="item:i3"/);
+});
+
+test('[业务] resolveCursorOverlapOffsets：同画板重叠光标环形避让且孤立光标不动（#165）', () => {
+  const spread = resolveCursorOverlapOffsets([
+    { key: 'a1', boardId: 'board-a', x: 100, y: 100 },
+    { key: 'a2', boardId: 'board-a', x: 102, y: 101 },
+    { key: 'a3', boardId: 'board-a', x: 104, y: 99 },
+    { key: 'solo', boardId: 'board-a', x: 300, y: 400 },
+    { key: 'other', boardId: 'board-b', x: 100, y: 100 },
+  ], { minDistance: 36, spreadRadius: 28 });
+
+  const p1 = spread.get('a1');
+  const p2 = spread.get('a2');
+  const p3 = spread.get('a3');
+  assert.ok(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) >= 35);
+  assert.ok(Math.hypot(p2[0] - p3[0], p2[1] - p3[1]) >= 35);
+  assert.ok(Math.hypot(p1[0] - p3[0], p1[1] - p3[1]) >= 35);
+  assert.deepEqual(spread.get('solo'), [300, 400]);
+  assert.deepEqual(spread.get('other'), [100, 100]);
 });
 
 test('[业务] v0.5.0 协作光标三级目标区域、orca-direct 推导、倾角计算与防轮询打断', () => {
