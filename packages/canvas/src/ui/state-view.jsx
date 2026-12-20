@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, LibraryEmptyState } from './controls';
+import { Button, LibraryEmptyState, MiYooProvider, canvasTheme } from './controls';
 import { Glyph } from './icons';
 import {
   buildAiErrorPrompt,
@@ -77,6 +77,16 @@ export function StateView({
     }
   }
 
+  const content = (
+    <LibraryEmptyState
+      isCompact={isCompact}
+      icon={iconNode}
+      title={title}
+      description={description}
+      actions={actionNodes}
+    />
+  );
+
   return (
     <div
       className="ui-state-view"
@@ -85,13 +95,9 @@ export function StateView({
       data-board-theme={theme}
       role={kind ? 'status' : undefined}
     >
-      <LibraryEmptyState
-        isCompact={isCompact}
-        icon={iconNode}
-        title={title}
-        description={description}
-        actions={actionNodes}
-      />
+      {theme === 'dark' || theme === 'light'
+        ? <MiYooProvider theme={canvasTheme} mode={theme}>{content}</MiYooProvider>
+        : content}
     </div>
   );
 }
