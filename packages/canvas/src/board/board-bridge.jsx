@@ -467,11 +467,9 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         invalidate(false);
       }
       binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
-      send({ type: BRIDGE_HOST_TYPES.INIT });
-      if (desiredSafeArea) {
-        appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
-        send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...desiredSafeArea });
-      }
+      // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
+      if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
+      send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;

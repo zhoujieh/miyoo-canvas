@@ -41,19 +41,19 @@ function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, the
         window.miyooSnapshotReady = undefined;
       }
     } else if (msg.type === 'hello' && msg.sandboxed === false) {
-      frame.contentWindow.postMessage({ channel, frameId, token, type: 'init' }, bridgeOrigin);
-      if (deviceSafeArea) {
-        frame.contentWindow.postMessage({
-          channel, frameId, token, type: 'safeAreaUpdate',
-          safeArea: deviceSafeArea,
-          deviceSafeArea,
-          isPc: Boolean(isPc),
-          theme,
-          stackEnabled: false,
-          hasStackParent: false,
-          themeParam: '',
-        }, bridgeOrigin);
-      }
+      const initialSafeArea = deviceSafeArea ? {
+        safeArea: deviceSafeArea,
+        deviceSafeArea,
+        isPc: Boolean(isPc),
+        theme,
+        stackEnabled: false,
+        hasStackParent: false,
+        themeParam: '',
+      } : null;
+      frame.contentWindow.postMessage({
+        channel, frameId, token, type: 'init',
+        ...(initialSafeArea ? { initialSafeArea } : {}),
+      }, bridgeOrigin);
     } else if (msg.frameId === frameId && msg.token === token && msg.type === 'pagehide') {
       confirmation = null;
       window.miyooSnapshotReady = false;
