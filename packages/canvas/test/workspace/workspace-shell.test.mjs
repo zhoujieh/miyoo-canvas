@@ -358,10 +358,11 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       }],
     });
 
-    const { SceneEntry, Scenes, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const { SceneEntry, Scenes, computeMarkerTop, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
     assert.deepEqual(toggleCollapsedGroupId([], 'g1'), ['g1'], '展开态点击应折叠');
     assert.deepEqual(toggleCollapsedGroupId(['g1'], 'g1'), [], '折叠态点击应展开');
     assert.deepEqual(toggleCollapsedGroupId(['g2'], 'g1'), ['g2', 'g1'], '多组折叠互不覆盖');
+    assert.equal(computeMarkerTop({ top: 100 }, { top: 200, height: 36 }, 20, 16), 130, 'marker 应按相对矩形与 scrollTop 计算');
     const findNode = (node, pred) => {
       if (!node || typeof node !== 'object') return null;
       if (pred(node)) return node;

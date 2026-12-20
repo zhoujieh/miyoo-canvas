@@ -72,7 +72,7 @@ export function ScenePanelHeader({ onToggle, narrow, onCreateScene, onCreateCate
     actions={<>
       {createItems.length > 0 && (createItems.length > 1 ? (
         <DropdownMenu placement="below" alignment="end" presentation="popover" hasChevron={false} menuWidth={140}
-          trigger={<ToolButton label="新建" size={16} icon="Plus" data-testid="scene-nav-add-group" />}
+          renderTrigger={props => <ToolButton {...props} label="新建" size={16} icon="Plus" data-testid="scene-nav-add-group" />}
           items={createItems} />
       ) : (
         <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">

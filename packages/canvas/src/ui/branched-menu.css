@@ -1,6 +1,18 @@
+.workspace-scene-surface,
+.workspace-scene-drawer-content {
+  padding-block-start: var(--spacing-sm);
+}
+
 .workspace-scene-surface > .ui-panel-body,
 .workspace-scene-drawer-content > .ui-panel-body {
+  margin-block-start: 0;
+  padding-block-start: 0;
   padding-inline-end: var(--spacing-sm);
+}
+
+.workspace-scene-heading .ui-panel-title {
+  font: var(--typography-title);
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 
 /* BranchedMenu 左侧场景菜单样式与动效（仅映射画布深/浅色主题语义变量） */
@@ -62,7 +74,7 @@
   flex-direction: column;
 }
 
-.bm-section[data-category-reorderable] > .bm-section-head {
+.bm-section[data-category-reorderable] .bm-section-head {
   user-select: none;
   -webkit-touch-callout: none;
 }
@@ -71,7 +83,7 @@
   z-index: 3;
 }
 
-.bm-section[data-category-dragging] > .bm-section-head {
+.bm-section[data-category-dragging] .bm-section-head {
   cursor: grabbing;
   background: var(--colors-surface);
 }
@@ -91,6 +103,7 @@
   background: transparent;
   color: var(--bm-muted);
   font: var(--typography-title);
+  font-size: calc(14px * var(--ui-font-scale, 1));
   text-align: start;
   cursor: pointer;
   transition: color 200ms ease;
@@ -112,8 +125,8 @@
 }
 
 .bm-section-head:hover,
-.bm-section[data-open="true"] > .bm-section-head,
-.bm-section[data-has-active="true"] > .bm-section-head {
+.bm-section[data-open="true"] .bm-section-head,
+.bm-section[data-has-active="true"] .bm-section-head {
   color: var(--bm-ink);
 }
 
@@ -130,6 +143,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font: inherit;
+  font-size: inherit;
 }
 
 .bm-chevron {
@@ -144,7 +159,7 @@
   transition: transform 200ms ease;
 }
 
-.bm-section[data-open="true"] > .bm-section-head .bm-chevron {
+.bm-section[data-open="true"] .bm-section-head .bm-chevron {
   transform: rotate(180deg);
 }
 
@@ -154,7 +169,7 @@
   transition: grid-template-rows var(--bm-fold) var(--bm-ease);
 }
 
-.bm-section[data-open="true"] > .bm-fold {
+.bm-section[data-open="true"] .bm-fold {
   grid-template-rows: 1fr;
 }
 
@@ -392,13 +407,13 @@
   }
 }
 
-/* 左侧场景栏拖拽调节热区与光标反馈 */
+/* 左侧场景栏拖拽调节热区悬浮于面板右缘，不占位 */
 .scene-panel-resize-handle {
-  position: relative;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: -4px;
   z-index: 5;
-  flex: none;
-  inline-size: 10px;
-  margin-inline-start: -4px;
+  inline-size: 8px;
   cursor: col-resize;
   touch-action: none;
   pointer-events: auto;

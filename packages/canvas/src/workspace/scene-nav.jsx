@@ -21,6 +21,11 @@ import {
 } from './branched-menu-geometry.mjs';
 import '../ui/branched-menu.css';
 
+export function computeMarkerTop(navRect, targetRect, scrollTop = 0, markHeight = BM_MARK) {
+  if (!navRect || !targetRect) return 0;
+  return targetRect.top - navRect.top + scrollTop + (targetRect.height - markHeight) / 2;
+}
+
 export function toggleCollapsedGroupId(collapsed, groupId) {
   const list = Array.isArray(collapsed) ? collapsed : [];
   return list.includes(groupId) ? list.filter(item => item !== groupId) : [...list, groupId];
@@ -307,10 +312,11 @@ export function Scenes({
 
   const placeMarker = useCallback((animate) => {
     const marker = markerRef.current;
-    if (!marker) return;
+    const nav = navRef.current;
+    if (!marker || !nav) return;
     const target = activeSection ? headRefs.current.get(activeSection.id) : null;
     if (!markerShown || !target) { marker.removeAttribute('data-on'); return; }
-    const nextTop = target.offsetTop + (target.offsetHeight - BM_MARK) / 2;
+    const nextTop = computeMarkerTop(nav.getBoundingClientRect(), target.getBoundingClientRect(), nav.scrollTop, BM_MARK);
     if (!animate) { marker.style.transition = 'none'; marker.style.top = `${nextTop}px`; void marker.offsetHeight; marker.style.transition = ''; }
     else { marker.style.top = `${nextTop}px`; }
     marker.setAttribute('data-on', 'true');
