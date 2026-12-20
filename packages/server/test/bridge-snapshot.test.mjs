@@ -162,3 +162,23 @@ test('extractCssUrls 与 replaceCssUrls 跳过 @font-face/@import/@namespace 等
   assert.ok(rewritten.includes('url("https://cdn.example/base.css")'));
   assert.ok(rewritten.includes('url("data:img-ok")'));
 });
+
+test('[业务] markSnapshotDirty 支持 safe-area 高优先级原因', () => {
+  const signals = [];
+  const timers = [];
+  const ctx = {
+    binding: { frameId: 'f1', token: 't1' },
+    sandboxed: false,
+    later: (fn, ms) => {
+      timers.push({ fn, ms });
+      return timers.length;
+    },
+    signal: (type, detail) => signals.push({ type, detail }),
+  };
+  installSnapshotModule(ctx);
+  ctx.markSnapshotDirty('safe-area');
+  ctx.markSnapshotDirty('dom');
+  timers[0].fn();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].detail.reason, 'safe-area');
+});

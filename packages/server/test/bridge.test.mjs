@@ -2307,3 +2307,19 @@ test('[业务] #154 selectorOf 对包含大量 StyleX 原子类的节点生成�
   assert.equal(reply.result.selector, 'div.astryx-card:nth-of-type(1) > div.astryx-stack.x78zum5.xdt5ytf.x1qjc9v5');
   assert.ok(reply.result.selector.length < 100);
 });
+
+test('[业务] bridge #169: preview 模式下 iframe 获焦按 Escape 穿透上报 shortcut，编辑态/对话框保持原有语义', async () => {
+  const b = gestureBridge();
+  await b.send({ type: 'init' });
+  await b.request('canvas-metrics', {
+    active: true,
+    metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
+  });
+  const escBtn = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.normalBtn });
+  assert.equal(escBtn.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1)?.key, 'escape');
+
+  const escInput = b.emitWindow('keydown', { key: 'Escape', code: 'Escape', target: b.elements.textInput });
+  assert.equal(escInput.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 2);
+});

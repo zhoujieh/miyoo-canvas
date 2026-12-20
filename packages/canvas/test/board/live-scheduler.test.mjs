@@ -63,18 +63,28 @@ test('[业务] 实时和离屏共用数量与面积，选中优先，其次保�
   assert.deepEqual(entries(go(2, 800, { budget: { maxFrames: 0 } }), 'live'), []);
 });
 
-test('[业务] 缩放跨阈值不抖动，持续缩小最终只有快照，回到视野优先中心', () => {
+test('[业务] 缩放临界区间滞回防抖，进入概览后锁定 snapshot 不闪切 deferred', () => {
   const go = fixture(1);
-  const zoom = zoom => ({ view: { x: 0, y: 0, zoom }, selection: null });
+  const zoom = value => ({ view: { x: 0, y: 0, zoom: value }, selection: null });
   go(0, 0);
-  for (let i = 1; i <= 9; i++) {
+  // 0.24 与 0.26 落在滞回区 [0.22, 0.28) 内，保持 live 不横跳。
+  for (let i = 1; i <= 6; i++) {
     const result = go(0, i * 100, zoom(i % 2 ? 0.24 : 0.26));
-    assert.equal(result.displays.get('b0'), i % 2 ? 'warm' : 'live');
+    assert.equal(result.displays.get('b0'), 'live');
   }
-  const low = go(0, 2400, zoom(0.24));
-  assert.ok([...low.displays.values()].every(value => value === 'snapshot'));
-  go(0, 2600, zoom(0.3));
-  assert.deepEqual(entries(go(0, 2800, zoom(0.3)), 'live'), ['b1']);
+  // 低于 0.22 才进入概览；期间即使反弹到 0.25/0.27 也不切回 live，移动中非保活板直接锁定 snapshot 而非 deferred。
+  const enterOverview = go(0, 700, zoom(0.21));
+  assert.equal(enterOverview.displays.get('b0'), 'warm');
+  assert.equal(go(0, 800, zoom(0.25)).displays.get('b0'), 'warm');
+  assert.equal(go(0, 900, zoom(0.27)).displays.get('b0'), 'warm');
+  const settled = go(0, 2200, zoom(0.27));
+  assert.ok([...settled.displays.values()].every(value => value === 'snapshot'));
+  // 概览态下继续平移缩放，新进视野画板直接用 snapshot，不走 deferred。
+  const panned = go(1, 2250, { view: { x: 0, y: 0, zoom: 0.2 }, selection: null });
+  assert.equal(panned.displays.get('b1'), 'snapshot');
+  // 回到 >= 0.28 才恢复 live，并优先居中画板。
+  go(0, 2600, zoom(0.28));
+  assert.deepEqual(entries(go(0, 2800, zoom(0.28)), 'live'), ['b1']);
 });
 
 test('[业务] 静止编辑超过保活时长后从离屏开始计时，回到视野续期', () => {

@@ -754,8 +754,9 @@ export function installSelectionModule(ctx) {
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'undo-style' });
       return;
     }
+    const escapeAllowed = key === 'escape' && (picking || !document.querySelector('dialog[open]'));
     if (event.isTrusted && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
-      ((picking && key === 'escape') || (!input && (key === 'v' || key === 'c')))) {
+      (escapeAllowed || (!input && (key === 'v' || key === 'c')))) {
       block(event);
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key });
     } else if (picking && key !== 'tab' && !event.metaKey && !event.ctrlKey) block(event);

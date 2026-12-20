@@ -4,11 +4,11 @@ export const TRANSPARENT_PIXEL =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export const SNAPSHOT_DIRTY_REASONS = Object.freeze([
-  'dom', 'image', 'route', 'storage', 'font', 'load', 'auth',
+  'dom', 'image', 'route', 'storage', 'font', 'load', 'auth', 'safe-area',
 ]);
 
 const REASON_SET = new Set(SNAPSHOT_DIRTY_REASONS);
-const HIGH_PRIORITY_REASONS = new Set(['route', 'auth', 'image', 'storage', 'load']);
+const HIGH_PRIORITY_REASONS = new Set(['route', 'auth', 'image', 'storage', 'load', 'safe-area']);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/i;
 const MAX_EXTERNAL_URLS = 32;
 const MAX_IMAGE_DIM = 1200;
@@ -395,6 +395,9 @@ export function installSnapshotModule(ctx) {
   }
 
   async function captureSnapshot() {
+    if (typeof ctx.waitForSafeArea === 'function') {
+      await ctx.waitForSafeArea().catch(() => {});
+    }
     await Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]).catch(() => {});
     const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
     const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));

@@ -57,6 +57,13 @@ export function liveSource(board, services, previews = [], scenarios = null) {
 }
 
 export const liveZoom = 0.25;
+export const liveZoomExit = 0.22;
+export const liveZoomEnter = 0.28;
+
+export function nextOverviewState(wasOverview, zoom) {
+  if (wasOverview === undefined || wasOverview === null) return zoom < liveZoom;
+  return wasOverview ? zoom < liveZoomEnter : zoom < liveZoomExit;
+}
 
 export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, policy) {
   const cores = Math.max(2, hardwareConcurrency * 2);
@@ -85,7 +92,8 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const visible = visibleW > 0 && visibleH > 0;
     const id = board.id;
     const prior = plan && previous.get(id);
-    if (visible) displays.set(id, plan?.moving ? 'deferred' : 'snapshot');
+    // 缩小进入概览态时直接锁定 snapshot，避免移动中反复在 deferred 与 snapshot 间闪烁。
+    if (visible) displays.set(id, plan?.moving && !plan?.overview ? 'deferred' : 'snapshot');
     if (!maxFrames || areaRatio === 0) continue;
     const predictive = plan?.direction && (!plan.moving || plan.prefetched === id);
     if (!visible && !prior && !predictive) continue;
@@ -99,7 +107,8 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     }
     const exposed = Math.max(0, Math.min(left + w, priority.right) - Math.max(left, priority.left)) *
       Math.max(0, Math.min(top + h, priority.bottom) - Math.max(top, priority.top));
-    const live = visible && zoom >= liveZoom && (exposed > 0 || id === selected);
+    const liveAllowed = plan?.overview !== undefined ? !plan.overview : zoom >= liveZoom;
+    const live = visible && liveAllowed && (exposed > 0 || id === selected);
     if (!live && !(plan?.keep && prior?.expires > plan.now)) continue;
     if (plan?.moving && !prior) continue;
     candidates.push({

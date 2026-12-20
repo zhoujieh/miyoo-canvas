@@ -647,3 +647,29 @@ test('BatchBoardProperties 固定间距输入框随排布形态切换：单行/�
   assert.doesNotMatch(grid, />取消</);
   assert.doesNotMatch(grid, /role="alert"/);
 });
+
+test('[业务] 画板交互开关：未选/多选/分组禁用，单选激活，评论保留已桥接单选与未选直落，Esc 穿透取消选中', async () => {
+  const { resolveBoardInteractive, shouldDeselectOnBridgeEscape } = await import('../../src/canvas/board-selection.mjs');
+  const base = { active: true, liveSurface: true, singlePressed: false, inspecting: false, bridgedComment: false, unbridgedElementAttempt: false };
+
+  // preview / edit：未选或多选一律禁用
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'preview', singlePressed: false }), false);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'edit', singlePressed: false }), false);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'preview', singlePressed: true }), true);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'edit', singlePressed: true }), true);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'preview', singlePressed: true, liveSurface: false }), false);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'edit', singlePressed: true, unbridgedElementAttempt: true }), false);
+
+  // section 全程禁用；comment 未选禁用（走击中层直落），单选已桥接保留桥内打点
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'section', singlePressed: true }), false);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'comment', singlePressed: false }), false);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'comment', singlePressed: true, bridgedComment: true }), true);
+  assert.equal(resolveBoardInteractive({ ...base, mode: 'comment', singlePressed: true, bridgedComment: false }), false);
+
+  // iframe Esc 穿透取消选中判定
+  assert.equal(shouldDeselectOnBridgeEscape({ mode: 'preview', inspectedBoardId: null, hasOpenDialog: false, selectedCount: 1 }), true);
+  assert.equal(shouldDeselectOnBridgeEscape({ mode: 'preview', inspectedBoardId: 'b1', hasOpenDialog: false, selectedCount: 1 }), false);
+  assert.equal(shouldDeselectOnBridgeEscape({ mode: 'preview', inspectedBoardId: null, hasOpenDialog: true, selectedCount: 1 }), false);
+  assert.equal(shouldDeselectOnBridgeEscape({ mode: 'edit', inspectedBoardId: null, hasOpenDialog: false, selectedCount: 1 }), false);
+  assert.equal(shouldDeselectOnBridgeEscape({ mode: 'preview', inspectedBoardId: null, hasOpenDialog: false, selectedCount: 0 }), false);
+});

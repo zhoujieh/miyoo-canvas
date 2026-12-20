@@ -24,7 +24,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, snapGroupDrag } from './board-selection.mjs';
+import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
 import { canvasDensity } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
@@ -50,7 +50,7 @@ function commandZoom(event) {
 const fit = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, clampZoom);
 
 export function Canvas({ data, model, onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
-  mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
+  mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus, isPublicReview = false,
   statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
@@ -353,15 +353,17 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   flowLinksRef.current = flowLinks;
 
   const canvasBridgeRef = useRef(null);
-  canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan };
+  canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan, select, inspectedBoardId };
   useEffect(() => {
     if (!active) return;
     return subscribeAllBridgeInspections(bridges, (boardId, frame, message) => {
       const current = canvasBridgeRef.current;
       const viewport = area.current;
       if (!current || !viewport) return;
-      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
-        current.runZoomCommand(message.key);
+      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) current.runZoomCommand(message.key);
+      else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && message.key === 'escape' &&
+          shouldDeselectOnBridgeEscape({ mode: current.mode, inspectedBoardId: current.inspectedBoardId, hasOpenDialog: Boolean(document.querySelector('dialog[open]')), selectedCount: selectedListRef.current.length })) {
+        current.select(null, true); viewport.focus?.({ preventScroll: true });
       } else if (message.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
         const sanitized = sanitizeCanvasZoomMessage(message);
         if (!sanitized) return;
@@ -893,7 +895,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
-          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />
+          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"

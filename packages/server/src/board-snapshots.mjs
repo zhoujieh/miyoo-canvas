@@ -15,7 +15,7 @@ const cacheBytes = 32 * 1024 * 1024;
 
 // 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
-function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params }) {
+function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params, deviceSafeArea, isPc }) {
   const entry = new URL(url);
   if (location.origin !== origin || (slug && location.pathname !== '/' + encodeURIComponent(slug) + '/') ||
       entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
@@ -42,6 +42,18 @@ function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, the
       }
     } else if (msg.type === 'hello' && msg.sandboxed === false) {
       frame.contentWindow.postMessage({ channel, frameId, token, type: 'init' }, bridgeOrigin);
+      if (deviceSafeArea) {
+        frame.contentWindow.postMessage({
+          channel, frameId, token, type: 'safeAreaUpdate',
+          safeArea: deviceSafeArea,
+          deviceSafeArea,
+          isPc: Boolean(isPc),
+          theme,
+          stackEnabled: false,
+          hasStackParent: false,
+          themeParam: '',
+        }, bridgeOrigin);
+      }
     } else if (msg.frameId === frameId && msg.token === token && msg.type === 'pagehide') {
       confirmation = null;
       window.miyooSnapshotReady = false;
@@ -400,7 +412,18 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const width = Math.round(device.w);
   const height = Math.round(device.h);
   if (width > 8192 || height > 8192) return { status: 422 };
-  const input = { url: source.url, width, height, theme, themeVia: source.themeVia };
+  const deviceSafeArea = device.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
+    top: Math.round(device.top * 100) / 100,
+    right: Math.round(device.right * 100) / 100,
+    bottom: Math.round(device.bottom * 100) / 100,
+    left: Math.round(device.left * 100) / 100,
+  };
+  const hideNotchParam = url.searchParams.get('hideDeviceNotch');
+  const hideDeviceNotch = hideNotchParam === null ? true : (hideNotchParam === '1' || hideNotchParam === 'true');
+  const input = {
+    url: source.url, width, height, theme, themeVia: source.themeVia,
+    deviceSafeArea, hideDeviceNotch,
+  };
   const preview = board['x-preview']
     ? previews.find(item => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
     : null;
@@ -408,9 +431,10 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const upstream = preview?.origin ?? service?.origin;
   const projectSlug = slug ?? (/^\/([^/]+)\/api\/board-snapshot$/.exec(url.pathname)?.[1] || undefined);
   if (app) input.app = { origin, ...(projectSlug && { slug: projectSlug }), id, bridgeOrigin: source.bridgeOrigin,
+    deviceSafeArea, isPc: Boolean(device.isPc), hideDeviceNotch,
     params: [...Object.keys(service?.container?.query ?? {}), source.container.fullscreenParam].filter(Boolean) };
   const context = app ? createHash('sha256').update(JSON.stringify([device, service?.container])).digest('hex') : null;
-  const key = JSON.stringify([id, etags.canvas, upstream, input, context, source.configHash ?? null]);
+  const key = JSON.stringify([id, etags.canvas, upstream, input, context, source.configHash ?? null, deviceSafeArea, hideDeviceNotch]);
   try {
     if (url.searchParams.get('invalidate') === '1') {
       snapshots.invalidateBoard?.(id);

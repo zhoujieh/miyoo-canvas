@@ -17,6 +17,7 @@ import { FreeElementNode } from '../canvas/free-element-node';
 import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
+import { resolveBoardInteractive } from '../canvas/board-selection.mjs';
 export const minimumZoom = 0.02;
 export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -102,7 +103,7 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
   const work = boardWork(board, agents, changeBatches);
   const showBoardGlow = shouldShowBoardGlow({ board, work });
   const boardArrival = arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
@@ -122,7 +123,15 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
   const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
-  const directInteractive = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
+  const boardInteractive = resolveBoardInteractive({
+    active,
+    liveSurface,
+    singlePressed,
+    inspecting,
+    bridgedComment,
+    unbridgedElementAttempt,
+    mode,
+  });
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     onPointerEnter={() => onHoverBoard?.(id)}
     onPointerLeave={() => onHoverBoard?.(prev => (prev === id ? null : prev))}
@@ -155,7 +164,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         <DeviceFrame board={board} source={source} display={display} allowUnloadFlush={!active}
-          interactive={active && (directInteractive || (singlePressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
+          interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard}>
           {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
           {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
           aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -166,7 +175,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             onAnnotate(board, point);
           }} />}
         </DeviceFrame>
-        {((!pressed && !onAnnotate && !directInteractive) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
+        {((!pressed && !onAnnotate) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
           data-unbridged-pick={unbridgedElementAttempt || undefined}
           aria-label={'选中 ' + board.title} onClick={event => {
             onSelect(id, true, { shiftKey: event.shiftKey });
@@ -396,7 +405,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, agents, changeBatches, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -417,8 +426,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
     };
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

@@ -2,6 +2,7 @@ import { Presence } from '../ui/motion';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, HStack, Text } from '../ui/controls';
+import { StateView } from '../ui';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
@@ -9,9 +10,17 @@ import { AppTabBar } from './app-tab-bar';
 import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
 import { matchesSnapshot } from './route-recovery.mjs';
 import { PageRecovery, LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
-import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
+import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
+import {
+  boardLoadDeadline,
+  boardLoadLabels,
+  boardSlowAfter,
+  buildBoardSnapshotKey,
+  resolveLockedStatusAppearance,
+} from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import { createSnapshotCaptureScheduler, rasterizeSnapshotResult } from './snapshot-capture.mjs';
 
 export function sourceLabel(source) {
@@ -27,57 +36,99 @@ function imageUrl(value) {
   return projectUrl('/' + parts.map(encodeURIComponent).join('/'));
 }
 
-function BoardContent({ board }) {
+function BoardContent({ board, isPublicReview = false }) {
   const [broken, setBroken] = useState(false);
+  const [imgAttempt, setImgAttempt] = useState(0);
   const url = board.source.kind === 'image' ? imageUrl(board.source.src) : null;
   if (url && !broken) {
-    return <img className="board-image" src={url} alt={board.title} draggable={false}
+    return <img key={imgAttempt} className="board-image" src={url} alt={board.title} draggable={false}
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
   }
 
-  return <section className="pending-board">
-    {(board.data?.mock || board.data?.mode === 'mock') && <Text size="sm">模拟</Text>}
-    <Text weight="semibold">{board.title}</Text>
-    {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
-    <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : '实时页面未接入'}</Text>
-  </section>;
+  const isImage = board.source.kind === 'image';
+  const kind = isImage ? 'image-failed' : 'unconnected';
+  const diagnostic = {
+    boardTitle: board.title,
+    boardId: board.id,
+    filePath: isImage ? board.source.src : '',
+    summary: isImage ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中') : (board.source?.reason || '尚未配置有效的页面地址'),
+  };
+  return <StateView
+    isCompact
+    kind={kind}
+    theme={board.theme}
+    isPublicReview={isPublicReview}
+    diagnostic={diagnostic}
+    onRetry={isImage ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined}
+  />;
 }
 
-function PreviewOffline({ board, previewId }) {
-  return <section className="pending-board" data-content-state="preview-offline" role="status">
-    <Text weight="semibold">{board.title}</Text>
-    <Text className="board-source" size="sm">{previewId}</Text>
-    <Text size="sm">{boardLoadLabels.previewOffline}</Text>
-  </section>;
+function PreviewOffline({ board, previewId, isPublicReview = false, onRetry }) {
+  return <StateView
+    isCompact
+    kind="preview-offline"
+    theme={board.theme}
+    isPublicReview={isPublicReview}
+    diagnostic={{
+      boardTitle: board.title,
+      boardId: board.id,
+      service: board.source?.service || '',
+      route: board.source?.path || '',
+      previewId,
+      summary: '对应的分支预览已结束或未注册',
+    }}
+    onRetry={onRetry}
+  />;
 }
 
-function LoadStatus({ status, retry }) {
+function LoadStatus({ status, retry, board, source, loadError, bridges, isPublicReview = false }) {
   const failed = status === 'failed';
+  if (failed) {
+    const isUpstreamDown = loadError?.kind === 'upstream-down';
+    const openUrl = !isPublicReview && !isUpstreamDown ? resolveBoardOpenUrl(source, bridges?.get?.(board?.id)) : null;
+    return <StateView
+      isCompact
+      kind={isUpstreamDown ? 'upstream-down' : 'page-load-failed'}
+      theme={board?.theme}
+      isPublicReview={isPublicReview}
+      diagnostic={{
+        boardTitle: board?.title,
+        boardId: board?.id,
+        service: loadError?.serviceId || board?.source?.service || '',
+        target: loadError?.target || '',
+        port: loadError?.port || '',
+        route: loadError?.route || board?.source?.path || '',
+        previewId: source?.previewId || '',
+        summary: loadError?.summary || (isUpstreamDown ? '上游服务连接失败' : '页面加载超时或发生异常'),
+      }}
+      onRetry={retry}
+      onOpenExternal={openUrl ? () => { openBoardInNewTab(openUrl); } : undefined}
+    />;
+  }
   return <section className="pending-board" data-content-state={status}
-    role={failed ? undefined : 'status'}
-    aria-label={failed ? undefined : boardLoadLabels.loading}>
-    {!failed && <div aria-hidden="true" style={{ width: '70%', display: 'grid', gap: 'var(--spacing-3)' }}>
+    role="status"
+    aria-label={boardLoadLabels.loading}>
+    <div aria-hidden="true" style={{ width: '70%', display: 'grid', gap: 'var(--spacing-3)' }}>
       {['100%', '82%', '54%'].map(width => <div key={width} style={{
         width, height: 'var(--spacing-4)', background: 'currentColor', opacity: 0.18, borderRadius: 'var(--spacing-1)',
       }} />)}
-    </div>}
-    {failed && <Text size="sm" role="status">{boardLoadLabels.failed}</Text>}
-    {failed && <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
-      onClick={retry}>{boardLoadLabels.retry}</Button>}
+    </div>
   </section>;
 }
 
 function useLiveLoadStatus(active, attempt) {
   const [status, setStatus] = useState('loading');
+  const [loadError, setLoadError] = useState(null);
   const timers = useRef(null);
   const stopTimers = useCallback(() => {
     timers.current?.forEach(clearTimeout);
     timers.current = null;
   }, []);
-  const liveStatus = useCallback(next => {
+  const liveStatus = useCallback((next, errorMeta = null) => {
     if (next === 'loading' && timers.current) return;
     stopTimers();
     setStatus(next);
+    setLoadError(next === 'failed' ? (errorMeta ?? null) : null);
     if (next === 'loading') {
       timers.current = [
         setTimeout(() => setStatus('slow'), boardSlowAfter),
@@ -89,7 +140,7 @@ function useLiveLoadStatus(active, attempt) {
     if (active) liveStatus('loading');
     return stopTimers;
   }, [active, attempt, liveStatus, stopTimers]);
-  return [status, liveStatus];
+  return [status, liveStatus, loadError];
 }
 
 const noopSubscribe = () => () => {};
@@ -103,14 +154,14 @@ function PausedBoard({ board, onRefresh }) {
   </section>;
 }
 
-function LayerCover({ ready, snapshot, failure, fallback, paused, board, poster, title, loadStatus, showCover, retry, onPosterError }) {
+function LayerCover({ ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
   return <>
     <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
         alt={title + '的页面快照'} draggable={false} />}
     </Presence>
     {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
-      <LoadStatus status="failed" retry={retry} />
+      <LoadStatus status="failed" retry={retry} board={board} source={source} loadError={loadError} bridges={bridges} isPublicReview={isPublicReview} />
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
@@ -125,11 +176,11 @@ function LayerCover({ ready, snapshot, failure, fallback, paused, board, poster,
 
 function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
-  activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, paused, poster,
+  activeTabId, display, interactive, mode, bridges, isPublicReview, snapshot, snapshotStatus, paused, poster,
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [status, liveStatus] = useLiveLoadStatus(true, liveAttempt);
+  const [status, liveStatus, loadError] = useLiveLoadStatus(true, liveAttempt);
   const layerBoard = useMemo(
     () => (showTab ? { ...board, device: { ...board.device, bottom: 0 } } : board),
     [board, showTab],
@@ -198,6 +249,10 @@ function LiveLayer({
           fallback={layerFallback}
           paused={false}
           board={board}
+          source={source}
+          loadError={loadError}
+          bridges={bridges}
+          isPublicReview={isPublicReview}
           poster={poster}
           title={board.title}
           loadStatus={index === 0 ? (status === 'ready' ? snapshotStatus : status) : loadStatus}
@@ -221,7 +276,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, allowUnloadFlush = false }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive, allowUnloadFlush = false }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
@@ -256,7 +311,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   if (prevLive !== live) {
     setPrevLive(live);
     if (live && flushing) setFlushing(false);
-    else if (!live && allowUnloadFlush && display === 'snapshot' && canCaptureNow && schedulerRef.current?.isDirty?.()) {
+    // 已有可用快照时缩出直接锁定展示，不再二次回切 flushing 造成揭开/重盖闪烁。
+    else if (!live && allowUnloadFlush && display === 'snapshot' && !image.current && canCaptureNow && schedulerRef.current?.isDirty?.()) {
       setFlushing(true);
     }
   } else if (flushing && (!allowUnloadFlush || display !== 'snapshot' || !canCaptureNow)) {
@@ -264,9 +320,20 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   }
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
-  const [status, liveStatus] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt);
-  const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, source.configHash, board.context, board.theme, w, h, top, bottom, left, right]);
-  const snapshotKey = board.id + '\0' + version;
+  const canCaptureLive = display === 'live' || flushing;
+  const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt);
+  const hideDeviceNotch = useSyncExternalStore(
+    preferencesStore?.subscribe ?? noopSubscribe,
+    () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true,
+    () => true,
+  );
+  const snapshotKey = buildBoardSnapshotKey(board.id, {
+    source,
+    context: board.context,
+    theme: board.theme,
+    device: board.device,
+    hideDeviceNotch,
+  });
   const snapshotRevision = useSyncExternalStore(
     bridges?.subscribe ?? noopSubscribe,
     () => bridges?.snapshotRevision?.(board.id) ?? 0,
@@ -314,7 +381,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     if (effectiveLive) bridges?.markLoadedLive?.(snapshotKey);
   }, [bridges, effectiveLive, snapshotKey]);
   useEffect(() => {
-    if (!effectiveLive || !frameReady || !canCaptureNow) {
+    if (!canCaptureLive || !frameReady || !canCaptureNow) {
       schedulerRef.current?.dispose();
       schedulerRef.current = null;
       return undefined;
@@ -374,22 +441,17 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       scheduler.dispose();
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [effectiveLive, frameReady, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
-  useEffect(() => {
-    if (warm && frameReady && canCaptureNow) {
-      void schedulerRef.current?.flush();
-    }
-  }, [warm, frameReady, canCaptureNow]);
+  }, [canCaptureLive, frameReady, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
   const prevRouteRef = useRef('');
   useEffect(() => {
     const prev = prevRouteRef.current;
     prevRouteRef.current = frameRoute;
-    if (prev && frameRoute && prev !== frameRoute && effectiveLive && frameReady && canCaptureNow) {
+    if (prev && frameRoute && prev !== frameRoute && canCaptureLive && frameReady && canCaptureNow) {
       schedulerRef.current?.markDirty('route');
     }
-  }, [frameRoute, effectiveLive, frameReady, canCaptureNow]);
+  }, [frameRoute, canCaptureLive, frameReady, canCaptureNow]);
   useEffect(() => {
-    if (!effectiveLive || !frameReady || !canCaptureNow) return undefined;
+    if (!canCaptureLive || !frameReady || !canCaptureNow) return undefined;
     const onVisibility = () => {
       if (document.hidden) void schedulerRef.current?.flush();
     };
@@ -434,7 +496,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       setSnapshotStatus('failed');
       controller.abort();
     }, boardLoadDeadline);
-    const params = new URLSearchParams({ id: board.id });
+    const params = new URLSearchParams({ id: board.id, hideDeviceNotch: hideDeviceNotch ? '1' : '0' });
     if (useCacheOnly) params.set('cached', '1');
     else if (forceRefresh) params.set('refresh', '1');
     refresh.current = false;
@@ -508,6 +570,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
         fallback={fallback}
         paused={paused}
         board={board}
+        source={source}
+        loadError={null}
+        bridges={bridges}
+        isPublicReview={isPublicReview}
         poster={poster}
         title={board.title}
         loadStatus={effectiveSnapshotStatus}
@@ -549,6 +615,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               interactive={interactive && !flushing}
               mode={mode}
               bridges={bridges}
+              isPublicReview={isPublicReview}
               snapshot={snapshot}
               snapshotStatus={effectiveSnapshotStatus}
               poster={poster}
@@ -581,6 +648,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       fallback={fallback}
       paused={paused}
       board={board}
+      source={source}
+      loadError={live ? loadError : null}
+      bridges={bridges}
+      isPublicReview={isPublicReview}
       poster={poster}
       title={board.title}
       loadStatus={loadStatus}
@@ -591,7 +662,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   </>;
 }
 
-export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, allowUnloadFlush = false, children }) {
+export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, isPublicReview = false, onRetryBoard = null, allowUnloadFlush = false, children }) {
   const warm = state === 'warm';
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
   const display = warm ? 'live' : state;
@@ -609,12 +680,8 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   const activeLayerIndex = stack ? stack.activeLayerIndex : 0;
   const activeLayerId = stack?.activeLayerId ?? ':single';
   const shell = useBridgeShell(bridges, board.id);
-  const appearanceByLayer = useRef(new Map());
-  if (display === 'live' && shell.statusAppearance) {
-    appearanceByLayer.current.set(activeLayerId, shell.statusAppearance);
-  }
-  const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
-  const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
+  const appearanceCacheRef = useRef({ byLayer: new Map(), lastLive: null });
+  const appearance = resolveLockedStatusAppearance(state, activeLayerId, shell.statusAppearance, appearanceCacheRef.current);
 
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
   const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
@@ -659,11 +726,12 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
 
   function renderContent(display, interactive) {
     return <div className="device-content" ref={content} inert={warm} style={{ width: w, height: h }}>
-      {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
+      {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId}
+          isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />
         : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
-        : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
+          isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
+        : <BoardContent key={board.source.src ?? board.source.kind} board={board} isPublicReview={isPublicReview} />}
       {children}
     </div>;
   }

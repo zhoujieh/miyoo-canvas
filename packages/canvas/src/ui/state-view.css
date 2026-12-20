@@ -1,0 +1,47 @@
+.ui-state-view {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-md);
+  color: var(--colors-text);
+}
+
+.ui-state-view[data-state-compact="true"] {
+  padding: var(--spacing-md);
+}
+
+.ui-state-view[data-board-theme="dark"] {
+  color: var(--colors-device-light);
+}
+
+.ui-state-view[data-board-theme="light"] {
+  color: var(--colors-device-dark);
+}
+
+.ui-state-view-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--colors-text-tertiary);
+}
+
+.ui-state-view[data-board-theme="dark"] .ui-state-view-icon {
+  color: var(--colors-text-disabled);
+}
+
+.ui-state-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+}
+
+.ui-state-view[data-state-compact="true"] .ui-state-view-actions {
+  flex-direction: column;
+  align-items: stretch;
+  width: min(100%, 180px);
+}

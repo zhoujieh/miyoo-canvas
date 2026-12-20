@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { previewBadge } from '../../src/board/board-status.mjs';
+import { buildBoardSnapshotKey, previewBadge, resolveLockedStatusAppearance } from '../../src/board/board-status.mjs';
 import { capacity, liveFrames, liveSource } from '../../src/board/live-budget.mjs';
 
 test('[业务] 右、上、下窄条中超出优先区的画板仍分配快照', () => {
@@ -109,4 +109,28 @@ test('[代理] liveSource 按 x-preview 解析二级子域并标记掉线状态�
   const offBadge = previewBadge({ ...baseBoard, 'x-preview': 'wt-missing' }, previews);
   assert.equal(offBadge.offline, true);
   assert.equal(offBadge.text, 'wt-missing · 已下线');
+});
+
+test('[业务] snapshotKey 纳入安全区与隐藏刘海，状态栏色调在缩小切快照期间严格锁定', () => {
+  const base = {
+    source: { url: 'http://web.demo.miyoo.localhost/home', bridgeOrigin: 'http://web.demo.miyoo.localhost' },
+    context: null,
+    theme: 'light',
+    device: { w: 390, h: 844, top: 47, bottom: 34, left: 0, right: 0 },
+    hideDeviceNotch: true,
+  };
+  const k1 = buildBoardSnapshotKey('b1', base);
+  const k2 = buildBoardSnapshotKey('b1', { ...base, hideDeviceNotch: false });
+  const k3 = buildBoardSnapshotKey('b1', { ...base, device: { ...base.device, top: 59 } });
+  assert.notEqual(k1, k2);
+  assert.notEqual(k1, k3);
+
+  const cache = { byLayer: new Map(), lastLive: null };
+  const darkHeader = { leftTone: 'light', rightTone: 'light', bottomTone: 'dark', confidence: 'high' };
+  const lightHeader = { leftTone: 'dark', rightTone: 'dark', bottomTone: 'dark', confidence: 'high' };
+  assert.deepEqual(resolveLockedStatusAppearance('live', 'layer-1', darkHeader, cache), darkHeader);
+  // 进入 warm / snapshot 后即便收到新值或层变化，也锁定最近一次实时色调不瞬闪。
+  assert.deepEqual(resolveLockedStatusAppearance('warm', 'layer-1', lightHeader, cache), darkHeader);
+  assert.deepEqual(resolveLockedStatusAppearance('snapshot', 'layer-0', null, cache), darkHeader);
+  assert.deepEqual(resolveLockedStatusAppearance('live', 'layer-1', lightHeader, cache), lightHeader);
 });

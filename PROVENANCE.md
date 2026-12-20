@@ -200,6 +200,9 @@
 - `packages/canvas/src/ui/panel-state.mjs`
 - `packages/canvas/src/ui/primitives.css`
 - `packages/canvas/src/ui/shell.css`
+- `packages/canvas/src/ui/state-view-model.mjs`
+- `packages/canvas/src/ui/state-view.css`
+- `packages/canvas/src/ui/state-view.jsx`
 - `packages/canvas/src/ui/use-panel-state.jsx`
 - `packages/canvas/src/workspace/color-contrast.mjs`
 - `packages/canvas/src/workspace/empty-scenes-guide.jsx`
@@ -285,6 +288,7 @@
 - `packages/server/src/bridge/navigation.js`
 - `packages/server/src/bridge/nested.js`
 - `packages/server/src/bridge/phishing-hint.js`
+- `packages/server/src/bridge/safe-area-wait.js`
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`
 - `packages/server/src/bridge/styles.js`
