@@ -100,7 +100,7 @@ async function createScenarioFixture(t, handler) {
   return { dir, projectDir, profileDir, upstreamOrigin, app, canvasHost, serviceHost, boardHost };
 }
 
-test('多画板子域按身份严格隔离 Cookie 与认证头，防父域串号且凭据不入仓', async t => {
+test('[隔离] 多画板子域按身份严格隔离 Cookie 与认证头，防父域串号且凭据不入仓', async t => {
   const f = await createScenarioFixture(t, (req, res) => {
     if (req.url === '/api/me') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -214,7 +214,7 @@ test('多画板子域按身份严格隔离 Cookie 与认证头，防父域串号
   assert.equal(rejectMetaCred.status, 422);
 });
 
-test('代理层接口模拟支持 replace / patch / fault（慢网、断网、HTTP 错误、业务错误）且不改写页面', async t => {
+test('[代理] 代理层接口模拟支持 replace / patch / fault（慢网、断网、HTTP 错误、业务错误）且不改写页面', async t => {
   const f = await createScenarioFixture(t, (req, res) => {
     if (req.url === '/api/profile') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -367,7 +367,7 @@ test('代理层接口模拟支持 replace / patch / fault（慢网、断网、HT
   assert.equal(badMock.status, 422);
 });
 
-test('脱敏录制自动剥离敏感头与敏感字段（支持主动回环录制与近期代理流量录制）', async t => {
+test('[鉴权] 脱敏录制自动剥离敏感头与敏感字段（支持主动回环录制与近期代理流量录制）', async t => {
   const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
   const f = await createScenarioFixture(t, (req, res) => {
     res.writeHead(200, {
@@ -459,7 +459,7 @@ test('脱敏录制自动剥离敏感头与敏感字段（支持主动回环录�
   assert.ok(files.includes('recorded-recent.json'));
 });
 
-test('applyDeepPatch 防止原型污染且支持深层覆盖与 unset', () => {
+test('[业务] applyDeepPatch 防止原型污染且支持深层覆盖与 unset', () => {
   const real = { a: 1, nested: { keep: true, replace: 'old', drop: 'x' }, list: [1, 2] };
   const patchPayload = JSON.parse('{"nested":{"replace":"new","nil":null},"list":[3],"__proto__":{"polluted":true}}');
   const result = applyDeepPatch(real, patchPayload, ['nested.drop']);
@@ -467,7 +467,7 @@ test('applyDeepPatch 防止原型污染且支持深层覆盖与 unset', () => {
   assert.equal(({}).polluted, undefined);
 });
 
-test('sanitizeRecordedResponse 清洗非 JSON 文本中的 Bearer / Cookie 敏感片段', () => {
+test('[鉴权] sanitizeRecordedResponse 清洗非 JSON 文本中的 Bearer / Cookie 敏感片段', () => {
   const cleaned = sanitizeRecordedResponse({
     status: 200,
     headers: { 'content-type': 'text/plain', 'set-cookie': 'a=1', authorization: 'Bearer abcdef123456' },
@@ -478,7 +478,7 @@ test('sanitizeRecordedResponse 清洗非 JSON 文本中的 Bearer / Cookie 敏�
   assert.doesNotMatch(cleaned.body, /abcdef123456|sid=xyz/);
 });
 
-test('P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿越与 /tmp 别名，loadProject 拦截整个 projectDir', async t => {
+test('[业务] P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿越与 /tmp 别名，loadProject 拦截整个 projectDir', async t => {
   const rawBase = await mkdtemp(path.join(tmpdir(), 'miyoo-p01-'));
   const baseReal = await realpath(rawBase);
   const projectDir = path.join(baseReal, 'repo');
@@ -587,7 +587,7 @@ test('P0-1: profile 路径祖先 realpath 防护拒绝符号链接穿越与 /tmp
   assert.doesNotMatch(JSON.stringify(apiGet.body), /repo-symlink-secret/);
 });
 
-test('P0-2: canvas/mocks 响应体与 patch 凭据拦截为 CREDENTIAL_IN_REPO，不误杀 Basic account 与已脱敏占位', async t => {
+test('[鉴权] P0-2: canvas/mocks 响应体与 patch 凭据拦截为 CREDENTIAL_IN_REPO，不误杀 Basic account 与已脱敏占位', async t => {
   const f = await createScenarioFixture(t, (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end('{}');
@@ -645,7 +645,7 @@ test('P0-2: canvas/mocks 响应体与 patch 凭据拦截为 CREDENTIAL_IN_REPO�
   );
 });
 
-test('P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / connect.sid / loginPwd / pwd / sid / phpsessid 变体', () => {
+test('[鉴权] P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / connect.sid / loginPwd / pwd / sid / phpsessid 变体', () => {
   const cleaned = sanitizeRecordedResponse({
     status: 200,
     headers: {
@@ -712,7 +712,7 @@ test('P0-3: mock-sanitizer 完整脱敏 session / sessionKey / jsessionid / conn
   assert.equal(cleaned.body.noteB, 'pwd=[REDACTED]');
 });
 
-test('S1: 同板切换身份剥离旧 Authorization/跨身份头并下发子域存储清理头与 Host-only 过期 Cookie', async t => {
+test('[鉴权] S1: 同板切换身份剥离旧 Authorization/跨身份头并下发子域存储清理头与 Host-only 过期 Cookie', async t => {
   const f = await createScenarioFixture(t, (req, res) => {
     if (req.url === '/api/me') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -771,7 +771,7 @@ test('S1: 同板切换身份剥离旧 Authorization/跨身份头并下发子域�
   assert.equal(secondHtml.headers['clear-site-data'], undefined);
 });
 
-test('S2: 录制请求过滤逐跳头且未隔离画板支持 fromRecent 录制而不串读隔离画板流量', async t => {
+test('[隔离] S2: 录制请求过滤逐跳头且未隔离画板支持 fromRecent 录制而不串读隔离画板流量', async t => {
   let seenRecordHeaders = null;
   const f = await createScenarioFixture(t, (req, res) => {
     if (req.url === '/api/hop-check') {
@@ -861,7 +861,7 @@ test('S2: 录制请求过滤逐跳头且未隔离画板支持 fromRecent 录制�
   assert.equal(crossBoardMiss.status, 404);
 });
 
-test('S3: mocks 原子写入无残留临时文件、Glob 防 ReDoS、POST 短路模拟排空请求流保持 Keep-Alive 复用正常', async t => {
+test('[持久化] S3: mocks 原子写入无残留临时文件、Glob 防 ReDoS、POST 短路模拟排空请求流保持 Keep-Alive 复用正常', async t => {
   const f = await createScenarioFixture(t, (req, res) => {
     if (req.url === '/api/passthrough') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

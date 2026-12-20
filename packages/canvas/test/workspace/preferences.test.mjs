@@ -13,7 +13,7 @@ function environment(saved = {}) {
   };
 }
 
-test('字体大小与画布背景默认标准/默认，切换后持久化并在重建时恢复', () => {
+test('[持久化] 字体大小与画布背景默认标准/默认，切换后持久化并在重建时恢复', () => {
   const browser = environment();
   const store = createPreferencesStore(browser);
   const observed = [];
@@ -69,7 +69,7 @@ test('存储不可用时仍可使用并在当前会话切换字体大小与画�
   assert.equal(browser.document.documentElement.dataset.hideDeviceNotch, undefined);
 });
 
-test('隐藏设备刘海开关默认开启，关闭后移除根节点属性并持久化，再次开启后恢复隐藏', () => {
+test('[持久化] 隐藏设备刘海开关默认开启，关闭后移除根节点属性并持久化，再次开启后恢复隐藏', () => {
   const browser = environment();
   const store = createPreferencesStore(browser);
 

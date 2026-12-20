@@ -23,7 +23,7 @@ function makeMemoryStorage(initial = {}) {
   };
 }
 
-test('公网昵称词库包含 24–32 个无数字编号的设计感中文昵称且不含默认「我」', () => {
+test('[鉴权] 公网昵称词库包含 24–32 个无数字编号的设计感中文昵称且不含默认「我」', () => {
   assert.ok(REVIEWER_DEFAULT_NICKNAMES.length >= 24 && REVIEWER_DEFAULT_NICKNAMES.length <= 32);
   assert.equal(new Set(REVIEWER_DEFAULT_NICKNAMES).size, REVIEWER_DEFAULT_NICKNAMES.length);
   for (const name of REVIEWER_DEFAULT_NICKNAMES) {
@@ -32,7 +32,7 @@ test('公网昵称词库包含 24–32 个无数字编号的设计感中文昵�
   }
 });
 
-test('derivePublicReviewerDefaults 按 viewerAuthorId 确定性分配昵称与预设头像', () => {
+test('[鉴权] derivePublicReviewerDefaults 按 viewerAuthorId 确定性分配昵称与预设头像', () => {
   const firstA = derivePublicReviewerDefaults('rev-alpha');
   const secondA = derivePublicReviewerDefaults('rev-alpha');
   assert.deepEqual(firstA, secondA);
@@ -55,7 +55,7 @@ test('derivePublicReviewerDefaults 按 viewerAuthorId 确定性分配昵称与�
   assert.equal(isPresetPortraitId(fallback.avatar.id), true);
 });
 
-test('loadAuthorProfile 在公网评论态启用默认昵称与头像且不影响本机模式「我」', () => {
+test('[鉴权] loadAuthorProfile 在公网评论态启用默认昵称与头像且不影响本机模式「我」', () => {
   const empty = makeMemoryStorage();
   const localProfile = loadAuthorProfile(empty);
   assert.equal(localProfile.name, '我');
@@ -83,7 +83,7 @@ test('loadAuthorProfile 在公网评论态启用默认昵称与头像且不影�
   assert.deepEqual(kept.avatar, { kind: 'preset', id: 'miyoo-3' });
 });
 
-test('confirmReviewerEntry 按项目 scope 独立记录且 shouldShowReviewerEntry 规则精确', async () => {
+test('[鉴权] confirmReviewerEntry 按项目 scope 独立记录且 shouldShowReviewerEntry 规则精确', async () => {
   const { shouldShowReviewerEntry } = await loadBundledModule('src/workspace/public-review-gates.jsx');
   const storage = makeMemoryStorage();
 
@@ -101,7 +101,7 @@ test('confirmReviewerEntry 按项目 scope 独立记录且 shouldShowReviewerEnt
   assert.equal(shouldShowReviewerEntry({ serverMode: 'public-review', canWriteAnnotation: true, confirmed: true }), false);
 });
 
-test('PublicAuthGate 复用组件库原语渲染密码口令表单与错误提示', async () => {
+test('[鉴权] PublicAuthGate 复用组件库原语渲染密码口令表单与错误提示', async () => {
   const { PublicAuthGate } = await loadBundledModule('src/workspace/public-review-gates.jsx');
   const html = renderToStaticMarkup(React.createElement(PublicAuthGate, {
     onSubmit: () => {},
@@ -114,7 +114,7 @@ test('PublicAuthGate 复用组件库原语渲染密码口令表单与错误提�
   assert.match(html, /口令无效，请重试/);
 });
 
-test('PublicReviewerEntryDialog 预填产品化昵称与头像且提供「进入画布」按钮', async () => {
+test('[鉴权] PublicReviewerEntryDialog 预填产品化昵称与头像且提供「进入画布」按钮', async () => {
   const { PublicReviewerEntryDialog } = await loadBundledModule('src/workspace/public-review-gates.jsx');
   const defaults = derivePublicReviewerDefaults('rev-design-lead');
   const html = renderToStaticMarkup(React.createElement(PublicReviewerEntryDialog, {
@@ -133,7 +133,7 @@ test('PublicReviewerEntryDialog 预填产品化昵称与头像且提供「进入
   assert.doesNotMatch(html, /placeholder="我"/);
 });
 
-test('submitPublicAuthGate 仅在口令验证成功时触发 onAuthenticated 刷新回调', async () => {
+test('[鉴权] submitPublicAuthGate 仅在口令验证成功时触发 onAuthenticated 刷新回调', async () => {
   const { submitPublicAuthGate, defaultReloadPage } = await loadBundledModule('src/workspace/public-review-gates.jsx');
 
   let reloaded = 0;
@@ -166,7 +166,7 @@ test('submitPublicAuthGate 仅在口令验证成功时触发 onAuthenticated 刷
   }
 });
 
-test('submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareAttachment 同步校验可配置单文件上限', async () => {
+test('[鉴权] submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareAttachment 同步校验可配置单文件上限', async () => {
   const { prepareAttachment, submitAttachments, DEFAULT_MAX_VIDEO_BYTES } = await loadBundledModule('src/review/review-attachments.jsx');
   const { readFile } = await import('node:fs/promises');
 

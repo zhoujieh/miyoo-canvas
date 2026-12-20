@@ -47,7 +47,7 @@ async function setupProjectFixture(t, { withProfile = true, services = [] } = {}
   return { root, projectDir, descDir, miyooHomeDir, projectId, profileDir, profileFile };
 }
 
-test('#32 允许字段预览确认、原子落盘与清除，且不篡改其他 profile 字段或写入 canvas/', async t => {
+test('[持久化] #32 允许字段预览确认、原子落盘与清除，且不篡改其他 profile 字段或写入 canvas/', async t => {
   const f = await setupProjectFixture(t, {
     services: [{ id: 'web', origin: 'http://127.0.0.1:5173', label: 'Web', proxy: true }],
   });
@@ -177,7 +177,7 @@ test('#32 允许字段预览确认、原子落盘与清除，且不篡改其他 
   await assert.rejects(() => readFile(path.join(f.descDir, 'profile.json'), 'utf8'), { code: 'ENOENT' });
 });
 
-test('#32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/未知字段与写入 canvas/', async t => {
+test('[MCP] #32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/未知字段与写入 canvas/', async t => {
   const f = await setupProjectFixture(t, {
     services: [{ id: 'web', origin: 'http://127.0.0.1:5173' }],
   });
@@ -268,7 +268,7 @@ test('#32 严格安全边界：拒绝 codeRoot/项目身份/敏感凭证/未知�
   assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, '所有被拒请求均不得改动 profile.json');
 });
 
-test('#32 schema 不合法绝不落盘（非回环/非纯 origin/冲突来源/非法 container.kind/保留 serviceId）', async t => {
+test('[持久化] #32 schema 不合法绝不落盘（非回环/非纯 origin/冲突来源/非法 container.kind/保留 serviceId）', async t => {
   const f = await setupProjectFixture(t, {
     services: [{ id: 'web', origin: 'http://127.0.0.1:5173' }],
   });
@@ -308,7 +308,7 @@ test('#32 schema 不合法绝不落盘（非回环/非纯 origin/冲突来源/�
   assert.equal(await readFile(f.profileFile, 'utf8'), beforeRaw, 'schema 不合法绝不落盘');
 });
 
-test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即可在 /api/status、/api/canvas 与代理/容器生效', async t => {
+test('[代理] #32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即可在 /api/status、/api/canvas 与代理/容器生效', async t => {
   const f = await setupProjectFixture(t, {
     services: [{ id: 'web', origin: 'http://127.0.0.1:5173', label: 'Web' }],
   });
@@ -462,7 +462,7 @@ test('#32 热生效实测：临时端口与临时 MIYOO_HOME 下无需重启即�
   );
 });
 
-test('#32 无 canvas.json 时不误报校验错误，且 hotReload 如实反映项目是否已在服务注册', async t => {
+test('[MCP] #32 无 canvas.json 时不误报校验错误，且 hotReload 如实反映项目是否已在服务注册', async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-cfg-nocanvas-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bareProject = path.join(root, 'bare-app');

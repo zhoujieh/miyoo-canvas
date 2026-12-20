@@ -40,7 +40,7 @@ async function fetchPresence(app) {
   return (await res.json()).agents;
 }
 
-test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动光标，会话断开立即清理', async t => {
+test('[MCP] Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动光标，会话断开立即清理', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-presence-'));
   const miyooHome = path.join(temp, 'home');
   isolateProcessAgentEnv(t, { MIYOO_HOME: miyooHome });

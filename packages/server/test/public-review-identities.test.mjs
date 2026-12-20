@@ -74,7 +74,7 @@ function signTestPayload(key, payload) {
   return `${body}.${sig}`;
 }
 
-test('会话 v2 为 viewer/commenter 签入 128-bit sid 与 visitorKey，重登轮换 sid 且拒认无 j 的 v1 旧票据', () => {
+test('[鉴权] 会话 v2 为 viewer/commenter 签入 128-bit sid 与 visitorKey，重登轮换 sid 且拒认无 j 的 v1 旧票据', () => {
   const cfg = { slug: 'demo', viewToken: 'view-tok-1', reviewToken: 'review-tok-1' };
   const secret = 'step1-session-secret-0123456789abcdef';
   const signingKey = deriveTestSigningKey('demo', cfg, secret);
@@ -175,7 +175,7 @@ test('会话 v2 为 viewer/commenter 签入 128-bit sid 与 visitorKey，重登�
   );
 });
 
-test('AC-05: parseCookieCandidates 与全候选验签彻底免疫前置同名脏 Cookie 投毒（含端到端 API 与重登）', async t => {
+test('[鉴权] AC-05: parseCookieCandidates 与全候选验签彻底免疫前置同名脏 Cookie 投毒（含端到端 API 与重登）', async t => {
   const cfg = { slug: 'demo', viewToken: 'view-tok-ac05', reviewToken: 'review-tok-ac05' };
   const secret = 'ac05-secret-0123456789abcdef0123';
   const sessionName = sessionCookieNameFor('demo');
@@ -345,7 +345,7 @@ test('AC-05: parseCookieCandidates 与全候选验签彻底免疫前置同名脏
   assert.equal(JSON.parse(reloginRes.body).viewerAuthorId, loginBody.viewerAuthorId);
 });
 
-test('内部 Cookie 识别收紧为 /^(?:__(?:host|secure)-)?miyoo_/i 并全覆盖剥离与入站过滤', () => {
+test('[鉴权] 内部 Cookie 识别收紧为 /^(?:__(?:host|secure)-)?miyoo_/i 并全覆盖剥离与入站过滤', () => {
   for (const name of [
     'miyoo_review_session_demo',
     'miyoo_reviewer_id_demo',
@@ -374,7 +374,7 @@ test('内部 Cookie 识别收紧为 /^(?:__(?:host|secure)-)?miyoo_/i 并全覆�
   assert.deepEqual(filtered, ['app_sid=ok; Path=/; HttpOnly']);
 });
 
-test('POST /<slug>/api/auth/logout 白名单放行、清 Cookie、驱逐 visitorKey 桶且旧会话立即失效', async t => {
+test('[鉴权] POST /<slug>/api/auth/logout 白名单放行、清 Cookie、驱逐 visitorKey 桶且旧会话立即失效', async t => {
   assert.deepEqual(checkPublicProjectRoute('POST', '/api/auth/logout'), {
     allowed: true,
     auth: 'logout',
@@ -568,7 +568,7 @@ test('POST /<slug>/api/auth/logout 白名单放行、清 Cookie、驱逐 visitor
   assert.equal(afterLogout.status, 401);
 });
 
-test('createIdentityStore 多访客（A/B/C）Jar 与 boardStates 严格隔离，且本机 local 模式零回归', () => {
+test('[隔离] createIdentityStore 多访客（A/B/C）Jar 与 boardStates 严格隔离，且本机 local 模式零回归', () => {
   const store = createIdentityStore({ sweepIntervalMs: 0 });
   const creds = {
     vip: {
@@ -618,7 +618,7 @@ test('createIdentityStore 多访客（A/B/C）Jar 与 boardStates 严格隔离�
   assert.equal(store.size(), 0);
 });
 
-test('createIdentityStore 四重硬上限（maxVisitors LRU / maxIdentitiesPerVisitor / maxCookiesPerJar / maxJarBytes）与 TTL 清扫', () => {
+test('[鉴权] createIdentityStore 四重硬上限（maxVisitors LRU / maxIdentitiesPerVisitor / maxCookiesPerJar / maxJarBytes）与 TTL 清扫', () => {
   let fakeNow = 1_000_000;
   const store = createIdentityStore({
     maxVisitors: 3,
@@ -713,7 +713,7 @@ test('createIdentityStore 四重硬上限（maxVisitors LRU / maxIdentitiesPerVi
   store.close();
 });
 
-test('createIdentityStore 定时惰性清扫与 close() 清理定时器', async () => {
+test('[鉴权] createIdentityStore 定时惰性清扫与 close() 清理定时器', async () => {
   let fakeNow = 2_000_000;
   const store = createIdentityStore({
     idleTtlMs: 500,
@@ -733,7 +733,7 @@ test('createIdentityStore 定时惰性清扫与 close() 清理定时器', async 
   }
 });
 
-test('summarizeIdentities publicSafe 零泄密：仅输出白名单字段并用 HMAC 派生 configHash', () => {
+test('[鉴权] summarizeIdentities publicSafe 零泄密：仅输出白名单字段并用 HMAC 派生 configHash', () => {
   const canvasIdentities = [
     { id: 'vip', name: 'VIP 测试号', description: '内部备注不应下发公网', isDefault: true, note: 'secret-note' },
     { id: 'empty', name: '未配置号' },
@@ -901,7 +901,7 @@ async function createPublicCredTestApp(t, { upstreamHandler, cloudProjectOverrid
   return { app, tmp, projectDir, sessionSecret, mainHost, mainOrigin, svcHost, svcOrigin, boardHost, boardOrigin, login };
 }
 
-test('G1 云端凭据装载：POSIX 0600/0400 与禁软链硬校验、$ENV 注入、credentialsFile 与策略冲突 fail-fast', async t => {
+test('[鉴权] G1 云端凭据装载：POSIX 0600/0400 与禁软链硬校验、$ENV 注入、credentialsFile 与策略冲突 fail-fast', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-g1-cfg-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -1071,7 +1071,7 @@ test('G1 云端凭据装载：POSIX 0600/0400 与禁软链硬校验、$ENV 注�
   );
 });
 
-test('AC-01 / AC-02 / AC-04: A/B/C 三访客跨角色 Jar 隔离、__Host- 零下发浏览器与双向 Cookie 防火墙', async t => {
+test('[隔离] AC-01 / AC-02 / AC-04: A/B/C 三访客跨角色 Jar 隔离、__Host- 零下发浏览器与双向 Cookie 防火墙', async t => {
   const seen = [];
   const ctx = await createPublicCredTestApp(t, {
     upstreamHandler: (req, res) => {
@@ -1170,7 +1170,7 @@ test('AC-01 / AC-02 / AC-04: A/B/C 三访客跨角色 Jar 隔离、__Host- 零�
   assert.equal(pNextB.authorization, 'Bearer GUEST_SEED_BEARER');
 });
 
-test('AC-03: exposeCookieNames 双提交 CSRF 白名单仅放行指定 Cookie（Host-only + Secure），主会话 Cookie 仅留服务端 Jar', async t => {
+test('[鉴权] AC-03: exposeCookieNames 双提交 CSRF 白名单仅放行指定 Cookie（Host-only + Secure），主会话 Cookie 仅留服务端 Jar', async t => {
   const ctx = await createPublicCredTestApp(t, {
     cloudProjectOverride: {
       shopUpstream: { exposeCookieNames: ['XSRF-TOKEN'] },
@@ -1221,7 +1221,7 @@ test('AC-03: exposeCookieNames 双提交 CSRF 白名单仅放行指定 Cookie（
   assert.equal(body.xsrfHeader, 'abc');
 });
 
-test('AC-06: scenario-only 下业务写放行，登出/登录/改密及编码/矩阵参数/穿越变形一律 403 SCENARIO_AUTH_PROTECTED', async t => {
+test('[鉴权] AC-06: scenario-only 下业务写放行，登出/登录/改密及编码/矩阵参数/穿越变形一律 403 SCENARIO_AUTH_PROTECTED', async t => {
   const upstreamWrites = [];
   const ctx = await createPublicCredTestApp(t, {
     cloudProjectOverride: {
@@ -1273,7 +1273,7 @@ test('AC-06: scenario-only 下业务写放行，登出/登录/改密及编码/�
   assert.deepEqual(upstreamWrites, ['/api/cart/add'], '被拦截写请求绝不可到达上游');
 });
 
-test('AC-08: viewerWritePolicy=block 下 viewer 仅可 GET、非安全写请求返回 403，commenter 正常写', async t => {
+test('[鉴权] AC-08: viewerWritePolicy=block 下 viewer 仅可 GET、非安全写请求返回 403，commenter 正常写', async t => {
   const upstreamHits = [];
   const ctx = await createPublicCredTestApp(t, {
     cloudProjectOverride: {
@@ -1325,7 +1325,7 @@ test('AC-08: viewerWritePolicy=block 下 viewer 仅可 GET、非安全写请求�
   assert.equal(checkPublicProxyWsWriteGate({ service: { writePolicy: 'allow-all', viewerWritePolicy: 'block' }, role: 'commenter' }).allowed, true);
 });
 
-test('AC-09: 端到端登出清桶、口令轮换 401、maxVisitors LRU 驱逐与 maxJarBytes 超大 Set-Cookie 丢弃', async t => {
+test('[鉴权] AC-09: 端到端登出清桶、口令轮换 401、maxVisitors LRU 驱逐与 maxJarBytes 超大 Set-Cookie 丢弃', async t => {
   const ctx = await createPublicCredTestApp(t, {
     identityStoreLimits: { maxVisitors: 3, maxJarBytes: 48 },
     upstreamHandler: (req, res) => {
@@ -1397,7 +1397,7 @@ test('AC-09: 端到端登出清桶、口令轮换 401、maxVisitors LRU 驱逐�
   assert.equal(rotatedRes.status, 401);
 });
 
-test('AC-10: /<slug>/api/canvas 零凭据泄密、0644 配置启动 fail-fast、代理频控与日志脱敏', async t => {
+test('[鉴权] AC-10: /<slug>/api/canvas 零凭据泄密、0644 配置启动 fail-fast、代理频控与日志脱敏', async t => {
   const ctx = await createPublicCredTestApp(t, {
     rateLimits: {
       proxyTotal: { max: 4, windowMs: 60_000 },
@@ -1630,7 +1630,7 @@ function createFakeDom({ readyState = 'complete', hasBody = true } = {}) {
   };
 }
 
-test('AC-07: 公网 WS 五步门控（401 / CSWSH 403 / viewerWritePolicy 403 / 429 / 隔离 Jar 注入 / 101 Set-Cookie Vault / 登出与轮换断连）', async t => {
+test('[隔离] AC-07: 公网 WS 五步门控（401 / CSWSH 403 / viewerWritePolicy 403 / 429 / 隔离 Jar 注入 / 101 Set-Cookie Vault / 登出与轮换断连）', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-ac07-ws-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -1885,7 +1885,7 @@ test('AC-07: 公网 WS 五步门控（401 / CSWSH 403 / viewerWritePolicy 403 / 
   assert.equal(destroyedCurrent, false);
 });
 
-test('防钓鱼轻提示：本机模式零注入零提示，公网模式按 credentialMode 展示常驻条与密码框聚焦提示', async t => {
+test('[鉴权] 防钓鱼轻提示：本机模式零注入零提示，公网模式按 credentialMode 展示常驻条与密码框聚焦提示', async t => {
   // 1) 模式解析与文案单测
   assert.equal(resolvePublicPhishingMode({ isPublicReview: false, service: { credentialMode: 'visitor-login' }, isScenarioOnly: false }), null);
   assert.equal(resolvePublicPhishingMode({ isPublicReview: true, service: { credentialMode: 'scenario-only' }, isScenarioOnly: true }), 'scenario-only');
@@ -2013,7 +2013,7 @@ test('防钓鱼轻提示：本机模式零注入零提示，公网模式按 cred
   assert.doesNotMatch(localHtml.body, /data-miyoo-phishing-mode/);
 });
 
-test('P1-01/P2-01/P2-02 回归: WS 写门控对齐、降级重登清旧会话与存量 WS、矩阵空段 fail-closed', async t => {
+test('[鉴权] P1-01/P2-01/P2-02 回归: WS 写门控对齐、降级重登清旧会话与存量 WS、矩阵空段 fail-closed', async t => {
   // 1) P2-02: 纯矩阵参数空段 fail-closed（直接返回 null 并触发 deny 拦截）
   assert.equal(normalizeDenyCheckPath('/api/;v=1/custom/destroy'), null);
   assert.equal(normalizeDenyCheckPath('/api/;v=1/'), null);

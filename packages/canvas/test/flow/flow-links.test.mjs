@@ -51,7 +51,7 @@ test('computeLinkEmphasis 遵循优先级：单线焦点（含入口悬停）> �
   assert.equal(linkEmphasisState(dragging, 'e1'), 'dimmed');
 });
 
-test('连线文字、沿线位置持久化与删除支持撤销和重做', async () => {
+test('[撤销] 连线文字、沿线位置持久化与删除支持撤销和重做', async () => {
   let current = {
     canvas: {
       schema: 'miyoo/0',

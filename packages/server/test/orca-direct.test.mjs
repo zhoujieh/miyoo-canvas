@@ -47,7 +47,7 @@ async function createRoutingEnv(t, { canvas, profile = null } = {}) {
   return { root, projectDir, profileDir, projectId };
 }
 
-test('#129 6 级权威路由优先级与画板移组实时重算（含未分组 null 路由与旧文案清零）', () => {
+test('[业务] #129 6 级权威路由优先级与画板移组实时重算（含未分组 null 路由与旧文案清零）', () => {
   const sExplicit = 'orca_session_id:11111111-0000-4000-8000-000000000001';
   const sScene = 'orca_session_id:11111111-0000-4000-8000-000000000002';
   const sGroupA = 'orca_session_id:11111111-0000-4000-8000-000000000003';
@@ -182,7 +182,7 @@ test('#129 6 级权威路由优先级与画板移组实时重算（含未分组 
   assert.equal(plan.groups.length, 2);
 });
 
-test('#129 orca-direct 状态机：accepted → wait(超时续等) → read → replied(待验收) → verified，且绝不伪造光标、不暴露 changes.json', async t => {
+test('[业务] #129 orca-direct 状态机：accepted → wait(超时续等) → read → replied(待验收) → verified，且绝不伪造光标、不暴露 changes.json', async t => {
   const sessDirect = 'orca_session_id:aaaaaaaa-1111-4222-8333-444444444401';
   const env = await createRoutingEnv(t, {
     canvas: {
@@ -306,7 +306,7 @@ test('#129 orca-direct 状态机：accepted → wait(超时续等) → read → 
   assert.equal(hasSessionProtocolSent(sessionsAfter, sessDirect), false);
 });
 
-test('#129 orca-direct 异常回退（refused / fenced / unproven）退回待发送 & 同会话串行排队', async t => {
+test('[业务] #129 orca-direct 异常回退（refused / fenced / unproven）退回待发送 & 同会话串行排队', async t => {
   for (const failureState of ['refused', 'fenced', 'unproven']) {
     const sess = 'orca_session_id:bbbbbbbb-1111-4222-8333-444444444401';
     const env = await createRoutingEnv(t, {
@@ -458,7 +458,7 @@ test('#129 orca-direct 异常回退（refused / fenced / unproven）退回待发
   assert.ok(d1.etag);
 });
 
-test('#129 同会话续派文案去重瘦身（首次完整协议指引，第 2 次及催单大幅瘦身）', async t => {
+test('[业务] #129 同会话续派文案去重瘦身（首次完整协议指引，第 2 次及催单大幅瘦身）', async t => {
   const sessMcp = 'orca_session_id:dddddddd-1111-4222-8333-444444444401';
   const agentId = expectedOrcaAgentId(sessMcp);
   const env = await createRoutingEnv(t, {
@@ -520,7 +520,7 @@ test('#129 同会话续派文案去重瘦身（首次完整协议指引，第 2 
   assert.equal(hasSessionProtocolSent(mcpSessionsAfter, sessMcp), true, 'MCP 模式发出完整协议后应置位 protocolSent');
 });
 
-test('S5: 排队批次受 isActiveBatch 保护不被 10 分钟解锁吞掉；startBatchWait 不覆盖在途 controller；重试走同一排队入口', async t => {
+test('[业务] S5: 排队批次受 isActiveBatch 保护不被 10 分钟解锁吞掉；startBatchWait 不覆盖在途 controller；重试走同一排队入口', async t => {
   const sess = 'orca_session_id:eeeeeeee-1111-4222-8333-444444444401';
   const env = await createRoutingEnv(t, {
     canvas: {
@@ -642,7 +642,7 @@ test('S5: 排队批次受 isActiveBatch 保护不被 10 分钟解锁吞掉；sta
   assert.equal(finalSheet.data.batches.find(b => b.batchId === n2.batchId).status, 'replied');
 });
 
-test('S6: 服务关闭中止在途 wait 子进程，重启后从投递回执恢复未结算 orca-direct 等待', async t => {
+test('[业务] S6: 服务关闭中止在途 wait 子进程，重启后从投递回执恢复未结算 orca-direct 等待', async t => {
   const sess = 'orca_session_id:ffffffff-1111-4222-8333-444444444401';
   const env = await createRoutingEnv(t, {
     canvas: {
@@ -738,7 +738,7 @@ test('S6: 服务关闭中止在途 wait 子进程，重启后从投递回执恢�
   assert.deepEqual(again.resumedBatchIds, []);
 });
 
-test('S9 / N1 / N5: unproven 标 notified_unconfirmed；fenced 清除 protocolSent；错误落盘不含本机绝对路径', async t => {
+test('[持久化] S9 / N1 / N5: unproven 标 notified_unconfirmed；fenced 清除 protocolSent；错误落盘不含本机绝对路径', async t => {
   const sess = 'orca_session_id:12121212-1111-4222-8333-444444444401';
   const env = await createRoutingEnv(t, {
     canvas: {
@@ -822,7 +822,7 @@ test('S9 / N1 / N5: unproven 标 notified_unconfirmed；fenced 清除 protocolSe
   assert.equal(bLeak.errorMessage.includes(fakeSecretDir), false);
 });
 
-test('#129 #101 orca-direct 完结（replied / delivery_failed）瞬间清空 thinking/editing/queued 光效并清除 launching 占位', async t => {
+test('[业务] #129 #101 orca-direct 完结（replied / delivery_failed）瞬间清空 thinking/editing/queued 光效并清除 launching 占位', async t => {
   const sess = 'orca_session_id:dddddddd-1111-4222-8333-444444444499';
   const agentId = expectedOrcaAgentId(sess);
   const env = await createRoutingEnv(t, {

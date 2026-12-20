@@ -70,7 +70,7 @@ async function fixture(t) {
   return { ...app, request, get, send, file, canvas, project, runtime };
 }
 
-test('成功的画板和布局 PATCH 合成光标，失败的写入不广播', async t => {
+test('[业务] 成功的画板和布局 PATCH 合成光标，失败的写入不广播', async t => {
   const { get, send, request, file } = await fixture(t);
   const { etags } = await get();
   const headers = { 'X-Miyoo-Agent': 'agent:edit', 'X-Miyoo-Agent-Name': encodeURIComponent('Codex · 首页'),
@@ -92,7 +92,7 @@ test('成功的画板和布局 PATCH 合成光标，失败的写入不广播', a
   for (const name of ['canvas', 'layout']) assert.doesNotMatch(await readFile(file(name), 'utf8'), /agentId|agent:edit|agent:layout/);
 });
 
-test('写入校验 Host、Origin、媒体类型、大小、路径与令牌', async t => {
+test('[鉴权] 写入校验 Host、Origin、媒体类型、大小、路径与令牌', async t => {
   const { get, send, file, project, canvas } = await fixture(t);
   const { etags } = await get();
   const prior = await readFile(file('canvas'));
@@ -131,7 +131,7 @@ test('写入校验 Host、Origin、媒体类型、大小、路径与令牌', asy
   assert.equal((await send('layout', etags.layout, { nodes: {} })).status, 403);
 });
 
-test('局部写按字节保护未知字段，校验失败保持原文件与目录', async t => {
+test('[业务] 局部写按字节保护未知字段，校验失败保持原文件与目录', async t => {
   const { get, send, file, canvas } = await fixture(t);
   const raw = await readFile(file('canvas'), 'utf8');
   const source = raw.replace('"title": "确认订单"', '"x-meta" : [ 1e2, "保留" ],\n      "title": "确认订单"');
@@ -155,7 +155,7 @@ test('局部写按字节保护未知字段，校验失败保持原文件与目�
   assert.deepEqual(await readdir(canvas), beforeFiles);
 });
 
-test('两个写者竞争同一文件，只有一个成功，冲突返回最新数据', async t => {
+test('[业务] 两个写者竞争同一文件，只有一个成功，冲突返回最新数据', async t => {
   const { get, send, file, canvas } = await fixture(t);
   const { etags } = await get();
   const beforeFiles = await readdir(canvas);
@@ -171,7 +171,7 @@ test('两个写者竞争同一文件，只有一个成功，冲突返回最新�
   assert.deepEqual(await readdir(canvas), beforeFiles);
 });
 
-test('布局节点局部合并保留其他键；缺省标注文件只允许创建一次', async t => {
+test('[业务] 布局节点局部合并保留其他键；缺省标注文件只允许创建一次', async t => {
   const { get, send, file } = await fixture(t);
   const raw = '{"schema":"miyoo/0", "nodes": {"review-order": {"x": 1, "y": 2, "x-extra": [ 2 ]}, "retry-retired": {"x":7,"y":8}}, "view": {"x":0}, "x-data": { "keep": 2 }}';
   await writeFile(file('layout'), raw);
@@ -189,7 +189,7 @@ test('布局节点局部合并保留其他键；缺省标注文件只允许创�
   assert.deepEqual(conflict, { status: 409, body: { code: 'ETAG_CONFLICT', data: success.body.data, etag: success.body.etag } });
 });
 
-test('外部原子替换触发 SSE 且 etag 与 GET 一致', async t => {
+test('[持久化] 外部原子替换触发 SSE 且 etag 与 GET 一致', async t => {
   const { file, get, origin, slug } = await fixture(t);
   const response = await fetch(origin + '/' + slug + '/api/events', { signal: AbortSignal.timeout(2000) });
   assert.equal(response.status, 200);
@@ -213,7 +213,7 @@ test('外部原子替换触发 SSE 且 etag 与 GET 一致', async t => {
 
 const comment = (fields = {}) => ({ id: 'new-note', scene, point: { x: 0, y: 1 }, text: '有效评论', ...fields });
 
-test('已存在的错误不阻断写入，仅拒绝新增的路径与代码组合；GET 继续报错', async t => {
+test('[业务] 已存在的错误不阻断写入，仅拒绝新增的路径与代码组合；GET 继续报错', async t => {
   const { get, request, send, file } = await fixture(t);
   const { etags } = await get();
   const raw = '{"schema":"miyoo/0","nodes":{"review-order":{"x":"bad","y":2}}}';
@@ -234,7 +234,7 @@ test('已存在的错误不阻断写入，仅拒绝新增的路径与代码组�
   assert.ok((await get()).annotations.items.some(item => item.id === 'new-note'));
 });
 
-test('新增、编辑和回复都拒绝空文本，历史空文本仍可单独更新状态', async t => {
+test('[业务] 新增、编辑和回复都拒绝空文本，历史空文本仍可单独更新状态', async t => {
   const { get, send, file } = await fixture(t);
   const name = 'annotations';
   const id = 'check-total';
@@ -263,7 +263,7 @@ test('新增、编辑和回复都拒绝空文本，历史空文本仍可单独�
   assert.equal(added.body.data.items.at(-1).text, ' 有内容 ');
 });
 
-test('设备对象仅接收正尺寸和扩展键，预设名仅用于场景', async t => {
+test('[业务] 设备对象仅接收正尺寸和扩展键，预设名仅用于场景', async t => {
   const { get, send, file } = await fixture(t);
   const { etags } = await get();
   const devicePatch = device => ({ scene, changes: { device } });
@@ -305,7 +305,7 @@ const reply = (id, text, attachments) => ({
   ...(attachments && { 'x-attachments': attachments }),
 });
 
-test('仅改指定回复的文本或删除该回复，保留其他条目的原始字节', async t => {
+test('[业务] 仅改指定回复的文本或删除该回复，保留其他条目的原始字节', async t => {
   const { get, send, file } = await fixture(t);
   const first = { ...reply('first-reply', '原文'), 'x-extra': { keep: [100] } };
   const second = reply('second-reply', '带图', [image()]);
@@ -340,7 +340,7 @@ test('仅改指定回复的文本或删除该回复，保留其他条目的原�
   assert.ok(Number.isFinite(Date.parse(afterDelete['x-deleted-replies'][0].deletedAt)));
 });
 
-test('PNG 与 JPEG 校验真实头、申报尺寸、编码、大小及附件数量', async t => {
+test('[业务] PNG 与 JPEG 校验真实头、申报尺寸、编码、大小及附件数量', async t => {
   const { get, send } = await fixture(t);
   const id = 'check-total';
   const addReply = async attachments => send('annotations', (await get()).etags.annotations,
@@ -398,7 +398,7 @@ const minimalMP4 = () => Buffer.concat([
   box('ftyp', Buffer.from('isom\0\0\0\0')), box('moov', box('free', Buffer.alloc(0))), box('mdat', Buffer.of(1)),
 ]);
 
-test('MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤立文件清理', async t => {
+test('[鉴权] MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤立文件清理', async t => {
   const { canvas, get, origin, request, runtime, send } = await fixture(t);
   const id = randomUUID();
   const mp4 = minimalMP4();
@@ -483,7 +483,7 @@ test('MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤�
   assert.deepEqual(await readdir(canvas), projectFiles);
 });
 
-test('context 字段支持部分合并、null 删除及横竖屏与状态栏色校验', async t => {
+test('[业务] context 字段支持部分合并、null 删除及横竖屏与状态栏色校验', async t => {
   const { get, send, file } = await fixture(t);
   const { etags } = await get();
   const raw = await readFile(file('canvas'), 'utf8');
@@ -556,7 +556,7 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
   assert.equal(s4.context.navigation, undefined);
 });
 
-test('canvas.defaults 支持设置全局默认设备与方向，并可与单板跟随恢复原子提交', async t => {
+test('[业务] canvas.defaults 支持设置全局默认设备与方向，并可与单板跟随恢复原子提交', async t => {
   const { get, send } = await fixture(t);
   const { etags } = await get();
 
@@ -597,7 +597,7 @@ test('canvas.defaults 支持设置全局默认设备与方向，并可与单板�
   assert.deepEqual(d3.body.data.defaults, { theme: 'light' });
 });
 
-test('canvas 支持批量更新画板设备、批量删除画板及连线并完整恢复原始顺序', async t => {
+test('[业务] canvas 支持批量更新画板设备、批量删除画板及连线并完整恢复原始顺序', async t => {
   const { get, send, file } = await fixture(t);
   const initial = await get();
   const initialRaw = await readFile(file('canvas'), 'utf8');
@@ -682,7 +682,7 @@ test('画板 PATCH 支持自定义圆角（含 0 与 null 恢复默认），负�
   assert.equal(badStr.status, 422);
 });
 
-test('连线 PATCH 支持 label/labelPosition 编辑、清空与 deleteLinks/restoreLinks 闭环', async t => {
+test('[业务] 连线 PATCH 支持 label/labelPosition 编辑、清空与 deleteLinks/restoreLinks 闭环', async t => {
   const { get, send } = await fixture(t);
   const initial = await get();
   const link = initial.canvas.links[0];
@@ -728,7 +728,7 @@ test('连线 PATCH 支持 label/labelPosition 编辑、清空与 deleteLinks/res
   assert.equal(restored.body.data.links[linkIndex].id, link.id);
 });
 
-test('画布 PATCH 支持 addScene（含原子附带锚点连线）与 addLink，并校验 ID 唯一与端点合法性', async t => {
+test('[业务] 画布 PATCH 支持 addScene（含原子附带锚点连线）与 addLink，并校验 ID 唯一与端点合法性', async t => {
   const { get, send } = await fixture(t);
   const initial = await get();
   const baseScene = initial.canvas.scenes.find(item => item.id === scene);

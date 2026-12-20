@@ -8,7 +8,7 @@ import { createCanvasTools } from '../src/server.mjs';
 import { getGroupSessionId, readAgentSessions } from '../../server/src/agent-sessions.mjs';
 import { projectIdFor } from '../../server/src/project-location.mjs';
 
-test('#129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑定，绝不抢占已有绑定', async t => {
+test('[MCP] #129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑定，绝不抢占已有绑定', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-autobind-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 

@@ -9,7 +9,7 @@ import { profileDirFor, projectIdFor } from '../../server/src/project-location.m
 import { createCanvasTools } from '../src/server.mjs';
 import { FEEDBACK_NEW_ISSUE_BASE, FEEDBACK_REPO, redactSensitiveText } from '../src/tools/feedback.mjs';
 
-test('#36 严格脱敏：彻底移除 Cookie、Authorization、Token、JWT、账密、本机绝对路径、内网域名与私有载荷', () => {
+test('[鉴权] #36 严格脱敏：彻底移除 Cookie、Authorization、Token、JWT、账密、本机绝对路径、内网域名与私有载荷', () => {
   const macPath = '/' + 'Users' + '/alice/work/demo-project/src/app.tsx';
   const macSpaceRoutePath = '/' + 'Users' + '/alice/My Projects/next-app/src/app/(auth)/[id]/page.tsx';
   const linuxPath = '/' + 'home' + '/bob/repos/service/index.js';
@@ -128,7 +128,7 @@ test('#36 严格脱敏：彻底移除 Cookie、Authorization、Token、JWT、账
   assert.ok(tracker.categories.has('intranet-domain'));
 });
 
-test('#36 参数校验：缺少必填字段或空白字符串时拒绝', async t => {
+test('[MCP] #36 参数校验：缺少必填字段或空白字符串时拒绝', async t => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-fb-val-')));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const call = createCanvasTools({
@@ -154,7 +154,7 @@ test('#36 参数校验：缺少必填字段或空白字符串时拒绝', async t
   }), /不能为空/);
 });
 
-test('#36 完整反馈生成：采集运行态诊断、脱敏、输出标准 Markdown 与 Backlog GitHub Issue 链接且不改业务仓库', async t => {
+test('[鉴权] #36 完整反馈生成：采集运行态诊断、脱敏、输出标准 Markdown 与 Backlog GitHub Issue 链接且不改业务仓库', async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-fb-live-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'biz-repo');
@@ -249,7 +249,7 @@ test('#36 完整反馈生成：采集运行态诊断、脱敏、输出标准 Mar
   assert.equal(await readFile(path.join(descDir, 'canvas.json'), 'utf8'), canvasRaw);
 });
 
-test('#36 多项目隔离：feedback 仅采集当前目标项目状态，绝不串味泄漏其他项目的服务或诊断', async t => {
+test('[隔离] #36 多项目隔离：feedback 仅采集当前目标项目状态，绝不串味泄漏其他项目的服务或诊断', async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-fb-multi-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const miyooHomeDir = path.join(root, 'miyoo-home');

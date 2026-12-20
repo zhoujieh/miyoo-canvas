@@ -33,7 +33,7 @@ const scenarios = {
   ],
 };
 
-test('liveSource 未配置身份和模拟方案时保持既有服务域名，绑定后自动切画板级子域并纳入 configHash', () => {
+test('[代理] liveSource 未配置身份和模拟方案时保持既有服务域名，绑定后自动切画板级子域并纳入 configHash', () => {
   const plain = liveSource(
     { id: 'home', theme: 'light', source: { kind: 'url', service: 'shop-web', path: '/' } },
     services,
@@ -74,7 +74,7 @@ test('liveSource 未配置身份和模拟方案时保持既有服务域名，绑
   assert.equal(previewVip.url, 'http://b--home-vip.wt-1.shop-web.demo.miyoo.localhost:47632/');
 });
 
-test('scenarioBadges 仅对非默认身份与模拟方案展示明确角标，普通/默认画板零干扰', () => {
+test('[业务] scenarioBadges 仅对非默认身份与模拟方案展示明确角标，普通/默认画板零干扰', () => {
   assert.deepEqual(scenarioBadges({ id: 'home' }, scenarios), []);
   assert.deepEqual(scenarioBadges({ id: 'home', data: { identity: 'normal' } }, scenarios), []);
 
@@ -101,7 +101,7 @@ test('scenarioBadges 仅对非默认身份与模拟方案展示明确角标，�
   assert.equal(legacyMock[0].text, '模拟');
 });
 
-test('planPropertyRestore 正确撤销与重做画板 data.identity / data.mock 变更', () => {
+test('[撤销] planPropertyRestore 正确撤销与重做画板 data.identity / data.mock 变更', () => {
   const data = {
     canvas: {
       scenes: [{ id: 'home', title: '首页', data: { identity: 'vip', mock: 'empty-cart' } }],

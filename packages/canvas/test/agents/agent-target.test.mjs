@@ -10,7 +10,7 @@ import {
   selectChangeSheetTarget,
 } from '../../src/agents/agent-target.mjs';
 
-test('selectChangeSheetTarget 按优先级自动选人：正在处理 > 上次处理 > 唯一连接 > 点选 > 复制说明', () => {
+test('[业务] selectChangeSheetTarget 按优先级自动选人：正在处理 > 上次处理 > 唯一连接 > 点选 > 复制说明', () => {
   const a1 = { agentId: 'a1', name: 'Claude', canWake: true, working: true, boardId: 'b1', sceneId: 's1' };
   const a2 = { agentId: 'a2', name: 'Antigravity', canWake: true, working: false, lastBoardId: 'b2', lastSceneId: 's2' };
   const a3 = { agentId: 'a3', name: 'Gemini', canWake: true, working: false };
@@ -56,7 +56,7 @@ test('selectChangeSheetTarget 按优先级自动选人：正在处理 > 上次�
   }).mode, 'legacy_binding');
 });
 
-test('mergeConnectedAndPresence 合并连接登记与在场光标状态，并保留 sessionTitle', () => {
+test('[业务] mergeConnectedAndPresence 合并连接登记与在场光标状态，并保留 sessionTitle', () => {
   const merged = mergeConnectedAndPresence(
     [{ agentId: 'a1', agentType: 'claude-code', name: 'claude-code', sessionTitle: '修复样式', canWake: true }],
     [
@@ -74,7 +74,7 @@ test('mergeConnectedAndPresence 合并连接登记与在场光标状态，并保
   assert.equal(merged[1].sessionTitle, null);
 });
 
-test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完整说明', () => {
+test('[业务] agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完整说明', () => {
   assert.equal(agentAvatarInitial({ agentType: 'claude-code' }), 'C');
   assert.equal(agentAvatarInitial({ agentType: 'antigravity' }), 'A');
   assert.equal(agentAvatarInitial({ name: 'gemini' }), 'G');
@@ -96,7 +96,7 @@ test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完�
   assert.match(text, /圆角改大一点/);
 });
 
-test('Issue #95: formatAgentSessionLabels 区分同品牌多会话并清洗保留 sessionTitle', () => {
+test('[业务] Issue #95: formatAgentSessionLabels 区分同品牌多会话并清洗保留 sessionTitle', () => {
   const longTitle = 'A'.repeat(70);
   const labeled = formatAgentSessionLabels([
     { agentId: 'orca-1', agentType: 'claude-code', name: 'Claude Code', sessionTitle: '  修复\u0000头像裁切  ', boardTitle: '确认订单' },
@@ -122,7 +122,7 @@ test('Issue #95: formatAgentSessionLabels 区分同品牌多会话并清洗保�
   assert.deepEqual(resolveAgentBrand({ agentId: 'unknown-1' }), { brand: null, label: 'unknown-1' });
 });
 
-test('selectChangeSheetTarget 支持持久化 boardOwners 与多画板 recentBoardIds 自动路由', () => {
+test('[持久化] selectChangeSheetTarget 支持持久化 boardOwners 与多画板 recentBoardIds 自动路由', () => {
   const a1 = { agentId: 'orca-111', name: 'Claude', canWake: true, lastBoardId: 'other-board', recentBoardIds: ['other-board', 'board-legacy'] };
   const a2 = { agentId: 'orca-222', name: 'Antigravity', canWake: true, lastBoardId: 'board-z' };
 
@@ -147,7 +147,7 @@ test('selectChangeSheetTarget 支持持久化 boardOwners 与多画板 recentBoa
   assert.equal(recentHit.agentId, 'orca-111');
 });
 
-test('建议3: 显式手写画板/服务绑定优先于自动选人，defaultAgent 仅在无连接会话时回落', () => {
+test('[业务] 建议3: 显式手写画板/服务绑定优先于自动选人，defaultAgent 仅在无连接会话时回落', () => {
   const dyn = { agentId: 'orca-dyn', name: 'Claude', canWake: true };
   assert.equal(selectChangeSheetTarget({
     agents: [dyn],
@@ -170,7 +170,7 @@ test('建议3: 显式手写画板/服务绑定优先于自动选人，defaultAge
   assert.equal(autoRes.agentId, 'orca-dyn');
 });
 
-test('resolveDispatchTargetAgent 透传 groupOf 后按当前画板所属场景自动命中绑定会话', () => {
+test('[持久化] resolveDispatchTargetAgent 透传 groupOf 后按当前画板所属场景自动命中绑定会话', () => {
   const agents = [
     { agentId: 'orca-flow', name: 'MiYoo · 购物主流程', canWake: true, groupIds: ['grp-shop'] },
     { agentId: 'orca-edge', name: 'MiYoo · 异常与边界', canWake: true, groupIds: ['grp-edge'] },

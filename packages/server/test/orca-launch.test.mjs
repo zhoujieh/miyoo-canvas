@@ -21,7 +21,7 @@ import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
-test('#101 orca-launch 解析器：已安装 Agent、动态模型与思考深度、启动回执及场景标题格式化', () => {
+test('[业务] #101 orca-launch 解析器：已安装 Agent、动态模型与思考深度、启动回执及场景标题格式化', () => {
   const installed = parseInstalledAgentsPayload({
     ok: true,
     result: {
@@ -96,7 +96,7 @@ test('#101 orca-launch 解析器：已安装 Agent、动态模型与思考深度
   assert.equal(formatSceneChatTitle('   '), null);
 });
 
-test('#101 createOrcaHostAdapter 动态发现、缓存去重、软链接 realpath 匹配、后台无 focus 拉起与异步重命名', async () => {
+test('[业务] #101 createOrcaHostAdapter 动态发现、缓存去重、软链接 realpath 匹配、后台无 focus 拉起与异步重命名', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-launch-')));
   const realRepo = path.join(root, 'real-repo');
   const linkRepo = path.join(root, 'link-repo');
@@ -228,7 +228,7 @@ test('#101 createOrcaHostAdapter 动态发现、缓存去重、软链接 realpat
   }
 });
 
-test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json）、启动中占位与 MCP 平滑合并、幂等防重及非 Orca 降级', async () => {
+test('[业务] #101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json）、启动中占位与 MCP 平滑合并、幂等防重及非 Orca 降级', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-launch-api-')));
   const projectDir = path.join(root, 'project');
   const canvasDir = path.join(projectDir, 'canvas');
@@ -491,7 +491,7 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
   }
 });
 
-test('S3 & N5: launch 拒绝 - 开头参数注入并剥离错误消息中的 Command failed 与本机绝对路径', async t => {
+test('[业务] S3 & N5: launch 拒绝 - 开头参数注入并剥离错误消息中的 Command failed 与本机绝对路径', async t => {
   assert.equal(VALID_ORCA_MODEL_RE.test('-foo'), false);
   assert.equal(VALID_ORCA_MODEL_RE.test('--worktree'), false);
   assert.equal(VALID_ORCA_EFFORT_RE.test('-high'), false);
@@ -528,7 +528,7 @@ test('S3 & N5: launch 拒绝 - 开头参数注入并剥离错误消息中的 Com
   assert.doesNotMatch(failed.message, new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
-test('S2 & S8: 登记表损坏时 launch 仍返回 200+registered:false 且按 clientLaunchId 防重复建废会话；首轮 prompt 超预算不截断条目', async t => {
+test('[业务] S2 & S8: 登记表损坏时 launch 仍返回 200+registered:false 且按 clientLaunchId 防重复建废会话；首轮 prompt 超预算不截断条目', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-s2-s8-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');
@@ -606,7 +606,7 @@ test('S2 & S8: 登记表损坏时 launch 仍返回 200+registered:false 且按 c
   assert.equal(launchCount, 1, '重试不得重复创建废会话');
 });
 
-test('#101 #129 新建会话顺发首单走真实 send -> waitForRequest -> replied，未就绪短退避重试、unconfirmed 不重试，且同步 inOrcaSessions/orcaState', async t => {
+test('[业务] #101 #129 新建会话顺发首单走真实 send -> waitForRequest -> replied，未就绪短退避重试、unconfirmed 不重试，且同步 inOrcaSessions/orcaState', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-launch-direct-cb-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');
@@ -783,7 +783,7 @@ test('#101 #129 新建会话顺发首单走真实 send -> waitForRequest -> repl
   assert.equal(sendCalls.length - sendCountBefore, 1, 'unconfirmed 后绝不重复发送');
 });
 
-test('#144 getLaunchCapability 过滤 claude-agent-teams 与不支持 --model 的不可用 Agent（如 hermes）并回退默认项', async () => {
+test('[业务] #144 getLaunchCapability 过滤 claude-agent-teams 与不支持 --model 的不可用 Agent（如 hermes）并回退默认项', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orca-filter-')));
   const repoDir = path.join(root, 'repo');
   await mkdir(repoDir, { recursive: true });

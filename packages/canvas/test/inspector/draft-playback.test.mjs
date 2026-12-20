@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, isOverlayableStyleItem, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey } from '../../src/inspector/draft-playback.mjs';
 import { buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, stylePageKey } from '../../src/inspector/style-handoff-model.mjs';
 
-test('同文档切换路由和被回收后重建允许回放，显式刷新和其它层不自动回放', () => {
+test('[业务] 同文档切换路由和被回收后重建允许回放，显式刷新和其它层不自动回放', () => {
   const id = 'board-1';
   const owners = new Map();
   let drafts = new Map();
@@ -55,7 +55,7 @@ function twoLayers() {
   return { bridges, lower, upper, calls };
 }
 
-test('清空覆盖同板仍挂载的上下层，同一顶层只重置一次', async () => {
+test('[业务] 清空覆盖同板仍挂载的上下层，同一顶层只重置一次', async () => {
   const { bridges, lower, upper, calls } = twoLayers();
   assert.equal(await resetBoardStyles(bridges, 'board'), 'board');
   assert.deepEqual(calls, [['detail', 'resetAllStyles'], ['entry', 'resetAllStyles']]);
@@ -64,7 +64,7 @@ test('清空覆盖同板仍挂载的上下层，同一顶层只重置一次', as
   assert.equal(calls.length, 2);
 });
 
-test('下层清理失败时不能报告整板成功，未挂载的层无需发指令', async () => {
+test('[业务] 下层清理失败时不能报告整板成功，未挂载的层无需发指令', async () => {
   const { bridges, lower, upper } = twoLayers();
   lower.request = async () => { throw new Error('下层未确认'); };
   await assert.rejects(resetBoardStyles(bridges, 'board'), /下层未确认/);
@@ -73,7 +73,7 @@ test('下层清理失败时不能报告整板成功，未挂载的层无需发�
   assert.equal(await resetBoardStyles(bridges, 'board'), 'board');
 });
 
-test('下层撤销到空与重做保持同选择器顶层不变，路由、栈层或文档变化后拒绝旧写入', async () => {
+test('[撤销] 下层撤销到空与重做保持同选择器顶层不变，路由、栈层或文档变化后拒绝旧写入', async () => {
   const { bridges, lower, upper } = twoLayers();
   const page = { sceneId: 'board', route: '/entry' };
   const key = lower.documentKey;
@@ -93,7 +93,7 @@ test('下层撤销到空与重做保持同选择器顶层不变，路由、栈�
   assert.equal(target(), undefined);
 });
 
-test('刷新验收只保留未发送草稿：同选择器同属性按路由区分，其他页面不受影响', () => {
+test('[业务] 刷新验收只保留未发送草稿：同选择器同属性按路由区分，其他页面不受影响', () => {
   const id = 'board-1';
   const change = after => [{ prop: 'fontSize', label: '字号', before: '16px', after }];
   let drafts = new Map();
@@ -115,7 +115,7 @@ test('刷新验收只保留未发送草稿：同选择器同属性按路由区�
   assert.equal(pruneDeliveredDrafts(drafts, id, []).drafts.has(id), false);
 });
 
-test('未发送草稿保留后逐页回放，导出各挂在各自页面', () => {
+test('[业务] 未发送草稿保留后逐页回放，导出各挂在各自页面', () => {
   const id = 'board-1';
   const change = after => [{ prop: 'fontSize', label: '字号', before: '16px', after }];
   let drafts = new Map();
@@ -195,7 +195,7 @@ test('水合仅保留未验证或待返修的样式项，支持多路由与 Toke
   assert.deepEqual(draftPatch(afterRework.get('shop').get('/entry').elements[0]), { fontSize: '32px', color: 'var(--brand-primary)' });
 });
 
-test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备注更新', () => {
+test('[业务] diffDrafts 精确区分单属性删除、整页移除、值变更与纯备注更新', () => {
   const prev = hydrateDraftsFromSheet([
     { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', scopeMode: 'rule', ruleSelector: '.title', status: 'pending' },
     { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', status: 'pending' },
@@ -225,7 +225,7 @@ test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备
   assert.equal(shopRemoved.pageRemoved, true);
 });
 
-test('水合草稿在首屏与跨路由（含新栈层）自动重放，绑定宿主后显式刷新仍不自动重放', () => {
+test('[持久化] 水合草稿在首屏与跨路由（含新栈层）自动重放，绑定宿主后显式刷新仍不自动重放', () => {
   const id = 'shop';
   const owners = new Map();
   const applied = new Map();
@@ -261,7 +261,7 @@ test('水合草稿在首屏与跨路由（含新栈层）自动重放，绑定�
   assert.equal(nextPlayback(detailFirst.current, id, frame, drafts, owners, applied).replay, false);
 });
 
-test('切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式刷新及异层宿主不自动重放', () => {
+test('[持久化] 切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式刷新及异层宿主不自动重放', () => {
   const id = 'shop';
   const owners = new Map();
   const applied = new Map();
@@ -294,7 +294,7 @@ test('切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式
   assert.equal(nextPlayback(afterSceneSwitch.current, id, otherLayer, drafts, owners, applied).replay, false);
 });
 
-test('hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延后回放项，跨服务不误生成', () => {
+test('[隔离] hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延后回放项，跨服务不误生成', () => {
   const boards = [
     { id: 'home', title: '首页', w: 390, h: 844, source: { service: 'store-web', path: '/entry' } },
     { id: 'detail', title: '详情', w: 390, h: 844, source: { service: 'store-web', path: '/detail' } },
@@ -327,7 +327,7 @@ test('hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延
   assert.equal(drafts.has('admin'), false);
 });
 
-test('跨页草稿按路由独立撤销、重做与统一清空，不相互覆盖且清空同步重置挂载层', async () => {
+test('[撤销] 跨页草稿按路由独立撤销、重做与统一清空，不相互覆盖且清空同步重置挂载层', async () => {
   const { bridges, lower, upper } = twoLayers();
   const entryPage = { sceneId: 'board', route: '/entry' };
   const detailPage = { sceneId: 'board', route: '/entry#detail' };

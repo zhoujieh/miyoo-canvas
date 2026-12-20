@@ -48,7 +48,7 @@ async function getFreePort() {
   });
 }
 
-test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口锁文件权限', async t => {
+test('[业务] GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口锁文件权限', async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-ctrl-'));
   const miyooHome = path.join(tmp, 'home');
   const project = path.join(tmp, 'project');
@@ -119,7 +119,7 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口�
   await assert.rejects(lstat(lockPath), { code: 'ENOENT' });
 });
 
-test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PID 身份校验', { timeout: 15000 }, async t => {
+test('[隔离] ensureProjectServer 启停、同项目复用、跨项目安全切换及 PID 身份校验', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-repoint-'));
   const miyooHome = path.join(tmp, 'home');
   const projA = path.join(tmp, 'proj-a');
@@ -175,7 +175,7 @@ test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PI
   assert.ok(repointed.status.projects.some(item => item.projectDir === projB || item.slug === repointed.project?.slug));
 });
 
-test('进程身份判定精确校验可执行文件与脚本参数位置，且不误杀假进程', { timeout: 15000 }, async t => {
+test('[业务] 进程身份判定精确校验可执行文件与脚本参数位置，且不误杀假进程', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-pidcheck-'));
   const miyooHome = path.join(tmp, 'home');
   const project = path.join(tmp, 'project');
@@ -271,7 +271,7 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
   await assert.rejects(lstat(lockFilePath(port)), { code: 'ENOENT' });
 });
 
-test('实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多端口互不干扰', { timeout: 15000 }, async t => {
+test('[业务] 实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多端口互不干扰', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-lock-isolation-'));
   const miyooHome = path.join(tmp, 'home');
   const projA = path.join(tmp, 'proj-a');
@@ -402,7 +402,7 @@ function makeStubServerSource(port, reportedPortExpression) {
   ].join('\n');
 }
 
-test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、status.port 及旧探针锁 PID，不误杀假进程或跨端口服务', { timeout: 15000 }, async t => {
+test('[业务] S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、status.port 及旧探针锁 PID，不误杀假进程或跨端口服务', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-s2-'));
   const miyooHome = path.join(tmp, 'home');
   const prevHome = process.env.MIYOO_HOME;
@@ -500,7 +500,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
   await assert.rejects(lstat(legacyProbeLockFilePath()), { code: 'ENOENT' });
 });
 
-test('非默认端口下的服务启停、MIYOO_PORT 自动加锁与旧锁令牌优雅关闭', { timeout: 15000 }, async t => {
+test('[业务] 非默认端口下的服务启停、MIYOO_PORT 自动加锁与旧锁令牌优雅关闭', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-nondefault-'));
   const miyooHome = path.join(tmp, 'home');
   const project = path.join(tmp, 'project');
@@ -562,7 +562,7 @@ test('非默认端口下的服务启停、MIYOO_PORT 自动加锁与旧锁令牌
   assert.equal(pidAlive(child.pid), false, '非默认端口携带旧锁令牌时应优雅退出');
 });
 
-test('最近真实项目持久化列表去重置顶、跳过内置示例与损坏兜底', { timeout: 15000 }, async t => {
+test('[持久化] 最近真实项目持久化列表去重置顶、跳过内置示例与损坏兜底', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-recent-'));
   const miyooHome = path.join(tmp, 'home');
   const projA = path.join(tmp, 'proj-a');
@@ -664,7 +664,7 @@ test('最近真实项目持久化列表去重置顶、跳过内置示例与损�
   assert.equal((await lstat(recentProjectsFilePath(miyooHome))).isSymbolicLink(), false);
 });
 
-test('Issue #53: 跨版本插件示例识别、启动清理自带示例并保留缺失目录与真实项目', { timeout: 20000 }, async t => {
+test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例并保留缺失目录与真实项目', { timeout: 20000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-srv-'));
   const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
   const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
@@ -839,7 +839,7 @@ test('Issue #53: 跨版本插件示例识别、启动清理自带示例并保留
   assert.deepEqual(listedRo.projects.map(item => item.projectDir), [realA]);
 });
 
-test('Issue #108: 默认过滤无有效 canvas/canvas.json 的空壳目录，保留空画板真实项目与内置示例兜底', { timeout: 20000 }, async t => {
+test('[业务] Issue #108: 默认过滤无有效 canvas/canvas.json 的空壳目录，保留空画板真实项目与内置示例兜底', { timeout: 20000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue108-srv-'));
   const miyooHomeA = path.join(tmp, 'home-a');
   const miyooHomeB = path.join(tmp, 'home-b');

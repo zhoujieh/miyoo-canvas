@@ -86,7 +86,7 @@ test('正交折线生成横平竖直路径与自适应圆角，窄缝内自动�
   assert.equal(shortLead.corners[1].radius, 24);
 });
 
-test('无障碍相邻画板走正交直连/Z形折线，保留精确轴对齐进入方向', () => {
+test('[业务] 无障碍相邻画板走正交直连/Z形折线，保留精确轴对齐进入方向', () => {
   const target = board('b', 640, 140);
   const [routed] = routeAllEdges([first, target], [{ id: 'e1', from: 'a', to: 'b' }]);
   assert.equal(routed.route.mode, 'default');
@@ -102,7 +102,7 @@ test('无障碍相邻画板走正交直连/Z形折线，保留精确轴对齐进
   assert.equal(straight.route.corners.length, 0);
 });
 
-test('跨画板连线优先走画板上方或下方空旷走廊，不死磕左右侧撞中间画板', () => {
+test('[业务] 跨画板连线优先走画板上方或下方空旷走廊，不死磕左右侧撞中间画板', () => {
   const a = board('a', 0, 0, 200, 300);
   const mid = board('mid', 320, 0, 200, 300);
   const c = board('c', 640, 0, 200, 300);
@@ -117,7 +117,7 @@ test('跨画板连线优先走画板上方或下方空旷走廊，不死磕左�
   assert.equal(routed.route.polyline.length, 4);
 });
 
-test('复杂多排画板遮挡时走正交网格避障寻路，不撞任何画板与标题带', () => {
+test('[业务] 复杂多排画板遮挡时走正交网格避障寻路，不撞任何画板与标题带', () => {
   const a = board('a', 0, 0);
   const b = board('b', 900, 0);
   const obstacles = [
@@ -138,7 +138,7 @@ test('复杂多排画板遮挡时走正交网格避障寻路，不撞任何画�
   assertClearOfObstacles(result, obstacles, 4);
 });
 
-test('双向互连（相邻与跨板）出入口与路径自动错开，不重合不遮挡', () => {
+test('[业务] 双向互连（相邻与跨板）出入口与路径自动错开，不重合不遮挡', () => {
   // 1. 相邻左右双向互连
   const [fwd, bwd] = routeAllEdges([first, last], [
     { id: 'ab', from: 'a', to: 'b' },
@@ -252,7 +252,7 @@ test('回归 #142：routeAllEdges({ moving: true }) 拖动画板时不误判自�
   assert.deepEqual(selfMoving.route.direction, { x: 0, y: 1 });
 });
 
-test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', () => {
+test('[业务] pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', () => {
   const route = buildRoundedOrthogonal([
     { x: 0, y: 0 },
     { x: 100, y: 0 },
@@ -268,7 +268,7 @@ test('pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆弧段', (
   }
 });
 
-test('placeEdgeLabel 优先落位在远离拐角的长直线段中段，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
+test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
   const target = board('b', 800, 0);
   const [r1, r2] = routeAllEdges([first, target], [
     { id: 'e1', from: 'a', to: 'b', label: '去结算' },
@@ -380,7 +380,7 @@ test('boardElementRect 与 buildAnchorLead 生成板内正交圆角引线，垂�
   }
 });
 
-test('chooseAnchorSide 优先朝向目标，超阈值选更短侧，anchor.side 可强制指定', () => {
+test('[业务] chooseAnchorSide 优先朝向目标，超阈值选更短侧，anchor.side 可强制指定', () => {
   const source = { id: 's', x: 0, y: 600, w: 390, h: 844 };
   const targetAbove = { id: 't', x: 300, y: 0, w: 390, h: 500 };
   const smallNearTopRight = { left: 260, top: 260, right: 360, bottom: 304, w: 100, h: 44 };
@@ -421,7 +421,7 @@ test('多条锚点引线端口间距 >= 16px，未解析锚点回退板边', () 
   assert.ok(edgeEndpoints(boards[0], boards[1]).start.x === 390);
 });
 
-test('相邻平行画板默认直连不拐弯（#156）：左右/上下相邻、触发元素对齐直出、多线防重叠', () => {
+test('[业务] 相邻平行画板默认直连不拐弯（#156）：左右/上下相邻、触发元素对齐直出、多线防重叠', () => {
   // 1. 左右相邻平行：源画板触发元素 y=220，目标画板对齐 y=220 笔直水平直连
   const left = board('left', 0, 0, 390, 844);
   const right = board('right', 520, 80, 390, 844);
@@ -506,7 +506,7 @@ test('相邻平行画板默认直连不拐弯（#156）：左右/上下相邻、
   assert.equal(biPlain.route.start.y, biPlain.route.end.y);
 });
 
-test('相邻平行直连边界（#156）：中间有障碍画板或错开超安全范围时仍保持正交折线避让', () => {
+test('[业务] 相邻平行直连边界（#156）：中间有障碍画板或错开超安全范围时仍保持正交折线避让', () => {
   // 1. 中间有画板阻挡直连水平线（即使未完全挡住中心 Z 形通道），不得直穿障碍画板
   const left = board('left', 0, 0, 200, 500);
   const right = board('right', 560, 0, 200, 500);

@@ -24,7 +24,7 @@ async function setupWorkspace(t, prefix = 'miyoo-pos-guard-') {
   return { tmp, project, miyooHomeDir, call };
 }
 
-test('更新已有画板传入 x/y：保持原坐标不变并返回 POSITION_IGNORED warning（含未落盘已有画板）', async t => {
+test('[持久化] 更新已有画板传入 x/y：保持原坐标不变并返回 POSITION_IGNORED warning（含未落盘已有画板）', async t => {
   const { project, call } = await setupWorkspace(t);
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -77,7 +77,7 @@ test('更新已有画板传入 x/y：保持原坐标不变并返回 POSITION_IGN
   assert.notDeepEqual(layout2.nodes['unplaced-board'], { x: 420, y: 180 });
 });
 
-test('更换 parent：仅重新落位当前画板且避开新父容器全部兄弟，绝不挪动其他画板', async t => {
+test('[MCP] 更换 parent：仅重新落位当前画板且避开新父容器全部兄弟，绝不挪动其他画板', async t => {
   const { project, call } = await setupWorkspace(t, 'miyoo-reparent-');
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -118,7 +118,7 @@ test('更换 parent：仅重新落位当前画板且避开新父容器全部兄�
   assert.deepEqual(layout.nodes.mover, { x: 1100, y: 0 });
 });
 
-test('修改已有画板尺寸变大（device 与横竖屏 orientation）：自动调用 computeLayoutAvoidance 推开挡路邻居', async t => {
+test('[MCP] 修改已有画板尺寸变大（device 与横竖屏 orientation）：自动调用 computeLayoutAvoidance 推开挡路邻居', async t => {
   const { project, call } = await setupWorkspace(t, 'miyoo-avoidance-');
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -178,7 +178,7 @@ test('修改已有画板尺寸变大（device 与横竖屏 orientation）：自�
   );
 });
 
-test('存在未写入 layout.json 的默认排布兄弟时，computeAutoPosition 通过 createSceneModel 避开其真实占位', () => {
+test('[MCP] 存在未写入 layout.json 的默认排布兄弟时，computeAutoPosition 通过 createSceneModel 避开其真实占位', () => {
   const canvas = {
     groups: [{ id: 'g1', title: '流程', kind: 'flow' }],
     pages: [
@@ -214,7 +214,7 @@ test('存在未写入 layout.json 的默认排布兄弟时，computeAutoPosition
   assert.deepEqual(posPage, { x: 390 + 160, y: 0 });
 });
 
-test('60+ 画板多组复杂布局压测：批量更新属性/误传 x/y/改尺寸后已有坐标稳如泰山且同父容器无重叠', { timeout: 15000 }, async t => {
+test('[MCP] 60+ 画板多组复杂布局压测：批量更新属性/误传 x/y/改尺寸后已有坐标稳如泰山且同父容器无重叠', { timeout: 15000 }, async t => {
   const { project, call } = await setupWorkspace(t, 'miyoo-stress-60-');
   const groups = Array.from({ length: 6 }, (_, gi) => ({
     id: `grp-${gi}`,

@@ -74,7 +74,7 @@ async function runMcpReaderOnce(runtimeDir, projectDir, miyooHome) {
   return tag;
 }
 
-test('ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退与中断自愈', { timeout: 30000 }, async t => {
+test('[持久化] ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退与中断自愈', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-runtime-atomic-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const projectDir = path.join(tmp, 'proj');
@@ -232,7 +232,7 @@ test('ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退�
   assert.equal((await lstat(path.join(runtimeDir, 'current'))).isSymbolicLink(), true);
 });
 
-test('长驻读者跨升级：先落盘 A 起长驻 MCP 读 guide，再升级到 B，同一会话调用 miyoo_guide 与 miyoo_init_project 仍成功', { timeout: 30000 }, async t => {
+test('[持久化] 长驻读者跨升级：先落盘 A 起长驻 MCP 读 guide，再升级到 B，同一会话调用 miyoo_guide 与 miyoo_init_project 仍成功', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-runtime-longlived-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const projectDir = path.join(tmp, 'proj');

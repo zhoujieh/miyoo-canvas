@@ -40,7 +40,7 @@ function makeKeyEvent(key, { metaKey = false, ctrlKey = false, shiftKey = false,
   };
 }
 
-test('capabilities: runtime 未下发 capabilities 时默认按本机全量 7 项能力处理', () => {
+test('[鉴权] capabilities: runtime 未下发 capabilities 时默认按本机全量 7 项能力处理', () => {
   const gate = createCapabilityGate(undefined);
   assert.equal(gate.serverMode, 'local');
   assert.equal(gate.viewerAuthorId, null);
@@ -61,7 +61,7 @@ test('capabilities: runtime 未下发 capabilities 时默认按本机全量 7 �
   assert.equal(gate.resolveCommentSubmitAction(true), 'direct');
 });
 
-test('capabilities: 空数组严格按零能力处理', () => {
+test('[鉴权] capabilities: 空数组严格按零能力处理', () => {
   const gate = createCapabilityGate({ serverMode: 'public-review', capabilities: [] });
   assert.equal(gate.serverMode, 'public-review');
   assert.equal(gate.list.length, 0);
@@ -71,7 +71,7 @@ test('capabilities: 空数组严格按零能力处理', () => {
   assert.equal(gate.resolveCommentSubmitAction(true), 'none');
 });
 
-test('capabilities: 公网 Viewer 态仅允许只读查看', () => {
+test('[鉴权] capabilities: 公网 Viewer 态仅允许只读查看', () => {
   const gate = createCapabilityGate({
     serverMode: 'public-review',
     capabilities: [...VIEWER_CAPABILITIES],
@@ -99,7 +99,7 @@ test('capabilities: 公网 Viewer 态仅允许只读查看', () => {
   assert.equal(gate.resolveCommentSubmitAction(true), 'none');
 });
 
-test('capabilities: 公网 Commenter 态仅允许本人 x-reviewer-id 编辑删除并降级纯保存评论', () => {
+test('[鉴权] capabilities: 公网 Commenter 态仅允许本人 x-reviewer-id 编辑删除并降级纯保存评论', () => {
   const gate = createCapabilityGate({
     serverMode: 'public-review',
     capabilities: [...COMMENTER_CAPABILITIES],
@@ -134,7 +134,7 @@ test('capabilities: 公网 Commenter 态仅允许本人 x-reviewer-id 编辑删�
   assert.equal(gate.resolveCommentSubmitAction(false), 'save');
 });
 
-test('capabilities: filterShortcutGroups 按能力隐藏已禁用快捷键', async () => {
+test('[鉴权] capabilities: filterShortcutGroups 按能力隐藏已禁用快捷键', async () => {
   const { SHORTCUT_GROUPS } = await loadBundledModule('src/review/review-tools.jsx');
   const labelsOf = groups => groups.flatMap(([, items]) => items.map(item => item.label));
 
@@ -161,7 +161,7 @@ test('capabilities: filterShortcutGroups 按能力隐藏已禁用快捷键', asy
   assert.ok(!commenterLabels.includes('仅存修改单'));
 });
 
-test('capabilities: dispatchReviewKeydown 在无对应能力时屏蔽 V / T / C / ⌘Z', async () => {
+test('[鉴权] capabilities: dispatchReviewKeydown 在无对应能力时屏蔽 V / T / C / ⌘Z', async () => {
   const { dispatchReviewKeydown } = await loadBundledModule('src/review/review-tools.jsx');
   const calls = [];
   const actions = (overrides = {}) => ({
@@ -193,7 +193,7 @@ test('capabilities: dispatchReviewKeydown 在无对应能力时屏蔽 V / T / C 
   assert.deepEqual(calls, ['mode:comment']);
 });
 
-test('capabilities: CanvasToolbar 按能力隐藏编辑与标注入口', async () => {
+test('[鉴权] capabilities: CanvasToolbar 按能力隐藏编辑与标注入口', async () => {
   const { CanvasToolbar } = await loadBundledModule('src/canvas/canvas-toolbar.jsx');
 
   const viewerHtml = renderToStaticMarkup(React.createElement(CanvasToolbar, {
@@ -229,7 +229,7 @@ test('capabilities: CanvasToolbar 按能力隐藏编辑与标注入口', async (
   assert.doesNotMatch(commenterHtml, /绘制分组/);
 });
 
-test('capabilities: CommentComposerBar 无直发回调时降级为纯保存单按钮', async () => {
+test('[鉴权] capabilities: CommentComposerBar 无直发回调时降级为纯保存单按钮', async () => {
   const { CommentComposerBar } = await loadBundledModule('src/review/comment-components.jsx');
   const html = renderToStaticMarkup(React.createElement(CommentComposerBar, {
     value: '修改按钮边距',
@@ -242,7 +242,7 @@ test('capabilities: CommentComposerBar 无直发回调时降级为纯保存单�
   assert.match(html, /placeholder="添加评论…"/);
 });
 
-test('capabilities: InlineCommentBubble 在 Viewer / Commenter 下正确裁剪解决、回复与本人编辑删除按钮', async () => {
+test('[鉴权] capabilities: InlineCommentBubble 在 Viewer / Commenter 下正确裁剪解决、回复与本人编辑删除按钮', async () => {
   const { InlineCommentBubble } = await loadBundledModule('src/review/inline-review.jsx');
   const gateCommenter = createCapabilityGate({
     serverMode: 'public-review',

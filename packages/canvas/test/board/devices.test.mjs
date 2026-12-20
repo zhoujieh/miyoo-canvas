@@ -18,7 +18,7 @@ import {
   parseStatusBarColor,
 } from '../../src/board/devices.mjs';
 
-test('既有 5 个预设尺寸保持不变且所有 20 个预设均包含分类与安全区元数据', () => {
+test('[业务] 既有 5 个预设尺寸保持不变且所有 20 个预设均包含分类与安全区元数据', () => {
   assert.deepEqual([devicePresets.phone.w, devicePresets.phone.h], [390, 844]);
   assert.deepEqual([devicePresets['phone-small'].w, devicePresets['phone-small'].h], [360, 640]);
   assert.deepEqual([devicePresets.tablet.w, devicePresets.tablet.h], [768, 1024]);
@@ -69,7 +69,7 @@ test('既有 5 个预设尺寸保持不变且所有 20 个预设均包含分类�
   }
 });
 
-test('categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、自定义覆写与 PC 不旋转', () => {
+test('[业务] categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、自定义覆写与 PC 不旋转', () => {
   assert.equal(categoryForDevice('iphone-15-pro'), 'mobile');
   assert.equal(categoryForDevice('ipad-air-11'), 'tablet');
   assert.equal(categoryForDevice('desktop'), 'pc');
@@ -98,7 +98,7 @@ test('categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、�
   assert.deepEqual([ipadLand.statusPosition, ipadLand.cameraCutout, ipadLand.orientationLocked], ['top', false, false]);
 });
 
-test('iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横竖屏切换', () => {
+test('[业务] iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横竖屏切换', () => {
   const outer = deviceGeometry({ device: 'iphone-duo-outer' });
   assert.deepEqual(
     [outer.w, outer.h, outer.top, outer.right, outer.bottom, outer.left, outer.statusPosition, outer.cameraCutout, outer.orientationLocked, outer.orientation],
@@ -140,7 +140,7 @@ test('iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横
   assert.equal(shortOuter.bottom, 17);
 });
 
-test('parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
+test('[业务] parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
   assert.deepEqual(parseStatusBarColor('#fff'), { hex: '#ffffff', rgb: [255, 255, 255] });
   assert.deepEqual(parseStatusBarColor('#1C2026'), { hex: '#1c2026', rgb: [28, 32, 38] });
   assert.equal(parseStatusBarColor('red'), null);
@@ -150,7 +150,7 @@ test('parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
   assert.equal(contrastTone([15, 23, 42]), 'light');
 });
 
-test('deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板/PC/自定义 与手动修改尺寸切换', () => {
+test('[业务] deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板/PC/自定义 与手动修改尺寸切换', () => {
   assert.equal(deviceCategoryLabels.mobile, '手机');
   assert.equal(isCustomDevice({ w: 500, h: 900 }), true);
   assert.equal(isCustomDevice('iphone-14'), false);
@@ -163,7 +163,7 @@ test('deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板
   assert.equal(deviceSelectorCategory('iphone-14', {}, true), 'custom');
 });
 
-test('未单独覆盖的画板跟随画布全局默认设备与方向，显式设置则独立保留，PC 不随全局方向旋转', () => {
+test('[业务] 未单独覆盖的画板跟随画布全局默认设备与方向，显式设置则独立保留，PC 不随全局方向旋转', () => {
   const defaults = { device: 'iphone-16-pro', orientation: 'landscape' };
   const inherited = deviceGeometry({ id: 'b1' }, null, defaults);
   assert.deepEqual([inherited.w, inherited.h, inherited.orientation], [874, 402, 'landscape']);
@@ -181,7 +181,7 @@ test('未单独覆盖的画板跟随画布全局默认设备与方向，显式�
   assert.deepEqual([pcInherited.w, pcInherited.h, pcInherited.isPc, pcInherited.orientation], [1440, 900, true, 'portrait']);
 });
 
-test('DeviceSelector 分段保持单行、横竖屏按钮带填充背景且随横竖屏切换 MorphGlyph', async () => {
+test('[业务] DeviceSelector 分段保持单行、横竖屏按钮带填充背景且随横竖屏切换 MorphGlyph', async () => {
   const { DeviceSelector } = await loadBundledModule('src/board/device-selector.jsx', { shimReactDom: true, jsx: 'automatic' });
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');

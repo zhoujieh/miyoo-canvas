@@ -39,14 +39,14 @@ const fixtures = {
 };
 
 for (const [fixture, code] of Object.entries(fixtures)) {
-  test('CLI 反例 ' + fixture + ' => ' + code, () => {
+  test('[业务] CLI 反例 ' + fixture + ' => ' + code, () => {
     const result = spawnSync(process.execPath, [cli, path.join(examples, 'invalid', fixture)], { encoding: 'utf8' });
     assert.equal(result.status, 1, result.stderr);
     assert.deepEqual(errors(JSON.parse(result.stdout)).map(item => item.code), [code]);
   });
 }
 
-test('CLI 校验中性样例，显式本机配置单独加载', () => {
+test('[业务] CLI 校验中性样例，显式本机配置单独加载', () => {
   const portable = JSON.parse(execFileSync(process.execPath, [cli, examples], { encoding: 'utf8' }));
   check(portable, 'LOCAL_PROFILE_MISSING', 'info');
   check(portable, 'SOURCE_DIRECT_URL', 'warning');
@@ -57,7 +57,7 @@ test('CLI 校验中性样例，显式本机配置单独加载', () => {
   assert.ok(!trusted.some(item => ['LOCAL_PROFILE_MISSING', 'SERVICE_UNREGISTERED', 'PATH_MISSING'].includes(item.code)));
 });
 
-test('CLI 读取失败时输出诊断', async t => {
+test('[业务] CLI 读取失败时输出诊断', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-cli-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const result = spawnSync(process.execPath, [cli, dir], { encoding: 'utf8' });
@@ -65,7 +65,7 @@ test('CLI 读取失败时输出诊断', async t => {
   check(JSON.parse(result.stdout), 'FILE_READ_ERROR', 'error', '/canvas.json');
 });
 
-test('CLI 不从描述目录的子目录加载本机配置', async t => {
+test('[业务] CLI 不从描述目录的子目录加载本机配置', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-cli-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const nested = path.join(dir, 'nested');
@@ -79,7 +79,7 @@ test('CLI 不从描述目录的子目录加载本机配置', async t => {
   assert.deepEqual(errors(JSON.parse(result.stdout)).map(item => item.code), ['PROFILE_IN_REPO']);
 });
 
-test('重复键识别转义等价名、嵌套和数组，不混淆兄弟对象', async () => {
+test('[业务] 重复键识别转义等价名、嵌套和数组，不混淆兄弟对象', async () => {
   const raw = String.raw`{"schema":"miyoo/0","x-a":[{"a/b":0,"\u0061/b":1},{"a/b":2}],"x-b":{"~a":1,"~a":2}}`;
   const result = await validate({ canvas: raw });
   assert.deepEqual(errors(result).map(item => [item.code, item.path]), [
@@ -89,7 +89,7 @@ test('重复键识别转义等价名、嵌套和数组，不混淆兄弟对象',
   assert.deepEqual(validateDocument('canvas', '{"schema":"miyoo/0","x-a":[1,]}')[0].code, 'STRUCTURE_INVALID');
 });
 
-test('未知字段和开放枚举产生 info 或 warning，保留原始值', async () => {
+test('[业务] 未知字段和开放枚举产生 info 或 warning，保留原始值', async () => {
   const source = { kind: 'future-kind', other: 'future-data' };
   const data = { ...canvas, 'x-project': { arbitrary: true }, scenes: [{
     ...first, source, theme: 'other-theme', status: 'another-status', context: { 'x-context': 1, unknownChild: true },
@@ -107,7 +107,7 @@ test('未知字段和开放枚举产生 info 或 warning，保留原始值', asy
   assert.equal(effectiveEnum('writes.mode', 'future-writes'), 'block');
 });
 
-test('旧配置 services[].writes（mode/allow）兼容读取不报错', async () => {
+test('[业务] 旧配置 services[].writes（mode/allow）兼容读取不报错', async () => {
   for (const writes of [
     { mode: 'block' },
     { mode: 'allow', allow: [{ method: 'POST', path: '/api/save', match: 'exact' }, { method: 'PUT', path: '/api', match: 'prefix' }] },
@@ -120,7 +120,7 @@ test('旧配置 services[].writes（mode/allow）兼容读取不报错', async (
   }
 });
 
-test('services[].shareCookies 仅接受布尔值', async () => {
+test('[鉴权] services[].shareCookies 仅接受布尔值', async () => {
   for (const shareCookies of [true, false]) {
     const issues = await validate({
       profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', shareCookies }] },
@@ -134,7 +134,7 @@ test('services[].shareCookies 仅接受布尔值', async () => {
   }), 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/shareCookies');
 });
 
-test('宿主 ID 接受自定义字符串，只检查字段类型', async () => {
+test('[业务] 宿主 ID 接受自定义字符串，只检查字段类型', async () => {
   for (const host of ['browser', 'app-android', 'app-ios', 'custom-host']) {
     const custom = { ...canvas, scenes: [{ ...first, context: { host } }] };
     assert.deepEqual(await validate({ canvas: custom, profile }, local), []);
@@ -143,7 +143,7 @@ test('宿主 ID 接受自定义字符串，只检查字段类型', async () => {
     'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/context/host');
 });
 
-test('profile 不可信时不参与解析或服务匹配', async () => {
+test('[业务] profile 不可信时不参与解析或服务匹配', async () => {
   const project = { profile: '{"invalid JSON', overrides: '{"invalid}', canvas: urlScene({ service: 'sample-web', path: '/' }) };
   const issues = await validate(project);
   assert.deepEqual(errors(issues).map(item => item.code), ['PROFILE_IN_REPO', 'PROFILE_IN_REPO']);
@@ -154,7 +154,7 @@ test('profile 不可信时不参与解析或服务匹配', async () => {
   check(trusted, 'SERVICE_UNREGISTERED', 'warning');
 });
 
-test('纯来源、回环限制和所有 aliases 各自校验', async () => {
+test('[业务] 纯来源、回环限制和所有 aliases 各自校验', async () => {
   const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173' };
   const registered = services => ({ ...profile, services });
   for (const origin of ['http://127.0.0.1/', 'http://user@127.0.0.1', 'http://127.0.0.1:80', 'http://127.0.0.1/x', 'ws://localhost']) {
@@ -177,7 +177,7 @@ test('纯来源、回环限制和所有 aliases 各自校验', async () => {
   assert.deepEqual(good, []);
 });
 
-test('DNS 标签规则适用于项目、服务和服务引用', () => {
+test('[业务] DNS 标签规则适用于项目、服务和服务引用', () => {
   for (const id of ['x','-web','web-','we--b','xn-preview','canvas','www','api','miyoo','a'.repeat(31),'we_b','web\n']) {
     check(validateDocument('profile', { ...profile, id }), 'STRUCTURE_INVALID', 'error', '/profile.json/id');
     check(validateDocument('profile', { ...profile, services: [{ id, origin: 'http://localhost' }] }),
@@ -189,7 +189,7 @@ test('DNS 标签规则适用于项目、服务和服务引用', () => {
   }
 });
 
-test('内容引用、设备预设、布局悬空键与孤立标注独立校验', async () => {
+test('[业务] 内容引用、设备预设、布局悬空键与孤立标注独立校验', async () => {
   const data = { ...canvas, defaults: { device: 'future-phone' },
     scenes: [{ ...first, variantOf: first.id }, { id: 'scene-two', source: first.source, parent: 'missing-page' }],
     groups: [{ id: 'group-one', parent: 'group-two' }], pages: [{ id: 'page-one' }],
@@ -208,7 +208,7 @@ test('内容引用、设备预设、布局悬空键与孤立标注独立校验',
   check(issues, 'ANNOTATION_SCENE_MISSING', 'warning', '/annotations.json/items/0/scene');
 });
 
-test('Section 允许挂载在顶层场景下（parent + nav: false），拒绝非法嵌套', async () => {
+test('[业务] Section 允许挂载在顶层场景下（parent + nav: false），拒绝非法嵌套', async () => {
   const validCanvas = {
     ...canvas,
     groups: [
@@ -236,7 +236,7 @@ test('Section 允许挂载在顶层场景下（parent + nav: false），拒绝�
   check(invalidIssues, 'PARENT_INVALID', 'error', '/canvas.json/groups/4/parent');
 });
 
-test('既有 data.mode 不再误报 MOCK_WITHOUT_BRIDGE，直连身份与模拟给出代理提示，代码根只提示', async () => {
+test('[代理] 既有 data.mode 不再误报 MOCK_WITHOUT_BRIDGE，直连身份与模拟给出代理提示，代码根只提示', async () => {
   const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173', proxy: false };
   const legacyIssues = await validate({
     profile: { ...profile, codeRoot: '../code', services: [service] },
@@ -259,7 +259,7 @@ test('既有 data.mode 不再误报 MOCK_WITHOUT_BRIDGE，直连身份与模拟�
   assert.deepEqual(errors(scenarioIssues), []);
 });
 
-test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json 校验凭据头合法性', async () => {
+test('[业务] 仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json 校验凭据头合法性', async () => {
   const leakedIdentity = await validate({
     canvas: {
       ...canvas,
@@ -314,7 +314,7 @@ test('仓库 canvas.json 严禁携带场景账号凭据，本机 profile.json �
   check(badHeader, 'HEADER_INVALID', 'error', '/profile.json/identities/vip/headers/Proxy-Authorization');
 });
 
-test('P0-2: CREDENTIAL_IN_REPO 覆盖 x-*/驼峰键与 scenes[].notes，且不误杀 Basic account 等普通英文', async () => {
+test('[业务] P0-2: CREDENTIAL_IN_REPO 覆盖 x-*/驼峰键与 scenes[].notes，且不误杀 Basic account 等普通英文', async () => {
   const leakedVariants = await validate({
     canvas: {
       ...canvas,
@@ -362,7 +362,7 @@ test('P0-2: CREDENTIAL_IN_REPO 覆盖 x-*/驼峰键与 scenes[].notes，且不�
   assert.deepEqual(errors(safeEnglish), []);
 });
 
-test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {
+test('[业务] 真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-path-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const descDir = path.join(dir, 'desc');
@@ -398,7 +398,7 @@ test('画板与自定义设备支持非负圆角（含 0），负数或超限拒
   check(validateDocument('canvas', { ...canvas, scenes: [{ ...first, device: { w: 375, h: 667, radius: -2 } }] }), 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/device/radius');
 });
 
-test('覆盖层整体替换 source 和 device，按顶层键合并 context', async () => {
+test('[业务] 覆盖层整体替换 source 和 device，按顶层键合并 context', async () => {
   const override = { ...header, scenes: {
     [first.id]: { source: { kind: 'url', service: 'sample-web', path: '/path?q=one#/state' },
       status: 'ready', theme: 'dark', device: { w: 360, h: 640 },
@@ -426,7 +426,7 @@ test('覆盖层整体替换 source 和 device，按顶层键合并 context', asy
   check(issues, 'SERVICE_UNREGISTERED', 'warning', '/overrides.json/scenes/scene-one/source/service');
 });
 
-test('覆盖层设备和上下文沿用场景的结构与预设校验', async () => {
+test('[业务] 覆盖层设备和上下文沿用场景的结构与预设校验', async () => {
   const forScene = change => ({ ...header, scenes: { [first.id]: change } });
   check(validateDocument('overrides', forScene({ device: { w: 360 } })), 'STRUCTURE_INVALID', 'error');
   check(validateDocument('overrides', forScene({ context: { host: 42 } })), 'STRUCTURE_INVALID', 'error');
@@ -438,7 +438,7 @@ test('覆盖层设备和上下文沿用场景的结构与预设校验', async ()
     ['/overrides.json/scenes/scene-one/context/unknownKey']);
 });
 
-test('标注 ID 在本文件内唯一，允许与场景 ID 同名', async () => {
+test('[业务] 标注 ID 在本文件内唯一，允许与场景 ID 同名', async () => {
   const note = { id: first.id, scene: first.id, point: { x: 0, y: 1 }, text: ' 正常 ' };
   for (const [items, paths] of [
     [[note, { ...note, id: 'another-note' }], []],
@@ -449,7 +449,7 @@ test('标注 ID 在本文件内唯一，允许与场景 ID 同名', async () => 
   }
 });
 
-test('历史标注空文本只报 warning，非空文本可含首尾空白', async () => {
+test('[业务] 历史标注空文本只报 warning，非空文本可含首尾空白', async () => {
   const items = ['', ' \t\n', ' 有内容 '].map((text, i) => ({
     id: 'note-' + i, scene: first.id, point: { x: 0, y: 1 }, text,
   }));
@@ -460,7 +460,7 @@ test('历史标注空文本只报 warning，非空文本可含首尾空白', asy
   ]);
 });
 
-test('连线 anchor.side 支持四向开放枚举并向后兼容', async () => {
+test('[业务] 连线 anchor.side 支持四向开放枚举并向后兼容', async () => {
   for (const side of ['top', 'right', 'bottom', 'left', undefined]) {
     const anchor = side ? { selector: '#next', side } : { selector: '#next' };
     const issues = await validate({ canvas: { ...canvas, links: [{ id: 'link-1', from: first.id, to: first.id, anchor }] } });
@@ -474,7 +474,7 @@ test('连线 anchor.side 支持四向开放枚举并向后兼容', async () => {
     'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/anchor/side');
 });
 
-test('P24a 新增设备预设、context.orientation/statusBarColor 与 safeAreaRewrite 校验', async () => {
+test('[业务] P24a 新增设备预设、context.orientation/statusBarColor 与 safeAreaRewrite 校验', async () => {
   const newDevices = [
     'iphone-se', 'iphone-13-mini', 'iphone-14', 'iphone-15-pro', 'iphone-15-pro-max',
     'iphone-16-pro', 'iphone-16-pro-max', 'pixel-8', 'galaxy-s24', 'ipad-mini', 'ipad-air-11', 'ipad-pro-13',
@@ -517,7 +517,7 @@ test('P24a 新增设备预设、context.orientation/statusBarColor 与 safeAreaR
   }), 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/safeAreaRewrite');
 });
 
-test('P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides 校验', async () => {
+test('[业务] P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides 校验', async () => {
   const validTabBar = {
     active: 'home',
     items: [
@@ -604,7 +604,7 @@ test('P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides �
   check(overrideWarned, 'TAB_ACTIVE_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/active');
 });
 
-test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举', async () => {
+test('[业务] canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举', async () => {
   for (const orientation of ['portrait', 'landscape']) {
     const valid = await validate({
       profile,
@@ -623,7 +623,7 @@ test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举'
     'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
 });
 
-test('canvas.groups[].defaults 支持场景级默认设备/方向/主题校验', async () => {
+test('[业务] canvas.groups[].defaults 支持场景级默认设备/方向/主题校验', async () => {
   const valid = await validate({
     profile,
     canvas: {
@@ -650,7 +650,7 @@ test('canvas.groups[].defaults 支持场景级默认设备/方向/主题校验',
   }), 'STRUCTURE_INVALID', 'error', '/canvas.json/groups/0/defaults/radius');
 });
 
-test('canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键，未知值给 warning', async () => {
+test('[鉴权] canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键，未知值给 warning', async () => {
   const valid = await validate({
     profile,
     canvas: {
@@ -674,7 +674,7 @@ test('canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键，未知
   check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/navIcon');
 });
 
-test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
+test('[业务] container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
   const makeProfile = (methodSpec, legacySpec) => ({
     ...profile,
     services: [{
@@ -734,7 +734,7 @@ test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () 
   }
 });
 
-test('跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与无桥诊断告警', async () => {
+test('[隔离] 跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与无桥诊断告警', async () => {
   const externalIssues = await validate({
     profile,
     canvas: urlScene({ url: 'https://example.invalid/checkout' }, { context: { host: 'app-ios' } }),
@@ -776,7 +776,7 @@ test('跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与�
   check(unbridgedOverride, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/overrides.json/scenes/scene-one/source/url');
 });
 
-test('连线 labelPosition 支持 0..1 区间数值并拦截越界值', () => {
+test('[业务] 连线 labelPosition 支持 0..1 区间数值并拦截越界值', () => {
   const withPos = {
     ...canvas,
     scenes: [first, { ...first, id: 'scene-two' }],
@@ -793,7 +793,7 @@ test('连线 labelPosition 支持 0..1 区间数值并拦截越界值', () => {
   );
 });
 
-test('canvas.json identities[] 严检白名单（仅允许 id/name/description/isDefault），额外字段直接报错', async () => {
+test('[鉴权] canvas.json identities[] 严检白名单（仅允许 id/name/description/isDefault），额外字段直接报错', async () => {
   const valid = await validate({
     canvas: {
       ...canvas,

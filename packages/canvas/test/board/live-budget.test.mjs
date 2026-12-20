@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { previewBadge } from '../../src/board/board-status.mjs';
 import { capacity, liveFrames, liveSource } from '../../src/board/live-budget.mjs';
 
-test('右、上、下窄条中超出优先区的画板仍分配快照', () => {
+test('[业务] 右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]
     .map(board => ({ ...board, w: 100, h: 100, device: { left: 0, right: 0, top: 0, bottom: 0 } }));
   const full = { left: 0, top: 0, right: 1000, bottom: 1000 };
@@ -33,14 +33,14 @@ const sources = new Set(['a', 'b', 'c', 'away']);
 const state = (zoom, maxFrames, selected, previous = new Map(), areaRatio) =>
   Object.fromEntries(liveFrames(boards, sources, viewport, { x: 0, y: 0, zoom }, selected, { maxFrames, areaRatio }, previous));
 
-test('并发上限遵循设备能力和显式配置', () => {
+test('[业务] 并发上限遵循设备能力和显式配置', () => {
   assert.equal(capacity({ hardwareConcurrency: 8, deviceMemory: 16 }), 14);
   assert.equal(capacity({ hardwareConcurrency: 8, deviceMemory: 2 }), 4);
   assert.equal(capacity({ hardwareConcurrency: 2 }), 4);
   assert.equal(capacity({ hardwareConcurrency: 16 }, { maxFrames: 3 }), 3);
 });
 
-test('25% 以下只用快照，已挂载页面和选中页优先占用席位', () => {
+test('[业务] 25% 以下只用快照，已挂载页面和选中页优先占用席位', () => {
   assert.deepEqual(state(0.2, 3, 'a'), { a: 'snapshot', b: 'snapshot', c: 'snapshot' });
   assert.deepEqual(state(0.25, 3), { a: 'live', b: 'live', c: 'live' });
   const mounted = new Map([['a', 'live'], ['b', 'live']]);
@@ -49,7 +49,7 @@ test('25% 以下只用快照，已挂载页面和选中页优先占用席位', (
   assert.deepEqual(state(1, 3, 'a', mounted, 0.01), { a: 'live', b: 'snapshot', c: 'snapshot' });
 });
 
-test('liveSource 按 x-preview 解析二级子域并标记掉线状态，不回退主预览', () => {
+test('[代理] liveSource 按 x-preview 解析二级子域并标记掉线状态，不回退主预览', () => {
   const services = new Map([
     ['web', { id: 'web', proxy: true, proxyOrigin: 'http://web.demo.miyoo.localhost:47631', themeVia: 'query', themeParam: 't' }],
     ['direct', { id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321' }],

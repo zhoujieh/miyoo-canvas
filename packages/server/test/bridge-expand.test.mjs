@@ -274,7 +274,7 @@ function createExpandBridge({
   };
 }
 
-test('validateSafeSameOriginTarget 严格放行同源路径并拦截不安全协议、凭据与跨域跳转', () => {
+test('[鉴权] validateSafeSameOriginTarget 严格放行同源路径并拦截不安全协议、凭据与跨域跳转', () => {
   const b = createExpandBridge({
     initialUrl: 'https://app.example/home?__miyoo_board=b1&theme=dark&tab=1',
     themeParam: 'theme',
@@ -329,7 +329,7 @@ test('validateSafeSameOriginTarget 严格放行同源路径并拦截不安全协
   assert.deepEqual(validate('/file.pdf', { hasDownload: true }), { ok: false, reason: 'download' });
 });
 
-test('isExpandableElement 精准区分可点击入口与普通文字/图片/容器', () => {
+test('[业务] isExpandableElement 精准区分可点击入口与普通文字/图片/容器', () => {
   const b = createExpandBridge();
   const check = b.sandbox.__miyooIsExpandableElement;
   assert.equal(typeof check, 'function');
@@ -366,7 +366,7 @@ test('isExpandableElement 精准区分可点击入口与普通文字/图片/容�
   assert.equal(check(makeElement({ tag: 'div', attrs: { 'data-route': '/settings' } })), true);
 });
 
-test('probeElementNavigation 安全捕获静态 href、history、window.open、navigation API 与 hash 变更且不污染原画板', async () => {
+test('[业务] probeElementNavigation 安全捕获静态 href、history、window.open、navigation API 与 hash 变更且不污染原画板', async () => {
   const b = createExpandBridge({ initialUrl: 'https://app.example/home' });
   const elements = {};
   b.documentObj.querySelector = sel => elements[sel] ?? null;
@@ -540,7 +540,7 @@ test('probeElementNavigation 安全捕获静态 href、history、window.open、n
   assert.equal(b.nativeOpenCalls[0].url, '/normal-open');
 });
 
-test('probeElementNavigation 在同步点击与同波次微任务期间保持拦截守卫，阻止二次跳转与原生 a/form 逃逸 (Refs #46)', async () => {
+test('[业务] probeElementNavigation 在同步点击与同波次微任务期间保持拦截守卫，阻止二次跳转与原生 a/form 逃逸 (Refs #46)', async () => {
   const b = createExpandBridge({ initialUrl: 'https://app.example/home' });
   const elements = {};
   b.documentObj.querySelector = sel => elements[sel] ?? null;
@@ -669,7 +669,7 @@ test('probeElementNavigation 在同步点击与同波次微任务期间保持拦
   assert.deepEqual(afterPageHide, { status: 'none' });
 });
 
-test('contextmenu 上报向上识别可点击元素，非可点击与遮罩区域不附带 element', async () => {
+test('[业务] contextmenu 上报向上识别可点击元素，非可点击与遮罩区域不附带 element', async () => {
   const elements = {};
   const b = createExpandBridge({ elements });
 
@@ -759,7 +759,7 @@ test('contextmenu 上报向上识别可点击元素，非可点击与遮罩区�
   assert.equal(Object.hasOwn(hitOverlay.msg ?? {}, 'element'), false);
 });
 
-test('selectElement / describe 在选中可点击容器内层 span/svg 时向上解析可点击祖先并严格防止误判', async () => {
+test('[业务] selectElement / describe 在选中可点击容器内层 span/svg 时向上解析可点击祖先并严格防止误判', async () => {
   const b = createExpandBridge({ initialUrl: 'https://app.example/home' });
   const elements = {};
   b.documentObj.querySelector = sel => elements[sel] ?? null;

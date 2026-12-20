@@ -21,7 +21,7 @@ import { sanitizeDisplayName } from '../src/presence.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 
-test('createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {
+test('[业务] createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {
   const snapshots = [];
   const registry = createAgentRegistry(state => snapshots.push(state), { expectedProjectId: 'proj-a' });
   try {
@@ -84,7 +84,7 @@ test('createAgentRegistry 登记、心跳续期、超时清理与主动注销', 
   }
 });
 
-test('多项目同开时 /api/agents 严格按项目隔离，且不串项目', async t => {
+test('[隔离] 多项目同开时 /api/agents 严格按项目隔离，且不串项目', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-iso-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -129,7 +129,7 @@ test('多项目同开时 /api/agents 严格按项目隔离，且不串项目', a
   assert.deepEqual(listB.agents, []);
 });
 
-test('无需手写 profile.json agentBindings，可直接按已连接 Agent 的 Orca 会话送达并回执', async t => {
+test('[业务] 无需手写 profile.json agentBindings，可直接按已连接 Agent 的 Orca 会话送达并回执', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-dispatch-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -218,7 +218,7 @@ test('无需手写 profile.json agentBindings，可直接按已连接 Agent 的 
   assert.equal(rep.ok, true);
 });
 
-test('M1: 登记防覆盖劫持、租约令牌校验、自定义绑定隔离与 32 名额上限', async t => {
+test('[隔离] M1: 登记防覆盖劫持、租约令牌校验、自定义绑定隔离与 32 名额上限', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-m1-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -334,7 +334,7 @@ test('M1: 登记防覆盖劫持、租约令牌校验、自定义绑定隔离与 
   assert.equal(reg.register({ agentId: 'cap-new', name: 'New', projectId: 'proj-cap' }).agent.agentId, 'cap-new');
 });
 
-test('建议1 & M3: 展示名清洗控制字符，在场与写入强制使用受信任登记身份', async t => {
+test('[业务] 建议1 & M3: 展示名清洗控制字符，在场与写入强制使用受信任登记身份', async t => {
   assert.equal(sanitizeDisplayName('  Claude\u0000\n  Code\u202e  '), 'Claude Code');
   assert.equal(sanitizeDisplayName('\u0000\n\t '), null);
 
@@ -416,7 +416,7 @@ test('建议1 & M3: 展示名清洗控制字符，在场与写入强制使用受
   assert.deepEqual(presAfter.agents.map(item => item.agentId), [trustedId]);
 });
 
-test('M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显式绑定优先于自动选人、无死代码回落', async t => {
+test('[业务] M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显式绑定优先于自动选人、无死代码回落', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-m2-s3-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -605,7 +605,7 @@ test('M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显式绑定�
   }), /未找到已连接/);
 });
 
-test('二次返修1: 动态批次拒绝只带公开 agentId 无会话的读取、接单与回执', async t => {
+test('[业务] 二次返修1: 动态批次拒绝只带公开 agentId 无会话的读取、接单与回执', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-dyn-auth-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -726,7 +726,7 @@ test('二次返修1: 动态批次拒绝只带公开 agentId 无会话的读取�
   assert.equal(rep.ok, true);
 });
 
-test('建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先登记；名额满时优先淘汰无会话条目', async t => {
+test('[业务] 建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先登记；名额满时优先淘汰无会话条目', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-s2-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -820,7 +820,7 @@ test('建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先�
   })).status, 200);
 });
 
-test('服务重启与短暂重连后依据持久化画板归属自动路由，并在多画板混发时不误猜', async t => {
+test('[持久化] 服务重启与短暂重连后依据持久化画板归属自动路由，并在多画板混发时不误猜', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-board-owners-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -988,7 +988,7 @@ test('服务重启与短暂重连后依据持久化画板归属自动路由，�
   assert.deepEqual(splitRes.batches.map(b => b.agentId).sort(), [agentA, agentB].sort());
 });
 
-test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照保持一致', async t => {
+test('[业务] S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照保持一致', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-s1-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -1081,7 +1081,7 @@ test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照
   assert.deepEqual(agents, sseAgents);
 });
 
-test('Issue #95: Orca 适配器与 createAgentRegistry 异步非阻塞解析并缓存 sessionTitle，失败静默降级', async t => {
+test('[业务] Issue #95: Orca 适配器与 createAgentRegistry 异步非阻塞解析并缓存 sessionTitle，失败静默降级', async t => {
   // 1) extractOrcaSessionTitle 与 createOrcaHostAdapter.inspectSession 提取 places/result/agent 标题
   const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555555555555';
   const agentId = expectedOrcaAgentId(sessionId);
@@ -1165,7 +1165,7 @@ test('Issue #95: Orca 适配器与 createAgentRegistry 异步非阻塞解析并�
   assert.equal(directAgent.sessionTitle, '直接 传入标题');
 });
 
-test('Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步 mock Orca 会话标题', async t => {
+test('[业务] Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步 mock Orca 会话标题', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agent-title-e2e-'));
   const oldHome = process.env.MIYOO_HOME;
   const miyooHomeDir = path.join(temp, 'home');
@@ -1209,7 +1209,7 @@ test('Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步 mock Orc
   assert.equal(agents[0].sessionTitle, '画板悬停显示标题');
 });
 
-test('Issue #100: listSessionTitles 批量刷新在线会话标题、节流与 SSE 按需广播', async t => {
+test('[业务] Issue #100: listSessionTitles 批量刷新在线会话标题、节流与 SSE 按需广播', async t => {
   const s1 = 'orca_session_id:dddd1111-2222-4333-8444-555555555555';
   const s2 = 'orca_session_id:eeee1111-2222-4333-8444-555555555555';
   let currentTitle1 = '初始标题一';

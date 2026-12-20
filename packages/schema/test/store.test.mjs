@@ -22,7 +22,7 @@ async function fileIn(t, name = 'canvas.json') {
   return path.join(dir, name);
 }
 
-test('read 返回按文件字节计算的 etag，无改动往返字节完全相同', async t => {
+test('[持久化] read 返回按文件字节计算的 etag，无改动往返字节完全相同', async t => {
   const file = await fileIn(t);
   await writeFile(file, sourceRaw);
   const current = await read(file);
@@ -33,7 +33,7 @@ test('read 返回按文件字节计算的 etag，无改动往返字节完全相�
   assert.deepEqual(await readFile(file), Buffer.from(sourceRaw));
 });
 
-test('小补丁只改目标值，保留未知字段、扩展字段、数字键序与转义', async t => {
+test('[持久化] 小补丁只改目标值，保留未知字段、扩展字段、数字键序与转义', async t => {
   const file = await fileIn(t);
   await writeFile(file, sourceRaw);
   const baseline = await read(file);
@@ -47,7 +47,7 @@ test('小补丁只改目标值，保留未知字段、扩展字段、数字键�
   assert.equal(nested.data.future['x-list'][0].keep, 'b');
 });
 
-test('创建新文件使用规范格式，增删属性保留原有成员字节和顺序', async t => {
+test('[持久化] 创建新文件使用规范格式，增删属性保留原有成员字节和顺序', async t => {
   const file = await fileIn(t);
   const created = await write(file, { schema, title: '示例', 'x-data': { one: true } }, { expectedEtag: null });
   assert.equal(created.raw, '{\n  "schema": "miyoo/0",\n  "title": "示例",\n  "x-data": {\n    "one": true\n  }\n}\n');
@@ -76,7 +76,7 @@ for (const [name, key] of [['annotations.json', 'items'], ['canvas.json', 'scene
   });
 }
 
-test('对象数组存在重复 ID、无 ID 或非字符串 ID 时按下标匹配', async t => {
+test('[持久化] 对象数组存在重复 ID、无 ID 或非字符串 ID 时按下标匹配', async t => {
   const file = await fileIn(t);
   for (const [left, right] of [
     ['"id":"same",', '"id":"same",'],
@@ -91,7 +91,7 @@ test('对象数组存在重复 ID、无 ID 或非字符串 ID 时按下标匹配
   }
 });
 
-test('两个独立写进程持有同一基线时只有一个能更新', async t => {
+test('[持久化] 两个独立写进程持有同一基线时只有一个能更新', async t => {
   const file = await fileIn(t);
   const original = await write(file, { schema, title: '基线' }, { expectedEtag: null });
   const code = [
@@ -113,7 +113,7 @@ test('两个独立写进程持有同一基线时只有一个能更新', async t 
   assert.deepEqual(await readdir(path.dirname(file)), ['canvas.json']);
 });
 
-test('外部只改空白也会触发 etag 冲突且保留外部字节', async t => {
+test('[持久化] 外部只改空白也会触发 etag 冲突且保留外部字节', async t => {
   const file = await fileIn(t);
   const original = await write(file, { schema }, { expectedEtag: null });
   const changed = '\n' + original.raw;
@@ -130,7 +130,7 @@ test('外部只改空白也会触发 etag 冲突且保留外部字节', async t 
   assert.equal(await readFile(file, 'utf8'), changed);
 });
 
-test('较高主版本可读取，write、patch 和布局合并均拒绝改写', async t => {
+test('[持久化] 较高主版本可读取，write、patch 和布局合并均拒绝改写', async t => {
   const file = await fileIn(t, 'layout.json');
   const raw = '{"schema":"miyoo/1","x-new":1}\n';
   await writeFile(file, raw);
@@ -144,7 +144,7 @@ test('较高主版本可读取，write、patch 和布局合并均拒绝改写', 
   assert.deepEqual(await readdir(path.dirname(file)), ['layout.json']);
 });
 
-test('存储拒绝重复键和错误 JSON，patch 不隐式创建文件', async t => {
+test('[持久化] 存储拒绝重复键和错误 JSON，patch 不隐式创建文件', async t => {
   const file = await fileIn(t);
   await assert.rejects(patch(file, () => {}, { expectedEtag: null }), { code: 'FILE_MISSING' });
   await writeFile(file, '{"schema":"miyoo/0","x-a":{"y":1,"y":2}}');
@@ -153,7 +153,7 @@ test('存储拒绝重复键和错误 JSON，patch 不隐式创建文件', async 
   await assert.rejects(read(file), { code: 'STRUCTURE_INVALID' });
 });
 
-test('并发节点补丁合并最新快照，RFC 7396 保留兄弟属性并支持删除', async t => {
+test('[持久化] 并发节点补丁合并最新快照，RFC 7396 保留兄弟属性并支持删除', async t => {
   const file = await fileIn(t, 'layout.json');
   await write(file, { schema, nodes: { 'node-old': { x: 0, y: 0 }, 'node-one': { x: 1, y: 2, w: 4 } }, view: { zoom: 0.5 } },
     { expectedEtag: null });
@@ -166,7 +166,7 @@ test('并发节点补丁合并最新快照，RFC 7396 保留兄弟属性并支�
   });
 });
 
-test('写一半终止子进程时原文件完好，过期锁可被并发写者回收', { timeout: 15000 }, async t => {
+test('[持久化] 写一半终止子进程时原文件完好，过期锁可被并发写者回收', { timeout: 15000 }, async t => {
   const file = await fileIn(t);
   const original = await write(file, { schema, title: '改动前' }, { expectedEtag: null });
   const script = [
@@ -208,7 +208,7 @@ test('写一半终止子进程时原文件完好，过期锁可被并发写者�
   assert.deepEqual(await readdir(path.dirname(file)), ['canvas.json']);
 });
 
-test('过期时间不会授权回收仍活着的写者锁', { timeout: 12000 }, async t => {
+test('[持久化] 过期时间不会授权回收仍活着的写者锁', { timeout: 12000 }, async t => {
   const file = await fileIn(t);
   const token = 'eaa080e5-9dd1-4d0a-90a5-143c66c1e7f4';
   const existing = JSON.stringify({ pid: process.pid, token });
@@ -238,7 +238,7 @@ for (const [label, indent, newline] of [['2 空格', '  ', '\n'], ['4 空格', '
   });
 }
 
-test('可复现随机数组变更 384 例保留幸存条目的字节', () => {
+test('[持久化] 可复现随机数组变更 384 例保留幸存条目的字节', () => {
   let seed = 42;
   const pick = count => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

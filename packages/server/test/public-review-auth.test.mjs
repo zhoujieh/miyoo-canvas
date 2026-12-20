@@ -68,7 +68,7 @@ async function createProjectFixture(rootDir, name, title, initialAnnotations = n
   return projectDir;
 }
 
-test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only Cookie、x-reviewer-id 归属与配额护栏', async t => {
+test('[鉴权] 双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only Cookie、x-reviewer-id 归属与配额护栏', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-auth-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -522,7 +522,7 @@ test('双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Host-only C
   assert.equal(mediaRateLimited.status, 429);
 });
 
-test('未设置公网环境变量时本机默认模式 100% 零回归并下发完整本地能力集', async t => {
+test('[鉴权] 未设置公网环境变量时本机默认模式 100% 零回归并下发完整本地能力集', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-local-reg-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const demoDir = await createProjectFixture(tmp, 'demo', 'Local Demo');
@@ -539,7 +539,7 @@ test('未设置公网环境变量时本机默认模式 100% 零回归并下发�
   assert.equal(data.runtime.maxMediaBytes, DEFAULT_MAX_VIDEO_BYTES);
 });
 
-test('public-review 模式缺少或弱 sessionSecret 启动即 fail-fast 报错，且支持可配置单文件 MP4 体积上限', async t => {
+test('[鉴权] public-review 模式缺少或弱 sessionSecret 启动即 fail-fast 报错，且支持可配置单文件 MP4 体积上限', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-secret-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const demoDir = await createProjectFixture(tmp, 'demo', 'Secret Demo');
@@ -616,7 +616,7 @@ test('public-review 模式缺少或弱 sessionSecret 启动即 fail-fast 报错�
   assert.equal(okUpload.status, 200);
 });
 
-test('签名 Cookie 篡改拒认、口令轮换即时失效、匿名归属 Cookie 复用与 X-Forwarded-For 最右端防伪造', () => {
+test('[鉴权] 签名 Cookie 篡改拒认、口令轮换即时失效、匿名归属 Cookie 复用与 X-Forwarded-For 最右端防伪造', () => {
   const cfgV1 = { slug: 'demo', viewToken: 'view-v1', reviewToken: 'review-v1' };
   const cfgRotated = { slug: 'demo', viewToken: 'view-v1', reviewToken: 'review-v2' };
   const secret = 'unit-test-secret';

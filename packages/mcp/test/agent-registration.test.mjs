@@ -39,7 +39,7 @@ async function sendRpc(input, output, message) {
   });
 }
 
-test('MCP initialize 读取 clientInfo.name 并登记、心跳续期，stdin 关闭后主动注销', async t => {
+test('[MCP] MCP initialize 读取 clientInfo.name 并登记、心跳续期，stdin 关闭后主动注销', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-reg-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -107,7 +107,7 @@ test('MCP initialize 读取 clientInfo.name 并登记、心跳续期，stdin 关
   instance.close();
 });
 
-test('无受信任调用方身份（resolveTrustedCaller 为 null）时不新造身份登记', async t => {
+test('[MCP] 无受信任调用方身份（resolveTrustedCaller 为 null）时不新造身份登记', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-anon-'));
   const oldHome = process.env.MIYOO_HOME;
   const savedEnv = {
@@ -150,7 +150,7 @@ test('无受信任调用方身份（resolveTrustedCaller 为 null）时不新造
   instance.close();
 });
 
-test('Worker git worktree 归属主项目可登记，无关项目不串项目', async t => {
+test('[MCP] Worker git worktree 归属主项目可登记，无关项目不串项目', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-wt-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -225,7 +225,7 @@ async function waitUntil(fn, timeoutMs = 4000) {
   return null;
 }
 
-test('建议1 & 建议5: clientInfo 清洗、心跳续期带令牌、服务重启后重登记、MCP 先于服务启动', async t => {
+test('[MCP] 建议1 & 建议5: clientInfo 清洗、心跳续期带令牌、服务重启后重登记、MCP 先于服务启动', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-s5-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -310,7 +310,7 @@ test('建议1 & 建议5: clientInfo 清洗、心跳续期带令牌、服务重�
   input.end();
 });
 
-test('建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完成后主动注销', async t => {
+test('[MCP] 建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完成后主动注销', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-s6-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -388,7 +388,7 @@ test('建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完成后�
   instance.close();
 });
 
-test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头像且「正在处理 > 上次处理」生效', async t => {
+test('[MCP] M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头像且「正在处理 > 上次处理」生效', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-m3-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -574,7 +574,7 @@ test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头�
   assert.equal(delivered.at(-1).sessionId, s2);
 });
 
-test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍带租约令牌且失败不影响写入', async t => {
+test('[MCP] 建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍带租约令牌且失败不影响写入', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-async-presence-'));
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
@@ -708,7 +708,7 @@ test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍�
   assert.equal(presenceEvents[2].failed, true);
 });
 
-test('开发预览目标解析：托管当前项目时自动连向 47632，不误连未托管项目与 47631', async t => {
+test('[MCP] 开发预览目标解析：托管当前项目时自动连向 47632，不误连未托管项目与 47631', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-target-'));
   const homeDir = path.join(temp, 'user-home');
   const devHomeDir = path.join(homeDir, '.miyoo-dev');
@@ -804,7 +804,7 @@ test('开发预览目标解析：托管当前项目时自动连向 47632，不�
   assert.equal(deadResolved.server, canvasOriginFor(installedPort));
 });
 
-test('M1: 仓内子项目（.demo/project）由开发预览托管时，仓根会话自动命中且独立 worktree 不劫持', async t => {
+test('[MCP] M1: 仓内子项目（.demo/project）由开发预览托管时，仓根会话自动命中且独立 worktree 不劫持', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-m1-'));
   const oldHome = process.env.MIYOO_HOME;
   const homeDir = path.join(temp, 'user-home');
@@ -989,7 +989,7 @@ test('M1: 仓内子项目（.demo/project）由开发预览托管时，仓根会
   assert.equal(noLockResolved.reason, 'default-installed');
 });
 
-test('S4: 显式 MIYOO_PORT=devPort 未设 MIYOO_HOME 时默认指向 ~/.miyoo-dev，显式 MIYOO_HOME 优先', async () => {
+test('[MCP] S4: 显式 MIYOO_PORT=devPort 未设 MIYOO_HOME 时默认指向 ~/.miyoo-dev，显式 MIYOO_HOME 优先', async () => {
   const devPort = 47632;
   const homeDir = '/tmp/s4-home';
   const defaultDev = await resolveMcpServerTarget({
@@ -1012,7 +1012,7 @@ test('S4: 显式 MIYOO_PORT=devPort 未设 MIYOO_HOME 时默认指向 ~/.miyoo-d
   assert.equal(explicitHome.miyooHomeDir, path.resolve('/tmp/s4-custom-home'));
 });
 
-test('S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与已登记 Agent 发生 403 租约冲突', async t => {
+test('[鉴权] S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与已登记 Agent 发生 403 租约冲突', async t => {
   assert.equal(shouldAutoRegisterAgent({ devOnly: false, target: { reason: 'default-installed' } }), true);
   assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'default-installed' } }), false);
   assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'dev-preview-lock' } }), true);

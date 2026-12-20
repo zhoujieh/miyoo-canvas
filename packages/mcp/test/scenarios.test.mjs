@@ -62,7 +62,7 @@ async function setupMcpProject(t, upstreamHandler = null) {
   return { dir, projectDir, profileDir, miyooHomeDir, call };
 }
 
-test('miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', async t => {
+test('[隔离] miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', async t => {
   const { projectDir, profileDir, call } = await setupMcpProject(t);
 
   // 1) upsert 仅写仓库元信息，拒绝凭据参数
@@ -168,7 +168,7 @@ test('miyoo_manage_identity 严守元信息入仓与凭据仅存本机隔离', a
   assert.equal(afterDel.identities.length, 0);
 });
 
-test('miyoo_upsert_mock、miyoo_record_mock 与 miyoo_upsert_board 完整联动并脱敏录制', async t => {
+test('[鉴权] miyoo_upsert_mock、miyoo_record_mock 与 miyoo_upsert_board 完整联动并脱敏录制', async t => {
   const { projectDir, call } = await setupMcpProject(t, (req, res) => {
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

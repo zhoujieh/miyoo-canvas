@@ -17,7 +17,7 @@ function fixture(maxFrames = 8) {
 }
 const entries = (result, state) => [...result.displays].filter(([, value]) => value === state).map(([id]) => id);
 
-test('快速平移不启动途经页，反向只预读新方向一个缓存，场景独立', () => {
+test('[业务] 快速平移不启动途经页，反向只预读新方向一个缓存，场景独立', () => {
   const go = fixture();
   go(0, 0);
   for (let i = 1; i < 80; i++) {
@@ -33,7 +33,7 @@ test('快速平移不启动途经页，反向只预读新方向一个缓存，�
   assert.deepEqual(entries(fixture()(70, 1800), 'warm'), []);
 });
 
-test('最多六块短期保活，按交互顺序淘汰，过期回收，来源改变不重建离屏页', () => {
+test('[业务] 最多六块短期保活，按交互顺序淘汰，过期回收，来源改变不重建离屏页', () => {
   const go = fixture();
   let end;
   for (let i = 0; i < 9; i++) {
@@ -48,7 +48,7 @@ test('最多六块短期保活，按交互顺序淘汰，过期回收，来源�
   assert.deepEqual(entries(go(8, 34000), 'warm'), []);
 });
 
-test('实时和离屏共用数量与面积，选中优先，其次保护草稿，低配置自适应', () => {
+test('[业务] 实时和离屏共用数量与面积，选中优先，其次保护草稿，低配置自适应', () => {
   const go = fixture(2);
   const drafts = new Map([['b0', {}]]);
   go(0, 0);
@@ -63,7 +63,7 @@ test('实时和离屏共用数量与面积，选中优先，其次保护草稿�
   assert.deepEqual(entries(go(2, 800, { budget: { maxFrames: 0 } }), 'live'), []);
 });
 
-test('缩放跨阈值不抖动，持续缩小最终只有快照，回到视野优先中心', () => {
+test('[业务] 缩放跨阈值不抖动，持续缩小最终只有快照，回到视野优先中心', () => {
   const go = fixture(1);
   const zoom = zoom => ({ view: { x: 0, y: 0, zoom }, selection: null });
   go(0, 0);
@@ -77,7 +77,7 @@ test('缩放跨阈值不抖动，持续缩小最终只有快照，回到视野�
   assert.deepEqual(entries(go(0, 2800, zoom(0.3)), 'live'), ['b1']);
 });
 
-test('静止编辑超过保活时长后从离屏开始计时，回到视野续期', () => {
+test('[业务] 静止编辑超过保活时长后从离屏开始计时，回到视野续期', () => {
   const go = fixture();
   go(0, 0);
   go(1, 60000);

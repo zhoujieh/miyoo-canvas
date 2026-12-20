@@ -26,7 +26,7 @@ const data = {
 };
 const endpoint = (id, query = '') => new URL('/api/board-snapshot?id=' + id + query, origin);
 
-test('快照请求需要画布同源 POST，且只接受当前项目的 URL 画板', async () => {
+test('[鉴权] 快照请求需要画布同源 POST，且只接受当前项目的 URL 画板', async () => {
   const load = async () => { throw new Error('未通过准入不应读取项目'); };
   const fail = (request, status) => boardSnapshot(request, endpoint('demo'), origin, load)
     .then(reply => assert.equal(reply.status, status));
@@ -39,7 +39,7 @@ test('快照请求需要画布同源 POST，且只接受当前项目的 URL 画�
   }
 });
 
-test('快照使用配置的来源、尺寸和主题，合并并发并按版本和重试更新缓存', async () => {
+test('[代理] 快照使用配置的来源、尺寸和主题，合并并发并按版本和重试更新缓存', async () => {
   let calls = 0;
   const captured = [];
   const snapshots = createBoardSnapshots({ render: async input => {
@@ -65,7 +65,7 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
   }
 });
 
-test('代理 Host 无法调用画布快照接口', async () => {
+test('[代理] 代理 Host 无法调用画布快照接口', async () => {
   const app = await start({ port: 0 });
   try {
     const proxy = app.origin.replace('miyoo.localhost', 'site.test.miyoo.localhost');
@@ -76,7 +76,7 @@ test('代理 Host 无法调用画布快照接口', async () => {
   }
 });
 
-test('过期快照立即返回旧图，同键后台刷新只渲染一次', async () => {
+test('[代理] 过期快照立即返回旧图，同键后台刷新只渲染一次', async () => {
   let calls = 0, finishRefresh;
   const cache = createBoardSnapshots({ lifetime: 0, render: () => {
     calls++;
@@ -95,7 +95,7 @@ test('过期快照立即返回旧图，同键后台刷新只渲染一次', async
   }
 });
 
-test('App 入口快照使用全屏设备和已登记服务，配置不同不能命中同一个缓存', async () => {
+test('[代理] App 入口快照使用全屏设备和已登记服务，配置不同不能命中同一个缓存', async () => {
   const renders = [];
   const snapshots = createBoardSnapshots({ render: async input => {
     renders.push(input);
@@ -125,7 +125,7 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
   }
 });
 
-test('普通设备画板快照同样使用完整设备屏幕尺寸，不扣除安全区高度', async () => {
+test('[代理] 普通设备画板快照同样使用完整设备屏幕尺寸，不扣除安全区高度', async () => {
   const renders = [];
   const snapshots = createBoardSnapshots({ render: async input => {
     renders.push(input);
@@ -150,7 +150,7 @@ test('普通设备画板快照同样使用完整设备屏幕尺寸，不扣除�
   }
 });
 
-test('默认快照缓存不因超过 60 秒而静默在后台重加载，超过 5 分钟 TTL 后过期且 peek 不再返回旧图', async () => {
+test('[代理] 默认快照缓存不因超过 60 秒而静默在后台重加载，超过 5 分钟 TTL 后过期且 peek 不再返回旧图', async () => {
   let calls = 0;
   let releaseRefresh;
   const cache = createBoardSnapshots({
@@ -183,7 +183,7 @@ test('默认快照缓存不因超过 60 秒而静默在后台重加载，超过 
   }
 });
 
-test('invalidateBoard 与 invalidateService 清除全部变体并阻止在途旧渲染回写', async () => {
+test('[代理] invalidateBoard 与 invalidateService 清除全部变体并阻止在途旧渲染回写', async () => {
   let calls = 0;
   let finishFirst;
   const cache = createBoardSnapshots({
@@ -222,7 +222,7 @@ test('invalidateBoard 与 invalidateService 清除全部变体并阻止在途旧
   }
 });
 
-test('notifyAuthChanged 采用 leading + trailing 节流并合并 includeShared，窗口内后续登录态切换不被吞', async () => {
+test('[代理] notifyAuthChanged 采用 leading + trailing 节流并合并 includeShared，窗口内后续登录态切换不被吞', async () => {
   const cache = createBoardSnapshots({
     render: async input => Buffer.from(input.tag),
     authThrottleMs: 1000,
@@ -254,7 +254,7 @@ test('notifyAuthChanged 采用 leading + trailing 节流并合并 includeShared�
   }
 });
 
-test('多项目下 App 容器画板快照打开对应项目路径返回 200 实图，且根列表页保持 frame-src none', async () => {
+test('[隔离] 多项目下 App 容器画板快照打开对应项目路径返回 200 实图，且根列表页保持 frame-src none', async () => {
   const upstream = createServer((req, res) => {
     const color = req.url.startsWith('/alpha') ? '#1d4ed8' : '#15803d';
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });

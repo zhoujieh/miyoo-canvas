@@ -9,7 +9,7 @@ import {
 } from '../../src/canvas/property-history.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 
-test('局部避让：变宽向右顺推并级联，变高向下顺推，未遮挡行/分组及左侧/上方保持不动', () => {
+test('[业务] 局部避让：变宽向右顺推并级联，变高向下顺推，未遮挡行/分组及左侧/上方保持不动', () => {
   const boards = [
     { id: 'left', x: 0, y: 100, w: 300, h: 400 },
     { id: 'target', x: 460, y: 100, w: 390, h: 844 },
@@ -39,7 +39,7 @@ test('局部避让：变宽向右顺推并级联，变高向下顺推，未遮�
   assert.deepEqual(shrunk, { positions: {}, before: {}, movedIds: [] });
 });
 
-test('局部避让支持多画板同时变大（为 #51 批量改尺寸预留）', () => {
+test('[业务] 局部避让支持多画板同时变大（为 #51 批量改尺寸预留）', () => {
   const boards = [
     { id: 'a', x: 0, y: 0, w: 390, h: 844 },
     { id: 'b', x: 550, y: 0, w: 390, h: 844 },
@@ -113,7 +113,7 @@ function createMemoryHarness(initialCanvas, initialLayout, devices = {}) {
   return { state, patchDocument };
 }
 
-test('改尺寸触发局部避让并写入单条复合撤销记录：一步撤销/重做同步还原尺寸与邻居位移（含未定位板 null）', async () => {
+test('[撤销] 改尺寸触发局部避让并写入单条复合撤销记录：一步撤销/重做同步还原尺寸与邻居位移（含未定位板 null）', async () => {
   const initialCanvas = {
     groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
     pages: [],
@@ -165,7 +165,7 @@ test('改尺寸触发局部避让并写入单条复合撤销记录：一步撤�
   assert.ok(state.data.layout.nodes.b2.x > 1440);
 });
 
-test('设为画布默认同步更新跟随板并避让邻居、保留独立覆盖板，支持一步撤销；外部修改布局后安全中止撤销', async () => {
+test('[撤销] 设为画布默认同步更新跟随板并避让邻居、保留独立覆盖板，支持一步撤销；外部修改布局后安全中止撤销', async () => {
   const initialCanvas = {
     groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
     pages: [],
@@ -219,7 +219,7 @@ test('设为画布默认同步更新跟随板并避让邻居、保留独立覆�
   assert.equal(state.data.layout.nodes.neighbor.x, 1500);
 });
 
-test('computeLayoutAvoidance 忽略纯缩小改动与无关布局计算', () => {
+test('[业务] computeLayoutAvoidance 忽略纯缩小改动与无关布局计算', () => {
   const beforeCanvas = {
     groups: [{ id: 'g1', kind: 'flow' }],
     scenes: [
@@ -238,7 +238,7 @@ test('computeLayoutAvoidance 忽略纯缩小改动与无关布局计算', () => 
   assert.deepEqual(computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout }), { after: {}, before: {}, movedIds: [] });
 });
 
-test('纯变宽不会把右下角邻居错误向下推乱，全自动排布容器不写入硬编码避让坐标', () => {
+test('[业务] 纯变宽不会把右下角邻居错误向下推乱，全自动排布容器不写入硬编码避让坐标', () => {
   const boards = [
     { id: 'a', x: 0, y: 0, w: 390, h: 844 },
     { id: 'b', x: 550, y: 900, w: 390, h: 844 },
@@ -269,7 +269,7 @@ test('纯变宽不会把右下角邻居错误向下推乱，全自动排布容�
   );
 });
 
-test('二轮 ✅4：mergeSectionAutoExpand 在组内画板变大撑开分组后自动推开右侧冲突分组（含子页与子板）', () => {
+test('[业务] 二轮 ✅4：mergeSectionAutoExpand 在组内画板变大撑开分组后自动推开右侧冲突分组（含子页与子板）', () => {
   const beforeCanvas = {
     schema: 'miyoo/0',
     groups: [

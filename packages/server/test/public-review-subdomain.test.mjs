@@ -30,7 +30,7 @@ function rawHttpRequest(port, { method = 'GET', path: reqPath = '/', headers = {
   });
 }
 
-test('resolveServerNetworkConfig 支持反向代理默认端口省略（:443 / :80）与单层扁平子域匹配', () => {
+test('[鉴权] resolveServerNetworkConfig 支持反向代理默认端口省略（:443 / :80）与单层扁平子域匹配', () => {
   const httpsNet = resolveServerNetworkConfig({}, {
     MIYOO_BASE_DOMAIN: 'canvas.example.com',
     MIYOO_PUBLIC_PROTOCOL: 'https',
@@ -83,7 +83,7 @@ test('resolveServerNetworkConfig 支持反向代理默认端口省略（:443 / :
   assert.equal(httpBound.matchHost('review.example.com:443').kind, 'invalid');
 });
 
-test('rewriteSetCookie 在 HTTPS 模式下自动补齐 Secure 且避免重复添加', () => {
+test('[鉴权] rewriteSetCookie 在 HTTPS 模式下自动补齐 Secure 且避免重复添加', () => {
   assert.equal(
     rewriteSetCookie('sid=abc; Path=/; HttpOnly', null, { secure: true }),
     'sid=abc; Path=/; HttpOnly; Secure',
@@ -106,7 +106,7 @@ test('rewriteSetCookie 在 HTTPS 模式下自动补齐 Secure 且避免重复添
   );
 });
 
-test('公网 HTTPS 基域 + 单层扁平子域代理端到端：服务级 p--、画板隔离 b--<hash12> 与 Set-Cookie Secure', async t => {
+test('[隔离] 公网 HTTPS 基域 + 单层扁平子域代理端到端：服务级 p--、画板隔离 b--<hash12> 与 Set-Cookie Secure', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-flat-sub-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -218,7 +218,7 @@ test('公网 HTTPS 基域 + 单层扁平子域代理端到端：服务级 p--、
   assert.equal(badRes.status, 421);
 });
 
-test('proxyRuntime 单层扁平模式默认不共享跨子域 Cookie', () => {
+test('[鉴权] proxyRuntime 单层扁平模式默认不共享跨子域 Cookie', () => {
   const routing = proxyRuntime(
     { id: 'demo', slug: 'demo', services: [{ id: 'web', origin: 'http://127.0.0.1:3000' }] },
     'canvas.example.com',

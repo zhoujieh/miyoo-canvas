@@ -82,7 +82,7 @@ test('多时机补抓：去掉单次锁死，覆盖 500ms-2s 异步渲染与静�
   scheduler.dispose();
 });
 
-test('持续高频变更受 maxWaitMs 兜底触发，并在连续忙碌时退避', async () => {
+test('[业务] 持续高频变更受 maxWaitMs 兜底触发，并在连续忙碌时退避', async () => {
   const clock = createFakeClock();
   const captured = [];
   const scheduler = createSnapshotCaptureScheduler({
@@ -111,7 +111,7 @@ test('持续高频变更受 maxWaitMs 兜底触发，并在连续忙碌时退避
   scheduler.dispose();
 });
 
-test('flush 立即绕过防抖补抓，并合并在途捕获与期间新增脏变更', async () => {
+test('[业务] flush 立即绕过防抖补抓，并合并在途捕获与期间新增脏变更', async () => {
   const clock = createFakeClock();
   let finishFirst;
   let calls = 0;
@@ -148,7 +148,7 @@ test('flush 立即绕过防抖补抓，并合并在途捕获与期间新增脏�
   scheduler.dispose();
 });
 
-test('resolveExternalSnapshotImages 缓存命中、去重、失败降级透明像素且不接受非法 data URL', async () => {
+test('[业务] resolveExternalSnapshotImages 缓存命中、去重、失败降级透明像素且不接受非法 data URL', async () => {
   const clock = createFakeClock();
   const cache = createExternalImageCache({ limit: 4, ttlMs: 10_000, now: clock.now });
   const tokA = 'data:miyoo-snapshot-img-0-0123456789abcdef';
@@ -208,7 +208,7 @@ test('resolveExternalSnapshotImages 缓存命中、去重、失败降级透明�
   assert.ok(out2.includes('data:image/webp;base64,UklGRh4AAABXRUJQ'));
 });
 
-test('rasterizeSnapshotResult 校验 MIME 白名单、字节上限与画布尺寸/像素边界', async () => {
+test('[鉴权] rasterizeSnapshotResult 校验 MIME 白名单、字节上限与画布尺寸/像素边界', async () => {
   const sample = new Uint8Array([1, 2, 3, 4]);
   const okWebp = await rasterizeSnapshotResult({ bytes: sample });
   assert.equal(okWebp?.type, 'image/webp');

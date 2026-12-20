@@ -25,7 +25,7 @@ function launcher(event = 'close', result = 0) {
   };
 }
 
-test('按平台打开服务自身的画布和合法场景', async () => {
+test('[业务] 按平台打开服务自身的画布和合法场景', async () => {
   const url = origin + '/?scene=Flow-1_a.b';
   for (const [platform, command, args] of [
     ['darwin', 'open', [url]],
@@ -41,7 +41,7 @@ test('按平台打开服务自身的画布和合法场景', async () => {
   }
 });
 
-test('拒绝跨源、缺少 Origin、错误 Host、非 POST 和任意 URL', async () => {
+test('[鉴权] 拒绝跨源、缺少 Origin、错误 Host、非 POST 和任意 URL', async () => {
   const fake = launcher();
   for (const [input, status] of [
     [request({}, { origin: 'http://elsewhere.localhost' }), 403],
@@ -55,7 +55,7 @@ test('拒绝跨源、缺少 Origin、错误 Host、非 POST 和任意 URL', asyn
   assert.deepEqual(fake.calls, []);
 });
 
-test('忽略非法或空场景，只打开画布根地址', async () => {
+test('[业务] 忽略非法或空场景，只打开画布根地址', async () => {
   for (const scene of ['bad&extra=1', 'valid\n', '//elsewhere.localhost', '', undefined, 1]) {
     const fake = launcher();
     assert.equal((await handleOpenExternal(request({ scene }), origin, { ...fake, platform: 'linux' })).status, 200);
@@ -63,7 +63,7 @@ test('忽略非法或空场景，只打开画布根地址', async () => {
   }
 });
 
-test('命令启动失败或退出失败时返回明确错误', async () => {
+test('[业务] 命令启动失败或退出失败时返回明确错误', async () => {
   for (const [event, result, message] of [['error', Object.assign(new Error(), { code: 'ENOENT' }), /ENOENT/],
     ['close', 1, /退出码 1/]]) {
     const fake = launcher(event, result);

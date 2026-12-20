@@ -59,7 +59,7 @@ function makeReq(body, { method = 'POST', headers = {} } = {}) {
 
 const opts = { slug, verifyPageToken: token => token === validToken };
 
-test('isBlockedIp 拦截回环、内网、链路本地、云元数据与非全球单播 IPv6，放行公网地址', () => {
+test('[代理] isBlockedIp 拦截回环、内网、链路本地、云元数据与非全球单播 IPv6，放行公网地址', () => {
   const blocked = [
     '', 'not-an-ip', '0.0.0.0', '0.1.2.3',
     '10.0.0.1', '10.255.255.255',
@@ -82,7 +82,7 @@ test('isBlockedIp 拦截回环、内网、链路本地、云元数据与非全�
   }
 });
 
-test('parseExternalImageUrl 严格校验协议、端口、userinfo、非规范 IPv4 与本地主机名', () => {
+test('[代理] parseExternalImageUrl 严格校验协议、端口、userinfo、非规范 IPv4 与本地主机名', () => {
   const rejected = [
     '', 'ftp://example.com/a.png', 'file:///etc/passwd', 'javascript:alert(1)', 'data:image/png;base64,AA==',
     'http://user:pass@example.com/a.png', 'https://user@example.com/a.png',
@@ -102,7 +102,7 @@ test('parseExternalImageUrl 严格校验协议、端口、userinfo、非规范 I
   assert.ok(parseExternalImageUrl('https://a.b.cc/pic.webp'), '合法含 hex 字母域名不应被误伤');
 });
 
-test('matchesImageSignature 校验魔数并拒绝伪装类型', () => {
+test('[代理] matchesImageSignature 校验魔数并拒绝伪装类型', () => {
   assert.equal(matchesImageSignature(PNG_1X1, 'image/png'), true);
   assert.equal(matchesImageSignature(JPEG_MAGIC, 'image/jpeg'), true);
   assert.equal(matchesImageSignature(GIF_MAGIC, 'image/gif'), true);
@@ -112,7 +112,7 @@ test('matchesImageSignature 校验魔数并拒绝伪装类型', () => {
   assert.equal(matchesImageSignature(Buffer.alloc(0), 'image/png'), false);
 });
 
-test('鉴权与上下文门禁：拒绝非 POST、跨源、缺令牌、Agent 头与非代理画板', async () => {
+test('[鉴权] 鉴权与上下文门禁：拒绝非 POST、跨源、缺令牌、Agent 头与非代理画板', async () => {
   const proxy = createSnapshotImageProxy();
   const load = async () => projectData;
   const check = async (req, expected) => {
@@ -137,7 +137,7 @@ test('鉴权与上下文门禁：拒绝非 POST、跨源、缺令牌、Agent 头
   await check(makeReq({ boardId: 'img', url: 'https://cdn.example.com/a.png' }), 404);
 });
 
-test('端到端抓取、DNS 复验与固定 IP、重定向、MIME/体积/超时/并发与零凭据透传', async () => {
+test('[代理] 端到端抓取、DNS 复验与固定 IP、重定向、MIME/体积/超时/并发与零凭据透传', async () => {
   const seenHeaders = [];
   let releaseSlow;
   const upstream = createServer((req, res) => {
@@ -274,7 +274,7 @@ test('端到端抓取、DNS 复验与固定 IP、重定向、MIME/体积/超时/
   }
 });
 
-test('createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssuePageToken 过滤跨站/子资源刷空', () => {
+test('[代理] createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssuePageToken 过滤跨站/子资源刷空', () => {
   const store = createPageTokenStore({ limit: 3 });
   const active = store.issue();
   const t2 = store.issue();
@@ -298,7 +298,7 @@ test('createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssuePageToken 
   assert.equal(shouldIssuePageToken({ method: 'POST', headers: {} }), false);
 });
 
-test('DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁及响应关闭中止上游', async () => {
+test('[代理] DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁及响应关闭中止上游', async () => {
   let slowClosed;
   const slowClosedPromise = new Promise(resolve => { slowClosed = resolve; });
   let slowStarted;
@@ -406,7 +406,7 @@ test('DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁�
   }
 });
 
-test('支持安全流式解压 gzip/x-gzip/deflate/br 外链图，防御损坏流、未知编码、XSS 伪装与 Zip Bomb (Refs #121)', async () => {
+test('[代理] 支持安全流式解压 gzip/x-gzip/deflate/br 外链图，防御损坏流、未知编码、XSS 伪装与 Zip Bomb (Refs #121)', async () => {
   const gzipPng = gzipSync(PNG_1X1);
   const deflatePng = deflateSync(PNG_1X1);
   const brPng = brotliCompressSync(PNG_1X1);

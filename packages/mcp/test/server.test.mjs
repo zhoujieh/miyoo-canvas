@@ -90,7 +90,7 @@ async function eventReader(response) {
   };
 }
 
-test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE 广播', { timeout: 12000 }, async t => {
+test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE 广播', { timeout: 12000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-'));
   await cp(fixture, project, { recursive: true });
   const canvas = path.join(project, 'canvas/canvas.json');
@@ -178,7 +178,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   for (const content of beforeInvalid) assert.doesNotMatch(content, /mcp-(?:alpha|beta|gamma)|agentId|expiresAt/);
 });
 
-test('MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并创建缺省布局', { timeout: 6000 }, async t => {
+test('[MCP] MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并创建缺省布局', { timeout: 6000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-offline-'));
   t.after(() => rm(project, { recursive: true, force: true }));
   await cp(fixture, project, { recursive: true });
@@ -193,7 +193,7 @@ test('MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并�
   assert.match(await c.tool('miyoo_set_presence', { agentId: 'offline', name: 'Codex' }, { fail: true }), /fetch failed/);
 });
 
-test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数校验', { timeout: 6000 }, async t => {
+test('[MCP] miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数校验', { timeout: 6000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-guide-'));
   t.after(() => rm(project, { recursive: true, force: true }));
   await cp(fixture, project, { recursive: true });
@@ -213,7 +213,7 @@ test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数
   assert.equal((await c.rpc('prompts/get', { name: 'missing', arguments: {} })).error.code, -32602);
 });
 
-test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服务切换', { timeout: 12000 }, async t => {
+test('[MCP] miyoo_init_project 端口推断、需确认、幂等、路径安全与服务切换', { timeout: 12000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-init-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const appWithPkg = path.join(tmp, 'vite-app');
@@ -291,7 +291,7 @@ test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服�
   assert.equal(firstStatusAfterSecondInit.server.matchesCurrentProject, true);
 });
 
-test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除保护', { timeout: 10000 }, async t => {
+test('[MCP] miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除保护', { timeout: 10000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-layout-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const project = path.join(tmp, 'proj');
@@ -368,7 +368,7 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
   assert.deepEqual((await readJson(path.join(project, 'canvas/layout.json'))).nodes, {});
 });
 
-test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解绑、多进程并发重算不重叠', { timeout: 15000 }, async t => {
+test('[MCP] miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解绑、多进程并发重算不重叠', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-preview-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const project = path.join(tmp, 'proj');
@@ -454,7 +454,7 @@ test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解�
   assert.equal(overlaps(a.position, b.position), false, `并发双写坐标不得重叠: ${JSON.stringify([a.position, b.position])}`);
 });
 
-test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓带提示回退', { timeout: 12000 }, async t => {
+test('[MCP] Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓带提示回退', { timeout: 12000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-worktree-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const mainRepo = path.join(tmp, 'main-repo');
@@ -508,7 +508,7 @@ test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓
   await assert.rejects(lstat(path.join(wtDir, 'canvas')), { code: 'ENOENT' });
 });
 
-test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与 guide 说明', { timeout: 8000 }, async t => {
+test('[MCP] miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与 guide 说明', { timeout: 8000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-anchor-'));
   const project = path.join(tmp, 'proj');
   await mkdir(project, { recursive: true });
@@ -583,7 +583,7 @@ test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与
   }
 });
 
-test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快拒与 stdin 1 MiB 单行丢弃恢复', { timeout: 12000 }, async t => {
+test('[MCP] MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快拒与 stdin 1 MiB 单行丢弃恢复', { timeout: 12000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-limits-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const project = path.join(tmp, 'proj');
@@ -761,7 +761,7 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
   assert.deepEqual(replies[2], { jsonrpc: '2.0', id: 2, result: {} });
 });
 
-test('MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显式 MIYOO_SERVER', { timeout: 10000 }, async t => {
+test('[MCP] MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显式 MIYOO_SERVER', { timeout: 10000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-host-'));
   const miyooHome = path.join(tmp, 'miyoo-home');
   const project = path.join(tmp, 'proj');
@@ -806,7 +806,7 @@ test('MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显
   assert.match(legacyErr, /画布服务必须使用无凭据的本机 HTTP\(S\) 地址/);
 });
 
-test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t => {
+test('[MCP] MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t => {
   assert.deepEqual(Object.keys(DEVICE_PRESETS), Object.keys(devicePresets));
   const iconsSource = await readFile(new URL('../../canvas/src/ui/icons.jsx', import.meta.url), 'utf8');
   const start = iconsSource.indexOf('export const icons = Object.freeze({');
@@ -838,7 +838,7 @@ test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t 
   }
 });
 
-test('miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏布局尺寸互换', async t => {
+test('[鉴权] miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏布局尺寸互换', async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-ctx-'));
   await cp(fixture, project, { recursive: true });
   t.after(() => rm(project, { recursive: true, force: true }));
@@ -898,7 +898,7 @@ test('miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏�
   assert.equal(res3.board.context, undefined);
 });
 
-test('Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP 与画布尺寸一致且相邻排布不重叠', async t => {
+test('[MCP] Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP 与画布尺寸一致且相邻排布不重叠', async t => {
   const cases = [
     { device: 'iphone-duo-unfolded', orientation: undefined, expected: { w: 951, h: 669 } },
     { device: 'iphone-duo-unfolded', orientation: 'landscape', expected: { w: 951, h: 669 } },
@@ -968,7 +968,7 @@ test('Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP �
   }
 });
 
-test('MCP resolveBoardSize 继承 canvas.defaults 设备与方向，computeAutoPosition 处理较高遮挡分支不重叠', () => {
+test('[MCP] MCP resolveBoardSize 继承 canvas.defaults 设备与方向，computeAutoPosition 处理较高遮挡分支不重叠', () => {
   const canvas = {
     defaults: { device: 'iphone-16-pro', orientation: 'landscape' },
     groups: [{ id: 'g', kind: 'flow', title: '流程' }],
@@ -995,7 +995,7 @@ test('MCP resolveBoardSize 继承 canvas.defaults 设备与方向，computeAutoP
   assert.deepEqual(pos, { x: 874 + 160, y: 1300 + 44 + 120 });
 });
 
-test('miyoo_upsert_board 自动规整已登记服务 URL 并透出直连/未登记/跨站 app-* warnings', async t => {
+test('[MCP] miyoo_upsert_board 自动规整已登记服务 URL 并透出直连/未登记/跨站 app-* warnings', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-url-'));
   const home = await mkdtemp(path.join(tmpdir(), 'miyoo-home-url-'));
   t.after(() => Promise.all([rm(dir, { recursive: true, force: true }), rm(home, { recursive: true, force: true })]));

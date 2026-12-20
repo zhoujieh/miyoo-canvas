@@ -63,7 +63,7 @@ test('sectionContentBounds 计入 44px 画板标题带与统一 100px 四边视�
   assert.equal((bounds.y + bounds.h) - 740, 100);
 });
 
-test('computeSectionFrame：空旧版分组使用默认最小尺寸；显式分组在子板超出时自动并集外扩', () => {
+test('[业务] computeSectionFrame：空旧版分组使用默认最小尺寸；显式分组在子板超出时自动并集外扩', () => {
   const emptyLegacy = computeSectionFrame({ x: 20, y: 40 }, [], undefined);
   assert.deepEqual(emptyLegacy, {
     x: 20, y: 40, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT, empty: true, explicit: false,
@@ -86,7 +86,7 @@ test('computeSectionFrame：空旧版分组使用默认最小尺寸；显式分�
   assert.equal(expanded.explicit, true);
 });
 
-test('planSectionLayoutNodes：显式 Section 纯平移时仅更新自身节点，不重写子画板坐标', () => {
+test('[业务] planSectionLayoutNodes：显式 Section 纯平移时仅更新自身节点，不重写子画板坐标', () => {
   const existingNodes = {
     'sec-a': { x: 100, y: 100, w: 500, h: 600 },
     b1: { x: 48, y: 92 },
@@ -109,7 +109,7 @@ test('planSectionLayoutNodes：显式 Section 纯平移时仅更新自身节点�
   ]);
 });
 
-test('migrateLegacySections 平滑迁移旧版无 w/h 分组，且所有画板世界坐标严格保持不变', () => {
+test('[持久化] migrateLegacySections 平滑迁移旧版无 w/h 分组，且所有画板世界坐标严格保持不变', () => {
   const canvas = {
     defaults: { device: { w: 300, h: 400 } },
     groups: [
@@ -147,7 +147,7 @@ test('migrateLegacySections 平滑迁移旧版无 w/h 分组，且所有画板�
   }
 });
 
-test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版 Section 返回 null', () => {
+test('[业务] computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版 Section 返回 null', () => {
   const canvas = {
     defaults: { device: { w: 300, h: 400 } },
     groups: [
@@ -199,7 +199,7 @@ test('computeSectionExpandItems 仅对显式 Section 生成外扩补丁，旧版
   assert.equal(leftBoard.after.x, SECTION_PADDING);
 });
 
-test('resizeSectionRect 受手绘最小尺寸与子板包围盒约束', () => {
+test('[业务] resizeSectionRect 受手绘最小尺寸与子板包围盒约束', () => {
   const origin = { x: 0, y: 0, w: 600, h: 500 };
   const shrunkEmpty = resizeSectionRect(origin, 'se', { x: -500, y: -500 }, null);
   assert.deepEqual(shrunkEmpty, { x: 0, y: 0, w: SECTION_DRAW_MIN_WIDTH, h: SECTION_DRAW_MIN_HEIGHT });
@@ -212,7 +212,7 @@ test('resizeSectionRect 受手绘最小尺寸与子板包围盒约束', () => {
   assert.equal(clamped.y + clamped.h, 500);
 });
 
-test('findContainingSection 按画板中心点命中且重叠时优先面积最小者', () => {
+test('[业务] findContainingSection 按画板中心点命中且重叠时优先面积最小者', () => {
   const sections = [
     { id: 'big', frame: { x: 0, y: 0, w: 1000, h: 1000 } },
     { id: 'small', frame: { x: 100, y: 100, w: 300, h: 300 } },
@@ -222,7 +222,7 @@ test('findContainingSection 按画板中心点命中且重叠时优先面积最�
   assert.equal(findContainingSection({ x: 1200, y: 1200, w: 100, h: 100 }, sections), null);
 });
 
-test('mergeSectionPreview 同步平移 Section 容器与组内后代画板', () => {
+test('[业务] mergeSectionPreview 同步平移 Section 容器与组内后代画板', () => {
   const canvas = {
     defaults: { device: { w: 200, h: 300 } },
     groups: [{ id: 's1', title: 'S1', kind: 'section' }],
@@ -241,14 +241,14 @@ test('mergeSectionPreview 同步平移 Section 容器与组内后代画板', () 
   assert.equal(next.boards.find(b => b.id === 'b2').x, overview.boards.find(b => b.id === 'b2').x);
 });
 
-test('createSectionId 与 nextSectionTitle 生成合法且不冲突的标识与标题', () => {
+test('[业务] createSectionId 与 nextSectionTitle 生成合法且不冲突的标识与标题', () => {
   const id = createSectionId(new Set(['section-a']));
   assert.match(id, /^[a-z][a-z0-9_-]{1,63}$/);
   assert.equal(nextSectionTitle([]), '新分组');
   assert.equal(nextSectionTitle([{ title: '新分组' }, { title: '新分组 2' }]), '新分组 3');
 });
 
-test('resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', () => {
+test('[业务] resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', () => {
   const origin = { x: 100, y: 100, w: 400, h: 300 };
   assert.deepEqual(resizeRect(origin, 'e', { x: 80, y: 40 }, { minW: 120, minH: 120 }), { x: 100, y: 100, w: 480, h: 300 });
   assert.deepEqual(resizeRect(origin, 'w', { x: -40, y: 40 }, { minW: 120, minH: 120 }), { x: 60, y: 100, w: 440, h: 300 });
@@ -266,7 +266,7 @@ test('resizeRect 8 向缩放与 isCustomDeviceBoard 固定预设禁缩校验', (
   assert.equal(deviceGeometry({ device: 'desktop' }, undefined, undefined, {}).isCustomSize, false);
 });
 
-test('boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组及 ⌘G 成组 / ⌘⇧G 解散拆分', () => {
+test('[业务] boardsCapturedBySectionRect 与 resolveGroupShortcutAction 覆盖框选纳组及 ⌘G 成组 / ⌘⇧G 解散拆分', () => {
   const boards = [
     { id: 'b-in', x: 100, y: 100, w: 200, h: 200 },
     { id: 'b-majority', x: 260, y: 100, w: 200, h: 200 },
@@ -330,7 +330,7 @@ test('collectSectionSnapPeers 收集同视图其他 Section 与自由画板并�
   assert.deepEqual(unsnapped, { position: { x: 662, y: 2 }, spacing: [] });
 });
 
-test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真相计算（✅3/✅4/✅5）', () => {
+test('[业务] 碰板相交捕获、已有分组阻塞区分与手绘最终框单一真相计算（✅3/✅4/✅5）', () => {
   // 1) 矩形相交：仅擦到 1px 边角或刚好边界接触即命中，不要求中心点或 >= 50% 面积
   assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 100, y: 50, w: 50, h: 50 }), true);
   assert.equal(rectsIntersect({ x: 0, y: 0, w: 100, h: 100 }, { x: 101, y: 50, w: 50, h: 50 }), false);
@@ -406,7 +406,7 @@ test('碰板相交捕获、已有分组阻塞区分与手绘最终框单一真�
   assert.equal(mixedWithUngrouped.reason, 'cross-scene');
 });
 
-test('resolveSectionDrawPointerPoint 防护 lostpointercapture 把终点拉回 (0, 0)', () => {
+test('[业务] resolveSectionDrawPointerPoint 防护 lostpointercapture 把终点拉回 (0, 0)', () => {
   const drag = { origin: { x: 100, y: 120 }, point: { x: 420, y: 360 } };
   // 正常 pointerup 使用事件坐标
   assert.deepEqual(
@@ -429,13 +429,13 @@ test('resolveSectionDrawPointerPoint 防护 lostpointercapture 把终点拉回 (
   );
 });
 
-test('rectsOverlapStrictly 仅严格面积重叠返回 true，贴边返回 false', () => {
+test('[业务] rectsOverlapStrictly 仅严格面积重叠返回 true，贴边返回 false', () => {
   assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 100, h: 100 }, { x: 100, y: 0, w: 100, h: 100 }), false);
   assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 100, h: 100 }, { x: 99, y: 50, w: 100, h: 100 }), true);
   assert.equal(rectsOverlapStrictly({ x: 0, y: 0, w: 0, h: 100 }, { x: 0, y: 0, w: 100, h: 100 }), false);
 });
 
-test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截与防嵌套防重叠', () => {
+test('[业务] resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截与防嵌套防重叠', () => {
   const model = createSceneModel(
     {
       groups: [
@@ -586,7 +586,7 @@ test('resolveGroupCreationPlan 统一执行总览归属继承、跨场景拦截�
   assert.equal(tinyTouchPlan.frame.x + tinyTouchPlan.frame.w, 350 + SECTION_PADDING);
 });
 
-test('createWorkspaceGroup 总览继承原场景、拦截跨场景与已有分组内画板', async () => {
+test('[业务] createWorkspaceGroup 总览继承原场景、拦截跨场景与已有分组内画板', async () => {
   const { createWorkspaceGroup } = await loadBundledModule('src/workspace/workspace-inspector.jsx', {
     shimReactDom: true,
     jsx: 'automatic',

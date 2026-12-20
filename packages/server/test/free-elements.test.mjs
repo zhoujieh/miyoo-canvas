@@ -63,7 +63,7 @@ async function fixture(t) {
   return { app, canvas, request };
 }
 
-test('POST /api/assets 写入项目 canvas/assets/ 并可通过 /assets/ 读取，拒绝非法请求', async t => {
+test('[业务] POST /api/assets 写入项目 canvas/assets/ 并可通过 /assets/ 读取，拒绝非法请求', async t => {
   const { app, canvas, request } = await fixture(t);
 
   const badOrigin = await request('/api/assets', {
@@ -104,7 +104,7 @@ test('POST /api/assets 写入项目 canvas/assets/ 并可通过 /assets/ 读取�
   assert.deepEqual(served.buffer, pngBytes);
 });
 
-test('PATCH /api/canvas 支持自由元素 addElement / updateElement / deleteElements / restoreElements 持久化', async t => {
+test('[持久化] PATCH /api/canvas 支持自由元素 addElement / updateElement / deleteElements / restoreElements 持久化', async t => {
   const { app, request } = await fixture(t);
   const initial = await request('/api/canvas');
   assert.equal(initial.status, 200);
@@ -172,7 +172,7 @@ test('PATCH /api/canvas 支持自由元素 addElement / updateElement / deleteEl
   assert.equal(restoreRes.body.data.elements[0].text, '修改后备注');
 });
 
-test('POST /api/assets 校验安全边界、JPEG/GIF/WebP 成功及大小/符号链接/SVG 拦截', async t => {
+test('[业务] POST /api/assets 校验安全边界、JPEG/GIF/WebP 成功及大小/符号链接/SVG 拦截', async t => {
   const { app, canvas, request } = await fixture(t);
 
   const missingOrigin = await request('/api/assets', {
@@ -228,7 +228,7 @@ test('POST /api/assets 校验安全边界、JPEG/GIF/WebP 成功及大小/符号
   assert.ok(symlinkRes.status >= 400 && symlinkRes.status < 500, 'assets 为符号链接时应拒绝写入');
 });
 
-test('PATCH 校验自由元素负例、updateElement text:null 拦截、layout w/h 及原子 deleteMixed', async t => {
+test('[业务] PATCH 校验自由元素负例、updateElement text:null 拦截、layout w/h 及原子 deleteMixed', async t => {
   const { app, request } = await fixture(t);
   const initial = await request('/api/canvas');
   let canvasEtag = initial.body.etags.canvas;
@@ -265,7 +265,7 @@ test('PATCH 校验自由元素负例、updateElement text:null 拦截、layout w
   assert.equal(afterFail.body.canvas.elements.length, 1, '失败不得删除元素');
 });
 
-test('POST /api/assets/cleanup 清理无引用孤儿图片，同时保护画布仍在引用或处于撤销栈中的图片', async t => {
+test('[撤销] POST /api/assets/cleanup 清理无引用孤儿图片，同时保护画布仍在引用或处于撤销栈中的图片', async t => {
   const { app, canvas, request } = await fixture(t);
 
   const up1 = await request('/api/assets', {

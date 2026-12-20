@@ -16,7 +16,7 @@ function bind(frames, nonce, boardId, extra = {}) {
   }, canvas);
 }
 
-test('不同文档可先预加载脚本或先到宿主确认，拒绝异源、重复和越权确认', async () => {
+test('[鉴权] 不同文档可先预加载脚本或先到宿主确认，拒绝异源、重复和越权确认', async () => {
   const frames = createFrameContexts();
   const { nonce: phone } = frames.issue(origin);
   const { nonce: tablet } = frames.issue(origin);
@@ -33,7 +33,7 @@ test('不同文档可先预加载脚本或先到宿主确认，拒绝异源、�
   assert.equal(bind(frames, phone, '迟到的回复'), 404);
 });
 
-test('超时、关闭、取消或超过容量只放行无身份脚本，回收后不复用旧票据', async () => {
+test('[业务] 超时、关闭、取消或超过容量只放行无身份脚本，回收后不复用旧票据', async () => {
   const frames = createFrameContexts({ timeout: 20, lifetime: 40, limit: 1 });
   const { nonce } = frames.issue(origin);
   assert.equal(frames.issue(origin), null);
@@ -57,7 +57,7 @@ test('超时、关闭、取消或超过容量只放行无身份脚本，回收�
   assert.equal(await last, null);
 });
 
-test('子页只可按自身代理来源放弃绑定，不能影响其他文档或覆盖已有确认', async () => {
+test('[代理] 子页只可按自身代理来源放弃绑定，不能影响其他文档或覆盖已有确认', async () => {
   const frames = createFrameContexts();
   const { nonce: unbound, release: cancel } = frames.issue(origin);
   const { nonce: bound, release: late } = frames.issue(origin);
@@ -72,7 +72,7 @@ test('子页只可按自身代理来源放弃绑定，不能影响其他文档�
   frames.close();
 });
 
-test('父桥转交的放行凭据仅能取消自己文档的等待，不绑定父画板或消费其他身份', async () => {
+test('[业务] 父桥转交的放行凭据仅能取消自己文档的等待，不绑定父画板或消费其他身份', async () => {
   const frames = createFrameContexts();
   const child = frames.issue(origin);
   const other = frames.issue(origin);
@@ -93,7 +93,7 @@ test('父桥转交的放行凭据仅能取消自己文档的等待，不绑定�
   frames.close();
 });
 
-test('子页放行早于预加载，或请求已取消时，不留下可重用的凭据', async () => {
+test('[业务] 子页放行早于预加载，或请求已取消时，不留下可重用的凭据', async () => {
   const frames = createFrameContexts({ limit: 1 });
   const early = frames.issue(origin);
   assert.equal(bind(frames, early.release, 'parent'), 204);

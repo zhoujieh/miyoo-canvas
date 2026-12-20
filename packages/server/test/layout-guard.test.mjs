@@ -47,7 +47,7 @@ async function setupProject(t, prefix = 'miyoo-layout-guard-') {
   return { tmp, project, descDir, profileDir, miyooHome, canvas, layout };
 }
 
-test('createLayoutGuard：区分自身/MCP 写入与外部直改、连续外部修改保留首次快照、还原后不二次误报', async t => {
+test('[持久化] createLayoutGuard：区分自身/MCP 写入与外部直改、连续外部修改保留首次快照、还原后不二次误报', async t => {
   const { descDir, profileDir, layout } = await setupProject(t);
   const layoutFile = path.join(descDir, 'layout.json');
   const events = [];
@@ -112,7 +112,7 @@ test('createLayoutGuard：区分自身/MCP 写入与外部直改、连续外部�
   assert.equal(guard.snapshot().active, false);
 });
 
-test('HTTP 路由：Origin 校验、多项目隔离、外部改回原值自动消警与一键还原闭环', async t => {
+test('[隔离] HTTP 路由：Origin 校验、多项目隔离、外部改回原值自动消警与一键还原闭环', async t => {
   const projA = await setupProject(t, 'miyoo-guard-projA-');
   const projB = await setupProject(t, 'miyoo-guard-projB-');
 
@@ -176,7 +176,7 @@ test('HTTP 路由：Origin 校验、多项目隔离、外部改回原值自动�
   assert.deepEqual((await readJson(layoutFileA)).nodes.b2, { x: 598, y: 92 });
 });
 
-test('diffLayoutBoardPositions 感知 Section 外部平移导致的组内全部画板位移', () => {
+test('[持久化] diffLayoutBoardPositions 感知 Section 外部平移导致的组内全部画板位移', () => {
   const canvas = {
     groups: [{ id: 'sec-a', title: 'A', kind: 'flow' }],
     pages: [],
@@ -194,7 +194,7 @@ test('diffLayoutBoardPositions 感知 Section 外部平移导致的组内全部�
   );
 });
 
-test('服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，外部篡改新画板坐标必检出并可一键还原', async t => {
+test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，外部篡改新画板坐标必检出并可一键还原', async t => {
   const proj = await setupProject(t, 'miyoo-guard-patch-canvas-');
   const app = await start({
     project: proj.project,
@@ -256,7 +256,7 @@ test('服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，外部
   assert.deepEqual((await readJson(layoutFile)).nodes.b4, { x: 1700, y: 92 });
 });
 
-test('外部写入 Schema 非法字段绝不污染有效回滚快照，且可安全回滚到最近一次合法快照', async t => {
+test('[持久化] 外部写入 Schema 非法字段绝不污染有效回滚快照，且可安全回滚到最近一次合法快照', async t => {
   const { descDir, profileDir, layout } = await setupProject(t, 'miyoo-guard-schema-');
   const layoutFile = path.join(descDir, 'layout.json');
   const guard = createLayoutGuard({ descDir, profileDir, graceMs: 0 });

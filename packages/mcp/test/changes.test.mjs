@@ -99,7 +99,7 @@ function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {})
   });
 }
 
-test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主唤醒驱动 MCP get/ack/report、冻结边界、返修新补评与过期回执保护、人工专属验证', { timeout: 20000 }, async t => {
+test('[隔离] 隔离端到端验收：项目隔离、未送出草稿拒读、假宿主唤醒驱动 MCP get/ack/report、冻结边界、返修新补评与过期回执保护、人工专属验证', { timeout: 20000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-changes-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -385,7 +385,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.equal(persistedDeliveries.deliveries[batch2Id].requestId, 'req-2');
 });
 
-test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话校验、Low-2 --profile 支持、unconfirmed->supersede->renotify 与重启恢复', { timeout: 25000 }, async t => {
+test('[隔离] 双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话校验、Low-2 --profile 支持、unconfirmed->supersede->renotify 与重启恢复', { timeout: 25000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-dual-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -596,7 +596,7 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   assert.equal(viewB.json.data.items.find(i => i.id === 'comment:cb-1').status, 'notified');
 });
 
-test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付剩余项，冻结历史与迟到回报隔离', async t => {
+test('[隔离] #28 已处理专项：已入单评论转 resolved，混合通知仅交付剩余项，冻结历史与迟到回报隔离', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-resolved-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const project = path.join(root, 'test-project');
@@ -694,7 +694,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
 });
 
 for (const retry of [false, true]) {
-  test('#28 发送边界：账本等待时处理评论，' + (retry ? '确定未发送的重试' : '首次通知') + '不得误发', { timeout: 20000 }, async t => {
+  test('[MCP] #28 发送边界：账本等待时处理评论，' + (retry ? '确定未发送的重试' : '首次通知') + '不得误发', { timeout: 20000 }, async t => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-send-boundary-')));
     t.after(() => rm(root, { recursive: true, force: true }));
     const project = path.join(root, 'test-project');
@@ -1009,7 +1009,7 @@ async function ownerFixture(t) {
 }
 
 for (const scenario of ['同端口失败后处理评论', '异端口启动后再次通知', '发送中第二进程尝试废止', '发送中提前接单后显式重开']) {
-  test('#28 双进程归属：' + scenario, { timeout: 20000 }, async t => {
+  test('[MCP] #28 双进程归属：' + scenario, { timeout: 20000 }, async t => {
     const fixture = await ownerFixture(t);
     const { project, projectId, profile, home, source, sessionId, agentId, readDoc } = fixture;
     const calls = [];
@@ -1175,7 +1175,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
 }
 
 for (const phase of ['preparing', 'sending']) {
-  test('#28 双进程归属：真实中断 ' + phase + ' 后由成功启动的实例恢复', { timeout: 20000 }, async t => {
+  test('[MCP] #28 双进程归属：真实中断 ' + phase + ' 后由成功启动的实例恢复', { timeout: 20000 }, async t => {
     const fixture = await ownerFixture(t);
     const owner = await startPeer(t, fixture, 0, phase);
     await owner.interrupt();
@@ -1208,7 +1208,7 @@ for (const phase of ['preparing', 'sending']) {
 
 // 暂停在重放账本的首次加锁前，另一进程通过真实 MCP 接单，宿主尚未收到任何重放调用。
 for (const outcome of ['acked', 'done', 'superseded']) {
-  test('#28 未确认重试提前接单：' + outcome, { timeout: 20000 }, async t => {
+  test('[MCP] #28 未确认重试提前接单：' + outcome, { timeout: 20000 }, async t => {
     const { project, projectId, profile, home, sessionId, agentId, readDoc } = await ownerFixture(t);
     const calls = [];
     const hostAdapter = {
@@ -1324,7 +1324,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
   });
 }
 
-test('#71 stdio MCP：未接单合并入队、接单后连发排队（now:false）、全量撤回拒读及完成后接力下一批', { timeout: 20000 }, async t => {
+test('[MCP] #71 stdio MCP：未接单合并入队、接单后连发排队（now:false）、全量撤回拒读及完成后接力下一批', { timeout: 20000 }, async t => {
   const fixture = await ownerFixture(t);
   const { project, projectId, profile, home, source, sessionId, agentId } = fixture;
   await writeFile(source, JSON.stringify({
@@ -1432,7 +1432,7 @@ test('#71 stdio MCP：未接单合并入队、接单后连发排队（now:false�
   assert.match(deniedGet, /BATCH_SUPERSEDED|废止/);
 });
 
-test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash 冲突返回最新 items 后重读接单', { timeout: 20000 }, async t => {
+test('[MCP] #71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash 冲突返回最新 items 后重读接单', { timeout: 20000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-71-m1-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -1544,7 +1544,7 @@ test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash �
   assert.deepEqual(ack2.items.map(i => i.id), ['comment:m2', 'comment:m3']);
 });
 
-test('#7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuidance，单元素条目不含该字段', { timeout: 20000 }, async t => {
+test('[MCP] #7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuidance，单元素条目不含该字段', { timeout: 20000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-shared-guidance-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -1671,7 +1671,7 @@ test('#7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuid
   assert.equal('sharedGuidance' in ackSingle, false);
 });
 
-test('#105 阶段2：MCP 工具不传 batchId/agentId 时按会话身份自动定位待处理批次', { timeout: 20000 }, async t => {
+test('[MCP] #105 阶段2：MCP 工具不传 batchId/agentId 时按会话身份自动定位待处理批次', { timeout: 20000 }, async t => {
   const { project, projectId, profile, home, sessionId, agentId } = await ownerFixture(t);
   const hostAdapter = {
     name: 'orca',

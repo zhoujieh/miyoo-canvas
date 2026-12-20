@@ -66,7 +66,7 @@ async function setupServer(t, canvas, layout = { schema: 'miyoo/0', nodes: {} })
   };
 }
 
-test('服务端 PATCH /api/canvas 支持分组增删改、解散、恢复与画板改归属', async t => {
+test('[业务] 服务端 PATCH /api/canvas 支持分组增删改、解散、恢复与画板改归属', async t => {
   const srv = await setupServer(t, {
     schema: 'miyoo/0',
     groups: [],
@@ -143,7 +143,7 @@ test('服务端 PATCH /api/canvas 支持分组增删改、解散、恢复与画�
   assert.equal(afterDissolve.scenes[1].parent, undefined);
 });
 
-test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢复且仍拒绝非法类型', async t => {
+test('[撤销] MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢复且仍拒绝非法类型', async t => {
   const srv = await setupServer(t, {
     schema: 'miyoo/0',
     groups: [{ id: 'sec-free', title: '自由分组', kind: 'free' }],
@@ -221,7 +221,7 @@ test('MCP 默认创建的 free 类型分组支持改类型、解散与撤销恢�
   assert.equal(bigRadius.status, 422);
 });
 
-test('场景下子 Section 支持 addGroup(parent/nav)、dissolveGroup 回退父场景与 deleteGroup 级联清理，且拒绝非法 parent', async t => {
+test('[业务] 场景下子 Section 支持 addGroup(parent/nav)、dissolveGroup 回退父场景与 deleteGroup 级联清理，且拒绝非法 parent', async t => {
   const srv = await setupServer(t, {
     schema: 'miyoo/0',
     groups: [{ id: 'scene-a', title: '主场景', kind: 'flow' }],

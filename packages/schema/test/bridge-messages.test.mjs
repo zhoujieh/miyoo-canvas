@@ -40,7 +40,7 @@ function collectJsFiles(dir) {
   return files;
 }
 
-test('bridge-messages 目录与 @miyoo/schema 导出一致且不可变', () => {
+test('[业务] bridge-messages 目录与 @miyoo/schema 导出一致且不可变', () => {
   assert.equal(BRIDGE_CHANNEL, 'miyoo-bridge/1');
   assert.equal(BRIDGE_MESSAGE_CATALOG.channel, BRIDGE_CHANNEL);
   assert.deepEqual(BRIDGE_MESSAGE_CATALOG.envelopeFields, BRIDGE_ENVELOPE_FIELDS);
@@ -77,7 +77,7 @@ test('bridge-messages 目录与 @miyoo/schema 导出一致且不可变', () => {
   assert.equal(isKnownBridgePageType('nonexistent'), false);
 });
 
-test('桥侧源码使用的收发消息类型与指令均在目录中登记', () => {
+test('[业务] 桥侧源码使用的收发消息类型与指令均在目录中登记', () => {
   const sources = readBridgeSources();
   assert.ok(sources.length > 0, '找不到桥源码');
   const combined = sources.join('\n');
@@ -149,7 +149,7 @@ test('桥侧源码使用的收发消息类型与指令均在目录中登记', ()
   }
 });
 
-test('frame-loader、board-snapshots 与画板侧引用的消息类型及指令均在目录中登记', () => {
+test('[业务] frame-loader、board-snapshots 与画板侧引用的消息类型及指令均在目录中登记', () => {
   const loaderText = readFileSync(path.join(repoRoot, 'packages/server/src/frame-loader.mjs'), 'utf8');
   assert.ok(loaderText.includes(`'${BRIDGE_CHANNEL}'`));
   for (const meta of Object.entries(BRIDGE_MESSAGE_CATALOG.pageMessages).filter(([, info]) => info.sender === 'loader')) {
@@ -200,7 +200,7 @@ test('frame-loader、board-snapshots 与画板侧引用的消息类型及指令�
   }
 });
 
-test('首层返回边界事件登记为页面桥发出的无字段消息', () => {
+test('[业务] 首层返回边界事件登记为页面桥发出的无字段消息', () => {
   assert.equal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY, 'back-boundary');
   assert.equal(isKnownBridgePageType('back-boundary'), true);
   assert.deepEqual(BRIDGE_MESSAGE_CATALOG.pageMessages[BRIDGE_PAGE_TYPES.BACK_BOUNDARY], {

@@ -26,7 +26,7 @@ function memoryStorage() {
   };
 }
 
-test('#101 agent-launch-model 偏好持久化、动态选中解析、思考深度中文映射与隐藏规则', () => {
+test('[持久化] #101 agent-launch-model 偏好持久化、动态选中解析、思考深度中文映射与隐藏规则', () => {
   const store = memoryStorage();
   assert.deepEqual(loadAgentLaunchPreference(store), { agentId: null, modelId: null, effort: null, byAgent: {} });
 

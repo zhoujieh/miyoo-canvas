@@ -92,7 +92,7 @@ function createHarness(initialCanvas, initialLayout = { schema: 'miyoo/0', nodes
   return { state, patchDocument };
 }
 
-test('addGroup（打组）支持撤销与重做，并保持画板世界坐标与相对坐标一致', async () => {
+test('[撤销] addGroup（打组）支持撤销与重做，并保持画板世界坐标与相对坐标一致', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -135,7 +135,7 @@ test('addGroup（打组）支持撤销与重做，并保持画板世界坐标与
   assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b1').parent, 'sec-1');
 });
 
-test('deleteGroup 连同组内画板、连线与布局节点一并删除，撤销后完整恢复', async () => {
+test('[撤销] deleteGroup 连同组内画板、连线与布局节点一并删除，撤销后完整恢复', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -173,7 +173,7 @@ test('deleteGroup 连同组内画板、连线与布局节点一并删除，撤�
   assert.deepEqual(harness.state.data.layout.nodes['sec-1'], { x: 0, y: 0, w: 600, h: 500 });
 });
 
-test('dissolveGroup 仅移除外框并保持画板原世界坐标，撤销后还原分组', async () => {
+test('[撤销] dissolveGroup 仅移除外框并保持画板原世界坐标，撤销后还原分组', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -203,7 +203,7 @@ test('dissolveGroup 仅移除外框并保持画板原世界坐标，撤销后还
   assert.equal(harness.state.data.canvas.scenes[0].parent, 'sec-1');
 });
 
-test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，updateGroup 修改标题支持撤销', async () => {
+test('[撤销] reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，updateGroup 修改标题支持撤销', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -246,7 +246,7 @@ test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，up
   assert.equal(planSectionRestore({ kind: 'updateGroup', id: 's1', before: { title: 'X' }, after: { title: 'Y' } }, harness.state.data, false).reason, 'stale');
 });
 
-test('updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重做', async () => {
+test('[撤销] updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重做', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -274,7 +274,7 @@ test('updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重�
   assert.equal(harness.state.data.canvas.groups[0].radius, 40);
 });
 
-test('自定义尺寸画板 8 向缩放通过 executePropertyCommit 原子持久化宽高与位置并支持一步撤销/重做', async () => {
+test('[撤销] 自定义尺寸画板 8 向缩放通过 executePropertyCommit 原子持久化宽高与位置并支持一步撤销/重做', async () => {
   let etagSeq = 1;
   const state = {
     data: {
@@ -424,7 +424,7 @@ test('解散分组或将画板拖出分组转为未分组时（即使存在位�
   assert.equal(harness.state.data.canvas.scenes.find(s => s.id === 'b-top').parent, 'sec-top');
 });
 
-test('场景内子 Section（非原点父场景）创建、解散回退父场景、拖出与撤销/重做均保持世界坐标不变', async () => {
+test('[撤销] 场景内子 Section（非原点父场景）创建、解散回退父场景、拖出与撤销/重做均保持世界坐标不变', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -536,7 +536,7 @@ test('createDeferredRefreshController 支持嵌套引用计数、单次合并刷
   assert.equal(flushCount, 3);
 });
 
-test('双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新，拦截中间态 SSE 不出现坐标撕裂', async () => {
+test('[撤销] 双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新，拦截中间态 SSE 不出现坐标撕裂', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -659,7 +659,7 @@ test('双步分组写盘与撤销重做通过 deferredRefresh 原子合并刷新
   assert.equal(flushCount, 4, '失败路径仍执行一次兜底刷新保持与磁盘一致');
 });
 
-test('写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/解散分组固化父场景与兄弟，⌘Z/⌘⇧Z 零位移闭环', async () => {
+test('[持久化] 写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/解散分组固化父场景与兄弟，⌘Z/⌘⇧Z 零位移闭环', async () => {
   // 1) 未落盘前置场景（6 块未落盘画板）+ 后置已落盘场景（覆盖 R1/R4/R5/R7）
   const harness = createHarness(
     {
@@ -787,7 +787,7 @@ test('写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/解散分组�
   assert.deepEqual({ x: topModelAfter.boards.get('u1').x, y: topModelAfter.boards.get('u1').y }, u1Before);
 });
 
-test('解散分组回到原归属（✅6 / R13）：挂在 page 下的画板成组后跨刷新解散回到原 page，坐标 0px 偏移且支持撤销重做', async () => {
+test('[撤销] 解散分组回到原归属（✅6 / R13）：挂在 page 下的画板成组后跨刷新解散回到原 page，坐标 0px 偏移且支持撤销重做', async () => {
   clearSessionOriginParents();
   const harness = createHarness(
     {
@@ -889,7 +889,7 @@ test('解散分组回到原归属（✅6 / R13）：挂在 page 下的画板成�
   assert.deepEqual(worldOf('p2'), p2Before);
 });
 
-test('两步写盘失败兜底（✅7）：layout 409 自动拉取最新 etag 重试，重试失败/断网回滚全部 4 条分组路径与撤销路径', async () => {
+test('[撤销] 两步写盘失败兜底（✅7）：layout 409 自动拉取最新 etag 重试，重试失败/断网回滚全部 4 条分组路径与撤销路径', async () => {
   const baseCanvas = {
     schema: 'miyoo/0',
     defaults: { device: { w: 200, h: 300 } },
@@ -1048,7 +1048,7 @@ test('两步写盘失败兜底（✅7）：layout 409 自动拉取最新 etag �
   }
 });
 
-test('P0-1 回归：页面下 auth / reset-password / user-session 画板成组写入对象数组 x-origin-parents，通过真实 validate 零错误', async () => {
+test('[鉴权] P0-1 回归：页面下 auth / reset-password / user-session 画板成组写入对象数组 x-origin-parents，通过真实 validate 零错误', async () => {
   clearSessionOriginParents();
   const harness = createHarness(
     {
@@ -1088,7 +1088,7 @@ test('P0-1 回归：页面下 auth / reset-password / user-session 画板成组�
   assert.deepEqual(errors, [], `不应触发 CREDENTIAL_IN_REPO 或任何校验错误: ${JSON.stringify(errors)}`);
 });
 
-test('P1-1 回归：场景内建/删/解散分组触达顶层容器时，同步固化其余未落盘顶层场景与未分组画板且 ⌘Z 完全还原', async () => {
+test('[持久化] P1-1 回归：场景内建/删/解散分组触达顶层容器时，同步固化其余未落盘顶层场景与未分组画板且 ⌘Z 完全还原', async () => {
   const harness = createHarness(
     {
       schema: 'miyoo/0',
@@ -1168,7 +1168,7 @@ test('P1-1 回归：场景内建/删/解散分组触达顶层容器时，同步�
   assert.deepEqual(snapshotWorld(), beforeDissolveWorld, '解散后所有画板 0px 位移');
 });
 
-test('P1-3 回归：reparentScenes 持久化维护 x-origin-parents（拖出再拖回不回窜、拖入刷新仍回原页面、解散撤销再解散仍回原页面、写盘失败完整回滚）', async () => {
+test('[撤销] P1-3 回归：reparentScenes 持久化维护 x-origin-parents（拖出再拖回不回窜、拖入刷新仍回原页面、解散撤销再解散仍回原页面、写盘失败完整回滚）', async () => {
   clearSessionOriginParents();
   const baseCanvas = {
     schema: 'miyoo/0',
@@ -1404,7 +1404,7 @@ test('P2-1 回归：afterNodes[id] 保留原有 w / h，避免紧接 ⌘Z 误判
   assert.equal(undoDissolve.ok, true, '解散后紧接 ⌘Z 不得误判 stale');
 });
 
-test('P2-2 回归：resolveLatestEtag 优先取 patchDocument.getLatestEtag(name)，避免 deferredRefresh 窗口内多余 409', async () => {
+test('[持久化] P2-2 回归：resolveLatestEtag 优先取 patchDocument.getLatestEtag(name)，避免 deferredRefresh 窗口内多余 409', async () => {
   const patchDocument = {
     getLatestEtag: name => (name === 'layout' ? 'l-fresh-ref' : null),
     fetchLatestEtag: async () => 'l-network-fetch',

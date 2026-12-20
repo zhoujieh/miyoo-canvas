@@ -111,7 +111,7 @@ async function spawnStubRuntimeServer({ miyooHome, releaseTag, port, version, pr
   return { proc, lockPath, token };
 }
 
-test('安装版检查与拉起仅更新自身端口与 MIYOO_HOME，绝不影响独立端口上的开发版服务与锁文件', { timeout: 25000 }, async t => {
+test('[隔离] 安装版检查与拉起仅更新自身端口与 MIYOO_HOME，绝不影响独立端口上的开发版服务与锁文件', { timeout: 25000 }, async t => {
   assert.equal(SERVER_PORT, 47631, '安装版插件默认端口必须保持 47631');
 
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-preview-isolation-'));
@@ -231,7 +231,7 @@ test('安装版检查与拉起仅更新自身端口与 MIYOO_HOME，绝不影响
   assert.equal(p3LockAfter.pid, p3Srv.proc.pid);
 });
 
-test('开发预览脚本默认值、临时端口 /api/status 与锁文件隔离，以及禁止指定 47631', { timeout: 20000 }, async t => {
+test('[隔离] 开发预览脚本默认值、临时端口 /api/status 与锁文件隔离，以及禁止指定 47631', { timeout: 20000 }, async t => {
   // 1) 校验默认配置（不实际占用 47632）。
   const defaults = resolvePreviewConfig({ argv: [], env: {}, homeDir: '/tmp/miyoo-user' });
   assert.equal(defaults.port, 47632);
@@ -329,7 +329,7 @@ async function waitForServerExit(origin, port, pid, miyooHome, timeoutMs = 8000)
   throw new Error(`等待服务退出超时: pid=${pid}, port=${port}`);
 }
 
-test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实项目后三种异常重启均回到原项目', { timeout: 30000 }, async t => {
+test('[隔离] Issue #40: 从未用过真实项目时打开自带示例，初始化真实项目后三种异常重启均回到原项目', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-restart-'));
   const miyooHome = path.join(tmp, 'home');
   const pluginRoot = path.join(tmp, 'plugin-root');
@@ -469,7 +469,7 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   assert.equal(await samePath(statusAfterLockLoss?.profileDir, expectedProfileA), true);
 });
 
-test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录 > 示例）及记录目录被删回退不报错', { timeout: 25000 }, async t => {
+test('[隔离] Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录 > 示例）及记录目录被删回退不报错', { timeout: 25000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-fallback-'));
   const miyooHome = path.join(tmp, 'home');
   const pluginRoot = path.join(tmp, 'plugin-root');
@@ -565,7 +565,7 @@ test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录
   assert.equal(fallbackRes.status.projectDir, await realpath(pluginExample));
 });
 
-test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目，非 47631 端口初始化不改写安装版记录', { timeout: 20000 }, async t => {
+test('[隔离] Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目，非 47631 端口初始化不改写安装版记录', { timeout: 20000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-port-guard-'));
   const miyooHome = path.join(tmp, 'home');
   const projInstalled = path.join(tmp, 'proj-installed');
@@ -637,7 +637,7 @@ test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目�
   ]);
 });
 
-test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实项目时恢复真实项目，无真实项目时兜底新版示例', { timeout: 30000 }, async t => {
+test('[隔离] Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实项目时恢复真实项目，无真实项目时兜底新版示例', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-upgrade-'));
   const miyooHomeReal = path.join(tmp, 'home-real');
   const miyooHomeFallback = path.join(tmp, 'home-fallback');

@@ -33,7 +33,7 @@ test('extractCssUrls 与 replaceCssUrls 正确处理引号、注释、多层渐�
   assert.ok(rewritten.includes('url("data:miyoo-tok")'));
 });
 
-test('isMiyooMutation 忽略覆盖层与 data-miyoo-* 属性，放行业务 DOM 变更', () => {
+test('[业务] isMiyooMutation 忽略覆盖层与 data-miyoo-* 属性，放行业务 DOM 变更', () => {
   const overlay = { nodeType: 1, id: '', hasAttribute: a => a === 'data-miyoo-overlay', closest: () => overlay };
   const childInOverlay = { nodeType: 1, id: '', hasAttribute: () => false, closest: () => overlay };
   const biz = { nodeType: 1, id: 'app', hasAttribute: () => false, closest: () => null };
@@ -49,7 +49,7 @@ test('isMiyooMutation 忽略覆盖层与 data-miyoo-* 属性，放行业务 DOM 
   assert.equal(isMiyooMutation({ type: 'characterData', target: bizText }), false);
 });
 
-test('shouldProxyExternalUrl 与 isSafeImageDataUrl 正确过滤同源、本地与危险协议', () => {
+test('[鉴权] shouldProxyExternalUrl 与 isSafeImageDataUrl 正确过滤同源、本地与危险协议', () => {
   const pageHref = 'http://web.demo.miyoo.localhost:47631/home';
   const pageOrigin = 'http://web.demo.miyoo.localhost:47631';
 
@@ -70,7 +70,7 @@ test('shouldProxyExternalUrl 与 isSafeImageDataUrl 正确过滤同源、本地�
   assert.equal(isSafeImageDataUrl(TRANSPARENT_PIXEL), true);
 });
 
-test('shouldProxyExternalUrl 对自定义基域同基域子域图片放行，同时仍拦截无关本地与内网域名', () => {
+test('[代理] shouldProxyExternalUrl 对自定义基域同基域子域图片放行，同时仍拦截无关本地与内网域名', () => {
   const publicCanvasOrigin = 'https://canvas.example.com';
   const publicPageOrigin = 'https://p--web--demo.canvas.example.com';
   const publicPageHref = publicPageOrigin + '/home';
@@ -104,7 +104,7 @@ test('shouldProxyExternalUrl 对自定义基域同基域子域图片放行，同
   );
 });
 
-test('markSnapshotDirty 节流上报并保留高优先级原因（route/auth/image），不含任何敏感载荷', () => {
+test('[业务] markSnapshotDirty 节流上报并保留高优先级原因（route/auth/image），不含任何敏感载荷', () => {
   const signals = [];
   const timers = [];
   const ctx = {

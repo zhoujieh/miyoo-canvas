@@ -63,7 +63,7 @@ function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {})
   });
 }
 
-test('#129 agent-sessions.json 双进程并发读写锁压测（模拟 47631 与 47632 同时写）且绝不触碰 profile.json', async t => {
+test('[业务] #129 agent-sessions.json 双进程并发读写锁压测（模拟 47631 与 47632 同时写）且绝不触碰 profile.json', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-sessions-lock-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -135,7 +135,7 @@ test('#129 agent-sessions.json 双进程并发读写锁压测（模拟 47631 与
   await assert.rejects(() => readFile(path.join(projectDir, 'canvas', AGENT_SESSIONS_FILENAME), 'utf8'));
 });
 
-test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、孤儿清理与 /api/agents 合并去重', async t => {
+test('[业务] #129 动态计算画板分组、多对一合法、非抢占自动绑定、孤儿清理与 /api/agents 合并去重', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-sessions-api-')));
   const prevHome = process.env.MIYOO_HOME;
   const miyooHome = path.join(root, 'miyoo-home');
@@ -325,7 +325,7 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
   assert.deepEqual(merged, []);
 });
 
-test('S7: autoBindSessionGroup 未真正绑定时不写入幽灵会话，且未绑定失效会话不污染第 5 级唯一启发式', async t => {
+test('[鉴权] S7: autoBindSessionGroup 未真正绑定时不写入幽灵会话，且未绑定失效会话不污染第 5 级唯一启发式', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-s7-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');
@@ -378,7 +378,7 @@ test('S7: autoBindSessionGroup 未真正绑定时不写入幽灵会话，且未�
   assert.equal(routing.agentId, expectedOrcaAgentId(sessLiveMcp));
 });
 
-test('N2: markLaunching 到期时自动定时清理并触发广播，避免界面停留在启动中', async t => {
+test('[业务] N2: markLaunching 到期时自动定时清理并触发广播，避免界面停留在启动中', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-n2-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');
@@ -415,7 +415,7 @@ test('N2: markLaunching 到期时自动定时清理并触发广播，避免界�
   assert.equal(broadcasts.at(-1).agents.length, 0, '到期广播后占位应已清除');
 });
 
-test('clearLaunching 与 refreshFromOrca 在 done/idle 且无在跑直发批次时立即清除 launching 占位', async t => {
+test('[业务] clearLaunching 与 refreshFromOrca 在 done/idle 且无在跑直发批次时立即清除 launching 占位', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-clear-launching-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');
@@ -476,7 +476,7 @@ test('clearLaunching 与 refreshFromOrca 在 done/idle 且无在跑直发批次�
   assert.equal(bridge.snapshot().agents.length, 0);
 });
 
-test('v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤儿会话', async t => {
+test('[业务] v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤儿会话', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-orphan-sessions-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectDir = path.join(root, 'repo');

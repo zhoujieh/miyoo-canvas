@@ -119,7 +119,7 @@ async function spawnReadyChild(cmd, args, children) {
   return proc;
 }
 
-test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪造 Host 且不做重定向', async t => {
+test('[持久化] 服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪造 Host 且不做重定向', async t => {
   const base = await mkdtemp(path.join(tmpdir(), 'miyoo-host-strict-'));
   const miyooHome = path.join(base, 'home');
   const project = path.join(base, 'project');
@@ -276,7 +276,7 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
   assert.equal(shutdownRes.status, 200);
 });
 
-test('控制端升级期兼容：先探 miyoo.localhost，失败后回退旧主机名识别并关闭旧服务（不放宽 P23c 校验）', { timeout: 20000 }, async t => {
+test('[持久化] 控制端升级期兼容：先探 miyoo.localhost，失败后回退旧主机名识别并关闭旧服务（不放宽 P23c 校验）', { timeout: 20000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-legacy-upgrade-'));
   const miyooHome = path.join(tmp, 'home');
   const project = path.join(tmp, 'project');
@@ -377,7 +377,7 @@ async function collectScanFiles(dir, skipDirs = new Set(['dist', 'node_modules']
   return files;
 }
 
-test('防回潮：packages/（含 plugin）与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
+test('[持久化] 防回潮：packages/（含 plugin）与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
   const legacyNeedle = 'canvas' + '.localhost';
   const targets = [
     ...(await collectScanFiles(path.join(repoRoot, 'packages'))),

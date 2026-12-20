@@ -53,7 +53,7 @@ function createFakeOrca(getPath) {
   };
 }
 
-test('Issue #43 短名规则：中文目录拒收与指定 slug、重名消歧、保留词后缀与 xn- 避让', async t => {
+test('[隔离] Issue #43 短名规则：中文目录拒收与指定 slug、重名消歧、保留词后缀与 xn- 避让', async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-slug-rules-'));
   const miyooHome = path.join(tmp, 'home');
   const prevHome = process.env.MIYOO_HOME;
@@ -125,7 +125,7 @@ test('Issue #43 短名规则：中文目录拒收与指定 slug、重名消歧�
   assert.equal(r5.slug, 'shop-2');
 });
 
-test('Issue #43 遗留 a/c：多进程并发写登记表不丢更新，且打包产物识别自带示例', { timeout: 15000 }, async t => {
+test('[持久化] Issue #43 遗留 a/c：多进程并发写登记表不丢更新，且打包产物识别自带示例', { timeout: 15000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-concurrent-reg-'));
   const miyooHome = path.join(tmp, 'home');
   t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -193,7 +193,7 @@ test('Issue #43 遗留 a/c：多进程并发写登记表不丢更新，且打包
   assert.equal((await readRecentProjects({ miyooHomeDir: miyooHome })).projects.length, 6);
 });
 
-test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、在场/预览/页面令牌防串、三种重启恢复', { timeout: 30000 }, async t => {
+test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、在场/预览/页面令牌防串、三种重启恢复', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-multiproj-'));
   const miyooHome = path.join(tmp, 'home');
   const projA = path.join(tmp, 'alpha-shop');
@@ -309,7 +309,7 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
   assert.equal((await fetch(`${origin}/beta-admin/api/canvas`)).status, 200);
 });
 
-test('B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
+test('[持久化] B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
@@ -350,7 +350,7 @@ test('B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零�
   }
 });
 
-test('B2: 同版本但不支持多项目的旧服务被替换；登记失败时不返回假成功', { timeout: 25000 }, async t => {
+test('[隔离] B2: 同版本但不支持多项目的旧服务被替换；登记失败时不返回假成功', { timeout: 25000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-b2-upgrade-'));
   const miyooHome = path.join(tmp, 'home');
   const projDir = path.join(tmp, 'beta-upgrade');
@@ -420,7 +420,7 @@ test('B2: 同版本但不支持多项目的旧服务被替换；登记失败时�
   );
 });
 
-test('S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#40 无 slug 旧条目补全', { timeout: 25000 }, async t => {
+test('[隔离] S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#40 无 slug 旧条目补全', { timeout: 25000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-s124-'));
   const miyooHome = path.join(tmp, 'home');
   const releaseDir = path.join(miyooHome, 'runtime', 'releases', 'test-rel');
@@ -499,7 +499,7 @@ test('S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#4
   assert.equal(redirectRes.headers.get('location'), '/schema-v0/?scene=home');
 });
 
-test('Issue #55: 无 slug 的旧 profile.json 调用 initProject 成功并补上 slug', async t => {
+test('[隔离] Issue #55: 无 slug 的旧 profile.json 调用 initProject 成功并补上 slug', async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-old-profile-slug-'));
   const miyooHome = path.join(tmp, 'home');
   const projDir = path.join(tmp, 'album-app');

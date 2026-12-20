@@ -83,7 +83,7 @@ async function stream(app, t) {
   };
 }
 
-test('Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t => {
+test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t => {
   const app = await start({ port: 0 });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); });
   const events = await stream(app, t);
@@ -122,7 +122,7 @@ test('Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t
   assert.deepEqual(await readFile(file), before);
 });
 
-test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂停留并清除、多 Agent 隔离与 30s announceWrite', t => {
+test('[隔离] Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂停留并清除、多 Agent 隔离与 30s announceWrite', t => {
   const updates = [];
   const hub = createPresenceHub(state => updates.push(state));
   t.after(() => hub.close());
@@ -237,7 +237,7 @@ test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂
   assert.equal(cssAnchorDerived.payload.selector, 'body > header > h1');
 });
 
-test('notifyChanges 立即写入光标 presence、不覆盖 acked 条目且 recallChangeItems 撤回同步清理', async t => {
+test('[业务] notifyChanges 立即写入光标 presence、不覆盖 acked 条目且 recallChangeItems 撤回同步清理', async t => {
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'miyoo-presence-notify-'));
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
   const projectDir = path.join(tmpRoot, 'project');
@@ -355,7 +355,7 @@ test('notifyChanges 立即写入光标 presence、不覆盖 acked 条目且 reca
   assert.equal(live.itemId, 'comment:note-1');
 });
 
-test('reconcileZombiePresence 清理 replied 与 delivery_failed 批次及 queued/thinking/editing 僵尸光效', t => {
+test('[业务] reconcileZombiePresence 清理 replied 与 delivery_failed 批次及 queued/thinking/editing 僵尸光效', t => {
   const hub = createPresenceHub();
   t.after(() => hub.close());
 

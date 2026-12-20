@@ -11,7 +11,7 @@ import {
   parseFlatServiceSubdomainLabel,
 } from '../src/board-subdomain.mjs';
 
-test('boardSubdomainLabel 生成合法且无碰撞的 b-- 前缀子域标签', () => {
+test('[代理] boardSubdomainLabel 生成合法且无碰撞的 b-- 前缀子域标签', () => {
   assert.equal(boardSubdomainLabel('home'), 'b--home');
   assert.equal(boardSubdomainLabel('cart-empty'), 'b--cart-empty');
   assert.equal(isBoardSubdomainLabel('b--home'), true);
@@ -31,7 +31,7 @@ test('boardSubdomainLabel 生成合法且无碰撞的 b-- 前缀子域标签', (
   assert.equal(isBoardSubdomainLabel(longLabel), true);
 });
 
-test('buildBoardProxyOrigin 仅对合法基础代理 origin 拼接画板子域', () => {
+test('[鉴权] buildBoardProxyOrigin 仅对合法基础代理 origin 拼接画板子域', () => {
   assert.equal(
     buildBoardProxyOrigin('http://shop-web.demo.miyoo.localhost:47631', 'home-vip'),
     'http://b--home-vip.shop-web.demo.miyoo.localhost:47631',
@@ -44,14 +44,14 @@ test('buildBoardProxyOrigin 仅对合法基础代理 origin 拼接画板子域',
   assert.equal(buildBoardProxyOrigin('not-a-url', 'home'), null);
 });
 
-test('boardNeedsIsolatedSubdomain 未配置身份和模拟方案时返回 false', () => {
+test('[代理] boardNeedsIsolatedSubdomain 未配置身份和模拟方案时返回 false', () => {
   assert.equal(boardNeedsIsolatedSubdomain({ id: 'home' }), false);
   assert.equal(boardNeedsIsolatedSubdomain({ id: 'home', data: { note: '仅备注', mode: 'mock' } }), false);
   assert.equal(boardNeedsIsolatedSubdomain({ id: 'home', data: { identity: 'vip' } }), true);
   assert.equal(boardNeedsIsolatedSubdomain({ id: 'home', data: { mock: 'empty-cart' } }), true);
 });
 
-test('单层扁平服务子域 p--<service>--<slug> 双向可逆且严格满足 63 字符边界与保留名隔离', () => {
+test('[隔离] 单层扁平服务子域 p--<service>--<slug> 双向可逆且严格满足 63 字符边界与保留名隔离', () => {
   const label = flatServiceSubdomainLabel('shop-web', 'demo-app');
   assert.equal(label, 'p--shop-web--demo-app');
   assert.deepEqual(parseFlatServiceSubdomainLabel(label), { serviceId: 'shop-web', slug: 'demo-app' });
@@ -78,7 +78,7 @@ test('单层扁平服务子域 p--<service>--<slug> 双向可逆且严格满足 
   assert.equal(parseFlatServiceSubdomainLabel('p--' + 'a'.repeat(31) + '--' + 'b'.repeat(30)), null);
 });
 
-test('单层扁平画板子域 b--<hash12> 确定映射，buildBoardProxyOrigin 自动保持单层通配符形态', () => {
+test('[代理] 单层扁平画板子域 b--<hash12> 确定映射，buildBoardProxyOrigin 自动保持单层通配符形态', () => {
   const flatA = flatBoardSubdomainLabel('shop-web', 'demo', 'home-vip');
   const flatA2 = flatBoardSubdomainLabel('shop-web', 'demo', 'home-vip');
   const flatB = flatBoardSubdomainLabel('shop-web', 'demo', 'home-guest');

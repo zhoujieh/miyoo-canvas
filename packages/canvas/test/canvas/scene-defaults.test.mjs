@@ -6,7 +6,7 @@ import { createSceneModel, resolveBoardDefaults, resolveBoardSceneGroup, resolve
 import { executePropertyCommit, executePropertyRestore, planPropertyRestore } from '../../src/canvas/property-history.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
-test('#156-1 优先级遵循 单板配置 > 当前场景默认 > 画布全局默认，跨场景互不影响', () => {
+test('[业务] #156-1 优先级遵循 单板配置 > 当前场景默认 > 画布全局默认，跨场景互不影响', () => {
   const canvas = {
     schema: 'miyoo/0',
     defaults: { device: 'iphone-14', orientation: 'portrait', theme: 'light' },
@@ -54,7 +54,7 @@ test('#156-1 优先级遵循 单板配置 > 当前场景默认 > 画布全局默
   assert.deepEqual(resolveBoardSize(canvas.scenes[3], canvas, {}), { w: otherScene.w, h: otherScene.h });
 });
 
-test('#156-1 仅当前场景默认支持原子提交与一步撤销/重做，不改动全局 canvas.defaults', async () => {
+test('[撤销] #156-1 仅当前场景默认支持原子提交与一步撤销/重做，不改动全局 canvas.defaults', async () => {
   const state = {
     canvas: {
       schema: 'miyoo/0',
@@ -143,7 +143,7 @@ test('#156-1 仅当前场景默认支持原子提交与一步撤销/重做，不
   assert.equal(state.canvas.scenes[0].device, undefined);
 });
 
-test('#156 仅保留当前场景默认单开关：跟随场景默认时已开启并禁用，偏离后可点击设为当前场景默认，无场景分组隐藏', async () => {
+test('[业务] #156 仅保留当前场景默认单开关：跟随场景默认时已开启并禁用，偏离后可点击设为当前场景默认，无场景分组隐藏', async () => {
   const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', {
     shimReactDom: true,
     jsx: 'automatic',

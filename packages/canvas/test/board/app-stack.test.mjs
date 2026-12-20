@@ -18,7 +18,7 @@ import {
   tabBarTotalHeight,
 } from '../../src/board/app-stack.mjs';
 
-test('normalizeTabBar 校验结构、重复 id、未知 icon 与路径', () => {
+test('[业务] normalizeTabBar 校验结构、重复 id、未知 icon 与路径', () => {
   assert.equal(normalizeTabBar(null), null);
   assert.equal(normalizeTabBar({ items: [{ id: 'a', label: 'A', icon: 'User' }] }), null);
 
@@ -49,7 +49,7 @@ test('normalizeTabBar 校验结构、重复 id、未知 icon 与路径', () => {
   assert.equal(dup.activeIndex, 0);
 });
 
-test('isValidTabPath 与 resolveTabUrl 同服务解析及主题参数保留', () => {
+test('[业务] isValidTabPath 与 resolveTabUrl 同服务解析及主题参数保留', () => {
   assert.equal(isValidTabPath('/home?a=1#top'), true);
   assert.equal(isValidTabPath('//evil.test/a'), false);
   assert.equal(isValidTabPath('https://a.com/home'), false);
@@ -68,7 +68,7 @@ test('isValidTabPath 与 resolveTabUrl 同服务解析及主题参数保留', ()
   assert.equal(resolveTabUrl(undefined, source), null);
 });
 
-test('页面栈压栈上限 8、挂载窗口 3、弹栈与 Tab 切换及卸载恢复', () => {
+test('[业务] 页面栈压栈上限 8、挂载窗口 3、弹栈与 Tab 切换及卸载恢复', () => {
   const source = { url: 'http://127.0.0.1:4100/home', bridgeOrigin: 'http://127.0.0.1:4100' };
   const board = { context: { host: 'app-ios', navigation: 'stack', tabBar: { items: [{ id: 'a', label: 'A', icon: 'LayoutGrid', path: '/home' }, { id: 'b', label: 'B', icon: 'User' }] } }, device: { kind: 'phone', isPc: false } };
   assert.equal(isAppHost('app-ios'), true);
@@ -118,7 +118,7 @@ test('页面栈压栈上限 8、挂载窗口 3、弹栈与 Tab 切换及卸载�
   assert.equal(switched.activeTabId, 'a');
 });
 
-test('App 容器适配器：服务声明 app 即启用页面栈与全屏容器接管', async () => {
+test('[业务] App 容器适配器：服务声明 app 即启用页面栈与全屏容器接管', async () => {
   const { isAdapterApp, isAdapterDriven } = await import('../../src/board/app-stack.mjs');
   const phone = { kind: 'phone', isPc: false };
   const container = { kind: 'app', fullscreenParam: 'navigatorType' };
@@ -135,7 +135,7 @@ test('App 容器适配器：服务声明 app 即启用页面栈与全屏容器�
   assert.equal(isAdapterDriven({ device: phone, context: {} }, { url: 'http://x/a' }), false);
 });
 
-test('压栈保留转场方式：默认从右侧移入，弹出页从底部移入，退出时沿用同一方式', () => {
+test('[业务] 压栈保留转场方式：默认从右侧移入，弹出页从底部移入，退出时沿用同一方式', () => {
   let state = createStackState('http://x/base', null, { stackActive: true });
   state = pushStackLayer(state, { url: 'http://x/a' });
   assert.equal(state.layers.at(-1).presentation, 'push');
@@ -147,7 +147,7 @@ test('压栈保留转场方式：默认从右侧移入，弹出页从底部移�
   assert.equal(state.layers.at(-1).presentation, 'push');
 });
 
-test('tabBarTotalHeight 叠加设备底部安全区高度', () => {
+test('[业务] tabBarTotalHeight 叠加设备底部安全区高度', () => {
   assert.equal(TAB_BAR_HEIGHT, 49);
   assert.equal(tabBarTotalHeight(null), 49);
   assert.equal(tabBarTotalHeight({ bottom: 0 }), 49);

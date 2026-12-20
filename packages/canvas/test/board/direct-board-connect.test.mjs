@@ -16,7 +16,7 @@ import {
   saveConnectProxyResume,
 } from '../../src/board/direct-board-connect.mjs';
 
-test('parseDirectLoopbackHttpUrl 仅允许显式端口且无凭据的 http 本机回环地址', () => {
+test('[代理] parseDirectLoopbackHttpUrl 仅允许显式端口且无凭据的 http 本机回环地址', () => {
   assert.equal(parseDirectLoopbackHttpUrl('http://127.0.0.1:3000/app?x=1#y')?.origin, 'http://127.0.0.1:3000');
   assert.equal(parseDirectLoopbackHttpUrl('http://localhost:8080')?.origin, 'http://localhost:8080');
   assert.equal(parseDirectLoopbackHttpUrl('http://[::1]:5173/path')?.origin, 'http://[::1]:5173');
@@ -40,7 +40,7 @@ test('parseDirectLoopbackHttpUrl 仅允许显式端口且无凭据的 http 本�
   }
 });
 
-test('classifyUnbridgedDirectBoard 与 directPromptToToast 区分回环接入、外部直连与已桥接画板', () => {
+test('[代理] classifyUnbridgedDirectBoard 与 directPromptToToast 区分回环接入、外部直连与已桥接画板', () => {
   const services = new Map([
     ['web', { id: 'web', origin: 'http://127.0.0.1:4100', proxy: true, proxyOrigin: 'http://web.demo.127.0.0.1.nip.io:47632' }],
     ['ext', { id: 'ext', origin: 'https://example.com', proxy: false }],
@@ -95,7 +95,7 @@ test('classifyUnbridgedDirectBoard 与 directPromptToToast 区分回环接入、
   assert.equal(buildDirectConnectPrompt(bridgedBoard, services), null);
 });
 
-test('saveConnectProxyResume 与 consumeConnectProxyResume 仅一次消费且限制有效期', () => {
+test('[代理] saveConnectProxyResume 与 consumeConnectProxyResume 仅一次消费且限制有效期', () => {
   const store = new Map();
   const mockStorage = {
     getItem: key => (store.has(key) ? store.get(key) : null),
@@ -111,7 +111,7 @@ test('saveConnectProxyResume 与 consumeConnectProxyResume 仅一次消费且限
   assert.equal(consumeConnectProxyResume(mockStorage, 'demo-slug', 20000), null);
 });
 
-test('connectBoardProxy 携带页面 CSRF 令牌请求服务端接口', async () => {
+test('[鉴权] connectBoardProxy 携带页面 CSRF 令牌请求服务端接口', async () => {
   const prevWindow = globalThis.window;
   globalThis.window = { location: { pathname: '/proj-a/' } };
   try {
@@ -140,7 +140,7 @@ test('connectBoardProxy 携带页面 CSRF 令牌请求服务端接口', async ()
   }
 });
 
-test('StatusBar 按需渲染回环接入提示条与外部不可编辑提示条且默认不留常驻说明', async () => {
+test('[代理] StatusBar 按需渲染回环接入提示条与外部不可编辑提示条且默认不留常驻说明', async () => {
   const { StatusBar } = await loadBundledModule('src/workspace/status-bar.jsx', {
     shimReactDom: true,
     jsx: 'automatic',

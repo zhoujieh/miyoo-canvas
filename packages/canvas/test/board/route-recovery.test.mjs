@@ -7,7 +7,7 @@ const source = { bridgeOrigin: origin, url: origin + '/home' };
 const state = route => ({ route, url: origin + route, scrollX: 0, scrollY: 340 });
 const app = { ...source, container: { kind: 'app' } };
 
-test('只接受页面桥当前同源、无凭据且 URL 完全一致的路由', () => {
+test('[鉴权] 只接受页面桥当前同源、无凭据且 URL 完全一致的路由', () => {
   const detail = '/detail?item=42#tab';
   assert.equal(trustedRoute(source, state(detail)), origin + detail);
   for (const path of ['//other.invalid/', '/%2Fother', '/\\other', '/%5cother', '/bad%ff', '/a/../b',
@@ -21,7 +21,7 @@ test('只接受页面桥当前同源、无凭据且 URL 完全一致的路由', 
   assert.equal(trustedRoute({ ...source, bridgeOrigin: null }, state(detail)), null);
 });
 
-test('入口、同层详情、返回与栈层更换分别处理，失效地址清除旧恢复记录', () => {
+test('[业务] 入口、同层详情、返回与栈层更换分别处理，失效地址清除旧恢复记录', () => {
   const entry = state('/home?client_type=ios');
   const first = rememberPage(app, source.url, entry);
   assert.equal(resumePage(first, source.url), null);
@@ -34,7 +34,7 @@ test('入口、同层详情、返回与栈层更换分别处理，失效地址�
   assert.equal(matchesSnapshot(source, source.url, invalid), false);
 });
 
-test('入口快照不用于详情、其他层或没有相同设备上下文的 App', () => {
+test('[业务] 入口快照不用于详情、其他层或没有相同设备上下文的 App', () => {
   assert.equal(matchesSnapshot(source, source.url), true);
   assert.equal(matchesSnapshot(source, source.url, { entry: source.url, href: source.url }), true);
   assert.equal(matchesSnapshot(source, source.url, { entry: source.url, href: source.url + '#detail' }), false);
@@ -45,7 +45,7 @@ test('入口快照不用于详情、其他层或没有相同设备上下文的 A
   assert.equal(matchesSnapshot(app, source.url, rememberPage(app, source.url, state('/home?item=42'), first)), false);
 });
 
-test('按真实栈层恢复同址多层坐标，显式刷新、复用原帧与新滚动不回写旧值', () => {
+test('[业务] 按真实栈层恢复同址多层坐标，显式刷新、复用原帧与新滚动不回写旧值', () => {
   const recovery = createLayerRecovery();
   const calls = [];
   const layers = ['root', 'middle', 'top'].map(id => ({ id, url: source.url }));

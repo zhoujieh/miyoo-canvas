@@ -12,7 +12,7 @@ import {
 } from '../../src/canvas/canvas-guides.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 
-test('画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', () => {
+test('[业务] 画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', () => {
   const origin = { x: 10, y: -9 }, delta = { x: 2.4, y: 3.2 };
   assert.deepEqual(boardDragPosition(origin, delta, 0.5, true), { x: 16, y: -4 });
   const raw = boardDragPosition(origin, delta, 0.5, false);
@@ -20,13 +20,13 @@ test('画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', 
   assert.deepEqual(boardDragPosition(origin, { x: 0, y: 0 }, 0.5, true), origin);
 });
 
-test('同排画板对齐时生成世界坐标参考线', () => {
+test('[业务] 同排画板对齐时生成世界坐标参考线', () => {
   const board = { x: 20, y: 80, w: 320, h: 400 };
   assert.deepEqual(boardAlignment(board, [{ ...board, x: 500 }], 1),
     [{ id: 'alignment-y', axis: 'y', value: 36, from: 20, to: 820 }]);
 });
 
-test('嵌套画板保存相对容器坐标，未分组画板直接使用稳定世界坐标且不受其他分组变动影响', () => {
+test('[业务] 嵌套画板保存相对容器坐标，未分组画板直接使用稳定世界坐标且不受其他分组变动影响', () => {
   const canvas = {
     defaults: { device: { w: 320, h: 400 } }, groups: [{ id: 'flow-test', kind: 'flow' }],
     pages: [{ id: 'page-test', parent: 'flow-test' }],
@@ -45,7 +45,7 @@ test('嵌套画板保存相对容器坐标，未分组画板直接使用稳定�
   }
 });
 
-test('回弹包含 44px 标题带，外扩 48px 后接壤有效，多障碍时取最近交点', () => {
+test('[业务] 回弹包含 44px 标题带，外扩 48px 后接壤有效，多障碍时取最近交点', () => {
   const board = { x: 0, y: 0, w: 100, h: 100 };
   assert.deepEqual(nearestBoardPosition({ x: 0, y: 143 }, board, [board], false), { x: 0, y: 192 });
   assert.deepEqual(nearestBoardPosition({ x: 100, y: 0 }, board, [board], false), { x: 148, y: 0 });
@@ -54,7 +54,7 @@ test('回弹包含 44px 标题带，外扩 48px 后接壤有效，多障碍时�
   assert.deepEqual(nearestBoardPosition({ x: 0, y: 0 }, board, obstacles, true), { x: 60, y: 56 });
 });
 
-test('移动历史支持多步撤销、重做及新分支，保留自动布局的空位置', () => {
+test('[撤销] 移动历史支持多步撤销、重做及新分支，保留自动布局的空位置', () => {
   const empty = { past: [], future: [] };
   const a = { id: 'board-1', before: null, after: { x: 20, y: 60 }, order: 1 };
   const b = { ...a, id: 'board-2', order: 2 };
@@ -97,7 +97,7 @@ test('自由拖动支持对齐边与标准间距（48/160/120）轻量磁吸及 
   assert.deepEqual(boardSpacing({ ...board, x: 550, y: 100 }, [peer]).map(item => item.label), ['160']);
 });
 
-test('#45: 画板拖动落位与持久化彻底解耦自动弹开与清距回退', async () => {
+test('[持久化] #45: 画板拖动落位与持久化彻底解耦自动弹开与清距回退', async () => {
   const [canvasSrc, dataSrc] = await Promise.all([
     readFile(new URL('../../src/canvas/canvas.jsx', import.meta.url), 'utf8'),
     readFile(new URL('../../src/canvas/canvas-data.jsx', import.meta.url), 'utf8'),

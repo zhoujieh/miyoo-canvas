@@ -39,7 +39,7 @@ function httpCall(port, { method = 'GET', path: reqPath = '/', headers = {}, bod
   });
 }
 
-test('cloud-config 校验远程上游 SSRF 护栏与 writePolicy 策略', async () => {
+test('[鉴权] cloud-config 校验远程上游 SSRF 护栏与 writePolicy 策略', async () => {
   // 私有/回环/元数据/内网域名默认一律拒绝
   for (const blocked of [
     'http://127.0.0.1:3000',
@@ -118,7 +118,7 @@ test('cloud-config 校验远程上游 SSRF 护栏与 writePolicy 策略', async 
   assert.equal(allowsUpstreamWrite({ writePolicy: undefined }, '/api/orders'), true);
 });
 
-test('远程上游写拦截置于 mock-engine 纯内存短路之后，不误杀 replace / 非 delay fault 表单 Mock', async t => {
+test('[鉴权] 远程上游写拦截置于 mock-engine 纯内存短路之后，不误杀 replace / 非 delay fault 表单 Mock', async t => {
   const upstreamHits = [];
   const upstream = http.createServer((req, res) => {
     upstreamHits.push({ method: req.method, url: req.url });
@@ -250,7 +250,7 @@ test('远程上游写拦截置于 mock-engine 纯内存短路之后，不误杀 
   assert.equal(crossSiteDenied.status, 403);
 });
 
-test('云端静态上游托管支持 SPA fallback、桥注入、Mock 组合、路径穿越与符号链接越界拦截', async t => {
+test('[鉴权] 云端静态上游托管支持 SPA fallback、桥注入、Mock 组合、路径穿越与符号链接越界拦截', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-static-up-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -362,7 +362,7 @@ test('云端静态上游托管支持 SPA fallback、桥注入、Mock 组合、�
   assert.doesNotMatch(symlinkRes.body, /TOP-SECRET/);
 });
 
-test('public-review-guard Default-Deny 白名单与能力门控契约严格一致', () => {
+test('[鉴权] public-review-guard Default-Deny 白名单与能力门控契约严格一致', () => {
   // 根路径白名单
   assert.equal(checkPublicRootRoute('GET', '/ui/workspace.js').allowed, true);
   assert.equal(checkPublicRootRoute('GET', '/demo/').allowed, true);

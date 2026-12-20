@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSnapshotCache } from '../../src/board/snapshot-cache.mjs';
 
-test('超过 96 条上限淘汰时不撤销仍在显示的 URL，释放后再回收', () => {
+test('[撤销] 超过 96 条上限淘汰时不撤销仍在显示的 URL，释放后再回收', () => {
   const revoked = [];
   const cache = createSnapshotCache({ limit: 3, revoke: url => revoked.push(url) });
   cache.set('k1', 'blob:1');
@@ -25,7 +25,7 @@ test('超过 96 条上限淘汰时不撤销仍在显示的 URL，释放后再回
   assert.deepEqual(revoked, ['blob:2', 'blob:1']);
 });
 
-test('所有缓存项均在显示时不会误撤旧图，释放后自动裁剪回上限', () => {
+test('[业务] 所有缓存项均在显示时不会误撤旧图，释放后自动裁剪回上限', () => {
   const revoked = [];
   const cache = createSnapshotCache({ limit: 2, revoke: url => revoked.push(url) });
   cache.set('a', 'blob:a');

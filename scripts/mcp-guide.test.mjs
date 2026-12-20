@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { readContract, renderGuide } from './mcp-guide.mjs';
 
-test('源码和打包服务的 tools/list 与 miyoo_guide 同源，拒绝过期说明', () => {
+test('[MCP] 源码和打包服务的 tools/list 与 miyoo_guide 同源，拒绝过期说明', () => {
   const source = readContract(new URL('../packages/mcp/src/server.mjs', import.meta.url));
   const dist = readContract(new URL('../packages/mcp/dist/mcp-stdio.mjs', import.meta.url));
   assert.deepEqual(dist, source);

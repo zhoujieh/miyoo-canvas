@@ -8,7 +8,7 @@ import {
   withPageTokenHeaders,
 } from '../../src/canvas/project-path.mjs';
 
-test('project-path 按根路径与 /<slug>/ 解析前缀与接口地址', () => {
+test('[业务] project-path 按根路径与 /<slug>/ 解析前缀与接口地址', () => {
   assert.equal(projectSlugFromLocation('/'), null);
   assert.equal(projectSlugFromLocation('/shop265/'), 'shop265');
   assert.equal(projectSlugFromLocation('/shop265'), 'shop265');
@@ -22,7 +22,7 @@ test('project-path 按根路径与 /<slug>/ 解析前缀与接口地址', () => 
   assert.equal(projectUrl('/api/projects', '/'), '/api/projects');
 });
 
-test('readPageToken 与 withPageTokenHeaders 从 meta 标签提取并注入 X-Miyoo-Page-Token', () => {
+test('[鉴权] readPageToken 与 withPageTokenHeaders 从 meta 标签提取并注入 X-Miyoo-Page-Token', () => {
   const docWithToken = {
     querySelector: selector => (selector === 'meta[name="miyoo-page-token"]'
       ? { getAttribute: name => (name === 'content' ? 'abc123token' : null) }

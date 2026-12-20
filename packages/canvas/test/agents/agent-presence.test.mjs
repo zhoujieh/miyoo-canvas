@@ -43,7 +43,7 @@ const {
 
 const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
 
-test('Presence 快照解析与场景内的画板/世界坐标换算', () => {
+test('[业务] Presence 快照解析与场景内的画板/世界坐标换算', () => {
   const scene = { id: 'page-flow' };
   const board = { id: 'page-one', x: 100, y: -200, w: 300, h: 600 };
   const agent = { agentId: 'alpha', boardId: board.id };
@@ -57,7 +57,7 @@ test('Presence 快照解析与场景内的画板/世界坐标换算', () => {
   assert.equal(cursorWorldPoint({ x: 15 }, scene), undefined);
 });
 
-test('画板工作态支持多个 Agent、构建占位和完成态', () => {
+test('[业务] 画板工作态支持多个 Agent、构建占位和完成态', () => {
   const board = { id: 'page-one', 'x-agent-status': 'building' };
   const agent = { boardId: board.id, name: 'Codex', action: 'editing', color: '#123456' };
   assert.deepEqual(boardWork(board, []), { text: '构建中' });
@@ -72,7 +72,7 @@ test('画板工作态支持多个 Agent、构建占位和完成态', () => {
   assert.equal(boardWork({ ...board, 'x-agent-status': 'ready' }, [{ ...agent, action: 'idle' }]), undefined);
 });
 
-test('自定义协作者色只接受项目色板，身份回退稳定', () => {
+test('[业务] 自定义协作者色只接受项目色板，身份回退稳定', () => {
   const agent = { agentId: 'alpha', color: '#9533EC' };
   assert.equal(agentPalette.length, 6);
   assert.ok(agentPalette.includes(agentDisplayColor(agent)));
@@ -80,7 +80,7 @@ test('自定义协作者色只接受项目色板，身份回退稳定', () => {
   assert.equal(agentDisplayColor({ ...agent, color: agentPalette[4].toLowerCase() }), agentPalette[4]);
 });
 
-test('同色偏好会让位，心跳与新增成员不会改动已分配的颜色', () => {
+test('[业务] 同色偏好会让位，心跳与新增成员不会改动已分配的颜色', () => {
   const a = { agentId: 'a', color: agentPalette[2] };
   const b = { agentId: 'b', color: agentPalette[2] };
   const previous = assignAgentColors([a, b], []);
@@ -300,7 +300,7 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });
 
-test('Issue #132: PulsingBorder 严格对齐官方默认参数、透明底与无 WebGL 优雅降级', () => {
+test('[业务] Issue #132: PulsingBorder 严格对齐官方默认参数、透明底与无 WebGL 优雅降级', () => {
   assert.deepEqual(DEFAULT_AURORA_COLORS, ['#0dc1fd', '#d915ef', '#ff3f2ecc']);
   assert.deepEqual(DEFAULT_RAINBOW_STOPS, DEFAULT_AURORA_COLORS);
   assert.equal(supportsWebGL2(), false);
@@ -348,7 +348,7 @@ test('Issue #132: PulsingBorder 严格对齐官方默认参数、透明底与无
   assert.equal(squareBoardPreset.roundness, 0);
 });
 
-test('Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
+test('[业务] Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
   const boardReady = { id: 'board-a', 'x-agent-status': 'ready' };
   const boardBuilding = { id: 'board-a', 'x-agent-status': 'building' };
   const c1 = { agentId: 'orca-c1', name: 'Claude', boardId: 'board-a', action: 'editing', selector: '.btn-pay' };
@@ -380,7 +380,7 @@ test('Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
   );
 });
 
-test('v0.5.0 协作光标三级目标区域、orca-direct 推导、倾角计算与防轮询打断', () => {
+test('[业务] v0.5.0 协作光标三级目标区域、orca-direct 推导、倾角计算与防轮询打断', () => {
   const board = { id: 'board-a', x: 100, y: 200, w: 400, h: 600 };
   const scene = { id: 'scene-1', boards: [board] };
 

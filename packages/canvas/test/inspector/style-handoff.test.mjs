@@ -13,7 +13,7 @@ const target = { selector: '[data-testid="buy|now"]', tag: 'button', text: '提�
 const change = { prop: 'fontSize', before: '14px', after: '20px', value: '20px' };
 const note = '强调 [主操作] | 右侧\n保留 `原布局`';
 
-test('按页面合并元素与属性，保留备注，移除空元素和页面', () => {
+test('[业务] 按页面合并元素与属性，保留备注，移除空元素和页面', () => {
   const first = replaceDraft(new Map(), page, target, [change], note);
   const second = replaceDraft(first, page, target, [
     change, { ...change, after: '22px', value: '22px' },
@@ -30,7 +30,7 @@ test('按页面合并元素与属性，保留备注，移除空元素和页面',
   assert.equal(elementDraft(first, page.sceneId, target.selector).changes[0].after, '20px');
 });
 
-test('撤销、重做与分岔历史产生准确的桥接补丁', () => {
+test('[撤销] 撤销、重做与分岔历史产生准确的桥接补丁', () => {
   const edited = elementDraft(replaceDraft(new Map(), page, target, [change]), page.sceneId, target.selector);
   const action = { before: undefined, after: edited };
   const recorded = recordHistory({ undo: [], redo: [] }, action);
@@ -44,7 +44,7 @@ test('撤销、重做与分岔历史产生准确的桥接补丁', () => {
   assert.deepEqual(recordHistory(undone.history, { after: 'new' }).redo, []);
 });
 
-test('Markdown 转义特殊字符并带源码位置，JSON 使用两空格缩进与稳定结构', () => {
+test('[业务] Markdown 转义特殊字符并带源码位置，JSON 使用两空格缩进与稳定结构', () => {
   const generatedAt = '2026-12-09T10:00:00.000Z';
   const handoff = buildHandoff(replaceDraft(new Map(), page, target, [change], note), generatedAt);
   const markdown = formatHandoffMarkdown(handoff);
@@ -63,7 +63,7 @@ test('Markdown 转义特殊字符并带源码位置，JSON 使用两空格缩进
   assert.equal(Object.hasOwn(parsed.pages[0].elements[0].changes[0], 'value'), false);
 });
 
-test('六组模型覆盖 20 项属性并保留兼容草稿', () => {
+test('[业务] 六组模型覆盖 20 项属性并保留兼容草稿', () => {
   const keys = styleGroups.flatMap(([, props]) => Object.keys(props));
   assert.deepEqual(styleGroups.map(([name]) => name), ['位置', '布局', '外观', '排版', '填充', '描边']);
   assert.deepEqual(keys, [
@@ -76,7 +76,7 @@ test('六组模型覆盖 20 项属性并保留兼容草稿', () => {
   assert.equal(handoff.summary.properties, 22);
 });
 
-test('连续交互只记一次撤销，重做回到最后值', () => {
+test('[撤销] 连续交互只记一次撤销，重做回到最后值', () => {
   const after = size => ({ changes: [{ ...change, after: size, value: size }] });
   let history = { undo: [], redo: [] };
   let before;
@@ -95,7 +95,7 @@ test('连续交互只记一次撤销，重做回到最后值', () => {
   assert.equal(history.undo.length, 0);
 });
 
-test('同值 Token 绑定仍保留引用和解析值并写入 Markdown 与 JSON', () => {
+test('[业务] 同值 Token 绑定仍保留引用和解析值并写入 Markdown 与 JSON', () => {
   const token = { reference: 'var(--brand-primary)', value: '#123456' };
   const binding = { prop: 'color', before: 'rgb(18, 52, 86)', after: 'rgb(18, 52, 86)', value: token.reference, token };
   const drafts = replaceDraft(new Map(), page, target, [binding]);
@@ -107,7 +107,7 @@ test('同值 Token 绑定仍保留引用和解析值并写入 Markdown 与 JSON'
   assert.ok(formatHandoffMarkdown(handoff).includes('123456'));
 });
 
-test('同板两路由复用选择器和属性，正反序编辑、合并和删除互不影响', () => {
+test('[业务] 同板两路由复用选择器和属性，正反序编辑、合并和删除互不影响', () => {
   const detail = { ...page, route: page.route + '#detail' };
   const edits = [[page, '24px'], [detail, '22px']];
   for (const order of [edits, [...edits].reverse()]) {
@@ -149,7 +149,7 @@ test('同板两路由复用选择器和属性，正反序编辑、合并和删�
   }
 });
 
-test('moveHistory 撤销/重做记录时间戳，便于与画板移动和属性历史按顺序仲裁', () => {
+test('[撤销] moveHistory 撤销/重做记录时间戳，便于与画板移动和属性历史按顺序仲裁', () => {
   const initial = { undo: [{ page, target, before: undefined, after: undefined, order: 100 }], redo: [] };
   const undone = moveHistory(initial, false, 200);
   assert.equal(undone.history.undo.length, 0);

@@ -57,7 +57,7 @@ test('canHandleCanvasPaste 仅焦点在画布且无输入框/弹窗时允许粘�
   assert.equal(canHandleCanvasPaste({ target: commentPopoverTarget, defaultPrevented: false }, { active: true }), false);
 });
 
-test('resolvePasteWorldPoint 优先落在画布内鼠标位置，否则落在视图中心', () => {
+test('[业务] resolvePasteWorldPoint 优先落在画布内鼠标位置，否则落在视图中心', () => {
   const viewportRect = { left: 100, top: 50, width: 800, height: 600, right: 900, bottom: 650 };
   const camera = { x: 200, y: 100, s: 2 };
 
@@ -71,7 +71,7 @@ test('resolvePasteWorldPoint 优先落在画布内鼠标位置，否则落在视
   assert.deepEqual(atCenterOutside, { x: 400, y: 250 });
 });
 
-test('resizeFreeElement 支持等比缩放图片与自由缩放文本，并限制最小尺寸', () => {
+test('[业务] resizeFreeElement 支持等比缩放图片与自由缩放文本，并限制最小尺寸', () => {
   const imgOrigin = { x: 100, y: 100, w: 200, h: 100 };
   const resizedImg = resizeFreeElement(imgOrigin, 'se', { x: 100, y: 20 }, 1, { lockAspect: true });
   assert.deepEqual(resizedImg, { x: 100, y: 100, w: 300, h: 150 });
@@ -104,7 +104,7 @@ test('resizeFreeElement 支持等比缩放图片与自由缩放文本，并限�
   assert.ok(textSize.w >= 80 && textSize.h >= 32);
 });
 
-test('elementsInMarquee 命中相交自由元素', () => {
+test('[业务] elementsInMarquee 命中相交自由元素', () => {
   const elements = [
     { id: 'el-1', x: 10, y: 10, w: 50, h: 30 },
     { id: 'el-2', x: 200, y: 200, w: 80, h: 40 },
@@ -112,7 +112,7 @@ test('elementsInMarquee 命中相交自由元素', () => {
   assert.deepEqual(elementsInMarquee(elements, { left: 0, top: 0, right: 40, bottom: 40 }), ['el-1']);
 });
 
-test('createSceneModel 自由元素不触发未分组也不影响画板自动排版', () => {
+test('[业务] createSceneModel 自由元素不触发未分组也不影响画板自动排版', () => {
   const baseCanvas = {
     schema: 'miyoo/0',
     groups: [{ id: 'g-main', title: '主流程', kind: 'flow' }],
@@ -144,7 +144,7 @@ test('createSceneModel 自由元素不触发未分组也不影响画板自动排
   assert.equal(m2.scene(overviewId).elements.length, 2);
 });
 
-test('planPropertyRestore 支持自由元素 addElement / updateElement / deleteElements 撤销重做', () => {
+test('[撤销] planPropertyRestore 支持自由元素 addElement / updateElement / deleteElements 撤销重做', () => {
   const el = { id: 'txt-1', kind: 'text', text: 'hello' };
   const addEntry = {
     kind: 'addElement',
@@ -185,7 +185,7 @@ test('planPropertyRestore 支持自由元素 addElement / updateElement / delete
   assert.equal(undoDel.canvasBody.op, 'restoreElements');
 });
 
-test('快捷键 T 切换文本模式，Delete/Backspace 支持删除单个选中的自由元素', () => {
+test('[业务] 快捷键 T 切换文本模式，Delete/Backspace 支持删除单个选中的自由元素', () => {
   let mode = 'preview';
   let prevented = false;
   const handledT = dispatchReviewKeydown({
@@ -234,7 +234,7 @@ test('快捷键 T 切换文本模式，Delete/Backspace 支持删除单个选中
   assert.equal(deleted, true);
 });
 
-test('B1: 第二个分组的自由元素与总览共享世界坐标，全局元素在各分组位置一致，且支持撤销重做', () => {
+test('[撤销] B1: 第二个分组的自由元素与总览共享世界坐标，全局元素在各分组位置一致，且支持撤销重做', () => {
   const canvas = {
     schema: 'miyoo/0',
     groups: [
@@ -286,7 +286,7 @@ test('B1: 第二个分组的自由元素与总览共享世界坐标，全局元�
   assert.deepEqual(redo.layoutNodes, { 'el-gb': { x: 100, y: 100, w: 120, h: 40 } });
 });
 
-test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让不移动自由元素', () => {
+test('[撤销] S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让不移动自由元素', () => {
   const clamped = clampFreeText('a'.repeat(20050));
   assert.equal(clamped.truncated, true);
   assert.equal(clamped.text.length, 20000);
@@ -347,7 +347,7 @@ test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让
   assert.equal(avoidance.movedIds.includes('el-free'), false);
 });
 
-test('文本元素高度自适应纯计算，手柄调整最大宽度（渲染宽度随内容）并同步还原 h 撤销重做', async () => {
+test('[撤销] 文本元素高度自适应纯计算，手柄调整最大宽度（渲染宽度随内容）并同步还原 h 撤销重做', async () => {
   assert.equal(computeAutoTextHeight(0), MIN_FREE_TEXT_HEIGHT);
   assert.equal(computeAutoTextHeight(Number.NaN), MIN_FREE_TEXT_HEIGHT);
   assert.equal(computeAutoTextHeight(84.2), 85);
@@ -459,7 +459,7 @@ test('文本单行高度按字号×行高+上下内边距计算，随字号重�
   assert.equal(computeAutoTextHeight(31.2, { minH: oneLineTextHeight(16) }), 32);
 });
 
-test('内容行数变化时高度同步：两行测量值撑高，删回一行缩回最小一行', () => {
+test('[业务] 内容行数变化时高度同步：两行测量值撑高，删回一行缩回最小一行', () => {
   const lineH = Math.ceil(16 * 1.45);
   const minH = oneLineTextHeight(16);
   const oneLine = computeAutoTextHeight(lineH + 8, { minH });
@@ -499,7 +499,7 @@ test('字号工具条显示条件：仅全文本选中且非编辑已有文本�
   assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a', draftId: 'a' }).ids, ['a'], '新建草稿编辑中显示');
 });
 
-test('自动宽文本缩放手柄原地抬起视为未变化；真实拖动或固定宽/图片照常', () => {
+test('[业务] 自动宽文本缩放手柄原地抬起视为未变化；真实拖动或固定宽/图片照常', () => {
   const autoText = { kind: 'text', x: 100, y: 120, w: 150, h: 60, fixedWidth: false, maxW: 800 };
   // 点住手柄不拖动：resizeTextWidth 以渲染宽度为起点，新宽度与渲染宽度相等 → 未变化（不写 w、不进撤销栈）。
   const untouched = resizeTextWidth(autoText, 'e', { x: 0, y: 0 }, 1, { measureHeight: () => 60 });
@@ -524,7 +524,7 @@ test('自动宽文本缩放手柄原地抬起视为未变化；真实拖动或�
   assert.equal(isUntouchedAutoWidth({ kind: 'text', x: 0, y: 0, h: 60, fixedWidth: false }, 150), false);
 });
 
-test('shouldStopElementGestureOnMove 仅在鼠标指针 buttons === 0 时触发防粘鼠兜底', () => {
+test('[业务] shouldStopElementGestureOnMove 仅在鼠标指针 buttons === 0 时触发防粘鼠兜底', () => {
   const gesture = { pointerId: 7, kind: 'move', dragging: true };
   assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 7, pointerType: 'mouse', buttons: 0 }), true);
   assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 7, pointerType: 'mouse', buttons: 1 }), false);
@@ -533,7 +533,7 @@ test('shouldStopElementGestureOnMove 仅在鼠标指针 buttons === 0 时触发�
   assert.equal(shouldStopElementGestureOnMove(null, { pointerId: 7, pointerType: 'mouse', buttons: 0 }), false);
 });
 
-test('measureFreeTextNatural 估算标记按调用局部隔离，多画布并发测量互不串扰', () => {
+test('[隔离] measureFreeTextNatural 估算标记按调用局部隔离，多画布并发测量互不串扰', () => {
   let estA = false;
   let estB = false;
   const sceneA = { elements: [{ id: 't1', kind: 'text', text: '中文折行测试', fixedWidth: false }] };
@@ -548,7 +548,7 @@ test('measureFreeTextNatural 估算标记按调用局部隔离，多画布并发
   assert.equal(estB, false);
 });
 
-test('孤儿图片撤销保护：撤销/重做栈中的图片受保护，移出历史栈且无画布引用后才判定为可清理', () => {
+test('[撤销] 孤儿图片撤销保护：撤销/重做栈中的图片受保护，移出历史栈且无画布引用后才判定为可清理', () => {
   const imgA = { id: 'img-a', kind: 'image', src: 'assets/pasted-a.png' };
   const imgB = { id: 'img-b', kind: 'image', src: 'assets/pasted-b.png' };
   const addB = { kind: 'addElement', element: imgB, index: 1 };

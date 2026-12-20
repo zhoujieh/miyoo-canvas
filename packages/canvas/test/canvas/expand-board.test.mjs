@@ -26,7 +26,7 @@ import {
   restoredSceneIds,
 } from '../../src/canvas/property-history.mjs';
 
-test('normalizeTargetPath 规范化尾斜杠、查询参数排序与内部参数过滤', () => {
+test('[业务] normalizeTargetPath 规范化尾斜杠、查询参数排序与内部参数过滤', () => {
   const a = normalizeTargetPath('/detail/?b=2&__miyoo_board=x&theme=dark&a=1#info', { themeParam: 'theme' });
   const b = normalizeTargetPath('/detail?a=1&b=2#info', { themeParam: 'theme' });
   assert.equal(a.canonicalPath, '/detail?a=1&b=2#info');
@@ -38,7 +38,7 @@ test('normalizeTargetPath 规范化尾斜杠、查询参数排序与内部参数
   assert.equal(root.cleanPath, '/');
 });
 
-test('findExistingTargetBoard 优先查重同服务/同源且规范化路径一致的画板', () => {
+test('[业务] findExistingTargetBoard 优先查重同服务/同源且规范化路径一致的画板', () => {
   const sourceService = { id: 'home', source: { service: 'shop', path: '/home' } };
   const existingDetail = { id: 'detail', source: { service: 'shop', path: '/detail/?a=1&b=2' } };
   const otherService = { id: 'other', source: { service: 'admin', path: '/detail?a=1&b=2' } };
@@ -71,13 +71,13 @@ test('findExistingTargetBoard 优先查重同服务/同源且规范化路径一�
   );
 });
 
-test('findExistingLink 避免同一对画板重复建连线', () => {
+test('[业务] findExistingLink 避免同一对画板重复建连线', () => {
   const edges = [{ id: 'l1', from: 'home', to: 'detail' }];
   assert.equal(findExistingLink({ edges, fromId: 'home', toId: 'detail' })?.id, 'l1');
   assert.equal(findExistingLink({ edges, fromId: 'detail', toId: 'home' }), null);
 });
 
-test('computeExpandedBoardPlacement 优先摆放在当前画板右侧空位，被占时向下顺延', () => {
+test('[业务] computeExpandedBoardPlacement 优先摆放在当前画板右侧空位，被占时向下顺延', () => {
   const source = { id: 'home', x: 100, y: 200, w: 390, h: 844 };
   const free = computeExpandedBoardPlacement({ sourceBoard: source, sceneBoards: [source] });
   assert.deepEqual(free, { x: 100 + 390 + 160, y: 200 });
@@ -88,7 +88,7 @@ test('computeExpandedBoardPlacement 优先摆放在当前画板右侧空位，�
   assert.equal(stacked.y, 200 + 844 + 44 + 120);
 });
 
-test('buildExpandedSceneAndLink 继承源画板尺寸/上下文/分组并生成元素锚点连线', () => {
+test('[业务] buildExpandedSceneAndLink 继承源画板尺寸/上下文/分组并生成元素锚点连线', () => {
   const rawSourceScene = {
     id: 'home',
     parent: 'flow-main',
@@ -137,7 +137,7 @@ test('buildExpandedSceneAndLink 继承源画板尺寸/上下文/分组并生成�
   assert.deepEqual(builtUrl.scene.source, { kind: 'url', url: 'http://127.0.0.1:4100/checkout?step=1' });
 });
 
-test('makeUniqueCanvasId、deriveExpandedBoardTitle 与 buildExpandedLink 处理边界与冲突', () => {
+test('[业务] makeUniqueCanvasId、deriveExpandedBoardTitle 与 buildExpandedLink 处理边界与冲突', () => {
   const existing = new Set(['page-detail', 'page-detail-2']);
   assert.equal(makeUniqueCanvasId('page-detail', existing), 'page-detail-3');
   assert.equal(makeUniqueCanvasId('123中文', new Set(), 'page'), 'page-123');
@@ -153,7 +153,7 @@ test('makeUniqueCanvasId、deriveExpandedBoardTitle 与 buildExpandedLink 处理
   assert.equal(link.id, 'link-home-detail-2');
 });
 
-test('normalizeTargetPath 与 buildExpandedSceneAndLink 严格防御双斜杠与反斜杠 authority 混淆 (Refs #46)', () => {
+test('[业务] normalizeTargetPath 与 buildExpandedSceneAndLink 严格防御双斜杠与反斜杠 authority 混淆 (Refs #46)', () => {
   for (const dangerous of [
     '//evil.com/x',
     '///evil.com/x',
@@ -186,7 +186,7 @@ test('normalizeTargetPath 与 buildExpandedSceneAndLink 严格防御双斜杠与
   }
 });
 
-test('runtime.services 数组查找与 overrides.json 来源兜底正确工作 (Refs #46)', () => {
+test('[业务] runtime.services 数组查找与 overrides.json 来源兜底正确工作 (Refs #46)', () => {
   const serviceArray = [
     { id: 'shop', themeVia: 'query', themeParam: 'theme' },
     { id: 'bridge-only', themeVia: 'bridge', themeParam: 'ignored' },
@@ -238,7 +238,7 @@ test('runtime.services 数组查找与 overrides.json 来源兜底正确工作 (
   assert.deepEqual(resolveExpandableSource({ id: 'home' }, rawOldService), rawOldService.source);
 });
 
-test('executeAddScene / executeAddLink 完整接入 usePropertyHistory 撤销与重做闭环 (Refs #46)', async () => {
+test('[撤销] executeAddScene / executeAddLink 完整接入 usePropertyHistory 撤销与重做闭环 (Refs #46)', async () => {
   const state = {
     canvas: {
       schema: 'miyoo/0',
@@ -344,7 +344,7 @@ test('executeAddScene / executeAddLink 完整接入 usePropertyHistory 撤销与
   assert.deepEqual(staleCheck, { ok: false, reason: 'stale' });
 });
 
-test('runExpandSelectedElement 在异步探测完成后读取最新画布快照并经由 history 提交 (Refs #46)', async () => {
+test('[业务] runExpandSelectedElement 在异步探测完成后读取最新画布快照并经由 history 提交 (Refs #46)', async () => {
   // 场景 A：探测期间外部新增了同路径画板（带 themeParam 差异），探测返回后应基于最新快照命中查重并调用 history.addLink
   let resolveProbeA;
   const probePromiseA = new Promise(resolve => { resolveProbeA = resolve; });
@@ -462,7 +462,7 @@ test('runExpandSelectedElement 在异步探测完成后读取最新画布快照�
   assert.deepEqual(focusedIds, [addedScenes[0].scene.id]);
 });
 
-test('runExpandSelectedElement 支持通过显式 target 在预览态直接展开', async () => {
+test('[业务] runExpandSelectedElement 支持通过显式 target 在预览态直接展开', async () => {
   const addedScenes = [];
   const addedLinks = [];
   const homeBoard = { id: 'home', parent: 'g1', source: { kind: 'url', service: 'shop', path: '/home' }, x: 0, y: 0, w: 390, h: 844 };
@@ -577,7 +577,7 @@ test('sanitizeContextMenuElement 与 BoardContext 右键菜单条件展示及触
   assert.equal(canvasBlankItems.some(item => item.label === '展开为新画板'), false);
 });
 
-test('runExpandSelectedElement 在选中内层 span 时优先探测并锚定可点击祖先 expandTarget', async () => {
+test('[业务] runExpandSelectedElement 在选中内层 span 时优先探测并锚定可点击祖先 expandTarget', async () => {
   const probeCalls = [];
   const patches = [];
   let state = {

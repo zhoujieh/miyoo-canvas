@@ -54,7 +54,7 @@ const validBindings = {
   },
 };
 
-test('同单混排：连续属性调整合并为一项且撤销回原值自动移除，一条评论线程只计一项', () => {
+test('[撤销] 同单混排：连续属性调整合并为一项且撤销回原值自动移除，一条评论线程只计一项', () => {
   let state = createChangeSheetState({ projectId: 'proj-mall' });
 
   // 连续调整圆角 4 -> 8 -> 12：仅计 1 项，保留最初原值 4 与最新目标 12
@@ -159,7 +159,7 @@ test('旧 resolved 标注不擅自等同人工验收、不丢记录、也不自�
   assert.equal(state.items.find(item => item.id === legacy.id)?.legacyResolved, true);
 });
 
-test('交付路由保护：防连点、跨项目拒绝、缺绑定/离线保单不冒充接单、断线回滚重试', () => {
+test('[隔离] 交付路由保护：防连点、跨项目拒绝、缺绑定/离线保单不冒充接单、断线回滚重试', () => {
   let state = createChangeSheetState({ projectId: 'proj-mall' });
   state = upsertStyleChanges(state, {
     page: cartPage,
@@ -218,7 +218,7 @@ test('交付路由保护：防连点、跨项目拒绝、缺绑定/离线保单�
   assert.equal(failedAttempt.delivery.phase, DELIVERY_PHASE.ERROR);
 });
 
-test('完整闭环：主动通知→MCP ack→report(仅到待验证)→刷新隔离→逐项验收→补评返修→迟到回报保护', () => {
+test('[隔离] 完整闭环：主动通知→MCP ack→report(仅到待验证)→刷新隔离→逐项验收→补评返修→迟到回报保护', () => {
   let state = createChangeSheetState({ projectId: 'proj-mall' });
   state = upsertStyleChanges(state, {
     page: cartPage,
@@ -976,7 +976,7 @@ test('#71 统一四态映射、攒批共存及 StyleInspector / UnifiedChangeShe
   assert.match(sheetWithTargetHtml, /class="agent-target-icon"[^>]*data-agent-brand="codex"[^>]*><svg class="agent-brand-svg"/);
 });
 
-test('#71 useChangeSheet 支持连发排队（isDirect 不被 waiting 阻塞）与 ETag 冲突自动重试撤回', async t => {
+test('[持久化] #71 useChangeSheet 支持连发排队（isDirect 不被 waiting 阻塞）与 ETag 冲突自动重试撤回', async t => {
   const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
   let hook;
   function Probe() {

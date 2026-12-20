@@ -17,7 +17,7 @@ import {
   STANDARD_ROW_GAP,
 } from '@miyoo/schema/layout';
 
-test('显式 Section 内空容器落位与按实际容器宽度换行左对齐（无固定 2400 / wrapX=0）', () => {
+test('[业务] 显式 Section 内空容器落位与按实际容器宽度换行左对齐（无固定 2400 / wrapX=0）', () => {
   const container = { explicit: true, left: SECTION_PADDING, top: SECTION_TOP_INSET, right: 1200 - SECTION_PADDING };
 
   // 空显式 Section：首板落在内边距起点 (48, 92)
@@ -68,7 +68,7 @@ test('显式 Section 内空容器落位与按实际容器宽度换行左对齐�
   });
 });
 
-test('非显式容器远离原点的多行画板换行左缘对齐现有内容左缘，绝不硬回 x = 0', () => {
+test('[业务] 非显式容器远离原点的多行画板换行左缘对齐现有内容左缘，绝不硬回 x = 0', () => {
   const siblings = [
     { id: 'b1', x: 2000, y: 500, w: 390, h: 844 },
     { id: 'b2', x: 2550, y: 500, w: 390, h: 844 },
@@ -80,7 +80,7 @@ test('非显式容器远离原点的多行画板换行左缘对齐现有内容�
   assert.equal(next.y, 1508 + 844 + BOARD_HEADING_HEIGHT + STANDARD_ROW_GAP);
 });
 
-test('落位优先级：语义 after > 连线来源右侧 > 最近新增兄弟右侧 > 容器下方', () => {
+test('[业务] 落位优先级：语义 after > 连线来源右侧 > 最近新增兄弟右侧 > 容器下方', () => {
   const siblings = [
     { id: 'b1', x: 48, y: 92, w: 390, h: 844 },
     { id: 'b2', x: 598, y: 92, w: 390, h: 844 },
@@ -110,7 +110,7 @@ test('落位优先级：语义 after > 连线来源右侧 > 最近新增兄弟�
   assert.deepEqual(byLink, { x: 598 + 390 + STANDARD_COL_GAP, y: 92 });
 });
 
-test('createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全一致的容器语义', () => {
+test('[业务] createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全一致的容器语义', () => {
   const canvas = {
     groups: [{ id: 'sec-a', title: '流程 A', kind: 'section' }],
     pages: [],
@@ -153,7 +153,7 @@ test('createSceneModel 与 computeAutoPosition 在显式 Section 中共享完全
   });
 });
 
-test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步推开邻居并外扩显式 Section', () => {
+test('[业务] computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步推开邻居并外扩显式 Section', () => {
   const beforeCanvas = {
     groups: [{ id: 'sec-a', title: '主流程', kind: 'section' }],
     pages: [],
@@ -191,7 +191,7 @@ test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步�
   assert.ok(expanded.after['sec-a'].w >= expanded.after.b2.x + 390 + SECTION_PADDING);
 });
 
-test('planAutoArrange 支持按 Section 与选中范围整理，且保持幂等', () => {
+test('[业务] planAutoArrange 支持按 Section 与选中范围整理，且保持幂等', () => {
   const canvas = {
     groups: [{ id: 'sec-a', title: '登录流', kind: 'section' }],
     pages: [],
@@ -251,7 +251,7 @@ test('planAutoArrange 支持按 Section 与选中范围整理，且保持幂等'
   assert.ok(selPlan.movedBoardIds.length > 0);
 });
 
-test('总览视角含多个分组与未分组画板时，连续执行两次自动整理严格幂等且无坐标漂移', () => {
+test('[业务] 总览视角含多个分组与未分组画板时，连续执行两次自动整理严格幂等且无坐标漂移', () => {
   const canvas = {
     groups: [
       { id: 'sec-a', title: '分组 A', kind: 'section' },
@@ -315,7 +315,7 @@ test('总览视角含多个分组与未分组画板时，连续执行两次自�
   assert.deepEqual(plan2.movedBoardIds, []);
 });
 
-test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlacementBox 与落位严格对齐容器左缘，绝不硬回 x = 0', () => {
+test('[业务] 非显式 Section 在非零 x 位置多行换行时，resolveContainerPlacementBox 与落位严格对齐容器左缘，绝不硬回 x = 0', () => {
   // 1) resolveContainerPlacementBox 对非显式 Section 推算真实左缘与宽度，空容器保留兜底
   const emptyBox = resolveContainerPlacementBox(undefined, { x: 0, y: 0, w: 480, h: 360, empty: true, explicit: false });
   assert.equal(emptyBox.explicit, false);
@@ -404,7 +404,7 @@ test('非显式 Section 在非零 x 位置多行换行时，resolveContainerPlac
   assert.equal(modelLegacyOrigin.boards.get('b5').x, 2000);
 });
 
-test('方案 A：场景与 Section 彻底解耦，嵌套 Section 正确展平且不生成 :ungrouped 导航项', () => {
+test('[业务] 方案 A：场景与 Section 彻底解耦，嵌套 Section 正确展平且不生成 :ungrouped 导航项', () => {
   const canvas = {
     groups: [
       { id: 'scene-main', title: '主场景', kind: 'flow' },
@@ -457,7 +457,7 @@ test('方案 A：场景与 Section 彻底解耦，嵌套 Section 正确展平且
   assert.equal(model.sectionOf('b-free'), undefined);
 });
 
-test('SECTION_GAP = 320：多无显式坐标 Section 自动排布按真实外框留足 320px 净距，且场景内自动整理同样生效', () => {
+test('[业务] SECTION_GAP = 320：多无显式坐标 Section 自动排布按真实外框留足 320px 净距，且场景内自动整理同样生效', () => {
   assert.equal(SECTION_GAP, 320);
 
   // 1) 顶层两个无显式坐标的 Section（含 100px 内间距与 44px 标题带）纵向排布
@@ -565,7 +565,7 @@ test('不渲染跨 Section 及总览跨场景连线，保留同 Section 与 Sect
   assert.equal(canvas.links.length, 5);
 });
 
-test('布局内核隔离 Section（R1/R2/R3/R4/R6/R10/R11）：Section 不参与未固化画板/场景自动排队与推移', () => {
+test('[隔离] 布局内核隔离 Section（R1/R2/R3/R4/R6/R10/R11）：Section 不参与未固化画板/场景自动排队与推移', () => {
   // 1) R1/R2/R3：未落盘 flow 场景含 6 块未落盘画板，插入 1 个及 2 个纵向错开空 Section，6 块画板 0px 位移
   const sixBoards = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map(id => ({
     id, parent: 'sc-flow', device: { w: 390, h: 844 },

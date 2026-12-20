@@ -137,7 +137,7 @@ test('scene-navigation-model: 规整平铺/分类导航分组与双击原位改�
   assert.equal(nextSceneTitle([{ title: '新场景' }, { title: '新场景 2' }]), '新场景 3');
 });
 
-test('selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {
+test('[代理] selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {
   assert.deepEqual(resolveNextSelectedBoardIds(['b1', 'b1', 'b2']), ['b1', 'b2']);
   assert.deepEqual(resolveNextSelectedBoardIds('b2', {
     currentSelectedIds: ['b1'],
@@ -194,7 +194,7 @@ test('selection-mode-model: 画板选区、直连提示保留/清除条件与初
   assert.deepEqual([...origins], ['http://127.0.0.1:4100']);
 });
 
-test('panel-toggles-model: 场景栏开关、浮层动作、Escape 决策与撤销仲裁', () => {
+test('[撤销] panel-toggles-model: 场景栏开关、浮层动作、Escape 决策与撤销仲裁', () => {
   assert.deepEqual(resolveScenePanelToggle({ drawerLayout: true }), { kind: 'drawer' });
   assert.deepEqual(resolveScenePanelToggle({ drawerLayout: false, overlays: false, scenesExpanded: false }), {
     kind: 'desktop-show-workspace',

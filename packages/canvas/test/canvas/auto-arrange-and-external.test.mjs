@@ -94,7 +94,7 @@ test('右键菜单按上下文与类型清晰分组并提供整理、分组与�
   assert.ok(dividerIndices(canvasItems).length >= 3, '画布空白区菜单应按类型以分隔线分组');
 });
 
-test('planAutoArrange 生成的节点补丁可压入移动历史栈并一步完整撤销/重做', () => {
+test('[撤销] planAutoArrange 生成的节点补丁可压入移动历史栈并一步完整撤销/重做', () => {
   const canvas = {
     groups: [{ id: 'sec-a', title: '分组 A', kind: 'section' }],
     pages: [],

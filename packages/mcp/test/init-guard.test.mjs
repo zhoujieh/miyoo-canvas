@@ -30,7 +30,7 @@ async function createFakeMiyooRepo(dir) {
   }
 }
 
-test('isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与子目录', async t => {
+test('[MCP] isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与子目录', async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-init-guard-')));
   t.after(async () => rm(temp, { recursive: true, force: true }));
 
@@ -48,7 +48,7 @@ test('isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与子目
   assert.equal(await isMiyooSourceRepoRoot(partialMiyoo), false);
 });
 
-test('initProject 与 miyoo_init_project 拒绝把 MiYoo 自身源码仓初始化为画布项目', async t => {
+test('[MCP] initProject 与 miyoo_init_project 拒绝把 MiYoo 自身源码仓初始化为画布项目', async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-self-reject-')));
   const miyooHome = path.join(temp, 'miyoo-home');
   t.after(async () => rm(temp, { recursive: true, force: true }));
@@ -81,7 +81,7 @@ test('initProject 与 miyoo_init_project 拒绝把 MiYoo 自身源码仓初始�
   await assert.rejects(() => access(path.join(repoRoot, 'canvas', 'canvas.json')));
 });
 
-test('initProject 拒绝 MiYoo 伪造仓库及工作树，但允许正常项目与 .demo/project 子目录', async t => {
+test('[MCP] initProject 拒绝 MiYoo 伪造仓库及工作树，但允许正常项目与 .demo/project 子目录', async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-init-scope-')));
   const miyooHome = path.join(temp, 'miyoo-home');
   t.after(async () => rm(temp, { recursive: true, force: true }));

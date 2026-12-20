@@ -36,7 +36,7 @@ function cookiePairHeader(setCookies) {
   return list.map(item => item.split(';', 1)[0]).join('; ');
 }
 
-test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSocket Upgrade，并放行白名单与静态上游', async t => {
+test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSocket Upgrade，并放行白名单与静态上游', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-sec-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -290,7 +290,7 @@ test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSock
   assert.equal(directCloseCalled, false);
 });
 
-test('MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解析', async t => {
+test('[鉴权] MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解析', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-cloud-cfg-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const cfgFile = path.join(tmp, 'cloud-config.json');
@@ -318,7 +318,7 @@ test('MIYOO_CLOUD_CONFIG 文件加载与 lookupPublicOnly 拦截回环 DNS 解�
   );
 });
 
-test('public-review 启用按访客隔离 identityStore 防跨访客串号，且转发上游前严格剥离 MiYoo 内部 Cookie', async t => {
+test('[隔离] public-review 启用按访客隔离 identityStore 防跨访客串号，且转发上游前严格剥离 MiYoo 内部 Cookie', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-iso-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -486,7 +486,7 @@ test('public-review 启用按访客隔离 identityStore 防跨访客串号，且
   assert.doesNotMatch(String(seenByUpstreamForB.seenCookie), /secret-session-of-A|miyoo_review_session|miyoo_reviewer_id/i);
 });
 
-test('公网 /api/sync/annotations 仅接受独立 syncToken、支持 store 锁 CAS 冲突拒写，并联动清理墓碑对应 MP4', async t => {
+test('[鉴权] 公网 /api/sync/annotations 仅接受独立 syncToken、支持 store 锁 CAS 冲突拒写，并联动清理墓碑对应 MP4', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-sync-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -692,7 +692,7 @@ function attachEchoWsUpstream(server, recordedUpgrades) {
   };
 }
 
-test('public-review 模式下经 p-- 代理子域完成完整业务登录、表单/写接口提交与 WebSocket 双向收发（writePolicy: allow-all）', async t => {
+test('[鉴权] public-review 模式下经 p-- 代理子域完成完整业务登录、表单/写接口提交与 WebSocket 双向收发（writePolicy: allow-all）', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-e2e-ops-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -892,7 +892,7 @@ test('public-review 模式下经 p-- 代理子域完成完整业务登录、表�
   assert.equal(echoed, 'echo:hello-public-ws');
 });
 
-test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/主站拒连、b-- 隔离与单 IP 并发限流释放', async t => {
+test('[隔离] public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/主站拒连、b-- 隔离与单 IP 并发限流释放', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-ws-sec-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
@@ -1073,7 +1073,7 @@ test('public-review 代理 WebSocket 安全边界：未鉴权/跨项目/跨源/�
   t.after(() => wsAfterRelease.socket.destroy());
 });
 
-test('public-review 代理 WS 并发名额防半开泄漏：早到 FIN（P1-1）与上游非 101 拒绝（P1-2）均释放名额', async t => {
+test('[鉴权] public-review 代理 WS 并发名额防半开泄漏：早到 FIN（P1-1）与上游非 101 拒绝（P1-2）均释放名额', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-ws-leak-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
 

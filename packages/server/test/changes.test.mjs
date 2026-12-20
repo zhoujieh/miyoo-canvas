@@ -138,7 +138,7 @@ function trackApp(t, initialApp) {
   };
 }
 
-test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论、旧 resolved 不推断 verified 及服务重启恢复', async t => {
+test('[持久化] 样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论、旧 resolved 不推断 verified 及服务重启恢复', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       {
@@ -266,7 +266,7 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   assert.equal(restoredComment.replies.length, 1);
 });
 
-test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访问，未绑定/歧义/离线/终端拒绝派发', async t => {
+test('[鉴权] 安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访问，未绑定/歧义/离线/终端拒绝派发', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c1', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '首页调整', status: 'open' },
@@ -369,7 +369,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
   }
 });
 
-test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-request、accepted=false 写入真实账本、预检超时、无回执/回执过期/同内容重放', async t => {
+test('[持久化] Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-request、accepted=false 写入真实账本、预检超时、无回执/回执过期/同内容重放', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c1', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '把标题改为左对齐', status: 'open' },
@@ -534,7 +534,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.ok(!repoChangesRaw.includes('orca-req-prod-777'));
 });
 
-test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 IN_FLIGHT、慢速 send 期间提前 ack 不被晚到结果回退、崩溃重启恢复', async t => {
+test('[业务] H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 IN_FLIGHT、慢速 send 期间提前 ack 不被晚到结果回退、崩溃重启恢复', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c1', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '调整按钮边距', status: 'open' },
@@ -781,7 +781,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   assert.equal(sendItem.activeBatchId, 'batch-crashed-sending');
 });
 
-test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-Match 与确认）及防重复重放', async t => {
+test('[持久化] H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-Match 与确认）及防重复重放', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c1', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '检查字号', status: 'open' },
@@ -958,7 +958,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   assert.equal(nonZeroRes.json.deliveryState, 'notified_unconfirmed');
 });
 
-test('新建空聊天会话（places: []）通过 inspectSession 预检并正常调用 orca agent send', async t => {
+test('[业务] 新建空聊天会话（places: []）通过 inspectSession 预检并正常调用 orca agent send', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-fresh', scene: 'home', point: { x: 0.4, y: 0.6 }, text: '首次派发空会话', status: 'open' },
@@ -1014,7 +1014,7 @@ test('新建空聊天会话（places: []）通过 inspectSession 预检并正常
   assert.equal(deliveries.deliveries[notifyRes.json.batchId].requestId, 'req-fresh-1');
 });
 
-test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 canvas.title 不注入唤醒文本、重放漂移拦截、orphaned/删除保留、防伪造核验与幂等 ack/reopen', async t => {
+test('[持久化] M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 canvas.title 不注入唤醒文本、重放漂移拦截、orphaned/删除保留、防伪造核验与幂等 ack/reopen', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-open', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '调亮副标题', status: 'open' },
@@ -1280,7 +1280,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.ok(missingSourceView.json.data.items.some(i => i.id === 'comment:c-open'));
 });
 
-test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版本、部分认领、更新批次同失败、并发重试互斥与未支持宿主拒发', async t => {
+test('[鉴权] R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版本、部分认领、更新批次同失败、并发重试互斥与未支持宿主拒发', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c1', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '条目一', status: 'open' },
@@ -1447,7 +1447,7 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
   assert.equal(sendCount, 3);
 });
 
-test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/批次并可同 ID 回归恢复 vs 显式删除不可逆且绝不复活', async t => {
+test('[业务] R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/批次并可同 ID 回归恢复 vs 显式删除不可逆且绝不复活', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-miss', scene: 'home', point: { x: 0.25, y: 0.25 }, text: '可逆缺席已核验项', status: 'open' },
@@ -1600,7 +1600,7 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   assert.equal(sendCount, sendBeforeReviveNotify);
 });
 
-test('#28 补评重试防重复专项：已完成评论补评重试不重复选单、可恢复再试、新补评单发且旧回报不覆盖及旧失败批改版/重开/验证/新批拒试', async t => {
+test('[业务] #28 补评重试防重复专项：已完成评论补评重试不重复选单、可恢复再试、新补评单发且旧回报不覆盖及旧失败批改版/重开/验证/新批拒试', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-followup', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '已完成待补评评论', status: 'open' },
@@ -1880,7 +1880,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   assert.equal(finalNewer.activeBatchId, bNewerOk);
 });
 
-test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemIds 的 notify 返回 EMPTY_DELIVERY', async t => {
+test('[业务] #28 补评重试后无其他改动时全局可投递数为 0 且无 itemIds 的 notify 返回 EMPTY_DELIVERY', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-solo', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '单条已完成评论', status: 'open' },
@@ -1949,7 +1949,7 @@ test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemId
   assert.equal(sendCount, 2);
 });
 
-test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面令牌与代理子域拦截', async t => {
+test('[鉴权] #28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面令牌与代理子域拦截', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-auth', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '校验安全边界', status: 'open' },
@@ -2105,7 +2105,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(afterCmd.json.bindingSummary.reason, 'forbidden_binding_field');
 });
 
-test('#28 已处理专项：预检失败后处理评论，整批重试失效，补评与重启不复活，明确重开只生效一次', async t => {
+test('[业务] #28 已处理专项：预检失败后处理评论，整批重试失效，补评与重启不复活，明确重开只生效一次', async t => {
   const annotations = ['first', 'second'].map(id => ({
     id, scene: 'home', point: { x: 0.3, y: 0.4 }, text: '原文-' + id, status: 'open',
   }));
@@ -2186,7 +2186,7 @@ test('#28 已处理专项：预检失败后处理评论，整批重试失效，�
   assert.equal(sends, 1);
 });
 
-test('#28 已处理专项：预检中转已处理，旧批不可读，外部回滚不重开，显式标注重开后再次处理', async t => {
+test('[业务] #28 已处理专项：预检中转已处理，旧批不可读，外部回滚不重开，显式标注重开后再次处理', async t => {
   const note = { id: 'race', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '核对金额', status: 'open' };
   const env = await setupIsolatedProject(t, { annotations: [note] });
   const external = status => writeFile(path.join(env.descDir, 'annotations.json'), JSON.stringify({
@@ -2270,7 +2270,7 @@ test('#28 已处理专项：预检中转已处理，旧批不可读，外部回�
 });
 
 for (const existing of [false, true]) {
-  test(`#28 配置错配的 PATCH 不${existing ? '改写既有草稿' : '创建草稿'}，恢复正确配置后可写`, async t => {
+  test(`[业务] #28 配置错配的 PATCH 不${existing ? '改写既有草稿' : '创建草稿'}，恢复正确配置后可写`, async t => {
     const env = await setupIsolatedProject(t);
     const other = await setupIsolatedProject(t);
     let calls = 0;
@@ -2360,7 +2360,7 @@ test('#28 同画板两个页面的同选择器同属性是两条样式草稿，�
   assert.deepEqual(finalItems.map(item => [item.route, item.after]), [['/entry', '20px'], ['/detail?id=1', '16px']]);
 });
 
-test('#28 非入口页的属性补评带路由时命中原页面条目，不覆盖入口页也不新建条目', async t => {
+test('[业务] #28 非入口页的属性补评带路由时命中原页面条目，不覆盖入口页也不新建条目', async t => {
   const env = await setupIsolatedProject(t);
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   const app = holder.get();
@@ -2387,7 +2387,7 @@ test('#28 非入口页的属性补评带路由时命中原页面条目，不覆�
   ]);
 });
 
-test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制台有记录，画布仍可加载', async t => {
+test('[业务] #38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制台有记录，画布仍可加载', async t => {
   const env = await setupIsolatedProject(t);
   const other = await setupIsolatedProject(t, { projectName: 'other-status-proj' });
   const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 })).get();
@@ -2441,7 +2441,7 @@ test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制
   assert.equal(restoredChanges.status, 200);
 });
 
-test('#71 统一四态模型、唯一结构化字段与 sessionId 隐私边界', async t => {
+test('[业务] #71 统一四态模型、唯一结构化字段与 sessionId 隐私边界', async t => {
   const env = await setupIsolatedProject(t, {
     annotations: [
       { id: 'c-u1', scene: 'home', point: { x: 0.25, y: 0.35 }, text: '标题左对齐', status: 'open' },
@@ -2548,7 +2548,7 @@ test('#71 统一四态模型、唯一结构化字段与 sessionId 隐私边界',
   assert.equal(verifyRes.json.summary.unifiedCounts.pending, 1);
 });
 
-test('#71 连续直发：未接单前合并入待接单批次不重复唤醒，已接单后排队下一批且禁传 now', async t => {
+test('[业务] #71 连续直发：未接单前合并入待接单批次不重复唤醒，已接单后排队下一批且禁传 now', async t => {
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const env = await setupIsolatedProject(t, {
     annotations: [
@@ -2646,7 +2646,7 @@ test('#71 连续直发：未接单前合并入待接单批次不重复唤醒，�
   assert.deepEqual(got2.batch.items.map(i => i.id), ['comment:c3']);
 });
 
-test('#71 未接单前支持部分/全量撤回，已接单及 ETag 冲突安全拒绝', async t => {
+test('[持久化] #71 未接单前支持部分/全量撤回，已接单及 ETag 冲突安全拒绝', async t => {
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const env = await setupIsolatedProject(t, {
     annotations: [
@@ -2729,7 +2729,7 @@ test('#71 未接单前支持部分/全量撤回，已接单及 ETag 冲突安全
   assert.equal(rejectedRecall.json.code, 'ITEM_ALREADY_ACKED');
 });
 
-test('#71 M1：get 后再次直发不再静默合并且不改写 ETag，payloadHash 冲突返回 409 并附最新 items', async t => {
+test('[持久化] #71 M1：get 后再次直发不再静默合并且不改写 ETag，payloadHash 冲突返回 409 并附最新 items', async t => {
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const env = await setupIsolatedProject(t, {
     annotations: [
@@ -2893,7 +2893,7 @@ test('#71 M1：get 后再次直发不再静默合并且不改写 ETag，payloadH
   assert.equal(ack3.ackedCount, 2);
 });
 
-test('#71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵死批次不静默吞并新直发', async t => {
+test('[业务] #71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵死批次不静默吞并新直发', async t => {
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const env = await setupIsolatedProject(t, {
     annotations: [
@@ -2987,7 +2987,7 @@ test('#71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵�
   assert.equal(afterDead.data.batches.find(b => b.batchId === n2Expired.batchId).frozenItems.length, 1);
 });
 
-test('返修 #3：评论验证通过后同步将 annotations.json 标为 resolved + x-verified，重载后保留历史记录不降级为已处理', async t => {
+test('[业务] 返修 #3：评论验证通过后同步将 annotations.json 标为 resolved + x-verified，重载后保留历史记录不降级为已处理', async t => {
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const env = await setupIsolatedProject(t, {
     annotations: [
@@ -3055,7 +3055,7 @@ test('返修 #3：评论验证通过后同步将 annotations.json 标为 resolve
   assert.equal(reloadedItem.legacyResolved, false);
 });
 
-test('upsertStyle 持久化规则级字段并按 serviceId + ruleSelector/fallbackSignature + prop 去重与撤销删除', async t => {
+test('[撤销] upsertStyle 持久化规则级字段并按 serviceId + ruleSelector/fallbackSignature + prop 去重与撤销删除', async t => {
   const env = await setupIsolatedProject(t);
   const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 })).get();
   const initial = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;

@@ -59,7 +59,7 @@ async function rawRequest(baseUrl, reqPath, { method = 'POST', headers = {}, bod
   });
 }
 
-test('parseLoopbackHttpUrl 严格只放行带端口无账密的 http 回环地址', () => {
+test('[代理] parseLoopbackHttpUrl 严格只放行带端口无账密的 http 回环地址', () => {
   for (const valid of [
     'http://127.0.0.1:5173',
     'http://127.0.0.1:5173/checkout?a=1#h',
@@ -100,7 +100,7 @@ test('parseLoopbackHttpUrl 严格只放行带端口无账密的 http 回环地�
   }
 });
 
-test('connect-proxy 鉴权、安全边界、未点击前不静默修改、点击后原子写入并立即代理生效', async t => {
+test('[持久化] connect-proxy 鉴权、安全边界、未点击前不静默修改、点击后原子写入并立即代理生效', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-connect-sec-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -321,7 +321,7 @@ test('connect-proxy 鉴权、安全边界、未点击前不静默修改、点击
   assert.equal(repeat.json.code, 'BOARD_ALREADY_PROXIED');
 });
 
-test('connect-proxy 复用同 origin 已有服务 ID、在无 profile.json 时安全创建并隔离多项目', async t => {
+test('[隔离] connect-proxy 复用同 origin 已有服务 ID、在无 profile.json 时安全创建并隔离多项目', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-connect-multi-')));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -424,7 +424,7 @@ test('connect-proxy 复用同 origin 已有服务 ID、在无 profile.json 时�
   assert.match(await aProxyRes.text(), /App A/);
 });
 
-test('S3 与 N2：canvas 预检失败时不写入 profile.json，且仓库内不存在的子目录不会先被 mkdir 创建', async t => {
+test('[代理] S3 与 N2：canvas 预检失败时不写入 profile.json，且仓库内不存在的子目录不会先被 mkdir 创建', async t => {
   const upstream = await startUpstreamApp(t);
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-connect-s3-n2-'));
   t.after(() => rm(root, { recursive: true, force: true }));

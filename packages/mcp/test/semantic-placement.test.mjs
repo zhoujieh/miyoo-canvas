@@ -23,7 +23,7 @@ async function setupWorkspace(t, prefix = 'miyoo-semantic-place-') {
   return { tmp, project, miyooHomeDir, call };
 }
 
-test('MCP 语义相对定位 after：自动继承父容器、紧跟右侧落位、遮挡向下避让并自动外扩显式 Section', async t => {
+test('[MCP] MCP 语义相对定位 after：自动继承父容器、紧跟右侧落位、遮挡向下避让并自动外扩显式 Section', async t => {
   const { project, call } = await setupWorkspace(t);
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -72,7 +72,7 @@ test('MCP 语义相对定位 after：自动继承父容器、紧跟右侧落位�
   assert.ok(layout2.nodes['sec-auth'].h >= r2.position.y + 844 + SECTION_PADDING);
 });
 
-test('MCP 显式 Section 容器宽度换行左对齐与 after 参数边界保护', async t => {
+test('[MCP] MCP 显式 Section 容器宽度换行左对齐与 after 参数边界保护', async t => {
   const { project, call } = await setupWorkspace(t, 'miyoo-section-wrap-');
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -128,7 +128,7 @@ test('MCP 显式 Section 容器宽度换行左对齐与 after 参数边界保护
   assert.equal(boardTools.some(t => /arrange|tidy|relayout/i.test(t.name)), false);
 });
 
-test('MCP 建板默认不自动创建 Section 分组：省略 parent 直接落入未分组画布', async t => {
+test('[MCP] MCP 建板默认不自动创建 Section 分组：省略 parent 直接落入未分组画布', async t => {
   const { project, call } = await setupWorkspace(t, 'miyoo-no-default-section-');
   await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,

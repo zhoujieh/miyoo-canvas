@@ -8,7 +8,7 @@ const proxySource = {
   bridgeOrigin: proxyOrigin,
 };
 
-test('代理画板优先使用桥上报的当前同源路由，未就绪或异常时退回入口代理地址', () => {
+test('[鉴权] 代理画板优先使用桥上报的当前同源路由，未就绪或异常时退回入口代理地址', () => {
   assert.equal(
     resolveBoardOpenUrl(proxySource, { state: { route: '/login?code=oauth#step2', url: proxyOrigin + '/login?code=oauth#step2', sandboxed: false } }),
     proxyOrigin + '/login?code=oauth#step2',
@@ -25,14 +25,14 @@ test('代理画板优先使用桥上报的当前同源路由，未就绪或异�
   );
 });
 
-test('代理画板绝不回退为上游裸端口', () => {
+test('[代理] 代理画板绝不回退为上游裸端口', () => {
   assert.equal(
     resolveBoardOpenUrl({ url: 'http://127.0.0.1:3000/home', bridgeOrigin: proxyOrigin }, undefined),
     null,
   );
 });
 
-test('直连画板、禁用态与协议白名单校验', () => {
+test('[鉴权] 直连画板、禁用态与协议白名单校验', () => {
   assert.equal(resolveBoardOpenUrl({ url: 'https://example.com/login' }, undefined), 'https://example.com/login');
   assert.equal(resolveBoardOpenUrl(null, undefined), null);
   assert.equal(resolveBoardOpenUrl(undefined, undefined), null);
@@ -42,7 +42,7 @@ test('直连画板、禁用态与协议白名单校验', () => {
   }
 });
 
-test('openBoardInNewTab 仅放行 http/https 并携带 noopener 打开', () => {
+test('[业务] openBoardInNewTab 仅放行 http/https 并携带 noopener 打开', () => {
   const calls = [];
   const fakeWindow = { opener: { secret: true } };
   const opener = (url, target, features) => {

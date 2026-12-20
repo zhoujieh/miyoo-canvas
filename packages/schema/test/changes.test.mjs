@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validate, validateDocument } from '../src/index.mjs';
 
-test('changes schema 校验项目修改单、可空日期与项目隔离', async () => {
+test('[隔离] changes schema 校验项目修改单、可空日期与项目隔离', async () => {
   const valid = {
     schema: 'miyoo/0',
     projectId: 'shop-1234abcd',
@@ -83,7 +83,7 @@ test('changes schema 校验项目修改单、可空日期与项目隔离', async
   assert.ok(badIssues.some(item => item.code === 'PROJECT_ID_MISMATCH' && item.level === 'error'));
 });
 
-test('changes schema 校验 anchorState、removedFromSource、sending/superseded 状态与派发选项', () => {
+test('[业务] changes schema 校验 anchorState、removedFromSource、sending/superseded 状态与派发选项', () => {
   const doc = {
     schema: 'miyoo/0',
     projectId: 'shop-1234abcd',
@@ -218,7 +218,7 @@ test('changes schema 校验 anchorState、removedFromSource、sending/superseded
   assert.deepEqual(validateDocument('changes', missingAnchorDoc), []);
 });
 
-test('profile schema 校验正式 agentBindings 字段、禁止并存冲突及命令/地址/凭证字段', async () => {
+test('[业务] profile schema 校验正式 agentBindings 字段、禁止并存冲突及命令/地址/凭证字段', async () => {
   const validProfile = {
     schema: 'miyoo/0',
     id: 'shop-1234abcd',
@@ -280,7 +280,7 @@ test('profile schema 校验正式 agentBindings 字段、禁止并存冲突及�
   assert.ok(warnIssues.some(item => item.code === 'AGENT_BINDING_SCENE_MISSING' && item.level === 'warning'));
 });
 
-test('#154 changes schema 支持超 512 字符的长选择器条目 id（上限 2048）', () => {
+test('[业务] #154 changes schema 支持超 512 字符的长选择器条目 id（上限 2048）', () => {
   const longId = `style:confirm::div.${'a'.repeat(580)}::padding`;
   const doc = {
     schema: 'miyoo/0',

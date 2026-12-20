@@ -78,7 +78,7 @@ function bridge(tag = 'p') {
   return { apply, inline, bind: () => send({ type: 'init' }), navigate: hash => history.pushState({}, '', hash) };
 }
 
-test('页面桥只在帧鉴权后允许合法变量，保留引用、解析值和原内联优先级', async () => {
+test('[鉴权] 页面桥只在帧鉴权后允许合法变量，保留引用、解析值和原内联优先级', async () => {
   const { apply, bind, inline } = bridge();
   assert.equal(await apply({ color: 'var(--brand-primary)' }), undefined);
   await bind();
@@ -189,7 +189,7 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
   return { send, signals, flushRaf, rafQueue, listeners, plain, window };
 }
 
-test('加载引导只中继仍挂载且逐层同源的后代放行凭据，不转交身份 UUID', () => {
+test('[鉴权] 加载引导只中继仍挂载且逐层同源的后代放行凭据，不转交身份 UUID', () => {
   const requests = [], listeners = [];
   const parent = { postMessage: (data, target) => requests.push({ ...data, target }) };
   const window = { origin: appOrigin, parent };
@@ -238,7 +238,7 @@ test('加载引导只中继仍挂载且逐层同源的后代放行凭据，不�
   assert.deepEqual(requests[2], { ...release, target: canvas });
 });
 
-test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
+test('[业务] syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
   const btn = {
     tagName: 'BUTTON', localName: 'button', id: 'pay', selectors: ['#pay'],
     textContent: '去结算', attrs: { 'aria-label': '去结算' },
@@ -311,7 +311,7 @@ test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态
   });
 });
 
-test('syncLinkAnchors 支持同源嵌套子帧并在跨源子帧安全回退', async () => {
+test('[鉴权] syncLinkAnchors 支持同源嵌套子帧并在跨源子帧安全回退', async () => {
   const frameWindow = { postMessage() {} };
   const nestedDoc = {
     URL: 'https://canvas.example/child',
@@ -431,7 +431,7 @@ function stackBridge({ route = '/home', canGoBackValues = [], navigationEvents =
   };
 }
 
-test('页面桥私有参数过滤、大小写与分词边界及同文档判定', () => {
+test('[业务] 页面桥私有参数过滤、大小写与分词边界及同文档判定', () => {
   const b = stackBridge({ route: '/list?page=1' });
   const origin = appOrigin;
   const currentHref = origin + '/list?page=1';
@@ -487,7 +487,7 @@ test('页面桥私有参数过滤、大小写与分词边界及同文档判定',
   }
 });
 
-test('页面桥拦截 click、window.open、navigate，放行 pushState 并按层内历史优先级返回', async () => {
+test('[业务] 页面桥拦截 click、window.open、navigate，放行 pushState 并按层内历史优先级返回', async () => {
   const b = stackBridge({ canGoBackValues: [true, false] });
   await b.send({ type: 'init' });
   await b.send({
@@ -551,7 +551,7 @@ test('页面桥拦截 click、window.open、navigate，放行 pushState 并按�
   assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 1);
 });
 
-test('精简 DOM 下页面桥仍能回读 SVG 填色、编辑并还原', async () => {
+test('[业务] 精简 DOM 下页面桥仍能回读 SVG 填色、编辑并还原', async () => {
   for (const tag of ['svg', 'rect']) {
     const { apply, bind, inline } = bridge(tag);
     await bind();
@@ -565,7 +565,7 @@ test('精简 DOM 下页面桥仍能回读 SVG 填色、编辑并还原', async (
   }
 });
 
-test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪 pushState、前进后退与 hash 返回次数', async () => {
+test('[业务] 无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪 pushState、前进后退与 hash 返回次数', async () => {
   const listeners = new Map();
   const docListeners = new Map();
   const signals = [];
@@ -795,7 +795,7 @@ function layerHistoryBridge({ container = null, initialState = null, stackHint =
   };
 }
 
-test('普通网页与 host:browser 的历史状态原样透传，不写入内部层序号', async () => {
+test('[代理] 普通网页与 host:browser 的历史状态原样透传，不写入内部层序号', async () => {
   for (const [label, container] of [['无容器声明', null], ['host:browser 容器', { kind: 'browser', vars: {} }]]) {
     for (const stack of [{}, { stackEnabled: false, hasStackParent: false }]) {
       const tag = `${label} ${JSON.stringify(stack)}`;
@@ -847,7 +847,7 @@ test('普通网页与 host:browser 的历史状态原样透传，不写入内部
   assert.equal(objBridge.received.length, 0);
 });
 
-test('服务端声明页面栈时首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {
+test('[业务] 服务端声明页面栈时首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {
   const b = layerHistoryBridge({ container: { kind: 'app', vars: {} }, stackHint: true });
   // 宿主还没发任何消息时，初始条目已带层序号，不会丢首帧历史。
   assert.equal(b.history.state?.__miyooLayerSeq, 0);
@@ -866,7 +866,7 @@ test('服务端声明页面栈时首帧同步接管层内历史，早期 pushSta
   assert.equal(b.popCount(), 1);
 });
 
-test('宿主声明页面栈后才接管层内历史，初始条目补写层序号并保留原有字段', async () => {
+test('[业务] 宿主声明页面栈后才接管层内历史，初始条目补写层序号并保留原有字段', async () => {
   const b = layerHistoryBridge({ initialState: { keep: 'me' } });
   assert.deepStrictEqual(plain(b.history.state), { keep: 'me' });
   await b.bind({ stackEnabled: true, hasStackParent: true });
@@ -877,7 +877,7 @@ test('宿主声明页面栈后才接管层内历史，初始条目补写层序�
   assert.deepStrictEqual(plain(b.history.state), { __miyooLayerSeq: 2 });
 });
 
-test('页面栈被宿主声明为非启用后，不再向后续历史状态写入层序号', async () => {
+test('[业务] 页面栈被宿主声明为非启用后，不再向后续历史状态写入层序号', async () => {
   const b = layerHistoryBridge({ container: { kind: 'app', vars: {} }, stackHint: true });
   await b.bind({ stackEnabled: false });
   const pushed = { page: 2 };
@@ -888,7 +888,7 @@ test('页面栈被宿主声明为非启用后，不再向后续历史状态写�
   assert.deepStrictEqual(plain(b.history.state), { page: 2, scroll: 5 });
 });
 
-test('无容器声明的 App 宿主同样靠服务端标记在首帧接管，无标记的 App 容器（navigation: single）原样透传', async () => {
+test('[业务] 无容器声明的 App 宿主同样靠服务端标记在首帧接管，无标记的 App 容器（navigation: single）原样透传', async () => {
   // host:app-ios 且服务未声明容器：只有标记，没有 data-miyoo-container。
   const hosted = layerHistoryBridge({ stackHint: true });
   assert.deepStrictEqual(plain(hosted.history.state), { __miyooLayerSeq: 0 });
@@ -914,7 +914,7 @@ test('无容器声明的 App 宿主同样靠服务端标记在首帧接管，无
   assert.equal(single.received.filter(item => item.name === 'replaceState').length, 0);
 });
 
-test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {
+test('[业务] 页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {
   const listeners = new Map();
   const docListeners = new Map();
   const origin = appOrigin;
@@ -977,7 +977,7 @@ test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已
   assert.equal(windowObj.name, '');
 });
 
-test('切换路由清理旧页面的内联预览，迟到的同选择器写入被拒绝', async () => {
+test('[业务] 切换路由清理旧页面的内联预览，迟到的同选择器写入被拒绝', async () => {
   const { bind, apply, inline, navigate } = bridge();
   await bind();
   const patch = route => apply({}, { payload: { selector: '#target', patch: { color: 'blue' }, route } });
@@ -993,7 +993,7 @@ test('切换路由清理旧页面的内联预览，迟到的同选择器写入�
   assert.equal(inline.getPropertyValue('color'), 'red');
 });
 
-test('恢复请求到达前已滚动或已切换路由时不覆盖，用户显式滚动仍可用', async () => {
+test('[业务] 恢复请求到达前已滚动或已切换路由时不覆盖，用户显式滚动仍可用', async () => {
   const { send, window } = linkBridge();
   await send({ type: 'init' });
   window.scrollTo = ({ top }) => { window.scrollY = top; };
@@ -1011,7 +1011,7 @@ test('恢复请求到达前已滚动或已切换路由时不覆盖，用户显�
   assert.equal(window.scrollY, 42);
 });
 
-test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签/通配符/行内）与跨域降级，applyStyles 同步并保留主元素返回值', async () => {
+test('[业务] resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签/通配符/行内）与跨域降级，applyStyles 同步并保留主元素返回值', async () => {
   const listeners = new Map();
   const replies = [];
   const origin = 'https://canvas.example';
@@ -1168,7 +1168,7 @@ test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签
   assert.equal(fallback.count, 3);
 });
 
-test('连续二次编辑同一属性仍保持共享规则且一次撤销全还原、不误伤非目标元素、Tailwind 转义类与多声明语义类精确区分', async () => {
+test('[撤销] 连续二次编辑同一属性仍保持共享规则且一次撤销全还原、不误伤非目标元素、Tailwind 转义类与多声明语义类精确区分', async () => {
   const source = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
   const origin = 'http://localhost:4321';
   const listeners = new Map();
@@ -1325,7 +1325,7 @@ test('连续二次编辑同一属性仍保持共享规则且一次撤销全还�
   assert.equal(noClassRes.reason, 'no-classes');
 });
 
-test('容器桥 openPage 优先入参 urlPath、缺省/空串回退静态 url 并拦截危险协议', async () => {
+test('[业务] 容器桥 openPage 优先入参 urlPath、缺省/空串回退静态 url 并拦截危险协议', async () => {
   const origin = appOrigin;
   const canvasOrigin = 'https://canvas.example';
   const signals = [];
@@ -1696,7 +1696,7 @@ function gestureBridge() {
   };
 }
 
-test('bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转进入编辑，普通点击仅命中连线入口时跳转', async () => {
+test('[业务] bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转进入编辑，普通点击仅命中连线入口时跳转', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });
   await b.send({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false, stackEnabled: true });
@@ -1755,7 +1755,7 @@ test('bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转�
   assert.equal(b.signals.filter(m => m.type === 'inspect-select').at(-1).element.selector, '#linked-btn');
 });
 
-test('bridge #45: 默认 V 态 Hover 已连线入口仅发送 link-anchor-hover 不加元素提示，移出/按 Cmd/点击后清零', async () => {
+test('[业务] bridge #45: 默认 V 态 Hover 已连线入口仅发送 link-anchor-hover 不加元素提示，移出/按 Cmd/点击后清零', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });
   await b.request('canvas-metrics', {
@@ -1853,7 +1853,7 @@ test('bridge #49: 空格抓手最高优先级、跨 iframe blur/hidden 恢复与
   assert.equal(zoomSignal.deltaY, -100);
 });
 
-test('bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认常态且编辑区不拦截空格/V/Backspace', async () => {
+test('[业务] bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认常态且编辑区不拦截空格/V/Backspace', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });
   await b.request('canvas-metrics', {
@@ -1887,7 +1887,7 @@ test('bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认
   assert.equal(b.signals.filter(m => m.type === 'space').at(-1).active, true);
 });
 
-test('bridge #82: 打包产物为单脚本 IIFE（无 ESM import/export），且兼容 ?tools 延迟挂载入口', async () => {
+test('[业务] bridge #82: 打包产物为单脚本 IIFE（无 ESM import/export），且兼容 ?tools 延迟挂载入口', async () => {
   const distSource = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
   assert.match(distSource, /^\(\(\)=>\{/);
   assert.match(distSource, /\}\)\(\);\s*$/);
@@ -2113,7 +2113,7 @@ test('Issue #93: 编辑态选中元素后 setCanvasHover 触发重绘并在移�
   }
 });
 
-test('普通 H5 与 host:browser 首层无历史时拦截 history.back/go 并发边界事件，层内有历史时照常原生返回', async () => {
+test('[代理] 普通 H5 与 host:browser 首层无历史时拦截 history.back/go 并发边界事件，层内有历史时照常原生返回', async () => {
   for (const container of [null, { kind: 'browser', vars: {} }]) {
     const tag = container ? 'host:browser' : '普通 H5';
     const b = layerHistoryBridge({ container });
@@ -2156,7 +2156,7 @@ test('普通 H5 与 host:browser 首层无历史时拦截 history.back/go 并发
   }
 });
 
-test('普通 H5 多步 history.go 超出层内历史时整体拦截，不把原生回退带出画布', async () => {
+test('[业务] 普通 H5 多步 history.go 超出层内历史时整体拦截，不把原生回退带出画布', async () => {
   const b = layerHistoryBridge({});
   await b.bind({});
 
@@ -2177,7 +2177,7 @@ test('普通 H5 多步 history.go 超出层内历史时整体拦截，不把原�
   assert.equal(b.boundaryCount(), 1);
 });
 
-test('App 页面栈：首层无历史返回发边界事件不弹栈，子层无历史仍弹栈且不发边界事件', async () => {
+test('[业务] App 页面栈：首层无历史返回发边界事件不弹栈，子层无历史仍弹栈且不发边界事件', async () => {
   const b = layerHistoryBridge({});
   await b.bind({ stackEnabled: true, hasStackParent: false });
   b.history.back();
@@ -2194,7 +2194,7 @@ test('App 页面栈：首层无历史返回发边界事件不弹栈，子层无�
   assert.equal(b.nativeBackCalls(), 0);
 });
 
-test('支持 window.navigation.canGoBack 的浏览器：首层无历史拦截并发边界事件，有历史时照常原生返回', async () => {
+test('[业务] 支持 window.navigation.canGoBack 的浏览器：首层无历史拦截并发边界事件，有历史时照常原生返回', async () => {
   for (const stack of [{ stackEnabled: false, hasStackParent: false }, { stackEnabled: true, hasStackParent: false }]) {
     const tag = JSON.stringify(stack);
     const b = stackBridge({ canGoBackValues: [false] });
@@ -2215,7 +2215,7 @@ test('支持 window.navigation.canGoBack 的浏览器：首层无历史拦截并
   assert.equal(c.signals.filter(m => m.type === 'back-boundary').length, 0);
 });
 
-test('#154 selectorOf 对包含大量 StyleX 原子类的节点生成精简且唯一的语义选择器', async () => {
+test('[业务] #154 selectorOf 对包含大量 StyleX 原子类的节点生成精简且唯一的语义选择器', async () => {
   const listeners = new Map();
   const replies = [];
   const origin = 'https://canvas.example';

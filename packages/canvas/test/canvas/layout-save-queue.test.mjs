@@ -26,7 +26,7 @@ function harness({ failOn = () => false, staleLatest = false } = {}) {
   return { server, queue, optimistic, settled };
 }
 
-test('本机上一次保存造成的 etag 变化：后续排队项改用最新 etag 并全部成功', async () => {
+test('[持久化] 本机上一次保存造成的 etag 变化：后续排队项改用最新 etag 并全部成功', async () => {
   const { server, queue, optimistic } = harness();
   const p1 = queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
   const p2 = queue.enqueue({ nodes: { a: { x: 20, y: 0 } }, etag: 'e0', baseline: { a: { x: 10, y: 0 } } });
@@ -38,7 +38,7 @@ test('本机上一次保存造成的 etag 变化：后续排队项改用最新 e
   assert.equal(optimistic.size, 0, '结算后释放乐观覆盖');
 });
 
-test('外部在保存之间修改同一节点：按冲突处理，不覆盖外部改动，且不发请求', async () => {
+test('[持久化] 外部在保存之间修改同一节点：按冲突处理，不覆盖外部改动，且不发请求', async () => {
   const { server, queue, optimistic } = harness();
   const p1 = queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
   const p2 = queue.enqueue({ nodes: { a: { x: 20, y: 0 } }, etag: 'e0', baseline: { a: { x: 10, y: 0 } } });
@@ -54,7 +54,7 @@ test('外部在保存之间修改同一节点：按冲突处理，不覆盖外�
   assert.equal(optimistic.size, 0, '冲突后乐观覆盖已回退');
 });
 
-test('外部修改的是其他节点：不影响本次保存', async () => {
+test('[持久化] 外部修改的是其他节点：不影响本次保存', async () => {
   const { server, queue } = harness();
   const p1 = queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
   const p2 = queue.enqueue({ nodes: { a: { x: 20, y: 0 } }, etag: 'e0', baseline: { a: { x: 10, y: 0 } } });
@@ -65,7 +65,7 @@ test('外部修改的是其他节点：不影响本次保存', async () => {
   assert.deepEqual(server.nodes.a, { x: 20, y: 0 });
 });
 
-test('etag 过期且节点值已偏离基线（不依赖 etag 历史判断）：判冲突', async () => {
+test('[持久化] etag 过期且节点值已偏离基线（不依赖 etag 历史判断）：判冲突', async () => {
   const { server, queue } = harness();
   server.etag = 'e0';
   // 调用方持有 e0，但服务端已被外部改到 x=50 后又改回相同 etag（内容哈希复现）——节点值不等于基线则仍判冲突
@@ -76,7 +76,7 @@ test('etag 过期且节点值已偏离基线（不依赖 etag 历史判断）：
   assert.equal(server.calls.length, 0);
 });
 
-test('失败后同节点后续排队项一并作废（before 不会指向未落盘位置），其他节点不受影响', async () => {
+test('[持久化] 失败后同节点后续排队项一并作废（before 不会指向未落盘位置），其他节点不受影响', async () => {
   const { server, queue, optimistic } = harness({ failOn: count => count === 1 });
   const p1 = queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
   const p2 = queue.enqueue({ nodes: { a: { x: 20, y: 0 } }, etag: 'e0', baseline: { a: { x: 10, y: 0 } } });
@@ -91,7 +91,7 @@ test('失败后同节点后续排队项一并作废（before 不会指向未落�
   assert.equal(optimistic.size, 0);
 });
 
-test('失败之后新入队的同节点操作不受影响（基于回退后的真值）', async () => {
+test('[持久化] 失败之后新入队的同节点操作不受影响（基于回退后的真值）', async () => {
   const { server, queue } = harness({ failOn: count => count === 1 });
   const r1 = await queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
   assert.equal(r1.ok, false);
@@ -100,7 +100,7 @@ test('失败之后新入队的同节点操作不受影响（基于回退后的�
   assert.deepEqual(server.nodes.a, { x: 30, y: 0 });
 });
 
-test('null 基线（节点不存在，如自动排布画板首次拖动）：外部已建出该节点 → 409，不覆盖', async () => {
+test('[持久化] null 基线（节点不存在，如自动排布画板首次拖动）：外部已建出该节点 → 409，不覆盖', async () => {
   const { server, queue } = harness();
   server.nodes.auto = { x: 500, y: 500 };
   server.etag = 'e1';
@@ -110,7 +110,7 @@ test('null 基线（节点不存在，如自动排布画板首次拖动）：外
   assert.deepEqual(server.nodes.auto, { x: 500, y: 500 });
 });
 
-test('null 基线：节点仍不存在（仅别的节点变化导致 etag 不同）→ 放行并用最新 etag', async () => {
+test('[持久化] null 基线：节点仍不存在（仅别的节点变化导致 etag 不同）→ 放行并用最新 etag', async () => {
   const { server, queue } = harness();
   server.nodes.b = { x: 3, y: 3 };
   server.etag = 'e1';
@@ -120,7 +120,7 @@ test('null 基线：节点仍不存在（仅别的节点变化导致 etag 不同
   assert.deepEqual(server.nodes.auto, { x: 10, y: 10 });
 });
 
-test('未知基线（不传）仍放行；批量含 null 基线节点时整体判定，任一冲突整体回退', async () => {
+test('[持久化] 未知基线（不传）仍放行；批量含 null 基线节点时整体判定，任一冲突整体回退', async () => {
   const { server, queue, optimistic } = harness();
   server.etag = 'e1';
   const ok = await queue.enqueue({ nodes: { a: { x: 1, y: 1 } }, etag: 'e0' });
@@ -138,7 +138,7 @@ test('未知基线（不传）仍放行；批量含 null 基线节点时整体�
   assert.equal(optimistic.size, 0);
 });
 
-test('批量里部分节点被外部修改：整体 409 不发请求', async () => {
+test('[持久化] 批量里部分节点被外部修改：整体 409 不发请求', async () => {
   const { server, queue } = harness();
   server.nodes.b = { x: 77, y: 0 };
   server.etag = 'e1';
@@ -152,7 +152,7 @@ test('批量里部分节点被外部修改：整体 409 不发请求', async () 
   assert.deepEqual(server.nodes.a, { x: 0, y: 0 });
 });
 
-test('send 自身返回 409（etag 与最新一致但服务端拒绝）：回退并作废同节点后续项', async () => {
+test('[持久化] send 自身返回 409（etag 与最新一致但服务端拒绝）：回退并作废同节点后续项', async () => {
   const { server, queue, optimistic } = harness({ staleLatest: true });
   server.etag = 'e_srv';
   const p1 = queue.enqueue({ nodes: { a: { x: 10, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } });
@@ -163,7 +163,7 @@ test('send 自身返回 409（etag 与最新一致但服务端拒绝）：回退
   assert.equal(optimistic.size, 0);
 });
 
-test('voided 级联：A 失败 → B（同节点）作废 → C（同节点）也作废；D（其他节点）不受影响', async () => {
+test('[持久化] voided 级联：A 失败 → B（同节点）作废 → C（同节点）也作废；D（其他节点）不受影响', async () => {
   const { server, queue } = harness({ failOn: count => count === 1 });
   const results = await Promise.all([
     queue.enqueue({ nodes: { a: { x: 1, y: 0 } }, etag: 'e0', baseline: { a: { x: 0, y: 0 } } }),

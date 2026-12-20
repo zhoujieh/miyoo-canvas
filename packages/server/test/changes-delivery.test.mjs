@@ -74,7 +74,7 @@ async function setupIsolatedDeliveryEnv(t) {
   return { projectDir, profileDir, projectId };
 }
 
-test('Orca 适配器收口身份推导、回执校验、调用方鉴权与旧简版 Mock 兼容性', async () => {
+test('[鉴权] Orca 适配器收口身份推导、回执校验、调用方鉴权与旧简版 Mock 兼容性', async () => {
   const sessionId = 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   assert.equal(expectedOrcaAgentId(sessionId), agentsExpectedOrcaAgentId(sessionId));
   assert.ok(FORBIDDEN_HOST_REQUEST_KEYS.includes('sessionId'));
@@ -127,7 +127,7 @@ test('Orca 适配器收口身份推导、回执校验、调用方鉴权与旧简
   assert.equal(typeof disabledWrapped.authorizeCaller, 'function');
 });
 
-test('自定义非 Orca 宿主适配器无需 sessionId 即可完成投递、归属推导与接单回执全链路', async t => {
+test('[业务] 自定义非 Orca 宿主适配器无需 sessionId 即可完成投递、归属推导与接单回执全链路', async t => {
   const { projectDir, profileDir } = await setupIsolatedDeliveryEnv(t);
   const inspected = [];
   const delivered = [];
@@ -288,7 +288,7 @@ test('自定义非 Orca 宿主适配器无需 sessionId 即可完成投递、归
   assert.equal(reported.nextStatus, 'done');
 });
 
-test('resolveDispatchRouting 按工作区、持久化归属、已拥有画板与最近画板顺序消歧', () => {
+test('[持久化] resolveDispatchRouting 按工作区、持久化归属、已拥有画板与最近画板顺序消歧', () => {
   const adapter = resolveHostAdapter({
     name: 'mock',
     isWakeableAgent: agent => Boolean(agent?.endpoint),
@@ -338,7 +338,7 @@ test('resolveDispatchRouting 按工作区、持久化归属、已拥有画板与
   assert.equal(ambiguous.reason, 'ambiguous');
 });
 
-test('createOrcaHostAdapter 错误归一化覆盖 agent_unknown、ok:false JSON 与非 JSON 兜底，且绝不泄露 Command failed', async t => {
+test('[业务] createOrcaHostAdapter 错误归一化覆盖 agent_unknown、ok:false JSON 与非 JSON 兜底，且绝不泄露 Command failed', async t => {
   const { projectDir, profileDir } = await setupIsolatedDeliveryEnv(t);
   const cases = [
     {
@@ -466,7 +466,7 @@ test('createOrcaHostAdapter 错误归一化覆盖 agent_unknown、ok:false JSON 
   }
 });
 
-test('createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式，且光效在投递受理后即生效', async t => {
+test('[业务] createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式，且光效在投递受理后即生效', async t => {
   const sessionId = 'orca_session_id:88888888-aaaa-4bbb-8ccc-888888888888';
 
   const receiptAdapter = createOrcaHostAdapter({
@@ -580,7 +580,7 @@ test('createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式�
   assert.equal(presence2.snapshot().agents[0]?.action, 'thinking');
 });
 
-test('#105 阶段2：连续多批派单只发 1 条唤醒、空闲且仍有队列时补发 1 条合并人话提醒', async t => {
+test('[业务] #105 阶段2：连续多批派单只发 1 条唤醒、空闲且仍有队列时补发 1 条合并人话提醒', async t => {
   const sessionId = 'orca_session_id:99999999-aaaa-4bbb-8ccc-999999999999';
   const agentId = expectedOrcaAgentId(sessionId);
   const env = await setupIsolatedDeliveryEnv(t);
@@ -674,7 +674,7 @@ test('#105 阶段2：连续多批派单只发 1 条唤醒、空闲且仍有队�
   assert.match(sends[1], /共 4 处修改，另有 1 处未展开/);
 });
 
-test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超时自动解锁）与 MCP 能力检查', async t => {
+test('[业务] #105 阶段3：卡单双出口（手动标记已处理 + 无人接单超时自动解锁）与 MCP 能力检查', async t => {
   const sessionId = 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const agentId = expectedOrcaAgentId(sessionId);
 
@@ -790,7 +790,7 @@ test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超�
   assert.equal(loaded.data.batches[0].errorReason, 'unacked_timeout');
 });
 
-test('#105 P0-1：批 A acked 超过 10 分钟期间同 Agent 排队批 B 不被解锁且不误清 A 光效，A 完成后 B 才重新计时', async t => {
+test('[业务] #105 P0-1：批 A acked 超过 10 分钟期间同 Agent 排队批 B 不被解锁且不误清 A 光效，A 完成后 B 才重新计时', async t => {
   const env = await setupIsolatedDeliveryEnv(t);
   const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
   const agentId = expectedOrcaAgentId(sessionId);
@@ -899,7 +899,7 @@ test('#105 P0-1：批 A acked 超过 10 分钟期间同 Agent 排队批 B 不被
   assert.equal(expiredB.data.batches.find(b => b.batchId === nB.batchId).status, 'superseded');
 });
 
-test('#105 P0-2 & P1-3：Orca 1.4.311 result.places 空闲态解析与普通响应不误拦', async t => {
+test('[业务] #105 P0-2 & P1-3：Orca 1.4.311 result.places 空闲态解析与普通响应不误拦', async t => {
   assert.equal(isAgentIdleFromPreflight({
     ok: true,
     data: {
@@ -968,7 +968,7 @@ test('#105 P0-2 & P1-3：Orca 1.4.311 result.places 空闲态解析与普通响�
   assert.equal(blockedCheck.connectionMode, 'orca-direct');
 });
 
-test('#105 P1-4 & P1-6：补提醒 60 秒节流窗口与预检移出 changes.json 写锁事务', async t => {
+test('[业务] #105 P1-4 & P1-6：补提醒 60 秒节流窗口与预检移出 changes.json 写锁事务', async t => {
   const env = await setupIsolatedDeliveryEnv(t);
   const sessionId = 'orca_session_id:22222222-3333-4444-8555-666666666666';
   const agentId = expectedOrcaAgentId(sessionId);
@@ -1044,7 +1044,7 @@ test('#105 P1-4 & P1-6：补提醒 60 秒节流窗口与预检移出 changes.jso
   assert.equal(sendCount, 2, '超过节流窗口且仍空闲时仅补发 1 条');
 });
 
-test('#105 P1-5：HTTP 路径传递 presenceHub 且手动标记不误清有 acked 批次的在场光效', async t => {
+test('[业务] #105 P1-5：HTTP 路径传递 presenceHub 且手动标记不误清有 acked 批次的在场光效', async t => {
   const env = await setupIsolatedDeliveryEnv(t);
   const sessionId = 'orca_session_id:33333333-4444-4555-8666-777777777777';
   const agentId = expectedOrcaAgentId(sessionId);
@@ -1148,7 +1148,7 @@ test('#105 P1-5：HTTP 路径传递 presenceHub 且手动标记不误清有 acke
   assert.equal(presenceHub.snapshot().agents.length, 0);
 });
 
-test('#105 P2-11：多 Agent 隔离、越权拦截与重启后基于持久化时间戳恢复', async t => {
+test('[隔离] #105 P2-11：多 Agent 隔离、越权拦截与重启后基于持久化时间戳恢复', async t => {
   const env = await setupIsolatedDeliveryEnv(t);
   const sessionA = 'orca_session_id:aaaa1111-2222-4333-8444-555555555555';
   const sessionB = 'orca_session_id:bbbb1111-2222-4333-8444-555555555555';
@@ -1233,7 +1233,7 @@ test('#105 P2-11：多 Agent 隔离、越权拦截与重启后基于持久化时
   assert.equal(presenceHub.snapshot().agents.some(a => a.agentId === agentB), true);
 });
 
-test('#105 P2-7 & P2-10 & P2-11：回执 status 校验、提示边界与多 Agent 隔离', async t => {
+test('[隔离] #105 P2-7 & P2-10 & P2-11：回执 status 校验、提示边界与多 Agent 隔离', async t => {
   // P2-7: status 不在受理集合时即使带 requestId 也不返回 ok: true
   for (const badStatus of ['rejected', 'failed', 'error']) {
     const adapter = createOrcaHostAdapter({
@@ -1289,7 +1289,7 @@ test('#105 P2-7 & P2-10 & P2-11：回执 status 校验、提示边界与多 Agen
   assert.equal(resolveAutoBatchIdForReport(batches, 'agent-a', [{ id: 'c2' }]), 'b-a-1');
 });
 
-test('Issue #112: 多批次先后标记已处理、验收通过与 loadChangeSheet 对账均清理僵尸 editing/thinking 光效', async t => {
+test('[业务] Issue #112: 多批次先后标记已处理、验收通过与 loadChangeSheet 对账均清理僵尸 editing/thinking 光效', async t => {
   const { projectDir, profileDir } = await setupIsolatedDeliveryEnv(t);
   const changesFile = path.join(projectDir, 'canvas', 'changes.json');
   const projectId = projectIdFor(projectDir);

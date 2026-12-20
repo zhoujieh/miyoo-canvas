@@ -118,7 +118,7 @@ function createMemoryHarness(initialCanvas, initialLayout, devices = {}) {
   return { state, patchDocument };
 }
 
-test('框选命中算法与摄像机反算准确识别多选画板（含标题区与追加框选）', () => {
+test('[业务] 框选命中算法与摄像机反算准确识别多选画板（含标题区与追加框选）', () => {
   const boards = [
     { id: 'a', x: 0, y: 0, w: 390, h: 844 },
     { id: 'b', x: 550, y: 0, w: 390, h: 844 },
@@ -142,7 +142,7 @@ test('框选命中算法与摄像机反算准确识别多选画板（含标题�
   assert.deepEqual(mergeMarqueeSelection(['c', 'a'], ['b'], { additive: false }), ['b']);
 });
 
-test('Shift 加选/反选与单选/归一状态机，以及多选自动展开批量属性面板状态', () => {
+test('[业务] Shift 加选/反选与单选/归一状态机，以及多选自动展开批量属性面板状态', () => {
   const valid = new Set(['a', 'b', 'c']);
   assert.deepEqual(normalizeSelection(['b', 'b', '', 'ghost', 'a'], valid), ['b', 'a']);
   assert.equal(sameSelection(['a', 'b'], ['a', 'b']), true);
@@ -171,7 +171,7 @@ test('Shift 加选/反选与单选/归一状态机，以及多选自动展开批
   assert.equal(panel.open, false);
 });
 
-test('多选同步平移保持相对位置、吸附对齐外部画板并防止碰撞穿透', () => {
+test('[业务] 多选同步平移保持相对位置、吸附对齐外部画板并防止碰撞穿透', () => {
   const selected = [
     { id: 'a', x: 0, y: 0, w: 300, h: 400 },
     { id: 'b', x: 350, y: 50, w: 300, h: 400 },
@@ -198,7 +198,7 @@ test('多选同步平移保持相对位置、吸附对齐外部画板并防止�
   assert.ok(noOverlapWithPeer(movedA) && noOverlapWithPeer(movedB));
 });
 
-test('6 向对齐与 2 向等距分布纯算法正确，≤2 画板分布无破坏且交叉重叠自动避让', () => {
+test('[业务] 6 向对齐与 2 向等距分布纯算法正确，≤2 画板分布无破坏且交叉重叠自动避让', () => {
   const boards = [
     { id: 'b1', x: 10, y: 20, w: 100, h: 200 },
     { id: 'b2', x: 260, y: 100, w: 140, h: 300 },
@@ -239,7 +239,7 @@ test('6 向对齐与 2 向等距分布纯算法正确，≤2 画板分布无破�
   assert.deepEqual(distributeBoards([], 'vertical'), {});
 });
 
-test('批量修改设备尺寸触发多画板局部避让无重叠，并支持 Cmd+Z 一步完整撤销与重做', async () => {
+test('[撤销] 批量修改设备尺寸触发多画板局部避让无重叠，并支持 Cmd+Z 一步完整撤销与重做', async () => {
   const initialCanvas = {
     groups: [{ id: 'g1', kind: 'flow', title: '主流程' }],
     pages: [],
@@ -286,7 +286,7 @@ test('批量修改设备尺寸触发多画板局部避让无重叠，并支持 C
   assert.ok(Number.isFinite(harness.state.data.layout.nodes.s3?.x));
 });
 
-test('批量删除单/多画板清理连线与坐标，Cmd+Z 一步恢复全部画板、连线、变体引用及原始顺序', async () => {
+test('[撤销] 批量删除单/多画板清理连线与坐标，Cmd+Z 一步恢复全部画板、连线、变体引用及原始顺序', async () => {
   const cases = [
     {
       name: '单画板 (#143)',
@@ -369,7 +369,7 @@ test('批量删除单/多画板清理连线与坐标，Cmd+Z 一步恢复全部�
   }
 });
 
-test('Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助线优先规则', async () => {
+test('[业务] Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助线优先规则', async () => {
   const { dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -452,7 +452,7 @@ test('Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助
   assert.equal(calls, 4);
 });
 
-test('单画板 executeBatchDelete 清理关联连线与坐标并支持一步撤销 (#143)', async () => {
+test('[撤销] 单画板 executeBatchDelete 清理关联连线与坐标并支持一步撤销 (#143)', async () => {
   const initialCanvas = {
     groups: [{ id: 'g1', kind: 'flow', title: '主流程' }],
     pages: [],

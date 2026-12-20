@@ -11,7 +11,7 @@ import {
 } from '../../src/inspector/change-sheet-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
-test('#129 前端分组绑定路由、跨分组拆批、replied 待验收态与直发光效（不伪造光标）', async () => {
+test('[业务] #129 前端分组绑定路由、跨分组拆批、replied 待验收态与直发光效（不伪造光标）', async () => {
   const agents = [
     { agentId: 'orca-a', name: 'Claude', canWake: true, connectionMode: 'mcp', groupIds: ['grp-home'] },
     { agentId: 'orca-b', name: 'Codex', canWake: true, connectionMode: 'orca-direct', groupIds: ['grp-checkout'] },

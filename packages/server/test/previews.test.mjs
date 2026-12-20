@@ -67,7 +67,7 @@ async function previewStream(app, t) {
   };
 }
 
-test('createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销', t => {
+test('[业务] createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销', t => {
   mock.timers.enable({ apis: ['Date', 'setInterval'] });
   t.after(() => mock.timers.reset());
 
@@ -153,7 +153,7 @@ test('createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销',
   assert.deepEqual(hub.active(), []);
 });
 
-test('预览 HTTP/SSE、二级子域反代与写策略继承、拒绝回退主预览与快照解析', { timeout: 10000 }, async t => {
+test('[代理] 预览 HTTP/SSE、二级子域反代与写策略继承、拒绝回退主预览与快照解析', { timeout: 10000 }, async t => {
   const base = await mkdtemp(path.join(tmpdir(), 'miyoo-previews-'));
   const project = path.join(base, 'project');
   const desc = path.join(project, 'canvas');

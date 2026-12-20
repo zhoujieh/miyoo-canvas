@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { validate } from '../src/validate.mjs';
 
-test('canvas.elements 支持自由文本与图片元素且向后兼容旧文档', async () => {
+test('[业务] canvas.elements 支持自由文本与图片元素且向后兼容旧文档', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'miyoo-schema-el-'));
   try {
     mkdirSync(path.join(dir, 'assets'), { recursive: true });
@@ -40,7 +40,7 @@ test('canvas.elements 支持自由文本与图片元素且向后兼容旧文档'
   }
 });
 
-test('canvas.elements 校验 ID 唯一性、图片路径越界与必填字段', async () => {
+test('[业务] canvas.elements 校验 ID 唯一性、图片路径越界与必填字段', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'miyoo-schema-el-err-'));
   try {
     const dupIssues = await validate({

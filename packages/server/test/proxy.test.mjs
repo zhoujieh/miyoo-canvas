@@ -58,12 +58,12 @@ async function fixture(t, serve = (req, res) => res.end(req.url)) {
   return { app, desc, upstream, origin, address, proxyOrigin, host, canvasHost, service, profile, configure, open, request };
 }
 
-test('代理剥离旧画板参数只处理首个问号后的键，不改写值和原始编码', () => {
+test('[代理] 代理剥离旧画板参数只处理首个问号后的键，不改写值和原始编码', () => {
   const query = '?name=a%20b&flag&v=~&&term=why?';
   assert.equal(stripQueryParamRaw(query + '&%5F_miyoo_board=a', '__miyoo_board'), query);
 });
 
-test('代理 Host 精确匹配、请求头改写、响应错误与回环监听', async t => {
+test('[鉴权] 代理 Host 精确匹配、请求头改写、响应错误与回环监听', async t => {
   const f = await fixture(t, (req, res) => res.end(JSON.stringify({ headers: req.headers, url: req.url })));
   assert.equal(f.address.address, '127.0.0.1');
   const result = await f.request('/items?q=1', { headers: {
@@ -89,7 +89,7 @@ test('代理 Host 精确匹配、请求头改写、响应错误与回环监听',
   assert.equal((await f.request('/')).status, 502);
 });
 
-test('来源和别名跨服务重叠拒绝，非回环来源拒绝代理', async t => {
+test('[隔离] 来源和别名跨服务重叠拒绝，非回环来源拒绝代理', async t => {
   const f = await fixture(t);
   const config = () => f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } });
   f.profile.services.push({ id: 'other', origin: f.service.aliases[0] });
@@ -107,7 +107,7 @@ test('来源和别名跨服务重叠拒绝，非回环来源拒绝代理', async
   assert.ok(JSON.parse(result.body).diagnostics.some(item => item.code === 'ORIGIN_NOT_LOOPBACK'));
 });
 
-test('多策略 CSP、隔离头、Cookie 与保留其余响应指令', async t => {
+test('[隔离] 多策略 CSP、隔离头、Cookie 与保留其余响应指令', async t => {
   const f = await fixture(t, (req, res) => {
     res.writeHead(200, {
       'X-Frame-Options': 'DENY', 'Origin-Agent-Cluster': '?0',
@@ -133,7 +133,7 @@ test('多策略 CSP、隔离头、Cookie 与保留其余响应指令', async t =
   assert.equal(headers['origin-agent-cluster'], undefined);
 });
 
-test('仅改写本服务或别名重定向，外部 Location 原样透传', async t => {
+test('[代理] 仅改写本服务或别名重定向，外部 Location 原样透传', async t => {
   const f = await fixture(t, (req, res) => {
     const location = {
       '/go/relative': '../items?q=1#top',
@@ -153,7 +153,7 @@ test('仅改写本服务或别名重定向，外部 Location 原样透传', asyn
   assert.equal((await f.request('/other-port')).headers.location, 'http://localhost:1/items?q=1#top');
 });
 
-test('仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读', async t => {
+test('[代理] 仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读', async t => {
   let calls = 0;
   const f = await fixture(t, (req, res) => {
     calls += 1;
@@ -183,7 +183,7 @@ test('仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读'
   assert.equal(calls, expected);
 });
 
-test('Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不能消费上下文', async t => {
+test('[代理] Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不能消费上下文', async t => {
   const csp = "script-src 'self'; connect-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
   const f = await fixture(t, (_req, res) => res.writeHead(200, {
     'Content-Type': 'text/html', 'Content-Security-Policy': csp,
@@ -220,7 +220,7 @@ test('Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不
   assert.doesNotMatch(tools.body.toString(), /^Object.assign/);
 });
 
-test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
+test('[代理] JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
   let finish;
   const binary = Buffer.from([0, 1, 0xff, 0x80]);
   const f = await fixture(t, (req, res) => {
@@ -245,7 +245,7 @@ test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等�
   }
 });
 
-test('同源写请求直接转发上游，外站跨站写请求拒绝，旧 writes 配置兼容不拦截', async t => {
+test('[鉴权] 同源写请求直接转发上游，外站跨站写请求拒绝，旧 writes 配置兼容不拦截', async t => {
   const seen = [];
   const f = await fixture(t, (req, res) => {
     const chunks = [];
@@ -324,7 +324,7 @@ test('同源写请求直接转发上游，外站跨站写请求拒绝，旧 writ
   }
 });
 
-test('WebSocket 升级校验 Host，改写上游来源并双向传输帧', { timeout: 5000 }, async t => {
+test('[代理] WebSocket 升级校验 Host，改写上游来源并双向传输帧', { timeout: 5000 }, async t => {
   const f = await fixture(t);
   const key = Buffer.alloc(16, 1).toString('base64');
   const accept = createHash('sha1').update(key + protocolKey).digest('base64');
@@ -367,7 +367,7 @@ test('WebSocket 升级校验 Host，改写上游来源并双向传输帧', { tim
   }
 });
 
-test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配置', async t => {
+test('[代理] 画布仅放行登记代理与显式直连来源，摘要隐藏本机配置', async t => {
   const f = await fixture(t);
   f.profile.codeRoot = path.join(f.desc, 'private');
   f.profile.services.push({ id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321', command: 'local-only' });
@@ -387,7 +387,7 @@ test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配�
   assert.equal(frameSources({ view: { scenes: [] } }, proxyRuntime(undefined, f.canvasHost)), "'none'");
 });
 
-test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、超限、关闭和 PC 设备', async t => {
+test('[代理] 安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、超限、关闭和 PC 设备', async t => {
   const cssIn = `
     /* env(safe-area-inset-top) in comment stays */
     .a { padding-top: calc(env(safe-area-inset-top, max(8px, 1rem)) + 4px); content: "env(safe-area-inset-left)"; }
@@ -628,7 +628,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   assert.doesNotMatch(pcHtml, /viewport-fit=cover/);
 });
 
-test('Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误拦 421，控制面路径仍受 Host 保护', async t => {
+test('[鉴权] Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误拦 421，控制面路径仍受 Host 保护', async t => {
   const seen = [];
   const f = await fixture(t, (req, res) => {
     const chunks = [];
@@ -709,7 +709,7 @@ test('Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误�
   assert.equal(mainOk.status, 200);
 });
 
-test('Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域握手 sockjs-node 成功，外来与异常 Origin 仍被拦截', { timeout: 5000 }, async t => {
+test('[鉴权] Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域握手 sockjs-node 成功，外来与异常 Origin 仍被拦截', { timeout: 5000 }, async t => {
   let expectedHost = '';
   const seen = [];
   const f = await fixture(t, (req, res) => {
@@ -836,7 +836,7 @@ test('Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域握手 soc
   assert.equal(seen.length, seenBeforeBadHost, '错误 Host 或主域请求不得到达上游');
 });
 
-test('rewriteSetCookie 按项目域收窄、保留 Host-only、处理空 Domain 与 shareCookies 关闭', () => {
+test('[鉴权] rewriteSetCookie 按项目域收窄、保留 Host-only、处理空 Domain 与 shareCookies 关闭', () => {
   const projectDomain = 'shopa.miyoo.localhost';
   assert.equal(
     rewriteSetCookie('sid=abc; Path=/; HttpOnly', projectDomain),
@@ -892,7 +892,7 @@ test('rewriteSetCookie 按项目域收窄、保留 Host-only、处理空 Domain 
   );
 });
 
-test('同项目 Cookie 共享策略、单服务关闭共享、跨项目隔离及旧 -- 地址 302 跳转', async t => {
+test('[隔离] 同项目 Cookie 共享策略、单服务关闭共享、跨项目隔离及旧 -- 地址 302 跳转', async t => {
   const base = await mkdtemp(path.join(tmpdir(), 'miyoo-cookie-scope-'));
   const miyooHome = path.join(base, 'miyoo-home');
   const prevHome = process.env.MIYOO_HOME;

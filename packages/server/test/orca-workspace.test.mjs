@@ -20,7 +20,7 @@ import {
   VALID_ORCA_REQUEST_ID_RE,
 } from '../src/orca-workspace.mjs';
 
-test('#129 软链接工作区 realpath 归一化匹配：准确拿到 Orca worktreeId 与 --worktree 选择器', async t => {
+test('[业务] #129 软链接工作区 realpath 归一化匹配：准确拿到 Orca worktreeId 与 --worktree 选择器', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-orca-wt-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -112,7 +112,7 @@ test('#129 软链接工作区 realpath 归一化匹配：准确拿到 Orca workt
   assert.equal(formatOrcaWorktreeSelector('folder:abc'), 'folder:abc');
 });
 
-test('#129 Orca 子进程并发上限（≤ 4）与 12s 共享列表缓存防子进程风暴', async () => {
+test('[业务] #129 Orca 子进程并发上限（≤ 4）与 12s 共享列表缓存防子进程风暴', async () => {
   const limiter = createConcurrencyLimiter(ORCA_MAX_CONCURRENT_PROCESSES);
   assert.equal(limiter.limit, 4);
 
@@ -165,7 +165,7 @@ test('#129 Orca 子进程并发上限（≤ 4）与 12s 共享列表缓存防子
   assert.equal(listCalls, 3, 'force: true 应跳过缓存');
 });
 
-test('#129 parseOrcaWaitOutput 与 extractLastAssistantReply 解析状态并过滤工具噪音', () => {
+test('[业务] #129 parseOrcaWaitOutput 与 extractLastAssistantReply 解析状态并过滤工具噪音', () => {
   assert.equal(parseOrcaWaitOutput({ stdout: JSON.stringify({ ok: true, result: { state: 'done', outcome: 'success' } }) }).ok, true);
   assert.equal(parseOrcaWaitOutput({ error: Object.assign(new Error('timeout'), { code: 2, stdout: JSON.stringify({ result: { state: 'timed_out' } }) }) }).state, 'timed_out');
   assert.equal(parseOrcaWaitOutput({ error: Object.assign(new Error('refused'), { code: 1, stdout: JSON.stringify({ result: { state: 'refused' } }) }) }).state, 'refused');
@@ -186,7 +186,7 @@ test('#129 parseOrcaWaitOutput 与 extractLastAssistantReply 解析状态并过�
   assert.equal(reply, '已把主按钮圆角改为 12px，并同步更新了 hover 态。');
 });
 
-test('S1: 长 wait 独立并发信号量不占交互槽位，且 limiter 支持队列上限与排队超时', async () => {
+test('[业务] S1: 长 wait 独立并发信号量不占交互槽位，且 limiter 支持队列上限与排队超时', async () => {
   const releaseWaits = [];
   const cli = createOrcaCliOps({
     maxConcurrent: 4,
@@ -236,7 +236,7 @@ test('S1: 长 wait 独立并发信号量不占交互槽位，且 limiter 支持�
   assert.equal(await p1, 'first');
 });
 
-test('S3 / S9 / N5: 拒绝 - 开头参数注入、收紧 wait 判定并剥离本机绝对路径与 Command failed 行', async () => {
+test('[业务] S3 / S9 / N5: 拒绝 - 开头参数注入、收紧 wait 判定并剥离本机绝对路径与 Command failed 行', async () => {
   // S3: bareOrcaSessionId 与 requestId / readSession 拒绝 - 开头
   assert.equal(bareOrcaSessionId('-foo'), null);
   assert.equal(bareOrcaSessionId('--worktree'), null);
@@ -287,7 +287,7 @@ test('S3 / S9 / N5: 拒绝 - 开头参数注入、收紧 wait 判定并剥离本
   assert.equal(cleaned.includes(fakeLocalDir), false);
 });
 
-test('#101 #129 resolveOrcaWorktree 优先级：精确匹配 > 最深非家目录父工作区 > 排除 ~ 与 /', async t => {
+test('[业务] #101 #129 resolveOrcaWorktree 优先级：精确匹配 > 最深非家目录父工作区 > 排除 ~ 与 /', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-orca-parent-wt-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
