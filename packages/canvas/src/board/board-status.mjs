@@ -15,6 +15,49 @@ export const boardLoadLabels = {
   retry: '重试',
 };
 
+/**
+ * 仅在实时态（display === 'live'）更新各层及最近一次的状态栏浅/深色调；
+ * 进入 warm / deferred / snapshot 后严格锁定上次实时态采样结果，防止缩小时色调瞬闪。
+ */
+export function resolveLockedStatusAppearance(display, activeLayerId, liveAppearance, cache) {
+  const byLayer = cache.byLayer;
+  if (display === 'live' && liveAppearance) {
+    byLayer.set(activeLayerId, liveAppearance);
+    cache.lastLive = liveAppearance;
+  }
+  const cached = byLayer.get(activeLayerId) ?? cache.lastLive ?? null;
+  return display === 'live' ? (liveAppearance ?? cached) : cached;
+}
+
+/**
+ * 构建包含设备安全区与隐藏刘海偏好的快照缓存键版本串。
+ */
+export function buildBoardSnapshotKey(boardId, {
+  source,
+  context,
+  theme,
+  device,
+  hideDeviceNotch = true,
+}) {
+  const { w, h, top, bottom, left, right } = device;
+  const version = JSON.stringify([
+    source.url,
+    source.bridgeOrigin,
+    source.container,
+    source.configHash,
+    context,
+    theme,
+    w,
+    h,
+    top,
+    bottom,
+    left,
+    right,
+    Boolean(hideDeviceNotch),
+  ]);
+  return boardId + '\0' + version;
+}
+
 export function previewBadge(board, previews = []) {
   const previewId = typeof board?.['x-preview'] === 'string' && board['x-preview'] ? board['x-preview'] : null;
   if (!previewId) return;

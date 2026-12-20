@@ -912,6 +912,46 @@ export function installContainerModule(ctx) {
   ctx.rewriteDomCssNode = rewriteDomCssNode;
   ctx.isElementNode = isElementNode;
   ctx.scheduleStatusSample = scheduleStatusSample;
+  let lastSafeAreaSig = '';
+  let safeAreaSettledAt = 0;
+  let safeAreaWaiters = [];
+  ctx.hasReceivedSafeAreaUpdate = false;
+  function resolveSafeAreaWaiters() {
+    if (!safeAreaWaiters.length) return;
+    const list = safeAreaWaiters;
+    safeAreaWaiters = [];
+    for (const finish of list) finish();
+  }
+  ctx.waitForSafeArea = (timeoutMs = 200) => {
+    if (ctx.isPc) return Promise.resolve();
+    const waitFrames = () => new Promise(resolve => {
+      if (typeof requestAnimationFrame !== 'function') { resolve(); return; }
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    if (ctx.hasReceivedSafeAreaUpdate) {
+      return now() - safeAreaSettledAt < 250 ? waitFrames() : Promise.resolve();
+    }
+    return new Promise(resolve => {
+      let done = false;
+      let timer = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer) ctx.unlater?.(timer);
+        void waitFrames().then(resolve);
+      };
+      safeAreaWaiters.push(finish);
+      if (timeoutMs > 0 && typeof ctx.later === 'function') {
+        timer = ctx.later(() => {
+          safeAreaWaiters = safeAreaWaiters.filter(item => item !== finish);
+          finish();
+        }, timeoutMs);
+      } else {
+        safeAreaWaiters = safeAreaWaiters.filter(item => item !== finish);
+        resolve();
+      }
+    });
+  };
   ctx.applyContainerSafeAreaUpdate = data => {
     const nextIsPc = data.isPc ?? ctx.isPc;
     if (!nextIsPc && (data.deviceSafeArea || data.safeArea || data.top !== undefined)) {
@@ -920,6 +960,9 @@ export function installContainerModule(ctx) {
       deviceSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
     }
     applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), nextIsPc);
+    if (!ctx.isPc && rewriteEnabled) {
+      document.querySelectorAll?.('style, [style]')?.forEach?.(rewriteDomCssNode);
+    }
     ctx.applyNavigationSafeAreaUpdate?.(data);
     containerVars = {
       ...containerVars,
@@ -928,6 +971,13 @@ export function installContainerModule(ctx) {
     };
     if (isAppContainer) seedContainerStorage();
     if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
+    const nextSig = JSON.stringify({ isPc: ctx.isPc, safeArea: ctx.currentSafeArea, deviceSafeArea });
+    const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
+    lastSafeAreaSig = nextSig;
+    ctx.hasReceivedSafeAreaUpdate = true;
+    safeAreaSettledAt = now();
+    resolveSafeAreaWaiters();
+    if (changed) ctx.markSnapshotDirty?.('safe-area');
     if (typeof CustomEvent === 'function') {
       window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...ctx.currentSafeArea } }));
     }
