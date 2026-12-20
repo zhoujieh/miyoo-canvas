@@ -29,7 +29,7 @@
     "check:docs": "node scripts/check-docs.mjs",
     "check:provenance": "node packages/canvas/check-provenance.mjs",
     "check:file-size": "node scripts/check-file-size.mjs",
-    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && node scripts/mcp-guide.mjs",
+    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && node scripts/check-test-discovery.mjs && node scripts/mcp-guide.mjs",
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
     "release:bump": "node scripts/release-bump.mjs",

@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+function makeNode({ tag = 'div', role = '', isContentEditable, matchesList = [], parent = null } = {}) {
+  const selectors = new Set(matchesList);
+  if (tag) selectors.add(tag.toLowerCase());
+  if (role) selectors.add(`[role="${role}"]`);
+  const node = {
+    tagName: tag.toUpperCase(),
+    localName: tag.toLowerCase(),
+    parentElement: parent,
+    ...(typeof isContentEditable === 'boolean' ? { isContentEditable } : {}),
+    matches(sel) {
+      return sel.split(',').some(part => {
+        const clean = part.trim();
+        if (clean === '[contenteditable]:not([contenteditable="false"])') return selectors.has('[contenteditable]:not([contenteditable="false"])');
+        return selectors.has(clean);
+      });
+    },
+    closest(sel) {
+      for (let cur = node; cur; cur = cur.parentElement) {
+        if (cur.matches(sel)) return cur;
+      }
+      return null;
+    },
+  };
+  return node;
+}
+
+function makeKeyEvent(key, { target = makeNode({ tag: 'div' }), path = null, metaKey = false, ctrlKey = false, shiftKey = false, altKey = false } = {}) {
+  let defaultPrevented = false;
+  return {
+    key,
+    metaKey,
+    ctrlKey,
+    shiftKey,
+    altKey,
+    isComposing: false,
+    repeat: false,
+    target,
+    get defaultPrevented() { return defaultPrevented; },
+    preventDefault() { defaultPrevented = true; },
+    ...(path ? { composedPath: () => path } : {}),
+  };
+}
+
+test('ReviewShortcuts 支持 V 进出编辑态、Esc 逐层回退，移除单键 Z 切换，并保护各类页面输入焦点', async () => {
+  const { dispatchReviewKeydown, editingEvent } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { dispatchBridgeShortcut } = await loadBundledModule('src/workspace/panel-toggles-model.mjs');
+
+  // 1. editingEvent 准确识别标准输入元素、ARIA 文本框与嵌套 contenteditable 岛
+  const input = makeNode({ tag: 'input', isContentEditable: false });
+  const textarea = makeNode({ tag: 'textarea', isContentEditable: false });
+  const select = makeNode({ tag: 'select', isContentEditable: false });
+  const ceTrue = makeNode({ tag: 'div', isContentEditable: true, matchesList: ['[contenteditable]:not([contenteditable="false"])'] });
+  const ceChild = makeNode({ tag: 'span', isContentEditable: true, parent: ceTrue });
+  const ceFalseIsland = makeNode({ tag: 'div', isContentEditable: false, parent: ceTrue });
+  const searchbox = makeNode({ tag: 'div', role: 'searchbox', isContentEditable: false });
+  const spinbutton = makeNode({ tag: 'div', role: 'spinbutton', isContentEditable: false });
+  const plainBtn = makeNode({ tag: 'button', isContentEditable: false });
+
+  for (const el of [input, textarea, select, ceTrue, ceChild, searchbox, spinbutton]) {
+    assert.equal(editingEvent({ target: el, composedPath: () => [el] }), true, el.localName);
+  }
+  assert.equal(editingEvent({ target: ceFalseIsland, composedPath: () => [ceFalseIsland, ceTrue] }), false);
+  assert.equal(editingEvent({ target: plainBtn, composedPath: () => [plainBtn] }), false);
+
+  // 2. V 回到默认常态、单键 Z 不再切换模式、Cmd+Z 仅 edit 态保留、Esc 逐层退出、输入框内屏蔽 V/C/Z
+  const calls = [];
+  const actions = (mode = 'edit') => ({
+    active: true,
+    mode,
+    changeMode: next => calls.push(['mode', next]),
+    togglePanels: () => calls.push(['panels']),
+    openHelp: () => calls.push(['help']),
+    dismissExpanded: () => false,
+    dismissInspector: () => false,
+    restore: redo => { calls.push(['restore', redo]); return true; },
+  });
+
+  const vFromEdit = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromEdit, actions('edit'), () => false), true);
+  assert.equal(vFromEdit.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'preview']);
+
+  const vFromPreview = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromPreview, actions('preview'), () => false), true);
+  assert.equal(vFromPreview.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'edit']);
+
+  const vFromComment = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromComment, actions('comment'), () => false), true);
+  assert.equal(vFromComment.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'edit']);
+
+  // iframe 内桥转发的 V 与宿主窗口一致：preview/comment -> edit，edit -> preview
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'preview', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'edit']);
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'comment', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'edit']);
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'edit', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'preview']);
+
+  const zPlain = makeKeyEvent('z');
+  assert.equal(dispatchReviewKeydown(zPlain, actions('edit'), () => false), false);
+  assert.equal(zPlain.defaultPrevented, false);
+  assert.equal(calls.length, 0);
+
+  const cmdZ = makeKeyEvent('z', { metaKey: true });
+  assert.equal(dispatchReviewKeydown(cmdZ, actions('edit'), () => false), true);
+  assert.deepEqual(calls.pop(), ['restore', false]);
+
+  const escFromComment = makeKeyEvent('Escape');
+  assert.equal(dispatchReviewKeydown(escFromComment, actions('comment'), () => false), true);
+  assert.deepEqual(calls.pop(), ['mode', 'preview']);
+
+  // 3. 输入框内按 V / C 不误触模式切换
+  for (const editableTarget of [input, textarea, ceChild, searchbox]) {
+    const ev = makeKeyEvent('v', { target: editableTarget, path: [editableTarget] });
+    assert.equal(dispatchReviewKeydown(ev, actions('edit'), () => false), false);
+    assert.equal(ev.defaultPrevented, false);
+    const ec = makeKeyEvent('c', { target: editableTarget, path: [editableTarget] });
+    assert.equal(dispatchReviewKeydown(ec, actions('preview'), () => false), false);
+    assert.equal(ec.defaultPrevented, false);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('ShortcutGuide 采用四组精简排版、键帽与 Tooltip 补充说明，并在底部停靠弹出', async () => {
+  const { ShortcutGuide, SHORTCUT_GROUPS } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const markup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
+  const expectedRows = SHORTCUT_GROUPS.reduce((sum, [, items]) => sum + items.length, 0);
+  const rows = [...markup.matchAll(/class="ui-shortcut-row"/g)];
+  assert.equal(SHORTCUT_GROUPS.length, 4, '快捷键一览分为 4 个场景组');
+  assert.deepEqual(
+    SHORTCUT_GROUPS.map(([title]) => title),
+    ['视图与导航', '编辑与撤销', '画板与分组', '面板与协作'],
+  );
+  assert.equal(rows.length, expectedRows, '快捷键一览行数与定义一致');
+  assert.match(markup, /class="ui-shortcut-grid"/);
+  assert.match(markup, /元素编辑/);
+  assert.match(markup, /文本工具/);
+  assert.match(markup, /点选元素/);
+  assert.match(markup, /class="ui-shortcut-hint"/, '需补充说明的条目提供 Tooltip 触发图标');
+  assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
+  assert.doesNotMatch(markup, /回到预览/);
+  assert.doesNotMatch(markup, /aria-label="Z"/);
+
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  assert.match(shellCss, /dialog\.ui-shortcut-guide\s*\{[^}]*margin:\s*auto auto var\(--spacing-lg\)/, '快捷键弹窗停靠视口底部居中');
+  assert.match(shellCss, /\.ui-shortcut-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, '桌面端双列紧凑分组排版');
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\s*\{[^}]*--motion-from:\s*translateY\(/, '快捷键弹窗从底部平滑上浮');
+});
+
+test('subscribeAllBridgeInspections 自动跟踪所有已挂载画板并忽略未就绪帧', async () => {
+  const { subscribeAllBridgeInspections } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const listeners = new Set();
+  const frameListeners = new Map();
+  const makeFrame = key => {
+    const subs = new Set();
+    frameListeners.set(key, subs);
+    return {
+      documentKey: key,
+      subscribeInspection(fn) {
+        subs.add(fn);
+        return () => subs.delete(fn);
+      },
+      emit(msg) { for (const fn of subs) fn(msg); },
+    };
+  };
+  const f1 = makeFrame('k1');
+  const f2 = makeFrame('k2');
+  const pendingFrame = makeFrame(undefined);
+  const map = new Map([['b1', f1], ['pending', pendingFrame]]);
+  const bridges = {
+    entries: () => map.entries(),
+    subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const received = [];
+  const stop = subscribeAllBridgeInspections(bridges, (boardId, _frame, msg) => received.push([boardId, msg]));
+  f1.emit({ type: 'follow-link', edgeId: 'e1' });
+  pendingFrame.emit({ type: 'follow-link', edgeId: 'e0' });
+  assert.deepEqual(received, [['b1', { type: 'follow-link', edgeId: 'e1' }]]);
+
+  // 动态挂载第二块画板，应立即收到其消息
+  map.set('b2', f2);
+  for (const fn of listeners) fn();
+  f2.emit({ type: 'canvas-zoom', x: 10, y: 20, deltaY: -10 });
+  assert.equal(received.length, 2);
+  assert.equal(received[1][0], 'b2');
+
+  // 卸载 b1 后清理监听
+  map.delete('b1');
+  for (const fn of listeners) fn();
+  assert.equal(frameListeners.get('k1').size, 0);
+  stop();
+  assert.equal(frameListeners.get('k2').size, 0);
+});
+
+test('N7：sanitizeCanvasZoomMessage 对非有限 dx/dy 归零并夹紧 factor 范围', async () => {
+  const { sanitizeCanvasZoomMessage } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  assert.equal(sanitizeCanvasZoomMessage(null), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: NaN, y: 20, deltaY: -10 }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, deltaY: 'bad' }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 'bad' }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: -2 }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: Infinity }), null);
+
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 100, dx: 'x', dy: NaN }),
+    { type: 'canvas-zoom', x: 10, y: 20, factor: 4, dx: 0, dy: 0 },
+  );
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 0.01, dx: 5, dy: -3 }),
+    { type: 'canvas-zoom', x: 10, y: 20, factor: 0.25, dx: 5, dy: -3 },
+  );
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: Infinity, dy: -4 }),
+    { type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: 0, dy: -4 },
+  );
+});
+
+test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时切换抓手并阻止 ReactFlow 面板覆盖', () => {
+  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
+  assert.match(workspaceCss, /\.canvas-plane\s*\{[^}]*cursor:\s*default\s*;/);
+  assert.doesNotMatch(workspaceCss, /(?:^|\n)\.canvas-plane:active\s*\{\s*cursor:\s*grabbing;/);
+  assert.match(workspaceCss, /\.flow-viewport\s+\.react-flow__pane,\s*\.flow-viewport\s+\.react-flow__pane\.draggable\s*\{\s*cursor:\s*inherit;\s*\}/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]\s*\{\s*cursor:\s*grab;\s*\}/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]:active\s*\{\s*cursor:\s*grabbing;\s*\}/);
+});
+
+test('画布缩放范围放宽至 2% ~ 500%', async () => {
+  const flowAdapterSource = readFileSync(new URL('../../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
+  assert.match(flowAdapterSource, /export const minimumZoom = 0\.02;/);
+  assert.match(flowAdapterSource, /export const maximumZoom = 5;/);
+});
+
+test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-motion', async () => {
+  const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const openMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
+  const closingMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: false, setOpen: () => {} }));
+  assert.match(openMarkup, /data-state="open"/);
+  assert.match(closingMarkup, /data-state="closing"/);
+
+  const reviewToolsSource = readFileSync(new URL('../../src/review/review-tools.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(reviewToolsSource, /key=\{open \? 'open' : 'closed'\}/);
+
+  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in-out\)/);
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\]::backdrop[\s\S]*opacity:\s*0/);
+  assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transform:\s*none/);
+});

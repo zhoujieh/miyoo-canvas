@@ -139,6 +139,6 @@ motion:
 | --- | --- | --- |
 | **静态脚本强守卫** | `scripts/check-docs.mjs` | `DESIGN.md` 行数/字符预算、YAML 令牌头 ↔ `tokens.css` 对账、`@规格/*.md` 与仓库路径存在性、`规格/*.md` 字符上限 |
 | **静态脚本强守卫** | `packages/canvas/audit/ui-boundary.mjs` | `src/ui/` 组件/图标/`motion`/Shader 依赖进口边界、业务 CSS 样式禁令、业务 JSX 内联 `style` 外观属性拦截、全量 `.css` 的 `.astryx-*` 选择器棘轮门禁（未登记文件上限 `0`，存量 6 个基线文件只减不增） |
-| **静态脚本强守卫** | `packages/canvas/test/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、`.board-title-row` 定高与栅格变量 |
+| **静态脚本强守卫** | `packages/canvas/test/ui/design-tokens.test.mjs` | 双主题语义色成对完整性、核心文本 WCAG AA 对比度、降敏/降透/`@supports` 回退块、`.board-title-row` 定高与栅格变量 |
 | **静态脚本强守卫** | `scripts/check-repo-conventions.mjs` | 代码文件名 `kebab-case`、包版本一致性与仓库规范 |
 | **人工设计评审** | PR 视觉与交互走查 | 信息层级密度、新交互手感、文案克制与白名单收敛决策 |
