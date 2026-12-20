@@ -107,9 +107,9 @@ motion:
 ## 5. 动效克制与分层
 
 - **统一节奏（自然减速、不强制回弹）**：5 档时长为 `fast 120ms`（悬停/选中/Tooltip）、`base 180ms`（面板/弹层/滑块/列表展开）、`slow 280ms`（镜头平移/位置切换）、`stack 320ms`（页面栈推入弹出）、`exit 120ms`（退场更短）；3 条曲线为入场 `--ease-out`、退场 `--ease-in`、尺寸与滑块 `--ease-in-out`。
-- **三层实现分工（按复杂度选最轻方案）**：
-  1. **纯 CSS 过渡（主力）**：常规悬停、选中、显隐、折叠与弹层开关统一声明在 `packages/canvas/src/ui/motion/motion.css`，零 JS 开销。
-  2. **封装运行时原语**：退场后卸载、打断反向衔接、面板高度连续变化与镜头插值，统一调用 `packages/canvas/src/ui/motion/index.jsx` 原语（自动读取 CSS 时长与曲线令牌）。
+- **实现分工（动效优先用 Motion 能力）**：
+  1. **动态/布局动效优先 `motion` 原生能力**：涉及列表重排、跨容器拖拽让位、退场卸载、打断反向衔接与面板高度变化等动效，优先使用 `motion` 原生能力（如 `LayoutGroup`、`layout`、`animate`，经 `packages/canvas/src/ui/motion/index.jsx` 统一出口），且不与拖拽库抢 `transform`。
+  2. **基础状态用纯 CSS 过渡**：纯悬停、选中、颜色与轻量折叠统一声明在 `packages/canvas/src/ui/motion/motion.css`。
   3. **物理/光效严格限域**：轻阻尼、弹簧与 Shader 仅用于极少数强调状态感知的特色触点，不泛化到常规表单与控件。
 - **三条硬红线**：
   1. **毛玻璃浮层入场禁透明度渐变**：带 `backdrop-filter` 的层必须首帧 `opacity: 1` 直出，入场仅做轻微位移或微缩（透明外层壳亦不得设 `opacity < 1`），退场再同步淡出。
