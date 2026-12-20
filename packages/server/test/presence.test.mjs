@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { start } from '../src/server.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
+  PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
   announceWrite,
   applyBatchPresence,
@@ -405,4 +406,130 @@ test('[业务] reconcileZombiePresence 清理 replied 与 delivery_failed 批次
     items: [{ id: 'item-3', sceneId: 'home', status: 'replied' }],
   });
   assert.deepEqual(hub.snapshot().agents, []);
+});
+
+test('[业务] presence：多目标 targets[] 存取、上限裁剪、单项独立过期与旧字段兼容（#165）', t => {
+  const realNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  t.after(() => { Date.now = realNow; });
+
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  // 1) 上限 20 项裁剪 + 顶层向后兼容
+  const manyTargets = Array.from({ length: 24 }, (_, idx) => ({
+    boardId: `board-${idx}`,
+    itemId: `item-${idx}`,
+    selector: `.el-${idx}`,
+    action: 'editing',
+    ttlMs: 10_000,
+  }));
+  const stored = hub.upsert({
+    agentId: 'agent-multi',
+    name: 'Claude',
+    targets: manyTargets,
+  });
+  assert.equal(PRESENCE_MAX_TARGETS, 20);
+  assert.equal(stored.targets.length, 20);
+  assert.equal(stored.targets[0].itemId, 'item-4');
+  assert.equal(stored.targets[19].itemId, 'item-23');
+  assert.equal(stored.boardId, 'board-4');
+  assert.equal(stored.itemId, 'item-4');
+
+  // 2) 单项独立过期：short-target 过期后自动移除，long-target 保持活跃并提升为顶层字段
+  hub.upsert({
+    agentId: 'agent-ttl',
+    name: 'Codex',
+    targets: [
+      { targetKey: 't-short', boardId: 'board-short', itemId: 'item-s', ttlMs: 2_000 },
+      { targetKey: 't-long', boardId: 'board-long', itemId: 'item-l', ttlMs: 30_000 },
+    ],
+  });
+  fakeNow += 3_000;
+  const afterShortExpired = hub.snapshot().agents.find(a => a.agentId === 'agent-ttl');
+  assert.ok(afterShortExpired);
+  assert.equal(afterShortExpired.targets.length, 1);
+  assert.equal(afterShortExpired.targets[0].targetKey, 't-long');
+  assert.equal(afterShortExpired.boardId, 'board-long');
+  assert.equal(afterShortExpired.itemId, 'item-l');
+
+  // 3) announceWrite 连续多画板自动合并 targets[] 并各自独立过期
+  announceWrite(hub, { 'x-miyoo-agent': 'agent-writer' }, 'board-w1', {
+    agentId: 'agent-writer',
+    name: 'Claude',
+  });
+  fakeNow += 10_000;
+  announceWrite(hub, { 'x-miyoo-agent': 'agent-writer' }, 'board-w2', {
+    agentId: 'agent-writer',
+    name: 'Claude',
+  });
+  let writer = hub.snapshot().agents.find(a => a.agentId === 'agent-writer');
+  assert.deepEqual(writer.targets.map(entry => entry.boardId), ['board-w1', 'board-w2']);
+  assert.ok(writer.targets[1].expiresAt > writer.targets[0].expiresAt);
+  fakeNow += 25_000;
+  writer = hub.snapshot().agents.find(a => a.agentId === 'agent-writer');
+  assert.deepEqual(writer.targets.map(entry => entry.boardId), ['board-w2']);
+  assert.equal(writer.boardId, 'board-w2');
+
+  // 4) boardIds[] 兼容输入
+  const viaBoardIds = hub.upsert({
+    agentId: 'agent-board-ids',
+    name: 'Gemini',
+    boardIds: ['b-1', 'b-2', 'b-1', 'b-3'],
+    action: 'reviewing',
+  });
+  assert.deepEqual(viaBoardIds.targets.map(entry => entry.boardId), ['b-1', 'b-2', 'b-3']);
+  assert.equal(viaBoardIds.boardId, 'b-1');
+});
+
+test('[业务] presence：deriveBatchPresence / reconcileZombiePresence 跨 3 块画板与同画板多任务逐条收口（#165）', t => {
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  const items = [
+    { id: 'item-a1', status: 'acked', boardId: 'board-a', sceneId: 'scene-1', selector: '.a1' },
+    { id: 'item-a2', status: 'acked', boardId: 'board-a', sceneId: 'scene-1', selector: '.a2' },
+    { id: 'item-b1', status: 'acked', boardId: 'board-b', sceneId: 'scene-1', selector: '.b1' },
+    { id: 'item-c1', status: 'acked', boardId: 'board-c', sceneId: 'scene-1', selector: '.c1' },
+  ];
+
+  // 派单后全部 4 条未完成任务（跨 3 块画板）同时展入 targets[]
+  const applied = applyBatchPresence(hub, {
+    agentId: 'orca-multi',
+    name: 'Claude',
+    batchId: 'batch-multi',
+    items,
+  });
+  assert.equal(applied.mode, 'active');
+  assert.equal(applied.agent.targets.length, 4);
+  assert.deepEqual(
+    applied.agent.targets.map(entry => `${entry.boardId}:${entry.itemId}`),
+    ['board-a:item-a1', 'board-a:item-a2', 'board-b:item-b1', 'board-c:item-c1'],
+  );
+
+  // 完成 item-a1 后，reconcileZombiePresence 仅收起 item-a1，其余 3 项（含同画板 item-a2）保留
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-multi', agentId: 'orca-multi', status: 'acked', frozenItems: items }],
+    items: [
+      { ...items[0], status: 'done' },
+      items[1],
+      items[2],
+      items[3],
+    ],
+  });
+  let live = hub.snapshot().agents.find(a => a.agentId === 'orca-multi');
+  assert.ok(live);
+  assert.deepEqual(
+    live.targets.map(entry => entry.itemId),
+    ['item-a2', 'item-b1', 'item-c1'],
+  );
+  assert.equal(live.itemId, 'item-a2');
+
+  // 全部完成后，reconcileZombiePresence 清理该会话光标
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-multi', agentId: 'orca-multi', status: 'done', frozenItems: items }],
+    items: items.map(item => ({ ...item, status: 'done' })),
+  });
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'orca-multi'), false);
 });
