@@ -45,13 +45,78 @@ export function cursorWorldPoint(agent, scene, board) {
   if (Number.isFinite(agent.x) && Number.isFinite(agent.y)) return [agent.x, agent.y];
 }
 
+export function deriveCursorTargetKey(entry = {}) {
+  if (typeof entry.targetKey === 'string' && entry.targetKey.trim()) return entry.targetKey.trim();
+  if (entry.itemId) return `item:${entry.itemId}`;
+  if (entry.boardId && entry.selector) return `selector:${entry.boardId}:${entry.selector}`;
+  if (entry.boardId) return `board:${entry.boardId}`;
+  if (entry.sceneId) return `scene:${entry.sceneId}`;
+  if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) return `point:${Math.round(entry.x)}:${Math.round(entry.y)}`;
+  return 'default';
+}
+
 export function agentInScene(agent, scene) {
   if (!scene) return false;
+  if (Array.isArray(agent.targets) && agent.targets.length > 0) {
+    return agent.targets.some(target => agentInScene({ ...agent, ...target, targets: undefined }, scene));
+  }
   if (agent.boardId && Array.isArray(scene.boards)) {
     return scene.boards.some(board => board.id === agent.boardId);
   }
   if (!agent.sceneId || agent.sceneId === scene.id) return true;
   return Array.isArray(scene.boards) && scene.boards.some(board => board.id === agent.sceneId);
+}
+
+/**
+ * 将会话级 Agent 列表展开为 (agentId, targetKey) 光标项；
+ * 单会话无 targets[] 时按顶层字段生成 1 项，向后兼容旧协议。
+ */
+export function expandAgentCursorTargets(agents = noAgents) {
+  const list = Array.isArray(agents) ? agents : noAgents;
+  const expanded = [];
+  for (const agent of list) {
+    if (!agent?.agentId) continue;
+    const rawTargets = Array.isArray(agent.targets) && agent.targets.length > 0 ? agent.targets : null;
+    if (!rawTargets) {
+      const targetKey = deriveCursorTargetKey(agent);
+      expanded.push({
+        ...agent,
+        targetKey,
+        cursorKey: `${agent.agentId}::${targetKey}`,
+      });
+      continue;
+    }
+    const seenKeys = new Set();
+    for (const target of rawTargets) {
+      if (!target) continue;
+      const targetKey = deriveCursorTargetKey(target);
+      const cursorKey = `${agent.agentId}::${targetKey}`;
+      if (seenKeys.has(cursorKey)) continue;
+      seenKeys.add(cursorKey);
+      expanded.push({
+        ...agent,
+        ...target,
+        agentId: agent.agentId,
+        name: agent.name,
+        displayName: agent.displayName,
+        brand: agent.brand,
+        brandLabel: agent.brandLabel,
+        color: agent.color,
+        displayColor: agent.displayColor,
+        agentType: agent.agentType,
+        clientInfo: agent.clientInfo,
+        batchId: agent.batchId,
+        fromChangeSheet: agent.fromChangeSheet,
+        connectionMode: agent.connectionMode,
+        action: target.action ?? agent.action,
+        label: target.label !== undefined ? target.label : agent.label,
+        targetKey,
+        cursorKey,
+        targets: undefined,
+      });
+    }
+  }
+  return expanded;
 }
 
 function resolveChangeAnchor(item) {
@@ -105,6 +170,21 @@ export function deriveAgentCursors({
     const linkedItem = raw.itemId ? itemsById.get(raw.itemId) : null;
     const anchor = raw.anchor ?? resolveChangeAnchor(linkedItem);
     const selector = raw.selector ?? resolveChangeSelector(linkedItem);
+    const enrichedTargets = Array.isArray(raw.targets) && raw.targets.length > 0
+      ? raw.targets.filter(Boolean).map(target => {
+          const item = target.itemId ? itemsById.get(target.itemId) : null;
+          const tAnchor = target.anchor ?? resolveChangeAnchor(item);
+          const tSelector = target.selector ?? resolveChangeSelector(item);
+          const tRoute = target.route ?? item?.route;
+          return {
+            ...target,
+            ...(tSelector ? { selector: tSelector } : {}),
+            ...(tAnchor ? { anchor: tAnchor } : {}),
+            ...(tRoute ? { route: tRoute } : {}),
+            targetKey: deriveCursorTargetKey(target),
+          };
+        })
+      : undefined;
     const entry = {
       ...conn,
       ...raw,
@@ -115,6 +195,7 @@ export function deriveAgentCursors({
       ...(selector ? { selector } : {}),
       ...(anchor ? { anchor } : {}),
       ...(raw.route || linkedItem?.route ? { route: raw.route ?? linkedItem?.route } : {}),
+      ...(enrichedTargets ? { targets: enrichedTargets } : {}),
       fromChangeSheet: Boolean(raw.itemId || raw.batchId),
     };
     list.push(entry);
@@ -142,11 +223,30 @@ export function deriveAgentCursors({
     const conn = connectedById.get(agentId);
     const frozenItems = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
     const hydratedBatchItems = frozenItems.map(fi => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
-    const targetItem = hydratedBatchItems.find(isUnfinishedChangeItem) ?? hydratedBatchItems[0] ?? null;
+    const unfinishedItems = hydratedBatchItems.filter(isUnfinishedChangeItem);
+    const targetItem = unfinishedItems[0] ?? hydratedBatchItems[0] ?? null;
     const boardId = targetItem?.boardId ?? targetItem?.sceneId ?? (Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined);
     if (!boardId) continue;
+    const action = batch.status === 'acked' ? 'editing' : 'thinking';
     const anchor = resolveChangeAnchor(targetItem);
     const selector = resolveChangeSelector(targetItem);
+    const targets = unfinishedItems.length > 0
+      ? unfinishedItems.slice(0, 20).map(item => {
+          const tBoardId = item.boardId ?? item.sceneId ?? boardId;
+          const tAnchor = resolveChangeAnchor(item);
+          const tSelector = resolveChangeSelector(item);
+          const t = {
+            boardId: tBoardId,
+            ...(item.sceneId ? { sceneId: item.sceneId } : {}),
+            ...(item.id ? { itemId: item.id } : {}),
+            ...(tSelector ? { selector: tSelector } : {}),
+            ...(tAnchor ? { anchor: tAnchor } : {}),
+            ...(item.route ? { route: item.route } : {}),
+            action,
+          };
+          return { ...t, targetKey: deriveCursorTargetKey(t) };
+        })
+      : undefined;
     list.push({
       ...conn,
       agentId,
@@ -161,7 +261,8 @@ export function deriveAgentCursors({
       ...(selector ? { selector } : {}),
       ...(anchor ? { anchor } : {}),
       ...(targetItem?.route ? { route: targetItem.route } : {}),
-      action: batch.status === 'acked' ? 'editing' : 'thinking',
+      ...(targets ? { targets } : {}),
+      action,
       fromChangeSheet: true,
       connectionMode: 'orca-direct',
     });
@@ -251,12 +352,73 @@ export function resolveAgentCursorPosition({ agent, scene, board, elementBox = n
   return cursorWorldPoint(agent, scene, board);
 }
 
+function activeActionOnBoard(agent, boardId) {
+  if (!agent) return null;
+  if (Array.isArray(agent.targets) && agent.targets.length > 0) {
+    const matched = agent.targets.filter(t => t && t.boardId === boardId && (t.action ?? agent.action) !== 'idle');
+    if (matched.length) {
+      const working = matched.find(t => (t.action ?? agent.action) !== 'done') ?? matched[0];
+      return working.action ?? agent.action;
+    }
+    return null;
+  }
+  if (agent.boardId === boardId && agent.action !== 'idle') return agent.action;
+  return null;
+}
+
+/**
+ * 收集当前应点亮整板光效的去重画板 ID 集合（同一画板最多叠加 1 层光效）。
+ */
+export function collectActiveGlowBoardIds(agents = noAgents, changeBatches = noAgents) {
+  const boardIds = new Set();
+  for (const agent of Array.isArray(agents) ? agents : noAgents) {
+    if (!agent) continue;
+    if (Array.isArray(agent.targets) && agent.targets.length > 0) {
+      for (const target of agent.targets) {
+        const action = target?.action ?? agent.action;
+        if (target?.boardId && action !== 'idle' && action !== 'done') {
+          boardIds.add(target.boardId);
+        }
+      }
+      continue;
+    }
+    if (agent.boardId && agent.action !== 'idle' && agent.action !== 'done') {
+      boardIds.add(agent.boardId);
+    }
+  }
+  for (const batch of Array.isArray(changeBatches) ? changeBatches : noAgents) {
+    if (
+      !batch
+      || batch.dispatchOptions?.dispatchMode !== 'orca-direct'
+      || !['notified', 'acked'].includes(batch.status)
+      || !batch.hasHostReceipt
+    ) {
+      continue;
+    }
+    for (const id of Array.isArray(batch.sceneIds) ? batch.sceneIds : []) {
+      if (id) boardIds.add(id);
+    }
+    for (const fi of Array.isArray(batch.frozenItems) ? batch.frozenItems : []) {
+      if (fi?.sceneId) boardIds.add(fi.sceneId);
+    }
+  }
+  return [...boardIds];
+}
+
 export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
   const list = Array.isArray(agents) ? agents : noAgents;
-  const activeRaw = list.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
+  const activeRaw = list.filter(agent => activeActionOnBoard(agent, board.id) !== null);
   if (activeRaw.length) {
     const formatted = formatAgentSessionLabels(list);
-    const active = formatted.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
+    const active = [];
+    const seen = new Set();
+    for (const item of formatted) {
+      const boardAction = activeActionOnBoard(item, board.id);
+      if (boardAction === null) continue;
+      if (item.agentId && seen.has(item.agentId)) continue;
+      if (item.agentId) seen.add(item.agentId);
+      active.push({ ...item, action: boardAction });
+    }
     const agent = active.at(-1);
     const name = agent.displayName || resolveAgentBrand(agent).label || agent.name;
     const action = actionText[agent.action] ?? actionText.editing;
