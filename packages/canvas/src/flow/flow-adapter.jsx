@@ -103,6 +103,7 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
+  const flowLinks = useContext(FlowLinksContext);
   const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, agents, changeBatches, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
   const work = boardWork(board, agents, changeBatches);
   const showBoardGlow = shouldShowBoardGlow({ board, work });
@@ -198,7 +199,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
       </div>}
     </div>
-    <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} />
+    <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} flowLinks={flowLinks} />
     <span className="ui-board-selection" aria-hidden="true" />
     {boardArrival && <BoardArrivalGlow board={board} arrival={boardArrival} />}
     {singlePressed && canMoveBoards && mode === 'preview' && board.device?.isCustomSize ? (
@@ -340,7 +341,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   for (const endpoint of routed) {
     if (endpoint.lead) {
       const list = boardLeads.get(endpoint.source.id) ?? [];
-      list.push({ id: endpoint.edge.id, lead: endpoint.lead });
+      list.push({ id: endpoint.edge.id, lead: endpoint.lead, routeLength: endpoint.route.length });
       boardLeads.set(endpoint.source.id, list);
     }
   }
@@ -354,7 +355,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
     return {
       id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: target.title, targetLocalEnd, targetSide, onFollow, route, hasLead: Boolean(lead) },
+      data: { ...edge, targetTitle: target.title, targetLocalEnd, targetSide, onFollow, route, hasLead: Boolean(lead), leadLength: lead?.length ?? 0 },
     };
   });
   const labelAt = isMoving ? noLabel : flowLabelPositions(edges, scene.boards);

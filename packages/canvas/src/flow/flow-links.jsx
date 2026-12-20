@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOntoRoute } from './edge-routing.mjs';
-import { buildDualPerimeterPaths, resolveLinkPulseState } from './flow-links-model.mjs';
+import { buildDualPerimeterPaths, buildLinkPulseSegments, resolveLinkPulseState } from './flow-links-model.mjs';
 import { BoardArrivalLayer, Glyph } from '../ui/icons';
 import './flow-links.css';
 
@@ -301,23 +301,41 @@ export const FlowLink = memo(function FlowLink({
     : null;
   const editorFontSize = label?.fontSize ?? ((10 * (0.65 + 0.35 * zoom)) / zoom);
 
+  const pulseSegments = pulse.mode
+    ? buildLinkPulseSegments({
+        routeLength: route.length,
+        leadLength: data.hasLead ? (data.leadLength ?? 0) : 0,
+        segmentOffset: data.hasLead ? (data.leadLength ?? 0) : 0,
+        mode: pulse.mode,
+      })
+    : [];
+  const pulseStrokeWidth = pulse.mode === 'follow' ? strokeWidth * 1.04 : strokeWidth * 0.9;
+  const pulseKeyPrefix = pulse.mode === 'follow' ? `follow-${followingSeq}` : 'hover';
+
   if (!data.adornment) {
     return <g {...attributes}
       data-compact-link={compact && !selected && !hovered && !isHighlighted ? '' : undefined}
       data-link-label-hidden={data.label && !position && !editing ? '' : undefined}
       style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
       <path d={path} className="flow-link" strokeWidth={strokeWidth} />
-      {pulse.mode && (
+      {pulse.mode && pulseSegments.map(seg => (
         <path
-          key={pulse.mode === 'follow' ? `follow-${followingSeq}` : 'hover'}
+          key={`${pulseKeyPrefix}-${seg.id}`}
           d={path}
-          pathLength="1"
           className={`flow-link-pulse flow-link-pulse--${pulse.mode}`}
           data-link-pulse={pulse.mode}
-          strokeWidth={pulse.mode === 'follow' ? strokeWidth * 1.04 : strokeWidth * 0.9}
+          data-pulse-segment={seg.id}
+          data-pulse-head={seg.isHead ? '' : undefined}
+          strokeWidth={pulseStrokeWidth}
+          strokeDasharray={seg.dashArray}
+          style={{
+            '--pulse-from': seg.from,
+            '--pulse-to': seg.to,
+            '--pulse-opacity': seg.opacity,
+          }}
           aria-hidden="true"
         />
-      )}
+      ))}
       <path d={path} className="flow-link-hit" strokeWidth={hitWidth} aria-hidden="true"
         onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
         onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
@@ -375,14 +393,14 @@ export const FlowLink = memo(function FlowLink({
   const clipW = Math.abs(direction.x) >= Math.abs(direction.y) ? outside + inside : 2 * spread;
   const clipH = Math.abs(direction.x) >= Math.abs(direction.y) ? 2 * spread : outside + inside;
 
-  const deleteSize = 18 / zoom;
-  const deleteIconSize = Number((7.5 / zoom).toFixed(2));
+  const deleteSize = 22 / zoom;
+  const deleteIconSize = Number((12 / zoom).toFixed(2));
   const deleteAnchor = selected && !editing
     ? (position && label
-        ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.72, y: position.center.y }
+        ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.68, y: position.center.y }
         : (() => {
             const mid = pointAtLength(route, route.length * 0.5);
-            return { x: mid.x, y: mid.y - deleteSize * 0.9 };
+            return { x: mid.x, y: mid.y - deleteSize * 0.85 };
           })())
     : null;
 

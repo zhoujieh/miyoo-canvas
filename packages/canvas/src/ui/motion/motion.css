@@ -457,17 +457,17 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   animation: flow-link-pulse-follow 240ms var(--ease-out) 1 both;
 }
 @keyframes flow-link-pulse-hover {
-  0% { stroke-dashoffset: 0.20; opacity: 0; }
-  14% { opacity: 0.72; }
-  72% { opacity: 0.68; }
-  88% { stroke-dashoffset: -1.04; opacity: 0; }
-  100% { stroke-dashoffset: -1.04; opacity: 0; }
+  0% { stroke-dashoffset: var(--pulse-from); opacity: 0; }
+  6% { opacity: var(--pulse-opacity, 1); }
+  78% { opacity: var(--pulse-opacity, 1); }
+  90% { stroke-dashoffset: var(--pulse-to); opacity: 0; }
+  100% { stroke-dashoffset: var(--pulse-to); opacity: 0; }
 }
 @keyframes flow-link-pulse-follow {
-  0% { stroke-dashoffset: 0.26; opacity: 0; }
-  16% { opacity: 0.98; }
-  82% { opacity: 0.9; }
-  100% { stroke-dashoffset: -1.04; opacity: 0; }
+  0% { stroke-dashoffset: var(--pulse-from); opacity: 0; }
+  8% { opacity: var(--pulse-opacity, 1); }
+  84% { opacity: var(--pulse-opacity, 1); }
+  100% { stroke-dashoffset: var(--pulse-to); opacity: 0; }
 }
 
 .ui-board-arrival-glow {

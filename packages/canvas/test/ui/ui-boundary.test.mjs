@@ -170,3 +170,22 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
     'ui/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 2 处）',
   ]);
 });
+
+test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影，放行无壳写法与归零重置', async () => {
+  const okErrors = await withTempSrc({
+    'workspace/ok-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle inCapsule /> }]} />;\n',
+    'ui/shell.css': ':is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection) { background-color: transparent; backdrop-filter: none; box-shadow: none; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'workspace/bad-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle /> }]} />;\n',
+    'ui/shell.css': '.ui-tool-capsule .workspace-pill { box-shadow: var(--elevation-float); }\n.workspace-topbar .ui-glass { backdrop-filter: blur(12px); }\n',
+  }, uiBoundaryViolations);
+
+  assert.deepEqual(badErrors, [
+    'ui/shell.css .ui-tool-capsule .workspace-pill 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'ui/shell.css .workspace-topbar .ui-glass 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'workspace/bad-header.jsx 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill',
+  ]);
+});

@@ -39,7 +39,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
       </Tooltip>,
     }] : []),
-    { id: 'theme', label: '主题切换', actions: <ThemeToggle /> },
+    { id: 'theme', label: '主题切换', actions: <ThemeToggle inCapsule /> },
     ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
   ];
 
