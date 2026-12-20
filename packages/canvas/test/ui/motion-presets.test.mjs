@@ -49,6 +49,31 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.equal(floatingReduced.transition.duration, motionModule.MOTION_DURATION.reduced);
   });
 
+  test('[业务] MotionPanel：真实渲染调用 useReducedMotion 与 motion.div → 无未导入 ReferenceError 且透传托管属性', async () => {
+    const { MOTION_PRESETS, MotionPanel } = await loadBundledModule('src/ui/motion/index.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    const openHtml = renderToStaticMarkup(React.createElement(MotionPanel, {
+      id: 'canvas-inspector',
+      className: 'desktop-panel desktop-panel--right',
+      visible: true,
+      preset: MOTION_PRESETS.panelRight,
+    }, React.createElement('span', null, '检查器内容')));
+    assert.match(openHtml, /id="canvas-inspector"/);
+    assert.match(openHtml, /data-motion-managed=""/);
+    assert.match(openHtml, /检查器内容/);
+    assert.doesNotMatch(openHtml, /\binert=""/);
+
+    const hiddenHtml = renderToStaticMarkup(React.createElement(MotionPanel, {
+      id: 'canvas-inspector',
+      visible: false,
+      preset: MOTION_PRESETS.panelFloating,
+    }, '隐藏内容'));
+    assert.match(hiddenHtml, /\binert=""/);
+  });
+
   test('[业务] ShortcutGuide / GlobalSettingsMenu：统一单层渲染 → 无内层透明度叠加与渲染异常', async () => {
     const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
       shimReactDom: true,
