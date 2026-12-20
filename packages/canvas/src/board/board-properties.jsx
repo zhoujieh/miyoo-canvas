@@ -28,6 +28,7 @@ import {
   executeAddGroup,
   executeDeleteGroup,
   executeDissolveGroup,
+  executeReorderGroups,
   executeReparentScenes,
   executeUpdateGroup,
 } from '../canvas/section-history.mjs';
@@ -282,6 +283,12 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function reorderGroups(ids) {
+    return runCommit(() => executeReorderGroups({
+      data: dataRef.current, patchDocument, ids, order: historyOrder(),
+    }));
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -312,7 +319,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
 
   return {
     save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
-    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes,
+    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups,
     restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,

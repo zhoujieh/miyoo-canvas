@@ -772,16 +772,16 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   border: 0; background: transparent; color: inherit;
   cursor: pointer; pointer-events: auto; touch-action: manipulation;
 }
-.scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; }
+.scene-edge-trigger[aria-expanded="true"] { pointer-events: none; }
+.scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; pointer-events: none; }
 .scene-edge-trigger .scene-edge-mark {
-  opacity: 0;
+  opacity: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.scene-edge-trigger:hover .scene-edge-mark { opacity: 1; }
 html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-edge-mark {
-  opacity: 1; outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
 }
 .scene-edge-trigger:focus-visible { outline: none; }
 

@@ -1,0 +1,412 @@
+/* BranchedMenu 左侧场景菜单样式与动效（仅映射画布深/浅色主题语义变量） */
+.bm-nav {
+  --bm-ink: var(--colors-text);
+  --bm-accent: var(--colors-text);
+  --bm-line: var(--colors-border-strong);
+  --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
+  --bm-font: 14px;
+  --bm-row: 36px;
+  --bm-indent: 40px;
+  --bm-line-w: 1.5;
+  --bm-draw: 400ms;
+  --bm-fold: 300ms;
+  --bm-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  padding-inline-start: 14px;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  font-size: var(--bm-font);
+  color: var(--bm-ink);
+}
+
+.bm-nav::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: linear-gradient(to bottom, var(--bm-line) 0%, var(--bm-line) 55%, transparent 100%);
+  pointer-events: none;
+}
+
+.bm-marker {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  z-index: 1;
+  height: 16px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--bm-accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: top 220ms var(--bm-ease), opacity 150ms ease;
+}
+
+.bm-marker[data-on="true"] {
+  opacity: 1;
+}
+
+.bm-leaf {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  height: var(--bm-row);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bm-muted);
+  font: inherit;
+  font-size: var(--bm-font);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.bm-leaf::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: var(--bm-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.bm-leaf:hover::before {
+  opacity: 0.055;
+}
+
+.bm-leaf[data-active="true"]::before {
+  opacity: 0.095;
+}
+
+.bm-leaf[data-active="true"] {
+  color: var(--bm-accent);
+}
+
+.bm-leaf:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
+  outline-offset: -1px;
+}
+
+.bm-leaf-label,
+.bm-item-label {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bm-leaf-icon {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: inherit;
+}
+
+.bm-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.bm-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 9px 10px 9px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bm-muted);
+  font: inherit;
+  font-size: calc(var(--bm-font) + 1px);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.bm-section-head:hover,
+.bm-section[data-open="true"] > .bm-section-head,
+.bm-section[data-has-active="true"] > .bm-section-head {
+  color: var(--bm-ink);
+}
+
+.bm-section-head:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
+  outline-offset: 3px;
+}
+
+.bm-section-title {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bm-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  transition: transform 200ms ease;
+}
+
+.bm-section[data-open="true"] > .bm-section-head .bm-chevron {
+  transform: rotate(180deg);
+}
+
+.bm-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--bm-fold) var(--bm-ease);
+}
+
+.bm-section[data-open="true"] > .bm-fold {
+  grid-template-rows: 1fr;
+}
+
+.bm-fold-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bm-body {
+  position: relative;
+  box-sizing: border-box;
+  padding-block: 6px;
+}
+
+.bm-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--bm-indent);
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.bm-section[data-open="true"] .bm-svg {
+  opacity: 1;
+  transition: opacity 250ms ease 100ms;
+}
+
+.bm-path-base {
+  fill: none;
+  stroke: var(--bm-line);
+  stroke-width: var(--bm-line-w);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bm-path-active {
+  fill: none;
+  stroke: var(--bm-accent);
+  stroke-width: var(--bm-line-w);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke-dashoffset var(--bm-draw) var(--bm-ease);
+}
+
+.bm-item-row {
+  position: relative;
+  min-inline-size: 0;
+  height: var(--bm-row);
+}
+
+.bm-item-row[data-scene-reorderable] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.bm-item-row[data-scene-dragging] {
+  z-index: 2;
+}
+
+.bm-item-row[data-scene-dragging] .bm-item {
+  cursor: grabbing;
+}
+
+.bm-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  height: var(--bm-row);
+  padding: 0 10px 0 calc(var(--bm-indent) + 8px);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bm-muted);
+  font: inherit;
+  font-size: var(--bm-font);
+  font-weight: 400;
+  text-align: start;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.bm-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: var(--bm-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.bm-item:hover::before {
+  opacity: 0.055;
+}
+
+.bm-item:hover {
+  color: var(--bm-ink);
+}
+
+.bm-item[data-active="true"]::before {
+  opacity: 0.095;
+}
+
+.bm-item[data-active="true"] {
+  font-weight: 500;
+  color: var(--bm-accent);
+}
+
+.bm-item:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
+  outline-offset: -1px;
+}
+
+.bm-item-icon-placeholder {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.bm-item-icon-slot {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--bm-indent) + 8px);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+  transform: translateY(-50%);
+}
+
+.bm-item-icon-slot .scene-nav-icon-trigger {
+  inline-size: 18px;
+  block-size: 18px;
+  min-inline-size: 18px;
+  min-block-size: 18px;
+  padding: 0;
+  color: var(--bm-muted);
+}
+
+.bm-item-row[data-active="true"] .bm-item-icon-slot .scene-nav-icon-trigger,
+.bm-item-row:hover .bm-item-icon-slot .scene-nav-icon-trigger {
+  color: var(--bm-accent);
+}
+
+.bm-item-row .bm-inline-input {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--bm-ink);
+  font: inherit;
+  line-height: inherit;
+  caret-color: currentColor;
+}
+
+.bm-item-row .bm-inline-input:is(:focus, :focus-visible) {
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.bm-leaf, .bm-item):active > :is(.bm-leaf-label, .bm-item-label) {
+    transform: scale(0.97);
+    transition: transform 120ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bm-marker {
+    transition: opacity 150ms ease;
+  }
+  .bm-chevron,
+  .bm-fold,
+  .bm-svg,
+  .bm-path-active,
+  .bm-leaf,
+  .bm-leaf::before,
+  .bm-section-head,
+  .bm-item,
+  .bm-item::before {
+    transition: none;
+  }
+}
+
+/* 左侧场景栏拖拽调节热区与光标反馈 */
+.scene-panel-resize-handle {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  inline-size: 10px;
+  margin-inline-start: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+.scene-panel-resize-handle > * {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: col-resize;
+}

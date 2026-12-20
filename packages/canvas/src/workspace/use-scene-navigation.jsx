@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createCameraSession } from '../canvas/camera-session.mjs';
 import { SECTION_DEFAULT_HEIGHT, SECTION_DEFAULT_WIDTH, createSectionId } from '../canvas/section-model.mjs';
 import { createSceneModel, overviewId } from './scene-model.mjs';
-import { useSceneOrder } from './scene-nav';
 import { sceneFromAddress } from './workspace-header';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
@@ -36,7 +35,6 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const cameraOrigin = useRef(null);
   const cameraControlRef = useRef(null);
-  const order = useSceneOrder(data.scope, storage);
   const actionsRef = useRef({});
 
   useEffect(() => {
@@ -85,7 +83,6 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
     resumeEdit,
     current,
     scene,
-    order,
     cameraOrigin,
     cameraControlRef,
     firstBoard,
@@ -152,6 +149,12 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     setEditingSceneId(id);
   };
 
+  const reorderScenes = async ids => {
+    const res = await history.reorderGroups(ids);
+    if (res && !res.ok) history.report(res);
+    return res;
+  };
+
   return {
     editingSceneId,
     setEditingSceneId,
@@ -159,5 +162,6 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     updateSceneIcon,
     deleteScene,
     createScene,
+    reorderScenes,
   };
 }

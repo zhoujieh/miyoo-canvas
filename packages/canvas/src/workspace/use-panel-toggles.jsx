@@ -22,7 +22,7 @@ import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-vis
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
 const scenePanelExpandedKey = 'miyoo-scene-panel-expanded';
 const sidebarWidths = {
-  scene: { defaultSize: 240, minSize: 200, maxSize: percent(100, { max: pixel(360) }) },
+  scene: { defaultSize: 240, minSize: 180, maxSize: 360 },
   inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
 };
 
@@ -77,7 +77,7 @@ export function usePanelToggles({
   const inspectorRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
-  const scenePanel = useResizable(sidebarWidths.scene);
+  const scenePanel = useResizable({ ...sidebarWidths.scene, autoSaveId: 'miyoo-canvas-scene-panel' });
   const editorPanel = useResizable({ ...sidebarWidths.inspector, autoSaveId: 'miyoo-canvas-editor-panel' });
   const actionsRef = useRef({});
 

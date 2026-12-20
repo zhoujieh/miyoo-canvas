@@ -283,3 +283,33 @@ test('[业务] 场景下子 Section 支持 addGroup(parent/nav)、dissolveGroup 
   assert.deepEqual(canvas.groups, []);
   assert.deepEqual(canvas.scenes, []);
 });
+
+test('[持久化] reorderGroups：重排顶层场景顺序并保留未列入 Section 的槽位（#160）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true },
+      { id: 'scene-c', title: '场景 C', kind: 'free', nav: true },
+    ],
+    scenes: [],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  assert.equal((await patch({ op: 'reorderGroups', ids: ['scene-a', 'scene-a'] })).status, 422);
+  assert.equal((await patch({ op: 'reorderGroups', ids: ['scene-a', 'missing'] })).status, 422);
+  assert.equal((await patch({ op: 'reorderGroups', ids: [] })).status, 422);
+
+  const res = await patch({ op: 'reorderGroups', ids: ['scene-c', 'scene-a', 'scene-b'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  const canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-c', 'sub-sec', 'scene-a', 'scene-b']);
+});

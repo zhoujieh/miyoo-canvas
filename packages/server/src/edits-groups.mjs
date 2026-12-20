@@ -14,6 +14,7 @@ export const GROUP_OPS = new Set([
   'restoreGroup',
   'dissolveGroup',
   'reparentScenes',
+  'reorderGroups',
 ]);
 
 function validateGroupTitle(title, at, reject) {
@@ -329,6 +330,32 @@ export function resolveDefaultsTarget(data, body, { requireId, reject }) {
   return { holder: targetGroup, at: `/canvas.json/groups/${groupIndex}/defaults` };
 }
 
+function applyReorderGroups(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'ids'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  if (!Array.isArray(body.ids) || !body.ids.length) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/ids', '请指定要排序的分组 ID 列表');
+  }
+  const byId = new Map((data.groups ?? []).map(item => [item?.id, item]));
+  const seen = new Set();
+  for (const [index, id] of body.ids.entries()) {
+    requireId(id, `/canvas.json/ids/${index}`);
+    if (seen.has(id)) {
+      reject(422, 'PATCH_INVALID', `/canvas.json/ids/${index}`, '排序分组 ID 不能重复');
+    }
+    if (!byId.has(id)) {
+      reject(422, 'PATCH_TARGET_MISSING', `/canvas.json/ids/${index}`, '要排序的分组不存在');
+    }
+    seen.add(id);
+  }
+  // 仅在 ids 占用的槽位内重排，完整保留其余分组/Section 的相对位置。
+  let cursor = 0;
+  data.groups = (data.groups ?? []).map(item => (seen.has(item?.id) ? byId.get(body.ids[cursor++]) : item));
+}
+
 export function applyGroupOp(data, body, helpers) {
   switch (body.op) {
     case 'addGroup': return applyAddGroup(data, body, helpers);
@@ -337,6 +364,7 @@ export function applyGroupOp(data, body, helpers) {
     case 'restoreGroup': return applyRestoreGroup(data, body, helpers);
     case 'dissolveGroup': return applyDissolveGroup(data, body, helpers);
     case 'reparentScenes': return applyReparentScenes(data, body, helpers);
+    case 'reorderGroups': return applyReorderGroups(data, body, helpers);
     default:
       helpers.reject(422, 'PATCH_INVALID', '/canvas.json', '分组操作无效');
   }

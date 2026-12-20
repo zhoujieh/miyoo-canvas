@@ -85,7 +85,17 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
 export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, header, empty, current, children }) {
   const trigger = useRef(null);
   const region = useRef(null);
+  const resizingRef = useRef(false);
   useSelectionMarker(region, current);
+  useEffect(() => {
+    function endResize() { resizingRef.current = false; }
+    window.addEventListener('pointerup', endResize, true);
+    window.addEventListener('pointercancel', endResize, true);
+    return () => {
+      window.removeEventListener('pointerup', endResize, true);
+      window.removeEventListener('pointercancel', endResize, true);
+    };
+  }, []);
   useEffect(() => {
     if (expanded || !temporary) return;
     function escape(event) {
@@ -99,8 +109,10 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
   }, [expanded, temporary, setTemporary]);
   const open = expanded || temporary;
   return <div ref={region} className="scene-panel-region" onPointerLeave={event => {
+    if (resizingRef.current) return;
     if (event.pointerType === 'mouse') setTemporary(false);
   }} onBlur={event => {
+    if (resizingRef.current) return;
     if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
   }}>
     {!expanded && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
@@ -111,7 +123,9 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
           {children}
         </PanelShell>
       </LayoutPanel>
-      <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+      <div className="scene-panel-resize-handle" onPointerDown={() => { resizingRef.current = true; }}>
+        <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+      </div>
     </div>
   </div>;
 }
