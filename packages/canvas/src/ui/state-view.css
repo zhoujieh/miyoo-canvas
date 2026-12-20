@@ -1,0 +1,48 @@
+.ui-state-view {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-md);
+  color: var(--colors-text);
+}
+
+.ui-state-view[data-state-compact="true"] {
+  padding: var(--spacing-lg);
+}
+
+/* 局部画板主题与外层工作台主题相反时，成对覆写 Button/EmptyState 读取的语义令牌，确保高对比度。 */
+.ui-state-view[data-board-theme="dark"] {
+  --colors-text: var(--colors-device-light);
+  --colors-text-secondary: color-mix(in srgb, var(--colors-device-light) 72%, transparent);
+  --colors-text-tertiary: color-mix(in srgb, var(--colors-device-light) 60%, transparent);
+  --colors-text-disabled: color-mix(in srgb, var(--colors-device-light) 42%, transparent);
+  --colors-primary: var(--colors-device-light);
+  --colors-on-primary: var(--colors-device-dark);
+  --fill-hover: color-mix(in srgb, var(--colors-device-light) 14%, transparent);
+  --fill-selected: color-mix(in srgb, var(--colors-device-light) 22%, transparent);
+  --fill-control: color-mix(in srgb, var(--colors-device-light) 18%, transparent);
+  color: var(--colors-device-light);
+}
+
+.ui-state-view[data-board-theme="light"] {
+  --colors-text: var(--colors-device-dark);
+  --colors-text-secondary: color-mix(in srgb, var(--colors-device-dark) 72%, transparent);
+  --colors-text-tertiary: color-mix(in srgb, var(--colors-device-dark) 58%, transparent);
+  --colors-text-disabled: color-mix(in srgb, var(--colors-device-dark) 40%, transparent);
+  --colors-primary: var(--colors-device-dark);
+  --colors-on-primary: var(--colors-device-light);
+  --fill-hover: color-mix(in srgb, var(--colors-device-dark) 8%, transparent);
+  --fill-selected: color-mix(in srgb, var(--colors-device-dark) 12%, transparent);
+  --fill-control: color-mix(in srgb, var(--colors-device-dark) 10%, transparent);
+  color: var(--colors-device-dark);
+}
+
+.ui-state-view-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--colors-text-tertiary);
+}

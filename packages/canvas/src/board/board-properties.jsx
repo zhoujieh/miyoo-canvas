@@ -26,8 +26,12 @@ import {
 } from '../canvas/property-history.mjs';
 import {
   executeAddGroup,
+  executeDeleteCategory,
   executeDeleteGroup,
+  executeMoveSceneToCategory,
   executeDissolveGroup,
+  executeRenameCategory,
+  executeReorderGroups,
   executeReparentScenes,
   executeUpdateGroup,
 } from '../canvas/section-history.mjs';
@@ -238,10 +242,11 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
-  function addGroup(group, frame, sceneIds = []) {
+  function addGroup(group, frame, sceneIds = [], options = {}) {
     return runCommit(
       () => executeAddGroup({
         data: dataRef.current, patchDocument, group, frame, sceneIds,
+        index: options?.index,
         getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
       }),
       '分组已创建，但保存布局失败。',
@@ -282,6 +287,34 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function reorderGroups(ids) {
+    return runCommit(() => executeReorderGroups({
+      data: dataRef.current, patchDocument, ids, order: historyOrder(),
+    }));
+  }
+
+  function renameCategory(items) {
+    return runCommit(() => executeRenameCategory({
+      data: dataRef.current, patchDocument, items, order: historyOrder(),
+    }));
+  }
+
+  function deleteCategory(ids, activeSceneId = null) {
+    return runCommit(
+      () => executeDeleteCategory({
+        data: dataRef.current, patchDocument, ids, activeSceneId,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '分组已删除，但清理布局失败。',
+    );
+  }
+
+  function moveSceneToCategory(id, category, ids) {
+    return runCommit(() => executeMoveSceneToCategory({
+      data: dataRef.current, patchDocument, id, category, ids, order: historyOrder(),
+    }));
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -312,7 +345,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
 
   return {
     save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
-    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes,
+    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory, moveSceneToCategory,
     restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,

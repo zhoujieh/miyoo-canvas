@@ -114,3 +114,68 @@ export function nextSceneTitle(groups = []) {
   while (used.has(`新场景 ${index}`)) index += 1;
   return `新场景 ${index}`;
 }
+
+/**
+ * 生成左侧「新建分组」默认标题：优先使用「新分组」，重名时依次递增「新分组 2」「新分组 3」…
+ */
+export function nextCategoryTitle(navigation = []) {
+  const used = new Set(
+    (Array.isArray(navigation) ? navigation : [])
+      .map(group => String(group?.title ?? '').trim())
+      .filter(Boolean),
+  );
+  used.add('场景');
+  if (!used.has('新分组')) return '新分组';
+  let index = 2;
+  while (used.has(`新分组 ${index}`)) index += 1;
+  return `新分组 ${index}`;
+}
+
+/**
+ * 根据当前激活场景计算新建场景的目标 category、kind 与插入 groups[] 的末尾索引。
+ */
+export function resolveNewScenePlacement(navigation = [], allGroups = [], activeSceneId = null) {
+  const navList = Array.isArray(navigation) ? navigation : [];
+  const groups = Array.isArray(allGroups) ? allGroups : [];
+  const activeBucket = navList.find(bucket => (bucket?.items ?? []).some(item => item?.id === activeSceneId))
+    ?? navList[0]
+    ?? null;
+  if (!activeBucket) return { category: null, kind: 'free', index: groups.length };
+  let category = null;
+  let kind = 'free';
+  if (activeBucket.id && activeBucket.id.startsWith('category:') && activeBucket.title) {
+    category = activeBucket.title;
+  } else if (activeBucket.id === 'flow' || activeBucket.id === 'state') {
+    kind = activeBucket.id;
+  }
+  const memberIds = new Set((activeBucket.items ?? []).map(item => item?.id).filter(Boolean));
+  let lastIdx = -1;
+  for (let i = 0; i < groups.length; i++) {
+    if (memberIds.has(groups[i]?.id)) lastIdx = i;
+  }
+  return { category, kind, index: lastIdx >= 0 ? lastIdx + 1 : groups.length };
+}
+
+/**
+ * 按左侧菜单当前顺序计算删除场景后的就近切换目标：
+ * 优先紧挨着的下一个场景；若删除的是最后一个则切到紧挨着的上一个；无剩余场景时返回 null。
+ */
+export function resolveNeighborSceneAfterDelete(entries = [], deletedId) {
+  const navEntries = (Array.isArray(entries) ? entries : []).filter(item => item?.id && !String(item.id).startsWith(':'));
+  const index = navEntries.findIndex(item => item.id === deletedId);
+  if (index < 0) return navEntries[0] ?? null;
+  if (index + 1 < navEntries.length) return navEntries[index + 1];
+  if (index - 1 >= 0) return navEntries[index - 1];
+  return null;
+}
+
+/**
+ * 判定是否展示全空场景引导遮罩：仅在无左侧导航场景、且画布没有任何未分组画板/Section/自由元素时返回 true。
+ */
+export function shouldShowEmptyScenesGuide(entries = [], model = null) {
+  const sizeOf = value => (value instanceof Map || value instanceof Set ? value.size : (Array.isArray(value) ? value.length : 0));
+  return sizeOf(entries) === 0
+    && sizeOf(model?.boards) === 0
+    && sizeOf(model?.sections) === 0
+    && sizeOf(model?.elements) === 0;
+}

@@ -64,6 +64,12 @@ function installBridge(entry) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const block = event => { if (event.cancelable) event.preventDefault(); event.stopImmediatePropagation(); };
 
+  let loadError = null;
+  try {
+    const rawLoadError = script?.dataset.miyooLoadError && JSON.parse(script.dataset.miyooLoadError);
+    if (rawLoadError && typeof rawLoadError === 'object' && !Array.isArray(rawLoadError)) loadError = rawLoadError;
+  } catch { /* 忽略格式异常的错误元数据。 */ }
+
   const ctx = {
     script,
     bridgeURL,
@@ -73,6 +79,7 @@ function installBridge(entry) {
     miyooOverlaySelector: '[data-miyoo-overlay],[data-miyoo-vscroll]',
     sandboxed: window.origin === 'null',
     loadFailed: script?.dataset.miyooLoadFailed === 'true',
+    loadError,
     boardId: script?.dataset.miyooBoard || '',
     isPc: script?.dataset.miyooPc === 'true',
     rewriteEnabled: script?.dataset.miyooSafeAreaRewrite !== 'false',

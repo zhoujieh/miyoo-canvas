@@ -102,7 +102,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     [BRIDGE_HOST_TYPES.INIT]: {
       direction: 'host->page',
       envelopeAuth: false,
-      fields: ['frameId', 'token'],
+      fields: ['frameId', 'token', 'initialSafeArea'],
       nested: true,
     },
     [BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE]: {

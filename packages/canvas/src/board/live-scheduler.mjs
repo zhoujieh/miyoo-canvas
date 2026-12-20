@@ -1,4 +1,4 @@
-import { liveFrames, liveZoom } from './live-budget.mjs';
+import { liveFrames, nextOverviewState } from './live-budget.mjs';
 
 const settleMs = 140;
 const overviewMs = 1200;
@@ -7,18 +7,19 @@ const keepLimit = 6;
 
 // 每个场景独立维护。只记页面身份和使用顺序，不读取网页输入。
 export function createLiveScheduler() {
-  let camera, direction, selected, settledAt = 0, overviewUntil = 0, sequence = 0;
+  let camera, direction, selected, settledAt = 0, overviewUntil = 0, sequence = 0, overview;
   let mounted = new Map(), prefetched;
 
   return function schedule({ boards, sources, full, local, view, selection, drafts, budget }, now) {
+    const nextOverview = nextOverviewState(overview, view.zoom);
     if (camera && (view.x !== camera.x || view.y !== camera.y || view.zoom !== camera.zoom)) {
       settledAt = now + settleMs;
       direction = view.zoom === camera.zoom ? { x: camera.x - view.x, y: camera.y - view.y } : null;
-      if (view.zoom < liveZoom && camera.zoom >= liveZoom) overviewUntil = now + overviewMs;
+      if (overview === false && nextOverview) overviewUntil = now + overviewMs;
     }
+    overview = nextOverview;
     camera = view;
     const moving = now < settledAt;
-    const overview = view.zoom < liveZoom;
     const previous = new Map();
     for (const [id, entry] of mounted) {
       const source = sources.get(id);
@@ -30,7 +31,7 @@ export function createLiveScheduler() {
     }
     selected = selection;
     const plan = {
-      moving, drafts, keepLimit, now, prefetched,
+      moving, drafts, keepLimit, now, prefetched, overview,
       keep: !overview || now < overviewUntil,
       direction: overview ? null : direction,
     };

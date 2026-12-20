@@ -54,7 +54,8 @@ test('[代理] 快照使用配置的来源、尺寸和主题，合并并发并�
     const replies = await Promise.all([get('&url=http://example.com/'), get(''), get('')]);
     assert.deepEqual(replies.map(({ status, body }) => [status, body.toString()]), [[200, '1'], [200, '1'], [200, '1']]);
     assert.deepEqual(captured, [{ url: 'http://site.test.' + host + '/order?mode=dark', width: 380,
-      height: 640, theme: 'dark', themeVia: 'query' }]);
+      height: 640, theme: 'dark', themeVia: 'query',
+      deviceSafeArea: { top: 0, right: 0, bottom: 0, left: 0 }, hideDeviceNotch: true }]);
     assert.equal((await get('&cached=1')).body.toString(), '1');
     assert.equal((await get('&cached=1', 'v2')).status, 204);
     assert.equal((await get('')).body.toString(), '1');
@@ -112,7 +113,15 @@ test('[代理] App 入口快照使用全屏设备和已登记服务，配置不�
     assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere', 'app-a')).status, 200);
     assert.deepEqual(renders[0], {
       url: 'http://site.test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
-      app: { id: 'demo', origin, slug: 'app-a', bridgeOrigin: 'http://site.test.' + host, params: ['version'] },
+      deviceSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      hideDeviceNotch: true,
+      app: {
+        id: 'demo', origin, slug: 'app-a', bridgeOrigin: 'http://site.test.' + host,
+        deviceSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+        isPc: false,
+        hideDeviceNotch: true,
+        params: ['version'],
+      },
     });
     assert.equal((await get('1', '&cached=1', 'app-a')).status, 200);
     assert.equal((await get('1', '&cached=1', 'app-b')).status, 204, '不同项目 slug 不共享 App 入口缓存键');
@@ -144,7 +153,26 @@ test('[代理] 普通设备画板快照同样使用完整设备屏幕尺寸，�
       height: 844,
       theme: 'dark',
       themeVia: 'query',
+      deviceSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      hideDeviceNotch: true,
     });
+    assert.equal((await boardSnapshot(request, endpoint('demo', '&cached=1&hideDeviceNotch=1'), origin, () => ({
+      ...data,
+      canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+      layout: {},
+    }), snapshots)).status, 200);
+    assert.equal((await boardSnapshot(request, endpoint('demo', '&cached=1&hideDeviceNotch=0'), origin, () => ({
+      ...data,
+      canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+      layout: {},
+    }), snapshots)).status, 204, 'hideDeviceNotch 不同不得共享快照缓存');
+    assert.equal((await boardSnapshot(request, endpoint('demo', '&hideDeviceNotch=0'), origin, () => ({
+      ...data,
+      canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+      layout: {},
+    }), snapshots)).status, 200);
+    assert.equal(renders[1].hideDeviceNotch, false);
+    assert.deepEqual(renders[1].deviceSafeArea, { top: 47, right: 0, bottom: 34, left: 0 });
   } finally {
     await snapshots.close();
   }

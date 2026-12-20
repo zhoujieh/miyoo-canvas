@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanelHeader, PanelShell, Pill, ToolButton, ToolCapsule } from '../ui';
-import { LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
+import { DropdownMenu, LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
@@ -39,7 +39,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
       </Tooltip>,
     }] : []),
-    { id: 'theme', label: '主题切换', actions: <ThemeToggle /> },
+    { id: 'theme', label: '主题切换', actions: <ThemeToggle inCapsule /> },
     ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
   ];
 
@@ -63,12 +63,22 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ onToggle, narrow, onCreateScene }) {
+export function ScenePanelHeader({ onToggle, narrow, onCreateScene, onCreateCategory }) {
+  const createItems = [
+    ...(onCreateScene ? [{ id: 'create-scene', label: '新建场景', icon: <Glyph name="Plus" />, onClick: onCreateScene }] : []),
+    ...(onCreateCategory ? [{ id: 'create-category', label: '新建分组', icon: <Glyph name="Folder" />, onClick: onCreateCategory }] : []),
+  ];
   return <PanelHeader className="workspace-scene-heading" title="场景"
     actions={<>
-      {onCreateScene && <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">
-        <ToolButton label="新建场景" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateScene} />
-      </Tooltip>}
+      {createItems.length > 0 && (createItems.length > 1 ? (
+        <DropdownMenu placement="below" alignment="end" presentation="popover" hasChevron={false} menuWidth={140}
+          renderTrigger={props => <ToolButton {...props} label="新建" size={16} icon="Plus" data-testid="scene-nav-add-group" />}
+          items={createItems} />
+      ) : (
+        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">
+          <ToolButton label="新建场景" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateScene} />
+        </Tooltip>
+      ))}
       {narrow && <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} />}
     </>} />;
 }
@@ -85,7 +95,17 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
 export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, header, empty, current, children }) {
   const trigger = useRef(null);
   const region = useRef(null);
+  const resizingRef = useRef(false);
   useSelectionMarker(region, current);
+  useEffect(() => {
+    function endResize() { resizingRef.current = false; }
+    window.addEventListener('pointerup', endResize, true);
+    window.addEventListener('pointercancel', endResize, true);
+    return () => {
+      window.removeEventListener('pointerup', endResize, true);
+      window.removeEventListener('pointercancel', endResize, true);
+    };
+  }, []);
   useEffect(() => {
     if (expanded || !temporary) return;
     function escape(event) {
@@ -99,8 +119,10 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
   }, [expanded, temporary, setTemporary]);
   const open = expanded || temporary;
   return <div ref={region} className="scene-panel-region" onPointerLeave={event => {
+    if (resizingRef.current) return;
     if (event.pointerType === 'mouse') setTemporary(false);
   }} onBlur={event => {
+    if (resizingRef.current) return;
     if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
   }}>
     {!expanded && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
@@ -111,7 +133,9 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
           {children}
         </PanelShell>
       </LayoutPanel>
-      <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+      <div className="scene-panel-resize-handle" onPointerDown={() => { resizingRef.current = true; }}>
+        <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+      </div>
     </div>
   </div>;
 }

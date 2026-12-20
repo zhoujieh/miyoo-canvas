@@ -395,3 +395,39 @@ export function spaceBoards(boards, { horizontal, vertical } = {}) {
   if (isSpacing(vertical)) pack(verticalLanes(layout), 'y', vertical);
   return result;
 }
+
+/**
+ * 判定画板内容层（iframe 与底部 TabBar）是否启用交互：
+ * - 未选或多选时一律禁用，确保画布双指平移/缩放始终流畅；
+ * - section（画分组）模式全程禁用；
+ * - comment 模式仅在单选已桥接画板时保留桥内打点；
+ * - preview / edit 模式下仅单选画板激活。
+ */
+export function resolveBoardInteractive({
+  active = true,
+  liveSurface = false,
+  singlePressed = false,
+  inspecting = false,
+  bridgedComment = false,
+  unbridgedElementAttempt = false,
+  mode = 'preview',
+} = {}) {
+  if (!active || !singlePressed) return false;
+  if (mode === 'section') return false;
+  if (bridgedComment) return true;
+  if (mode === 'comment') return false;
+  const singleDirect = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
+  return Boolean(singleDirect || inspecting);
+}
+
+/**
+ * 判定来自画板 iframe 内的 Esc 快捷键是否应取消当前画板选中并切回画布操作态。
+ */
+export function shouldDeselectOnBridgeEscape({
+  mode,
+  inspectedBoardId,
+  hasOpenDialog = false,
+  selectedCount = 0,
+} = {}) {
+  return mode === 'preview' && !inspectedBoardId && !hasOpenDialog && selectedCount > 0;
+}

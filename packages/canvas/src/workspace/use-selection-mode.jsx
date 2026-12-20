@@ -82,7 +82,7 @@ export function useSelectionMode({
   }, [selectedBoardIds, model.boards, board, sectionItem]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    const restorable = ['deleteScenes', 'deleteMixed', 'addScene', 'addGroup', 'deleteGroup', 'dissolveGroup', 'reparentScenes'];
+    const restorable = ['deleteScenes', 'deleteMixed', 'addScene', 'addGroup', 'deleteGroup', 'deleteCategory', 'dissolveGroup', 'reparentScenes'];
     if (!restorable.includes(entry?.kind)) return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);

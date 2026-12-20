@@ -603,6 +603,13 @@ export async function validate(project, {
       if (group.navIcon !== undefined && !isValidSceneNavIcon(group.navIcon)) {
         warning(at + '/navIcon', 'ENUM_UNKNOWN', '未知的场景导航图标，回退为默认图标');
       }
+      if (group.category !== undefined) {
+        if (typeof group.category !== 'string' || !group.category.trim() || group.category !== group.category.trim() || group.category.length > 64) {
+          error(at + '/category', 'STRUCTURE_INVALID', '场景分组 category 必须是 1–64 字且无首尾空白的非空字符串');
+        } else if (group.kind === 'section' || group.parent) {
+          error(at + '/category', 'STRUCTURE_INVALID', '画布 Section 不支持设置导航分组 category');
+        }
+      }
       if (group.defaults) {
         devicePreset(group.defaults.device, at + '/defaults/device');
         enumValue('context.orientation', group.defaults.orientation, at + '/defaults/orientation');

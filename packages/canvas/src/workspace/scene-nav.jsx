@@ -1,42 +1,99 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Glyph } from '../ui/icons';
-import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { Glyph } from '../ui/icons';
+import { ContextMenu, Tooltip } from '../ui/controls';
+import { LayoutGroup, motion, reducedMotion } from '../ui/motion';
+import { BranchedTreeSvg } from '../ui/branched-tree';
+import { usePanelState } from '../ui/use-panel-state';
 import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { SceneIconPicker } from './scene-icon-picker';
-import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
-import { Collapse, sortablePosition } from '../ui/motion';
-import { ListRow, SectionHeader } from '../ui';
-import { ContextMenu } from '../ui/controls';
+import { moveScene } from './scene-order.mjs';
 import { resolveInlineRename, resolveVisibleNavGroups } from './scene-navigation-model.mjs';
-import { usePanelState } from '../ui/use-panel-state';
+import {
+  BM_DEFAULT_ROW_HEIGHT,
+  BM_MARK,
+  applyDraftSceneMove,
+  computeBranchMetrics,
+  moveCategoryBlock,
+  planDraftCommit,
+  resolveBranchedNavGroups,
+  resolveCategoryRenamePlan,
+} from './branched-menu-geometry.mjs';
+import '../ui/branched-menu.css';
 
-export function useSceneOrder(scope, storage) {
-  const [store] = useState(() => createSceneOrder(scope, storage));
-  const [groups, setGroups] = useState(store.initial);
-  return {
-    groups,
-    reorder: (group, items) => setGroups(store.update(groups, group, items)),
-  };
+export function computeMarkerTop(navRect, targetRect, scrollTop = 0, markHeight = BM_MARK) {
+  if (!navRect || !targetRect) return 0;
+  return targetRect.top - navRect.top + scrollTop + (targetRect.height - markHeight) / 2;
+}
+
+export function toggleCollapsedGroupId(collapsed, groupId) {
+  const list = Array.isArray(collapsed) ? collapsed : [];
+  return list.includes(groupId) ? list.filter(item => item !== groupId) : [...list, groupId];
+}
+
+export function sceneNavCollisionDetection(args) {
+  const pointerHits = pointerWithin(args);
+  const hits = pointerHits.length > 0 ? pointerHits : rectIntersection(args);
+  if (hits.length <= 1) return hits;
+  const kindOf = hit => hit?.data?.droppableContainer?.data?.current?.kind
+    ?? args?.droppableContainers?.find?.(container => container.id === hit.id)?.data?.current?.kind;
+  const sceneHits = hits.filter(hit => kindOf(hit) === 'scene');
+  if (sceneHits.length > 0) return sceneHits;
+  const catHits = hits.filter(hit => kindOf(hit) === 'category');
+  return catHits.length > 0 ? catHits : hits;
+}
+
+export function buildCategoryMenuItems({
+  groupId, index = 0, total = 0, items = [], canSortCategories = false,
+  onStartCategoryEdit, onMoveCategory, onRenameCategory, onDeleteCategory,
+}) {
+  return [
+    ...(onRenameCategory ? [{ id: 'category-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartCategoryEdit?.(groupId) }] : []),
+    ...(canSortCategories && index > 0 ? [{ id: 'category-move-up', label: '上移', icon: <Glyph name="ArrowUp" />, onClick: () => onMoveCategory?.('up') }] : []),
+    ...(canSortCategories && index < total - 1 ? [{ id: 'category-move-down', label: '下移', icon: <Glyph name="ArrowDown" />, onClick: () => onMoveCategory?.('down') }] : []),
+    ...(onDeleteCategory ? [{ id: 'category-delete', label: '删除分组', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteCategory(items.map(item => item.id)); } }] : []),
+  ];
+}
+
+function SceneDragOverlayRow({ scene, selected = false, width }) {
+  if (!scene) return null;
+  const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
+  const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
+  return (
+    <div className="bm-item-row bm-drag-overlay scene-nav-row" data-active={selected || undefined} aria-hidden="true"
+      style={Number.isFinite(width) && width > 0 ? { inlineSize: `${width}px` } : undefined}>
+      <span className="bm-item-icon-slot"><Glyph name={glyphName} size={15} /></span>
+      <span className="bm-item-label ui-list-text">{scene.title}</span>
+    </div>
+  );
+}
+
+function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFinish }) {
+  return (
+    <input ref={inputRef} type="text" className="bm-inline-input scene-nav-inline-input"
+      data-testid={testId} aria-label={ariaLabel} value={value}
+      onChange={event => onChange(event.target.value)}
+      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
+      onKeyDown={event => {
+        if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+        if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); onFinish(false); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onFinish(true); }
+      }}
+      onBlur={() => onFinish(false)} />
+  );
 }
 
 export function SceneEntry({
-  scene,
-  selected,
-  editing,
-  onStartEdit,
-  onEndEdit,
-  onSwitch,
-  onRenameGroup,
-  onUpdateGroupIcon,
-  onDeleteGroup,
-  canSort,
-  onKeyDown,
+  scene, groupId, selected, editing, layoutTransition, onStartEdit, onEndEdit, onSwitch,
+  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown,
 }) {
   const canManage = Boolean(scene.id && !scene.id.startsWith(':'));
-  const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({
+  const { isDragging, setNodeRef, listeners } = useSortable({
     id: scene.id,
     disabled: !canSort || editing,
+    data: { kind: 'scene', groupId },
   });
   const label = scene.title;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
@@ -45,53 +102,36 @@ export function SceneEntry({
   const [draft, setDraft] = useState(displayLabel);
   const [isTruncated, setIsTruncated] = useState(false);
   const rowRef = useRef(null);
+  const labelRef = useRef(null);
   const inputRef = useRef(null);
   const finishedRef = useRef(false);
 
-  const setMergedRef = useCallback(node => {
-    rowRef.current = node;
-    setNodeRef(node);
-  }, [setNodeRef]);
-
+  const setMergedRef = useCallback(node => { rowRef.current = node; setNodeRef(node); }, [setNodeRef]);
   const measureOverflow = useCallback(() => {
-    const textEl = rowRef.current?.querySelector('.ui-list-text');
-    if (!textEl) {
-      setIsTruncated(false);
-      return;
-    }
+    const textEl = labelRef.current;
+    if (!textEl) { setIsTruncated(false); return; }
     const overflow = textEl.scrollWidth > textEl.clientWidth + 1;
     setIsTruncated(prev => (prev === overflow ? prev : overflow));
   }, []);
 
   useEffect(() => {
-    if (editing) {
-      setIsTruncated(false);
-      return;
-    }
+    if (editing) { setIsTruncated(false); return; }
     measureOverflow();
-    const textEl = rowRef.current?.querySelector('.ui-list-text');
+    const textEl = labelRef.current;
     if (!textEl || typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(measureOverflow);
     observer.observe(textEl);
     return () => observer.disconnect();
   }, [displayLabel, editing, measureOverflow]);
 
-  useEffect(() => {
-    if (pendingTitle && pendingTitle.base !== label) {
-      setPendingTitle(null);
-    }
-  }, [label, pendingTitle]);
-
+  useEffect(() => { if (pendingTitle && pendingTitle.base !== label) setPendingTitle(null); }, [label, pendingTitle]);
   useEffect(() => {
     if (!editing) return;
     setDraft(displayLabel);
     finishedRef.current = false;
     const focusInput = () => {
       const node = inputRef.current;
-      if (node && document.activeElement !== node) {
-        node.focus({ preventScroll: true });
-        node.select();
-      }
+      if (node && document.activeElement !== node) { node.focus({ preventScroll: true }); node.select(); }
     };
     focusInput();
     const raf = requestAnimationFrame(focusInput);
@@ -102,148 +142,117 @@ export function SceneEntry({
     if (finishedRef.current) return;
     finishedRef.current = true;
     onEndEdit?.();
-    if (cancelled) {
-      setDraft(displayLabel);
-      return;
-    }
+    if (cancelled) { setDraft(displayLabel); return; }
     const resolved = resolveInlineRename(draft, displayLabel);
     setDraft(resolved.value);
     if (resolved.commit) {
       const nextPending = { base: label, value: resolved.value };
       setPendingTitle(nextPending);
-      const rollback = () => {
-        setPendingTitle(current => (current === nextPending ? null : current));
-      };
+      const rollback = () => setPendingTitle(current => (current === nextPending ? null : current));
       try {
         Promise.resolve(onRenameGroup?.(scene.id, resolved.value))
-          .then(result => {
-            if (result?.ok === false) rollback();
-          })
+          .then(result => { if (result?.ok === false) rollback(); })
           .catch(rollback);
-      } catch {
-        rollback();
-      }
+      } catch { rollback(); }
     }
   }
 
   const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
-  const iconNode = <Glyph name={glyphName} />;
+  const iconNode = <Glyph name={glyphName} size={15} />;
   const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
-  const rowContent = editing ? (
-    <div
-      className="ui-list-row scene-nav-item"
-      data-selected={selected || undefined}
-      data-scene-editing="true"
-    >
-      <span className="ui-list-icon" aria-hidden="true">{iconNode}</span>
-      <input
-        ref={inputRef}
-        type="text"
-        className="scene-nav-inline-input"
-        data-testid={`scene-rename-input-${scene.id}`}
-        aria-label="重命名分组"
-        value={draft}
-        onChange={event => setDraft(event.target.value)}
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
-        onKeyDown={event => {
-          if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(false);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(true);
-          }
-        }}
-        onBlur={() => finish(false)}
-      />
-    </div>
+  const labelContent = editing ? (
+    <InlineTitleInput inputRef={inputRef} value={draft} ariaLabel="重命名场景" testId={`scene-rename-input-${scene.id}`} onChange={setDraft} onFinish={finish} />
   ) : (
-    <ListRow
-      className="scene-nav-item"
-      text={displayLabel}
-      selected={selected}
-      tooltip={isTruncated ? displayLabel : undefined}
-      icon={canEditIcon ? <span className="scene-nav-icon-placeholder" aria-hidden="true" /> : iconNode}
+    <button type="button" className="bm-item scene-nav-item" aria-current={selected ? 'true' : undefined}
       aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      onPointerEnter={measureOverflow}
-      onFocus={measureOverflow}
-      onClick={() => onSwitch(scene)}
-      onDoubleClick={canManage && onRenameGroup ? event => {
-        event.stopPropagation();
-        onStartEdit?.(scene.id);
-      } : undefined}
-    />
+      data-active={selected || undefined} data-selected={selected || undefined}
+      onPointerEnter={measureOverflow} onFocus={measureOverflow} onClick={() => onSwitch(scene)}
+      onDoubleClick={canManage && onRenameGroup ? event => { event.stopPropagation(); onStartEdit?.(scene.id); } : undefined}>
+      <span ref={labelRef} className="bm-item-label ui-list-text">{displayLabel}</span>
+    </button>
   );
-
+  const wrappedLabel = !editing && isTruncated
+    ? <Tooltip content={displayLabel} placement="after" alignment="center" focusTrigger="never" hasHoverIndication={false}>{labelContent}</Tooltip>
+    : labelContent;
   const menuItems = canManage && !editing ? [
     ...(onRenameGroup ? [{ id: 'scene-rename', label: '重命名', icon: <Glyph name="Pencil" />, onClick: () => onStartEdit?.(scene.id) }] : []),
     ...(onDeleteGroup ? [{ id: 'scene-delete', label: '删除场景', icon: <Glyph name="Trash2" />, onClick: () => { void onDeleteGroup(scene.id); } }] : []),
   ] : [];
 
-  return (
-    <div
-      ref={setMergedRef}
-      className="scene-nav-row"
-      data-scene-order-id={scene.id}
-      data-scene-dragging={isDragging || undefined}
-      data-scene-reorderable={(canSort && !editing) || undefined}
-      style={sortablePosition(transform, transition)}
+  const rowInner = (
+    <motion.div ref={setMergedRef} layout="position" transition={layoutTransition}
+      className="bm-item-row scene-nav-row" data-active={selected || undefined}
+      data-scene-editing={editing || undefined} data-scene-order-id={scene.id}
+      data-scene-dragging={isDragging || undefined} data-scene-reorderable={(canSort && !editing) || undefined}
       onKeyDown={editing ? undefined : onKeyDown}
-      {...(editing ? {} : listeners)}
-    >
-      {menuItems.length > 0 ? (
-        <ContextMenu label={`分组 ${displayLabel} 操作`} menuWidth={160} size="sm" items={menuItems}>
-          {rowContent}
-        </ContextMenu>
-      ) : rowContent}
-      {canEditIcon && (
-        <span className="scene-nav-icon-slot">
-          <SceneIconPicker
-            sceneId={scene.id}
-            sceneTitle={displayLabel}
-            currentIcon={glyphName}
-            hasCustomIcon={Boolean(scene.navIcon)}
-            onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }}
-          />
-        </span>
-      )}
-    </div>
+      {...(editing ? {} : listeners)}>
+      <span className="bm-item-icon-slot">
+        {canEditIcon ? (
+          <SceneIconPicker sceneId={scene.id} sceneTitle={displayLabel} currentIcon={glyphName}
+            hasCustomIcon={Boolean(scene.navIcon)} onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }} />
+        ) : iconNode}
+      </span>
+      {wrappedLabel}
+    </motion.div>
   );
+  return menuItems.length > 0
+    ? <ContextMenu label={`场景 ${displayLabel} 操作`} menuWidth={160} size="sm" items={menuItems}>{rowInner}</ContextMenu>
+    : rowInner;
 }
 
-function SceneGroup({
-  title,
-  flat = false,
-  items,
-  current,
-  editingId,
-  onStartEdit,
-  onEndEdit,
-  onSwitch,
-  onRenameGroup,
-  onUpdateGroupIcon,
-  onDeleteGroup,
-  onReorder,
-  expanded,
-  onToggle,
+function SceneBranchSection({
+  groupId, index, total, title, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch,
+  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorderScene,
+  canSortCategories, editingCategory, onStartCategoryEdit, onEndCategoryEdit,
+  onRenameCategory, onDeleteCategory, onMoveCategory, onCategoryKeyDown,
+  expanded, onToggle, headRef, rowHeight,
 }) {
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
-  );
-  const canSort = items.length > 1;
+  const { setNodeRef: setDropNodeRef } = useDroppable({
+    id: groupId,
+    disabled: !canReorderScene || editingCategory,
+    data: { kind: 'category', groupId },
+  });
+  const canSortSameGroup = Boolean(canReorderScene && items.length > 1);
   const key = useId();
+  const hasActive = items.some(item => item.id === current?.id);
+  const metrics = useMemo(() => computeBranchMetrics({ count: items.length, rowHeight }), [items.length, rowHeight]);
+  const [catPending, setCatPending] = useState(null);
+  const displayTitle = catPending && catPending.base === title ? catPending.value : title;
+  const [catDraft, setCatDraft] = useState(displayTitle);
+  const catInputRef = useRef(null);
+  const catFinishedRef = useRef(false);
 
-  function onDragEnd({ active, over }) {
-    if (!over || over.id === active.id) return;
-    const sourceIndex = items.findIndex(item => item.id === active.id);
-    const targetIndex = items.findIndex(item => item.id === over.id);
-    const next = moveScene(items, active.id, over.id, sourceIndex < targetIndex ? 'after' : 'before');
-    if (next !== items) onReorder(next);
+  useEffect(() => { if (catPending && catPending.base !== title) setCatPending(null); }, [title, catPending]);
+  useEffect(() => {
+    if (!editingCategory) return;
+    setCatDraft(displayTitle);
+    catFinishedRef.current = false;
+    const focusInput = () => {
+      const node = catInputRef.current;
+      if (node && document.activeElement !== node) { node.focus({ preventScroll: true }); node.select(); }
+    };
+    focusInput();
+    const raf = requestAnimationFrame(focusInput);
+    return () => cancelAnimationFrame(raf);
+  }, [editingCategory, displayTitle]);
+
+  function finishCategory(cancelled = false) {
+    if (catFinishedRef.current) return;
+    catFinishedRef.current = true;
+    onEndCategoryEdit?.();
+    if (cancelled) { setCatDraft(displayTitle); return; }
+    const plan = resolveCategoryRenamePlan(items, catDraft, displayTitle);
+    setCatDraft(plan.value);
+    if (plan.commit) {
+      const nextPending = { base: title, value: plan.value };
+      setCatPending(nextPending);
+      const rollback = () => setCatPending(curr => (curr === nextPending ? null : curr));
+      try {
+        Promise.resolve(onRenameCategory?.(plan.items))
+          .then(res => { if (res?.ok === false) rollback(); })
+          .catch(rollback);
+      } catch { rollback(); }
+    }
   }
 
   function onReorderKey(event, index) {
@@ -254,70 +263,281 @@ function SceneGroup({
     const down = event.key === 'ArrowDown';
     const neighbor = items[index + (down ? 1 : -1)];
     if (!neighbor) return;
-    const item = event.target;
-    onReorder(moveScene(items, items[index].id, neighbor.id, down ? 'after' : 'before'));
-    requestAnimationFrame(() => item.focus());
+    const itemEl = event.target;
+    const next = moveScene(items, items[index].id, neighbor.id, down ? 'after' : 'before');
+    if (next !== items) onReorder?.(next.map(item => item.id));
+    requestAnimationFrame(() => itemEl?.focus?.());
   }
 
-  const listContent = (
-    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
-      <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
-        {items.map((scene, index) => <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id}
-          editing={editingId === scene.id}
-          onStartEdit={onStartEdit}
-          onEndEdit={onEndEdit}
-          onSwitch={onSwitch}
-          onRenameGroup={onRenameGroup}
-          onUpdateGroupIcon={onUpdateGroupIcon}
-          onDeleteGroup={onDeleteGroup}
-          canSort={canSort}
-          onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
-      </SortableContext>
-    </DndContext>
+  const headContent = editingCategory ? (
+    <div ref={headRef} className="bm-section-head" data-category-editing="true">
+      <InlineTitleInput inputRef={catInputRef} value={catDraft} ariaLabel="重命名分组" testId={`category-rename-input-${groupId}`} onChange={setCatDraft} onFinish={finishCategory} />
+      <span className="bm-chevron" aria-hidden="true"><Glyph name="ChevronDown" size={16} /></span>
+    </div>
+  ) : (
+    <button ref={headRef} type="button" className="bm-section-head" aria-expanded={expanded} aria-controls={key}
+      aria-keyshortcuts={canSortCategories ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onClick={onToggle} onKeyDown={onCategoryKeyDown}
+      onDoubleClick={onRenameCategory ? event => { event.stopPropagation(); onStartCategoryEdit?.(groupId); } : undefined}>
+      <span className="bm-section-title">{displayTitle}</span>
+      <span className="bm-chevron" aria-hidden="true"><Glyph name="ChevronDown" size={16} /></span>
+    </button>
   );
 
-  if (flat || !title) {
-    return <div className="scene-nav-flat" data-scene-nav-flat="true">{listContent}</div>;
-  }
+  const catMenuItems = !editingCategory ? buildCategoryMenuItems({
+    groupId, index, total, items, canSortCategories,
+    onStartCategoryEdit, onMoveCategory, onRenameCategory, onDeleteCategory,
+  }) : [];
 
-  return <section className="scene-nav-group" aria-label={title}>
-    <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
-      expanded={expanded} controls={key} onToggle={onToggle} />
-    <Collapse open={expanded} id={key}>
-      {listContent}
-    </Collapse>
-  </section>;
+  return (
+    <motion.section ref={setDropNodeRef} layout="position" transition={layoutTransition}
+      className="bm-section scene-nav-group" aria-label={displayTitle}
+      data-open={expanded ? 'true' : undefined} data-has-active={hasActive ? 'true' : undefined}
+      data-category-id={groupId}>
+      {catMenuItems.length > 0
+        ? <ContextMenu label={`分组 ${displayTitle} 操作`} menuWidth={160} size="sm" items={catMenuItems}>{headContent}</ContextMenu>
+        : headContent}
+      <div id={key} className="bm-fold">
+        <div className="bm-fold-inner">
+          <div className="bm-body">
+            <BranchedTreeSvg metrics={metrics} items={items} activeId={current?.id} />
+            <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
+              {items.map((scene, sceneIndex) => (
+                <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
+                  layoutTransition={layoutTransition}
+                  onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch}
+                  onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+                  canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, sceneIndex) : undefined} />
+              ))}
+            </SortableContext>
+          </div>
+        </div>
+      </div>
+    </motion.section>
+  );
 }
 
 export function Scenes({
-  scope,
-  groups,
-  current,
-  onSwitch,
-  onRenameGroup,
-  onUpdateGroupIcon,
-  onDeleteGroup,
-  order,
-  editingId: controlledEditingId,
-  onEditingIdChange,
+  scope, groups, current, onSwitch, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
+  onReorderGroups, onRenameCategory, onDeleteCategory, onMoveSceneToCategory,
+  editingId: controlledEditingId, onEditingIdChange,
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
+  const [activeDrag, setActiveDrag] = useState(null);
+  const [draftGroups, setDraftGroups] = useState(null);
   const [localEditingId, setLocalEditingId] = useState(null);
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [rowHeight, setRowHeight] = useState(BM_DEFAULT_ROW_HEIGHT);
   const editingId = controlledEditingId !== undefined ? controlledEditingId : localEditingId;
   const setEditingId = onEditingIdChange ?? setLocalEditingId;
-  const visibleGroups = resolveVisibleNavGroups(groups);
-  return <nav className="scene-nav" aria-label="场景列表">
-    {visibleGroups.map(({ id, items, ...group }) =>
-      <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
-        expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
-        current={current}
-        editingId={editingId}
-        onStartEdit={setEditingId}
-        onEndEdit={() => setEditingId(null)}
-        onSwitch={onSwitch}
-        onRenameGroup={onRenameGroup}
-        onUpdateGroupIcon={onUpdateGroupIcon}
-        onDeleteGroup={onDeleteGroup}
-        onReorder={next => order.reorder(id, next)} />)}
-  </nav>;
+  const navRef = useRef(null);
+  const markerRef = useRef(null);
+  const headRefs = useRef(new Map());
+  const draftGroupsRef = useRef(null);
+  const initialGroupsRef = useRef(null);
+  const awaitingCommitRef = useRef(false);
+  const preCommitGroupsRef = useRef(null);
+  const lastSwapRef = useRef(null);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 10 } }),
+  );
+  const branchedGroups = useMemo(() => resolveBranchedNavGroups(resolveVisibleNavGroups(groups)), [groups]);
+  const renderedGroups = draftGroups ?? branchedGroups;
+  const canSortCategories = Boolean(onReorderGroups && branchedGroups.length > 1);
+  const canDragScenes = Boolean(onReorderGroups || onMoveSceneToCategory);
+  const activeSection = renderedGroups.find(group => group.items.some(item => item.id === current?.id)) ?? null;
+  const markerShown = Boolean(activeSection && !collapsed.includes(activeSection.id));
+  const isReduced = reducedMotion();
+  const layoutTransition = useMemo(
+    () => (isReduced ? { duration: 0 } : { duration: 0.24, ease: [0.23, 1, 0.32, 1] }),
+    [isReduced],
+  );
+  const dropAnimation = useMemo(
+    () => (isReduced ? null : { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }),
+    [isReduced],
+  );
+
+  const clearDraft = useCallback(() => {
+    draftGroupsRef.current = null;
+    initialGroupsRef.current = null;
+    awaitingCommitRef.current = false;
+    preCommitGroupsRef.current = null;
+    lastSwapRef.current = null;
+    setDraftGroups(null);
+  }, []);
+
+  useEffect(() => {
+    if (awaitingCommitRef.current && groups !== preCommitGroupsRef.current) {
+      clearDraft();
+    }
+  }, [groups, clearDraft]);
+
+  const measureRowHeight = useCallback(() => {
+    const sample = navRef.current?.querySelector('.bm-item-row:not([data-scene-dragging])');
+    const measured = sample?.getBoundingClientRect?.().height || sample?.offsetHeight;
+    if (Number.isFinite(measured) && measured > 0) {
+      setRowHeight(prev => (Math.abs(prev - measured) < 0.1 ? prev : measured));
+    }
+  }, []);
+
+  const placeMarker = useCallback((animate) => {
+    const marker = markerRef.current;
+    const nav = navRef.current;
+    if (!marker || !nav) return;
+    const target = activeSection ? headRefs.current.get(activeSection.id) : null;
+    if (!markerShown || !target) { marker.removeAttribute('data-on'); return; }
+    const nextTop = computeMarkerTop(nav.getBoundingClientRect(), target.getBoundingClientRect(), nav.scrollTop, BM_MARK);
+    if (!animate) { marker.style.transition = 'none'; marker.style.top = `${nextTop}px`; void marker.offsetHeight; marker.style.transition = ''; }
+    else { marker.style.top = `${nextTop}px`; }
+    marker.setAttribute('data-on', 'true');
+  }, [activeSection, markerShown]);
+
+  useLayoutEffect(() => {
+    measureRowHeight();
+    placeMarker(true);
+  }, [measureRowHeight, placeMarker, renderedGroups, collapsed, rowHeight]);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver !== 'function') return;
+    let first = true;
+    const observer = new ResizeObserver(() => {
+      measureRowHeight();
+      if (first) { first = false; return; }
+      placeMarker(false);
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [measureRowHeight, placeMarker]);
+
+  function moveCategoryByDirection(index, direction) {
+    if (!canSortCategories) return;
+    const down = direction === 'down';
+    const neighbor = branchedGroups[index + (down ? 1 : -1)];
+    if (!neighbor) return;
+    const nextIds = moveCategoryBlock(branchedGroups, branchedGroups[index].id, neighbor.id, down ? 'after' : 'before');
+    if (nextIds) void onReorderGroups?.(nextIds);
+  }
+
+  function onDragStart({ active }) {
+    const activeData = active?.data?.current;
+    if (activeData?.kind !== 'scene') return;
+    const snapshot = branchedGroups.map(group => ({ ...group, items: [...group.items] }));
+    const sourceGroup = snapshot.find(group => group.id === activeData.groupId);
+    const scene = sourceGroup?.items?.find(item => item.id === active.id) ?? null;
+    const width = active?.rect?.current?.initial?.width;
+    awaitingCommitRef.current = false;
+    preCommitGroupsRef.current = null;
+    lastSwapRef.current = null;
+    initialGroupsRef.current = snapshot;
+    draftGroupsRef.current = snapshot;
+    setDraftGroups(snapshot);
+    setActiveDrag({ id: active.id, groupId: activeData.groupId, scene, width });
+  }
+
+  function onDragOver({ active, over }) {
+    if (!over || active?.data?.current?.kind !== 'scene' || over.id === active.id) return;
+    const currentDraft = draftGroupsRef.current;
+    if (!currentDraft) return;
+    const now = Date.now();
+    const prevSwap = lastSwapRef.current;
+    if (prevSwap && prevSwap.activeId === active.id && prevSwap.overId === over.id && now - prevSwap.ts < 180) {
+      return;
+    }
+    const overData = over.data?.current;
+    const overKind = overData?.kind === 'scene' ? 'scene' : 'category';
+    const targetId = overKind === 'scene' ? over.id : (overData?.groupId ?? over.id);
+    const translated = active?.rect?.current?.translated;
+    const overRect = over?.rect;
+    const insertAfter = Boolean(
+      overKind === 'scene' && translated && overRect
+      && (translated.top + translated.height / 2) > (overRect.top + overRect.height / 2),
+    );
+    const nextDraft = applyDraftSceneMove(currentDraft, active.id, targetId, overKind, insertAfter);
+    if (nextDraft !== currentDraft) {
+      lastSwapRef.current = { activeId: active.id, overId: over.id, ts: now };
+      draftGroupsRef.current = nextDraft;
+      setDraftGroups(nextDraft);
+    }
+  }
+
+  function onDragCancel() {
+    setActiveDrag(null);
+    clearDraft();
+  }
+
+  function onDragEnd({ active }) {
+    setActiveDrag(null);
+    const initial = initialGroupsRef.current;
+    const finalDraft = draftGroupsRef.current;
+    if (!initial || !finalDraft || active?.data?.current?.kind !== 'scene') {
+      clearDraft();
+      return;
+    }
+    const commit = planDraftCommit(initial, finalDraft, active.id);
+    if (commit.kind === 'none') {
+      clearDraft();
+      return;
+    }
+    awaitingCommitRef.current = true;
+    preCommitGroupsRef.current = groups;
+    const run = commit.kind === 'cross'
+      ? onMoveSceneToCategory?.(commit.plan)
+      : onReorderGroups?.(commit.ids);
+    Promise.resolve(run)
+      .then(res => { if (res?.ok === false) clearDraft(); })
+      .catch(() => { clearDraft(); });
+  }
+
+  function onCategoryKeyDown(event, index) {
+    if (!canSortCategories || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    event.preventDefault();
+    const btn = event.target;
+    moveCategoryByDirection(index, event.key === 'ArrowDown' ? 'down' : 'up');
+    requestAnimationFrame(() => btn?.focus?.());
+  }
+
+  if (renderedGroups.length === 0) return null;
+  const overlayNode = (
+    <DragOverlay dropAnimation={dropAnimation}>
+      {activeDrag?.scene ? (
+        <SceneDragOverlayRow scene={activeDrag.scene} selected={activeDrag.scene.id === current?.id} width={activeDrag.width} />
+      ) : null}
+    </DragOverlay>
+  );
+  return (
+    <nav ref={navRef} className="bm-nav scene-nav" aria-label="场景列表"
+      onTransitionEnd={event => { if (event.propertyName === 'grid-template-rows') placeMarker(false); }}>
+      <span ref={markerRef} className="bm-marker" aria-hidden="true" />
+      <DndContext sensors={sensors} collisionDetection={sceneNavCollisionDetection}
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        onDragStart={onDragStart} onDragOver={onDragOver} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
+        <LayoutGroup id={scope ? `scene-nav-${scope}` : 'scene-nav'}>
+          {renderedGroups.map((group, index) => (
+            <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
+              title={group.title} items={group.items}
+              expanded={!collapsed.includes(group.id)}
+              onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
+              current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
+              layoutTransition={layoutTransition}
+              onSwitch={onSwitch} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+              canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
+              onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
+              canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
+              onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
+              onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
+              onMoveCategory={direction => moveCategoryByDirection(index, direction)}
+              onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
+              rowHeight={rowHeight}
+              headRef={node => { if (node) headRefs.current.set(group.id, node); else headRefs.current.delete(group.id); }} />
+          ))}
+        </LayoutGroup>
+        {typeof document !== 'undefined' && typeof createPortal === 'function'
+          ? createPortal(overlayNode, document.body)
+          : overlayNode}
+      </DndContext>
+    </nav>
+  );
 }

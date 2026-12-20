@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { installMessagingModule } from '../src/bridge/messaging.js';
 import {
   extractCssUrls,
   installSnapshotModule,
@@ -161,4 +162,100 @@ test('extractCssUrls 与 replaceCssUrls 跳过 @font-face/@import/@namespace 等
   assert.ok(rewritten.includes('url("https://fonts.example/inter.woff2")'));
   assert.ok(rewritten.includes('url("https://cdn.example/base.css")'));
   assert.ok(rewritten.includes('url("data:img-ok")'));
+});
+
+test('[业务] markSnapshotDirty 支持 safe-area 高优先级原因', () => {
+  const signals = [];
+  const timers = [];
+  const ctx = {
+    binding: { frameId: 'f1', token: 't1' },
+    sandboxed: false,
+    later: (fn, ms) => {
+      timers.push({ fn, ms });
+      return timers.length;
+    },
+    signal: (type, detail) => signals.push({ type, detail }),
+  };
+  installSnapshotModule(ctx);
+  ctx.markSnapshotDirty('safe-area');
+  ctx.markSnapshotDirty('dom');
+  timers[0].fn();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].detail.reason, 'safe-area');
+});
+
+test('[业务] INIT 携带 initialSafeArea 时先同步应用安全区再改写 CSS 并等待 2 帧后才上报 STATE（#161）', async () => {
+  const events = [];
+  const posted = [];
+  const listeners = new Map();
+  const rafQueue = [];
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedMO = globalThis.MutationObserver;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const parentWin = { postMessage: msg => posted.push(msg) };
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  globalThis.document = {
+    title: 'Demo',
+    readyState: 'loading',
+    documentElement: { scrollWidth: 390, scrollHeight: 844 },
+    querySelectorAll: () => [{ id: 'style-1' }],
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://proxy.local/home', pathname: '/home', search: '', hash: '' };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.requestAnimationFrame = fn => { rafQueue.push(fn); return rafQueue.length; };
+  try {
+    const ctx = {
+      canvasOrigin: 'http://canvas.local',
+      sandboxed: false,
+      isPc: false,
+      rewriteEnabled: true,
+      cleanURL: () => '/home',
+      mountSurface: () => {},
+      startNested: () => {},
+      publishNavigationState: () => {},
+      flushNativeCalls: () => {},
+      scheduleStatusSample: () => {},
+      hasStyleEntries: () => false,
+      applyContainerSafeAreaUpdate: payload => events.push(['safeArea', payload.safeArea.top]),
+      rewriteDomCssNode: () => events.push(['rewriteCss']),
+    };
+    installMessagingModule(ctx);
+    const onMessage = listeners.get('message');
+    await onMessage({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: {
+        channel: 'miyoo-bridge/1',
+        type: 'init',
+        frameId: 'f1',
+        token: 'tok-1',
+        initialSafeArea: { safeArea: { top: 47, right: 0, bottom: 34, left: 0 }, isPc: false },
+      },
+    });
+    assert.deepEqual(events, [['safeArea', 47], ['rewriteCss']]);
+    assert.equal(posted.filter(m => m.type === 'state').length, 0, '首帧安全区落稳前不得提前发 STATE');
+    rafQueue.shift()();
+    assert.equal(posted.filter(m => m.type === 'state').length, 0, '第 1 帧仍应等待布局绘制完成');
+    rafQueue.shift()();
+    const stateMsg = posted.find(m => m.type === 'state');
+    assert.ok(stateMsg, '第 2 帧完成后应上报 STATE');
+    assert.equal(stateMsg.state.safeAreaReady, true);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.MutationObserver = savedMO;
+    globalThis.requestAnimationFrame = savedRaf;
+  }
 });

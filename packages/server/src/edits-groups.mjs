@@ -1,9 +1,10 @@
 import { isValidSceneNavIcon } from '@miyoo/schema/layout';
 
-const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav', 'navIcon'];
-const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon'];
+const GROUP_FIELDS = ['id', 'title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category'];
+const GROUP_PATCH_FIELDS = ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category'];
 const GROUP_KINDS = new Set(['flow', 'state', 'free', 'section']);
 const MAX_TITLE_LENGTH = 200;
+const MAX_CATEGORY_LENGTH = 64;
 const MIN_GROUP_RADIUS = 0;
 const MAX_GROUP_RADIUS = 64;
 
@@ -12,8 +13,13 @@ export const GROUP_OPS = new Set([
   'updateGroup',
   'deleteGroup',
   'restoreGroup',
+  'deleteGroups',
+  'restoreGroups',
+  'updateGroupsCategory',
+  'moveSceneToCategory',
   'dissolveGroup',
   'reparentScenes',
+  'reorderGroups',
 ]);
 
 function validateGroupTitle(title, at, reject) {
@@ -43,6 +49,16 @@ function validateGroupNav(nav, at, reject) {
 function validateGroupNavIcon(navIcon, at, reject) {
   if (navIcon !== null && (typeof navIcon !== 'string' || !isValidSceneNavIcon(navIcon))) {
     reject(422, 'STRUCTURE_INVALID', at, '分组导航图标必须是受支持的图标名称或 null');
+  }
+}
+
+function validateGroupCategory(category, effectiveKind, effectiveParent, at, reject) {
+  if (category === null || category === undefined) return;
+  if (typeof category !== 'string' || !category.trim() || category !== category.trim() || category.length > MAX_CATEGORY_LENGTH) {
+    reject(422, 'STRUCTURE_INVALID', at, `场景分组 category 必须是 1–${MAX_CATEGORY_LENGTH} 字且无首尾空白的非空字符串`);
+  }
+  if (effectiveKind === 'section' || effectiveParent) {
+    reject(422, 'PARENT_INVALID', at, '画布 Section 不支持设置导航分组 category');
   }
 }
 
@@ -122,6 +138,9 @@ function applyAddGroup(data, body, helpers) {
   if (Object.hasOwn(body.group, 'navIcon') && body.group.navIcon !== undefined) {
     validateGroupNavIcon(body.group.navIcon, `${groupAt}/navIcon`, reject);
   }
+  if (Object.hasOwn(body.group, 'category') && body.group.category !== undefined) {
+    validateGroupCategory(body.group.category, body.group.kind, body.group.parent, `${groupAt}/category`, reject);
+  }
   if (Object.hasOwn(body.group, 'parent') && body.group.parent !== undefined) {
     validateGroupParent(body.group.parent, body.group.id, body.group.kind, data, `${groupAt}/parent`, helpers);
   }
@@ -153,7 +172,7 @@ function applyAddGroup(data, body, helpers) {
   }
 
   const created = structuredClone(body.group);
-  for (const key of ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon']) {
+  for (const key of ['title', 'kind', 'radius', 'parent', 'nav', 'navIcon', 'category']) {
     if (created[key] === null) delete created[key];
   }
   data.groups ??= [];
@@ -185,6 +204,9 @@ function applyUpdateGroup(data, body, helpers) {
   if (Object.hasOwn(body.changes, 'navIcon')) validateGroupNavIcon(body.changes.navIcon, `${at}/navIcon`, reject);
   const nextKind = Object.hasOwn(body.changes, 'kind') ? body.changes.kind : target.kind;
   const nextParent = Object.hasOwn(body.changes, 'parent') ? body.changes.parent : target.parent;
+  if (Object.hasOwn(body.changes, 'category')) {
+    validateGroupCategory(body.changes.category, nextKind, nextParent, `${at}/category`, reject);
+  }
   if (Object.hasOwn(body.changes, 'parent') || (Object.hasOwn(body.changes, 'kind') && nextParent)) {
     validateGroupParent(nextParent, target.id, nextKind, data, `${at}/parent`, helpers);
   }
@@ -192,19 +214,14 @@ function applyUpdateGroup(data, body, helpers) {
     reject(422, 'PARENT_INVALID', `${at}/kind`, '包含子 Section 的场景不能改为 Section');
   }
   assignFields(target, body.changes);
+  // P2 收口：将分组类型改为 section 时主动清除遗留 category 字段，防止与导航分组语义混用。
+  if (nextKind === 'section' && Object.hasOwn(target, 'category')) {
+    delete target.category;
+  }
 }
 
-function applyDeleteGroup(data, body, helpers) {
-  const { requireObject, requireId, removeScenesById, reject } = helpers;
-  requireObject(body, ['op', 'id'], '/canvas.json');
-  requireId(body.id, '/canvas.json/groups');
-  if (data.groups !== undefined && !Array.isArray(data.groups)) {
-    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
-  }
-  const exists = (data.groups ?? []).some(item => item?.id === body.id);
-  if (!exists) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/groups', '分组已不存在');
-
-  const deletedGroupIds = new Set([body.id]);
+function deleteGroupsCascade(data, rootIds, { removeScenesById }) {
+  const deletedGroupIds = new Set(rootIds);
   let expanded = true;
   while (expanded) {
     expanded = false;
@@ -230,6 +247,9 @@ function applyDeleteGroup(data, body, helpers) {
   if (deletedSceneIds.size) {
     removeScenesById(data, deletedSceneIds);
   }
+  if (Array.isArray(data.elements)) {
+    data.elements = data.elements.filter(item => !(item?.scene && deletedGroupIds.has(item.scene)));
+  }
   if (Array.isArray(data.links)) {
     data.links = data.links.filter(
       link => !deletedGroupIds.has(link?.from) && !deletedGroupIds.has(link?.to)
@@ -238,15 +258,10 @@ function applyDeleteGroup(data, body, helpers) {
   }
 }
 
-function applyRestoreGroup(data, body, helpers) {
-  const { requireObject, collectCanvasIds, resolveRestoredItems, restoreScenesPayload, reject } = helpers;
-  requireObject(body, ['op', 'group', 'pages', 'scenes', 'links', 'variants'], '/canvas.json');
-  if (data.groups !== undefined && !Array.isArray(data.groups)) {
-    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
-  }
+function restoreGroupsPayload(data, groupsToRestore, body, { collectCanvasIds, resolveRestoredItems, restoreScenesPayload }) {
   const existingIds = collectCanvasIds(data);
   data.groups ??= [];
-  resolveRestoredItems([body.group], data.groups, existingIds, '/canvas.json/groups');
+  resolveRestoredItems(groupsToRestore, data.groups, existingIds, '/canvas.json/groups');
   if (Array.isArray(body.pages) && body.pages.length) {
     data.pages ??= [];
     resolveRestoredItems(body.pages, data.pages, existingIds, '/canvas.json/pages');
@@ -256,6 +271,93 @@ function applyRestoreGroup(data, body, helpers) {
   } else if (Array.isArray(body.links) && body.links.length) {
     data.links ??= [];
     resolveRestoredItems(body.links, data.links, existingIds, '/canvas.json/links');
+  }
+  if (Array.isArray(body.elements) && body.elements.length) {
+    data.elements ??= [];
+    resolveRestoredItems(body.elements, data.elements, existingIds, '/canvas.json/elements');
+  }
+}
+
+function applyDeleteGroup(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'id'], '/canvas.json');
+  requireId(body.id, '/canvas.json/groups');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  const exists = (data.groups ?? []).some(item => item?.id === body.id);
+  if (!exists) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/groups', '分组已不存在');
+  deleteGroupsCascade(data, [body.id], helpers);
+}
+
+function applyRestoreGroup(data, body, helpers) {
+  const { requireObject, reject } = helpers;
+  requireObject(body, ['op', 'group', 'subGroups', 'pages', 'scenes', 'links', 'variants', 'elements'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  const groupsToRestore = [body.group, ...(Array.isArray(body.subGroups) ? body.subGroups : [])];
+  restoreGroupsPayload(data, groupsToRestore, body, helpers);
+}
+
+function applyDeleteGroups(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'ids'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  if (!Array.isArray(body.ids) || !body.ids.length) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/ids', '请指定要删除的分组 ID 列表');
+  }
+  const existing = new Set((data.groups ?? []).map(item => item?.id).filter(Boolean));
+  const ids = new Set();
+  for (const [index, id] of body.ids.entries()) {
+    requireId(id, `/canvas.json/ids/${index}`);
+    if (!existing.has(id)) reject(422, 'PATCH_TARGET_MISSING', `/canvas.json/ids/${index}`, '分组已不存在');
+    ids.add(id);
+  }
+  deleteGroupsCascade(data, ids, helpers);
+}
+
+function applyRestoreGroups(data, body, helpers) {
+  const { requireObject, reject } = helpers;
+  requireObject(body, ['op', 'groups', 'pages', 'scenes', 'links', 'variants', 'elements'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  if (!Array.isArray(body.groups) || !body.groups.length) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/groups', '请指定要恢复的分组列表');
+  }
+  restoreGroupsPayload(data, body.groups, body, helpers);
+}
+
+function applyUpdateGroupsCategory(data, body, helpers) {
+  const { requireObject, requireId, object, reject } = helpers;
+  requireObject(body, ['op', 'items'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  if (!Array.isArray(body.items) || !body.items.length) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/items', '请指定要更新分类的场景列表');
+  }
+  const byId = new Map((data.groups ?? []).map(item => [item?.id, item]));
+  const planned = [];
+  const seen = new Set();
+  for (const [index, entry] of body.items.entries()) {
+    const entryAt = `/canvas.json/items/${index}`;
+    if (!object(entry)) reject(422, 'PATCH_INVALID', entryAt, '分类条目格式无效');
+    requireObject(entry, ['id', 'category'], entryAt);
+    requireId(entry.id, `${entryAt}/id`);
+    if (seen.has(entry.id)) reject(422, 'PATCH_INVALID', `${entryAt}/id`, '分类更新场景 ID 不能重复');
+    const target = byId.get(entry.id);
+    if (!target) reject(422, 'PATCH_TARGET_MISSING', entryAt, '目标场景不存在');
+    validateGroupCategory(entry.category, target.kind, target.parent, `${entryAt}/category`, reject);
+    seen.add(entry.id);
+    planned.push({ target, category: entry.category });
+  }
+  for (const { target, category } of planned) {
+    if (category === null || category === undefined) delete target.category;
+    else target.category = category;
   }
 }
 
@@ -329,14 +431,77 @@ export function resolveDefaultsTarget(data, body, { requireId, reject }) {
   return { holder: targetGroup, at: `/canvas.json/groups/${groupIndex}/defaults` };
 }
 
+function applyMoveSceneToCategory(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'id', 'category', 'ids'], '/canvas.json');
+  requireId(body.id, '/canvas.json/id');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  const byId = new Map((data.groups ?? []).map(item => [item?.id, item]));
+  const target = byId.get(body.id);
+  if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/id', '目标场景不存在');
+  validateGroupCategory(body.category, target.kind, target.parent, '/canvas.json/category', reject);
+
+  let nextGroups = null;
+  if (body.ids !== undefined) {
+    if (!Array.isArray(body.ids) || !body.ids.length) {
+      reject(422, 'PATCH_INVALID', '/canvas.json/ids', '请指定要排序的分组 ID 列表');
+    }
+    const seen = new Set();
+    for (const [index, id] of body.ids.entries()) {
+      requireId(id, `/canvas.json/ids/${index}`);
+      if (seen.has(id)) reject(422, 'PATCH_INVALID', `/canvas.json/ids/${index}`, '排序分组 ID 不能重复');
+      if (!byId.has(id)) reject(422, 'PATCH_TARGET_MISSING', `/canvas.json/ids/${index}`, '要排序的分组不存在');
+      seen.add(id);
+    }
+    let cursor = 0;
+    nextGroups = (data.groups ?? []).map(item => (seen.has(item?.id) ? byId.get(body.ids[cursor++]) : item));
+  }
+  if (body.category === null || body.category === undefined) delete target.category;
+  else target.category = body.category;
+  if (nextGroups) data.groups = nextGroups;
+}
+
+function applyReorderGroups(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'ids'], '/canvas.json');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  if (!Array.isArray(body.ids) || !body.ids.length) {
+    reject(422, 'PATCH_INVALID', '/canvas.json/ids', '请指定要排序的分组 ID 列表');
+  }
+  const byId = new Map((data.groups ?? []).map(item => [item?.id, item]));
+  const seen = new Set();
+  for (const [index, id] of body.ids.entries()) {
+    requireId(id, `/canvas.json/ids/${index}`);
+    if (seen.has(id)) {
+      reject(422, 'PATCH_INVALID', `/canvas.json/ids/${index}`, '排序分组 ID 不能重复');
+    }
+    if (!byId.has(id)) {
+      reject(422, 'PATCH_TARGET_MISSING', `/canvas.json/ids/${index}`, '要排序的分组不存在');
+    }
+    seen.add(id);
+  }
+  // 仅在 ids 占用的槽位内重排，完整保留其余分组/Section 的相对位置。
+  let cursor = 0;
+  data.groups = (data.groups ?? []).map(item => (seen.has(item?.id) ? byId.get(body.ids[cursor++]) : item));
+}
+
 export function applyGroupOp(data, body, helpers) {
   switch (body.op) {
     case 'addGroup': return applyAddGroup(data, body, helpers);
     case 'updateGroup': return applyUpdateGroup(data, body, helpers);
     case 'deleteGroup': return applyDeleteGroup(data, body, helpers);
     case 'restoreGroup': return applyRestoreGroup(data, body, helpers);
+    case 'deleteGroups': return applyDeleteGroups(data, body, helpers);
+    case 'restoreGroups': return applyRestoreGroups(data, body, helpers);
+    case 'updateGroupsCategory': return applyUpdateGroupsCategory(data, body, helpers);
+    case 'moveSceneToCategory': return applyMoveSceneToCategory(data, body, helpers);
     case 'dissolveGroup': return applyDissolveGroup(data, body, helpers);
     case 'reparentScenes': return applyReparentScenes(data, body, helpers);
+    case 'reorderGroups': return applyReorderGroups(data, body, helpers);
     default:
       helpers.reject(422, 'PATCH_INVALID', '/canvas.json', '分组操作无效');
   }

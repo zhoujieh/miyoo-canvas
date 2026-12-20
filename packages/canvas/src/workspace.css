@@ -48,7 +48,6 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .workspace-drawer[data-side="start"] { inset-inline-start: 6px; }
 .workspace-drawer[data-side="end"] { inset-inline-end: 6px; }
-:is(.scene-nav-group, .scene-nav-flat) + :is(.scene-nav-group, .scene-nav-flat) { margin-block-start: var(--spacing-md); }
 .scene-nav-group-heading .ui-section-title { min-inline-size: 0; }
 .scene-nav-row { position: relative; min-inline-size: 0; }
 .scene-nav-row[data-scene-reorderable] { user-select: none; -webkit-touch-callout: none; }
@@ -491,20 +490,7 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
   background: transparent;
 }
 .workspace-scene-surface, .workspace-scene-drawer-content { inline-size: 100%; }
-/* 滚动区向两侧扩展，留出行底色和焦点轮廓的空间。 */
-.workspace-scene-directory { margin-inline: calc(-1 * var(--spacing-sm)); padding-inline: var(--spacing-sm); }
-.workspace-scene-surface .scene-nav-overview-item,
-.workspace-scene-drawer-content .scene-nav-overview-item,
-.workspace-scene-surface .scene-nav-item,
-.workspace-scene-drawer-content .scene-nav-item,
-.scene-nav-group-heading {
-  inline-size: calc(100% + 2 * var(--spacing-sm));
-  margin-inline: calc(-1 * var(--spacing-sm));
-  padding-inline: var(--spacing-sm);
-}
-.scene-nav-row[data-scene-order-id=":overview"] {
-  margin-block-end: var(--spacing-sm);
-}
+.workspace-scene-directory { min-inline-size: 0; }
 .scene-nav-inline-input {
   flex: 1;
   min-inline-size: 0;
@@ -528,7 +514,16 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
 [data-slot="left-entry"]:not(:empty) + .workspace-scene-directory { margin-block-start: var(--spacing-md); }
-.workspace-scene-directory:not(:has(.scene-nav-group, .scene-nav-flat)) { display: none; }
+.workspace-scene-directory:not(:has(.scene-nav-group, .scene-nav-flat, .workspace-scene-empty-guide)) { display: none; }
+.workspace-scene-empty-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding-block: var(--spacing-md);
+  text-align: center;
+}
 [data-slot="left-entry"] .ui-list-row { font: var(--typography-body); }
 [data-slot="left-footer"] { flex: none; padding-block: var(--spacing-sm); }
 
@@ -772,16 +767,16 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   border: 0; background: transparent; color: inherit;
   cursor: pointer; pointer-events: auto; touch-action: manipulation;
 }
-.scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; }
+.scene-edge-trigger[aria-expanded="true"] { pointer-events: none; }
+.scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; pointer-events: none; }
 .scene-edge-trigger .scene-edge-mark {
-  opacity: 0;
+  opacity: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.scene-edge-trigger:hover .scene-edge-mark { opacity: 1; }
 html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-edge-mark {
-  opacity: 1; outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
 }
 .scene-edge-trigger:focus-visible { outline: none; }
 
@@ -859,8 +854,8 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .project-library-title {
   margin: 0;
   font: var(--typography-title-lg);
-  font-size: 20px;
-  line-height: 28px;
+  font-size: calc(20px * var(--ui-font-scale, 1));
+  line-height: calc(28px * var(--ui-font-scale, 1));
 }
 .project-library-toolbar {
   width: 100%;

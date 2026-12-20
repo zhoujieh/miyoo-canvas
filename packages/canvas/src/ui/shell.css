@@ -743,6 +743,14 @@ dialog.ui-shortcut-guide {
   backdrop-filter: none;
   box-shadow: none;
 }
+:is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule),
+.workspace :is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule) {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  transform: none;
+}
 .ui-glass,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
   transform: translateZ(0);
@@ -897,16 +905,11 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: var(--elevation-float);
   transform: none;
 }
-.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"] {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
   background-color: var(--liquid-glass-bubble-bg);
   box-shadow: var(--liquid-glass-bubble-shadow);
 }
-.workspace .canvas-controls .workspace-connection.change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"]:hover {
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"]:hover {
   box-shadow: none;
 }
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"] .change-sheet-trigger-count {

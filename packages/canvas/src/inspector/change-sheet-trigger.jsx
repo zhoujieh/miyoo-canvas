@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
-import { Tooltip } from '../ui/controls';
+import { Button, Tooltip } from '../ui/controls';
 import { Pill } from '../ui';
 import { AgentAvatarStack, formatAgentsSummary } from '../agents/agent-status-pill';
 import { formatAgentSessionLabels } from '../agents/agent-target.mjs';
@@ -50,10 +50,12 @@ export function ChangeSheetToolbarButton({
   const displayCount = count > 99 ? '99+' : String(count);
   const ariaLabel = hasError ? `修改单 · ${count} 项待重试或未发送` : `修改单 · ${count} 项待发送`;
   const button = (
-    <Pill
-      as="button"
+    <Button
+      size="sm"
+      variant="ghost"
       type="button"
-      className="workspace-connection change-sheet-trigger change-sheet-toolbar-entry"
+      className="change-sheet-trigger change-sheet-toolbar-entry"
+      label={ariaLabel}
       data-testid="change-sheet-trigger"
       data-layout="toolbar"
       data-count={count}
@@ -69,7 +71,7 @@ export function ChangeSheetToolbarButton({
         <Glyph name="ClipboardCheck" size={18} />
         <span className="change-sheet-trigger-count">{displayCount}</span>
       </span>
-    </Pill>
+    </Button>
   );
 
   return (
@@ -115,38 +117,42 @@ export function ChangeSheetTriggerPill({
       : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent');
   const placeholder = <span className="agent-placeholder-circle" aria-hidden="true"><AgentPlaceholderGlyph size={22} /></span>;
 
-  const pill = (
-    <Pill
-      as="button"
-      type="button"
-      className={isToolbar ? 'workspace-connection change-sheet-trigger' : 'workspace-pill workspace-connection change-sheet-trigger'}
-      data-testid="change-sheet-trigger"
-      data-layout={isToolbar ? 'toolbar' : undefined}
-      data-connected={isConnected ? 'true' : 'false'}
-      data-agent-count={agentCount}
-      data-count={count}
-      data-has-count={hasChanges ? 'true' : undefined}
-      data-icon-only={iconOnly ? 'true' : undefined}
-      data-single-icon={singleIcon ? 'true' : undefined}
-      data-mode={mode}
-      aria-label={ariaLabel}
-      aria-expanded={open}
-      aria-controls="unified-change-sheet-popover"
-      onClick={onToggle}
-    >
-      {!isConnected ? (
-        isToolbar ? <span className="change-sheet-trigger-content">{placeholder}</span>
-          : <span className="workspace-connection-label">服务连接中断</span>
-      ) : (
-        <span className="change-sheet-trigger-content">
-          {displayAgents.length > 0 ? <AgentAvatarStack agents={displayAgents} interactive={false} /> : placeholder}
-          {hasChanges && (
-            <span className="change-sheet-trigger-count">
-              {isToolbar ? (count > 99 ? '99+' : count) : `${count} 项修改`}
-            </span>
-          )}
+  const triggerProps = {
+    type: 'button',
+    'data-testid': 'change-sheet-trigger',
+    'data-layout': isToolbar ? 'toolbar' : undefined,
+    'data-connected': isConnected ? 'true' : 'false',
+    'data-agent-count': agentCount,
+    'data-count': count,
+    'data-has-count': hasChanges ? 'true' : undefined,
+    'data-icon-only': iconOnly ? 'true' : undefined,
+    'data-single-icon': singleIcon ? 'true' : undefined,
+    'data-mode': mode,
+    'aria-label': ariaLabel,
+    'aria-expanded': open,
+    'aria-controls': 'unified-change-sheet-popover',
+    onClick: onToggle,
+  };
+  const content = !isConnected ? (
+    isToolbar ? <span className="change-sheet-trigger-content">{placeholder}</span>
+      : <span className="workspace-connection-label">服务连接中断</span>
+  ) : (
+    <span className="change-sheet-trigger-content">
+      {displayAgents.length > 0 ? <AgentAvatarStack agents={displayAgents} interactive={false} /> : placeholder}
+      {hasChanges && (
+        <span className="change-sheet-trigger-count">
+          {isToolbar ? (count > 99 ? '99+' : count) : `${count} 项修改`}
         </span>
       )}
+    </span>
+  );
+  const pill = isToolbar ? (
+    <Button size="sm" variant="ghost" className="change-sheet-trigger" label={ariaLabel} {...triggerProps}>
+      {content}
+    </Button>
+  ) : (
+    <Pill as="button" className="workspace-pill workspace-connection change-sheet-trigger" {...triggerProps}>
+      {content}
     </Pill>
   );
 

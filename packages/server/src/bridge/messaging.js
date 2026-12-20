@@ -6,7 +6,7 @@ import {
 } from '@miyoo/schema/bridge-messages';
 
 export function installMessagingModule(ctx) {
-  const { sandboxed, loadFailed, block, parentBridgeOrigin, cleanURL } = ctx;
+  const { sandboxed, loadFailed, loadError, block, parentBridgeOrigin, cleanURL } = ctx;
   let scheduled = false;
 
   const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
@@ -19,6 +19,7 @@ export function installMessagingModule(ctx) {
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
+      ...(loadFailed && loadError && { loadError }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,
@@ -255,7 +256,10 @@ export function installMessagingModule(ctx) {
       ctx.canvasOrigin = event.origin;
     }
     if (initial) {
-      ctx.binding = { frameId: data.frameId, token: data.token };
+      const receivedBinding = { frameId: data.frameId, token: data.token };
+      ctx.binding = receivedBinding;
+      const hasInitialSafeArea = Boolean(data.initialSafeArea && typeof data.initialSafeArea === 'object');
+      if (hasInitialSafeArea) ctx.applyContainerSafeAreaUpdate?.(data.initialSafeArea);
       ctx.canvas = true;
       ctx.mountSurface();
       ctx.startSnapshotObserver?.();
@@ -280,12 +284,20 @@ export function installMessagingModule(ctx) {
       });
       if (!ctx.isPc && ctx.rewriteEnabled) document.querySelectorAll('style, [style]').forEach(ctx.rewriteDomCssNode);
       pageObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-      const state = snapshot();
-      ctx.publishedState = JSON.stringify(state);
-      signal(BRIDGE_PAGE_TYPES.STATE, { state });
-      ctx.publishNavigationState();
-      ctx.flushNativeCalls();
-      ctx.scheduleStatusSample();
+      const emitInitialState = () => {
+        if (ctx.binding !== receivedBinding) return;
+        const state = { ...snapshot(), ...(hasInitialSafeArea ? { safeAreaReady: true } : {}) };
+        ctx.publishedState = JSON.stringify(state);
+        signal(BRIDGE_PAGE_TYPES.STATE, { state });
+        ctx.publishNavigationState();
+        ctx.flushNativeCalls();
+        ctx.scheduleStatusSample();
+      };
+      if (hasInitialSafeArea && !ctx.isPc && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(emitInitialState));
+      } else {
+        emitInitialState();
+      }
       return;
     }
     if (ctx.binding && data.frameId === ctx.binding.frameId && data.token === ctx.binding.token && data.type === BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE) {

@@ -1,0 +1,423 @@
+.workspace-scene-surface,
+.workspace-scene-drawer-content {
+  padding-block-start: var(--spacing-sm);
+}
+
+.workspace-scene-surface > .ui-panel-body,
+.workspace-scene-drawer-content > .ui-panel-body {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  padding-inline-end: var(--spacing-md);
+  padding-block-end: var(--spacing-md);
+}
+
+.workspace-scene-heading .ui-panel-title {
+  font: var(--typography-title);
+  font-size: calc(14px * var(--ui-font-scale, 1));
+}
+
+/* BranchedMenu 左侧场景菜单样式与动效（仅映射画布深/浅色主题语义变量） */
+.bm-nav {
+  --bm-ink: var(--colors-text);
+  --bm-accent: var(--colors-text);
+  --bm-line: var(--colors-border-strong);
+  --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
+  --bm-row: calc(36px * var(--ui-font-scale, 1));
+  --bm-indent: 40px;
+  --bm-line-w: 1.5;
+  --bm-draw: 400ms;
+  --bm-fold: 300ms;
+  --bm-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  padding-inline-start: 8px;
+  letter-spacing: -0.015em;
+  font: var(--typography-body);
+  color: var(--bm-ink);
+}
+
+.bm-nav::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: linear-gradient(to bottom, var(--bm-line) 0%, var(--bm-line) 55%, transparent 100%);
+  pointer-events: none;
+}
+
+.bm-marker {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  z-index: 1;
+  height: 16px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--bm-accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: top 220ms var(--bm-ease), opacity 150ms ease;
+}
+
+.bm-marker[data-on="true"] {
+  opacity: 1;
+}
+
+.bm-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.bm-section-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  height: var(--bm-row);
+  padding: 0 8px 0 8px;
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--bm-muted);
+  font: var(--typography-title);
+  font-size: calc(14px * var(--ui-font-scale, 1));
+  text-align: start;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.bm-section-head::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--rounded-md);
+  background: var(--bm-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.bm-section-head:hover::before {
+  opacity: 0.055;
+}
+
+.bm-section-head:hover,
+.bm-section[data-open="true"] .bm-section-head,
+.bm-section[data-has-active="true"] .bm-section-head {
+  color: var(--bm-ink);
+}
+
+.bm-section-head:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
+  outline-offset: -1px;
+}
+
+.bm-section-title {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: inherit;
+  font-size: inherit;
+}
+
+.bm-chevron {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  transition: transform 200ms ease;
+}
+
+.bm-section[data-open="true"] .bm-section-head .bm-chevron {
+  transform: rotate(180deg);
+}
+
+.bm-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--bm-fold) var(--bm-ease);
+}
+
+.bm-section[data-open="true"] .bm-fold {
+  grid-template-rows: 1fr;
+}
+
+.bm-fold-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bm-body {
+  position: relative;
+  box-sizing: border-box;
+}
+
+.bm-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--bm-indent);
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.bm-section[data-open="true"] .bm-svg {
+  opacity: 1;
+  transition: opacity 250ms ease 100ms;
+}
+
+.bm-path-base {
+  fill: none;
+  stroke: var(--bm-line);
+  stroke-width: var(--bm-line-w);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bm-path-active {
+  fill: none;
+  stroke: var(--bm-accent);
+  stroke-width: var(--bm-line-w);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke-dashoffset var(--bm-draw) var(--bm-ease);
+}
+
+/* 二级场景行：干净横向 flex 布局（固定图标槽 + gap + 文本/行内输入），彻底杜绝重叠 */
+.bm-item-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  inline-size: calc(100% - var(--bm-indent));
+  margin-inline-start: var(--bm-indent);
+  height: var(--bm-row);
+  padding: 0 8px;
+  border-radius: var(--rounded-md);
+  color: var(--bm-muted);
+  transition: color 200ms ease;
+}
+
+.bm-item-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--rounded-md);
+  background: var(--bm-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.bm-item-row:hover::before {
+  opacity: 0.055;
+}
+
+.bm-item-row:hover {
+  color: var(--bm-ink);
+}
+
+.bm-item-row[data-active="true"]::before {
+  opacity: 0.095;
+}
+
+.bm-item-row[data-active="true"] {
+  font-weight: 500;
+  color: var(--bm-accent);
+}
+
+.bm-item-row[data-scene-reorderable] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.bm-item-row[data-scene-dragging] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 拖拽浮层：挂载于 document.body，与原菜单行视觉完全一致（零阴影、零边框、零额外底色） */
+.bm-drag-overlay {
+  --bm-ink: var(--colors-text);
+  --bm-accent: var(--colors-text);
+  --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
+  --bm-row: calc(36px * var(--ui-font-scale, 1));
+  margin-inline-start: 0;
+  inline-size: auto;
+  letter-spacing: -0.015em;
+  font: var(--typography-body);
+  pointer-events: none;
+  cursor: grabbing;
+}
+
+.bm-item-icon-slot {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  color: inherit;
+}
+
+.bm-item-icon-slot .scene-nav-icon-trigger {
+  inline-size: 20px;
+  block-size: 20px;
+  min-inline-size: 20px;
+  min-block-size: 20px;
+  padding: 0;
+  color: inherit;
+}
+
+.bm-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: inherit;
+  font: var(--typography-body);
+  font-weight: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.bm-item:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
+  outline-offset: 1px;
+}
+
+.bm-item-label {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:is(.bm-item-row, .bm-section-head) .bm-inline-input {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  caret-color: currentColor;
+  appearance: none;
+}
+
+:is(.bm-item-row, .bm-section-head) .bm-inline-input:is(:focus, :focus-visible) {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* 左侧面板收起态 hover 边缘滑出与收回平滑过渡 */
+.scene-panel-region .desktop-panel--left {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: transform 220ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+.scene-panel-region .desktop-panel--left[inert] {
+  opacity: 0;
+  transform: translate3d(calc(-100% - var(--workspace-gutter)), 0, 0);
+  transition: transform 180ms var(--ease-in), opacity 150ms var(--ease-in);
+  pointer-events: none;
+}
+
+.scene-panel-region:has(.desktop-panel--left:not([inert])) .scene-edge-trigger,
+.scene-panel-region:has(.desktop-panel--left:not([inert])) .scene-edge-trigger .scene-edge-mark {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bm-item:active > .bm-item-label {
+    transform: scale(0.97);
+    transition: transform 120ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bm-marker {
+    transition: opacity 150ms ease;
+  }
+  .bm-chevron,
+  .bm-fold,
+  .bm-svg,
+  .bm-path-active,
+  .bm-section-head,
+  .bm-section-head::before,
+  .bm-item-row,
+  .bm-item-row::before {
+    transition: none;
+  }
+  .scene-panel-region .desktop-panel--left,
+  .scene-panel-region .desktop-panel--left[inert] {
+    transform: none;
+    transition: opacity 120ms ease;
+  }
+}
+
+/* 左侧场景栏拖拽调节热区悬浮于面板右缘，不占位 */
+.scene-panel-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: -4px;
+  z-index: 5;
+  inline-size: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+.scene-panel-resize-handle > * {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: col-resize;
+}

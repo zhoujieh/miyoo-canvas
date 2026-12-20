@@ -89,6 +89,49 @@ const originalSelectors = [
   { selector: /^\.canvas-screen-pin/, reason: '标注钉保留原有外形' },
 ];
 const astryxClassSelector = /\.astryx-[a-z0-9-]+/g;
+const capsuleContainerSelector = /\.(?:ui-tool-capsule|workspace-topbar|workspace-pill)\b/;
+const nestedGlassChildSelector = /\.(?:workspace-pill|workspace-connection|ui-glass|ui-tool-capsule)\b/;
+function hasForbiddenCapsuleGlass(body) {
+  for (const decl of body.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon === -1) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const value = decl.slice(colon + 1).trim().toLowerCase();
+    if (!value || value === 'none') continue;
+    if (prop === 'backdrop-filter' || prop === '-webkit-backdrop-filter' || prop === 'box-shadow') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function capsuleNestingViolations(source, relative) {
+  const found = [];
+  if (/\.[jt]sx$/.test(relative) && /<ToolCapsule\b/.test(source)) {
+    const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    for (const match of clean.matchAll(/<ThemeToggle\b([^>]*)\/?>/g)) {
+      if (!/\binCapsule\b/.test(match[1])) {
+        found.push(`${relative} 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill`);
+      }
+    }
+  }
+  if (relative.endsWith('.css')) {
+    const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!hasForbiddenCapsuleGlass(body)) continue;
+      for (const part of rawSelector.trim().split(/,(?![^()]*\))/)) {
+        const trimmed = part.trim();
+        const tokens = trimmed.split(/\s+(?![^()]*\))/);
+        if (tokens.length < 2) continue;
+        const ancestor = tokens.slice(0, -1).join(' ');
+        const leaf = tokens[tokens.length - 1];
+        if (!capsuleContainerSelector.test(ancestor) || !nestedGlassChildSelector.test(leaf)) continue;
+        found.push(`${relative} ${trimmed} 禁止在胶囊或顶栏内叠加毛玻璃或阴影`);
+      }
+    }
+  }
+  return found;
+}
 // 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
 export const astryxSelectorBaseline = Object.freeze({
   'flow/flow-links.css': 1,
@@ -194,6 +237,30 @@ function inlineStyleViolations(source, relative) {
   return [...found];
 }
 
+function fontTokenViolations(css, relative) {
+  const found = new Set();
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const parts = selector.trim().split(/,(?![^()]*\))/);
+    // 设备仿真状态栏（.device-*）使用固定物理像素模拟真机外观，不随工作台字号缩放。
+    if (parts.every(part => /^\.device-/.test(part.trim()))) continue;
+    for (const rawDecl of body.split(';')) {
+      const colon = rawDecl.indexOf(':');
+      if (colon < 0) continue;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      const val = rawDecl.slice(colon + 1).trim();
+      if (!val) continue;
+      if (prop === 'font-family' && !/^(?:inherit|initial|unset|revert|var\(--typography-)/.test(val)) {
+        found.add(`${relative} ${selector.trim()} 硬编码 font-family`);
+      } else if ((prop === 'font-size' || prop === '--bm-font') && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale')) {
+        found.add(`${relative} ${selector.trim()} 使用未缩放的裸像素字号`);
+      } else if (prop === 'font' && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale') && !/^var\(--typography-/.test(val)) {
+        found.add(`${relative} ${selector.trim()} 在 font 简写中使用裸像素字号`);
+      }
+    }
+  }
+  return [...found];
+}
+
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -228,6 +295,11 @@ export async function uiBoundaryViolations(root = sourceRoot) {
             : `${relative} .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxCount} 处，上限 ${astryxLimit} 处）`,
         );
       }
+      errors.push(...capsuleNestingViolations(source, relative));
+      if (relative !== 'tokens.css') errors.push(...fontTokenViolations(css, relative));
+    }
+    if (/\.[jt]sx$/.test(relative)) {
+      errors.push(...capsuleNestingViolations(source, relative));
     }
     if (relative.startsWith('ui/')) continue;
     if (/\.[jt]sx$/.test(relative)) {

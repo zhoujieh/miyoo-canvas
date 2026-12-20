@@ -597,9 +597,13 @@ export async function start(options = {}) {
   const serveHtml = async (response, { pageToken = null, sources = "'none'" } = {}) => {
     const file = path.join(dist, 'index.html');
     let body = await readFile(file);
-    if (pageToken) {
+    const metas = [
+      ...(network.isPublicReview ? ['<meta name="miyoo-server-mode" content="public-review">'] : []),
+      ...(pageToken ? [`<meta name="miyoo-page-token" content="${pageToken}">`] : []),
+    ];
+    if (metas.length) {
       body = Buffer.from(
-        body.toString('utf8').replace(/<head>/i, `<head>\n  <meta name="miyoo-page-token" content="${pageToken}">`),
+        body.toString('utf8').replace(/<head>/i, `<head>\n  ${metas.join('\n  ')}`),
         'utf8',
       );
     }
@@ -872,6 +876,7 @@ export async function start(options = {}) {
           ...resolvedBoardContext,
           ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
+          isPublicReview: network.isPublicReview,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),

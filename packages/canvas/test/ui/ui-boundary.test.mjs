@@ -23,6 +23,19 @@ test('实测 仓库当前 packages/canvas/src 通过全部 UI 与第三方库边
   assert.deepEqual(await uiBoundaryViolations(), []);
 });
 
+test('[业务] ui-boundary：拦截裸像素字号与硬编码字体族，放行语义令牌、缩放 calc 与设备仿真豁免（#159）', async () => {
+  const errors = await withTempSrc({
+    'tokens.css': ':root { --typography-body: 400 13px/20px var(--typography-family); }',
+    'ui/bad-font.css': '.bm-item { font-size: 14px; font-family: Arial; }\n.bm-head { font: 600 15px/20px sans-serif; }\n',
+    'ui/good-font.css': '.ok { font: var(--typography-body); font-family: inherit; }\n.scaled { font-size: calc(10px * var(--ui-font-scale, 1)); }\n.device-status { font: 600 12px system-ui, sans-serif; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(errors, [
+    'ui/bad-font.css .bm-head 在 font 简写中使用裸像素字号',
+    'ui/bad-font.css .bm-item 使用未缩放的裸像素字号',
+    'ui/bad-font.css .bm-item 硬编码 font-family',
+  ]);
+});
+
 test('拦截 业务层直接引入基础组件库、图标库与受限第三方库', async () => {
   const errors = await withTempSrc({
     'ui/controls.jsx': "import { Button } from '@astryxdesign/core';\nimport { SegmentedControl } from '@zhoujieh/miyoo-design';\nexport { Button, SegmentedControl };\n",
@@ -168,5 +181,24 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
     'inspector/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
     'ui/icons.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 6 处，上限 5 处）',
     'ui/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 2 处）',
+  ]);
+});
+
+test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影，放行无壳写法与归零重置', async () => {
+  const okErrors = await withTempSrc({
+    'workspace/ok-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle inCapsule /> }]} />;\n',
+    'ui/shell.css': ':is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection) { background-color: transparent; backdrop-filter: none; box-shadow: none; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'workspace/bad-header.jsx': 'export const Header = () => <ToolCapsule groups={[{ id: "t", actions: <ThemeToggle /> }]} />;\n',
+    'ui/shell.css': '.ui-tool-capsule .workspace-pill { box-shadow: var(--elevation-float); }\n.workspace-topbar .ui-glass { backdrop-filter: blur(12px); }\n',
+  }, uiBoundaryViolations);
+
+  assert.deepEqual(badErrors, [
+    'ui/shell.css .ui-tool-capsule .workspace-pill 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'ui/shell.css .workspace-topbar .ui-glass 禁止在胶囊或顶栏内叠加毛玻璃或阴影',
+    'workspace/bad-header.jsx 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill',
   ]);
 });

@@ -283,3 +283,214 @@ test('[业务] 场景下子 Section 支持 addGroup(parent/nav)、dissolveGroup 
   assert.deepEqual(canvas.groups, []);
   assert.deepEqual(canvas.scenes, []);
 });
+
+test('[持久化] reorderGroups：重排顶层场景顺序并保留未列入 Section 的槽位（#160）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true },
+      { id: 'scene-c', title: '场景 C', kind: 'free', nav: true },
+    ],
+    scenes: [],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  assert.equal((await patch({ op: 'reorderGroups', ids: ['scene-a', 'scene-a'] })).status, 422);
+  assert.equal((await patch({ op: 'reorderGroups', ids: ['scene-a', 'missing'] })).status, 422);
+  assert.equal((await patch({ op: 'reorderGroups', ids: [] })).status, 422);
+
+  const res = await patch({ op: 'reorderGroups', ids: ['scene-c', 'scene-a', 'scene-b'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  const canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-c', 'sub-sec', 'scene-a', 'scene-b']);
+});
+
+test('[持久化] deleteGroup 与 restoreGroup：完整级联清理并恢复子 Section、画板与自由元素（#170）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true },
+    ],
+    scenes: [
+      { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } },
+    ],
+    elements: [
+      { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' },
+      { id: 'el-sub', kind: 'text', scene: 'sub-sec', text: '子区块便签' },
+      { id: 'el-b', kind: 'text', scene: 'scene-b', text: 'B 便签' },
+    ],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  let res = await patch({ op: 'deleteGroup', id: 'scene-a' });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b']);
+  assert.deepEqual(canvas.scenes, []);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-b']);
+
+  res = await patch({
+    op: 'restoreGroup',
+    group: { index: 0, item: { id: 'scene-a', title: '场景 A', kind: 'free', nav: true } },
+    subGroups: [{ index: 1, item: { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' } }],
+    scenes: [{ index: 0, item: { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } } }],
+    elements: [
+      { index: 0, item: { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' } },
+      { index: 1, item: { id: 'el-sub', kind: 'text', scene: 'sub-sec', text: '子区块便签' } },
+    ],
+  });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-a', 'sub-sec', 'scene-b']);
+  assert.deepEqual(canvas.scenes.map(s => s.id), ['b-a']);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-a', 'el-sub', 'el-b']);
+});
+
+test('[持久化] updateGroupsCategory / deleteGroups / restoreGroups：原子重命名、整组级联删除与恢复（#160）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true },
+      { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' },
+      { id: 'scene-c', title: '场景 C', kind: 'free', nav: true, category: '管理' },
+    ],
+    scenes: [
+      { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } },
+      { id: 'b-b', parent: 'scene-b', title: '板 B', source: { kind: 'placeholder' } },
+    ],
+    elements: [
+      { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' },
+      { id: 'el-c', kind: 'text', scene: 'scene-c', text: 'C 便签' },
+    ],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  // 1) 非法 category 拒绝（空白、带首尾空格、Section）
+  assert.equal((await patch({ op: 'updateGroupsCategory', items: [{ id: 'scene-a', category: '   ' }] })).status, 422);
+  assert.equal((await patch({ op: 'updateGroupsCategory', items: [{ id: 'scene-a', category: ' 流程 ' }] })).status, 422);
+  assert.equal((await patch({ op: 'updateGroupsCategory', items: [{ id: 'sub-sec', category: '非法' }] })).status, 422);
+
+  // 2) 将未分类虚拟组批量改名为「核心流程」，再还原为 null（删除键）
+  let res = await patch({
+    op: 'updateGroupsCategory',
+    items: [
+      { id: 'scene-a', category: '核心流程' },
+      { id: 'scene-b', category: '核心流程' },
+    ],
+  });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.equal(canvas.groups.find(g => g.id === 'scene-a').category, '核心流程');
+  assert.equal(canvas.groups.find(g => g.id === 'scene-b').category, '核心流程');
+
+  res = await patch({
+    op: 'updateGroupsCategory',
+    items: [
+      { id: 'scene-a', category: null },
+      { id: 'scene-b', category: null },
+    ],
+  });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  canvas = await srv.readCanvas();
+  assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-a'), 'category'), false);
+
+  // 3) 整组删除 scene-a + scene-b：级联清理 sub-sec、b-a、b-b、el-a，保留 scene-c 与 el-c
+  res = await patch({ op: 'deleteGroups', ids: ['scene-a', 'scene-b'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-c']);
+  assert.deepEqual(canvas.scenes, []);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-c']);
+
+  // 4) restoreGroups 原样恢复全部节点与顺序
+  res = await patch({
+    op: 'restoreGroups',
+    groups: [
+      { index: 0, item: { id: 'scene-a', title: '场景 A', kind: 'free', nav: true } },
+      { index: 1, item: { id: 'scene-b', title: '场景 B', kind: 'free', nav: true } },
+      { index: 2, item: { id: 'sub-sec', title: '子区块', kind: 'section', nav: false, parent: 'scene-a' } },
+    ],
+    scenes: [
+      { index: 0, item: { id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } } },
+      { index: 1, item: { id: 'b-b', parent: 'scene-b', title: '板 B', source: { kind: 'placeholder' } } },
+    ],
+    elements: [
+      { index: 0, item: { id: 'el-a', kind: 'text', scene: 'scene-a', text: 'A 便签' } },
+    ],
+  });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-a', 'scene-b', 'sub-sec', 'scene-c']);
+  assert.deepEqual(canvas.scenes.map(s => s.id), ['b-a', 'b-b']);
+  assert.deepEqual(canvas.elements.map(e => e.id), ['el-a', 'el-c']);
+});
+
+test('[持久化] moveSceneToCategory 与 P2 收口：跨分组原子移动及转 Section 清除遗留 category（#160）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true, category: '前台' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true, category: '后台' },
+      { id: 'scene-c', title: '场景 C', kind: 'free', nav: true },
+    ],
+    scenes: [],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  // 跨分组移动 scene-a 到「后台」末尾
+  let res = await patch({ op: 'moveSceneToCategory', id: 'scene-a', category: '后台', ids: ['scene-b', 'scene-a', 'scene-c'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b', 'scene-a', 'scene-c']);
+  assert.equal(canvas.groups.find(g => g.id === 'scene-a').category, '后台');
+
+  // 移入未分类默认组清空 category
+  res = await patch({ op: 'moveSceneToCategory', id: 'scene-a', category: null, ids: ['scene-b', 'scene-c', 'scene-a'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  canvas = await srv.readCanvas();
+  assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-a'), 'category'), false);
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b', 'scene-c', 'scene-a']);
+
+  // P2：将带 category 的场景转为 section 时主动清除遗留 category
+  res = await patch({ op: 'updateGroup', id: 'scene-b', changes: { kind: 'section', nav: false } });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.equal(canvas.groups.find(g => g.id === 'scene-b').kind, 'section');
+  assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-b'), 'category'), false);
+});

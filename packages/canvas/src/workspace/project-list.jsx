@@ -17,6 +17,7 @@ import {
   VStack,
 } from '../ui/controls';
 import { Glyph, ProjectBoardCover } from '../ui/icons';
+import { StateView } from '../ui';
 import { buildProjectUrl, filterProjects, formatLastUsed } from './project-list-model.mjs';
 import { ThemeToggle } from './theme-toggle';
 
@@ -48,7 +49,12 @@ export function ProjectListPage() {
   if (error) {
     return (
       <Center axis="both" minHeight="100dvh" padding={4}>
-        <LibraryEmptyState title="无法读取项目列表" description={error} />
+        <StateView
+          kind="project-list-failed"
+          diagnostic={{ summary: error }}
+          onReload={() => window.location.reload()}
+          onBackToProjects={() => { window.location.href = '/'; }}
+        />
       </Center>
     );
   }

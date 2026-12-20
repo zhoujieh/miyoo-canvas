@@ -141,8 +141,8 @@ test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry �
 
     const navSrc = await readFile(new URL('../../src/workspace/scene-nav.jsx', import.meta.url), 'utf8');
     assert.match(navSrc, /scrollWidth > textEl\.clientWidth \+ 1/);
-    assert.match(navSrc, /tooltip=\{isTruncated \? displayLabel : undefined\}/);
-    assert.match(navSrc, /<span className="scene-nav-icon-slot">\s*<SceneIconPicker/);
+    assert.match(navSrc, /!editing && isTruncated\s*\?\s*<Tooltip content=\{displayLabel\}/);
+    assert.match(navSrc, /<span className="(?:scene-nav-icon-slot|bm-item-icon-slot)">[\s\S]*?<SceneIconPicker/);
 
     const shellCss = await readFile(new URL('../../src/ui/shell.css', import.meta.url), 'utf8');
     const slotMatch = shellCss.match(/\.scene-nav-icon-slot\s*\{[^}]+\}/);

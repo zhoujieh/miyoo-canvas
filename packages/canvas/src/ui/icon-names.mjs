@@ -2,7 +2,7 @@ export const iconNames = Object.freeze([
   'Activity', 'AlignCenter', 'AlignCenterHorizontal', 'AlignCenterVertical',
   'AlignEndHorizontal', 'AlignEndVertical', 'AlignHorizontalSpaceBetween',
   'AlignJustify', 'AlignLeft', 'AlignRight', 'AlignStartHorizontal',
-  'AlignStartVertical', 'AlignVerticalSpaceBetween', 'ArrowDownUp', 'ArrowLeft',
+  'AlignStartVertical', 'AlignVerticalSpaceBetween', 'ArrowDown', 'ArrowDownUp', 'ArrowLeft',
   'ArrowLeftRight', 'ArrowRight', 'ArrowUp', 'BarChart3', 'Bell', 'BetweenHorizontalStart', 'Bold', 'Bookmark', 'BookOpen', 'Briefcase', 'Calendar', 'Camera', 'Check',
   'ChevronDown', 'ChevronRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Cloud', 'Code', 'Compass', 'Cpu', 'CreditCard',
   'Copy', 'Crosshair', 'Database', 'Download', 'Ellipsis', 'Eraser', 'ExternalLink', 'Eye',

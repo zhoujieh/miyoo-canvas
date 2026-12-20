@@ -13,6 +13,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { sendProxyFailure } from './proxy-error-page.mjs';
 import {
   applyIdentityToUpstreamHeaders,
   applyPostUpstreamMock,
@@ -409,13 +410,14 @@ function containerPayload(service, context, isPc) {
 }
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null, loadError = null } = options;
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
   const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
+  const loadErrorAttr = loadError ? ' data-miyoo-load-error="' + escapeAttribute(JSON.stringify(loadError)) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const trusted = policies(scriptPolicies).some(items => items.some(item => directive(item) === 'require-trusted-types-for'));
   const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
@@ -439,7 +441,7 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
       (bound?.stack ? ' data-miyoo-stack="true"' : '') +
       themeParamAttr + styleNonceAttr + (['scenario-only', 'visitor-login', 'none'].includes(phishingMode) ? ' data-miyoo-phishing-mode="' + phishingMode + '"' : '') +
-      (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
+      (loadFailed ? ' data-miyoo-load-failed="true"' + loadErrorAttr : '') + nonceAttr + '></script>';
   }
 
   // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
@@ -655,14 +657,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const fail = () => {
-    if (response.destroyed) return;
-    if (response.headersSent) response.destroy();
-    else if (request.headers['sec-fetch-dest'] === 'iframe') {
-      response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
-        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled, phishingMode: boardContext.phishingMode ?? null }));
-    } else response.writeHead(502).end('上游连接失败');
-  };
+  const fail = err => sendProxyFailure({ err, request, response, service, target, upstreamPath, runtime, boardContext, safeArea, isPc, rewriteEnabled, injectBridge });
   const maybeRewritableRequest = readOnly && (
     ['document', 'iframe', 'style', ''].includes(request.headers['sec-fetch-dest'] ?? '') ||
     /\.(?:html?|css)(?:\?|$)/i.test(upstreamPath) ||

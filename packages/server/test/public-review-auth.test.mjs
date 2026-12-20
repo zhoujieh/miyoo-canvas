@@ -122,6 +122,7 @@ test('[鉴权] 双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Ho
   assert.equal(shellRes.status, 200);
   assert.match(shellRes.headers['content-type'], /text\/html/);
   assert.doesNotMatch(shellRes.body, /miyoo-page-token/);
+  assert.match(shellRes.body, /<meta name="miyoo-server-mode" content="public-review">/);
   assert.match(shellRes.headers['content-security-policy'], /frame-src 'none'/);
 
   const unauthCanvas = await rawReq(app.port, { path: '/demo/api/canvas', headers: { Host: mainHost } });
@@ -652,4 +653,27 @@ test('[鉴权] 签名 Cookie 篡改拒认、口令轮换即时失效、匿名归
     extractClientIp({ socket: { remoteAddress: '198.51.100.7' }, headers: { 'x-forwarded-for': '1.1.1.1' } }, { trustProxy: true }),
     '198.51.100.7',
   );
+});
+
+test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签（#158）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-local-meta-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHome = path.join(tmp, 'home');
+  process.env.MIYOO_HOME = miyooHome;
+  const projectDir = await createProjectFixture(tmp, 'local-demo', 'Local Demo');
+  const app = await start({ port: 0, lock: false, project: projectDir, home: miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const res = await rawReq(app.port, {
+    path: `/${app.slug}/`,
+    headers: { Host: new URL(app.origin).host },
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.body, /<meta name="miyoo-page-token"/);
+  assert.doesNotMatch(res.body, /name="miyoo-server-mode"/);
 });

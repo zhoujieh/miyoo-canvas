@@ -81,8 +81,10 @@ motion:
 ### 视觉令牌、双主题与材质
 
 - **令牌统一、双主题成对**：颜色、圆角、4/8px 栅格间距（`2/4/8/12/16/24/32px`）、8 档语义字阶（随 `--ui-font-scale` 等比缩放）与控件定高统一引用 `tokens.css` 变量；Light（`:root`）与 Dark（`:root[data-theme="dark"]`）必须成对维护全部语义色，正文与次级文本在双主题下均须满足 WCAG AA（`≥ 4.5:1`）。
+- **字体与字号适配铁律**：所有工作台 UI 必须接入全局 `--typography-*` / `--ui-font-scale` 语义令牌（或 `inherit`），严禁写死裸像素字号或硬编码 `font-family`（仅 `.device-*` 设备仿真外观豁免，由 `ui-boundary.mjs` 自动守卫）。
 - **表面层级清晰**：遵循「画布底 `--colors-canvas` → 面板/卡片 `--colors-surface` → 交互态填充 `--fill-hover` / `--fill-selected` / `--fill-control` → 悬浮毛玻璃 `--glass-surface`」层级；不透明设置侧栏遵循「面板 → 分组卡片 → 控件」三级表面。
 - **浮层材质全局托管**：所有浮层、抽屉、弹窗、右键菜单与 Tooltip 的毛玻璃、边框与遮罩由全局主题统一控制（集中承载于 `packages/canvas/src/ui/shell.css`），业务侧禁写不透明覆写或独立阴影；在不支持 `backdrop-filter` 或开启 `prefers-reduced-transparency: reduce` 时统一回退为 `--glass-surface-opaque`。
+- **浮层与胶囊单层材质**：胶囊（`ToolCapsule` / `.workspace-topbar` / `.workspace-pill`）内图标一律使用无壳 `ToolButton`，禁止内嵌 `.workspace-pill` 或二次施加毛玻璃与阴影。
 
 ### 画布组件库与主题 4 条工程铁律
 
@@ -105,9 +107,9 @@ motion:
 ## 5. 动效克制与分层
 
 - **统一节奏（自然减速、不强制回弹）**：5 档时长为 `fast 120ms`（悬停/选中/Tooltip）、`base 180ms`（面板/弹层/滑块/列表展开）、`slow 280ms`（镜头平移/位置切换）、`stack 320ms`（页面栈推入弹出）、`exit 120ms`（退场更短）；3 条曲线为入场 `--ease-out`、退场 `--ease-in`、尺寸与滑块 `--ease-in-out`。
-- **三层实现分工（按复杂度选最轻方案）**：
-  1. **纯 CSS 过渡（主力）**：常规悬停、选中、显隐、折叠与弹层开关统一声明在 `packages/canvas/src/ui/motion/motion.css`，零 JS 开销。
-  2. **封装运行时原语**：退场后卸载、打断反向衔接、面板高度连续变化与镜头插值，统一调用 `packages/canvas/src/ui/motion/index.jsx` 原语（自动读取 CSS 时长与曲线令牌）。
+- **实现分工（动效优先用 Motion 能力）**：
+  1. **动态/布局动效优先 `motion` 原生能力**：涉及列表重排、跨容器拖拽让位、退场卸载、打断反向衔接与面板高度变化等动效，优先使用 `motion` 原生能力（如 `LayoutGroup`、`layout`、`animate`，经 `packages/canvas/src/ui/motion/index.jsx` 统一出口），且不与拖拽库抢 `transform`。
+  2. **基础状态用纯 CSS 过渡**：纯悬停、选中、颜色与轻量折叠统一声明在 `packages/canvas/src/ui/motion/motion.css`。
   3. **物理/光效严格限域**：轻阻尼、弹簧与 Shader 仅用于极少数强调状态感知的特色触点，不泛化到常规表单与控件。
 - **三条硬红线**：
   1. **毛玻璃浮层入场禁透明度渐变**：带 `backdrop-filter` 的层必须首帧 `opacity: 1` 直出，入场仅做轻微位移或微缩（透明外层壳亦不得设 `opacity < 1`），退场再同步淡出。

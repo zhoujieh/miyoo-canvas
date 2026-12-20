@@ -1,6 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
+import { ToolButton } from '../ui';
 import { MorphGlyph } from '../ui/icons';
-import { IconButton } from '../ui/controls';
+import { IconButton, Tooltip } from '../ui/controls';
 import { themeStore } from './theme.mjs';
 
 const options = {
@@ -19,7 +20,7 @@ const ssrSnapshot = { preference: 'system', mode: 'light' };
 const getSsrSnapshot = () => ssrSnapshot;
 const noopSubscribe = () => () => {};
 
-export function ThemeToggle() {
+export function ThemeToggle({ inCapsule = false }) {
   const { preference } = useSyncExternalStore(
     themeStore ? themeStore.subscribe : noopSubscribe,
     themeStore ? themeStore.getSnapshot : getSsrSnapshot,
@@ -27,6 +28,13 @@ export function ThemeToggle() {
   );
   const label = '主题：' + options[preference];
   const iconName = iconNames[preference] ?? 'Monitor';
+  if (inCapsule) {
+    return <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content={label}>
+      <ToolButton label={label} title={undefined}
+        data-testid="workspace-theme-toggle"
+        icon={<MorphGlyph kind="theme" name={iconName} />} onClick={() => themeStore?.cycle()} />
+    </Tooltip>;
+  }
   return <IconButton className="workspace-pill" size="sm" variant="ghost" label={label} tooltip={label}
     data-testid="workspace-theme-toggle"
     icon={<MorphGlyph kind="theme" name={iconName} />} onClick={() => themeStore?.cycle()} />;
