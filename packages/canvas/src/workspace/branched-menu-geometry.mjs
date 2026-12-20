@@ -45,3 +45,34 @@ export function resolveBranchedNavGroups(visibleGroups = []) {
     title: group.title || '场景',
   }));
 }
+
+/**
+ * 将一级分组按整块方式重排，并返回更新后的全部顶层导航场景连续 ID 序列（保持各组内部顺序不变）。
+ */
+export function moveCategoryBlock(branchedGroups = [], sourceGroupId, targetGroupId, edge = 'after') {
+  if (!Array.isArray(branchedGroups) || sourceGroupId === targetGroupId) return null;
+  const sourceIndex = branchedGroups.findIndex(g => g.id === sourceGroupId);
+  const targetIndex = branchedGroups.findIndex(g => g.id === targetGroupId);
+  if (sourceIndex < 0 || targetIndex < 0) return null;
+  const insertion = targetIndex + (edge === 'after' ? 1 : 0) - (sourceIndex < targetIndex ? 1 : 0);
+  if (sourceIndex === insertion) return null;
+  const next = [...branchedGroups];
+  const [moved] = next.splice(sourceIndex, 1);
+  next.splice(insertion, 0, moved);
+  return next.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
+}
+
+/**
+ * 构造一级分组重命名需原子提交的 category 更新列表；空值/未变更时返回 commit: false。
+ */
+export function resolveCategoryRenamePlan(groupItems = [], draft, originalTitle = '') {
+  const original = String(originalTitle ?? '');
+  const trimmed = String(draft ?? '').trim();
+  if (!trimmed || trimmed === original) {
+    return { commit: false, value: original, items: [] };
+  }
+  const items = (Array.isArray(groupItems) ? groupItems : [])
+    .filter(item => item?.id && !String(item.id).startsWith(':'))
+    .map(item => ({ id: item.id, category: trimmed }));
+  return { commit: items.length > 0, value: trimmed, items };
+}

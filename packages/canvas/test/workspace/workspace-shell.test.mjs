@@ -358,13 +358,17 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       }],
     });
 
-    const { SceneEntry, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const { SceneEntry, Scenes, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
     assert.deepEqual(toggleCollapsedGroupId([], 'g1'), ['g1'], '展开态点击应折叠');
     assert.deepEqual(toggleCollapsedGroupId(['g1'], 'g1'), [], '折叠态点击应展开');
     assert.deepEqual(toggleCollapsedGroupId(['g2'], 'g1'), ['g2', 'g1'], '多组折叠互不覆盖');
     const findNode = (node, pred) => {
       if (!node || typeof node !== 'object') return null;
       if (pred(node)) return node;
+      if (typeof node.type === 'function' && node.type.name === 'InlineTitleInput') {
+        const rendered = node.type(node.props);
+        return findNode(rendered, pred);
+      }
       const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
       for (const child of children) {
         const hit = findNode(child, pred);
@@ -452,6 +456,20 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     sceneTitle = '新场景';
     tree = render();
     assert.equal(labelText(tree), '新场景', '真实标题更新后应清理旧乐观态');
+
+    // 5) 公网只读模式（未传写回调）下，一级分组不渲染右键管理菜单或拖拽排序属性
+    hookStore.states.length = 0;
+    hookStore.refs.length = 0;
+    hookStore.effects.length = 0;
+    resetHookCursor();
+    const roTree = Scenes({
+      scope: 'ro',
+      groups: [{ id: 'category:流程', title: '流程', flat: false, items: [{ id: 's1', title: '首页', group: 'free' }] }],
+      current: { id: 's1', title: '首页' },
+      onSwitch: () => {},
+    });
+    assert.equal(findNode(roTree, n => n.type === 'ContextMenu'), null, '公网只读模式不应渲染管理右键菜单');
+    assert.equal(findNode(roTree, n => n.props?.['data-category-reorderable']), null, '公网只读模式不应启用分组拖拽');
   } finally {
     delete globalThis.__sceneNavTestReact;
     globalThis.requestAnimationFrame = prevRaf;

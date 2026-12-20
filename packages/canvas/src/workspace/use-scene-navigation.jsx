@@ -158,6 +158,34 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     return res;
   };
 
+  const renameCategory = async items => {
+    const res = await history.renameCategory(items);
+    if (res && !res.ok) history.report(res);
+    return res;
+  };
+
+  const deleteCategory = async ids => {
+    const idSet = new Set((ids ?? []).filter(Boolean));
+    if (!idSet.size) return;
+    const remaining = entries.filter(item => !idSet.has(item.id) && !String(item.id).startsWith(':'));
+    const currentDeleted = idSet.has(current.id);
+    const fallback = currentDeleted ? (remaining[0] ?? null) : null;
+    const nextTarget = currentDeleted
+      ? (resolveNeighborSceneAfterDelete(entries.filter(item => item.id === current.id || !idSet.has(item.id)), current.id) ?? fallback)
+      : null;
+    const res = await history.deleteCategory([...idSet], current.id);
+    if (res?.ok) {
+      if (selectedList.some(itemId => idSet.has(itemId))) onClearSelection?.();
+      if (idSet.has(editingSceneId)) setEditingSceneId(null);
+      if (currentDeleted) {
+        chooseScene(nextTarget ?? { id: overviewId, title: '全部场景' });
+      }
+    } else if (res && !res.ok) {
+      history.report(res);
+    }
+    return res;
+  };
+
   return {
     editingSceneId,
     setEditingSceneId,
@@ -166,13 +194,28 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     deleteScene,
     createScene,
     reorderScenes,
+    renameCategory,
+    deleteCategory,
   };
 }
 
 /**
- * 包装属性历史恢复回调：撤销删除导航场景时切回原场景，重做删除当前场景时就近切到相邻场景。
+ * 包装属性历史恢复回调：撤销删除导航场景/分组时切回原场景，重做删除当前场景时就近切到相邻场景。
  */
 export function applySceneRestoreTransition(entry, redo, { currentId, entries, chooseScene }) {
+  if (entry?.kind === 'deleteCategory') {
+    const rootSet = new Set(entry.rootIds ?? []);
+    if (!redo) {
+      const targetId = entry.activeSceneId ?? entry.rootIds?.[0];
+      const saved = (entry.groups ?? []).find(g => g?.item?.id === targetId)?.item;
+      if (saved?.id) chooseScene({ id: saved.id, title: saved.title ?? saved.id });
+    } else if (rootSet.has(currentId)) {
+      const filtered = entries.filter(item => item.id === currentId || !rootSet.has(item.id));
+      const next = resolveNeighborSceneAfterDelete(filtered, currentId);
+      chooseScene(next ?? { id: overviewId, title: '全部场景' });
+    }
+    return;
+  }
   if (entry?.kind !== 'deleteGroup') return;
   const item = entry.group?.item;
   if (!item?.id || item.kind === 'section' || item.nav === false) return;

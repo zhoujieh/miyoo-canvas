@@ -1,3 +1,8 @@
+.workspace-scene-surface > .ui-panel-body,
+.workspace-scene-drawer-content > .ui-panel-body {
+  padding-inline-end: var(--spacing-sm);
+}
+
 /* BranchedMenu 左侧场景菜单样式与动效（仅映射画布深/浅色主题语义变量） */
 .bm-nav {
   --bm-ink: var(--colors-text);
@@ -17,7 +22,7 @@
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 100%;
-  padding-inline-start: 14px;
+  padding-inline-start: 8px;
   letter-spacing: -0.015em;
   line-height: 1.2;
   font-size: var(--bm-font);
@@ -54,8 +59,23 @@
 }
 
 .bm-section {
+  position: relative;
   display: flex;
   flex-direction: column;
+}
+
+.bm-section[data-category-reorderable] > .bm-section-head {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.bm-section[data-category-dragging] {
+  z-index: 3;
+}
+
+.bm-section[data-category-dragging] > .bm-section-head {
+  cursor: grabbing;
+  background: var(--colors-surface);
 }
 
 .bm-section-head {
@@ -300,30 +320,33 @@
   text-overflow: ellipsis;
 }
 
-.bm-item-row .bm-inline-input {
+:is(.bm-item-row, .bm-section-head) .bm-inline-input {
   position: relative;
   z-index: 1;
   flex: 1;
   min-inline-size: 0;
   inline-size: 100%;
-  height: 24px;
   margin: 0;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
-  border-radius: var(--rounded-sm);
-  outline: 1px solid color-mix(in srgb, var(--bm-ink) 28%, transparent);
-  background: color-mix(in srgb, var(--bm-ink) 5%, transparent);
-  color: var(--bm-ink);
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
   font: inherit;
-  font-size: var(--bm-font);
-  line-height: 24px;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   caret-color: currentColor;
+  appearance: none;
 }
 
-.bm-item-row .bm-inline-input:is(:focus, :focus-visible) {
+:is(.bm-item-row, .bm-section-head) .bm-inline-input:is(:focus, :focus-visible) {
   border: 0;
-  outline: 1px solid color-mix(in srgb, var(--bm-ink) 45%, transparent);
-  background: color-mix(in srgb, var(--bm-ink) 6%, transparent);
+  outline: none;
+  box-shadow: none;
+  background: transparent;
 }
 
 /* 左侧面板收起态 hover 边缘滑出与收回平滑过渡 */
