@@ -340,6 +340,14 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
             `,
             loader: 'js',
           }));
+          plugin.onResolve({ filter: /^motion\/react$/ }, () => ({ path: 'mock-motion', namespace: 'mock' }));
+          plugin.onLoad({ filter: /^mock-motion$/, namespace: 'mock' }, () => ({
+            contents: `
+              export const LayoutGroup = ({ children }) => children;
+              export const motion = { div: 'div', section: 'section' };
+            `,
+            loader: 'js',
+          }));
           plugin.onResolve({ filter: /^\.\.\/ui(\/.*)?$/ }, args => ({ path: args.path, namespace: 'mock-ui' }));
           plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
             contents: `
@@ -358,7 +366,9 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const Tooltip = props => ({ type: 'Tooltip', props });
               export const BranchedTreeSvg = () => null;
               export const Collapse = props => ({ type: 'Collapse', props });
-              export const sortablePosition = () => ({});
+              export const LayoutGroup = ({ children }) => children;
+              export const motion = { div: 'div', section: 'section' };
+              export const reducedMotion = () => false;
               export const usePanelState = (_k, init) => [init, () => {}];
             `,
             loader: 'js',

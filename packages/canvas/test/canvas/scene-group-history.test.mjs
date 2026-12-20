@@ -23,9 +23,11 @@ import {
 } from '../../src/workspace/scene-navigation-model.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 import {
+  applyDraftSceneMove,
   computeBranchMetrics,
   moveCategoryBlock,
   planCrossCategoryMove,
+  planDraftCommit,
   resolveBranchedNavGroups,
   resolveCategoryRenamePlan,
 } from '../../src/workspace/branched-menu-geometry.mjs';
@@ -327,6 +329,26 @@ test('[撤销] 跨分组拖拽、新建归属当前分组与新建分组命名�
     { id: 'flow', ids: ['f1'] },
     { id: 'state', ids: ['f2', 'st1'] },
   ], '拖入内置分类交互状态展示后应合并进同一分组而非产生重复分组');
+
+  // 实时 draftGroups 多容器预览重排与单次提交计划（防乒乓 & 留空壳）
+  const draftInit = [
+    { id: 'flow', title: '用户使用场景', items: [{ id: 'f1' }, { id: 'f2' }] },
+    { id: 'state', title: '交互状态展示', items: [{ id: 'st1' }] },
+  ];
+  assert.equal(applyDraftSceneMove(draftInit, 'f1', 'f1', 'scene'), draftInit);
+  assert.equal(applyDraftSceneMove(draftInit, 'f1', 'flow', 'category'), draftInit);
+  const sameMoved = applyDraftSceneMove(draftInit, 'f1', 'f2', 'scene');
+  assert.deepEqual(sameMoved.map(g => g.items.map(i => i.id)), [['f2', 'f1'], ['st1']]);
+  assert.deepEqual(planDraftCommit(draftInit, sameMoved, 'f1'), { kind: 'same', ids: ['f2', 'f1'] });
+  const crossCat = applyDraftSceneMove(draftInit, 'st1', 'flow', 'category');
+  assert.deepEqual(crossCat.map(g => g.items.map(i => i.id)), [['f1', 'f2', 'st1'], []], '源组拖空暂留空壳防乒乓');
+  assert.deepEqual(planDraftCommit(draftInit, crossCat, 'st1'), {
+    kind: 'cross',
+    plan: { id: 'st1', category: '用户使用场景', ids: ['f1', 'f2', 'st1'] },
+  });
+  const crossScene = applyDraftSceneMove(draftInit, 'f2', 'st1', 'scene', false);
+  assert.deepEqual(crossScene.map(g => g.items.map(i => i.id)), [['f1'], ['f2', 'st1']]);
+  assert.deepEqual(planDraftCommit(draftInit, draftInit, 'f1'), { kind: 'none' });
 
   // 跨分组拖到目标分组标题末尾 & 拖到目标分组指定场景后
   const toCatEnd = planCrossCategoryMove(nav, 's1', 'category:新分组', 'category');

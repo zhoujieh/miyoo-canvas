@@ -120,3 +120,94 @@ export function planCrossCategoryMove(branchedGroups = [], activeSceneId, overId
   }
   return { id: activeSceneId, category, ids };
 }
+
+/**
+ * 纯内存多容器实时预览重排：用于 onDragOver 在 draftGroups 中实时让位（零后端请求）。
+ * 源分组若被拖空则暂留空壳避免拖拽途中菜单骤缩引发指针乒乓。
+ */
+export function applyDraftSceneMove(groups = [], activeId, overId, overKind, insertAfter = false) {
+  if (!Array.isArray(groups) || !activeId || !overId || activeId === overId) return groups;
+  let sourceGroupIndex = -1;
+  let sourceItemIndex = -1;
+  for (let i = 0; i < groups.length; i++) {
+    const idx = (groups[i].items ?? []).findIndex(item => item?.id === activeId);
+    if (idx >= 0) {
+      sourceGroupIndex = i;
+      sourceItemIndex = idx;
+      break;
+    }
+  }
+  if (sourceGroupIndex < 0) return groups;
+
+  if (overKind === 'category') {
+    const targetGroupIndex = groups.findIndex(group => group.id === overId);
+    if (targetGroupIndex < 0 || targetGroupIndex === sourceGroupIndex) return groups;
+    const movedItem = groups[sourceGroupIndex].items[sourceItemIndex];
+    return groups.map((group, idx) => {
+      if (idx === sourceGroupIndex) {
+        return { ...group, items: group.items.filter(item => item.id !== activeId) };
+      }
+      if (idx === targetGroupIndex) {
+        return { ...group, items: [...group.items, movedItem] };
+      }
+      return group;
+    });
+  }
+
+  let targetGroupIndex = -1;
+  let targetItemIndex = -1;
+  for (let i = 0; i < groups.length; i++) {
+    const idx = (groups[i].items ?? []).findIndex(item => item?.id === overId);
+    if (idx >= 0) {
+      targetGroupIndex = i;
+      targetItemIndex = idx;
+      break;
+    }
+  }
+  if (targetGroupIndex < 0) return groups;
+
+  const movedItem = groups[sourceGroupIndex].items[sourceItemIndex];
+  if (sourceGroupIndex === targetGroupIndex) {
+    if (sourceItemIndex === targetItemIndex) return groups;
+    const nextItems = [...groups[sourceGroupIndex].items];
+    nextItems.splice(sourceItemIndex, 1);
+    nextItems.splice(targetItemIndex, 0, movedItem);
+    return groups.map((group, idx) => (idx === sourceGroupIndex ? { ...group, items: nextItems } : group));
+  }
+
+  const insertAt = Math.max(0, Math.min(groups[targetGroupIndex].items.length, targetItemIndex + (insertAfter ? 1 : 0)));
+  return groups.map((group, idx) => {
+    if (idx === sourceGroupIndex) {
+      return { ...group, items: group.items.filter(item => item.id !== activeId) };
+    }
+    if (idx === targetGroupIndex) {
+      const nextItems = [...group.items];
+      nextItems.splice(insertAt, 0, movedItem);
+      return { ...group, items: nextItems };
+    }
+    return group;
+  });
+}
+
+/**
+ * 对比起手快照与最终 draftGroups，生成单次持久化提交计划。
+ */
+export function planDraftCommit(initialGroups = [], draftGroups = [], activeId) {
+  if (!Array.isArray(initialGroups) || !Array.isArray(draftGroups) || !activeId) return { kind: 'none' };
+  const initialGroup = initialGroups.find(group => (group.items ?? []).some(item => item?.id === activeId));
+  const draftGroup = draftGroups.find(group => (group.items ?? []).some(item => item?.id === activeId));
+  if (!initialGroup || !draftGroup) return { kind: 'none' };
+  const initialIds = initialGroups.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
+  const draftIds = draftGroups.flatMap(group => (group.items ?? []).map(item => item.id).filter(Boolean));
+  if (initialGroup.id !== draftGroup.id) {
+    return {
+      kind: 'cross',
+      plan: { id: activeId, category: categoryValueOfGroup(draftGroup), ids: draftIds },
+    };
+  }
+  const changed = initialIds.length === draftIds.length && initialIds.some((id, idx) => id !== draftIds[idx]);
+  if (changed) {
+    return { kind: 'same', ids: (draftGroup.items ?? []).map(item => item.id).filter(Boolean) };
+  }
+  return { kind: 'none' };
+}
