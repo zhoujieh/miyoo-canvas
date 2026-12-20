@@ -381,10 +381,10 @@ export function createSceneModel(canvas, layout, devices) {
       const items = graph.get(id) ?? [];
       const sceneBoards = items.filter(item => item.type === 'board');
       const ids = new Set(sceneBoards.map(item => item.id));
-      // 自由元素在 layout.nodes 中一律保存世界坐标；scene 仅决定在哪个分组视图显示，
-      // 未指定 scene 的全局元素会在总览及每个分组视图中以同一世界坐标出现。
+      // 自由元素在 layout.nodes 中一律保存世界坐标；scene 决定其归属的场景视图，
+      // 未指定 scene 的自由元素仅在总览视图（:overview）汇聚展示，不串入具体或新建场景。
       const sceneElements = [...elements.values()].filter(element =>
-        id === OVERVIEW_ID || !element.scene || element.scene === id);
+        id === OVERVIEW_ID || element.scene === id);
       const edges = (canvas?.links ?? []).filter(link => {
         if (!ids.has(link.from) || !ids.has(link.to)) return false;
         // 不渲染跨不同 Section（kind === 'section'）的连线；原始 canvas.json 数据保持不动。

@@ -724,12 +724,5 @@
       }
     }
   ],
-  "elements": [
-    {
-      "id": "note-free-paste",
-      "kind": "text",
-      "text": "自由文本便签：支持直接粘贴文本/图片或按 T 自由打字（不参与自动排版）",
-      "fontSize": 16
-    }
-  ]
+  "elements": []
 }

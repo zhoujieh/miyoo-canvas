@@ -140,7 +140,8 @@ test('[业务] createSceneModel 自由元素不触发未分组也不影响画板
   const m2 = createSceneModel(withElementsCanvas, layout, {});
   assert.deepEqual(m2.scene('g-main').boards, m1.scene('g-main').boards);
   assert.equal(m2.navigation.flatMap(g => g.items).some(item => item.id === ':ungrouped'), false);
-  assert.equal(m2.scene('g-main').elements.length, 2);
+  assert.equal(m2.scene('g-main').elements.length, 1);
+  assert.equal(m2.scene('g-main').elements[0].id, 'txt-1');
   assert.equal(m2.scene(overviewId).elements.length, 2);
 });
 
@@ -234,12 +235,13 @@ test('[业务] 快捷键 T 切换文本模式，Delete/Backspace 支持删除单
   assert.equal(deleted, true);
 });
 
-test('[撤销] B1: 第二个分组的自由元素与总览共享世界坐标，全局元素在各分组位置一致，且支持撤销重做', () => {
+test('[撤销] B1: 第二个分组的自由元素与总览共享世界坐标，未归属元素仅在总览出现且不穿透其他场景（#167）', () => {
   const canvas = {
     schema: 'miyoo/0',
     groups: [
       { id: 'ga', title: '分组 A', kind: 'flow' },
       { id: 'gb', title: '分组 B', kind: 'flow' },
+      { id: 'gc', title: '新建空白场景', kind: 'free', nav: true },
     ],
     scenes: [
       { id: 'sa1', parent: 'ga', title: 'A1', source: { kind: 'placeholder' } },
@@ -247,7 +249,7 @@ test('[撤销] B1: 第二个分组的自由元素与总览共享世界坐标，�
     ],
     elements: [
       { id: 'el-gb', kind: 'text', scene: 'gb', text: 'B 分组便签' },
-      { id: 'el-global', kind: 'text', text: '全局便签' },
+      { id: 'el-global', kind: 'text', text: '未归属便签' },
     ],
   };
   const layout = {
@@ -265,11 +267,11 @@ test('[撤销] B1: 第二个分组的自由元素与总览共享世界坐标，�
   assert.equal(overviewEl.x, 100);
   assert.equal(overviewEl.y, 100);
 
-  const gaGlobal = model.scene('ga').elements.find(e => e.id === 'el-global');
-  const gbGlobal = model.scene('gb').elements.find(e => e.id === 'el-global');
+  assert.equal(model.scene('ga').elements.some(e => e.id === 'el-global'), false);
+  assert.equal(model.scene('gb').elements.some(e => e.id === 'el-global'), false);
+  assert.equal(model.scene('gc').elements.some(e => e.id === 'el-global'), false);
+  assert.equal(model.scene('gc').elements.length, 0);
   const ovGlobal = model.scene(overviewId).elements.find(e => e.id === 'el-global');
-  assert.deepEqual([gaGlobal.x, gaGlobal.y], [240, 180]);
-  assert.deepEqual([gbGlobal.x, gbGlobal.y], [240, 180]);
   assert.deepEqual([ovGlobal.x, ovGlobal.y], [240, 180]);
 
   const addEntry = {
