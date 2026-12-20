@@ -86,8 +86,8 @@ async function loadWorkspaceInspector() {
       const stubs = new Map([
         ['../inspector/inspector-panel', `import React from 'react'; export const InspectorPanel = ({ title, children }) => React.createElement('div', { 'data-stub': 'inspector-panel', 'data-title': title }, children);`],
         ['../inspector/style-inspector', `import React from 'react'; export const StyleInspector = () => React.createElement('div', { 'data-stub': 'style-inspector' }); export const DraftRefresh = () => null;`],
-        ['../board/board-properties', `import React from 'react'; export const BoardProperties = () => React.createElement('div', { 'data-stub': 'board-properties' });`],
-        ['../board/board-scenario-section', `import React from 'react'; export const BoardScenarioSection = () => null;`],
+        ['../board/board-properties', `import React from 'react'; export const BoardProperties = ({ canManageScenarios }) => React.createElement('div', { 'data-stub': 'board-properties', 'data-can-manage-scenarios': String(Boolean(canManageScenarios)) });`],
+        ['../board/board-scenario-section', `import React from 'react'; export const BoardScenarioSection = () => React.createElement('div', { 'data-stub': 'board-scenario-section' });`],
         ['../board/batch-board-properties', `import React from 'react'; export const BatchBoardProperties = () => React.createElement('div', { 'data-stub': 'batch-board-properties' });`],
         ['../board/group-properties', `import React from 'react'; export const GroupProperties = () => React.createElement('div', { 'data-stub': 'group-properties' });`],
       ]);
@@ -163,7 +163,7 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   }));
   assert.ok(explicitEditBoardHtml.includes('data-stub="board-properties"'));
 
-  // preview 模式主动触发画板信息（showingBoard=true）→ 正常渲染 BoardProperties
+  // preview 模式主动触发画板信息（showingBoard=true）→ 正常渲染 BoardProperties 且不重复渲染独立 BoardScenarioSection
   const previewBoardHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
     ...baseProps,
     mode: 'preview',
@@ -171,6 +171,20 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
     styles: { element: null },
   }));
   assert.ok(previewBoardHtml.includes('data-stub="board-properties"'));
+  assert.ok(previewBoardHtml.includes('data-can-manage-scenarios="true"'));
+  assert.ok(!previewBoardHtml.includes('data-stub="board-scenario-section"'));
+
+  // 仅 !canEditCanvas && canManageScenarios 时回退渲染独立 BoardScenarioSection 兜底
+  const scenarioOnlyHtml = renderToStaticMarkup(React.createElement(WorkspaceInspector, {
+    ...baseProps,
+    mode: 'preview',
+    showingBoard: true,
+    canEditCanvas: false,
+    canManageScenarios: true,
+    styles: { element: null },
+  }));
+  assert.ok(!scenarioOnlyHtml.includes('data-stub="board-properties"'));
+  assert.ok(scenarioOnlyHtml.includes('data-stub="board-scenario-section"'));
 
   // 工作区容器层：edit 模式未选元素且未主动查看画板信息时，不打开 inspector，且失焦/点空白收起
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
