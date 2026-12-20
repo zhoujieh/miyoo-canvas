@@ -230,17 +230,14 @@ button.ui-section-header { cursor: pointer; }
     backdrop-filter var(--motion-base) var(--ease-out);
 }
 @media (hover: hover) {
-  /* 右侧工具栏 hover 柔光毛玻璃：加深模糊半径并收敛微弱高光边缘，深浅色主题均保持通透柔和。 */
+  /* 右侧工具栏 hover 保持胶囊与按钮背景色不变，仅保留柔光毛玻璃与阴影。 */
   .workspace .canvas-controls .ui-tool-capsule:hover {
-    background-color: var(--liquid-glass-surface);
     -webkit-backdrop-filter: var(--liquid-glass-filter);
     backdrop-filter: var(--liquid-glass-filter);
     box-shadow: var(--liquid-glass-shadow);
   }
-  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"], :disabled, [aria-disabled="true"]):hover,
-  .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:not([aria-expanded="true"], :disabled, [aria-disabled="true"]):hover {
-    background-color: var(--liquid-glass-bubble-bg);
-    box-shadow: var(--liquid-glass-bubble-shadow);
+  .workspace .canvas-controls .ui-tool-button:not([aria-pressed="true"]):hover {
+    background-color: transparent;
   }
 }
 .canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; overflow: visible; }
@@ -250,10 +247,16 @@ button.ui-section-header { cursor: pointer; }
   align-items: center;
   flex: none;
   overflow: visible;
+}
+.canvas-controls .canvas-dock-slot .ui-tool-button > :is(svg, .ui-morph-glyph),
+.canvas-controls .canvas-dock-slot .agent-toolbar-trigger-icon,
+.canvas-controls .canvas-dock-slot .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
   transition: opacity var(--motion-fast-duration) var(--ease-out);
 }
 @media (hover: hover) {
-  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) {
+  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .ui-tool-button > :is(svg, .ui-morph-glyph),
+  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .agent-toolbar-trigger-icon,
+  .canvas-controls .ui-tool-capsule:has(.canvas-dock-slot:hover) .canvas-dock-slot:not(:hover) .change-sheet-trigger-content > :not(.change-sheet-trigger-count) {
     opacity: .48;
   }
 }
@@ -289,7 +292,10 @@ button.ui-section-header { cursor: pointer; }
   .canvas-controls .ui-tool-capsule,
   .canvas-controls .ui-tool-button,
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
-  .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }
+  .canvas-controls .change-sheet-trigger[data-layout="toolbar"],
+  .canvas-controls .canvas-dock-slot .ui-tool-button > :is(svg, .ui-morph-glyph),
+  .canvas-controls .canvas-dock-slot .agent-toolbar-trigger-icon,
+  .canvas-controls .canvas-dock-slot .change-sheet-trigger-content > :not(.change-sheet-trigger-count) { transition: none; }
   .canvas-controls .ui-tool-button[aria-pressed="true"],
   .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"],
   .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"],

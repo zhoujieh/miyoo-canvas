@@ -34,7 +34,7 @@
   padding-inline: var(--spacing-sm);
 }
 
-.workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
+.workspace .change-sheet-trigger:not([data-layout="toolbar"]):is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
 }
@@ -67,8 +67,8 @@
   overflow: visible;
 }
 
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
-  background-color: var(--fill-hover);
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
+  background-color: transparent;
 }
 
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"] {
