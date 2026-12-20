@@ -12,6 +12,30 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 
 export const DELETED_ANNOTATIONS_KEY = 'x-deleted-annotations';
 export const DELETED_REPLIES_KEY = 'x-deleted-replies';
+export const MAX_TRANSCRIPT_LENGTH = 10_000;
+
+function cleanTranscript(entry, at, reject) {
+  if (!Object.hasOwn(entry, 'x-transcript')) return entry;
+  const raw = entry['x-transcript'];
+  if (raw === null || raw === undefined) {
+    const rest = { ...entry };
+    delete rest['x-transcript'];
+    return rest;
+  }
+  if (typeof raw !== 'string') {
+    reject(422, 'PATCH_INVALID', at + '/x-transcript', '逐字稿必须是字符串');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    const rest = { ...entry };
+    delete rest['x-transcript'];
+    return rest;
+  }
+  if (trimmed.length > MAX_TRANSCRIPT_LENGTH) {
+    reject(422, 'PATCH_INVALID', at + '/x-transcript', `逐字稿不能超过 ${MAX_TRANSCRIPT_LENGTH} 字`);
+  }
+  return { ...entry, 'x-transcript': trimmed };
+}
 
 function recordAnnotationTombstone(data, id, deletedAt = new Date().toISOString()) {
   const existing = Array.isArray(data[DELETED_ANNOTATIONS_KEY])
@@ -115,10 +139,14 @@ export async function applyAnnotationEdit(
     if (Number.isInteger(maxAnnotationItems) && maxAnnotationItems > 0 && data.items.length >= maxAnnotationItems) {
       reject(413, 'QUOTA_EXCEEDED', '/annotations.json/items', `单项目标注数量已达上限（${maxAnnotationItems} 条）`);
     }
-    const item = await cleanAttachments(body.item, at);
+    let item = await cleanAttachments(body.item, at);
+    item = cleanTranscript(item, at, reject);
     if (Array.isArray(item['x-replies'])) {
-      item['x-replies'] = await Promise.all(item['x-replies'].map((reply, index) =>
-        isObject(reply) ? cleanAttachments(reply, at + '/x-replies/' + index) : reply));
+      item['x-replies'] = await Promise.all(item['x-replies'].map(async (reply, index) => {
+        if (!isObject(reply)) return reply;
+        const withAtt = await cleanAttachments(reply, at + '/x-replies/' + index);
+        return cleanTranscript(withAtt, at + '/x-replies/' + index, reject);
+      }));
     }
     if (publicActor) {
       item['x-reviewer-id'] = publicActor.viewerAuthorId;
@@ -161,7 +189,8 @@ export async function applyAnnotationEdit(
       requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
       const { id, text, author, createdAt } = body.reply;
       requireId(id, repliesAt);
-      const reply = await cleanAttachments(body.reply, repliesAt);
+      let reply = await cleanAttachments(body.reply, repliesAt);
+      reply = cleanTranscript(reply, repliesAt, reject);
       requireText(text, repliesAt + '/text', Boolean(reply['x-attachments']?.length));
       if (!(typeof author === 'string' &&
             typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)))) {
