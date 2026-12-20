@@ -127,3 +127,14 @@ export function resolveNeighborSceneAfterDelete(entries = [], deletedId) {
   if (index - 1 >= 0) return navEntries[index - 1];
   return null;
 }
+
+/**
+ * 判定是否展示全空场景引导遮罩：仅在无左侧导航场景、且画布没有任何未分组画板/Section/自由元素时返回 true。
+ */
+export function shouldShowEmptyScenesGuide(entries = [], model = null) {
+  const sizeOf = value => (value instanceof Map || value instanceof Set ? value.size : (Array.isArray(value) ? value.length : 0));
+  return sizeOf(entries) === 0
+    && sizeOf(model?.boards) === 0
+    && sizeOf(model?.sections) === 0
+    && sizeOf(model?.elements) === 0;
+}

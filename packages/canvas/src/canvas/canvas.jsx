@@ -54,7 +54,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -909,7 +909,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       {(boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice))
         ? <p className="board-move-notice" role="alert" data-testid={!boardMoves.notice && !free.pasteNotice && (sections.notice || (!inspectedBoardId && propertyHistory?.notice)) ? 'section-notice' : undefined}>{boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice)}</p>
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
-      {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
+      {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && scene.boards.length ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理')} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}

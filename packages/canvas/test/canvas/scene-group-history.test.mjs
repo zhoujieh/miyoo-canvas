@@ -3,7 +3,7 @@ import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { executeDeleteGroup, executeReorderGroups, planDeleteGroupRestore, planReorderGroupsRestore } from '../../src/canvas/scene-group-history.mjs';
 import { collectHistoryProtectedAssetSrcs, findEvictedAssetSrcs } from '../../src/canvas/free-elements-model.mjs';
-import { resolveNeighborSceneAfterDelete } from '../../src/workspace/scene-navigation-model.mjs';
+import { resolveNeighborSceneAfterDelete, shouldShowEmptyScenesGuide } from '../../src/workspace/scene-navigation-model.mjs';
 import { computeBranchMetrics, resolveBranchedNavGroups } from '../../src/workspace/branched-menu-geometry.mjs';
 
 test('[持久化] scene-group-history：reorderGroups 提交与撤销重做基线校验（#160）', async () => {
@@ -144,4 +144,13 @@ test('[撤销] deleteGroup：级联快照子 Section、画板、自由元素与�
   assert.equal(undoPlan.canvasBody.op, 'restoreGroup');
   assert.deepEqual(undoPlan.canvasBody.subGroups.map(s => s.item.id), ['sub-sec']);
   assert.deepEqual(undoPlan.canvasBody.elements.map(e => e.item.id), ['el-img', 'el-txt']);
+});
+
+test('[业务] shouldShowEmptyScenesGuide：无导航场景但含未分组画板/Section/自由元素时不显示全屏引导（#170）', () => {
+  const emptyModel = { boards: new Map(), sections: new Map(), elements: new Map() };
+  assert.equal(shouldShowEmptyScenesGuide([], emptyModel), true);
+  assert.equal(shouldShowEmptyScenesGuide([{ id: 's1', title: '场景 1' }], emptyModel), false);
+  assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, boards: new Map([['b1', {}]]) }), false);
+  assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, sections: new Map([['sec-1', {}]]) }), false);
+  assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, elements: new Map([['el-1', {}]]) }), false);
 });

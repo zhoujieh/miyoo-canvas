@@ -38,7 +38,7 @@ import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from '
 import { Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
-import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
+import { computeElementLocatePan, shouldShowEmptyScenesGuide } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
 import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
@@ -546,6 +546,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
+  const showEmptyGuide = shouldShowEmptyScenesGuide(entries, model);
   const globalSettingsSections = useGlobalSettingsSections();
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
@@ -574,7 +575,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
             isPublicReview={capabilities.serverMode === 'public-review'}
-            suppressedBoardIds={suppressedAnnotationBoardIds}
+            suppressedBoardIds={suppressedAnnotationBoardIds} suppressEmptyState={showEmptyGuide}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             mobile={drawerLayout}
@@ -621,7 +622,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
                 changeSheet.toggleOpen();
               }}
             /> : null} />
-        {entries.length === 0 && <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} hasConnectedAgent={capabilities.canCollaborateAgent && mergedAgents.length > 0} onCreateScene={sceneActions.createScene} onNotify={showTransientStatus} onOpenAgent={() => document.querySelector('[data-testid="agent-toolbar-trigger"]')?.click()} />}
+        {showEmptyGuide && <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} hasConnectedAgent={capabilities.canCollaborateAgent && mergedAgents.length > 0} onCreateScene={sceneActions.createScene} onNotify={showTransientStatus} onOpenAgent={() => document.querySelector('[data-testid="agent-toolbar-trigger"]')?.click()} />}
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
           data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (mode === 'edit' && !styles.element && !showingBoard) || (floating && floatingHidden)}>
