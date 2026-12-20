@@ -4,6 +4,7 @@ import { useViewportStore } from '@xyflow/react';
 import { tabBarTotalHeight } from '../board/app-stack.mjs';
 import { useLinkAnchorUpdates } from '../board/board-bridge';
 import { linkEmphasisState } from './use-flow-links';
+import { buildLinkPulseSegments, resolveLinkPulseState } from './flow-links-model.mjs';
 import { LinkLeadLayer } from '../ui/icons';
 
 const selectLinkZoom = ({ transform }) => transform[2];
@@ -100,15 +101,52 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
   }, [scene.boards, scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);
 }
 
-const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, emphasis }) {
+const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, emphasis, flowLinks }) {
   const zoom = useViewportStore(selectLinkZoom);
-  const strokeWidth = 1.5 / zoom;
+  const baseStrokeWidth = 1.5 / zoom;
   const radius = 4 / zoom;
   return <LinkLeadLayer width={board.w} height={board.h}>
     {leads.map(item => {
       const state = linkEmphasisState(emphasis, item.id);
-      return <g key={item.id} data-link-lead={item.id} data-link-lead-side={item.lead.side} data-link-state={state}>
+      const hovered = flowLinks?.hoveredLinkId === item.id || flowLinks?.hoveredAnchorLinkId === item.id;
+      const following = flowLinks?.followingLink?.linkId === item.id;
+      const followingSeq = following ? flowLinks.followingLink.seq : 0;
+      const editing = flowLinks?.editingLink?.id === item.id;
+      const dragging = flowLinks?.draggingLabel?.id === item.id;
+      const pulse = resolveLinkPulseState({ hovered, following, editing, dragging });
+      const strokeWidth = baseStrokeWidth * pulse.strokeMultiplier;
+      const pulseSegments = pulse.mode
+        ? buildLinkPulseSegments({
+            routeLength: item.routeLength ?? 0,
+            leadLength: item.lead.length ?? 0,
+            segmentOffset: 0,
+            mode: pulse.mode,
+          })
+        : [];
+      const pulseStrokeWidth = pulse.mode === 'follow' ? strokeWidth * 1.04 : strokeWidth * 0.9;
+      const pulseKeyPrefix = pulse.mode === 'follow' ? `follow-${followingSeq}` : 'hover';
+      return <g key={item.id} data-link-lead={item.id} data-link-lead-side={item.lead.side} data-link-state={state}
+        data-link-hovered={hovered ? '' : undefined}
+        data-link-following={following ? '' : undefined}>
         <path className="flow-link flow-link-lead" d={item.lead.path} strokeWidth={strokeWidth} />
+        {pulse.mode && pulseSegments.map(seg => (
+          <path
+            key={`${pulseKeyPrefix}-${seg.id}`}
+            d={item.lead.path}
+            className={`flow-link-pulse flow-link-pulse--${pulse.mode}`}
+            data-link-pulse={pulse.mode}
+            data-pulse-segment={seg.id}
+            data-pulse-head={seg.isHead ? '' : undefined}
+            strokeWidth={pulseStrokeWidth}
+            strokeDasharray={seg.dashArray}
+            style={{
+              '--pulse-from': seg.from,
+              '--pulse-to': seg.to,
+              '--pulse-opacity': seg.opacity,
+            }}
+            aria-hidden="true"
+          />
+        ))}
         <circle className="flow-link flow-link-dot" cx={item.lead.start.x} cy={item.lead.start.y}
           r={radius} strokeWidth={strokeWidth} />
       </g>;
@@ -116,7 +154,7 @@ const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, em
   </LinkLeadLayer>;
 });
 
-export function BoardLinkLeads({ board, leads, emphasis }) {
+export function BoardLinkLeads({ board, leads, emphasis, flowLinks }) {
   if (!leads?.length) return null;
-  return <BoardLinkLeadsInner board={board} leads={leads} emphasis={emphasis} />;
+  return <BoardLinkLeadsInner board={board} leads={leads} emphasis={emphasis} flowLinks={flowLinks} />;
 }

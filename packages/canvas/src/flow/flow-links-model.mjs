@@ -109,6 +109,14 @@ export async function executeDeleteLinks({ data, patchDocument, ids, order }) {
 
 export const FLOW_LINK_FOLLOW_DURATION_MS = 980;
 
+const PULSE_TRAIL_SEGMENTS = Object.freeze([
+  { id: 'head', ratio: 0.24, opacity: 1 },
+  { id: 'core', ratio: 0.22, opacity: 0.62 },
+  { id: 'mid', ratio: 0.20, opacity: 0.34 },
+  { id: 'tail', ratio: 0.18, opacity: 0.16 },
+  { id: 'fade', ratio: 0.16, opacity: 0.06 },
+]);
+
 const EPS = 1e-6;
 const round2 = value => Math.round(value * 100) / 100;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -117,6 +125,40 @@ export function resolveLinkPulseState({ hovered = false, following = false, edit
   if (following) return { mode: 'follow', strokeMultiplier: 1.55 };
   if (hovered && !editing && !dragging) return { mode: 'hover', strokeMultiplier: 1.38 };
   return { mode: null, strokeMultiplier: 1 };
+}
+
+/**
+ * 计算沿连线路径流动的多段递减透明度拖尾光束参数（头部高亮实芯 → 中段柔和过渡 → 尾部虚化渐隐）。
+ * 当存在触发元素引出段（leadLength > 0）时，引出段（segmentOffset = 0）与主连线（segmentOffset = leadLength）
+ * 共享总路径长度与同一条动画时间轴，确保光束从真实起点端点出发并在画板边缘无缝贯通。
+ */
+export function buildLinkPulseSegments({ routeLength = 0, leadLength = 0, segmentOffset = 0, mode = 'hover' } = {}) {
+  const safeRoute = Math.max(0, Number(routeLength) || 0);
+  const safeLead = Math.max(0, Number(leadLength) || 0);
+  const totalLength = safeLead + safeRoute;
+  if (!(totalLength > 0)) return [];
+  const beamRatio = mode === 'follow' ? 0.34 : 0.26;
+  const beamLength = Math.min(totalLength * 0.65, Math.max(24, totalLength * beamRatio));
+  const gap = Math.ceil(totalLength + beamLength * 2 + 16);
+  const travel = totalLength + beamLength;
+  const offsetBase = Math.max(0, Number(segmentOffset) || 0);
+  const overlap = 0.5;
+  let behind = 0;
+  return PULSE_TRAIL_SEGMENTS.map((seg, index) => {
+    const length = beamLength * seg.ratio;
+    const drawLength = index === PULSE_TRAIL_SEGMENTS.length - 1 ? length : length + overlap;
+    const from = behind + length + offsetBase;
+    const to = from - travel;
+    behind += length;
+    return {
+      id: seg.id,
+      opacity: seg.opacity,
+      isHead: index === 0,
+      dashArray: `${round2(drawLength)} ${gap}`,
+      from: `${round2(from)}`,
+      to: `${round2(to)}`,
+    };
+  });
 }
 
 function buildRoundedRectSegments(width, height, radius) {

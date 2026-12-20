@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   FLOW_LINK_FOLLOW_DURATION_MS,
   buildDualPerimeterPaths,
+  buildLinkPulseSegments,
   computeLinkEmphasis,
   linkEmphasisState,
   projectPointToRoundedRect,
@@ -156,7 +157,8 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
   assert.match(flowCss, /\.flow-link-label\s*\{[^}]*white-space:\s*pre-wrap/);
   assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*background:\s*transparent/);
   assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*border:\s*0/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*0/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*1px solid var\(--colors-border-strong\)/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*color:\s*var\(--colors-text-secondary\)/);
   assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*display:\s*grid/);
   assert.match(flowCss, /\.flow-link-delete\s+svg\s*\{[^}]*width:\s*var\(--delete-icon-size\)/);
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*color:\s*var\(--colors-danger\)/);
@@ -282,12 +284,28 @@ test('连线脉冲与目标板包抄光带动效守卫：动画集中于 ui/moti
   assert.doesNotMatch(flowCss, /@keyframes\b/, 'flow-links.css 不应包含 @keyframes');
   assert.doesNotMatch(flowCss, /\btransition\s*:/, 'flow-links.css 不应包含 transition');
 
-  // 仅在交互态渲染归一化 pathLength="1" 脉冲路径
-  assert.match(flowJsx, /\{pulse\.mode && \(\s*<path[\s\S]*pathLength="1"[\s\S]*data-link-pulse=\{pulse\.mode\}/);
+  // 仅在交互态渲染多段拖尾脉冲路径（主连线 + 引出段共享总长度）
+  assert.match(flowJsx, /\{pulse\.mode && pulseSegments\.map\(seg => \(\s*<path[\s\S]*data-link-pulse=\{pulse\.mode\}[\s\S]*data-pulse-segment=\{seg\.id\}/);
+  const linkAnchorsJsx = readFileSync(new URL('../../src/flow/link-anchors.jsx', import.meta.url), 'utf8');
+  assert.match(linkAnchorsJsx, /\{pulse\.mode && pulseSegments\.map\(seg => \(\s*<path[\s\S]*data-link-pulse=\{pulse\.mode\}[\s\S]*data-pulse-segment=\{seg\.id\}/);
+
+  // 脉冲分段从起点出发、前实后虚递减透明，且引出段与主连线精确衔接
+  const leadSegs = buildLinkPulseSegments({ routeLength: 240, leadLength: 60, segmentOffset: 0, mode: 'hover' });
+  const mainSegs = buildLinkPulseSegments({ routeLength: 240, leadLength: 60, segmentOffset: 60, mode: 'hover' });
+  assert.equal(leadSegs.length, 5);
+  assert.equal(leadSegs[0].isHead, true);
+  assert.equal(leadSegs[0].opacity, 1);
+  for (let i = 1; i < leadSegs.length; i += 1) {
+    assert.ok(leadSegs[i].opacity < leadSegs[i - 1].opacity, '拖尾透明度须逐段递减');
+  }
+  assert.ok(Math.abs((Number(mainSegs[0].from) - Number(leadSegs[0].from)) - 60) < 0.01, '主连线须按 leadLength 偏移以无缝衔接引出段');
+  assert.equal(mainSegs[0].dashArray, leadSegs[0].dashArray);
 
   // motion.css 定义单向脉冲、双路包抄和 reduced-motion 静默淡入淡出
   assert.match(motionCss, /@keyframes flow-link-pulse-hover/);
   assert.match(motionCss, /@keyframes flow-link-pulse-follow/);
+  assert.match(motionCss, /--pulse-from/);
+  assert.match(motionCss, /--pulse-to/);
   assert.match(motionCss, /@keyframes ui-board-arrival-sweep/);
   assert.match(motionCss, /@keyframes ui-board-arrival-reduced/);
 
