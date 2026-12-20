@@ -355,21 +355,11 @@
   background: transparent;
 }
 
-/* 左侧面板收起态 hover 边缘滑出与收回平滑过渡 */
-.scene-panel-region .desktop-panel--left {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition: transform 220ms var(--ease-out), opacity 180ms var(--ease-out);
-}
-
+/* 左侧面板收起态由 ui/motion 接管滑入滑出；展开时仅隐藏边缘指示箭头，保留热区 pointer-events 防止滑入期间提前触发 onPointerLeave。 */
 .scene-panel-region .desktop-panel--left[inert] {
-  opacity: 0;
-  transform: translate3d(calc(-100% - var(--workspace-gutter)), 0, 0);
-  transition: transform 180ms var(--ease-in), opacity 150ms var(--ease-in);
   pointer-events: none;
 }
 
-.scene-panel-region:has(.desktop-panel--left:not([inert])) .scene-edge-trigger,
 .scene-panel-region:has(.desktop-panel--left:not([inert])) .scene-edge-trigger .scene-edge-mark {
   opacity: 0;
   pointer-events: none;
@@ -395,11 +385,6 @@
   .bm-item-row,
   .bm-item-row::before {
     transition: none;
-  }
-  .scene-panel-region .desktop-panel--left,
-  .scene-panel-region .desktop-panel--left[inert] {
-    transform: none;
-    transition: opacity 120ms ease;
   }
 }
 

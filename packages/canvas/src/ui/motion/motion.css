@@ -9,12 +9,15 @@
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 /* 毛玻璃浮层/面板入场保持 opacity: 1 首帧直出，仅保留 transform 位移/微缩过渡，避免 Chromium 在 opacity 0→1 期间挂起 backdrop-filter。 */
-.desktop-panel,
+.desktop-panel:not([data-motion-managed]),
 [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]) {
   --motion-from: translateZ(0);
   opacity: 1;
   transform: translateZ(0);
   transition: transform var(--motion-base) var(--ease-out);
+}
+.desktop-panel[data-motion-managed] {
+  transition: none;
 }
 .desktop-panel--left { --motion-from: translate3d(-8px, 0, 0); }
 .desktop-panel--right { --motion-from: translate3d(8px, 0, 0); }
@@ -79,10 +82,13 @@
   transform-origin: top right;
 }
 
-[data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
+[data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel:not([data-motion-managed])[inert] {
   opacity: 0;
   transform: var(--motion-from);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+  pointer-events: none;
+}
+.desktop-panel[data-motion-managed][inert] {
   pointer-events: none;
 }
 /* SVG 对齐线由 CSS 从当前透明度继续过渡，避免移动拖动中的端点。 */
@@ -96,7 +102,7 @@
     opacity: 0;
     transform: var(--motion-from);
   }
-  .desktop-panel:not([inert]),
+  .desktop-panel:not([data-motion-managed]):not([inert]),
   [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]):not([data-motion-mini], [data-motion-initial="false"]),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
     opacity: 1;
