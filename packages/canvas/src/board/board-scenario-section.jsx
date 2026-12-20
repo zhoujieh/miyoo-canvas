@@ -1,6 +1,7 @@
 import React from 'react';
-import { Selector, VStack } from '../ui/controls';
+import { Selector, Text, VStack } from '../ui/controls';
 import { Field } from '../ui';
+import { Glyph } from '../ui/icons';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 
@@ -24,11 +25,7 @@ export function buildScenarioDataPatch(currentData, { identity, mock }) {
   return Object.keys(patch).length ? patch : null;
 }
 
-/**
- * 画板属性面板的「场景数据」区块：独立于 board-properties.jsx 挂载，供画板切换场景身份与代理层接口模拟方案。
- */
-export function BoardScenarioSection({ data, id, history }) {
-  const [expanded, setExpanded] = usePanelState('scenario-section:' + data.scope, true);
+function resolveScenarioContext(data, id) {
   const item = data?.canvas?.scenes?.find(scene => scene.id === id);
   if (!item || item.source?.kind !== 'url') return null;
 
@@ -36,12 +33,25 @@ export function BoardScenarioSection({ data, id, history }) {
   const mocks = data.runtime?.mocks ?? [];
   const currentIdentity = typeof item.data?.identity === 'string' && item.data.identity ? item.data.identity : '';
   const currentMock = typeof item.data?.mock === 'string' && item.data.mock ? item.data.mock : '';
+  const showIdentity = identities.length > 0 || Boolean(currentIdentity);
+  const showMock = mocks.length > 0 || Boolean(currentMock);
 
   // 未配置任何场景身份或模拟方案且当前画板也未绑定时，保持界面零干扰。
-  if (!identities.length && !mocks.length && !currentIdentity && !currentMock) {
-    return null;
-  }
+  if (!showIdentity && !showMock) return null;
 
+  return { item, identities, mocks, currentIdentity, currentMock, showIdentity, showMock };
+}
+
+/**
+ * 画板属性面板「基本」分组内嵌的场景数据字段（身份 / 模拟），与状态 / 主题双列网格对齐。
+ */
+export function BoardScenarioFields({ data, id, history }) {
+  const context = resolveScenarioContext(data, id);
+  if (!context) return null;
+
+  const { item, identities, mocks, currentIdentity, currentMock, showIdentity, showMock } = context;
+  const singleField = showIdentity !== showMock;
+  const spanClass = singleField ? 'ui-panel-grid-span-2' : undefined;
   const etag = data.etags?.canvas;
   const isProxied = Boolean(
     item.source.service &&
@@ -79,14 +89,17 @@ export function BoardScenarioSection({ data, id, history }) {
   }
 
   return (
-    <VStack gap={0} className="inspector-fields ui-board-properties" data-testid="board-scenario-section">
-      <InspectorSection title="场景数据" expanded={Boolean(expanded)} onToggle={() => setExpanded(!expanded)}>
-        {(identities.length > 0 || currentIdentity) && (
-          <Field label="身份" span={2}>
+    <div className="ui-board-dimensions ui-panel-grid-row" data-testid="board-scenario-fields">
+      {showIdentity && (
+        <VStack gap={0.5} className={spanClass}>
+          <Text type="caption" color="tertiary" maxLines={1}>身份</Text>
+          <Field icon={<Glyph name="User" />} className="ui-board-select">
             <Selector
               label="场景身份"
+              aria-label="身份"
               isLabelHidden
               size="sm"
+              variant="ghost"
               width="100%"
               value={currentIdentity || DEFAULT_VALUE}
               options={identityOptions}
@@ -98,13 +111,18 @@ export function BoardScenarioSection({ data, id, history }) {
               }}
             />
           </Field>
-        )}
-        {(mocks.length > 0 || currentMock) && (
-          <Field label="模拟" span={2}>
+        </VStack>
+      )}
+      {showMock && (
+        <VStack gap={0.5} className={spanClass}>
+          <Text type="caption" color="tertiary" maxLines={1}>模拟</Text>
+          <Field icon={<Glyph name="Database" />} className="ui-board-select">
             <Selector
               label="接口模拟"
+              aria-label="模拟"
               isLabelHidden
               size="sm"
+              variant="ghost"
               width="100%"
               value={currentMock || NONE_MOCK_VALUE}
               options={mockOptions}
@@ -116,7 +134,23 @@ export function BoardScenarioSection({ data, id, history }) {
               }}
             />
           </Field>
-        )}
+        </VStack>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 仅在 `!canEditCanvas && canManageScenarios` 权限场景下作为独立兜底容器挂载，内部复用 BoardScenarioFields。
+ */
+export function BoardScenarioSection({ data, id, history }) {
+  const [expanded, setExpanded] = usePanelState('scenario-section:' + data.scope, true);
+  if (!resolveScenarioContext(data, id)) return null;
+
+  return (
+    <VStack gap={0} className="inspector-fields ui-board-properties" data-testid="board-scenario-section">
+      <InspectorSection title="场景数据" expanded={Boolean(expanded)} onToggle={() => setExpanded(!expanded)}>
+        <BoardScenarioFields data={data} id={id} history={history} />
       </InspectorSection>
     </VStack>
   );

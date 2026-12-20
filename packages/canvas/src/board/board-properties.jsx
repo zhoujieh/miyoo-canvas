@@ -50,6 +50,7 @@ import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspecto
 import { usePanelState } from '../ui/use-panel-state';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { boardStatusLabels } from './board-status.mjs';
+import { BoardScenarioFields } from './board-scenario-section';
 
 const scenesFields = {
   title: { label: '标题', icon: 'Type' },
@@ -620,7 +621,7 @@ export function HistoryActions({ history, subject = '属性修改' }) {
   </>;
 }
 
-export function BoardProperties({ data, id, boards, history, focusTitleRequest = null }) {
+export function BoardProperties({ data, id, boards, history, focusTitleRequest = null, canManageScenarios = false }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const rootRef = useRef(null);
@@ -763,7 +764,7 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
   return <div ref={rootRef}><VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device, boardGlobal }) => <>
-        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
+        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div>{canManageScenarios && <BoardScenarioFields data={data} id={id} history={history} />}</>)}
         {section('设备', device({
           board, data, followingDefault,
           onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,

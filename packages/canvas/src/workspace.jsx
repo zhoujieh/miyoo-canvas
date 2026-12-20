@@ -35,7 +35,7 @@ import { useChangeSheet } from './inspector/use-change-sheet';
 import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from './ui';
-import { Presence } from './ui/motion';
+import { MOTION_PRESETS, MotionPanel, Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
 import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
@@ -623,15 +623,17 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
                 changeSheet.toggleOpen();
               }}
             /> : null} />
-        {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
+        {!drawerLayout && hasInspector && <MotionPanel id="canvas-inspector" panelRef={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
-          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (mode === 'edit' && !styles.element && !showingBoard) || (floating && floatingHidden)}>
+          data-viewport-edge={floating ? undefined : 'right'}
+          preset={floating ? MOTION_PRESETS.panelFloating : MOTION_PRESETS.panelRight}
+          visible={inspectorOpen && (mode !== 'preview' || showingBoard) && (mode !== 'edit' || Boolean(styles.element) || showingBoard) && !(floating && floatingHidden)}>
           {!floating && <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>}
           <LayoutPanel padding={0} isScrollable={false} resizable={floating ? undefined : editorPanel} role="complementary" label="检查器"
             className="desktop-panel-surface workspace-inspector">
             <PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider>
           </LayoutPanel>
-        </div>}
+        </MotionPanel>}
       </section>
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={capabilities.canCollaborateAgent && rightDockOpen} registry={slots} />

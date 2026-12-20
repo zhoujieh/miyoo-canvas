@@ -767,7 +767,6 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   border: 0; background: transparent; color: inherit;
   cursor: pointer; pointer-events: auto; touch-action: manipulation;
 }
-.scene-edge-trigger[aria-expanded="true"] { pointer-events: none; }
 .scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; pointer-events: none; }
 .scene-edge-trigger .scene-edge-mark {
   opacity: 1;

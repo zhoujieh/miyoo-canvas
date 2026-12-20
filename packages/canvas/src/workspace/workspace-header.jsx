@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PanelHeader, PanelShell, Pill, ToolButton, ToolCapsule } from '../ui';
 import { DropdownMenu, LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { useSelectionMarker } from '../ui/motion';
+import { MOTION_PRESETS, getPanelMotionProps, motion, useReducedMotion, useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
 import { isEmbeddedHostBrowser } from './host-browser.mjs';
 import { ThemeToggle } from './theme-toggle';
@@ -118,6 +118,8 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
     return () => window.removeEventListener('keydown', escape, true);
   }, [expanded, temporary, setTemporary]);
   const open = expanded || temporary;
+  const reduced = Boolean(useReducedMotion());
+  const panelMotion = getPanelMotionProps(open, { reduced, preset: MOTION_PRESETS.panelLeft });
   return <div ref={region} className="scene-panel-region" onPointerLeave={event => {
     if (resizingRef.current) return;
     if (event.pointerType === 'mouse') setTemporary(false);
@@ -126,8 +128,8 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
     if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
   }}>
     {!expanded && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
-    <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}
-      data-compact-scene-panel="">
+    <motion.div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left"
+      data-motion-managed="" inert={!open} data-compact-scene-panel="" {...panelMotion}>
       <LayoutPanel padding={0} resizable={resizable} className="desktop-panel-scene-resizable">
         <PanelShell className="workspace-scene-surface" header={header} data-design-empty-state={empty || undefined}>
           {children}
@@ -136,6 +138,6 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
       <div className="scene-panel-resize-handle" onPointerDown={() => { resizingRef.current = true; }}>
         <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
       </div>
-    </div>
+    </motion.div>
   </div>;
 }

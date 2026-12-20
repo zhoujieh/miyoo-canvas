@@ -108,8 +108,9 @@ export function WorkspaceInspector({
           bridges={bridges}
           history={history}
           focusTitleRequest={titleFocusRequest}
+          canManageScenarios={canManageScenarios}
         />}
-        {canManageScenarios && <BoardScenarioSection
+        {!canEditCanvas && canManageScenarios && <BoardScenarioSection
           key={'scenario:' + selected}
           data={data}
           id={selected}

@@ -905,9 +905,9 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: var(--elevation-float);
   transform: none;
 }
-.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: var(--liquid-glass-bubble-bg);
-  box-shadow: var(--liquid-glass-bubble-shadow);
+.workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"]:not([aria-expanded="true"]):hover {
+  background-color: transparent;
+  box-shadow: none;
 }
 .workspace .canvas-controls .change-sheet-trigger[data-layout="toolbar"][aria-expanded="true"]:hover {
   box-shadow: none;
@@ -1084,7 +1084,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer {
+dialog.ui-drawer.global-settings-drawer {
   inset-block-start: var(--spacing-sm);
   inset-block-end: var(--spacing-sm);
   inset-inline-end: var(--spacing-sm);

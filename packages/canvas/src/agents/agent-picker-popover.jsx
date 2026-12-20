@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import { Button, IconButton, MiYooProvider, Text, Tooltip, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
-import { Presence } from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, motion, useReducedMotion } from '../ui/motion';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
@@ -24,10 +23,6 @@ import {
   AgentLinkSessionsPanel,
   connectionModeLabel,
 } from './agent-session-manager';
-
-function readReducedMotion() {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /**
  * 统一轻量悬浮面板核心内容（支持 SSR 单测直接渲染，不依赖居中模态 Dialog）：
@@ -90,19 +85,10 @@ export function AgentPickerPanel({
   const [retryOpId, setRetryOpId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [reduced, setReduced] = useState(readReducedMotion);
+  const reduced = Boolean(useReducedMotion());
   const [viewportSize, setViewportSize] = useState(null);
   const activeViewRef = useRef(null);
   const launchKeyRef = useRef(generateClientLaunchId());
-
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return undefined;
-    const media = matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setReduced(media.matches);
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
 
   useEffect(() => {
     if (view !== 'sessions' && linkOpen) setLinkOpen(false);
@@ -243,16 +229,16 @@ export function AgentPickerPanel({
   const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
   const viewTransition = useMemo(() => ({
-    duration: reduced ? 0.06 : 0.18,
-    ease: [0.2, 0.8, 0.2, 1],
+    duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base,
+    ease: MOTION_EASE.out,
   }), [reduced]);
   const exitTransition = useMemo(() => ({
-    duration: reduced ? 0.06 : 0.12,
-    ease: [0.4, 0, 1, 1],
+    duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit,
+    ease: MOTION_EASE.in,
   }), [reduced]);
   const sizeTransition = useMemo(() => ({
     duration: reduced ? 0 : 0.22,
-    ease: [0.4, 0, 0.2, 1],
+    ease: MOTION_EASE.inOut,
   }), [reduced]);
 
   useLayoutEffect(() => {

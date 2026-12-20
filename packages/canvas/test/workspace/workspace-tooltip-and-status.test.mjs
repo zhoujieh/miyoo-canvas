@@ -314,7 +314,7 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   const iconOnly = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-icon-only="true"]');
   const singleIcon = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-single-icon="true"]');
   const hasCount = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-has-count="true"]');
-  const triggerHover = blockFor(sheetCss, '.workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"])');
+  const triggerHover = blockFor(sheetCss, '.workspace .change-sheet-trigger:not([data-layout="toolbar"]):is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"])');
   const toast = blockFor(workspaceCss, '.workspace-toast');
   assert.equal(trigger.get('block-size'), connection.get('block-size'));
   assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
@@ -453,9 +453,16 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
   assert.equal(dockItem.get('transform-origin'), 'right center', '放大原点应在右侧居中以向左展开');
   assert.match(
     primitivesCss,
-    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s*\{[^}]*opacity:\s*\.?48/,
-    '悬停某一个 Dock 入口时，其余入口应平滑暗下去一些'
+    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s+\.ui-tool-button\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*?\.agent-toolbar-trigger-icon[\s\S]*?\.change-sheet-trigger-content\s*>\s*:not\(\.change-sheet-trigger-count\)\s*\{[^}]*opacity:\s*\.?48/,
+    '悬停某一个 Dock 入口时，仅弱化未悬停入口的图标子节点，不连带淡化背景与角标'
   );
+  assert.doesNotMatch(
+    primitivesCss,
+    /\.canvas-controls\s+\.ui-tool-capsule:has\(\.canvas-dock-slot:hover\)\s+\.canvas-dock-slot:not\(:hover\)\s*\{/,
+    '不应直接对 .canvas-dock-slot 容器设置 hover 弱化透明度'
+  );
+  const capsuleHoverRule = primitivesCss.match(/\.workspace\s+\.canvas-controls\s+\.ui-tool-capsule:hover\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.doesNotMatch(capsuleHoverRule, /\bbackground(-color)?\s*:/, '胶囊外框 hover 时不应切换背景色');
   assert.match(
     primitivesCss,
     /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\][\s\S]*canvas-tool-select/,

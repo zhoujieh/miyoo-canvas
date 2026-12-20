@@ -1,8 +1,79 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import './motion.css';
 
-export { LayoutGroup, motion } from 'motion/react';
+export { AnimatePresence, LayoutGroup, motion, useReducedMotion };
+
+export const MOTION_DURATION = {
+  fast: 0.12,
+  base: 0.18,
+  slow: 0.28,
+  exit: 0.12,
+  reduced: 0.06,
+};
+
+export const MOTION_EASE = {
+  out: [0.2, 0.8, 0.2, 1],
+  in: [0.4, 0, 1, 1],
+  inOut: [0.4, 0, 0.2, 1],
+};
+
+export const MOTION_PRESETS = {
+  dialog: { from: { y: 20, scale: 0.985 }, to: { y: 0, scale: 1 } },
+  drawerEnd: { from: { x: '100%' }, to: { x: '0%' } },
+  drawerStart: { from: { x: '-110%' }, to: { x: '0%' } },
+  panelLeft: { from: { x: '-110%' }, to: { x: '0%' } },
+  panelRight: { from: { x: 8 }, to: { x: 0 } },
+  panelFloating: { from: { y: 6, scale: 0.98 }, to: { y: 0, scale: 1 } },
+  sheet: { from: { x: 8, scale: 0.98 }, to: { x: 0, scale: 1 } },
+  menuAbove: { from: { y: 6, scale: 0.96 }, to: { y: 0, scale: 1 } },
+  menuAboveStart: { from: { y: 6, scale: 0.96 }, to: { y: 0, scale: 1 } },
+  menuStart: { from: { x: 6, scale: 0.96 }, to: { x: 0, scale: 1 } },
+  menuBelow: { from: { y: -6, scale: 0.96 }, to: { y: 0, scale: 1 } },
+  tooltip: { from: { y: 2, scale: 0.98 }, to: { y: 0, scale: 1 } },
+};
+
+/**
+ * 统一浮层/面板入退场过渡：入场首帧 opacity: 1 直出、仅位移/微缩（180ms ease-out），
+ * 退场同步淡出（120ms ease-in）；减敏模式关闭位移与微缩，退化为短淡入淡出。
+ */
+export function getOverlayTransition(open, { reduced = false, pace = 'base' } = {}) {
+  if (reduced) {
+    return { duration: MOTION_DURATION.reduced, ease: open ? MOTION_EASE.out : MOTION_EASE.in };
+  }
+  if (open) {
+    return {
+      default: { duration: MOTION_DURATION[pace] ?? MOTION_DURATION.base, ease: MOTION_EASE.out },
+      opacity: { duration: 0 },
+    };
+  }
+  return { duration: MOTION_DURATION.exit, ease: MOTION_EASE.in };
+}
+
+/**
+ * 生成由 ui/motion 接管的面板 motion.* props（不抢定位 translate 与拖拽改宽）。
+ */
+export function getPanelMotionProps(open, { reduced = false, preset = MOTION_PRESETS.panelRight, pace = 'base' } = {}) {
+  const enter = { opacity: 1, ...preset.to };
+  const exit = reduced ? { opacity: 0, ...preset.to } : { opacity: 0, ...preset.from };
+  return {
+    initial: false,
+    animate: open ? enter : exit,
+    transition: getOverlayTransition(open, { reduced, pace }),
+  };
+}
+
+/**
+ * 受 ui/motion 统一托管入退场的桌面面板容器（首帧 opacity: 1，不抢定位 translate 与拖拽改宽）。
+ */
+export function MotionPanel({ panelRef, visible, preset = MOTION_PRESETS.panelRight, pace = 'base', children, ...props }) {
+  const reduced = Boolean(useReducedMotion());
+  const panelMotion = getPanelMotionProps(visible, { reduced, preset, pace });
+  return <motion.div ref={panelRef} data-motion-managed="" inert={!visible} {...panelMotion} {...props}>
+    {children}
+  </motion.div>;
+}
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const token = (element, name) => getComputedStyle(element).getPropertyValue('--' + name).trim();

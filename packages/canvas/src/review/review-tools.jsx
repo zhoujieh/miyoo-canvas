@@ -1,9 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { motion } from 'motion/react';
 import { PanelHeader, PanelShell, SectionHeader } from '../ui';
 import { Dialog, KbdCombo, Tooltip, redoKeys, undoKeys } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { reducedMotion } from '../ui/motion';
 import { filterShortcutGroups } from '../workspace/capabilities.mjs';
 
 export const SHORTCUT_GROUPS = [
@@ -138,19 +136,11 @@ export function useReviewShortcuts(actions) {
 }
 
 export function ShortcutGuide({ open, setOpen, capabilities = null }) {
-  const reduced = reducedMotion();
   const visibleGroups = filterShortcutGroups(SHORTCUT_GROUPS, capabilities);
   return <Dialog className="ui-shortcut-guide" data-state={open ? 'open' : 'closing'} isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览"
     width="min(760px, calc(100vw - 32px))" maxHeight="min(72dvh, 560px)" padding={0}>
     <PanelShell header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}>
-      <motion.div
-        className="ui-shortcut-grid"
-        initial={false}
-        animate={open ? { opacity: 1, y: 0 } : { opacity: 0, y: reduced ? 0 : 8 }}
-        transition={open
-          ? { duration: reduced ? 0.06 : 0.18, ease: [0.2, 0.8, 0.2, 1] }
-          : { duration: reduced ? 0.06 : 0.12, ease: [0.4, 0, 0.2, 1] }}
-      >
+      <div className="ui-shortcut-grid">
         {visibleGroups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
           <SectionHeader title={group} />
           <div className="ui-shortcut-list">
@@ -167,7 +157,7 @@ export function ShortcutGuide({ open, setOpen, capabilities = null }) {
             </div>)}
           </div>
         </section>)}
-      </motion.div>
+      </div>
     </PanelShell>
   </Dialog>;
 }

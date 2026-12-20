@@ -274,7 +274,8 @@ test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-mot
   assert.doesNotMatch(reviewToolsSource, /key=\{open \? 'open' : 'closed'\}/);
 
   const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
-  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in-out\)/);
+  assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in\)/);
   assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\]::backdrop[\s\S]*opacity:\s*0/);
   assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transform:\s*none/);
+  assert.doesNotMatch(openMarkup, /style="opacity:/, '快捷键弹窗内部不再叠加 opacity 动画壳');
 });

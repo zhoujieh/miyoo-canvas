@@ -1,7 +1,6 @@
-import { MotionList, Presence, reducedMotion } from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, MotionList, Presence, motion, reducedMotion } from '../ui/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import { Button, IconButton, Tooltip } from '../ui/controls';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -417,7 +416,7 @@ export function AgentHoverTrigger({
               initial={reducedMotion() ? { opacity: 0 } : { opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={reducedMotion() ? { opacity: 0 } : { opacity: 0, height: 0 }}
-              transition={{ duration: reducedMotion() ? 0.06 : 0.18, ease: [0.4, 0, 0.2, 1] }}
+              transition={{ duration: reducedMotion() ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.inOut }}
             >
               <AgentLinkSessionsPanel
                 candidates={sessionActions.candidates}
