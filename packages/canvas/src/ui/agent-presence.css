@@ -821,9 +821,9 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   color: var(--colors-text);
   overflow: visible;
 }
-.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"], :disabled, [aria-disabled="true"]) {
-  background-color: var(--liquid-glass-bubble-bg);
-  box-shadow: var(--liquid-glass-bubble-shadow);
+.workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
+  background-color: transparent;
+  box-shadow: none;
 }
 .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"][aria-expanded="true"] {
   background-color: var(--fill-selected);
