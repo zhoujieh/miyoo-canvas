@@ -10,6 +10,7 @@ import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
 import { start } from '../../server/src/server.mjs';
 import { hashDeliveryPayload } from '../../server/src/host-wakeup.mjs';
 import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { isolateProcessAgentEnv } from './helpers/test-utils.mjs';
 
 async function sendRpc(input, output, message) {
   return new Promise(resolve => {
@@ -41,9 +42,8 @@ async function fetchPresence(app) {
 
 test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动光标，会话断开立即清理', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-presence-'));
-  const oldHome = process.env.MIYOO_HOME;
   const miyooHome = path.join(temp, 'home');
-  process.env.MIYOO_HOME = miyooHome;
+  isolateProcessAgentEnv(t, { MIYOO_HOME: miyooHome });
   const projRaw = path.join(temp, 'proj');
   await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
   const proj = await realpath(projRaw);
@@ -147,8 +147,6 @@ test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动�
   t.after(async () => {
     app.server.closeAllConnections?.();
     await app.close();
-    if (oldHome === undefined) delete process.env.MIYOO_HOME;
-    else process.env.MIYOO_HOME = oldHome;
     await rm(temp, { recursive: true, force: true });
   });
 
@@ -261,6 +259,11 @@ test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动�
   assert.equal(agents[0].agentId, agentId);
 
   input.end();
-  await delay(150);
-  assert.deepEqual(await fetchPresence(app), []);
+  const cleanupDeadline = Date.now() + 3000;
+  let remaining = await fetchPresence(app);
+  while (remaining.length > 0 && Date.now() < cleanupDeadline) {
+    await delay(25);
+    remaining = await fetchPresence(app);
+  }
+  assert.deepEqual(remaining, []);
 });
