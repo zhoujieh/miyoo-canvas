@@ -94,7 +94,7 @@
   background: var(--colors-primary);
   color: var(--colors-on-primary);
   font: var(--typography-caption);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   line-height: 1;
   justify-content: center;
   pointer-events: none;

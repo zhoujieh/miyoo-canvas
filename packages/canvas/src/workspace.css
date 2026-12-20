@@ -855,8 +855,8 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .project-library-title {
   margin: 0;
   font: var(--typography-title-lg);
-  font-size: 20px;
-  line-height: 28px;
+  font-size: calc(20px * var(--ui-font-scale, 1));
+  line-height: calc(28px * var(--ui-font-scale, 1));
 }
 .project-library-toolbar {
   width: 100%;

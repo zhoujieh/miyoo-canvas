@@ -23,6 +23,19 @@ test('实测 仓库当前 packages/canvas/src 通过全部 UI 与第三方库边
   assert.deepEqual(await uiBoundaryViolations(), []);
 });
 
+test('[业务] ui-boundary：拦截裸像素字号与硬编码字体族，放行语义令牌、缩放 calc 与设备仿真豁免（#159）', async () => {
+  const errors = await withTempSrc({
+    'tokens.css': ':root { --typography-body: 400 13px/20px var(--typography-family); }',
+    'ui/bad-font.css': '.bm-item { font-size: 14px; font-family: Arial; }\n.bm-head { font: 600 15px/20px sans-serif; }\n',
+    'ui/good-font.css': '.ok { font: var(--typography-body); font-family: inherit; }\n.scaled { font-size: calc(10px * var(--ui-font-scale, 1)); }\n.device-status { font: 600 12px system-ui, sans-serif; }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(errors, [
+    'ui/bad-font.css .bm-head 在 font 简写中使用裸像素字号',
+    'ui/bad-font.css .bm-item 使用未缩放的裸像素字号',
+    'ui/bad-font.css .bm-item 硬编码 font-family',
+  ]);
+});
+
 test('拦截 业务层直接引入基础组件库、图标库与受限第三方库', async () => {
   const errors = await withTempSrc({
     'ui/controls.jsx': "import { Button } from '@astryxdesign/core';\nimport { SegmentedControl } from '@zhoujieh/miyoo-design';\nexport { Button, SegmentedControl };\n",

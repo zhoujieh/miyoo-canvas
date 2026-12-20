@@ -237,6 +237,30 @@ function inlineStyleViolations(source, relative) {
   return [...found];
 }
 
+function fontTokenViolations(css, relative) {
+  const found = new Set();
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const parts = selector.trim().split(/,(?![^()]*\))/);
+    // 设备仿真状态栏（.device-*）使用固定物理像素模拟真机外观，不随工作台字号缩放。
+    if (parts.every(part => /^\.device-/.test(part.trim()))) continue;
+    for (const rawDecl of body.split(';')) {
+      const colon = rawDecl.indexOf(':');
+      if (colon < 0) continue;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      const val = rawDecl.slice(colon + 1).trim();
+      if (!val) continue;
+      if (prop === 'font-family' && !/^(?:inherit|initial|unset|revert|var\(--typography-)/.test(val)) {
+        found.add(`${relative} ${selector.trim()} 硬编码 font-family`);
+      } else if ((prop === 'font-size' || prop === '--bm-font') && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale')) {
+        found.add(`${relative} ${selector.trim()} 使用未缩放的裸像素字号`);
+      } else if (prop === 'font' && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale') && !/^var\(--typography-/.test(val)) {
+        found.add(`${relative} ${selector.trim()} 在 font 简写中使用裸像素字号`);
+      }
+    }
+  }
+  return [...found];
+}
+
 export async function uiBoundaryViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -272,6 +296,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
         );
       }
       errors.push(...capsuleNestingViolations(source, relative));
+      if (relative !== 'tokens.css') errors.push(...fontTokenViolations(css, relative));
     }
     if (/\.[jt]sx$/.test(relative)) {
       errors.push(...capsuleNestingViolations(source, relative));

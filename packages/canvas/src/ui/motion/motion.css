@@ -381,7 +381,6 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .ui-alignment-layer .canvas-spacing-guide text {
   fill: var(--colors-on-primary);
   font: var(--typography-mono-sm);
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .ui-annotation-presence { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }

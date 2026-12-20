@@ -405,7 +405,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   border-radius: 50%;
   background: var(--agent-color, var(--colors-surface-sunken));
   color: #fff;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   font-weight: 600;
   line-height: 1;
   box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
@@ -430,7 +430,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   background: var(--fill-control);
   color: var(--colors-text);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font: var(--typography-caption);
 }
 .agent-avatar-popover {
   position: absolute;
