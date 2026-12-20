@@ -132,7 +132,7 @@ export function nextCategoryTitle(navigation = []) {
 }
 
 /**
- * 根据当前激活场景计算新建场景的目标 category 与插入 groups[] 的末尾索引。
+ * 根据当前激活场景计算新建场景的目标 category、kind 与插入 groups[] 的末尾索引。
  */
 export function resolveNewScenePlacement(navigation = [], allGroups = [], activeSceneId = null) {
   const navList = Array.isArray(navigation) ? navigation : [];
@@ -140,15 +140,20 @@ export function resolveNewScenePlacement(navigation = [], allGroups = [], active
   const activeBucket = navList.find(bucket => (bucket?.items ?? []).some(item => item?.id === activeSceneId))
     ?? navList[0]
     ?? null;
-  if (!activeBucket) return { category: null, index: groups.length };
-  const isExplicitCategory = Boolean(activeBucket.id && activeBucket.id.startsWith('category:') && activeBucket.title);
-  const category = isExplicitCategory ? activeBucket.title : null;
+  if (!activeBucket) return { category: null, kind: 'free', index: groups.length };
+  let category = null;
+  let kind = 'free';
+  if (activeBucket.id && activeBucket.id.startsWith('category:') && activeBucket.title) {
+    category = activeBucket.title;
+  } else if (activeBucket.id === 'flow' || activeBucket.id === 'state') {
+    kind = activeBucket.id;
+  }
   const memberIds = new Set((activeBucket.items ?? []).map(item => item?.id).filter(Boolean));
   let lastIdx = -1;
   for (let i = 0; i < groups.length; i++) {
     if (memberIds.has(groups[i]?.id)) lastIdx = i;
   }
-  return { category, index: lastIdx >= 0 ? lastIdx + 1 : groups.length };
+  return { category, kind, index: lastIdx >= 0 ? lastIdx + 1 : groups.length };
 }
 
 /**

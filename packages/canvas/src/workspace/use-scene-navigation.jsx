@@ -141,9 +141,9 @@ export function useSceneActions({ data, model, history, current, entries, choose
     ].filter(Boolean));
     const id = createSectionId(taken, 'scene');
     const title = nextSceneTitle(data.canvas.groups ?? []);
-    const { category, index } = resolveNewScenePlacement(model?.navigation ?? [], data.canvas.groups ?? [], current?.id);
+    const { category, kind, index } = resolveNewScenePlacement(model?.navigation ?? [], data.canvas.groups ?? [], current?.id);
     const res = await history.addGroup(
-      { id, title, kind: 'free', nav: true, ...(category ? { category } : {}) },
+      { id, title, kind, nav: true, ...(category ? { category } : {}) },
       { x: 0, y: 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT },
       [],
       { index },

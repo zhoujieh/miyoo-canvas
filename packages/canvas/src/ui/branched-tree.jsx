@@ -4,6 +4,7 @@ import React from 'react';
  * BranchedMenu 圆角分支树 SVG 层（收口于 src/ui/ 以遵守图标与矢量来源边界）。
  */
 export function BranchedTreeSvg({ metrics, items, activeId }) {
+  if (!items?.length || !(metrics?.bodyH > 0)) return null;
   return (
     <svg
       className="bm-svg"

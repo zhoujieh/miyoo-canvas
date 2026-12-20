@@ -1,4 +1,4 @@
-export const BM_PAD = 6;
+export const BM_PAD = 0;
 export const BM_MARK = 16;
 export const BM_DEFAULT_ROW_HEIGHT = 36;
 export const BM_DEFAULT_INDENT = 40;

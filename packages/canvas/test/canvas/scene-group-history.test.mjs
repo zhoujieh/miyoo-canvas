@@ -77,10 +77,13 @@ test('[持久化] scene-group-history：reorderGroups 提交与撤销重做基�
 
 test('[业务] branched-menu-geometry：SVG 圆角分支路径与默认分组映射（#160）', () => {
   const metrics = computeBranchMetrics({ count: 3 });
-  assert.equal(metrics.bodyH, 120);
+  assert.equal(metrics.bodyH, 108);
   assert.equal(metrics.r, 10);
   assert.equal(metrics.endX, 32);
   assert.equal(metrics.branches.length, 3);
+  assert.equal(metrics.branches[0].y, 18);
+  assert.equal(metrics.branches[1].y, 54);
+  assert.equal(metrics.branches[2].y, 90);
   assert.match(metrics.trunkPath, /^M 14 0 V /);
   assert.match(metrics.branches[0].branchPath, /A 10 10 0 0 0 24 /);
   assert.ok(metrics.branches[2].length > metrics.branches[0].length);
@@ -291,8 +294,26 @@ test('[撤销] 跨分组拖拽、新建归属当前分组与新建分组命名�
     { id: 's3', title: '3', category: '新分组' },
     { id: 's4', title: '4' },
   ];
-  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's1'), { category: '前台', index: 2 });
-  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's4'), { category: null, index: 4 });
+  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's1'), { category: '前台', kind: 'free', index: 2 });
+  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's4'), { category: null, kind: 'free', index: 4 });
+  const kindNav = [
+    { id: 'flow', title: '用户使用场景', items: [{ id: 'f1' }, { id: 'f2' }] },
+    { id: 'state', title: '交互状态展示', items: [{ id: 'st1' }] },
+    { id: 'category:定制', title: '定制', items: [{ id: 'c1' }] },
+    { id: 'uncategorized', title: null, items: [{ id: 'u1' }] },
+  ];
+  const kindGroups = [
+    { id: 'f1', title: '购物主流程', kind: 'flow' },
+    { id: 'f2', title: '订单管理', kind: 'flow' },
+    { id: 'st1', title: '错误态验收', kind: 'state' },
+    { id: 'c1', title: '自定义场景', kind: 'free', category: '定制' },
+    { id: 'u1', title: '未分类场景', kind: 'free' },
+  ];
+  assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'f1'), { category: null, kind: 'flow', index: 2 });
+  assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'st1'), { category: null, kind: 'state', index: 3 });
+  assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'c1'), { category: '定制', kind: 'free', index: 4 });
+  assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'u1'), { category: null, kind: 'free', index: 5 });
+  assert.deepEqual(resolveNewScenePlacement([], [], ':overview'), { category: null, kind: 'free', index: 0 });
 
   // 跨分组拖到目标分组标题末尾 & 拖到目标分组指定场景后
   const toCatEnd = planCrossCategoryMove(nav, 's1', 'category:新分组', 'category');

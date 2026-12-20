@@ -7,7 +7,8 @@
 .workspace-scene-drawer-content > .ui-panel-body {
   margin-block-start: 0;
   padding-block-start: 0;
-  padding-inline-end: var(--spacing-sm);
+  padding-inline-end: var(--spacing-md);
+  padding-block-end: var(--spacing-md);
 }
 
 .workspace-scene-heading .ui-panel-title {
@@ -181,7 +182,6 @@
 .bm-body {
   position: relative;
   box-sizing: border-box;
-  padding-block: 6px;
 }
 
 .bm-svg {

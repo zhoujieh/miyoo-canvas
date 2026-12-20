@@ -320,6 +320,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
           plugin.onLoad({ filter: /.*/, namespace: 'mock-dnd' }, () => ({
             contents: `
               export const DndContext = ({ children }) => children;
+              export const MeasuringStrategy = { Always: 0, BeforeDragging: 1, WhileDragging: 2 };
               export const MouseSensor = {};
               export const TouchSensor = {};
               export const pointerWithin = () => [];

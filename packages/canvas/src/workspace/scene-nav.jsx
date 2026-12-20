@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
+import { DndContext, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph } from '../ui/icons';
 import { ContextMenu, Tooltip } from '../ui/controls';
@@ -261,7 +261,7 @@ function SceneBranchSection({
         : headContent}
       <div id={key} className="bm-fold">
         <div className="bm-fold-inner">
-          <div className="bm-body" style={{ height: metrics.bodyH }}>
+          <div className="bm-body">
             <BranchedTreeSvg metrics={metrics} items={items} activeId={current?.id} />
             <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
               {items.map((scene, index) => (
@@ -284,6 +284,7 @@ export function Scenes({
   editingId: controlledEditingId, onEditingIdChange,
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
+  const [collapsedOverride, setCollapsedOverride] = useState(null);
   const [localEditingId, setLocalEditingId] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
   const [rowHeight, setRowHeight] = useState(BM_DEFAULT_ROW_HEIGHT);
@@ -297,16 +298,17 @@ export function Scenes({
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
   );
   const branchedGroups = useMemo(() => resolveBranchedNavGroups(resolveVisibleNavGroups(groups)), [groups]);
+  const effectiveCollapsed = collapsedOverride ?? collapsed;
   const canSortCategories = Boolean(onReorderGroups && branchedGroups.length > 1);
   const canDragScenes = Boolean(onReorderGroups || onMoveSceneToCategory);
   const activeSection = branchedGroups.find(group => group.items.some(item => item.id === current?.id)) ?? null;
-  const markerShown = Boolean(activeSection && !collapsed.includes(activeSection.id));
+  const markerShown = Boolean(activeSection && !effectiveCollapsed.includes(activeSection.id));
 
   const measureRowHeight = useCallback(() => {
-    const sample = navRef.current?.querySelector('.bm-item-row');
-    const measured = sample?.offsetHeight;
+    const sample = navRef.current?.querySelector('.bm-item-row:not([data-scene-dragging])');
+    const measured = sample?.getBoundingClientRect?.().height || sample?.offsetHeight;
     if (Number.isFinite(measured) && measured > 0) {
-      setRowHeight(prev => (Math.abs(prev - measured) < 0.5 ? prev : measured));
+      setRowHeight(prev => (Math.abs(prev - measured) < 0.1 ? prev : measured));
     }
   }, []);
 
@@ -325,7 +327,7 @@ export function Scenes({
   useLayoutEffect(() => {
     measureRowHeight();
     placeMarker(true);
-  }, [measureRowHeight, placeMarker, branchedGroups, collapsed, rowHeight]);
+  }, [measureRowHeight, placeMarker, branchedGroups, effectiveCollapsed, rowHeight]);
   useEffect(() => {
     const nav = navRef.current;
     if (!nav || typeof ResizeObserver !== 'function') return;
@@ -339,7 +341,18 @@ export function Scenes({
     return () => observer.disconnect();
   }, [measureRowHeight, placeMarker]);
 
+  function onDragStart({ active }) {
+    if (active?.data?.current?.kind === 'category') {
+      setCollapsedOverride(branchedGroups.map(group => group.id));
+    }
+  }
+
+  function onDragCancel() {
+    setCollapsedOverride(null);
+  }
+
   function onDragEnd({ active, over }) {
+    setCollapsedOverride(null);
     if (!over || over.id === active.id) return;
     const activeData = active.data?.current;
     const overData = over.data?.current;
@@ -382,13 +395,16 @@ export function Scenes({
 
   if (branchedGroups.length === 0) return null;
   return (
-    <nav ref={navRef} className="bm-nav scene-nav" aria-label="场景列表">
+    <nav ref={navRef} className="bm-nav scene-nav" aria-label="场景列表"
+      onTransitionEnd={event => { if (event.propertyName === 'grid-template-rows') placeMarker(false); }}>
       <span ref={markerRef} className="bm-marker" aria-hidden="true" />
-      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={pointerWithin}
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        onDragStart={onDragStart} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
         <SortableContext items={branchedGroups.map(g => g.id)} strategy={verticalListSortingStrategy}>
           {branchedGroups.map((group, index) => (
             <SceneBranchSection key={group.id} groupId={group.id} title={group.title} items={group.items}
-              expanded={!collapsed.includes(group.id)}
+              expanded={!effectiveCollapsed.includes(group.id)}
               onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
               current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
               onSwitch={onSwitch} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
