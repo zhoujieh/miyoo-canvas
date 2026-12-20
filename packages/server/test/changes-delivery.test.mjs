@@ -338,151 +338,132 @@ test('resolveDispatchRouting 按工作区、持久化归属、已拥有画板与
   assert.equal(ambiguous.reason, 'ambiguous');
 });
 
-test('createOrcaHostAdapter 非零退出携带 agent_unknown JSON 时归类为 definiteNotSent 且不泄露 Command failed', async t => {
+test('createOrcaHostAdapter 错误归一化覆盖 agent_unknown、ok:false JSON 与非 JSON 兜底，且绝不泄露 Command failed', async t => {
   const { projectDir, profileDir } = await setupIsolatedDeliveryEnv(t);
-  const sessionId = 'orca_session_id:99999999-aaaa-4bbb-8ccc-999999999999';
-  const agentId = expectedOrcaAgentId(sessionId);
-  let sendCalled = false;
-
-  const hostAdapter = createOrcaHostAdapter({
-    execFileImpl: async (_bin, args) => {
-      if (args[1] === 'show') {
-        throw Object.assign(
-          new Error(`Command failed: orca agent show ${sessionId} --json`),
-          {
-            code: 1,
-            stdout: JSON.stringify({
-              ok: false,
-              error: {
-                code: 'agent_unknown',
-                message: `No agent ${sessionId} on this Orca instance`,
-              },
-            }),
-            stderr: '',
-          },
-        );
-      }
-      sendCalled = true;
-      throw new Error('unexpected send');
+  const cases = [
+    {
+      name: '非零退出 agent_unknown JSON',
+      sessionId: 'orca_session_id:99999999-aaaa-4bbb-8ccc-999999999999',
+      mode: 'preflight-throw',
+      error: sessionId => Object.assign(
+        new Error(`Command failed: orca agent show ${sessionId} --json`),
+        {
+          code: 1,
+          stdout: JSON.stringify({
+            ok: false,
+            error: {
+              code: 'agent_unknown',
+              message: `No agent ${sessionId} on this Orca instance`,
+            },
+          }),
+          stderr: '',
+        },
+      ),
+      expect: { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '会话不在或已关闭，请重新选择 Agent' },
+      checkNotify: true,
     },
-  });
-
-  const preflight = await hostAdapter.inspectSession({ sessionId, environment: 'local' });
-  assert.equal(preflight.ok, false);
-  assert.equal(preflight.definiteNotSent, true);
-  assert.equal(preflight.unconfirmed, false);
-  assert.equal(preflight.reason, 'offline');
-  assert.equal(preflight.message, '会话不在或已关闭，请重新选择 Agent');
-  assert.equal(/Command failed/i.test(preflight.message), false);
-
-  const notifyRes = await notifyChanges({
-    projectDir,
-    profileDir,
-    hostAdapter,
-    connectedAgents: [{ agentId, name: 'Missing Agent', sessionId, environment: 'local' }],
-  });
-  assert.equal(notifyRes.ok, false);
-  assert.equal(notifyRes.deliveryState, 'failed_not_sent');
-  assert.equal(notifyRes.reason, 'offline');
-  assert.equal(notifyRes.message, '会话不在或已关闭，请重新选择 Agent');
-  assert.equal(notifyRes.batch?.errorMessage, '会话不在或已关闭，请重新选择 Agent');
-  assert.equal(sendCalled, false);
-});
-
-test('createOrcaHostAdapter 结构化 ok:false JSON（其他 error.code / message）安全提取且不含 Command failed', async () => {
-  const sessionId = 'orca_session_id:88888888-aaaa-4bbb-8ccc-888888888888';
-
-  const nonZeroOtherAdapter = createOrcaHostAdapter({
-    execFileImpl: async () => {
-      throw Object.assign(
+    {
+      name: '非零退出 stderr 结构化 ok:false JSON',
+      sessionId: 'orca_session_id:88888888-aaaa-4bbb-8ccc-888888888888',
+      mode: 'preflight-throw',
+      error: sessionId => Object.assign(
         new Error(`Command failed: orca agent show ${sessionId} --json`),
         {
           code: 1,
           stdout: '',
           stderr: JSON.stringify({
             ok: false,
-            error: {
-              code: 'rate_limited',
-              message: '请求过于频繁，请稍后再试',
-            },
+            error: { code: 'rate_limited', message: '请求过于频繁，请稍后再试' },
           }),
         },
-      );
+      ),
+      expect: { ok: false, definiteNotSent: true, reason: 'rate_limited', message: '请求过于频繁，请稍后再试' },
     },
-  });
-
-  const nonZeroRes = await nonZeroOtherAdapter.inspectSession({ sessionId, environment: 'local' });
-  assert.equal(nonZeroRes.ok, false);
-  assert.equal(nonZeroRes.definiteNotSent, true);
-  assert.equal(nonZeroRes.reason, 'rate_limited');
-  assert.equal(nonZeroRes.message, '请求过于频繁，请稍后再试');
-  assert.equal(/Command failed/i.test(nonZeroRes.message), false);
-
-  const zeroExitOkFalseAdapter = createOrcaHostAdapter({
-    execFileImpl: async () => ({
-      stdout: JSON.stringify({
-        ok: false,
-        error: {
-          code: 'permission_denied',
-          message: '无权访问该 Orca 会话',
-        },
-      }),
-      stderr: '',
-    }),
-  });
-
-  const zeroExitRes = await zeroExitOkFalseAdapter.inspectSession({ sessionId, environment: 'local' });
-  assert.equal(zeroExitRes.ok, false);
-  assert.equal(zeroExitRes.definiteNotSent, true);
-  assert.equal(zeroExitRes.reason, 'permission_denied');
-  assert.equal(zeroExitRes.message, '无权访问该 Orca 会话');
-  assert.equal(/Command failed/i.test(zeroExitRes.message), false);
-});
-
-test('createOrcaHostAdapter 非 JSON 未知错误收敛为中文兜底提示，绝不透传 Command failed 命令行', async () => {
-  const sessionId = 'orca_session_id:77777777-aaaa-4bbb-8ccc-777777777777';
-
-  const preflightErrAdapter = createOrcaHostAdapter({
-    execFileImpl: async () => {
-      throw Object.assign(
+    {
+      name: '零退出 ok:false JSON',
+      sessionId: 'orca_session_id:88888888-aaaa-4bbb-8ccc-888888888888',
+      mode: 'preflight-resolve',
+      response: {
+        stdout: JSON.stringify({
+          ok: false,
+          error: { code: 'permission_denied', message: '无权访问该 Orca 会话' },
+        }),
+        stderr: '',
+      },
+      expect: { ok: false, definiteNotSent: true, reason: 'permission_denied', message: '无权访问该 Orca 会话' },
+    },
+    {
+      name: 'preflight 非 JSON 未知错误',
+      sessionId: 'orca_session_id:77777777-aaaa-4bbb-8ccc-777777777777',
+      mode: 'preflight-throw',
+      error: sessionId => Object.assign(
         new Error(`Command failed: orca agent show ${sessionId} --json --environment local`),
         {
           code: 1,
           stdout: '',
           stderr: `Command failed: orca agent show ${sessionId} --json --environment local`,
         },
-      );
+      ),
+      expect: { ok: false, definiteNotSent: true, reason: 'preflight_failed', message: '宿主会话预检失败，消息尚未发出' },
+      forbidText: 'orca agent show',
     },
-  });
-
-  const preflightRes = await preflightErrAdapter.inspectSession({ sessionId, environment: 'local' });
-  assert.equal(preflightRes.ok, false);
-  assert.equal(preflightRes.definiteNotSent, true);
-  assert.equal(preflightRes.reason, 'preflight_failed');
-  assert.equal(preflightRes.message, '宿主会话预检失败，消息尚未发出');
-  assert.equal(/Command failed/i.test(preflightRes.message), false);
-  assert.equal(preflightRes.message.includes('orca agent show'), false);
-
-  const sendErrAdapter = createOrcaHostAdapter({
-    execFileImpl: async (_bin, args) => {
-      if (args[1] === 'show') {
-        return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ paneId: 'p1' }] } }), stderr: '' };
-      }
-      throw Object.assign(
+    {
+      name: 'send 非 JSON 未知错误',
+      sessionId: 'orca_session_id:77777777-aaaa-4bbb-8ccc-777777777777',
+      mode: 'send-throw',
+      error: sessionId => Object.assign(
         new Error(`Command failed: orca agent send ${sessionId} "hello" --json\nECONNREFUSED 127.0.0.1`),
         { code: 1, stdout: '', stderr: 'ECONNREFUSED 127.0.0.1' },
-      );
+      ),
+      expect: { ok: false, definiteNotSent: false, unconfirmed: true, reason: 'delivery_unconfirmed', message: '发送过程出现异常，暂无法确认是否已送达' },
+      forbidText: 'orca agent send',
     },
-  });
+  ];
 
-  const sendRes = await sendErrAdapter.send({ sessionId, text: 'hello', environment: 'local' });
-  assert.equal(sendRes.ok, false);
-  assert.equal(sendRes.definiteNotSent, false);
-  assert.equal(sendRes.unconfirmed, true);
-  assert.equal(sendRes.reason, 'delivery_unconfirmed');
-  assert.equal(sendRes.message, '发送过程出现异常，暂无法确认是否已送达');
-  assert.equal(/Command failed/i.test(sendRes.message), false);
-  assert.equal(sendRes.message.includes('orca agent send'), false);
+  for (const c of cases) {
+    let sendCalled = false;
+    const hostAdapter = createOrcaHostAdapter({
+      execFileImpl: async (_bin, args) => {
+        if (c.mode === 'preflight-resolve') return c.response;
+        if (c.mode === 'send-throw') {
+          if (args[1] === 'show') {
+            return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ paneId: 'p1' }] } }), stderr: '' };
+          }
+          throw c.error(c.sessionId);
+        }
+        if (args[1] === 'show') throw c.error(c.sessionId);
+        sendCalled = true;
+        throw new Error('unexpected send');
+      },
+    });
+
+    const res = c.mode === 'send-throw'
+      ? await hostAdapter.send({ sessionId: c.sessionId, text: 'hello', environment: 'local' })
+      : await hostAdapter.inspectSession({ sessionId: c.sessionId, environment: 'local' });
+    assert.equal(res.ok, c.expect.ok, c.name);
+    assert.equal(res.definiteNotSent, c.expect.definiteNotSent, c.name);
+    if ('unconfirmed' in c.expect) assert.equal(res.unconfirmed, c.expect.unconfirmed, c.name);
+    assert.equal(res.reason, c.expect.reason, c.name);
+    assert.equal(res.message, c.expect.message, c.name);
+    assert.equal(/Command failed/i.test(res.message), false, c.name);
+    if (c.forbidText) assert.equal(res.message.includes(c.forbidText), false, c.name);
+
+    if (c.checkNotify) {
+      const agentId = expectedOrcaAgentId(c.sessionId);
+      const notifyRes = await notifyChanges({
+        projectDir,
+        profileDir,
+        hostAdapter,
+        connectedAgents: [{ agentId, name: 'Missing Agent', sessionId: c.sessionId, environment: 'local' }],
+      });
+      assert.equal(notifyRes.ok, false, c.name);
+      assert.equal(notifyRes.deliveryState, 'failed_not_sent', c.name);
+      assert.equal(notifyRes.reason, 'offline', c.name);
+      assert.equal(notifyRes.message, c.expect.message, c.name);
+      assert.equal(notifyRes.batch?.errorMessage, c.expect.message, c.name);
+      assert.equal(sendCalled, false, c.name);
+    }
+  }
 });
 
 test('createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式，且光效在投递受理后即生效', async t => {

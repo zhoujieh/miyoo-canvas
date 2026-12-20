@@ -7,8 +7,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { SECTION_PADDING, SECTION_TOP_INSET, STANDARD_COL_GAP, STANDARD_ROW_GAP, BOARD_HEADING_HEIGHT } from '@miyoo/schema/layout';
 import { createCanvasTools } from '../src/server.mjs';
 import { boardTools } from '../src/tools/boards.mjs';
-
-const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+import { readJson } from './helpers/test-utils.mjs';
 
 async function setupWorkspace(t, prefix = 'miyoo-semantic-place-') {
   const tmp = await mkdtemp(path.join(tmpdir(), prefix));

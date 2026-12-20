@@ -191,7 +191,7 @@ test('computeLayoutAvoidance + mergeSectionAutoExpand 在画板变大时同步�
   assert.ok(expanded.after['sec-a'].w >= expanded.after.b2.x + 390 + SECTION_PADDING);
 });
 
-test('planAutoArrange 支持按 Section、选中范围与总览整理，且保持幂等', () => {
+test('planAutoArrange 支持按 Section 与选中范围整理，且保持幂等', () => {
   const canvas = {
     groups: [{ id: 'sec-a', title: '登录流', kind: 'section' }],
     pages: [],

@@ -44,21 +44,34 @@ export async function buildAndStop(options) {
   }
 }
 
+const bundledModuleCache = new Map();
+
 /**
  * Bundle a canvas JSX/ESM entry for Node tests and import it as an ESM data URL.
+ * Caches by (entry, shimReactDom, jsx) so repeated calls in a test file reuse one build.
  */
-export async function loadBundledModule(entry, { shimReactDom = false, jsx } = {}) {
-  const result = await buildAndStop({
-    absWorkingDir: canvasRoot,
-    entryPoints: [entry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    ...(jsx ? { jsx } : {}),
-    plugins: [createNodeBundlePlugin({ shimReactDom })],
-    loader: { '.jsx': 'jsx', '.css': 'empty' },
+export function loadBundledModule(entry, { shimReactDom = false, jsx } = {}) {
+  const key = `${entry}\0${shimReactDom ? 1 : 0}\0${jsx ?? ''}`;
+  const cached = bundledModuleCache.get(key);
+  if (cached) return cached;
+  const promise = (async () => {
+    const result = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: [entry],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      ...(jsx ? { jsx } : {}),
+      plugins: [createNodeBundlePlugin({ shimReactDom })],
+      loader: { '.jsx': 'jsx', '.css': 'empty' },
+    });
+    const code = result.outputFiles[0].text;
+    return import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
+  })().catch(error => {
+    bundledModuleCache.delete(key);
+    throw error;
   });
-  const code = result.outputFiles[0].text;
-  return import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
+  bundledModuleCache.set(key, promise);
+  return promise;
 }

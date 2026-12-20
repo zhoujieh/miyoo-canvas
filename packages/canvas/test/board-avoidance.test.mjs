@@ -307,8 +307,10 @@ test('二轮 ✅4：mergeSectionAutoExpand 在组内画板变大撑开分组后�
     beforeNodes: {},
   });
 
-  // sec-a 应外扩到 w = 100 + 1440 + 100 = 1640
+  // sec-a 应外扩到 w = 100 + 1440 + 100 = 1640, h = 144 + 900 + 100 = 1144
   assert.equal(expanded.after['sec-a'].w, 1640);
+  assert.equal(expanded.after['sec-a'].h, 1144);
+  assert.deepEqual(expanded.before['sec-a'], { x: 0, y: 0, w: 590, h: 1088 });
   // sec-b 应整体右推到 1640 + 48 = 1688（子页与子板相对 sec-b 同步平移，无需改写子坐标）
   assert.equal(expanded.after['sec-b'].x, 1688);
   assert.equal(expanded.after['sec-b'].w, 590);

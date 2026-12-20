@@ -18,6 +18,7 @@ import {
   PUBLIC_COMMENTER_CAPABILITIES,
   PUBLIC_VIEWER_CAPABILITIES,
 } from '../src/public-review-guard.mjs';
+import { BLOCKED_PUBLIC_PROJECT_ROUTES } from './helpers/public-review-blocked-routes.mjs';
 import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
 import { createFrameContexts } from '../src/frame-context.mjs';
 
@@ -387,29 +388,8 @@ test('public-review-guard Default-Deny 白名单与能力门控契约严格一�
   assert.equal(checkPublicProjectRoute('GET', '/api/sync/annotations').auth, 'sync');
   assert.equal(checkPublicProjectRoute('PUT', '/api/sync/annotations').auth, 'sync');
 
-  for (const [method, subpath] of [
-    ['GET', '/api/previews'],
-    ['POST', '/api/previews'],
-    ['POST', '/api/open-external'],
-    ['GET', '/api/agents'],
-    ['POST', '/api/agents/launch'],
-    ['POST', '/api/presence'],
-    ['GET', '/api/changes'],
-    ['POST', '/api/changes'],
-    ['GET', '/api/identities'],
-    ['POST', '/api/identities'],
-    ['GET', '/api/mocks'],
-    ['POST', '/api/mocks'],
-    ['POST', '/api/boards/home/connect-proxy'],
-    ['POST', '/api/assets'],
-    ['POST', '/api/assets/cleanup'],
-    ['POST', '/api/layout/restore'],
-    ['PATCH', '/api/canvas'],
-    ['PATCH', '/api/layout'],
-    ['GET', '/api/board-snapshot'],
-    ['GET', '/api/status'],
-  ]) {
-    const res = checkPublicProjectRoute(method, subpath);
+  for (const [method, subpath] of BLOCKED_PUBLIC_PROJECT_ROUTES) {
+    const res = checkPublicProjectRoute(method, subpath.split('?')[0]);
     assert.equal(res.allowed, false, `高危接口应被拒绝: ${method} ${subpath}`);
     assert.ok(res.status === 403 || res.status === 404);
   }

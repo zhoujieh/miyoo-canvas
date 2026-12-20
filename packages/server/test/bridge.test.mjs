@@ -837,15 +837,14 @@ test('普通网页与 host:browser 的历史状态原样透传，不写入内部
       }
     }
   }
-});
 
-test('普通网页初始 history.state 为对象时同样原样保留', async () => {
+  // 初始 history.state 为对象时同样原样保留
   const initial = { restored: true, items: [1, 2, 3] };
-  const b = layerHistoryBridge({ initialState: initial });
-  assert.strictEqual(b.history.state, initial);
-  await b.bind({ stackEnabled: false });
-  assert.strictEqual(b.history.state, initial);
-  assert.equal(b.received.length, 0);
+  const objBridge = layerHistoryBridge({ initialState: initial });
+  assert.strictEqual(objBridge.history.state, initial);
+  await objBridge.bind({ stackEnabled: false });
+  assert.strictEqual(objBridge.history.state, initial);
+  assert.equal(objBridge.received.length, 0);
 });
 
 test('服务端声明页面栈时首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {

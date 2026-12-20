@@ -28,6 +28,7 @@ import {
 import { RUNTIME_VERSION } from '../../../packages/server/src/version.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { resolvePreviewConfig } from '../../../scripts/preview.mjs';
+import { getFreePort } from './helpers/test-utils.mjs';
 import {
   createServerController,
   ensureRuntimeDropped,
@@ -38,18 +39,6 @@ import {
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const previewScript = fileURLToPath(new URL('../../../scripts/preview.mjs', import.meta.url));
 const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(err => (err ? reject(err) : resolve(port)));
-    });
-  });
-}
 
 async function waitForStatus(origin, predicate = s => Boolean(s?.ok), timeoutMs = 8000) {
   const deadline = performance.now() + timeoutMs;

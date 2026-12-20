@@ -58,12 +58,3 @@ test('formatShotFilename 生成规范截图文件名', () => {
     'S1-light-1024x720.png',
   );
 });
-
-test('历史一次性阶段截图脚本已归并清理，不再保留 p20/p21b 独立脚本与阶段开关', () => {
-  assert.equal(existsSync(path.join(auditDir, 'p20-screens.mjs')), false);
-  assert.equal(existsSync(path.join(auditDir, 'p21b-screens.mjs')), false);
-  const source = readFileSync(path.join(auditDir, 'design-screens.mjs'), 'utf8');
-  for (const legacyFlag of ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p13', '--p17', '--p18', '--p19']) {
-    assert.equal(source.includes(legacyFlag), false, `不应保留历史阶段开关 ${legacyFlag}`);
-  }
-});

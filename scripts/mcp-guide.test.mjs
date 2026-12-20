@@ -20,4 +20,30 @@ test('源码和打包服务的 tools/list 与 miyoo_guide 同源，拒绝过期�
   assert.throws(() => renderGuide(text.replace('<!-- devices -->', ''), tools), /devices/);
   tools.find(t => t.name === 'miyoo_upsert_board').inputSchema.properties.title.maxLength = 111;
   assert.match(renderGuide(text, tools), /`title` ≤ 111/);
+
+  for (const pattern of [
+    /分组.*页面.*场景/,
+    /已有页面/,
+    /占位板/,
+    /building/,
+    /ready/,
+    /禁止一次铺满/,
+    /phone-small/,
+    /tablet/,
+    /desktop-wide/,
+    /不要.*手机/,
+    /160/,
+    /120/,
+    /after/,
+    /所属容器（Section）的实际宽度/,
+    /连线来源画板右侧/,
+    /miyoo_get_state/,
+    /miyoo_status/,
+    /anchor/,
+    /data-\*/,
+    /selector/,
+    /side/,
+  ]) {
+    assert.match(text, pattern);
+  }
 });
