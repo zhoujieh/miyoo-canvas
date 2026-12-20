@@ -100,7 +100,7 @@ motion:
 | `@xyflow/react` | `flow/flow-adapter.jsx`、`flow/link-anchors.jsx` | 画布视口与连线引擎适配层 |
 | `@dnd-kit/*` | `workspace/scene-nav.jsx` | 左侧场景树拖拽排序 |
 | `perfect-cursors` | `agents/agent-cursors.jsx` | 协作 Agent 光标平滑插值 |
-| `motion/*` | `agents/agent-cursors.jsx`、`agents/agent-picker-popover.jsx`、`agents/agent-status-pill.jsx`、`agents/effort-elastic-slider.jsx`、`canvas/canvas-toolbar.jsx`、`review/review-tools.jsx` | 既有特色物理微交互与 Dock 放大（新动效须收进 `ui/motion/`） |
+| `motion/*` | `agents/agent-cursors.jsx`、`agents/effort-elastic-slider.jsx`、`canvas/canvas-toolbar.jsx` | 既有特色物理微交互与 Dock 放大（新动效须收进 `ui/motion/`） |
 | `@paper-design/shaders-react` | `agents/agent-aurora-glow.jsx` | 画板 AI 工作态流动光晕 |
 | 内联 `style` 外观属性 | `board/device-frame.jsx` | 加载骨架条使用 `borderRadius: 'var(--spacing-1)'` |
 

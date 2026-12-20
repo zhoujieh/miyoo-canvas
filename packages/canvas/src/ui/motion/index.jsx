@@ -63,6 +63,17 @@ export function getPanelMotionProps(open, { reduced = false, preset = MOTION_PRE
   };
 }
 
+/**
+ * 受 ui/motion 统一托管入退场的桌面面板容器（首帧 opacity: 1，不抢定位 translate 与拖拽改宽）。
+ */
+export function MotionPanel({ panelRef, visible, preset = MOTION_PRESETS.panelRight, pace = 'base', children, ...props }) {
+  const reduced = Boolean(useReducedMotion());
+  const panelMotion = getPanelMotionProps(visible, { reduced, preset, pace });
+  return <motion.div ref={panelRef} data-motion-managed="" inert={!visible} {...panelMotion} {...props}>
+    {children}
+  </motion.div>;
+}
+
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const token = (element, name) => getComputedStyle(element).getPropertyValue('--' + name).trim();
 const milliseconds = (element, name) => {

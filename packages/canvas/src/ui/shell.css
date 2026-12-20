@@ -1084,7 +1084,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer {
+dialog.ui-drawer.global-settings-drawer {
   inset-block-start: var(--spacing-sm);
   inset-block-end: var(--spacing-sm);
   inset-inline-end: var(--spacing-sm);

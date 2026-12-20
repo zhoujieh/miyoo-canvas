@@ -26,11 +26,8 @@ async function modulePaths(source, relative) {
 }
 const motionAllowlist = new Set([
   'agents/agent-cursors.jsx',
-  'agents/agent-picker-popover.jsx',
-  'agents/agent-status-pill.jsx',
   'agents/effort-elastic-slider.jsx',
   'canvas/canvas-toolbar.jsx',
-  'review/review-tools.jsx',
 ]);
 const inlineStyleAllowlist = new Map([
   ['board/device-frame.jsx', new Set(['borderRadius'])],
