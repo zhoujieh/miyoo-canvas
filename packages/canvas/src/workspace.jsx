@@ -521,6 +521,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const sceneActions = useSceneActions({
     data,
+    model,
     history,
     current,
     entries: sceneNav.entries,
@@ -528,7 +529,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -540,7 +541,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
   const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={capabilities.canCollaborateAgent ? handleDirectDispatchElement : undefined} onDirectLaunch={capabilities.canCollaborateAgent ? (args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })) : undefined} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
-  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} />;
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : undefined} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>

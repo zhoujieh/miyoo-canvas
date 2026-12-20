@@ -116,6 +116,42 @@ export function nextSceneTitle(groups = []) {
 }
 
 /**
+ * 生成左侧「新建分组」默认标题：优先使用「新分组」，重名时依次递增「新分组 2」「新分组 3」…
+ */
+export function nextCategoryTitle(navigation = []) {
+  const used = new Set(
+    (Array.isArray(navigation) ? navigation : [])
+      .map(group => String(group?.title ?? '').trim())
+      .filter(Boolean),
+  );
+  used.add('场景');
+  if (!used.has('新分组')) return '新分组';
+  let index = 2;
+  while (used.has(`新分组 ${index}`)) index += 1;
+  return `新分组 ${index}`;
+}
+
+/**
+ * 根据当前激活场景计算新建场景的目标 category 与插入 groups[] 的末尾索引。
+ */
+export function resolveNewScenePlacement(navigation = [], allGroups = [], activeSceneId = null) {
+  const navList = Array.isArray(navigation) ? navigation : [];
+  const groups = Array.isArray(allGroups) ? allGroups : [];
+  const activeBucket = navList.find(bucket => (bucket?.items ?? []).some(item => item?.id === activeSceneId))
+    ?? navList[0]
+    ?? null;
+  if (!activeBucket) return { category: null, index: groups.length };
+  const isExplicitCategory = Boolean(activeBucket.id && activeBucket.id.startsWith('category:') && activeBucket.title);
+  const category = isExplicitCategory ? activeBucket.title : null;
+  const memberIds = new Set((activeBucket.items ?? []).map(item => item?.id).filter(Boolean));
+  let lastIdx = -1;
+  for (let i = 0; i < groups.length; i++) {
+    if (memberIds.has(groups[i]?.id)) lastIdx = i;
+  }
+  return { category, index: lastIdx >= 0 ? lastIdx + 1 : groups.length };
+}
+
+/**
  * 按左侧菜单当前顺序计算删除场景后的就近切换目标：
  * 优先紧挨着的下一个场景；若删除的是最后一个则切到紧挨着的上一个；无剩余场景时返回 null。
  */

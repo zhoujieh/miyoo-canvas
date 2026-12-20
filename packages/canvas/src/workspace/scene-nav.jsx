@@ -11,9 +11,11 @@ import { SceneIconPicker } from './scene-icon-picker';
 import { moveScene } from './scene-order.mjs';
 import { resolveInlineRename, resolveVisibleNavGroups } from './scene-navigation-model.mjs';
 import {
+  BM_DEFAULT_ROW_HEIGHT,
   BM_MARK,
   computeBranchMetrics,
   moveCategoryBlock,
+  planCrossCategoryMove,
   resolveBranchedNavGroups,
   resolveCategoryRenamePlan,
 } from './branched-menu-geometry.mjs';
@@ -26,39 +28,29 @@ export function toggleCollapsedGroupId(collapsed, groupId) {
 
 function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFinish }) {
   return (
-    <input
-      ref={inputRef}
-      type="text"
-      className="bm-inline-input scene-nav-inline-input"
-      data-testid={testId}
-      aria-label={ariaLabel}
-      value={value}
+    <input ref={inputRef} type="text" className="bm-inline-input scene-nav-inline-input"
+      data-testid={testId} aria-label={ariaLabel} value={value}
       onChange={event => onChange(event.target.value)}
-      onPointerDown={event => event.stopPropagation()}
-      onClick={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          event.stopPropagation();
-          onFinish(false);
-        } else if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          onFinish(true);
-        }
+        if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); onFinish(false); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onFinish(true); }
       }}
-      onBlur={() => onFinish(false)}
-    />
+      onBlur={() => onFinish(false)} />
   );
 }
 
 export function SceneEntry({
-  scene, selected, editing, onStartEdit, onEndEdit, onSwitch,
+  scene, groupId, selected, editing, onStartEdit, onEndEdit, onSwitch,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown,
 }) {
   const canManage = Boolean(scene.id && !scene.id.startsWith(':'));
-  const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({ id: scene.id, disabled: !canSort || editing });
+  const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({
+    id: scene.id,
+    disabled: !canSort || editing,
+    data: { kind: 'scene', groupId },
+  });
   const label = scene.title;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
   const [pendingTitle, setPendingTitle] = useState(null);
@@ -89,7 +81,6 @@ export function SceneEntry({
   }, [displayLabel, editing, measureOverflow]);
 
   useEffect(() => { if (pendingTitle && pendingTitle.base !== label) setPendingTitle(null); }, [label, pendingTitle]);
-
   useEffect(() => {
     if (!editing) return;
     setDraft(displayLabel);
@@ -125,7 +116,6 @@ export function SceneEntry({
   const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
   const iconNode = <Glyph name={glyphName} size={15} />;
   const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
-
   const labelContent = editing ? (
     <InlineTitleInput inputRef={inputRef} value={draft} ariaLabel="重命名场景" testId={`scene-rename-input-${scene.id}`} onChange={setDraft} onFinish={finish} />
   ) : (
@@ -137,7 +127,6 @@ export function SceneEntry({
       <span ref={labelRef} className="bm-item-label ui-list-text">{displayLabel}</span>
     </button>
   );
-
   const wrappedLabel = !editing && isTruncated
     ? <Tooltip content={displayLabel} placement="after" alignment="center" focusTrigger="never" hasHoverIndication={false}>{labelContent}</Tooltip>
     : labelContent;
@@ -168,22 +157,19 @@ export function SceneEntry({
 
 function SceneBranchSection({
   groupId, title, items, current, editingId, onStartEdit, onEndEdit, onSwitch,
-  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorder,
+  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorderScene,
   canSortCategories, editingCategory, onStartCategoryEdit, onEndCategoryEdit,
-  onRenameCategory, onDeleteCategory, onCategoryKeyDown, expanded, onToggle, headRef,
+  onRenameCategory, onDeleteCategory, onCategoryKeyDown, expanded, onToggle, headRef, rowHeight,
 }) {
-  const { isDragging: isCatDragging, setNodeRef: setCatNodeRef, listeners: catListeners, transform: catTransform, transition: catTransition } = useSortable({
+  const { isDragging: isCatDragging, isOver, setNodeRef: setCatNodeRef, listeners: catListeners, transform: catTransform, transition: catTransition } = useSortable({
     id: groupId,
     disabled: !canSortCategories || editingCategory,
+    data: { kind: 'category', groupId },
   });
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
-  );
-  const canSort = Boolean(canReorder && items.length > 1);
+  const canSortSameGroup = Boolean(canReorderScene && items.length > 1);
   const key = useId();
   const hasActive = items.some(item => item.id === current?.id);
-  const metrics = useMemo(() => computeBranchMetrics({ count: items.length }), [items.length]);
+  const metrics = useMemo(() => computeBranchMetrics({ count: items.length, rowHeight }), [items.length, rowHeight]);
   const [catPending, setCatPending] = useState(null);
   const displayTitle = catPending && catPending.base === title ? catPending.value : title;
   const [catDraft, setCatDraft] = useState(displayTitle);
@@ -221,14 +207,6 @@ function SceneBranchSection({
           .catch(rollback);
       } catch { rollback(); }
     }
-  }
-
-  function onDragEnd({ active, over }) {
-    if (!over || over.id === active.id) return;
-    const sourceIndex = items.findIndex(item => item.id === active.id);
-    const targetIndex = items.findIndex(item => item.id === over.id);
-    const next = moveScene(items, active.id, over.id, sourceIndex < targetIndex ? 'after' : 'before');
-    if (next !== items) onReorder?.(next.map(item => item.id));
   }
 
   function onReorderKey(event, index) {
@@ -270,6 +248,7 @@ function SceneBranchSection({
     <section ref={setCatNodeRef} className="bm-section scene-nav-group" aria-label={displayTitle}
       data-open={expanded ? 'true' : undefined} data-has-active={hasActive ? 'true' : undefined}
       data-category-id={groupId} data-category-dragging={isCatDragging || undefined}
+      data-category-drop={isOver || undefined}
       data-category-reorderable={(canSortCategories && !editingCategory) || undefined}
       style={sortablePosition(catTransform, catTransition)}>
       {catMenuItems.length > 0
@@ -279,16 +258,14 @@ function SceneBranchSection({
         <div className="bm-fold-inner">
           <div className="bm-body" style={{ height: metrics.bodyH }}>
             <BranchedTreeSvg metrics={metrics} items={items} activeId={current?.id} />
-            <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
-              <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
-                {items.map((scene, index) => (
-                  <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id} editing={editingId === scene.id}
-                    onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch}
-                    onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
-                    canSort={canSort} onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />
-                ))}
-              </SortableContext>
-            </DndContext>
+            <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
+              {items.map((scene, index) => (
+                <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
+                  onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch}
+                  onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+                  canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, index) : undefined} />
+              ))}
+            </SortableContext>
           </div>
         </div>
       </div>
@@ -298,24 +275,35 @@ function SceneBranchSection({
 
 export function Scenes({
   scope, groups, current, onSwitch, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
-  onReorderGroups, onRenameCategory, onDeleteCategory, editingId: controlledEditingId, onEditingIdChange,
+  onReorderGroups, onRenameCategory, onDeleteCategory, onMoveSceneToCategory,
+  editingId: controlledEditingId, onEditingIdChange,
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
   const [localEditingId, setLocalEditingId] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [rowHeight, setRowHeight] = useState(BM_DEFAULT_ROW_HEIGHT);
   const editingId = controlledEditingId !== undefined ? controlledEditingId : localEditingId;
   const setEditingId = onEditingIdChange ?? setLocalEditingId;
   const navRef = useRef(null);
   const markerRef = useRef(null);
   const headRefs = useRef(new Map());
-  const catSensors = useSensors(
+  const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
   );
   const branchedGroups = useMemo(() => resolveBranchedNavGroups(resolveVisibleNavGroups(groups)), [groups]);
   const canSortCategories = Boolean(onReorderGroups && branchedGroups.length > 1);
+  const canDragScenes = Boolean(onReorderGroups || onMoveSceneToCategory);
   const activeSection = branchedGroups.find(group => group.items.some(item => item.id === current?.id)) ?? null;
   const markerShown = Boolean(activeSection && !collapsed.includes(activeSection.id));
+
+  const measureRowHeight = useCallback(() => {
+    const sample = navRef.current?.querySelector('.bm-item-row');
+    const measured = sample?.offsetHeight;
+    if (Number.isFinite(measured) && measured > 0) {
+      setRowHeight(prev => (Math.abs(prev - measured) < 0.5 ? prev : measured));
+    }
+  }, []);
 
   const placeMarker = useCallback((animate) => {
     const marker = markerRef.current;
@@ -328,22 +316,48 @@ export function Scenes({
     marker.setAttribute('data-on', 'true');
   }, [activeSection, markerShown]);
 
-  useLayoutEffect(() => { placeMarker(true); }, [placeMarker, branchedGroups, collapsed]);
+  useLayoutEffect(() => {
+    measureRowHeight();
+    placeMarker(true);
+  }, [measureRowHeight, placeMarker, branchedGroups, collapsed, rowHeight]);
   useEffect(() => {
     const nav = navRef.current;
     if (!nav || typeof ResizeObserver !== 'function') return;
     let first = true;
-    const observer = new ResizeObserver(() => { if (first) { first = false; return; } placeMarker(false); });
+    const observer = new ResizeObserver(() => {
+      measureRowHeight();
+      if (first) { first = false; return; }
+      placeMarker(false);
+    });
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [placeMarker]);
+  }, [measureRowHeight, placeMarker]);
 
-  function onCategoryDragEnd({ active, over }) {
+  function onDragEnd({ active, over }) {
     if (!over || over.id === active.id) return;
-    const sIdx = branchedGroups.findIndex(g => g.id === active.id);
-    const tIdx = branchedGroups.findIndex(g => g.id === over.id);
-    const nextIds = moveCategoryBlock(branchedGroups, active.id, over.id, sIdx < tIdx ? 'after' : 'before');
-    if (nextIds) void onReorderGroups?.(nextIds);
+    const activeData = active.data?.current;
+    const overData = over.data?.current;
+    if (activeData?.kind === 'category' && overData?.kind === 'category') {
+      const sIdx = branchedGroups.findIndex(g => g.id === active.id);
+      const tIdx = branchedGroups.findIndex(g => g.id === over.id);
+      const nextIds = moveCategoryBlock(branchedGroups, active.id, over.id, sIdx < tIdx ? 'after' : 'before');
+      if (nextIds) void onReorderGroups?.(nextIds);
+      return;
+    }
+    if (activeData?.kind !== 'scene') return;
+    if (overData?.kind === 'scene' && activeData.groupId === overData.groupId) {
+      const group = branchedGroups.find(g => g.id === activeData.groupId);
+      if (!group) return;
+      const sIdx = group.items.findIndex(item => item.id === active.id);
+      const tIdx = group.items.findIndex(item => item.id === over.id);
+      const next = moveScene(group.items, active.id, over.id, sIdx < tIdx ? 'after' : 'before');
+      if (next !== group.items) void onReorderGroups?.(next.map(item => item.id));
+      return;
+    }
+    if (!onMoveSceneToCategory) return;
+    const overKind = overData?.kind === 'category' ? 'category' : 'scene';
+    const plan = planCrossCategoryMove(branchedGroups, active.id, over.id, overKind, 'after');
+    if (plan) void onMoveSceneToCategory(plan);
   }
 
   function onCategoryKeyDown(event, index) {
@@ -364,7 +378,7 @@ export function Scenes({
   return (
     <nav ref={navRef} className="bm-nav scene-nav" aria-label="场景列表">
       <span ref={markerRef} className="bm-marker" aria-hidden="true" />
-      <DndContext sensors={catSensors} collisionDetection={pointerWithin} onDragEnd={onCategoryDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
         <SortableContext items={branchedGroups.map(g => g.id)} strategy={verticalListSortingStrategy}>
           {branchedGroups.map((group, index) => (
             <SceneBranchSection key={group.id} groupId={group.id} title={group.title} items={group.items}
@@ -372,11 +386,13 @@ export function Scenes({
               onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
               current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
               onSwitch={onSwitch} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
-              canReorder={Boolean(onReorderGroups)} onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
+              canReorderScene={canDragScenes && (group.items.length > 1 || branchedGroups.length > 1)}
+              onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
               canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
               onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
               onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
               onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
+              rowHeight={rowHeight}
               headRef={node => { if (node) headRefs.current.set(group.id, node); else headRefs.current.delete(group.id); }} />
           ))}
         </SortableContext>

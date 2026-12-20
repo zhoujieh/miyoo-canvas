@@ -5,11 +5,13 @@ import { createSceneModel, overviewId } from './scene-model.mjs';
 import { sceneFromAddress } from './workspace-header';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
+  nextCategoryTitle,
   nextSceneTitle,
   resolveAgentScene,
   resolveFirstBoardId,
   resolveInitialSceneId,
   resolveNeighborSceneAfterDelete,
+  resolveNewScenePlacement,
 } from './scene-navigation-model.mjs';
 
 /**
@@ -99,7 +101,7 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
 /**
  * 左侧场景菜单的新建、重命名与删除动作，含默认激活改名与删后平滑切回首场景。
  */
-export function useSceneActions({ data, history, current, entries, chooseScene, selectedList, onClearSelection }) {
+export function useSceneActions({ data, model, history, current, entries, chooseScene, selectedList, onClearSelection }) {
   const [editingSceneId, setEditingSceneId] = useState(null);
 
   const renameScene = async (id, title) => {
@@ -139,8 +141,33 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     ].filter(Boolean));
     const id = createSectionId(taken, 'scene');
     const title = nextSceneTitle(data.canvas.groups ?? []);
+    const { category, index } = resolveNewScenePlacement(model?.navigation ?? [], data.canvas.groups ?? [], current?.id);
     const res = await history.addGroup(
-      { id, title, kind: 'free', nav: true },
+      { id, title, kind: 'free', nav: true, ...(category ? { category } : {}) },
+      { x: 0, y: 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT },
+      [],
+      { index },
+    );
+    if (!res?.ok) {
+      if (res) history.report(res);
+      return;
+    }
+    chooseScene({ id, title });
+    setEditingSceneId(id);
+  };
+
+  const createCategory = async () => {
+    if (history.pending || !data.canvas) return;
+    const taken = new Set([
+      ...(data.canvas.groups ?? []).map(item => item?.id),
+      ...(data.canvas.pages ?? []).map(item => item?.id),
+      ...(data.canvas.scenes ?? []).map(item => item?.id),
+    ].filter(Boolean));
+    const id = createSectionId(taken, 'scene');
+    const category = nextCategoryTitle(model?.navigation ?? []);
+    const title = nextSceneTitle(data.canvas.groups ?? []);
+    const res = await history.addGroup(
+      { id, title, kind: 'free', nav: true, category },
       { x: 0, y: 0, w: SECTION_DEFAULT_WIDTH, h: SECTION_DEFAULT_HEIGHT },
       [],
     );
@@ -150,6 +177,12 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     }
     chooseScene({ id, title });
     setEditingSceneId(id);
+  };
+
+  const moveSceneToCategory = async ({ id, category, ids }) => {
+    const res = await history.moveSceneToCategory(id, category, ids);
+    if (res && !res.ok) history.report(res);
+    return res;
   };
 
   const reorderScenes = async ids => {
@@ -193,9 +226,11 @@ export function useSceneActions({ data, history, current, entries, chooseScene, 
     updateSceneIcon,
     deleteScene,
     createScene,
+    createCategory,
     reorderScenes,
     renameCategory,
     deleteCategory,
+    moveSceneToCategory,
   };
 }
 

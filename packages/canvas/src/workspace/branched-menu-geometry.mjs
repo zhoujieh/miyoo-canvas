@@ -76,3 +76,47 @@ export function resolveCategoryRenamePlan(groupItems = [], draft, originalTitle 
     .map(item => ({ id: item.id, category: trimmed }));
   return { commit: items.length > 0, value: trimmed, items };
 }
+
+/**
+ * 解析目标一级分组对应的持久化 category 值：虚拟未分类/平铺组映射为 null，显式命名组返回组标题。
+ */
+export function categoryValueOfGroup(group) {
+  if (!group?.id || group.id === 'flat' || group.id === 'uncategorized') return null;
+  if (group.id.startsWith('category:') && group.title) return group.title;
+  return group.title || null;
+}
+
+/**
+ * 计算二级场景跨分组拖拽的目标 category 与新顶层导航场景顺序（不改变其他组内场景顺序）。
+ * overKind 为 'category' 时追加到目标分组末尾；为 'scene' 时按 edge 插入指定场景前/后。
+ */
+export function planCrossCategoryMove(branchedGroups = [], activeSceneId, overId, overKind, edge = 'after') {
+  if (!Array.isArray(branchedGroups) || !activeSceneId || !overId || activeSceneId === overId) return null;
+  const sourceGroup = branchedGroups.find(g => (g.items ?? []).some(item => item.id === activeSceneId));
+  if (!sourceGroup) return null;
+  const targetGroup = overKind === 'category'
+    ? branchedGroups.find(g => g.id === overId)
+    : branchedGroups.find(g => (g.items ?? []).some(item => item.id === overId));
+  if (!targetGroup || sourceGroup.id === targetGroup.id) return null;
+
+  const movedItem = sourceGroup.items.find(item => item.id === activeSceneId);
+  if (!movedItem) return null;
+  const category = categoryValueOfGroup(targetGroup);
+  const ids = [];
+  for (const group of branchedGroups) {
+    const rest = (group.items ?? []).map(item => item.id).filter(id => id && id !== activeSceneId);
+    if (group.id === targetGroup.id) {
+      if (overKind === 'category') {
+        ids.push(...rest, activeSceneId);
+      } else {
+        const at = rest.indexOf(overId);
+        const insertAt = at < 0 ? rest.length : (edge === 'before' ? at : at + 1);
+        rest.splice(insertAt, 0, activeSceneId);
+        ids.push(...rest);
+      }
+    } else {
+      ids.push(...rest);
+    }
+  }
+  return { id: activeSceneId, category, ids };
+}

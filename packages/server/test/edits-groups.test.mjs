@@ -452,3 +452,45 @@ test('[持久化] updateGroupsCategory / deleteGroups / restoreGroups：原子�
   assert.deepEqual(canvas.scenes.map(s => s.id), ['b-a', 'b-b']);
   assert.deepEqual(canvas.elements.map(e => e.id), ['el-a', 'el-c']);
 });
+
+test('[持久化] moveSceneToCategory 与 P2 收口：跨分组原子移动及转 Section 清除遗留 category（#160）', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'scene-a', title: '场景 A', kind: 'free', nav: true, category: '前台' },
+      { id: 'scene-b', title: '场景 B', kind: 'free', nav: true, category: '后台' },
+      { id: 'scene-c', title: '场景 C', kind: 'free', nav: true },
+    ],
+    scenes: [],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  // 跨分组移动 scene-a 到「后台」末尾
+  let res = await patch({ op: 'moveSceneToCategory', id: 'scene-a', category: '后台', ids: ['scene-b', 'scene-a', 'scene-c'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  let canvas = await srv.readCanvas();
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b', 'scene-a', 'scene-c']);
+  assert.equal(canvas.groups.find(g => g.id === 'scene-a').category, '后台');
+
+  // 移入未分类默认组清空 category
+  res = await patch({ op: 'moveSceneToCategory', id: 'scene-a', category: null, ids: ['scene-b', 'scene-c', 'scene-a'] });
+  assert.equal(res.status, 200);
+  etag = res.body.etag;
+  canvas = await srv.readCanvas();
+  assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-a'), 'category'), false);
+  assert.deepEqual(canvas.groups.map(g => g.id), ['scene-b', 'scene-c', 'scene-a']);
+
+  // P2：将带 category 的场景转为 section 时主动清除遗留 category
+  res = await patch({ op: 'updateGroup', id: 'scene-b', changes: { kind: 'section', nav: false } });
+  assert.equal(res.status, 200);
+  canvas = await srv.readCanvas();
+  assert.equal(canvas.groups.find(g => g.id === 'scene-b').kind, 'section');
+  assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-b'), 'category'), false);
+});

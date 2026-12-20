@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanelHeader, PanelShell, Pill, ToolButton, ToolCapsule } from '../ui';
-import { LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
+import { DropdownMenu, LayoutPanel, ResizeHandle, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { useSelectionMarker } from '../ui/motion';
 import { overviewId } from './scene-model.mjs';
@@ -63,12 +63,22 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ onToggle, narrow, onCreateScene }) {
+export function ScenePanelHeader({ onToggle, narrow, onCreateScene, onCreateCategory }) {
+  const createItems = [
+    ...(onCreateScene ? [{ id: 'create-scene', label: '新建场景', icon: <Glyph name="Plus" />, onClick: onCreateScene }] : []),
+    ...(onCreateCategory ? [{ id: 'create-category', label: '新建分组', icon: <Glyph name="Folder" />, onClick: onCreateCategory }] : []),
+  ];
   return <PanelHeader className="workspace-scene-heading" title="场景"
     actions={<>
-      {onCreateScene && <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">
-        <ToolButton label="新建场景" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateScene} />
-      </Tooltip>}
+      {createItems.length > 0 && (createItems.length > 1 ? (
+        <DropdownMenu placement="below" alignment="end" presentation="popover" hasChevron={false} menuWidth={140}
+          trigger={<ToolButton label="新建" size={16} icon="Plus" data-testid="scene-nav-add-group" />}
+          items={createItems} />
+      ) : (
+        <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" content="新建场景">
+          <ToolButton label="新建场景" size={16} icon="Plus" data-testid="scene-nav-add-group" onClick={onCreateScene} />
+        </Tooltip>
+      ))}
       {narrow && <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} />}
     </>} />;
 }

@@ -24,15 +24,17 @@ import { commitLayoutOrRollback, runExtraCanvasSteps } from './dual-write.mjs';
 import {
   executeDeleteCategory,
   executeDeleteGroup,
+  executeMoveSceneToCategory,
   executeRenameCategory,
   executeReorderGroups,
   planDeleteCategoryRestore,
   planDeleteGroupRestore,
+  planMoveSceneToCategoryRestore,
   planRenameCategoryRestore,
   planReorderGroupsRestore,
 } from './scene-group-history.mjs';
 
-export { clearSessionOriginParents, executeDeleteCategory, executeDeleteGroup, executeRenameCategory, executeReorderGroups, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
+export { clearSessionOriginParents, executeDeleteCategory, executeDeleteGroup, executeMoveSceneToCategory, executeRenameCategory, executeReorderGroups, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -45,6 +47,7 @@ const SECTION_HISTORY_KINDS = new Set([
   'reorderGroups',
   'renameCategory',
   'deleteCategory',
+  'moveSceneToCategory',
 ]);
 
 export function isSectionHistoryEntry(entry) {
@@ -58,8 +61,9 @@ export function restoredSectionIds(entry, redo = false) {
   if (entry.kind === 'deleteGroup') return redo ? [] : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'dissolveGroup') return redo ? (entry.sceneIds ?? []) : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'reparentScenes') return (entry.afterItems ?? []).map(item => item.id).filter(Boolean);
-  if (entry.kind === 'reorderGroups' || entry.kind === 'renameCategory') return [];
-  if (entry.kind === 'deleteCategory') return redo ? [] : (entry.rootIds ?? []);
+  if (entry.kind === 'reorderGroups' || entry.kind === 'renameCategory' || entry.kind === 'moveSceneToCategory') return [];
+  // P2 收口：整组恢复 ≥2 个场景时不置位 inspectorOpen（单场景仍保持原有恢复选中行为）。
+  if (entry.kind === 'deleteCategory') return redo || (entry.rootIds?.length ?? 0) >= 2 ? [] : (entry.rootIds ?? []);
   return [];
 }
 
@@ -120,6 +124,7 @@ export async function executeAddGroup({
   group,
   frame,
   sceneIds = [],
+  index = undefined,
   getLayoutEtag,
   order,
 }) {
@@ -212,6 +217,7 @@ export async function executeAddGroup({
       result = await patchDocument('canvas', {
         op: 'addGroup',
         group: persistedGroup,
+        ...(Number.isInteger(index) && index >= 0 ? { index } : {}),
         ...(uniqueSceneIds.length ? { sceneIds: uniqueSceneIds } : {}),
       }, data.etags?.canvas, hasLayoutPatch ? { deferRefresh: true } : undefined);
     } catch {
@@ -693,6 +699,9 @@ export function planSectionRestore(entry, data, redo = false) {
   }
   if (entry.kind === 'deleteCategory') {
     return planDeleteCategoryRestore(entry, data, redo, layoutNodes);
+  }
+  if (entry.kind === 'moveSceneToCategory') {
+    return planMoveSceneToCategoryRestore(entry, data, redo);
   }
 
   return { ok: false, reason: 'missing' };

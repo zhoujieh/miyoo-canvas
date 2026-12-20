@@ -4,19 +4,28 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import {
   executeDeleteCategory,
   executeDeleteGroup,
+  executeMoveSceneToCategory,
   executeRenameCategory,
   executeReorderGroups,
   planDeleteCategoryRestore,
   planDeleteGroupRestore,
+  planMoveSceneToCategoryRestore,
   planRenameCategoryRestore,
   planReorderGroupsRestore,
 } from '../../src/canvas/scene-group-history.mjs';
+import { restoredSectionIds } from '../../src/canvas/section-history.mjs';
 import { collectHistoryProtectedAssetSrcs, findEvictedAssetSrcs } from '../../src/canvas/free-elements-model.mjs';
-import { resolveNeighborSceneAfterDelete, shouldShowEmptyScenesGuide } from '../../src/workspace/scene-navigation-model.mjs';
+import {
+  nextCategoryTitle,
+  resolveNeighborSceneAfterDelete,
+  resolveNewScenePlacement,
+  shouldShowEmptyScenesGuide,
+} from '../../src/workspace/scene-navigation-model.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 import {
   computeBranchMetrics,
   moveCategoryBlock,
+  planCrossCategoryMove,
   resolveBranchedNavGroups,
   resolveCategoryRenamePlan,
 } from '../../src/workspace/branched-menu-geometry.mjs';
@@ -265,4 +274,51 @@ test('[撤销] category 管理：重命名默认组/显式组、整组排序与�
 
   // 全删空场景时 shouldShowEmptyScenesGuide 为 true
   assert.equal(shouldShowEmptyScenesGuide([], { boards: new Map(), sections: new Map(), elements: new Map() }), true);
+  // P2：deleteCategory 撤销恢复 ≥2 场景时不返回选中 ID（避免误开 inspectorOpen）
+  assert.deepEqual(restoredSectionIds(delRes.entry, false), []);
+});
+
+test('[撤销] 跨分组拖拽、新建归属当前分组与新建分组命名（#160）', async () => {
+  const nav = [
+    { id: 'category:前台', title: '前台', items: [{ id: 's1' }, { id: 's2' }] },
+    { id: 'category:新分组', title: '新分组', items: [{ id: 's3' }] },
+    { id: 'uncategorized', title: null, items: [{ id: 's4' }] },
+  ];
+  assert.equal(nextCategoryTitle(nav), '新分组 2');
+  const allGroups = [
+    { id: 's1', title: '1', category: '前台' },
+    { id: 's2', title: '2', category: '前台' },
+    { id: 's3', title: '3', category: '新分组' },
+    { id: 's4', title: '4' },
+  ];
+  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's1'), { category: '前台', index: 2 });
+  assert.deepEqual(resolveNewScenePlacement(nav, allGroups, 's4'), { category: null, index: 4 });
+
+  // 跨分组拖到目标分组标题末尾 & 拖到目标分组指定场景后
+  const toCatEnd = planCrossCategoryMove(nav, 's1', 'category:新分组', 'category');
+  assert.deepEqual(toCatEnd, { id: 's1', category: '新分组', ids: ['s2', 's3', 's1', 's4'] });
+  const toUncat = planCrossCategoryMove(nav, 's2', 's4', 'scene', 'after');
+  assert.deepEqual(toUncat, { id: 's2', category: null, ids: ['s1', 's3', 's4', 's2'] });
+  assert.equal(planCrossCategoryMove(nav, 's1', 's2', 'scene', 'after'), null);
+
+  const data = { canvas: { schema: SCHEMA_VERSION, groups: allGroups }, etags: { canvas: 'e1' } };
+  const patchDocument = async () => ({ ok: true, etag: 'e2' });
+  const moved = await executeMoveSceneToCategory({ data, patchDocument, ...toCatEnd, order: 1 });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.entry.beforeCategory, '前台');
+  assert.equal(moved.entry.afterCategory, '新分组');
+
+  const afterData = {
+    canvas: {
+      groups: toCatEnd.ids.map(id => {
+        const item = allGroups.find(g => g.id === id);
+        return id === 's1' ? { ...item, category: '新分组' } : item;
+      }),
+    },
+  };
+  const undoPlan = planMoveSceneToCategoryRestore(moved.entry, afterData, false);
+  assert.equal(undoPlan.ok, true);
+  assert.deepEqual(undoPlan.canvasBody, {
+    op: 'moveSceneToCategory', id: 's1', category: '前台', ids: ['s1', 's2', 's3', 's4'],
+  });
 });

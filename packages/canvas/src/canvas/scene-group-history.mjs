@@ -149,6 +149,67 @@ export function planRenameCategoryRestore(entry, data, redo = false) {
 }
 
 /**
+ * 原子跨分组移动单个二级场景（同步更新 category 与 groups[] 顺序，支持一步 ⌘Z 撤销与重做）。
+ */
+export async function executeMoveSceneToCategory({ data, patchDocument, id, category, ids, order }) {
+  const groups = data.canvas?.groups ?? [];
+  const target = groups.find(item => item?.id === id);
+  if (!target) return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标场景不存在。' }] } };
+  const existingIds = groups.map(item => item?.id).filter(Boolean);
+  const beforeCategory = target.category ?? null;
+  const afterCategory = category ?? null;
+  let afterIds = existingIds;
+  if (Array.isArray(ids) && ids.length) {
+    const targetSet = new Set(ids);
+    if (ids.some(gid => !existingIds.includes(gid)) || targetSet.size !== ids.length) {
+      return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '场景排序参数无效。' }] } };
+    }
+    let cursor = 0;
+    afterIds = existingIds.map(gid => (targetSet.has(gid) ? ids[cursor++] : gid));
+  }
+  if (beforeCategory === afterCategory && same(existingIds, afterIds)) return { ok: true, entry: null };
+
+  let result;
+  try {
+    result = await patchDocument(
+      'canvas',
+      { op: 'moveSceneToCategory', id, category: afterCategory, ...(Array.isArray(ids) && ids.length ? { ids } : {}) },
+      data.etags?.canvas,
+    );
+  } catch {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '无法移动场景，请检查画板服务连接。' }] } };
+  }
+  if (!result?.ok) return { ok: false, result };
+  return {
+    ok: true,
+    result,
+    entry: { kind: 'moveSceneToCategory', id, beforeCategory, afterCategory, beforeIds: existingIds, afterIds, order },
+  };
+}
+
+/**
+ * 规划 moveSceneToCategory 历史条目的撤销/重做补丁并校验 category 与顺序基线。
+ */
+export function planMoveSceneToCategoryRestore(entry, data, redo = false) {
+  const groups = data.canvas?.groups ?? [];
+  const current = groups.find(item => item?.id === entry.id);
+  const currentIds = groups.map(item => item?.id).filter(Boolean);
+  const expectedCat = redo ? entry.beforeCategory : entry.afterCategory;
+  const targetCat = redo ? entry.afterCategory : entry.beforeCategory;
+  const expectedIds = redo ? entry.beforeIds : entry.afterIds;
+  const targetIds = redo ? entry.afterIds : entry.beforeIds;
+  if (!current || (current.category ?? null) !== (expectedCat ?? null) || !same(currentIds, expectedIds)) {
+    return { ok: false, reason: 'stale' };
+  }
+  return {
+    ok: true,
+    canvasBody: { op: 'moveSceneToCategory', id: entry.id, category: targetCat ?? null, ids: targetIds },
+    rollbackCanvasBody: { op: 'moveSceneToCategory', id: entry.id, category: expectedCat ?? null, ids: expectedIds },
+    layoutNodes: null,
+  };
+}
+
+/**
  * 整组删除左侧一级分组（原子级联清理组内全部场景、子 Section、画板/页面、连线、归属自由元素与布局节点）。
  */
 export async function executeDeleteCategory({ data, patchDocument, ids, activeSceneId = null, getLayoutEtag, order }) {

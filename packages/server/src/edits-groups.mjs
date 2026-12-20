@@ -16,6 +16,7 @@ export const GROUP_OPS = new Set([
   'deleteGroups',
   'restoreGroups',
   'updateGroupsCategory',
+  'moveSceneToCategory',
   'dissolveGroup',
   'reparentScenes',
   'reorderGroups',
@@ -213,6 +214,10 @@ function applyUpdateGroup(data, body, helpers) {
     reject(422, 'PARENT_INVALID', `${at}/kind`, '包含子 Section 的场景不能改为 Section');
   }
   assignFields(target, body.changes);
+  // P2 收口：将分组类型改为 section 时主动清除遗留 category 字段，防止与导航分组语义混用。
+  if (nextKind === 'section' && Object.hasOwn(target, 'category')) {
+    delete target.category;
+  }
 }
 
 function deleteGroupsCascade(data, rootIds, { removeScenesById }) {
@@ -426,6 +431,38 @@ export function resolveDefaultsTarget(data, body, { requireId, reject }) {
   return { holder: targetGroup, at: `/canvas.json/groups/${groupIndex}/defaults` };
 }
 
+function applyMoveSceneToCategory(data, body, helpers) {
+  const { requireObject, requireId, reject } = helpers;
+  requireObject(body, ['op', 'id', 'category', 'ids'], '/canvas.json');
+  requireId(body.id, '/canvas.json/id');
+  if (data.groups !== undefined && !Array.isArray(data.groups)) {
+    reject(422, 'STRUCTURE_INVALID', '/canvas.json/groups', '现有分组列表格式无效');
+  }
+  const byId = new Map((data.groups ?? []).map(item => [item?.id, item]));
+  const target = byId.get(body.id);
+  if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/id', '目标场景不存在');
+  validateGroupCategory(body.category, target.kind, target.parent, '/canvas.json/category', reject);
+
+  let nextGroups = null;
+  if (body.ids !== undefined) {
+    if (!Array.isArray(body.ids) || !body.ids.length) {
+      reject(422, 'PATCH_INVALID', '/canvas.json/ids', '请指定要排序的分组 ID 列表');
+    }
+    const seen = new Set();
+    for (const [index, id] of body.ids.entries()) {
+      requireId(id, `/canvas.json/ids/${index}`);
+      if (seen.has(id)) reject(422, 'PATCH_INVALID', `/canvas.json/ids/${index}`, '排序分组 ID 不能重复');
+      if (!byId.has(id)) reject(422, 'PATCH_TARGET_MISSING', `/canvas.json/ids/${index}`, '要排序的分组不存在');
+      seen.add(id);
+    }
+    let cursor = 0;
+    nextGroups = (data.groups ?? []).map(item => (seen.has(item?.id) ? byId.get(body.ids[cursor++]) : item));
+  }
+  if (body.category === null || body.category === undefined) delete target.category;
+  else target.category = body.category;
+  if (nextGroups) data.groups = nextGroups;
+}
+
 function applyReorderGroups(data, body, helpers) {
   const { requireObject, requireId, reject } = helpers;
   requireObject(body, ['op', 'ids'], '/canvas.json');
@@ -461,6 +498,7 @@ export function applyGroupOp(data, body, helpers) {
     case 'deleteGroups': return applyDeleteGroups(data, body, helpers);
     case 'restoreGroups': return applyRestoreGroups(data, body, helpers);
     case 'updateGroupsCategory': return applyUpdateGroupsCategory(data, body, helpers);
+    case 'moveSceneToCategory': return applyMoveSceneToCategory(data, body, helpers);
     case 'dissolveGroup': return applyDissolveGroup(data, body, helpers);
     case 'reparentScenes': return applyReparentScenes(data, body, helpers);
     case 'reorderGroups': return applyReorderGroups(data, body, helpers);
