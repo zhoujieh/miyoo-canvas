@@ -73,20 +73,13 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  border-radius: var(--rounded-md);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
-.bm-section[data-category-reorderable] .bm-section-head {
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-
-.bm-section[data-category-dragging] {
-  z-index: 3;
-}
-
-.bm-section[data-category-dragging] .bm-section-head {
-  cursor: grabbing;
-  background: var(--colors-surface);
+.bm-section[data-category-drop="true"] {
+  background: color-mix(in srgb, var(--bm-ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bm-ink) 28%, transparent);
 }
 
 .bm-section-head {
@@ -268,12 +261,39 @@
 }
 
 .bm-item-row[data-scene-dragging] {
-  z-index: 2;
-  background: var(--colors-surface);
+  opacity: 0.4;
 }
 
 .bm-item-row[data-scene-dragging] .bm-item {
   cursor: grabbing;
+}
+
+/* 跨组/同组拖拽浮层：挂载于 document.body，独立语义令牌，摆脱 overflow: hidden 裁切 */
+.bm-drag-overlay {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  margin-inline-start: 0;
+  inline-size: auto;
+  max-inline-size: 260px;
+  height: calc(36px * var(--ui-font-scale, 1));
+  padding: 0 8px;
+  border-radius: var(--rounded-md);
+  border: 1px solid var(--colors-border-strong);
+  background: var(--colors-surface);
+  box-shadow: var(--elevation-float);
+  color: var(--colors-text);
+  font: var(--typography-body);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  opacity: 0.96;
+  pointer-events: none;
+  cursor: grabbing;
+}
+
+.bm-drag-overlay::before {
+  display: none;
 }
 
 .bm-item-icon-slot {

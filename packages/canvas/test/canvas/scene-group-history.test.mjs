@@ -314,6 +314,19 @@ test('[撤销] 跨分组拖拽、新建归属当前分组与新建分组命名�
   assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'c1'), { category: '定制', kind: 'free', index: 4 });
   assert.deepEqual(resolveNewScenePlacement(kindNav, kindGroups, 'u1'), { category: null, kind: 'free', index: 5 });
   assert.deepEqual(resolveNewScenePlacement([], [], ':overview'), { category: null, kind: 'free', index: 0 });
+  const mergedModel = createSceneModel({
+    schema: SCHEMA_VERSION,
+    groups: [
+      { id: 'f1', title: '购物主流程', kind: 'flow', nav: true },
+      { id: 'f2', title: '订单管理', kind: 'flow', nav: true, category: '交互状态展示' },
+      { id: 'st1', title: '异常与边界', kind: 'state', nav: true },
+    ],
+    scenes: [],
+  }, { schema: SCHEMA_VERSION, nodes: {} }, {});
+  assert.deepEqual(mergedModel.navigation.map(g => ({ id: g.id, ids: g.items.map(i => i.id) })), [
+    { id: 'flow', ids: ['f1'] },
+    { id: 'state', ids: ['f2', 'st1'] },
+  ], '拖入内置分类交互状态展示后应合并进同一分组而非产生重复分组');
 
   // 跨分组拖到目标分组标题末尾 & 拖到目标分组指定场景后
   const toCatEnd = planCrossCategoryMove(nav, 's1', 'category:新分组', 'category');

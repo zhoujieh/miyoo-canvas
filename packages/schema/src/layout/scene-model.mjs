@@ -321,10 +321,15 @@ export function createSceneModel(canvas, layout, devices) {
     flow: '用户使用场景',
     state: '交互状态展示',
   };
+  const CATEGORY_TITLE_TO_KIND = {
+    用户使用场景: 'flow',
+    交互状态展示: 'state',
+  };
   const explicitCategoryOf = group => {
     if (typeof group?.category === 'string' && group.category.trim()) {
       const title = group.category.trim();
-      return { id: `category:${title}`, title };
+      const kindId = CATEGORY_TITLE_TO_KIND[title];
+      return kindId ? { id: kindId, title } : { id: `category:${title}`, title };
     }
     if (group?.kind === 'flow' || group?.kind === 'state') {
       return { id: group.kind, title: EXPLICIT_CATEGORY_TITLES[group.kind] };
