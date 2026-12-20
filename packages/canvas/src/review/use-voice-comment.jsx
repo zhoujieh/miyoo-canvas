@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
+import {
+  VOICE_MAX_BYTES,
+  VOICE_MAX_DURATION_MS,
+  VOICE_MIN_DURATION_MS,
+  VOICE_WAVE_BARS,
+  audioExtForMime,
+  isOpenAiCompatibleVoiceUrl,
+  isVoiceRecordingSupported,
+  normalizeBaseAudioMime,
+  startVoiceCapture,
+  transcodeAudioBlobToWav,
+} from './voice-audio.mjs';
+import {
+  INITIAL_VOICE_COMMENT_STATE,
+  buildVoiceSummarizeHeaders,
+  reduceVoiceComment,
+  resolveVoiceAvailability,
+} from './voice-comment-model.mjs';
+
+const DEFAULT_PREFS = Object.freeze({
+  commentDefaultInput: 'text',
+  voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
+});
+const subscribePrefs = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getPrefsSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : DEFAULT_PREFS);
+const getServerPrefsSnapshot = () => DEFAULT_PREFS;
+const IDLE_LEVELS = Object.freeze(new Array(VOICE_WAVE_BARS).fill(0.18));
+
+export function useVoiceComment({
+  serverMode = 'local',
+  voiceSummarizeEnabled = false,
+  currentSceneTabId = null,
+  mode = 'preview',
+  onCommitVoice,
+  onJumpToVoice,
+  showTransientStatus,
+}) {
+  const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot, getServerPrefsSnapshot);
+  const [state, dispatch] = useReducer(reduceVoiceComment, INITIAL_VOICE_COMMENT_STATE);
+  const [levels, setLevels] = useState(IDLE_LEVELS);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const captureRef = useRef(null);
+  const stoppingRef = useRef(false);
+  const summarizeAbortRef = useRef(null);
+  const onCommitRef = useRef(onCommitVoice);
+  onCommitRef.current = onCommitVoice;
+  const statusRef = useRef(showTransientStatus);
+  statusRef.current = showTransientStatus;
+
+  const recordingSupported = useMemo(() => isVoiceRecordingSupported(), []);
+  const availability = useMemo(() => resolveVoiceAvailability({
+    serverMode,
+    voiceSummarizeEnabled,
+    voiceApiConfig: prefs?.voiceApiConfig,
+    recordingSupported,
+  }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported]);
+
+  const commentDefaultInput = availability.visible && prefs?.commentDefaultInput === 'voice'
+    ? 'voice'
+    : 'text';
+
+  const cleanupCapture = useCallback(() => {
+    const cap = captureRef.current;
+    captureRef.current = null;
+    if (cap) cap.cancel();
+    setLevels(IDLE_LEVELS);
+  }, []);
+
+  const runSummarize = useCallback(async snapshot => {
+    if (!snapshot?.audioBlob) return;
+    summarizeAbortRef.current?.abort();
+    const controller = new AbortController();
+    summarizeAbortRef.current = controller;
+
+    try {
+      const baseMime = normalizeBaseAudioMime(snapshot.audioMime) || 'audio/webm';
+      const voiceApiConfig = prefs?.voiceApiConfig;
+      const useOpenAiTranscode = serverMode !== 'public-review'
+        && voiceApiConfig?.apiBaseUrl
+        && isOpenAiCompatibleVoiceUrl(voiceApiConfig.apiBaseUrl, voiceApiConfig.model)
+        && (baseMime === 'audio/webm' || baseMime === 'audio/mp4');
+
+      let summarizeBlob = snapshot.audioBlob;
+      let summarizeMime = baseMime;
+      if (useOpenAiTranscode) {
+        summarizeBlob = await transcodeAudioBlobToWav(snapshot.audioBlob);
+        summarizeMime = 'audio/wav';
+      }
+
+      const headers = buildVoiceSummarizeHeaders({
+        serverMode,
+        voiceApiConfig,
+        audioMime: summarizeMime,
+      });
+
+      const response = await fetch(projectUrl('/api/voice/summarize'), {
+        method: 'POST',
+        headers,
+        body: summarizeBlob,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        let message = '语音提炼失败，请重试';
+        try {
+          const errJson = await response.json();
+          if (typeof errJson?.message === 'string' && errJson.message.trim()) message = errJson.message.trim();
+        } catch {
+          // 非 JSON 错误体保留默认轻文案
+        }
+        throw new Error(message);
+      }
+
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+
+      if (result?.status === 'empty' || !String(result?.summary || '').trim()) {
+        dispatch({ type: 'SUMMARIZE_EMPTY' });
+        statusRef.current?.('未检测到有效修改意见');
+        return;
+      }
+
+      // 提炼成功后依次上传原声并原子落盘为正式评论
+      const audioId = crypto.randomUUID();
+      const uploadRes = await fetch(projectUrl('/api/annotations/media?id=' + encodeURIComponent(audioId)), {
+        method: 'POST',
+        headers: withPageTokenHeaders({ 'Content-Type': baseMime }),
+        body: snapshot.audioBlob,
+        signal: controller.signal,
+      });
+      if (!uploadRes.ok) {
+        const text = await uploadRes.text().catch(() => '');
+        throw new Error(text || '语音附件上传失败');
+      }
+      if (controller.signal.aborted) return;
+
+      const attachment = {
+        id: audioId,
+        kind: 'audio',
+        name: `语音.${audioExtForMime(baseMime)}`,
+        mime: baseMime,
+        durationMs: Math.max(1000, Math.round(snapshot.durationMs || 1000)),
+      };
+
+      const committed = await onCommitRef.current?.({
+        snapshot,
+        summary: String(result.summary).trim(),
+        transcript: typeof result.transcript === 'string' ? result.transcript.trim() : '',
+        attachment,
+      });
+      if (committed === false) {
+        throw new Error('保存评论失败，请重试');
+      }
+      dispatch({ type: 'COMMIT_SUCCESS' });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      dispatch({
+        type: 'SUMMARIZE_ERROR',
+        error: error?.message || '语音提炼失败，请重试',
+      });
+    } finally {
+      if (summarizeAbortRef.current === controller) {
+        summarizeAbortRef.current = null;
+      }
+    }
+  }, [prefs?.voiceApiConfig, serverMode]);
+
+  const stopAndSummarize = useCallback(async () => {
+    if (stoppingRef.current || stateRef.current.phase !== 'recording') return;
+    stoppingRef.current = true;
+    const cap = captureRef.current;
+    captureRef.current = null;
+    const currentSnapshot = stateRef.current;
+    const durationMs = Math.max(0, Date.now() - currentSnapshot.startedAt);
+    setLevels(IDLE_LEVELS);
+
+    try {
+      if (!cap) {
+        dispatch({ type: 'DISMISS' });
+        return;
+      }
+      const { blob, mime } = await cap.stop();
+      if (durationMs < VOICE_MIN_DURATION_MS || !blob || !blob.size) {
+        dispatch({ type: 'STOP_CAPTURED', blob: null, mime, durationMs });
+        return;
+      }
+      const createdAt = new Date().toISOString();
+      dispatch({ type: 'STOP_CAPTURED', blob, mime, durationMs, createdAt });
+      void runSummarize({
+        ...currentSnapshot,
+        phase: 'summarizing',
+        audioBlob: blob,
+        audioMime: mime,
+        durationMs,
+        createdAt,
+      });
+    } finally {
+      stoppingRef.current = false;
+    }
+  }, [runSummarize]);
+
+  const stopAndSummarizeRef = useRef(stopAndSummarize);
+  stopAndSummarizeRef.current = stopAndSummarize;
+
+  // 录音计时与 5 分钟自动停录
+  useEffect(() => {
+    if (state.phase !== 'recording') return undefined;
+    const timer = setInterval(() => {
+      const elapsed = Math.max(0, Date.now() - stateRef.current.startedAt);
+      dispatch({ type: 'TICK', elapsedMs: elapsed });
+      if (elapsed >= VOICE_MAX_DURATION_MS) {
+        void stopAndSummarizeRef.current();
+      }
+    }, 200);
+    return () => clearInterval(timer);
+  }, [state.phase]);
+
+  // 卸载时幂等释放录音流与上游请求
+  useEffect(() => () => {
+    summarizeAbortRef.current?.abort();
+    cleanupCapture();
+  }, [cleanupCapture]);
+
+  // 录音期间切工具模式、缩放/平移画布或误点画布其他区域时自然回缩为落点头像，后台持续录音不中断。
+  const prevModeRef = useRef(mode);
+  useEffect(() => {
+    if (prevModeRef.current !== mode) {
+      prevModeRef.current = mode;
+      if (stateRef.current.phase === 'recording') dispatch({ type: 'COLLAPSE' });
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (state.phase !== 'recording' || !state.expanded) return undefined;
+    const onWheel = event => {
+      if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' });
+    };
+    const onPointerDown = event => {
+      const target = event.target;
+      if (!target?.closest?.('#workspace-panel-canvas')) return;
+      if (target.closest('[data-testid="inline-voice-composer"], [data-testid="voice-recording-pin"], [data-testid="voice-pill"], [data-testid="inline-comment-bubble"]')) return;
+      dispatch({ type: 'COLLAPSE' });
+    };
+    window.addEventListener('wheel', onWheel, { passive: true, capture: true });
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [state.phase, state.expanded]);
+
+  const startCaptureSession = useCallback(async ({
+    id,
+    targetKind = 'new',
+    replyNoteId = null,
+    anchor = null,
+    sceneTabId = currentSceneTabId,
+  }) => {
+    // 全画布全局互斥：已有进行中的录音/提炼时，不覆盖原会话
+    if (stateRef.current.phase !== 'idle') {
+      if (stateRef.current.phase === 'recording') {
+        if (stateRef.current.expanded) dispatch({ type: 'COLLAPSE' });
+        else dispatch({ type: 'EXPAND' });
+      }
+      statusRef.current?.('已有进行中的语音评论');
+      return { ok: false, busy: true };
+    }
+    if (!availability.canRecord) {
+      statusRef.current?.(availability.unavailableReason || '当前无法使用语音评论，已切换文本输入');
+      return { ok: false, fallbackText: true };
+    }
+    try {
+      const cap = await startVoiceCapture({
+        onLevels: nextLevels => setLevels(nextLevels),
+        onBytesRecorded: totalBytes => {
+          if (totalBytes >= VOICE_MAX_BYTES && stateRef.current.phase === 'recording') {
+            void stopAndSummarizeRef.current();
+          }
+        },
+        onTrackEnded: () => {
+          if (stateRef.current.phase === 'recording') {
+            void stopAndSummarizeRef.current();
+          }
+        },
+        onError: () => {
+          if (stateRef.current.phase === 'recording') {
+            void stopAndSummarizeRef.current();
+          }
+        },
+      });
+      captureRef.current = cap;
+      dispatch({
+        type: 'START',
+        id,
+        targetKind,
+        replyNoteId,
+        sceneTabId,
+        anchor,
+        startedAt: Date.now(),
+      });
+      return { ok: true };
+    } catch {
+      statusRef.current?.('无法访问麦克风，已切换文本输入');
+      return { ok: false, fallbackText: true };
+    }
+  }, [availability, currentSceneTabId]);
+
+  const updateAnchor = useCallback((id, patch) => {
+    dispatch({ type: 'UPDATE_ANCHOR', id, patch });
+  }, []);
+
+  const collapse = useCallback(() => {
+    dispatch({ type: 'COLLAPSE' });
+  }, []);
+
+  const expand = useCallback(() => {
+    dispatch({ type: 'EXPAND' });
+  }, []);
+
+  const requestCancel = useCallback(() => {
+    if (stateRef.current.phase !== 'recording') return;
+    const elapsed = Math.max(0, Date.now() - stateRef.current.startedAt);
+    if (elapsed < 3000) {
+      cleanupCapture();
+    }
+    dispatch({ type: 'REQUEST_CANCEL', elapsedMs: elapsed });
+  }, [cleanupCapture]);
+
+  const confirmCancel = useCallback(() => {
+    cleanupCapture();
+    dispatch({ type: 'CONFIRM_CANCEL' });
+  }, [cleanupCapture]);
+
+  const keepRecording = useCallback(() => {
+    dispatch({ type: 'KEEP_RECORDING' });
+  }, []);
+
+  const handleEscape = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.phase === 'recording' && (cur.confirmCancel || cur.expanded)) {
+      dispatch({ type: 'ESCAPE' });
+      return true;
+    }
+    if (cur.phase === 'error') {
+      dispatch({ type: 'ESCAPE' });
+      return true;
+    }
+    return false;
+  }, []);
+
+  const retry = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.phase !== 'error' || !cur.audioBlob) return;
+    dispatch({ type: 'RETRY_SUMMARIZE' });
+    void runSummarize({ ...cur, phase: 'summarizing', error: '' });
+  }, [runSummarize]);
+
+  const dismiss = useCallback(() => {
+    summarizeAbortRef.current?.abort();
+    cleanupCapture();
+    dispatch({ type: 'DISMISS' });
+  }, [cleanupCapture]);
+
+  const jumpBack = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.phase === 'idle') return;
+    onJumpToVoice?.(cur);
+    if (cur.phase === 'recording') dispatch({ type: 'EXPAND' });
+  }, [onJumpToVoice]);
+
+  const isOnOtherScene = state.phase !== 'idle'
+    && Boolean(state.sceneTabId)
+    && Boolean(currentSceneTabId)
+    && state.sceneTabId !== currentSceneTabId;
+
+  return {
+    state,
+    levels,
+    availability,
+    commentDefaultInput,
+    isActive: state.phase !== 'idle',
+    isRecording: state.phase === 'recording',
+    isSummarizing: state.phase === 'summarizing',
+    isError: state.phase === 'error',
+    isOnOtherScene,
+    startCaptureSession,
+    updateAnchor,
+    stopAndSummarize,
+    collapse,
+    expand,
+    requestCancel,
+    confirmCancel,
+    keepRecording,
+    handleEscape,
+    retry,
+    dismiss,
+    jumpBack,
+  };
+}

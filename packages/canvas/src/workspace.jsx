@@ -12,6 +12,8 @@ import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
+import { useVoiceComment } from './review/use-voice-comment';
+import { VoiceRecordingBeacon } from './ui/voice-pill';
 import { usePropertyHistory } from './board/board-properties';
 import { selectSingleBoard } from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
@@ -24,7 +26,7 @@ import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspac
 import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
-import { preferencesStore } from './workspace/preferences.mjs';
+import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
@@ -206,15 +208,23 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     }
     return map;
   }, [changeSheet.state.items]);
+  const reviewCommitVoiceRef = useRef(null);
+  const voice = useVoiceComment({
+    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), currentSceneTabId: current.id, mode, showTransientStatus,
+    onCommitVoice: payload => reviewCommitVoiceRef.current?.(payload),
+    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
+  });
+
   const review = useCanvasReview({
     data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
-    changeItemsByAnnotationId, capabilities,
+    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id,
     onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
     onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
     onDismissActive: () => {
       if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
     },
   });
+  reviewCommitVoiceRef.current = review.commitVoice;
   const handleRestoreWithScene = useCallback((ids, entry, redo) => {
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
@@ -271,7 +281,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     canEditCanvas: capabilities.canEditCanvas,
     canWriteAnnotation: capabilities.canWriteAnnotation,
     dismissInspector: escapeInspector,
-    dismissExpanded: () => clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded(),
+    dismissExpanded: () => clearSelectedChangeItem() || voice.handleEscape() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
   });
 
@@ -548,7 +558,10 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections();
+  const globalSettingsSections = useGlobalSettingsSections({
+    serverMode: capabilities.serverMode,
+    voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled),
+  });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
@@ -566,6 +579,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
+        {voice.isOnOtherScene && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
         {capabilities.canEditCanvas && <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />}
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
@@ -778,23 +792,7 @@ function App() {
   </MiYooProvider>;
 }
 
-if (!document.documentElement.dataset.inputModality) {
-  document.documentElement.dataset.inputModality = 'pointer';
-}
-document.addEventListener('pointerdown', () => { document.documentElement.dataset.inputModality = 'pointer'; }, true);
-document.addEventListener('keydown', event => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target;
-  const isTextEntry = target instanceof HTMLElement && (
-    target.tagName === 'TEXTAREA' ||
-    (target.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type)) ||
-    target.isContentEditable
-  );
-  if (isTextEntry && event.key !== 'Tab' && event.key !== 'Escape') return;
-  if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) {
-    document.documentElement.dataset.inputModality = 'keyboard';
-  }
-}, true);
+installInputModalityListeners(document);
 document.addEventListener('DOMContentLoaded', () => {
   createRoot(document.getElementById('workspace')).render(<App />);
 }, { once: true });

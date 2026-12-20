@@ -10,12 +10,14 @@ import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
+import { VoiceAudioList, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar, VoiceTranscriptDisclosure } from './voice-comment-ui';
 import {
   CARD_WIDTH,
   COMPOSER_MIN_HEIGHT,
   COMPOSER_WIDTH,
   PIN_SIZE,
   computeInlineSurfacePosition,
+  hoverBridge,
   resolveDensePinLayouts,
 } from './review-geometry.mjs';
 import './review-inline.css';
@@ -63,6 +65,9 @@ export function InlinePinLayer({
   onHoverChange,
   onZoomCluster,
   onResumeDraft,
+  voiceState = null,
+  voicePoint = null,
+  onExpandVoice = null,
 }) {
   const layouts = useMemo(
     // 来源删除比下一帧的投影更新更早，先剔除失效坐标，让 MotionList 保留上一帧头像退场。
@@ -121,6 +126,15 @@ export function InlinePinLayer({
       </span>
     )}
 
+    {voiceState?.phase === 'recording' && voiceState.targetKind === 'new' && voicePoint && (
+      <VoiceRecordingPin
+        point={voicePoint}
+        authorProfile={authorProfile}
+        expanded={voiceState.expanded}
+        onExpand={onExpandVoice}
+      />
+    )}
+
     {parked.map(entry => (
       <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
         aria-label="恢复未发送评论" data-testid="inline-parked-pin"
@@ -160,6 +174,8 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   onResetAuthorAvatar,
   placeholder,
   defaultAuthorName = '我',
+  voiceVisible = false,
+  onStartVoice = null,
 }) {
   return <CommentComposerBar
     className="canvas-inline-composer"
@@ -182,6 +198,18 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
       placement="below" alignment="start" triggerLabel="设置评论头像与昵称" /> : null}
+    trailing={voiceVisible && onStartVoice ? (
+      <IconButton
+        size="sm"
+        variant="ghost"
+        label="语音评论"
+        tooltip="语音评论"
+        data-testid="inline-composer-voice-trigger"
+        icon={<Glyph name="Mic" size={14} />}
+        isDisabled={pending}
+        onClick={onStartVoice}
+      />
+    ) : null}
     onSubmit={onSubmit}
     onDirectSubmit={onDirectSubmit}
     onDismiss={onDismiss}
@@ -242,6 +270,8 @@ export function InlineCommentBubble({
   canWriteAnnotation = true,
   canManageAnnotation = true,
   canEditEntry = null,
+  voice = null,
+  onStartReplyVoice = null,
 }) {
   const [previewAttachment, setPreviewAttachment] = useState(null);
   const fileInputRef = useRef(null);
@@ -375,6 +405,8 @@ export function InlineCommentBubble({
       ) : (
         <Text type="body" className="canvas-annotation-message">{note.text}</Text>
       )}
+      <VoiceAudioList entry={note} />
+      <VoiceTranscriptDisclosure transcript={note['x-transcript']} />
       <AttachmentChips attachments={mainAttachments} onPreview={setPreviewAttachment} />
       {drifted && (
         <Text type="caption" color="secondary">页面路由或尺寸已变化，标注位置可能有偏移。</Text>
@@ -419,6 +451,8 @@ export function InlineCommentBubble({
               ) : (
                 reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>
               )}
+              <VoiceAudioList entry={reply} />
+              <VoiceTranscriptDisclosure transcript={reply['x-transcript']} />
               <AttachmentChips attachments={itemAttachments} onPreview={setPreviewAttachment} />
             </div>
           </VStack>;
@@ -429,52 +463,64 @@ export function InlineCommentBubble({
     {canWriteAnnotation && replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
-      <CommentComposerBar
-        formRef={field}
-        className="canvas-inline-reply-bar"
-        testId="inline-reply-form"
-        label="回复内容"
-        placeholder={onSendReplyDirect
-          ? (replies.length ? '继续回复，Enter 交给 Agent…' : '回复，Enter 交给 Agent…')
-          : (replies.length ? '继续回复…' : '回复…')}
-        value={replyText}
-        hasAutoFocus
-        pending={pending || Boolean(replyDraft?.waiting)}
-        canSubmit={canSendReply}
-        hasWakeableAgent={hasWakeableAgent}
-        canCreateSession={canCreateSession}
-        agents={agents}
-        targetAgent={targetAgent}
-        needsAgentPick={needsAgentPick}
-        launchContext={launchContext}
-        onSelectTargetAgent={onSelectTargetAgent}
-        saveLabel="仅保存回复"
-        saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
-        leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
-        trailing={onEnqueueReplyFiles ? <>
-          <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
-            onChange={event => {
-              const files = [...(event.target.files ?? [])];
-              event.target.value = '';
-              if (files.length) onEnqueueReplyFiles(note.id, files);
-            }} />
-          <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
-            icon={<Glyph name="Paperclip" />} isDisabled={pending}
-            onClick={() => fileInputRef.current?.click()} />
-        </> : null}
-        onChange={value => onChangeReplyText?.(note.id, value)}
-        onPaste={event => {
-          const images = [...(event.clipboardData?.files ?? [])]
-            .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
-          if (images.length) {
-            event.preventDefault();
-            onEnqueueReplyFiles?.(note.id, images);
-          }
-        }}
-        onSubmit={submitReply}
-        onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined}
-        onDismiss={onDismiss}
-      />
+      {voice?.state?.targetKind === 'reply' && voice.state.replyNoteId === note.id && voice.state.phase !== 'idle' ? (
+        <VoiceReplyBar voice={voice} authorProfile={authorProfile} />
+      ) : (
+        <CommentComposerBar
+          formRef={field}
+          className="canvas-inline-reply-bar"
+          testId="inline-reply-form"
+          label="回复内容"
+          placeholder={onSendReplyDirect
+            ? (replies.length ? '继续回复，Enter 交给 Agent…' : '回复，Enter 交给 Agent…')
+            : (replies.length ? '继续回复…' : '回复…')}
+          value={replyText}
+          hasAutoFocus
+          pending={pending || Boolean(replyDraft?.waiting)}
+          canSubmit={canSendReply}
+          hasWakeableAgent={hasWakeableAgent}
+          canCreateSession={canCreateSession}
+          agents={agents}
+          targetAgent={targetAgent}
+          needsAgentPick={needsAgentPick}
+          launchContext={launchContext}
+          onSelectTargetAgent={onSelectTargetAgent}
+          saveLabel="仅保存回复"
+          saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
+          leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
+          trailing={(onEnqueueReplyFiles || (voice?.availability?.visible && onStartReplyVoice)) ? <>
+            {onEnqueueReplyFiles && <>
+              <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
+                onChange={event => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = '';
+                  if (files.length) onEnqueueReplyFiles(note.id, files);
+                }} />
+              <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
+                icon={<Glyph name="Paperclip" />} isDisabled={pending}
+                onClick={() => fileInputRef.current?.click()} />
+            </>}
+            {voice?.availability?.visible && onStartReplyVoice && (
+              <IconButton size="sm" variant="ghost" label="语音回复" tooltip="语音回复"
+                data-testid="inline-reply-voice-trigger"
+                icon={<Glyph name="Mic" size={14} />} isDisabled={pending}
+                onClick={() => onStartReplyVoice(note)} />
+            )}
+          </> : null}
+          onChange={value => onChangeReplyText?.(note.id, value)}
+          onPaste={event => {
+            const images = [...(event.clipboardData?.files ?? [])]
+              .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
+            if (images.length) {
+              event.preventDefault();
+              onEnqueueReplyFiles?.(note.id, images);
+            }
+          }}
+          onSubmit={submitReply}
+          onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined}
+          onDismiss={onDismiss}
+        />
+      )}
     </>}
 
     {(replyDraft?.error || message) && (
@@ -482,31 +528,6 @@ export function InlineCommentBubble({
     )}
     <AttachmentDialog attachment={previewAttachment} onClose={() => setPreviewAttachment(null)} />
   </section>;
-}
-
-// 只覆盖头像与卡片之间的缝隙，和两端重叠 1px，避免斜向移动穿透画板。
-function hoverBridge(point, pos, height) {
-  const edge = PIN_SIZE / 2;
-  const x = point.x - pos.left, y = point.y - pos.top;
-  if (pos.placement === 'right' || pos.placement === 'left') {
-    const right = pos.placement === 'right';
-    const start = right ? x + 1 : pos.width - 1;
-    const end = right ? 1 : x - 1;
-    const top = Math.min(0, y - edge);
-    const span = end - start;
-    const bottom = Math.max(height, y + edge) - top;
-    const center = y - top;
-    // 走廊靠头像的一边向内凹，中心与圆形点击区始终由头像接收。
-    const near = right ? 0 : span;
-    const far = right ? span : 0;
-    const bend = near + (right ? 24 : -24);
-    return { left: start, width: span, top, height: bottom,
-      clipPath: `path('M${near} 0 H${far} V${bottom} H${near} V${center + 13} Q${bend} ${center} ${near} ${center - 13} Z')` };
-  }
-  const bottom = pos.placement === 'bottom';
-  const start = bottom ? y + edge - 3 : height - 1;
-  const end = bottom ? 1 : y - edge + 3;
-  return { top: start, height: end - start, left: Math.min(0, x - edge), right: Math.min(0, pos.width - x - edge) };
 }
 
 const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
@@ -579,6 +600,10 @@ export function InlineReviewOverlay({
   canManageAnnotation = true,
   canEditEntry = null,
   defaultAuthorName = '我',
+  voice = null,
+  voicePoint = null,
+  onStartDraftVoice = null,
+  onStartReplyVoice = null,
 }) {
 
   const hoverTimer = useRef(null);
@@ -617,8 +642,12 @@ export function InlineReviewOverlay({
     () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
     [suppressedBoardIds],
   );
-  const isAdding = draft?.type === 'add' && Boolean(draftPoint);
-  const previewNote = !activeNote && !draft && preview && showPassivePins ? itemsById?.get(preview.id) : null;
+  const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
+  const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
+  const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
+  const isAdding = !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
+  const isCapsuleSurface = isAdding || isVoiceExpanded;
+  const previewNote = !activeNote && !draft && !isVoiceExpanded && !isVoiceOptimistic && preview && showPassivePins ? itemsById?.get(preview.id) : null;
   const viewing = activeNote ?? previewNote;
   const isViewingBusy = Boolean(
     viewing && (
@@ -626,7 +655,7 @@ export function InlineReviewOverlay({
       || (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
     ),
   );
-  const surfacePoint = isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+  const surfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
 
   useLayoutEffect(() => {
     if (activeNote || draft || !visible || !showPassivePins || isViewingBusy || (preview && !itemsById?.has(preview.id))) {
@@ -646,13 +675,13 @@ export function InlineReviewOverlay({
   }, [preview]);
 
   const [height, setHeight] = useState(0);
-  const shown = Boolean(visible && surfacePoint && (isAdding || (viewing && !isViewingBusy)));
+  const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || (viewing && !isViewingBusy)));
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
-    const width = isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
+    const width = isCapsuleSurface ? COMPOSER_WIDTH : CARD_WIDTH;
     const available = bounds.right - bounds.left - 16;
     const right = bounds.right - 8 - surfacePoint.x - PIN_SIZE / 2 - 10;
-    const h = height || (isAdding ? COMPOSER_MIN_HEIGHT : 180);
+    const h = height || (isCapsuleSurface ? COMPOSER_MIN_HEIGHT : 180);
     const preferred = available < width + PIN_SIZE + 10 ? available - PIN_SIZE - 10 : width;
     const pos = computeInlineSurfacePosition({
       point: surfacePoint, bounds,
@@ -660,7 +689,7 @@ export function InlineReviewOverlay({
       surfaceHeight: h, targetRect,
     });
     // 镜头带着标记进入舒适区时，不在落点左右两边来回翻转。
-    if (isAdding && moving) {
+    if (isCapsuleSurface && moving) {
       pos.left = surfacePoint.x + PIN_SIZE / 2 + 10;
       pos.placement = 'right';
     }
@@ -669,7 +698,7 @@ export function InlineReviewOverlay({
       pos.top = Math.max(bounds.top + 8, Math.min(surfacePoint.y - 22, bounds.bottom - 8 - h));
     }
     return pos;
-  }, [surfacePoint, bounds, isAdding, moving, targetRect, height]);
+  }, [surfacePoint, bounds, isCapsuleSurface, moving, targetRect, height]);
   if (!visible) return null;
 
   const visiblePins = (showPassivePins
@@ -686,10 +715,11 @@ export function InlineReviewOverlay({
     : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
-    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && isAdding)) && (
+    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && (isAdding || isVoiceRecordingNew))) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}
+        voiceState={voice?.state ?? null} voicePoint={voicePoint} onExpandVoice={voice?.expand}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
         onResumeDraft={onResumeDraft} />
@@ -713,11 +743,17 @@ export function InlineReviewOverlay({
             maxHeight: surfacePos.maxHeight + 'px',
           }}>
           {previewNote && <div className="canvas-pin-bridge" style={hoverBridge(surfacePoint, surfacePos, height)} />}
-          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={canWriteAnnotation && isAdding}
+          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={canWriteAnnotation && isCapsuleSurface}
             preview={Boolean(previewNote)} onMeasure={setHeight}>
-            {canWriteAnnotation && isAdding ? (
+            {isVoiceExpanded ? (
+              <VoiceComposerCapsule voice={voice} authorProfile={authorProfile} />
+            ) : isVoiceOptimistic ? (
+              <VoiceOptimisticCard voiceState={voice.state} authorProfile={authorProfile}
+                onRetry={voice.retry} onDismiss={voice.dismiss} />
+            ) : canWriteAnnotation && isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                defaultAuthorName={defaultAuthorName}
+                defaultAuthorName={defaultAuthorName} voiceVisible={Boolean(voice?.availability?.visible)}
+                onStartVoice={onStartDraftVoice ? () => onStartDraftVoice(draft) : null}
                 hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick} launchContext={launchContext}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
@@ -727,7 +763,7 @@ export function InlineReviewOverlay({
             ) : (
               <InlineCommentBubble key={viewing.id} note={viewing}
                 changeItem={changeItemsByAnnotationId?.get(viewing.id) ?? null}
-                authorProfile={authorProfile}
+                authorProfile={authorProfile} voice={voice} onStartReplyVoice={onStartReplyVoice}
                 replying={Boolean(canWriteAnnotation && activeNote && replying)} onBeginReply={canWriteAnnotation ? () => onOpen?.(viewing) : undefined}
                 onInteract={previewNote ? () => onOpen?.(viewing, false) : undefined}
                 editingDraft={draft} replyDraft={replyDraft} pending={pending}

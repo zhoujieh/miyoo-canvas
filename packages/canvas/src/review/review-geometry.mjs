@@ -225,3 +225,62 @@ export function resolveDensePinLayouts(pins, {
 
   return placed;
 }
+
+// 只覆盖头像与卡片之间的缝隙，和两端重叠 1px，避免斜向移动穿透画板。
+export function hoverBridge(point, pos, height) {
+  const edge = PIN_SIZE / 2;
+  const x = point.x - pos.left, y = point.y - pos.top;
+  if (pos.placement === 'right' || pos.placement === 'left') {
+    const right = pos.placement === 'right';
+    const start = right ? x + 1 : pos.width - 1;
+    const end = right ? 1 : x - 1;
+    const top = Math.min(0, y - edge);
+    const span = end - start;
+    const bottom = Math.max(height, y + edge) - top;
+    const center = y - top;
+    const near = right ? 0 : span;
+    const far = right ? span : 0;
+    const bend = near + (right ? 24 : -24);
+    return {
+      left: start, width: span, top, height: bottom,
+      clipPath: `path('M${near} 0 H${far} V${bottom} H${near} V${center + 13} Q${bend} ${center} ${near} ${center - 13} Z')`,
+    };
+  }
+  const bottom = pos.placement === 'bottom';
+  const start = bottom ? y + edge - 3 : height - 1;
+  const end = bottom ? 1 : y - edge + 3;
+  return { top: start, height: end - start, left: Math.min(0, x - edge), right: Math.min(0, pos.width - x - edge) };
+}
+
+export function waitForFrame(bridges, scene, route, previousKey) {
+  function ready() {
+    const frame = bridges.get(scene);
+    return frame?.ready && (!previousKey || previousKey !== frame.documentKey) && (!route || frame.state.route === route) ? frame : null;
+  }
+  const frame = ready();
+  if (frame) return Promise.resolve(frame);
+  return new Promise(resolve => {
+    function finish(resolvedFrame) {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(resolvedFrame);
+    }
+    const unsubscribe = bridges.subscribe(() => {
+      const next = ready();
+      if (next) finish(next);
+    });
+    const timer = setTimeout(() => finish(null), 2000);
+  });
+}
+
+export function filterVisibleReviewItems(stored = [], changeItemsByAnnotationId = null) {
+  return (stored ?? []).filter(item => {
+    const sheetItem = changeItemsByAnnotationId?.get(item.id);
+    if (sheetItem) {
+      if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
+      if (sheetItem.legacyResolved) return false;
+      return true;
+    }
+    return item.status !== 'resolved' && item['x-verified'] !== true && item.verificationStatus !== 'verified';
+  });
+}

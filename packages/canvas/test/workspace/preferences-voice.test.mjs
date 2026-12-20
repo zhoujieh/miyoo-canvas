@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createPreferencesStore,
+  hasPersonalVoiceApiConfig,
+  normalizeVoiceApiConfig,
+} from '../../src/workspace/preferences.mjs';
+import {
+  buildVoiceSummarizeHeaders,
+  resolveVoiceAvailability,
+} from '../../src/review/voice-comment-model.mjs';
+
+function createMockBrowser(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    localStorage: {
+      getItem: key => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: key => map.delete(key),
+    },
+    document: {
+      documentElement: { dataset: {} },
+    },
+    _map: map,
+  };
+}
+
+test('[持久化] preferences：评论默认输入与个人语音 API 配置持久化 → 读写与清空行为一致', () => {
+  const browser = createMockBrowser();
+  const store = createPreferencesStore(browser);
+
+  assert.equal(store.getSnapshot().commentDefaultInput, 'text');
+  assert.deepEqual(store.getSnapshot().voiceApiConfig, { apiBaseUrl: '', apiKey: '', model: '' });
+
+  store.setCommentDefaultInput('voice');
+  assert.equal(store.getSnapshot().commentDefaultInput, 'voice');
+  assert.equal(browser._map.get('miyoo-comment-default-input'), 'voice');
+
+  // 非法值被忽略
+  store.setCommentDefaultInput('invalid');
+  assert.equal(store.getSnapshot().commentDefaultInput, 'voice');
+
+  store.setVoiceApiConfig({
+    apiBaseUrl: 'https://api.example.com/v1',
+    apiKey: 'sk-test-local-only',
+    model: 'gpt-4o-audio-preview',
+  });
+  assert.equal(hasPersonalVoiceApiConfig(store.getSnapshot().voiceApiConfig), true);
+
+  // 新实例从 localStorage 完整恢复
+  const restored = createPreferencesStore(browser);
+  assert.equal(restored.getSnapshot().commentDefaultInput, 'voice');
+  assert.deepEqual(restored.getSnapshot().voiceApiConfig, {
+    apiBaseUrl: 'https://api.example.com/v1',
+    apiKey: 'sk-test-local-only',
+    model: 'gpt-4o-audio-preview',
+  });
+
+  // 全部留空时移除本地存储键，自动沿用服务端默认
+  restored.setVoiceApiConfig({ apiBaseUrl: '', apiKey: '', model: '' });
+  assert.equal(browser._map.has('miyoo-voice-api-config'), false);
+  assert.equal(hasPersonalVoiceApiConfig(restored.getSnapshot().voiceApiConfig), false);
+  assert.equal(hasPersonalVoiceApiConfig(normalizeVoiceApiConfig({ apiBaseUrl: 'http://127.0.0.1:11434/v1' })), true);
+});
+
+test('[鉴权] voice-comment-model：公网评审台隐藏未配语音且物理禁止透传个人 API 头 → 隔离彻底', () => {
+  const fakeDoc = {
+    querySelector: () => ({ getAttribute: () => 'a'.repeat(64) }),
+  };
+  const personalConfig = {
+    apiBaseUrl: 'https://personal.example.com/v1',
+    apiKey: 'personal-secret-key',
+    model: 'custom-model',
+  };
+
+  // 公网未配服务端语音：直接隐藏入口、不可录音
+  const pubDisabled = resolveVoiceAvailability({
+    serverMode: 'public-review',
+    voiceSummarizeEnabled: false,
+    voiceApiConfig: personalConfig,
+    recordingSupported: true,
+  });
+  assert.equal(pubDisabled.visible, false);
+  assert.equal(pubDisabled.canRecord, false);
+
+  // 公网已配服务端语音：可见可录，但绝不透传个人 API 头
+  const pubEnabled = resolveVoiceAvailability({
+    serverMode: 'public-review',
+    voiceSummarizeEnabled: true,
+    voiceApiConfig: personalConfig,
+    recordingSupported: true,
+  });
+  assert.equal(pubEnabled.visible, true);
+  assert.equal(pubEnabled.canRecord, true);
+
+  const pubHeaders = buildVoiceSummarizeHeaders({
+    serverMode: 'public-review',
+    voiceApiConfig: personalConfig,
+    audioMime: 'audio/webm',
+    doc: fakeDoc,
+  });
+  assert.equal(pubHeaders['X-Miyoo-Page-Token'], 'a'.repeat(64));
+  assert.equal(pubHeaders['X-Miyoo-Voice-Api-Base-Url'], undefined);
+  assert.equal(pubHeaders['X-Miyoo-Voice-Api-Key'], undefined);
+  assert.equal(pubHeaders['X-Miyoo-Voice-Model'], undefined);
+
+  // 本机模式：允许透传个人 API 头
+  const localHeaders = buildVoiceSummarizeHeaders({
+    serverMode: 'local',
+    voiceApiConfig: personalConfig,
+    audioMime: 'audio/webm',
+    doc: fakeDoc,
+  });
+  assert.equal(localHeaders['X-Miyoo-Page-Token'], 'a'.repeat(64));
+  assert.equal(localHeaders['X-Miyoo-Voice-Api-Base-Url'], 'https://personal.example.com/v1');
+  assert.equal(localHeaders['X-Miyoo-Voice-Api-Key'], 'personal-secret-key');
+  assert.equal(localHeaders['X-Miyoo-Voice-Model'], 'custom-model');
+
+  // 浏览器不支持录音时降级提示
+  const unsupported = resolveVoiceAvailability({
+    serverMode: 'local',
+    voiceSummarizeEnabled: true,
+    recordingSupported: false,
+  });
+  assert.equal(unsupported.canRecord, false);
+  assert.ok(unsupported.unavailableReason.includes('不支持'));
+});

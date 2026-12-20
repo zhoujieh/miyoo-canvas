@@ -1,36 +1,118 @@
 import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
-import { Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
+import { Collapsible, Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, Text, TextInput, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
 import { preferencesStore } from './preferences.mjs';
 
-const defaultPreferencesSnapshot = { fontSize: 'standard', hideDeviceNotch: true };
+const defaultPreferencesSnapshot = {
+  fontSize: 'standard',
+  hideDeviceNotch: true,
+  commentDefaultInput: 'text',
+  voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
+};
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 
-export function useGlobalSettingsSections() {
+export function useGlobalSettingsSections({ serverMode = 'local', voiceSummarizeEnabled = false } = {}) {
   const fontSizeControlId = useId();
+  const commentInputControlId = useId();
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
+  const isPublicReview = serverMode === 'public-review';
+  const showCommentInputMode = !isPublicReview || Boolean(voiceSummarizeEnabled);
+  const voiceApi = preferences.voiceApiConfig ?? defaultPreferencesSnapshot.voiceApiConfig;
 
-  return useMemo(() => [
-    {
-      id: 'font-size',
-      label: '字体大小',
-      icon: <Glyph name="Type" size={14} />,
-      content: <FormField label="字体大小" inputID={fontSizeControlId} isGroupLabel width="100%">
-        <SegmentedControl id={fontSizeControlId} size="sm" layout="fill" label="字体大小" data-testid="global-settings-font-size"
-          value={preferences.fontSize}
-          onChange={value => preferencesStore?.setFontSize(value)}>
-          <SegmentedControlItem value="standard" label="标准" />
-          <SegmentedControlItem value="large" label="大号" />
-          <SegmentedControlItem value="xlarge" label="超大" />
-        </SegmentedControl>
-      </FormField>,
-    },
-  ], [fontSizeControlId, preferences.fontSize]);
+  return useMemo(() => {
+    const list = [
+      {
+        id: 'font-size',
+        label: '字体大小',
+        icon: <Glyph name="Type" size={14} />,
+        content: <FormField label="字体大小" inputID={fontSizeControlId} isGroupLabel width="100%">
+          <SegmentedControl id={fontSizeControlId} size="sm" layout="fill" label="字体大小" data-testid="global-settings-font-size"
+            value={preferences.fontSize}
+            onChange={value => preferencesStore?.setFontSize(value)}>
+            <SegmentedControlItem value="standard" label="标准" />
+            <SegmentedControlItem value="large" label="大号" />
+            <SegmentedControlItem value="xlarge" label="超大" />
+          </SegmentedControl>
+        </FormField>,
+      },
+    ];
+
+    if (showCommentInputMode) {
+      list.push({
+        id: 'comment-default-input',
+        label: '评论默认输入',
+        icon: <Glyph name="Mic" size={14} />,
+        content: <FormField label="评论默认输入" inputID={commentInputControlId} isGroupLabel width="100%">
+          <SegmentedControl id={commentInputControlId} size="sm" layout="fill" label="评论默认输入" data-testid="global-settings-comment-input"
+            value={preferences.commentDefaultInput ?? 'text'}
+            onChange={value => preferencesStore?.setCommentDefaultInput(value)}>
+            <SegmentedControlItem value="text" label="文本" />
+            <SegmentedControlItem value="voice" label="语音" />
+          </SegmentedControl>
+        </FormField>,
+      });
+    }
+
+    if (!isPublicReview) {
+      list.push({
+        id: 'voice-api-config',
+        label: '个人语音 API',
+        icon: <Glyph name="Settings" size={14} />,
+        content: <Collapsible
+          defaultIsOpen={false}
+          data-testid="global-settings-voice-api"
+          trigger={<Text size="sm" weight="medium">个人语音 API</Text>}>
+          <VStack gap={1}>
+            <TextInput
+              size="sm"
+              width="100%"
+              label="API 地址"
+              placeholder="留空沿用服务端默认"
+              value={voiceApi.apiBaseUrl}
+              autoComplete="off"
+              onChange={value => preferencesStore?.setVoiceApiConfig({ apiBaseUrl: value })}
+            />
+            <TextInput
+              size="sm"
+              width="100%"
+              type="password"
+              label="API Key"
+              placeholder="仅存本机浏览器"
+              value={voiceApi.apiKey}
+              autoComplete="off"
+              onChange={value => preferencesStore?.setVoiceApiConfig({ apiKey: value })}
+            />
+            <TextInput
+              size="sm"
+              width="100%"
+              label="模型名"
+              placeholder="gemini-2.5-flash"
+              value={voiceApi.model}
+              autoComplete="off"
+              onChange={value => preferencesStore?.setVoiceApiConfig({ model: value })}
+            />
+          </VStack>
+        </Collapsible>,
+      });
+    }
+
+    return list;
+  }, [
+    fontSizeControlId,
+    commentInputControlId,
+    preferences.fontSize,
+    preferences.commentDefaultInput,
+    showCommentInputMode,
+    isPublicReview,
+    voiceApi.apiBaseUrl,
+    voiceApi.apiKey,
+    voiceApi.model,
+  ]);
 }
 
 /**

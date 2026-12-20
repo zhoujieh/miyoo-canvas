@@ -10,8 +10,12 @@ const imageTypes = ['image/png', 'image/jpeg'];
 const videoType = 'video/mp4';
 export const attachmentAccept = [...imageTypes, videoType].join(',');
 const mediaURL = id => projectUrl('/api/annotations/media?id=' + encodeURIComponent(id));
+export const audioMediaUrl = id => mediaURL(id);
 export const attachmentsOf = item => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && (entry.kind === 'image' || entry.kind === 'video'))
+  : [];
+export const audioAttachmentsOf = item => Array.isArray(item?.['x-attachments'])
+  ? item['x-attachments'].filter(entry => entry && entry.kind === 'audio' && typeof entry.id === 'string')
   : [];
 const empty = { text: '', attachments: [], waiting: 0, error: '' };
 

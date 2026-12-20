@@ -8,12 +8,13 @@ export const contentSize = ({ device }) => ({
   h: device.h,
 });
 
-export function useReviewProjection({ scene, review, bridges, area, visible }) {
+export function useReviewProjection({ scene, review, bridges, area, visible, voiceState = null }) {
   const [projection, setProjection] = useState(null);
   const latest = useRef(null);
-  latest.current = { scene, review, bridges };
+  latest.current = { scene, review, bridges, voiceState };
   // 同一标记由草稿转正文时保留投影和锚点订阅。
-  const targetId = review.draft?.type === 'add' ? review.draft.id : review.active;
+  const voiceTargetId = voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' ? voiceState.id : null;
+  const targetId = voiceTargetId ?? (review.draft?.type === 'add' ? review.draft.id : review.active);
   useLayoutEffect(() => {
     if (!visible) {
       setProjection(null);
@@ -24,7 +25,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
     function measure() {
       const viewport = area.current;
       if (!viewport) return;
-      const { scene, review, bridges } = latest.current;
+      const { scene, review, bridges, voiceState } = latest.current;
       const { bounds } = measureViewport(viewport);
       const sheet = viewport.closest('.workspace')?.querySelector('.change-sheet-popover:not([data-viewport-edge])');
       if (sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
@@ -47,6 +48,9 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       if (review.note && !review.items.some(item => item.id === review.note.id)) include(review.note);
       for (const draft of review.parked) include(draft.anchor, draft.id);
       if (review.draft?.type === 'add') include(review.draft.anchor, review.draft.id);
+      if (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor) {
+        include(voiceState.anchor, voiceState.id);
+      }
       for (const id of boards.keys()) {
         const bridge = bridges.get(id);
         if (!bridge?.ready) { synced.delete(id); continue; }
@@ -98,8 +102,11 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       }
       const adding = review.draft?.type === 'add';
       const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id);
+      const voicePoint = (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor)
+        ? point(voiceState.anchor, true, voiceState.id)
+        : null;
       const next = {
-        bounds, pins, parked, anchor, adding, anchorId: targetId, moving: viewport.hasAttribute('data-camera-moving'),
+        bounds, pins, parked, anchor, voicePoint, adding, anchorId: targetId, moving: viewport.hasAttribute('data-camera-moving'),
         zoom: Number(viewport.style.getPropertyValue('--miyoo-camera-zoom')) || 1 };
       const signature = JSON.stringify(next);
       if (signature !== prior) {

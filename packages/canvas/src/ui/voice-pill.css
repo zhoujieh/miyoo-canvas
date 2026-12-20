@@ -1,0 +1,310 @@
+/* VoicePill 录音胶囊、内联音频播放器与顶角迷你呼吸入口（严格遵守 tokens.css 与 ui-boundary 边界） */
+
+.ui-voice-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 28px;
+  min-block-size: 28px;
+  padding-inline: var(--spacing-xs) var(--spacing-xxs);
+  border-radius: var(--rounded-full);
+  background: var(--fill-control);
+  border: 1px solid var(--edge-weak);
+  color: var(--colors-text);
+  user-select: none;
+  touch-action: pan-y;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.ui-voice-pill[data-warned="true"] {
+  border-color: var(--colors-warning);
+}
+
+.ui-voice-pill-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-danger);
+  flex: none;
+  margin-inline-start: var(--spacing-xxs);
+}
+
+.ui-voice-pill-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  block-size: 16px;
+  flex: 1 1 auto;
+  min-inline-size: 44px;
+  overflow: hidden;
+}
+
+.ui-voice-pill-bar {
+  inline-size: 2px;
+  min-block-size: 3px;
+  block-size: 14px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-text-secondary);
+  transform-origin: center center;
+  flex: none;
+}
+
+.ui-voice-pill-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  color: var(--colors-text-secondary);
+  padding-inline: var(--spacing-xxs);
+  flex: none;
+}
+
+.ui-voice-pill[data-warned="true"] .ui-voice-pill-timer {
+  color: var(--colors-warning);
+}
+
+.ui-voice-pill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+.ui-voice-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  flex: none;
+}
+
+.ui-voice-pill-btn:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-btn[data-kind="stop"] {
+  background: var(--colors-danger);
+  color: var(--colors-on-primary);
+}
+
+.ui-voice-pill-btn[data-kind="stop"]:hover {
+  opacity: 0.9;
+}
+
+.ui-voice-pill-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  padding-inline: var(--spacing-xs);
+  font-size: var(--typography-caption-size);
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+}
+
+.ui-voice-pill-text-btn {
+  border: 0;
+  background: transparent;
+  color: var(--colors-text-secondary);
+  font-size: var(--typography-caption-size);
+  padding: 2px var(--spacing-xs);
+  border-radius: var(--rounded-sm);
+  cursor: pointer;
+}
+
+.ui-voice-pill-text-btn:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-text-btn[data-destructive="true"] {
+  color: var(--colors-danger);
+}
+
+/* 评论面板内 26px 级克制内联音频播放控件 */
+.ui-voice-player {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 26px;
+  min-block-size: 26px;
+  padding-inline: var(--spacing-xxs) var(--spacing-sm);
+  border-radius: var(--rounded-full);
+  background: var(--fill-control);
+  border: 1px solid var(--edge-weak);
+  color: var(--colors-text);
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.ui-voice-player-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  color: var(--colors-text);
+  cursor: pointer;
+  flex: none;
+}
+
+.ui-voice-player-play:hover {
+  background: var(--fill-hover);
+}
+
+.ui-voice-player-track {
+  position: relative;
+  inline-size: 84px;
+  block-size: 4px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-border);
+  overflow: hidden;
+  cursor: pointer;
+  flex: 1 1 64px;
+}
+
+.ui-voice-player-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  background: var(--colors-primary);
+  border-radius: var(--rounded-full);
+}
+
+.ui-voice-player-time {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--typography-caption-size);
+  color: var(--colors-text-secondary);
+  line-height: 1;
+  flex: none;
+}
+
+/* 切去其他场景时的顶角极克制迷你呼吸入口 */
+.ui-voice-beacon {
+  position: fixed;
+  inset-block-start: calc(var(--panel-header-height) + var(--spacing-sm));
+  inset-inline-end: var(--spacing-md);
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 28px;
+  padding-inline: var(--spacing-sm);
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--edge-weak);
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  color: var(--colors-text);
+  font-size: var(--typography-caption-size);
+  cursor: pointer;
+}
+
+.ui-voice-beacon:hover {
+  background: var(--colors-surface);
+}
+
+/* 录音回缩头像呼吸环 */
+.ui-voice-pin-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--rounded-full);
+  border: 2px solid var(--colors-danger);
+  pointer-events: none;
+}
+
+/* 提炼期间内存态乐观评论正文光效容器 */
+.ui-voice-ai-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-block-size: 36px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--rounded-md);
+  background: var(--fill-control);
+  overflow: hidden;
+}
+
+.ui-voice-ai-stage-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text-secondary);
+  font-size: var(--typography-caption-size);
+}
+
+.ui-voice-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-block-size: 28px;
+}
+
+/* 原始逐字稿极简折叠区（默认收起，零视觉噪音） */
+.ui-voice-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+
+.ui-voice-transcript-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  align-self: flex-start;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--colors-text-tertiary);
+  font-size: var(--typography-caption-size);
+  cursor: pointer;
+}
+
+.ui-voice-transcript-toggle:hover {
+  color: var(--colors-text-secondary);
+}
+
+.ui-voice-transcript-body {
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--rounded-sm);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font-size: var(--typography-caption-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: 160px;
+  overflow-y: auto;
+}
+
+.ui-voice-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+

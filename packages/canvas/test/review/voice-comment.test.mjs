@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  VOICE_WARN_DURATION_MS,
+  encodeMonoPcm16Wav,
+  isOpenAiCompatibleVoiceUrl,
+} from '../../src/review/voice-audio.mjs';
+import {
+  INITIAL_VOICE_COMMENT_STATE,
+  buildVoiceCommitPatch,
+  reduceVoiceComment,
+} from '../../src/review/voice-comment-model.mjs';
+
+const sampleAnchor = {
+  scene: 'home',
+  point: { x: 0.4, y: 0.5 },
+  device: { w: 390, h: 844 },
+  scrollY: 0,
+  sceneTitle: '首页',
+};
+
+test('[业务] voice-comment：录音时长阈值（<1s 静默取消、<3s 直接作废、≥3s 轻确认、4:30 提醒） → 状态转换准确', () => {
+  // 1. <1s 停录静默取消回到 idle
+  let state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-v1',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-a',
+    startedAt: 1000,
+  });
+  assert.equal(state.phase, 'recording');
+  state = reduceVoiceComment(state, {
+    type: 'STOP_CAPTURED',
+    blob: { size: 512 },
+    mime: 'audio/webm',
+    durationMs: 850,
+  });
+  assert.equal(state.phase, 'idle');
+  assert.equal(state.audioBlob, null);
+
+  // 2. <3s 取消直接作废
+  state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-v2',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-a',
+    startedAt: 1000,
+  });
+  state = reduceVoiceComment(state, { type: 'TICK', elapsedMs: 2500 });
+  state = reduceVoiceComment(state, { type: 'REQUEST_CANCEL', elapsedMs: 2500 });
+  assert.equal(state.phase, 'idle');
+
+  // 3. ≥3s 取消进入轻确认，可取消确认继续录音或二次确认作废
+  state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-v3',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-a',
+    startedAt: 1000,
+  });
+  state = reduceVoiceComment(state, { type: 'TICK', elapsedMs: 4200 });
+  state = reduceVoiceComment(state, { type: 'REQUEST_CANCEL', elapsedMs: 4200 });
+  assert.equal(state.phase, 'recording');
+  assert.equal(state.confirmCancel, true);
+
+  state = reduceVoiceComment(state, { type: 'KEEP_RECORDING' });
+  assert.equal(state.confirmCancel, false);
+
+  // 4分30秒触发轻提醒
+  state = reduceVoiceComment(state, { type: 'TICK', elapsedMs: VOICE_WARN_DURATION_MS });
+  assert.equal(state.warned, true);
+
+  state = reduceVoiceComment(state, { type: 'REQUEST_CANCEL', elapsedMs: VOICE_WARN_DURATION_MS });
+  state = reduceVoiceComment(state, { type: 'CONFIRM_CANCEL' });
+  assert.equal(state.phase, 'idle');
+});
+
+test('[业务] voice-comment：Esc 优先回缩为头像、切场景保活与全画布全局互斥 → 不中断不覆盖原录音', () => {
+  let state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-active',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-1',
+    startedAt: 1000,
+  });
+
+  // 全局互斥：已有录音时再次 START 不覆盖原 id 与 sceneTabId
+  const afterConflict = reduceVoiceComment(state, {
+    type: 'START',
+    id: 'a-other',
+    anchor: { ...sampleAnchor, scene: 'detail' },
+    sceneTabId: 'scene-2',
+    startedAt: 2000,
+  });
+  assert.equal(afterConflict.id, 'a-active');
+  assert.equal(afterConflict.sceneTabId, 'scene-1');
+
+  // 第 1 下 Esc 回缩为头像态不丢录音
+  state = reduceVoiceComment(state, { type: 'ESCAPE' });
+  assert.equal(state.phase, 'recording');
+  assert.equal(state.expanded, false);
+
+  // 点击头像可随时重新展开
+  state = reduceVoiceComment(state, { type: 'EXPAND' });
+  assert.equal(state.expanded, true);
+
+  // 画布缩放/平移/点别处触发 COLLAPSE 回缩但继续录音
+  state = reduceVoiceComment(state, { type: 'COLLAPSE' });
+  assert.equal(state.phase, 'recording');
+  assert.equal(state.expanded, false);
+});
+
+test('[业务] voice-comment：停录零提前落盘内存态提炼、失败保留音频重试与原子落盘载荷 → 完整闭环', () => {
+  const fakeBlob = { size: 4096, type: 'audio/webm' };
+  let state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-voice-ok',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-1',
+    startedAt: 1000,
+  });
+
+  // 停录 ≥1s 进入前端内存态 summarizing
+  state = reduceVoiceComment(state, {
+    type: 'STOP_CAPTURED',
+    blob: fakeBlob,
+    mime: 'audio/webm',
+    durationMs: 3600,
+    createdAt: '2026-12-20T10:00:00.000Z',
+  });
+  assert.equal(state.phase, 'summarizing');
+  assert.equal(state.audioBlob, fakeBlob);
+
+  // 提炼失败进入 error 态但保留内存音频供重试
+  state = reduceVoiceComment(state, { type: 'SUMMARIZE_ERROR', error: '网络超时' });
+  assert.equal(state.phase, 'error');
+  assert.equal(state.error, '网络超时');
+  assert.equal(state.audioBlob, fakeBlob);
+
+  // 点击重试切回 summarizing
+  state = reduceVoiceComment(state, { type: 'RETRY_SUMMARIZE' });
+  assert.equal(state.phase, 'summarizing');
+  assert.equal(state.error, '');
+  assert.equal(state.audioBlob, fakeBlob);
+
+  // 原子落盘请求体包含 text、x-transcript 与带 durationMs 的音频附件
+  const patch = buildVoiceCommitPatch({
+    snapshot: state,
+    summary: '底部主按钮高度改为 44px',
+    transcript: '嗯我觉得底部主按钮有点矮，改成 44px 吧',
+    attachment: { id: '11111111-1111-4111-8111-111111111111', kind: 'audio', name: '语音.webm', mime: 'audio/webm', durationMs: 3600 },
+    author: '评审员',
+    createdAt: state.createdAt,
+  });
+  assert.equal(patch.op, 'add');
+  assert.equal(patch.item.id, 'a-voice-ok');
+  assert.equal(patch.item.text, '底部主按钮高度改为 44px');
+  assert.equal(patch.item['x-transcript'], '嗯我觉得底部主按钮有点矮，改成 44px 吧');
+  assert.equal(patch.item['x-attachments'][0].durationMs, 3600);
+
+  // 落盘成功后释放内存音频回到 idle
+  state = reduceVoiceComment(state, { type: 'COMMIT_SUCCESS' });
+  assert.equal(state.phase, 'idle');
+  assert.equal(state.audioBlob, null);
+});
+
+test('[业务] voice-audio：16-bit 单声道 WAV 编码与 OpenAI 兼容端点识别 → 输出合规容器', () => {
+  const samples = new Float32Array([0, 0.5, -0.5, 1, -1]);
+  const wav = encodeMonoPcm16Wav(samples, 16000);
+  assert.equal(wav.byteLength, 44 + samples.length * 2);
+  const header = Buffer.from(wav.buffer, wav.byteOffset, 12).toString('ascii');
+  assert.equal(header.slice(0, 4), 'RIFF');
+  assert.equal(header.slice(8, 12), 'WAVE');
+
+  assert.equal(isOpenAiCompatibleVoiceUrl('https://api.openai.com/v1', 'gpt-4o-audio-preview'), true);
+  assert.equal(isOpenAiCompatibleVoiceUrl('https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'), false);
+});
