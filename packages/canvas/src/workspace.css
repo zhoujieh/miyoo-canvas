@@ -491,20 +491,7 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
   background: transparent;
 }
 .workspace-scene-surface, .workspace-scene-drawer-content { inline-size: 100%; }
-/* 滚动区向两侧扩展，留出行底色和焦点轮廓的空间。 */
-.workspace-scene-directory { margin-inline: calc(-1 * var(--spacing-sm)); padding-inline: var(--spacing-sm); }
-.workspace-scene-surface .scene-nav-overview-item,
-.workspace-scene-drawer-content .scene-nav-overview-item,
-.workspace-scene-surface .scene-nav-item,
-.workspace-scene-drawer-content .scene-nav-item,
-.scene-nav-group-heading {
-  inline-size: calc(100% + 2 * var(--spacing-sm));
-  margin-inline: calc(-1 * var(--spacing-sm));
-  padding-inline: var(--spacing-sm);
-}
-.scene-nav-row[data-scene-order-id=":overview"] {
-  margin-block-end: var(--spacing-sm);
-}
+.workspace-scene-directory { min-inline-size: 0; }
 .scene-nav-inline-input {
   flex: 1;
   min-inline-size: 0;

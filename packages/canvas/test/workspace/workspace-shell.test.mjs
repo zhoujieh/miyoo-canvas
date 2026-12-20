@@ -125,8 +125,8 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
 
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const sceneNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/scene-nav.jsx'), 'utf8');
-  assert.equal(sceneNav.includes('全部场景'), true, 'BranchedMenu 顶部应包含「全部场景」叶项（#160）');
-  assert.equal(sceneNav.includes('scene-nav-overview-item'), true);
+  assert.equal(sceneNav.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口（#160 返修）');
+  assert.equal(sceneNav.includes('scene-nav-overview-item'), false);
 
   const groupProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/group-properties.jsx'), 'utf8');
   assert.equal(groupProps.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
@@ -358,7 +358,10 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       }],
     });
 
-    const { SceneEntry } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const { SceneEntry, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    assert.deepEqual(toggleCollapsedGroupId([], 'g1'), ['g1'], '展开态点击应折叠');
+    assert.deepEqual(toggleCollapsedGroupId(['g1'], 'g1'), [], '折叠态点击应展开');
+    assert.deepEqual(toggleCollapsedGroupId(['g2'], 'g1'), ['g2', 'g1'], '多组折叠互不覆盖');
     const findNode = (node, pred) => {
       if (!node || typeof node !== 'object') return null;
       if (pred(node)) return node;
@@ -393,8 +396,10 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       return tree;
     };
 
-    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题
+    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题；编辑态保留左侧图标槽
     let tree = render();
+    const iconSlotInEdit = findNode(tree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
+    assert.ok(iconSlotInEdit, '行内改名时应保留左侧图标槽，仅将文本区切为输入框');
     const input1 = findNode(tree, n => n.type === 'input');
     assert.ok(input1);
     input1.props.onChange({ target: { value: '首页流程' } });
