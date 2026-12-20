@@ -309,7 +309,7 @@ function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, b
         Host: url.host,
         'Content-Length': Buffer.byteLength(body, 'utf8'),
       },
-      ...(isHttps ? { servername: hostname } : {}),
+      ...(isHttps && !isIP(hostname) ? { servername: hostname } : {}),
       lookup: (_host, opts, cb) => {
         const callback = typeof opts === 'function' ? opts : cb;
         if (typeof opts === 'object' && opts?.all) {
@@ -537,17 +537,20 @@ export function createVoiceSummarizer({
         throw new VoiceSummarizeError(403, 'PUBLIC_CUSTOM_API_FORBIDDEN', '公网评审模式禁止自定义语音 API 配置');
       }
 
-      const apiBaseUrl = (!isPublicReview && customBaseUrl)
+      const isCustomEndpoint = !isPublicReview && Boolean(customBaseUrl);
+      const apiBaseUrl = isCustomEndpoint
         ? customBaseUrl
         : (String(env?.MIYOO_VOICE_API_BASE_URL || '').trim() || DEFAULT_GEMINI_BASE_URL);
-      const apiKey = (!isPublicReview && customApiKey)
+      // 自定义 apiBaseUrl 时严禁回退服务端 MIYOO_VOICE_API_KEY，防密钥外泄到第三方或自定义端点
+      const apiKey = isCustomEndpoint
         ? customApiKey
-        : String(env?.MIYOO_VOICE_API_KEY || '').trim();
+        : ((!isPublicReview && customApiKey)
+          ? customApiKey
+          : String(env?.MIYOO_VOICE_API_KEY || '').trim());
       const model = (!isPublicReview && customModel)
         ? customModel
         : (String(env?.MIYOO_VOICE_MODEL || '').trim() || DEFAULT_VOICE_MODEL);
       const systemPrompt = String(env?.MIYOO_VOICE_SYSTEM_PROMPT || '').trim() || DEFAULT_VOICE_SYSTEM_PROMPT;
-      const isCustomEndpoint = !isPublicReview && Boolean(customBaseUrl);
 
       const audioMime = normalizeVoiceAudioMime(request.headers['content-type']);
       if (!audioMime) {
@@ -578,6 +581,9 @@ export function createVoiceSummarizer({
         throw new VoiceSummarizeError(503, 'VOICE_NOT_CONFIGURED', '未配置语音提炼服务凭据');
       }
 
+      if (request.aborted || response.destroyed) {
+        throw new VoiceSummarizeError(499, 'VOICE_ABORTED', '客户端已断开连接');
+      }
       const abortController = new AbortController();
       const timeoutHandle = setTimeout(() => {
         abortController.abort(new VoiceSummarizeError(504, 'VOICE_TIMEOUT', '语音提炼上游超时'));

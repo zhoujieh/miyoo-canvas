@@ -12,6 +12,7 @@ const {
   boardWork,
   shouldShowBoardGlow,
   collectActiveGlowBoardIds,
+  agentInScene,
   deriveAgentCursors,
   expandAgentCursorTargets,
   resolveElementWorldBox,
@@ -587,4 +588,70 @@ test('[业务] v0.5.0 协作光标三级目标区域、orca-direct 推导、倾�
     elementBoxes: {},
   });
   assert.match(customLabelHtml, /data-agent-cursor-phrase="">重构支付页</);
+});
+
+test('[业务] agent-presence：多目标展开与场景过滤剥离顶层定位字段 → targets[1] 不继承 targets[0] 定位属性（#165）', () => {
+  const agent = {
+    agentId: 'claude-multi',
+    name: 'Claude',
+    color: '#7c3aed',
+    boardId: 'board-a',
+    sceneId: 'scene-a',
+    itemId: 'item-a',
+    selector: '.hero > button.primary',
+    anchor: { x: 0.25, y: 0.4 },
+    x: 0.25,
+    y: 0.4,
+    route: '/home',
+    action: 'editing',
+    targets: [
+      {
+        targetKey: 'item:item-a',
+        boardId: 'board-a',
+        sceneId: 'scene-a',
+        itemId: 'item-a',
+        selector: '.hero > button.primary',
+        anchor: { x: 0.25, y: 0.4 },
+        x: 0.25,
+        y: 0.4,
+        route: '/home',
+        action: 'editing',
+      },
+      {
+        targetKey: 'board:board-b',
+        boardId: 'board-b',
+        action: 'thinking',
+      },
+      {
+        targetKey: 'scene:scene-c',
+        sceneId: 'scene-c',
+        x: 420,
+        y: 180,
+        action: 'generating',
+      },
+    ],
+  };
+
+  const expanded = expandAgentCursorTargets([agent]);
+  assert.equal(expanded.length, 3);
+  const boardB = expanded.find(entry => entry.targetKey === 'board:board-b');
+  assert.equal(boardB.boardId, 'board-b');
+  assert.equal(boardB.sceneId, undefined);
+  assert.equal(boardB.itemId, undefined);
+  assert.equal(boardB.selector, undefined);
+  assert.equal(boardB.anchor, undefined);
+  assert.equal(boardB.x, undefined);
+  assert.equal(boardB.y, undefined);
+  assert.equal(boardB.route, undefined);
+
+  const sceneC = expanded.find(entry => entry.targetKey === 'scene:scene-c');
+  assert.equal(sceneC.boardId, undefined);
+  assert.equal(sceneC.sceneId, 'scene-c');
+  assert.equal(sceneC.x, 420);
+  assert.equal(sceneC.y, 180);
+  assert.equal(sceneC.selector, undefined);
+
+  // agentInScene 判定 scene-c 时不会因为继承顶层 boardId: 'board-a' 而误判为不在 scene-c
+  assert.equal(agentInScene(agent, { id: 'scene-c', boards: [{ id: 'board-c' }] }), true);
+  assert.equal(agentInScene(agent, { id: 'scene-d', boards: [{ id: 'board-d' }] }), false);
 });

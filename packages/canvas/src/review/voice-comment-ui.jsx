@@ -233,13 +233,26 @@ export function VoiceReplyBar({ voice, authorProfile }) {
           {isError ? (voice.state.error || '提炼失败，请重试') : 'AI 正在处理'}
         </Text>
         {isError && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label="重试提炼"
-            icon={<Glyph name="RotateCcw" size={14} />}
-            onClick={voice.retry}
-          />
+          <div className="ui-voice-pill-actions">
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="重试提炼"
+              tooltip="重试"
+              data-testid="voice-reply-retry"
+              icon={<Glyph name="RotateCcw" size={14} />}
+              onClick={voice.retry}
+            />
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="关闭"
+              tooltip="关闭"
+              data-testid="voice-reply-dismiss"
+              icon={<Glyph name="X" size={14} />}
+              onClick={voice.dismiss}
+            />
+          </div>
         )}
       </div>
     </div>

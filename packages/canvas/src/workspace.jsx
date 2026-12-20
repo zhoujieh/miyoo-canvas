@@ -208,11 +208,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     }
     return map;
   }, [changeSheet.state.items]);
-  const reviewCommitVoiceRef = useRef(null);
+  const reviewBridgeRef = useRef({});
   const voice = useVoiceComment({
     serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), currentSceneTabId: current.id, mode, showTransientStatus,
-    onCommitVoice: payload => reviewCommitVoiceRef.current?.(payload),
-    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
+    onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
+    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
 
   const review = useCanvasReview({
@@ -224,7 +224,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
     },
   });
-  reviewCommitVoiceRef.current = review.commitVoice;
+  reviewBridgeRef.current = review;
   const handleRestoreWithScene = useCallback((ids, entry, redo) => {
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
@@ -579,7 +579,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
-        {voice.isOnOtherScene && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
+        {voice.shouldShowBeacon(review.active) && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
         {capabilities.canEditCanvas && <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />}
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}

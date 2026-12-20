@@ -18,6 +18,7 @@ import {
   buildVoiceSummarizeHeaders,
   reduceVoiceComment,
   resolveVoiceAvailability,
+  shouldShowVoiceBeacon,
 } from './voice-comment-model.mjs';
 
 const DEFAULT_PREFS = Object.freeze({
@@ -377,6 +378,10 @@ export function useVoiceComment({
     && Boolean(state.sceneTabId)
     && Boolean(currentSceneTabId)
     && state.sceneTabId !== currentSceneTabId;
+  const shouldShowBeacon = useCallback(
+    activeAnnotationId => shouldShowVoiceBeacon(state, { currentSceneTabId, activeAnnotationId }),
+    [state, currentSceneTabId],
+  );
 
   return {
     state,
@@ -388,6 +393,7 @@ export function useVoiceComment({
     isSummarizing: state.phase === 'summarizing',
     isError: state.phase === 'error',
     isOnOtherScene,
+    shouldShowBeacon,
     startCaptureSession,
     updateAnchor,
     stopAndSummarize,

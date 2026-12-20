@@ -70,6 +70,16 @@ export function buildVoiceSummarizeHeaders({
 }
 
 /**
+ * 判断是否应在画布顶角展示极克制迷你恢复入口（跨场景，或回复语音态但目标评论气泡已收起）。
+ */
+export function shouldShowVoiceBeacon(state, { currentSceneTabId = null, activeAnnotationId = null } = {}) {
+  if (!state || state.phase === 'idle') return false;
+  if (state.sceneTabId && currentSceneTabId && state.sceneTabId !== currentSceneTabId) return true;
+  if (state.targetKind === 'reply' && state.replyNoteId && activeAnnotationId !== state.replyNoteId) return true;
+  return false;
+}
+
+/**
  * 组装语音提炼完成后的原子 PATCH /api/annotations 请求体（不自动派发 Agent）。
  */
 export function buildVoiceCommitPatch({

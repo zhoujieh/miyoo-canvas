@@ -9,6 +9,7 @@ import {
   INITIAL_VOICE_COMMENT_STATE,
   buildVoiceCommitPatch,
   reduceVoiceComment,
+  shouldShowVoiceBeacon,
 } from '../../src/review/voice-comment-model.mjs';
 
 const sampleAnchor = {
@@ -174,4 +175,59 @@ test('[业务] voice-audio：16-bit 单声道 WAV 编码与 OpenAI 兼容端点�
 
   assert.equal(isOpenAiCompatibleVoiceUrl('https://api.openai.com/v1', 'gpt-4o-audio-preview'), true);
   assert.equal(isOpenAiCompatibleVoiceUrl('https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'), false);
+});
+
+test('[业务] voice-comment：回复语音态收起气泡展示顶角入口且错误态可 dismiss 释放全局互斥锁（#174）', () => {
+  let state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-reply-voice-1',
+    targetKind: 'reply',
+    replyNoteId: 'note-42',
+    sceneTabId: 'scene-1',
+    startedAt: 1000,
+  });
+
+  // 同场景且目标气泡仍打开：不显示顶角恢复入口
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-1', activeAnnotationId: 'note-42' }), false);
+  // 同场景收起目标气泡（active 为 null 或切到其他评论）：显示顶角恢复入口
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-1', activeAnnotationId: null }), true);
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-1', activeAnnotationId: 'note-99' }), true);
+  // 跨场景：显示顶角恢复入口
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-2', activeAnnotationId: 'note-42' }), true);
+
+  // 停录提炼失败后仍保持回复错误态；点击关闭（DISMISS）释放全局互斥锁，可重新发起新录音
+  state = reduceVoiceComment(state, {
+    type: 'STOP_CAPTURED',
+    blob: { size: 2048, type: 'audio/webm' },
+    mime: 'audio/webm',
+    durationMs: 2500,
+  });
+  state = reduceVoiceComment(state, { type: 'SUMMARIZE_ERROR', error: '服务超时' });
+  assert.equal(state.phase, 'error');
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-1', activeAnnotationId: null }), true);
+
+  // 未 dismiss 前全局互斥锁阻止新录音
+  const blocked = reduceVoiceComment(state, {
+    type: 'START',
+    id: 'a-new-2',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-1',
+    startedAt: 5000,
+  });
+  assert.equal(blocked.id, 'a-reply-voice-1');
+
+  // dismiss 后回到 idle，全局互斥锁释放
+  state = reduceVoiceComment(state, { type: 'DISMISS' });
+  assert.equal(state.phase, 'idle');
+  assert.equal(shouldShowVoiceBeacon(state, { currentSceneTabId: 'scene-1', activeAnnotationId: null }), false);
+
+  const restarted = reduceVoiceComment(state, {
+    type: 'START',
+    id: 'a-new-2',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-1',
+    startedAt: 5000,
+  });
+  assert.equal(restarted.phase, 'recording');
+  assert.equal(restarted.id, 'a-new-2');
 });

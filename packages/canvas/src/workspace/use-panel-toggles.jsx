@@ -218,7 +218,7 @@ export function usePanelToggles({
       mode,
       togglePanels,
       restoreCanvas,
-      dismissExpanded: () => clearSelectedChangeItem?.() || styles.dismissSelection() || review.dismissExpanded(),
+      dismissExpanded: () => clearSelectedChangeItem?.() || review.voice?.handleEscape?.() || styles.dismissSelection() || review.dismissExpanded(),
       escapeInspector,
       changeMode,
     });

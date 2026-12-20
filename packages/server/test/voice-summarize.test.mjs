@@ -451,3 +451,56 @@ test('[鉴权] voice-summarize：公网评审模式禁用个人 API 配置并强
   });
   assert.equal(limitedRes.status, 429);
 });
+
+test('[鉴权] voice-summarize：自定义 apiBaseUrl 留空个人 Key 时严禁回退外发服务端 MIYOO_VOICE_API_KEY（#174）', async t => {
+  const captured = [];
+  const serverKey = 'AIzaSyServerOnlySecretKey987654321';
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: { MIYOO_VOICE_API_KEY: serverKey, MIYOO_VOICE_MODEL: 'gemini-2.5-flash' },
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+    requestImpl: async req => {
+      captured.push(req);
+      return {
+        status: 200,
+        text: JSON.stringify({ choices: [{ message: { content: '{"status":"ok","summary":"本地推理要点","transcript":"本地原话"}' } }] }),
+      };
+    },
+  });
+  const pageToken = await fetchPageToken(projectBase);
+
+  // 1. 自定义外部 HTTPS 地址且留空 Key：返回 503 VOICE_NOT_CONFIGURED，绝不外发服务端 Key
+  const extRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Voice-Api-Base-Url': 'https://custom-third-party.example.com/v1/chat/completions',
+      'X-Miyoo-Voice-Model': 'gpt-4o-audio-preview',
+      'Content-Type': 'audio/wav',
+    },
+    body: buildMinimalWav(),
+  });
+  assert.equal(extRes.status, 503);
+  assert.equal((await extRes.json()).code, 'VOICE_NOT_CONFIGURED');
+  assert.equal(captured.length, 0);
+
+  // 2. 自定义本地回环地址且留空 Key：免 Key 放行，且请求头绝不携带服务端 Key
+  const localRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Voice-Api-Base-Url': 'http://127.0.0.1:11434/v1/chat/completions',
+      'X-Miyoo-Voice-Model': 'local-audio',
+      'Content-Type': 'audio/wav',
+    },
+    body: buildMinimalWav(),
+  });
+  assert.equal(localRes.status, 200);
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].headers.Authorization, undefined);
+  assert.equal(captured[0].headers['x-goog-api-key'], undefined);
+  assert.equal(JSON.stringify(captured[0].headers).includes(serverKey), false);
+});

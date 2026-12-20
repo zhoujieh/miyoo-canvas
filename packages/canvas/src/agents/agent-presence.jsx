@@ -55,10 +55,28 @@ export function deriveCursorTargetKey(entry = {}) {
   return 'default';
 }
 
+function stripTargetLocatorFields(agent) {
+  if (!agent || typeof agent !== 'object') return {};
+  const {
+    boardId: _boardId,
+    sceneId: _sceneId,
+    itemId: _itemId,
+    selector: _selector,
+    anchor: _anchor,
+    x: _x,
+    y: _y,
+    route: _route,
+    targets: _targets,
+    ...sessionFields
+  } = agent;
+  return sessionFields;
+}
+
 export function agentInScene(agent, scene) {
   if (!scene) return false;
   if (Array.isArray(agent.targets) && agent.targets.length > 0) {
-    return agent.targets.some(target => agentInScene({ ...agent, ...target, targets: undefined }, scene));
+    const base = stripTargetLocatorFields(agent);
+    return agent.targets.some(target => target && agentInScene({ ...base, ...target }, scene));
   }
   if (agent.boardId && Array.isArray(scene.boards)) {
     return scene.boards.some(board => board.id === agent.boardId);
@@ -86,6 +104,7 @@ export function expandAgentCursorTargets(agents = noAgents) {
       });
       continue;
     }
+    const base = stripTargetLocatorFields(agent);
     const seenKeys = new Set();
     for (const target of rawTargets) {
       if (!target) continue;
@@ -94,7 +113,7 @@ export function expandAgentCursorTargets(agents = noAgents) {
       if (seenKeys.has(cursorKey)) continue;
       seenKeys.add(cursorKey);
       expanded.push({
-        ...agent,
+        ...base,
         ...target,
         agentId: agent.agentId,
         name: agent.name,

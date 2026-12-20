@@ -2,8 +2,9 @@ export const PRESENCE_MAX_TTL_MS = 600_000;
 export const ANNOUNCE_WRITE_TTL_MS = 30_000;
 export const DONE_LINGER_TTL_MS = 2_500;
 export const PRESENCE_MAX_TARGETS = 20;
+const PRESENCE_MAX_ITEM_ID_LENGTH = 2048;
 const maxAgents = 32;
-const maxBytes = 16 * 1024;
+const maxBytes = 64 * 1024;
 const palette = ['#7c3aed', '#0369a1', '#047857', '#be185d', '#b45309', '#4338ca', '#b91c1c', '#0e7490'];
 const actions = ['thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'];
 const fields = [
@@ -60,6 +61,21 @@ function trimTargets(list, max = PRESENCE_MAX_TARGETS) {
   if (active.length >= max) return active.slice(-max);
   const passive = deduped.filter(t => !isActiveTargetAction(t.action));
   return [...passive.slice(-(max - active.length)), ...active];
+}
+
+function stripTopLevelTargetFields(agent) {
+  const {
+    boardId: _boardId,
+    sceneId: _sceneId,
+    itemId: _itemId,
+    selector: _selector,
+    anchor: _anchor,
+    x: _x,
+    y: _y,
+    route: _route,
+    ...rest
+  } = agent;
+  return rest;
 }
 
 function pickTopLevelTargetFields(target) {
@@ -136,7 +152,7 @@ function validateTarget(input, defaults, now) {
   );
   if ((targetKey !== undefined && !chars(targetKey, 1, 256)) ||
       (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
-      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, 128)) ||
+      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, PRESENCE_MAX_ITEM_ID_LENGTH)) ||
       (route !== undefined && !chars(route, 1, 256)) ||
       !validAnchor || !position(x) || !position(y) || !actions.includes(action) ||
       (label !== undefined && !chars(label, 0, 80)) ||
@@ -188,7 +204,7 @@ function validate(input, now = Date.now()) {
       (sessionTitle !== undefined && sessionTitle !== null && typeof sessionTitle !== 'string') ||
       (color !== undefined && (typeof color !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color))) ||
       (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
-      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, 128)) ||
+      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, PRESENCE_MAX_ITEM_ID_LENGTH)) ||
       (batchId !== undefined && !chars(batchId, 1, 128)) || (route !== undefined && !chars(route, 1, 256)) ||
       (rawTargets !== undefined && !Array.isArray(rawTargets)) ||
       (rawBoardIds !== undefined && (!Array.isArray(rawBoardIds) || rawBoardIds.some(id => !chars(id, 1, 128)))) ||
@@ -251,7 +267,7 @@ function pruneAgentTargets(agent, now) {
   if (!liveTargets.length) {
     return agent.expiresAt <= now
       ? { deleted: true, changed: true }
-      : { agent: { ...agent, targets: [] }, changed: true };
+      : { agent: { ...stripTopLevelTargetFields(agent), targets: [] }, changed: true };
   }
   if (liveTargets.length === agent.targets.length) {
     return { agent, changed: false };
@@ -261,7 +277,7 @@ function pruneAgentTargets(agent, now) {
   return {
     changed: true,
     agent: {
-      ...agent,
+      ...stripTopLevelTargetFields(agent),
       ...pickTopLevelTargetFields(primary),
       targets: liveTargets,
       expiresAt: nextExpiresAt,
@@ -425,7 +441,7 @@ async function readBody(request) {
   if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
     throw new PresenceError(415, '请求体必须是 application/json');
   }
-  const tooLarge = () => new PresenceError(413, '光标请求体超过 16 KiB');
+  const tooLarge = () => new PresenceError(413, '光标请求体超过 64 KiB');
   if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
   const chunks = [];
   let length = 0;
