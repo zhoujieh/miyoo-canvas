@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { executeDeleteGroup, executeReorderGroups, planDeleteGroupRestore, planReorderGroupsRestore } from '../../src/canvas/scene-group-history.mjs';
+import {
+  executeDeleteCategory,
+  executeDeleteGroup,
+  executeRenameCategory,
+  executeReorderGroups,
+  planDeleteCategoryRestore,
+  planDeleteGroupRestore,
+  planRenameCategoryRestore,
+  planReorderGroupsRestore,
+} from '../../src/canvas/scene-group-history.mjs';
 import { collectHistoryProtectedAssetSrcs, findEvictedAssetSrcs } from '../../src/canvas/free-elements-model.mjs';
 import { resolveNeighborSceneAfterDelete, shouldShowEmptyScenesGuide } from '../../src/workspace/scene-navigation-model.mjs';
-import { computeBranchMetrics, resolveBranchedNavGroups } from '../../src/workspace/branched-menu-geometry.mjs';
+import { createSceneModel } from '../../src/workspace/scene-model.mjs';
+import {
+  computeBranchMetrics,
+  moveCategoryBlock,
+  resolveBranchedNavGroups,
+  resolveCategoryRenamePlan,
+} from '../../src/workspace/branched-menu-geometry.mjs';
 
 test('[持久化] scene-group-history：reorderGroups 提交与撤销重做基线校验（#160）', async () => {
   const calls = [];
@@ -153,4 +168,101 @@ test('[业务] shouldShowEmptyScenesGuide：无导航场景但含未分组画板
   assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, boards: new Map([['b1', {}]]) }), false);
   assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, sections: new Map([['sec-1', {}]]) }), false);
   assert.equal(shouldShowEmptyScenesGuide([], { ...emptyModel, elements: new Map([['el-1', {}]]) }), false);
+});
+
+test('[撤销] category 管理：重命名默认组/显式组、整组排序与整组级联删除恢复（#160）', async () => {
+  const imgA = { id: 'el-img-a', kind: 'image', scene: 'scene-a', src: 'assets/pasted-cat-a.png' };
+  const elC = { id: 'el-c', kind: 'text', scene: 'scene-c', text: '保留' };
+  const data = {
+    canvas: {
+      schema: SCHEMA_VERSION,
+      groups: [
+        { id: 'scene-a', title: 'A', kind: 'free', nav: true },
+        { id: 'scene-b', title: 'B', kind: 'free', nav: true },
+        { id: 'sub-sec', title: 'S', kind: 'section', nav: false, parent: 'scene-a' },
+        { id: 'scene-c', title: 'C', kind: 'free', nav: true, category: '管理' },
+      ],
+      pages: [],
+      scenes: [{ id: 'b-a', parent: 'sub-sec', title: '板 A', source: { kind: 'placeholder' } }],
+      links: [],
+      elements: [imgA, elC],
+    },
+    layout: {
+      schema: SCHEMA_VERSION,
+      nodes: {
+        'scene-a': { x: 0, y: 0, w: 400, h: 300 },
+        'sub-sec': { x: 10, y: 10, w: 200, h: 200 },
+        'b-a': { x: 20, y: 20 },
+        'el-img-a': { x: 50, y: 50, w: 100, h: 80 },
+      },
+    },
+    etags: { canvas: 'e1', layout: 'l1' },
+  };
+  const calls = [];
+  const patchDocument = async (doc, body) => {
+    calls.push({ doc, body });
+    return { ok: true, etag: doc === 'canvas' ? 'e2' : 'l2' };
+  };
+
+  // 1) 重命名默认虚拟组「场景」->「核心流程」，并校验单一显式 category 不回退为「场景」
+  const planRename = resolveCategoryRenamePlan([{ id: 'scene-a' }, { id: 'scene-b' }], ' 核心流程 ', '场景');
+  assert.equal(planRename.commit, true);
+  assert.deepEqual(planRename.items, [{ id: 'scene-a', category: '核心流程' }, { id: 'scene-b', category: '核心流程' }]);
+  const renameRes = await executeRenameCategory({ data, patchDocument, items: planRename.items, order: 1 });
+  assert.equal(renameRes.ok, true);
+  assert.deepEqual(renameRes.entry.beforeItems, [{ id: 'scene-a', category: null }, { id: 'scene-b', category: null }]);
+  const renamedCanvas = {
+    ...data.canvas,
+    groups: data.canvas.groups.map(g => (g.id === 'scene-a' || g.id === 'scene-b' ? { ...g, category: '核心流程' } : g)),
+  };
+  const undoRename = planRenameCategoryRestore(renameRes.entry, { canvas: renamedCanvas }, false);
+  assert.equal(undoRename.ok, true);
+  assert.deepEqual(undoRename.canvasBody, { op: 'updateGroupsCategory', items: [{ id: 'scene-a', category: null }, { id: 'scene-b', category: null }] });
+
+  const singleExplicit = createSceneModel({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'scene-a', title: 'A', kind: 'free', nav: true, category: '核心流程' }],
+    scenes: [],
+  }, { schema: SCHEMA_VERSION, nodes: {} }, {});
+  assert.equal(singleExplicit.navigation[0].title, '核心流程');
+
+  // 2) 整组排序保持组内顺序不变，且 createSceneModel 按 groups[] 真实顺序输出分组
+  const navGroups = [
+    { id: 'uncategorized', items: [{ id: 'scene-a' }, { id: 'scene-b' }] },
+    { id: 'category:管理', items: [{ id: 'scene-c' }] },
+  ];
+  assert.deepEqual(moveCategoryBlock(navGroups, 'category:管理', 'uncategorized', 'before'), ['scene-c', 'scene-a', 'scene-b']);
+  const reorderedModel = createSceneModel({
+    schema: SCHEMA_VERSION,
+    groups: [
+      { id: 'scene-c', title: 'C', kind: 'free', nav: true, category: '管理' },
+      { id: 'scene-a', title: 'A', kind: 'free', nav: true },
+      { id: 'scene-b', title: 'B', kind: 'free', nav: true },
+    ],
+    scenes: [],
+  }, { schema: SCHEMA_VERSION, nodes: {} }, {});
+  assert.deepEqual(reorderedModel.navigation.map(g => g.id), ['category:管理', 'uncategorized']);
+
+  // 3) 整组删除：原子级联子 Section/画板/自由图片，撤销栈期间保护资产，出栈后可清理，⌘Z 恢复并记录 activeSceneId
+  const delRes = await executeDeleteCategory({
+    data, patchDocument, ids: ['scene-a', 'scene-b'], activeSceneId: 'scene-b', getLayoutEtag: () => 'l1', order: 2,
+  });
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.entry.activeSceneId, 'scene-b');
+  assert.deepEqual(delRes.entry.groups.map(g => g.item.id), ['scene-a', 'scene-b', 'sub-sec']);
+  assert.deepEqual([...collectHistoryProtectedAssetSrcs({ past: [delRes.entry], future: [] })], ['assets/pasted-cat-a.png']);
+  assert.deepEqual(findEvictedAssetSrcs({ past: [delRes.entry], future: [] }, { past: [], future: [] }, [elC]), ['assets/pasted-cat-a.png']);
+
+  const afterDel = {
+    canvas: { groups: [{ id: 'scene-c', title: 'C', kind: 'free', nav: true, category: '管理' }], pages: [], scenes: [], links: [], elements: [elC] },
+    layout: { nodes: {} },
+  };
+  const undoDel = planDeleteCategoryRestore(delRes.entry, afterDel, false, delRes.entry.layout.before);
+  assert.equal(undoDel.ok, true);
+  assert.equal(undoDel.canvasBody.op, 'restoreGroups');
+  assert.equal(undoDel.canvasBody.groups.length, 3);
+  assert.equal(undoDel.canvasBody.elements.length, 1);
+
+  // 全删空场景时 shouldShowEmptyScenesGuide 为 true
+  assert.equal(shouldShowEmptyScenesGuide([], { boards: new Map(), sections: new Map(), elements: new Map() }), true);
 });

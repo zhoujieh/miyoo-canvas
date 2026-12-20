@@ -674,6 +674,33 @@ test('[鉴权] canvas.groups[].navIcon 校验精选 Lucide 白名单与历史键
   check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/groups/0/navIcon');
 });
 
+test('[业务] canvas.groups[].category 校验非空无首尾空白字符串且禁止用于 Section（#160）', async () => {
+  const valid = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'g-1', title: '购物', kind: 'free', category: '核心流程' }],
+    },
+  }, local);
+  assert.deepEqual(valid, []);
+
+  for (const bad of ['', '   ', ' 带空格 ', 'a'.repeat(65)]) {
+    const res = await validate({
+      profile,
+      canvas: { ...canvas, groups: [{ id: 'g-1', title: '购物', kind: 'free', category: bad }] },
+    }, local);
+    check(res, 'STRUCTURE_INVALID', 'error', '/canvas.json/groups/0/category');
+  }
+  const onSection = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      groups: [{ id: 'sec-1', title: '子区块', kind: 'section', nav: false, category: '核心流程' }],
+    },
+  }, local);
+  check(onSection, 'STRUCTURE_INVALID', 'error', '/canvas.json/groups/0/category');
+});
+
 test('[业务] container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
   const makeProfile = (methodSpec, legacySpec) => ({
     ...profile,

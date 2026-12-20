@@ -343,25 +343,33 @@ export function createSceneModel(canvas, layout, devices) {
 
   const navigation = [];
   if (navGroups.length) {
-    const categorized = new Map();
-    const uncategorized = [];
+    const hasAnyExplicitCategory = navGroups.some(group => typeof group?.category === 'string' && group.category.trim());
+    const orderedBuckets = [];
+    const bucketById = new Map();
+    const categorizedIds = new Set();
+    const ensureBucket = (id, title, flat) => {
+      if (!bucketById.has(id)) {
+        const bucket = { id, title, flat, items: [] };
+        bucketById.set(id, bucket);
+        orderedBuckets.push(bucket);
+      }
+      return bucketById.get(id);
+    };
     for (const group of navGroups) {
       const cat = explicitCategoryOf(group);
       if (cat) {
-        if (!categorized.has(cat.id)) categorized.set(cat.id, { id: cat.id, title: cat.title, flat: false, items: [] });
-        categorized.get(cat.id).items.push(navItem(group));
+        categorizedIds.add(cat.id);
+        ensureBucket(cat.id, cat.title, false).items.push(navItem(group));
       } else {
-        uncategorized.push(navItem(group));
+        ensureBucket('uncategorized', null, true).items.push(navItem(group));
       }
     }
-    // 仅当存在至少 2 个显式分类时才按分类折叠展示；未显式分类或仅单类时直接一级平铺，不强行包一层「场景分组」。
-    if (categorized.size < 2) {
+    // 若未设置任何显式 category 且派生分类 < 2，则沿用单组平铺（默认渲染为「场景」）；
+    // 一旦存在显式 category，即使仅 1 组也按 groups[] 真实出现顺序展示各分组标题。
+    if (!hasAnyExplicitCategory && categorizedIds.size < 2) {
       navigation.push({ id: 'flat', title: null, flat: true, items: navGroups.map(navItem) });
     } else {
-      navigation.push(...categorized.values());
-      if (uncategorized.length) {
-        navigation.push({ id: 'uncategorized', title: null, flat: true, items: uncategorized });
-      }
+      navigation.push(...orderedBuckets);
     }
   }
 

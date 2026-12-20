@@ -26,8 +26,10 @@ import {
 } from '../canvas/property-history.mjs';
 import {
   executeAddGroup,
+  executeDeleteCategory,
   executeDeleteGroup,
   executeDissolveGroup,
+  executeRenameCategory,
   executeReorderGroups,
   executeReparentScenes,
   executeUpdateGroup,
@@ -289,6 +291,22 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     }));
   }
 
+  function renameCategory(items) {
+    return runCommit(() => executeRenameCategory({
+      data: dataRef.current, patchDocument, items, order: historyOrder(),
+    }));
+  }
+
+  function deleteCategory(ids, activeSceneId = null) {
+    return runCommit(
+      () => executeDeleteCategory({
+        data: dataRef.current, patchDocument, ids, activeSceneId,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      }),
+      '分组已删除，但清理布局失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -319,7 +337,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
 
   return {
     save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
-    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups,
+    addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory,
     restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,

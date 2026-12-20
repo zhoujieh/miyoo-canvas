@@ -22,13 +22,17 @@ import {
 } from './section-scope-freeze.mjs';
 import { commitLayoutOrRollback, runExtraCanvasSteps } from './dual-write.mjs';
 import {
+  executeDeleteCategory,
   executeDeleteGroup,
+  executeRenameCategory,
   executeReorderGroups,
+  planDeleteCategoryRestore,
   planDeleteGroupRestore,
+  planRenameCategoryRestore,
   planReorderGroupsRestore,
 } from './scene-group-history.mjs';
 
-export { clearSessionOriginParents, executeDeleteGroup, executeReorderGroups, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
+export { clearSessionOriginParents, executeDeleteCategory, executeDeleteGroup, executeRenameCategory, executeReorderGroups, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -39,6 +43,8 @@ const SECTION_HISTORY_KINDS = new Set([
   'dissolveGroup',
   'reparentScenes',
   'reorderGroups',
+  'renameCategory',
+  'deleteCategory',
 ]);
 
 export function isSectionHistoryEntry(entry) {
@@ -52,7 +58,8 @@ export function restoredSectionIds(entry, redo = false) {
   if (entry.kind === 'deleteGroup') return redo ? [] : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'dissolveGroup') return redo ? (entry.sceneIds ?? []) : (entry.group?.item?.id ? [entry.group.item.id] : []);
   if (entry.kind === 'reparentScenes') return (entry.afterItems ?? []).map(item => item.id).filter(Boolean);
-  if (entry.kind === 'reorderGroups') return [];
+  if (entry.kind === 'reorderGroups' || entry.kind === 'renameCategory') return [];
+  if (entry.kind === 'deleteCategory') return redo ? [] : (entry.rootIds ?? []);
   return [];
 }
 
@@ -680,6 +687,12 @@ export function planSectionRestore(entry, data, redo = false) {
 
   if (entry.kind === 'reorderGroups') {
     return planReorderGroupsRestore(entry, data, redo);
+  }
+  if (entry.kind === 'renameCategory') {
+    return planRenameCategoryRestore(entry, data, redo);
+  }
+  if (entry.kind === 'deleteCategory') {
+    return planDeleteCategoryRestore(entry, data, redo, layoutNodes);
   }
 
   return { ok: false, reason: 'missing' };
