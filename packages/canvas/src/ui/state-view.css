@@ -10,7 +10,7 @@
 }
 
 .ui-state-view[data-state-compact="true"] {
-  padding: var(--spacing-md);
+  padding: var(--spacing-lg);
 }
 
 .ui-state-view[data-board-theme="dark"] {
@@ -30,18 +30,4 @@
 
 .ui-state-view[data-board-theme="dark"] .ui-state-view-icon {
   color: var(--colors-text-disabled);
-}
-
-.ui-state-view-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-xs);
-}
-
-.ui-state-view[data-state-compact="true"] .ui-state-view-actions {
-  flex-direction: column;
-  align-items: stretch;
-  width: min(100%, 180px);
 }

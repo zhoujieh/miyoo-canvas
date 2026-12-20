@@ -160,7 +160,7 @@ function LayerCover({ ready, snapshot, failure, fallback, paused, board, source,
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
         alt={title + '的页面快照'} draggable={false} />}
     </Presence>
-    {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
+    {!ready && failure && <div style={{ position: 'absolute', inset: 0 }}>
       <LoadStatus status="failed" retry={retry} board={board} source={source} loadError={loadError} bridges={bridges} isPublicReview={isPublicReview} />
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}

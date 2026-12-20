@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, HStack, LibraryEmptyState } from '../ui/controls';
+import { Button, LibraryEmptyState } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 
 export const EMPTY_SCENES_AI_PROMPT = '请先查看当前画布项目状态（miyoo_get_state），帮我创建首批左侧导航场景（nav: true）并按业务模块添加对应的核心页面画板（miyoo_upsert_board）。';
@@ -45,22 +45,22 @@ export function EmptyScenesGuide({
         title="还没有场景"
         description={canEditCanvas ? '创建第一个场景以组织画板与流程' : '当前项目暂无可查看的场景'}
         actions={canEditCanvas ? (
-          <HStack gap={1} align="center" justify="center">
+          <>
             <Button
               variant="secondary"
+              size="sm"
+              label={copied ? '已复制提示词' : '用 AI 创建'}
               data-testid="empty-scenes-ai-btn"
               onClick={() => { void handleCreateWithAi(); }}
-            >
-              {copied ? '已复制提示词' : '用 AI 创建'}
-            </Button>
+            />
             <Button
               variant="primary"
+              size="sm"
+              label="手动新建场景"
               data-testid="empty-scenes-manual-btn"
               onClick={() => { void onCreateScene?.(); }}
-            >
-              手动新建场景
-            </Button>
-          </HStack>
+            />
+          </>
         ) : undefined}
       />
     </div>

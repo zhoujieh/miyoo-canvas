@@ -126,3 +126,38 @@ test('[业务] copyTextWithFallback 支持 Clipboard API 与 execCommand 回退'
   assert.equal(fallbackValue, 'fallback-text');
   assert.equal(removed, true);
 });
+
+test('[业务] StateView 与 EmptyScenesGuide 直接向原生 EmptyState actions 槽传标准按钮（#158 #170）', async () => {
+  const { StateView } = await loadBundledModule('src/ui/state-view.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { EmptyScenesGuide } = await loadBundledModule('src/workspace/empty-scenes-guide.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  const svHtml = renderToStaticMarkup(React.createElement(StateView, {
+    kind: 'upstream-down', isCompact: true, onRetry: () => {},
+  }));
+  assert.equal(svHtml.includes('ui-state-view-actions'), false, '不应再包一层冲突的 .ui-state-view-actions');
+  assert.ok(svHtml.includes('重试') && svHtml.includes('复制给 AI'));
+
+  const egHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, {
+    canEditCanvas: true, onCreateScene: () => {},
+  }));
+  assert.ok(egHtml.includes('用 AI 创建') && egHtml.includes('手动新建场景'));
+  assert.ok(egHtml.includes('empty-scenes-ai-btn') && egHtml.includes('empty-scenes-manual-btn'));
+
+  const roHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, { canEditCanvas: false }));
+  assert.equal(roHtml.includes('手动新建场景'), false);
+  assert.equal(roHtml.includes('用 AI 创建'), false);
+});
+
+test('[业务] ScenePanelHeader 通过 renderTrigger 正确渲染右上角 + 新建入口（#160）', async () => {
+  const { ScenePanelHeader } = await loadBundledModule('src/workspace/workspace-header.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const html = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
+    narrow: false, onToggle: () => {}, onCreateScene: () => {}, onCreateCategory: () => {},
+  }));
+  assert.ok(html.includes('data-testid="scene-nav-add-group"'), '+ 按钮必须实际渲染到 DOM');
+  assert.ok(html.includes('aria-label="新建"'));
+
+  const roHtml = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
+    narrow: false, onToggle: () => {},
+  }));
+  assert.equal(roHtml.includes('scene-nav-add-group'), false, '只读模式隐藏新建入口');
+});

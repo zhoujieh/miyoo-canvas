@@ -73,7 +73,7 @@ export function StateView({
       }
     }
     if (items.length > 0) {
-      actionNodes = <div className="ui-state-view-actions">{items}</div>;
+      actionNodes = items;
     }
   }
 
