@@ -6,7 +6,7 @@ import {
 } from '@miyoo/schema/bridge-messages';
 
 export function installMessagingModule(ctx) {
-  const { sandboxed, loadFailed, block, parentBridgeOrigin, cleanURL } = ctx;
+  const { sandboxed, loadFailed, loadError, block, parentBridgeOrigin, cleanURL } = ctx;
   let scheduled = false;
 
   const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
@@ -19,6 +19,7 @@ export function installMessagingModule(ctx) {
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
+      ...(loadFailed && loadError && { loadError }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,

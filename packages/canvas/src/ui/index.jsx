@@ -11,6 +11,7 @@ import {
 } from '@zhoujieh/miyoo-design';
 import { Glyph, MorphGlyph, PathGlyph } from './icons';
 import { Button, Dialog, HStack, IconButton, Text } from './controls';
+import { StateView } from './state-view';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -91,11 +92,14 @@ export function Segmented({ renderIcon, ...props }) {
   />;
 }
 
+export { StateView };
+
 export function EmptyState({ title, hint, action, onAction }) {
-  return <div className="ui-empty-state" data-design-empty-state="">
-    <div className="ui-empty-title">{title}</div>
-    {action ? <Button size="sm" variant="ghost" className="ui-empty-action" label={action} onClick={onAction}>{hint}</Button> : <div>{hint}</div>}
-  </div>;
+  return <StateView
+    title={title}
+    description={action ? undefined : hint}
+    actions={action ? <Button size="sm" variant="ghost" className="ui-empty-action" label={action} onClick={onAction}>{hint}</Button> : undefined}
+  />;
 }
 
 export { LiquidGlassDefs } from './icons';

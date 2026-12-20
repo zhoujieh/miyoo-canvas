@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, MiYooProvider, ResizeHandle, SizeProvider, Text, canvasTheme } from './ui/controls';
+import { StateView } from './ui';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
@@ -570,6 +571,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onDeleteSelected={handleDeleteSelectedBoards}
             onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
+            isPublicReview={capabilities.serverMode === 'public-review'}
             suppressedBoardIds={suppressedAnnotationBoardIds}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
@@ -752,11 +754,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 function CanvasApp() {
   const state = useCanvasData();
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
-  return state.data ? <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
+  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
     oversizedServices={state.oversizedServices} layoutExternalChange={state.layoutExternalChange} onRestoreExternalLayout={state.restoreExternalLayout} onDismissExternalLayout={state.dismissExternalLayout}
-    patchDocument={state.patchDocument} fileError={state.error}
-    connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
-    <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
+    patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} />;
+  return <Center axis="both" minHeight="100dvh" padding={4}>
+    {state.error
+      ? <StateView kind="canvas-open-failed" diagnostic={{ project: projectSlugFromLocation(), summary: state.error }}
+          onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} />
+      : <Text role="status">正在读取场景…</Text>}
   </Center>;
 }
 

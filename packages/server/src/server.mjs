@@ -872,6 +872,7 @@ export async function start(options = {}) {
           ...resolvedBoardContext,
           ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
+          isPublicReview: network.isPublicReview,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),
