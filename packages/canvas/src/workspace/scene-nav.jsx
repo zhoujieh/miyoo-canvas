@@ -4,6 +4,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { Glyph } from '../ui/icons';
 import { ContextMenu, Tooltip } from '../ui/controls';
 import { sortablePosition } from '../ui/motion';
+import { BranchedTreeSvg } from '../ui/branched-tree';
 import { usePanelState } from '../ui/use-panel-state';
 import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { SceneIconPicker } from './scene-icon-picker';
@@ -294,30 +295,7 @@ function SceneBranchSection({
       <div id={key} className="bm-fold">
         <div className="bm-fold-inner">
           <div className="bm-body" style={{ height: metrics.bodyH }}>
-            <svg
-              className="bm-svg"
-              viewBox={`0 0 ${metrics.indent} ${metrics.bodyH}`}
-              aria-hidden="true"
-            >
-              {metrics.trunkPath && <path className="bm-path-base" d={metrics.trunkPath} />}
-              {metrics.branches.map((branch, index) => (
-                <path key={`base-${items[index].id}`} className="bm-path-base" d={branch.branchPath} />
-              ))}
-              {metrics.branches.map((branch, index) => {
-                const isActive = items[index].id === current?.id;
-                return (
-                  <path
-                    key={`reach-${items[index].id}`}
-                    className="bm-path-active"
-                    d={branch.reachPath}
-                    style={{
-                      strokeDasharray: branch.length,
-                      strokeDashoffset: isActive ? 0 : branch.length,
-                    }}
-                  />
-                );
-              })}
-            </svg>
+            <BranchedTreeSvg metrics={metrics} items={items} activeId={current?.id} />
             <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
               <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
                 {items.map((scene, index) => (

@@ -125,8 +125,8 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
 
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const sceneNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/scene-nav.jsx'), 'utf8');
-  assert.equal(sceneNav.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口');
-  assert.equal(sceneNav.includes('scene-nav-overview-item'), false);
+  assert.equal(sceneNav.includes('全部场景'), true, 'BranchedMenu 顶部应包含「全部场景」叶项（#160）');
+  assert.equal(sceneNav.includes('scene-nav-overview-item'), true);
 
   const groupProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/group-properties.jsx'), 'utf8');
   assert.equal(groupProps.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
@@ -266,6 +266,15 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     useCallback(fn) {
       return fn;
     },
+    useLayoutEffect(fn, deps) {
+      const i = hookStore.idx++;
+      const prev = hookStore.states[i];
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((d, k) => !Object.is(d, prev[k]));
+      if (changed) {
+        hookStore.states[i] = deps;
+        hookStore.effects.push(fn);
+      }
+    },
     useMemo(fn) {
       return fn();
     },
@@ -300,6 +309,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const useState = R.useState;
               export const useRef = R.useRef;
               export const useEffect = R.useEffect;
+              export const useLayoutEffect = R.useLayoutEffect;
               export const useCallback = R.useCallback;
               export const useMemo = R.useMemo;
               export const useId = R.useId;
@@ -336,6 +346,8 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const ListRow = props => ({ type: 'ListRow', props });
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });
+              export const Tooltip = props => ({ type: 'Tooltip', props });
+              export const BranchedTreeSvg = () => null;
               export const Collapse = props => ({ type: 'Collapse', props });
               export const sortablePosition = () => ({});
               export const usePanelState = (_k, init) => [init, () => {}];
@@ -392,15 +404,19 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     assert.equal(editing, false);
     assert.deepEqual(renameCalls, [['scene-1', '首页流程']]);
 
+    const labelText = root => {
+      const span = findNode(root, n => n.type === 'span' && typeof n.props?.className === 'string' && n.props.className.includes('bm-item-label'));
+      return span ? (Array.isArray(span.props.children) ? span.props.children.join('') : span.props.children) : undefined;
+    };
+
     tree = render();
-    const rowOptimistic = findNode(tree, n => n.type?.name === 'ListRow');
-    assert.equal(rowOptimistic.props.text, '首页流程', '提交后应立即展示新标题，不闪回旧标题');
+    assert.equal(labelText(tree), '首页流程', '提交后应立即展示新标题，不闪回旧标题');
 
     // 2) onRenameGroup 返回 { ok: false } 时自动清除乐观态并回退原标题
     deferred.resolve({ ok: false });
     await new Promise(resolve => setTimeout(resolve, 0));
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '保存失败应回退原标题');
+    assert.equal(labelText(tree), '新场景', '保存失败应回退原标题');
 
     // 3) onRenameGroup 抛错时同样自动回退原标题
     editing = true;
@@ -409,11 +425,11 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     tree = render();
     findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '异常回退标题');
+    assert.equal(labelText(tree), '异常回退标题');
     deferred.reject(new Error('network error'));
     await new Promise(resolve => setTimeout(resolve, 0));
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '请求抛错应回退原标题');
+    assert.equal(labelText(tree), '新场景', '请求抛错应回退原标题');
 
     // 4) 服务端落盘更新 scene.title 后无缝切换真实值，且不残留旧乐观态
     editing = true;
@@ -422,15 +438,15 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
     tree = render();
     findNode(tree, n => n.type === 'input').props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    assert.equal(labelText(tree), '最终标题');
     deferred.resolve({ ok: true });
     await new Promise(resolve => setTimeout(resolve, 0));
     sceneTitle = '最终标题';
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '最终标题');
+    assert.equal(labelText(tree), '最终标题');
     sceneTitle = '新场景';
     tree = render();
-    assert.equal(findNode(tree, n => n.type?.name === 'ListRow').props.text, '新场景', '真实标题更新后应清理旧乐观态');
+    assert.equal(labelText(tree), '新场景', '真实标题更新后应清理旧乐观态');
   } finally {
     delete globalThis.__sceneNavTestReact;
     globalThis.requestAnimationFrame = prevRaf;

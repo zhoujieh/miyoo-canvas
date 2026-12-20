@@ -185,6 +185,8 @@
 - `packages/canvas/src/agents/agent-cursors.jsx`
 - `packages/canvas/src/agents/agent-aurora-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
+- `packages/canvas/src/ui/branched-menu.css`
+- `packages/canvas/src/ui/branched-tree.jsx`
 - `packages/canvas/src/agents/agent-presence.jsx`
 - `packages/canvas/src/agents/agent-session-manager.jsx`
 - `packages/canvas/src/agents/agent-status-pill.jsx`
@@ -200,6 +202,7 @@
 - `packages/canvas/src/ui/shell.css`
 - `packages/canvas/src/ui/use-panel-state.jsx`
 - `packages/canvas/src/workspace/color-contrast.mjs`
+- `packages/canvas/src/workspace/empty-scenes-guide.jsx`
 - `packages/canvas/src/workspace/floating-panel.jsx`
 - `packages/canvas/src/workspace/floating-panel.mjs`
 - `packages/canvas/src/workspace/global-settings-menu.jsx`
@@ -244,6 +247,7 @@
 - `packages/canvas/src/workspace/panel-toggles-model.mjs`
 - `packages/canvas/src/workspace/agent-selection-model.mjs`
 - `packages/canvas/src/workspace/board-refresh-model.mjs`
+- `packages/canvas/src/workspace/branched-menu-geometry.mjs`
 - `packages/canvas/src/workspace/canvas-background.mjs`
 - `packages/canvas/src/workspace/capabilities.mjs`
 - `packages/canvas/src/workspace/public-review-gates.jsx`
@@ -263,6 +267,7 @@
 - `packages/canvas/src/canvas/free-elements-model.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
 - `packages/canvas/src/canvas/resize-handles.jsx`
+- `packages/canvas/src/canvas/scene-group-history.mjs`
 - `packages/canvas/src/canvas/section-history.mjs`
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`

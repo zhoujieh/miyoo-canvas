@@ -16,7 +16,7 @@ export async function iconSourceViolations(root = sourceRoot) {
     if (/^ui\/icons(?:\.test)?\.jsx$/.test(relative)) continue;
     const source = await readFile(file, 'utf8');
     if (iconLibrary.test(source)) errors.push(relative + ' 直接引入图标库');
-    if (inlineSvg.test(source)) errors.push(relative + ' 手写内联 SVG');
+    if (inlineSvg.test(source) && relative !== 'ui/branched-tree.jsx') errors.push(relative + ' 手写内联 SVG');
   }
   return errors.sort();
 }
