@@ -267,3 +267,105 @@ test('[MCP] Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动�
   }
   assert.deepEqual(remaining, []);
 });
+
+test('[MCP] miyoo_set_presence：支持 targets[] / boardIds[] 多目标并兼容旧单目标参数（#165）', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-multi-cursor-'));
+  const miyooHome = path.join(temp, 'home');
+  isolateProcessAgentEnv(t, { MIYOO_HOME: miyooHome });
+  const projRaw = path.join(temp, 'proj');
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
+  const proj = await realpath(projRaw);
+
+  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections?.();
+    await app.close();
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({
+    input,
+    output,
+    project: proj,
+    server: app.origin,
+    miyooHomeDir: miyooHome,
+  });
+  t.after(() => instance.close());
+
+  await sendRpc(input, output, {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      clientInfo: { name: 'Claude Code', version: '1.0.0' },
+    },
+  });
+
+  // 1) targets[] 多目标上报
+  const targetsRes = await sendRpc(input, output, {
+    id: 2,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_set_presence',
+      arguments: {
+        agentId: 'mcp-multi',
+        name: 'Claude',
+        targets: [
+          { boardId: 'cart-ready', itemId: 'i1', selector: '.btn-pay', action: 'editing', ttlMs: 30_000 },
+          { boardId: 'cart-ready', itemId: 'i2', selector: '.cart-title', action: 'editing', ttlMs: 30_000 },
+          { boardId: 'order-done', itemId: 'i3', action: 'thinking', ttlMs: 30_000 },
+        ],
+      },
+    },
+  });
+  assert.equal(targetsRes.result.isError, undefined, JSON.stringify(targetsRes.result));
+  let agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].targets.length, 3);
+  assert.equal(agents[0].boardId, 'cart-ready');
+
+  // 2) boardIds[] 多画板简写上报
+  const boardIdsRes = await sendRpc(input, output, {
+    id: 3,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_set_presence',
+      arguments: {
+        agentId: 'mcp-multi',
+        name: 'Claude',
+        boardIds: ['board-1', 'board-2', 'board-3'],
+        action: 'reviewing',
+      },
+    },
+  });
+  assert.equal(boardIdsRes.result.isError, undefined, JSON.stringify(boardIdsRes.result));
+  agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.deepEqual(agents[0].targets.map(entry => entry.boardId), ['board-1', 'board-2', 'board-3']);
+
+  // 3) 旧单目标参数完全兼容
+  const legacyRes = await sendRpc(input, output, {
+    id: 4,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_set_presence',
+      arguments: {
+        agentId: 'mcp-legacy',
+        name: 'Codex',
+        boardId: 'cart-ready',
+        x: 0.4,
+        y: 0.5,
+        action: 'editing',
+      },
+    },
+  });
+  assert.equal(legacyRes.result.isError, undefined, JSON.stringify(legacyRes.result));
+  agents = await fetchPresence(app);
+  const legacy = agents.find(a => a.agentId === 'mcp-legacy');
+  assert.ok(legacy);
+  assert.equal(legacy.boardId, 'cart-ready');
+  assert.equal(legacy.x, 0.4);
+  assert.equal(legacy.y, 0.5);
+});
