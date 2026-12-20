@@ -1453,7 +1453,6 @@ test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极�
 });
 
 test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/列表/高度动效接入', async () => {
-  const { readFileSync } = await import('node:fs');
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state: createChangeSheetState({
@@ -1623,39 +1622,33 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     onMarkHandled: () => {},
   }));
   assert.match(stuckHtml, /data-change-item-mark-handled="comment:stuck-1"/);
-});
 
-test('修改单只展示待办：待办清空时显示空状态，不落到已验收旧记录', async () => {
-  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
-  const state = createChangeSheetState({
-    projectId: 'proj-mall',
-    items: [{
-      id: 'comment:verified-122',
-      kind: 'comment',
-      annotationId: 'verified-122',
-      sceneId: 'cart',
-      sceneTitle: '购物车',
-      route: '/cart',
-      elementText: '页面标注',
-      text: '已验收的旧评论文案',
-      author: '阿杰',
-      status: CHANGE_STATUS.VERIFIED,
-      createdAt: '2026-12-13T10:00:00.000Z',
-      updatedAt: '2026-12-13T12:00:00.000Z',
-    }],
-  });
-  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
-    state,
+  // 待办清空时显示空状态，不落到已验收旧记录
+  const emptyHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [{
+        id: 'comment:verified-122',
+        kind: 'comment',
+        annotationId: 'verified-122',
+        sceneId: 'cart',
+        sceneTitle: '购物车',
+        route: '/cart',
+        elementText: '页面标注',
+        text: '已验收的旧评论文案',
+        author: '阿杰',
+        status: CHANGE_STATUS.VERIFIED,
+        createdAt: '2026-12-13T10:00:00.000Z',
+        updatedAt: '2026-12-13T12:00:00.000Z',
+      }],
+    }),
     open: true,
     authorProfile: { name: 'Jee' },
     onChangeAuthorName: () => {},
   }));
-
-  assert.match(html, /<h2 class="ui-panel-title"[^>]*>修改单<\/h2>/);
-  assert.doesNotMatch(html, /待办|历史/);
-  assert.match(html, /当前项目暂无待改项。/);
-  assert.doesNotMatch(html, /已验收的旧评论文案/);
-  assert.doesNotMatch(html, /data-change-item-id=/);
+  assert.match(emptyHtml, /当前项目暂无待改项。/);
+  assert.doesNotMatch(emptyHtml, /已验收的旧评论文案/);
+  assert.doesNotMatch(emptyHtml, /data-change-item-id=/);
 });
 
 test('#133 独立修改单显隐边界：仅保留未发送评论/样式与直发失败/超时回退条目，正常直发条目不显示', async () => {

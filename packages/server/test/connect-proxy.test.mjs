@@ -25,14 +25,7 @@ async function startUpstreamApp(t, html = '<!doctype html><html><head></head><bo
   return { port, origin: `http://127.0.0.1:${port}` };
 }
 
-async function fetchPageToken(origin, slug) {
-  const res = await fetch(`${origin}/${slug}/`);
-  assert.equal(res.status, 200);
-  const html = await res.text();
-  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html);
-  assert.ok(match, '主画布 HTML 必须注入 miyoo-page-token');
-  return match[1];
-}
+import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 async function rawRequest(baseUrl, reqPath, { method = 'POST', headers = {}, body, hostHeader } = {}) {
   const target = new URL(reqPath, baseUrl);

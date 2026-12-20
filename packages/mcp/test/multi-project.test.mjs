@@ -31,24 +31,13 @@ import { start } from '../../server/src/server.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 import { createServerController } from '../../plugin/src/main.mjs';
+import { getFreePort } from './helpers/test-utils.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const exampleDir = fileURLToPath(new URL('../../server/test/fixtures/schema-v0/', import.meta.url));
 const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
 const bundledMcp = fileURLToPath(new URL('../dist/mcp-stdio.mjs', import.meta.url));
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 function createFakeOrca(getPath) {
   return {
@@ -320,7 +309,7 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
   assert.equal((await fetch(`${origin}/beta-admin/api/canvas`)).status, 200);
 });
 
-test('B1: 登记表预置陈旧死锁时，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
+test('B1: 登记表在无锁与陈旧死锁下，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
@@ -328,11 +317,13 @@ test('B1: 登记表预置陈旧死锁时，16 进程并发 8 轮写入零丢失'
   for (let round = 0; round < 8; round++) {
     const miyooHome = path.join(tmp, `home-${round}`);
     await mkdir(miyooHome, { recursive: true });
-    const regFile = recentProjectsFilePath(miyooHome);
-    await writeFile(
-      regFile + '.lock',
-      JSON.stringify({ pid: 999999, createdAt: Date.now() - 60000, token: `stale-${round}` }),
-    );
+    if (round > 0) {
+      const regFile = recentProjectsFilePath(miyooHome);
+      await writeFile(
+        regFile + '.lock',
+        JSON.stringify({ pid: 999999, createdAt: Date.now() - 60000, token: `stale-${round}` }),
+      );
+    }
     const dirs = await Promise.all(
       Array.from({ length: 16 }, async (_, idx) => {
         const dir = path.join(tmp, `r${round}-p${idx}`);
@@ -350,6 +341,12 @@ test('B1: 登记表预置陈旧死锁时，16 进程并发 8 轮写入零丢失'
 
     const listed = await readRecentProjects({ miyooHomeDir: miyooHome });
     assert.equal(listed.projects.length, 16, `round ${round} expected 16 projects, got ${listed.projects.length}`);
+    if (round === 0) {
+      const recordedDirs = new Set(listed.projects.map(item => item.projectDir));
+      for (const dir of dirs) {
+        assert.ok(recordedDirs.has(await realpath(dir)));
+      }
+    }
   }
 });
 

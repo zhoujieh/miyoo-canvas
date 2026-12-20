@@ -5,11 +5,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createCanvasTools } from '../src/server.mjs';
+import { readJson } from './helpers/test-utils.mjs';
 import { computeAutoPosition } from '../src/layout-helper.mjs';
 import { createSceneModel } from '../../canvas/src/workspace/scene-model.mjs';
 import { boardLocalPosition } from '../../canvas/src/canvas/canvas-guides.mjs';
-
-const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
 async function setupWorkspace(t, prefix = 'miyoo-pos-guard-') {
   const tmp = await mkdtemp(path.join(tmpdir(), prefix));

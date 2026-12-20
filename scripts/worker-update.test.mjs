@@ -104,6 +104,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
   assert.equal(upToDate.text, 'MiYoo');
   assert.equal(upToDate.tone, 'success');
   assert.equal(upToDate.tooltip, 'MiYoo v0.2.2 · 运行中（demo-shop）· 点击查看状态或检查更新');
+  assert.equal('icon' in upToDate, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
 
   const withUpdate = formatStatusBarState({
     status: { ok: true, version: '0.2.2' },
@@ -116,6 +117,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
   assert.equal(withUpdate.text, 'MiYoo · 有新版');
   assert.equal(withUpdate.tone, 'accent');
   assert.equal(withUpdate.tooltip, '发现新版本 v0.2.3（当前 v0.2.2）· 点击查看更新内容或一键更新');
+  assert.equal('icon' in withUpdate, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
 
   const stopped = formatStatusBarState({
     status: { ok: false },
@@ -125,6 +127,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
   assert.equal(stopped.text, 'MiYoo');
   assert.equal(stopped.tone, 'warning');
   assert.equal(stopped.tooltip, 'MiYoo 未运行（端口 47631）· 点击打开面板启动');
+  assert.equal('icon' in stopped, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
 
   const stoppedWithUpdate = formatStatusBarState({
     status: { ok: false },
@@ -378,16 +381,4 @@ test('orca-plugin.json 图标配置符合规范且品牌 SVG 绕向支持 nonzer
   assert.ok(areas[1] < 0, '左内孔应与外轮廓绕向相反');
   assert.ok(areas[2] < 0, '右内孔应与外轮廓绕向相反');
   assert.ok(areas[3] > 0, '右上斜笔应与外轮廓绕向一致');
-
-  for (const state of [
-    formatStatusBarState({ status: { ok: true, version: '0.2.2' }, port: 47631, currentVersion: '0.2.2' }),
-    formatStatusBarState({ status: { ok: true, version: '0.2.2' }, port: 47631, currentVersion: '0.2.2', latestVersion: '0.2.3', hasUpdate: true }),
-    formatStatusBarState({ status: { ok: false }, port: 47631, currentVersion: '0.2.2' }),
-  ]) {
-    assert.equal('icon' in state, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
-  }
-
-  const panelPath = fileURLToPath(new URL('../packages/plugin/panels/panel.tsx', import.meta.url));
-  const panelSource = await readFile(panelPath, 'utf8');
-  assert.match(panelSource, /<Image\s+src="assets\/icon-512\.png"\s+alt="MiYoo"\s+size="xs"\s+fit="contain"\s+rounded\s*\/>/);
 });

@@ -14,7 +14,6 @@ const SKIP_DIRS = new Set([
   '.git',
   '.miyoo-local',
   'dist',
-  'e2e',
   'examples',
   'node_modules',
   'test',

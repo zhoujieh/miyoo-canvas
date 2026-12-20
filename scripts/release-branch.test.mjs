@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { getFreePort } from './test-helpers.mjs';
 import {
   buildReleaseBranch,
   buildReleaseTree,
@@ -215,19 +216,6 @@ test('CLI --out --json 输出精简清单 JSON', async () => {
     await rm(outDir, { recursive: true, force: true });
   }
 });
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 test('精简发布包在全新空 MIYOO_HOME 下冷启动可自动落盘并拉起内置启动示例服务', async () => {
   const releaseDir = await mkdtemp(path.join(tmpdir(), 'miyoo-rel-coldstart-'));

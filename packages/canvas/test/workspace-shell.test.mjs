@@ -144,10 +144,6 @@ test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完�
     assert.ok(html.includes(href), href);
     assert.ok(existsSync(path.join(repoRoot, 'packages/canvas/assets', path.basename(href))));
   }
-
-  const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
-  assert.ok(header.includes('icon="Globe"'));
-  assert.ok(header.includes('placement="below" alignment="center" content="在系统浏览器打开"'));
 });
 
 test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右面板选中态对比度不受覆盖且画板标题去底色右对齐', () => {

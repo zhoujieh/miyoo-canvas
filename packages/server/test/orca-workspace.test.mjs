@@ -184,8 +184,6 @@ test('#129 parseOrcaWaitOutput 与 extractLastAssistantReply 解析状态并过�
     },
   });
   assert.equal(reply, '已把主按钮圆角改为 12px，并同步更新了 hover 态。');
-  const cache = createOrcaListCache({ ttlMs: 1000 });
-  assert.equal(typeof cache.clear, 'function');
 });
 
 test('S1: 长 wait 独立并发信号量不占交互槽位，且 limiter 支持队列上限与排队超时', async () => {

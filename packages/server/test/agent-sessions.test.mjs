@@ -27,15 +27,7 @@ import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.m
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { resolveItemRouting } from '../src/wakeup-message.mjs';
-
-async function fetchPageToken(origin, slug) {
-  const res = await fetch(`${origin}/${slug}/`);
-  assert.equal(res.status, 200);
-  const html = await res.text();
-  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html);
-  assert.ok(match, '主画布 HTML 应注入 64 hex 页面令牌');
-  return match[1];
-}
+import { fetchPageToken } from './helpers/fetch-page-token.mjs';
 
 const execFileAsync = promisify(execFile);
 const agentSessionsModuleUrl = new URL('../src/agent-sessions.mjs', import.meta.url).href;

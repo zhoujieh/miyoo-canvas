@@ -10,21 +10,10 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stopRunningServer } from '../../../packages/server/src/control.mjs';
 import { ensureRuntimeDropped, parseTempRuntimeOwnerPid } from '../../plugin/src/main.mjs';
+import { getFreePort } from './helpers/test-utils.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const workerMainPath = fileURLToPath(new URL('../../plugin/src/main.mjs', import.meta.url));
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(err => (err ? reject(err) : resolve(port)));
-    });
-  });
-}
 
 async function createTaggedPluginRoot(dir, tag) {
   await mkdir(path.join(dir, 'packages/mcp'), { recursive: true });

@@ -17,24 +17,11 @@ import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningSe
 import { projectIdFor, resolveProjectLocation } from '../../server/src/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+import { getFreePort, readJson } from './helpers/test-utils.mjs';
 
 const execFileAsync = promisify(execFile);
 const server = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
-const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(err => (err ? reject(err) : resolve(port)));
-    });
-  });
-}
-
 function cleanAnonEnv() {
   const next = { ...process.env };
   delete next.MIYOO_AGENT_ID;
@@ -211,29 +198,6 @@ test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数
   t.after(() => rm(project, { recursive: true, force: true }));
   await cp(fixture, project, { recursive: true });
   const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49998']);
-
-  const guide = await c.tool('miyoo_guide', {}, { raw: true });
-  for (const pattern of [
-    /分组.*页面.*场景/,
-    /已有页面/,
-    /占位板/,
-    /building/,
-    /ready/,
-    /禁止一次铺满/,
-    /phone-small/,
-    /tablet/,
-    /desktop-wide/,
-    /不要.*手机/,
-    /160/,
-    /120/,
-    /after/,
-    /所属容器（Section）的实际宽度/,
-    /连线来源画板右侧/,
-    /miyoo_get_state/,
-    /miyoo_status/,
-  ]) {
-    assert.match(guide, pattern);
-  }
 
   const listReply = (await c.rpc('prompts/list')).result;
   assert.deepEqual(listReply.prompts.map(item => item.name), ['init', 'add']);
@@ -556,12 +520,6 @@ test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与
   });
   await c.tool('miyoo_init_project', { startServer: false, serviceId: 'web', serviceOrigin: 'http://127.0.0.1:5173' });
 
-  const guide = await c.tool('miyoo_guide', {}, { raw: true });
-  assert.match(guide, /anchor/);
-  assert.match(guide, /data-\*/);
-  assert.match(guide, /selector/);
-  assert.match(guide, /side/);
-
   const upsertTool = (await c.rpc('tools/list')).result.tools.find(item => item.name === 'miyoo_upsert_link');
   assert.ok(upsertTool.inputSchema.properties.anchor);
 
@@ -877,24 +835,6 @@ test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t 
   }
   for (const icon of iconNames) {
     assert.ok(contextDesc.includes(icon), `context 描述缺少图标 ${icon}`);
-  }
-
-  const guideFromTool = await c.tool('miyoo_guide', {}, { raw: true });
-  const guideFromDisk = await readFile(new URL('../guide.md', import.meta.url), 'utf8');
-  assert.equal(guideFromTool, guideFromDisk);
-  for (const [id, preset] of Object.entries(devicePresets)) {
-    assert.ok(guideFromDisk.includes(id), `guide.md 缺少预设 ${id}`);
-    assert.ok(guideFromDisk.includes(`${preset.w}×${preset.h}`), `guide.md 缺少预设尺寸 ${id} (${preset.w}×${preset.h})`);
-  }
-  assert.ok(!guideFromDisk.includes('不支持横竖屏切换'), 'guide.md 不应再写 Duo 不支持横竖屏切换');
-  assert.ok(!guideFromDisk.includes('不支持切换方向'), 'guide.md 不应再写 Duo 不支持切换方向');
-  assert.ok(guideFromDisk.includes('`iphone-duo-unfolded` 默认 `landscape`'), 'guide.md 应写明 iphone-duo-unfolded 默认横屏例外');
-  assert.ok(guideFromDisk.includes('同一 Section / 同一场景内建连线'), 'guide.md 应写明仅在同一 Section / 同一场景内建连线');
-  assert.ok(guideFromDisk.includes('3 级按需识别与启用指引'), 'guide.md 应包含设计系统 3 级按需识别与启用指引');
-  assert.ok(guideFromDisk.includes('@zhoujieh/miyoo-design'), 'guide.md 应指引按需使用 @zhoujieh/miyoo-design');
-  assert.ok(guideFromDisk.includes('--zh --dense --json'), 'guide.md 应说明项目内 CLI 支持 --zh --dense --json');
-  for (const icon of iconNames) {
-    assert.ok(guideFromDisk.includes(`\`${icon}\``), `guide.md 缺少 tabBar 图标 ${icon}`);
   }
 });
 

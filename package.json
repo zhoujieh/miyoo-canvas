@@ -15,8 +15,8 @@
     "packages/plugin"
   ],
   "scripts": {
-    "build": "npm run build -w @miyoo/canvas && npm run build -w @miyoo/server && npm run build -w @miyoo/mcp && npm run build -w @miyoo/plugin",
-    "test": "npm test --workspaces --if-present && node scripts/check-repo-conventions.mjs && node --test scripts/*.test.mjs",
+    "build": "node scripts/check-node-version.mjs && npm run build -w @miyoo/canvas && npm run build -w @miyoo/server && npm run build -w @miyoo/mcp && npm run build -w @miyoo/plugin",
+    "test": "node scripts/check-node-version.mjs && npm test --workspaces --if-present && node scripts/check-repo-conventions.mjs && node --test scripts/*.test.mjs",
     "test:docs": "node --test scripts/check-docs.test.mjs",
     "start": "node packages/server/src/server.mjs",
     "mcp": "node packages/mcp/src/server.mjs",
@@ -29,12 +29,12 @@
     "check:docs": "node scripts/check-docs.mjs",
     "check:provenance": "node packages/canvas/check-provenance.mjs",
     "check:file-size": "node scripts/check-file-size.mjs",
-    "lint": "npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && node scripts/mcp-guide.mjs",
+    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && node scripts/mcp-guide.mjs",
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
     "release:bump": "node scripts/release-bump.mjs",
     "release:branch": "node scripts/release-branch.mjs",
-    "release:publish": "node scripts/release-publish.mjs"
+    "release:publish": "node scripts/check-node-version.mjs && node scripts/release-publish.mjs"
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.28",

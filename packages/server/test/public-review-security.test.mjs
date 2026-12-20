@@ -12,6 +12,7 @@ import { projectScope } from '../src/project.mjs';
 import { proxyUpgrade } from '../src/proxy.mjs';
 import { acquirePublicProxyUpgrade } from '../src/public-auth.mjs';
 import { start } from '../src/server.mjs';
+import { BLOCKED_PUBLIC_PROJECT_ROUTES } from './helpers/public-review-blocked-routes.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -142,29 +143,8 @@ test('public-review 模式 Default-Deny 物理封堵 15+ 高危接口与 WebSock
   }
 
   // 2) 项目内 15+ 高危接口全部物理封堵（403/404）
-  for (const [method, reqPath] of [
-    ['GET', '/demo/api/status'],
-    ['GET', '/demo/api/previews'],
-    ['POST', '/demo/api/previews'],
-    ['POST', '/demo/api/open-external'],
-    ['GET', '/demo/api/agents'],
-    ['POST', '/demo/api/agents/launch'],
-    ['GET', '/demo/api/presence'],
-    ['POST', '/demo/api/presence'],
-    ['GET', '/demo/api/changes'],
-    ['POST', '/demo/api/changes'],
-    ['GET', '/demo/api/identities'],
-    ['POST', '/demo/api/identities'],
-    ['GET', '/demo/api/mocks'],
-    ['POST', '/demo/api/mocks'],
-    ['POST', '/demo/api/boards/home/connect-proxy'],
-    ['POST', '/demo/api/assets'],
-    ['POST', '/demo/api/assets/cleanup'],
-    ['POST', '/demo/api/layout/restore'],
-    ['PATCH', '/demo/api/canvas'],
-    ['PATCH', '/demo/api/layout'],
-    ['GET', '/demo/api/board-snapshot?scene=home'],
-  ]) {
+  for (const [method, subpath] of BLOCKED_PUBLIC_PROJECT_ROUTES) {
+    const reqPath = `/demo${subpath}`;
     const res = await rawReq(app.port, {
       method,
       path: reqPath,

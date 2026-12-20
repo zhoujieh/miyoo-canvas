@@ -1048,7 +1048,6 @@ test('S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与�
 
   let postAgentRequests = 0;
   let postAgent403s = 0;
-  app.server?.on?.('request', () => {});
   // 通过包一层计数代理统计来自 --dev-only 实例的 /api/agents 请求
   const proxyRequests = [];
   const proxy = http.createServer(async (req, res) => {

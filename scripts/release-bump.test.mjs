@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { repoConventionViolations } from './check-repo-conventions.mjs';
 import { bumpReleaseVersion, isValidSemver } from './release-bump.mjs';
+import { readJson } from './test-helpers.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const bumpScript = path.join(repoRoot, 'scripts/release-bump.mjs');
@@ -24,10 +25,6 @@ async function withRepoCopy(run, { includeDist = true } = {}) {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-async function readJson(filePath) {
-  return JSON.parse(await readFile(filePath, 'utf8'));
 }
 
 test('isValidSemver 校验标准 semver 并拒绝非法版本号', () => {

@@ -12,10 +12,9 @@ import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { fixturesDir, startDemoFixtures } from '../examples/demo-shop/serve.mjs';
 import { FIXTURE_MARKER, prepareDemoProject, readDemoFixturePlan, resolveDemoFixturesDir, shopDir } from './demo-project.mjs';
 import { prepareDenseDemo, startInspectUpstream } from './demo.mjs';
+import { readJson } from './test-helpers.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
-const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
-
 async function freePort() {
   const server = net.createServer();
   server.listen(0, '127.0.0.1');

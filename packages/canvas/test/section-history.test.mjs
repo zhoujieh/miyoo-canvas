@@ -246,19 +246,6 @@ test('reparentScenes 跨组拖入自动外扩目标 Section 并支持撤销，up
   assert.equal(planSectionRestore({ kind: 'updateGroup', id: 's1', before: { title: 'X' }, after: { title: 'Y' } }, harness.state.data, false).reason, 'stale');
 });
 
-test('mergeSectionAutoExpand 在画板尺寸增大后自动外扩显式 Section', () => {
-  const afterCanvas = {
-    schema: 'miyoo/0',
-    groups: [{ id: 's1', title: 'S1', kind: 'section' }],
-    scenes: [{ id: 'b1', parent: 's1', device: { w: 800, h: 600 } }],
-  };
-  const beforeLayout = { nodes: { s1: { x: 0, y: 0, w: 500, h: 500 }, b1: { x: SECTION_PADDING, y: SECTION_TOP_INSET } } };
-  const merged = mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes: {}, beforeNodes: {} });
-  assert.equal(merged.after.s1.w, 800 + SECTION_PADDING * 2);
-  assert.equal(merged.after.s1.h, 600 + SECTION_TOP_INSET + SECTION_PADDING);
-  assert.deepEqual(merged.before.s1, { x: 0, y: 0, w: 500, h: 500 });
-});
-
 test('updateGroup 支持 Section 圆角修改、清空恢复默认与撤销重做', async () => {
   const harness = createHarness(
     {

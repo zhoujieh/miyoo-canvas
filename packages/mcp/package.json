@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "main": "./src/server.mjs",
   "exports": "./src/server.mjs",
   "bin": { "miyoo-mcp": "./src/server.mjs" },

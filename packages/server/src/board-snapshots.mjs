@@ -125,7 +125,7 @@ async function launchRenderer() {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('浏览器快照指令超时'));
-      }, method === 'Page.navigate' ? pageDeadline : 3500);
+      }, method === 'Page.navigate' ? pageDeadline : 15000);
       pending.set(id, { resolve, reject, timer });
       input.write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     });

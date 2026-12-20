@@ -286,47 +286,87 @@ test('批量修改设备尺寸触发多画板局部避让无重叠，并支持 C
   assert.ok(Number.isFinite(harness.state.data.layout.nodes.s3?.x));
 });
 
-test('批量删除多画板清理连线与坐标，Cmd+Z 一步恢复全部画板、连线、变体引用及原始顺序', async () => {
-  const initialCanvas = {
-    groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
-    pages: [],
-    scenes: [
-      { id: 's1', group: 'g1', title: '首页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/1' }, device: 'phone' },
-      { id: 's2', group: 'g1', title: '列表', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/2' }, device: 'phone' },
-      { id: 's3', group: 'g1', title: '详情', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/3' }, variantOf: 's2' },
-    ],
-    links: [
-      { id: 'l1', from: 's1', to: 's2', kind: 'flow' },
-      { id: 'l2', from: 's2', to: 's3', kind: 'back' },
-    ],
-  };
-  const initialLayout = { nodes: { s1: { x: 40, y: 80 }, s2: { x: 600, y: 80 }, s3: { x: 1160, y: 80 } } };
-  const harness = createMemoryHarness(initialCanvas, initialLayout);
+test('批量删除单/多画板清理连线与坐标，Cmd+Z 一步恢复全部画板、连线、变体引用及原始顺序', async () => {
+  const cases = [
+    {
+      name: '单画板 (#143)',
+      scenes: [
+        { id: 's1', group: 'g1', title: 'S1', device: 'phone' },
+        { id: 's2', group: 'g1', title: 'S2', device: 'phone', variantOf: 's1' },
+      ],
+      links: [{ id: 'l1', from: 's1', to: 's2' }],
+      nodes: { s1: { x: 40, y: 80 }, s2: { x: 600, y: 80 } },
+      deleteIds: ['s1'],
+      order: 30,
+      remainingIds: ['s2'],
+      remainingNodes: { s2: { x: 600, y: 80 } },
+      restoredIds: ['s1', 's2'],
+      restoredLinkIds: ['l1'],
+      variantIndex: 1,
+      variantOf: 's1',
+      checkStale: false,
+    },
+    {
+      name: '多画板',
+      scenes: [
+        { id: 's1', group: 'g1', title: '首页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/1' }, device: 'phone' },
+        { id: 's2', group: 'g1', title: '列表', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/2' }, device: 'phone' },
+        { id: 's3', group: 'g1', title: '详情', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/3' }, variantOf: 's2' },
+      ],
+      links: [
+        { id: 'l1', from: 's1', to: 's2', kind: 'flow' },
+        { id: 'l2', from: 's2', to: 's3', kind: 'back' },
+      ],
+      nodes: { s1: { x: 40, y: 80 }, s2: { x: 600, y: 80 }, s3: { x: 1160, y: 80 } },
+      deleteIds: ['s1', 's2'],
+      order: 20,
+      remainingIds: ['s3'],
+      remainingNodes: { s3: { x: 1160, y: 80 } },
+      restoredIds: ['s1', 's2', 's3'],
+      restoredLinkIds: ['l1', 'l2'],
+      variantIndex: 2,
+      variantOf: 's2',
+      checkStale: true,
+    },
+  ];
 
-  const deleted = await executeBatchDelete({
-    data: harness.state.data,
-    patchDocument: harness.patchDocument,
-    ids: ['s1', 's2'],
-    order: 20,
-  });
-  assert.equal(deleted.ok, true);
-  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s3']);
-  assert.equal(harness.state.data.canvas.scenes[0].variantOf, undefined);
-  assert.deepEqual(harness.state.data.canvas.links, []);
-  assert.deepEqual(harness.state.data.layout.nodes, { s3: { x: 1160, y: 80 } });
+  for (const c of cases) {
+    const initialCanvas = {
+      groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
+      pages: [],
+      scenes: c.scenes,
+      links: c.links,
+    };
+    const harness = createMemoryHarness(initialCanvas, { nodes: c.nodes });
 
-  assert.deepEqual(restoredSceneIds(deleted.entry, false), ['s1', 's2']);
-  const undo = await executePropertyRestore({ entry: deleted.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
-  assert.equal(undo.ok, true);
-  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s1', 's2', 's3']);
-  assert.equal(harness.state.data.canvas.scenes[2].variantOf, 's2');
-  assert.deepEqual(harness.state.data.canvas.links.map(l => l.id), ['l1', 'l2']);
-  assert.deepEqual(harness.state.data.layout.nodes.s1, { x: 40, y: 80 });
-  assert.deepEqual(harness.state.data.layout.nodes.s2, { x: 600, y: 80 });
+    const deleted = await executeBatchDelete({
+      data: harness.state.data,
+      patchDocument: harness.patchDocument,
+      ids: c.deleteIds,
+      order: c.order,
+    });
+    assert.equal(deleted.ok, true, c.name);
+    assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), c.remainingIds, c.name);
+    assert.equal(harness.state.data.canvas.scenes[0].variantOf, undefined, c.name);
+    assert.deepEqual(harness.state.data.canvas.links, [], c.name);
+    assert.deepEqual(harness.state.data.layout.nodes, c.remainingNodes, c.name);
 
-  const conflict = await harness.patchDocument('canvas', { scene: 's1', changes: { title: '改动' } }, harness.state.data.etags.canvas);
-  assert.equal(conflict.ok, true);
-  assert.deepEqual(planPropertyRestore(deleted.entry, harness.state.data, true).reason, 'stale');
+    assert.deepEqual(restoredSceneIds(deleted.entry, false), c.deleteIds, c.name);
+    const undo = await executePropertyRestore({ entry: deleted.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+    assert.equal(undo.ok, true, c.name);
+    assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), c.restoredIds, c.name);
+    assert.equal(harness.state.data.canvas.scenes[c.variantIndex].variantOf, c.variantOf, c.name);
+    assert.deepEqual(harness.state.data.canvas.links.map(l => l.id), c.restoredLinkIds, c.name);
+    for (const id of c.deleteIds) {
+      assert.deepEqual(harness.state.data.layout.nodes[id], c.nodes[id], c.name);
+    }
+
+    if (c.checkStale) {
+      const conflict = await harness.patchDocument('canvas', { scene: 's1', changes: { title: '改动' } }, harness.state.data.etags.canvas);
+      assert.equal(conflict.ok, true, c.name);
+      assert.deepEqual(planPropertyRestore(deleted.entry, harness.state.data, true).reason, 'stale', c.name);
+    }
+  }
 });
 
 test('Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助线优先规则', async () => {

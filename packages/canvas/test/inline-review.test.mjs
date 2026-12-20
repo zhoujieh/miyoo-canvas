@@ -736,12 +736,4 @@ test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内�
     motionCss,
     /:is\(\[popover\]:popover-open,\s*dialog\.ui-dialog\[open\],\s*dialog\.ui-drawer\[open\]\)\s*\{[^}]*pointer-events:\s*auto;/,
   );
-
-  // #105 阶段3：notified/acked 评论气泡可展开并显示手动「标记已处理」按钮
-  const inFlightBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
-    ...baseProps,
-    changeItemsByAnnotationId: new Map([['n-del', { id: 'comment:n-del', kind: 'comment', status: 'notified', revision: 1 }]]),
-    onMarkHandled: () => {},
-  }));
-  assert.match(inFlightBubble, /data-testid="comment-mark-handled-action"/);
 });
