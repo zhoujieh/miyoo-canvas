@@ -24,7 +24,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, snapGroupDrag } from './board-selection.mjs';
+import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
 import { canvasDensity } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
@@ -353,7 +353,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   flowLinksRef.current = flowLinks;
 
   const canvasBridgeRef = useRef(null);
-  canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan };
+  canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan, select, inspectedBoardId };
   useEffect(() => {
     if (!active) return;
     return subscribeAllBridgeInspections(bridges, (boardId, frame, message) => {
@@ -362,6 +362,16 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       if (!current || !viewport) return;
       if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
         current.runZoomCommand(message.key);
+      } else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && message.key === 'escape') {
+        if (shouldDeselectOnBridgeEscape({
+          mode: current.mode,
+          inspectedBoardId: current.inspectedBoardId,
+          hasOpenDialog: Boolean(document.querySelector('dialog[open]')),
+          selectedCount: selectedListRef.current.length,
+        })) {
+          current.select(null, true);
+          viewport.focus?.({ preventScroll: true });
+        }
       } else if (message.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
         const sanitized = sanitizeCanvasZoomMessage(message);
         if (!sanitized) return;

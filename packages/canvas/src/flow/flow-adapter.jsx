@@ -17,6 +17,7 @@ import { FreeElementNode } from '../canvas/free-element-node';
 import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
+import { resolveBoardInteractive } from '../canvas/board-selection.mjs';
 export const minimumZoom = 0.02;
 export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -122,7 +123,15 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
   const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
-  const directInteractive = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
+  const boardInteractive = resolveBoardInteractive({
+    active,
+    liveSurface,
+    singlePressed,
+    inspecting,
+    bridgedComment,
+    unbridgedElementAttempt,
+    mode,
+  });
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     onPointerEnter={() => onHoverBoard?.(id)}
     onPointerLeave={() => onHoverBoard?.(prev => (prev === id ? null : prev))}
@@ -155,7 +164,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         <DeviceFrame board={board} source={source} display={display} allowUnloadFlush={!active}
-          interactive={active && (directInteractive || (singlePressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
+          interactive={boardInteractive} mode={mode} bridges={bridges}>
           {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
           {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
           aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -166,7 +175,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             onAnnotate(board, point);
           }} />}
         </DeviceFrame>
-        {((!pressed && !onAnnotate && !directInteractive) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
+        {((!pressed && !onAnnotate) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
           data-unbridged-pick={unbridgedElementAttempt || undefined}
           aria-label={'选中 ' + board.title} onClick={event => {
             onSelect(id, true, { shiftKey: event.shiftKey });
