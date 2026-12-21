@@ -634,3 +634,18 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
   assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
   assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
 });
+
+test('branched-menu：左侧场景菜单层级字号、字重与箭头色 → 符合定稿规则', () => {
+  const css = readFileSync(path.join(canvasRoot, 'src/ui/branched-menu.css'), 'utf8');
+  // 1) 分组标题去加粗（常规 400），顶部面板标题不动
+  assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
+  assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-body\);[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);[^}]*font-weight:\s*400;/);
+  // 2) 场景行默认一级文本色，字号跟随全局缩放 14px，选中态保持 500
+  assert.match(css, /\.bm-item-row\s*\{[^}]*color:\s*var\(--bm-ink\);/);
+  assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*500;/);
+  assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
+  assert.match(css, /\.bm-item\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
+  // 3) 分组右侧箭头弱化一级，悬停分组头微抬
+  assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
+  assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);
+});

@@ -89,8 +89,9 @@
   border-radius: var(--rounded-md);
   background: transparent;
   color: var(--bm-muted);
-  font: var(--typography-title);
+  font: var(--typography-body);
   font-size: calc(14px * var(--ui-font-scale, 1));
+  font-weight: 400;
   text-align: start;
   cursor: pointer;
   transition: color 200ms ease;
@@ -143,7 +144,12 @@
   flex: none;
   inline-size: 16px;
   block-size: 16px;
-  transition: transform 200ms ease;
+  color: var(--colors-text-tertiary);
+  transition: transform 200ms ease, color 200ms ease;
+}
+
+.bm-section-head:hover .bm-chevron {
+  color: var(--colors-text-secondary);
 }
 
 .bm-section[data-open="true"] .bm-section-head .bm-chevron {
@@ -216,7 +222,7 @@
   height: var(--bm-row);
   padding: 0 8px;
   border-radius: var(--rounded-md);
-  color: var(--bm-muted);
+  color: var(--bm-ink);
   transition: color 200ms ease;
 }
 
@@ -268,6 +274,7 @@
   inline-size: auto;
   letter-spacing: -0.015em;
   font: var(--typography-body);
+  font-size: calc(14px * var(--ui-font-scale, 1));
   pointer-events: none;
   cursor: grabbing;
 }
@@ -308,6 +315,7 @@
   background: transparent;
   color: inherit;
   font: var(--typography-body);
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: inherit;
   text-align: start;
   cursor: pointer;
