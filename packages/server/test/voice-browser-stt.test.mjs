@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildCanvasApiResponse, checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+import { start } from '../src/server.mjs';
 import {
   BROWSER_STT_MANIFEST,
+  BROWSER_STT_MANIFEST_VERSION,
   BROWSER_STT_TOTAL_BYTES,
   isAllowedBrowserSttHost,
 } from '../src/voice-browser-stt-manifest.mjs';
 import { createBrowserSttManager, validateBrowserSttUrl } from '../src/voice-browser-stt.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 function sha256Hex(buf) {
   return createHash('sha256').update(buf).digest('hex');
@@ -75,7 +81,9 @@ function makeHttpMock({ method = 'GET', origin = 'http://127.0.0.1:47631', heade
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
 describe('voice-browser-stt 清单与 URL 安全校验', () => {
-  test('[业务] voice-browser-stt-manifest：固定清单字段完整、总字节一致且全为白名单 HTTPS', () => {
+  test('[业务] voice-browser-stt-manifest：固定清单首项为自包含 transformers.min.js 且总字节一致', () => {
+    assert.equal(BROWSER_STT_MANIFEST_VERSION, 'v2-whisper-small-q8-tf3.8.1');
+    assert.equal(BROWSER_STT_MANIFEST[0].key, 'runtime/transformers.min.js');
     assert.ok(BROWSER_STT_MANIFEST.length >= 10);
     let sum = 0;
     const keys = new Set();
@@ -96,10 +104,21 @@ describe('voice-browser-stt 清单与 URL 安全校验', () => {
     assert.equal(isAllowedBrowserSttHost('us.aws.cdn.hf.co'), true);
     assert.equal(isAllowedBrowserSttHost('cas-bridge.xethub.hf.co'), true);
     assert.equal(isAllowedBrowserSttHost('evil.example.com'), false);
+
+    // 若已构建 dist，核验独立 Worker 不含 new Function 与 transformers.web.min.js
+    const workerDist = path.join(REPO_ROOT, 'packages/canvas/dist/voice-stt-worker.js');
+    if (existsSync(workerDist)) {
+      const workerCode = readFileSync(workerDist, 'utf8');
+      assert.equal(workerCode.includes('new Function'), false);
+      assert.equal(workerCode.includes('transformers.web.min.js'), false);
+      assert.equal(workerCode.includes('runtime/transformers.min.js'), true);
+    }
   });
 
-  test('[鉴权] validateBrowserSttUrl：拒绝非 HTTPS、未授权域名、凭据与私网 IP', () => {
+  test('[鉴权] validateBrowserSttUrl：拒绝非 HTTPS、非 443 端口、未授权域名、凭据与私网 IP', () => {
     assert.throws(() => validateBrowserSttUrl('http://huggingface.co/a'), { code: 'STT_HTTPS_REQUIRED' });
+    assert.throws(() => validateBrowserSttUrl('https://huggingface.co:8443/a'), { code: 'STT_PORT_FORBIDDEN' });
+    assert.equal(validateBrowserSttUrl('https://huggingface.co:443/a').parsed.protocol, 'https:');
     assert.throws(() => validateBrowserSttUrl('https://evil.example.com/model.onnx'), { code: 'STT_HOST_FORBIDDEN' });
     assert.throws(() => validateBrowserSttUrl('https://user:pass@huggingface.co/a'), { code: 'STT_URL_AUTH_FORBIDDEN' });
     assert.throws(() => validateBrowserSttUrl('https://127.0.0.1/model.onnx'), { code: 'STT_SSRF_BLOCKED' });
@@ -284,6 +303,83 @@ describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
     assert.equal(cleared.state, 'not_installed');
     assert.equal(existsSync(path.join(home, 'stt-browser')), false);
   });
+
+  test('[持久化] browser-stt：响应流提前 close 截断时不悬挂且清理 .part，startDownload 清理遗留 .part', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('0123456789');
+    const manifest = [{
+      key: 'runtime/trunc.js',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://cdn.jsdelivr.net/npm/pkg/trunc.js'],
+    }];
+    const staleDir = path.join(home, 'stt-browser', 'v-trunc', 'runtime');
+    mkdirSync(staleDir, { recursive: true });
+    writeFileSync(path.join(staleDir, 'old.js.part.deadbeef1234'), 'stale');
+
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-trunc',
+      lookupAll: publicLookup,
+      logger: { error() {} },
+      requestImpl: async () => {
+        const stream = new PassThrough();
+        stream.statusCode = 200;
+        stream.headers = {};
+        queueMicrotask(() => {
+          stream.write(Buffer.from('0123'));
+          stream.destroy(); // 不触发 end，直接 close
+        });
+        return stream;
+      },
+    });
+    const res = await manager.startDownload().promise;
+    assert.equal(res.state, 'error');
+    assert.match(res.error, /中断/);
+    assert.deepEqual(readdirSync(staleDir), []);
+  });
+
+  test('[业务] browser-stt：clearCache 与并发 startDownload 互斥，防止删盘竞态', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('hello-world');
+    const manifest = [{
+      key: 'runtime/mutex.js',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://cdn.jsdelivr.net/npm/pkg/mutex.js'],
+    }];
+    let requestCalls = 0;
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-mutex',
+      lookupAll: publicLookup,
+      requestImpl: async () => {
+        requestCalls += 1;
+        const stream = new PassThrough();
+        stream.statusCode = 200;
+        stream.headers = {};
+        stream.write(Buffer.from('hel'));
+        return stream;
+      },
+    });
+
+    manager.startDownload();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requestCalls, 1);
+
+    const clearing = manager.clearCache();
+    // 清理期间并发触发 startDownload 不得抢入启动新下载
+    const raced = manager.startDownload();
+    assert.equal(raced.started, false);
+    const clearedStatus = await clearing;
+    assert.equal(clearedStatus.state, 'not_installed');
+    assert.equal(requestCalls, 1);
+    assert.equal(existsSync(path.join(home, 'stt-browser')), false);
+  });
 });
 
 describe('voice-browser-stt 路由鉴权、公网 403 物理隔离与资产安全分发', () => {
@@ -363,6 +459,7 @@ describe('voice-browser-stt 路由鉴权、公网 403 物理隔离与资产安�
     assert.equal(assetRes.status, 200);
     assert.equal(assetRes.headers['content-type'], 'application/javascript; charset=utf-8');
     assert.equal(assetRes.headers['x-content-type-options'], 'nosniff');
+    assert.equal(assetRes.headers['cache-control'], 'private, no-store');
     assert.equal(assetRes.body.toString('utf8'), payload.toString('utf8'));
 
     // 替换为符号链接后拒绝分发
@@ -376,5 +473,54 @@ describe('voice-browser-stt 路由鉴权、公网 403 物理隔离与资产安�
       origin, verifyPageToken, isPublicReview: false,
     });
     assert.equal(symAsset.result().status, 500);
+  });
+
+  test('[隔离] server /ui/voice-stt-worker.js：本机模式含 wasm-unsafe-eval 且无 unsafe-eval，公网模式禁用 wasm-unsafe-eval', async t => {
+    const distDir = mkdtempSync(path.join(tmpdir(), 'miyoo-stt-dist-'));
+    const homeDir = makeTempHome(t);
+    t.after(() => rmSync(distDir, { recursive: true, force: true }));
+    writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><html></html>');
+    writeFileSync(path.join(distDir, 'voice-stt-worker.js'), 'export const worker = true;');
+    const fixtureProject = path.join(REPO_ROOT, 'packages/server/test/fixtures/schema-v0');
+
+    const fetchHeader = (port, hostHeader, urlPath) => new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: urlPath,
+        method: 'GET',
+        headers: { Host: hostHeader },
+      }, res => {
+        res.resume();
+        res.on('end', () => resolve({ status: res.statusCode, csp: res.headers['content-security-policy'] || '' }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+    const localApp = await start({ port: 0, dist: distDir, miyooHome: homeDir, project: fixtureProject });
+    t.after(() => localApp.close());
+    const localWorker = await fetchHeader(localApp.port, new URL(localApp.origin).host, '/ui/voice-stt-worker.js');
+    assert.equal(localWorker.status, 200);
+    assert.match(localWorker.csp, /script-src 'self' 'wasm-unsafe-eval'/);
+    assert.equal(localWorker.csp.includes("'unsafe-eval'"), false);
+
+    const publicApp = await start({
+      port: 0,
+      dist: distDir,
+      miyooHome: homeDir,
+      serverMode: 'public-review',
+      baseDomain: 'canvas.example.com',
+      publicProtocol: 'https',
+      cloudConfig: {
+        sessionSecret: 'valid-secret-0123456789abcdef',
+        projects: { demo: { projectDir: fixtureProject, viewToken: 'v-tok', reviewToken: 'r-tok' } },
+      },
+    });
+    t.after(() => publicApp.close());
+    const pubWorker = await fetchHeader(publicApp.port, new URL(publicApp.origin).host, '/ui/voice-stt-worker.js');
+    assert.equal(pubWorker.status, 200);
+    assert.equal(pubWorker.csp.includes("'wasm-unsafe-eval'"), false);
+    assert.equal(pubWorker.csp.includes("'unsafe-eval'"), false);
   });
 });

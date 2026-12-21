@@ -139,7 +139,7 @@ export function useGlobalSettingsSections({
             />
             {browserSttStatus.enabled && <>
               <Divider />
-              <HStack align="center" justify="space-between" gap={1} data-testid="global-settings-browser-stt">
+              <HStack align="center" justify="between" width="100%" gap={1} data-testid="global-settings-browser-stt">
                 <VStack gap={0}>
                   <Text size="sm" weight="medium">离线高清语音模型</Text>
                   <Text type="caption" color={browserSttStatus.state === 'error' ? 'danger' : 'secondary'} data-testid="global-settings-browser-stt-status">

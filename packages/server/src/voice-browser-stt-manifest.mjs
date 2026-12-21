@@ -3,7 +3,7 @@
  * @huggingface/transformers 浏览器运行时固定清单（所有字节数与 SHA-256 均为实测钉死）。
  */
 
-export const BROWSER_STT_MANIFEST_VERSION = 'v1-whisper-small-q8-tf3.8.1';
+export const BROWSER_STT_MANIFEST_VERSION = 'v2-whisper-small-q8-tf3.8.1';
 export const BROWSER_STT_MODEL_ID = 'onnx-community/whisper-small';
 export const BROWSER_STT_MODEL_REVISION = '36050c46d777d46dc4b5f43f6d90574fc38f8732';
 export const BROWSER_STT_TRANSFORMERS_VERSION = '3.8.1';
@@ -27,11 +27,11 @@ function hfUrls(relPath) {
 
 export const BROWSER_STT_MANIFEST = Object.freeze([
   Object.freeze({
-    key: 'runtime/transformers.web.min.js',
-    size: 469931,
-    sha256: 'a8413eff44e055305b2028885b94caf591ce961b421e83b6d9f39fe8f29bda67',
+    key: 'runtime/transformers.min.js',
+    size: 888173,
+    sha256: 'aa5002b70e789798da263f5f99c62bd3e8fcd0c119258a493c40c180648365fa',
     contentType: 'application/javascript; charset=utf-8',
-    urls: npmUrls('transformers.web.min.js'),
+    urls: npmUrls('transformers.min.js'),
   }),
   Object.freeze({
     key: 'runtime/ort-wasm-simd-threaded.jsep.mjs',

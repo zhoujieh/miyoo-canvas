@@ -121,7 +121,7 @@ export const VStack = props => <Stack direction="column" {...props} />;
 export const StackItem = ({ size, ...props }) => <div className={size === 'fill' ? 'ui-stack-fill' : undefined} {...props} />;
 
 export function Text({ as: Element = 'span', className, type, size, weight, color, maxLines, ...props }) {
-  const tone = color === 'secondary' ? 'secondary' : color === 'tertiary' ? 'tertiary' : undefined;
+  const tone = color === 'secondary' ? 'secondary' : color === 'tertiary' ? 'tertiary' : color === 'danger' ? 'danger' : undefined;
   return <Element className={['ui-text', className].filter(Boolean).join(' ')} data-tone={tone}
     data-type={type ?? (size === 'sm' ? 'body-sm' : undefined)} data-weight={weight} data-lines={maxLines} {...props} />;
 }

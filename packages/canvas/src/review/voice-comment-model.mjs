@@ -499,18 +499,36 @@ export async function executeVoiceSummarizeFlow({
       }
     }
     if (isLocal && browserSttState === 'not_installed' && typeof onTriggerBrowserSttDownload === 'function') {
-      void Promise.resolve(onTriggerBrowserSttDownload()).catch(() => {});
-      onStatus?.('当前接口不支持音频，已在后台准备离线高清模型（仅首次）');
+      let triggered = false;
+      try {
+        triggered = (await onTriggerBrowserSttDownload()) !== false;
+      } catch {
+        triggered = false;
+      }
+      if (triggered) {
+        onStatus?.('当前接口不支持音频，已在后台准备离线高清模型（仅首次）');
+      }
       if (companionTranscript) {
         return await runTextSummarize(companionTranscript);
       }
-      return { kind: 'error', message: '当前接口不支持音频，正在后台准备离线高清模型，就绪后点击重试即可' };
+      return {
+        kind: 'error',
+        message: triggered
+          ? '当前接口不支持音频，正在后台准备离线高清模型，就绪后点击重试即可'
+          : '离线高清模型下载启动失败，请在全局设置中重试下载',
+      };
     }
     if (isLocal && browserSttState === 'downloading') {
       if (companionTranscript) {
         return await runTextSummarize(companionTranscript);
       }
       return { kind: 'error', message: '离线高清模型正在下载中，就绪后点击重试即可' };
+    }
+    if (isLocal && browserSttState === 'error') {
+      if (companionTranscript) {
+        return await runTextSummarize(companionTranscript);
+      }
+      return { kind: 'error', message: '离线高清模型下载失败，请在全局设置中重试下载' };
     }
     if (companionTranscript) {
       return await runTextSummarize(companionTranscript);

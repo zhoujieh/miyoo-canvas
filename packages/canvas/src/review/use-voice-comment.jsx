@@ -83,7 +83,6 @@ export function useVoiceComment({
   const stoppingRef = useRef(false);
   const summarizeAbortRef = useRef(null);
   const audioUnsupportedChannelRef = useRef('');
-  const autoDownloadTriggeredRef = useRef(false);
   const onCommitRef = useRef(onCommitVoice);
   onCommitRef.current = onCommitVoice;
   const onFallbackRef = useRef(onFallbackToText);
@@ -175,12 +174,13 @@ export function useVoiceComment({
           onAudioUnsupportedDetected: () => {
             audioUnsupportedChannelRef.current = channelKey;
           },
-          onTriggerBrowserSttDownload: () => {
-            if (autoDownloadTriggeredRef.current) return;
-            autoDownloadTriggeredRef.current = true;
-            void browserSttStore.download().catch(() => {
-              autoDownloadTriggeredRef.current = false;
-            });
+          onTriggerBrowserSttDownload: async () => {
+            try {
+              const next = await browserSttStore.download();
+              return next.state === 'downloading' || next.state === 'ready';
+            } catch {
+              return false;
+            }
           },
           onStatus: msg => statusRef.current?.(msg),
           signal: controller.signal,

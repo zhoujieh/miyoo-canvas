@@ -21,10 +21,8 @@ async function ensureRuntime(assetBaseUrl) {
   if (runtimeModule && loadedAssetBase === resolvedBase) {
     return { mod: runtimeModule, base: resolvedBase };
   }
-  const runtimeUrl = new URL('runtime/transformers.web.min.js', resolvedBase).href;
-  // 动态导入服务端同源缓存的 ESM 单文件运行时，规避打包器静态分析
-  const dynamicImport = new Function('u', 'return import(u)');
-  const mod = await dynamicImport(runtimeUrl);
+  const runtimeUrl = new URL('runtime/transformers.min.js', resolvedBase).href;
+  const mod = await import(runtimeUrl);
   const { env } = mod;
   env.allowRemoteModels = false;
   env.allowLocalModels = true;

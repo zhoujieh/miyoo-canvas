@@ -4,6 +4,7 @@ import {
   createWriteStream,
   lstatSync,
   mkdirSync,
+  readdirSync,
   renameSync,
   rmSync,
 } from 'node:fs';
@@ -103,6 +104,9 @@ export function validateBrowserSttUrl(rawUrl, { isAllowedHost = isAllowedBrowser
   }
   if (parsed.protocol !== 'https:') {
     throw new BrowserSttError(403, 'STT_HTTPS_REQUIRED', '仅允许通过 HTTPS 下载离线模型');
+  }
+  if (parsed.port && parsed.port !== '443') {
+    throw new BrowserSttError(403, 'STT_PORT_FORBIDDEN', '仅允许通过默认 443 端口下载离线模型');
   }
   if (parsed.username || parsed.password) {
     throw new BrowserSttError(403, 'STT_URL_AUTH_FORBIDDEN', '下载地址禁止包含凭据');
@@ -240,6 +244,7 @@ async function streamAndVerifyToFile({
   try {
     await new Promise((resolve, reject) => {
       let settled = false;
+      let streamEnded = false;
       const fail = err => {
         if (settled) return;
         settled = true;
@@ -258,6 +263,11 @@ async function streamAndVerifyToFile({
       signal?.addEventListener?.('abort', onAbort, { once: true });
 
       responseStream.on('error', err => fail(err));
+      responseStream.on('close', () => {
+        if (!settled && !streamEnded) {
+          fail(new BrowserSttError(502, 'STT_STREAM_CLOSED', '下载连接意外中断'));
+        }
+      });
       writeStream.on('error', err => fail(err));
       responseStream.on('data', chunk => {
         if (settled) return;
@@ -275,6 +285,7 @@ async function streamAndVerifyToFile({
         }
       });
       responseStream.on('end', () => {
+        streamEnded = true;
         if (settled) return;
         writeStream.end();
       });
@@ -353,10 +364,26 @@ export function createBrowserSttManager({
 
   let activePromise = null;
   let activeAbort = null;
+  let clearPromise = null;
   let state = 'not_installed';
   let downloadedBytes = 0;
   let currentFile = '';
   let lastError = '';
+
+  function cleanupStalePartFiles(dir) {
+    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const itemStat = lstatSync(full, { throwIfNoEntry: false });
+      if (!itemStat || itemStat.isSymbolicLink()) continue;
+      if (itemStat.isDirectory()) {
+        cleanupStalePartFiles(full);
+      } else if (itemStat.isFile() && /\.part\.[0-9a-f]+$/i.test(entry.name)) {
+        try { rmSync(full, { force: true }); } catch { /* 忽略残留临时文件清理异常 */ }
+      }
+    }
+  }
 
   function versionDir() {
     return path.join(resolveCacheRoot(miyooHomeDir), manifestVersion);
@@ -439,6 +466,9 @@ export function createBrowserSttManager({
   }
 
   function startDownload() {
+    if (clearPromise) {
+      return { started: false, status: getStatus(), promise: clearPromise.then(() => getStatus()) };
+    }
     if (activePromise) {
       return { started: false, status: getStatus(), promise: activePromise };
     }
@@ -460,7 +490,8 @@ export function createBrowserSttManager({
     const run = async () => {
       try {
         const root = resolveCacheRoot(miyooHomeDir);
-        ensureSafeDir(root, [manifestVersion]);
+        const targetVersionDir = ensureSafeDir(root, [manifestVersion]);
+        cleanupStalePartFiles(targetVersionDir);
         let completedBytes = 0;
 
         for (const entry of manifest) {
@@ -570,20 +601,31 @@ export function createBrowserSttManager({
   }
 
   async function clearCache() {
-    await cancelDownload();
-    const root = resolveCacheRoot(miyooHomeDir);
-    const rootStat = lstatSync(root, { throwIfNoEntry: false });
-    if (rootStat) {
-      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-        throw new BrowserSttError(500, 'STT_CACHE_UNSAFE_PATH', '缓存根目录路径不安全');
+    if (clearPromise) return await clearPromise;
+    const clearing = (async () => {
+      try {
+        await cancelDownload();
+        const root = resolveCacheRoot(miyooHomeDir);
+        const rootStat = lstatSync(root, { throwIfNoEntry: false });
+        if (rootStat) {
+          if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+            throw new BrowserSttError(500, 'STT_CACHE_UNSAFE_PATH', '缓存根目录路径不安全');
+          }
+          rmSync(root, { recursive: true, force: true });
+        }
+        state = 'not_installed';
+        downloadedBytes = 0;
+        lastError = '';
+        currentFile = '';
+        return getStatus();
+      } finally {
+        if (clearPromise === clearing) {
+          clearPromise = null;
+        }
       }
-      rmSync(root, { recursive: true, force: true });
-    }
-    state = 'not_installed';
-    downloadedBytes = 0;
-    lastError = '';
-    currentFile = '';
-    return getStatus();
+    })();
+    clearPromise = clearing;
+    return await clearing;
   }
 
   function resolveAssetFile(manifestKey) {
@@ -668,7 +710,7 @@ export function createBrowserSttManager({
           'Content-Type': entry.contentType,
           'Content-Length': String(stat.size),
           'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': 'private, no-store',
         };
         if (request.method === 'HEAD') {
           response.writeHead(200, headers);

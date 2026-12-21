@@ -36,7 +36,7 @@ export function normalizeBrowserSttStatus(raw) {
 }
 
 export function formatBrowserSttSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '261 MB';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '262 MB';
   const mb = Math.round(bytes / (1024 * 1024));
   return `${Math.max(1, mb)} MB`;
 }

@@ -1012,10 +1012,8 @@ export async function start(options = {}) {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
         const file = path.join(dist, pathname.slice(4));
         const body = await readFile(file);
-        return send(response, 200, body, {
-          'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        });
+        const workerExtra = !network.isPublicReview && pathname === '/ui/voice-stt-worker.js' ? " script-src 'self' 'wasm-unsafe-eval';" : '';
+        return send(response, 200, body, { 'Content-Type': types[path.extname(file)], 'Content-Security-Policy': `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` });
       }
 
       const slugMatch = /^\/([^/]+)(\/.*)?$/.exec(pathname);
@@ -1052,6 +1050,7 @@ export async function start(options = {}) {
     closing = true;
     clearInterval(idleTimer);
     directManager.close();
+    await browserSttManager.cancelDownload().catch(() => {});
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});
     }

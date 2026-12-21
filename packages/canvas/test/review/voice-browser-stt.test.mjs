@@ -166,11 +166,35 @@ describe('voice-browser-stt 优先级与提炼回退链路', () => {
       snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
       serverMode: 'local',
       browserSttState: 'not_installed',
-      onTriggerBrowserSttDownload: () => { downloadTriggers += 1; },
+      onTriggerBrowserSttDownload: () => { downloadTriggers += 1; return true; },
       fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
     });
     assert.equal(noCompanion.kind, 'error');
     assert.match(noCompanion.message, /重试/);
+
+    // 触发下载返回 false 时不误报「正在后台准备」
+    const failedNotices = [];
+    const failedTrigger = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'not_installed',
+      onTriggerBrowserSttDownload: () => false,
+      onStatus: msg => failedNotices.push(msg),
+      fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
+    });
+    assert.equal(failedNotices.length, 0);
+    assert.equal(failedTrigger.kind, 'error');
+    assert.match(failedTrigger.message, /全局设置中重试下载/);
+
+    // 模型处于 error 态遇 audioUnsupported 时明确提示去全局设置重试下载
+    const errStateRes = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'error',
+      fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
+    });
+    assert.equal(errStateRes.kind, 'error');
+    assert.match(errStateRes.message, /离线高清模型下载失败，请在全局设置中重试下载/);
   });
 });
 
@@ -280,25 +304,26 @@ describe('voice-browser-stt Worker 生命周期、中止与状态 Store', () => 
 
     await store.clear();
     assert.equal(store.getSnapshot().state, 'not_installed');
-    assert.equal(formatBrowserSttSize(274056637), '261 MB');
+    assert.equal(formatBrowserSttSize(274474879), '262 MB');
+    assert.equal(formatBrowserSttSize(0), '262 MB');
     assert.deepEqual(states, ['downloading', 'downloading', 'ready', 'not_installed']);
     unsub();
 
     // 设置页四态文案与动作映射
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 274056637 }),
-      { detail: '约 261 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
+      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 274474879 }),
+      { detail: '约 262 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
     );
     assert.deepEqual(
       describeBrowserSttStatus({ state: 'downloading', totalBytes: 100, downloadedBytes: 42 }),
       { detail: '下载中 42%', actionLabel: '取消', actionKind: 'cancel' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'ready', totalBytes: 274056637, downloadedBytes: 274056637 }),
-      { detail: '已就绪 · 261 MB', actionLabel: '清理缓存', actionKind: 'clear' },
+      describeBrowserSttStatus({ state: 'ready', totalBytes: 274474879, downloadedBytes: 274474879 }),
+      { detail: '已就绪 · 262 MB', actionLabel: '清理缓存', actionKind: 'clear' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'error', totalBytes: 274056637, error: '网络连接超时' }),
+      describeBrowserSttStatus({ state: 'error', totalBytes: 274474879, error: '网络连接超时' }),
       { detail: '网络连接超时', actionLabel: '重试', actionKind: 'download' },
     );
   });
