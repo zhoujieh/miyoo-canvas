@@ -971,12 +971,14 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   color: var(--colors-success);
 }
 .annotation-image-draft { border-radius:var(--rounded-md); }
+.annotation-attachment-thumb { border-radius: var(--rounded-md); }
+.annotation-attachment-remove.ui-icon-button { border-radius: var(--rounded-full); box-shadow: 0 1px 2px var(--edge-shadow-soft); }
 .canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
 .canvas-comment-input .astryx-text-area,
 .canvas-comment-input .astryx-text-area:focus-within {
   border: 0; box-shadow: none; outline: none; background: transparent;
 }
-.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
+.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 20px; resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
 .element-color-swatch {
   flex: none;
   width: var(--spacing-3);

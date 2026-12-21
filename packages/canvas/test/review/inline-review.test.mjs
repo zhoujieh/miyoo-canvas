@@ -799,5 +799,24 @@ test('[业务] inline-review：评论/回复框精简占位去头像、多行换
   const annotationInputSrc = readFileSync(path.join(canvasRoot, 'src/review/annotation-input.jsx'), 'utf8');
   assert.match(annotationInputSrc, /singleLineWidthRef/);
   assert.match(annotationInputSrc, /narrowContent\s*>\s*singleLineHeight\s*\+\s*2/);
+
+  const { AttachmentChips } = await loadBundledModule('src/review/review-attachments.jsx');
+  const chipsHtml = renderToStaticMarkup(React.createElement(AttachmentChips, {
+    attachments: [
+      { id: 'img-1', kind: 'image', name: '截图.png', dataUrl: 'data:image/png;base64,AA==' },
+      { id: 'vid-1', kind: 'video', name: '录屏.mp4' },
+    ],
+    onPreview: () => {},
+    onRemove: () => {},
+  }));
+  assert.match(chipsHtml, /class="[^"]*annotation-attachment-thumb[^"]*"[^>]*><img src="data:image\/png;base64,AA==" alt="截图\.png"\/>/);
+  assert.match(chipsHtml, /annotation-attachment-remove/);
+  assert.match(chipsHtml, /aria-label="移除附件 截图\.png"/);
+  assert.match(chipsHtml, /class="annotation-attachment-name">录屏\.mp4<\/span>/);
+
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  assert.match(shellCss, /\.canvas-comment-input textarea[\s\S]*calc\(14px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(workspaceCss, /\.canvas-annotation-message[\s\S]*calc\(14px \* var\(--ui-font-scale, 1\)\)/);
 });
 
