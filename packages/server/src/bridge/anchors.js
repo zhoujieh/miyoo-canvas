@@ -32,16 +32,47 @@ export function installAnchorsModule(ctx) {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   }
+  function establishesFixedContainingBlock(style) {
+    if (!style) return false;
+    if (style.transform && style.transform !== 'none') return true;
+    if (style.perspective && style.perspective !== 'none') return true;
+    if (style.filter && style.filter !== 'none') return true;
+    if (style.backdropFilter && style.backdropFilter !== 'none') return true;
+    if (style.contain && /\b(paint|layout|strict|content)\b/.test(style.contain)) return true;
+    if (style.willChange && /\b(transform|perspective|filter)\b/.test(style.willChange)) return true;
+    return false;
+  }
+  function forEachClippingAncestor(el, visitor) {
+    if (!el) return true;
+    let waitingForFixedContainer = getComputedStyle(el)?.position === 'fixed';
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p === document.body || p === document.documentElement) continue;
+      const s = getComputedStyle(p);
+      if (waitingForFixedContainer) {
+        if (!establishesFixedContainingBlock(s)) continue;
+        waitingForFixedContainer = s?.position === 'fixed';
+      } else if (s?.position === 'fixed') {
+        waitingForFixedContainer = true;
+      }
+      const overflowX = /(auto|scroll|hidden|clip)/.test(s?.overflowX || '');
+      const overflowY = /(auto|scroll|hidden|clip)/.test(s?.overflowY || '');
+      if (!overflowX && !overflowY) continue;
+      if (visitor(p, overflowX, overflowY) === false) return false;
+    }
+    return true;
+  }
   function point(el, anchor) {
     if (!visible(el)) return null;
     const r = el.getBoundingClientRect();
     const x = r.left + r.width * anchor.x, y = r.top + r.height * anchor.y;
     if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) return null;
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      const s = getComputedStyle(p), b = p.getBoundingClientRect();
-      if (/(auto|scroll|hidden|clip)/.test(s.overflowY) && (y < b.top || y > b.bottom)) return null;
-      if (/(auto|scroll|hidden|clip)/.test(s.overflowX) && (x < b.left || x > b.right)) return null;
-    }
+    const inside = forEachClippingAncestor(el, (p, overflowX, overflowY) => {
+      const b = p.getBoundingClientRect();
+      if (overflowY && (y < b.top || y > b.bottom)) return false;
+      if (overflowX && (x < b.left || x > b.right)) return false;
+      return true;
+    });
+    if (!inside) return null;
     const hit = document.elementsFromPoint(x, y).find(e => e !== ctx.host);
     if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) return null;
     return { x, y, r };
@@ -228,15 +259,12 @@ export function installAnchorsModule(ctx) {
   function clipRectToAncestors(rect, referenceEl) {
     let left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
     let right = Math.min(rect.right, innerWidth), bottom = Math.min(rect.bottom, innerHeight);
-    for (let p = referenceEl?.parentElement; p; p = p.parentElement) {
-      const s = getComputedStyle(p);
-      const overflowX = /(auto|scroll|hidden|clip)/.test(s.overflowX);
-      const overflowY = /(auto|scroll|hidden|clip)/.test(s.overflowY);
-      if (!overflowX && !overflowY) continue;
+    forEachClippingAncestor(referenceEl, (p, overflowX, overflowY) => {
       const b = p.getBoundingClientRect();
       if (overflowX) { left = Math.max(left, b.left); right = Math.min(right, b.right); }
       if (overflowY) { top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
-    }
+      return right > left && bottom > top;
+    });
     if (right <= left || bottom <= top) return null;
     return { x: roundCoord(left), y: roundCoord(top), w: roundCoord(right - left), h: roundCoord(bottom - top) };
   }

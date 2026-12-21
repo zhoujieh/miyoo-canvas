@@ -64,7 +64,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
           });
         }
       }
-      function point(item, keepOffscreen = false, id = item?.id) {
+      function point(item, keepOffscreen = false, id = item?.id, fallbackOnNullAnchor = false) {
         if (!item || !boards.has(item.scene)) return null;
         if (!keepOffscreen && !routeMatchesLayer(item)) return null;
         if (!geometry.has(item.scene)) {
@@ -81,7 +81,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
         if (!owner?.rect.width || !owner?.rect.height) return null;
         const { rect, size, scroll } = owner;
         const anchored = item['x-anchor'] && bridges.get(item.scene)?.anchorPoints[id];
-        if (anchored === null) return null;
+        if (anchored === null && !fallbackOnNullAnchor) return null;
         const localY = anchored ? anchored.y / anchored.height * size.h
           : (item.scrollY ?? 0) + item.point.y * (item.device?.h ?? size.h) - scroll;
         const localX = anchored ? anchored.x / anchored.width : item.point.x;
@@ -101,7 +101,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
         if (screen) parked.push({ ...screen, id: draft.id });
       }
       const adding = review.draft?.type === 'add';
-      const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id);
+      const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id, adding);
       const voicePoint = (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor)
         ? point(voiceState.anchor, true, voiceState.id)
         : null;
