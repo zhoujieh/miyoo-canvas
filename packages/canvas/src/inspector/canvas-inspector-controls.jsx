@@ -5,6 +5,7 @@ import { isStyleValue } from './style-handoff-model.mjs';
 import { isLowContrastSwatch } from '../workspace/color-contrast.mjs';
 import { themeStore } from '../workspace/theme.mjs';
 import { Field, SectionHeader } from '../ui';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 import { Collapse } from '../ui/motion';
 
@@ -56,7 +57,7 @@ export function CssInput({ item, icon, color, onChange }) {
       title={color && displayValue !== item.value ? item.value : undefined}
       placeholder={item.original} statusVariant="tooltip" isDisabled={item.disabled} data-style-property={item.property}
       status={invalid ? { type: 'error', message: '请输入有效的 CSS 值' } : undefined}
-      onFocus={() => { interaction.current = crypto.randomUUID(); }}
+      onFocus={() => { interaction.current = safeRandomUUID(); }}
       onBlur={() => {
         interaction.current = null;
         if (invalid || !pendingValid.current) {
@@ -184,7 +185,7 @@ export function AxisInput({ icon, label, value, onChange, units = null, min, max
         setResetEpoch(epoch => epoch + 1);
       }}
       onFocus={() => {
-        if (!interaction.current) interaction.current = crypto.randomUUID();
+        if (!interaction.current) interaction.current = safeRandomUUID();
       }}
       onBlur={() => {
         justCommittedRef.current = false;
@@ -464,21 +465,21 @@ function ColorPicker({ initial, onChange }) {
         '--inspector-color': hsvToHex(hsv) }}
       onPointerDown={event => {
         if (event.button !== 0) return;
-        drag.current = crypto.randomUUID();
+        drag.current = safeRandomUUID();
         event.currentTarget.setPointerCapture(event.pointerId);
         track(event);
       }}
       onLostPointerCapture={() => { drag.current = null; }}
       onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) track(event); }}
     />
-    <div onPointerDownCapture={() => { hueInteraction.current = crypto.randomUUID(); }}
+    <div onPointerDownCapture={() => { hueInteraction.current = safeRandomUUID(); }}
       onPointerUpCapture={() => { hueInteraction.current = null; }}
       onPointerCancelCapture={() => { hueInteraction.current = null; }}>
       <Slider label="色相" isLabelHidden min={0} max={360} value={hsv.h} valueDisplay="none"
       onChange={h => commit({ ...hsv, h: h % 360 }, hueInteraction.current)} />
     </div>
     <TextInput label="十六进制色值" isLabelHidden size="sm" value={hex}
-      onFocus={() => { hexInteraction.current = crypto.randomUUID(); }}
+      onFocus={() => { hexInteraction.current = safeRandomUUID(); }}
       onBlur={() => { hexInteraction.current = null; setHex(committedHex.current); }}
       onChange={input => {
       setHex(input);
@@ -593,7 +594,7 @@ export function ColorField({ item, previewValue, onChange, onRestore }) {
         aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={parts?.alpha ?? 100} value={alphaDraft} disabled={item.disabled || !parts}
         onChange={event => setAlphaDraft(event.target.value)}
-        onFocus={() => { interaction.current = crypto.randomUUID(); }}
+        onFocus={() => { interaction.current = safeRandomUUID(); }}
         onBlur={event => {
           if (alphaDraft !== displayAlpha) commitAlpha(event.currentTarget.value);
           interaction.current = null;

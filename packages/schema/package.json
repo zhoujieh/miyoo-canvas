@@ -12,7 +12,8 @@
     "./board-subdomain": "./src/board-subdomain.mjs",
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
-    "./layout": "./src/layout/index.mjs"
+    "./layout": "./src/layout/index.mjs",
+    "./uuid": "./src/uuid.mjs"
   },
   "files": ["schema", "src"],
   "scripts": {

@@ -9,9 +9,11 @@ import {
   flatBoardSubdomainLabel,
   flatServiceSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { start } from '../src/server.mjs';
 import { proxyRuntime, rewriteSetCookie } from '../src/proxy.mjs';
-import { resolveServerNetworkConfig } from '../src/public-host.mjs';
+import { parsePublicPort, resolveServerNetworkConfig } from '../src/public-host.mjs';
 
 function rawHttpRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -81,6 +83,41 @@ test('[鉴权] resolveServerNetworkConfig 支持反向代理默认端口省略�
   assert.equal(httpBound.matchHost('review.example.com').kind, 'main');
   assert.equal(httpBound.matchHost('review.example.com:80').kind, 'main');
   assert.equal(httpBound.matchHost('review.example.com:443').kind, 'invalid');
+});
+
+test('[鉴权] MIYOO_PUBLIC_PORT 与 --public-port：优先级与 1–65535 非法值校验', () => {
+  // 环境变量生效
+  const envNet = resolveServerNetworkConfig({}, {
+    MIYOO_BASE_DOMAIN: 'canvas.example.com',
+    MIYOO_PUBLIC_PROTOCOL: 'https',
+    MIYOO_PUBLIC_PORT: '8443',
+  });
+  assert.equal(envNet.publicPort, 8443);
+  assert.equal(envNet.bind(47631).origin, 'https://canvas.example.com:8443');
+
+  // 显式参数（对应 CLI --public-port）优先于环境变量
+  const optNet = resolveServerNetworkConfig({ publicPort: '9443' }, {
+    MIYOO_BASE_DOMAIN: 'canvas.example.com',
+    MIYOO_PUBLIC_PROTOCOL: 'https',
+    MIYOO_PUBLIC_PORT: '8443',
+  });
+  assert.equal(optNet.publicPort, 9443);
+  assert.equal(optNet.bind(47631).origin, 'https://canvas.example.com:9443');
+
+  // 非法值拒绝
+  for (const bad of ['0', '65536', '-1', 'abc', '3000.5', '']) {
+    assert.throws(() => parsePublicPort(bad, '--public-port'), /--public-port 无效/);
+  }
+  assert.throws(
+    () => resolveServerNetworkConfig({}, { MIYOO_PUBLIC_PORT: '70000' }),
+    /MIYOO_PUBLIC_PORT 无效/,
+  );
+
+  // CLI 子进程非法 --public-port 明确报错退出
+  const serverEntry = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
+  const res = spawnSync(process.execPath, [serverEntry, '--public-port', '99999'], { encoding: 'utf8' });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /--public-port 无效/);
 });
 
 test('[鉴权] rewriteSetCookie 在 HTTPS 模式下自动补齐 Secure 且避免重复添加', () => {

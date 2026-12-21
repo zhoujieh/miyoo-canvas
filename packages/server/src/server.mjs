@@ -48,7 +48,7 @@ import { createIdentityStore } from './identities.mjs';
 import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
-import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
+import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
 import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
@@ -1140,6 +1140,7 @@ async function main() {
       project: { type: 'string' },
       profile: { type: 'string' },
       port: { type: 'string' },
+      'public-port': { type: 'string' },
       lock: { type: 'boolean' },
       'idle-ms': { type: 'string' },
     },
@@ -1147,11 +1148,17 @@ async function main() {
   const rawPort = values.port ?? (process.env.MIYOO_PORT?.trim() ? process.env.MIYOO_PORT.trim() : undefined);
   const port = rawPort === undefined ? defaultPort : Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
+  const publicPort = values['public-port'] !== undefined
+    ? parsePublicPort(values['public-port'], '--public-port')
+    : (process.env.MIYOO_PUBLIC_PORT?.trim()
+      ? parsePublicPort(process.env.MIYOO_PUBLIC_PORT.trim(), 'MIYOO_PUBLIC_PORT')
+      : undefined);
   const idleMs = values['idle-ms'] === undefined ? (Number(process.env.MIYOO_IDLE_MS) || 0) : Number(values['idle-ms']);
   const app = await start({
     project: values.project,
     profile: values.profile,
     port,
+    ...(publicPort !== undefined ? { publicPort } : {}),
     lock: values.lock || (port > 0 && process.env.MIYOO_SERVER_MODE?.trim().toLowerCase() !== 'public-review'),
     idleMs,
   });

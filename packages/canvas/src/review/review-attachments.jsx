@@ -3,6 +3,7 @@ import { Glyph } from '../ui/icons';
 import { PanelHeader, PanelShell } from '../ui';
 import { Button, Dialog, IconButton } from '../ui/controls';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
@@ -36,7 +37,7 @@ function readImage(file) {
 }
 
 export async function prepareAttachment(file, { maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES } = {}) {
-  const id = crypto.randomUUID();
+  const id = safeRandomUUID();
   const mime = file.type;
   const name = file.name.replace(/[\p{Cc}]/gu, '').trim().slice(0, 120);
   if (mime === videoType) {

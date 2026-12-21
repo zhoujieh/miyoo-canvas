@@ -59,6 +59,22 @@ function normalizeBindHost(raw) {
 }
 
 /**
+ * 严格解析对外端口参数（1–65535 十进制整数）。
+ */
+export function parsePublicPort(raw, sourceLabel = 'publicPort') {
+  if (raw === undefined || raw === null) return undefined;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`${sourceLabel} 无效（须为 1–65535 整数）: ${raw}`);
+  }
+  const parsed = Number(text);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(`${sourceLabel} 无效（须为 1–65535 整数）: ${raw}`);
+  }
+  return parsed;
+}
+
+/**
  * 解析服务端网络、协议、基域与运行模式参数，消除硬编码 http:// 与 :boundPort。
  */
 export function resolveServerNetworkConfig(options = {}, env = process.env) {
@@ -74,14 +90,11 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
   const bindHost = normalizeBindHost(
     options.bindHost !== undefined ? options.bindHost : (env.MIYOO_BIND_HOST?.trim() || '127.0.0.1'),
   );
-  let publicPort;
-  if (options.publicPort !== undefined && options.publicPort !== null) {
-    const parsed = Number(options.publicPort);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-      throw new Error(`publicPort 无效: ${options.publicPort}`);
-    }
-    publicPort = parsed;
-  }
+  const hasOptionPort = options.publicPort !== undefined && options.publicPort !== null;
+  const envPublicPort = env.MIYOO_PUBLIC_PORT?.trim();
+  const publicPort = hasOptionPort
+    ? parsePublicPort(options.publicPort, 'publicPort')
+    : (envPublicPort ? parsePublicPort(envPublicPort, 'MIYOO_PUBLIC_PORT') : undefined);
   const isPublicReview = serverMode === 'public-review';
   const useFlatSubdomains = isPublicReview || baseDomain !== CANVAS_HOSTNAME || publicProtocol === 'https';
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import {
   VOICE_MAX_BYTES,
@@ -155,7 +156,7 @@ export function useVoiceComment({
       }
 
       // 提炼成功后依次上传原声并原子落盘为正式评论
-      const audioId = crypto.randomUUID();
+      const audioId = safeRandomUUID();
       const uploadRes = await fetch(projectUrl('/api/annotations/media?id=' + encodeURIComponent(audioId)), {
         method: 'POST',
         headers: withPageTokenHeaders({ 'Content-Type': baseMime }),

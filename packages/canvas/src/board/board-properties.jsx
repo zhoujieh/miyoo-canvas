@@ -72,7 +72,7 @@ const fieldText = (item, key) => (key === 'radius'
   : asText(item?.[key]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
+export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanvas = true, isPublicReview = false } = {}) {
   const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
@@ -85,9 +85,12 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   elementsRef.current = data?.canvas?.elements ?? [];
   const prevHistoryRef = useRef(history);
   const sweptRef = useRef(false);
+  const canCleanupAssets = canEditCanvas && !isPublicReview;
+  const canCleanupAssetsRef = useRef(canCleanupAssets);
+  canCleanupAssetsRef.current = canCleanupAssets;
 
   const requestAssetCleanup = (targetSrcs, protectedSrcs, { keepalive = false } = {}) => {
-    if (typeof fetch !== 'function') return;
+    if (!canCleanupAssetsRef.current || typeof fetch !== 'function') return;
     fetch(projectUrl('/api/assets/cleanup'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -107,10 +110,10 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }, [history]);
 
   useEffect(() => {
-    if (sweptRef.current || !data?.canvas) return;
+    if (sweptRef.current || !data?.canvas || !canCleanupAssets) return;
     sweptRef.current = true;
     requestAssetCleanup(null, [...collectHistoryProtectedAssetSrcs(historyRef.current)]);
-  }, [data?.canvas]);
+  }, [data?.canvas, canCleanupAssets]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

@@ -65,6 +65,7 @@ function sessionStorageSafe() {
 
 function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const capabilities = useMemo(() => createCapabilityGate(data.runtime), [data.runtime]);
+  const isPublicReview = capabilities.serverMode === 'public-review';
   const [reviewerEntryOpen, setReviewerEntryOpen] = useState(() => shouldShowReviewerEntry({
     serverMode: capabilities.serverMode,
     canWriteAnnotation: capabilities.canWriteAnnotation,
@@ -92,7 +93,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
-  const bridges = useBoardBridges();
+  const bridges = useBoardBridges({ isPublicReview });
   // 首层页面请求返回但无可退历史：原地不动，仅用状态栏轻提示。
   useEffect(() => bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE)), [bridges, showTransientStatus]);
   const sceneNav = useSceneNavigation({ data, storage: storage(), connectResume, tabs });
@@ -229,7 +230,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
   }, [handleRestoreProperty, chooseScene, current.id, entries]);
-  const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreWithScene });
+  const history = usePropertyHistory(data, patchDocument, {
+    onRestore: handleRestoreWithScene,
+    canEditCanvas: capabilities.canEditCanvas,
+    isPublicReview,
+  });
   const boardMoves = useBoardMoves(data, model, patchDocument);
 
   const styles = useStyleDrafts({

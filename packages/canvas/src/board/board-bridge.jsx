@@ -5,13 +5,8 @@ import { createSnapshotCache } from './snapshot-cache.mjs';
 import { createExternalImageCache } from './snapshot-capture.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
-import {
-  BRIDGE_CHANNEL,
-  BRIDGE_COMMANDS,
-  BRIDGE_HOST_TYPES,
-  BRIDGE_INSPECTION_EVENTS,
-  BRIDGE_PAGE_TYPES,
-} from '@miyoo/schema/bridge-messages';
+import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 import {
   clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
   popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,
@@ -56,7 +51,9 @@ function toStackSnapshot(stack) {
   };
 }
 
-export function useBoardBridges() {
+export function useBoardBridges({ isPublicReview = false } = {}) {
+  const isPublicReviewRef = useRef(isPublicReview);
+  isPublicReviewRef.current = isPublicReview;
   const [bridges] = useState(() => {
     const frames = new Map();
     const layerFrames = new Map();
@@ -234,7 +231,7 @@ export function useBoardBridges() {
         snapshots.deleteByPrefix(id + '\0');
         snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
         changed();
-        if (typeof fetch === 'function') {
+        if (!isPublicReviewRef.current && typeof fetch === 'function') {
           void fetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }).catch(() => {});
         }
       },
@@ -253,24 +250,28 @@ export function useBoardBridges() {
   return bridges;
 }
 
+function useExternal(subscribe, getSnapshot) {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function useAppStackState(bridges, id) {
-  return useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
+  return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
 }
 
 import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 
 export function useBridgeUpdates(bridges) {
-  useSyncExternalStore(bridges.subscribe, bridges.version);
+  useExternal(bridges.subscribe, bridges.version);
 }
 
 export function useBridgeDocument(bridges, id) {
-  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.documentKey);
+  return useExternal(bridges.subscribe, () => bridges.get(id)?.documentKey);
 }
 
 const defaultShellSnapshot = Object.freeze({ statusAppearance: null, native: Object.freeze([]) });
 
 export function useBridgeShell(bridges, id) {
-  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
+  return useExternal(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
 /**
@@ -326,7 +327,7 @@ function validState(state, sandboxed) {
 }
 
 function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
-  const frameId = crypto.randomUUID();
+  const frameId = safeRandomUUID();
   const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
   const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
   let contentRevision = 0;
@@ -390,7 +391,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function sendRequest(cmd, payload, timeoutMs = cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 16000 : 1500) {
-    const id = crypto.randomUUID();
+    const id = safeRandomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -468,7 +469,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         probingBinding = undefined;
         invalidate(false);
       }
-      binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
+      binding = { token: safeRandomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
       // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
       if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
       send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });

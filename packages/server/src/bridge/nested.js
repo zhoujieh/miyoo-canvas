@@ -4,6 +4,7 @@ import {
   BRIDGE_HOST_TYPES,
   BRIDGE_PAGE_TYPES,
 } from '@miyoo/schema/bridge-messages';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 export function installNestedModule(ctx) {
   const { bridgeURL, sandboxed } = ctx;
@@ -22,7 +23,7 @@ export function installNestedModule(ctx) {
     };
   }
 
-  function nestedPost(record, cmd, payload = {}, id = crypto.randomUUID()) {
+  function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
     record.frame.contentWindow.postMessage({
       channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.REQUEST, frameId: record.frameId, token: record.token, id, cmd, payload,
@@ -31,7 +32,7 @@ export function installNestedModule(ctx) {
 
   function nestedRequest(record, cmd, payload) {
     if (!record.connected) throw new Error('组件页面尚未就绪');
-    const id = crypto.randomUUID();
+    const id = safeRandomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         record.pending.delete(id);
@@ -119,7 +120,7 @@ export function installNestedModule(ctx) {
     }
     for (const frame of document.querySelectorAll('iframe')) {
       if (nestedFrames.has(frame)) continue;
-      const record = { frame, frameId: crypto.randomUUID(), pending: new Map(), points: {} };
+      const record = { frame, frameId: safeRandomUUID(), pending: new Map(), points: {} };
       const connect = () => {
         const doc = nestedDocument(record);
         if (!doc) return;
@@ -160,7 +161,7 @@ export function installNestedModule(ctx) {
 
   function bindNested(record) {
     if (record.connected) return;
-    record.token = crypto.randomUUID();
+    record.token = safeRandomUUID();
     record.connected = true;
     record.frame.contentWindow.postMessage({
       channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.INIT, frameId: record.frameId, token: record.token,

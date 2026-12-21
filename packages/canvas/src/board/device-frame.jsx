@@ -147,12 +147,12 @@ function useLiveLoadStatus(active, attempt, onDeadline = null) {
 
 const noopSubscribe = () => () => {};
 
-function PausedBoard({ board, onRefresh }) {
+function PausedBoard({ board, onRefresh, isPublicReview = false }) {
   return <section className="pending-board" data-content-state="paused">
     <Text weight="semibold">{board.title}</Text>
     {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
-    <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
-      onClick={onRefresh}>加载快照</Button>
+    {!isPublicReview && <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
+      onClick={onRefresh}>加载快照</Button>}
   </section>;
 }
 
@@ -167,7 +167,7 @@ function LayerCover({ ready, snapshot, failure, fallback, paused, board, source,
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
-    {!ready && !snapshot && !failure && !fallback && paused && <PausedBoard board={board} onRefresh={retry} />}
+    {!ready && !snapshot && !failure && !fallback && paused && <PausedBoard board={board} onRefresh={retry} isPublicReview={isPublicReview} />}
     {/* 挂载即显示占位，页面就绪后再淡出，避免加载时出现两次过渡。 */}
     <Presence initial={false} show={!ready && !snapshot && !failure && !fallback && !paused && showCover}
       className="ui-board-content-cover" motion="content">
@@ -286,7 +286,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
-  const [snapshotStatus, setSnapshotStatus] = useState('loading');
+  const [snapshotStatus, setSnapshotStatus] = useState(isPublicReview ? 'empty' : 'loading');
   const [refreshing, setRefreshing] = useState(false);
   const [posterBroken, setPosterBroken] = useState(false);
   const refresh = useRef(false);
@@ -326,7 +326,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   }
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
-  const canCaptureLive = display === 'live' || flushing;
+  const canCaptureLive = !isPublicReview && (display === 'live' || flushing);
   const handleBoardDeadline = useCallback(() => {
     bridges?.get?.(board.id)?.markFailed?.();
   }, [bridges, board.id]);
@@ -343,26 +343,16 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     device: board.device,
     hideDeviceNotch,
   });
-  const snapshotRevision = useSyncExternalStore(
-    bridges?.subscribe ?? noopSubscribe,
-    () => bridges?.snapshotRevision?.(board.id) ?? 0,
-  );
-  const frameReady = useSyncExternalStore(
-    bridges?.subscribe ?? noopSubscribe,
-    () => Boolean(bridges?.get?.(board.id)?.ready),
-  );
-  const frameCanCapture = useSyncExternalStore(
-    bridges?.subscribe ?? noopSubscribe,
-    () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false,
-  );
-  const frameDocKey = useSyncExternalStore(
-    bridges?.subscribe ?? noopSubscribe,
-    () => bridges?.get?.(board.id)?.documentKey ?? '',
-  );
-  const frameRoute = useSyncExternalStore(
-    bridges?.subscribe ?? noopSubscribe,
-    () => bridges?.get?.(board.id)?.state?.route ?? '',
-  );
+  const getSnapshotRevision = () => bridges?.snapshotRevision?.(board.id) ?? 0;
+  const snapshotRevision = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getSnapshotRevision, getSnapshotRevision);
+  const getFrameReady = () => Boolean(bridges?.get?.(board.id)?.ready);
+  const frameReady = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameReady, getFrameReady);
+  const getFrameCanCapture = () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false;
+  const frameCanCapture = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameCanCapture, getFrameCanCapture);
+  const getFrameDocKey = () => bridges?.get?.(board.id)?.documentKey ?? '';
+  const frameDocKey = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameDocKey, getFrameDocKey);
+  const getFrameRoute = () => bridges?.get?.(board.id)?.state?.route ?? '';
+  const frameRoute = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameRoute, getFrameRoute);
   const basePageRef = useRef(basePage);
   basePageRef.current = basePage;
   const activeCaptureKeyRef = useRef('');
@@ -379,7 +369,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     image.current = remembered;
     setSnapshot(remembered);
     setRefreshing(false);
-    setSnapshotStatus(remembered ? 'ready' : bridges?.hasLoadedLive?.(snapshotKey) ? 'empty' : 'loading');
+    setSnapshotStatus(remembered ? 'ready' : (isPublicReview || bridges?.hasLoadedLive?.(snapshotKey)) ? 'empty' : 'loading');
     return () => {
       activeCaptureKeyRef.current = '';
       image.current = null;
@@ -490,6 +480,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   useEffect(() => {
     const prefetch = display === 'prefetch';
     if (effectiveLive || !basePage) return;
+    if (isPublicReview) {
+      setSnapshotStatus(image.current ? 'ready' : 'empty');
+      return;
+    }
     if (display === 'deferred') {
       if (image.current) setSnapshotStatus('ready');
       else if (bridges?.hasLoadedLive?.(snapshotKey) && !refresh.current && !pendingRefreshRef.current) setSnapshotStatus('empty');
@@ -549,7 +543,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [display, effectiveLive, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
+  }, [display, effectiveLive, isPublicReview, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
@@ -564,6 +558,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const fallback = basePage && !effectiveLive && (effectiveSnapshotStatus === 'failed' || effectiveSnapshotStatus === 'empty') && poster;
   const paused = !effectiveLive && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
   const retrySnapshot = () => {
+    if (isPublicReview) return;
     bridges?.clearLoadedLive?.(snapshotKey);
     refresh.current = true;
     setRefreshing(true);

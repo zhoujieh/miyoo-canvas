@@ -26,6 +26,7 @@
 | `MIYOO_SERVER_MODE` | `public-review` | 开启公网评审模式；未设置时保持本机 `local` 模式（`47631`/`47632`） |
 | `MIYOO_BASE_DOMAIN` | `canvas.example.com` | 公网根域名，用于生成画板单层子域与 CORS/Origin 校验 |
 | `MIYOO_PUBLIC_PROTOCOL` | `https` | 对外暴露协议，建议生产环境固定 `https` |
+| `MIYOO_PUBLIC_PORT` | `8443` | 可选对外暴露端口（`1–65535` 整数），非默认端口部署时使用（CLI `--public-port` 优先） |
 | `MIYOO_BIND_HOST` | `127.0.0.1` | 服务监听地址，仅允许本机反代访问，避免裸露公网端口 |
 | `MIYOO_PORT` | `47631` | 服务端监听端口 |
 | `MIYOO_HOME` | `/srv/miyoo/home` | 服务端运行时目录（含 `review-media/` MP4 附件目录） |
