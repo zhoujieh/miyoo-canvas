@@ -19,6 +19,28 @@ export function buildServiceLoginSummary(service) {
   };
 }
 
+/**
+ * 为已鉴权的项目 HTML 壳构建 connect-src 白名单：
+ * 仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源，
+ * 去重且严禁通配符；无符合服务时返回 null（保持 default-src 'self'，不额外放宽）。
+ */
+export function buildAuthStateConnectSrc(routing) {
+  const services = routing?.summary?.services;
+  if (!Array.isArray(services) || !services.length) return null;
+  const origins = new Set();
+  for (const service of services) {
+    if (!isLoginEligibleService(service) || !service.hasLoggedInCookieCheck || !service.proxyOrigin) continue;
+    try {
+      const parsed = new URL(service.proxyOrigin);
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin.includes('*')) continue;
+      origins.add(parsed.origin);
+    } catch {
+      // 非法 proxyOrigin 不进入 CSP 白名单。
+    }
+  }
+  return origins.size ? `'self' ${[...origins].join(' ')}` : null;
+}
+
 function corsHeadersFor(request, runtime) {
   const origin = request.headers.origin;
   if (!origin || !runtime?.canvasOrigin) return null;
