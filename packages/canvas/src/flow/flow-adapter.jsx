@@ -189,14 +189,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
       </div>
       {(canGoBack || canInspectBoard) && <div className="board-title-actions">
-        {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
-          data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
         {canInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
           title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
+        {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+          data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
       </div>}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} flowLinks={flowLinks} />

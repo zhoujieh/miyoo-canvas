@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion/react
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { AgentBrandGlyph, AgentCursorPointer } from '../ui/icons';
 import {
+  expandAgentCursorTargets,
   resolveAgentCursorPosition,
   resolveElementWorldBox,
 } from './agent-presence';
@@ -205,8 +206,67 @@ function readReducedMotion() {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/**
+ * 对同一画板内距离过近（< minDistance）的多枚光标进行确定性环形避让分散，
+ * 避免同画板多任务或多会话光标完全叠死；孤立光标保持原始坐标不变。
+ */
+export function resolveCursorOverlapOffsets(
+  cursors = [],
+  { minDistance = 36, spreadRadius = 28 } = {},
+) {
+  const result = new Map();
+  if (!Array.isArray(cursors) || !cursors.length) return result;
+  const byBoard = new Map();
+  for (const cursor of cursors) {
+    if (!cursor?.key || !Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) continue;
+    const bucketKey = cursor.boardId || '';
+    const bucket = byBoard.get(bucketKey);
+    if (bucket) bucket.push(cursor);
+    else byBoard.set(bucketKey, [cursor]);
+  }
+  for (const bucket of byBoard.values()) {
+    const visited = new Set();
+    for (let i = 0; i < bucket.length; i += 1) {
+      if (visited.has(i)) continue;
+      const cluster = [i];
+      visited.add(i);
+      for (let c = 0; c < cluster.length; c += 1) {
+        const cur = bucket[cluster[c]];
+        for (let j = 0; j < bucket.length; j += 1) {
+          if (visited.has(j)) continue;
+          const other = bucket[j];
+          if (Math.hypot(other.x - cur.x, other.y - cur.y) < minDistance) {
+            visited.add(j);
+            cluster.push(j);
+          }
+        }
+      }
+      if (cluster.length === 1) {
+        const only = bucket[cluster[0]];
+        result.set(only.key, [only.x, only.y]);
+        continue;
+      }
+      const centerX = cluster.reduce((sum, idx) => sum + bucket[idx].x, 0) / cluster.length;
+      const centerY = cluster.reduce((sum, idx) => sum + bucket[idx].y, 0) / cluster.length;
+      const count = cluster.length;
+      const radius = Math.max(spreadRadius, (count * minDistance) / (2 * Math.PI));
+      const startAngle = -Math.PI / 2;
+      for (let k = 0; k < count; k += 1) {
+        const item = bucket[cluster[k]];
+        const angle = startAngle + (2 * Math.PI * k) / count;
+        result.set(item.key, [
+          centerX + Math.cos(angle) * radius,
+          centerY + Math.sin(angle) * radius,
+        ]);
+      }
+    }
+  }
+  return result;
+}
+
 const AgentCursor = memo(function AgentCursor({
   id,
+  targetKey: cursorTargetKey = null,
   name,
   brand,
   color,
@@ -438,6 +498,7 @@ const AgentCursor = memo(function AgentCursor({
       ref={element}
       className="agent-cursor"
       data-agent-cursor={id}
+      data-target-key={cursorTargetKey || undefined}
       data-action={action}
       data-agent-brand={brand || 'fallback'}
       data-wander-mode={wanderRegion?.mode || undefined}
@@ -512,7 +573,7 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
     return bridges.subscribe(() => setBridgeTick(v => v + 1));
   }, [bridges]);
 
-  const activeTargets = useMemo(() => (agents ?? []).filter(agent =>
+  const activeTargets = useMemo(() => expandAgentCursorTargets(agents).filter(agent =>
     agent?.agentId && agent.boardId && agent.selector && agent.action !== 'done' && agent.action !== 'idle' && boards.has(agent.boardId)),
     [agents, boards]);
 
@@ -534,14 +595,15 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
       inFlight = true;
       try {
         const entries = await Promise.all(activeTargets.map(async agent => {
+          const boxKey = agent.cursorKey ?? agent.agentId;
           const frame = bridges.get?.(agent.boardId);
           const board = boards.get(agent.boardId);
-          if (!frame?.ready || !board) return [agent.agentId, null];
+          if (!frame?.ready || !board) return [boxKey, null];
           const measured = await frame.request(BRIDGE_COMMANDS.MEASURE_ELEMENT, {
             selector: agent.selector,
             ...(agent.route ? { route: agent.route } : {}),
           }).catch(() => null);
-          if (!measured?.rect || !measured?.viewport) return [agent.agentId, null];
+          if (!measured?.rect || !measured?.viewport) return [boxKey, null];
           const plane = planeRef?.current ?? null;
           const contentNode = plane?.querySelector?.(`[data-board="${CSS.escape(agent.boardId)}"] .device-content`) ?? null;
           const box = resolveElementWorldBox({
@@ -552,8 +614,9 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
             contentNode,
             borderRadius: measured.borderRadius,
           });
-          return [agent.agentId, box ? {
+          return [boxKey, box ? {
             agentId: agent.agentId,
+            cursorKey: boxKey,
             color: agentDisplayColor(agent),
             boardId: agent.boardId,
             itemId: agent.itemId,
@@ -596,39 +659,56 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
 
 export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
   const boards = useMemo(() => new Map(scene.boards.map(board => [board.id, board])), [scene.boards]);
-  if (!agents.length) return null;
+  const expanded = useMemo(() => expandAgentCursorTargets(agents), [agents]);
+  if (!expanded.length) return null;
+  const resolvedItems = [];
+  for (const agent of expanded) {
+    const cursorKey = agent.cursorKey ?? agent.agentId;
+    const board = boards.get(agent.boardId);
+    const boxEntry = elementBoxes?.[cursorKey] ?? elementBoxes?.[agent.agentId] ?? null;
+    const activeBox = boxEntry?.active ? boxEntry.box : null;
+    const point = resolveAgentCursorPosition({
+      agent,
+      scene,
+      board,
+      elementBox: boxEntry?.box ?? null,
+    });
+    if (!point) continue;
+    const wanderRegion = resolveAgentWanderRegion({
+      agent,
+      board,
+      elementBox: activeBox,
+    });
+    resolvedItems.push({ agent, cursorKey, board, point, wanderRegion });
+  }
+  if (!resolvedItems.length) return null;
+  const spreadPoints = resolveCursorOverlapOffsets(
+    resolvedItems.map(item => ({
+      key: item.cursorKey,
+      boardId: item.agent.boardId || '',
+      x: item.point[0],
+      y: item.point[1],
+    })),
+  );
   return (
     <div className="agent-cursors-layer" aria-hidden="true">
       <AnimatePresence initial={false}>
-        {agents.map(agent => {
-          const board = boards.get(agent.boardId);
-          const boxEntry = elementBoxes?.[agent.agentId] ?? null;
-          const activeBox = boxEntry?.active ? boxEntry.box : null;
-          const point = resolveAgentCursorPosition({
-            agent,
-            scene,
-            board,
-            elementBox: boxEntry?.box ?? null,
-          });
-          if (!point) return null;
-          const wanderRegion = resolveAgentWanderRegion({
-            agent,
-            board,
-            elementBox: activeBox,
-          });
+        {resolvedItems.map(({ agent, cursorKey, point, wanderRegion }) => {
+          const finalPoint = spreadPoints.get(cursorKey) ?? point;
           const brand = agent.brand ?? resolveAgentBrand(agent).brand;
           const displayName = agent.displayName || agent.brandLabel || agent.name;
           return (
             <AgentCursor
-              key={agent.agentId}
+              key={cursorKey}
               id={agent.agentId}
+              targetKey={agent.targetKey}
               name={displayName}
               brand={brand}
               color={agentDisplayColor(agent)}
               action={agent.action}
               label={agent.label}
-              x={point[0]}
-              y={point[1]}
+              x={finalPoint[0]}
+              y={finalPoint[1]}
               wanderRegion={wanderRegion}
             />
           );

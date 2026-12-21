@@ -5,23 +5,14 @@ import { createSnapshotCache } from './snapshot-cache.mjs';
 import { createExternalImageCache } from './snapshot-capture.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 import {
-  BRIDGE_CHANNEL,
-  BRIDGE_COMMANDS,
-  BRIDGE_HOST_TYPES,
-  BRIDGE_INSPECTION_EVENTS,
-  BRIDGE_PAGE_TYPES,
-} from '@miyoo/schema/bridge-messages';
-import {
-  clearExitingLayer,
-  createStackState,
-  markStackUnloaded,
-  MAX_STACK_DEPTH,
-  popStackLayer,
-  pushStackLayer,
-  switchStackTab,
-  syncStackConfig,
+  clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
+  popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,
 } from './app-stack.mjs';
+import { createContainerHandshakeGuard, createIframeReloader, shouldExpectAppContainer } from './container-handshake.mjs';
+import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -61,7 +52,9 @@ function toStackSnapshot(stack) {
   };
 }
 
-export function useBoardBridges() {
+export function useBoardBridges({ isPublicReview = false } = {}) {
+  const isPublicReviewRef = useRef(isPublicReview);
+  isPublicReviewRef.current = isPublicReview;
   const [bridges] = useState(() => {
     const frames = new Map();
     const layerFrames = new Map();
@@ -239,7 +232,7 @@ export function useBoardBridges() {
         snapshots.deleteByPrefix(id + '\0');
         snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
         changed();
-        if (typeof fetch === 'function') {
+        if (!isPublicReviewRef.current && typeof fetch === 'function') {
           void fetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }).catch(() => {});
         }
       },
@@ -258,24 +251,28 @@ export function useBoardBridges() {
   return bridges;
 }
 
+function useExternal(subscribe, getSnapshot) {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function useAppStackState(bridges, id) {
-  return useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
+  return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
 }
 
 import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 
 export function useBridgeUpdates(bridges) {
-  useSyncExternalStore(bridges.subscribe, bridges.version);
+  useExternal(bridges.subscribe, bridges.version);
 }
 
 export function useBridgeDocument(bridges, id) {
-  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.documentKey);
+  return useExternal(bridges.subscribe, () => bridges.get(id)?.documentKey);
 }
 
 const defaultShellSnapshot = Object.freeze({ statusAppearance: null, native: Object.freeze([]) });
 
 export function useBridgeShell(bridges, id) {
-  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
+  return useExternal(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
 /**
@@ -330,15 +327,16 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback) {
-  const frameId = crypto.randomUUID();
-  const pending = new Map();
-  const inspectionListeners = new Set();
-  const contentListeners = new Set();
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
+  const frameId = safeRandomUUID();
+  const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
+  const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
+  const reloader = createIframeReloader(iframe, source.url);
   let contentRevision = 0;
   let binding;
   let probingBinding;
   let loaded = false;
+  let failed = false;
   let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
@@ -395,7 +393,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function sendRequest(cmd, payload, timeoutMs = cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 16000 : 1500) {
-    const id = crypto.randomUUID();
+    const id = safeRandomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -407,6 +405,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function onLoad() {
+    if (reloader.consumeBlankLoad()) return;
     // 非 HTML 错误页没有代理加载器，不会再有可验证的状态消息。
     if (resume && !hasLoader) { fallback(); return; }
     loaded = true;
@@ -423,7 +422,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       return;
     }
     invalidate(false);
-    if (!source.bridgeOrigin) onStatus('ready');
+    if (!source.bridgeOrigin) { onStatus('ready'); changed(); }
+    else if (!hasLoader) changed();
   }
 
   function receive(event) {
@@ -462,11 +462,17 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
+      const verdict = handshakeGuard.onHello(typeof data.containerBound === 'boolean' ? data.containerBound : null, { sandboxed });
+      if (verdict.ignored) return;
+      if (verdict.degraded) {
+        iframe.dataset.miyooContainerDegraded = 'true';
+        if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
+      } else delete iframe.dataset.miyooContainerDegraded;
       if (binding && binding === probingBinding) {
         probingBinding = undefined;
         invalidate(false);
       }
-      binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
+      binding = { token: safeRandomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
       // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
       if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
       send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
@@ -494,11 +500,14 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     } else if (data.type === BRIDGE_PAGE_TYPES.STATE && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
         if (resume) { fallback(); return; }
+        failed = true;
         iframe.dataset.miyooBridge = 'failed';
         onStatus('failed', sanitizeLoadError(data.state.loadError));
+        changed();
         return;
       }
       if (resume && data.state.url !== resume.href) resume = null;
+      failed = false;
       state = data.state;
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -561,17 +570,24 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         ['dom', 'image', 'route', 'storage', 'font', 'load', 'auth'].includes(data.reason)) {
       contentRevision = data.revision;
       for (const listener of contentListeners) listener(data.reason, data.revision);
+    } else if (data.type === BRIDGE_PAGE_TYPES.AUTH_REQUIRED && data.status === 401) {
+      options?.onAuthRequired?.();
     }
   }
-  const onError = () => onStatus('failed');
+  const onError = () => { failed = true; onStatus('failed'); changed(); };
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
   if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
-  return {
+  const api = {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
+    get settled() { return Boolean(state) || failed || (loaded && (!source.bridgeOrigin || !hasLoader)); },
+    markFailed() { if (failed) return; failed = true; handshakeGuard.cancelRetry(); changed(); },
+    get containerBound() { return handshakeGuard.containerBound; },
+    get containerDegraded() { return handshakeGuard.degraded; },
+    get canCaptureSnapshot() { return handshakeGuard.canCaptureSnapshot; },
     get resumedRoute() { return state && resume?.route; },
     returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
@@ -620,19 +636,10 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       appliedSafeAreaSig = sig;
       send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...normalized });
     },
-    reload() {
-      loaded = false;
-      loadingNonce = undefined;
-      invalidate();
-      iframe.src = source.url;
-    },
-    close() {
-      iframe.removeEventListener('load', onLoad);
-      iframe.removeEventListener('error', onError);
-      window.removeEventListener('message', receive);
-      reset();
-    },
+    reload() { handshakeGuard.cancelRetry(); loaded = false; failed = false; hasLoader = false; loadingNonce = undefined; invalidate(); reloader.reload(); },
+    close() { handshakeGuard.cancelRetry(); reloader.cancel(); iframe.removeEventListener('load', onLoad); iframe.removeEventListener('error', onError); window.removeEventListener('message', receive); reset(); },
   };
+  return api;
 }
 
 export function LiveFrame({
@@ -650,6 +657,7 @@ export function LiveFrame({
   // 只在真实挂载时选一次地址。收到 pushState 不应改写存活 iframe 的 src。
   const [resume, setResume] = useState(() => resumePage(pages?.get(layerId), entry));
   const frameUrl = resume?.href ?? entry;
+  const expectAppContainer = shouldExpectAppContainer(board, source);
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
@@ -670,6 +678,7 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
+      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id) },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
@@ -680,7 +689,7 @@ export function LiveFrame({
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, expectAppContainer, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;

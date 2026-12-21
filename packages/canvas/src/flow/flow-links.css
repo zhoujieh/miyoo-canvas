@@ -134,13 +134,13 @@
   padding: 0;
   margin: 0;
   line-height: 0;
-  border: 1px solid var(--colors-border-strong);
+  border: 0;
   border-radius: 999px;
-  background: var(--glass-surface-opaque, var(--colors-surface));
+  background: color-mix(in srgb, var(--colors-text) 16%, var(--colors-surface));
   color: var(--colors-text-secondary);
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: 0 1px 3px var(--glass-shadow-popup);
+  box-shadow: none;
 }
 .flow-link-delete [data-glyph],
 .flow-link-delete .astryx-icon {
@@ -164,8 +164,7 @@
   stroke-width: 1.75;
 }
 .flow-link-delete:hover {
-  border-color: color-mix(in srgb, var(--colors-danger) 42%, transparent);
-  background: color-mix(in srgb, var(--colors-danger) 18%, var(--glass-surface));
+  background: color-mix(in srgb, var(--colors-danger) 18%, var(--colors-surface));
   color: var(--colors-danger);
   box-shadow: none;
 }

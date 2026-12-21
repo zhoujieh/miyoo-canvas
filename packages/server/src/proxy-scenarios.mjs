@@ -184,6 +184,7 @@ export function buildScenarioProxyContext({
   return {
     effectiveIdentityId,
     isScenarioOnly,
+    publicSession: isPublicReview ? (publicSession ?? null) : null,
     phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
     recordSetCookies: effectiveIdentityId && identityStore && hasVisitorScope

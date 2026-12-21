@@ -428,7 +428,9 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
   assert.deepEqual(groups, ['Agent 与修改单', '模式', '元素', '视图']);
   assert.match(markup, /data-testid="agent-toolbar-trigger"[\s\S]*data-testid="change-sheet-trigger"/, 'Agent 入口位于修改单入口正上方且归属同一首分组');
   assert.match(markup, /data-testid="change-sheet-trigger"[^>]*data-layout="toolbar"/);
-  assert.match(markup, /<span class="change-sheet-trigger-count">3<\/span>/);
+  const sheetButtonMarkup = markup.match(/<button[^>]*data-testid="change-sheet-trigger"[\s\S]*?<\/button>/)?.[0] ?? '';
+  assert.match(sheetButtonMarkup, /data-glyph="ListTodo"[^>]*data-glyph-size="20"/, '右侧工具栏修改单图标应为 ListTodo 且统一为 20×20');
+  assert.doesNotMatch(sheetButtonMarkup, /change-sheet-trigger-count/, '右侧工具栏修改单入口不应渲染数字角标');
   assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetToolbarButton, { count: 0 })), '', '无待发/回退条目时独立修改单入口完全隐藏');
   const disconnectedToolbar = renderToStaticMarkup(React.createElement(AgentToolbarEntry, {
     connected: false,

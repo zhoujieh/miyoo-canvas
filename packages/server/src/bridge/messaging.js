@@ -42,7 +42,11 @@ export function installMessagingModule(ctx) {
   }
 
   function announce() {
-    setTimeout(() => send({ type: BRIDGE_PAGE_TYPES.HELLO, sandboxed }), 0);
+    setTimeout(() => send({
+      type: BRIDGE_PAGE_TYPES.HELLO,
+      sandboxed,
+      containerBound: Boolean(ctx.containerBound),
+    }), 0);
   }
 
   function updatePage() {
@@ -179,6 +183,7 @@ export function installMessagingModule(ctx) {
       if (typeof CustomEvent === 'function') window.dispatchEvent?.(new CustomEvent('miyoo:theme', { detail: { theme } }));
       ctx.scheduleStatusSample();
     },
+    [BRIDGE_COMMANDS.CHECK_AUTH_STATE]: () => ctx.checkAuthState?.() ?? { hasLoginCookie: null, route: cleanURL() },
   };
 
   window.addEventListener('pageshow', event => {
@@ -292,6 +297,7 @@ export function installMessagingModule(ctx) {
         ctx.publishNavigationState();
         ctx.flushNativeCalls();
         ctx.scheduleStatusSample();
+        ctx.notifyPendingAuthRequired?.();
       };
       if (hasInitialSafeArea && !ctx.isPc && typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => requestAnimationFrame(emitInitialState));

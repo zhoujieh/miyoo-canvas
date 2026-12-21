@@ -82,13 +82,23 @@
 .canvas-inline-surface[data-placement="top"] > [data-motion-surface] { position: absolute; bottom: 0; }
 .canvas-pin-bridge { position: absolute; }
 
-.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar {
+.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-block-size: 44px;
+  padding: var(--spacing-sm);
+}
+.annotation-edit-form {
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
   gap: var(--spacing-xs);
-  min-block-size: 44px;
-  padding: var(--spacing-sm);
+  min-block-size: 36px;
+  padding: var(--spacing-xs);
+  width: 100%;
+  background: var(--fill-hover);
 }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) > :is(.review-author-trigger, .review-avatar) {
   flex: 0 0 28px;
@@ -101,8 +111,14 @@
 }
 :is(.canvas-inline-stage, .change-sheet-popover) .canvas-comment-input textarea {
   padding: var(--spacing-xs);
+  font-size: calc(14px * var(--ui-font-scale, 1));
   line-height: 20px;
   min-height: 28px;
+}
+:is(.canvas-inline-stage, .change-sheet-popover) .annotation-edit-form .canvas-comment-input textarea {
+  padding: var(--spacing-xxs) var(--spacing-xs);
+  line-height: 20px;
+  min-height: 24px;
 }
 :is(.canvas-inline-surface, .change-sheet-popover) .canvas-comment-input .astryx-text-area {
   padding: 0;
@@ -114,11 +130,42 @@
   min-inline-size: 0;
 }
 
+.canvas-inline-composer-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
 .canvas-inline-composer-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
+}
+
+.comment-composer-bar[data-multiline="true"] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-xs);
+}
+
+.comment-composer-bar[data-multiline="true"] > .canvas-inline-composer-field {
+  inline-size: 100%;
+  flex: none;
+}
+
+.comment-composer-bar[data-multiline="true"] > .canvas-inline-composer-footer {
+  display: flex;
+  justify-content: flex-end;
+  inline-size: 100%;
+}
+
+:is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-voice-recording="true"] {
+  align-items: center;
+  min-block-size: 44px;
+  padding-block: var(--spacing-sm);
+  padding-inline: var(--spacing-sm);
 }
 
 .canvas-inline-card {
@@ -146,11 +193,17 @@
 }
 
 .canvas-inline-card-body {
+  box-sizing: border-box;
   padding-inline-start: calc(28px + var(--spacing-sm));
   user-select: text;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
+}
+
+.canvas-inline-card-body:has(form) {
+  padding-block: var(--spacing-xxs);
+  padding-inline-end: var(--spacing-xxs);
 }
 
 .canvas-inline-reply-list {
@@ -234,11 +287,10 @@
 .canvas-inline-card-meta { flex-wrap: wrap; }
 .canvas-inline-surface .canvas-inline-reply-bar { flex: none; }
 
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) :is(.review-avatar, .review-author-trigger) {
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-multiline="true"] :is(.review-avatar, .review-author-trigger) {
   align-self: flex-start;
 }
 .canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible) { outline: none; }
-.canvas-inline-composer > :first-child { align-self: flex-start; }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar):focus-within {
   outline: 1px solid var(--edge-weak);
   outline-offset: -1px;

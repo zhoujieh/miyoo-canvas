@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import vm from 'node:vm';
 import { createFrameContexts } from '../src/frame-context.mjs';
+import { startFrameLoader } from '../src/frame-loader.mjs';
 
 const canvas = 'http://canvas.example';
 const origin = 'http://proxy.example';
@@ -107,4 +109,121 @@ test('[业务] 子页放行早于预加载，或请求已取消时，不留下�
   assert.equal(bind(frames, cancelled.nonce, 'parent'), 404);
   assert.ok(frames.issue(origin));
   frames.close();
+});
+
+test('[业务] frame-context：take() 放宽默认超时并记录 toolsOnly 超时退化计数（#182）', async () => {
+  // 默认超时放宽至 3500ms：在 1600ms 内仍可成功绑定（原 1500ms 会超时退化）。
+  const defaultFrames = createFrameContexts();
+  assert.equal(defaultFrames.stats().timeoutDegradations, 0);
+  const { nonce: slowNonce } = defaultFrames.issue(origin);
+  const slowTaking = defaultFrames.take(slowNonce, origin, new EventEmitter());
+  await delay(30);
+  assert.equal(bind(defaultFrames, slowNonce, 'slow-board'), 204);
+  assert.equal(await slowTaking, 'slow-board');
+  assert.equal(defaultFrames.stats().timeoutDegradations, 0);
+  defaultFrames.close();
+
+  // 真实超时递增 timeoutDegradations；response 提前 close 不计入超时退化。
+  const shortFrames = createFrameContexts({ timeout: 25, lifetime: 200 });
+  const { nonce: t1 } = shortFrames.issue(origin);
+  const pending1 = shortFrames.take(t1, origin, new EventEmitter());
+  await delay(50);
+  assert.equal(await pending1, null);
+  assert.equal(shortFrames.stats().timeoutDegradations, 1);
+  assert.equal(typeof shortFrames.stats().lastTimeoutAt, 'number');
+
+  const { nonce: t2 } = shortFrames.issue(origin);
+  const res2 = new EventEmitter();
+  const pending2 = shortFrames.take(t2, origin, res2);
+  res2.emit('close');
+  assert.equal(await pending2, null);
+  assert.equal(shortFrames.stats().timeoutDegradations, 1);
+  shortFrames.close();
+});
+
+test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接管/DOMContentLoaded/pagehide 停表（#182）', () => {
+  function runLoader() {
+    const attrs = new Set();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const posted = [];
+    const timers = new Map();
+    let nextId = 1;
+    const script = {
+      dataset: { miyooCanvasOrigin: canvas, miyooFrame: '11111111-2222-3333-4444-555555555555' },
+    };
+    const doc = {
+      currentScript: script,
+      documentElement: {
+        setAttribute: name => attrs.add(name),
+        hasAttribute: name => attrs.has(name),
+        style: { setProperty() {} },
+      },
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+    };
+    const parentWin = { postMessage: (msg, target) => posted.push({ msg, target }) };
+    const sandbox = {
+      document: doc,
+      parent: parentWin,
+      top: parentWin,
+      location: { ancestorOrigins: [canvas] },
+      MutationObserver: class { observe() {} },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      setTimeout(fn, ms) {
+        const id = nextId++;
+        timers.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeout(id) {
+        timers.delete(id);
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.window.origin = origin;
+    vm.runInNewContext(`(${startFrameLoader.toString()})();`, sandbox);
+    return {
+      posted,
+      attrs,
+      timers,
+      tick() {
+        for (const [id, { fn }] of [...timers.entries()]) {
+          timers.delete(id);
+          fn();
+        }
+      },
+      emitDoc(type) { for (const fn of docListeners.get(type) ?? []) fn(); },
+      emitWin(type) { for (const fn of winListeners.get(type) ?? []) fn(); },
+    };
+  }
+
+  // 1) 桥脚本接管（data-miyoo-bridge）时停止重试。
+  const byBridge = runLoader();
+  assert.equal(byBridge.posted.length, 1);
+  assert.equal(byBridge.timers.size, 1);
+  assert.equal([...byBridge.timers.values()][0].ms, 150);
+  byBridge.tick();
+  assert.equal(byBridge.posted.length, 2);
+  assert.equal(byBridge.timers.size, 1);
+  byBridge.attrs.add('data-miyoo-bridge');
+  byBridge.tick();
+  assert.equal(byBridge.posted.length, 2);
+  assert.equal(byBridge.timers.size, 0);
+
+  // 2) DOMContentLoaded 停表并发送 content-ready。
+  const byDcl = runLoader();
+  byDcl.emitDoc('DOMContentLoaded');
+  assert.equal(byDcl.timers.size, 0);
+  assert.equal(byDcl.posted.at(-1).msg.type, 'content-ready');
+
+  // 3) pagehide 清理定时器避免泄漏。
+  const byPagehide = runLoader();
+  byPagehide.emitWin('pagehide');
+  assert.equal(byPagehide.timers.size, 0);
 });

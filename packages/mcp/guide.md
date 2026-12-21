@@ -11,13 +11,14 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 ## 2. 什么时候该用哪些工具
 
+- **共享进程与多项目路由（可选 `project` 参数）**：在共享 MCP 进程或多项目会话下，服务会按「单次调用 `project` 参数 > MCP 会话 `roots` > 启动参数 `--project` / `MIYOO_PROJECT` > 当前工作目录」动态路由到对应项目的画布服务，并在不同项目间严格隔离目标端口与本机 `profileDir`。若会话运行在家目录等宽泛目录或包含多个项目，请在操作项目的工具调用中传入目标项目目录的绝对路径 `project`（例如 `{ "project": "/path/to/your-project" }`）。
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
-- **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
+- **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；同一会话改多块画板或单画板多任务时会自动展开为多个光标并在 `targets[]` 中合并维护。如需精确定位或提前清除，仍可选用 `miyoo_set_presence`（兼容单目标，也支持 `targets[]` / `boardIds[]`）或 `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 - **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
 - **场景账号与代理层接口模拟**：
@@ -50,17 +51,20 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
-  - `services[].label`、`label`、`name` ≤ 80。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`linkId`、`from`、`to`、`id`、`targets[].boardId` ≤ 64。
+  - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
-  - `sceneId`、`batchId`、`payloadHash` ≤ 128。
+  - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
+  - `targets[].targetKey`、`targets[].route` ≤ 256。
   - `project` ≤ 260。
   - `description` ≤ 300。
   - `note` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`results[].id` ≤ 512。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
+  - `project` ≤ 1024。
   - `steps`、`notes` ≤ 2000。
+  - `targets[].itemId` ≤ 2048。
   - `cookies` ≤ 16384。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
@@ -76,6 +80,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `anchor` 深度 ≤ 2、属性数 ≤ 5、字节数 ≤ 2048。
   - `anchor.point` 深度 ≤ 2、属性数 ≤ 2、字节数 ≤ 128。
+  - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 2048、字节数 ≤ 65536。
+  - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->
@@ -124,7 +130,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
   - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
-  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Mail`, `MapPin`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
+  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `ListTodo`, `LockKeyhole`, `Mail`, `MapPin`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
 
 ## 6. 默认摆放规则与语义相对定位
 

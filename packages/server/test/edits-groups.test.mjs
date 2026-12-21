@@ -494,3 +494,32 @@ test('[持久化] moveSceneToCategory 与 P2 收口：跨分组原子移动及�
   assert.equal(canvas.groups.find(g => g.id === 'scene-b').kind, 'section');
   assert.equal(Object.hasOwn(canvas.groups.find(g => g.id === 'scene-b'), 'category'), false);
 });
+
+test('[持久化] updateGroup：接受 lucide 全量别名图标，非法图标返回通俗提示', async t => {
+  const srv = await setupServer(t, {
+    schema: 'miyoo/0',
+    groups: [{ id: 'scene-a', title: '相册', kind: 'flow' }],
+    pages: [],
+    scenes: [],
+    links: [],
+  });
+  let etag = (await srv.request('/api/canvas')).body.etags.canvas;
+  const patch = body => srv.request('/api/canvas', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${etag}"` },
+    body,
+  });
+
+  for (const icon of ['Album', 'AlertCircle']) {
+    const okRes = await patch({ op: 'updateGroup', id: 'scene-a', changes: { navIcon: icon } });
+    assert.equal(okRes.status, 200, `应接受图标 ${icon}`);
+    etag = okRes.body.etag;
+    assert.equal((await srv.readCanvas()).groups[0].navIcon, icon);
+  }
+
+  const badRes = await patch({ op: 'updateGroup', id: 'scene-a', changes: { navIcon: 'NotARealGlyph' } });
+  assert.equal(badRes.status, 422);
+  const message = badRes.body.diagnostics?.[0]?.message ?? '';
+  assert.equal(message, '不支持该场景图标，请重新选择或恢复默认');
+  assert.equal(message.includes('null'), false);
+});

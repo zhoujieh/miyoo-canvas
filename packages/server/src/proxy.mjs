@@ -13,6 +13,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { containerMatchesContext } from '@miyoo/schema/container';
 import { sendProxyFailure } from './proxy-error-page.mjs';
 import {
   applyIdentityToUpstreamHeaders,
@@ -28,6 +29,7 @@ import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import { serveStaticUpstream } from './static-upstream.mjs';
+import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -131,6 +133,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
+        ...buildServiceLoginSummary(service),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
         shareCookies: service.shareCookies,
@@ -138,6 +141,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
           ? {
             kind: service.container.kind === 'app' ? 'app' : 'browser',
             label: typeof service.container.label === 'string' ? service.container.label : undefined,
+            ...(service.container.match === 'explicit-app' ? { match: 'explicit-app' } : {}),
             fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
             clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
             version: typeof service.container.defaults?.version === 'string' ? service.container.defaults.version : undefined,
@@ -391,8 +395,7 @@ function viewportWithCover(html) {
 // 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
 function containerPayload(service, context, isPc) {
   const config = service?.container;
-  if (isPc || !config || typeof config !== 'object' || Array.isArray(config)) return null;
-  if (config.kind === 'app' && context?.host === 'browser') return null;
+  if (isPc || !containerMatchesContext(config, context)) return null;
   const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
   for (const key of ['clientType', 'version']) {
     if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];
@@ -642,6 +645,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
+  if (pathname === AUTH_STATE_PATH) return handleAuthStateRequest(request, response, service, runtime, boardContext);
   if (pathname === bridgePath || pathname === bindPath) {
     return serveScript(request, response, pathname, service, boardContext).catch(() => {
       if (!response.destroyed) response.writeHead(500).end();
@@ -845,7 +849,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy, identitySession = null, wsHooks = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
+  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || pathname === AUTH_STATE_PATH || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || !client || client.destroyed || client.readableEnded || !client.writable) return client?.destroy();
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
   let peer;

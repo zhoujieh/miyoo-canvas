@@ -7,9 +7,9 @@ import {
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
   BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
-  Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
-  LockKeyhole, Mail, MapPin, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
-  Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, Phone, PictureInPicture2, Pin, PinOff, Plus,
+  Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
+  LockKeyhole, Mail, MapPin, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
+  Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plus,
   RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
   SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, Zap,
 } from 'lucide-react';
@@ -31,7 +31,7 @@ export const icons = Object.freeze({
   ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, Check: 'check',
   ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
   Copy: 'copy', Crosshair, Database, Download, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
-  EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
+  EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
   LockKeyhole, Mail, MapPin, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
   MousePointer2, Music, Navigation, Package, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Phone, PictureInPicture2,
   Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
@@ -115,8 +115,10 @@ function LazyGlyph({ name, size, className, ref }) {
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
+const uiOnlyIcons = Object.freeze({ Mic, Pause, Play });
+
 export function Glyph({ name, size = 16, className, ref }) {
-  const staticIcon = icons[name];
+  const staticIcon = icons[name] ?? uiOnlyIcons[name];
   if (staticIcon !== undefined) {
     return <Icon icon={staticIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
       className={className} data-glyph={name} data-glyph-size={size} />;

@@ -133,6 +133,15 @@ test('[业务] App 容器适配器：服务声明 app 即启用页面栈与全�
   assert.equal(isAdapterDriven({ device: phone, context: {} }, source), true);
   assert.equal(isAdapterDriven({ device: { kind: 'pc', isPc: true }, context: {} }, source), false);
   assert.equal(isAdapterDriven({ device: phone, context: {} }, { url: 'http://x/a' }), false);
+
+  // match: 'explicit-app' 时仅对显式声明 app-ios / app-android 的画板生效，同服务普通网页画板不受影响。
+  const explicitSource = { url: 'http://x/a', container: { kind: 'app', match: 'explicit-app' } };
+  assert.equal(isAdapterApp({ context: {} }, explicitSource), false);
+  assert.equal(isAdapterApp({ context: { host: 'browser' } }, explicitSource), false);
+  assert.equal(isAdapterApp({ context: { host: 'app-ios' } }, explicitSource), true);
+  assert.equal(isAdapterApp({ context: { host: 'app-android' } }, explicitSource), true);
+  assert.equal(isStackActive({ device: phone, context: {} }, explicitSource), false);
+  assert.equal(isStackActive({ device: phone, context: { host: 'app-ios' } }, explicitSource), true);
 });
 
 test('[业务] 压栈保留转场方式：默认从右侧移入，弹出页从底部移入，退出时沿用同一方式', () => {

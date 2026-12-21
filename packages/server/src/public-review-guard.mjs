@@ -109,6 +109,14 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'write', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/voice/summarize') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'write', rateKey: 'voice' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
@@ -149,11 +157,25 @@ export function buildCanvasApiResponse({
   session = null,
   sessionSecret = null,
   maxMediaBytes = null,
+  voiceSummarizeEnabled = false,
+  voiceRuntime = null,
+  browserStt = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
   const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
+  const enabled = voiceRuntime ? Boolean(voiceRuntime.voiceSummarizeEnabled) : Boolean(voiceSummarizeEnabled);
+  const voiceCapabilityField = {
+    voiceSummarizeEnabled: enabled,
+    voiceSummarizeSource: voiceRuntime?.voiceSummarizeSource ?? (enabled ? 'env-voice' : 'none'),
+    voiceSummarizeProtocol: enabled ? (voiceRuntime?.voiceSummarizeProtocol ?? null) : null,
+    voiceSttSource: voiceRuntime?.voiceSttSource ?? 'none',
+    voiceSttNeedsWav: Boolean(voiceRuntime?.voiceSttNeedsWav),
+    browserStt: isPublicReview
+      ? { enabled: false }
+      : (browserStt && typeof browserStt === 'object' ? browserStt : { enabled: false }),
+  };
 
   const baseSummary = routing?.summary ?? null;
   let runtimeInfo;
@@ -163,6 +185,7 @@ export function buildCanvasApiResponse({
       proxy: service.proxy !== false,
       proxyOrigin: service.proxyOrigin ?? null,
       ...(typeof service.label === 'string' ? { label: service.label } : {}),
+      ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,
       shareCookies: false,
@@ -189,6 +212,7 @@ export function buildCanvasApiResponse({
       capabilities,
       viewerAuthorId,
       ...mediaLimitField,
+      ...voiceCapabilityField,
     };
   } else {
     runtimeInfo = {
@@ -198,6 +222,7 @@ export function buildCanvasApiResponse({
       capabilities,
       viewerAuthorId,
       ...mediaLimitField,
+      ...voiceCapabilityField,
     };
   }
 

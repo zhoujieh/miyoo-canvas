@@ -6,12 +6,13 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
-import { LayoutExternalBanner } from './canvas/layout-external-banner';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
+import { useVoiceComment } from './review/use-voice-comment';
+import { VoiceRecordingBeacon } from './ui/voice-pill';
 import { usePropertyHistory } from './board/board-properties';
 import { selectSingleBoard } from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
@@ -24,7 +25,7 @@ import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspac
 import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
-import { preferencesStore } from './workspace/preferences.mjs';
+import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
@@ -45,6 +46,8 @@ import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from
 import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
+import { useServiceLogin } from './workspace/use-service-login';
+import { ServiceLoginOverlay } from './workspace/service-login-modal';
 import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
 import { PublicAuthGate, PublicReviewerEntryDialog, shouldShowReviewerEntry } from './workspace/public-review-gates';
@@ -62,8 +65,9 @@ function sessionStorageSafe() {
   try { return window.sessionStorage; } catch { return undefined; }
 }
 
-function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], layoutExternalChange = null, onRestoreExternalLayout = null, onDismissExternalLayout = null, slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const capabilities = useMemo(() => createCapabilityGate(data.runtime), [data.runtime]);
+  const isPublicReview = capabilities.serverMode === 'public-review';
   const [reviewerEntryOpen, setReviewerEntryOpen] = useState(() => shouldShowReviewerEntry({
     serverMode: capabilities.serverMode,
     canWriteAnnotation: capabilities.canWriteAnnotation,
@@ -91,7 +95,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
-  const bridges = useBoardBridges();
+  const bridges = useBoardBridges({ isPublicReview });
   // 首层页面请求返回但无可退历史：原地不动，仅用状态栏轻提示。
   useEffect(() => bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE)), [bridges, showTransientStatus]);
   const sceneNav = useSceneNavigation({ data, storage: storage(), connectResume, tabs });
@@ -206,20 +210,33 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     }
     return map;
   }, [changeSheet.state.items]);
+  const reviewBridgeRef = useRef({});
+  const voice = useVoiceComment({
+    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
+    onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
+    onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
+    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
+  });
+
   const review = useCanvasReview({
     data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
-    changeItemsByAnnotationId, capabilities,
+    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id,
     onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
     onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
     onDismissActive: () => {
       if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
     },
   });
+  reviewBridgeRef.current = review;
   const handleRestoreWithScene = useCallback((ids, entry, redo) => {
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
   }, [handleRestoreProperty, chooseScene, current.id, entries]);
-  const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreWithScene });
+  const history = usePropertyHistory(data, patchDocument, {
+    onRestore: handleRestoreWithScene,
+    canEditCanvas: capabilities.canEditCanvas,
+    isPublicReview,
+  });
   const boardMoves = useBoardMoves(data, model, patchDocument);
 
   const styles = useStyleDrafts({
@@ -271,7 +288,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     canEditCanvas: capabilities.canEditCanvas,
     canWriteAnnotation: capabilities.canWriteAnnotation,
     dismissInspector: escapeInspector,
-    dismissExpanded: () => clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded(),
+    dismissExpanded: () => clearSelectedChangeItem() || voice.handleEscape() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
   });
 
@@ -381,20 +398,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
-  const {
-    refreshingScene,
-    refreshCurrentScene,
-    handleRefreshCurrentPage,
-    suppressedAnnotationBoardIds,
-  } = useBoardRefresh({
-    bridges,
-    changeSheet,
-    styles,
-    board,
-    scene,
-    allBoards: model?.boards,
-    agents,
-  });
+  const { refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
+  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, reviewerEntryOpen, onStatus: showTransientStatus });
 
   function clearAnnotationHighlights(annotationId) {
     if (!annotationId) return;
@@ -548,12 +553,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections();
+  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none', voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
-        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus}
+        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} serviceLogin={serviceLogin.headerAction}
         globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip"
           onClick={event => event.stopPropagation()}>
           <GlobalSettingsMenu profile={review.authorProfile}
@@ -566,7 +571,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
-        {capabilities.canEditCanvas && <LayoutExternalBanner externalChange={layoutExternalChange} onRestore={onRestoreExternalLayout} onDismiss={onDismissExternalLayout} />}
+        {voice.shouldShowBeacon(review.active) && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
         <Canvas key={scene.id} data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
             inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
@@ -749,6 +754,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       />
     </Presence>
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
+    <ServiceLoginOverlay login={serviceLogin} />
     {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
       onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
       onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
@@ -760,7 +766,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 function CanvasApp() {
   const state = useCanvasData();
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
-  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} oversizedServices={state.oversizedServices} layoutExternalChange={state.layoutExternalChange} onRestoreExternalLayout={state.restoreExternalLayout} onDismissExternalLayout={state.dismissExternalLayout} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} />;
+  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} />;
   return <Center axis="both" minHeight="100dvh" padding={4}>
     {state.error ? <StateView kind="canvas-open-failed" diagnostic={{ project: projectSlugFromLocation(), summary: state.error }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /> : <Text role="status">正在读取场景…</Text>}
   </Center>;
@@ -778,23 +784,7 @@ function App() {
   </MiYooProvider>;
 }
 
-if (!document.documentElement.dataset.inputModality) {
-  document.documentElement.dataset.inputModality = 'pointer';
-}
-document.addEventListener('pointerdown', () => { document.documentElement.dataset.inputModality = 'pointer'; }, true);
-document.addEventListener('keydown', event => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target;
-  const isTextEntry = target instanceof HTMLElement && (
-    target.tagName === 'TEXTAREA' ||
-    (target.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type)) ||
-    target.isContentEditable
-  );
-  if (isTextEntry && event.key !== 'Tab' && event.key !== 'Escape') return;
-  if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) {
-    document.documentElement.dataset.inputModality = 'keyboard';
-  }
-}, true);
+installInputModalityListeners(document);
 document.addEventListener('DOMContentLoaded', () => {
   createRoot(document.getElementById('workspace')).render(<App />);
 }, { once: true });

@@ -1,4 +1,7 @@
+import { isAppContainerActive, isAppHost } from '@miyoo/schema/container';
 import { resolveTabIcon } from '../ui/icon-names.mjs';
+
+export { isAppHost };
 
 export const MAX_STACK_DEPTH = 8;
 export const MAX_MOUNTED_LAYERS = 3;
@@ -12,13 +15,9 @@ export function tabBarTotalHeight(device) {
 let nextLayerSeq = 1;
 const createLayerId = () => 'layer-' + (nextLayerSeq++);
 
-export function isAppHost(host) {
-  return host === 'app-ios' || host === 'app-android';
-}
-
-// 服务的容器适配器声明了「App」时，画板就是一个 App 容器（不需要再逐板写 context.host）；画板上显式写 host: browser 可关闭。
+// 服务的容器适配器声明了「App」时，画板就是一个 App 容器（match: 'explicit-app' 时仅对显式声明 app-ios/app-android 的画板生效）；画板上显式写 host: browser 可关闭。
 export function isAdapterApp(board, source) {
-  return Boolean(source?.container?.kind === 'app' && board?.context?.host !== 'browser');
+  return isAppContainerActive(source?.container, board?.context);
 }
 
 // App 容器默认全屏，状态栏与底部横条透明叠在页面上；显式设置 context.host: browser 可关闭。

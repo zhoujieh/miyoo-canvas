@@ -8,7 +8,7 @@ import { isEmbeddedHostBrowser } from './host-browser.mjs';
 import { ThemeToggle } from './theme-toggle';
 import { projectUrl } from '../canvas/project-path.mjs';
 
-export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, globalSettings = null }) {
+export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, serviceLogin = null, globalSettings = null }) {
   const [opening, setOpening] = useState(false);
 
   async function openExternal() {
@@ -39,6 +39,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
       </Tooltip>,
     }] : []),
+    ...(serviceLogin ? [{ id: 'service-login', label: '登录服务账号', actions: serviceLogin }] : []),
     { id: 'theme', label: '主题切换', actions: <ThemeToggle inCapsule /> },
     ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
   ];

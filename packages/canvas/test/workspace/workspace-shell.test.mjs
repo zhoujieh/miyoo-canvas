@@ -165,6 +165,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
 
   const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.ok(flowAdapter.indexOf('data-testid="board-title-info"') < flowAdapter.indexOf('data-testid="board-title-back"'), '画板信息按钮应位于返回上一页按钮上方');
   assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
   assert.ok(flowAdapter.indexOf('className="board-surface-wrap"') < flowAdapter.indexOf('className="board-title-actions"'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
@@ -187,32 +188,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.equal(boardProps.includes('SizeDialog'), false);
 });
 
-test('外部布局提示条「一键还原」使用 primary 纯图标按钮并保留无障碍标签与 Tooltip', async () => {
-  const bannerSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/canvas/layout-external-banner.jsx'),
-    'utf8',
-  );
-  assert.ok(bannerSource.includes('tooltip="一键还原"'));
-  assert.ok(bannerSource.includes('isLoading={restoring}'));
-  assert.ok(bannerSource.includes('isDisabled={restoring}'));
-
-  const { LayoutExternalBanner } = await loadBundledModule('src/canvas/layout-external-banner.jsx', {
-    shimReactDom: true,
-    jsx: 'automatic',
-  });
-  const html = renderToStaticMarkup(React.createElement(LayoutExternalBanner, {
-    externalChange: { active: true, changedCount: 2 },
-    onRestore: async () => ({ ok: true }),
-    onDismiss: async () => {},
-  }));
-  assert.match(html, /外部改动了 2 个画板位置/);
-  assert.match(html, /data-testid="layout-external-restore"/);
-  assert.match(html, /data-variant="primary"/);
-  assert.match(html, /aria-label="一键还原"/);
-  assert.match(html, /data-glyph="RotateCcw"/);
-  assert.doesNotMatch(html, />一键还原</);
-  assert.match(html, /data-testid="layout-external-dismiss"/);
-
+test('新建场景按钮提示与左侧场景菜单项保持精简', async () => {
   const headerSource = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/workspace-header.jsx'),
     'utf8',
@@ -226,6 +202,12 @@ test('外部布局提示条「一键还原」使用 primary 纯图标按钮并�
   );
   assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
   assert.ok(sceneNavSource.includes("label: '删除场景'"));
+
+  const workspaceSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace.jsx'),
+    'utf8',
+  );
+  assert.equal(workspaceSource.includes('LayoutExternalBanner'), false, '工作台不应再渲染外部改动提示条');
 });
 
 test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端更新后无缝切换，失败或抛错时回退原标题', async () => {
@@ -651,4 +633,19 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
   assert.match(canvasSource, /runSceneEntryTransition\(\{/);
   assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
   assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
+});
+
+test('branched-menu：左侧场景菜单层级字号、字重与箭头色 → 符合定稿规则', () => {
+  const css = readFileSync(path.join(canvasRoot, 'src/ui/branched-menu.css'), 'utf8');
+  // 1) 分组标题去加粗（常规 400），顶部面板标题不动
+  assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
+  assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-body\);[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);[^}]*font-weight:\s*400;/);
+  // 2) 场景行默认一级文本色，字号跟随全局缩放 14px，选中态保持 500
+  assert.match(css, /\.bm-item-row\s*\{[^}]*color:\s*var\(--bm-ink\);/);
+  assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*500;/);
+  assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
+  assert.match(css, /\.bm-item\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
+  // 3) 分组右侧箭头弱化一级，悬停分组头微抬
+  assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
+  assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);
 });

@@ -38,3 +38,24 @@ export {
   isKnownBridgeInspectionEvent,
   isKnownBridgePageType,
 } from './bridge-messages.mjs';
+export {
+  CONTAINER_MATCH_VALUES,
+  FORBIDDEN_PROTOTYPE_KEYS,
+  boardDeclaresAppContext,
+  containerMatchesContext,
+  findContainerPrototypePollution,
+  isAppContainerActive,
+  isAppHost,
+  isForbiddenPrototypeKey,
+  mergeProfileServicesWithCanvas,
+} from './container.mjs';
+export {
+  INTERNAL_MIYOO_COOKIE_RE,
+  hasCookieNamed,
+  hasNavigatedAwayFromLogin,
+  isInternalMiyooCookieName,
+  isLoginEligibleService,
+  isValidLoggedInCookieName,
+  isValidServiceLoginPath,
+  resolveServiceLoginUrl,
+} from './service-login.mjs';

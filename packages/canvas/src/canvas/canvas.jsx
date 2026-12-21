@@ -25,7 +25,7 @@ import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-pres
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
 import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
-import { canvasDensity } from '../ui/panel-state.mjs';
+import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
 export { dispatchCanvasDeleteKeydown };
@@ -172,18 +172,17 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
-  const wake = useRef(null);
-  const updateLiveRef = useRef(null);
+  const wake = useRef(null), throttledRef = useRef(false), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {
-      scheduler.current = null;
+      scheduler.current = null; throttledRef.current = false;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
     if (!active) {
-      scheduler.current = null;
+      scheduler.current = null; throttledRef.current = false;
       // 切离画布标签时释放实时 iframe 预算（P5a/style-handoff 契约），已加载板退回已捕获快照占位而不触发后台请求。
       setLive(previous => {
         let changed = false;
@@ -205,21 +204,20 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     scheduler.current ??= createLiveScheduler();
     const { local, full } = measureViewport(area.current);
     const now = performance.now();
-    const { displays: next, wake: deadline } = scheduler.current({
+    const { displays: next, wake: deadline, throttled } = scheduler.current({
       boards: scene.boards, sources, full, local, view: camera.current, selection: primarySelected, drafts,
-      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
+      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling }, settled: id => Boolean(bridges?.get?.(id)?.settled),
     }, now);
-    if (Number.isFinite(deadline)) {
-      wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
-    }
-    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display)
-      ? previous : next);
-  }, [active, ceiling, policy?.areaRatio, scene, primarySelected, sources, drafts]);
+    throttledRef.current = Boolean(throttled);
+    if (Number.isFinite(deadline)) wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
+    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next);
+  }, [active, bridges, ceiling, policy?.areaRatio, scene, primarySelected, sources, drafts]);
   useLayoutEffect(() => {
     updateLiveRef.current = updateLive;
     updateLive();
-    return () => clearTimeout(wake.current);
-  }, [updateLive]);
+    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current) updateLiveRef.current?.(); }) : null;
+    return () => { clearTimeout(wake.current); unsub?.(); };
+  }, [active, bridges, updateLive]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     if (!area.current) return;
     camera.current = viewport;
@@ -845,7 +843,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
-      data-density={canvasDensity(zoom)}
+      data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
@@ -917,7 +915,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
-      visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
+      visible={active && (Boolean(review.voice?.isActive) || (mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))))}
       overlays={overlays} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
       agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}

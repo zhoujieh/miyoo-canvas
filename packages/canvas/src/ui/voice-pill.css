@@ -1,0 +1,427 @@
+/* VoicePill 录音胶囊、内联音频播放器与顶角迷你呼吸入口（严格遵守 tokens.css 与 ui-boundary 边界） */
+
+.ui-voice-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--colors-text);
+  user-select: none;
+  touch-action: pan-y;
+  flex: 1 1 auto;
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.ui-voice-pill-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-danger);
+  flex: none;
+  margin-inline-start: var(--spacing-xxs);
+}
+
+.ui-voice-pill-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: 100%;
+  overflow: hidden;
+}
+
+.ui-voice-pill-stream {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 100%;
+}
+
+.ui-voice-pill-wave {
+  display: block;
+  flex: 1 1 auto;
+  min-inline-size: 40px;
+  inline-size: 100%;
+  block-size: 20px;
+}
+
+.ui-voice-pill-swipe-hint {
+  position: absolute;
+  inset-inline-start: var(--spacing-xs);
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ui-voice-pill-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  color: var(--colors-text-secondary);
+  padding-inline: var(--spacing-xxs);
+  flex: none;
+}
+
+.ui-voice-pill[data-warned="true"] .ui-voice-pill-timer {
+  color: var(--colors-warning);
+}
+
+.ui-voice-pill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+.ui-voice-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  flex: none;
+}
+
+.ui-voice-pill-btn:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-btn[data-kind="stop"] {
+  inline-size: 24px;
+  block-size: 24px;
+  background: var(--fill-control);
+  color: var(--colors-text);
+  box-shadow: 0 0 0 1px var(--edge-weak);
+}
+
+.ui-voice-pill-btn[data-kind="stop"]:hover {
+  background: var(--fill-selected);
+}
+
+.ui-voice-pill-stop-square {
+  display: block;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 22%;
+  background: var(--colors-text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-text) 14%, transparent);
+}
+
+.ui-voice-pill-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  block-size: 100%;
+  padding-inline: var(--spacing-xxs);
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+}
+
+.ui-voice-pill-text-btn {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--colors-text-secondary);
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  padding: 2px var(--spacing-xs);
+  border-radius: var(--rounded-sm);
+  cursor: pointer;
+}
+
+.ui-voice-pill-text-btn:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.ui-voice-pill-text-btn[data-destructive="true"] {
+  color: var(--colors-danger);
+}
+
+/* 评论/回复顶部操作区紧凑音频播放按钮 */
+.ui-voice-audio-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+.ui-voice-audio-item {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* 切去其他场景时的顶角极克制迷你呼吸入口 */
+.ui-voice-beacon {
+  position: fixed;
+  inset-block-start: calc(var(--panel-header-height) + var(--spacing-sm));
+  inset-inline-end: var(--spacing-md);
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 28px;
+  padding-inline: var(--spacing-sm);
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--edge-weak);
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  color: var(--colors-text);
+  font-size: var(--typography-caption-size);
+  cursor: pointer;
+}
+
+.ui-voice-beacon:hover {
+  background: var(--colors-surface);
+}
+
+/* 录音中头像极光层（100% 复用 AgentAuroraGlow + .agent-toolbar-aurora 定位公式） */
+.ui-voice-pin-aurora {
+  --rainbow-1: #0dc1fd;
+  --rainbow-2: #d915ef;
+  --rainbow-3: #ff3f2e;
+  --rainbow-gradient: linear-gradient(
+    90deg,
+    var(--rainbow-1),
+    var(--rainbow-2),
+    var(--rainbow-3),
+    var(--rainbow-1)
+  );
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--rounded-full);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ui-voice-pin-aurora > .agent-aurora-glow {
+  position: absolute;
+  inset: calc((1 / var(--aurora-scale, 0.72) - 1) * -50%);
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-voice-pin-aurora > .agent-aurora-fallback {
+  inset: -2px;
+  width: auto;
+  height: auto;
+  padding: 2px;
+  border-radius: var(--rounded-full);
+  background: var(--rainbow-gradient);
+  background-size: 200% 100%;
+  opacity: 0.92;
+  animation: agent-rainbow 2s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.ui-voice-pin-avatar {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  border-radius: var(--rounded-full);
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar:has(.ui-voice-pin-aurora)[data-selected="true"] {
+  outline: none;
+}
+
+/* 提炼期间卡片与回复输入条外圈 AI 光晕（100% 复用画布 .agent-board-aurora 结构，不被 overflow: hidden 裁切） */
+.ui-voice-reply-wrap {
+  position: relative;
+  width: 100%;
+  overflow: visible;
+  flex: none;
+}
+
+.ui-voice-reply-wrap > .canvas-inline-reply-bar {
+  position: relative;
+  z-index: 1;
+}
+
+/* 提炼态回复框使用不透明合成底色，严格挡住底层 WebGL 光晕避免内部透光 */
+.ui-voice-reply-wrap[data-aurora-active="true"] > .canvas-inline-reply-bar {
+  background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--colors-surface);
+}
+
+.ui-voice-card-aurora,
+.ui-voice-reply-aurora {
+  --rainbow-1: #0dc1fd;
+  --rainbow-2: #d915ef;
+  --rainbow-3: #ff3f2e;
+  --rainbow-gradient: linear-gradient(
+    90deg,
+    var(--rainbow-1),
+    var(--rainbow-2),
+    var(--rainbow-3),
+    var(--rainbow-1)
+  );
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--rounded-lg);
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* 回复光晕裁切盒向四周仅外扩 10px（严格小于卡片 12px padding），彻底避免触发滚动条 */
+.ui-voice-reply-aurora {
+  inset: -10px;
+  border-radius: var(--rounded-full);
+  overflow: hidden;
+}
+
+.ui-voice-card-aurora > .agent-aurora-glow {
+  position: absolute;
+  inset: calc((1 / var(--aurora-scale, 0.6) - 1) * -50%);
+  z-index: 1;
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-voice-reply-aurora > .agent-aurora-glow {
+  position: absolute;
+  inset: calc((1 / var(--aurora-scale, 0.84) - 1) * -50% + 10px);
+  z-index: 1;
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-voice-card-aurora > .agent-aurora-fallback,
+.ui-voice-reply-aurora > .agent-aurora-fallback {
+  inset: -3px;
+  z-index: 1;
+  width: auto;
+  height: auto;
+  padding: 3px;
+  border-radius: calc(var(--rounded-lg) + 3px);
+  background: var(--rainbow-gradient);
+  background-size: 200% 100%;
+  opacity: 0.9;
+  animation: agent-rainbow 2s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.ui-voice-reply-aurora > .agent-aurora-fallback {
+  inset: 8px;
+  padding: 2px;
+  border-radius: var(--rounded-full);
+}
+
+.ui-voice-card-aurora + [data-motion-surface] {
+  position: relative;
+  z-index: 1;
+}
+
+.ui-voice-processing-text {
+  white-space: nowrap;
+}
+
+.ui-voice-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-block-size: 28px;
+}
+
+/* 离线语音模型下载中紧凑圆形进度条 */
+.ui-voice-progress-ring {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  border-radius: var(--rounded-full);
+  background: conic-gradient(var(--colors-inspect) var(--voice-progress, 4%), var(--edge-weak) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+
+/* 原始逐字稿极简折叠区（默认收起，零视觉噪音） */
+.ui-voice-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+
+.ui-voice-transcript-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  align-self: flex-start;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--colors-text-tertiary);
+  font-size: var(--typography-caption-size);
+  cursor: pointer;
+}
+
+.ui-voice-transcript-toggle:hover {
+  color: var(--colors-text-secondary);
+}
+
+.ui-voice-transcript-body {
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--rounded-sm);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font-size: var(--typography-caption-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: 160px;
+  overflow-y: auto;
+}
+
+.ui-voice-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+

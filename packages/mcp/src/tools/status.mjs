@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { read, validate } from '@miyoo/schema';
@@ -22,6 +22,57 @@ import {
 } from './common.mjs';
 
 export const DEFAULT_DEV_PORT = 47632;
+
+const BROAD_SYSTEM_DIRS = new Set([
+  '/tmp',
+  '/private/tmp',
+  '/var',
+  '/private/var',
+  '/Users',
+  '/home',
+  '/Volumes',
+  '/opt',
+  '/etc',
+  '/private/etc',
+  '/usr',
+]);
+
+/** 判断目录是否为系统根、宽泛公共目录或用户家目录及其祖先。 */
+export async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
+  if (typeof dir !== 'string' || !dir.trim()) return true;
+  const dirResolved = path.resolve(dir);
+  const dirReal = await realpath(dirResolved).catch(() => dirResolved);
+  if (dirReal === path.parse(dirReal).root) return true;
+  if (BROAD_SYSTEM_DIRS.has(dirResolved) || BROAD_SYSTEM_DIRS.has(dirReal)) return true;
+
+  if (typeof homeDir === 'string' && homeDir.trim()) {
+    const homeResolved = path.resolve(homeDir);
+    const homeReal = await realpath(homeResolved).catch(() => homeResolved);
+    if (within(dirReal, homeReal) || within(dirResolved, homeResolved)) return true;
+  }
+
+  const tmpResolved = path.resolve(os.tmpdir());
+  const tmpReal = await realpath(tmpResolved).catch(() => tmpResolved);
+  if (within(dirReal, tmpReal) || within(dirResolved, tmpResolved)) return true;
+
+  return false;
+}
+
+async function hasProjectBoundary(dir) {
+  const checks = await Promise.all([
+    lstat(path.join(dir, '.git')).then(s => s.isDirectory() || s.isFile()).catch(() => false),
+    lstat(path.join(dir, 'package.json')).then(s => s.isFile()).catch(() => false),
+    lstat(path.join(dir, 'canvas')).then(s => s.isDirectory()).catch(() => false),
+  ]);
+  return checks.some(Boolean);
+}
+
+/** 仅当目录非宽泛/家目录且自身具备项目边界（.git / package.json / canvas/）时，才允许作为祖先匹配托管子项目。 */
+export async function canMatchManagedSubproject(inputDir, homeDir = os.homedir()) {
+  if (await isBroadSystemOrHomeDir(inputDir, homeDir)) return false;
+  const dirReal = await realpath(path.resolve(inputDir)).catch(() => path.resolve(inputDir));
+  return hasProjectBoundary(dirReal);
+}
 
 async function readDevLock(filePath) {
   try {
@@ -117,52 +168,56 @@ export async function resolveMcpServerTarget({
         }
 
         // 若无精确匹配，再查当前工作目录是否包含托管子项目（例如仓根打开会话而 47632 托管 .demo/project）。
-        // 仅检查 location.inputDir 而非 worktree 共享的 location.root，避免独立 worktree 误连主仓预览。
+        // 仅检查 location.inputDir 而非 worktree 共享的 location.root，避免独立 worktree 误连主仓预览；
+        // 且严格要求 inputDir 既不是家目录/系统宽泛目录，也自身具备项目仓库边界（.git / package.json / canvas/），
+        // 防止共享进程在 $HOME、/ 等宽泛目录启动时误命中无关子项目的 47632 开发预览。
         const inputDirReal = await realpath(location.inputDir).catch(() => path.resolve(location.inputDir));
-        const matchSubdirCandidate = async item => {
-          if (!item?.projectDir) return null;
-          const projectReal = await realpath(item.projectDir).catch(() => path.resolve(item.projectDir));
-          if (!within(inputDirReal, projectReal)) return null;
-          return {
-            projectReal,
-            projectDir: path.resolve(item.projectDir),
-            profileDir: explicitProfile ?? (item.profileDir ? path.resolve(item.profileDir) : null),
+        if (await canMatchManagedSubproject(inputDirReal, homeDir)) {
+          const matchSubdirCandidate = async item => {
+            if (!item?.projectDir) return null;
+            const projectReal = await realpath(item.projectDir).catch(() => path.resolve(item.projectDir));
+            if (!within(inputDirReal, projectReal)) return null;
+            return {
+              projectReal,
+              projectDir: path.resolve(item.projectDir),
+              profileDir: explicitProfile ?? (item.profileDir ? path.resolve(item.profileDir) : null),
+            };
           };
-        };
 
-        const primarySubdirMatch = status.projectDir
-          ? await matchSubdirCandidate({ projectDir: status.projectDir, profileDir: status.profileDir ?? null })
-          : null;
-        if (primarySubdirMatch) {
-          return {
-            server: devOrigin,
-            port: devPort,
-            isDevPreview: true,
-            project: primarySubdirMatch.projectDir,
-            miyooHomeDir: devHomeDir,
-            profileDir: primarySubdirMatch.profileDir,
-            reason: 'dev-preview-lock',
-          };
-        }
-
-        const uniqueSubdirMatches = new Map();
-        for (const item of (Array.isArray(status.projects) ? status.projects : [])) {
-          const matched = await matchSubdirCandidate(item);
-          if (matched && !uniqueSubdirMatches.has(matched.projectReal)) {
-            uniqueSubdirMatches.set(matched.projectReal, matched);
+          const primarySubdirMatch = status.projectDir
+            ? await matchSubdirCandidate({ projectDir: status.projectDir, profileDir: status.profileDir ?? null })
+            : null;
+          if (primarySubdirMatch) {
+            return {
+              server: devOrigin,
+              port: devPort,
+              isDevPreview: true,
+              project: primarySubdirMatch.projectDir,
+              miyooHomeDir: devHomeDir,
+              profileDir: primarySubdirMatch.profileDir,
+              reason: 'dev-preview-lock',
+            };
           }
-        }
-        if (uniqueSubdirMatches.size === 1) {
-          const [matched] = uniqueSubdirMatches.values();
-          return {
-            server: devOrigin,
-            port: devPort,
-            isDevPreview: true,
-            project: matched.projectDir,
-            miyooHomeDir: devHomeDir,
-            profileDir: matched.profileDir,
-            reason: 'dev-preview-lock',
-          };
+
+          const uniqueSubdirMatches = new Map();
+          for (const item of (Array.isArray(status.projects) ? status.projects : [])) {
+            const matched = await matchSubdirCandidate(item);
+            if (matched && !uniqueSubdirMatches.has(matched.projectReal)) {
+              uniqueSubdirMatches.set(matched.projectReal, matched);
+            }
+          }
+          if (uniqueSubdirMatches.size === 1) {
+            const [matched] = uniqueSubdirMatches.values();
+            return {
+              server: devOrigin,
+              port: devPort,
+              isDevPreview: true,
+              project: matched.projectDir,
+              miyooHomeDir: devHomeDir,
+              profileDir: matched.profileDir,
+              reason: 'dev-preview-lock',
+            };
+          }
         }
       }
     }
@@ -325,17 +380,62 @@ export const statusTools = [
     startServer: boolean,
   }),
   tool('miyoo_status', '查询画布服务运行状态、端口、指向项目、主检出归一化提示、诊断信息与画板数量。'),
-  tool('miyoo_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标。', {
+  tool('miyoo_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标；支持通过 targets[] 或 boardIds[] 同时上报多个目标，兼容单目标参数。', {
     agentId,
     name,
     label,
     color: { type: 'string', minLength: 4, maxLength: 7, pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$' },
     sceneId: { type: 'string', minLength: 1, maxLength: 128 },
     boardId,
+    boardIds: {
+      type: 'array',
+      maxItems: 20,
+      items: boardId,
+      description: '可选多画板 ID 列表，按 board:<id> 展开为多个光标目标。',
+    },
+    targets: {
+      type: 'array',
+      maxItems: 20,
+      maxDepth: 5,
+      maxProperties: 16,
+      maxBytes: 65536,
+      maxStringLength: 2048,
+      description: '可选多目标列表，每项可包含 targetKey、boardId、sceneId、itemId、selector、anchor、x、y、route、action、label、ttlMs。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        maxProperties: 16,
+        maxDepth: 4,
+        maxBytes: 8192,
+        maxStringLength: 2048,
+        properties: {
+          targetKey: { type: 'string', minLength: 1, maxLength: 256 },
+          boardId,
+          sceneId: { type: 'string', minLength: 1, maxLength: 128 },
+          itemId: { type: 'string', minLength: 1, maxLength: 2048 },
+          selector: { type: 'string', minLength: 1, maxLength: 512 },
+          route: { type: 'string', minLength: 1, maxLength: 256 },
+          anchor: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              x: { type: 'number', minimum: 0, maximum: 1 },
+              y: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['x', 'y'],
+          },
+          x: number,
+          y: number,
+          action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'),
+          label,
+          ttlMs: { type: 'integer', minimum: 1000, maximum: 600000 },
+        },
+      },
+    },
     x: number,
     y: number,
-    action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'idle'),
-    ttlMs: { type: 'integer', minimum: 1000, maximum: 60000 },
+    action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'),
+    ttlMs: { type: 'integer', minimum: 1000, maximum: 600000 },
   }, ['agentId', 'name']),
   tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
   tool('miyoo_register_preview', '向本机画布服务登记或心跳续期子工作树独立预览（纯内存，带 TTL），返回 previewId、proxyOrigin、suggestedPort 与 expiresAt。', {

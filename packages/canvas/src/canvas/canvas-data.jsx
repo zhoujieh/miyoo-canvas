@@ -245,14 +245,12 @@ const documents = ['canvas', 'layout', 'annotations', 'profile', 'mocks'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 const noPreviews = [];
 const noOversized = [];
-const idleExternalLayout = { active: false, changedCount: 0, changedBoardIds: [], editCount: 0 };
 const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
   const { agents, connectedAgents, receivePresence, receiveAgents, resetPresence } = useAgentPresence();
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
-  const [layoutExternalChange, setLayoutExternalChange] = useState(idleExternalLayout);
   const [changesEventKey, setChangesEventKey] = useState(0);
   const [state, setState] = useState({});
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
@@ -290,16 +288,6 @@ export function useCanvasData() {
     setChangesEventKey(prev => prev + 1);
   }, []);
 
-  const receiveLayoutExternalChange = useCallback(event => {
-    try {
-      const payload = JSON.parse(event.data);
-      const next = payload && typeof payload === 'object' && payload.active
-        ? payload
-        : idleExternalLayout;
-      setLayoutExternalChange(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
-    } catch { /* 忽略格式异常的外部布局变更事件。 */ }
-  }, []);
-
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
     async function load() {
@@ -334,10 +322,6 @@ export function useCanvasData() {
           const next = data.runtime.oversizedServices;
           setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
         }
-        if (data.layoutExternalChange && typeof data.layoutExternalChange === 'object') {
-          const next = data.layoutExternalChange.active ? data.layoutExternalChange : idleExternalLayout;
-          setLayoutExternalChange(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
-        }
         failed.current = false;
         setState(old => old.data === current.current && !old.error ? old : { data: current.current });
       } catch (error) {
@@ -361,7 +345,6 @@ export function useCanvasData() {
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
-    events.addEventListener('layout-external-change', receiveLayoutExternalChange);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -388,7 +371,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, refresh, receiveAgents, receiveChanges, receiveLayoutExternalChange, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [authRequired, refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.
@@ -483,30 +466,6 @@ export function useCanvasData() {
     return { ...state.data, layout: { ...state.data.layout, nodes } };
   }, [state.data, overrides]);
 
-  const restoreExternalLayout = useCallback(async () => {
-    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) {
-      return { ok: false, status: 403, message: '当前模式不允许还原布局' };
-    }
-    const response = await fetch(projectUrl('/api/layout/restore-external'), { method: 'POST' });
-    const result = await response.json().catch(() => ({}));
-    if (response.ok) {
-      setLayoutExternalChange(idleExternalLayout);
-      let request = refresh();
-      await request;
-      while (latestRefresh.current !== request) {
-        request = latestRefresh.current;
-        await request;
-      }
-    }
-    return { ...result, ok: response.ok, status: response.status };
-  }, [refresh]);
-
-  const dismissExternalLayout = useCallback(async () => {
-    setLayoutExternalChange(idleExternalLayout);
-    if (!createCapabilityGate(current.current?.runtime).canEditCanvas) return;
-    await fetch(projectUrl('/api/layout/dismiss-external'), { method: 'POST' }).catch(() => {});
-  }, []);
-
   const submitAuthToken = useCallback(async token => {
     const trimmed = String(token ?? '').trim();
     if (!trimmed) {
@@ -542,7 +501,6 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    layoutExternalChange, restoreExternalLayout, dismissExternalLayout,
     changesEventKey, patchDocument, withDeferredRefresh, refresh,
   };
 }

@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 // 每个代理 HTML 只登记一次握手，不保留文档或业务数据。宿主确认和浏览器预加载桥脚本可能以任意顺序到达。
-export function createFrameContexts({ timeout = 1500, lifetime = 10000, limit = 512 } = {}) {
+export function createFrameContexts({ timeout = 3500, lifetime = 10000, limit = 512 } = {}) {
   const pending = new Map();
   const releases = new Map();
+  let timeoutDegradations = 0;
+  let lastTimeoutAt = null;
 
   function discard(entry) {
     clearTimeout(entry.timer);
@@ -51,9 +53,16 @@ export function createFrameContexts({ timeout = 1500, lifetime = 10000, limit = 
     if (!entry || entry.origin !== origin || entry.claimed || response.destroyed) return null;
     entry.claimed = true;
     const cancel = () => discard(entry);
+    const onTimeout = () => {
+      if (!entry.bound) {
+        timeoutDegradations += 1;
+        lastTimeoutAt = Date.now();
+      }
+      discard(entry);
+    };
     response.once('close', cancel);
     clearTimeout(entry.timer);
-    entry.timer = setTimeout(cancel, timeout).unref();
+    entry.timer = setTimeout(onTimeout, timeout).unref();
     try {
       return await entry.promise;
     } finally {
@@ -64,6 +73,9 @@ export function createFrameContexts({ timeout = 1500, lifetime = 10000, limit = 
 
   return {
     issue, bind, take,
+    stats() {
+      return { pending: pending.size, timeoutDegradations, lastTimeoutAt };
+    },
     close() { for (const entry of pending.values()) discard(entry); },
   };
 }

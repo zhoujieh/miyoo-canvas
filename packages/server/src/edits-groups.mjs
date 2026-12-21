@@ -48,7 +48,7 @@ function validateGroupNav(nav, at, reject) {
 
 function validateGroupNavIcon(navIcon, at, reject) {
   if (navIcon !== null && (typeof navIcon !== 'string' || !isValidSceneNavIcon(navIcon))) {
-    reject(422, 'STRUCTURE_INVALID', at, '分组导航图标必须是受支持的图标名称或 null');
+    reject(422, 'STRUCTURE_INVALID', at, '不支持该场景图标，请重新选择或恢复默认');
   }
 }
 

@@ -83,6 +83,9 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .canvas-group-title[data-kind="group"] { top: calc(-1 * var(--spacing-sm)); }
 .canvas-plane[data-density="overview"] .canvas-group-title[data-kind="page"] { display: none; }
+.canvas-plane[data-board-titles-hidden] .board-heading,
+.canvas-plane[data-board-titles-hidden] .react-flow__edges,
+.canvas-plane[data-board-titles-hidden] .flow-link-leads { display: none; }
 .canvas-plane:focus-visible { outline: none; }
 .canvas-plane[data-space-pan] { cursor: grab; }
 .canvas-plane[data-space-pan]:active { cursor: grabbing; }
@@ -652,21 +655,68 @@ html[data-input-modality="keyboard"] .canvas-screen-pin:focus-visible { outline:
 .review-row:is(:hover, :focus-within, [data-selected]) .review-row-actions { opacity: 1; pointer-events: auto; }
 .review-row:is(:hover, :focus-within, [data-selected]) .review-row-meta { opacity: 0; }
 .annotation-content { min-width:0; flex:1; }
-.annotation-images { display:flex; gap:var(--spacing-2); min-width:0; max-width:100%; overflow-x:auto; padding:var(--spacing-1); scrollbar-width:none; }
-.annotation-images::-webkit-scrollbar { display:none; }
-.annotation-attachment, .annotation-image-draft { display:inline-flex; flex:none; align-items:center; gap:var(--spacing-1); background:var(--fill-control); }
-.annotation-attachment { max-width:150px; min-width:0; border:0; cursor:pointer; color:inherit; }
-.annotation-attachment svg { width:16px; height:16px; flex:none; }
-.annotation-attachment-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.annotation-image-draft > button:last-child { flex:none; margin-right:var(--spacing-1); border:0; background:transparent; cursor:pointer; }
-.annotation-attachment-preview { display:block; max-width:100%; max-height:65dvh; object-fit:contain; margin:auto; }
+.annotation-images {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xs) var(--spacing-xs);
+  scrollbar-width: none;
+}
+.annotation-images::-webkit-scrollbar { display: none; }
+.annotation-attachment, .annotation-image-draft { display: inline-flex; flex: none; align-items: center; gap: var(--spacing-1); background: var(--fill-control); }
+.annotation-image-thumb-wrap { position: relative; display: inline-flex; flex: none; padding: 0; background: transparent; }
+.annotation-attachment { max-width: 150px; min-width: 0; border: 0; cursor: pointer; color: inherit; }
+.annotation-attachment-thumb {
+  display: block;
+  width: 44px;
+  height: 44px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--edge-weak);
+  background: var(--fill-control);
+  flex: none;
+}
+.annotation-attachment-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.annotation-attachment-remove.ui-icon-button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--edge-weak);
+  background: var(--colors-surface);
+  color: var(--colors-text);
+  cursor: pointer;
+}
+.annotation-attachment-remove.ui-icon-button:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--fill-hover);
+}
+.annotation-attachment svg { width: 16px; height: 16px; flex: none; }
+.annotation-attachment-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annotation-image-draft:not(.annotation-image-thumb-wrap) > button:last-child { flex: none; margin-right: var(--spacing-1); border: 0; background: transparent; cursor: pointer; }
+.annotation-attachment-preview { display: block; max-width: 100%; max-height: 65dvh; object-fit: contain; margin: auto; }
 .canvas-comment-composer button[type="submit"]:not(:disabled):not([aria-disabled="true"]) { background: var(--canvas-highlight); color: var(--colors-on-primary); }
 .canvas-comment-composer button[type="submit"]:is(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--color-text-secondary) 14%, var(--color-background-card));
   color: var(--color-text-disabled);
 }
 .canvas-comment-input .astryx-text-area-counter { display: none; }
-.canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 20px; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
 .canvas-plane[data-marker-cursor]:not([data-space-pan]) .board-hit-target { cursor: none; }

@@ -36,6 +36,7 @@ import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
+import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
 import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
@@ -48,7 +49,7 @@ import { createIdentityStore } from './identities.mjs';
 import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
-import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, resolveServerNetworkConfig } from './public-host.mjs';
+import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
 import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
 import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
@@ -56,6 +57,8 @@ import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgr
 import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
+import { createVoiceSummarizer, getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
+import { createBrowserSttManager } from './voice-browser-stt.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
@@ -146,7 +149,7 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
   };
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null, isPublicReview = false } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, extraLayoutJournalDirs = [], projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null, isPublicReview = false } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -159,15 +162,16 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
-  const layoutGuard = isPublicReview
-    ? createDisabledLayoutGuard()
-    : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, onChange: state => broadcast(layoutExternalEvent(state)) });
-  if (!isPublicReview) void layoutGuard.prime();
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
     expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
   });
+  const hasActiveAgent = () => (presence.snapshot()?.agents?.length ?? 0) > 0 || (agents.snapshot()?.agents?.length ?? 0) > 0;
+  const layoutGuard = isPublicReview
+    ? createDisabledLayoutGuard()
+    : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, extraProfileDirs: extraLayoutJournalDirs, hasActiveAgent, onChange: state => broadcast(layoutExternalEvent(state)) });
+  if (!isPublicReview) void layoutGuard.prime();
   sessionsBridge = createProjectAgentSessionsBridge({
     projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence,
     notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
@@ -311,9 +315,11 @@ export async function start(options = {}) {
   const cloudConfig = await loadCloudConfig(options);
   if (network.isPublicReview) assertValidPublicSessionSecret(cloudConfig.sessionSecret);
   const rateLimiter = createRateLimiter(options.rateLimits);
+  const capturedMiyooHome = miyooHome(options.miyooHome);
+  const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
+  const browserSttManager = createBrowserSttManager({ miyooHomeDir: capturedMiyooHome, ...options.browserSttOptions });
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
-  const capturedMiyooHome = miyooHome(options.miyooHome);
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
   let release, host, boundNetwork, idleTimer;
@@ -446,8 +452,11 @@ export async function start(options = {}) {
     const { tokens: validPageTokens, issue: issuePageToken, verify: verifyPageToken } = createPageTokenStore({ compare: validControlToken });
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
+    const defaultJournalDir = meta.projectId ? profileDirFor(meta.projectId, capturedMiyooHome) : null;
+    const primaryJournalDir = profileDir ?? defaultJournalDir;
+    const extraLayoutJournalDirs = defaultJournalDir && defaultJournalDir !== primaryJournalDir ? [defaultJournalDir] : [];
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
+      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: primaryJournalDir, extraLayoutJournalDirs, projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
     });
     const maxMediaBytes = resolveEffectiveMaxMediaBytes({
       isPublicReview: network.isPublicReview, cloudProject: cloudConfig.projects.get(meta.slug) ?? null, cloudConfig,
@@ -594,7 +603,7 @@ export async function start(options = {}) {
     return list;
   };
 
-  const serveHtml = async (response, { pageToken = null, sources = "'none'" } = {}) => {
+  const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
     const file = path.join(dist, 'index.html');
     let body = await readFile(file);
     const metas = [
@@ -609,7 +618,7 @@ export async function start(options = {}) {
     }
     return send(response, 200, body, {
       'Content-Type': types['.html'],
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
+      'Content-Security-Policy': "default-src 'self'; " + (connectSources ? `connect-src ${connectSources}; ` : '') + "img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
         sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
   };
@@ -661,6 +670,7 @@ export async function start(options = {}) {
         boardCount: data.canvas?.scenes?.length ?? 0,
         services: data.routing?.summary?.services ?? [],
         diagnostics: data.diagnostics ?? [],
+        frameHandshake: frames.stats(),
       });
     }
     if (subpath === '/api/board-snapshot') {
@@ -678,6 +688,8 @@ export async function start(options = {}) {
     if (subpath === '/api/annotations/media') {
       return await rt.media.handle(request, response, origin, { verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview });
     }
+    if (subpath === '/api/voice/summarize') return await voiceSummarizer.handle(request, response, { origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview, selfPort: server.address()?.port ?? null });
+    if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) return await browserSttManager.handle(request, response, subpath, { origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview });
     if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
       const { status, body, headers } = await handleAssetsRoute(request, subpath, {
         projectDir: meta.projectDir, descDir: rt.descDir, origin, load: rt.load, readJson: readJsonBody,
@@ -784,6 +796,7 @@ export async function start(options = {}) {
         publicActor: network.isPublicReview && publicSession ? { viewerAuthorId: publicSession.viewerAuthorId } : null,
         skipChangesSync: network.isPublicReview, maxAnnotationItems: options.maxAnnotationItems, maxAnnotationBytes: options.maxAnnotationBytes,
       });
+      if (status === 200 && body?.etag) rt.events.layoutGuard.recordKnownPatch(name, body.etag, body.data);
       const headerAgentId = request.headers['x-miyoo-agent'];
       const registeredConflict = !tokenAgent && validAgentId(headerAgentId) && Boolean(rt.events.agents.getRoutingCandidate(headerAgentId));
       const effectiveAgentId = tokenAgent?.agentId ?? (!registeredConflict && validAgentId(headerAgentId) ? headerAgentId : null);
@@ -793,7 +806,6 @@ export async function start(options = {}) {
         announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
         if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
-      if (status === 200 && body?.etag) rt.events.layoutGuard.recordKnownPatch(name, body.etag, body.data);
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();
       }
@@ -804,6 +816,7 @@ export async function start(options = {}) {
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
         data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
+        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local', detectLocalCli: options.voiceSummarizerOptions?.detectLocalCli }), browserStt: browserSttManager.getCanvasSummary({ isPublicReview: network.isPublicReview }),
         layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
       });
       return json(response, data.canvas ? 200 : 422, payload);
@@ -818,7 +831,7 @@ export async function start(options = {}) {
       const baseSources = routing ? frameSources(data, routing) : "'none'";
       const sources = boundNetwork.buildFrameSrcCsp(baseSources, meta.slug);
       const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
-      return await serveHtml(response, { pageToken, sources });
+      return await serveHtml(response, { pageToken, sources, connectSources: routing ? buildAuthStateConnectSrc(routing) : null });
     }
     return send(response, 404, '路径不存在');
   };
@@ -1000,10 +1013,8 @@ export async function start(options = {}) {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
         const file = path.join(dist, pathname.slice(4));
         const body = await readFile(file);
-        return send(response, 200, body, {
-          'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        });
+        const workerExtra = !network.isPublicReview && pathname === '/ui/voice-stt-worker.js' ? " script-src 'self' 'wasm-unsafe-eval';" : '';
+        return send(response, 200, body, { 'Content-Type': types[path.extname(file)], 'Content-Security-Policy': `default-src 'self';${workerExtra} img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` });
       }
 
       const slugMatch = /^\/([^/]+)(\/.*)?$/.exec(pathname);
@@ -1040,6 +1051,7 @@ export async function start(options = {}) {
     closing = true;
     clearInterval(idleTimer);
     directManager.close();
+    await browserSttManager.cancelDownload().catch(() => {});
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});
     }
@@ -1127,6 +1139,7 @@ async function main() {
       project: { type: 'string' },
       profile: { type: 'string' },
       port: { type: 'string' },
+      'public-port': { type: 'string' },
       lock: { type: 'boolean' },
       'idle-ms': { type: 'string' },
     },
@@ -1134,11 +1147,17 @@ async function main() {
   const rawPort = values.port ?? (process.env.MIYOO_PORT?.trim() ? process.env.MIYOO_PORT.trim() : undefined);
   const port = rawPort === undefined ? defaultPort : Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
+  const publicPort = values['public-port'] !== undefined
+    ? parsePublicPort(values['public-port'], '--public-port')
+    : (process.env.MIYOO_PUBLIC_PORT?.trim()
+      ? parsePublicPort(process.env.MIYOO_PUBLIC_PORT.trim(), 'MIYOO_PUBLIC_PORT')
+      : undefined);
   const idleMs = values['idle-ms'] === undefined ? (Number(process.env.MIYOO_IDLE_MS) || 0) : Number(values['idle-ms']);
   const app = await start({
     project: values.project,
     profile: values.profile,
     port,
+    ...(publicPort !== undefined ? { publicPort } : {}),
     lock: values.lock || (port > 0 && process.env.MIYOO_SERVER_MODE?.trim().toLowerCase() !== 'public-review'),
     idleMs,
   });

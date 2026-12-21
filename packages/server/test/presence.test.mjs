@@ -7,11 +7,13 @@ import { test } from 'node:test';
 import { start } from '../src/server.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
+  PRESENCE_MAX_TARGETS,
   PRESENCE_MAX_TTL_MS,
   announceWrite,
   applyBatchPresence,
   createPresenceHub,
   deriveBatchPresence,
+  handlePresence,
   reconcileZombiePresence,
 } from '../src/presence.mjs';
 import { SCHEMA_VERSION } from '@miyoo/schema';
@@ -109,8 +111,8 @@ test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界'
   assert.deepEqual((await json(app, '/api/presence')).data.agents, [response.data.agent]);
   assert.deepEqual(await nextPresence(), []);
   assert.equal((await post({ body: '{' })).status, 422);
-  assert.equal((await post({ chunks: [Buffer.alloc(16384), 'x'] })).status, 413);
-  assert.equal((await post({ headers: { 'Content-Length': 16385 } })).status, 413);
+  assert.equal((await post({ chunks: [Buffer.alloc(65536), 'x'] })).status, 413);
+  assert.equal((await post({ headers: { 'Content-Length': 65537 } })).status, 413);
   assert.equal((await post({ headers: { Origin: originMismatch }, body: '{}' })).status, 403);
   const wrongHost = await request(app, '/api/presence', { headers: { Host: 'localhost' } });
   assert.equal(wrongHost.statusCode, 421);
@@ -405,4 +407,222 @@ test('[业务] reconcileZombiePresence 清理 replied 与 delivery_failed 批次
     items: [{ id: 'item-3', sceneId: 'home', status: 'replied' }],
   });
   assert.deepEqual(hub.snapshot().agents, []);
+});
+
+test('[业务] presence：多目标 targets[] 存取、上限裁剪、单项独立过期与旧字段兼容（#165）', t => {
+  const realNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  t.after(() => { Date.now = realNow; });
+
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  // 1) 上限 20 项裁剪 + 顶层向后兼容
+  const manyTargets = Array.from({ length: 24 }, (_, idx) => ({
+    boardId: `board-${idx}`,
+    itemId: `item-${idx}`,
+    selector: `.el-${idx}`,
+    action: 'editing',
+    ttlMs: 10_000,
+  }));
+  const stored = hub.upsert({
+    agentId: 'agent-multi',
+    name: 'Claude',
+    targets: manyTargets,
+  });
+  assert.equal(PRESENCE_MAX_TARGETS, 20);
+  assert.equal(stored.targets.length, 20);
+  assert.equal(stored.targets[0].itemId, 'item-4');
+  assert.equal(stored.targets[19].itemId, 'item-23');
+  assert.equal(stored.boardId, 'board-4');
+  assert.equal(stored.itemId, 'item-4');
+
+  // 2) 单项独立过期：short-target 过期后自动移除，long-target 保持活跃并提升为顶层字段
+  hub.upsert({
+    agentId: 'agent-ttl',
+    name: 'Codex',
+    targets: [
+      { targetKey: 't-short', boardId: 'board-short', itemId: 'item-s', ttlMs: 2_000 },
+      { targetKey: 't-long', boardId: 'board-long', itemId: 'item-l', ttlMs: 30_000 },
+    ],
+  });
+  fakeNow += 3_000;
+  const afterShortExpired = hub.snapshot().agents.find(a => a.agentId === 'agent-ttl');
+  assert.ok(afterShortExpired);
+  assert.equal(afterShortExpired.targets.length, 1);
+  assert.equal(afterShortExpired.targets[0].targetKey, 't-long');
+  assert.equal(afterShortExpired.boardId, 'board-long');
+  assert.equal(afterShortExpired.itemId, 'item-l');
+
+  // 3) announceWrite 连续多画板自动合并 targets[] 并各自独立过期
+  announceWrite(hub, { 'x-miyoo-agent': 'agent-writer' }, 'board-w1', {
+    agentId: 'agent-writer',
+    name: 'Claude',
+  });
+  fakeNow += 10_000;
+  announceWrite(hub, { 'x-miyoo-agent': 'agent-writer' }, 'board-w2', {
+    agentId: 'agent-writer',
+    name: 'Claude',
+  });
+  let writer = hub.snapshot().agents.find(a => a.agentId === 'agent-writer');
+  assert.deepEqual(writer.targets.map(entry => entry.boardId), ['board-w1', 'board-w2']);
+  assert.ok(writer.targets[1].expiresAt > writer.targets[0].expiresAt);
+  fakeNow += 25_000;
+  writer = hub.snapshot().agents.find(a => a.agentId === 'agent-writer');
+  assert.deepEqual(writer.targets.map(entry => entry.boardId), ['board-w2']);
+  assert.equal(writer.boardId, 'board-w2');
+
+  // 4) boardIds[] 兼容输入
+  const viaBoardIds = hub.upsert({
+    agentId: 'agent-board-ids',
+    name: 'Gemini',
+    boardIds: ['b-1', 'b-2', 'b-1', 'b-3'],
+    action: 'reviewing',
+  });
+  assert.deepEqual(viaBoardIds.targets.map(entry => entry.boardId), ['b-1', 'b-2', 'b-3']);
+  assert.equal(viaBoardIds.boardId, 'b-1');
+});
+
+test('[业务] presence：deriveBatchPresence / reconcileZombiePresence 跨 3 块画板与同画板多任务逐条收口（#165）', t => {
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  const items = [
+    { id: 'item-a1', status: 'acked', boardId: 'board-a', sceneId: 'scene-1', selector: '.a1' },
+    { id: 'item-a2', status: 'acked', boardId: 'board-a', sceneId: 'scene-1', selector: '.a2' },
+    { id: 'item-b1', status: 'acked', boardId: 'board-b', sceneId: 'scene-1', selector: '.b1' },
+    { id: 'item-c1', status: 'acked', boardId: 'board-c', sceneId: 'scene-1', selector: '.c1' },
+  ];
+
+  // 派单后全部 4 条未完成任务（跨 3 块画板）同时展入 targets[]
+  const applied = applyBatchPresence(hub, {
+    agentId: 'orca-multi',
+    name: 'Claude',
+    batchId: 'batch-multi',
+    items,
+  });
+  assert.equal(applied.mode, 'active');
+  assert.equal(applied.agent.targets.length, 4);
+  assert.deepEqual(
+    applied.agent.targets.map(entry => `${entry.boardId}:${entry.itemId}`),
+    ['board-a:item-a1', 'board-a:item-a2', 'board-b:item-b1', 'board-c:item-c1'],
+  );
+
+  // 完成 item-a1 后，reconcileZombiePresence 仅收起 item-a1，其余 3 项（含同画板 item-a2）保留
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-multi', agentId: 'orca-multi', status: 'acked', frozenItems: items }],
+    items: [
+      { ...items[0], status: 'done' },
+      items[1],
+      items[2],
+      items[3],
+    ],
+  });
+  let live = hub.snapshot().agents.find(a => a.agentId === 'orca-multi');
+  assert.ok(live);
+  assert.deepEqual(
+    live.targets.map(entry => entry.itemId),
+    ['item-a2', 'item-b1', 'item-c1'],
+  );
+  assert.equal(live.itemId, 'item-a2');
+
+  // 全部完成后，reconcileZombiePresence 清理该会话光标
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-multi', agentId: 'orca-multi', status: 'done', frozenItems: items }],
+    items: items.map(item => ({ ...item, status: 'done' })),
+  });
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'orca-multi'), false);
+});
+
+test('[业务] presence：targets[0] 过期晋升 targets[1] 时清空旧顶层定位字段且支持 180+ 字符长样式 itemId（#165）', async t => {
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  const hub = createPresenceHub(() => {});
+  t.after(() => {
+    Date.now = realNow;
+    hub.close();
+  });
+
+  // 1. P1-1: targets[0] 带完整定位字段，targets[1] 仅带 boardId；targets[0] 过期后顶层无残留
+  hub.upsert({
+    agentId: 'claude-prune',
+    name: 'Claude',
+    action: 'editing',
+    targets: [
+      {
+        targetKey: 'item:first',
+        boardId: 'board-a',
+        sceneId: 'scene-a',
+        itemId: 'item-first',
+        selector: '.card > .title',
+        anchor: { x: 0.3, y: 0.4 },
+        x: 0.3,
+        y: 0.4,
+        route: '/detail',
+        ttlMs: 2_000,
+      },
+      {
+        targetKey: 'board:board-b',
+        boardId: 'board-b',
+        ttlMs: 20_000,
+      },
+    ],
+  });
+  now += 5_000;
+  const afterPrune = hub.snapshot().agents.find(a => a.agentId === 'claude-prune');
+  assert.ok(afterPrune);
+  assert.equal(afterPrune.boardId, 'board-b');
+  assert.equal(afterPrune.sceneId, undefined);
+  assert.equal(afterPrune.itemId, undefined);
+  assert.equal(afterPrune.selector, undefined);
+  assert.equal(afterPrune.anchor, undefined);
+  assert.equal(afterPrune.x, undefined);
+  assert.equal(afterPrune.y, undefined);
+  assert.equal(afterPrune.route, undefined);
+
+  // 2. P1-2: 含 180+ 字符长选择器样式 itemId 时 applyBatchPresence、POST /api/presence 与 reconcileZombiePresence 全链路通过
+  const longItemId = 'style:board-long:' + 'div.container>section.panel>ul.list>li.item>'.repeat(5) + 'button.submit';
+  assert.ok(longItemId.length > 180);
+  const longItems = [{
+    id: longItemId,
+    kind: 'style',
+    sceneId: 'board-long',
+    selector: 'button.submit',
+    status: 'acked',
+  }];
+  const applied = applyBatchPresence(hub, {
+    agentId: 'orca-long',
+    name: 'Claude',
+    batchId: 'batch-long',
+    items: longItems,
+  });
+  assert.equal(applied.mode, 'active');
+  assert.equal(applied.agent.itemId, longItemId);
+  assert.equal(applied.agent.targets[0].itemId, longItemId);
+
+  // 通过 POST /api/presence 写入长 itemId 同样 200 返回完整 itemId
+  const payload = JSON.stringify({
+    agentId: 'orca-long-http',
+    name: 'Claude',
+    action: 'editing',
+    targets: [{ boardId: 'board-long', itemId: longItemId, selector: 'button.submit', ttlMs: 15_000 }],
+  });
+  const req = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:47631' },
+    async *iterator() { yield Buffer.from(payload); },
+  };
+  const httpRes = await handlePresence(hub, req, '/api/presence', 'http://127.0.0.1:47631');
+  assert.equal(httpRes.status, 200);
+  assert.equal(httpRes.body.agent.itemId, longItemId);
+  assert.equal(httpRes.body.agent.targets[0].itemId, longItemId);
+
+  // reconcileZombiePresence 精确收口长 itemId
+  reconcileZombiePresence(hub, {
+    batches: [{ batchId: 'batch-long', agentId: 'orca-long', status: 'done', frozenItems: longItems }],
+    items: [{ ...longItems[0], status: 'done' }],
+  });
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'orca-long'), false);
 });

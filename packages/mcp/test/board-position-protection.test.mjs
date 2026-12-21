@@ -113,8 +113,9 @@ test('[MCP] 更换 parent：仅重新落位当前画板且避开新父容器全�
   const layout = await readJson(path.join(project, 'canvas/layout.json'));
   assert.deepEqual(layout.nodes['src-peer'], { x: 600, y: 100 });
   assert.deepEqual(layout.nodes['dst-placed'], { x: 0, y: 0 });
-  assert.equal(layout.nodes['dst-unplaced'], undefined);
-  // dst-placed 在 (0,0)，dst-unplaced 默认排在 (550,0)，mover 应避开这两者落到第三位 (1100,0)。
+  // 变更 canvas.json 前已将未落盘的 dst-unplaced 按真实计算坐标定桩为 (550, 0)
+  assert.deepEqual(layout.nodes['dst-unplaced'], { x: 550, y: 0 });
+  // dst-placed 在 (0,0)，dst-unplaced 在 (550,0)，mover 应避开这两者落到第三位 (1100,0)。
   assert.deepEqual(layout.nodes.mover, { x: 1100, y: 0 });
 });
 
@@ -269,7 +270,10 @@ test('[MCP] 60+ 画板多组复杂布局压测：批量更新属性/误传 x/y/�
     }
   }
   const afterAttemptedOverwrite = await readJson(path.join(project, 'canvas/layout.json'));
-  assert.deepEqual(afterAttemptedOverwrite.nodes, nodes);
+  for (const [id, pos] of Object.entries(nodes)) {
+    assert.deepEqual(afterAttemptedOverwrite.nodes[id], pos, `已有坐标 ${id} 不得被修改`);
+  }
+  assert.equal(Object.keys(afterAttemptedOverwrite.nodes).length, scenes.length, '未落盘已有画板应已按计算坐标定桩');
 
   // 2) 在每个分组各新增 1 块画板：不得压到 8 块已定位画板，也不得压到 3 块未落盘默认排布画板。
   for (let gi = 0; gi < 6; gi++) {
@@ -316,3 +320,59 @@ test('[MCP] 60+ 画板多组复杂布局压测：批量更新属性/误传 x/y/�
     }
   }
 });
+
+test('[MCP] miyoo_remove：删板前先定桩幸存的未落盘画板坐标，杜绝多米诺移位', async t => {
+  const { project, call } = await setupWorkspace(t, 'miyoo-remove-pin-');
+  await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'g1', title: '流程', kind: 'flow' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', title: '一', parent: 'g1', source: { kind: 'placeholder' }, device: 'phone' },
+      { id: 'b2', title: '二', parent: 'g1', source: { kind: 'placeholder' }, device: 'phone' },
+    ],
+    links: [],
+  }, null, 2));
+  await writeFile(path.join(project, 'canvas/layout.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {},
+  }, null, 2));
+
+  await call('miyoo_remove', { id: 'b1', targetType: 'board' });
+  const layout = await readJson(path.join(project, 'canvas/layout.json'));
+  assert.equal(layout.nodes.b1, undefined);
+  assert.deepEqual(layout.nodes.b2, { x: 550, y: 0 }, '幸存画板 b2 应固化为删前真实坐标而非左移到 0');
+});
+
+test('[隔离] miyoo_upsert_board：MIYOO_PROFILE 误指业务仓内时拒绝写入 layout-write-journal.json', async t => {
+  const { project, call } = await setupWorkspace(t, 'miyoo-journal-inside-repo-');
+  const insideRepoProfile = path.join(project, '.unsafe-profile');
+  const oldProfile = process.env.MIYOO_PROFILE;
+  process.env.MIYOO_PROFILE = insideRepoProfile;
+  t.after(() => {
+    if (oldProfile === undefined) delete process.env.MIYOO_PROFILE;
+    else process.env.MIYOO_PROFILE = oldProfile;
+  });
+
+  await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'g1', title: '流程', kind: 'flow' }],
+    pages: [],
+    scenes: [],
+    links: [],
+  }, null, 2));
+
+  const res = await call('miyoo_upsert_board', {
+    boardId: 'safe-board-1',
+    title: '安全校验画板',
+    parent: 'g1',
+  });
+  assert.equal(res.board.id, 'safe-board-1');
+
+  await assert.rejects(
+    readFile(path.join(insideRepoProfile, 'layout-write-journal.json'), 'utf8'),
+    err => err.code === 'ENOENT',
+    '严禁在业务仓内创建或写入 layout-write-journal.json',
+  );
+});
+

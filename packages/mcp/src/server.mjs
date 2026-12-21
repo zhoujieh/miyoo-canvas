@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { CANVAS_HOSTNAME, localRequest } from '../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation } from '../../server/src/project-location.mjs';
+import { localRequest } from '../../server/src/control.mjs';
 import { sanitizeDisplayName } from '../../server/src/presence.mjs';
 import { RUNTIME_VERSION } from '../../server/src/version.mjs';
 import {
@@ -26,12 +27,33 @@ import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
 import {
   DEFAULT_DEV_PORT,
   handleStatusTool,
+  isBroadSystemOrHomeDir,
   resolveMcpServerTarget,
   shouldAutoRegisterAgent,
   statusTools,
 } from './tools/status.mjs';
+import {
+  buildMissingProjectMessage,
+  createRegistrationManager,
+  createTargetResolver,
+  extractCallProject,
+  formatClientDisplayName,
+  parseFileUriToDir,
+  PROJECTLESS_TOOLS,
+  selectProjectFromRoots,
+  targetKeyOf,
+  validateServerOrigin,
+  withProjectParam,
+} from './project-routing.mjs';
 
-export { MAX_STDIN_LINE_BYTES, DEFAULT_DEV_PORT, resolveMcpServerTarget, shouldAutoRegisterAgent };
+export {
+  MAX_STDIN_LINE_BYTES,
+  DEFAULT_DEV_PORT,
+  resolveMcpServerTarget,
+  shouldAutoRegisterAgent,
+  isBroadSystemOrHomeDir,
+  parseFileUriToDir,
+};
 
 const toolRegistry = new Map([
   ...statusTools.map(spec => [spec.name, { spec, handle: handleStatusTool }]),
@@ -65,7 +87,7 @@ const TOOL_ORDER = [
   'miyoo_report_feedback',
 ];
 
-const tools = TOOL_ORDER.map(toolName => toolRegistry.get(toolName).spec);
+const tools = TOOL_ORDER.map(toolName => withProjectParam(toolRegistry.get(toolName).spec));
 
 const prompts = [
   {
@@ -85,7 +107,8 @@ const prompts = [
 const SERVER_INSTRUCTIONS =
   '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
   '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
-  '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。';
+  '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。' +
+  '在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。';
 
 function loadGuideText() {
   for (const rel of ['./guide.md', '../guide.md']) {
@@ -181,28 +204,24 @@ export function createCanvasTools({
   getClientType = null,
   getLeaseToken = null,
   ensureRegistered = null,
+  queueState = null,
 }) {
-  let pendingWrite = Promise.resolve();
-  let pendingPresence = Promise.resolve();
+  const queues = queueState ?? { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
-  const origin = new URL(server);
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
-      !['localhost', CANVAS_HOSTNAME, '127.0.0.1', '[::1]'].includes(origin.hostname)) {
-    throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
-  }
+  const origin = validateServerOrigin(server);
   function enqueuePresence(task) {
-    const next = pendingPresence.then(task, task);
-    pendingPresence = next.catch(() => {});
+    const next = queues.pendingPresence.then(task, task);
+    queues.pendingPresence = next.catch(() => {});
     return next;
   }
   function runSerializedWrite(task) {
-    const writing = pendingWrite.then(task);
-    pendingWrite = writing.catch(() => {});
+    const writing = queues.pendingWrite.then(task);
+    queues.pendingWrite = writing.catch(() => {});
     return writing;
   }
   function waitForPendingWrite() {
-    return pendingWrite;
+    return queues.pendingWrite;
   }
   async function report(agent, remove = false, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
@@ -281,17 +300,20 @@ const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const AGENT_HEARTBEAT_MS = 20_000;
 const AGENT_TTL_MS = 60_000;
-
-function formatClientDisplayName(clientName) {
-  return sanitizeDisplayName(clientName, 40);
-}
+const DEFAULT_ROOTS_TIMEOUT_MS = 1500;
+const DEFAULT_TARGET_CACHE_TTL_MS = 1500;
 
 /** Start the stdio JSON-RPC MCP server loop and agent heartbeat lifecycle. */
 export function serve({
   input,
   output,
   project,
+  explicitProject,
+  fallbackProject,
   server,
+  explicitServer,
+  miyooPort,
+  miyooHome,
   profile,
   miyooHomeDir,
   agentId: trustedAgentId,
@@ -302,116 +324,235 @@ export function serve({
   heartbeatMs = AGENT_HEARTBEAT_MS,
   agentTtlMs = AGENT_TTL_MS,
   autoRegister = true,
+  devOnly = false,
+  homeDir = os.homedir(),
+  dynamicTarget = false,
+  targetResolverOptions = null,
+  rootsRequestTimeoutMs = DEFAULT_ROOTS_TIMEOUT_MS,
+  targetCacheTtlMs = DEFAULT_TARGET_CACHE_TTL_MS,
 }) {
-  const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
-  const origin = new URL(server);
-  let clientType = null;
-  let heartbeatTimer = null;
-  let closed = false;
-  let registered = false;
-  let leaseToken = null;
-  let syncQueue = Promise.resolve();
+  const resolvedExplicitProject = explicitProject !== undefined
+    ? (typeof explicitProject === 'string' && explicitProject.trim() ? explicitProject.trim() : null)
+    : (fallbackProject === undefined && typeof project === 'string' && project.trim() ? project.trim() : null);
+  const resolvedFallbackProject = fallbackProject !== undefined
+    ? fallbackProject
+    : (resolvedExplicitProject ?? process.cwd());
+  const resolvedExplicitServer = explicitServer !== undefined
+    ? (typeof explicitServer === 'string' && explicitServer.trim() ? explicitServer.trim() : null)
+    : (!dynamicTarget && typeof server === 'string' && server.trim() ? server.trim() : null);
+  const useDynamicTarget = Boolean(dynamicTarget || !resolvedExplicitServer);
 
-  function enqueueSync(task) {
-    const next = syncQueue.then(task, task);
-    syncQueue = next.catch(() => {});
-    return next;
+  if (resolvedExplicitServer) {
+    validateServerOrigin(resolvedExplicitServer);
   }
-
-  async function resolveRegistrationTarget() {
-    const location = await resolveProjectLocation(project);
-    const projectId = projectIdFor(location.root);
-    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
-    return { slug, projectId };
-  }
-
-  async function syncAgentRegistration(remove = false) {
-    if (!trustedCaller) return false;
-    if (!remove && closed) return false;
-    if (remove && !registered) return false;
-    const regAgentId = resolveRegisteredAgentId(trustedCaller);
-    if (!regAgentId) return false;
-    try {
-      const { slug, projectId } = await resolveRegistrationTarget();
-      if (!remove && closed) return false;
-      const endpoint = '/' + encodeURIComponent(slug) + '/api/agents'
-        + (remove ? '/' + encodeURIComponent(regAgentId) : '');
-      const body = remove ? undefined : JSON.stringify({
-        agentId: regAgentId,
-        ...(clientType ? { agentType: clientType } : {}),
-        name: formatClientDisplayName(clientType) ?? regAgentId.slice(0, 40),
-        ...(trustedCaller.sessionId ? { sessionId: trustedCaller.sessionId } : {}),
-        projectId,
-        ttlMs: agentTtlMs,
-      });
-      const headers = {
-        ...(!remove && { 'Content-Type': 'application/json' }),
-        ...(leaseToken && { 'X-Miyoo-Agent-Token': leaseToken }),
-      };
-      const response = await fetch(new URL(endpoint, origin), {
-        method: remove ? 'DELETE' : 'POST',
-        ...(Object.keys(headers).length && { headers }),
-        ...(body !== undefined && { body }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(remove ? 1000 : 2000),
-      });
-      if (!remove) {
-        if (response.ok) {
-          const data = await response.json().catch(() => null);
-          if (typeof data?.leaseToken === 'string' && data.leaseToken) {
-            leaseToken = data.leaseToken;
-          }
-          registered = true;
-          return true;
-        }
-        if (response.status === 403 || response.status === 404) {
-          leaseToken = null;
-          registered = false;
-        }
-        return false;
-      }
-      registered = false;
-      if (response.ok) leaseToken = null;
-      return response.ok;
-    } catch {
-      return false;
+  if (miyooPort !== undefined && miyooPort !== null && String(miyooPort).trim() !== '') {
+    const parsedPort = Number(String(miyooPort).trim());
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      throw new Error('端口无效：' + miyooPort);
     }
   }
 
-  function ensureRegistered(force = false) {
-    if (!trustedCaller || closed || !heartbeatTimer) return Promise.resolve(false);
-    if (!force && registered && leaseToken) return Promise.resolve(true);
-    return enqueueSync(() => {
-      if (force) {
-        registered = false;
-        leaseToken = null;
+  const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
+  let clientType = null;
+  let heartbeatTimer = null;
+  let closed = false;
+
+  let clientSupportsRoots = false;
+  let rootsLoaded = false;
+  let sessionRoots = [];
+  let rootsGeneration = 0;
+  let pendingRootsRefresh = null;
+  let nextServerRequestId = 0;
+  const pendingServerRequests = new Map();
+  const runners = new Map();
+  const queuesByTarget = new Map();
+
+  const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  const error = (id, code, message) => send({ id, error: { code, message } });
+
+  const resolveTargetForProject = createTargetResolver({
+    useDynamicTarget,
+    explicitServer: resolvedExplicitServer,
+    miyooPort,
+    miyooHome,
+    miyooHomeDir,
+    profile,
+    homeDir,
+    targetResolverOptions,
+    targetCacheTtlMs,
+  });
+
+  const regManager = createRegistrationManager({
+    trustedCaller,
+    autoRegister,
+    devOnly,
+    agentTtlMs,
+    getClientType: () => clientType,
+    isClosed: () => closed,
+    isHeartbeatActive: () => Boolean(heartbeatTimer),
+  });
+
+  function getOrCreateToolRunner(resolved) {
+    const targetKey = targetKeyOf(resolved);
+    const runnerKey = JSON.stringify([resolved.project, targetKey]);
+    let runner = runners.get(runnerKey);
+    if (!runner) {
+      const regEntry = regManager.getOrCreate(resolved);
+      let queueState = queuesByTarget.get(targetKey);
+      if (!queueState) {
+        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+        queuesByTarget.set(targetKey, queueState);
       }
-      return (!force && registered && leaseToken) ? true : syncAgentRegistration(false);
+      runner = createCanvasTools({
+        project: resolved.project,
+        server: resolved.server,
+        profile: resolved.profile,
+        miyooHomeDir: resolved.miyooHomeDir,
+        agentId: trustedAgentId,
+        sessionId: trustedSessionId,
+        serverScript,
+        canvasDist,
+        getClientDisplayName: () => formatClientDisplayName(clientType),
+        getClientType: () => clientType,
+        getLeaseToken: () => regEntry.leaseToken,
+        ensureRegistered: regEntry.autoRegister ? (force => regManager.ensureRegistered(regEntry, force)) : null,
+        queueState,
+      });
+      runners.set(runnerKey, runner);
+    }
+    return runner;
+  }
+
+  function sendServerRequest(method, params, timeoutMs = rootsRequestTimeoutMs) {
+    if (closed) return Promise.reject(new Error('MCP server closed'));
+    const reqId = `miyoo-srv-${++nextServerRequestId}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingServerRequests.delete(reqId);
+        reject(new Error(`客户端请求超时：${method}`));
+      }, timeoutMs);
+      timer.unref?.();
+      pendingServerRequests.set(reqId, { resolve, reject, timer });
+      send({ id: reqId, method, ...(params !== undefined ? { params } : {}) });
     });
   }
 
-  const call = createCanvasTools({
-    project,
-    server,
-    profile,
-    miyooHomeDir,
-    agentId: trustedAgentId,
-    sessionId: trustedSessionId,
-    serverScript,
-    canvasDist,
-    getClientDisplayName: () => formatClientDisplayName(clientType),
-    getClientType: () => clientType,
-    getLeaseToken: () => leaseToken,
-    ensureRegistered: autoRegister ? ensureRegistered : null,
-  });
+  function cancelPendingServerRequests() {
+    for (const [reqId, pending] of pendingServerRequests.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('MCP server closed'));
+      pendingServerRequests.delete(reqId);
+    }
+  }
+
+  async function resolveActiveProject(callProject, { allowRootsFetch = true } = {}) {
+    if (callProject) return { project: callProject, source: 'arg' };
+    if (clientSupportsRoots) {
+      if (allowRootsFetch) await refreshRoots();
+      const fromRoots = await selectProjectFromRoots(sessionRoots, {
+        homeDir,
+        useDynamicTarget,
+        resolveTargetForProject,
+      });
+      if (fromRoots.project) return { project: fromRoots.project, source: 'roots' };
+      if (fromRoots.reason === 'ambiguous-roots' && !resolvedExplicitProject) {
+        return { project: null, source: 'roots-ambiguous', candidates: fromRoots.candidates };
+      }
+    }
+    if (resolvedExplicitProject) {
+      return { project: path.resolve(resolvedExplicitProject), source: 'cli-or-env' };
+    }
+    const cwdFallback = path.resolve(resolvedFallbackProject ?? process.cwd());
+    if (await isBroadSystemOrHomeDir(cwdFallback, homeDir)) {
+      return { project: null, source: 'broad-fallback', fallbackDir: cwdFallback };
+    }
+    return { project: cwdFallback, source: 'cwd' };
+  }
+
+  async function syncActiveProjectRegistration({ allowRootsFetch = false } = {}) {
+    if (!trustedCaller || !heartbeatTimer || closed) return false;
+    const active = await resolveActiveProject(null, { allowRootsFetch }).catch(() => null);
+    if (!active?.project) return false;
+    const resolved = await resolveTargetForProject(active.project).catch(() => null);
+    return resolved ? regManager.registerResolved(resolved) : false;
+  }
+
+  async function refreshRoots({ force = false } = {}) {
+    if (!clientSupportsRoots || closed) return sessionRoots;
+    if (!force && rootsLoaded && !pendingRootsRefresh) return sessionRoots;
+    if (pendingRootsRefresh && !force) return pendingRootsRefresh;
+    const gen = ++rootsGeneration;
+    const task = (async () => {
+      try {
+        const result = await sendServerRequest('roots/list');
+        if (gen !== rootsGeneration) return sessionRoots;
+        const rawRoots = Array.isArray(result?.roots) ? result.roots : [];
+        const parsed = [];
+        const seen = new Set();
+        for (const item of rawRoots) {
+          const dir = parseFileUriToDir(item?.uri);
+          if (!dir) continue;
+          const dirStat = await stat(dir).catch(() => null);
+          if (!dirStat?.isDirectory()) continue;
+          const dirReal = await realpath(dir).catch(() => dir);
+          if (seen.has(dirReal)) continue;
+          seen.add(dirReal);
+          parsed.push(dirReal);
+        }
+        sessionRoots = parsed;
+        rootsLoaded = true;
+        void syncActiveProjectRegistration({ allowRootsFetch: false });
+        return sessionRoots;
+      } catch {
+        if (gen === rootsGeneration) rootsLoaded = true;
+        return sessionRoots;
+      } finally {
+        if (pendingRootsRefresh === task) pendingRootsRefresh = null;
+      }
+    })();
+    pendingRootsRefresh = task;
+    return task;
+  }
+
+  async function dispatchToolCall(toolName, rawArgs) {
+    if (!toolRegistry.has(toolName)) throw new Error('未知工具：' + toolName);
+    if (PROJECTLESS_TOOLS.has(toolName)) {
+      checkArguments(toolRegistry.get(toolName).spec.inputSchema, rawArgs);
+      return loadGuideText();
+    }
+    const { callProject, forwardedArgs } = await extractCallProject(toolName, rawArgs, {
+      hasExplicitProject: Boolean(resolvedExplicitProject),
+      homeDir,
+    });
+    const active = await resolveActiveProject(callProject);
+    if (!active.project) {
+      if (toolName === 'miyoo_status') {
+        checkArguments(toolRegistry.get(toolName).spec.inputSchema, forwardedArgs);
+        return {
+          ok: false,
+          needsProject: true,
+          code: 'PROJECT_NOT_SPECIFIED',
+          message: buildMissingProjectMessage(active),
+          cwd: active.fallbackDir ?? null,
+          ...(active.candidates ? { candidates: active.candidates } : {}),
+          server: { running: false, pointingTo: null, matchesCurrentProject: false },
+          project: null,
+        };
+      }
+      throw new Error(buildMissingProjectMessage(active));
+    }
+    const bypassCache = toolName === 'miyoo_status' || toolName === 'miyoo_init_project';
+    const resolved = await resolveTargetForProject(active.project, { bypassCache });
+    return getOrCreateToolRunner(resolved)(toolName, forwardedArgs);
+  }
 
   function startHeartbeat() {
     if (!autoRegister || !trustedCaller || heartbeatTimer || closed) return;
-    void enqueueSync(() => syncAgentRegistration(false));
     heartbeatTimer = setInterval(() => {
-      if (!closed) void enqueueSync(() => syncAgentRegistration(false));
+      if (!closed) regManager.heartbeatAll();
     }, heartbeatMs);
     heartbeatTimer.unref?.();
+    void syncActiveProjectRegistration({ allowRootsFetch: false });
   }
 
   function stopHeartbeatAndUnregister() {
@@ -419,31 +560,54 @@ export function serve({
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
-    if (trustedCaller) {
-      return enqueueSync(() => syncAgentRegistration(true));
-    }
-    return Promise.resolve(false);
+    cancelPendingServerRequests();
+    return regManager.unregisterAll();
   }
-
-  const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-  const error = (id, code, message) => send({ id, error: { code, message } });
 
   async function handleLine(line) {
     if (!line.trim()) return;
     let message;
     try { message = JSON.parse(line); }
     catch { return error(null, -32700, 'Parse error'); }
-    if (!object(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string' ||
+    if (!object(message) || message.jsonrpc !== '2.0') {
+      return error(null, -32600, 'Invalid Request');
+    }
+
+    // 处理客户端对服务端请求（如 roots/list）的 JSON-RPC 响应
+    if (message.method === undefined && message.id !== undefined &&
+        (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) {
+      const pending = pendingServerRequests.get(message.id);
+      if (pending) {
+        pendingServerRequests.delete(message.id);
+        clearTimeout(pending.timer);
+        if (Object.hasOwn(message, 'error')) {
+          pending.reject(new Error(message.error?.message ?? 'Client request error'));
+        } else {
+          pending.resolve(message.result);
+        }
+      }
+      return;
+    }
+
+    if (typeof message.method !== 'string' ||
         (message.id !== undefined && !['number', 'string'].includes(typeof message.id) && message.id !== null)) {
       return error(null, -32600, 'Invalid Request');
     }
     const { id, method, params } = message;
-    if (id === undefined) return;
+    if (id === undefined) {
+      if (method === 'notifications/initialized' && clientSupportsRoots) {
+        void refreshRoots({ force: true });
+      } else if (method === 'notifications/roots/list_changed' && clientSupportsRoots) {
+        void refreshRoots({ force: true });
+      }
+      return;
+    }
     switch (method) {
       case 'initialize':
         if (typeof params?.clientInfo?.name === 'string') {
           clientType = sanitizeDisplayName(params.clientInfo.name, 64);
         }
+        clientSupportsRoots = Boolean(object(params?.capabilities) && object(params.capabilities.roots));
         startHeartbeat();
         return send({
           id,
@@ -461,7 +625,7 @@ export function serve({
       case 'tools/call':
         if (!object(params) || typeof params.name !== 'string') return error(id, -32602, 'Invalid params');
         try {
-          const result = await call(params.name, params.arguments === undefined ? {} : params.arguments);
+          const result = await dispatchToolCall(params.name, params.arguments === undefined ? {} : params.arguments);
           const text = typeof result === 'string' ? result : JSON.stringify(result);
           return send({ id, result: { content: [{ type: 'text', text }] } });
         } catch (failure) {
@@ -595,24 +759,22 @@ if (isMainEntry()) {
         'dev-only': { type: 'boolean', default: false },
       },
     });
-    const project = values.project ?? process.env.MIYOO_PROJECT ?? process.cwd();
-    const target = await resolveMcpServerTarget({
-      server: values.server ?? process.env.MIYOO_SERVER,
-      miyooPort: process.env.MIYOO_PORT,
-      miyooHome: process.env.MIYOO_HOME,
-      profile: values.profile ?? process.env.MIYOO_PROFILE,
-      project,
-    });
+    const explicitProject = values.project ?? process.env.MIYOO_PROJECT ?? null;
+    const explicitServer = values.server ?? process.env.MIYOO_SERVER ?? null;
+    const explicitProfile = values.profile ?? process.env.MIYOO_PROFILE ?? undefined;
     const instance = serve({
       input: process.stdin,
       output: process.stdout,
-      project: target.project ?? project,
-      server: target.server,
-      profile: values.profile ?? process.env.MIYOO_PROFILE ?? target.profileDir ?? undefined,
-      miyooHomeDir: target.miyooHomeDir ?? undefined,
+      explicitProject,
+      fallbackProject: process.cwd(),
+      explicitServer,
+      miyooPort: process.env.MIYOO_PORT,
+      miyooHome: process.env.MIYOO_HOME,
+      profile: explicitProfile,
       agentId: values['agent-id'],
       sessionId: values['session-id'],
-      autoRegister: shouldAutoRegisterAgent({ devOnly: values['dev-only'], target }),
+      devOnly: values['dev-only'],
+      dynamicTarget: true,
     });
     let exiting = false;
     const shutdownOnSignal = signal => {

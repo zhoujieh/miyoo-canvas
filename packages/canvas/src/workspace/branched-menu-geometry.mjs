@@ -1,9 +1,9 @@
 export const BM_PAD = 0;
 export const BM_MARK = 16;
 export const BM_DEFAULT_ROW_HEIGHT = 36;
-export const BM_DEFAULT_INDENT = 40;
-export const BM_DEFAULT_TRUNK = 14;
-export const BM_DEFAULT_RADIUS = 10;
+export const BM_DEFAULT_INDENT = 28;
+export const BM_DEFAULT_TRUNK = 12;
+export const BM_DEFAULT_RADIUS = 8;
 export const BM_DEFAULT_LINE_WIDTH = 1.5;
 export const BM_DEFAULT_FONT_SIZE = 14;
 
@@ -19,8 +19,8 @@ export function computeBranchMetrics({
 }) {
   const safeCount = Math.max(0, Number.isFinite(count) ? Math.floor(count) : 0);
   const bodyH = BM_PAD * 2 + safeCount * rowHeight;
-  const r = Math.max(0, Math.min(radius, rowHeight / 2 - 2, indent - trunk - 8));
-  const endX = Math.max(trunk, indent - 8);
+  const r = Math.max(0, Math.min(radius, rowHeight / 2 - 2, indent - trunk - 4));
+  const endX = Math.max(trunk, indent - 4);
   const rowY = index => BM_PAD + index * rowHeight + rowHeight / 2;
   const trunkPath = safeCount > 0 ? `M ${trunk} 0 V ${rowY(safeCount - 1) - r}` : '';
   const branches = Array.from({ length: safeCount }, (_, index) => {

@@ -27,6 +27,7 @@
 .ui-text[data-weight="semibold"] { font-weight: 600; }
 .ui-text[data-tone="secondary"] { color: var(--colors-text-secondary); }
 .ui-text[data-tone="tertiary"] { color: var(--colors-text-tertiary); }
+.ui-text[data-tone="danger"] { color: var(--colors-danger); }
 .ui-text[data-lines] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .ui-text[data-lines="1"] { -webkit-line-clamp: 1; }
 .ui-badge {
@@ -46,25 +47,6 @@
 .ui-panel-subtitle { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--typography-mono-sm); color: var(--colors-text-tertiary); }
 .workspace-inspector .ui-panel-header .workspace-inspector-close { position: static; }
 .ui-canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
-.ui-external-layout-banner {
-  position: absolute;
-  inset: var(--spacing-3) auto auto 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
-  border-radius: var(--rounded-lg);
-  background: var(--glass-surface-opaque);
-  border: 1px solid var(--colors-border-strong);
-  box-shadow: var(--elevation-2);
-  color: var(--colors-text);
-  font: var(--typography-body-sm);
-  white-space: nowrap;
-}
-.ui-external-layout-text { color: var(--colors-text); font: var(--typography-body-sm); }
-.ui-external-layout-actions { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
 
 :root { --colors-surface-opaque: var(--glass-surface-opaque); }
 .ui-inspector { min-block-size: 0; }
@@ -401,11 +383,11 @@
   background-image: none;
   color: var(--color-on-error);
 }
-:is(.ui-button, .ui-icon-button):focus-visible {
+html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-:is(.ui-button, .ui-icon-button)[data-variant="destructive"]:focus-visible {
+html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-variant="destructive"]:focus-visible {
   outline-color: var(--colors-danger);
 }
 .ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"]),
@@ -594,8 +576,11 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .review-author-error::before { background: var(--colors-danger); }
 .change-sheet-status-warning::before { background: var(--colors-warning); }
 .workspace-top-actions .global-settings-trigger { border-radius: var(--rounded-full); }
-:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) {
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
+}
+:is(.canvas-inline-stage, .change-sheet-popover) .annotation-edit-form {
+  border-radius: var(--rounded-md);
 }
 .canvas-shortcut-tip { font: var(--typography-body-sm); }
 [role="tooltip"] {
@@ -671,7 +656,7 @@ dialog.ui-shortcut-guide {
   color: var(--colors-text-secondary);
   background: var(--fill-hover);
 }
-.ui-shortcut-hint:focus-visible {
+html[data-input-modality="keyboard"] .ui-shortcut-hint:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -767,7 +752,6 @@ dialog.ui-shortcut-guide {
   .ui-segmented, .ui-segmented button, .astryx-slider, .astryx-code-block) {
   border: 0;
 }
-:is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), textarea):focus-visible),
 html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -815,7 +799,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   background: var(--fill-hover);
   color: var(--colors-text);
 }
-.scene-nav-icon-trigger:focus-visible {
+html[data-input-modality="keyboard"] .scene-nav-icon-trigger:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -848,7 +832,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   background: var(--fill-selected);
   color: var(--colors-text);
 }
-.scene-icon-picker-item:focus-visible {
+html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -987,12 +971,14 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   color: var(--colors-success);
 }
 .annotation-image-draft { border-radius:var(--rounded-md); }
+.annotation-attachment-thumb { border-radius: var(--rounded-md); }
+.annotation-attachment-remove.ui-icon-button { border-radius: var(--rounded-full); box-shadow: 0 1px 2px var(--edge-shadow-soft); }
 .canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
 .canvas-comment-input .astryx-text-area,
 .canvas-comment-input .astryx-text-area:focus-within {
   border: 0; box-shadow: none; outline: none; background: transparent;
 }
-.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
+.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 20px; resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
 .element-color-swatch {
   flex: none;
   width: var(--spacing-3);
@@ -1058,8 +1044,14 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   box-shadow: none;
 }
 
-:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) {
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
+}
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar)[data-multiline="true"] {
+  border-radius: var(--rounded-lg);
+}
+:is(.canvas-inline-stage, .change-sheet-popover) .annotation-edit-form {
+  border-radius: var(--rounded-md);
 }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
   background: var(--colors-inspect);
@@ -1155,7 +1147,7 @@ dialog.ui-drawer.global-settings-drawer {
   box-shadow: inset 0 0 0 1px var(--colors-border-strong);
   color: var(--colors-text);
 }
-.global-settings-drawer .global-settings-card .astryx-text-input.astryx-text-input:focus-within {
+html[data-input-modality="keyboard"] .global-settings-drawer .global-settings-card .astryx-text-input.astryx-text-input:focus-within {
   box-shadow: inset 0 0 0 1px var(--focus-ring), 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent);
 }
 .global-settings-drawer .astryx-text-input input { font: var(--typography-body); color: var(--colors-text); }
@@ -1188,7 +1180,7 @@ dialog.ui-drawer.global-settings-drawer {
   margin: calc(-1 * var(--spacing-xs));
 }
 .global-settings-drawer .review-portrait-option:not([data-selected="true"]):hover { background: var(--fill-hover); }
-.global-settings-drawer .review-portrait-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+html[data-input-modality="keyboard"] .global-settings-drawer .review-portrait-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .global-settings-drawer .review-portrait-upload.ui-icon-button {
   background: var(--fill-control);
   color: var(--colors-text-secondary);

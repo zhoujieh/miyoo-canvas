@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
-import { markerCameraShift } from './review-geometry.mjs';
+import { filterVisibleReviewItems, markerCameraShift, waitForFrame } from './review-geometry.mjs';
+export { filterVisibleReviewItems, waitForFrame };
 import { InlineReviewOverlay } from './inline-review';
 import {
   derivePublicReviewerDefaults,
@@ -17,48 +19,16 @@ import {
   serializeAvatarExtension,
 } from './review-author.mjs';
 import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
+import { buildVoiceCommitPatch } from './voice-comment-model.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
-const newId = () => 'a-' + crypto.randomUUID();
+const newId = () => 'a-' + safeRandomUUID();
 const timestamp = () => new Date().toISOString();
 const emptyItems = [];
 const repliesOf = note => Array.isArray(note?.['x-replies'])
   ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
   : emptyItems;
-
-export function waitForFrame(bridges, scene, route, previousKey) {
-  function ready() {
-    const frame = bridges.get(scene);
-    return frame?.ready && (!previousKey || previousKey !== frame.documentKey) && (!route || frame.state.route === route) ? frame : null;
-  }
-  const frame = ready();
-  if (frame) return Promise.resolve(frame);
-  return new Promise(resolve => {
-    function finish(frame) {
-      clearTimeout(timer);
-      unsubscribe();
-      resolve(frame);
-    }
-    const unsubscribe = bridges.subscribe(() => {
-      const frame = ready();
-      if (frame) finish(frame);
-    });
-    const timer = setTimeout(() => finish(null), 2000);
-  });
-}
-
-export function filterVisibleReviewItems(stored = emptyItems, changeItemsByAnnotationId = null) {
-  return (stored ?? emptyItems).filter(item => {
-    const sheetItem = changeItemsByAnnotationId?.get(item.id);
-    if (sheetItem) {
-      if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
-      if (sheetItem.legacyResolved) return false;
-      return true;
-    }
-    return item.status !== 'resolved' && item['x-verified'] !== true && item.verificationStatus !== 'verified';
-  });
-}
 
 export function useCanvasReview({
   data,
@@ -74,6 +44,8 @@ export function useCanvasReview({
   onRecallItem,
   onDismissActive,
   capabilities: capabilitiesProp,
+  voice = null,
+  currentSceneTabId = null,
 }) {
   const capabilities = useMemo(
     () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
@@ -272,6 +244,10 @@ export function useCanvasReview({
 
   function add(board, point, domAnchor) {
     if (!canWriteAnnotation || busy.current) return;
+    if (voice?.isActive) {
+      if (voice.isRecording) voice.collapse();
+      return;
+    }
     closeDraft();
     setSavedId(null);
     selectBoard(board.id);
@@ -289,12 +265,20 @@ export function useCanvasReview({
     };
     if (domAnchor) anchor['x-anchor'] = domAnchor;
     const id = newId();
-    setDraft({ type: 'add', id, anchor, text: '' });
+    const autoVoice = voice?.commentDefaultInput === 'voice';
+    if (autoVoice) {
+      void voice.startCaptureSession({ id, targetKind: 'new', anchor, sceneTabId: currentSceneTabId }).then(res => {
+        if (res?.fallbackText) setDraft({ type: 'add', id, anchor, text: '' });
+      });
+    } else {
+      setDraft({ type: 'add', id, anchor, text: '' });
+    }
     const targetFrame = bridges.get(board.id);
     if (!domAnchor && targetFrame?.ready) {
       void targetFrame.request(BRIDGE_COMMANDS.CAPTURE_ANCHOR, { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
-        if (result) setDraft(previous => previous?.id === id
-          ? { ...previous, anchor: { ...previous.anchor, 'x-anchor': result } } : previous);
+        if (!result) return;
+        setDraft(previous => previous?.id === id ? { ...previous, anchor: { ...previous.anchor, 'x-anchor': result } } : previous);
+        voice?.updateAnchor?.(id, { 'x-anchor': result });
       }).catch(() => {});
     }
   }
@@ -552,6 +536,32 @@ export function useCanvasReview({
     });
   }
 
+  function commitVoice({ snapshot, summary, transcript, attachment }) {
+    if (!canWriteAnnotation || !snapshot) return Promise.resolve(false);
+    const body = buildVoiceCommitPatch({
+      snapshot, summary, transcript, attachment, author: identity, replyId: newId(),
+      avatar: serializeAvatarExtension(authorProfile?.avatar), replyAvatar: authorProfile?.avatar,
+      createdAt: snapshot.createdAt || timestamp(),
+    });
+    const isReply = body.op === 'reply';
+    return update(body, data.etags.annotations, {
+      replay: (result, final) => !final && (!isReply || result.data?.items?.some(item => item.id === snapshot.replyNoteId)),
+      saved: isReply ? undefined : () => setSavedId(snapshot.id),
+    });
+  }
+  const fallbackVoiceToText = snap => {
+    if (!snap || snap.targetKind !== 'new' || !snap.anchor) return;
+    setDraft({ type: 'add', id: snap.id, anchor: snap.anchor, text: snap.draftText || '' });
+  };
+  const startDraftVoice = currentDraft => {
+    if (!currentDraft || !voice) return;
+    void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId })
+      .then(res => { if (res?.ok) setDraft(null); });
+  };
+  const startReplyVoice = targetNote => {
+    if (targetNote && voice) void voice.startCaptureSession({ id: newId(), targetKind: 'reply', replyNoteId: targetNote.id, sceneTabId: currentSceneTabId });
+  };
+
   return {
     items,
     stored,
@@ -587,6 +597,11 @@ export function useCanvasReview({
     resume,
     dismissExpanded,
     submit,
+    voice,
+    commitVoice,
+    fallbackVoiceToText,
+    startDraftVoice,
+    startReplyVoice,
     submitDirect: onDirectDispatchComment ? submitDirect : undefined,
     recallItem: onRecallItem,
     sendReply,
@@ -648,8 +663,10 @@ export function CanvasAnnotations({
   onMarkHandled,
   onZoomCluster,
   onPositionMarker,
+  voice: voiceProp = null,
 }) {
-  const projection = useReviewProjection({ scene, review, bridges, area, visible });
+  const voice = voiceProp ?? review.voice ?? null;
+  const projection = useReviewProjection({ scene, review, bridges, area, visible, voiceState: voice?.state ?? null });
   const itemsById = useMemo(
     () => new Map(review.items.map(item => [item.id, item])),
     [review.items],
@@ -767,6 +784,10 @@ export function CanvasAnnotations({
       onSelectAuthorPreset={review.selectAuthorPreset}
       onUploadAuthorAvatar={review.uploadAuthorAvatar}
       onResetAuthorAvatar={review.resetAuthorAvatar}
+      voice={voice}
+      voicePoint={projection?.voicePoint ?? null}
+      onStartDraftVoice={review.startDraftVoice}
+      onStartReplyVoice={review.startReplyVoice}
       canWriteAnnotation={review.canWriteAnnotation ?? true}
       canManageAnnotation={review.canManageAnnotation ?? true}
       canEditEntry={review.canEditEntry ?? null}

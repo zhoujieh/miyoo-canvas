@@ -1,12 +1,13 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
+import { boardLocalPosition, createSceneModel } from '@miyoo/schema/layout';
 import { autoBindSessionGroup, resolveBoardGroupId } from '../../../server/src/agent-sessions.mjs';
 import { summarizeIdentities } from '../../../server/src/identities.mjs';
 import { loadProjectMocks } from '../../../server/src/mock-engine.mjs';
 import { recordLayoutWriteJournal } from '../../../server/src/layout-guard.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
-import { projectIdFor } from '../../../server/src/project-location.mjs';
+import { projectIdFor, resolveSafeLocalProfileDir } from '../../../server/src/project-location.mjs';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
   computeAutoPosition,
@@ -201,6 +202,52 @@ async function getState(file, profileOpt, miyooHomeDir) {
   };
 }
 
+function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds = null) {
+  const scenes = canvas?.scenes ?? [];
+  const nodes = layoutData?.nodes ?? {};
+  const unplacedScenes = scenes.filter(scene => {
+    if (!scene?.id || excludeIds?.has(scene.id)) return false;
+    const existing = Object.hasOwn(nodes, scene.id) ? nodes[scene.id] : null;
+    return !existing || !Number.isFinite(existing.x) || !Number.isFinite(existing.y);
+  });
+  if (!unplacedScenes.length) return null;
+  const model = createSceneModel(canvas, layoutData ?? { nodes: {} }, devices);
+  const pinned = {};
+  for (const scene of unplacedScenes) {
+    const board = model.boards.get(scene.id);
+    if (!board) continue;
+    const local = boardLocalPosition(model, board, board);
+    if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) continue;
+    const prev = Object.hasOwn(nodes, scene.id) && object(nodes[scene.id]) ? nodes[scene.id] : {};
+    pinned[scene.id] = { ...prev, x: Math.round(local.x), y: Math.round(local.y) };
+  }
+  return Object.keys(pinned).length ? pinned : null;
+}
+
+async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDir) {
+  const rawJournalDir = resolveEffectiveProfileDir(projectRoot, profileOpt, miyooHomeDir);
+  try {
+    const { profileDir } = await resolveSafeLocalProfileDir(projectRoot, rawJournalDir);
+    return profileDir;
+  } catch {
+    return null;
+  }
+}
+
+async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalDir, excludeIds = null }) {
+  if (!canvas?.scenes?.length) return false;
+  return retryConflict(async () => {
+    const { data, etag } = await readLayout(layoutFile);
+    const pinned = computePinnedUnplacedNodes(canvas, data, profile?.devices ?? {}, excludeIds);
+    if (!pinned) return false;
+    const nextLayout = { ...data, nodes: { ...(data.nodes ?? {}), ...pinned } };
+    checkDiagnostics(validateDocument('layout', nextLayout));
+    const written = await write(layoutFile, nextLayout, { expectedEtag: etag });
+    if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+    return true;
+  });
+}
+
 async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
   const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, identity, mock, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
@@ -214,6 +261,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
   let applyExplicitPosition = false;
   let applyAfter = null;
@@ -224,7 +272,17 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
 
   const result = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
-    const currentLayout = await readLayout(layoutFile);
+    const rawLayout = await readLayout(layoutFile);
+    const pinnedPreview = computePinnedUnplacedNodes(priorCanvas, rawLayout.data, profile?.devices ?? {});
+    const currentLayout = pinnedPreview
+      ? {
+          ...rawLayout,
+          data: {
+            ...rawLayout.data,
+            nodes: { ...(rawLayout.data.nodes ?? {}), ...pinnedPreview },
+          },
+        }
+      : rawLayout;
     const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
     const afterBoard = hasAfter ? (priorCanvas.scenes ?? []).find(board => board.id === after) : null;
@@ -435,6 +493,15 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         }
       }
       attemptWarnings = collected;
+      // 变更 canvas.json 前先将尚未写入 layout.json 的已有画板坐标定桩并记入台账，防止多米诺移位。
+      if (pinnedPreview) {
+        await pinUnplacedBoardsInLayout({
+          canvas: priorCanvas,
+          layoutFile,
+          profile,
+          journalDir,
+        });
+      }
     }, { expectedEtag: etag });
     warnings = attemptWarnings;
     hasAvoidance = attemptAvoidance;
@@ -506,8 +573,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           }
         }
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
-        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
         return written;
       });
     } catch (error) {
@@ -526,13 +592,15 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
   const { id, targetType, cascade = false } = args;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
+  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
   const expectedCollection = targetType ? typeMap[targetType] : null;
   let removedKind;
   let removedNodeIds = new Set();
 
   await retryConflict(async () => {
-    const { etag } = await read(canvasFile);
+    const { data: priorCanvas, etag } = await read(canvasFile);
     removedNodeIds = new Set();
     return patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
@@ -574,6 +642,14 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
         canvas.links = (canvas.links ?? []).filter(item => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
       }
       checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+      // 变更 canvas.json 前先将幸存的未落盘已有画板按删前真实坐标定桩并记入台账。
+      await pinUnplacedBoardsInLayout({
+        canvas: priorCanvas,
+        layoutFile,
+        profile,
+        journalDir,
+        excludeIds: removedNodeIds,
+      });
     }, { expectedEtag: etag });
   });
 
@@ -598,8 +674,7 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
       if (changed) {
         checkDiagnostics(validateDocument('layout', data));
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
-        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
       }
     });
   }

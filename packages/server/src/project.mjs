@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { applyOverrides, read, StoreError, validate } from '@miyoo/schema';
+import { applyOverrides, mergeProfileServicesWithCanvas, read, StoreError, validate } from '@miyoo/schema';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { projectIdFor, within } from './project-location.mjs';
@@ -121,7 +121,8 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
 
   const scope = await projectScope(descDir, effectiveProfileDir);
   const view = applyOverrides(canvas, overrides);
-  const effectiveRoutingProfile = runtimeOptions.isPublicReview ? (runtimeOptions.cloudProfile ?? null) : profile;
+  const rawRoutingProfile = runtimeOptions.isPublicReview ? (runtimeOptions.cloudProfile ?? null) : profile;
+  const effectiveRoutingProfile = mergeProfileServicesWithCanvas(rawRoutingProfile, canvas);
   return {
     canvas,
     layout: layout ?? null,

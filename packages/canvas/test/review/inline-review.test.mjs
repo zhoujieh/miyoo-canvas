@@ -184,7 +184,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   const authorProfile = { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } };
   const bounds = { left: 0, top: 0, right: 1024, bottom: 720 };
 
-  // 1. 落点输入态：展示圆形头像落点与磨砂圆角输入条，去掉「新建标注」与关闭栏，并可在零修改时打开作者设置
+  // 1. 落点输入态：展示圆形头像落点与磨砂圆角输入条，去掉「新建标注」与关闭栏，输入框内不再重复渲染头像设置触发器
   const addMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
     commentMode: true,
@@ -197,7 +197,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   }));
   assert.match(addMarkup, /data-testid="inline-draft-pin"/);
   assert.match(addMarkup, /data-testid="inline-comment-composer"/);
-  assert.match(addMarkup, /设置评论头像与昵称/);
+  assert.doesNotMatch(addMarkup, /设置评论头像与昵称/);
   assert.doesNotMatch(addMarkup, /新建标注/);
   assert.doesNotMatch(addMarkup, /关闭标注/);
 
@@ -304,7 +304,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   }));
   assert.match(reading, /选了两件，仍然没显示件数/);
   assert.doesNotMatch(reading, /inline-reply-form|textarea/);
-  assert.match(bubbleMarkup, /继续回复/);
+  assert.match(bubbleMarkup, /placeholder="回复…"/);
   assert.match(bubbleMarkup, /更多操作/);
 
   // 3. overlays===false（showPassivePins=false）时隐藏被动图钉，保留评论模式指针头像；全局设置入口已常驻工作区右上角
@@ -466,7 +466,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.ok(saveBtnMatch && /type="button"/.test(saveBtnMatch[0]));
   assert.match(composerHtml, /aria-label="交给 Agent"/);
   assert.match(composerHtml, /aria-label="仅保存评论"/);
-  assert.match(composerHtml, /添加评论，Enter 交给 Agent…/);
+  assert.match(composerHtml, /placeholder="添加评论…"/);
   assert.doesNotMatch(composerHtml, /data-target-agent-brand=/);
 
   const brandedComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
@@ -737,3 +737,86 @@ test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内�
     /:is\(\[popover\]:popover-open,\s*dialog\.ui-dialog\[open\],\s*dialog\.ui-drawer\[open\]\)\s*\{[^}]*pointer-events:\s*auto;/,
   );
 });
+
+test('[业务] inline-review：评论/回复框精简占位去头像、多行换布局与 VoicePill 紧凑录音态（#174）', async () => {
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx');
+  const { VoicePill } = await loadBundledModule('src/ui/voice-pill.jsx');
+  const { COMPOSER_WIDTH, VOICE_COMPOSER_WIDTH } = await loadBundledModule('src/review/review-geometry.mjs');
+
+  assert.ok(VOICE_COMPOSER_WIDTH > 0 && VOICE_COMPOSER_WIDTH < COMPOSER_WIDTH);
+
+  const bounds = { left: 0, top: 0, right: 1024, bottom: 720 };
+  const authorProfile = { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } };
+  const composerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-174', text: '' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    onChangeAuthorName: () => {},
+    onSubmitDirect: () => {},
+  }));
+  assert.doesNotMatch(composerHtml, /review-author-trigger|设置评论头像与昵称/);
+  assert.match(composerHtml, /placeholder="添加评论…"/);
+  assert.doesNotMatch(composerHtml, /data-multiline="true"/);
+  assert.match(composerHtml, /class="canvas-inline-composer-footer"/);
+
+  const multilineComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-174-ml', text: '第一行\n第二行' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    onSubmitDirect: () => {},
+  }));
+  assert.match(multilineComposerHtml, /data-multiline="true"/);
+  assert.match(multilineComposerHtml, /class="canvas-inline-composer-footer"/);
+
+  const voiceOverlayHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    bounds,
+    authorProfile,
+    voicePoint: { x: 240, y: 200 },
+    voice: {
+      state: { phase: 'recording', targetKind: 'new', expanded: true, elapsedMs: 12000, warned: false, confirmCancel: false },
+      levels: [0.2, 0.4, 0.6],
+    },
+  }));
+  assert.match(voiceOverlayHtml, new RegExp(`width:${VOICE_COMPOSER_WIDTH}px`));
+  assert.match(voiceOverlayHtml, /data-voice-recording="true"/);
+  assert.match(voiceOverlayHtml, /data-testid="voice-pill"/);
+  assert.match(voiceOverlayHtml, /data-testid="voice-pill-timer"/);
+  assert.match(voiceOverlayHtml, /data-testid="voice-pill-cancel"/);
+  assert.match(voiceOverlayHtml, /data-testid="voice-pill-stop"/);
+  assert.match(voiceOverlayHtml, /<canvas[^>]*class="ui-voice-pill-wave"/);
+  assert.doesNotMatch(voiceOverlayHtml, /ui-voice-pill-dot/);
+
+  const confirmHtml = renderToStaticMarkup(React.createElement(VoicePill, { confirmCancel: true, elapsedMs: 5000 }));
+  assert.match(confirmHtml, /data-testid="voice-pill-confirm-cancel"/);
+
+  const annotationInputSrc = readFileSync(path.join(canvasRoot, 'src/review/annotation-input.jsx'), 'utf8');
+  assert.match(annotationInputSrc, /singleLineWidthRef/);
+  assert.match(annotationInputSrc, /narrowContent\s*>\s*singleLineHeight\s*\+\s*2/);
+
+  const { AttachmentChips } = await loadBundledModule('src/review/review-attachments.jsx');
+  const chipsHtml = renderToStaticMarkup(React.createElement(AttachmentChips, {
+    attachments: [
+      { id: 'img-1', kind: 'image', name: '截图.png', dataUrl: 'data:image/png;base64,AA==' },
+      { id: 'vid-1', kind: 'video', name: '录屏.mp4' },
+    ],
+    onPreview: () => {},
+    onRemove: () => {},
+  }));
+  assert.match(chipsHtml, /class="[^"]*annotation-attachment-thumb[^"]*"[^>]*><img src="data:image\/png;base64,AA==" alt="截图\.png"\/>/);
+  assert.match(chipsHtml, /annotation-attachment-remove/);
+  assert.match(chipsHtml, /aria-label="移除附件 截图\.png"/);
+  assert.match(chipsHtml, /class="annotation-attachment-name">录屏\.mp4<\/span>/);
+
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  assert.match(shellCss, /\.canvas-comment-input textarea[\s\S]*calc\(14px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(workspaceCss, /\.canvas-annotation-message[\s\S]*calc\(14px \* var\(--ui-font-scale, 1\)\)/);
+});
+

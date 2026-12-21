@@ -26,6 +26,7 @@
 | `MIYOO_SERVER_MODE` | `public-review` | 开启公网评审模式；未设置时保持本机 `local` 模式（`47631`/`47632`） |
 | `MIYOO_BASE_DOMAIN` | `canvas.example.com` | 公网根域名，用于生成画板单层子域与 CORS/Origin 校验 |
 | `MIYOO_PUBLIC_PROTOCOL` | `https` | 对外暴露协议，建议生产环境固定 `https` |
+| `MIYOO_PUBLIC_PORT` | `8443` | 可选对外暴露端口（`1–65535` 整数），非默认端口部署时使用（CLI `--public-port` 优先） |
 | `MIYOO_BIND_HOST` | `127.0.0.1` | 服务监听地址，仅允许本机反代访问，避免裸露公网端口 |
 | `MIYOO_PORT` | `47631` | 服务端监听端口 |
 | `MIYOO_HOME` | `/srv/miyoo/home` | 服务端运行时目录（含 `review-media/` MP4 附件目录） |
@@ -61,6 +62,7 @@
      - `viewerWritePolicy`：可选，`viewer` 只读角色的上游写门控（`"inherit"` | `"block"` | `"allow-auth"`，默认 `"inherit"` 跟随 `writePolicy`）。设为 `"block"` 时，`viewer` 可正常 `GET` 渲染场景页，但非安全写请求与 WebSocket Upgrade 返回 `403`。
      - `denyWritePaths`：可选，追加禁写路径模式。`scenario-only` 模式下默认内置拦截登出、登录、改密、注销与解绑等破坏测试号生命周期的接口（返回 `403 SCENARIO_AUTH_PROTECTED`），无视角色生效。
      - `exposeCookieNames`：可选，双提交 CSRF 白名单（如 `["XSRF-TOKEN"]`，默认 `[]`）。命中白名单且非内部 `miyoo_*` 的 Cookie 会剥离 `Domain` 转为当前代理子域 Host-only + `Secure` 下发浏览器供前端读取，主认证会话 Cookie 仍仅留服务端 Jar。
+     - `loginPath` / `loggedInCookie`：可选，服务级快捷登录弹窗入口配置。`loginPath` 须为 `/` 开头的站内相对路径（严禁协议头、`//`、反斜杠、空白与控制字符）；`loggedInCookie` 须为合法 Cookie 名且严禁 `miyoo_*` / `__host-miyoo_*` / `__secure-miyoo_*` 保留前缀。前端仅接收 `loginPath` 与 `hasLoggedInCookieCheck` 布尔标志，绝不回传 Cookie 名或值；`scenario-only` 服务强制不开放登录入口。
      - `headers`：可选，上游固定受信请求头（支持 `"$ENV:VAR_NAME"`），例如向预发 WAF 传递固定标识头以豁免同出口 IP 频控；黑名单头（`host`/`cookie`/`set-cookie`/`connection`/`upgrade`/`proxy-*` 等）启动时会被拦截。
 2. 复制 [`templates/miyoo-server.service.example`](templates/miyoo-server.service.example) 到 `/etc/systemd/system/miyoo-server.service`，替换 `<YOUR_SERVER_USER>` 与实际路径。
 3. 确认配置文件权限并启动服务：

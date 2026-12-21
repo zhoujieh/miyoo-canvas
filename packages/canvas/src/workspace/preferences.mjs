@@ -3,13 +3,40 @@ import { canvasBgIds } from './canvas-background.mjs';
 const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
 const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
+const commentDefaultInputStorageKey = 'miyoo-comment-default-input';
+const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
 const fontSizes = ['standard', 'large', 'xlarge'];
+export const COMMENT_INPUT_MODES = Object.freeze(['text', 'voice']);
+const EMPTY_VOICE_API_CONFIG = Object.freeze({ apiBaseUrl: '', apiKey: '', model: '' });
+
+export function normalizeVoiceApiConfig(raw) {
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_VOICE_API_CONFIG };
+  return {
+    apiBaseUrl: typeof raw.apiBaseUrl === 'string' ? raw.apiBaseUrl.trim() : '',
+    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '',
+    model: typeof raw.model === 'string' ? raw.model.trim() : '',
+  };
+}
+
+export function hasPersonalVoiceApiConfig(config) {
+  const normalized = normalizeVoiceApiConfig(config);
+  if (normalized.apiKey) return true;
+  if (!normalized.apiBaseUrl) return false;
+  try {
+    const parsed = new URL(normalized.apiBaseUrl);
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+  } catch {
+    return false;
+  }
+}
 
 export function createPreferencesStore(browser) {
   const listeners = new Set();
   let fontSize = 'standard';
   let canvasBg = 'default';
   let hideDeviceNotch = true;
+  let commentDefaultInput = 'text';
+  let voiceApiConfig = { ...EMPTY_VOICE_API_CONFIG };
 
   try {
     const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);
@@ -20,8 +47,16 @@ export function createPreferencesStore(browser) {
     if (savedHideDeviceNotch === 'true' || savedHideDeviceNotch === 'false') {
       hideDeviceNotch = savedHideDeviceNotch === 'true';
     }
+    const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
+    if (COMMENT_INPUT_MODES.includes(savedCommentInput)) {
+      commentDefaultInput = savedCommentInput;
+    }
+    const savedVoiceApiRaw = browser.localStorage.getItem(voiceApiConfigStorageKey);
+    if (savedVoiceApiRaw) {
+      voiceApiConfig = normalizeVoiceApiConfig(JSON.parse(savedVoiceApiRaw));
+    }
   } catch {
-    // 存储不可用时仍可使用默认偏好。
+    // 存储不可用或损坏时仍可使用默认偏好。
   }
 
   let snapshot;
@@ -35,8 +70,22 @@ export function createPreferencesStore(browser) {
     root.dataset.canvasBg = canvasBg;
     if (hideDeviceNotch) root.dataset.hideDeviceNotch = 'true';
     else delete root.dataset.hideDeviceNotch;
-    if (snapshot?.fontSize === fontSize && snapshot.canvasBg === canvasBg && snapshot.hideDeviceNotch === hideDeviceNotch) return;
-    snapshot = { fontSize, canvasBg, hideDeviceNotch };
+    if (
+      snapshot?.fontSize === fontSize
+      && snapshot.canvasBg === canvasBg
+      && snapshot.hideDeviceNotch === hideDeviceNotch
+      && snapshot.commentDefaultInput === commentDefaultInput
+      && snapshot.voiceApiConfig?.apiBaseUrl === voiceApiConfig.apiBaseUrl
+      && snapshot.voiceApiConfig?.apiKey === voiceApiConfig.apiKey
+      && snapshot.voiceApiConfig?.model === voiceApiConfig.model
+    ) return;
+    snapshot = {
+      fontSize,
+      canvasBg,
+      hideDeviceNotch,
+      commentDefaultInput,
+      voiceApiConfig: { ...voiceApiConfig },
+    };
     for (const listener of listeners) listener();
   }
 
@@ -81,7 +130,55 @@ export function createPreferencesStore(browser) {
       }
       apply();
     },
+    setCommentDefaultInput(next) {
+      if (!COMMENT_INPUT_MODES.includes(next) || commentDefaultInput === next) return;
+      commentDefaultInput = next;
+      try {
+        browser.localStorage.setItem(commentDefaultInputStorageKey, commentDefaultInput);
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
+    setVoiceApiConfig(patch) {
+      const merged = normalizeVoiceApiConfig({ ...voiceApiConfig, ...(patch ?? {}) });
+      if (
+        merged.apiBaseUrl === voiceApiConfig.apiBaseUrl
+        && merged.apiKey === voiceApiConfig.apiKey
+        && merged.model === voiceApiConfig.model
+      ) return;
+      voiceApiConfig = merged;
+      try {
+        if (!merged.apiBaseUrl && !merged.apiKey && !merged.model) {
+          browser.localStorage.removeItem(voiceApiConfigStorageKey);
+        } else {
+          browser.localStorage.setItem(voiceApiConfigStorageKey, JSON.stringify(merged));
+        }
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
   };
 }
 
 export const preferencesStore = typeof window === 'undefined' ? null : createPreferencesStore(window);
+
+export function installInputModalityListeners(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return;
+  if (!doc.documentElement.dataset.inputModality) doc.documentElement.dataset.inputModality = 'pointer';
+  doc.addEventListener('pointerdown', () => { doc.documentElement.dataset.inputModality = 'pointer'; }, true);
+  doc.addEventListener('keydown', event => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    const isTextEntry = target instanceof HTMLElement && (
+      target.tagName === 'TEXTAREA'
+      || (target.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type))
+      || target.isContentEditable
+    );
+    if (isTextEntry && event.key !== 'Tab' && event.key !== 'Escape') return;
+    if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) {
+      doc.documentElement.dataset.inputModality = 'keyboard';
+    }
+  }, true);
+}

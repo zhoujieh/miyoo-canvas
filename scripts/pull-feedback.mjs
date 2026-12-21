@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/edits-annotations.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/project-location.mjs';
+import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/review-media.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -172,23 +173,34 @@ function normalizeAnnotationsDoc(doc) {
 }
 
 /**
- * 提取标注及追评中所有合法的视频附件 UUID（统一小写去重）。
+ * 收集标注与回复中全部需跨机同步的媒体附件（视频 .mp4、音频 .webm / .m4a）。
  */
-export function collectVideoIds(annotationsDoc) {
-  const ids = new Set();
+export function collectMediaItems(annotationsDoc) {
+  const byId = new Map();
   const items = Array.isArray(annotationsDoc?.items) ? annotationsDoc.items : [];
   for (const item of items) {
     const replies = Array.isArray(item?.['x-replies']) ? item['x-replies'] : [];
     for (const entry of [item, ...replies]) {
       const attachments = Array.isArray(entry?.['x-attachments']) ? entry['x-attachments'] : [];
       for (const att of attachments) {
-        if (att?.kind === 'video' && typeof att.id === 'string' && UUID_PATTERN.test(att.id)) {
-          ids.add(att.id.toLowerCase());
+        if (!att || typeof att.id !== 'string' || !UUID_PATTERN.test(att.id)) continue;
+        const spec = MEDIA_MIME_SPECS[normalizeMediaMime(att.mime)]
+          ?? (att.kind === 'video' ? MEDIA_MIME_SPECS['video/mp4'] : null);
+        if (!spec || att.kind !== spec.kind) continue;
+        const id = att.id.toLowerCase();
+        if (!byId.has(id)) {
+          byId.set(id, { id, ext: spec.ext, kind: spec.kind, mime: spec.mime });
         }
       }
     }
   }
-  return [...ids];
+  return [...byId.values()];
+}
+
+export function collectVideoIds(annotationsDoc) {
+  return collectMediaItems(annotationsDoc)
+    .filter(item => item.kind === 'video')
+    .map(item => item.id);
 }
 
 function collectTombstoneMaps(doc) {
@@ -428,7 +440,7 @@ async function locateRemoteMediaFile(remoteMediaRoot, preferredScope, fileName) 
 }
 
 /**
- * 将云端 `<remoteScope>` 下的 MP4 附件重映射复制到本机 `projectScope(localDescDir, localProfileDir)` 目录。
+ * 将云端 `<remoteScope>` 下的媒体附件（.mp4 / .webm / .m4a）重映射复制到本机 `projectScope(localDescDir, localProfileDir)` 目录。
  * 幂等：同路径且 SHA-256 相同的文件跳过不覆盖；同 UUID 内容不同则报错保护。
  */
 export async function remapAndCopyMedia({
@@ -437,6 +449,7 @@ export async function remapAndCopyMedia({
   localMediaRoot,
   localScope,
   videoIds = [],
+  mediaItems = null,
   dryRun = false,
 }) {
   const targetDir = path.join(localMediaRoot, localScope);
@@ -445,10 +458,17 @@ export async function remapAndCopyMedia({
   const missing = [];
   const resolvedRemoteScopes = new Set();
 
-  for (const rawId of videoIds) {
+  const entries = Array.isArray(mediaItems)
+    ? mediaItems
+    : (Array.isArray(videoIds) ? videoIds.map(id => ({ id, ext: 'mp4' })) : []);
+
+  for (const rawEntry of entries) {
+    const rawId = typeof rawEntry === 'string' ? rawEntry : rawEntry?.id;
+    const ext = typeof rawEntry === 'string' ? 'mp4' : (rawEntry?.ext || 'mp4');
     if (typeof rawId !== 'string' || !UUID_PATTERN.test(rawId)) continue;
+    if (!['mp4', 'webm', 'm4a'].includes(ext)) continue;
     const id = rawId.toLowerCase();
-    const fileName = `${id}.mp4`;
+    const fileName = `${id}.${ext}`;
     const found = await locateRemoteMediaFile(remoteMediaRoot, remoteScope, fileName);
     if (!found) {
       missing.push(id);
@@ -465,7 +485,7 @@ export async function remapAndCopyMedia({
         skipped.push(id);
         continue;
       }
-      throw new Error(`本机已存在不同内容的同名视频附件：${fileName}`);
+      throw new Error(`本机已存在不同内容的同名媒体附件：${fileName}`);
     }
 
     if (!dryRun) {
@@ -666,14 +686,14 @@ export async function pullFeedback({
     const remoteLoaded = remoteAnnotationsFile ? await readAnnotationsOptional(remoteAnnotationsFile) : null;
     const remoteDoc = normalizeAnnotationsDoc(remoteLoaded?.data);
     const localAnnotationsPath = path.join(localDescDir, 'annotations.json');
-    const videoIds = collectVideoIds(remoteDoc);
+    const mediaItems = collectMediaItems(remoteDoc);
 
     const media = await remapAndCopyMedia({
       remoteMediaRoot: resolvedRemoteMediaRoot,
       remoteScope: computedRemoteScope,
       localMediaRoot,
       localScope,
-      videoIds,
+      mediaItems,
       dryRun,
     });
 

@@ -195,6 +195,7 @@
 - `packages/canvas/src/ui/icons.css`
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`
+- `packages/canvas/src/ui/miyoo-avatar.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
 - `packages/canvas/src/ui/panel-state.mjs`
@@ -223,12 +224,23 @@
 - `packages/canvas/src/flow/use-expand-board.jsx`
 - `packages/canvas/src/flow/use-flow-links.jsx`
 - `packages/canvas/src/board/board-status.mjs`
+- `packages/canvas/src/board/container-handshake.mjs`
 - `packages/canvas/src/board/board-open-url.mjs`
 - `packages/canvas/src/board/app-stack.mjs`
 - `packages/canvas/src/board/app-tab-bar.jsx`
 - `packages/canvas/src/board/back-boundary.mjs`
 - `packages/canvas/src/board/direct-board-connect.mjs`
 - `packages/canvas/src/ui/icon-names.mjs`
+- `packages/canvas/src/ui/voice-pill.jsx`
+- `packages/canvas/src/ui/voice-pill.css`
+- `packages/canvas/src/review/voice-audio.mjs`
+- `packages/canvas/src/review/voice-browser-stt.mjs`
+- `packages/canvas/src/review/voice-browser-stt-worker.mjs`
+- `packages/canvas/src/review/voice-comment-model.mjs`
+- `packages/canvas/src/review/voice-speech-recognition.mjs`
+- `packages/canvas/src/review/use-voice-comment.jsx`
+- `packages/canvas/src/review/voice-comment-ui.jsx`
+- `packages/canvas/src/review/sensevoice-frontend.mjs`
 - `packages/canvas/src/agents/agent-catalog-adapter.mjs`
 - `packages/canvas/src/agents/agent-launch-model.mjs`
 - `packages/canvas/src/agents/agent-picker-popover.jsx`
@@ -263,7 +275,6 @@
 - `packages/canvas/src/canvas/board-selection.mjs`
 - `packages/canvas/src/canvas/free-element-node.jsx`
 - `packages/canvas/src/canvas/free-text-toolbar.jsx`
-- `packages/canvas/src/canvas/layout-external-banner.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
 - `packages/canvas/src/canvas/deferred-refresh.mjs`
 - `packages/canvas/src/canvas/dual-write.mjs`
@@ -292,6 +303,13 @@
 - `packages/server/src/bridge/selection.js`
 - `packages/server/src/bridge/snapshot.js`
 - `packages/server/src/bridge/styles.js`
+- `packages/canvas/src/ui/service-login.css`
+- `packages/canvas/src/ui/spotlight-guide.css`
+- `packages/canvas/src/ui/spotlight-guide.jsx`
+- `packages/canvas/src/workspace/service-login-modal.jsx`
+- `packages/canvas/src/workspace/service-login-model.mjs`
+- `packages/canvas/src/workspace/use-service-login.jsx`
+- `packages/server/src/bridge/login-monitor.js`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 
