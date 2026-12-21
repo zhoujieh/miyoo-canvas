@@ -816,7 +816,7 @@ export async function start(options = {}) {
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
         data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
-        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local' }),
+        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local', detectLocalCli: options.voiceSummarizerOptions?.detectLocalCli }),
         layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
       });
       return json(response, data.canvas ? 200 : 422, payload);

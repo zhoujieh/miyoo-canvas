@@ -15,26 +15,34 @@ import {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_VOICE_MODEL,
+  DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
   LOCAL_INFERENCE_HOSTS,
+  VoiceSummarizeError,
   buildGeminiTargetUrl,
   getServerVoiceRuntimeInfo,
   isOfficialVoiceHost,
   isOpenAiCompatibleEndpoint,
   isServerVoiceSummarizeConfigured,
+  isVoicePreferStt,
+  resolveServerSttConfig,
   resolveServerVoiceConfig,
   trimVoiceString,
 } from './voice-config.mjs';
+import { transcribeVoiceAudio } from './voice-stt.mjs';
 
 export {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_VOICE_MODEL,
+  DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
+  VoiceSummarizeError,
   buildGeminiTargetUrl,
   getServerVoiceRuntimeInfo,
   isOpenAiCompatibleEndpoint,
   isServerVoiceSummarizeConfigured,
+  resolveServerSttConfig,
   resolveServerVoiceConfig,
 };
 
@@ -79,22 +87,15 @@ function isLoopbackIp(rawIp) {
 
 export const DEFAULT_VOICE_SYSTEM_PROMPT = [
   '你是 UI/UX 设计评审助手，请直接听取音频并输出严格 JSON，绝不输出 Markdown 代码块或任何前后缀说明。',
-  'JSON 字段顺序固定为：{"status":"ok"|"empty","summary":"...","transcript":"..."}（summary 必须排在 transcript 之前）。',
+  'JSON 字段顺序固定为：{"status":"ok"|"empty"|"no_audio","summary":"...","transcript":"..."}（summary 必须排在 transcript 之前）。',
   '提炼规则：',
   '1. 短话直出：单人 1-2 句明确指令，只去口水词并补全标点，尽量保留原话输出到 summary。',
   '2. 长聊取拍板：多人讨论或长段口述自动过滤寒暄、重复和被推翻方案，只保留最终拍板的修改要点（面向研发/AI 可执行，保留界面元素、文案、数值；多点用精简短句列表）。',
   '3. 零脑补、零套话：未提及细节绝不编造；若有未定稿分歧，仅在末尾补 1 句「待确认：…」；严禁「好的，总结如下」「核心观点如下」等客套前后缀。',
   '4. 静音/无效拦截：全段静音、纯噪音或完全无有效修改意见时，返回 {"status":"empty","summary":"","transcript":""}。',
-  '5. transcript 填写忠实整理的原始逐字稿（不超过 10000 字）。',
+  '5. 无音频识别：如果请求中未附带可听取的音频内容，必须返回 {"status":"no_audio","summary":"","transcript":""}，与静音/无有效修改意见的 empty 严格区分。',
+  '6. transcript 填写忠实整理的原始逐字稿（不超过 10000 字）。',
 ].join('\n');
-
-export class VoiceSummarizeError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
 
 export function normalizeVoiceAudioMime(raw) {
   const base = normalizeMediaMime(raw);
@@ -135,7 +136,7 @@ function defaultDnsLookupAll(hostname) {
   });
 }
 
-function scrubVoiceText(text, secrets = []) {
+export function scrubVoiceText(text, secrets = []) {
   let out = redactHeadersAndSecrets(String(text || ''));
   for (const secret of secrets) {
     if (typeof secret === 'string' && secret.length >= 4) {
@@ -360,7 +361,7 @@ function buildUpstreamPayload({
   return { protocol: 'gemini', targetUrl, headers, body };
 }
 
-function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, body, signal }) {
+export function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, body, signal }) {
   return new Promise((resolve, reject) => {
     const isHttps = url.protocol === 'https:';
     const transport = isHttps ? https : http;
@@ -374,7 +375,7 @@ function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, b
       headers: {
         ...headers,
         Host: url.host,
-        'Content-Length': Buffer.byteLength(body, 'utf8'),
+        'Content-Length': Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body, 'utf8'),
       },
       ...(isHttps && !isIP(hostname) ? { servername: hostname } : {}),
       lookup: (_host, opts, cb) => {
@@ -492,7 +493,10 @@ export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini', { mode
   const transcript = typeof parsed.transcript === 'string'
     ? parsed.transcript.trim().slice(0, MAX_TRANSCRIPT_LENGTH)
     : '';
-  const status = parsed.status === 'empty' || !summary ? 'empty' : 'ok';
+  if (mode === 'audio' && parsed.status === 'no_audio') {
+    return { status: 'empty', summary: '', transcript: '', audioUnsupported: true };
+  }
+  const status = parsed.status === 'empty' || parsed.status === 'no_audio' || !summary ? 'empty' : 'ok';
 
   if (status === 'empty') {
     const audioUnsupported = mode === 'audio' && detectAudioUnsupportedHint(summary || contentText);
@@ -586,6 +590,9 @@ export function createVoiceSummarizer({
   maxQueue = DEFAULT_VOICE_MAX_QUEUE,
   lookupAll = undefined,
   requestImpl = defaultPinnedRequest,
+  sttRequestImpl = undefined,
+  detectLocalCli = undefined,
+  execFileImpl = undefined,
   logger = console,
 } = {}) {
   const semaphore = createVoiceSemaphore(maxConcurrent, maxQueue);
@@ -621,16 +628,16 @@ export function createVoiceSummarizer({
         : '';
       const hasCustomConfig = Boolean(customBaseUrl || customApiKey || customModel);
 
-      const serverConfig = resolveServerVoiceConfig({
-        env,
-        miyooHomeDir,
-        serverMode: isPublicReview ? 'public-review' : 'local',
-      });
+      const serverMode = isPublicReview ? 'public-review' : 'local';
+      const serverConfig = resolveServerVoiceConfig({ env, miyooHomeDir, serverMode });
+      const sttConfig = resolveServerSttConfig({ env, miyooHomeDir, serverMode, detectLocalCli });
 
       for (const secret of [
         customApiKey,
         serverConfig.apiKey,
+        sttConfig.apiKey,
         trimVoiceString(env?.MIYOO_VOICE_API_KEY),
+        trimVoiceString(env?.MIYOO_STT_API_KEY),
         trimVoiceString(env?.GEMINI_API_KEY),
         trimVoiceString(env?.GOOGLE_API_KEY),
         trimVoiceString(env?.OPENAI_API_KEY),
@@ -675,24 +682,15 @@ export function createVoiceSummarizer({
         }
       }
 
-      const { protocol, targetUrl, headers, body } = buildUpstreamPayload({
-        apiBaseUrl,
-        apiKey,
-        model,
-        systemPrompt,
-        mode,
-        audioBytes,
-        audioMime,
-        transcript: inputTranscript,
-        protocol: preferredProtocol,
+      const preferStt = mode === 'audio' && sttConfig.configured && isVoicePreferStt(env);
+      const probePayload = buildUpstreamPayload({
+        apiBaseUrl, apiKey, model, systemPrompt, mode: 'text', transcript: inputTranscript || 'probe', protocol: preferredProtocol,
       });
-
-      const pinned = await validateAndPinVoiceEndpoint(targetUrl, {
+      const pinned = await validateAndPinVoiceEndpoint(probePayload.targetUrl, {
         isCustom: isCustomEndpoint,
         selfPort,
         lookupAll,
       });
-
       if (!apiKey && !pinned.isLocalInference && !allowNoKey) {
         throw new VoiceSummarizeError(503, 'VOICE_NOT_CONFIGURED', '未配置语音提炼服务凭据');
       }
@@ -712,29 +710,61 @@ export function createVoiceSummarizer({
       request.once('aborted', onClientClose);
       response.once('close', onClientClose);
 
-      let acquired = false;
-      try {
-        await semaphore.acquire(abortController.signal);
-        acquired = true;
-
-        const upstream = await requestImpl({
-          ...pinned,
-          headers,
-          body,
-          signal: abortController.signal,
+      const invokeUpstream = async (targetMode, transcriptText = '') => {
+        const { protocol, headers, body } = buildUpstreamPayload({
+          apiBaseUrl, apiKey, model, systemPrompt, mode: targetMode,
+          audioBytes, audioMime, transcript: transcriptText, protocol: preferredProtocol,
         });
-
+        const upstream = await requestImpl({ ...pinned, headers, body, signal: abortController.signal });
         if (upstream.status < 200 || upstream.status >= 300) {
           const safeDetail = scrubVoiceText(upstream.text.slice(0, 300), secretsToRedact);
           logger?.error?.(`[miyoo-voice] 上游返回异常 status=${upstream.status} detail=${safeDetail}`);
-          if (mode === 'audio' && upstream.status >= 400 && upstream.status < 500
+          if (targetMode === 'audio' && upstream.status >= 400 && upstream.status < 500
             && (UPSTREAM_AUDIO_REJECT_RE.test(upstream.text) || detectAudioUnsupportedHint(upstream.text))) {
             throw new VoiceSummarizeError(422, 'VOICE_AUDIO_UNSUPPORTED', '当前语音接口不支持直接传音频，请更换支持音频的模型接口或在 Safari 中使用');
           }
           throw new VoiceSummarizeError(502, 'VOICE_UPSTREAM_FAILED', `语音提炼服务返回异常（HTTP ${upstream.status}）`);
         }
+        return parseVoiceSummarizeResponse(upstream.text, protocol, { mode: targetMode, fallbackTranscript: transcriptText });
+      };
 
-        const result = parseVoiceSummarizeResponse(upstream.text, protocol, { mode, fallbackTranscript: inputTranscript });
+      const runSttThenSummarize = async () => {
+        const sttResult = await transcribeVoiceAudio({
+          sttConfig, audioBytes, audioMime, selfPort, lookupAll,
+          validateAndPin: validateAndPinVoiceEndpoint, requestImpl: sttRequestImpl || requestImpl,
+          execFileImpl, timeoutMs, signal: abortController.signal,
+          secretsToRedact, scrubText: scrubVoiceText, logger,
+        });
+        const sttText = trimVoiceString(sttResult?.text);
+        if (!sttText) return { status: 'empty', summary: '', transcript: '' };
+        return await invokeUpstream('text', sttText);
+      };
+
+      let acquired = false;
+      try {
+        await semaphore.acquire(abortController.signal);
+        acquired = true;
+
+        let result;
+        if (mode === 'text') {
+          result = await invokeUpstream('text', inputTranscript);
+        } else if (preferStt) {
+          result = await runSttThenSummarize();
+        } else {
+          let fallbackToStt = false;
+          try {
+            result = await invokeUpstream('audio');
+            if (result.audioUnsupported && sttConfig.configured) fallbackToStt = true;
+          } catch (err) {
+            if (sttConfig.configured && err instanceof VoiceSummarizeError
+              && (err.code === 'VOICE_AUDIO_UNSUPPORTED' || err.code === 'VOICE_AUDIO_FORMAT_UNSUPPORTED')) {
+              fallbackToStt = true;
+            } else {
+              throw err;
+            }
+          }
+          if (fallbackToStt) result = await runSttThenSummarize();
+        }
         sendJson(200, result);
       } finally {
         clearTimeout(timeoutHandle);

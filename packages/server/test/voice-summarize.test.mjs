@@ -580,6 +580,8 @@ test('[业务] voice-summarize：多级自动发现优先级、Gemini 路径补�
     voiceSummarizeEnabled: false,
     voiceSummarizeSource: 'none',
     voiceSummarizeProtocol: null,
+    voiceSttSource: 'none',
+    voiceSttNeedsWav: false,
   });
 
   // 4. voice.json 为符号链接时拒绝读取
@@ -736,6 +738,17 @@ test('[业务] voice-summarize：detectAudioUnsupportedHint 精准区分音频�
   });
   const silenceParsed = parseVoiceSummarizeResponse(realSilenceRaw, 'gemini', { mode: 'audio' });
   assert.deepEqual(silenceParsed, { status: 'empty', summary: '', transcript: '' });
+
+  // 显式 no_audio 精准标记 audioUnsupported
+  const noAudioRaw = JSON.stringify({
+    candidates: [{ content: { parts: [{ text: '{"status":"no_audio","summary":"","transcript":""}' }] } }],
+  });
+  assert.deepEqual(parseVoiceSummarizeResponse(noAudioRaw, 'gemini', { mode: 'audio' }), {
+    status: 'empty',
+    summary: '',
+    transcript: '',
+    audioUnsupported: true,
+  });
   assert.equal(Object.hasOwn(silenceParsed, 'audioUnsupported'), false);
 });
 
