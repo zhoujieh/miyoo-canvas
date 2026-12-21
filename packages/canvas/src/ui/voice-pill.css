@@ -208,13 +208,35 @@
   background: var(--colors-surface);
 }
 
-/* 录音回缩头像呼吸环 */
+/* 录音中头像彩虹极光呼吸环（复用三色极光变量与镂空环） */
 .ui-voice-pin-ring {
+  --rainbow-1: #0dc1fd;
+  --rainbow-2: #d915ef;
+  --rainbow-3: #ff3f2e;
+  --rainbow-gradient: linear-gradient(
+    90deg,
+    var(--rainbow-1),
+    var(--rainbow-2),
+    var(--rainbow-3),
+    var(--rainbow-1)
+  );
   position: absolute;
   inset: -4px;
+  padding: 2.5px;
+  border: 0;
   border-radius: var(--rounded-full);
-  border: 2px solid var(--colors-danger);
+  background: var(--rainbow-gradient);
+  background-size: 200% 100%;
+  animation: agent-rainbow 2s linear infinite;
   pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar:has(.ui-voice-pin-ring)[data-selected="true"] {
+  outline: none;
 }
 
 /* 提炼期间卡片与回复输入条外圈 AI 光晕（100% 复用画布 .agent-board-aurora 结构，不被 overflow: hidden 裁切） */
