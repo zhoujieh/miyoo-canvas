@@ -20,9 +20,12 @@ import {
 } from './voice-browser-stt.mjs';
 import {
   INITIAL_VOICE_COMMENT_STATE,
+  VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE,
+  VOICE_MODEL_DOWNLOADING_MESSAGE,
   executeVoiceSummarizeFlow,
   reduceVoiceComment,
   resolveVoiceAvailability,
+  resolveWaitingForModelTransition,
   shouldShowVoiceBeacon,
   startCompanionDictationSafely,
   stopCompanionDictationSafely,
@@ -83,6 +86,7 @@ export function useVoiceComment({
   const stoppingRef = useRef(false);
   const summarizeAbortRef = useRef(null);
   const audioUnsupportedChannelRef = useRef('');
+  const autoResumeKeyRef = useRef('');
   const onCommitRef = useRef(onCommitVoice);
   onCommitRef.current = onCommitVoice;
   const onFallbackRef = useRef(onFallbackToText);
@@ -193,6 +197,13 @@ export function useVoiceComment({
         statusRef.current?.('未检测到有效修改意见');
         return;
       }
+      if (outcome.kind === 'waiting_model') {
+        dispatch({
+          type: 'WAITING_FOR_MODEL',
+          message: outcome.message || VOICE_MODEL_DOWNLOADING_MESSAGE,
+        });
+        return;
+      }
       if (outcome.kind === 'error') {
         dispatch({ type: 'SUMMARIZE_ERROR', error: outcome.message });
         return;
@@ -301,6 +312,35 @@ export function useVoiceComment({
 
   const stopAndSummarizeRef = useRef(stopAndSummarize);
   stopAndSummarizeRef.current = stopAndSummarize;
+
+  // 等待离线语音模型下载完成后自动续跑提炼；下载失败或取消时回落常规 error 态
+  useEffect(() => {
+    if (!state.waitingForModel) {
+      autoResumeKeyRef.current = '';
+      return;
+    }
+    const action = resolveWaitingForModelTransition(stateRef.current, effectiveBrowserSttState);
+    if (action === 'resume') {
+      const cur = stateRef.current;
+      const resumeKey = `${cur.id || 'voice'}:${cur.createdAt || ''}`;
+      if (autoResumeKeyRef.current === resumeKey) return;
+      autoResumeKeyRef.current = resumeKey;
+      dispatch({ type: 'RETRY_SUMMARIZE' });
+      void runSummarize({
+        ...cur,
+        phase: 'summarizing',
+        waitingForModel: false,
+        error: '',
+      });
+      return;
+    }
+    if (action === 'fail') {
+      const message = effectiveBrowserSttState === 'error'
+        ? VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE
+        : '已取消离线语音模型下载';
+      dispatch({ type: 'MODEL_WAIT_FAILED', error: message });
+    }
+  }, [state.waitingForModel, state.phase, state.id, effectiveBrowserSttState, runSummarize]);
 
   // 录音计时与 5 分钟自动停录
   useEffect(() => {
@@ -535,6 +575,7 @@ export function useVoiceComment({
     isActive: state.phase !== 'idle',
     isRecording: state.phase === 'recording',
     isSummarizing: state.phase === 'summarizing',
+    isWaitingForModel: Boolean(state.waitingForModel),
     isError: state.phase === 'error',
     isOnOtherScene,
     shouldShowBeacon,

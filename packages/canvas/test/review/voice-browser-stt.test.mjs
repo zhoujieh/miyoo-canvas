@@ -161,7 +161,7 @@ describe('voice-browser-stt 优先级与提炼回退链路', () => {
     assert.equal(withCompanion.kind, 'ok');
     assert.equal(withCompanion.summary, '按钮文案改为「立即购买」');
 
-    // 无伴随听写时返回明确重试提示
+    // 无伴随听写时返回 waiting_model 态与精简文案（卡片自动切圆形进度条并等待续跑）
     const noCompanion = await executeVoiceSummarizeFlow({
       snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
       serverMode: 'local',
@@ -169,8 +169,22 @@ describe('voice-browser-stt 优先级与提炼回退链路', () => {
       onTriggerBrowserSttDownload: () => { downloadTriggers += 1; return true; },
       fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
     });
-    assert.equal(noCompanion.kind, 'error');
-    assert.match(noCompanion.message, /重试/);
+    assert.deepEqual(noCompanion, {
+      kind: 'waiting_model',
+      message: '正在下载离线语音模型…',
+    });
+
+    // 已处于 downloading 且无伴随听写时同样进入 waiting_model 态
+    const alreadyDownloading = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'downloading',
+      fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
+    });
+    assert.deepEqual(alreadyDownloading, {
+      kind: 'waiting_model',
+      message: '正在下载离线语音模型…',
+    });
 
     // 触发下载返回 false 时不误报「正在后台准备」
     const failedNotices = [];

@@ -102,7 +102,7 @@ export function useGlobalSettingsSections({
         label: '个人语音 API',
         icon: <Glyph name="Settings" size={14} />,
         content: <Collapsible
-          defaultIsOpen={false}
+          defaultIsOpen={true}
           data-testid="global-settings-voice-api"
           trigger={<Text size="sm" weight="medium">个人语音 API</Text>}>
           <VStack gap={1}>

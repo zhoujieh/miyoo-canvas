@@ -279,6 +279,17 @@
   min-block-size: 28px;
 }
 
+/* 离线语音模型下载中紧凑圆形进度条 */
+.ui-voice-progress-ring {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  border-radius: var(--rounded-full);
+  background: conic-gradient(var(--colors-accent) var(--voice-progress, 4%), var(--edge-weak) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+
 /* 原始逐字稿极简折叠区（默认收起，零视觉噪音） */
 .ui-voice-transcript {
   display: flex;

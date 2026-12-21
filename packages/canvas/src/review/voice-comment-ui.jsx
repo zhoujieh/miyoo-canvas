@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -8,6 +8,48 @@ import { audioAttachmentsOf, audioMediaUrl } from './review-attachments';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
 import { PIN_SIZE } from './review-geometry.mjs';
+import {
+  INITIAL_BROWSER_STT_STATUS,
+  browserSttStore,
+  computeBrowserSttPercent,
+} from './voice-browser-stt.mjs';
+import { VOICE_MODEL_DOWNLOADING_MESSAGE } from './voice-comment-model.mjs';
+
+const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
+const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
+const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
+
+/**
+ * 紧凑圆形下载进度指示器（替代模型下载中的重试按钮，与原图标按钮同体量）。
+ * 采用 CSS conic-gradient + mask 绘制进度环，避免内联 SVG 违反 icon-source 静态审计。
+ */
+function VoiceModelProgressRing({ size = 20, percent = 0 }) {
+  const reduced = Boolean(useReducedMotion());
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  const visualPercent = clamped > 0 ? clamped : 4;
+  const label = `下载中 ${clamped}%`;
+
+  return (
+    <motion.span
+      className="ui-voice-progress-ring"
+      role="progressbar"
+      aria-label="离线语音模型下载进度"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={clamped}
+      title={label}
+      data-testid="voice-model-progress"
+      initial={false}
+      animate={{ '--voice-progress': `${visualPercent}%` }}
+      transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }}
+      style={{
+        inlineSize: `${size}px`,
+        blockSize: `${size}px`,
+        '--voice-progress': `${visualPercent}%`,
+      }}
+    />
+  );
+}
 
 /**
  * 评论/回复顶部操作区紧凑音频回听图标按钮列表。
@@ -119,6 +161,7 @@ export function VoiceCardAuroraOverlay({ active = false }) {
 /**
  * 停录后前端内存态乐观评论面板（100% 复用原有 canvas-inline-card 评论卡片结构与样式）：
  * - summarizing 态：外圈由 VoiceCardAuroraOverlay 挂载 AgentAuroraGlow，正文单行显示「AI 正在处理…」；
+ * - waitingForModel 态：单行提示「正在下载离线语音模型…」，右侧渲染紧凑 SVG 圆形进度条（无重试按钮、无光晕）；
  * - error 态：极简轻文案 + 小巧重试按钮原地重试，关闭即释放音频内存。
  */
 export function VoiceOptimisticCard({
@@ -128,18 +171,21 @@ export function VoiceOptimisticCard({
   onDismiss,
 }) {
   const reduced = Boolean(useReducedMotion());
+  const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
   if (!voiceState || (voiceState.phase !== 'summarizing' && voiceState.phase !== 'error')) {
     return null;
   }
   const identity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
-  const isError = voiceState.phase === 'error';
+  const isWaitingModel = Boolean(voiceState.waitingForModel);
+  const isError = voiceState.phase === 'error' && !isWaitingModel;
+  const downloadPercent = computeBrowserSttPercent(browserSttStatus);
 
   return (
     <section
       className="canvas-inline-card"
       role="dialog"
       aria-modal="false"
-      aria-label={isError ? '语音提炼失败' : 'AI 正在提炼语音评论'}
+      aria-label={isWaitingModel ? '正在下载离线语音模型' : isError ? '语音提炼失败' : 'AI 正在提炼语音评论'}
       data-testid="voice-optimistic-card"
       onClick={event => event.stopPropagation()}
     >
@@ -154,7 +200,22 @@ export function VoiceOptimisticCard({
 
       <div className="canvas-inline-card-body">
         <AnimatePresence mode="wait" initial={false}>
-          {isError ? (
+          {isWaitingModel ? (
+            <motion.div
+              key="waiting-model"
+              className="ui-voice-error-row"
+              data-testid="voice-optimistic-downloading"
+              initial={reduced ? false : { opacity: 0, y: 2 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast }}
+            >
+              <Text type="caption" color="secondary" className="ui-voice-processing-text">
+                {voiceState.error || VOICE_MODEL_DOWNLOADING_MESSAGE}
+              </Text>
+              <VoiceModelProgressRing size={20} percent={downloadPercent} />
+            </motion.div>
+          ) : isError ? (
             <motion.div
               key="error"
               className="ui-voice-error-row"
@@ -217,9 +278,10 @@ export function VoiceComposerCapsule({ voice }) {
 }
 
 /**
- * 回复输入条的语音录音 / 提炼 / 重试态视图。
+ * 回复输入条的语音录音 / 提炼 / 模型下载 / 重试态视图。
  */
 export function VoiceReplyBar({ voice }) {
+  const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
   if (voice.state.phase === 'recording') {
     return (
       <div className="canvas-inline-reply-bar" data-voice-recording="true">
@@ -236,13 +298,35 @@ export function VoiceReplyBar({ voice }) {
       </div>
     );
   }
-  const isError = voice.state.phase === 'error';
+  const isWaitingModel = Boolean(voice.state.waitingForModel);
+  const isError = voice.state.phase === 'error' && !isWaitingModel;
+  const downloadPercent = computeBrowserSttPercent(browserSttStatus);
+  const text = isWaitingModel
+    ? (voice.state.error || VOICE_MODEL_DOWNLOADING_MESSAGE)
+    : isError
+      ? (voice.state.error || '提炼失败，请重试')
+      : 'AI 正在处理…';
+
   return (
     <div className="canvas-inline-reply-bar">
       <div className="ui-voice-error-row" style={{ flex: 1 }}>
         <Text type="caption" color="secondary" className={isError ? undefined : 'ui-voice-processing-text'}>
-          {isError ? (voice.state.error || '提炼失败，请重试') : 'AI 正在处理…'}
+          {text}
         </Text>
+        {isWaitingModel && (
+          <div className="ui-voice-pill-actions">
+            <VoiceModelProgressRing size={20} percent={downloadPercent} />
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="关闭"
+              tooltip="关闭"
+              data-testid="voice-reply-dismiss"
+              icon={<Glyph name="X" size={14} />}
+              onClick={voice.dismiss}
+            />
+          </div>
+        )}
         {isError && (
           <div className="ui-voice-pill-actions">
             <IconButton

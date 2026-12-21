@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   createPreferencesStore,
   hasPersonalVoiceApiConfig,
@@ -220,5 +223,22 @@ test('[业务] voice-comment-model：模式区分、来源文案 5 态与 OpenAI
     voiceSummarizeProtocol: 'gemini',
     baseMime: 'audio/webm',
   }), false);
+});
+
+test('[业务] global-settings-menu：个人语音 API 折叠区默认展开（#192）', async () => {
+  const mod = await loadBundledModule(
+    `${canvasRoot}/src/workspace/global-settings-menu.jsx`,
+    { shimReactDom: true },
+  );
+  let sections = [];
+  function Probe() {
+    sections = mod.useGlobalSettingsSections({ serverMode: 'local' });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+  const voiceApiSection = sections.find(section => section.id === 'voice-api-config');
+  assert.ok(voiceApiSection, '应包含个人语音 API 设置区');
+  assert.equal(voiceApiSection.content.props['data-testid'], 'global-settings-voice-api');
+  assert.equal(voiceApiSection.content.props.defaultIsOpen, true);
 });
 

@@ -8,9 +8,12 @@ import {
 import {
   INITIAL_VOICE_COMMENT_STATE,
   VOICE_AUDIO_UNSUPPORTED_MESSAGE,
+  VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE,
+  VOICE_MODEL_DOWNLOADING_MESSAGE,
   buildVoiceCommitPatch,
   executeVoiceSummarizeFlow,
   reduceVoiceComment,
+  resolveWaitingForModelTransition,
   shouldShowVoiceBeacon,
   startCompanionDictationSafely,
   stopCompanionDictationSafely,
@@ -628,5 +631,63 @@ test('[业务] voice-speech-recognition：默认 stopTimeoutMs 放宽至 2500ms 
   assert.equal(scheduled.length, 1);
   assert.equal(scheduled[0].ms, 2500);
   assert.equal(scheduled[0].cleared, true);
+});
+
+test('[业务] voice-comment：waitingForModel 状态流转、自动续跑防重与失败/取消回落 → 闭环准确（#192）', () => {
+  const fakeBlob = { size: 2048, type: 'audio/webm' };
+  let state = reduceVoiceComment(INITIAL_VOICE_COMMENT_STATE, {
+    type: 'START',
+    id: 'a-wait-model-1',
+    anchor: sampleAnchor,
+    sceneTabId: 'scene-1',
+    startedAt: 1000,
+  });
+  state = reduceVoiceComment(state, {
+    type: 'STOP_CAPTURED',
+    blob: fakeBlob,
+    mime: 'audio/webm',
+    durationMs: 2600,
+    createdAt: '2026-12-21T06:00:00.000Z',
+  });
+  assert.equal(state.waitingForModel, false);
+
+  // 进入 waitingForModel 态：保持 phase === 'error'（兼容卡片挂载）且保留录音快照
+  state = reduceVoiceComment(state, { type: 'WAITING_FOR_MODEL' });
+  assert.equal(state.phase, 'error');
+  assert.equal(state.waitingForModel, true);
+  assert.equal(state.error, VOICE_MODEL_DOWNLOADING_MESSAGE);
+  assert.equal(state.audioBlob, fakeBlob);
+
+  // 自动迁移决策：downloading 等待、ready 续跑、error/not_installed 回落失败
+  assert.equal(resolveWaitingForModelTransition(state, 'downloading'), 'wait');
+  assert.equal(resolveWaitingForModelTransition(state, 'ready'), 'resume');
+  assert.equal(resolveWaitingForModelTransition(state, 'error'), 'fail');
+  assert.equal(resolveWaitingForModelTransition(state, 'not_installed'), 'fail');
+
+  // 下载失败/取消：清除 waitingForModel，回落常规 error 态并保留录音供手动重试
+  const failed = reduceVoiceComment(state, {
+    type: 'MODEL_WAIT_FAILED',
+    error: VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE,
+  });
+  assert.equal(failed.phase, 'error');
+  assert.equal(failed.waitingForModel, false);
+  assert.equal(failed.error, VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE);
+  assert.equal(failed.audioBlob, fakeBlob);
+  assert.equal(resolveWaitingForModelTransition(failed, 'ready'), 'none');
+
+  // ready 触发自动续跑：RETRY_SUMMARIZE 切回 summarizing 并复位 waitingForModel
+  const resumed = reduceVoiceComment(state, { type: 'RETRY_SUMMARIZE' });
+  assert.equal(resumed.phase, 'summarizing');
+  assert.equal(resumed.waitingForModel, false);
+  assert.equal(resumed.error, '');
+  assert.equal(resumed.audioBlob, fakeBlob);
+
+  // 普通错误态或关闭时均复位 waitingForModel
+  const normalErr = reduceVoiceComment(resumed, { type: 'SUMMARIZE_ERROR', error: '网络异常' });
+  assert.equal(normalErr.waitingForModel, false);
+  const dismissed = reduceVoiceComment(state, { type: 'DISMISS' });
+  assert.equal(dismissed.phase, 'idle');
+  assert.equal(dismissed.waitingForModel, false);
+  assert.equal(dismissed.audioBlob, null);
 });
 
