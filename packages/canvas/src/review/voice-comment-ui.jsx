@@ -115,7 +115,6 @@ export function VoiceTranscriptDisclosure({ transcript }) {
  * - summarizing / error 态保持与普通评论完全一致的选中头像 pin（无呼吸环、不消失）。
  */
 export function VoiceRecordingPin({ point, authorProfile, phase = 'recording', expanded, onExpand }) {
-  const reduced = Boolean(useReducedMotion());
   if (!point) return null;
   const identity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
   const isRecording = phase === 'recording';
@@ -134,14 +133,22 @@ export function VoiceRecordingPin({ point, authorProfile, phase = 'recording', e
       }}
     >
       {isRecording && (
-        <motion.span
-          className="ui-voice-pin-ring"
-          aria-hidden="true"
-          animate={reduced ? { opacity: 0.85 } : { opacity: [0.9, 0.25, 0.9], scale: [1, 1.18, 1] }}
-          transition={reduced ? undefined : { duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-        />
+        <span className="ui-voice-pin-aurora" data-testid="voice-pin-aurora" aria-hidden="true">
+          <AgentAuroraGlow
+            active
+            variant="toolbar"
+            width={28}
+            height={28}
+            borderRadius={14}
+            roundness={1}
+            thickness={0.14}
+            scale={0.72}
+          />
+        </span>
       )}
-      <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
+      <span className="ui-voice-pin-avatar">
+        <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
+      </span>
     </button>
   );
 }
@@ -165,7 +172,7 @@ export function VoiceReplyAuroraOverlay({ active = false }) {
   if (!active) return null;
   return (
     <div className="ui-voice-reply-aurora" aria-hidden="true" data-testid="voice-reply-aurora">
-      <AgentAuroraGlow active variant="board" forceFallback />
+      <AgentAuroraGlow active variant="board" roundness={1} thickness={0.1} scale={0.84} speed={1} />
     </div>
   );
 }
@@ -321,7 +328,7 @@ export function VoiceReplyBar({ voice }) {
       : 'AI 正在处理…';
 
   return (
-    <div className="ui-voice-reply-wrap">
+    <div className="ui-voice-reply-wrap" data-aurora-active={isSummarizing ? 'true' : undefined}>
       <VoiceReplyAuroraOverlay active={isSummarizing} />
       <div className="canvas-inline-reply-bar">
         <div className="ui-voice-error-row" style={{ flex: 1 }}>

@@ -696,7 +696,7 @@ test('[业务] voice-comment：waitingForModel 状态流转、自动续跑防重
 });
 
 test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光层且 voice-pill.css 无未定义 --colors-accent（#174）', async () => {
-  const { VoiceReplyBar } = await loadBundledModule('src/review/voice-comment-ui.jsx', {
+  const { VoiceReplyBar, VoiceRecordingPin } = await loadBundledModule('src/review/voice-comment-ui.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -715,6 +715,7 @@ test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光�
       voice: { ...baseVoice, state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'summarizing' } },
     }),
   );
+  assert.match(summarizingHtml, /data-aurora-active="true"/);
   assert.match(summarizingHtml, /data-testid="voice-reply-aurora"/);
 
   const recordingHtml = renderToStaticMarkup(
@@ -722,6 +723,7 @@ test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光�
       voice: { ...baseVoice, state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'recording' } },
     }),
   );
+  assert.doesNotMatch(recordingHtml, /data-aurora-active="true"/);
   assert.doesNotMatch(recordingHtml, /data-testid="voice-reply-aurora"/);
 
   const waitingHtml = renderToStaticMarkup(
@@ -732,6 +734,7 @@ test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光�
       },
     }),
   );
+  assert.doesNotMatch(waitingHtml, /data-aurora-active="true"/);
   assert.doesNotMatch(waitingHtml, /data-testid="voice-reply-aurora"/);
 
   const errorHtml = renderToStaticMarkup(
@@ -742,7 +745,28 @@ test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光�
       },
     }),
   );
+  assert.doesNotMatch(errorHtml, /data-aurora-active="true"/);
   assert.doesNotMatch(errorHtml, /data-testid="voice-reply-aurora"/);
+
+  const recordingPinHtml = renderToStaticMarkup(
+    React.createElement(VoiceRecordingPin, {
+      point: { x: 10, y: 20 },
+      authorProfile: { name: '阿杰' },
+      phase: 'recording',
+      expanded: true,
+    }),
+  );
+  assert.match(recordingPinHtml, /data-testid="voice-pin-aurora"/);
+  assert.match(recordingPinHtml, /data-aurora-variant="toolbar"/);
+
+  const summarizingPinHtml = renderToStaticMarkup(
+    React.createElement(VoiceRecordingPin, {
+      point: { x: 10, y: 20 },
+      authorProfile: { name: '阿杰' },
+      phase: 'summarizing',
+    }),
+  );
+  assert.doesNotMatch(summarizingPinHtml, /data-testid="voice-pin-aurora"/);
 
   const css = await readFile(new URL('../../src/ui/voice-pill.css', import.meta.url), 'utf8');
   assert.equal(css.includes('--colors-accent'), false);
