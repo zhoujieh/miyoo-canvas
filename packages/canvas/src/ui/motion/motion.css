@@ -275,7 +275,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   [data-motion-presence="row"]:not([data-motion-initial="false"]), [data-motion-collapse]:not([hidden]) { height: 0; opacity: 0; }
 }
 .ui-motion-collapse-content { display: flow-root; }
-[data-motion-crossfade], .inspector-feedback, .board-move-notice, .ui-external-layout-banner {
+[data-motion-crossfade], .inspector-feedback, .board-move-notice {
   animation: ui-motion-fade var(--motion-fast) var(--ease-out);
 }
 @keyframes ui-motion-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -353,7 +353,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-drawer .review-portrait-option, .agent-connect-trigger, .agent-avatar-popover-item,
     .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
-  :is([data-motion-crossfade], .inspector-feedback, .board-move-notice, .ui-external-layout-banner) {
+  :is([data-motion-crossfade], .inspector-feedback, .board-move-notice) {
     animation-duration: var(--motion-fast);
   }
   .workspace-connection > span { animation-duration: var(--motion-fast); }

@@ -187,32 +187,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
   assert.equal(boardProps.includes('SizeDialog'), false);
 });
 
-test('外部布局提示条「一键还原」使用 primary 纯图标按钮并保留无障碍标签与 Tooltip', async () => {
-  const bannerSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/canvas/layout-external-banner.jsx'),
-    'utf8',
-  );
-  assert.ok(bannerSource.includes('tooltip="一键还原"'));
-  assert.ok(bannerSource.includes('isLoading={restoring}'));
-  assert.ok(bannerSource.includes('isDisabled={restoring}'));
-
-  const { LayoutExternalBanner } = await loadBundledModule('src/canvas/layout-external-banner.jsx', {
-    shimReactDom: true,
-    jsx: 'automatic',
-  });
-  const html = renderToStaticMarkup(React.createElement(LayoutExternalBanner, {
-    externalChange: { active: true, changedCount: 2 },
-    onRestore: async () => ({ ok: true }),
-    onDismiss: async () => {},
-  }));
-  assert.match(html, /外部改动了 2 个画板位置/);
-  assert.match(html, /data-testid="layout-external-restore"/);
-  assert.match(html, /data-variant="primary"/);
-  assert.match(html, /aria-label="一键还原"/);
-  assert.match(html, /data-glyph="RotateCcw"/);
-  assert.doesNotMatch(html, />一键还原</);
-  assert.match(html, /data-testid="layout-external-dismiss"/);
-
+test('新建场景按钮提示与左侧场景菜单项保持精简', async () => {
   const headerSource = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/workspace-header.jsx'),
     'utf8',
@@ -226,6 +201,12 @@ test('外部布局提示条「一键还原」使用 primary 纯图标按钮并�
   );
   assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
   assert.ok(sceneNavSource.includes("label: '删除场景'"));
+
+  const workspaceSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace.jsx'),
+    'utf8',
+  );
+  assert.equal(workspaceSource.includes('LayoutExternalBanner'), false, '工作台不应再渲染外部改动提示条');
 });
 
 test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端更新后无缝切换，失败或抛错时回退原标题', async () => {
