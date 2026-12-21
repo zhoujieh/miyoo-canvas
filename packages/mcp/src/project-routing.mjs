@@ -102,7 +102,7 @@ export async function extractCallProject(toolName, rawArgs, { hasExplicitProject
   }
   const rawProject = rawArgs.project;
   if (toolName === 'miyoo_init_project') {
-    if (typeof rawProject !== 'string' || !stringFitsLength(rawProject, 1, 260)) {
+    if (typeof rawProject !== 'string' || !stringFitsLength(rawProject, 1, 1024)) {
       return { callProject: null, forwardedArgs: rawArgs };
     }
     const trimmed = rawProject.trim();
@@ -186,7 +186,7 @@ export async function selectProjectFromRoots(roots, { homeDir = os.homedir(), us
 
 export function targetKeyOf(resolved) {
   return JSON.stringify([
-    resolved.project,
+    resolved.projectRoot ?? resolved.project,
     resolved.server,
     resolved.profile ?? null,
     resolved.miyooHomeDir ?? null,
@@ -209,8 +209,10 @@ export function createTargetResolver({
   return async function resolveTargetForProject(projectDir, { bypassCache = false } = {}) {
     const normalized = path.resolve(projectDir);
     if (!useDynamicTarget && explicitServer) {
+      const location = await resolveProjectLocation(normalized).catch(() => ({ root: normalized }));
       return {
         project: normalized,
+        projectRoot: location.root,
         server: explicitServer,
         profile: profile ?? undefined,
         miyooHomeDir: miyooHomeDir ?? miyooHome ?? undefined,
@@ -233,8 +235,11 @@ export function createTargetResolver({
       homeDir,
       ...(targetResolverOptions ?? {}),
     });
+    const resolvedProject = path.resolve(target.project ?? normalized);
+    const location = await resolveProjectLocation(resolvedProject).catch(() => ({ root: resolvedProject }));
     const resolved = {
-      project: path.resolve(target.project ?? normalized),
+      project: resolvedProject,
+      projectRoot: location.root,
       server: target.server,
       profile: profile ?? target.profileDir ?? undefined,
       miyooHomeDir: target.miyooHomeDir ?? miyooHome ?? miyooHomeDir ?? undefined,
@@ -271,7 +276,7 @@ export function createRegistrationManager({
     if (!entry) {
       entry = {
         key,
-        project: resolved.project,
+        project: resolved.projectRoot ?? resolved.project,
         origin: validateServerOrigin(resolved.server),
         profile: resolved.profile,
         miyooHomeDir: resolved.miyooHomeDir,

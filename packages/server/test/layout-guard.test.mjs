@@ -357,3 +357,92 @@ test('[持久化] 外部写入 Schema 非法字段绝不污染有效回滚快照
   assert.deepEqual(disk.nodes.b1, { x: 48, y: 92 });
   assert.equal(disk.view, undefined);
 });
+
+test('[持久化] createLayoutGuard：并发 observe 撞上 recordKnownWrite 不倒灌旧基线且不误回滚合法拖拽', async t => {
+  const { descDir, profileDir, layout } = await setupProject(t, 'miyoo-guard-race-');
+  const layoutFile = path.join(descDir, 'layout.json');
+  const events = [];
+  const guard = createLayoutGuard({
+    descDir,
+    profileDir,
+    hasActiveAgent: () => true,
+    graceMs: 80,
+    onChange: s => events.push(s),
+  });
+  await guard.prime();
+
+  // 1) 模拟用户合法拖拽写出 E1，但在 recordKnownWrite 登记前并发 observe(E1) 已启动并进入 graceMs 等待。
+  const drag1 = structuredClone(layout);
+  drag1.nodes.b1 = { x: 320, y: 140 };
+  const written1 = await write(layoutFile, drag1, { expectedEtag: (await read(layoutFile)).etag });
+  const obs1 = guard.observe(written1.etag);
+  // 紧随落盘登记已知写入（模拟 editDocument 完成后立即 recordKnownPatch）
+  guard.recordKnownWrite(written1.etag, written1.data);
+
+  // 2) 再模拟连续一次合法拖拽写出 E2，并同时触发第二个并发 observe(E2)
+  const drag2 = structuredClone(drag1);
+  drag2.nodes.b2 = { x: 760, y: 210 };
+  const written2 = await write(layoutFile, drag2, { expectedEtag: written1.etag });
+  const obs2 = guard.observe(written2.etag);
+  guard.recordKnownWrite(written2.etag, written2.data);
+
+  const [r1, r2] = await Promise.all([obs1, obs2]);
+  assert.equal(r1, false);
+  assert.equal(r2, false);
+  assert.equal(events.length, 0);
+  assert.equal(guard.snapshot().active, false);
+
+  // 磁盘必须保留最新的合法拖拽结果，未被旧 observe 回滚
+  const disk = await readJson(layoutFile);
+  assert.deepEqual(disk.nodes.b1, { x: 320, y: 140 });
+  assert.deepEqual(disk.nodes.b2, { x: 760, y: 210 });
+
+  // 后续若外部仅篡改 b3，应相对最新 E2 基线护盘而不回滚 b1/b2（证明基线未被旧 observe 倒灌）
+  const tampered = structuredClone(disk);
+  tampered.nodes.b3 = { x: 9999, y: 9999 };
+  await writeFile(layoutFile, JSON.stringify(tampered, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  const afterProtect = await readJson(layoutFile);
+  assert.deepEqual(afterProtect.nodes.b1, { x: 320, y: 140 });
+  assert.deepEqual(afterProtect.nodes.b2, { x: 760, y: 210 });
+  assert.deepEqual(afterProtect.nodes.b3, { x: 1148, y: 92 });
+});
+
+test('[持久化] createLayoutGuard：AI 在线时外部给未落盘父分组注入坐标会被静默清除还原', async t => {
+  const { descDir, profileDir } = await setupProject(t, 'miyoo-guard-unplaced-parent-');
+  const layoutFile = path.join(descDir, 'layout.json');
+  const unplacedLayout = {
+    schema: SCHEMA_VERSION,
+    nodes: {
+      b1: { x: 48, y: 92 },
+      b2: { x: 598, y: 92 },
+    },
+  };
+  await writeFile(layoutFile, JSON.stringify(unplacedLayout, null, 2) + '\n');
+  const guard = createLayoutGuard({
+    descDir,
+    profileDir,
+    hasActiveAgent: () => true,
+    graceMs: 0,
+  });
+  await guard.prime();
+
+  // 1) 外部仅注入 { x, y } 给原本未落盘的父分组 g1 -> 应静默删除 g1 键
+  const injectedOriginOnly = structuredClone(unplacedLayout);
+  injectedOriginOnly.nodes.g1 = { x: 400, y: 300 };
+  await writeFile(layoutFile, JSON.stringify(injectedOriginOnly, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  const afterOnly = await readJson(layoutFile);
+  assert.equal(Object.hasOwn(afterOnly.nodes, 'g1'), false);
+  assert.deepEqual(afterOnly.nodes.b1, { x: 48, y: 92 });
+
+  // 2) 外部注入 { x, y, w, h } 给未落盘的父分组 g1 -> 原点归零 (0,0) 且通过 schema 校验
+  const injectedWithSize = structuredClone(unplacedLayout);
+  injectedWithSize.nodes.g1 = { x: 500, y: 250, w: 1800, h: 1000 };
+  await writeFile(layoutFile, JSON.stringify(injectedWithSize, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  const afterSize = await readJson(layoutFile);
+  assert.deepEqual(afterSize.nodes.g1, { x: 0, y: 0, w: 1800, h: 1000 });
+  assert.deepEqual(afterSize.nodes.b1, { x: 48, y: 92 });
+});
+

@@ -204,24 +204,24 @@ export function createCanvasTools({
   getClientType = null,
   getLeaseToken = null,
   ensureRegistered = null,
+  queueState = null,
 }) {
-  let pendingWrite = Promise.resolve();
-  let pendingPresence = Promise.resolve();
+  const queues = queueState ?? { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = validateServerOrigin(server);
   function enqueuePresence(task) {
-    const next = pendingPresence.then(task, task);
-    pendingPresence = next.catch(() => {});
+    const next = queues.pendingPresence.then(task, task);
+    queues.pendingPresence = next.catch(() => {});
     return next;
   }
   function runSerializedWrite(task) {
-    const writing = pendingWrite.then(task);
-    pendingWrite = writing.catch(() => {});
+    const writing = queues.pendingWrite.then(task);
+    queues.pendingWrite = writing.catch(() => {});
     return writing;
   }
   function waitForPendingWrite() {
-    return pendingWrite;
+    return queues.pendingWrite;
   }
   async function report(agent, remove = false, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
@@ -365,6 +365,7 @@ export function serve({
   let nextServerRequestId = 0;
   const pendingServerRequests = new Map();
   const runners = new Map();
+  const queuesByTarget = new Map();
 
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const error = (id, code, message) => send({ id, error: { code, message } });
@@ -392,10 +393,16 @@ export function serve({
   });
 
   function getOrCreateToolRunner(resolved) {
-    const key = targetKeyOf(resolved);
-    let runner = runners.get(key);
+    const targetKey = targetKeyOf(resolved);
+    const runnerKey = JSON.stringify([resolved.project, targetKey]);
+    let runner = runners.get(runnerKey);
     if (!runner) {
       const regEntry = regManager.getOrCreate(resolved);
+      let queueState = queuesByTarget.get(targetKey);
+      if (!queueState) {
+        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+        queuesByTarget.set(targetKey, queueState);
+      }
       runner = createCanvasTools({
         project: resolved.project,
         server: resolved.server,
@@ -409,8 +416,9 @@ export function serve({
         getClientType: () => clientType,
         getLeaseToken: () => regEntry.leaseToken,
         ensureRegistered: regEntry.autoRegister ? (force => regManager.ensureRegistered(regEntry, force)) : null,
+        queueState,
       });
-      runners.set(key, runner);
+      runners.set(runnerKey, runner);
     }
     return runner;
   }

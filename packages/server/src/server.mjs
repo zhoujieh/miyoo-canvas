@@ -795,6 +795,7 @@ export async function start(options = {}) {
         publicActor: network.isPublicReview && publicSession ? { viewerAuthorId: publicSession.viewerAuthorId } : null,
         skipChangesSync: network.isPublicReview, maxAnnotationItems: options.maxAnnotationItems, maxAnnotationBytes: options.maxAnnotationBytes,
       });
+      if (status === 200 && body?.etag) rt.events.layoutGuard.recordKnownPatch(name, body.etag, body.data);
       const headerAgentId = request.headers['x-miyoo-agent'];
       const registeredConflict = !tokenAgent && validAgentId(headerAgentId) && Boolean(rt.events.agents.getRoutingCandidate(headerAgentId));
       const effectiveAgentId = tokenAgent?.agentId ?? (!registeredConflict && validAgentId(headerAgentId) ? headerAgentId : null);
@@ -804,7 +805,6 @@ export async function start(options = {}) {
         announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
         if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
-      if (status === 200 && body?.etag) rt.events.layoutGuard.recordKnownPatch(name, body.etag, body.data);
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();
       }

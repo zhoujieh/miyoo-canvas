@@ -127,7 +127,20 @@ function buildProtectedLayout({ reference, currentCanvas, afterLayout, changedBo
   }
   const ancestors = collectAncestorIds(changedBoardIds, [currentCanvas, reference?.canvas]);
   for (const ancestorId of ancestors) {
-    if (!Object.hasOwn(beforeNodes, ancestorId)) continue;
+    if (!Object.hasOwn(beforeNodes, ancestorId)) {
+      const mergedNode = mergedNodes[ancestorId];
+      if (mergedNode && typeof mergedNode === 'object' && (Object.hasOwn(mergedNode, 'x') || Object.hasOwn(mergedNode, 'y'))) {
+        const cleaned = { ...mergedNode };
+        delete cleaned.x;
+        delete cleaned.y;
+        if (Object.keys(cleaned).length) {
+          mergedNodes[ancestorId] = { ...cleaned, x: 0, y: 0 };
+        } else {
+          delete mergedNodes[ancestorId];
+        }
+      }
+      continue;
+    }
     const restored = restoreContainerOrigin(mergedNodes[ancestorId], beforeNodes[ancestorId]);
     if (restored) mergedNodes[ancestorId] = restored;
   }
@@ -217,6 +230,8 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
   let lastObservedCanvasEtag;
   let pendingKnownCanvas = null;
   let externalState = null;
+  let writeEpoch = 0;
+  let observeQueue = Promise.resolve();
 
   const rememberEtag = etag => {
     if (typeof etag !== 'string' || !etag) return;
@@ -266,7 +281,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
   async function prime() {
     if (initialized) return;
     const { layoutRes, canvasRes } = await readPair();
-    if (layoutRes.invalid) return;
+    if (initialized || layoutRes.invalid) return;
     initialized = true;
     lastObservedEtag = layoutRes.etag;
     if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
@@ -282,6 +297,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
 
   function recordKnownCanvas(canvasData, canvasEtag = undefined) {
     if (!canvasData || !isSchemaValid('canvas', canvasData)) return;
+    writeEpoch += 1;
     const cloned = structuredClone(canvasData);
     if (canvasEtag !== undefined) lastObservedCanvasEtag = canvasEtag;
     pendingKnownCanvas = cloned;
@@ -292,6 +308,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
 
   function recordKnownWrite(etag, data, canvas = null) {
     if (!isSchemaValid('layout', data)) return;
+    writeEpoch += 1;
     const validCanvas = canvas && isSchemaValid('canvas', canvas) ? structuredClone(canvas) : null;
     rememberEtag(etag);
     initialized = true;
@@ -313,11 +330,22 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     else if (name === 'canvas' && data) recordKnownCanvas(data, etag ?? null);
   }
 
-  async function observe(currentEtag, currentCanvasEtag = undefined) {
+  function observe(currentEtag, currentCanvasEtag = undefined) {
+    const next = observeQueue.then(() => runObserve(currentEtag, currentCanvasEtag));
+    observeQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function runObserve(currentEtag, currentCanvasEtag = undefined) {
+    const epochAtStart = writeEpoch;
+    const isStale = () => writeEpoch !== epochAtStart;
+
     // 若当前已有未决外部变更，先复核其 etag 是否已由并发 MCP 写入补登台账。
     if (externalState && currentEtag === lastObservedEtag) {
       if (externalState.latestEtag && await isKnownEtag(externalState.latestEtag)) {
+        if (isStale()) return false;
         const { layoutRes, canvasRes } = await readPair();
+        if (isStale()) return false;
         if (!layoutRes.invalid) {
           if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
           baseline = {
@@ -325,8 +353,10 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
             data: layoutRes.data ? structuredClone(layoutRes.data) : null,
             canvas: canvasRes.invalid ? (baseline?.canvas ?? null) : (canvasRes.data ? structuredClone(canvasRes.data) : null),
           };
-          externalState = null;
-          emitChange();
+          if (externalState) {
+            externalState = null;
+            emitChange();
+          }
           return true;
         }
       }
@@ -336,6 +366,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     if (initialized && currentEtag === lastObservedEtag) {
       if (currentCanvasEtag !== undefined && currentCanvasEtag !== lastObservedCanvasEtag) {
         const canvasRes = await readOptionalDocument(path.join(descDir, 'canvas.json'), 'canvas');
+        if (isStale()) return false;
         if (!canvasRes.invalid) {
           lastObservedCanvasEtag = canvasRes.etag;
           const cloned = canvasRes.data ? structuredClone(canvasRes.data) : null;
@@ -347,7 +378,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     }
 
     const { layoutRes, canvasRes } = await readPair();
-    if (layoutRes.invalid) return false;
+    if (isStale() || layoutRes.invalid) return false;
     const observedEtag = layoutRes.etag;
     if (!canvasRes.invalid) lastObservedCanvasEtag = canvasRes.etag;
     const currentCanvas = canvasRes.invalid
@@ -369,10 +400,13 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     if (observedEtag === lastObservedEtag) return false;
 
     let known = observedEtag !== null && await isKnownEtag(observedEtag);
+    if (isStale()) return false;
     // 跨进程 MCP 写入 layout.json 后会在毫秒级内补写台账；遇到未知 etag 时短等再复核一次避免误报。
     if (!known && observedEtag !== null && journalDirs.length > 0 && graceMs > 0) {
       await delay(graceMs);
+      if (isStale()) return false;
       known = await isKnownEtag(observedEtag);
+      if (isStale()) return false;
     }
 
     lastObservedEtag = observedEtag;
@@ -429,11 +463,13 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
         }
         try {
           const layoutFile = await safeLayoutFile(descDir);
+          if (isStale()) return false;
           const written = await write(layoutFile, protectedLayout, { expectedEtag: observedEtag });
+          if (isStale()) return false;
           recordKnownWrite(written.etag, written.data, currentCanvas);
         } catch (error) {
           if (error?.code === 'ETAG_CONFLICT') {
-            lastObservedEtag = reference?.etag;
+            if (!isStale()) lastObservedEtag = reference?.etag;
           } else {
             console.error('[miyoo-layout-guard] 静默护盘写回失败:', error?.message || String(error));
           }
@@ -497,6 +533,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
   async function dismiss() {
     if (!externalState) return { ok: true, status: 200 };
     const { layoutRes, canvasRes } = await readPair();
+    writeEpoch += 1;
     if (!layoutRes.invalid) {
       if (layoutRes.etag) rememberEtag(layoutRes.etag);
       lastObservedEtag = layoutRes.etag;

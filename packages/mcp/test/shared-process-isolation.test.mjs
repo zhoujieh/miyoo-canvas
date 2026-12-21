@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -8,6 +10,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { canvasOriginFor } from '../../server/src/control.mjs';
 import { lockFilePath, profileDirFor, projectIdFor, runtimeDir } from '../../server/src/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
+import { extractCallProject, targetKeyOf } from '../src/project-routing.mjs';
 import {
   isBroadSystemOrHomeDir,
   parseFileUriToDir,
@@ -494,3 +497,144 @@ test('[MCP][隔离] 单共享进程内按 project 参数分别路由到 47631 �
   assert.equal(homeErr.isError, true);
   assert.match(homeErr.text, /家目录|宽泛目录/);
 });
+
+const execFileAsync = promisify(execFile);
+
+test('[MCP][隔离] 同仓经软链、子目录与 worktree 访问时复用同一租约与写队列且不报 403（#185）', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-equiv-path-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const homeDir = path.join(temp, 'user-home');
+  const miyooHome = path.join(homeDir, '.miyoo');
+  const repoDir = path.join(homeDir, 'code', 'main-repo');
+  const subDir = path.join(repoDir, 'packages', 'web');
+  const linkDir = path.join(homeDir, 'code', 'main-repo-link');
+  const wtDir = path.join(homeDir, 'code', 'main-repo-wt');
+
+  await mkdir(homeDir, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), repoDir, { recursive: true });
+  await mkdir(subDir, { recursive: true });
+  await execFileAsync('git', ['init', '-b', 'main', repoDir]);
+  await execFileAsync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com']);
+  await execFileAsync('git', ['-C', repoDir, 'config', 'user.name', 'Test User']);
+  await execFileAsync('git', ['-C', repoDir, 'add', '.']);
+  await execFileAsync('git', ['-C', repoDir, 'commit', '-m', 'init']);
+  await execFileAsync('git', ['-C', repoDir, 'worktree', 'add', '-b', 'wt-branch', wtDir]);
+  await symlink(repoDir, linkDir);
+
+  process.env.MIYOO_HOME = miyooHome;
+  const app = await start({ project: repoDir, port: 0, miyooHome });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const repoRootReal = await realpath(repoDir);
+  assert.equal(
+    targetKeyOf({ project: linkDir, projectRoot: repoRootReal, server: app.origin, profile: undefined, miyooHomeDir: miyooHome }),
+    targetKeyOf({ project: subDir, projectRoot: repoRootReal, server: app.origin, profile: undefined, miyooHomeDir: miyooHome }),
+  );
+
+  // 拦截 fetch 统计 /api/agents 令牌复用情况
+  const originalFetch = globalThis.fetch;
+  const agentPostTokens = [];
+  globalThis.fetch = (url, init) => {
+    if (String(url).includes('/api/agents') && init?.method === 'POST') {
+      const headers = init.headers ?? {};
+      agentPostTokens.push(headers['X-Miyoo-Agent-Token'] ?? null);
+    }
+    return originalFetch(url, init);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({
+    input,
+    output,
+    explicitProject: null,
+    explicitServer: app.origin,
+    fallbackProject: homeDir,
+    homeDir,
+    miyooHome,
+    miyooHomeDir: miyooHome,
+    agentId: 'equiv-agent-1',
+    sessionId: 'equiv-sess-1',
+    dynamicTarget: true,
+    heartbeatMs: 60_000,
+    targetResolverOptions: { homeDir, readLockFile: async () => null },
+  });
+  t.after(() => instance.close());
+
+  const client = createInteractiveRpcClient(input, output);
+  await client.request('initialize', {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'orca-equiv', version: '1.0.0' },
+  });
+
+  // 1) 通过主仓、软链、子目录、worktree 依次上报 presence：必须共用同一租约且均不报 403
+  for (const [idx, projPath] of [repoDir, linkDir, subDir, wtDir].entries()) {
+    const pres = parseToolText(await client.request('tools/call', {
+      name: 'miyoo_set_presence',
+      arguments: { project: projPath, agentId: 'equiv-agent-1', name: `Worker${idx}`, action: 'editing' },
+    }));
+    assert.equal(pres.isError, false, `${projPath} 不应报 403: ${pres.text}`);
+  }
+  assert.equal(agentPostTokens.length, 1, '等价路径应复用同一注册条目与租约，不得重复无令牌 POST /api/agents');
+
+  // 2) isWorktree 展示按传入路径保留准确性
+  const stMain = parseToolText(await client.request('tools/call', { name: 'miyoo_status', arguments: { project: repoDir } }));
+  const stWt = parseToolText(await client.request('tools/call', { name: 'miyoo_status', arguments: { project: wtDir } }));
+  assert.equal(stMain.json.project.isWorktree, false);
+  assert.equal(stWt.json.project.isWorktree, true);
+
+  // 3) 经软链/子目录/worktree 并发写入画板：复用同一写队列，全部落盘无丢失
+  const writes = await Promise.all([
+    client.request('tools/call', { name: 'miyoo_upsert_board', arguments: { project: repoDir, boardId: 'eq-main', title: '主仓' } }),
+    client.request('tools/call', { name: 'miyoo_upsert_board', arguments: { project: linkDir, boardId: 'eq-link', title: '软链' } }),
+    client.request('tools/call', { name: 'miyoo_upsert_board', arguments: { project: subDir, boardId: 'eq-sub', title: '子目录' } }),
+    client.request('tools/call', { name: 'miyoo_upsert_board', arguments: { project: wtDir, boardId: 'eq-wt', title: '工作树' } }),
+  ]);
+  for (const res of writes) {
+    assert.equal(parseToolText(res).isError, false);
+  }
+  const finalCanvas = JSON.parse(await readFile(path.join(repoDir, 'canvas', 'canvas.json'), 'utf8'));
+  for (const id of ['eq-main', 'eq-link', 'eq-sub', 'eq-wt']) {
+    assert.ok(finalCanvas.scenes.some(s => s.id === id), `缺少并发写入的画板 ${id}`);
+  }
+});
+
+test('[MCP][隔离] extractCallProject：miyoo_init_project 未锁项目时绝对路径上限对齐到 1024（#185）', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-init-len-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+
+  const homeDir = path.join(temp, 'user-home');
+  await mkdir(homeDir, { recursive: true });
+  // 构造真实存在的长度 > 260 且 <= 1024 的目录路径
+  let deepDir = path.join(homeDir, 'workspace');
+  while (deepDir.length < 280) {
+    deepDir = path.join(deepDir, 'segment-' + 'x'.repeat(30));
+  }
+  await mkdir(deepDir, { recursive: true });
+  assert.ok(deepDir.length > 260 && deepDir.length <= 1024);
+
+  const extracted = await extractCallProject(
+    'miyoo_init_project',
+    { project: deepDir, startServer: false },
+    { hasExplicitProject: false, homeDir },
+  );
+  assert.equal(extracted.callProject, path.resolve(deepDir));
+  assert.equal(Object.hasOwn(extracted.forwardedArgs, 'project'), false);
+
+  const tooLong = path.join(homeDir, 'a'.repeat(1025));
+  const ignored = await extractCallProject(
+    'miyoo_init_project',
+    { project: tooLong, startServer: false },
+    { hasExplicitProject: false, homeDir },
+  );
+  assert.equal(ignored.callProject, null);
+  assert.equal(ignored.forwardedArgs.project, tooLong);
+});
+

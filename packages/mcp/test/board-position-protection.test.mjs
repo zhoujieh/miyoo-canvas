@@ -343,3 +343,36 @@ test('[MCP] miyoo_remove：删板前先定桩幸存的未落盘画板坐标，�
   assert.equal(layout.nodes.b1, undefined);
   assert.deepEqual(layout.nodes.b2, { x: 550, y: 0 }, '幸存画板 b2 应固化为删前真实坐标而非左移到 0');
 });
+
+test('[隔离] miyoo_upsert_board：MIYOO_PROFILE 误指业务仓内时拒绝写入 layout-write-journal.json', async t => {
+  const { project, call } = await setupWorkspace(t, 'miyoo-journal-inside-repo-');
+  const insideRepoProfile = path.join(project, '.unsafe-profile');
+  const oldProfile = process.env.MIYOO_PROFILE;
+  process.env.MIYOO_PROFILE = insideRepoProfile;
+  t.after(() => {
+    if (oldProfile === undefined) delete process.env.MIYOO_PROFILE;
+    else process.env.MIYOO_PROFILE = oldProfile;
+  });
+
+  await writeFile(path.join(project, 'canvas/canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    groups: [{ id: 'g1', title: '流程', kind: 'flow' }],
+    pages: [],
+    scenes: [],
+    links: [],
+  }, null, 2));
+
+  const res = await call('miyoo_upsert_board', {
+    boardId: 'safe-board-1',
+    title: '安全校验画板',
+    parent: 'g1',
+  });
+  assert.equal(res.board.id, 'safe-board-1');
+
+  await assert.rejects(
+    readFile(path.join(insideRepoProfile, 'layout-write-journal.json'), 'utf8'),
+    err => err.code === 'ENOENT',
+    '严禁在业务仓内创建或写入 layout-write-journal.json',
+  );
+});
+

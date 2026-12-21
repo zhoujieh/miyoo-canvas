@@ -7,7 +7,7 @@ import { summarizeIdentities } from '../../../server/src/identities.mjs';
 import { loadProjectMocks } from '../../../server/src/mock-engine.mjs';
 import { recordLayoutWriteJournal } from '../../../server/src/layout-guard.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
-import { projectIdFor } from '../../../server/src/project-location.mjs';
+import { projectIdFor, resolveSafeLocalProfileDir } from '../../../server/src/project-location.mjs';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
   computeAutoPosition,
@@ -224,6 +224,16 @@ function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds
   return Object.keys(pinned).length ? pinned : null;
 }
 
+async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDir) {
+  const rawJournalDir = resolveEffectiveProfileDir(projectRoot, profileOpt, miyooHomeDir);
+  try {
+    const { profileDir } = await resolveSafeLocalProfileDir(projectRoot, rawJournalDir);
+    return profileDir;
+  } catch {
+    return null;
+  }
+}
+
 async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalDir, excludeIds = null }) {
   if (!canvas?.scenes?.length) return false;
   return retryConflict(async () => {
@@ -233,7 +243,7 @@ async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalD
     const nextLayout = { ...data, nodes: { ...(data.nodes ?? {}), ...pinned } };
     checkDiagnostics(validateDocument('layout', nextLayout));
     const written = await write(layoutFile, nextLayout, { expectedEtag: etag });
-    await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+    if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
     return true;
   });
 }
@@ -251,7 +261,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
-  const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
   let applyExplicitPosition = false;
   let applyAfter = null;
@@ -563,8 +573,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           }
         }
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
-        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
         return written;
       });
     } catch (error) {
@@ -584,7 +593,7 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
   const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
-  const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
   const expectedCollection = targetType ? typeMap[targetType] : null;
   let removedKind;
@@ -665,8 +674,7 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
       if (changed) {
         checkDiagnostics(validateDocument('layout', data));
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        const journalDir = resolveEffectiveProfileDir(file.projectRoot, profileOpt, miyooHomeDir);
-        await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
       }
     });
   }
