@@ -567,42 +567,29 @@ export async function validate(project, {
   }
 
   const canvasServiceContainers = new Map();
-  function effectiveServiceContainer(serviceId) {
+  const effectiveServiceContainer = serviceId => {
     const localService = services.get(serviceId);
-    if (localService && Object.hasOwn(localService, 'container') && localService.container !== undefined) {
-      return localService.container;
-    }
-    return canvasServiceContainers.get(serviceId) ?? null;
-  }
-
+    return (localService && Object.hasOwn(localService, 'container') && localService.container !== undefined)
+      ? localService.container : (canvasServiceContainers.get(serviceId) ?? null);
+  };
   function checkAppHostBridge(scene, at) {
     const host = scene.context?.host;
     if (typeof host === 'string' && host.startsWith('app-') && scene.source?.kind === 'url' && isDirectOrUnbridgedUrl(scene)) {
       warning(at + '/context/host', 'APP_HOST_WITHOUT_BRIDGE', 'App 宿主上下文（app-*）需要画布代理注入桥，直连或无桥模式无法向页面注入原生容器与安全区能力');
     }
   }
-
   function checkAppContainerConfigured(scene, at) {
-    if (scene.source?.kind !== 'url' || !scene.source.service) return;
-    if (!boardDeclaresAppContext(scene.context)) return;
-    if (!profile || !services.has(scene.source.service)) return;
-    if (effectiveServiceContainer(scene.source.service)) return;
-    warning(
-      at + '/context',
-      'SERVICE_CONTAINER_MISSING',
-      `画板「${scene.id}」声明了 App 上下文，但服务「${scene.source.service}」缺少容器适配器（container）配置，请在 canvas.json 的 services 或本机 profile.json 中配置 container`,
-    );
+    if (scene.source?.kind !== 'url' || !scene.source.service || !boardDeclaresAppContext(scene.context)) return;
+    if (!profile || !services.has(scene.source.service) || effectiveServiceContainer(scene.source.service)) return;
+    warning(at + '/context', 'SERVICE_CONTAINER_MISSING',
+      `画板「${scene.id}」声明了 App 上下文，但服务「${scene.source.service}」缺少容器适配器（container）配置，请在 canvas.json 的 services 或本机 profile.json 中配置 container`);
   }
 
   if (canvas) {
     checkRepoCredentials(canvas, '/canvas.json', error);
     for (const [index, service] of (canvas.services ?? []).entries()) {
-      const at = '/canvas.json/services/' + index;
-      if (canvasServiceContainers.has(service.id)) {
-        error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
-      } else {
-        canvasServiceContainers.set(service.id, service.container);
-      }
+      if (canvasServiceContainers.has(service.id)) error('/canvas.json/services/' + index + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      else canvasServiceContainers.set(service.id, service.container);
     }
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');

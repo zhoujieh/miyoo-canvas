@@ -223,6 +223,7 @@
 - `packages/canvas/src/flow/use-expand-board.jsx`
 - `packages/canvas/src/flow/use-flow-links.jsx`
 - `packages/canvas/src/board/board-status.mjs`
+- `packages/canvas/src/board/container-handshake.mjs`
 - `packages/canvas/src/board/board-open-url.mjs`
 - `packages/canvas/src/board/app-stack.mjs`
 - `packages/canvas/src/board/app-tab-bar.jsx`

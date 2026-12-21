@@ -13,6 +13,7 @@ export function createContainerHandshakeGuard({ expectAppContainer = false, maxR
   let degraded = false;
   let retrying = false;
   let retriesUsed = 0;
+  let retryTimer = null;
 
   return {
     onHello(boundValue) {
@@ -30,6 +31,18 @@ export function createContainerHandshakeGuard({ expectAppContainer = false, maxR
       degraded = false;
       retrying = false;
       return { degraded: false, shouldRetry: false, retriesUsed, retryExhausted: false };
+    },
+    scheduleRetry(onRetry, delayMs = DEGRADED_RETRY_DELAY_MS) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        retrying = false;
+        onRetry();
+      }, delayMs);
+    },
+    cancelRetry() {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     },
     markReloadStarted() {
       retrying = false;

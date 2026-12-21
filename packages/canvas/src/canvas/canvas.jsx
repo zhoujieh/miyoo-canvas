@@ -172,21 +172,17 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
-  const wake = useRef(null);
-  const throttledRef = useRef(false);
-  const updateLiveRef = useRef(null);
+  const wake = useRef(null), throttledRef = useRef(false), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {
-      scheduler.current = null;
-      throttledRef.current = false;
+      scheduler.current = null; throttledRef.current = false;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
     if (!active) {
-      scheduler.current = null;
-      throttledRef.current = false;
+      scheduler.current = null; throttledRef.current = false;
       // 切离画布标签时释放实时 iframe 预算（P5a/style-handoff 契约），已加载板退回已捕获快照占位而不触发后台请求。
       setLive(previous => {
         let changed = false;
@@ -210,27 +206,18 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     const now = performance.now();
     const { displays: next, wake: deadline, throttled } = scheduler.current({
       boards: scene.boards, sources, full, local, view: camera.current, selection: primarySelected, drafts,
-      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
-      settled: id => Boolean(bridges?.get?.(id)?.settled),
+      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling }, settled: id => Boolean(bridges?.get?.(id)?.settled),
     }, now);
     throttledRef.current = Boolean(throttled);
-    if (Number.isFinite(deadline)) {
-      wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
-    }
-    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display)
-      ? previous : next);
+    if (Number.isFinite(deadline)) wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
+    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next);
   }, [active, bridges, ceiling, policy?.areaRatio, scene, primarySelected, sources, drafts]);
   useLayoutEffect(() => {
     updateLiveRef.current = updateLive;
     updateLive();
-    return () => clearTimeout(wake.current);
-  }, [updateLive]);
-  useEffect(() => {
-    if (!active || !bridges?.subscribe) return undefined;
-    return bridges.subscribe(() => {
-      if (throttledRef.current) updateLiveRef.current?.();
-    });
-  }, [active, bridges]);
+    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current) updateLiveRef.current?.(); }) : null;
+    return () => { clearTimeout(wake.current); unsub?.(); };
+  }, [active, bridges, updateLive]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     if (!area.current) return;
     camera.current = viewport;

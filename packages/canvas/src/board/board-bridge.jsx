@@ -13,17 +13,10 @@ import {
   BRIDGE_PAGE_TYPES,
 } from '@miyoo/schema/bridge-messages';
 import {
-  clearExitingLayer,
-  createStackState,
-  isAdapterApp,
-  markStackUnloaded,
-  MAX_STACK_DEPTH,
-  popStackLayer,
-  pushStackLayer,
-  switchStackTab,
-  syncStackConfig,
+  clearExitingLayer, createStackState, isAdapterApp, markStackUnloaded, MAX_STACK_DEPTH,
+  popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,
 } from './app-stack.mjs';
-import { createContainerHandshakeGuard, DEGRADED_RETRY_DELAY_MS } from './container-handshake.mjs';
+import { createContainerHandshakeGuard } from './container-handshake.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -334,13 +327,8 @@ function validState(state, sandboxed) {
 
 function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
   const frameId = crypto.randomUUID();
-  const pending = new Map();
-  const inspectionListeners = new Set();
-  const contentListeners = new Set();
-  const handshakeGuard = createContainerHandshakeGuard({
-    expectAppContainer: Boolean(options?.expectAppContainer),
-  });
-  let degradedRetryTimer = null;
+  const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
+  const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
   let contentRevision = 0;
   let binding;
   let probingBinding;
@@ -475,19 +463,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       const verdict = handshakeGuard.onHello(typeof data.containerBound === 'boolean' ? data.containerBound : null);
       if (verdict.degraded) {
         iframe.dataset.miyooContainerDegraded = 'true';
-        if (verdict.shouldRetry) {
-          clearTimeout(degradedRetryTimer);
-          degradedRetryTimer = setTimeout(() => {
-            degradedRetryTimer = null;
-            handshakeGuard.markReloadStarted();
-            api.reload();
-          }, DEGRADED_RETRY_DELAY_MS);
-          changed();
-          return;
-        }
-      } else {
-        delete iframe.dataset.miyooContainerDegraded;
-      }
+        if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
+      } else delete iframe.dataset.miyooContainerDegraded;
       if (binding && binding === probingBinding) {
         probingBinding = undefined;
         invalidate(false);
@@ -592,11 +569,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       for (const listener of contentListeners) listener(data.reason, data.revision);
     }
   }
-  const onError = () => {
-    failed = true;
-    onStatus('failed');
-    changed();
-  };
+  const onError = () => { failed = true; onStatus('failed'); changed(); };
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
   if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
@@ -657,16 +630,9 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       appliedSafeAreaSig = sig;
       send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...normalized });
     },
-    reload() {
-      loaded = false;
-      failed = false;
-      loadingNonce = undefined;
-      invalidate();
-      iframe.src = source.url;
-    },
+    reload() { loaded = false; failed = false; loadingNonce = undefined; invalidate(); iframe.src = source.url; },
     close() {
-      clearTimeout(degradedRetryTimer);
-      degradedRetryTimer = null;
+      handshakeGuard.cancelRetry();
       iframe.removeEventListener('load', onLoad);
       iframe.removeEventListener('error', onError);
       window.removeEventListener('message', receive);
