@@ -11,7 +11,7 @@ import {
   clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
   popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,
 } from './app-stack.mjs';
-import { createContainerHandshakeGuard, shouldExpectAppContainer } from './container-handshake.mjs';
+import { createContainerHandshakeGuard, createIframeReloader, shouldExpectAppContainer } from './container-handshake.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 
 export const PageRecovery = createContext(null);
@@ -331,6 +331,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   const frameId = safeRandomUUID();
   const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
   const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
+  const reloader = createIframeReloader(iframe, source.url);
   let contentRevision = 0;
   let binding;
   let probingBinding;
@@ -404,6 +405,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function onLoad() {
+    if (reloader.consumeBlankLoad()) return;
     // 非 HTML 错误页没有代理加载器，不会再有可验证的状态消息。
     if (resume && !hasLoader) { fallback(); return; }
     loaded = true;
@@ -634,14 +636,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       appliedSafeAreaSig = sig;
       send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...normalized });
     },
-    reload() { handshakeGuard.cancelRetry(); loaded = false; failed = false; hasLoader = false; loadingNonce = undefined; invalidate(); iframe.src = source.url; },
-    close() {
-      handshakeGuard.cancelRetry();
-      iframe.removeEventListener('load', onLoad);
-      iframe.removeEventListener('error', onError);
-      window.removeEventListener('message', receive);
-      reset();
-    },
+    reload() { handshakeGuard.cancelRetry(); loaded = false; failed = false; hasLoader = false; loadingNonce = undefined; invalidate(); reloader.reload(); },
+    close() { handshakeGuard.cancelRetry(); reloader.cancel(); iframe.removeEventListener('load', onLoad); iframe.removeEventListener('error', onError); window.removeEventListener('message', receive); reset(); },
   };
   return api;
 }

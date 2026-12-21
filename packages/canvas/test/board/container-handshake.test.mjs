@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createContainerHandshakeGuard, shouldExpectAppContainer } from '../../src/board/container-handshake.mjs';
+import {
+  BLANK_RELOAD_FALLBACK_MS,
+  createContainerHandshakeGuard,
+  createIframeReloader,
+  needsBlankBounceForReload,
+  shouldExpectAppContainer,
+} from '../../src/board/container-handshake.mjs';
 
 test('[业务] container-handshake：预期 App 容器收到 containerBound=false → 禁写快照并单次自动重试防循环（#182）', () => {
   // 一级画板：首次退化触发单次重试并禁止写快照；重试窗口内重复 HELLO 被忽略；重试后若恢复绑定则允许快照。
@@ -53,4 +59,90 @@ test('[业务] container-handshake：预期 App 容器收到 containerBound=fals
   cancelGuard.cancelRetry();
   assert.equal(cancelGuard.retrying, false);
   assert.equal(retried, 0);
+});
+
+function createMockIframe(initialSrc, attrSrc = initialSrc) {
+  const assignments = [];
+  let src = initialSrc;
+  let attr = attrSrc;
+  return {
+    assignments,
+    get src() { return src; },
+    set src(value) {
+      src = value;
+      attr = value;
+      assignments.push(value);
+    },
+    getAttribute(name) {
+      return name === 'src' ? attr : null;
+    },
+  };
+}
+
+test('[业务] container-handshake：含 #hash 同 URL 重载 → 先切 about:blank 拦截中间 load 再恢复原 URL（#182）', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hashUrl = 'http://demo.127.0.0.1.nip.io:47632/index.html?share_v2=1#/shop_newcode/123';
+  const iframe = createMockIframe(hashUrl);
+  const reloader = createIframeReloader(iframe, hashUrl);
+
+  assert.equal(needsBlankBounceForReload(iframe, hashUrl), true);
+  assert.equal(reloader.reload(), true);
+  assert.equal(reloader.reloadingBlank, true);
+  assert.deepEqual(iframe.assignments, ['about:blank']);
+
+  // 中间 about:blank 的 load 必须被拦截，不得当作正式加载完成
+  assert.equal(reloader.consumeBlankLoad(), true);
+  assert.equal(reloader.reloadingBlank, false);
+  assert.deepEqual(iframe.assignments, ['about:blank', hashUrl]);
+
+  // 恢复后的正式 load 正常放行；定时器已被清除不再二次赋值
+  assert.equal(reloader.consumeBlankLoad(), false);
+  t.mock.timers.tick(BLANK_RELOAD_FALLBACK_MS * 2);
+  assert.deepEqual(iframe.assignments, ['about:blank', hashUrl]);
+
+  // 模拟某些环境 about:blank 未触发 load，兜底定时器仍须恢复目标 URL
+  assert.equal(reloader.reload(), true);
+  assert.equal(reloader.reloadingBlank, true);
+  t.mock.timers.tick(BLANK_RELOAD_FALLBACK_MS);
+  assert.equal(reloader.reloadingBlank, false);
+  assert.deepEqual(iframe.assignments, ['about:blank', hashUrl, 'about:blank', hashUrl]);
+
+  // 相对 src 属性匹配同样触发 about:blank 跳转
+  const relativeHashUrl = '/index.html#/shop_newcode/123';
+  const relIframe = createMockIframe(`http://demo.127.0.0.1.nip.io:47632${relativeHashUrl}`, relativeHashUrl);
+  assert.equal(needsBlankBounceForReload(relIframe, relativeHashUrl), true);
+});
+
+test('[业务] container-handshake：非 #hash 重载直接赋值，连续 reload 与 close/cancel 清理定时器（#182）', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const plainUrl = 'http://demo.127.0.0.1.nip.io:47632/index.html?share_v2=1';
+  const plainIframe = createMockIframe(plainUrl);
+  const plainReloader = createIframeReloader(plainIframe, plainUrl);
+  assert.equal(plainReloader.reload(), false);
+  assert.equal(plainReloader.reloadingBlank, false);
+  assert.deepEqual(plainIframe.assignments, [plainUrl]);
+
+  const hashUrl = 'http://demo.127.0.0.1.nip.io:47632/index.html#/orders';
+  const diffIframe = createMockIframe('http://demo.127.0.0.1.nip.io:47632/index.html#/home');
+  const diffReloader = createIframeReloader(diffIframe, hashUrl);
+  assert.equal(diffReloader.reload(), false);
+  assert.deepEqual(diffIframe.assignments, [hashUrl]);
+
+  // 连续 reload 清理旧定时器并立即恢复目标 URL
+  assert.equal(diffReloader.reload(), true);
+  assert.equal(diffReloader.reloadingBlank, true);
+  assert.equal(diffReloader.reload(), false);
+  assert.equal(diffReloader.reloadingBlank, false);
+  assert.deepEqual(diffIframe.assignments, [hashUrl, 'about:blank', hashUrl]);
+  t.mock.timers.tick(BLANK_RELOAD_FALLBACK_MS * 2);
+  assert.deepEqual(diffIframe.assignments, [hashUrl, 'about:blank', hashUrl]);
+
+  // close/cancel 彻底取消未完成兜底定时器
+  assert.equal(diffReloader.reload(), true);
+  assert.equal(diffReloader.reloadingBlank, true);
+  diffReloader.cancel();
+  assert.equal(diffReloader.reloadingBlank, false);
+  t.mock.timers.tick(BLANK_RELOAD_FALLBACK_MS * 2);
+  assert.deepEqual(diffIframe.assignments, [hashUrl, 'about:blank', hashUrl, 'about:blank']);
 });

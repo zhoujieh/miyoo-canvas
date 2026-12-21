@@ -1,6 +1,63 @@
 import { isAppContainerActive } from '@miyoo/schema/container';
 
 export const DEGRADED_RETRY_DELAY_MS = 180;
+export const BLANK_RELOAD_FALLBACK_MS = 50;
+
+export function needsBlankBounceForReload(iframe, targetUrl) {
+  if (typeof targetUrl !== 'string' || !targetUrl.includes('#')) return false;
+  const currentAttr = typeof iframe?.getAttribute === 'function' ? iframe.getAttribute('src') : null;
+  const currentSrc = typeof iframe?.src === 'string' ? iframe.src : '';
+  return currentAttr === targetUrl || currentSrc === targetUrl;
+}
+
+/**
+ * 跨源安全的 iframe 重载控制器：
+ * - 当目标 URL 含 #hash 且与当前 iframe.src / src 属性一致时，浏览器会将直接赋值视为同文档 fragment 跳转（NO-OP），
+ *   不会重新发起请求也不会触发 load / HELLO；改为先切到 about:blank，待 load（或兜底定时器）后再恢复目标 URL。
+ * - 连续 reload() 或 cancel()/close() 时清理旧定时器与中间态，避免竞态与泄漏。
+ */
+export function createIframeReloader(iframe, targetUrl, { fallbackMs = BLANK_RELOAD_FALLBACK_MS } = {}) {
+  let reloadingBlank = false;
+  let blankTimer = null;
+
+  function clearBlankState() {
+    if (blankTimer !== null) {
+      clearTimeout(blankTimer);
+      blankTimer = null;
+    }
+    reloadingBlank = false;
+  }
+
+  function restoreTarget() {
+    clearBlankState();
+    iframe.src = targetUrl;
+  }
+
+  return {
+    reload() {
+      clearBlankState();
+      if (needsBlankBounceForReload(iframe, targetUrl)) {
+        reloadingBlank = true;
+        iframe.src = 'about:blank';
+        blankTimer = setTimeout(restoreTarget, fallbackMs);
+        return true;
+      }
+      iframe.src = targetUrl;
+      return false;
+    },
+    consumeBlankLoad() {
+      if (!reloadingBlank) return false;
+      restoreTarget();
+      return true;
+    },
+    cancel() {
+      clearBlankState();
+    },
+    get reloadingBlank() {
+      return reloadingBlank;
+    },
+  };
+}
 
 export function shouldExpectAppContainer(board, source) {
   return Boolean(isAppContainerActive(source?.container, board?.context) && !board?.device?.isPc);
