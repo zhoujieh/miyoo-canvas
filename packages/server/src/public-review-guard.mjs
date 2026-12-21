@@ -114,6 +114,9 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'write', rateKey: 'voice' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
@@ -156,6 +159,7 @@ export function buildCanvasApiResponse({
   maxMediaBytes = null,
   voiceSummarizeEnabled = false,
   voiceRuntime = null,
+  browserStt = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
@@ -168,6 +172,9 @@ export function buildCanvasApiResponse({
     voiceSummarizeProtocol: enabled ? (voiceRuntime?.voiceSummarizeProtocol ?? null) : null,
     voiceSttSource: voiceRuntime?.voiceSttSource ?? 'none',
     voiceSttNeedsWav: Boolean(voiceRuntime?.voiceSttNeedsWav),
+    browserStt: isPublicReview
+      ? { enabled: false }
+      : (browserStt && typeof browserStt === 'object' ? browserStt : { enabled: false }),
   };
 
   const baseSummary = routing?.summary ?? null;

@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { describe, test } from 'node:test';
+import { buildCanvasApiResponse, checkPublicProjectRoute } from '../src/public-review-guard.mjs';
+import {
+  BROWSER_STT_MANIFEST,
+  BROWSER_STT_TOTAL_BYTES,
+  isAllowedBrowserSttHost,
+} from '../src/voice-browser-stt-manifest.mjs';
+import { createBrowserSttManager, validateBrowserSttUrl } from '../src/voice-browser-stt.mjs';
+
+function sha256Hex(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function makeTempHome(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-browser-stt-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function makeFakeResponse(statusCode, chunks = [], headers = {}) {
+  const stream = new PassThrough();
+  stream.statusCode = statusCode;
+  stream.headers = headers;
+  queueMicrotask(() => {
+    for (const chunk of chunks) {
+      stream.write(chunk);
+    }
+    stream.end();
+  });
+  return stream;
+}
+
+function makeHttpMock({ method = 'GET', origin = 'http://127.0.0.1:47631', headers = {} } = {}) {
+  const host = new URL(origin).host;
+  const req = new EventEmitter();
+  req.method = method;
+  req.headers = {
+    host,
+    'sec-fetch-site': 'same-origin',
+    ...headers,
+  };
+  let status = 0;
+  let resHeaders = {};
+  const chunks = [];
+  const res = new PassThrough();
+  res.writeHead = (code, h = {}) => {
+    status = code;
+    resHeaders = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+  };
+  const origEnd = res.end.bind(res);
+  res.end = chunk => {
+    if (chunk !== undefined) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    return origEnd();
+  };
+  res.on('data', c => chunks.push(Buffer.from(c)));
+  return {
+    req,
+    res,
+    result: () => ({
+      status,
+      headers: resHeaders,
+      body: Buffer.concat(chunks),
+      json: () => JSON.parse(Buffer.concat(chunks).toString('utf8')),
+    }),
+  };
+}
+
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+
+describe('voice-browser-stt 清单与 URL 安全校验', () => {
+  test('[业务] voice-browser-stt-manifest：固定清单字段完整、总字节一致且全为白名单 HTTPS', () => {
+    assert.ok(BROWSER_STT_MANIFEST.length >= 10);
+    let sum = 0;
+    const keys = new Set();
+    for (const item of BROWSER_STT_MANIFEST) {
+      assert.ok(item.key && !item.key.includes('..') && !keys.has(item.key));
+      keys.add(item.key);
+      assert.ok(Number.isInteger(item.size) && item.size > 0);
+      assert.match(item.sha256, /^[0-9a-f]{64}$/);
+      assert.ok(typeof item.contentType === 'string' && item.contentType.length > 0);
+      assert.ok(Array.isArray(item.urls) && item.urls.length >= 2);
+      for (const url of item.urls) {
+        const parsed = validateBrowserSttUrl(url);
+        assert.equal(parsed.parsed.protocol, 'https:');
+      }
+      sum += item.size;
+    }
+    assert.equal(sum, BROWSER_STT_TOTAL_BYTES);
+    assert.equal(isAllowedBrowserSttHost('us.aws.cdn.hf.co'), true);
+    assert.equal(isAllowedBrowserSttHost('cas-bridge.xethub.hf.co'), true);
+    assert.equal(isAllowedBrowserSttHost('evil.example.com'), false);
+  });
+
+  test('[鉴权] validateBrowserSttUrl：拒绝非 HTTPS、未授权域名、凭据与私网 IP', () => {
+    assert.throws(() => validateBrowserSttUrl('http://huggingface.co/a'), { code: 'STT_HTTPS_REQUIRED' });
+    assert.throws(() => validateBrowserSttUrl('https://evil.example.com/model.onnx'), { code: 'STT_HOST_FORBIDDEN' });
+    assert.throws(() => validateBrowserSttUrl('https://user:pass@huggingface.co/a'), { code: 'STT_URL_AUTH_FORBIDDEN' });
+    assert.throws(() => validateBrowserSttUrl('https://127.0.0.1/model.onnx'), { code: 'STT_SSRF_BLOCKED' });
+    assert.throws(() => validateBrowserSttUrl('https://169.254.169.254/latest'), { code: 'STT_SSRF_BLOCKED' });
+  });
+});
+
+describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
+  test('[持久化] browser-stt：重定向至官方 CDN 并通过 SHA-256 校验后原子落盘就绪', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('{"model":"whisper-small"}');
+    const manifest = [{
+      key: 'whisper-small/config.json',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/json; charset=utf-8',
+      urls: ['https://hf-mirror.com/onnx-community/whisper-small/resolve/rev/config.json'],
+    }];
+    const visited = [];
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-test',
+      lookupAll: publicLookup,
+      requestImpl: async ({ url }) => {
+        visited.push(url.href);
+        if (url.hostname === 'hf-mirror.com') {
+          return makeFakeResponse(308, [], {
+            location: 'https://us.aws.cdn.hf.co/xet-bridge-us/blob',
+          });
+        }
+        return makeFakeResponse(200, [payload]);
+      },
+    });
+
+    assert.equal(manager.getStatus().state, 'not_installed');
+    const { started, promise } = manager.startDownload();
+    assert.equal(started, true);
+    const finalStatus = await promise;
+    assert.equal(finalStatus.state, 'ready');
+    assert.equal(finalStatus.downloadedBytes, payload.length);
+    assert.deepEqual(visited, [
+      'https://hf-mirror.com/onnx-community/whisper-small/resolve/rev/config.json',
+      'https://us.aws.cdn.hf.co/xet-bridge-us/blob',
+    ]);
+    const asset = manager.resolveAssetFile('whisper-small/config.json');
+    assert.equal(asset.stat.size, payload.length);
+  });
+
+  test('[鉴权] browser-stt：SHA-256 篡改或体积超限时拒绝落盘并清理 .part 文件', async t => {
+    const home = makeTempHome(t);
+    const good = Buffer.from('expected-bytes');
+    const manifest = [{
+      key: 'runtime/test.js',
+      size: good.length,
+      sha256: sha256Hex(good),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://cdn.jsdelivr.net/npm/pkg/test.js'],
+    }];
+
+    // 1. 哈希篡改
+    const m1 = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-tamper',
+      lookupAll: publicLookup,
+      logger: { error() {} },
+      requestImpl: async () => makeFakeResponse(200, [Buffer.from('tampered-bytes')]),
+    });
+    const r1 = await m1.startDownload().promise;
+    assert.equal(r1.state, 'error');
+    assert.match(r1.error, /SHA-256/);
+    const dir1 = path.join(home, 'stt-browser', 'v-tamper', 'runtime');
+    assert.deepEqual(readdirSync(dir1), []);
+
+    // 2. 体积超限
+    const m2 = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-oversize',
+      lookupAll: publicLookup,
+      logger: { error() {} },
+      requestImpl: async () => makeFakeResponse(200, [Buffer.from('expected-bytes-extra-overflow')]),
+    });
+    const r2 = await m2.startDownload().promise;
+    assert.equal(r2.state, 'error');
+    assert.match(r2.error, /体积超出/);
+    const dir2 = path.join(home, 'stt-browser', 'v-oversize', 'runtime');
+    assert.deepEqual(readdirSync(dir2), []);
+  });
+
+  test('[鉴权] browser-stt：拦截重定向至非法域名与 DNS 解析至私网 IP 的 SSRF', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('ok');
+    const manifest = [{
+      key: 'runtime/a.js',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://huggingface.co/a.js'],
+    }];
+
+    // 重定向至非法域名
+    const m1 = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-redir',
+      lookupAll: publicLookup,
+      logger: { error() {} },
+      requestImpl: async () => makeFakeResponse(302, [], { location: 'https://attacker.invalid/a.js' }),
+    });
+    const r1 = await m1.startDownload().promise;
+    assert.equal(r1.state, 'error');
+    assert.match(r1.error, /白名单/);
+
+    // DNS 解析到私网回环 IP
+    const m2 = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-ssrf',
+      lookupAll: async () => [{ address: '127.0.0.1', family: 4 }],
+      logger: { error() {} },
+      requestImpl: async () => {
+        throw new Error('should not invoke requestImpl when DNS is private');
+      },
+    });
+    const r2 = await m2.startDownload().promise;
+    assert.equal(r2.state, 'error');
+    assert.match(r2.error, /受限地址/);
+  });
+
+  test('[业务] browser-stt：单飞并发锁防重复下载，支持取消清 .part 与清理缓存', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('0123456789');
+    const manifest = [{
+      key: 'runtime/slow.js',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://cdn.jsdelivr.net/npm/pkg/slow.js'],
+    }];
+    let requestCalls = 0;
+    let activeStream = null;
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-cancel',
+      lookupAll: publicLookup,
+      requestImpl: async () => {
+        requestCalls += 1;
+        activeStream = new PassThrough();
+        activeStream.statusCode = 200;
+        activeStream.headers = {};
+        activeStream.write(Buffer.from('0123'));
+        return activeStream;
+      },
+    });
+
+    const first = manager.startDownload();
+    const second = manager.startDownload();
+    assert.equal(first.started, true);
+    assert.equal(second.started, false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requestCalls, 1);
+
+    const afterCancel = await manager.cancelDownload();
+    assert.equal(afterCancel.state, 'not_installed');
+    const dir = path.join(home, 'stt-browser', 'v-cancel', 'runtime');
+    assert.deepEqual(readdirSync(dir), []);
+
+    // 正常完成后再清理缓存
+    const fastManager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-cancel',
+      lookupAll: publicLookup,
+      requestImpl: async () => makeFakeResponse(200, [payload]),
+    });
+    await fastManager.startDownload().promise;
+    assert.equal(fastManager.getStatus().state, 'ready');
+    const cleared = await fastManager.clearCache();
+    assert.equal(cleared.state, 'not_installed');
+    assert.equal(existsSync(path.join(home, 'stt-browser')), false);
+  });
+});
+
+describe('voice-browser-stt 路由鉴权、公网 403 物理隔离与资产安全分发', () => {
+  test('[隔离] public-review-guard：公网模式物理拦死全部 /api/voice/stt-browser/* 且不暴露本机状态', () => {
+    for (const [method, subpath] of [
+      ['GET', '/api/voice/stt-browser/status'],
+      ['POST', '/api/voice/stt-browser/download'],
+      ['POST', '/api/voice/stt-browser/cancel'],
+      ['DELETE', '/api/voice/stt-browser/cache'],
+      ['GET', '/api/voice/stt-browser/asset/runtime/transformers.web.min.js'],
+    ]) {
+      const verdict = checkPublicProjectRoute(method, subpath);
+      assert.equal(verdict.allowed, false);
+      assert.equal(verdict.status, 403);
+    }
+
+    const publicPayload = buildCanvasApiResponse({
+      data: { canvas: { id: 'c1' } },
+      routing: null,
+      meta: { slug: 'demo', title: 'Demo' },
+      isPublicReview: true,
+      browserStt: { enabled: true, state: 'ready', totalBytes: 123, downloadedBytes: 123, modelId: 'x', error: '' },
+    });
+    assert.deepEqual(publicPayload.runtime.browserStt, { enabled: false });
+  });
+
+  test('[鉴权] browser-stt HTTP handler：公网 403、防路径穿越、拒绝符号链接并正常分发已校验资产', async t => {
+    const home = makeTempHome(t);
+    const payload = Buffer.from('export const ok = 1;');
+    const manifest = [{
+      key: 'runtime/transformers.web.min.js',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/javascript; charset=utf-8',
+      urls: ['https://cdn.jsdelivr.net/npm/pkg/transformers.web.min.js'],
+    }];
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-http',
+      lookupAll: publicLookup,
+      requestImpl: async () => makeFakeResponse(200, [payload]),
+    });
+    const origin = 'http://127.0.0.1:47631';
+    const verifyPageToken = token => token === 'valid-token';
+
+    // 公网模式物理返回 403
+    const pub = makeHttpMock({ method: 'GET', origin, headers: { 'x-miyoo-page-token': 'valid-token' } });
+    await manager.handle(pub.req, pub.res, '/api/voice/stt-browser/status', {
+      origin, verifyPageToken, isPublicReview: true,
+    });
+    assert.equal(pub.result().status, 403);
+
+    // 缺少 pageToken 拒绝 status
+    const noTok = makeHttpMock({ method: 'GET', origin });
+    await manager.handle(noTok.req, noTok.res, '/api/voice/stt-browser/status', {
+      origin, verifyPageToken, isPublicReview: false,
+    });
+    assert.equal(noTok.result().status, 403);
+
+    // 先完成下载
+    await manager.startDownload().promise;
+
+    // 路径穿越返回 404
+    const trav = makeHttpMock({ method: 'GET', origin });
+    await manager.handle(trav.req, trav.res, '/api/voice/stt-browser/asset/../../etc/passwd', {
+      origin, verifyPageToken, isPublicReview: false,
+    });
+    assert.equal(trav.result().status, 404);
+
+    // 正常资产分发带安全响应头
+    const okAsset = makeHttpMock({ method: 'GET', origin });
+    await manager.handle(okAsset.req, okAsset.res, '/api/voice/stt-browser/asset/runtime/transformers.web.min.js', {
+      origin, verifyPageToken, isPublicReview: false,
+    });
+    const assetRes = okAsset.result();
+    assert.equal(assetRes.status, 200);
+    assert.equal(assetRes.headers['content-type'], 'application/javascript; charset=utf-8');
+    assert.equal(assetRes.headers['x-content-type-options'], 'nosniff');
+    assert.equal(assetRes.body.toString('utf8'), payload.toString('utf8'));
+
+    // 替换为符号链接后拒绝分发
+    const assetPath = path.join(home, 'stt-browser', 'v-http', 'runtime', 'transformers.web.min.js');
+    const outsideFile = path.join(home, 'secret.txt');
+    writeFileSync(outsideFile, payload);
+    rmSync(assetPath);
+    symlinkSync(outsideFile, assetPath);
+    const symAsset = makeHttpMock({ method: 'GET', origin });
+    await manager.handle(symAsset.req, symAsset.res, '/api/voice/stt-browser/asset/runtime/transformers.web.min.js', {
+      origin, verifyPageToken, isPublicReview: false,
+    });
+    assert.equal(symAsset.result().status, 500);
+  });
+});
