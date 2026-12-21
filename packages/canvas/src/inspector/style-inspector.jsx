@@ -12,6 +12,7 @@ import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { Field, Segmented } from '../ui';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const fontSizePresets = ['10', '11', '12', '13', '14', '15', '16', '18', '20', '24', '28', '32', '36', '48', '64'];
@@ -151,7 +152,7 @@ function FontSizeField({ item, onChange }) {
       <input ref={inputRef} id={inputId} type="text" inputMode="decimal" role="spinbutton"
         aria-valuemin={0} aria-valuenow={numeric} value={draft} disabled={item.disabled}
         onChange={event => setDraft(event.target.value)}
-        onFocus={() => { interaction.current = crypto.randomUUID(); }}
+        onFocus={() => { interaction.current = safeRandomUUID(); }}
         onBlur={event => {
           commitText(event.currentTarget.value);
           interaction.current = null;

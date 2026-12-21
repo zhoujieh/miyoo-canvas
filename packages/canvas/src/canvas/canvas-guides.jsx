@@ -3,6 +3,7 @@ import { AlignmentLayer } from '../ui/icons';
 import { MotionList } from '../ui/motion';
 import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 
@@ -110,7 +111,7 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
   const add = (axis, clientX, clientY) => {
     const rect = area.current.getBoundingClientRect();
     const value = guideWorldPosition(axis, clientX - rect.left, clientY - rect.top, camera.current, 0);
-    update(old => ({ lines: [...old.lines, { id: crypto.randomUUID(), axis, value }], visible: true }));
+    update(old => ({ lines: [...old.lines, { id: safeRandomUUID(), axis, value }], visible: true }));
   };
   const remove = id => { update(old => ({ ...old, lines: old.lines.filter(line => line.id !== id) })); setSelected(null); };
   const start = (event, line) => {

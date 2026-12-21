@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
@@ -22,7 +23,7 @@ import { buildVoiceCommitPatch } from './voice-comment-model.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
-const newId = () => 'a-' + crypto.randomUUID();
+const newId = () => 'a-' + safeRandomUUID();
 const timestamp = () => new Date().toISOString();
 const emptyItems = [];
 const repliesOf = note => Array.isArray(note?.['x-replies'])

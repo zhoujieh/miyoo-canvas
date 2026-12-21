@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
@@ -672,7 +673,7 @@ export function useChangeSheet({
     setError('');
     if (item.kind === 'comment' && item.annotationId && patchDocument && annotationsEtag) {
       const reply = {
-        id: 'r-' + crypto.randomUUID(),
+        id: 'r-' + safeRandomUUID(),
         text: trimmed,
         author: authorProfile?.name || '我',
         ...(authorProfile?.avatar ? { 'x-author-avatar': serializeAvatarExtension(authorProfile.avatar) } : {}),

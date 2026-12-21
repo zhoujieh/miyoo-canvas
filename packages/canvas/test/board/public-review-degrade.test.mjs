@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+function makeBoard(overrides = {}) {
+  return {
+    id: 'home',
+    title: '首页',
+    theme: 'light',
+    source: { kind: 'url', service: 'app', path: '/' },
+    device: { w: 390, h: 844, kind: 'phone', top: 0, bottom: 0, left: 0, right: 0, radius: 0 },
+    ...overrides,
+  };
+}
+
+function makeSource() {
+  return {
+    kind: 'url',
+    url: 'http://app.demo.canvas.example.com/',
+    service: 'app',
+    path: '/',
+    bridgeOrigin: 'http://app.demo.canvas.example.com',
+  };
+}
+
+async function captureHook(hookFn, args = []) {
+  let result;
+  function Probe() {
+    result = hookFn(...args);
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+  return result;
+}
+
+function makeBridges() {
+  return {
+    subscribe: () => () => {},
+    get: () => undefined,
+    getStack: () => null,
+    snapshotRevision: () => 0,
+    hasLoadedLive: () => false,
+    getSnapshot: () => null,
+    clearStack: () => {},
+    syncStack: () => {},
+    markStackUnloaded: () => {},
+  };
+}
+
+test('[鉴权] DeviceFrame：public-review 概览无海报展示静态占位且无报错卡片', async () => {
+  const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeBoard(),
+    source: makeSource(),
+    display: 'snapshot',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges(),
+    isPublicReview: true,
+  }));
+  assert.match(html, /data-content-state="paused"/);
+  assert.doesNotMatch(html, /data-content-state="failed"/);
+  assert.doesNotMatch(html, /页面暂时打不开/);
+  assert.doesNotMatch(html, /加载快照/);
+});
+
+test('[鉴权] DeviceFrame：public-review 概览有海报时优先展示海报', async () => {
+  const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeBoard({ poster: 'assets/poster.png' }),
+    source: makeSource(),
+    display: 'snapshot',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges(),
+    isPublicReview: true,
+  }));
+  assert.match(html, /data-content-state="poster"/);
+  assert.doesNotMatch(html, /data-content-state="failed"/);
+});
+
+test('[鉴权] useBoardBridges：public-review 模式下 invalidateSnapshots 跳过快照接口请求', async t => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method });
+    return { ok: true, status: 204 };
+  };
+  t.after(() => { globalThis.fetch = origFetch; });
+
+  const { useBoardBridges } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const publicBridges = await captureHook(useBoardBridges, [{ isPublicReview: true }]);
+  publicBridges.invalidateSnapshots('home');
+  assert.equal(calls.length, 0);
+
+  const localBridges = await captureHook(useBoardBridges, [{ isPublicReview: false }]);
+  localBridges.invalidateSnapshots('home');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/api\/board-snapshot\?id=home&invalidate=1$/);
+});

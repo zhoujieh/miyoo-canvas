@@ -64,7 +64,7 @@ export function loadBundledModule(entry, { shimReactDom = false, jsx } = {}) {
       platform: 'node',
       ...(jsx ? { jsx } : {}),
       plugins: [createNodeBundlePlugin({ shimReactDom })],
-      loader: { '.jsx': 'jsx', '.css': 'empty' },
+      loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
     });
     const code = result.outputFiles[0].text;
     return import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
