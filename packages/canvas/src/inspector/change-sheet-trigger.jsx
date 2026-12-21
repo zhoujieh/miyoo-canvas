@@ -47,7 +47,6 @@ export function ChangeSheetToolbarButton({
   onToggle,
 }) {
   if (count <= 0) return null;
-  const displayCount = count > 99 ? '99+' : String(count);
   const ariaLabel = hasError ? `修改单 · ${count} 项待重试或未发送` : `修改单 · ${count} 项待发送`;
   const button = (
     <Button
@@ -68,8 +67,7 @@ export function ChangeSheetToolbarButton({
       onClick={onToggle}
     >
       <span className="change-sheet-trigger-content">
-        <Glyph name="ClipboardCheck" size={18} />
-        <span className="change-sheet-trigger-count">{displayCount}</span>
+        <Glyph name="ListTodo" size={20} />
       </span>
     </Button>
   );

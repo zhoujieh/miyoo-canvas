@@ -6,7 +6,7 @@ export const iconNames = Object.freeze([
   'ArrowLeftRight', 'ArrowRight', 'ArrowUp', 'BarChart3', 'Bell', 'BetweenHorizontalStart', 'Bold', 'Bookmark', 'BookOpen', 'Briefcase', 'Calendar', 'Camera', 'Check',
   'ChevronDown', 'ChevronRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Cloud', 'Code', 'Compass', 'Cpu', 'CreditCard',
   'Copy', 'Crosshair', 'Database', 'Download', 'Ellipsis', 'Eraser', 'ExternalLink', 'Eye',
-  'EyeOff', 'FileText', 'Film', 'Flag', 'Focus', 'Folder', 'FolderOpen', 'Gift', 'Globe', 'Hand', 'Heart', 'Home', 'ImagePlus', 'Info', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List',
+  'EyeOff', 'FileText', 'Film', 'Flag', 'Focus', 'Folder', 'FolderOpen', 'Gift', 'Globe', 'Hand', 'Heart', 'Home', 'ImagePlus', 'Info', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List', 'ListTodo',
   'LockKeyhole', 'Mail', 'MapPin', 'Menu', 'MessageSquare', 'MessageSquarePlus', 'MessagesSquare', 'Minus', 'Monitor', 'Moon',
   'MousePointer2', 'Music', 'Navigation', 'Package', 'PaintbrushVertical', 'PaintBucket', 'Palette', 'PanelLeft', 'PanelLeftClose', 'PanelLeftOpen', 'PanelRight', 'Paperclip', 'Phone', 'PictureInPicture2',
   'Pencil', 'Pin', 'PinOff', 'Plus', 'RectangleHorizontal', 'RectangleVertical', 'Redo2', 'RefreshCw', 'Rocket', 'RotateCcw', 'Scan', 'Search', 'SendHorizontal',
