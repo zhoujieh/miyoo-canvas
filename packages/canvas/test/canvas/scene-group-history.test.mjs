@@ -80,14 +80,14 @@ test('[持久化] scene-group-history：reorderGroups 提交与撤销重做基�
 test('[业务] branched-menu-geometry：SVG 圆角分支路径与默认分组映射（#160）', () => {
   const metrics = computeBranchMetrics({ count: 3 });
   assert.equal(metrics.bodyH, 108);
-  assert.equal(metrics.r, 10);
-  assert.equal(metrics.endX, 32);
+  assert.equal(metrics.r, 8);
+  assert.equal(metrics.endX, 24);
   assert.equal(metrics.branches.length, 3);
   assert.equal(metrics.branches[0].y, 18);
   assert.equal(metrics.branches[1].y, 54);
   assert.equal(metrics.branches[2].y, 90);
-  assert.match(metrics.trunkPath, /^M 14 0 V /);
-  assert.match(metrics.branches[0].branchPath, /A 10 10 0 0 0 24 /);
+  assert.match(metrics.trunkPath, /^M 12 0 V /);
+  assert.match(metrics.branches[0].branchPath, /A 8 8 0 0 0 20 /);
   assert.ok(metrics.branches[2].length > metrics.branches[0].length);
 
   const grouped = resolveBranchedNavGroups([{ id: 'flat', title: null, flat: true, items: [{ id: 'a' }] }]);

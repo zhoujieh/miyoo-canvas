@@ -23,7 +23,7 @@
   --bm-line: var(--colors-border-strong);
   --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
   --bm-row: calc(36px * var(--ui-font-scale, 1));
-  --bm-indent: 40px;
+  --bm-indent: 28px;
   --bm-line-w: 1.5;
   --bm-draw: 400ms;
   --bm-fold: 300ms;
