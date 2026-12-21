@@ -6,6 +6,7 @@ import {
   collectServiceBoardIds,
   getLoginableServices,
   hasSeenLoginGuide,
+  isVisitorLoginBoard,
   markLoginGuideSeen,
   shouldTriggerLoginGuide,
   subscribeBoardAuthRequired,
@@ -68,7 +69,7 @@ export function useServiceLogin({
   }, []);
 
   const probeServiceAuth = useCallback(async serviceId => {
-    const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId);
+    const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { sharedCookieOnly: true });
     for (const boardId of boardIds) {
       const frame = bridges?.get?.(boardId);
       if (!frame?.ready) continue;
@@ -85,14 +86,14 @@ export function useServiceLogin({
         }
         return { hasLoginCookie };
       } catch {
-        // 尝试下一块已就绪的同服务画板。
+        // 尝试下一块已就绪的同服务共享 Cookie 画板。
       }
     }
     return { hasLoginCookie: null };
   }, [bridges, updateServiceAuth]);
 
   const refreshServiceBoards = useCallback(async serviceId => {
-    const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId);
+    const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { excludeIdentityBoards: true });
     if (!boardIds.length) return;
     const mounted = [];
     for (const boardId of boardIds) {
@@ -106,7 +107,7 @@ export function useServiceLogin({
     }
   }, [bridges]);
 
-  // 监听画板桥上报的 HTTP 401 信号。
+  // 监听画板桥上报的 HTTP 401 信号（排除带 data.identity 的场景账号画板）。
   useEffect(() => {
     if (!bridges || !loginableServices.length) return undefined;
     return subscribeBoardAuthRequired(bridges, boardId => {
@@ -114,19 +115,20 @@ export function useServiceLogin({
       const board = boards instanceof Map
         ? boards.get(boardId)
         : (Array.isArray(boards) ? boards.find(entry => entry?.id === boardId) : null);
-      const serviceId = board?.source?.service;
-      if (!serviceId || !loginableById.has(serviceId)) return;
+      if (!isVisitorLoginBoard(board, board?.source?.service)) return;
+      const serviceId = board.source.service;
+      if (!loginableById.has(serviceId)) return;
       updateServiceAuth(serviceId, { saw401: true });
     });
   }, [bridges, loginableServices.length, loginableById, updateServiceAuth]);
 
-  // 在同服务画板首次就绪时轻量探测一次 loggedInCookie 状态（仅当服务端已启用 Cookie 检查）。
+  // 在同服务非 b-- 隔离子域画板首次就绪时轻量探测一次 loggedInCookie 状态。
   useEffect(() => {
     if (!bridges || !loginableServices.length) return undefined;
     const checkMounted = () => {
       for (const service of loginableServices) {
         if (!service.hasLoggedInCookieCheck) continue;
-        const boardIds = collectServiceBoardIds(allBoardsRef.current, service.id);
+        const boardIds = collectServiceBoardIds(allBoardsRef.current, service.id, { sharedCookieOnly: true });
         for (const boardId of boardIds) {
           const frame = bridges.get?.(boardId);
           if (!frame?.ready) continue;
@@ -233,6 +235,7 @@ export function useServiceLogin({
     guideOpen: Boolean(guideServiceId && !activeServiceId && loginableById.has(guideServiceId)),
     dismissGuide,
     activeService,
+    activeServiceHasLoginCookie: activeService ? (authByService[activeService.id]?.hasLoginCookie ?? null) : null,
     closeLoginModal: useCallback(() => setActiveServiceId(null), []),
     handleLoginSuccess,
     handleFallbackRefresh,

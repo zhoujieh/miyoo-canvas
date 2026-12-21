@@ -1,20 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { projectUrl } from '../canvas/project-path.mjs';
 import { PanelHeader, PanelShell, SpotlightGuide, ToolButton } from '../ui';
 import { Dialog, Tooltip } from '../ui/controls';
 import { MOTION_PRESETS, getOverlayTransition, motion, useReducedMotion } from '../ui/motion';
-import { buildServiceLoginUrl, shouldAutoCloseLogin } from './service-login-model.mjs';
+import {
+  buildServiceLoginUrl,
+  parseLoginFrameContextMessage,
+  shouldAutoCloseLogin,
+} from './service-login-model.mjs';
 import '../ui/service-login.css';
 
 /**
  * 服务级快捷登录内嵌弹窗：
  * - 居中毛玻璃小窗（432px × min(720px, 85vh)），直嵌 proxyOrigin + loginPath，留足图形/滑块验证码空间；
  * - 顶栏极简：标题 + 刷新 / 在新标签打开（兜底禁嵌 X-Frame-Options） / 关闭；
- * - 防验证码误关窗：仅在命中 loggedInCookie（或未配时 URL 跳离 loginPath）后自动关闭并回调刷新同服务画板；
- * - 支持「在新标签打开」后切回画布标签页（visibilitychange / focus）自动探测并完成联动收口。
+ * - 响应 board-request / nested-release 放行 frame-context 握手，避免首帧白屏卡顿 3.5s；
+ * - 防验证码与残留旧 Cookie 误关窗：Cookie 模式仅在 false -> true 或路由已跳离 loginPath 时自动关闭并刷新；
+ * - 支持「在新标签打开」后切回画布标签页（visibilitychange / focus）按基线复查并完成联动收口。
  */
 export function ServiceLoginModal({
   service,
+  initialHasLoginCookie = null,
   onClose,
   onLoginSuccess,
   onProbeServiceAuth,
@@ -24,7 +31,10 @@ export function ServiceLoginModal({
   const iframeRef = useRef(null);
   const completedRef = useRef(false);
   const interactedRef = useRef(false);
-  const previousCookieRef = useRef(null);
+  const initialAuthRef = useRef(initialHasLoginCookie);
+  initialAuthRef.current = initialHasLoginCookie;
+  const previousCookieRef = useRef(initialHasLoginCookie);
+  const latestRouteRef = useRef(service?.loginPath ?? '');
   const [reloadTick, setReloadTick] = useState(0);
 
   const loginUrl = service ? buildServiceLoginUrl(service) : null;
@@ -49,22 +59,39 @@ export function ServiceLoginModal({
   useEffect(() => {
     completedRef.current = false;
     interactedRef.current = false;
-    previousCookieRef.current = null;
+    previousCookieRef.current = initialAuthRef.current === true || initialAuthRef.current === false
+      ? initialAuthRef.current
+      : null;
+    latestRouteRef.current = service?.loginPath ?? '';
     setReloadTick(0);
   }, [service?.id, service?.loginPath]);
 
   useEffect(() => {
     if (!service || !loginUrl) return undefined;
     const handleMessage = event => {
-      if (completedRef.current) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.origin !== service.proxyOrigin) return;
       const data = event.data;
       if (data?.channel !== BRIDGE_CHANNEL) return;
+      const frameRelease = parseLoginFrameContextMessage(data, event.origin, service.proxyOrigin);
+      if (frameRelease) {
+        void fetch(projectUrl('/api/frame-context'), {
+          method: 'POST',
+          headers: {
+            'X-Miyoo-Frame': frameRelease.nonce,
+            'X-Miyoo-Origin': frameRelease.origin,
+            'X-Miyoo-Board': frameRelease.boardHeader,
+          },
+        }).catch(() => {});
+        return;
+      }
+      if (completedRef.current) return;
       if (data.type === BRIDGE_PAGE_TYPES.AUTH_STATE) {
         const hasLoginCookie = data.hasLoginCookie === true || data.hasLoginCookie === false
           ? data.hasLoginCookie
           : null;
+        const route = typeof data.route === 'string' && data.route ? data.route : latestRouteRef.current;
+        latestRouteRef.current = route;
         const prevCookie = previousCookieRef.current;
         previousCookieRef.current = hasLoginCookie;
         if (service.hasLoggedInCookieCheck && hasLoginCookie === false) {
@@ -73,17 +100,19 @@ export function ServiceLoginModal({
         if (shouldAutoCloseLogin({
           service,
           initialLoginPath: service.loginPath,
-          currentRoute: typeof data.route === 'string' ? data.route : '',
+          currentRoute: route,
           hasLoginCookie,
           previousHasLoginCookie: prevCookie,
         })) {
           completeOnce();
         }
       } else if (data.type === BRIDGE_PAGE_TYPES.LOGIN_ROUTE) {
+        const route = typeof data.route === 'string' && data.route ? data.route : latestRouteRef.current;
+        latestRouteRef.current = route;
         if (!service.hasLoggedInCookieCheck && shouldAutoCloseLogin({
           service,
           initialLoginPath: service.loginPath,
-          currentRoute: typeof data.route === 'string' ? data.route : '',
+          currentRoute: route,
           hasLoginCookie: null,
         })) {
           completeOnce();
@@ -103,7 +132,22 @@ export function ServiceLoginModal({
       if (typeof onProbeServiceAuth === 'function') {
         void Promise.resolve(onProbeServiceAuth(service.id)).then(result => {
           if (completedRef.current) return;
-          if (result?.hasLoginCookie === true && service.hasLoggedInCookieCheck) {
+          const hasLoginCookie = result?.hasLoginCookie === true || result?.hasLoginCookie === false
+            ? result.hasLoginCookie
+            : null;
+          if (hasLoginCookie === null) return;
+          const prevCookie = previousCookieRef.current;
+          previousCookieRef.current = hasLoginCookie;
+          if (service.hasLoggedInCookieCheck && hasLoginCookie === false) {
+            interactedRef.current = true;
+          }
+          if (service.hasLoggedInCookieCheck && shouldAutoCloseLogin({
+            service,
+            initialLoginPath: service.loginPath,
+            currentRoute: latestRouteRef.current,
+            hasLoginCookie,
+            previousHasLoginCookie: prevCookie,
+          })) {
             completeOnce();
           }
         }).catch(() => {});
@@ -231,6 +275,7 @@ export function ServiceLoginOverlay({ login }) {
     {login.activeService && (
       <ServiceLoginModal
         service={login.activeService}
+        initialHasLoginCookie={login.activeServiceHasLoginCookie ?? null}
         onClose={login.closeLoginModal}
         onLoginSuccess={login.handleLoginSuccess}
         onProbeServiceAuth={login.probeServiceAuth}

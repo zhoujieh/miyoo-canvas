@@ -119,11 +119,15 @@ export function installLoginMonitor(ctx) {
     };
     window.addEventListener('popstate', onRouteEvent);
     window.addEventListener('hashchange', onRouteEvent);
-    window.addEventListener('load', () => {
+    const reportCurrentAuth = () => {
       if (ctx.binding) return;
       emitLoginRoute(true);
       void checkAuthState({ emitUnbound: true });
-    });
+    };
+    window.addEventListener('load', reportCurrentAuth);
+    if (document.readyState === 'complete') {
+      reportCurrentAuth();
+    }
     if (typeof history?.pushState === 'function') {
       const origPushState = history.pushState;
       history.pushState = function (...args) {

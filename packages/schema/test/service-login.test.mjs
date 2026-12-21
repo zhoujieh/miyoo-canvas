@@ -83,7 +83,7 @@ test('[鉴权] service-login：hasCookieNamed 仅返回布尔且不匹配空值'
   assert.equal(hasCookieNamed('miyoo_review_session=x', 'miyoo_review_session'), false);
 });
 
-test('[隔离] service-login：scenario-only 与禁用代理服务强制无登录入口', () => {
+test('[隔离] service-login：scenario-only、defaultIdentity、static 与禁用代理强制无登录入口', () => {
   assert.equal(isLoginEligibleService({
     id: 'web',
     proxy: true,
@@ -97,6 +97,22 @@ test('[隔离] service-login：scenario-only 与禁用代理服务强制无登�
     proxyOrigin: 'https://p--web--demo.canvas.example.com',
     loginPath: '/login',
     credentialMode: 'scenario-only',
+  }), false);
+  assert.equal(isLoginEligibleService({
+    id: 'web',
+    proxy: true,
+    proxyOrigin: 'https://p--web--demo.canvas.example.com',
+    loginPath: '/login',
+    credentialMode: 'none',
+    defaultIdentity: 'tester',
+  }), false);
+  assert.equal(isLoginEligibleService({
+    id: 'docs',
+    upstreamType: 'static',
+    proxy: true,
+    proxyOrigin: 'https://p--docs--demo.canvas.example.com',
+    loginPath: '/login',
+    credentialMode: 'none',
   }), false);
   assert.equal(isLoginEligibleService({
     id: 'web',

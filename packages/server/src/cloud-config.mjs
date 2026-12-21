@@ -244,14 +244,18 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   if (raw.loggedInCookie !== undefined && raw.loggedInCookie !== null && !isValidLoggedInCookieName(raw.loggedInCookie)) {
     throw new Error(`云端配置服务 ${serviceId} 的 loggedInCookie 无效或使用了保留前缀`);
   }
+  const loginFields = (typeof raw.loginPath === 'string' && raw.loginPath)
+    ? {
+      loginPath: raw.loginPath,
+      ...(typeof raw.loggedInCookie === 'string' && raw.loggedInCookie ? { loggedInCookie: raw.loggedInCookie } : {}),
+    }
+    : {};
   const common = {
     id: serviceId,
     upstreamType: type,
     proxy: true,
     shareCookies: false,
     ...(typeof raw.label === 'string' && raw.label ? { label: raw.label } : {}),
-    ...(typeof raw.loginPath === 'string' && raw.loginPath ? { loginPath: raw.loginPath } : {}),
-    ...(typeof raw.loggedInCookie === 'string' && raw.loggedInCookie ? { loggedInCookie: raw.loggedInCookie } : {}),
     ...(typeof raw.originAgentCluster === 'boolean' ? { originAgentCluster: raw.originAgentCluster } : {}),
     ...(typeof raw.safeAreaRewrite === 'boolean' ? { safeAreaRewrite: raw.safeAreaRewrite } : {}),
     ...(['query', 'bridge', 'color-scheme'].includes(raw.themeVia) ? { themeVia: raw.themeVia } : {}),
@@ -386,6 +390,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
     denyWritePaths,
     exposeCookieNames,
     upstreamHeaders,
+    ...(!defaultIdentity && credentialMode !== 'scenario-only' ? loginFields : {}),
   };
 }
 

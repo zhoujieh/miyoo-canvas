@@ -53,10 +53,13 @@ function writeJson(response, status, body, extraHeaders = {}) {
 export function handleAuthStateRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;
   const origin = request.headers.origin;
+  const fetchSite = typeof request.headers['sec-fetch-site'] === 'string'
+    ? request.headers['sec-fetch-site'].toLowerCase()
+    : '';
   const cors = corsHeadersFor(request, runtime);
   const isSameOrigin = Boolean(origin && service?.proxyOrigin && origin === service.proxyOrigin);
 
-  if (origin && !cors && !isSameOrigin) {
+  if ((origin && !cors && !isSameOrigin) || (!origin && fetchSite === 'cross-site')) {
     return writeJson(response, 403, { ok: false, code: 'ORIGIN_FORBIDDEN', message: '禁止跨源探测登录态' });
   }
 

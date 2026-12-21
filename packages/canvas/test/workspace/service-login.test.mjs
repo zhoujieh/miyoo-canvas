@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import {
   collectServiceBoardIds,
   emitBoardAuthRequired,
   getLoginableServices,
   hasSeenLoginGuide,
+  isVisitorLoginBoard,
   markLoginGuideSeen,
+  parseLoginFrameContextMessage,
   shouldAutoCloseLogin,
   shouldTriggerLoginGuide,
   subscribeBoardAuthRequired,
 } from '../../src/workspace/service-login-model.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -47,7 +51,7 @@ test('[业务] service-login-model：聚光灯首次引导按 scope + serviceId 
   assert.equal(shouldTriggerLoginGuide({ service, authState: { hasLoginCookie: false, saw401: true }, seen: true }), false);
 });
 
-test('[鉴权] service-login-model：防验证码误触发提前关窗，仅在 Cookie 命中或真正跳离时完成', () => {
+test('[鉴权] service-login-model：防验证码与残留过期 Cookie 误关窗，仅在跃迁或跳离时完成', () => {
   const withCookieCheck = { id: 'web', loginPath: '/login', hasLoggedInCookieCheck: true };
   // 验证码拉图/滑块产生临时 Cookie 或页面内跳转但未种下目标 Cookie -> 绝不关窗。
   assert.equal(shouldAutoCloseLogin({
@@ -57,14 +61,14 @@ test('[鉴权] service-login-model：防验证码误触发提前关窗，仅在 
     hasLoginCookie: false,
     previousHasLoginCookie: false,
   }), false);
-  // 真正拿到 loggedInCookie（false/null -> true）-> 自动关窗。
+  // 浏览器残留过期旧 Cookie（首轮探测 null -> true 或换账号 true -> true 且仍在 /login）-> 绝不瞬间误关窗。
   assert.equal(shouldAutoCloseLogin({
     service: withCookieCheck,
     initialLoginPath: '/login',
     currentRoute: '/login',
     hasLoginCookie: true,
-    previousHasLoginCookie: false,
-  }), true);
+    previousHasLoginCookie: null,
+  }), false);
   assert.equal(shouldAutoCloseLogin({
     service: withCookieCheck,
     initialLoginPath: '/login',
@@ -72,6 +76,22 @@ test('[鉴权] service-login-model：防验证码误触发提前关窗，仅在 
     hasLoginCookie: true,
     previousHasLoginCookie: true,
   }), false);
+  // 明确观测到 false -> true 跃迁 -> 自动关窗。
+  assert.equal(shouldAutoCloseLogin({
+    service: withCookieCheck,
+    initialLoginPath: '/login',
+    currentRoute: '/login',
+    hasLoginCookie: true,
+    previousHasLoginCookie: false,
+  }), true);
+  // 旧 Cookie 覆盖刷新（未经过 false）但路由已真正跳离 /login -> 自动关窗。
+  assert.equal(shouldAutoCloseLogin({
+    service: withCookieCheck,
+    initialLoginPath: '/login',
+    currentRoute: '/home',
+    hasLoginCookie: true,
+    previousHasLoginCookie: true,
+  }), true);
 
   const routeOnly = { id: 'web', loginPath: '/login', hasLoggedInCookieCheck: false };
   // 同页 query/hash 抖动不触发关窗。
@@ -82,14 +102,20 @@ test('[鉴权] service-login-model：防验证码误触发提前关窗，仅在 
   assert.equal(shouldAutoCloseLogin({ service: { id: 'spa', loginPath: '/#/login', hasLoggedInCookieCheck: false }, initialLoginPath: '/#/login', currentRoute: '/#/dashboard', hasLoginCookie: null }), true);
 });
 
-test('[隔离] service-login-model：登录后仅收集目标服务画板并正确派发 401 事件', () => {
+test('[隔离] service-login-model：刷新排除 data.identity 画板，探测排除 b-- 隔离子域画板', () => {
   const boards = new Map([
     ['b1', { id: 'b1', source: { kind: 'url', service: 'app' } }],
     ['b2', { id: 'b2', source: { kind: 'url', service: 'other' } }],
     ['b3', { id: 'b3', source: { kind: 'image', src: 'a.png' } }],
-    ['b4', { id: 'b4', source: { kind: 'url', service: 'app' } }],
+    ['b4', { id: 'b4', source: { kind: 'url', service: 'app' }, data: { identity: 'preset-user' } }],
+    ['b5', { id: 'b5', source: { kind: 'url', service: 'app' }, data: { mock: 'empty-list' } }],
   ]);
-  assert.deepEqual(collectServiceBoardIds(boards, 'app'), ['b1', 'b4']);
+  assert.deepEqual(collectServiceBoardIds(boards, 'app'), ['b1', 'b4', 'b5']);
+  assert.deepEqual(collectServiceBoardIds(boards, 'app', { excludeIdentityBoards: true }), ['b1', 'b5']);
+  assert.deepEqual(collectServiceBoardIds(boards, 'app', { sharedCookieOnly: true }), ['b1']);
+  assert.equal(isVisitorLoginBoard(boards.get('b1'), 'app'), true);
+  assert.equal(isVisitorLoginBoard(boards.get('b4'), 'app'), false);
+  assert.equal(isVisitorLoginBoard(boards.get('b5'), 'app'), true);
 
   const bridges = {};
   const received = [];
@@ -98,4 +124,53 @@ test('[隔离] service-login-model：登录后仅收集目标服务画板并正�
   off();
   emitBoardAuthRequired(bridges, 'b4');
   assert.deepEqual(received, ['b1']);
+});
+
+test('[鉴权] service-login-model：parseLoginFrameContextMessage 放行合法握手并拒绝异常来源/nonce', () => {
+  const origin = 'https://p--app--demo.canvas.example.com';
+  const boardNonce = '12345678-1234-1234-1234-1234567890ab';
+  const nestedNonce = '0123456789abcdef0123456789abcdef0123';
+
+  assert.deepEqual(
+    parseLoginFrameContextMessage({ type: BRIDGE_PAGE_TYPES.BOARD_REQUEST, nonce: boardNonce }, origin, origin),
+    { nonce: boardNonce, origin, boardHeader: '' },
+  );
+  assert.deepEqual(
+    parseLoginFrameContextMessage({ type: BRIDGE_PAGE_TYPES.NESTED_RELEASE, nonce: nestedNonce }, origin, origin),
+    { nonce: nestedNonce, origin, boardHeader: '' },
+  );
+  assert.equal(
+    parseLoginFrameContextMessage({ type: BRIDGE_PAGE_TYPES.BOARD_REQUEST, nonce: boardNonce }, 'https://evil.example', origin),
+    null,
+  );
+  assert.equal(
+    parseLoginFrameContextMessage({ type: BRIDGE_PAGE_TYPES.BOARD_REQUEST, nonce: 'bad-nonce' }, origin, origin),
+    null,
+  );
+  assert.equal(
+    parseLoginFrameContextMessage({ type: BRIDGE_PAGE_TYPES.NESTED_RELEASE, nonce: boardNonce }, origin, origin),
+    null,
+  );
+});
+
+test('[业务] SpotlightGuide：毛玻璃入场首帧 opacity: 1，退场保留 exit 时长与 ease-in', async () => {
+  const { getSpotlightMotionConfig } = await loadBundledModule('src/ui/spotlight-guide.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { MOTION_DURATION, MOTION_EASE } = await loadBundledModule('src/ui/motion/index.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const normal = getSpotlightMotionConfig({ reduced: false });
+  assert.equal(normal.bubbleInitial.opacity, 1);
+  assert.equal(normal.enterTransition.opacity.duration, 0);
+  assert.equal(normal.bubbleExit.opacity, 0);
+  assert.equal(normal.bubbleExit.transition.duration, MOTION_DURATION.exit);
+  assert.deepEqual(normal.bubbleExit.transition.ease, MOTION_EASE.in);
+  assert.equal(normal.ringExit.transition.duration, MOTION_DURATION.exit);
+
+  const reduced = getSpotlightMotionConfig({ reduced: true });
+  assert.equal(reduced.bubbleExit.transition.duration, MOTION_DURATION.reduced);
 });

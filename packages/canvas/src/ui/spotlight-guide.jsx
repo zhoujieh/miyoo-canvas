@@ -34,6 +34,34 @@ function bubblePosition(rect) {
 }
 
 /**
+ * 构造聚光灯提示气泡与高亮环动效配置：
+ * - 毛玻璃入场保持首帧 opacity: 1（仅位移/微缩过渡）；
+ * - 退场单独指定 exit 时长与 ease-in，避免被入场 opacity duration: 0 覆盖导致 0ms 瞬断。
+ */
+export function getSpotlightMotionConfig({ reduced = false } = {}) {
+  const exitTransition = {
+    duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit,
+    ease: MOTION_EASE.in,
+  };
+  return {
+    bubbleInitial: reduced ? { opacity: 0 } : { opacity: 1, y: -4, scale: 0.98 },
+    bubbleAnimate: { opacity: 1, y: 0, scale: 1 },
+    bubbleExit: reduced
+      ? { opacity: 0, transition: exitTransition }
+      : { opacity: 0, y: -4, scale: 0.98, transition: exitTransition },
+    ringInitial: reduced ? { opacity: 0 } : { opacity: 1, scale: 0.96 },
+    ringAnimate: { opacity: 1, scale: 1 },
+    ringExit: { opacity: 0, transition: exitTransition },
+    enterTransition: reduced
+      ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
+      : {
+          default: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out },
+          opacity: { duration: 0 },
+        },
+  };
+}
+
+/**
  * 通用聚光灯首次引导组件（收口于 src/ui/）：
  * - 通过 evenodd clip-path 挖空目标按钮，保留原生点击/悬停直达；
  * - 毛玻璃提示气泡入场首帧 opacity: 1，支持双主题与 prefers-reduced-motion；
@@ -91,15 +119,7 @@ export function SpotlightGuide({
 
   const clipPath = buildCutoutClipPath(rect);
   const bubbleStyle = bubblePosition(rect);
-  const bubbleInitial = reduced ? { opacity: 0 } : { opacity: 1, y: -4, scale: 0.98 };
-  const bubbleAnimate = { opacity: 1, y: 0, scale: 1 };
-  const bubbleExit = reduced ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 };
-  const bubbleTransition = reduced
-    ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
-    : {
-        default: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out },
-        opacity: { duration: 0 },
-      };
+  const motionConfig = getSpotlightMotionConfig({ reduced });
 
   return (
     <AnimatePresence>
@@ -124,10 +144,10 @@ export function SpotlightGuide({
               width: `${rect.width}px`,
               height: `${rect.height}px`,
             }}
-            initial={reduced ? { opacity: 0 } : { opacity: 1, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={bubbleTransition}
+            initial={motionConfig.ringInitial}
+            animate={motionConfig.ringAnimate}
+            exit={motionConfig.ringExit}
+            transition={motionConfig.enterTransition}
           />
           <motion.div
             className="ui-spotlight-bubble ui-glass"
@@ -135,10 +155,10 @@ export function SpotlightGuide({
             aria-live="polite"
             data-testid={`${testId}-bubble`}
             style={bubbleStyle}
-            initial={bubbleInitial}
-            animate={bubbleAnimate}
-            exit={bubbleExit}
-            transition={bubbleTransition}
+            initial={motionConfig.bubbleInitial}
+            animate={motionConfig.bubbleAnimate}
+            exit={motionConfig.bubbleExit}
+            transition={motionConfig.enterTransition}
             onClick={event => event.stopPropagation()}
           >
             <Text size="sm" className="ui-spotlight-message">{message}</Text>
