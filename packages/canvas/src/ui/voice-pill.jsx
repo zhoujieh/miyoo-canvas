@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { IconButton } from './controls';
 import { Glyph } from './icons';
 import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
 import './voice-pill.css';
@@ -155,20 +156,25 @@ export function VoicePill({
 }
 
 /**
- * 评论面板内 26px 级克制内联音频播放控件（支持元数据 durationMs 兜底 Chrome WebM Infinity 时长）。
+ * 评论/回复顶部操作区紧凑音频回听图标按钮（支持 durationMs 兜底 Chrome WebM Infinity 时长，卸载或切换时自动停播）。
  */
-export function VoiceAudioPlayer({ src, durationMs = null, label = '回听语音' }) {
+export function VoiceAudioButton({ src, durationMs = null, label = '播放原声' }) {
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
-  const [currentMs, setCurrentMs] = useState(0);
   const [resolvedDurationMs, setResolvedDurationMs] = useState(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
   );
 
   useEffect(() => {
+    const audio = audioRef.current;
     setPlaying(false);
-    setCurrentMs(0);
     setResolvedDurationMs(Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0);
+    return () => {
+      if (audio) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+    };
   }, [src, durationMs]);
 
   function togglePlay(event) {
@@ -182,54 +188,40 @@ export function VoiceAudioPlayer({ src, durationMs = null, label = '回听语音
     }
   }
 
-  function handleSeek(event) {
-    event.stopPropagation();
-    const audio = audioRef.current;
-    if (!audio || resolvedDurationMs <= 0) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    audio.currentTime = (ratio * resolvedDurationMs) / 1000;
-    setCurrentMs(ratio * resolvedDurationMs);
-  }
-
-  const progress = resolvedDurationMs > 0 ? Math.min(100, (currentMs / resolvedDurationMs) * 100) : 0;
+  const idleLabel = resolvedDurationMs > 0 ? `${label}（${formatVoiceClock(resolvedDurationMs)}）` : label;
+  const actionLabel = playing ? '暂停播放' : idleLabel;
 
   return (
-    <div className="ui-voice-player" data-testid="voice-audio-player" onClick={e => e.stopPropagation()}>
+    <span className="ui-voice-audio-item" onClick={e => e.stopPropagation()}>
       <audio
         ref={audioRef}
         src={src}
         preload="metadata"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onEnded={() => { setPlaying(false); setCurrentMs(0); }}
+        onEnded={e => {
+          setPlaying(false);
+          e.currentTarget.currentTime = 0;
+        }}
         onLoadedMetadata={e => {
           const dur = e.currentTarget.duration;
           if (Number.isFinite(dur) && dur > 0) {
             setResolvedDurationMs(Math.round(dur * 1000));
           }
         }}
-        onTimeUpdate={e => {
-          const t = e.currentTarget.currentTime;
-          if (Number.isFinite(t)) setCurrentMs(Math.round(t * 1000));
-        }}
+        onError={() => setPlaying(false)}
       />
-      <button
-        type="button"
-        className="ui-voice-player-play"
-        aria-label={playing ? '暂停语音' : label}
+      <IconButton
+        size="sm"
+        variant="ghost"
+        label={actionLabel}
+        tooltip={actionLabel}
+        data-testid="voice-audio-button"
+        data-playing={playing ? 'true' : undefined}
+        icon={<Glyph name={playing ? 'Pause' : 'Play'} size={14} />}
         onClick={togglePlay}
-      >
-        <Glyph name={playing ? 'Pause' : 'Play'} size={11} />
-      </button>
-      <div className="ui-voice-player-track" role="presentation" onClick={handleSeek}>
-        <div className="ui-voice-player-fill" style={{ width: `${progress}%` }} />
-      </div>
-      <span className="ui-voice-player-time">
-        {playing || currentMs > 0 ? formatVoiceClock(currentMs) : formatVoiceClock(resolvedDurationMs)}
-      </span>
-    </div>
+      />
+    </span>
   );
 }
 

@@ -10,7 +10,7 @@ import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
-import { VoiceAudioList, VoiceCardAuroraOverlay, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar, VoiceTranscriptDisclosure } from './voice-comment-ui';
+import { VoiceAudioList, VoiceCardAuroraOverlay, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar } from './voice-comment-ui';
 import {
   CARD_WIDTH,
   COMPOSER_MIN_HEIGHT,
@@ -358,6 +358,7 @@ export function InlineCommentBubble({
           {relativeAnnotationTime(note.createdAt)}
         </Text>
       </div>
+      <VoiceAudioList entry={note} />
       {canEditMain && <CommentActionMenu disabled={pending}
         onEdit={() => onStartEdit?.(note, null)}
         onDelete={() => onRequestDelete?.(note, null)} />}
@@ -406,8 +407,6 @@ export function InlineCommentBubble({
       ) : (
         <Text type="body" className="canvas-annotation-message">{note.text}</Text>
       )}
-      <VoiceAudioList entry={note} />
-      <VoiceTranscriptDisclosure transcript={note['x-transcript']} />
       <AttachmentChips attachments={mainAttachments} onPreview={setPreviewAttachment} />
       {drifted && (
         <Text type="caption" color="secondary">页面路由或尺寸已变化，标注位置可能有偏移。</Text>
@@ -429,6 +428,7 @@ export function InlineCommentBubble({
                   {relativeAnnotationTime(reply.createdAt)}
                 </Text>
               </div>
+              <VoiceAudioList entry={reply} />
               {allowEdit(reply) && <CommentActionMenu disabled={pending}
                 onEdit={() => onStartEdit?.(note, reply)}
                 onDelete={() => onRequestDelete?.(note, reply)} />}
@@ -452,8 +452,6 @@ export function InlineCommentBubble({
               ) : (
                 reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>
               )}
-              <VoiceAudioList entry={reply} />
-              <VoiceTranscriptDisclosure transcript={reply['x-transcript']} />
               <AttachmentChips attachments={itemAttachments} onPreview={setPreviewAttachment} />
             </div>
           </VStack>;
@@ -488,7 +486,6 @@ export function InlineCommentBubble({
           onSelectTargetAgent={onSelectTargetAgent}
           saveLabel="仅保存回复"
           saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
-          leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
           trailing={(onEnqueueReplyFiles || (voice?.availability?.visible && onStartReplyVoice)) ? <>
             {onEnqueueReplyFiles && <>
               <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
