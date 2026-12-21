@@ -1,10 +1,29 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { canvasDensity, changedFields, createPanelState, defaultInspectorGroups } from '../../src/ui/panel-state.mjs';
+import {
+  BOARD_TITLE_HIDE_ZOOM,
+  canvasDensity,
+  changedFields,
+  createPanelState,
+  defaultInspectorGroups,
+  shouldHideBoardTitles,
+} from '../../src/ui/panel-state.mjs';
 
 test('密度在 60% 和 150% 边界切换', () => {
   assert.deepEqual([0.35, 0.599, 0.6, 1.5, 1.501].map(canvasDensity),
     ['overview', 'overview', 'working', 'working', 'detail']);
+});
+
+test('画板标题在缩放低于 25% 时隐藏，Section 标题不受影响', () => {
+  assert.equal(BOARD_TITLE_HIDE_ZOOM, 0.25);
+  assert.deepEqual(
+    [0.1, 0.249, 0.25, 0.251, 1, Number.NaN, undefined].map(shouldHideBoardTitles),
+    [true, true, false, false, false, false, false],
+  );
+  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
+  assert.match(workspaceCss, /\.canvas-plane\[data-board-titles-hidden\]\s+\.board-heading\s*\{\s*display:\s*none;\s*\}/);
+  assert.doesNotMatch(workspaceCss, /\[data-board-titles-hidden\][^{]*\.section-heading/);
 });
 
 test('折叠状态按键独立保存，坏数据沿用默认值', () => {

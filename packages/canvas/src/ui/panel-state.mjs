@@ -18,3 +18,6 @@ export function changedFields(changes, properties) {
 }
 
 export const canvasDensity = zoom => zoom < 0.6 ? 'overview' : zoom > 1.5 ? 'detail' : 'working';
+
+export const BOARD_TITLE_HIDE_ZOOM = 0.25;
+export const shouldHideBoardTitles = zoom => Number.isFinite(zoom) && zoom < BOARD_TITLE_HIDE_ZOOM;

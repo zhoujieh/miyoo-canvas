@@ -83,6 +83,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .canvas-group-title[data-kind="group"] { top: calc(-1 * var(--spacing-sm)); }
 .canvas-plane[data-density="overview"] .canvas-group-title[data-kind="page"] { display: none; }
+.canvas-plane[data-board-titles-hidden] .board-heading { display: none; }
 .canvas-plane:focus-visible { outline: none; }
 .canvas-plane[data-space-pan] { cursor: grab; }
 .canvas-plane[data-space-pan]:active { cursor: grabbing; }
