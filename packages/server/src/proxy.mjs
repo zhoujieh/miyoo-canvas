@@ -13,6 +13,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { containerMatchesContext } from '@miyoo/schema/container';
 import { sendProxyFailure } from './proxy-error-page.mjs';
 import {
   applyIdentityToUpstreamHeaders,
@@ -138,6 +139,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
           ? {
             kind: service.container.kind === 'app' ? 'app' : 'browser',
             label: typeof service.container.label === 'string' ? service.container.label : undefined,
+            ...(service.container.match === 'explicit-app' ? { match: 'explicit-app' } : {}),
             fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
             clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
             version: typeof service.container.defaults?.version === 'string' ? service.container.defaults.version : undefined,
@@ -391,8 +393,7 @@ function viewportWithCover(html) {
 // 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
 function containerPayload(service, context, isPc) {
   const config = service?.container;
-  if (isPc || !config || typeof config !== 'object' || Array.isArray(config)) return null;
-  if (config.kind === 'app' && context?.host === 'browser') return null;
+  if (isPc || !containerMatchesContext(config, context)) return null;
   const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
   for (const key of ['clientType', 'version']) {
     if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];

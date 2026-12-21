@@ -596,8 +596,33 @@ test('[代理] 安全区 CSS/HTML 改写平衡括号与注释，并正确处理�
   assert.equal((await bindDocument('ipad-app')).miyooStack, true);
   assert.equal((await bindDocument('browser-app')).miyooStack, false);
   assert.equal((await bindDocument('single-app')).miyooStack, false);
+  // match: 'explicit-app' 时仅对显式声明 context.host: app-ios / app-android 的画板注入 container 与页面栈。
+  f.service.container = { ...f.service.container, match: 'explicit-app' };
+  await f.configure();
+  const explicitCanvas = {
+    ...savedCanvas,
+    scenes: [
+      ...savedCanvas.scenes,
+      { id: 'explicit-ios', device: 'iphone-16-pro', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+      { id: 'explicit-web', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    ],
+  };
+  await writeFile(multiCanvasFile, JSON.stringify(explicitCanvas));
+  const explicitIos = await bindDocument('explicit-ios');
+  const explicitWeb = await bindDocument('explicit-web');
+  assert.equal(JSON.parse(explicitIos.miyooContainer)?.kind, 'app');
+  assert.equal(explicitIos.miyooStack, true);
+  assert.equal(JSON.parse(explicitWeb.miyooContainer), null);
+  assert.equal(explicitWeb.miyooStack, false);
+  const explicitSummary = proxyRuntime({
+    schema: 'miyoo/0',
+    id: 'shop',
+    services: [{ id: 'shop-web', origin: f.service.origin, container: f.service.container }],
+  }, f.canvasHost).summary.services[0];
+  assert.equal(explicitSummary.container?.match, 'explicit-app');
   await writeFile(multiCanvasFile, JSON.stringify(savedCanvas));
   delete f.service.container;
+  await f.configure();
   // 服务没有容器声明时，仅靠画板 context.host 判定页面栈；普通网页、PC 与未选中画板不声明。
   const stackScenes = [
     { id: 'host-ios', device: 'iphone-16-pro', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },

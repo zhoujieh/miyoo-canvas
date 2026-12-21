@@ -18,6 +18,32 @@
     "defaults": {
       "$ref": "#/$defs/defaults"
     },
+    "services": {
+      "type": "array",
+      "description": "项目级无凭证服务容器声明，仅允许 id 与纯容器协议字段 container，严禁 origin、Cookie、Token、Header 等环境私有或敏感字段。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "container"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30,
+            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": {
+              "pattern": "^(?:canvas|www|api|miyoo)$"
+            }
+          },
+          "container": {
+            "$ref": "#/$defs/container"
+          }
+        }
+      }
+    },
     "identities": {
       "type": "array",
       "items": {
@@ -594,6 +620,198 @@
         },
         "theme": {
           "type": "string"
+        }
+      }
+    },
+    "bridgeUrl": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "format": "miyoo-bridge-url"
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "app"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "all",
+            "explicit-app"
+          ]
+        },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clientType": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          }
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "storage": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "bridge": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global": {
+              "type": "string",
+              "minLength": 1
+            },
+            "readyEvent": {
+              "type": "string"
+            },
+            "handlers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "methodPath": {
+                    "type": "string"
+                  },
+                  "methods": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "response": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        },
+                        "as": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "object"
+                          ]
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "back",
+                            "close",
+                            "openPage",
+                            "none"
+                          ]
+                        },
+                        "urlPath": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "$ref": "#/$defs/bridgeUrl"
+                        },
+                        "presentation": {
+                          "type": "string",
+                          "enum": [
+                            "push",
+                            "present"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "legacy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "webkitHandler": {
+                  "type": "string"
+                },
+                "nativeObject": {
+                  "type": "string"
+                },
+                "nativeMethod": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "back",
+                          "close",
+                          "openPage",
+                          "none"
+                        ]
+                      },
+                      "urlPath": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "$ref": "#/$defs/bridgeUrl"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "presentation": {
+                        "type": "string",
+                        "enum": [
+                          "push",
+                          "present"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "userAgentAppend": {
+          "type": "string"
+        },
+        "fullscreen": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "param": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "presentation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "param": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     }

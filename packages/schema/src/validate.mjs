@@ -4,6 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
+import { boardDeclaresAppContext } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
@@ -565,6 +566,15 @@ export async function validate(project, {
     }
   }
 
+  const canvasServiceContainers = new Map();
+  function effectiveServiceContainer(serviceId) {
+    const localService = services.get(serviceId);
+    if (localService && Object.hasOwn(localService, 'container') && localService.container !== undefined) {
+      return localService.container;
+    }
+    return canvasServiceContainers.get(serviceId) ?? null;
+  }
+
   function checkAppHostBridge(scene, at) {
     const host = scene.context?.host;
     if (typeof host === 'string' && host.startsWith('app-') && scene.source?.kind === 'url' && isDirectOrUnbridgedUrl(scene)) {
@@ -572,8 +582,28 @@ export async function validate(project, {
     }
   }
 
+  function checkAppContainerConfigured(scene, at) {
+    if (scene.source?.kind !== 'url' || !scene.source.service) return;
+    if (!boardDeclaresAppContext(scene.context)) return;
+    if (!profile || !services.has(scene.source.service)) return;
+    if (effectiveServiceContainer(scene.source.service)) return;
+    warning(
+      at + '/context',
+      'SERVICE_CONTAINER_MISSING',
+      `画板「${scene.id}」声明了 App 上下文，但服务「${scene.source.service}」缺少容器适配器（container）配置，请在 canvas.json 的 services 或本机 profile.json 中配置 container`,
+    );
+  }
+
   if (canvas) {
     checkRepoCredentials(canvas, '/canvas.json', error);
+    for (const [index, service] of (canvas.services ?? []).entries()) {
+      const at = '/canvas.json/services/' + index;
+      if (canvasServiceContainers.has(service.id)) {
+        error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      } else {
+        canvasServiceContainers.set(service.id, service.container);
+      }
+    }
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
@@ -642,6 +672,7 @@ export async function validate(project, {
       checkSource(scene.source, at + '/source');
       checkSceneScenarioData(scene, at);
       checkAppHostBridge(scene, at);
+      checkAppContainerConfigured(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
       (scene.code ?? []).forEach((location, number) => {
         asset(location.path, at + '/code/' + number + '/path', codeBase, false, Boolean(profile));

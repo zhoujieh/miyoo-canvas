@@ -38,3 +38,11 @@ export {
   isKnownBridgeInspectionEvent,
   isKnownBridgePageType,
 } from './bridge-messages.mjs';
+export {
+  CONTAINER_MATCH_VALUES,
+  boardDeclaresAppContext,
+  containerMatchesContext,
+  isAppContainerActive,
+  isAppHost,
+  mergeProfileServicesWithCanvas,
+} from './container.mjs';

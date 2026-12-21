@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isAppContainerActive } from '@miyoo/schema/container';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -407,7 +408,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
     };
   }
   const device = deviceGeometry(board, layout?.nodes?.[id], defaults, devices);
-  const app = source.bridgeOrigin && source.container?.kind === 'app' && board.context?.host !== 'browser' &&
+  const app = source.bridgeOrigin && isAppContainerActive(source.container, board.context) &&
     !device.isPc && ['phone', 'tablet'].includes(device.kind);
   const width = Math.round(device.w);
   const height = Math.round(device.h);
