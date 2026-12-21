@@ -7,7 +7,6 @@ import {
   VOICE_MIN_DURATION_MS,
   VOICE_WAVE_BARS,
   audioExtForMime,
-  isOpenAiCompatibleVoiceUrl,
   isVoiceRecordingSupported,
   normalizeBaseAudioMime,
   startVoiceCapture,
@@ -19,7 +18,13 @@ import {
   reduceVoiceComment,
   resolveVoiceAvailability,
   shouldShowVoiceBeacon,
+  shouldTranscodeVoiceToWav,
 } from './voice-comment-model.mjs';
+import {
+  finalizeBrowserDictation,
+  isBrowserDictationSupported,
+  startBrowserDictation,
+} from './voice-speech-recognition.mjs';
 
 const DEFAULT_PREFS = Object.freeze({
   commentDefaultInput: 'text',
@@ -33,6 +38,7 @@ const IDLE_LEVELS = Object.freeze(new Array(VOICE_WAVE_BARS).fill(0.18));
 export function useVoiceComment({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
+  voiceSummarizeProtocol = null,
   currentSceneTabId = null,
   mode = 'preview',
   onCommitVoice,
@@ -46,6 +52,8 @@ export function useVoiceComment({
   stateRef.current = state;
 
   const captureRef = useRef(null);
+  const dictationRef = useRef(null);
+  const dictationWaveTimerRef = useRef(null);
   const stoppingRef = useRef(false);
   const summarizeAbortRef = useRef(null);
   const onCommitRef = useRef(onCommitVoice);
@@ -54,23 +62,36 @@ export function useVoiceComment({
   statusRef.current = showTransientStatus;
 
   const recordingSupported = useMemo(() => isVoiceRecordingSupported(), []);
+  const browserDictationSupported = useMemo(() => isBrowserDictationSupported(), []);
   const availability = useMemo(() => resolveVoiceAvailability({
     serverMode,
     voiceSummarizeEnabled,
     voiceApiConfig: prefs?.voiceApiConfig,
     recordingSupported,
-  }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported]);
+    browserDictationSupported,
+  }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported, browserDictationSupported]);
 
   const commentDefaultInput = availability.visible && prefs?.commentDefaultInput === 'voice'
     ? 'voice'
     : 'text';
 
+  const stopDictationWave = useCallback(() => {
+    if (dictationWaveTimerRef.current) {
+      clearInterval(dictationWaveTimerRef.current);
+      dictationWaveTimerRef.current = null;
+    }
+  }, []);
+
   const cleanupCapture = useCallback(() => {
+    stopDictationWave();
     const cap = captureRef.current;
     captureRef.current = null;
     if (cap) cap.cancel();
+    const dict = dictationRef.current;
+    dictationRef.current = null;
+    if (dict) dict.cancel();
     setLevels(IDLE_LEVELS);
-  }, []);
+  }, [stopDictationWave]);
 
   const runSummarize = useCallback(async snapshot => {
     if (!snapshot?.audioBlob) return;
@@ -81,10 +102,12 @@ export function useVoiceComment({
     try {
       const baseMime = normalizeBaseAudioMime(snapshot.audioMime) || 'audio/webm';
       const voiceApiConfig = prefs?.voiceApiConfig;
-      const useOpenAiTranscode = serverMode !== 'public-review'
-        && voiceApiConfig?.apiBaseUrl
-        && isOpenAiCompatibleVoiceUrl(voiceApiConfig.apiBaseUrl, voiceApiConfig.model)
-        && (baseMime === 'audio/webm' || baseMime === 'audio/mp4');
+      const useOpenAiTranscode = shouldTranscodeVoiceToWav({
+        serverMode,
+        voiceApiConfig,
+        voiceSummarizeProtocol,
+        baseMime,
+      });
 
       let summarizeBlob = snapshot.audioBlob;
       let summarizeMime = baseMime;
@@ -169,11 +192,14 @@ export function useVoiceComment({
         summarizeAbortRef.current = null;
       }
     }
-  }, [prefs?.voiceApiConfig, serverMode]);
+  }, [prefs?.voiceApiConfig, serverMode, voiceSummarizeProtocol]);
 
   const stopAndSummarize = useCallback(async () => {
     if (stoppingRef.current || stateRef.current.phase !== 'recording') return;
     stoppingRef.current = true;
+    stopDictationWave();
+    const dict = dictationRef.current;
+    dictationRef.current = null;
     const cap = captureRef.current;
     captureRef.current = null;
     const currentSnapshot = stateRef.current;
@@ -181,6 +207,18 @@ export function useVoiceComment({
     setLevels(IDLE_LEVELS);
 
     try {
+      if (dict) {
+        await finalizeBrowserDictation({
+          dictation: dict,
+          snapshot: currentSnapshot,
+          durationMs,
+          onCommitVoice: payload => onCommitRef.current?.(payload),
+          onStatus: msg => statusRef.current?.(msg),
+          onDismiss: () => dispatch({ type: 'DISMISS' }),
+          onCommitSuccess: () => dispatch({ type: 'COMMIT_SUCCESS' }),
+        });
+        return;
+      }
       if (!cap) {
         dispatch({ type: 'DISMISS' });
         return;
@@ -203,7 +241,7 @@ export function useVoiceComment({
     } finally {
       stoppingRef.current = false;
     }
-  }, [runSummarize]);
+  }, [runSummarize, stopDictationWave]);
 
   const stopAndSummarizeRef = useRef(stopAndSummarize);
   stopAndSummarizeRef.current = stopAndSummarize;
@@ -275,6 +313,45 @@ export function useVoiceComment({
       statusRef.current?.(availability.unavailableReason || '当前无法使用语音评论，已切换文本输入');
       return { ok: false, fallbackText: true };
     }
+    if (availability.mode === 'browser-dictation') {
+      try {
+        let waveStep = 0;
+        const dict = startBrowserDictation({
+          onError: ({ message }) => {
+            if (dictationRef.current !== dict) return;
+            cleanupCapture();
+            dispatch({ type: 'DISMISS' });
+            statusRef.current?.(message || '浏览器语音识别不可用，已切换文本输入');
+          },
+          onEnd: () => {
+            if (dictationRef.current === dict && stateRef.current.phase === 'recording') {
+              void stopAndSummarizeRef.current();
+            }
+          },
+        });
+        dictationRef.current = dict;
+        dictationWaveTimerRef.current = setInterval(() => {
+          waveStep += 1;
+          setLevels(Array.from({ length: VOICE_WAVE_BARS }, (_, i) => (
+            0.22 + 0.16 * (0.5 + 0.5 * Math.sin(waveStep * 0.45 + i * 0.7))
+          )));
+        }, 160);
+        dispatch({
+          type: 'START',
+          id,
+          targetKind,
+          replyNoteId,
+          sceneTabId,
+          anchor,
+          startedAt: Date.now(),
+        });
+        return { ok: true };
+      } catch {
+        cleanupCapture();
+        statusRef.current?.('无法启动浏览器语音听写，已切换文本输入');
+        return { ok: false, fallbackText: true };
+      }
+    }
     try {
       const cap = await startVoiceCapture({
         onLevels: nextLevels => setLevels(nextLevels),
@@ -309,7 +386,7 @@ export function useVoiceComment({
       statusRef.current?.('无法访问麦克风，已切换文本输入');
       return { ok: false, fallbackText: true };
     }
-  }, [availability, currentSceneTabId]);
+  }, [availability, cleanupCapture, currentSceneTabId]);
 
   const updateAnchor = useCallback((id, patch) => {
     dispatch({ type: 'UPDATE_ANCHOR', id, patch });

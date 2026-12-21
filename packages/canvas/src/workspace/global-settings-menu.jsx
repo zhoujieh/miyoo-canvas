@@ -4,6 +4,8 @@ import { Collapsible, Drawer, FormField, FormLayout, IconButton, SegmentedContro
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
+import { describeVoiceRuntimeSource } from '../review/voice-comment-model.mjs';
+import { isBrowserDictationSupported } from '../review/voice-speech-recognition.mjs';
 import { preferencesStore } from './preferences.mjs';
 
 const defaultPreferencesSnapshot = {
@@ -16,13 +18,23 @@ const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 
-export function useGlobalSettingsSections({ serverMode = 'local', voiceSummarizeEnabled = false } = {}) {
+export function useGlobalSettingsSections({
+  serverMode = 'local',
+  voiceSummarizeEnabled = false,
+  voiceSummarizeSource = 'none',
+} = {}) {
   const fontSizeControlId = useId();
   const commentInputControlId = useId();
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const isPublicReview = serverMode === 'public-review';
   const showCommentInputMode = !isPublicReview || Boolean(voiceSummarizeEnabled);
   const voiceApi = preferences.voiceApiConfig ?? defaultPreferencesSnapshot.voiceApiConfig;
+  const browserDictationSupported = useMemo(() => isBrowserDictationSupported(), []);
+  const voiceSourceHint = useMemo(() => describeVoiceRuntimeSource({
+    voiceApiConfig: voiceApi,
+    voiceSummarizeSource,
+    browserDictationSupported,
+  }), [voiceApi, voiceSummarizeSource, browserDictationSupported]);
 
   return useMemo(() => {
     const list = [
@@ -68,6 +80,9 @@ export function useGlobalSettingsSections({ serverMode = 'local', voiceSummarize
           data-testid="global-settings-voice-api"
           trigger={<Text size="sm" weight="medium">个人语音 API</Text>}>
           <VStack gap={1}>
+            <Text type="caption" color="secondary" data-testid="global-settings-voice-source">
+              {voiceSourceHint}
+            </Text>
             <TextInput
               size="sm"
               width="100%"
@@ -109,6 +124,7 @@ export function useGlobalSettingsSections({ serverMode = 'local', voiceSummarize
     preferences.commentDefaultInput,
     showCommentInputMode,
     isPublicReview,
+    voiceSourceHint,
     voiceApi.apiBaseUrl,
     voiceApi.apiKey,
     voiceApi.model,

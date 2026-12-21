@@ -233,6 +233,7 @@
 - `packages/canvas/src/ui/voice-pill.css`
 - `packages/canvas/src/review/voice-audio.mjs`
 - `packages/canvas/src/review/voice-comment-model.mjs`
+- `packages/canvas/src/review/voice-speech-recognition.mjs`
 - `packages/canvas/src/review/use-voice-comment.jsx`
 - `packages/canvas/src/review/voice-comment-ui.jsx`
 - `packages/canvas/src/agents/agent-catalog-adapter.mjs`

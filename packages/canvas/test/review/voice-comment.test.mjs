@@ -11,6 +11,11 @@ import {
   reduceVoiceComment,
   shouldShowVoiceBeacon,
 } from '../../src/review/voice-comment-model.mjs';
+import {
+  finalizeBrowserDictation,
+  isBrowserDictationSupported,
+  startBrowserDictation,
+} from '../../src/review/voice-speech-recognition.mjs';
 
 const sampleAnchor = {
   scene: 'home',
@@ -231,3 +236,93 @@ test('[业务] voice-comment：回复语音态收起气泡展示顶角入口且�
   assert.equal(restarted.phase, 'recording');
   assert.equal(restarted.id, 'a-new-2');
 });
+
+test('[业务] voice-speech-recognition：零 Key 原生听写直接产出纯文本且不发提炼请求、空结果与错误安全退回（#186）', async () => {
+  assert.equal(isBrowserDictationSupported({}), false);
+
+  let lastInstance = null;
+  class MockSpeechRecognition {
+    constructor() {
+      this.continuous = false;
+      this.interimResults = false;
+      this.lang = '';
+      this.started = false;
+      this.aborted = false;
+      lastInstance = this;
+    }
+    start() { this.started = true; }
+    stop() { this.onend?.(); }
+    abort() { this.aborted = true; }
+  }
+  const fakeWin = { webkitSpeechRecognition: MockSpeechRecognition, navigator: { language: 'zh-CN' } };
+  assert.equal(isBrowserDictationSupported(fakeWin), true);
+
+  // 1. 正常听写：产出纯文本、不发 fetch、无附件/无逐字稿
+  let fetchCalled = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = () => { fetchCalled = true; throw new Error('不应调用 fetch'); };
+  try {
+    const dict = startBrowserDictation({ win: fakeWin });
+    assert.equal(lastInstance.continuous, true);
+    assert.equal(lastInstance.interimResults, true);
+    assert.equal(lastInstance.lang, 'zh-CN');
+    lastInstance.onresult({
+      results: [
+        Object.assign([{ transcript: '把顶部导航' }], { isFinal: true }),
+        Object.assign([{ transcript: '高度调成 48px' }], { isFinal: false }),
+      ],
+    });
+
+    const commits = [];
+    let successCount = 0;
+    const res = await finalizeBrowserDictation({
+      dictation: dict,
+      snapshot: { id: 'a-dict-1', targetKind: 'new', anchor: sampleAnchor, createdAt: '2026-12-21T00:00:00.000Z' },
+      durationMs: 2200,
+      onCommitVoice: async payload => { commits.push(payload); return true; },
+      onCommitSuccess: () => { successCount += 1; },
+    });
+    assert.equal(fetchCalled, false);
+    assert.equal(res.committed, true);
+    assert.equal(successCount, 1);
+    assert.equal(commits.length, 1);
+    assert.equal(commits[0].summary, '把顶部导航高度调成 48px');
+    assert.equal(commits[0].transcript, '');
+    assert.equal(commits[0].attachment, null);
+    const patch = buildVoiceCommitPatch({ snapshot: commits[0].snapshot, summary: commits[0].summary, transcript: '', attachment: null });
+    assert.equal(patch.item.text, '把顶部导航高度调成 48px');
+    assert.equal(patch.item['x-attachments'], undefined);
+
+    // 2. 空结果退回轻提示，不落盘
+    const dictEmpty = startBrowserDictation({ win: fakeWin });
+    const statuses = [];
+    let dismissed = 0;
+    const emptyRes = await finalizeBrowserDictation({
+      dictation: dictEmpty,
+      snapshot: { id: 'a-dict-2', targetKind: 'new', anchor: sampleAnchor },
+      durationMs: 2000,
+      onCommitVoice: async () => { throw new Error('空结果不应落盘'); },
+      onStatus: msg => statuses.push(msg),
+      onDismiss: () => { dismissed += 1; },
+    });
+    assert.equal(emptyRes.committed, false);
+    assert.equal(emptyRes.reason, 'empty');
+    assert.equal(dismissed, 1);
+    assert.ok(statuses[0].includes('未识别'));
+
+    // 3. 权限拒绝 / 网络错误回调轻提示，不锁死
+    const errors = [];
+    const dictErr = startBrowserDictation({
+      win: fakeWin,
+      onError: err => errors.push(err),
+    });
+    lastInstance.onerror({ error: 'not-allowed' });
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].message.includes('麦克风'));
+    dictErr.cancel();
+    assert.equal(lastInstance.aborted, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
