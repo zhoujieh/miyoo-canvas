@@ -795,5 +795,9 @@ test('[业务] inline-review：评论/回复框精简占位去头像、多行换
 
   const confirmHtml = renderToStaticMarkup(React.createElement(VoicePill, { confirmCancel: true, elapsedMs: 5000 }));
   assert.match(confirmHtml, /data-testid="voice-pill-confirm-cancel"/);
+
+  const annotationInputSrc = readFileSync(path.join(canvasRoot, 'src/review/annotation-input.jsx'), 'utf8');
+  assert.match(annotationInputSrc, /singleLineWidthRef/);
+  assert.match(annotationInputSrc, /narrowContent\s*>\s*singleLineHeight\s*\+\s*2/);
 });
 

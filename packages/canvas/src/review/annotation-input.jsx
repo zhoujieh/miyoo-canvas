@@ -56,6 +56,7 @@ export function AnnotationInput({ value, className, containerClassName, onMultil
   const input = useRef(null);
   const multilineCallbackRef = useRef(onMultilineChange);
   const lastMultilineRef = useRef(null);
+  const singleLineWidthRef = useRef(0);
   multilineCallbackRef.current = onMultilineChange;
   useLayoutEffect(() => {
     if (props.hasAutoFocus) input.current?.focus({ preventScroll: true });
@@ -69,15 +70,32 @@ export function AnnotationInput({ value, className, containerClassName, onMultil
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
       const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
       const scroll = node.scrollTop;
+      if (!lastMultilineRef.current && node.clientWidth > 0) {
+        singleLineWidthRef.current = node.clientWidth;
+      }
       node.style.height = '0px';
       const content = node.scrollHeight + border;
       const singleLineHeight = line + padding + border;
       const height = Math.max(singleLineHeight, Math.min(line * 8 + padding + border, content));
+      const text = String(value ?? '');
+      let multiline = false;
+      if (text.length > 0) {
+        if (text.includes('\n')) {
+          multiline = true;
+        } else if (lastMultilineRef.current && singleLineWidthRef.current > 0) {
+          const prevWidth = node.style.width;
+          node.style.width = singleLineWidthRef.current + 'px';
+          node.style.height = '0px';
+          const narrowContent = node.scrollHeight + border;
+          node.style.width = prevWidth;
+          multiline = narrowContent > singleLineHeight + 2;
+        } else {
+          multiline = content > singleLineHeight + 2;
+        }
+      }
       node.style.height = Math.ceil(height) + 'px';
       node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
       node.scrollTop = scroll;
-      const text = String(value ?? '');
-      const multiline = text.length > 0 && (text.includes('\n') || content > singleLineHeight + 2);
       if (lastMultilineRef.current !== multiline) {
         lastMultilineRef.current = multiline;
         multilineCallbackRef.current?.(multiline);
