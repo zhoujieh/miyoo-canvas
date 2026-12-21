@@ -43,6 +43,8 @@ export function useVoiceComment({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceSummarizeProtocol = null,
+  voiceSttSource = 'none',
+  voiceSttNeedsWav = false,
   currentSceneTabId = null,
   mode = 'preview',
   onCommitVoice,
@@ -118,6 +120,8 @@ export function useVoiceComment({
         serverMode,
         voiceApiConfig: prefs?.voiceApiConfig,
         voiceSummarizeProtocol,
+        voiceSttSource,
+        voiceSttNeedsWav,
         url: projectUrl('/api/voice/summarize'),
         transcodeToWav: transcodeAudioBlobToWav,
         signal: controller.signal,
@@ -177,7 +181,7 @@ export function useVoiceComment({
         summarizeAbortRef.current = null;
       }
     }
-  }, [prefs?.voiceApiConfig, serverMode, voiceSummarizeProtocol]);
+  }, [prefs?.voiceApiConfig, serverMode, voiceSummarizeProtocol, voiceSttSource, voiceSttNeedsWav]);
 
   const stopAndSummarize = useCallback(async () => {
     if (stoppingRef.current || stateRef.current.phase !== 'recording') return;

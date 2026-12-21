@@ -482,3 +482,120 @@ test('[业务] voice-comment：纯文本网关自动兜底（伴随听写转 JSO
   assert.equal(cancelCalled, true);
 });
 
+test('[业务] voice-comment：422 VOICE_AUDIO_NEEDS_WAV 自动转 WAV 重试一次成功且防死循环（#189）', async () => {
+  const fakeDoc = { querySelector: () => ({ getAttribute: () => 'c'.repeat(64) }) };
+  const fakeWebm = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' });
+  const fakeWav = new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' });
+
+  // 1. 首次返回 422 VOICE_AUDIO_NEEDS_WAV -> 自动转 WAV 重试一次成功（即使有 companionTranscript 也优先走 WAV）
+  const calls = [];
+  let transcodeCount = 0;
+  const okOutcome = await executeVoiceSummarizeFlow({
+    snapshot: { audioBlob: fakeWebm, companionTranscript: '伴随听写备用' },
+    baseMime: 'audio/webm',
+    serverMode: 'local',
+    voiceSttSource: 'local-whisper',
+    voiceSttNeedsWav: true,
+    doc: fakeDoc,
+    transcodeToWav: async blob => {
+      assert.equal(blob, fakeWebm);
+      transcodeCount += 1;
+      return fakeWav;
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, contentType: init.headers['Content-Type'], body: init.body });
+      if (calls.length === 1) {
+        return {
+          ok: false,
+          status: 422,
+          json: async () => ({ code: 'VOICE_AUDIO_NEEDS_WAV', message: '需要 WAV 音频格式以进行本地转写' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'ok', summary: '顶部导航高度改为 48px', transcript: '顶部导航高度改成 48px' }),
+      };
+    },
+  });
+  assert.equal(transcodeCount, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].contentType, 'audio/webm');
+  assert.equal(calls[1].contentType, 'audio/wav');
+  assert.equal(calls[1].body, fakeWav);
+  assert.deepEqual(okOutcome, {
+    kind: 'ok',
+    summary: '顶部导航高度改为 48px',
+    transcript: '顶部导航高度改成 48px',
+  });
+
+  // 2. 重试后仍返回 422 VOICE_AUDIO_NEEDS_WAV -> 最多重试 1 次防死循环，直接抛错
+  let loopCalls = 0;
+  let loopTranscode = 0;
+  await assert.rejects(
+    executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: fakeWebm, companionTranscript: '' },
+      baseMime: 'audio/webm',
+      serverMode: 'local',
+      doc: fakeDoc,
+      transcodeToWav: async () => {
+        loopTranscode += 1;
+        return fakeWav;
+      },
+      fetchImpl: async () => {
+        loopCalls += 1;
+        return {
+          ok: false,
+          status: 422,
+          json: async () => ({ code: 'VOICE_AUDIO_NEEDS_WAV', message: '需要 WAV 音频格式以进行本地转写' }),
+        };
+      },
+    }),
+    /需要 WAV 音频格式/,
+  );
+  assert.equal(loopTranscode, 1);
+  assert.equal(loopCalls, 2);
+});
+
+test('[业务] voice-speech-recognition：默认 stopTimeoutMs 放宽至 2500ms 且正常 onend 立即返回（#189）', async t => {
+  const scheduled = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  t.after(() => {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  });
+
+  globalThis.setTimeout = (fn, ms) => {
+    const handle = { fn, ms, cleared: false };
+    scheduled.push(handle);
+    return handle;
+  };
+  globalThis.clearTimeout = handle => {
+    if (handle) handle.cleared = true;
+  };
+
+  let instance = null;
+  class FakeSpeechRecognition {
+    constructor() {
+      instance = this;
+    }
+    start() {}
+    stop() {
+      // 模拟正常 onend 立刻触发（不等待 2500ms 超时）
+      queueMicrotask(() => this.onend?.());
+    }
+    abort() {}
+  }
+
+  const dictation = startBrowserDictation({
+    win: { SpeechRecognition: FakeSpeechRecognition, navigator: { language: 'zh-CN' } },
+  });
+  instance.onresult({ results: [Object.assign([{ transcript: '按钮圆角改为 8px' }], { isFinal: true })] });
+  const stopped = await dictation.stop();
+  assert.equal(stopped.text, '按钮圆角改为 8px');
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].ms, 2500);
+  assert.equal(scheduled[0].cleared, true);
+});
+
