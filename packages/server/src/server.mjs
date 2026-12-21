@@ -56,7 +56,7 @@ import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgr
 import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
-import { createVoiceSummarizer, isServerVoiceSummarizeConfigured } from './voice-summarize.mjs';
+import { createVoiceSummarizer, getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
@@ -312,10 +312,10 @@ export async function start(options = {}) {
   const cloudConfig = await loadCloudConfig(options);
   if (network.isPublicReview) assertValidPublicSessionSecret(cloudConfig.sessionSecret);
   const rateLimiter = createRateLimiter(options.rateLimits);
-  const voiceSummarizer = createVoiceSummarizer(options.voiceSummarizerOptions);
+  const capturedMiyooHome = miyooHome(options.miyooHome);
+  const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
-  const capturedMiyooHome = miyooHome(options.miyooHome);
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
   let release, host, boundNetwork, idleTimer;
@@ -811,7 +811,7 @@ export async function start(options = {}) {
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
         data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
-        voiceSummarizeEnabled: isServerVoiceSummarizeConfigured(options.voiceSummarizerOptions?.env ?? process.env),
+        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local' }),
         layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
       });
       return json(response, data.canvas ? 200 : 422, payload);

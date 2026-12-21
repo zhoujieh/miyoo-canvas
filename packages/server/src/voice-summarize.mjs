@@ -1,3 +1,4 @@
+import { lookup as dnsLookup } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
@@ -10,9 +11,33 @@ import {
   validWebm,
 } from './review-media.mjs';
 import { isBlockedIp, resolvePinnedAddresses } from './snapshot-image.mjs';
+import {
+  DEFAULT_GEMINI_BASE_URL,
+  DEFAULT_OPENAI_BASE_URL,
+  DEFAULT_OPENAI_VOICE_MODEL,
+  DEFAULT_VOICE_MODEL,
+  LOCAL_INFERENCE_HOSTS,
+  buildGeminiTargetUrl,
+  getServerVoiceRuntimeInfo,
+  isOfficialVoiceHost,
+  isOpenAiCompatibleEndpoint,
+  isServerVoiceSummarizeConfigured,
+  resolveServerVoiceConfig,
+  trimVoiceString,
+} from './voice-config.mjs';
 
-export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-export const DEFAULT_VOICE_MODEL = 'gemini-2.5-flash';
+export {
+  DEFAULT_GEMINI_BASE_URL,
+  DEFAULT_OPENAI_BASE_URL,
+  DEFAULT_OPENAI_VOICE_MODEL,
+  DEFAULT_VOICE_MODEL,
+  buildGeminiTargetUrl,
+  getServerVoiceRuntimeInfo,
+  isOpenAiCompatibleEndpoint,
+  isServerVoiceSummarizeConfigured,
+  resolveServerVoiceConfig,
+};
+
 export const DEFAULT_VOICE_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_VOICE_TIMEOUT_MS = 45_000;
 export const DEFAULT_VOICE_MAX_CONCURRENT = 3;
@@ -21,8 +46,19 @@ const MAX_URL_LENGTH = 2048;
 const MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024;
 const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f\\]/;
 const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyoo-control-token'];
-const LOCAL_INFERENCE_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const REDIRECT_STATUSES = new Set([300, 301, 302, 303, 307, 308]);
+
+function isLoopbackIp(ip) {
+  const lower = String(ip || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (lower === '::1' || lower === '::' || lower === '0.0.0.0') return true;
+  if (lower.startsWith('127.')) return true;
+  if (lower.startsWith('::ffff:')) {
+    const mapped = lower.slice(7);
+    return mapped === '0.0.0.0' || mapped.startsWith('127.');
+  }
+  return false;
+}
 
 export const DEFAULT_VOICE_SYSTEM_PROMPT = [
   '你是 UI/UX 设计评审助手，请直接听取音频并输出严格 JSON，绝不输出 Markdown 代码块或任何前后缀说明。',
@@ -40,20 +76,6 @@ export class VoiceSummarizeError extends Error {
     super(message);
     this.status = status;
     this.code = code;
-  }
-}
-
-export function isServerVoiceSummarizeConfigured(env = process.env) {
-  const apiKey = typeof env?.MIYOO_VOICE_API_KEY === 'string' ? env.MIYOO_VOICE_API_KEY.trim() : '';
-  const baseUrl = typeof env?.MIYOO_VOICE_API_BASE_URL === 'string' ? env.MIYOO_VOICE_API_BASE_URL.trim() : '';
-  // 本地推理服务（localhost/127.0.0.1）可无 key，否则必须配 apiKey
-  if (apiKey) return true;
-  if (!baseUrl) return false;
-  try {
-    const parsed = new URL(baseUrl);
-    return LOCAL_INFERENCE_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
   }
 }
 
@@ -87,16 +109,13 @@ export function validVoiceAudioBuffer(bytes, mime) {
   return false;
 }
 
-export function isOpenAiCompatibleEndpoint(apiBaseUrl, model = '') {
-  const raw = String(apiBaseUrl || '').trim().toLowerCase();
-  if (!raw) return false;
-  if (raw.includes('/chat/completions')) return true;
-  if (raw.includes('generativelanguage.googleapis.com') || raw.includes('/models/') || raw.includes(':generatecontent')) {
-    return false;
-  }
-  const normalizedModel = String(model || '').trim().toLowerCase();
-  if (normalizedModel.startsWith('gemini')) return false;
-  return true;
+function defaultDnsLookupAll(hostname) {
+  return new Promise((resolve, reject) => {
+    dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
+      if (error) reject(error);
+      else resolve(addresses);
+    });
+  });
 }
 
 function scrubVoiceText(text, secrets = []) {
@@ -152,8 +171,8 @@ function createVoiceSemaphore(maxConcurrent, maxQueue) {
 
 /**
  * 校验出站语音 API URL 并执行 SSRF 防护与 DNS Pinning：
- * - 自定义外网地址强制 https:，拒绝 userinfo 与内网/保留 IP；
- * - 本机本地推理白名单仅放行字面量 127.0.0.1 / localhost，且显式拦截 MiYoo 自身监听端口。
+ * - isCustom === true（浏览器自定义地址）：外部强制 https:，拒绝 userinfo 与一切私网/保留 IP，仅放行字面量 127.0.0.1/localhost 且拦 selfPort；
+ * - isCustom === false（服务端管理员/本机显式配置）：放行受信任内网网关（http/https 与内网 IP/域名），仍拒绝 userinfo、非法协议/端口并拦截 selfPort。
  */
 export async function validateAndPinVoiceEndpoint(rawUrl, {
   isCustom = false,
@@ -183,9 +202,10 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 端口无效');
   }
+  const hitsSelfPort = Number.isInteger(selfPort) && selfPort > 0 && port === selfPort;
 
   if (LOCAL_INFERENCE_HOSTS.has(hostname)) {
-    if (Number.isInteger(selfPort) && selfPort > 0 && port === selfPort) {
+    if (hitsSelfPort) {
       throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
     }
     return {
@@ -203,25 +223,67 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
 
   const ipKind = isIP(hostname);
   if (ipKind) {
-    if (isBlockedIp(hostname)) {
-      throw new VoiceSummarizeError(403, 'VOICE_SSRF_BLOCKED', '禁止访问内网或受限语音 API 地址');
+    if (isCustom) {
+      if (isBlockedIp(hostname)) {
+        throw new VoiceSummarizeError(403, 'VOICE_SSRF_BLOCKED', '禁止访问内网或受限语音 API 地址');
+      }
+      return {
+        url: parsed,
+        hostname,
+        port,
+        pinnedAddresses: [{ address: hostname, family: ipKind }],
+        isLocalInference: false,
+      };
+    }
+    const loopback = isLoopbackIp(hostname);
+    if (loopback && hitsSelfPort) {
+      throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
     }
     return {
       url: parsed,
       hostname,
       port,
       pinnedAddresses: [{ address: hostname, family: ipKind }],
+      isLocalInference: loopback,
+    };
+  }
+
+  if (isCustom) {
+    let pinnedAddresses;
+    try {
+      pinnedAddresses = await resolvePinnedAddresses({ hostname, ipKind: 0 }, lookupAll);
+    } catch (error) {
+      const status = error?.status === 403 ? 403 : 502;
+      const code = status === 403 ? 'VOICE_SSRF_BLOCKED' : 'VOICE_DNS_FAILED';
+      throw new VoiceSummarizeError(status, code, status === 403 ? '禁止访问内网或受限语音 API 地址' : '语音 API 域名解析失败');
+    }
+
+    return {
+      url: parsed,
+      hostname,
+      port,
+      pinnedAddresses,
       isLocalInference: false,
     };
   }
 
-  let pinnedAddresses;
+  // 服务端显式配置的内网或外网域名：执行 DNS Pinning，不拦截私网 IP，但显式拦截解析到回环 + selfPort
+  const resolver = typeof lookupAll === 'function' ? lookupAll : defaultDnsLookupAll;
+  let resolved;
   try {
-    pinnedAddresses = await resolvePinnedAddresses({ hostname, ipKind: 0 }, lookupAll);
-  } catch (error) {
-    const status = error?.status === 403 ? 403 : 502;
-    const code = status === 403 ? 'VOICE_SSRF_BLOCKED' : 'VOICE_DNS_FAILED';
-    throw new VoiceSummarizeError(status, code, status === 403 ? '禁止访问内网或受限语音 API 地址' : '语音 API 域名解析失败');
+    resolved = await resolver(hostname);
+  } catch {
+    throw new VoiceSummarizeError(502, 'VOICE_DNS_FAILED', '语音 API 域名解析失败');
+  }
+  const pinnedAddresses = Array.isArray(resolved)
+    ? resolved.filter(entry => entry && typeof entry.address === 'string' && isIP(entry.address))
+      .map(entry => ({ address: entry.address, family: entry.family || isIP(entry.address) }))
+    : [];
+  if (!pinnedAddresses.length) {
+    throw new VoiceSummarizeError(502, 'VOICE_DNS_FAILED', '语音 API 域名解析失败');
+  }
+  if (hitsSelfPort && pinnedAddresses.some(entry => isLoopbackIp(entry.address))) {
+    throw new VoiceSummarizeError(403, 'VOICE_SELF_PORT_FORBIDDEN', '禁止将语音 API 指向 MiYoo 自身监听端口');
   }
 
   return {
@@ -233,8 +295,8 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   };
 }
 
-function buildUpstreamPayload({ apiBaseUrl, apiKey, model, systemPrompt, audioBytes, audioMime }) {
-  const openAiMode = isOpenAiCompatibleEndpoint(apiBaseUrl, model);
+function buildUpstreamPayload({ apiBaseUrl, apiKey, model, systemPrompt, audioBytes, audioMime, protocol: preferredProtocol = null }) {
+  const openAiMode = preferredProtocol ? preferredProtocol === 'openai' : isOpenAiCompatibleEndpoint(apiBaseUrl, model);
   const base = apiBaseUrl.replace(/\/+$/, '');
   const audioBase64 = audioBytes.toString('base64');
 
@@ -266,9 +328,7 @@ function buildUpstreamPayload({ apiBaseUrl, apiKey, model, systemPrompt, audioBy
     return { protocol: 'openai', targetUrl, headers, body };
   }
 
-  const targetUrl = base.includes(':generateContent')
-    ? base
-    : `${base}/models/${encodeURIComponent(model)}:generateContent`;
+  const targetUrl = buildGeminiTargetUrl(base, model);
   const headers = {
     'Content-Type': 'application/json',
     ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
@@ -487,6 +547,7 @@ function assertVoiceInboundAuth(request, origin, verifyPageToken) {
 
 export function createVoiceSummarizer({
   env = process.env,
+  miyooHomeDir,
   timeoutMs = DEFAULT_VOICE_TIMEOUT_MS,
   maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
   maxConcurrent = DEFAULT_VOICE_MAX_CONCURRENT,
@@ -528,9 +589,21 @@ export function createVoiceSummarizer({
         : '';
       const hasCustomConfig = Boolean(customBaseUrl || customApiKey || customModel);
 
-      if (customApiKey) secretsToRedact.push(customApiKey);
-      if (typeof env?.MIYOO_VOICE_API_KEY === 'string' && env.MIYOO_VOICE_API_KEY.trim()) {
-        secretsToRedact.push(env.MIYOO_VOICE_API_KEY.trim());
+      const serverConfig = resolveServerVoiceConfig({
+        env,
+        miyooHomeDir,
+        serverMode: isPublicReview ? 'public-review' : 'local',
+      });
+
+      for (const secret of [
+        customApiKey,
+        serverConfig.apiKey,
+        trimVoiceString(env?.MIYOO_VOICE_API_KEY),
+        trimVoiceString(env?.GEMINI_API_KEY),
+        trimVoiceString(env?.GOOGLE_API_KEY),
+        trimVoiceString(env?.OPENAI_API_KEY),
+      ]) {
+        if (secret) secretsToRedact.push(secret);
       }
 
       if (isPublicReview && hasCustomConfig) {
@@ -538,19 +611,17 @@ export function createVoiceSummarizer({
       }
 
       const isCustomEndpoint = !isPublicReview && Boolean(customBaseUrl);
-      const apiBaseUrl = isCustomEndpoint
-        ? customBaseUrl
-        : (String(env?.MIYOO_VOICE_API_BASE_URL || '').trim() || DEFAULT_GEMINI_BASE_URL);
-      // 自定义 apiBaseUrl 时严禁回退服务端 MIYOO_VOICE_API_KEY，防密钥外泄到第三方或自定义端点
+      const apiBaseUrl = isCustomEndpoint ? customBaseUrl : serverConfig.apiBaseUrl;
+      // 自定义 apiBaseUrl 时严禁回退服务端密钥，防密钥外泄到第三方或自定义端点
       const apiKey = isCustomEndpoint
         ? customApiKey
-        : ((!isPublicReview && customApiKey)
-          ? customApiKey
-          : String(env?.MIYOO_VOICE_API_KEY || '').trim());
+        : ((!isPublicReview && customApiKey) ? customApiKey : serverConfig.apiKey);
       const model = (!isPublicReview && customModel)
         ? customModel
-        : (String(env?.MIYOO_VOICE_MODEL || '').trim() || DEFAULT_VOICE_MODEL);
-      const systemPrompt = String(env?.MIYOO_VOICE_SYSTEM_PROMPT || '').trim() || DEFAULT_VOICE_SYSTEM_PROMPT;
+        : (isCustomEndpoint ? DEFAULT_VOICE_MODEL : serverConfig.model);
+      const allowNoKey = !isCustomEndpoint && !customApiKey && serverConfig.allowNoKey && !isOfficialVoiceHost(apiBaseUrl);
+      const preferredProtocol = (!isCustomEndpoint && !customModel && serverConfig.configured) ? serverConfig.protocol : null;
+      const systemPrompt = trimVoiceString(env?.MIYOO_VOICE_SYSTEM_PROMPT) || DEFAULT_VOICE_SYSTEM_PROMPT;
 
       const audioMime = normalizeVoiceAudioMime(request.headers['content-type']);
       if (!audioMime) {
@@ -569,6 +640,7 @@ export function createVoiceSummarizer({
         systemPrompt,
         audioBytes,
         audioMime,
+        protocol: preferredProtocol,
       });
 
       const pinned = await validateAndPinVoiceEndpoint(targetUrl, {
@@ -577,7 +649,7 @@ export function createVoiceSummarizer({
         lookupAll,
       });
 
-      if (!apiKey && !pinned.isLocalInference) {
+      if (!apiKey && !pinned.isLocalInference && !allowNoKey) {
         throw new VoiceSummarizeError(503, 'VOICE_NOT_CONFIGURED', '未配置语音提炼服务凭据');
       }
 

@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
 import {
   DEFAULT_VOICE_SYSTEM_PROMPT,
+  buildGeminiTargetUrl,
+  getServerVoiceRuntimeInfo,
   isServerVoiceSummarizeConfigured,
   parseVoiceSummarizeResponse,
+  resolveServerVoiceConfig,
   validateAndPinVoiceEndpoint,
 } from '../src/voice-summarize.mjs';
 
@@ -504,3 +507,163 @@ test('[鉴权] voice-summarize：自定义 apiBaseUrl 留空个人 Key 时严禁
   assert.equal(captured[0].headers['x-goog-api-key'], undefined);
   assert.equal(JSON.stringify(captured[0].headers).includes(serverKey), false);
 });
+
+test('[业务] voice-summarize：多级自动发现优先级、Gemini 路径补全与 voice.json 符号链接拒绝（#186）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-voice-cfg-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const homeDir = path.join(tmp, 'home');
+  await mkdir(homeDir, { recursive: true });
+  await writeFile(path.join(homeDir, 'voice.json'), JSON.stringify({
+    apiBaseUrl: 'http://gateway.lan.test:8787',
+    allowNoKey: true,
+    model: 'gemini-2.5-flash',
+  }));
+
+  // 1. 严格优先级：MIYOO_VOICE_* > GEMINI_API_KEY > OPENAI_API_KEY > voice.json > none
+  const r1 = resolveServerVoiceConfig({
+    env: { MIYOO_VOICE_API_KEY: 'k-voice', GEMINI_API_KEY: 'k-gem', OPENAI_API_KEY: 'k-oa' },
+    miyooHomeDir: homeDir,
+  });
+  assert.equal(r1.source, 'env-voice');
+  assert.equal(r1.apiKey, 'k-voice');
+
+  const r2 = resolveServerVoiceConfig({
+    env: { GEMINI_API_KEY: 'k-gem', GOOGLE_GEMINI_BASE_URL: 'http://gateway.lan.test:8787', OPENAI_API_KEY: 'k-oa' },
+    miyooHomeDir: homeDir,
+  });
+  assert.equal(r2.source, 'env-gemini');
+  assert.equal(r2.protocol, 'gemini');
+  assert.equal(r2.apiBaseUrl, 'http://gateway.lan.test:8787');
+
+  const r3 = resolveServerVoiceConfig({
+    env: { OPENAI_API_KEY: 'k-oa', OPENAI_BASE_URL: 'https://oa.example.test/v1' },
+    miyooHomeDir: homeDir,
+  });
+  assert.equal(r3.source, 'env-openai');
+  assert.equal(r3.protocol, 'openai');
+  assert.equal(r3.model, 'gpt-4o-mini-audio-preview');
+
+  const r4 = resolveServerVoiceConfig({ env: {}, miyooHomeDir: homeDir });
+  assert.equal(r4.source, 'local-config');
+  assert.equal(r4.allowNoKey, true);
+
+  // 官方默认域名配 allowNoKey 无效
+  assert.equal(resolveServerVoiceConfig({
+    env: { MIYOO_VOICE_API_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta', MIYOO_VOICE_ALLOW_NO_KEY: '1' },
+  }).configured, false);
+
+  // 2. Gemini URL 拼接兼容带/不带 /v1beta、/v1 与 /models/...
+  assert.equal(
+    buildGeminiTargetUrl('http://gateway.lan.test:8787', 'gemini-2.5-flash'),
+    'http://gateway.lan.test:8787/v1beta/models/gemini-2.5-flash:generateContent',
+  );
+  assert.equal(
+    buildGeminiTargetUrl('https://proxy.example.test/v1beta/', 'gemini-2.5-flash'),
+    'https://proxy.example.test/v1beta/models/gemini-2.5-flash:generateContent',
+  );
+  assert.equal(
+    buildGeminiTargetUrl('https://proxy.example.test/v1', 'gemini-2.5-flash'),
+    'https://proxy.example.test/v1/models/gemini-2.5-flash:generateContent',
+  );
+
+  // 3. 公网模式物理跳过通用环境变量与 voice.json
+  const pubInfo = getServerVoiceRuntimeInfo({
+    env: { GEMINI_API_KEY: 'k-gem', OPENAI_API_KEY: 'k-oa' },
+    miyooHomeDir: homeDir,
+    serverMode: 'public-review',
+  });
+  assert.deepEqual(pubInfo, {
+    voiceSummarizeEnabled: false,
+    voiceSummarizeSource: 'none',
+    voiceSummarizeProtocol: null,
+  });
+
+  // 4. voice.json 为符号链接时拒绝读取
+  const symHome = path.join(tmp, 'sym-home');
+  await mkdir(symHome, { recursive: true });
+  await symlink(path.join(homeDir, 'voice.json'), path.join(symHome, 'voice.json'));
+  assert.equal(resolveServerVoiceConfig({ env: {}, miyooHomeDir: symHome }).source, 'none');
+});
+
+test('[鉴权] voice-summarize：服务端放行内网网关但仍拦 selfPort/3xx 且 /api/canvas 零明文泄露（#186）', async t => {
+  // 1. validateAndPinVoiceEndpoint：isCustom: true 仍 403 拦私网/非 HTTPS；isCustom: false 放行内网但拦 selfPort
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://10.0.0.5:8787/v1beta', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 400 && err.code === 'VOICE_HTTPS_REQUIRED',
+  );
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('https://10.0.0.5:8787/v1beta', { isCustom: true, selfPort: 47631 }),
+    err => err.status === 403 && err.code === 'VOICE_SSRF_BLOCKED',
+  );
+  const trustedLan = await validateAndPinVoiceEndpoint('http://10.0.0.5:8787/v1beta', { isCustom: false, selfPort: 47631 });
+  assert.equal(trustedLan.pinnedAddresses[0].address, '10.0.0.5');
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://gateway.lan.test:47631/v1beta', {
+      isCustom: false,
+      selfPort: 47631,
+      lookupAll: async () => [{ address: '127.0.0.1', family: 4 }],
+    }),
+    err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
+  );
+
+  // 2. 服务端 allowNoKey 托管内网网关直通，且 /api/canvas 仅下发脱敏枚举不含 URL/Key
+  const captured = [];
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: {
+      MIYOO_VOICE_API_BASE_URL: 'http://10.0.0.5:8787',
+      MIYOO_VOICE_ALLOW_NO_KEY: '1',
+    },
+    requestImpl: async req => {
+      captured.push(req);
+      return {
+        status: 200,
+        text: JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"内网网关提炼","transcript":"原话"}' }] } }],
+        }),
+      };
+    },
+  });
+  const canvasRes = await fetch(`${projectBase}/api/canvas`);
+  assert.equal(canvasRes.status, 200);
+  const canvasRaw = await canvasRes.text();
+  const canvasData = JSON.parse(canvasRaw);
+  assert.equal(canvasData.runtime.voiceSummarizeEnabled, true);
+  assert.equal(canvasData.runtime.voiceSummarizeSource, 'env-voice');
+  assert.equal(canvasData.runtime.voiceSummarizeProtocol, 'gemini');
+  assert.equal(canvasRaw.includes('10.0.0.5'), false);
+
+  const pageToken = await fetchPageToken(projectBase);
+  const res = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'Content-Type': 'audio/webm',
+    },
+    body: buildMinimalWebm(),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(captured.length, 1);
+  assert.ok(captured[0].url.href.endsWith('/v1beta/models/gemini-2.5-flash:generateContent'));
+
+  // 3. 官方默认域名无 Key 时仍返回 503 VOICE_NOT_CONFIGURED
+  const { origin: origin2, projectBase: base2 } = await setupLocalServer(t, {
+    env: { MIYOO_VOICE_API_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta', MIYOO_VOICE_ALLOW_NO_KEY: '1' },
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+  });
+  const token2 = await fetchPageToken(base2);
+  const res503 = await fetch(`${base2}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin2,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': token2,
+      'Content-Type': 'audio/webm',
+    },
+    body: buildMinimalWebm(),
+  });
+  assert.equal(res503.status, 503);
+  assert.equal((await res503.json()).code, 'VOICE_NOT_CONFIGURED');
+});
+
