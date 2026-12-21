@@ -165,7 +165,7 @@ export function VoiceReplyAuroraOverlay({ active = false }) {
   if (!active) return null;
   return (
     <div className="ui-voice-reply-aurora" aria-hidden="true" data-testid="voice-reply-aurora">
-      <AgentAuroraGlow active variant="board" borderRadius={22} thickness={0.1} scale={0.78} speed={1} />
+      <AgentAuroraGlow active variant="board" forceFallback />
     </div>
   );
 }

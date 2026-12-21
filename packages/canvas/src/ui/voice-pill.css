@@ -251,32 +251,6 @@
 }
 
 .ui-voice-reply-aurora {
-  inset: -2px;
-  border-radius: var(--rounded-full);
-}
-
-/* 首帧瞬时可见的极光描边，避免短时转写时因 WebGL 编译耗时显得无光效 */
-.ui-voice-card-aurora::before,
-.ui-voice-reply-aurora::before {
-  content: '';
-  position: absolute;
-  inset: -2px;
-  z-index: 0;
-  padding: 2px;
-  border-radius: calc(var(--rounded-lg) + 2px);
-  background: var(--rainbow-gradient);
-  background-size: 200% 100%;
-  opacity: 0.9;
-  animation: agent-rainbow 2s linear infinite;
-  pointer-events: none;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-}
-
-.ui-voice-reply-aurora::before {
-  inset: 0;
   border-radius: var(--rounded-full);
 }
 
@@ -319,7 +293,7 @@
 }
 
 .ui-voice-reply-aurora > .agent-aurora-fallback {
-  inset: 0;
+  inset: -2px;
   padding: 2px;
   border-radius: var(--rounded-full);
 }
