@@ -1,0 +1,74 @@
+.ui-spotlight-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.ui-spotlight-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--dialog-backdrop);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.ui-spotlight-ring {
+  position: fixed;
+  box-sizing: border-box;
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 2px var(--colors-review), 0 0 0 6px color-mix(in srgb, var(--colors-review) 20%, transparent);
+  pointer-events: none;
+}
+
+.ui-spotlight-bubble {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-inline-size: min(280px, calc(100vw - 24px));
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  border-radius: var(--rounded-lg);
+  background: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--elevation-float);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  pointer-events: auto;
+}
+
+.ui-spotlight-message {
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  white-space: nowrap;
+}
+
+.ui-spotlight-close.ui-tool-button {
+  flex: none;
+  inline-size: var(--grid-action);
+  block-size: var(--grid-action);
+  min-inline-size: var(--grid-action);
+  min-block-size: var(--grid-action);
+  padding: 0;
+  border-radius: var(--rounded-full);
+  color: var(--colors-text-secondary);
+}
+
+html:not([data-input-modality="keyboard"]) .ui-spotlight-close:is(:focus, :focus-visible) {
+  outline: none;
+}
+
+html[data-input-modality="keyboard"] .ui-spotlight-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-spotlight-ring,
+  .ui-spotlight-bubble,
+  .ui-spotlight-scrim {
+    transition: none;
+    animation: none;
+  }
+}

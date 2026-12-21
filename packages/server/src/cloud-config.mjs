@@ -2,6 +2,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { isValidLoggedInCookieName, isValidServiceLoginPath } from '@miyoo/schema/service-login';
 import { isValidIdentityId } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { isBlockedIp } from './snapshot-image.mjs';
@@ -237,6 +238,18 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   if (type !== 'remote' && type !== 'static') {
     throw new Error(`云端配置服务 ${serviceId} 的 type 仅支持 remote 或 static`);
   }
+  if (raw.loginPath !== undefined && raw.loginPath !== null && !isValidServiceLoginPath(raw.loginPath)) {
+    throw new Error(`云端配置服务 ${serviceId} 的 loginPath 必须是合法站内相对路径`);
+  }
+  if (raw.loggedInCookie !== undefined && raw.loggedInCookie !== null && !isValidLoggedInCookieName(raw.loggedInCookie)) {
+    throw new Error(`云端配置服务 ${serviceId} 的 loggedInCookie 无效或使用了保留前缀`);
+  }
+  const loginFields = (typeof raw.loginPath === 'string' && raw.loginPath)
+    ? {
+      loginPath: raw.loginPath,
+      ...(typeof raw.loggedInCookie === 'string' && raw.loggedInCookie ? { loggedInCookie: raw.loggedInCookie } : {}),
+    }
+    : {};
   const common = {
     id: serviceId,
     upstreamType: type,
@@ -377,6 +390,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
     denyWritePaths,
     exposeCookieNames,
     upstreamHeaders,
+    ...(!defaultIdentity && credentialMode !== 'scenario-only' ? loginFields : {}),
   };
 }
 

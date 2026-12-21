@@ -29,6 +29,7 @@ import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import { serveStaticUpstream } from './static-upstream.mjs';
+import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
 
 export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -132,6 +133,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         ...(typeof service.label === 'string' && { label: service.label }),
+        ...buildServiceLoginSummary(service),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
         shareCookies: service.shareCookies,
@@ -643,6 +645,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
+  if (pathname === AUTH_STATE_PATH) return handleAuthStateRequest(request, response, service, runtime, boardContext);
   if (pathname === bridgePath || pathname === bindPath) {
     return serveScript(request, response, pathname, service, boardContext).catch(() => {
       if (!response.destroyed) response.writeHead(500).end();
@@ -846,7 +849,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy, identitySession = null, wsHooks = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
+  if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || pathname === AUTH_STATE_PATH || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || !client || client.destroyed || client.readableEnded || !client.writable) return client?.destroy();
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
   let peer;

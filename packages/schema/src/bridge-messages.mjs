@@ -9,6 +9,7 @@ export const BRIDGE_HOST_TYPES = Object.freeze({
   INIT: 'init',
   SAFE_AREA_UPDATE: 'safeAreaUpdate',
   REQUEST: 'request',
+  REQUEST_AUTH_STATE: 'request-auth-state',
 });
 
 export const BRIDGE_PAGE_TYPES = Object.freeze({
@@ -38,6 +39,9 @@ export const BRIDGE_PAGE_TYPES = Object.freeze({
   BACK_BOUNDARY: 'back-boundary',
   LINK_ANCHORS: 'link-anchors',
   SNAPSHOT_DIRTY: 'snapshot-dirty',
+  AUTH_STATE: 'auth-state',
+  AUTH_REQUIRED: 'auth-required',
+  LOGIN_ROUTE: 'login-route',
 });
 
 export const BRIDGE_COMMANDS = Object.freeze({
@@ -68,6 +72,7 @@ export const BRIDGE_COMMANDS = Object.freeze({
   PROBE_ELEMENT_NAVIGATION: 'probeElementNavigation',
   SCROLL_TO: 'scrollTo',
   SET_THEME: 'setTheme',
+  CHECK_AUTH_STATE: 'checkAuthState',
 });
 
 export const BRIDGE_INSPECTION_EVENTS = Object.freeze({
@@ -127,6 +132,12 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       envelopeAuth: true,
       fields: ['id', 'cmd', 'payload'],
       nested: true,
+    },
+    [BRIDGE_HOST_TYPES.REQUEST_AUTH_STATE]: {
+      direction: 'host->page',
+      envelopeAuth: false,
+      fields: [],
+      nested: false,
     },
   },
   pageMessages: {
@@ -312,6 +323,27 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       fields: ['revision', 'reason'],
       nestedForwarding: false,
     },
+    [BRIDGE_PAGE_TYPES.AUTH_STATE]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: false,
+      fields: ['hasLoginCookie', 'route'],
+      nestedForwarding: false,
+    },
+    [BRIDGE_PAGE_TYPES.AUTH_REQUIRED]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: true,
+      fields: ['status'],
+      nestedForwarding: false,
+    },
+    [BRIDGE_PAGE_TYPES.LOGIN_ROUTE]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: false,
+      fields: ['route'],
+      nestedForwarding: false,
+    },
   },
   commands: {
     [BRIDGE_COMMANDS.SET_INSPECT_MODE]: {
@@ -429,6 +461,10 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     },
     [BRIDGE_COMMANDS.SET_THEME]: {
       payloadFields: ['theme'],
+      nestedMode: 'none',
+    },
+    [BRIDGE_COMMANDS.CHECK_AUTH_STATE]: {
+      payloadFields: [],
       nestedMode: 'none',
     },
   },
