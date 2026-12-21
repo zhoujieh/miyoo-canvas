@@ -1,112 +1,129 @@
 /**
- * 浏览器离线高清语音转写独立 Web Worker：
+ * 浏览器离线高清语音转写独立 Web Worker（SenseVoiceSmall int8 ONNX + onnxruntime-web WASM）：
  * - 运行时与模型全部从同源服务端缓存 `/api/voice/stt-browser/asset/...` 加载，绝不直连外网；
- * - 强制单线程 WASM（numThreads=1），不依赖 COOP/COEP / SharedArrayBuffer；
- * - 优先尝试 WebGPU，如不可用或算子不兼容则无缝自动降级到 WASM CPU。
+ * - 强制单线程纯 WASM（numThreads=1, proxy=false），不依赖 WebGPU 或 COOP/COEP / SharedArrayBuffer，
+ *   跨平台行为完全一致。
  */
 
-let runtimeModule = null;
+import {
+  decodeSenseVoiceLogits,
+  extractSenseVoiceFeatures,
+  parseSenseVoiceCmvn,
+  parseSenseVoiceTokens,
+  resolveSenseVoiceLangId,
+  SENSEVOICE_FEAT_DIM,
+  SENSEVOICE_TEXT_NORM_WITH_ITN,
+  splitAudioForSenseVoice,
+} from './sensevoice-frontend.mjs';
+
+let ortModule = null;
 let loadedAssetBase = '';
-let transcriber = null;
-let activeDevice = '';
-let webgpuDisabled = false;
+let loadedModel = null;
 
 function normalizeBaseUrl(assetBaseUrl) {
   const base = new URL(assetBaseUrl, self.location.origin).href;
   return base.endsWith('/') ? base : `${base}/`;
 }
 
-async function ensureRuntime(assetBaseUrl) {
+async function fetchAssetBuffer(url, label) {
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) {
+    throw new Error(`加载离线模型资源失败（${label}，HTTP ${res.status}）`);
+  }
+  return await res.arrayBuffer();
+}
+
+async function fetchAssetText(url, label) {
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) {
+    throw new Error(`加载离线模型资源失败（${label}，HTTP ${res.status}）`);
+  }
+  return await res.text();
+}
+
+async function disposeModel() {
+  const current = loadedModel;
+  loadedModel = null;
+  if (current?.session && typeof current.session.release === 'function') {
+    await current.session.release().catch(() => {});
+  }
+}
+
+async function ensureModel(assetBaseUrl) {
   const resolvedBase = normalizeBaseUrl(assetBaseUrl);
-  if (runtimeModule && loadedAssetBase === resolvedBase) {
-    return { mod: runtimeModule, base: resolvedBase };
+  if (ortModule && loadedModel && loadedAssetBase === resolvedBase) {
+    return { ort: ortModule, ...loadedModel };
   }
-  const runtimeUrl = new URL('runtime/transformers.min.js', resolvedBase).href;
-  const mod = await import(runtimeUrl);
-  const { env } = mod;
-  env.allowRemoteModels = false;
-  env.allowLocalModels = true;
-  env.localModelPath = resolvedBase;
-  env.useBrowserCache = false;
-  if (env.backends?.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = new URL('runtime/', resolvedBase).href;
-    env.backends.onnx.wasm.numThreads = 1;
-    env.backends.onnx.wasm.proxy = false;
-  }
-  runtimeModule = mod;
-  loadedAssetBase = resolvedBase;
-  transcriber = null;
-  activeDevice = '';
-  return { mod, base: resolvedBase };
-}
-
-async function detectWebGpuAvailable() {
-  if (webgpuDisabled) return false;
-  try {
-    if (typeof navigator === 'undefined' || !navigator.gpu || typeof navigator.gpu.requestAdapter !== 'function') {
-      return false;
+  if (loadedAssetBase !== resolvedBase) {
+    await disposeModel();
+    const runtimeUrl = new URL('runtime/ort.wasm.min.mjs', resolvedBase).href;
+    const mod = await import(runtimeUrl);
+    const ort = mod?.default ?? mod;
+    if (!ort?.InferenceSession || !ort?.Tensor || !ort?.env?.wasm) {
+      throw new Error('onnxruntime-web 运行时初始化失败');
     }
-    const adapter = await navigator.gpu.requestAdapter();
-    return Boolean(adapter);
-  } catch {
-    return false;
+    ort.env.wasm.wasmPaths = new URL('runtime/', resolvedBase).href;
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    ortModule = ort;
+    loadedAssetBase = resolvedBase;
   }
+
+  if (!loadedModel) {
+    const modelUrl = new URL('sensevoice-small/model.int8.onnx', resolvedBase).href;
+    const tokensUrl = new URL('sensevoice-small/tokens.txt', resolvedBase).href;
+    const cmvnUrl = new URL('sensevoice-small/am.mvn', resolvedBase).href;
+    const [modelBuf, tokensText, cmvnText] = await Promise.all([
+      fetchAssetBuffer(modelUrl, 'model.int8.onnx'),
+      fetchAssetText(tokensUrl, 'tokens.txt'),
+      fetchAssetText(cmvnUrl, 'am.mvn'),
+    ]);
+    const tokens = parseSenseVoiceTokens(tokensText);
+    const cmvn = parseSenseVoiceCmvn(cmvnText);
+    const session = await ortModule.InferenceSession.create(new Uint8Array(modelBuf), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+    loadedModel = { session, tokens, cmvn };
+  }
+
+  return { ort: ortModule, ...loadedModel };
 }
 
-async function disposeTranscriber() {
-  const current = transcriber;
-  transcriber = null;
-  activeDevice = '';
-  if (current && typeof current.dispose === 'function') {
-    await current.dispose().catch(() => {});
+async function runTranscribe({ pcm, assetBaseUrl, language = 'auto' }) {
+  const { ort, session, tokens, cmvn } = await ensureModel(assetBaseUrl);
+  const samples = pcm instanceof Float32Array ? pcm : new Float32Array(pcm || 0);
+  const chunks = splitAudioForSenseVoice(samples);
+  if (chunks.length === 0) {
+    return { text: '', device: 'wasm' };
   }
-}
 
-async function getOrCreatePipeline(mod, device) {
-  if (transcriber && activeDevice === device) {
-    return transcriber;
-  }
-  await disposeTranscriber();
-  transcriber = await mod.pipeline('automatic-speech-recognition', 'whisper-small', {
-    dtype: 'q4',
-    device,
-    local_files_only: true,
-  });
-  activeDevice = device;
-  return transcriber;
-}
+  const langId = resolveSenseVoiceLangId(language);
+  const langTensor = new ort.Tensor('int32', Int32Array.from([langId]), [1]);
+  const textNormTensor = new ort.Tensor('int32', Int32Array.from([SENSEVOICE_TEXT_NORM_WITH_ITN]), [1]);
+  const parts = [];
 
-async function runTranscribe({ pcm, assetBaseUrl, language = 'chinese' }) {
-  const { mod } = await ensureRuntime(assetBaseUrl);
-  const preferWebGpu = await detectWebGpuAvailable();
-  const options = {
-    language,
-    task: 'transcribe',
-    chunk_length_s: 30,
-    stride_length_s: 5,
-    return_timestamps: false,
-    max_new_tokens: 128,
-  };
-
-  if (preferWebGpu) {
-    try {
-      const pipe = await getOrCreatePipeline(mod, 'webgpu');
-      const output = await pipe(pcm, options);
-      return {
-        text: typeof output?.text === 'string' ? output.text.trim() : '',
-        device: 'webgpu',
-      };
-    } catch {
-      // WebGPU 初始化或算子不兼容时自动降级到 WASM CPU
-      webgpuDisabled = true;
-      await disposeTranscriber();
+  for (const chunk of chunks) {
+    const { features, numFrames } = extractSenseVoiceFeatures(chunk, cmvn);
+    if (numFrames <= 0) continue;
+    const xTensor = new ort.Tensor('float32', features, [1, numFrames, SENSEVOICE_FEAT_DIM]);
+    const xLenTensor = new ort.Tensor('int32', Int32Array.from([numFrames]), [1]);
+    const outputs = await session.run({
+      x: xTensor,
+      x_length: xLenTensor,
+      language: langTensor,
+      text_norm: textNormTensor,
+    });
+    const logitsTensor = outputs.logits ?? Object.values(outputs)[0];
+    if (logitsTensor?.data && Array.isArray(logitsTensor.dims) && logitsTensor.dims.length === 3) {
+      const [, numSteps, vocabSize] = logitsTensor.dims;
+      const chunkText = decodeSenseVoiceLogits(logitsTensor.data, numSteps, vocabSize, tokens);
+      if (chunkText) parts.push(chunkText);
     }
   }
 
-  const pipe = await getOrCreatePipeline(mod, 'wasm');
-  const output = await pipe(pcm, options);
   return {
-    text: typeof output?.text === 'string' ? output.text.trim() : '',
+    text: parts.join(' ').trim(),
     device: 'wasm',
   };
 }
@@ -115,7 +132,7 @@ self.onmessage = async event => {
   const msg = event?.data;
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'dispose') {
-    await disposeTranscriber();
+    await disposeModel();
     self.close?.();
     return;
   }

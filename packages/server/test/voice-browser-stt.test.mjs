@@ -86,10 +86,10 @@ function makeHttpMock({ method = 'GET', origin = 'http://127.0.0.1:47631', heade
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
 describe('voice-browser-stt 清单与 URL 安全校验', () => {
-  test('[业务] voice-browser-stt-manifest：固定清单为 v3 q4 且首项为自包含 transformers.min.js', () => {
-    assert.equal(BROWSER_STT_MANIFEST_VERSION, 'v3-whisper-small-q4-tf3.8.1');
-    assert.equal(BROWSER_STT_MANIFEST[0].key, 'runtime/transformers.min.js');
-    assert.ok(BROWSER_STT_MANIFEST.length >= 10);
+  test('[业务] voice-browser-stt-manifest：固定清单为 v4 SenseVoiceSmall int8 且运行时为 ort.wasm.min.mjs', () => {
+    assert.equal(BROWSER_STT_MANIFEST_VERSION, 'v4-sensevoice-small-int8-ort');
+    assert.equal(BROWSER_STT_MANIFEST[0].key, 'runtime/ort.wasm.min.mjs');
+    assert.equal(BROWSER_STT_MANIFEST.length, 6);
     let sum = 0;
     const keys = new Set();
     for (const item of BROWSER_STT_MANIFEST) {
@@ -105,20 +105,23 @@ describe('voice-browser-stt 清单与 URL 安全校验', () => {
       }
       sum += item.size;
     }
-    assert.equal(keys.has('whisper-small/onnx/encoder_model_q4.onnx'), true);
-    assert.equal(keys.has('whisper-small/onnx/decoder_model_merged_q4.onnx'), true);
+    assert.equal(keys.has('runtime/ort-wasm-simd-threaded.mjs'), true);
+    assert.equal(keys.has('runtime/ort-wasm-simd-threaded.wasm'), true);
+    assert.equal(keys.has('sensevoice-small/model.int8.onnx'), true);
+    assert.equal(keys.has('sensevoice-small/tokens.txt'), true);
+    assert.equal(keys.has('sensevoice-small/am.mvn'), true);
     assert.equal(sum, BROWSER_STT_TOTAL_BYTES);
     assert.equal(isAllowedBrowserSttHost('us.aws.cdn.hf.co'), true);
     assert.equal(isAllowedBrowserSttHost('cas-bridge.xethub.hf.co'), true);
     assert.equal(isAllowedBrowserSttHost('evil.example.com'), false);
 
-    // 若已构建 dist，核验独立 Worker 不含 new Function 与 transformers.web.min.js
+    // 若已构建 dist，核验独立 Worker 不含 new Function 与旧版 transformers.min.js
     const workerDist = path.join(REPO_ROOT, 'packages/canvas/dist/voice-stt-worker.js');
     if (existsSync(workerDist)) {
       const workerCode = readFileSync(workerDist, 'utf8');
       assert.equal(workerCode.includes('new Function'), false);
-      assert.equal(workerCode.includes('transformers.web.min.js'), false);
-      assert.equal(workerCode.includes('runtime/transformers.min.js'), true);
+      assert.equal(workerCode.includes('transformers.min.js'), false);
+      assert.equal(workerCode.includes('runtime/ort.wasm.min.mjs'), true);
     }
   });
 
@@ -453,12 +456,15 @@ describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
     assert.equal(existsSync(path.join(home, 'stt-browser')), false);
   });
 
-  test('[持久化] browser-stt：新版下载就绪后自动清理旧版本目录并拒绝跟随软链', async t => {
+  test('[持久化] browser-stt：v4 下载就绪后自动清理旧 v2/v3 目录并拒绝跟随软链', async t => {
     const home = makeTempHome(t);
     const cacheRoot = path.join(home, 'stt-browser');
-    const legacyDir = path.join(cacheRoot, 'v2-whisper-small-q8-tf3.8.1');
-    mkdirSync(path.join(legacyDir, 'whisper-small'), { recursive: true });
-    writeFileSync(path.join(legacyDir, 'whisper-small', 'old.bin'), 'legacy');
+    const legacyV2 = path.join(cacheRoot, 'v2-whisper-small-q8-tf3.8.1');
+    const legacyV3 = path.join(cacheRoot, 'v3-whisper-small-q4-tf3.8.1');
+    mkdirSync(path.join(legacyV2, 'whisper-small'), { recursive: true });
+    writeFileSync(path.join(legacyV2, 'whisper-small', 'old.bin'), 'legacy-v2');
+    mkdirSync(path.join(legacyV3, 'whisper-small'), { recursive: true });
+    writeFileSync(path.join(legacyV3, 'whisper-small', 'old.bin'), 'legacy-v3');
 
     const outsideDir = path.join(home, 'outside-keep');
     mkdirSync(outsideDir, { recursive: true });
@@ -467,28 +473,29 @@ describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
     const symlinkEntry = path.join(cacheRoot, 'v1-symlink');
     symlinkSync(outsideDir, symlinkEntry);
 
-    const payload = Buffer.from('q4-model-payload');
+    const payload = Buffer.from('sensevoice-int8-payload');
     const manifest = [{
-      key: 'whisper-small/onnx/encoder_model_q4.onnx',
+      key: 'sensevoice-small/model.int8.onnx',
       size: payload.length,
       sha256: sha256Hex(payload),
       contentType: 'application/octet-stream',
-      urls: ['https://hf-mirror.com/onnx-community/whisper-small/resolve/main/onnx/encoder_model_q4.onnx'],
+      urls: ['https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx'],
     }];
     const manager = createBrowserSttManager({
       miyooHomeDir: home,
       manifest,
-      manifestVersion: 'v3-whisper-small-q4-tf3.8.1',
+      manifestVersion: BROWSER_STT_MANIFEST_VERSION,
       lookupAll: publicLookup,
       requestImpl: async () => makeFakeResponse(200, [payload]),
     });
 
     const status = await manager.startDownload().promise;
     assert.equal(status.state, 'ready');
-    // 旧版本真实目录已被清理
-    assert.equal(existsSync(legacyDir), false);
-    // 新版本目录完好保留
-    assert.equal(existsSync(path.join(cacheRoot, 'v3-whisper-small-q4-tf3.8.1', 'whisper-small', 'onnx', 'encoder_model_q4.onnx')), true);
+    // 旧 v2/v3 真实目录已被清理
+    assert.equal(existsSync(legacyV2), false);
+    assert.equal(existsSync(legacyV3), false);
+    // 新 v4 目录完好保留
+    assert.equal(existsSync(path.join(cacheRoot, BROWSER_STT_MANIFEST_VERSION, 'sensevoice-small', 'model.int8.onnx')), true);
     // 软链与软链指向的外部目录未被删除
     assert.equal(existsSync(symlinkEntry), true);
     assert.equal(existsSync(outsideFile), true);

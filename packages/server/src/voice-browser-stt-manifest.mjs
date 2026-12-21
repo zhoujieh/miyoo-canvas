@@ -1,128 +1,72 @@
 /**
- * 浏览器端离线高清语音模型（onnx-community/whisper-small q4 WebGPU 原生加速版）与
- * @huggingface/transformers 浏览器运行时固定清单（所有字节数与 SHA-256 均为实测钉死）。
+ * 浏览器端离线高清语音模型（FunASR SenseVoiceSmall int8 ONNX）与
+ * onnxruntime-web WASM 浏览器运行时固定清单（所有字节数与 SHA-256 均为实测钉死）。
  */
 
-export const BROWSER_STT_MANIFEST_VERSION = 'v3-whisper-small-q4-tf3.8.1';
-export const BROWSER_STT_MODEL_ID = 'onnx-community/whisper-small';
-export const BROWSER_STT_MODEL_REVISION = '36050c46d777d46dc4b5f43f6d90574fc38f8732';
-export const BROWSER_STT_TRANSFORMERS_VERSION = '3.8.1';
+export const BROWSER_STT_MANIFEST_VERSION = 'v4-sensevoice-small-int8-ort';
+export const BROWSER_STT_MODEL_ID = 'sensevoice-small';
+export const BROWSER_STT_ORT_VERSION = '1.20.1';
 
-const HF_MODEL_PATH = `${BROWSER_STT_MODEL_ID}/resolve/${BROWSER_STT_MODEL_REVISION}`;
-const NPM_DIST_PATH = `@huggingface/transformers@${BROWSER_STT_TRANSFORMERS_VERSION}/dist`;
+const SENSEVOICE_REPO = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+const CMVN_REPO = 'lovemefan/SenseVoice-onnx';
+const ORT_DIST_PATH = `onnxruntime-web@${BROWSER_STT_ORT_VERSION}/dist`;
 
 function npmUrls(filename) {
   return Object.freeze([
-    `https://cdn.jsdelivr.net/npm/${NPM_DIST_PATH}/${filename}`,
-    `https://unpkg.com/${NPM_DIST_PATH}/${filename}`,
+    `https://cdn.jsdelivr.net/npm/${ORT_DIST_PATH}/${filename}`,
+    `https://unpkg.com/${ORT_DIST_PATH}/${filename}`,
   ]);
 }
 
-function hfUrls(relPath) {
+function hfUrls(repo, relPath) {
   return Object.freeze([
-    `https://hf-mirror.com/${HF_MODEL_PATH}/${relPath}`,
-    `https://huggingface.co/${HF_MODEL_PATH}/${relPath}`,
+    `https://hf-mirror.com/${repo}/resolve/main/${relPath}`,
+    `https://huggingface.co/${repo}/resolve/main/${relPath}`,
   ]);
 }
 
 export const BROWSER_STT_MANIFEST = Object.freeze([
   Object.freeze({
-    key: 'runtime/transformers.min.js',
-    size: 888173,
-    sha256: 'aa5002b70e789798da263f5f99c62bd3e8fcd0c119258a493c40c180648365fa',
+    key: 'runtime/ort.wasm.min.mjs',
+    size: 48904,
+    sha256: 'f53ed4792e758e7232f779d479eb8931b97ff3ab2e3b9a33ee00d1251ffdaad6',
     contentType: 'application/javascript; charset=utf-8',
-    urls: npmUrls('transformers.min.js'),
+    urls: npmUrls('ort.wasm.min.mjs'),
   }),
   Object.freeze({
-    key: 'runtime/ort-wasm-simd-threaded.jsep.mjs',
-    size: 44484,
-    sha256: '08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9',
+    key: 'runtime/ort-wasm-simd-threaded.mjs',
+    size: 24618,
+    sha256: '745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8',
     contentType: 'application/javascript; charset=utf-8',
-    urls: npmUrls('ort-wasm-simd-threaded.jsep.mjs'),
+    urls: npmUrls('ort-wasm-simd-threaded.mjs'),
   }),
   Object.freeze({
-    key: 'runtime/ort-wasm-simd-threaded.jsep.wasm',
-    size: 21596019,
-    sha256: 'c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39',
+    key: 'runtime/ort-wasm-simd-threaded.wasm',
+    size: 11246032,
+    sha256: '207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea',
     contentType: 'application/wasm',
-    urls: npmUrls('ort-wasm-simd-threaded.jsep.wasm'),
+    urls: npmUrls('ort-wasm-simd-threaded.wasm'),
   }),
   Object.freeze({
-    key: 'whisper-small/config.json',
-    size: 2227,
-    sha256: '457854d452f17661e197d74aee12b8e74fb75ba30ebfaa7426d0d61ea1e08a18',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('config.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/generation_config.json',
-    size: 3893,
-    sha256: 'f538b28220c6a6d6f1af1458d4141cacb4ef4963df3de98a19490440c412ddf0',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('generation_config.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/preprocessor_config.json',
-    size: 339,
-    sha256: 'a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('preprocessor_config.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/tokenizer.json',
-    size: 2480466,
-    sha256: '27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('tokenizer.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/tokenizer_config.json',
-    size: 282683,
-    sha256: '2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('tokenizer_config.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/added_tokens.json',
-    size: 34604,
-    sha256: '9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('added_tokens.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/special_tokens_map.json',
-    size: 2194,
-    sha256: 'e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('special_tokens_map.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/normalizer.json',
-    size: 52666,
-    sha256: 'bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('normalizer.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/quantize_config.json',
-    size: 10126,
-    sha256: '6e0e27f293a5c17ff2ca8046f06079c0120aa2ede6456faac8ec4b3203471a55',
-    contentType: 'application/json; charset=utf-8',
-    urls: hfUrls('quantize_config.json'),
-  }),
-  Object.freeze({
-    key: 'whisper-small/onnx/encoder_model_q4.onnx',
-    size: 66182104,
-    sha256: '9f088ad0fe15ba2cf094c9fb22ac7fe1111fc9ef317c1e4d1f6a3bca38a931ba',
+    key: 'sensevoice-small/model.int8.onnx',
+    size: 239233841,
+    sha256: 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51',
     contentType: 'application/octet-stream',
-    urls: hfUrls('onnx/encoder_model_q4.onnx'),
+    urls: hfUrls(SENSEVOICE_REPO, 'model.int8.onnx'),
   }),
   Object.freeze({
-    key: 'whisper-small/onnx/decoder_model_merged_q4.onnx',
-    size: 233149327,
-    sha256: '795c61b344576719c2b249cc9911c78b4cc552c8c6a5407be21a3380a0791b13',
-    contentType: 'application/octet-stream',
-    urls: hfUrls('onnx/decoder_model_merged_q4.onnx'),
+    key: 'sensevoice-small/tokens.txt',
+    size: 315894,
+    sha256: 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc',
+    contentType: 'text/plain; charset=utf-8',
+    urls: hfUrls(SENSEVOICE_REPO, 'tokens.txt'),
+  }),
+  Object.freeze({
+    key: 'sensevoice-small/am.mvn',
+    size: 11203,
+    sha256: '29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5',
+    contentType: 'text/plain; charset=utf-8',
+    urls: hfUrls(CMVN_REPO, 'am.mvn'),
   }),
 ]);
 

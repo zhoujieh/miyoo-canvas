@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
+  applyCmvn,
+  applyLfr,
+  cleanSenseVoiceText,
+  computeKaldiFbank80,
+  decodeSenseVoiceLogits,
+  extractSenseVoiceFeatures,
+  parseSenseVoiceCmvn,
+  parseSenseVoiceTokens,
+  resolveSenseVoiceLangId,
+  SENSEVOICE_FEAT_DIM,
+  SENSEVOICE_LANG_IDS,
+  SENSEVOICE_SAMPLE_RATE,
+  splitAudioForSenseVoice,
+} from '../../src/review/sensevoice-frontend.mjs';
+import {
   BROWSER_STT_IDLE_TTL_MS,
   BROWSER_STT_TRANSCRIBE_TIMEOUT_MS,
   computeBrowserSttPercent,
@@ -358,27 +373,103 @@ describe('voice-browser-stt Worker 生命周期、中止与状态 Store', () => 
 
     await store.clear();
     assert.equal(store.getSnapshot().state, 'not_installed');
-    assert.equal(formatBrowserSttSize(324729305), '310 MB');
-    assert.equal(formatBrowserSttSize(0), '310 MB');
+    assert.equal(formatBrowserSttSize(250880492), '239 MB');
+    assert.equal(formatBrowserSttSize(0), '240 MB');
     assert.deepEqual(states, ['downloading', 'downloading', 'ready', 'not_installed']);
     unsub();
 
     // 设置页四态文案与动作映射
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 324729305 }),
-      { detail: '约 310 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
+      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 250880492 }),
+      { detail: '约 239 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
     );
     assert.deepEqual(
       describeBrowserSttStatus({ state: 'downloading', totalBytes: 100, downloadedBytes: 42 }),
       { detail: '下载中 42%', actionLabel: '取消', actionKind: 'cancel' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'ready', totalBytes: 324729305, downloadedBytes: 324729305 }),
-      { detail: '已就绪 · 310 MB', actionLabel: '清理缓存', actionKind: 'clear' },
+      describeBrowserSttStatus({ state: 'ready', totalBytes: 250880492, downloadedBytes: 250880492 }),
+      { detail: '已就绪 · 239 MB', actionLabel: '清理缓存', actionKind: 'clear' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'error', totalBytes: 324729305, error: '网络连接超时' }),
+      describeBrowserSttStatus({ state: 'error', totalBytes: 250880492, error: '网络连接超时' }),
       { detail: '网络连接超时', actionLabel: '重试', actionKind: 'download' },
     );
+  });
+});
+
+describe('sensevoice-frontend 声学特征与 CTC 解码', () => {
+  test('[业务] parseSenseVoiceCmvn 与 parseSenseVoiceTokens：解析 560 维 CMVN 与词表并拦截非法输入', () => {
+    const shifts = Array.from({ length: SENSEVOICE_FEAT_DIM }, (_, i) => (-1 - i * 0.01).toFixed(4)).join(' ');
+    const scales = Array.from({ length: SENSEVOICE_FEAT_DIM }, () => '0.25').join(' ');
+    const mvnText = `<Nnet>\n<AddShift> 560 560\n<LearnRateCoef> 0 [ ${shifts} ]\n<Rescale> 560 560\n<LearnRateCoef> 0 [ ${scales} ]\n</Nnet>`;
+    const cmvn = parseSenseVoiceCmvn(mvnText);
+    assert.equal(cmvn.negMean.length, SENSEVOICE_FEAT_DIM);
+    assert.equal(cmvn.invStddev.length, SENSEVOICE_FEAT_DIM);
+    assert.ok(Math.abs(cmvn.negMean[0] - (-1)) < 1e-5);
+    assert.ok(Math.abs(cmvn.invStddev[10] - 0.25) < 1e-5);
+    assert.throws(() => parseSenseVoiceCmvn('invalid'), /AddShift/);
+    assert.throws(() => parseSenseVoiceCmvn('<LearnRateCoef> 0 [ 1 2 ]\n<LearnRateCoef> 0 [ 1 2 ]'), /维度不匹配/);
+
+    const tokens = parseSenseVoiceTokens('<unk> 0\n\u2581hello 3\n居中 100\n');
+    assert.equal(tokens[0], '<unk>');
+    assert.equal(tokens[3], '\u2581hello');
+    assert.equal(tokens[100], '居中');
+    assert.throws(() => parseSenseVoiceTokens(''), /为空/);
+  });
+
+  test('[业务] extractSenseVoiceFeatures 与 splitAudioForSenseVoice：生成 560 维特征并按静音谷底切分长音频', () => {
+    // 1 秒 440Hz 正弦波 -> 98 帧 Fbank -> floor((98-7)/6)+1 = 16 帧 LFR(560 维)
+    const pcm = new Float32Array(SENSEVOICE_SAMPLE_RATE);
+    for (let i = 0; i < pcm.length; i += 1) {
+      pcm[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / SENSEVOICE_SAMPLE_RATE);
+    }
+    const fbank = computeKaldiFbank80(pcm);
+    assert.equal(fbank.numFrames, 98);
+    assert.equal(fbank.data.length, 98 * 80);
+
+    const lfr = applyLfr(fbank.data, fbank.numFrames);
+    assert.equal(lfr.numFrames, 16);
+    assert.equal(lfr.data.length, 16 * SENSEVOICE_FEAT_DIM);
+
+    const cmvn = {
+      negMean: new Float32Array(SENSEVOICE_FEAT_DIM).fill(-10),
+      invStddev: new Float32Array(SENSEVOICE_FEAT_DIM).fill(0.2),
+    };
+    const before = lfr.data[0];
+    applyCmvn(lfr.data, lfr.numFrames, cmvn);
+    assert.ok(Math.abs(lfr.data[0] - (before - 10) * 0.2) < 1e-4);
+
+    const extracted = extractSenseVoiceFeatures(pcm, cmvn);
+    assert.equal(extracted.numFrames, 16);
+    assert.equal(extracted.features.length, 16 * SENSEVOICE_FEAT_DIM);
+    assert.equal(extracted.features.every(v => Number.isFinite(v)), true);
+
+    // 30 秒长音频在 23.5s 处构造静音谷底，验证切分落在静音窗口且总样本守恒
+    const longPcm = new Float32Array(30 * SENSEVOICE_SAMPLE_RATE).fill(0.4);
+    const silenceStart = Math.round(23.5 * SENSEVOICE_SAMPLE_RATE);
+    const silenceEnd = Math.round(24.0 * SENSEVOICE_SAMPLE_RATE);
+    longPcm.fill(0, silenceStart, silenceEnd);
+    const chunks = splitAudioForSenseVoice(longPcm, { maxChunkSec: 25, searchWindowSec: 3 });
+    assert.equal(chunks.length, 2);
+    assert.ok(chunks[0].length >= silenceStart && chunks[0].length <= silenceEnd);
+    assert.equal(chunks[0].length + chunks[1].length, longPcm.length);
+  });
+
+  test('[业务] decodeSenseVoiceLogits 与 cleanSenseVoiceText：跳过前 4 位查询、CTC 去重去 blank 并清理元标签与空格', () => {
+    const tokens = ['<unk>', '<|zh|>', '<|NEUTRAL|>', '<|Speech|>', '<|withitn|>', '把', '标题', '\u2581Button', '居中'];
+    const vocabSize = tokens.length;
+    // 序列：前 4 位元标签(被 skipPrefix=4 跳过) + 把, 把, blank, 标题, <|zh|>, \u2581Button, 居中
+    const seq = [1, 2, 3, 4, 5, 5, 0, 6, 1, 7, 8];
+    const logits = new Float32Array(seq.length * vocabSize).fill(-10);
+    for (let t = 0; t < seq.length; t += 1) {
+      logits[t * vocabSize + seq[t]] = 5;
+    }
+    const decoded = decodeSenseVoiceLogits(logits, seq.length, vocabSize, tokens);
+    assert.equal(decoded, '把标题 Button居中');
+    assert.equal(cleanSenseVoiceText('<|zh|><|NEUTRAL|><|withitn|>把 标题\u2581居中 展示。'), '把标题居中展示。');
+    assert.equal(resolveSenseVoiceLangId('auto'), SENSEVOICE_LANG_IDS.auto);
+    assert.equal(resolveSenseVoiceLangId('chinese'), SENSEVOICE_LANG_IDS.zh);
+    assert.equal(resolveSenseVoiceLangId('en'), SENSEVOICE_LANG_IDS.en);
   });
 });
