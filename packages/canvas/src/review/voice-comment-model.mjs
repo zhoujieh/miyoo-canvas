@@ -8,6 +8,8 @@ import {
 } from './voice-audio.mjs';
 
 export const VOICE_AUDIO_UNSUPPORTED_MESSAGE = '当前语音接口不支持直接传音频，请更换支持音频的模型接口或在 Safari 中使用';
+export const VOICE_MODEL_DOWNLOADING_MESSAGE = '正在下载离线语音模型…';
+export const VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE = '离线语音模型下载失败';
 
 export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
   phase: 'idle', // 'idle' | 'recording' | 'summarizing' | 'error'
@@ -27,6 +29,7 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
   companionTranscript: '',
   durationMs: 0,
   error: '',
+  waitingForModel: false,
   createdAt: '',
 });
 
@@ -329,7 +332,28 @@ export function reduceVoiceComment(state, action) {
         durationMs,
         elapsedMs: durationMs,
         error: '',
+        waitingForModel: false,
         createdAt: action.createdAt || new Date().toISOString(),
+      };
+    }
+
+    case 'WAITING_FOR_MODEL': {
+      if (state.phase !== 'summarizing') return state;
+      return {
+        ...state,
+        phase: 'error',
+        waitingForModel: true,
+        error: action.message || VOICE_MODEL_DOWNLOADING_MESSAGE,
+      };
+    }
+
+    case 'MODEL_WAIT_FAILED': {
+      if (state.phase !== 'error' || !state.waitingForModel) return state;
+      return {
+        ...state,
+        phase: 'error',
+        waitingForModel: false,
+        error: action.error || VOICE_MODEL_DOWNLOAD_FAILED_MESSAGE,
       };
     }
 
@@ -338,6 +362,7 @@ export function reduceVoiceComment(state, action) {
       return {
         ...state,
         phase: 'error',
+        waitingForModel: false,
         error: action.error || '语音提炼失败，请重试',
       };
     }
@@ -347,6 +372,7 @@ export function reduceVoiceComment(state, action) {
       return {
         ...state,
         phase: 'summarizing',
+        waitingForModel: false,
         error: '',
       };
     }
@@ -354,6 +380,21 @@ export function reduceVoiceComment(state, action) {
     default:
       return state;
   }
+}
+
+/**
+ * 根据离线语音模型状态变化，判断处于 waitingForModel 的语音评论应执行何种自动迁移：
+ * - 'ready' → 'resume'（自动续跑提炼）
+ * - 'error' / 'not_installed' → 'fail'（下载失败或被取消，回落常规 error 态）
+ * - 其他（如 'downloading'）→ 'wait'
+ */
+export function resolveWaitingForModelTransition(voiceState, browserSttState) {
+  if (!voiceState || !voiceState.waitingForModel || !voiceState.audioBlob) {
+    return 'none';
+  }
+  if (browserSttState === 'ready') return 'resume';
+  if (browserSttState === 'error' || browserSttState === 'not_installed') return 'fail';
+  return 'wait';
 }
 
 const AUDIO_FALLBACK_ERROR_CODES = new Set([
@@ -511,18 +552,22 @@ export async function executeVoiceSummarizeFlow({
       if (companionTranscript) {
         return await runTextSummarize(companionTranscript);
       }
+      if (triggered) {
+        return {
+          kind: 'waiting_model',
+          message: VOICE_MODEL_DOWNLOADING_MESSAGE,
+        };
+      }
       return {
         kind: 'error',
-        message: triggered
-          ? '当前接口不支持音频，正在后台准备离线高清模型，就绪后点击重试即可'
-          : '离线高清模型下载启动失败，请在全局设置中重试下载',
+        message: '离线高清模型下载启动失败，请在全局设置中重试下载',
       };
     }
     if (isLocal && browserSttState === 'downloading') {
       if (companionTranscript) {
         return await runTextSummarize(companionTranscript);
       }
-      return { kind: 'error', message: '离线高清模型正在下载中，就绪后点击重试即可' };
+      return { kind: 'waiting_model', message: VOICE_MODEL_DOWNLOADING_MESSAGE };
     }
     if (isLocal && browserSttState === 'error') {
       if (companionTranscript) {
