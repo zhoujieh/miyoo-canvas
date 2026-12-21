@@ -14,6 +14,11 @@ import {
   transcodeAudioBlobToWav,
 } from './voice-audio.mjs';
 import {
+  INITIAL_BROWSER_STT_STATUS,
+  browserSttClient,
+  browserSttStore,
+} from './voice-browser-stt.mjs';
+import {
   INITIAL_VOICE_COMMENT_STATE,
   executeVoiceSummarizeFlow,
   reduceVoiceComment,
@@ -37,12 +42,17 @@ const DEFAULT_PREFS = Object.freeze({
 const subscribePrefs = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPrefsSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : DEFAULT_PREFS);
 const getServerPrefsSnapshot = () => DEFAULT_PREFS;
+const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
+const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
+const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
 const IDLE_LEVELS = Object.freeze(new Array(VOICE_WAVE_BARS).fill(0.18));
 
 export function useVoiceComment({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceSummarizeProtocol = null,
+  voiceSttSource = 'none',
+  browserStt = null,
   currentSceneTabId = null,
   mode = 'preview',
   onCommitVoice,
@@ -51,6 +61,16 @@ export function useVoiceComment({
   showTransientStatus,
 }) {
   const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot, getServerPrefsSnapshot);
+  const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
+  useEffect(() => {
+    if (serverMode === 'public-review') {
+      browserSttStore.hydrate({ enabled: false });
+      return;
+    }
+    if (browserStt && typeof browserStt === 'object') {
+      browserSttStore.hydrate(browserStt);
+    }
+  }, [serverMode, browserStt]);
   const [state, dispatch] = useReducer(reduceVoiceComment, INITIAL_VOICE_COMMENT_STATE);
   const [levels, setLevels] = useState(IDLE_LEVELS);
   const stateRef = useRef(state);
@@ -62,6 +82,8 @@ export function useVoiceComment({
   const dictationWaveTimerRef = useRef(null);
   const stoppingRef = useRef(false);
   const summarizeAbortRef = useRef(null);
+  const audioUnsupportedChannelRef = useRef('');
+  const autoDownloadTriggeredRef = useRef(false);
   const onCommitRef = useRef(onCommitVoice);
   onCommitRef.current = onCommitVoice;
   const onFallbackRef = useRef(onFallbackToText);
@@ -71,13 +93,15 @@ export function useVoiceComment({
 
   const recordingSupported = useMemo(() => isVoiceRecordingSupported(), []);
   const browserDictationSupported = useMemo(() => isBrowserDictationSupported(), []);
+  const effectiveBrowserSttState = serverMode === 'public-review' ? 'not_installed' : browserSttStatus.state;
   const availability = useMemo(() => resolveVoiceAvailability({
     serverMode,
     voiceSummarizeEnabled,
     voiceApiConfig: prefs?.voiceApiConfig,
     recordingSupported,
     browserDictationSupported,
-  }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported, browserDictationSupported]);
+    browserSttState: effectiveBrowserSttState,
+  }), [serverMode, voiceSummarizeEnabled, prefs?.voiceApiConfig, recordingSupported, browserDictationSupported, effectiveBrowserSttState]);
 
   const commentDefaultInput = availability.visible && prefs?.commentDefaultInput === 'voice'
     ? 'voice'
@@ -112,16 +136,56 @@ export function useVoiceComment({
 
     try {
       const baseMime = normalizeBaseAudioMime(snapshot.audioMime) || 'audio/webm';
-      const outcome = await executeVoiceSummarizeFlow({
-        snapshot,
-        baseMime,
-        serverMode,
-        voiceApiConfig: prefs?.voiceApiConfig,
-        voiceSummarizeProtocol,
-        url: projectUrl('/api/voice/summarize'),
-        transcodeToWav: transcodeAudioBlobToWav,
-        signal: controller.signal,
-      });
+      let outcome;
+      if (!availability.configured && effectiveBrowserSttState === 'ready') {
+        const transcript = await browserSttClient.transcribe(snapshot.audioBlob, {
+          assetBaseUrl: projectUrl('/api/voice/stt-browser/asset/'),
+          signal: controller.signal,
+        });
+        const cleaned = String(transcript || '').trim();
+        outcome = cleaned
+          ? { kind: 'ok', summary: cleaned, transcript: cleaned }
+          : { kind: 'empty' };
+      } else {
+        const channelKey = JSON.stringify([
+          voiceSummarizeProtocol || '',
+          voiceSttSource || 'none',
+          prefs?.voiceApiConfig?.apiBaseUrl || '',
+          prefs?.voiceApiConfig?.model || '',
+        ]);
+        const hasServerStt = voiceSttSource && voiceSttSource !== 'none';
+        const preferBrowserStt = serverMode !== 'public-review'
+          && !hasServerStt
+          && effectiveBrowserSttState === 'ready'
+          && audioUnsupportedChannelRef.current === channelKey;
+        outcome = await executeVoiceSummarizeFlow({
+          snapshot,
+          baseMime,
+          serverMode,
+          voiceApiConfig: prefs?.voiceApiConfig,
+          voiceSummarizeProtocol,
+          url: projectUrl('/api/voice/summarize'),
+          transcodeToWav: transcodeAudioBlobToWav,
+          browserSttState: effectiveBrowserSttState,
+          preferBrowserStt,
+          transcribeInBrowser: (blob, opts) => browserSttClient.transcribe(blob, {
+            assetBaseUrl: projectUrl('/api/voice/stt-browser/asset/'),
+            signal: opts?.signal,
+          }),
+          onAudioUnsupportedDetected: () => {
+            audioUnsupportedChannelRef.current = channelKey;
+          },
+          onTriggerBrowserSttDownload: () => {
+            if (autoDownloadTriggeredRef.current) return;
+            autoDownloadTriggeredRef.current = true;
+            void browserSttStore.download().catch(() => {
+              autoDownloadTriggeredRef.current = false;
+            });
+          },
+          onStatus: msg => statusRef.current?.(msg),
+          signal: controller.signal,
+        });
+      }
       if (controller.signal.aborted) return;
 
       if (outcome.kind === 'empty') {
@@ -177,7 +241,7 @@ export function useVoiceComment({
         summarizeAbortRef.current = null;
       }
     }
-  }, [prefs?.voiceApiConfig, serverMode, voiceSummarizeProtocol]);
+  }, [availability.configured, effectiveBrowserSttState, prefs?.voiceApiConfig, serverMode, voiceSttSource, voiceSummarizeProtocol]);
 
   const stopAndSummarize = useCallback(async () => {
     if (stoppingRef.current || stateRef.current.phase !== 'recording') return;

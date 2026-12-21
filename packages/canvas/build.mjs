@@ -39,6 +39,16 @@ await build({
   outfile: 'dist/lucide-icons-chunk.js',
 });
 
+// 浏览器离线高清语音转写独立 Web Worker（零首屏主包体积影响）。
+await build({
+  absWorkingDir: rootDir,
+  entryPoints: ['src/review/voice-browser-stt-worker.mjs'],
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  outfile: 'dist/voice-stt-worker.js',
+});
+
 await copyFile(new URL('index.html', import.meta.url), new URL('dist/index.html', import.meta.url));
 for (const asset of ['favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
   await copyFile(new URL(`assets/${asset}`, import.meta.url), new URL(`dist/${asset}`, import.meta.url));

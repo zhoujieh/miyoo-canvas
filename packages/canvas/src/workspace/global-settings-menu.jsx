@@ -1,9 +1,14 @@
-import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
-import { Collapsible, Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, Text, TextInput, VStack } from '../ui/controls';
+import { Button, Collapsible, Divider, Drawer, FormField, FormLayout, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text, TextInput, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
+import {
+  INITIAL_BROWSER_STT_STATUS,
+  browserSttStore,
+  describeBrowserSttStatus,
+} from '../review/voice-browser-stt.mjs';
 import { describeVoiceRuntimeSource } from '../review/voice-comment-model.mjs';
 import { isBrowserDictationSupported } from '../review/voice-speech-recognition.mjs';
 import { preferencesStore } from './preferences.mjs';
@@ -17,17 +22,34 @@ const defaultPreferencesSnapshot = {
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
+const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
+const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
+const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
 
 export function useGlobalSettingsSections({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceSummarizeSource = 'none',
   voiceSttSource = 'none',
+  browserStt = null,
 } = {}) {
   const fontSizeControlId = useId();
   const commentInputControlId = useId();
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
+  const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
+  const [sttActionBusy, setSttActionBusy] = useState(false);
   const isPublicReview = serverMode === 'public-review';
+
+  useEffect(() => {
+    if (isPublicReview) {
+      browserSttStore.hydrate({ enabled: false });
+      return;
+    }
+    if (browserStt && typeof browserStt === 'object') {
+      browserSttStore.hydrate(browserStt);
+    }
+  }, [isPublicReview, browserStt]);
+
   const showCommentInputMode = !isPublicReview || Boolean(voiceSummarizeEnabled);
   const voiceApi = preferences.voiceApiConfig ?? defaultPreferencesSnapshot.voiceApiConfig;
   const browserDictationSupported = useMemo(() => isBrowserDictationSupported(), []);
@@ -36,7 +58,9 @@ export function useGlobalSettingsSections({
     voiceSummarizeSource,
     voiceSttSource,
     browserDictationSupported,
-  }), [voiceApi, voiceSummarizeSource, voiceSttSource, browserDictationSupported]);
+    browserSttState: isPublicReview ? 'not_installed' : browserSttStatus.state,
+  }), [voiceApi, voiceSummarizeSource, voiceSttSource, browserDictationSupported, isPublicReview, browserSttStatus.state]);
+  const browserSttUi = useMemo(() => describeBrowserSttStatus(browserSttStatus), [browserSttStatus]);
 
   return useMemo(() => {
     const list = [
@@ -113,6 +137,34 @@ export function useGlobalSettingsSections({
               autoComplete="off"
               onChange={value => preferencesStore?.setVoiceApiConfig({ model: value })}
             />
+            {browserSttStatus.enabled && <>
+              <Divider />
+              <HStack align="center" justify="space-between" gap={1} data-testid="global-settings-browser-stt">
+                <VStack gap={0}>
+                  <Text size="sm" weight="medium">离线高清语音模型</Text>
+                  <Text type="caption" color={browserSttStatus.state === 'error' ? 'danger' : 'secondary'} data-testid="global-settings-browser-stt-status">
+                    {browserSttUi.detail}
+                  </Text>
+                </VStack>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={sttActionBusy}
+                  data-testid="global-settings-browser-stt-action"
+                  onClick={() => {
+                    if (sttActionBusy) return;
+                    setSttActionBusy(true);
+                    const run = browserSttUi.actionKind === 'cancel'
+                      ? browserSttStore.cancel()
+                      : browserSttUi.actionKind === 'clear'
+                        ? browserSttStore.clear()
+                        : browserSttStore.download();
+                    void run.catch(() => {}).finally(() => setSttActionBusy(false));
+                  }}>
+                  {browserSttUi.actionLabel}
+                </Button>
+              </HStack>
+            </>}
           </VStack>
         </Collapsible>,
       });
@@ -130,6 +182,10 @@ export function useGlobalSettingsSections({
     voiceApi.apiBaseUrl,
     voiceApi.apiKey,
     voiceApi.model,
+    browserSttStatus.enabled,
+    browserSttStatus.state,
+    browserSttUi,
+    sttActionBusy,
   ]);
 }
 

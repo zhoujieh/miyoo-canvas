@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import {
+  BROWSER_STT_IDLE_TTL_MS,
+  computeBrowserSttPercent,
+  createBrowserSttClient,
+  createBrowserSttStore,
+  describeBrowserSttStatus,
+  formatBrowserSttSize,
+  normalizeBrowserSttStatus,
+} from '../../src/review/voice-browser-stt.mjs';
+import {
+  describeVoiceRuntimeSource,
+  executeVoiceSummarizeFlow,
+  resolveVoiceAvailability,
+} from '../../src/review/voice-comment-model.mjs';
+
+function makeJsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function makeFakeWorker() {
+  let terminated = false;
+  const posted = [];
+  const worker = {
+    onmessage: null,
+    onerror: null,
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    terminate() {
+      terminated = true;
+    },
+    emitResult(id, text, device = 'wasm') {
+      worker.onmessage?.({ data: { type: 'result', id, text, device } });
+    },
+    emitError(id, message) {
+      worker.onmessage?.({ data: { type: 'error', id, message } });
+    },
+    isTerminated: () => terminated,
+    posted,
+  };
+  return worker;
+}
+
+describe('voice-browser-stt 优先级与提炼回退链路', () => {
+  test('[业务] resolveVoiceAvailability：优先级 AI 提炼 > 浏览器离线高清模型 > 原生听写，公网禁用离线模型', () => {
+    // 1. 已配置 AI 时走 ai-summarize
+    const ai = resolveVoiceAvailability({
+      serverMode: 'local',
+      voiceSummarizeEnabled: true,
+      recordingSupported: true,
+      browserDictationSupported: true,
+      browserSttState: 'ready',
+    });
+    assert.equal(ai.mode, 'ai-summarize');
+
+    // 2. 无 AI 且离线模型就绪时走 browser-stt（高于原生听写）
+    const offline = resolveVoiceAvailability({
+      serverMode: 'local',
+      voiceSummarizeEnabled: false,
+      recordingSupported: true,
+      browserDictationSupported: true,
+      browserSttState: 'ready',
+    });
+    assert.equal(offline.mode, 'browser-stt');
+    assert.equal(offline.canRecord, true);
+
+    // 3. 离线模型未就绪时仍回落浏览器原生听写
+    const fallback = resolveVoiceAvailability({
+      serverMode: 'local',
+      voiceSummarizeEnabled: false,
+      recordingSupported: true,
+      browserDictationSupported: true,
+      browserSttState: 'not_installed',
+    });
+    assert.equal(fallback.mode, 'browser-dictation');
+
+    // 4. 公网评审模式不启用离线模型
+    const pub = resolveVoiceAvailability({
+      serverMode: 'public-review',
+      voiceSummarizeEnabled: false,
+      recordingSupported: true,
+      browserDictationSupported: true,
+      browserSttState: 'ready',
+    });
+    assert.equal(pub.visible, false);
+    assert.equal(pub.canRecord, false);
+
+    assert.match(
+      describeVoiceRuntimeSource({ browserSttState: 'ready', browserDictationSupported: true }),
+      /浏览器离线高清模型/,
+    );
+  });
+
+  test('[业务] executeVoiceSummarizeFlow：直连/服务端 STT 成功时不触发浏览器离线模型', async () => {
+    let browserSttCalled = 0;
+    const result = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'ready',
+      transcribeInBrowser: async () => {
+        browserSttCalled += 1;
+        return '不应调用';
+      },
+      fetchImpl: async () => makeJsonResponse(200, { status: 'ok', summary: '把按钮改大 4px', transcript: '把按钮改大 4px' }),
+    });
+    assert.equal(result.kind, 'ok');
+    assert.equal(result.summary, '把按钮改大 4px');
+    assert.equal(browserSttCalled, 0);
+  });
+
+  test('[业务] executeVoiceSummarizeFlow：音频接口不支持且模型就绪时自动走离线转写 + JSON 提炼', async () => {
+    const calls = [];
+    const detected = [];
+    const result = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'ready',
+      transcribeInBrowser: async () => '首页顶部搜索框间距缩小一点',
+      onAudioUnsupportedDetected: () => detected.push(true),
+      fetchImpl: async (_url, init) => {
+        calls.push(init.headers['Content-Type']);
+        if (init.headers['Content-Type'] === 'application/json') {
+          const body = JSON.parse(init.body);
+          assert.equal(body.transcript, '首页顶部搜索框间距缩小一点');
+          return makeJsonResponse(200, { status: 'ok', summary: '缩小首页顶部搜索框间距', transcript: body.transcript });
+        }
+        return makeJsonResponse(200, { status: 'empty', summary: '', transcript: '', audioUnsupported: true });
+      },
+    });
+    assert.equal(detected.length, 1);
+    assert.deepEqual(calls, ['audio/webm', 'application/json']);
+    assert.equal(result.kind, 'ok');
+    assert.equal(result.summary, '缩小首页顶部搜索框间距');
+  });
+
+  test('[业务] executeVoiceSummarizeFlow：首次未下载遇 audioUnsupported 时后台触发下载并优先伴随听写兜底', async () => {
+    let downloadTriggers = 0;
+    const notices = [];
+    const withCompanion = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '按钮文案改成立即购买' },
+      serverMode: 'local',
+      browserSttState: 'not_installed',
+      onTriggerBrowserSttDownload: () => { downloadTriggers += 1; },
+      onStatus: msg => notices.push(msg),
+      fetchImpl: async (_url, init) => {
+        if (init.headers['Content-Type'] === 'application/json') {
+          return makeJsonResponse(200, { status: 'ok', summary: '按钮文案改为「立即购买」', transcript: '按钮文案改成立即购买' });
+        }
+        return makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' });
+      },
+    });
+    assert.equal(downloadTriggers, 1);
+    assert.ok(notices.some(m => m.includes('后台准备离线高清模型')));
+    assert.equal(withCompanion.kind, 'ok');
+    assert.equal(withCompanion.summary, '按钮文案改为「立即购买」');
+
+    // 无伴随听写时返回明确重试提示
+    const noCompanion = await executeVoiceSummarizeFlow({
+      snapshot: { audioBlob: new Blob(['audio'], { type: 'audio/webm' }), companionTranscript: '' },
+      serverMode: 'local',
+      browserSttState: 'not_installed',
+      onTriggerBrowserSttDownload: () => { downloadTriggers += 1; },
+      fetchImpl: async () => makeJsonResponse(422, { code: 'VOICE_AUDIO_UNSUPPORTED', message: 'unsupported' }),
+    });
+    assert.equal(noCompanion.kind, 'error');
+    assert.match(noCompanion.message, /重试/);
+  });
+});
+
+describe('voice-browser-stt Worker 生命周期、中止与状态 Store', () => {
+  test('[业务] createBrowserSttClient：懒启动 Worker、3 分钟空闲自动回收并按需重建', async () => {
+    const workers = [];
+    const timers = new Map();
+    let timerSeq = 1;
+    const client = createBrowserSttClient({
+      workerFactory: () => {
+        const w = makeFakeWorker();
+        workers.push(w);
+        return w;
+      },
+      decodeAudio: async () => new Float32Array([0.1, -0.1]),
+      idleTimeoutMs: BROWSER_STT_IDLE_TTL_MS,
+      setTimeoutImpl: (fn, ms) => {
+        const id = timerSeq++;
+        timers.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeoutImpl: id => {
+        timers.delete(id);
+      },
+    });
+
+    assert.equal(client.isWorkerAlive(), false);
+    const p1 = client.transcribe(new Blob(['a']), { assetBaseUrl: '/demo/api/voice/stt-browser/asset/' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(workers.length, 1);
+    assert.equal(client.isWorkerAlive(), true);
+    workers[0].emitResult(workers[0].posted[0].id, '第一段转写');
+    assert.equal(await p1, '第一段转写');
+
+    // 确认已注册 3 分钟空闲回收计时器并触发回收
+    assert.equal(timers.size, 1);
+    const [{ fn, ms }] = [...timers.values()];
+    assert.equal(ms, 180_000);
+    fn();
+    assert.equal(workers[0].isTerminated(), true);
+    assert.equal(client.isWorkerAlive(), false);
+
+    // 再次调用自动重建 Worker
+    const p2 = client.transcribe(new Blob(['b']), { assetBaseUrl: '/demo/api/voice/stt-browser/asset/' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(workers.length, 2);
+    workers[1].emitResult(workers[1].posted[0].id, '第二段转写');
+    assert.equal(await p2, '第二段转写');
+    client.dispose();
+  });
+
+  test('[业务] createBrowserSttClient：AbortSignal 中止时立即 reject 并销毁 Worker', async () => {
+    const workers = [];
+    const client = createBrowserSttClient({
+      workerFactory: () => {
+        const w = makeFakeWorker();
+        workers.push(w);
+        return w;
+      },
+      decodeAudio: async () => new Float32Array([0.2]),
+    });
+    const controller = new AbortController();
+    const promise = client.transcribe(new Blob(['a']), {
+      assetBaseUrl: '/demo/api/voice/stt-browser/asset/',
+      signal: controller.signal,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(client.isWorkerAlive(), true);
+    controller.abort();
+    await assert.rejects(() => promise, { name: 'AbortError' });
+    assert.equal(workers[0].isTerminated(), true);
+    assert.equal(client.isWorkerAlive(), false);
+  });
+
+  test('[业务] createBrowserSttStore：下载轮询推进状态与清理缓存重置状态', async () => {
+    let tickFn = null;
+    let pollCalls = 0;
+    const store = createBrowserSttStore({
+      fetchStatus: async () => {
+        pollCalls += 1;
+        return pollCalls === 1
+          ? normalizeBrowserSttStatus({ enabled: true, state: 'downloading', totalBytes: 200, downloadedBytes: 100 })
+          : normalizeBrowserSttStatus({ enabled: true, state: 'ready', totalBytes: 200, downloadedBytes: 200 });
+      },
+      startDownload: async () => normalizeBrowserSttStatus({ enabled: true, state: 'downloading', totalBytes: 200, downloadedBytes: 20 }),
+      cancelDownload: async () => normalizeBrowserSttStatus({ enabled: true, state: 'not_installed', totalBytes: 200, downloadedBytes: 0 }),
+      clearCache: async () => normalizeBrowserSttStatus({ enabled: true, state: 'not_installed', totalBytes: 200, downloadedBytes: 0 }),
+      setIntervalImpl: fn => { tickFn = fn; return 1; },
+      clearIntervalImpl: () => { tickFn = null; },
+    });
+
+    const states = [];
+    const unsub = store.subscribe(() => states.push(store.getSnapshot().state));
+    await store.download();
+    assert.equal(store.getSnapshot().state, 'downloading');
+    assert.equal(computeBrowserSttPercent(store.getSnapshot()), 10);
+    assert.ok(tickFn);
+
+    tickFn();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(computeBrowserSttPercent(store.getSnapshot()), 50);
+
+    tickFn();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(store.getSnapshot().state, 'ready');
+    assert.equal(tickFn, null);
+
+    await store.clear();
+    assert.equal(store.getSnapshot().state, 'not_installed');
+    assert.equal(formatBrowserSttSize(274056637), '261 MB');
+    assert.deepEqual(states, ['downloading', 'downloading', 'ready', 'not_installed']);
+    unsub();
+
+    // 设置页四态文案与动作映射
+    assert.deepEqual(
+      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 274056637 }),
+      { detail: '约 261 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
+    );
+    assert.deepEqual(
+      describeBrowserSttStatus({ state: 'downloading', totalBytes: 100, downloadedBytes: 42 }),
+      { detail: '下载中 42%', actionLabel: '取消', actionKind: 'cancel' },
+    );
+    assert.deepEqual(
+      describeBrowserSttStatus({ state: 'ready', totalBytes: 274056637, downloadedBytes: 274056637 }),
+      { detail: '已就绪 · 261 MB', actionLabel: '清理缓存', actionKind: 'clear' },
+    );
+    assert.deepEqual(
+      describeBrowserSttStatus({ state: 'error', totalBytes: 274056637, error: '网络连接超时' }),
+      { detail: '网络连接超时', actionLabel: '重试', actionKind: 'download' },
+    );
+  });
+});

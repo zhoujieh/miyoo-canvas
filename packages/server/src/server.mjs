@@ -687,14 +687,8 @@ export async function start(options = {}) {
     if (subpath === '/api/annotations/media') {
       return await rt.media.handle(request, response, origin, { verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview });
     }
-    if (subpath === '/api/voice/summarize') {
-      return await voiceSummarizer.handle(request, response, {
-        origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview, selfPort: server.address()?.port ?? null,
-      });
-    }
-    if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
-      return await browserSttManager.handle(request, response, subpath, { origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview });
-    }
+    if (subpath === '/api/voice/summarize') return await voiceSummarizer.handle(request, response, { origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview, selfPort: server.address()?.port ?? null });
+    if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) return await browserSttManager.handle(request, response, subpath, { origin, verifyPageToken: rt.verifyPageToken, isPublicReview: network.isPublicReview });
     if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
       const { status, body, headers } = await handleAssetsRoute(request, subpath, {
         projectDir: meta.projectDir, descDir: rt.descDir, origin, load: rt.load, readJson: readJsonBody,
@@ -821,8 +815,7 @@ export async function start(options = {}) {
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
       const payload = buildCanvasApiResponse({
         data, routing, meta, oversizedServices: rt.events.oversizedServices(), maxMediaBytes: rt.media.maxVideoBytes,
-        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local', detectLocalCli: options.voiceSummarizerOptions?.detectLocalCli }),
-        browserStt: browserSttManager.getCanvasSummary({ isPublicReview: network.isPublicReview }),
+        voiceRuntime: getServerVoiceRuntimeInfo({ env: options.voiceSummarizerOptions?.env ?? process.env, miyooHomeDir: options.voiceSummarizerOptions?.miyooHomeDir ?? capturedMiyooHome, serverMode: network.isPublicReview ? 'public-review' : 'local', detectLocalCli: options.voiceSummarizerOptions?.detectLocalCli }), browserStt: browserSttManager.getCanvasSummary({ isPublicReview: network.isPublicReview }),
         layoutExternalChange: rt.events.layoutGuard.snapshot(), isPublicReview: network.isPublicReview, session: publicSession, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
       });
       return json(response, data.canvas ? 200 : 422, payload);
