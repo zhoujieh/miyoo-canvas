@@ -136,6 +136,13 @@
               "label": {
                 "type": "string"
               },
+              "match": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "explicit-app"
+                ]
+              },
               "defaults": {
                 "type": "object",
                 "properties": {

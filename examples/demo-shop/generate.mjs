@@ -147,6 +147,7 @@ await mkdir(directory, { recursive: true });
 for (const [name, document] of Object.entries({
   canvas: {
     schema, title: '演示商城', defaults: { device: 'iphone-14', theme: 'light' },
+    services: [{ id: 'demo-web', container: { kind: 'app', match: 'explicit-app' } }],
     groups, scenes, links, elements,
   },
   layout: { schema, nodes, view: { x: 0, y: 0, zoom: 0.25, focus: 'cart' } },

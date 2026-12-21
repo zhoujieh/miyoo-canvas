@@ -667,6 +667,7 @@ export async function start(options = {}) {
         boardCount: data.canvas?.scenes?.length ?? 0,
         services: data.routing?.summary?.services ?? [],
         diagnostics: data.diagnostics ?? [],
+        frameHandshake: frames.stats(),
       });
     }
     if (subpath === '/api/board-snapshot') {

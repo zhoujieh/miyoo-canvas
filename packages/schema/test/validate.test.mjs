@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { applyOverrides, effectiveEnum, validate, validateDocument } from '../src/index.mjs';
+import { applyOverrides, effectiveEnum, mergeProfileServicesWithCanvas, SCHEMA_VERSION, validate, validateDocument } from '../src/index.mjs';
 
 const header = { schema: 'miyoo/0' };
 const profile = { ...header, id: 'sample-shop' };
@@ -781,7 +781,7 @@ test('[隔离] 跨站外部 source.url 与 app-* 宿主上下文输出 Cookie �
   check(loopbackIssues, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/canvas.json/scenes/0/context/host');
 
   const proxiedIssues = await validate({
-    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173' }] },
+    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', container: { kind: 'app' } }] },
     canvas: urlScene({ service: 'sample-web', path: '/checkout' }, { context: { host: 'app-ios' } }),
   }, local);
   assert.deepEqual(proxiedIssues, []);
@@ -853,4 +853,131 @@ test('[鉴权] canvas.json identities[] 严检白名单（仅允许 id/name/desc
   });
   check(credFields, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/cookies');
   check(credFields, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/identities/0/headers');
+});
+
+test('[业务] validate：画板声明 App 上下文但服务缺 container → 输出 SERVICE_CONTAINER_MISSING 告警（#181）', async () => {
+  const baseProfile = {
+    schema: SCHEMA_VERSION,
+    id: 'sample-shop',
+    services: [{ id: 'web-app', origin: 'http://127.0.0.1:3000' }],
+  };
+  const missingCanvas = {
+    schema: SCHEMA_VERSION,
+    scenes: [
+      { id: 'ios-home', context: { host: 'app-ios' }, source: { kind: 'url', service: 'web-app', path: '/a' } },
+      { id: 'android-home', context: { host: 'app-android' }, source: { kind: 'url', service: 'web-app', path: '/b' } },
+      { id: 'ver-only', context: { clientType: 'ios', version: '7.1.0' }, source: { kind: 'url', service: 'web-app', path: '/c' } },
+      { id: 'plain-web', source: { kind: 'url', service: 'web-app', path: '/d' } },
+    ],
+  };
+  const missingIssues = await validate({ canvas: missingCanvas, profile: baseProfile }, local);
+  assert.deepEqual(errors(missingIssues), []);
+  check(missingIssues, 'SERVICE_CONTAINER_MISSING', 'warning', '/canvas.json/scenes/0/context');
+  check(missingIssues, 'SERVICE_CONTAINER_MISSING', 'warning', '/canvas.json/scenes/1/context');
+  check(missingIssues, 'SERVICE_CONTAINER_MISSING', 'warning', '/canvas.json/scenes/2/context');
+  assert.equal(missingIssues.filter(item => item.code === 'SERVICE_CONTAINER_MISSING').length, 3);
+  assert.match(missingIssues.find(item => item.path === '/canvas.json/scenes/0/context').message, /ios-home.*web-app|web-app.*ios-home/);
+
+  const withProjectContainer = {
+    ...missingCanvas,
+    services: [{
+      id: 'web-app',
+      container: { kind: 'app', match: 'explicit-app', defaults: { clientType: 'ios', version: '7.1.0' } },
+    }],
+  };
+  const resolvedIssues = await validate({ canvas: withProjectContainer, profile: baseProfile }, local);
+  assert.deepEqual(errors(resolvedIssues), []);
+  assert.equal(resolvedIssues.filter(item => item.code === 'SERVICE_CONTAINER_MISSING').length, 0);
+});
+
+test('[鉴权] validate：canvas.services 仅允许无凭证容器字段并拒绝 origin/敏感字段（#181）', async () => {
+  const withOrigin = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', origin: 'http://127.0.0.1:3000', container: { kind: 'app' } }],
+      scenes: [first],
+    },
+  });
+  check(withOrigin, 'STRUCTURE_INVALID', 'error', '/canvas.json/services/0');
+
+  const withHeaders = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', headers: { Authorization: 'Bearer abc123456' } } }],
+      scenes: [first],
+    },
+  });
+  check(withHeaders, 'STRUCTURE_INVALID', 'error', '/canvas.json/services/0/container');
+
+  const withTokenStorage = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', storage: { authToken: 'secret-value' } } }],
+      scenes: [first],
+    },
+  });
+  check(withTokenStorage, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/services/0/container/storage/authToken');
+
+  // 原型污染键与 URL 敏感查询参数硬拦截（P1-3）。
+  const withProtoGlobal = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', bridge: { global: '__proto__' } } }],
+      scenes: [first],
+    },
+  });
+  assert.ok(errors(withProtoGlobal).length > 0);
+
+  const withProtoKey = await validate({
+    canvas: JSON.parse(JSON.stringify({
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', query: JSON.parse('{"__proto__":"1"}') } }],
+      scenes: [first],
+    })),
+  });
+  assert.ok(errors(withProtoKey).length > 0);
+
+  const withUrlToken = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{
+        id: 'web-app',
+        container: {
+          kind: 'app',
+          bridge: { global: 'MyBridge', legacy: { calls: { open: { action: 'openPage', url: '/detail?access_token=abc123' } } } },
+        },
+      }],
+      scenes: [first],
+    },
+  });
+  check(withUrlToken, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/services/0/container/bridge/legacy/calls/open/url');
+
+  // overrides 覆盖为 app-* 上下文且服务缺 container 时同样触发 SERVICE_CONTAINER_MISSING（P2-2）。
+  const overrideMissing = await validate({
+    profile: { schema: SCHEMA_VERSION, id: 'sample-shop', services: [{ id: 'web-app', origin: 'http://127.0.0.1:3000' }] },
+    canvas: { schema: SCHEMA_VERSION, scenes: [{ id: 'plain-one', source: { kind: 'url', service: 'web-app', path: '/p' } }] },
+    overrides: { schema: SCHEMA_VERSION, scenes: { 'plain-one': { context: { host: 'app-ios' } } } },
+  }, local);
+  check(overrideMissing, 'SERVICE_CONTAINER_MISSING', 'warning', '/overrides.json/scenes/plain-one/context');
+
+  const merged = mergeProfileServicesWithCanvas(
+    {
+      schema: SCHEMA_VERSION,
+      id: 'sample-shop',
+      services: [
+        { id: 'web-a', origin: 'http://127.0.0.1:3001' },
+        { id: 'web-b', origin: 'http://127.0.0.1:3002', container: { kind: 'app', label: 'local-override' } },
+      ],
+    },
+    {
+      schema: SCHEMA_VERSION,
+      services: [
+        { id: 'web-a', container: { kind: 'app', label: 'project-default', match: 'explicit-app' } },
+        { id: 'web-b', container: { kind: 'app', label: 'project-base' } },
+      ],
+    },
+  );
+  assert.equal(merged.services[0].container.label, 'project-default');
+  assert.equal(merged.services[0].container.match, 'explicit-app');
+  assert.equal(merged.services[1].container.label, 'local-override');
 });

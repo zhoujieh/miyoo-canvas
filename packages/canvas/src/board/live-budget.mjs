@@ -4,6 +4,7 @@ import {
   effectiveBoardIdentityId,
   effectiveBoardMockId,
 } from '@miyoo/schema/board-subdomain';
+import { containerMatchesContext } from '@miyoo/schema/container';
 
 export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board.source;
@@ -48,7 +49,7 @@ export function liveSource(board, services, previews = [], scenarios = null) {
     bridgeOrigin: service.proxy && board.embed?.bridge !== false ? origin : null,
     ...(service.proxy && board.embed?.bridge === false && { disabledBridgeOrigin: origin }),
     themeVia: service.themeVia,
-    ...(service.container && { container: service.container }),
+    ...(service.container && containerMatchesContext(service.container, board.context) && { container: service.container }),
     ...(configHash && { configHash }),
     ...(previewId && { previewId }),
     ...(identityId && { identityId }),

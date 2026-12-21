@@ -4,6 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
+import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
@@ -38,6 +39,7 @@ const repoCredentialValuePatterns = [
   /https?:\/\/[^/\s@]+:[^/\s@]+@/i,
 ];
 const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
+const sensitiveQueryParamPattern = /[?&#]([A-Za-z0-9_.-]{1,64})=(?!\[REDACTED\](?:$|[&#\s,"']))/g;
 const identityIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const httpHeaderNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const forbiddenIdentityHeaders = new Set([
@@ -80,6 +82,10 @@ export function hasRepoCredentialValue(value) {
   let match;
   while ((match = basicAuthTokenPattern.exec(value)) !== null) {
     if (isBasicAuthBase64(match[1])) return true;
+  }
+  sensitiveQueryParamPattern.lastIndex = 0;
+  while ((match = sensitiveQueryParamPattern.exec(value)) !== null) {
+    if (isRepoCredentialKey(match[1])) return true;
   }
   return false;
 }
@@ -565,15 +571,33 @@ export async function validate(project, {
     }
   }
 
+  const canvasServiceContainers = new Map();
+  const effectiveServiceContainer = serviceId => {
+    const localService = services.get(serviceId);
+    return (localService && Object.hasOwn(localService, 'container') && localService.container !== undefined)
+      ? localService.container : (canvasServiceContainers.get(serviceId) ?? null);
+  };
   function checkAppHostBridge(scene, at) {
     const host = scene.context?.host;
     if (typeof host === 'string' && host.startsWith('app-') && scene.source?.kind === 'url' && isDirectOrUnbridgedUrl(scene)) {
       warning(at + '/context/host', 'APP_HOST_WITHOUT_BRIDGE', 'App 宿主上下文（app-*）需要画布代理注入桥，直连或无桥模式无法向页面注入原生容器与安全区能力');
     }
   }
+  function checkAppContainerConfigured(scene, at) {
+    if (scene.source?.kind !== 'url' || !scene.source.service || !boardDeclaresAppContext(scene.context)) return;
+    if (!profile || !services.has(scene.source.service) || effectiveServiceContainer(scene.source.service)) return;
+    warning(at + '/context', 'SERVICE_CONTAINER_MISSING',
+      `画板「${scene.id}」声明了 App 上下文，但服务「${scene.source.service}」缺少容器适配器（container）配置，请在 canvas.json 的 services 或本机 profile.json 中配置 container`);
+  }
 
   if (canvas) {
     checkRepoCredentials(canvas, '/canvas.json', error);
+    for (const [index, service] of (canvas.services ?? []).entries()) {
+      const at = '/canvas.json/services/' + index;
+      if (canvasServiceContainers.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      else canvasServiceContainers.set(service.id, service.container);
+      for (const hit of findContainerPrototypePollution(service.container, at + '/container')) error(hit.path, hit.code, hit.message);
+    }
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
@@ -642,6 +666,7 @@ export async function validate(project, {
       checkSource(scene.source, at + '/source');
       checkSceneScenarioData(scene, at);
       checkAppHostBridge(scene, at);
+      checkAppContainerConfigured(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
       (scene.code ?? []).forEach((location, number) => {
         asset(location.path, at + '/code/' + number + '/path', codeBase, false, Boolean(profile));
@@ -737,6 +762,7 @@ export async function validate(project, {
       const merged = { ...scene, ...(overlay.source && { source: overlay.source }), context: mergedContext };
       if (overlay.source) checkSceneScenarioData(merged, at);
       checkAppHostBridge(merged, at);
+      checkAppContainerConfigured(merged, at);
     }
   }
 

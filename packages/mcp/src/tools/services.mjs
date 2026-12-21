@@ -32,6 +32,7 @@ const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CONTAINER_ALLOWED_KEYS = new Set([
   'kind',
   'label',
+  'match',
   'defaults',
   'query',
   'storage',
@@ -192,6 +193,9 @@ function validateContainerStructure(container) {
     throw new Error('container 必须是对象或 null');
   }
   checkAllowedKeys(container, CONTAINER_ALLOWED_KEYS, 'container');
+  if (container.match !== undefined && container.match !== 'all' && container.match !== 'explicit-app') {
+    throw new Error('container.match 仅支持 all 或 explicit-app');
+  }
   if (container.defaults !== undefined) {
     if (!object(container.defaults)) throw new Error('container.defaults 必须是对象');
     checkAllowedKeys(container.defaults, CONTAINER_DEFAULTS_KEYS, 'container.defaults');

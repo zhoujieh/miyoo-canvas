@@ -5,6 +5,15 @@
     "device": "iphone-14",
     "theme": "light"
   },
+  "services": [
+    {
+      "id": "demo-web",
+      "container": {
+        "kind": "app",
+        "match": "explicit-app"
+      }
+    }
+  ],
   "groups": [
     {
       "id": "g-main-flow",
