@@ -918,6 +918,48 @@ test('[鉴权] validate：canvas.services 仅允许无凭证容器字段并拒�
   });
   check(withTokenStorage, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/services/0/container/storage/authToken');
 
+  // 原型污染键与 URL 敏感查询参数硬拦截（P1-3）。
+  const withProtoGlobal = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', bridge: { global: '__proto__' } } }],
+      scenes: [first],
+    },
+  });
+  assert.ok(errors(withProtoGlobal).length > 0);
+
+  const withProtoKey = await validate({
+    canvas: JSON.parse(JSON.stringify({
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-app', container: { kind: 'app', query: JSON.parse('{"__proto__":"1"}') } }],
+      scenes: [first],
+    })),
+  });
+  assert.ok(errors(withProtoKey).length > 0);
+
+  const withUrlToken = await validate({
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{
+        id: 'web-app',
+        container: {
+          kind: 'app',
+          bridge: { global: 'MyBridge', legacy: { calls: { open: { action: 'openPage', url: '/detail?access_token=abc123' } } } },
+        },
+      }],
+      scenes: [first],
+    },
+  });
+  check(withUrlToken, 'CREDENTIAL_IN_REPO', 'error', '/canvas.json/services/0/container/bridge/legacy/calls/open/url');
+
+  // overrides 覆盖为 app-* 上下文且服务缺 container 时同样触发 SERVICE_CONTAINER_MISSING（P2-2）。
+  const overrideMissing = await validate({
+    profile: { schema: SCHEMA_VERSION, id: 'sample-shop', services: [{ id: 'web-app', origin: 'http://127.0.0.1:3000' }] },
+    canvas: { schema: SCHEMA_VERSION, scenes: [{ id: 'plain-one', source: { kind: 'url', service: 'web-app', path: '/p' } }] },
+    overrides: { schema: SCHEMA_VERSION, scenes: { 'plain-one': { context: { host: 'app-ios' } } } },
+  }, local);
+  check(overrideMissing, 'SERVICE_CONTAINER_MISSING', 'warning', '/overrides.json/scenes/plain-one/context');
+
   const merged = mergeProfileServicesWithCanvas(
     {
       schema: SCHEMA_VERSION,

@@ -134,3 +134,26 @@ test('[业务] snapshotKey 纳入安全区与隐藏刘海，状态栏色调在�
   assert.deepEqual(resolveLockedStatusAppearance('snapshot', 'layer-0', null, cache), darkHeader);
   assert.deepEqual(resolveLockedStatusAppearance('live', 'layer-1', lightHeader, cache), lightHeader);
 });
+
+test('[业务] liveSource：explicit-app 不为非 App/无桥网页画板挂载 container，快照匹配不空白（#181/#182）', async () => {
+  const { matchesSnapshot } = await import('../../src/board/route-recovery.mjs');
+  const services = new Map([[
+    'mix',
+    {
+      id: 'mix', proxy: true, proxyOrigin: 'http://mix.demo.localhost:47631',
+      container: { kind: 'app', match: 'explicit-app' },
+    },
+  ]]);
+  const webSource = liveSource(
+    { id: 'web-plain', source: { kind: 'url', service: 'mix', path: '/web' }, embed: { bridge: false } },
+    services,
+  );
+  assert.equal(webSource.container, undefined);
+  assert.equal(matchesSnapshot(webSource, webSource.url, null), true);
+
+  const appSource = liveSource(
+    { id: 'app-ios', context: { host: 'app-ios' }, source: { kind: 'url', service: 'mix', path: '/app' } },
+    services,
+  );
+  assert.equal(appSource.container?.kind, 'app');
+});

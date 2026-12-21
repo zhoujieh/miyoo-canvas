@@ -664,12 +664,30 @@
         },
         "query": {
           "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
+          },
           "additionalProperties": {
             "type": "string"
           }
         },
         "storage": {
           "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
+          },
           "additionalProperties": {
             "type": "string"
           }
@@ -680,13 +698,29 @@
           "properties": {
             "global": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "not": {
+                "enum": [
+                  "__proto__",
+                  "constructor",
+                  "prototype"
+                ]
+              }
             },
             "readyEvent": {
               "type": "string"
             },
             "handlers": {
               "type": "object",
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              },
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
@@ -696,6 +730,15 @@
                   },
                   "methods": {
                     "type": "object",
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "__proto__",
+                          "constructor",
+                          "prototype"
+                        ]
+                      }
+                    },
                     "additionalProperties": {
                       "type": "object",
                       "additionalProperties": false,
@@ -744,16 +787,46 @@
               "additionalProperties": false,
               "properties": {
                 "webkitHandler": {
-                  "type": "string"
+                  "type": "string",
+                  "not": {
+                    "enum": [
+                      "__proto__",
+                      "constructor",
+                      "prototype"
+                    ]
+                  }
                 },
                 "nativeObject": {
-                  "type": "string"
+                  "type": "string",
+                  "not": {
+                    "enum": [
+                      "__proto__",
+                      "constructor",
+                      "prototype"
+                    ]
+                  }
                 },
                 "nativeMethod": {
-                  "type": "string"
+                  "type": "string",
+                  "not": {
+                    "enum": [
+                      "__proto__",
+                      "constructor",
+                      "prototype"
+                    ]
+                  }
                 },
                 "calls": {
                   "type": "object",
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "__proto__",
+                        "constructor",
+                        "prototype"
+                      ]
+                    }
+                  },
                   "additionalProperties": {
                     "type": "object",
                     "additionalProperties": false,

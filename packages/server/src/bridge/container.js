@@ -1,4 +1,5 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { isForbiddenPrototypeKey } from '@miyoo/schema/container';
 import { createSafeAreaWaiter } from './safe-area-wait.js';
 
 export function normalizeSafeArea(area) {
@@ -337,25 +338,29 @@ export function installContainerModule(ctx) {
       // 旧通道：iOS 是 window.webkit.messageHandlers.<名>.postMessage({ type, shareData })，安卓是 window.<对象>.<方法>(type, data)。
       const dispatch = (type, data) => {
         const key = String(type);
-        const spec = legacy.calls?.[key];
+        const spec = legacy.calls && Object.hasOwn(legacy.calls, key) ? legacy.calls[key] : null;
         if (spec) { runNativeAction(spec, data); traceNative('legacy', key + (spec.label ? ' ' + spec.label : ''), true); }
         else traceNative('legacy', key, false);
       };
       try {
-        if (containerVars.clientType === 'ios' && legacy.webkitHandler) {
+        if (containerVars.clientType === 'ios' && legacy.webkitHandler && !isForbiddenPrototypeKey(legacy.webkitHandler)) {
           const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData) } };
           Object.defineProperty(window, 'webkit', { configurable: true, value: { ...(window.webkit ?? {}), messageHandlers: handlers } });
-        } else if (containerVars.clientType === 'android' && legacy.nativeObject && legacy.nativeMethod) {
+        } else if (
+          containerVars.clientType === 'android' &&
+          legacy.nativeObject && legacy.nativeMethod &&
+          !isForbiddenPrototypeKey(legacy.nativeObject) && !isForbiddenPrototypeKey(legacy.nativeMethod)
+        ) {
           window[legacy.nativeObject] = { ...(window[legacy.nativeObject] ?? {}), [legacy.nativeMethod]: (type, data) => dispatch(type, data) };
         }
       } catch { /* 运行环境不允许时跳过。 */ }
     }
-    if (typeof config.global !== 'string' || !config.global || window[config.global]) return;
+    if (typeof config.global !== 'string' || !config.global || isForbiddenPrototypeKey(config.global) || window[config.global]) return;
     const stub = {
       callHandler(name, data, callback) {
-        const handler = config.handlers?.[name];
+        const handler = config.handlers && Object.hasOwn(config.handlers, name) ? config.handlers[name] : null;
         const method = pickPath(data, handler?.methodPath);
-        const spec = handler?.methods?.[method];
+        const spec = handler?.methods && Object.hasOwn(handler.methods, method) ? handler.methods[method] : null;
         let result = null;
         if (spec) {
           if (spec.action) runNativeAction(spec, data);

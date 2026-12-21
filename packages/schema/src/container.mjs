@@ -1,4 +1,48 @@
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
+export const FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
+
+export function isForbiddenPrototypeKey(key) {
+  return typeof key === 'string' && FORBIDDEN_PROTOTYPE_KEYS.has(key);
+}
+
+/**
+ * 检查容器配置对象中是否包含原型污染键（__proto__ / constructor / prototype）
+ * 或将原型键作为桥全局名 / 原生对象名 / 方法名 / webkitHandler 名写入。
+ */
+export function findContainerPrototypePollution(container, at = '') {
+  const hits = [];
+  const walk = (node, pointer) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${pointer}/${index}`));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    for (const key of Object.keys(node)) {
+      const childAt = `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
+      if (isForbiddenPrototypeKey(key)) {
+        hits.push({ path: childAt, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器配置禁止使用原型链保留键：${key}` });
+        continue;
+      }
+      walk(node[key], childAt);
+    }
+  };
+  walk(container, at);
+  const bridge = container?.bridge;
+  if (bridge && typeof bridge === 'object' && !Array.isArray(bridge)) {
+    const namedProps = [
+      ['global', `${at}/bridge/global`, bridge.global],
+      ['webkitHandler', `${at}/bridge/legacy/webkitHandler`, bridge.legacy?.webkitHandler],
+      ['nativeObject', `${at}/bridge/legacy/nativeObject`, bridge.legacy?.nativeObject],
+      ['nativeMethod', `${at}/bridge/legacy/nativeMethod`, bridge.legacy?.nativeMethod],
+    ];
+    for (const [label, pointer, val] of namedProps) {
+      if (isForbiddenPrototypeKey(val)) {
+        hits.push({ path: pointer, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${label} 禁止使用原型链保留名：${val}` });
+      }
+    }
+  }
+  return hits;
+}
 
 export function isAppHost(host) {
   return host === 'app-ios' || host === 'app-android';

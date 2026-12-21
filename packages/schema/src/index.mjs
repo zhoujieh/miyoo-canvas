@@ -40,9 +40,12 @@ export {
 } from './bridge-messages.mjs';
 export {
   CONTAINER_MATCH_VALUES,
+  FORBIDDEN_PROTOTYPE_KEYS,
   boardDeclaresAppContext,
   containerMatchesContext,
+  findContainerPrototypePollution,
   isAppContainerActive,
   isAppHost,
+  isForbiddenPrototypeKey,
   mergeProfileServicesWithCanvas,
 } from './container.mjs';

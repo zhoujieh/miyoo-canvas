@@ -1,4 +1,10 @@
+import { isAppContainerActive } from '@miyoo/schema/container';
+
 export const DEGRADED_RETRY_DELAY_MS = 180;
+
+export function shouldExpectAppContainer(board, source) {
+  return Boolean(isAppContainerActive(source?.container, board?.context) && !board?.device?.isPc);
+}
 
 /**
  * 容器握手退化帧状态机（覆盖一级画板与二级压栈 LiveLayer）：
@@ -16,21 +22,24 @@ export function createContainerHandshakeGuard({ expectAppContainer = false, maxR
   let retryTimer = null;
 
   return {
-    onHello(boundValue) {
+    onHello(boundValue, { sandboxed = false } = {}) {
+      if (retrying) {
+        return { degraded: true, shouldRetry: false, ignored: true, retriesUsed, retryExhausted: false };
+      }
       containerBound = typeof boundValue === 'boolean' ? boundValue : null;
-      if (expected && containerBound === false) {
+      if (expected && !sandboxed && containerBound === false) {
         degraded = true;
         if (retriesUsed < limit) {
           retriesUsed += 1;
           retrying = true;
-          return { degraded: true, shouldRetry: true, retriesUsed, retryExhausted: false };
+          return { degraded: true, shouldRetry: true, ignored: false, retriesUsed, retryExhausted: false };
         }
         retrying = false;
-        return { degraded: true, shouldRetry: false, retriesUsed, retryExhausted: true };
+        return { degraded: true, shouldRetry: false, ignored: false, retriesUsed, retryExhausted: true };
       }
       degraded = false;
       retrying = false;
-      return { degraded: false, shouldRetry: false, retriesUsed, retryExhausted: false };
+      return { degraded: false, shouldRetry: false, ignored: false, retriesUsed, retryExhausted: false };
     },
     scheduleRetry(onRetry, delayMs = DEGRADED_RETRY_DELAY_MS) {
       clearTimeout(retryTimer);
@@ -43,6 +52,7 @@ export function createContainerHandshakeGuard({ expectAppContainer = false, maxR
     cancelRetry() {
       clearTimeout(retryTimer);
       retryTimer = null;
+      retrying = false;
     },
     markReloadStarted() {
       retrying = false;

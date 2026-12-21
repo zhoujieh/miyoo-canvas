@@ -4,7 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
-import { boardDeclaresAppContext } from './container.mjs';
+import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
@@ -39,6 +39,7 @@ const repoCredentialValuePatterns = [
   /https?:\/\/[^/\s@]+:[^/\s@]+@/i,
 ];
 const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
+const sensitiveQueryParamPattern = /[?&#]([A-Za-z0-9_.-]{1,64})=(?!\[REDACTED\](?:$|[&#\s,"']))/g;
 const identityIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const httpHeaderNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const forbiddenIdentityHeaders = new Set([
@@ -81,6 +82,10 @@ export function hasRepoCredentialValue(value) {
   let match;
   while ((match = basicAuthTokenPattern.exec(value)) !== null) {
     if (isBasicAuthBase64(match[1])) return true;
+  }
+  sensitiveQueryParamPattern.lastIndex = 0;
+  while ((match = sensitiveQueryParamPattern.exec(value)) !== null) {
+    if (isRepoCredentialKey(match[1])) return true;
   }
   return false;
 }
@@ -588,8 +593,10 @@ export async function validate(project, {
   if (canvas) {
     checkRepoCredentials(canvas, '/canvas.json', error);
     for (const [index, service] of (canvas.services ?? []).entries()) {
-      if (canvasServiceContainers.has(service.id)) error('/canvas.json/services/' + index + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      const at = '/canvas.json/services/' + index;
+      if (canvasServiceContainers.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
       else canvasServiceContainers.set(service.id, service.container);
+      for (const hit of findContainerPrototypePollution(service.container, at + '/container')) error(hit.path, hit.code, hit.message);
     }
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
@@ -755,6 +762,7 @@ export async function validate(project, {
       const merged = { ...scene, ...(overlay.source && { source: overlay.source }), context: mergedContext };
       if (overlay.source) checkSceneScenarioData(merged, at);
       checkAppHostBridge(merged, at);
+      checkAppContainerConfigured(merged, at);
     }
   }
 

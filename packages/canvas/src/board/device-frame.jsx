@@ -116,10 +116,12 @@ function LoadStatus({ status, retry, board, source, loadError, bridges, isPublic
   </section>;
 }
 
-function useLiveLoadStatus(active, attempt) {
+function useLiveLoadStatus(active, attempt, onDeadline = null) {
   const [status, setStatus] = useState('loading');
   const [loadError, setLoadError] = useState(null);
   const timers = useRef(null);
+  const deadlineRef = useRef(onDeadline);
+  deadlineRef.current = onDeadline;
   const stopTimers = useCallback(() => {
     timers.current?.forEach(clearTimeout);
     timers.current = null;
@@ -132,7 +134,7 @@ function useLiveLoadStatus(active, attempt) {
     if (next === 'loading') {
       timers.current = [
         setTimeout(() => setStatus('slow'), boardSlowAfter),
-        setTimeout(() => setStatus('failed'), boardLoadDeadline),
+        setTimeout(() => { setStatus('failed'); deadlineRef.current?.(); }, boardLoadDeadline),
       ];
     }
   }, [stopTimers]);
@@ -180,7 +182,11 @@ function LiveLayer({
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [status, liveStatus, loadError] = useLiveLoadStatus(true, liveAttempt);
+  const handleLayerDeadline = useCallback(() => {
+    bridges?.getLayer?.(board.id, layer.id)?.markFailed?.();
+    if (isTop) bridges?.get?.(board.id)?.markFailed?.();
+  }, [bridges, board.id, layer.id, isTop]);
+  const [status, liveStatus, loadError] = useLiveLoadStatus(true, liveAttempt, handleLayerDeadline);
   const layerBoard = useMemo(
     () => (showTab ? { ...board, device: { ...board.device, bottom: 0 } } : board),
     [board, showTab],
@@ -321,7 +327,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
   const canCaptureLive = display === 'live' || flushing;
-  const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt);
+  const handleBoardDeadline = useCallback(() => {
+    bridges?.get?.(board.id)?.markFailed?.();
+  }, [bridges, board.id]);
+  const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt, handleBoardDeadline);
   const hideDeviceNotch = useSyncExternalStore(
     preferencesStore?.subscribe ?? noopSubscribe,
     () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true,

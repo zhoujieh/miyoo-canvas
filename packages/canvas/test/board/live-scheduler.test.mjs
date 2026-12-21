@@ -127,7 +127,7 @@ test('[业务] live-scheduler：同源未绑定加载并发限流 ≤ 4，绑定
   assert.equal(first.displays.get('other'), 'live', '不同源画板不受同源限流影响');
   assert.equal(first.throttled, true);
 
-  // 首批 2 块画板完成绑定后，槽位立即释放，剩余 2 块排队画板进入 live。
+  // 首批 2 块画板完成绑定或超时终止后，槽位立即释放，剩余 2 块排队画板进入 live，不会永久饿死。
   settled.add(sameLive[0].id);
   settled.add(sameLive[1].id);
   const second = schedule({
