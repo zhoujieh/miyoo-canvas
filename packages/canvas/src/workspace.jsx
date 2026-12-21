@@ -399,7 +399,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }
 
   const { refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
-  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, onStatus: showTransientStatus });
+  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, reviewerEntryOpen, onStatus: showTransientStatus });
 
   function clearAnnotationHighlights(annotationId) {
     if (!annotationId) return;

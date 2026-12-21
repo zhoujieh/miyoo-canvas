@@ -7,8 +7,31 @@ import {
 } from '@miyoo/schema/service-login';
 
 const GUIDE_STORAGE_PREFIX = 'miyoo-login-guide:';
+const AUTH_STATE_PATH = '/__miyoo/auth-state';
 const BOARD_NONCE_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const NESTED_NONCE_RE = /^[a-f0-9]{36}$/;
+
+/**
+ * 通过代理子域 CORS 端点轻量探测登录 Cookie 布尔状态（用于大画布概览态无就绪 iframe 时兜底）。
+ */
+export async function fetchServiceAuthState(service, fetchImpl = globalThis.fetch) {
+  if (!service?.hasLoggedInCookieCheck || !service?.proxyOrigin || typeof fetchImpl !== 'function') {
+    return { hasLoginCookie: null };
+  }
+  const url = `${String(service.proxyOrigin).replace(/\/+$/, '')}${AUTH_STATE_PATH}`;
+  try {
+    const response = await fetchImpl(url, { credentials: 'include' });
+    if (!response?.ok) return { hasLoginCookie: null };
+    const payload = await response.json();
+    const hasLoginCookie = payload?.hasLoginCookie === true || payload?.hasLoginCookie === false
+      ? payload.hasLoginCookie
+      : null;
+    return { hasLoginCookie };
+  } catch {
+    // 跨域/网络异常或服务未就绪时静默降级为未知态，不影响画布浏览。
+    return { hasLoginCookie: null };
+  }
+}
 
 /**
  * 校验并提取登录弹窗 iframe 发出的 frame-context 放行握手请求（board-request / nested-release）。

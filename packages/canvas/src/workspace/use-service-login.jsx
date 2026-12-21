@@ -4,6 +4,7 @@ import { ToolButton } from '../ui';
 import { DropdownMenu, Tooltip } from '../ui/controls';
 import {
   collectServiceBoardIds,
+  fetchServiceAuthState,
   getLoginableServices,
   hasSeenLoginGuide,
   isVisitorLoginBoard,
@@ -28,8 +29,8 @@ function mergeRefs(...refs) {
 /**
  * 服务级快捷登录编排 hook：
  * - 筛选可自登服务（含 loginPath、开启代理且非 scenario-only）；
- * - 监听已挂载画板桥的 401 信号并按需探测 hasLoginCookie（零 CORS connect-src 放宽）；
- * - 管理首次聚光灯引导去重（sessionStorage: scope + serviceId）；
+ * - 挂载后及无就绪板回退时直接 CORS 探测 /__miyoo/auth-state，并监听已挂载画板桥的 401 信号；
+ * - 管理首次聚光灯引导去重（sessionStorage: scope + serviceId），并在欢迎弹窗开启期间暂不打扰；
  * - 登录完成/兜底关闭时仅原地静默重载目标服务已挂载画板，不触发整页 reload。
  */
 export function useServiceLogin({
@@ -38,6 +39,7 @@ export function useServiceLogin({
   allBoards,
   bridges,
   refreshScene,
+  reviewerEntryOpen = false,
   onStatus,
 }) {
   const loginButtonRef = useRef(null);
@@ -45,6 +47,7 @@ export function useServiceLogin({
   const [guideServiceId, setGuideServiceId] = useState(null);
   const [authByService, setAuthByService] = useState(() => ({}));
   const probedKeysRef = useRef(new Set());
+  const directProbedKeysRef = useRef(new Set());
   const allBoardsRef = useRef(allBoards);
   const refreshSceneRef = useRef(refreshScene);
   allBoardsRef.current = allBoards;
@@ -89,8 +92,16 @@ export function useServiceLogin({
         // 尝试下一块已就绪的同服务共享 Cookie 画板。
       }
     }
-    return { hasLoginCookie: null };
-  }, [bridges, updateServiceAuth]);
+    const service = loginableById.get(serviceId);
+    const { hasLoginCookie } = await fetchServiceAuthState(service);
+    if (hasLoginCookie !== null) {
+      updateServiceAuth(serviceId, {
+        hasLoginCookie,
+        ...(hasLoginCookie === true ? { saw401: false } : {}),
+      });
+    }
+    return { hasLoginCookie };
+  }, [bridges, loginableById, updateServiceAuth]);
 
   const refreshServiceBoards = useCallback(async serviceId => {
     const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { excludeIdentityBoards: true });
@@ -144,9 +155,29 @@ export function useServiceLogin({
     return bridges.subscribe?.(checkMounted);
   }, [bridges, loginableServices, probeServiceAuth]);
 
-  // 判断是否需要弹出首次聚光灯引导。
+  // 挂载后对配置了 loggedInCookie 的可登录服务直接发起 1 次轻量 CORS 探测（覆盖大画布 0 个 live iframe 概览态）。
   useEffect(() => {
-    if (activeServiceId || guideServiceId || !loginableServices.length) return;
+    if (!loginableServices.length) return undefined;
+    let cancelled = false;
+    for (const service of loginableServices) {
+      if (!service.hasLoggedInCookieCheck || !service.proxyOrigin) continue;
+      const directKey = `${scope ?? 'default'}:${service.id}`;
+      if (directProbedKeysRef.current.has(directKey)) continue;
+      directProbedKeysRef.current.add(directKey);
+      void fetchServiceAuthState(service).then(({ hasLoginCookie }) => {
+        if (cancelled || hasLoginCookie === null) return;
+        updateServiceAuth(service.id, {
+          hasLoginCookie,
+          ...(hasLoginCookie === true ? { saw401: false } : {}),
+        });
+      });
+    }
+    return () => { cancelled = true; };
+  }, [loginableServices, scope, updateServiceAuth]);
+
+  // 判断是否需要弹出首次聚光灯引导（欢迎参与评审弹窗开启期间暂不打扰）。
+  useEffect(() => {
+    if (reviewerEntryOpen || activeServiceId || guideServiceId || !loginableServices.length) return;
     const store = sessionStorageSafe();
     for (const service of loginableServices) {
       const seen = hasSeenLoginGuide(store, scope, service.id);
@@ -155,7 +186,7 @@ export function useServiceLogin({
         break;
       }
     }
-  }, [activeServiceId, guideServiceId, loginableServices, authByService, scope]);
+  }, [reviewerEntryOpen, activeServiceId, guideServiceId, loginableServices, authByService, scope]);
 
   const dismissGuide = useCallback(() => {
     if (guideServiceId) {
@@ -232,7 +263,7 @@ export function useServiceLogin({
   return {
     headerAction,
     loginButtonRef,
-    guideOpen: Boolean(guideServiceId && !activeServiceId && loginableById.has(guideServiceId)),
+    guideOpen: Boolean(guideServiceId && !activeServiceId && !reviewerEntryOpen && loginableById.has(guideServiceId)),
     dismissGuide,
     activeService,
     activeServiceHasLoginCookie: activeService ? (authByService[activeService.id]?.hasLoginCookie ?? null) : null,

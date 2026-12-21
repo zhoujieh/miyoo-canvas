@@ -203,6 +203,7 @@ export function ServiceLoginModal({
         transition={dialogTransition}
       >
         <PanelShell
+          bodyClassName="service-login-panel-body"
           header={(
             <PanelHeader
               title={`登录 · ${serviceName}`}
