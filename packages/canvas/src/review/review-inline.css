@@ -85,7 +85,7 @@
 .canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar {
   box-sizing: border-box;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--spacing-xs);
   min-block-size: 44px;
   padding: var(--spacing-sm);
@@ -162,7 +162,8 @@
 
 :is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-voice-recording="true"] {
   align-items: center;
-  padding-block: var(--spacing-xs);
+  min-block-size: 44px;
+  padding-block: var(--spacing-sm);
   padding-inline: var(--spacing-sm);
 }
 
@@ -285,11 +286,10 @@
 .canvas-inline-card-meta { flex-wrap: wrap; }
 .canvas-inline-surface .canvas-inline-reply-bar { flex: none; }
 
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) :is(.review-avatar, .review-author-trigger) {
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-multiline="true"] :is(.review-avatar, .review-author-trigger) {
   align-self: flex-start;
 }
 .canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible) { outline: none; }
-.canvas-inline-composer > :first-child { align-self: flex-start; }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar):focus-within {
   outline: 1px solid var(--edge-weak);
   outline-offset: -1px;

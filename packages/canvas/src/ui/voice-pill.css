@@ -129,13 +129,15 @@
 }
 
 .ui-voice-pill-confirm {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-xs);
   inline-size: 100%;
+  block-size: 100%;
   padding-inline: var(--spacing-xxs);
   font-size: var(--typography-caption-size);
+  line-height: 1;
   color: var(--colors-text);
 }
 
@@ -146,10 +148,13 @@
 }
 
 .ui-voice-pill-text-btn {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   background: transparent;
   color: var(--colors-text-secondary);
   font-size: var(--typography-caption-size);
+  line-height: 1;
   padding: 2px var(--spacing-xs);
   border-radius: var(--rounded-sm);
   cursor: pointer;
