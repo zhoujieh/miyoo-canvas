@@ -16,7 +16,12 @@ import {
   BROWSER_STT_TOTAL_BYTES,
   isAllowedBrowserSttHost,
 } from '../src/voice-browser-stt-manifest.mjs';
-import { createBrowserSttManager, validateBrowserSttUrl } from '../src/voice-browser-stt.mjs';
+import {
+  createBrowserSttManager,
+  isTunFakeIp,
+  resolveBrowserSttPinnedAddresses,
+  validateBrowserSttUrl,
+} from '../src/voice-browser-stt.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -123,6 +128,54 @@ describe('voice-browser-stt 清单与 URL 安全校验', () => {
     assert.throws(() => validateBrowserSttUrl('https://user:pass@huggingface.co/a'), { code: 'STT_URL_AUTH_FORBIDDEN' });
     assert.throws(() => validateBrowserSttUrl('https://127.0.0.1/model.onnx'), { code: 'STT_SSRF_BLOCKED' });
     assert.throws(() => validateBrowserSttUrl('https://169.254.169.254/latest'), { code: 'STT_SSRF_BLOCKED' });
+    assert.throws(() => validateBrowserSttUrl('https://198.18.2.231/model.onnx'), { code: 'STT_SSRF_BLOCKED' });
+  });
+
+  test('[鉴权] isTunFakeIp 与 resolveBrowserSttPinnedAddresses：放行 TUN Fake-IP 并拦死私网混入', async () => {
+    const allowedFakeIps = [
+      { address: '198.18.2.231', family: 4 },
+      { address: '198.19.1.5', family: 4 },
+      { address: '::ffff:198.18.2.231', family: 6 },
+      { address: '::ffff:c612:02e7', family: 6 },
+    ];
+    for (const rec of allowedFakeIps) {
+      assert.equal(isTunFakeIp(rec.address), true, `expected Fake-IP: ${rec.address}`);
+    }
+    const target = validateBrowserSttUrl('https://cdn.jsdelivr.net/npm/pkg/test.js');
+    for (const rec of allowedFakeIps) {
+      const pinned = await resolveBrowserSttPinnedAddresses(target, async () => [rec]);
+      assert.deepEqual(pinned, [rec]);
+    }
+
+    const blockedAddresses = [
+      '127.0.0.1',
+      '10.0.0.1',
+      '169.254.169.254',
+      '192.168.1.1',
+      '::1',
+      'fc00::1',
+      'fe80::1',
+      '::ffff:127.0.0.1',
+    ];
+    for (const addr of blockedAddresses) {
+      assert.equal(isTunFakeIp(addr), false, `expected non-Fake-IP: ${addr}`);
+      await assert.rejects(
+        () => resolveBrowserSttPinnedAddresses(target, async () => [{ address: addr, family: addr.includes(':') ? 6 : 4 }]),
+        { status: 403, code: 'STT_SSRF_BLOCKED' },
+      );
+    }
+    // 198.18.0.0/15 边界外地址不属于 TUN Fake-IP
+    assert.equal(isTunFakeIp('198.17.255.255'), false);
+    assert.equal(isTunFakeIp('198.20.0.1'), false);
+
+    // 混入受限地址必须整体拦截
+    await assert.rejects(
+      () => resolveBrowserSttPinnedAddresses(target, async () => [
+        { address: '198.18.2.231', family: 4 },
+        { address: '127.0.0.1', family: 4 },
+      ]),
+      { status: 403, code: 'STT_SSRF_BLOCKED' },
+    );
   });
 });
 
@@ -248,6 +301,23 @@ describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
     const r2 = await m2.startDownload().promise;
     assert.equal(r2.state, 'error');
     assert.match(r2.error, /受限地址/);
+
+    // DNS 解析到代理 TUN Fake-IP 时允许下载并 pin 到该地址
+    let pinnedSeen = null;
+    const m3 = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v-fake-ip',
+      lookupAll: async () => [{ address: '198.18.2.231', family: 4 }],
+      logger: { error() {} },
+      requestImpl: async ({ pinnedAddress, pinnedFamily }) => {
+        pinnedSeen = { pinnedAddress, pinnedFamily };
+        return makeFakeResponse(200, [payload]);
+      },
+    });
+    const r3 = await m3.startDownload().promise;
+    assert.equal(r3.state, 'ready');
+    assert.deepEqual(pinnedSeen, { pinnedAddress: '198.18.2.231', pinnedFamily: 4 });
   });
 
   test('[业务] browser-stt：单飞并发锁防重复下载，支持取消清 .part 与清理缓存', async t => {

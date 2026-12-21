@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns';
 import {
   createReadStream,
   createWriteStream,
@@ -12,7 +13,7 @@ import https from 'node:https';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { miyooHome } from './project-location.mjs';
-import { isBlockedIp, resolvePinnedAddresses } from './snapshot-image.mjs';
+import { isBlockedIp, parseIpv6Groups } from './snapshot-image.mjs';
 import {
   BROWSER_STT_MANIFEST,
   BROWSER_STT_MANIFEST_VERSION,
@@ -125,6 +126,44 @@ export function validateBrowserSttUrl(rawUrl, { isAllowedHost = isAllowedBrowser
   return { parsed, hostname, ipKind: 0 };
 }
 
+const defaultLookupAll = (hostname, options = { all: true, verbatim: true }) =>
+  new Promise((resolve, reject) => dnsLookup(hostname, options, (err, addrs) => (err ? reject(err) : resolve(addrs ?? []))));
+
+/** 仅匹配代理 TUN Fake-IP（198.18.0.0/15）及其 IPv4-mapped IPv6（::ffff:c612/c613）。 */
+export function isTunFakeIp(address) {
+  if (typeof address !== 'string' || !address || address.includes('%')) return false;
+  const trimmed = address.trim();
+  const host = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
+  const kind = isIP(host);
+  if (kind === 4) { const [a, b] = host.split('.').map(Number); return a === 198 && (b === 18 || b === 19); }
+  if (kind !== 6) return false;
+  const g = parseIpv6Groups(host);
+  return Boolean(g && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff && (g[6] === 0xc612 || g[6] === 0xc613));
+}
+
+const isBlockedBrowserSttIp = address => isBlockedIp(address) && !isTunFakeIp(address);
+
+/** 为白名单 HTTPS 域名解析并固定地址：仅放行 TUN Fake-IP，其余受限地址全部拦截。 */
+export async function resolveBrowserSttPinnedAddresses(target, lookupAll = defaultLookupAll) {
+  if (target.ipKind) {
+    if (isBlockedIp(target.hostname)) throw new BrowserSttError(403, 'STT_SSRF_BLOCKED', '禁止访问私网或回环地址');
+    return [{ address: target.hostname, family: target.ipKind }];
+  }
+  let records;
+  try { records = await lookupAll(target.hostname, { all: true, verbatim: true }); }
+  catch { throw new BrowserSttError(502, 'STT_DNS_FAILED', `域名解析失败：${target.hostname}`); }
+  if (!Array.isArray(records) || records.length === 0) throw new BrowserSttError(502, 'STT_DNS_FAILED', `域名解析失败：${target.hostname}`);
+  const validated = [];
+  const seen = new Set();
+  for (const record of records) {
+    if (!record || typeof record.address !== 'string' || isBlockedBrowserSttIp(record.address)) throw new BrowserSttError(403, 'STT_SSRF_BLOCKED', '目标域名解析到受限地址');
+    if (seen.has(record.address)) continue;
+    seen.add(record.address);
+    validated.push({ address: record.address, family: record.family === 6 || record.family === 4 ? record.family : (isIP(record.address) === 6 ? 6 : 4) });
+  }
+  return validated;
+}
+
 function defaultPinnedHttpsRequest({ url, pinnedAddress, pinnedFamily, signal, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
@@ -174,9 +213,12 @@ async function openValidatedStream(initialUrl, {
     const target = validateBrowserSttUrl(currentUrl, { isAllowedHost });
     let pinned;
     try {
-      const addresses = await resolvePinnedAddresses(target, lookupAll);
+      const addresses = await resolveBrowserSttPinnedAddresses(target, lookupAll);
       pinned = addresses[0];
     } catch (error) {
+      if (error instanceof BrowserSttError) {
+        throw error;
+      }
       if (error?.status === 403) {
         throw new BrowserSttError(403, 'STT_SSRF_BLOCKED', '目标域名解析到受限地址');
       }
