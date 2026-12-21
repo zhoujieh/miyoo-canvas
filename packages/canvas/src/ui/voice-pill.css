@@ -233,27 +233,58 @@
   pointer-events: none;
 }
 
-/* 提炼期间内存态乐观评论正文光效容器 */
-.ui-voice-ai-stage {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-block-size: 36px;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--rounded-md);
-  background: var(--fill-control);
-  overflow: hidden;
+/* 提炼期间卡片外圈 AI 光晕（100% 复用画布 .agent-board-aurora 结构，不被 overflow: hidden 裁切） */
+.ui-voice-card-aurora {
+  --rainbow-1: #0dc1fd;
+  --rainbow-2: #d915ef;
+  --rainbow-3: #ff3f2e;
+  --rainbow-gradient: linear-gradient(
+    90deg,
+    var(--rainbow-1),
+    var(--rainbow-2),
+    var(--rainbow-3),
+    var(--rainbow-1)
+  );
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--rounded-lg);
+  overflow: visible;
+  pointer-events: none;
 }
 
-.ui-voice-ai-stage-label {
+.ui-voice-card-aurora > .agent-aurora-glow {
+  position: absolute;
+  inset: calc((1 / var(--aurora-scale, 0.6) - 1) * -50%);
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-voice-card-aurora > .agent-aurora-fallback {
+  inset: -3px;
+  width: auto;
+  height: auto;
+  padding: 3px;
+  border-radius: calc(var(--rounded-lg) + 3px);
+  background: var(--rainbow-gradient);
+  background-size: 200% 100%;
+  opacity: 0.9;
+  animation: agent-rainbow 2s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.ui-voice-card-aurora + [data-motion-surface] {
   position: relative;
   z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  color: var(--colors-text-secondary);
-  font-size: var(--typography-caption-size);
+}
+
+.ui-voice-processing-text {
+  white-space: nowrap;
 }
 
 .ui-voice-error-row {

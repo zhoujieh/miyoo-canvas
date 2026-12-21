@@ -68,40 +68,57 @@ export function VoiceTranscriptDisclosure({ transcript }) {
 }
 
 /**
- * 录音态落点头像（显示「正在录音」呼吸状态，点击随时重新展开胶囊）。
+ * 语音评论落点头像：
+ * - recording 态显示「正在录音」呼吸环，点击随时重新展开胶囊；
+ * - summarizing / error 态保持与普通评论完全一致的选中头像 pin（无呼吸环、不消失）。
  */
-export function VoiceRecordingPin({ point, authorProfile, expanded, onExpand }) {
+export function VoiceRecordingPin({ point, authorProfile, phase = 'recording', expanded, onExpand }) {
   const reduced = Boolean(useReducedMotion());
   if (!point) return null;
   const identity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
+  const isRecording = phase === 'recording';
 
   return (
     <button
       type="button"
       className="canvas-screen-pin canvas-screen-pin-avatar"
       data-testid="voice-recording-pin"
-      data-selected={expanded ? 'true' : undefined}
-      aria-label="正在录音，点击展开操作"
+      data-selected={isRecording ? (expanded ? 'true' : undefined) : 'true'}
+      aria-label={isRecording ? '正在录音，点击展开操作' : '语音评论落点'}
       style={{ left: point.x + 'px', top: point.y + 'px' }}
       onClick={event => {
         event.stopPropagation();
-        onExpand?.();
+        if (isRecording) onExpand?.();
       }}
     >
-      <motion.span
-        className="ui-voice-pin-ring"
-        aria-hidden="true"
-        animate={reduced ? { opacity: 0.85 } : { opacity: [0.9, 0.25, 0.9], scale: [1, 1.18, 1] }}
-        transition={reduced ? undefined : { duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-      />
+      {isRecording && (
+        <motion.span
+          className="ui-voice-pin-ring"
+          aria-hidden="true"
+          animate={reduced ? { opacity: 0.85 } : { opacity: [0.9, 0.25, 0.9], scale: [1, 1.18, 1] }}
+          transition={reduced ? undefined : { duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+        />
+      )}
       <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
     </button>
   );
 }
 
 /**
- * 停录后前端内存态乐观评论面板（严禁提前落盘）：
- * - summarizing 态：正文区挂载 AgentAuroraGlow AI 光效标识「AI 正在处理」；
+ * 卡片外圈 AI 光晕层（与画布 .agent-board-aurora 100% 同款定位与回退，挂在卡片外层避免被裁切）。
+ */
+export function VoiceCardAuroraOverlay({ active = false }) {
+  if (!active) return null;
+  return (
+    <div className="ui-voice-card-aurora" aria-hidden="true" data-testid="voice-card-aurora">
+      <AgentAuroraGlow active variant="board" borderRadius={12} thickness={0.1} scale={0.78} speed={1} />
+    </div>
+  );
+}
+
+/**
+ * 停录后前端内存态乐观评论面板（100% 复用原有 canvas-inline-card 评论卡片结构与样式）：
+ * - summarizing 态：外圈由 VoiceCardAuroraOverlay 挂载 AgentAuroraGlow，正文单行显示「AI 正在处理…」；
  * - error 态：极简轻文案 + 小巧重试按钮原地重试，关闭即释放音频内存。
  */
 export function VoiceOptimisticCard({
@@ -161,18 +178,15 @@ export function VoiceOptimisticCard({
           ) : (
             <motion.div
               key="summarizing"
-              className="ui-voice-ai-stage"
               data-testid="voice-optimistic-summarizing"
-              initial={reduced ? false : { opacity: 1, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
+              initial={reduced ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }}
             >
-              <AgentAuroraGlow active variant="element" borderRadius={8} thickness={0.12} speed={1.1} />
-              <span className="ui-voice-ai-stage-label">
-                <Glyph name="Sparkles" size={13} />
-                <span>AI 正在处理</span>
-              </span>
+              <Text type="body" color="secondary" className="canvas-annotation-message ui-voice-processing-text">
+                AI 正在处理…
+              </Text>
             </motion.div>
           )}
         </AnimatePresence>
@@ -182,12 +196,11 @@ export function VoiceOptimisticCard({
 }
 
 /**
- * 新建评论时的语音胶囊容器（头像自然展开为 VoicePill）。
+ * 新建评论时的语音胶囊容器（紧邻落点 VoiceRecordingPin 展开，不重复渲染头像）。
  */
-export function VoiceComposerCapsule({ voice, authorProfile }) {
+export function VoiceComposerCapsule({ voice }) {
   return (
     <div className="canvas-inline-composer" data-testid="inline-voice-composer" onClick={e => e.stopPropagation()}>
-      <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
       <VoicePill
         elapsedMs={voice.state.elapsedMs}
         levels={voice.levels}
@@ -229,8 +242,8 @@ export function VoiceReplyBar({ voice, authorProfile }) {
     <div className="canvas-inline-reply-bar">
       <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
       <div className="ui-voice-error-row" style={{ flex: 1 }}>
-        <Text type="caption" color="secondary">
-          {isError ? (voice.state.error || '提炼失败，请重试') : 'AI 正在处理'}
+        <Text type="caption" color="secondary" className={isError ? undefined : 'ui-voice-processing-text'}>
+          {isError ? (voice.state.error || '提炼失败，请重试') : 'AI 正在处理…'}
         </Text>
         {isError && (
           <div className="ui-voice-pill-actions">

@@ -10,7 +10,7 @@ import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
-import { VoiceAudioList, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar, VoiceTranscriptDisclosure } from './voice-comment-ui';
+import { VoiceAudioList, VoiceCardAuroraOverlay, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar, VoiceTranscriptDisclosure } from './voice-comment-ui';
 import {
   CARD_WIDTH,
   COMPOSER_MIN_HEIGHT,
@@ -126,10 +126,11 @@ export function InlinePinLayer({
       </span>
     )}
 
-    {voiceState?.phase === 'recording' && voiceState.targetKind === 'new' && voicePoint && (
+    {voiceState?.phase && voiceState.phase !== 'idle' && voiceState.targetKind === 'new' && voicePoint && (
       <VoiceRecordingPin
         point={voicePoint}
         authorProfile={authorProfile}
+        phase={voiceState.phase}
         expanded={voiceState.expanded}
         onExpand={onExpandVoice}
       />
@@ -715,7 +716,7 @@ export function InlineReviewOverlay({
     : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
-    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && (isAdding || isVoiceRecordingNew))) && (
+    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}
@@ -732,7 +733,7 @@ export function InlineReviewOverlay({
       {surfacePos && shown && (
         <div className="canvas-inline-surface"
           data-testid={previewNote ? 'inline-pin-hover-preview' : undefined}
-          data-stage={canWriteAnnotation && isAdding ? 'compose' : canWriteAnnotation && replying && !previewNote ? 'reply' : 'read'}
+          data-stage={canWriteAnnotation && isCapsuleSurface ? 'compose' : canWriteAnnotation && replying && !previewNote ? 'reply' : 'read'}
           onPointerEnter={cancelLeave} onPointerMove={cancelLeave} onPointerLeave={leavePin}
           data-placement={surfacePos.placement}
           style={{
@@ -743,10 +744,11 @@ export function InlineReviewOverlay({
             maxHeight: surfacePos.maxHeight + 'px',
           }}>
           {previewNote && <div className="canvas-pin-bridge" style={hoverBridge(surfacePoint, surfacePos, height)} />}
+          <VoiceCardAuroraOverlay active={isVoiceOptimistic && voice?.state?.phase === 'summarizing'} />
           <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={canWriteAnnotation && isCapsuleSurface}
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isVoiceExpanded ? (
-              <VoiceComposerCapsule voice={voice} authorProfile={authorProfile} />
+              <VoiceComposerCapsule voice={voice} />
             ) : isVoiceOptimistic ? (
               <VoiceOptimisticCard voiceState={voice.state} authorProfile={authorProfile}
                 onRetry={voice.retry} onDismiss={voice.dismiss} />
