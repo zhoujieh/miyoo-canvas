@@ -2,25 +2,23 @@
 
 .ui-voice-pill {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--spacing-xs);
   block-size: 28px;
   min-block-size: 28px;
-  padding-inline: var(--spacing-xs) var(--spacing-xxs);
-  border-radius: var(--rounded-full);
-  background: var(--fill-control);
-  border: 1px solid var(--edge-weak);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--colors-text);
   user-select: none;
   touch-action: pan-y;
   flex: 1 1 auto;
+  inline-size: 100%;
   min-inline-size: 0;
   box-sizing: border-box;
-}
-
-.ui-voice-pill[data-warned="true"] {
-  border-color: var(--colors-warning);
 }
 
 .ui-voice-pill-dot {
@@ -32,24 +30,41 @@
   margin-inline-start: var(--spacing-xxs);
 }
 
-.ui-voice-pill-bars {
-  display: inline-flex;
+.ui-voice-pill-main {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 2px;
-  block-size: 16px;
   flex: 1 1 auto;
-  min-inline-size: 44px;
+  min-inline-size: 0;
+  block-size: 100%;
   overflow: hidden;
 }
 
-.ui-voice-pill-bar {
-  inline-size: 2px;
-  min-block-size: 3px;
-  block-size: 14px;
-  border-radius: var(--rounded-full);
-  background: var(--colors-text-secondary);
-  transform-origin: center center;
-  flex: none;
+.ui-voice-pill-stream {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 100%;
+}
+
+.ui-voice-pill-wave {
+  display: block;
+  flex: 1 1 auto;
+  min-inline-size: 40px;
+  inline-size: 100%;
+  block-size: 20px;
+}
+
+.ui-voice-pill-swipe-hint {
+  position: absolute;
+  inset-inline-start: var(--spacing-xs);
+  font-size: var(--typography-caption-size);
+  line-height: 1;
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .ui-voice-pill-timer {
@@ -93,12 +108,24 @@
 }
 
 .ui-voice-pill-btn[data-kind="stop"] {
-  background: var(--colors-danger);
-  color: var(--colors-on-primary);
+  inline-size: 24px;
+  block-size: 24px;
+  background: var(--fill-control);
+  color: var(--colors-text);
+  box-shadow: 0 0 0 1px var(--edge-weak);
 }
 
 .ui-voice-pill-btn[data-kind="stop"]:hover {
-  opacity: 0.9;
+  background: var(--fill-selected);
+}
+
+.ui-voice-pill-stop-square {
+  display: block;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 22%;
+  background: var(--colors-text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-text) 14%, transparent);
 }
 
 .ui-voice-pill-confirm {
@@ -107,7 +134,7 @@
   justify-content: space-between;
   gap: var(--spacing-xs);
   inline-size: 100%;
-  padding-inline: var(--spacing-xs);
+  padding-inline: var(--spacing-xxs);
   font-size: var(--typography-caption-size);
   color: var(--colors-text);
 }

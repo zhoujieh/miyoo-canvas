@@ -8,7 +8,7 @@ import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-inpu
 import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
-import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
+import { ReviewAvatar } from './review-author-popover';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
 import { VoiceAudioList, VoiceCardAuroraOverlay, VoiceComposerCapsule, VoiceOptimisticCard, VoiceRecordingPin, VoiceReplyBar } from './voice-comment-ui';
 import {
@@ -16,6 +16,7 @@ import {
   COMPOSER_MIN_HEIGHT,
   COMPOSER_WIDTH,
   PIN_SIZE,
+  VOICE_COMPOSER_WIDTH,
   computeInlineSurfacePosition,
   hoverBridge,
   resolveDensePinLayouts,
@@ -164,25 +165,27 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   needsAgentPick = false,
   launchContext = null,
   onSelectTargetAgent = null,
-  authorProfile,
+  authorProfile: _authorProfile,
   onChangeText,
   onSubmit,
   onDirectSubmit,
   onDismiss,
-  onChangeAuthorName,
-  onSelectAuthorPreset,
-  onUploadAuthorAvatar,
-  onResetAuthorAvatar,
+  onChangeAuthorName: _onChangeAuthorName,
+  onSelectAuthorPreset: _onSelectAuthorPreset,
+  onUploadAuthorAvatar: _onUploadAuthorAvatar,
+  onResetAuthorAvatar: _onResetAuthorAvatar,
   placeholder,
-  defaultAuthorName = '我',
+  defaultAuthorName: _defaultAuthorName = '我',
   voiceVisible = false,
   onStartVoice = null,
+  onMultilineChange = null,
 }) {
   return <CommentComposerBar
     className="canvas-inline-composer"
     testId="inline-comment-composer"
     value={text}
     onChange={onChangeText}
+    onMultilineChange={onMultilineChange}
     placeholder={placeholder}
     label="评论内容"
     hasAutoFocus
@@ -195,10 +198,6 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     needsAgentPick={needsAgentPick}
     launchContext={launchContext}
     onSelectTargetAgent={onSelectTargetAgent}
-    leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile} defaultName={defaultAuthorName}
-      onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
-      onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
-      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" /> : null}
     trailing={voiceVisible && onStartVoice ? (
       <IconButton
         size="sm"
@@ -470,9 +469,7 @@ export function InlineCommentBubble({
           className="canvas-inline-reply-bar"
           testId="inline-reply-form"
           label="回复内容"
-          placeholder={onSendReplyDirect
-            ? (replies.length ? '继续回复，Enter 交给 Agent…' : '回复，Enter 交给 Agent…')
-            : (replies.length ? '继续回复…' : '回复…')}
+          placeholder="回复…"
           value={replyText}
           hasAutoFocus
           pending={pending || Boolean(replyDraft?.waiting)}
@@ -640,11 +637,14 @@ export function InlineReviewOverlay({
     () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
     [suppressedBoardIds],
   );
+  const [composerMultiline, setComposerMultiline] = useState(false);
   const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
   const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
   const isAdding = !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
-  const isCapsuleSurface = isAdding || isVoiceExpanded;
+  const isComposeSurface = isAdding || isVoiceExpanded;
+  const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
+  const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;
   const previewNote = !activeNote && !draft && !isVoiceExpanded && !isVoiceOptimistic && preview && showPassivePins ? itemsById?.get(preview.id) : null;
   const viewing = activeNote ?? previewNote;
   const isViewingBusy = Boolean(
@@ -676,10 +676,10 @@ export function InlineReviewOverlay({
   const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || (viewing && !isViewingBusy)));
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
-    const width = isCapsuleSurface ? COMPOSER_WIDTH : CARD_WIDTH;
+    const width = isVoiceExpanded ? VOICE_COMPOSER_WIDTH : isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
     const available = bounds.right - bounds.left - 16;
     const right = bounds.right - 8 - surfacePoint.x - PIN_SIZE / 2 - 10;
-    const h = height || (isCapsuleSurface ? COMPOSER_MIN_HEIGHT : 180);
+    const h = height || (isComposeSurface ? COMPOSER_MIN_HEIGHT : 180);
     const preferred = available < width + PIN_SIZE + 10 ? available - PIN_SIZE - 10 : width;
     const pos = computeInlineSurfacePosition({
       point: surfacePoint, bounds,
@@ -687,7 +687,7 @@ export function InlineReviewOverlay({
       surfaceHeight: h, targetRect,
     });
     // 镜头带着标记进入舒适区时，不在落点左右两边来回翻转。
-    if (isCapsuleSurface && moving) {
+    if (isComposeSurface && moving) {
       pos.left = surfacePoint.x + PIN_SIZE / 2 + 10;
       pos.placement = 'right';
     }
@@ -696,7 +696,7 @@ export function InlineReviewOverlay({
       pos.top = Math.max(bounds.top + 8, Math.min(surfacePoint.y - 22, bounds.bottom - 8 - h));
     }
     return pos;
-  }, [surfacePoint, bounds, isCapsuleSurface, moving, targetRect, height]);
+  }, [surfacePoint, bounds, isVoiceExpanded, isAdding, isComposeSurface, moving, targetRect, height]);
   if (!visible) return null;
 
   const visiblePins = (showPassivePins
@@ -730,7 +730,7 @@ export function InlineReviewOverlay({
       {surfacePos && shown && (
         <div className="canvas-inline-surface"
           data-testid={previewNote ? 'inline-pin-hover-preview' : undefined}
-          data-stage={canWriteAnnotation && isCapsuleSurface ? 'compose' : canWriteAnnotation && replying && !previewNote ? 'reply' : 'read'}
+          data-stage={canWriteAnnotation && isComposeSurface ? 'compose' : canWriteAnnotation && replying && !previewNote ? 'reply' : 'read'}
           onPointerEnter={cancelLeave} onPointerMove={cancelLeave} onPointerLeave={leavePin}
           data-placement={surfacePos.placement}
           style={{
@@ -757,6 +757,7 @@ export function InlineReviewOverlay({
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
+                onMultilineChange={setComposerMultiline}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
                 onUploadAuthorAvatar={onUploadAuthorAvatar} onResetAuthorAvatar={onResetAuthorAvatar} />
             ) : (

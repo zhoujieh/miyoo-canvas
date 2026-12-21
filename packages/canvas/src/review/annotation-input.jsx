@@ -52,8 +52,11 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, 
   return false;
 }
 
-export function AnnotationInput({ value, className, containerClassName, ...props }) {
+export function AnnotationInput({ value, className, containerClassName, onMultilineChange, ...props }) {
   const input = useRef(null);
+  const multilineCallbackRef = useRef(onMultilineChange);
+  const lastMultilineRef = useRef(null);
+  multilineCallbackRef.current = onMultilineChange;
   useLayoutEffect(() => {
     if (props.hasAutoFocus) input.current?.focus({ preventScroll: true });
   }, [props.hasAutoFocus]);
@@ -68,10 +71,17 @@ export function AnnotationInput({ value, className, containerClassName, ...props
       const scroll = node.scrollTop;
       node.style.height = '0px';
       const content = node.scrollHeight + border;
-      const height = Math.max(line + padding + border, Math.min(line * 8 + padding + border, content));
+      const singleLineHeight = line + padding + border;
+      const height = Math.max(singleLineHeight, Math.min(line * 8 + padding + border, content));
       node.style.height = Math.ceil(height) + 'px';
       node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
       node.scrollTop = scroll;
+      const text = String(value ?? '');
+      const multiline = text.length > 0 && (text.includes('\n') || content > singleLineHeight + 2);
+      if (lastMultilineRef.current !== multiline) {
+        lastMultilineRef.current = multiline;
+        multilineCallbackRef.current?.(multiline);
+      }
     }
     resize();
     window.addEventListener('resize', resize);

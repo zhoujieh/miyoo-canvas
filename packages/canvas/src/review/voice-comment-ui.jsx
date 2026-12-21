@@ -200,7 +200,7 @@ export function VoiceOptimisticCard({
  */
 export function VoiceComposerCapsule({ voice }) {
   return (
-    <div className="canvas-inline-composer" data-testid="inline-voice-composer" onClick={e => e.stopPropagation()}>
+    <div className="canvas-inline-composer" data-voice-recording="true" data-testid="inline-voice-composer" onClick={e => e.stopPropagation()}>
       <VoicePill
         elapsedMs={voice.state.elapsedMs}
         levels={voice.levels}
@@ -222,7 +222,7 @@ export function VoiceComposerCapsule({ voice }) {
 export function VoiceReplyBar({ voice }) {
   if (voice.state.phase === 'recording') {
     return (
-      <div className="canvas-inline-reply-bar">
+      <div className="canvas-inline-reply-bar" data-voice-recording="true">
         <VoicePill
           elapsedMs={voice.state.elapsedMs}
           levels={voice.levels}

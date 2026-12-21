@@ -1,5 +1,6 @@
 export const PIN_SIZE = 28;
 export const COMPOSER_WIDTH = 320;
+export const VOICE_COMPOSER_WIDTH = 220;
 export const COMPOSER_MIN_HEIGHT = 44;
 export const CARD_WIDTH = 320;
 

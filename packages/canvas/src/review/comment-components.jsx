@@ -148,6 +148,7 @@ export function CommentComposerBar({
   formRef,
   testId,
   error = '',
+  onMultilineChange = null,
 }) {
   const internalFormRef = useRef(null);
   const setMergedFormRef = node => {
@@ -158,12 +159,21 @@ export function CommentComposerBar({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerView, setPickerView] = useState('create');
   const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
-  const trimmed = String(value ?? '').trim();
+  const [wrappedMultiline, setWrappedMultiline] = useState(false);
+  const rawValue = String(value ?? '');
+  const trimmed = rawValue.trim();
+  const hasNewline = rawValue.includes('\n');
+  const isMultiline = rawValue.length > 0 && (hasNewline || wrappedMultiline);
   const busy = pending || disabled;
   const canSubmit = canSubmitOverride !== undefined
     ? Boolean(canSubmitOverride) && !busy
     : Boolean(trimmed) && trimmed.length <= 2000 && !busy;
-  const resolvedPlaceholder = placeholder ?? (onDirectSubmit ? '添加评论，Enter 交给 Agent…' : '添加评论…');
+  const resolvedPlaceholder = placeholder ?? '添加评论…';
+
+  function handleMultilineChange(next) {
+    setWrappedMultiline(prev => (prev === next ? prev : next));
+    onMultilineChange?.(next);
+  }
 
   function focusTextarea() {
     const focus = () => internalFormRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
@@ -204,6 +214,7 @@ export function CommentComposerBar({
       ref={setMergedFormRef}
       className={['comment-composer-bar', className].filter(Boolean).join(' ')}
       data-testid={testId || undefined}
+      data-multiline={isMultiline ? 'true' : undefined}
       onSubmit={onDirectSubmit ? handleDirect : handleSave}
       onClick={event => event.stopPropagation()}
       onKeyDown={event => handleCommentTextareaKeyDown(event, {
@@ -222,83 +233,86 @@ export function CommentComposerBar({
           hasAutoFocus={hasAutoFocus}
           isReadOnly={busy}
           onChange={next => onChange?.(next)}
+          onMultilineChange={handleMultilineChange}
           onPaste={onPaste}
         />
       </div>
-      {trailing}
-      <div className="canvas-inline-composer-actions">
-        {onDirectSubmit ? (
-          <>
-            <IconButton
-              size="sm"
-              variant="secondary"
-              type="button"
-              label={saveLabel}
-              tooltip={saveTooltip}
-              data-testid="comment-save-only"
-              icon={<Glyph name="MessageSquarePlus" />}
-              isDisabled={!canSubmit}
-              onClick={handleSave}
-            />
-            <AgentSendPicker
-              agents={agents}
-              targetAgent={targetAgent}
-              canSend={canSubmit}
-              placement="above"
-              alignment="end"
-              open={pickerOpen}
-              onOpenChange={setPickerOpen}
-              view={pickerView}
-              onViewChange={setPickerView}
-              focusNonce={pickerFocusNonce}
-              preventAnchorCloseOnClick={needsAgentPick && hasPicker}
-              trapOutsideClick
-              launchState={launchContext?.launchState ?? null}
-              currentGroupId={launchContext?.currentGroupId ?? null}
-              currentGroupTitle={launchContext?.currentGroupTitle ?? null}
-              storage={launchContext?.storage ?? null}
-              confirmLabel="新建并发送"
-              onEscapeClose={focusTextarea}
-              onOutsideClose={focusTextarea}
-              onSelectAgent={onSelectTargetAgent}
-              onConfirmLaunch={canLaunchInline ? (launchConfig => onDirectSubmit(trimmed, { launchConfig })) : null}
-              onCreateSession={canCreateSession ? () => {
-                setPickerOpen(false);
-                onDirectSubmit(trimmed, { createNewSession: true });
-              } : null}
-              onSendToAgent={agent => {
-                setPickerOpen(false);
-                onSelectTargetAgent?.(agent);
-                onDirectSubmit(trimmed, { targetAgentId: agent.agentId });
-              }}>
+      <div className="canvas-inline-composer-footer">
+        {trailing}
+        <div className="canvas-inline-composer-actions">
+          {onDirectSubmit ? (
+            <>
               <IconButton
                 size="sm"
-                variant="primary"
-                type="submit"
-                label={directLabel}
-                tooltip={hasWakeable || pickerOpen ? undefined : directTooltip}
-                data-testid="comment-direct-dispatch"
-                data-target-agent-id={targetAgent?.agentId || undefined}
-                data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-                icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
-                isLoading={pending}
+                variant="secondary"
+                type="button"
+                label={saveLabel}
+                tooltip={saveTooltip}
+                data-testid="comment-save-only"
+                icon={<Glyph name="MessageSquarePlus" />}
                 isDisabled={!canSubmit}
+                onClick={handleSave}
               />
-            </AgentSendPicker>
-          </>
-        ) : (
-          <IconButton
-            size="sm"
-            variant="primary"
-            type="submit"
-            label={saveLabel}
-            tooltip={`${saveLabel}（Enter）`}
-            data-testid="comment-save-only"
-            icon={<Glyph name="ArrowUp" />}
-            isLoading={pending}
-            isDisabled={!canSubmit}
-          />
-        )}
+              <AgentSendPicker
+                agents={agents}
+                targetAgent={targetAgent}
+                canSend={canSubmit}
+                placement="above"
+                alignment="end"
+                open={pickerOpen}
+                onOpenChange={setPickerOpen}
+                view={pickerView}
+                onViewChange={setPickerView}
+                focusNonce={pickerFocusNonce}
+                preventAnchorCloseOnClick={needsAgentPick && hasPicker}
+                trapOutsideClick
+                launchState={launchContext?.launchState ?? null}
+                currentGroupId={launchContext?.currentGroupId ?? null}
+                currentGroupTitle={launchContext?.currentGroupTitle ?? null}
+                storage={launchContext?.storage ?? null}
+                confirmLabel="新建并发送"
+                onEscapeClose={focusTextarea}
+                onOutsideClose={focusTextarea}
+                onSelectAgent={onSelectTargetAgent}
+                onConfirmLaunch={canLaunchInline ? (launchConfig => onDirectSubmit(trimmed, { launchConfig })) : null}
+                onCreateSession={canCreateSession ? () => {
+                  setPickerOpen(false);
+                  onDirectSubmit(trimmed, { createNewSession: true });
+                } : null}
+                onSendToAgent={agent => {
+                  setPickerOpen(false);
+                  onSelectTargetAgent?.(agent);
+                  onDirectSubmit(trimmed, { targetAgentId: agent.agentId });
+                }}>
+                <IconButton
+                  size="sm"
+                  variant="primary"
+                  type="submit"
+                  label={directLabel}
+                  tooltip={hasWakeable || pickerOpen ? undefined : directTooltip}
+                  data-testid="comment-direct-dispatch"
+                  data-target-agent-id={targetAgent?.agentId || undefined}
+                  data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+                  icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
+                  isLoading={pending}
+                  isDisabled={!canSubmit}
+                />
+              </AgentSendPicker>
+            </>
+          ) : (
+            <IconButton
+              size="sm"
+              variant="primary"
+              type="submit"
+              label={saveLabel}
+              tooltip={`${saveLabel}（Enter）`}
+              data-testid="comment-save-only"
+              icon={<Glyph name="ArrowUp" />}
+              isLoading={pending}
+              isDisabled={!canSubmit}
+            />
+          )}
+        </div>
       </div>
       {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
     </form>
