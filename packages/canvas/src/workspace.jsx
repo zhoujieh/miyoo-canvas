@@ -210,7 +210,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, [changeSheet.state.items]);
   const reviewBridgeRef = useRef({});
   const voice = useVoiceComment({
-    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', voiceSttNeedsWav: Boolean(data?.runtime?.voiceSttNeedsWav), currentSceneTabId: current.id, mode, showTransientStatus,
+    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
     onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
     onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
     onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },

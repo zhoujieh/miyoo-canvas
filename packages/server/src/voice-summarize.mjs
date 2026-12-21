@@ -17,6 +17,8 @@ import {
   DEFAULT_OPENAI_VOICE_MODEL,
   DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
+  DEFAULT_VOICE_SYSTEM_PROMPT,
+  DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
   LOCAL_INFERENCE_HOSTS,
   VoiceSummarizeError,
   buildGeminiTargetUrl,
@@ -37,6 +39,8 @@ export {
   DEFAULT_OPENAI_VOICE_MODEL,
   DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
+  DEFAULT_VOICE_SYSTEM_PROMPT,
+  DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
   VoiceSummarizeError,
   buildGeminiTargetUrl,
   getServerVoiceRuntimeInfo,
@@ -84,18 +88,6 @@ function isLoopbackIp(rawIp) {
   }
   return false;
 }
-
-export const DEFAULT_VOICE_SYSTEM_PROMPT = [
-  '你是 UI/UX 设计评审助手，请直接听取音频并输出严格 JSON，绝不输出 Markdown 代码块或任何前后缀说明。',
-  'JSON 字段顺序固定为：{"status":"ok"|"empty"|"no_audio","summary":"...","transcript":"..."}（summary 必须排在 transcript 之前）。',
-  '提炼规则：',
-  '1. 短话直出：单人 1-2 句明确指令，只去口水词并补全标点，尽量保留原话输出到 summary。',
-  '2. 长聊取拍板：多人讨论或长段口述自动过滤寒暄、重复和被推翻方案，只保留最终拍板的修改要点（面向研发/AI 可执行，保留界面元素、文案、数值；多点用精简短句列表）。',
-  '3. 零脑补、零套话：未提及细节绝不编造；若有未定稿分歧，仅在末尾补 1 句「待确认：…」；严禁「好的，总结如下」「核心观点如下」等客套前后缀。',
-  '4. 静音/无效拦截：全段静音、纯噪音或完全无有效修改意见时，返回 {"status":"empty","summary":"","transcript":""}。',
-  '5. 无音频识别：如果请求中未附带可听取的音频内容，必须返回 {"status":"no_audio","summary":"","transcript":""}，与静音/无有效修改意见的 empty 严格区分。',
-  '6. transcript 填写忠实整理的原始逐字稿（不超过 10000 字）。',
-].join('\n');
 
 export function normalizeVoiceAudioMime(raw) {
   const base = normalizeMediaMime(raw);
@@ -326,6 +318,9 @@ function buildUpstreamPayload({
 }) {
   const openAiMode = preferredProtocol ? preferredProtocol === 'openai' : isOpenAiCompatibleEndpoint(apiBaseUrl, model);
   const base = apiBaseUrl.replace(/\/+$/, '');
+  const effectiveSystemPrompt = mode === 'text' && systemPrompt === DEFAULT_VOICE_SYSTEM_PROMPT
+    ? DEFAULT_VOICE_TEXT_SYSTEM_PROMPT
+    : systemPrompt;
 
   if (openAiMode) {
     const targetUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
@@ -343,7 +338,7 @@ function buildUpstreamPayload({
     }
     const body = JSON.stringify({
       model, max_tokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS, temperature: 0.2,
-      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
+      messages: [{ role: 'system', content: effectiveSystemPrompt }, { role: 'user', content: userContent }],
     });
     return { protocol: 'openai', targetUrl, headers, body };
   }
@@ -354,7 +349,7 @@ function buildUpstreamPayload({
     ? [{ text: buildTextUserPrompt(transcript) }]
     : [{ inlineData: { mimeType: audioMime, data: audioBytes.toString('base64') } }, { text: '请按系统指令处理这段评审语音并仅输出 JSON。' }];
   const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: systemPrompt }] },
+    systemInstruction: { parts: [{ text: effectiveSystemPrompt }] },
     contents: [{ role: 'user', parts }],
     generationConfig: { maxOutputTokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS, responseMimeType: 'application/json', temperature: 0.2 },
   });

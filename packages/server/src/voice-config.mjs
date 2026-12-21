@@ -1,4 +1,4 @@
-import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { miyooHome } from './project-location.mjs';
 
@@ -9,12 +9,67 @@ export const DEFAULT_OPENAI_VOICE_MODEL = 'gpt-4o-mini-audio-preview';
 export const DEFAULT_STT_MODEL = 'whisper-1';
 export const DEFAULT_MLX_WHISPER_MODEL = 'mlx-community/whisper-small-mlx';
 
+export const DEFAULT_VOICE_SYSTEM_PROMPT = [
+  '你是 UI/UX 设计评审助手，请直接听取音频并输出严格 JSON，绝不输出 Markdown 代码块或任何前后缀说明。',
+  'JSON 字段顺序固定为：{"status":"ok"|"empty"|"no_audio","summary":"...","transcript":"..."}（summary 必须排在 transcript 之前）。',
+  '提炼规则：',
+  '1. 短话直出：单人 1-2 句明确指令，只去口水词并补全标点，尽量保留原话输出到 summary。',
+  '2. 长聊取拍板：多人讨论或长段口述自动过滤寒暄、重复和被推翻方案，只保留最终拍板的修改要点（面向研发/AI 可执行，保留界面元素、文案、数值；多点用精简短句列表）。',
+  '3. 零脑补、零套话：未提及细节绝不编造；若有未定稿分歧，仅在末尾补 1 句「待确认：…」；严禁「好的，总结如下」「核心观点如下」等客套前后缀。',
+  '4. 静音/无效拦截：全段静音、纯噪音或完全无有效修改意见时，返回 {"status":"empty","summary":"","transcript":""}。',
+  '5. 无音频识别：仅在请求既未附带可听取的音频内容、也未提供逐字稿文本时，必须返回 {"status":"no_audio","summary":"","transcript":""}，与静音/无有效修改意见的 empty 严格区分。',
+  '6. transcript 填写忠实整理的原始逐字稿（不超过 10000 字）。',
+].join('\n');
+
+export const DEFAULT_VOICE_TEXT_SYSTEM_PROMPT = [
+  '你是 UI/UX 设计评审助手，请根据用户口述的语音逐字稿提炼修改要点并输出严格 JSON，绝不输出 Markdown 代码块或任何前后缀说明。',
+  'JSON 字段顺序固定为：{"status":"ok"|"empty","summary":"...","transcript":"..."}（summary 必须排在 transcript 之前）。',
+  '提炼规则：',
+  '1. 短话直出：单人 1-2 句明确指令，只去口水词并补全标点，尽量保留原话输出到 summary。',
+  '2. 长聊取拍板：多人讨论或长段口述自动过滤寒暄、重复和被推翻方案，只保留最终拍板的修改要点（面向研发/AI 可执行，保留界面元素、文案、数值；多点用精简短句列表）。',
+  '3. 零脑补、零套话：未提及细节绝不编造；若有未定稿分歧，仅在末尾补 1 句「待确认：…」；严禁「好的，总结如下」「核心观点如下」等客套前后缀。',
+  '4. 无效拦截：逐字稿为空、纯无意义拟声词或完全无有效修改意见时，返回 {"status":"empty","summary":"","transcript":""}。',
+  '5. transcript 填写忠实整理的原始逐字稿（不超过 10000 字）。',
+].join('\n');
+
 export class VoiceSummarizeError extends Error {
   constructor(status, code, message) {
     super(message);
     this.status = status;
     this.code = code;
   }
+}
+
+const CLI_BASENAME_RE = /^(?:whisper-cli|mlx[_-]whisper|whisper)(?:\.exe)?$/i;
+const STT_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const STT_LANGUAGE_RE = /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{2,8})?$/;
+export const STT_MODEL_FILE_EXT_RE = /\.(?:bin|gguf)$/i;
+
+export function isSafeAbsolutePath(candidate) {
+  return typeof candidate === 'string'
+    && candidate.length > 0
+    && !candidate.includes('\0')
+    && path.isAbsolute(candidate);
+}
+
+export function isSafeSttModelName(model) {
+  const normalized = trimVoiceString(model);
+  return Boolean(normalized) && STT_MODEL_RE.test(normalized) && !normalized.includes('..');
+}
+
+export function isSafeSttLanguage(language) {
+  const normalized = trimVoiceString(language);
+  return Boolean(normalized) && STT_LANGUAGE_RE.test(normalized);
+}
+
+export function inferCliKind(cliPath) {
+  if (!isSafeAbsolutePath(cliPath)) return null;
+  const base = path.basename(cliPath);
+  if (!CLI_BASENAME_RE.test(base)) return null;
+  const lower = base.toLowerCase();
+  if (lower.startsWith('mlx_whisper') || lower.startsWith('mlx-whisper')) return 'mlx_whisper';
+  if (lower === 'whisper' || lower === 'whisper.exe') return 'whisper';
+  return 'whisper-cli';
 }
 
 const MAX_LOCAL_VOICE_CONFIG_BYTES = 64 * 1024;
@@ -145,31 +200,39 @@ function readLocalVoiceConfig({ env = process.env, miyooHomeDir } = {}) {
   }
 }
 
-function isExecutableFile(candidate) {
+function resolveExecutableFile(candidate) {
   const filePath = trimVoiceString(candidate);
-  if (!filePath) return false;
+  if (!isSafeAbsolutePath(filePath) || !inferCliKind(filePath)) return '';
   try {
     const stat = statSync(filePath);
-    if (!stat.isFile()) return false;
+    if (!stat.isFile()) return '';
     accessSync(filePath, fsConstants.X_OK);
-    return true;
+    const real = realpathSync(filePath);
+    // 允许 Homebrew 软链指向 Cellar，但解析后的真实可执行名仍须在白名单内
+    if (!inferCliKind(real)) return '';
+    return real;
   } catch {
     // 探测本机可执行文件，不存在或无权限时静默跳过
-    return false;
+    return '';
   }
 }
 
-function isReadableFile(candidate) {
+function resolveModelFile(candidate, { rejectSymlink = true } = {}) {
   const filePath = trimVoiceString(candidate);
-  if (!filePath) return false;
+  if (!isSafeAbsolutePath(filePath) || !STT_MODEL_FILE_EXT_RE.test(filePath)) return '';
   try {
-    const stat = statSync(filePath);
-    if (!stat.isFile()) return false;
+    if (rejectSymlink) {
+      const lstat = lstatSync(filePath, { throwIfNoEntry: false });
+      if (!lstat || lstat.isSymbolicLink() || !lstat.isFile()) return '';
+    } else {
+      const stat = statSync(filePath);
+      if (!stat.isFile()) return '';
+    }
     accessSync(filePath, fsConstants.R_OK);
-    return true;
+    return realpathSync(filePath);
   } catch {
     // 探测本机模型文件，不存在或不可读时静默跳过
-    return false;
+    return '';
   }
 }
 
@@ -181,21 +244,23 @@ function findExecutableInPath(binName, env = process.env) {
   const searchDirs = [...new Set([...pathDirs, ...EXTRA_CLI_BIN_DIRS])];
   for (const dir of searchDirs) {
     const candidate = path.join(dir, binName);
-    if (isExecutableFile(candidate)) return candidate;
+    const resolved = resolveExecutableFile(candidate);
+    if (resolved) return resolved;
   }
   return '';
 }
 
-function findGgmlModelInDir(dirPath) {
+function findGgmlModelInDir(dirPath, { rejectSymlink = true } = {}) {
   const dir = trimVoiceString(dirPath);
   if (!dir) return '';
   try {
     const entries = readdirSync(dir)
-      .filter(name => /^ggml-.+\.bin$/i.test(name))
+      .filter(name => /^ggml-.+\.(?:bin|gguf)$/i.test(name))
       .sort();
     for (const name of entries) {
       const candidate = path.join(dir, name);
-      if (isReadableFile(candidate)) return candidate;
+      const resolved = resolveModelFile(candidate, { rejectSymlink });
+      if (resolved) return resolved;
     }
   } catch {
     // 模型目录不存在或不可读时静默跳过
@@ -205,13 +270,22 @@ function findGgmlModelInDir(dirPath) {
 
 function findWhisperCppModelPath({ env, homeDir, localStt, cliPath }) {
   const envModelPath = trimVoiceString(env?.MIYOO_STT_MODEL_PATH);
-  if (envModelPath && isReadableFile(envModelPath)) return envModelPath;
+  if (envModelPath) {
+    const resolved = resolveModelFile(envModelPath, { rejectSymlink: true });
+    if (resolved) return resolved;
+    // 显式指定了无效/相对/软链路径时拒绝静默回退
+    return '';
+  }
 
   const cfgModelPath = trimVoiceString(localStt?.modelPath);
-  if (cfgModelPath && isReadableFile(cfgModelPath)) return cfgModelPath;
+  if (cfgModelPath) {
+    const resolved = resolveModelFile(cfgModelPath, { rejectSymlink: true });
+    if (resolved) return resolved;
+    return '';
+  }
 
   if (homeDir) {
-    const homeModel = findGgmlModelInDir(path.join(homeDir, 'models'));
+    const homeModel = findGgmlModelInDir(path.join(homeDir, 'models'), { rejectSymlink: true });
     if (homeModel) return homeModel;
   }
 
@@ -225,17 +299,10 @@ function findWhisperCppModelPath({ env, homeDir, localStt, cliPath }) {
   }
   shareDirs.push(...HOMEBREW_WHISPER_SHARE_DIRS);
   for (const dir of [...new Set(shareDirs)]) {
-    const found = findGgmlModelInDir(dir);
+    const found = findGgmlModelInDir(dir, { rejectSymlink: false });
     if (found) return found;
   }
   return '';
-}
-
-function inferCliKind(cliPath) {
-  const base = path.basename(cliPath).toLowerCase();
-  if (base.includes('mlx_whisper') || base.includes('mlx-whisper')) return 'mlx_whisper';
-  if (base === 'whisper') return 'whisper';
-  return 'whisper-cli';
 }
 
 function detectLocalWhisperCli({ env = process.env, homeDir = null, localStt = null } = {}) {
@@ -256,19 +323,23 @@ function detectLocalWhisperCli({ env = process.env, homeDir = null, localStt = n
   const resolveCli = () => {
     const envModel = trimVoiceString(env?.MIYOO_STT_MODEL);
     const preferredModel = envModel || trimVoiceString(localStt?.model);
+    if (preferredModel && !isSafeSttModelName(preferredModel)) return null;
 
-    // 若 voice.json 显式指定了 cliPath，优先探测该路径
-    if (localStt?.cliPath && isExecutableFile(localStt.cliPath)) {
-      const cliKind = inferCliKind(localStt.cliPath);
+    // 若 voice.json 显式指定了 cliPath，仅允许绝对路径且白名单可执行名
+    if (localStt?.cliPath) {
+      const resolvedCli = resolveExecutableFile(localStt.cliPath);
+      if (!resolvedCli) return null;
+      const cliKind = inferCliKind(resolvedCli);
+      if (!cliKind) return null;
       if (cliKind === 'whisper-cli') {
-        const modelPath = findWhisperCppModelPath({ env, homeDir, localStt, cliPath: localStt.cliPath });
-        if (modelPath) return { cliKind, cliPath: localStt.cliPath, modelPath, model: '', needsWav: true };
-      } else {
-        const model = preferredModel && preferredModel !== DEFAULT_STT_MODEL
-          ? preferredModel
-          : (cliKind === 'mlx_whisper' ? DEFAULT_MLX_WHISPER_MODEL : '');
-        return { cliKind, cliPath: localStt.cliPath, modelPath: '', model, needsWav: true };
+        const modelPath = findWhisperCppModelPath({ env, homeDir, localStt, cliPath: resolvedCli });
+        if (modelPath) return { cliKind, cliPath: resolvedCli, modelPath, model: '', needsWav: true };
+        return null;
       }
+      const model = preferredModel && preferredModel !== DEFAULT_STT_MODEL
+        ? preferredModel
+        : (cliKind === 'mlx_whisper' ? DEFAULT_MLX_WHISPER_MODEL : '');
+      return { cliKind, cliPath: resolvedCli, modelPath: '', model, needsWav: true };
     }
 
     // 1. whisper-cli (whisper-cpp)：需同时存在可执行文件与可读 ggml 模型文件
@@ -477,20 +548,24 @@ export function resolveServerSttConfig({
     const detected = typeof detectLocalCli === 'function'
       ? detectLocalCli({ env, homeDir, localStt })
       : detectLocalWhisperCli({ env, homeDir, localStt });
-    if (detected && detected.cliPath) {
-      return {
-        configured: true,
-        source: 'local-whisper',
-        transport: 'cli',
-        apiBaseUrl: '',
-        apiKey: '',
-        model: trimVoiceString(detected.model),
-        allowNoKey: false,
-        cliKind: detected.cliKind || inferCliKind(detected.cliPath),
-        cliPath: detected.cliPath,
-        modelPath: trimVoiceString(detected.modelPath),
-        needsWav: detected.needsWav !== false,
-      };
+    if (detected && isSafeAbsolutePath(detected.cliPath)) {
+      const cliKind = detected.cliKind || inferCliKind(detected.cliPath);
+      const model = trimVoiceString(detected.model);
+      if (cliKind && (!model || isSafeSttModelName(model))) {
+        return {
+          configured: true,
+          source: 'local-whisper',
+          transport: 'cli',
+          apiBaseUrl: '',
+          apiKey: '',
+          model,
+          allowNoKey: false,
+          cliKind,
+          cliPath: detected.cliPath,
+          modelPath: trimVoiceString(detected.modelPath),
+          needsWav: detected.needsWav !== false,
+        };
+      }
     }
   }
 

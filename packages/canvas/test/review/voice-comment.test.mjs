@@ -494,8 +494,6 @@ test('[业务] voice-comment：422 VOICE_AUDIO_NEEDS_WAV 自动转 WAV 重试一
     snapshot: { audioBlob: fakeWebm, companionTranscript: '伴随听写备用' },
     baseMime: 'audio/webm',
     serverMode: 'local',
-    voiceSttSource: 'local-whisper',
-    voiceSttNeedsWav: true,
     doc: fakeDoc,
     transcodeToWav: async blob => {
       assert.equal(blob, fakeWebm);
@@ -527,6 +525,39 @@ test('[业务] voice-comment：422 VOICE_AUDIO_NEEDS_WAV 自动转 WAV 重试一
     kind: 'ok',
     summary: '顶部导航高度改为 48px',
     transcript: '顶部导航高度改成 48px',
+  });
+
+  // 1.1 WAV 解码异常且存在伴随听写时自动降级走 JSON 文本提炼（P2-2）
+  const fallbackCalls = [];
+  const decodeFallbackOutcome = await executeVoiceSummarizeFlow({
+    snapshot: { audioBlob: fakeWebm, companionTranscript: '把主按钮改为圆角' },
+    baseMime: 'audio/webm',
+    serverMode: 'local',
+    doc: fakeDoc,
+    transcodeToWav: async () => {
+      throw new Error('decodeAudioData failed');
+    },
+    fetchImpl: async (_url, init) => {
+      fallbackCalls.push(init.headers['Content-Type']);
+      if (fallbackCalls.length === 1) {
+        return {
+          ok: false,
+          status: 422,
+          json: async () => ({ code: 'VOICE_AUDIO_NEEDS_WAV', message: '需要 WAV 音频格式以进行本地转写' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'ok', summary: '主按钮改为圆角', transcript: '把主按钮改为圆角' }),
+      };
+    },
+  });
+  assert.deepEqual(fallbackCalls, ['audio/webm', 'application/json']);
+  assert.deepEqual(decodeFallbackOutcome, {
+    kind: 'ok',
+    summary: '主按钮改为圆角',
+    transcript: '把主按钮改为圆角',
   });
 
   // 2. 重试后仍返回 422 VOICE_AUDIO_NEEDS_WAV -> 最多重试 1 次防死循环，直接抛错

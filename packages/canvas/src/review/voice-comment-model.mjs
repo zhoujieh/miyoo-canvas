@@ -402,8 +402,6 @@ export async function executeVoiceSummarizeFlow({
   serverMode = 'local',
   voiceApiConfig = null,
   voiceSummarizeProtocol = null,
-  voiceSttSource = 'none',
-  voiceSttNeedsWav = false,
   url = '/api/voice/summarize',
   fetchImpl = fetch,
   transcodeToWav = null,
@@ -419,31 +417,6 @@ export async function executeVoiceSummarizeFlow({
     voiceSummarizeProtocol,
     baseMime,
   });
-
-  let summarizeBlob = snapshot.audioBlob;
-  let summarizeMime = baseMime;
-  if (useOpenAiTranscode && typeof transcodeToWav === 'function') {
-    summarizeBlob = await transcodeToWav(snapshot.audioBlob);
-    summarizeMime = 'audio/wav';
-  }
-
-  const sendAudioRequest = (blob, mime) => {
-    const audioHeaders = buildVoiceSummarizeHeaders({
-      serverMode,
-      voiceApiConfig,
-      audioMime: mime,
-      doc,
-    });
-    return fetchImpl(url, {
-      method: 'POST',
-      headers: audioHeaders,
-      body: blob,
-      signal,
-    });
-  };
-
-  let audioResponse = await sendAudioRequest(summarizeBlob, summarizeMime);
-  let wavRetried = false;
 
   const runTextFallback = async () => {
     const textHeaders = buildVoiceSummarizeHeaders({
@@ -475,6 +448,38 @@ export async function executeVoiceSummarizeFlow({
     };
   };
 
+  let summarizeBlob = snapshot.audioBlob;
+  let summarizeMime = baseMime;
+  if (useOpenAiTranscode && typeof transcodeToWav === 'function') {
+    try {
+      summarizeBlob = await transcodeToWav(snapshot.audioBlob);
+      summarizeMime = 'audio/wav';
+    } catch (transcodeErr) {
+      if (companionTranscript) {
+        return await runTextFallback();
+      }
+      throw transcodeErr;
+    }
+  }
+
+  const sendAudioRequest = (blob, mime) => {
+    const audioHeaders = buildVoiceSummarizeHeaders({
+      serverMode,
+      voiceApiConfig,
+      audioMime: mime,
+      doc,
+    });
+    return fetchImpl(url, {
+      method: 'POST',
+      headers: audioHeaders,
+      body: blob,
+      signal,
+    });
+  };
+
+  let audioResponse = await sendAudioRequest(summarizeBlob, summarizeMime);
+  let wavRetried = false;
+
   if (!audioResponse.ok) {
     let err = await parseErrorResponse(audioResponse);
     // 服务端本地 Whisper CLI 需要 WAV 时，自动转 16kHz 单声道 WAV 重试一次（最多 1 次防死循环）
@@ -486,8 +491,15 @@ export async function executeVoiceSummarizeFlow({
       && typeof transcodeToWav === 'function'
     ) {
       wavRetried = true;
-      summarizeBlob = await transcodeToWav(snapshot.audioBlob);
-      summarizeMime = 'audio/wav';
+      try {
+        summarizeBlob = await transcodeToWav(snapshot.audioBlob);
+        summarizeMime = 'audio/wav';
+      } catch (transcodeErr) {
+        if (companionTranscript) {
+          return await runTextFallback();
+        }
+        throw transcodeErr;
+      }
       audioResponse = await sendAudioRequest(summarizeBlob, summarizeMime);
       if (!audioResponse.ok) {
         err = await parseErrorResponse(audioResponse);

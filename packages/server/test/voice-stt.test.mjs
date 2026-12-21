@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { chmod, cp, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { start } from '../src/server.mjs';
@@ -13,6 +13,7 @@ import {
 import {
   buildMultipartFormData,
   buildWhisperTargetUrl,
+  defaultExecFilePromise,
   transcribeViaHttpWhisper,
   transcribeViaLocalCli,
 } from '../src/voice-stt.mjs';
@@ -542,4 +543,196 @@ test('[业务] voice-stt：主链路 no_audio 自动串联 STT -> 文本提炼�
     voiceSttNeedsWav: true,
   });
   assert.equal(JSON.stringify(runtimeInfo).includes('/secret/'), false);
+});
+
+test('[鉴权] voice-stt：AbortSignal 强杀忽略 SIGTERM 的子进程并等待退出后清理临时目录（P0-1 #189）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-stt-kill-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const pidFile = path.join(tmp, 'child.pid');
+  let capturedTmpDir = '';
+  const abortController = new AbortController();
+
+  const childScript = [
+    "const fs = require('node:fs');",
+    "process.on('SIGTERM', () => {});",
+    'fs.writeFileSync(process.argv[1], String(process.pid));',
+    'setInterval(() => {}, 60000);',
+  ].join(' ');
+
+  const cliPromise = transcribeViaLocalCli({
+    sttConfig: {
+      configured: true,
+      source: 'local-whisper',
+      transport: 'cli',
+      cliKind: 'whisper-cli',
+      cliPath: '/opt/mock/whisper-cli',
+      modelPath: '/opt/mock/ggml-small.bin',
+      needsWav: true,
+    },
+    audioBytes: buildMinimalWav(),
+    audioMime: 'audio/wav',
+    signal: abortController.signal,
+    execFileImpl: (_file, _args, options) => {
+      capturedTmpDir = options.cwd;
+      return defaultExecFilePromise(process.execPath, ['-e', childScript, pidFile], options);
+    },
+  });
+
+  // 等待真实子进程启动并落盘 PID（实等说明：需确认子进程已注册 SIGTERM 忽略处理器）
+  let childPid = 0;
+  for (let i = 0; i < 100; i += 1) {
+    try {
+      const raw = await readFile(pidFile, 'utf8');
+      if (raw.trim()) {
+        childPid = Number(raw.trim());
+        break;
+      }
+    } catch {
+      // 尚未落盘继续短等
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(Number.isInteger(childPid) && childPid > 0, '测试子进程应已启动并写入 PID');
+
+  abortController.abort();
+  await assert.rejects(cliPromise, err => err.status === 499 && err.code === 'VOICE_ABORTED');
+
+  // promise settle 时子进程已被 SIGKILL 彻底杀死且临时目录已清理干净
+  assert.throws(() => process.kill(childPid, 0), err => err.code === 'ESRCH');
+  assert.ok(capturedTmpDir);
+  await assert.rejects(stat(capturedTmpDir), err => err.code === 'ENOENT');
+});
+
+test('[鉴权] voice-stt：CLI 白名单、绝对路径、模型符号链接与参数注入纵深防御（P0-2 & P2-1 #189）', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-stt-sec-'));
+  t.after(async () => {
+    clearLocalSttCache();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const homeDir = path.join(tmp, 'home');
+  const binDir = path.join(tmp, 'bin');
+  const modelsDir = path.join(tmp, 'models');
+  await mkdir(homeDir, { recursive: true });
+  await mkdir(binDir, { recursive: true });
+  await mkdir(modelsDir, { recursive: true });
+
+  const badBin = path.join(binDir, 'not-whisper');
+  const goodBin = path.join(binDir, 'whisper-cli');
+  const realModel = path.join(modelsDir, 'ggml-base.bin');
+  const symModel = path.join(modelsDir, 'ggml-link.bin');
+  await writeFile(badBin, '#!/bin/sh\nexit 0\n');
+  await writeFile(goodBin, '#!/bin/sh\nexit 0\n');
+  await chmod(badBin, 0o755);
+  await chmod(goodBin, 0o755);
+  await writeFile(realModel, 'model-bytes');
+  await symlink(realModel, symModel);
+
+  // 1. voice.json cliPath 指向非白名单程序被拒
+  await writeFile(path.join(homeDir, 'voice.json'), JSON.stringify({ stt: { cliPath: badBin, modelPath: realModel } }));
+  assert.equal(resolveServerSttConfig({ env: { PATH: '' }, miyooHomeDir: homeDir }).configured, false);
+
+  // 2. 相对路径 cliPath / modelPath 被拒
+  await writeFile(path.join(homeDir, 'voice.json'), JSON.stringify({ stt: { cliPath: 'whisper-cli', modelPath: 'ggml-base.bin' } }));
+  clearLocalSttCache();
+  assert.equal(resolveServerSttConfig({ env: { PATH: '' }, miyooHomeDir: homeDir }).configured, false);
+
+  // 3. 模型符号链接（voice.json 与 MIYOO_STT_MODEL_PATH）均被拒
+  await writeFile(path.join(homeDir, 'voice.json'), JSON.stringify({ stt: { cliPath: goodBin, modelPath: symModel } }));
+  clearLocalSttCache();
+  assert.equal(resolveServerSttConfig({ env: { PATH: '' }, miyooHomeDir: homeDir }).configured, false);
+
+  clearLocalSttCache();
+  assert.equal(resolveServerSttConfig({
+    env: { PATH: binDir, MIYOO_STT_MODEL_PATH: symModel },
+    miyooHomeDir: path.join(tmp, 'empty-home'),
+  }).configured, false);
+
+  // 4. `-` 开头 model（如 --help）或非法 language 在配置与执行双层均被拒
+  clearLocalSttCache();
+  assert.equal(resolveServerSttConfig({
+    env: { PATH: binDir, MIYOO_STT_MODEL_PATH: realModel, MIYOO_STT_MODEL: '--help' },
+    miyooHomeDir: path.join(tmp, 'empty-home'),
+  }).configured, false);
+
+  await assert.rejects(
+    transcribeViaLocalCli({
+      sttConfig: { configured: true, transport: 'cli', cliKind: 'mlx_whisper', cliPath: '/opt/mock/mlx_whisper', model: '--help', needsWav: true },
+      audioBytes: buildMinimalWav(),
+      audioMime: 'audio/wav',
+      execFileImpl: async () => { throw new Error('should not execute'); },
+    }),
+    err => err.status === 503 && err.code === 'VOICE_STT_NOT_CONFIGURED',
+  );
+
+  await assert.rejects(
+    transcribeViaLocalCli({
+      sttConfig: { configured: true, transport: 'cli', cliKind: 'whisper-cli', cliPath: '/opt/mock/whisper-cli', modelPath: '/opt/mock/ggml-small.bin', needsWav: true },
+      audioBytes: buildMinimalWav(),
+      audioMime: 'audio/wav',
+      language: '--evil-flag',
+      execFileImpl: async () => { throw new Error('should not execute'); },
+    }),
+    err => err.status === 503 && err.code === 'VOICE_STT_NOT_CONFIGURED',
+  );
+
+  // 5. P2-1：multipart CRLF 注入拒绝与官方域名 allowNoKey 二次拦截
+  assert.throws(
+    () => buildMultipartFormData({ audioBytes: buildMinimalWebm(), audioMime: 'audio/webm', model: 'whisper-1\r\nX-Evil: 1' }),
+    err => err.status === 400 && err.code === 'VOICE_STT_INVALID_INPUT',
+  );
+  await assert.rejects(
+    transcribeViaHttpWhisper({
+      sttConfig: { configured: true, transport: 'http', apiBaseUrl: 'https://api.openai.com/v1', allowNoKey: true, apiKey: '' },
+      audioBytes: buildMinimalWebm(),
+      audioMime: 'audio/webm',
+      validateAndPin: async url => ({ url: new URL(url), hostname: 'api.openai.com', port: 443, pinnedAddresses: [{ address: '1.2.3.4', family: 4 }], isLocalInference: false }),
+      requestImpl: async () => { throw new Error('should not send'); },
+    }),
+    err => err.status === 503 && err.code === 'VOICE_STT_NOT_CONFIGURED',
+  );
+});
+
+test('[业务] voice-stt：mode=text 系统提示词不含 no_audio 冲突条款且 mode=audio 保留（P1-1 #189）', async t => {
+  const capturedBodies = [];
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: {
+      MIYOO_VOICE_API_BASE_URL: 'http://10.0.0.5:8787',
+      MIYOO_VOICE_ALLOW_NO_KEY: '1',
+      MIYOO_STT_API_BASE_URL: 'http://10.0.0.9:9000',
+      MIYOO_STT_ALLOW_NO_KEY: '1',
+    },
+    requestImpl: async req => {
+      if (req.url.pathname.endsWith('/v1/audio/transcriptions')) {
+        return { status: 200, text: JSON.stringify({ text: '把按钮文案改为保存' }) };
+      }
+      const parsed = JSON.parse(req.body);
+      const sysPrompt = parsed?.systemInstruction?.parts?.[0]?.text || '';
+      capturedBodies.push(sysPrompt);
+      if (capturedBodies.length === 1) {
+        return {
+          status: 200,
+          text: JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"no_audio","summary":"","transcript":""}' }] } }] }),
+        };
+      }
+      return {
+        status: 200,
+        text: JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"按钮文案改为保存","transcript":"把按钮文案改为保存"}' }] } }] }),
+      };
+    },
+  });
+
+  const pageToken = await fetchPageToken(projectBase);
+  const res = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'audio/webm' },
+    body: buildMinimalWebm(),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(capturedBodies.length, 2);
+  // 首次 audio 模式保留 no_audio 区分条款
+  assert.ok(capturedBodies[0].includes('no_audio'));
+  // STT 转写后二次 text 模式绝不含 no_audio 或强迫听取音频条款
+  assert.equal(capturedBodies[1].includes('no_audio'), false);
+  assert.equal(capturedBodies[1].includes('请直接听取音频'), false);
 });
