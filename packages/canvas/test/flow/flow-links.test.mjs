@@ -157,10 +157,13 @@ test('连线标签白色文字在深浅主题均达标 WCAG AA (>= 4.5:1)，删�
   assert.match(flowCss, /\.flow-link-label\s*\{[^}]*white-space:\s*pre-wrap/);
   assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*background:\s*transparent/);
   assert.match(flowCss, /\.flow-link-label-input\s*\{[^}]*border:\s*0/);
-  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*1px solid var\(--colors-border-strong\)/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*border:\s*0/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*box-shadow:\s*none/);
+  assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-text\)\s+\d+%,\s*var\(--colors-surface\)\)/);
   assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*color:\s*var\(--colors-text-secondary\)/);
   assert.match(flowCss, /\.flow-link-delete\s*\{[^}]*display:\s*grid/);
   assert.match(flowCss, /\.flow-link-delete\s+svg\s*\{[^}]*width:\s*var\(--delete-icon-size\)/);
+  assert.doesNotMatch(flowCss, /\.flow-link-delete:hover\s*\{[^}]*border-color:/);
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*color:\s*var\(--colors-danger\)/);
   assert.match(flowCss, /\.flow-link-delete:hover\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--colors-danger\)/);
 
