@@ -33,8 +33,9 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
 /**
  * 判断当前会话是否具备发起语音评论的条件：
  * - 优先 AI 提炼（服务端或本机个人 API 已配置 + 浏览器支持录音）；
+ * - 未配置 AI API 但本机离线高清模型已就绪时，走浏览器离线高清转写（保留原声附件）；
  * - 本机零配置时自动降级为浏览器原生听写（纯转文字兜底）；
- * - 公网评审台未配服务端语音时仍隐藏入口，不启用浏览器原生听写。
+ * - 公网评审台未配服务端语音时仍隐藏入口，不启用浏览器离线模型与原生听写。
  */
 export function resolveVoiceAvailability({
   serverMode = 'local',
@@ -42,6 +43,7 @@ export function resolveVoiceAvailability({
   voiceApiConfig = null,
   recordingSupported = true,
   browserDictationSupported = false,
+  browserSttState = 'not_installed',
 } = {}) {
   const isPublicReview = serverMode === 'public-review';
   const hasServer = Boolean(voiceSummarizeEnabled);
@@ -58,6 +60,16 @@ export function resolveVoiceAvailability({
       configured: true,
       mode: canRecord ? 'ai-summarize' : 'unavailable',
       unavailableReason: canRecord ? '' : '当前浏览器不支持录音，已切换文本输入',
+    };
+  }
+
+  if (!isPublicReview && browserSttState === 'ready' && recordingSupported) {
+    return {
+      visible,
+      canRecord: true,
+      configured: false,
+      mode: 'browser-stt',
+      unavailableReason: '',
     };
   }
 
@@ -106,6 +118,7 @@ export function describeVoiceRuntimeSource({
   voiceSummarizeSource = 'none',
   voiceSttSource = 'none',
   browserDictationSupported = false,
+  browserSttState = 'not_installed',
 } = {}) {
   const sttPrefix = voiceSttSource === 'local-whisper'
     ? '本地离线转写'
@@ -130,6 +143,9 @@ export function describeVoiceRuntimeSource({
   }
   if (voiceSummarizeSource === 'local-config') {
     return sttPrefix ? `当前使用：${sttPrefix} + 本机配置文件提炼` : '当前使用：本机配置文件语音服务';
+  }
+  if (browserSttState === 'ready') {
+    return '当前使用：浏览器离线高清模型（本地免配置）';
   }
   if (browserDictationSupported) {
     return '当前使用：浏览器原生听写（仅转文字，配置 API 可开启 AI 提炼）';
@@ -405,12 +421,20 @@ export async function executeVoiceSummarizeFlow({
   url = '/api/voice/summarize',
   fetchImpl = fetch,
   transcodeToWav = null,
+  browserSttState = 'not_installed',
+  preferBrowserStt = false,
+  transcribeInBrowser = null,
+  onTriggerBrowserSttDownload = null,
+  onAudioUnsupportedDetected = null,
+  onStatus = null,
   doc,
   signal,
 }) {
   const companionTranscript = typeof snapshot?.companionTranscript === 'string'
     ? snapshot.companionTranscript.trim()
     : '';
+  const isLocal = serverMode !== 'public-review';
+  const canUseBrowserStt = isLocal && browserSttState === 'ready' && typeof transcribeInBrowser === 'function';
   const useOpenAiTranscode = shouldTranscodeVoiceToWav({
     serverMode,
     voiceApiConfig,
@@ -418,7 +442,9 @@ export async function executeVoiceSummarizeFlow({
     baseMime,
   });
 
-  const runTextFallback = async () => {
+  const runTextSummarize = async transcriptText => {
+    const cleaned = String(transcriptText || '').trim();
+    if (!cleaned) return { kind: 'empty' };
     const textHeaders = buildVoiceSummarizeHeaders({
       serverMode,
       voiceApiConfig,
@@ -428,7 +454,7 @@ export async function executeVoiceSummarizeFlow({
     const textResponse = await fetchImpl(url, {
       method: 'POST',
       headers: textHeaders,
-      body: JSON.stringify({ transcript: companionTranscript }),
+      body: JSON.stringify({ transcript: cleaned }),
       signal,
     });
     if (!textResponse.ok) {
@@ -444,9 +470,76 @@ export async function executeVoiceSummarizeFlow({
       summary: String(textResult.summary).trim(),
       transcript: (typeof textResult.transcript === 'string' && textResult.transcript.trim())
         ? textResult.transcript.trim()
-        : companionTranscript,
+        : cleaned,
     };
   };
+
+  const runBrowserSttThenSummarize = async () => {
+    const offlineText = String(await transcribeInBrowser(snapshot.audioBlob, { signal }) || '').trim();
+    if (offlineText) {
+      return await runTextSummarize(offlineText);
+    }
+    if (companionTranscript) {
+      return await runTextSummarize(companionTranscript);
+    }
+    return { kind: 'empty' };
+  };
+
+  const handleAudioUnsupported = async () => {
+    onAudioUnsupportedDetected?.();
+    if (canUseBrowserStt) {
+      try {
+        return await runBrowserSttThenSummarize();
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
+        if (companionTranscript) {
+          return await runTextSummarize(companionTranscript);
+        }
+        throw err;
+      }
+    }
+    if (isLocal && browserSttState === 'not_installed' && typeof onTriggerBrowserSttDownload === 'function') {
+      let triggered = false;
+      try {
+        triggered = (await onTriggerBrowserSttDownload()) !== false;
+      } catch {
+        triggered = false;
+      }
+      if (triggered) {
+        onStatus?.('当前接口不支持音频，已在后台准备离线高清模型（仅首次）');
+      }
+      if (companionTranscript) {
+        return await runTextSummarize(companionTranscript);
+      }
+      return {
+        kind: 'error',
+        message: triggered
+          ? '当前接口不支持音频，正在后台准备离线高清模型，就绪后点击重试即可'
+          : '离线高清模型下载启动失败，请在全局设置中重试下载',
+      };
+    }
+    if (isLocal && browserSttState === 'downloading') {
+      if (companionTranscript) {
+        return await runTextSummarize(companionTranscript);
+      }
+      return { kind: 'error', message: '离线高清模型正在下载中，就绪后点击重试即可' };
+    }
+    if (isLocal && browserSttState === 'error') {
+      if (companionTranscript) {
+        return await runTextSummarize(companionTranscript);
+      }
+      return { kind: 'error', message: '离线高清模型下载失败，请在全局设置中重试下载' };
+    }
+    if (companionTranscript) {
+      return await runTextSummarize(companionTranscript);
+    }
+    return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+  };
+
+  // 已知当前纯文本通道不支持音频且本机离线高清模型已就绪时，直接离线转写 + JSON 提炼
+  if (preferBrowserStt && canUseBrowserStt) {
+    return await runBrowserSttThenSummarize();
+  }
 
   let summarizeBlob = snapshot.audioBlob;
   let summarizeMime = baseMime;
@@ -456,7 +549,7 @@ export async function executeVoiceSummarizeFlow({
       summarizeMime = 'audio/wav';
     } catch (transcodeErr) {
       if (companionTranscript) {
-        return await runTextFallback();
+        return await runTextSummarize(companionTranscript);
       }
       throw transcodeErr;
     }
@@ -496,7 +589,7 @@ export async function executeVoiceSummarizeFlow({
         summarizeMime = 'audio/wav';
       } catch (transcodeErr) {
         if (companionTranscript) {
-          return await runTextFallback();
+          return await runTextSummarize(companionTranscript);
         }
         throw transcodeErr;
       }
@@ -507,6 +600,9 @@ export async function executeVoiceSummarizeFlow({
     }
 
     if (!audioResponse.ok) {
+      if (err.code === 'VOICE_AUDIO_UNSUPPORTED' || err.code === 'VOICE_AUDIO_FORMAT_UNSUPPORTED') {
+        return await handleAudioUnsupported();
+      }
       const canFallback = companionTranscript && (
         AUDIO_FALLBACK_ERROR_CODES.has(err.code)
         || audioResponse.status === 400
@@ -515,10 +611,7 @@ export async function executeVoiceSummarizeFlow({
         || audioResponse.status === 502
       );
       if (canFallback) {
-        return await runTextFallback();
-      }
-      if (err.code === 'VOICE_AUDIO_UNSUPPORTED') {
-        return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+        return await runTextSummarize(companionTranscript);
       }
       throw new Error(err.message);
     }
@@ -534,11 +627,11 @@ export async function executeVoiceSummarizeFlow({
   }
 
   const audioUnsupported = Boolean(audioResult?.audioUnsupported);
-  if (companionTranscript) {
-    return await runTextFallback();
-  }
   if (audioUnsupported) {
-    return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+    return await handleAudioUnsupported();
+  }
+  if (companionTranscript) {
+    return await runTextSummarize(companionTranscript);
   }
   return { kind: 'empty' };
 }

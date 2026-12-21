@@ -27,6 +27,7 @@
 .ui-text[data-weight="semibold"] { font-weight: 600; }
 .ui-text[data-tone="secondary"] { color: var(--colors-text-secondary); }
 .ui-text[data-tone="tertiary"] { color: var(--colors-text-tertiary); }
+.ui-text[data-tone="danger"] { color: var(--colors-danger); }
 .ui-text[data-lines] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .ui-text[data-lines="1"] { -webkit-line-clamp: 1; }
 .ui-badge {

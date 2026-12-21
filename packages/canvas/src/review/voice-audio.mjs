@@ -98,10 +98,9 @@ export function encodeMonoPcm16Wav(samples, sampleRate = 16000) {
 }
 
 /**
- * 使用 WebAudio OfflineAudioContext 将浏览器录制的 WebM/MP4 音频轻量重采样为 16kHz 单声道 16-bit WAV，
- * 供 OpenAI Chat Completions `input_audio` 兼容端点使用（回听附件仍保留原始小体积 WebM/M4A）。
+ * 使用 WebAudio OfflineAudioContext 将浏览器录制的 WebM/MP4 音频解码并重采样为 16kHz 单声道 Float32Array PCM。
  */
-export async function transcodeAudioBlobToWav(blob, targetSampleRate = 16000) {
+export async function decodeAudioBlobToPcm16k(blob, targetSampleRate = 16000) {
   const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : globalThis.webkitAudioContext;
   const OfflineCtx = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext : globalThis.webkitOfflineAudioContext;
   if (!AudioCtx || !OfflineCtx) {
@@ -122,7 +121,16 @@ export async function transcodeAudioBlobToWav(blob, targetSampleRate = 16000) {
   source.connect(offline.destination);
   source.start(0);
   const rendered = await offline.startRendering();
-  const wavBytes = encodeMonoPcm16Wav(rendered.getChannelData(0), targetSampleRate);
+  return new Float32Array(rendered.getChannelData(0));
+}
+
+/**
+ * 使用 WebAudio OfflineAudioContext 将浏览器录制的 WebM/MP4 音频轻量重采样为 16kHz 单声道 16-bit WAV，
+ * 供 OpenAI Chat Completions `input_audio` 兼容端点使用（回听附件仍保留原始小体积 WebM/M4A）。
+ */
+export async function transcodeAudioBlobToWav(blob, targetSampleRate = 16000) {
+  const pcm = await decodeAudioBlobToPcm16k(blob, targetSampleRate);
+  const wavBytes = encodeMonoPcm16Wav(pcm, targetSampleRate);
   return new Blob([wavBytes], { type: 'audio/wav' });
 }
 

@@ -234,6 +234,8 @@
 - `packages/canvas/src/ui/voice-pill.jsx`
 - `packages/canvas/src/ui/voice-pill.css`
 - `packages/canvas/src/review/voice-audio.mjs`
+- `packages/canvas/src/review/voice-browser-stt.mjs`
+- `packages/canvas/src/review/voice-browser-stt-worker.mjs`
 - `packages/canvas/src/review/voice-comment-model.mjs`
 - `packages/canvas/src/review/voice-speech-recognition.mjs`
 - `packages/canvas/src/review/use-voice-comment.jsx`
