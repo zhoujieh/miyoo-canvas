@@ -262,6 +262,17 @@ button.ui-section-header { cursor: pointer; }
 }
 .canvas-controls .canvas-dock-slot[data-fluid-block] { height: auto; }
 .canvas-controls .canvas-dock-item { display: grid; place-items: center; transform-origin: right center; overflow: visible; }
+.canvas-controls .agent-toolbar-trigger[data-layout="toolbar"] {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  line-height: 0;
+}
 .canvas-controls .ui-tool-button,
 .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"],
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] {

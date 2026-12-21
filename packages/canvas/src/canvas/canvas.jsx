@@ -25,7 +25,7 @@ import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-pres
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
 import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
-import { canvasDensity } from '../ui/panel-state.mjs';
+import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
 export { dispatchCanvasDeleteKeydown };
@@ -845,7 +845,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
-      data-density={canvasDensity(zoom)}
+      data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
       onPointerDown={beginPan} onPointerMove={event => {

@@ -165,6 +165,7 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
 
   const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
   assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.ok(flowAdapter.indexOf('data-testid="board-title-info"') < flowAdapter.indexOf('data-testid="board-title-back"'), '画板信息按钮应位于返回上一页按钮上方');
   assert.ok(flowAdapter.includes('selectedSet.size < 2'));
   assert.ok(flowAdapter.includes('className="board-title-actions"'));
   assert.ok(flowAdapter.indexOf('className="board-surface-wrap"') < flowAdapter.indexOf('className="board-title-actions"'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');

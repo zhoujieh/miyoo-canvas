@@ -806,19 +806,41 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   color: var(--colors-text-secondary);
 }
 /* 右侧工具栏顶部纯 Agent 连接入口 + 复用 #132 PulsingBorder 光效 */
+.miyoo-avatar {
+  --miyoo-avatar-g1: #ECE6DF;
+  --miyoo-avatar-g2: #D6CEC5;
+  --miyoo-avatar-g3: #A398A6;
+  --miyoo-avatar-g4: #6E6275;
+  --miyoo-avatar-g5: #3D3342;
+  --miyoo-avatar-hole: #FAF8F5;
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+:root[data-theme="dark"] .miyoo-avatar {
+  --miyoo-avatar-g1: #2C2432;
+  --miyoo-avatar-g2: #3D3342;
+  --miyoo-avatar-g3: #6E6275;
+  --miyoo-avatar-g4: #A398A6;
+  --miyoo-avatar-g5: #EAE4DC;
+  --miyoo-avatar-hole: #221C26;
+}
 .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"] {
+  box-sizing: border-box;
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   inline-size: var(--tool-button-size);
   min-inline-size: var(--tool-button-size);
   block-size: var(--tool-button-size);
   min-block-size: var(--tool-button-size);
+  margin: 0;
   padding: 0;
+  border: 0;
   border-radius: var(--rounded-full);
   background-color: transparent;
   color: var(--colors-text);
+  line-height: 0;
   overflow: visible;
 }
 .workspace .canvas-controls .agent-toolbar-trigger[data-layout="toolbar"]:is(:hover, [data-hovered]):not([aria-expanded="true"]) {
@@ -842,12 +864,20 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-toolbar-trigger-icon {
   position: relative;
   z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   inline-size: 100%;
   block-size: 100%;
-  line-height: 1;
+  line-height: 0;
+}
+.agent-toolbar-miyoo {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  line-height: 0;
 }
 .agent-toolbar-avatar {
   display: inline-flex;

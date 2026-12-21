@@ -317,6 +317,8 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   }));
   assert.match(idleEntryHtml, /data-testid="agent-toolbar-trigger"/);
   assert.match(idleEntryHtml, /agent-placeholder-circle/);
+  assert.match(idleEntryHtml, /data-miyoo-avatar=""/);
+  assert.doesNotMatch(idleEntryHtml, /astryx-button/);
   assert.doesNotMatch(idleEntryHtml, /change-sheet-trigger-count|data-agent-toolbar-aurora/);
 
   const workingEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {
