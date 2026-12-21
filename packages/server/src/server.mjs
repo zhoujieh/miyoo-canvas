@@ -36,6 +36,7 @@ import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
+import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
 import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
@@ -602,7 +603,7 @@ export async function start(options = {}) {
     return list;
   };
 
-  const serveHtml = async (response, { pageToken = null, sources = "'none'" } = {}) => {
+  const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
     const file = path.join(dist, 'index.html');
     let body = await readFile(file);
     const metas = [
@@ -617,7 +618,7 @@ export async function start(options = {}) {
     }
     return send(response, 200, body, {
       'Content-Type': types['.html'],
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
+      'Content-Security-Policy': "default-src 'self'; " + (connectSources ? `connect-src ${connectSources}; ` : '') + "img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
         sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
   };
@@ -830,7 +831,7 @@ export async function start(options = {}) {
       const baseSources = routing ? frameSources(data, routing) : "'none'";
       const sources = boundNetwork.buildFrameSrcCsp(baseSources, meta.slug);
       const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
-      return await serveHtml(response, { pageToken, sources });
+      return await serveHtml(response, { pageToken, sources, connectSources: routing ? buildAuthStateConnectSrc(routing) : null });
     }
     return send(response, 404, '路径不存在');
   };

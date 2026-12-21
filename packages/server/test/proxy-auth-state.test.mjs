@@ -4,7 +4,7 @@ import { SCHEMA_VERSION } from '@miyoo/schema';
 import { installLoginMonitor } from '../src/bridge/login-monitor.js';
 import { loadCloudConfig } from '../src/cloud-config.mjs';
 import { proxyRuntime } from '../src/proxy.mjs';
-import { buildServiceLoginSummary, handleAuthStateRequest } from '../src/proxy-auth-state.mjs';
+import { buildAuthStateConnectSrc, buildServiceLoginSummary, handleAuthStateRequest } from '../src/proxy-auth-state.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
 
 function createMockResponse() {
@@ -333,4 +333,22 @@ test('[业务] login-monitor：readyState 为 complete 晚挂载时 → 立即�
   assert.deepEqual(fetched, ['/__miyoo/auth-state']);
   assert.ok(posted.some(entry => entry.msg.type === 'login-route' && entry.msg.route === '/login'));
   assert.ok(posted.some(entry => entry.msg.type === 'auth-state' && entry.msg.hasLoginCookie === false));
+});
+
+test('[鉴权] proxy-auth-state：buildAuthStateConnectSrc 精确放行配齐 loginPath 与 loggedInCookie 的代理源', () => {
+  const routing = {
+    summary: {
+      services: [
+        { id: 'shop', proxy: true, proxyOrigin: 'https://p--shop--demo.canvas.example.com', loginPath: '/login', hasLoggedInCookieCheck: true },
+        { id: 'dup', proxy: true, proxyOrigin: 'https://p--shop--demo.canvas.example.com/', loginPath: '/login', hasLoggedInCookieCheck: true },
+        { id: 'no-cookie', proxy: true, proxyOrigin: 'https://p--nocookie--demo.canvas.example.com', loginPath: '/login', hasLoggedInCookieCheck: false },
+        { id: 'direct', proxy: false, proxyOrigin: 'https://p--direct--demo.canvas.example.com', loginPath: '/login', hasLoggedInCookieCheck: true },
+        { id: 'locked', proxy: true, proxyOrigin: 'https://p--locked--demo.canvas.example.com', loginPath: '/login', hasLoggedInCookieCheck: true, credentialMode: 'scenario-only' },
+        { id: 'wildcard', proxy: true, proxyOrigin: 'https://*.canvas.example.com', loginPath: '/login', hasLoggedInCookieCheck: true },
+      ],
+    },
+  };
+  assert.equal(buildAuthStateConnectSrc(routing), "'self' https://p--shop--demo.canvas.example.com");
+  assert.equal(buildAuthStateConnectSrc(null), null);
+  assert.equal(buildAuthStateConnectSrc({ summary: { services: [{ id: 'no-cookie', proxy: true, proxyOrigin: 'https://p--nc.example.com', loginPath: '/login', hasLoggedInCookieCheck: false }] } }), null);
 });
