@@ -342,6 +342,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     bridges?.subscribe ?? noopSubscribe,
     () => Boolean(bridges?.get?.(board.id)?.ready),
   );
+  const frameCanCapture = useSyncExternalStore(
+    bridges?.subscribe ?? noopSubscribe,
+    () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false,
+  );
   const frameDocKey = useSyncExternalStore(
     bridges?.subscribe ?? noopSubscribe,
     () => bridges?.get?.(board.id)?.documentKey ?? '',
@@ -381,7 +385,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     if (effectiveLive) bridges?.markLoadedLive?.(snapshotKey);
   }, [bridges, effectiveLive, snapshotKey]);
   useEffect(() => {
-    if (!canCaptureLive || !frameReady || !canCaptureNow) {
+    if (!canCaptureLive || !frameReady || !canCaptureNow || !frameCanCapture) {
       schedulerRef.current?.dispose();
       schedulerRef.current = null;
       return undefined;
@@ -390,7 +394,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     const controller = new AbortController();
     const doCapture = async () => {
       const frame = bridges?.get?.(board.id);
-      if (!frame?.ready || !basePageRef.current || activeCaptureKeyRef.current !== activeKey || controller.signal.aborted) {
+      if (!frame?.ready || frame.canCaptureSnapshot === false || !basePageRef.current || activeCaptureKeyRef.current !== activeKey || controller.signal.aborted) {
         return false;
       }
       const seq = ++captureSeqRef.current;
@@ -441,7 +445,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       scheduler.dispose();
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [canCaptureLive, frameReady, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
+  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
   const prevRouteRef = useRef('');
   useEffect(() => {
     const prev = prevRouteRef.current;

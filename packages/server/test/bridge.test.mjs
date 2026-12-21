@@ -2323,3 +2323,56 @@ test('[业务] bridge #169: preview 模式下 iframe 获焦按 Escape 穿透上�
   assert.equal(escInput.defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 2);
 });
+
+test('[业务] bridge：HELLO 消息上报 containerBound 状态（有容器 true / 退化无容器 false）（#182）', () => {
+  function runHello(container) {
+    const signals = [];
+    const attrs = new Set();
+    const canvasOrigin = 'http://127.0.0.1:47631';
+    const parent = { postMessage: message => signals.push(message) };
+    const location = { href: `${appOrigin}/home`, pathname: '/home', search: '', hash: '', origin: appOrigin };
+    const windowObj = {
+      parent, top: parent, origin: appOrigin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+      location, history: { state: null, pushState() {}, replaceState() {}, back() {}, go() {} },
+      addEventListener() {}, removeEventListener() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+    const documentObj = {
+      readyState: 'complete', title: 'demo',
+      currentScript: {
+        dataset: {
+          miyooCanvasOrigin: canvasOrigin,
+          miyooBoard: 'board-1',
+          ...(container ? { miyooContainer: JSON.stringify(container) } : {}),
+        },
+      },
+      documentElement: {
+        style: { setProperty() {} },
+        setAttribute: name => attrs.add(name),
+        hasAttribute: name => attrs.has(name),
+        scrollWidth: 390, scrollHeight: 844,
+      },
+      head: { appendChild() {}, querySelector: () => null },
+      body: { appendChild() {} },
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+      styleSheets: [],
+    };
+    runInNewContext(source, {
+      window: windowObj, document: documentObj, URL, location, history: windowObj.history,
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      requestAnimationFrame: fn => { fn(); return 1; },
+      cancelAnimationFrame() {},
+      setTimeout: fn => { fn(); return 1; },
+      clearTimeout() {},
+      devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+      getComputedStyle: () => style(),
+    });
+    return signals.find(m => m.type === 'hello');
+  }
+
+  assert.equal(runHello({ kind: 'app', vars: {} })?.containerBound, true);
+  assert.equal(runHello(null)?.containerBound, false);
+});

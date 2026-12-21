@@ -15,6 +15,7 @@ import {
 import {
   clearExitingLayer,
   createStackState,
+  isAdapterApp,
   markStackUnloaded,
   MAX_STACK_DEPTH,
   popStackLayer,
@@ -22,6 +23,7 @@ import {
   switchStackTab,
   syncStackConfig,
 } from './app-stack.mjs';
+import { createContainerHandshakeGuard, DEGRADED_RETRY_DELAY_MS } from './container-handshake.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -330,11 +332,15 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback) {
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
   const contentListeners = new Set();
+  const handshakeGuard = createContainerHandshakeGuard({
+    expectAppContainer: Boolean(options?.expectAppContainer),
+  });
+  let degradedRetryTimer = null;
   let contentRevision = 0;
   let binding;
   let probingBinding;
@@ -466,6 +472,22 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
+      const verdict = handshakeGuard.onHello(typeof data.containerBound === 'boolean' ? data.containerBound : null);
+      if (verdict.degraded) {
+        iframe.dataset.miyooContainerDegraded = 'true';
+        if (verdict.shouldRetry) {
+          clearTimeout(degradedRetryTimer);
+          degradedRetryTimer = setTimeout(() => {
+            degradedRetryTimer = null;
+            handshakeGuard.markReloadStarted();
+            api.reload();
+          }, DEGRADED_RETRY_DELAY_MS);
+          changed();
+          return;
+        }
+      } else {
+        delete iframe.dataset.miyooContainerDegraded;
+      }
       if (binding && binding === probingBinding) {
         probingBinding = undefined;
         invalidate(false);
@@ -578,12 +600,15 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
   if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
-  return {
+  const api = {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
     get settled() { return Boolean(state) || failed || (!source.bridgeOrigin && loaded); },
+    get containerBound() { return handshakeGuard.containerBound; },
+    get containerDegraded() { return handshakeGuard.degraded; },
+    get canCaptureSnapshot() { return handshakeGuard.canCaptureSnapshot; },
     get resumedRoute() { return state && resume?.route; },
     returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
@@ -640,12 +665,15 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       iframe.src = source.url;
     },
     close() {
+      clearTimeout(degradedRetryTimer);
+      degradedRetryTimer = null;
       iframe.removeEventListener('load', onLoad);
       iframe.removeEventListener('error', onError);
       window.removeEventListener('message', receive);
       reset();
     },
   };
+  return api;
 }
 
 export function LiveFrame({
@@ -663,6 +691,7 @@ export function LiveFrame({
   // 只在真实挂载时选一次地址。收到 pushState 不应改写存活 iframe 的 src。
   const [resume, setResume] = useState(() => resumePage(pages?.get(layerId), entry));
   const frameUrl = resume?.href ?? entry;
+  const expectAppContainer = isAdapterApp(board, source);
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
@@ -683,6 +712,7 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
+      { expectAppContainer },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
@@ -693,7 +723,7 @@ export function LiveFrame({
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, expectAppContainer, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;

@@ -42,7 +42,11 @@ export function installMessagingModule(ctx) {
   }
 
   function announce() {
-    setTimeout(() => send({ type: BRIDGE_PAGE_TYPES.HELLO, sandboxed }), 0);
+    setTimeout(() => send({
+      type: BRIDGE_PAGE_TYPES.HELLO,
+      sandboxed,
+      containerBound: Boolean(ctx.containerBound),
+    }), 0);
   }
 
   function updatePage() {

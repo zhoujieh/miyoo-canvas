@@ -174,6 +174,7 @@ export function installContainerModule(ctx) {
     const raw = !ctx.isPc && script?.dataset.miyooContainer && JSON.parse(script.dataset.miyooContainer);
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
   } catch { /* 忽略格式异常的容器配置。 */ }
+  ctx.containerBound = Boolean(container);
   let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
   // 设备框真实的安全区（供 env() 与 JSBridge 返回使用；App 容器默认全屏，安全区透明不占位）。
   let deviceSafeArea = { ...ctx.currentSafeArea };

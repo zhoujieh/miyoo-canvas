@@ -155,7 +155,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: false,
-      fields: ['sandboxed'],
+      fields: ['sandboxed', 'containerBound'],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.PAGEHIDE]: {

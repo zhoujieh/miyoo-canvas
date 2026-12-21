@@ -108,29 +108,37 @@ export function startFrameLoader() {
   }
   let retryTimer = null;
   let retryCount = 0;
+  let retryStopped = false;
   function stopBoardRetry() {
+    retryStopped = true;
     if (retryTimer != null) {
-      clearInterval(retryTimer);
+      if (typeof clearTimeout === 'function') clearTimeout(retryTimer);
       retryTimer = null;
     }
   }
   observe(document);
   addEventListener('pagehide', () => {
     pending.clear();
-    clearTimeout(timer);
+    if (typeof clearTimeout === 'function') clearTimeout(timer);
     timer = null;
     stopBoardRetry();
   });
   if (!direct) return;
   const requestBoard = () => parent.postMessage({ channel, type: 'board-request', nonce }, canvas);
+  const scheduleBoardRetry = () => {
+    if (retryStopped || typeof setTimeout !== 'function') return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (retryStopped || document.documentElement.hasAttribute('data-miyoo-bridge') || ++retryCount >= 20) {
+        stopBoardRetry();
+        return;
+      }
+      requestBoard();
+      scheduleBoardRetry();
+    }, 150);
+  };
   requestBoard();
-  retryTimer = setInterval(() => {
-    if (document.documentElement.hasAttribute('data-miyoo-bridge') || ++retryCount >= 20) {
-      stopBoardRetry();
-      return;
-    }
-    requestBoard();
-  }, 150);
+  scheduleBoardRetry();
   document.addEventListener('DOMContentLoaded', () => {
     stopBoardRetry();
     if (!script.dataset.miyooLoadFailed) {

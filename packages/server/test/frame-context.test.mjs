@@ -147,7 +147,7 @@ test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接�
     const docListeners = new Map();
     const winListeners = new Map();
     const posted = [];
-    const intervals = new Map();
+    const timers = new Map();
     let nextId = 1;
     const script = {
       dataset: { miyooCanvasOrigin: canvas, miyooFrame: '11111111-2222-3333-4444-555555555555' },
@@ -176,15 +176,13 @@ test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接�
         if (!winListeners.has(type)) winListeners.set(type, []);
         winListeners.get(type).push(fn);
       },
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-      setInterval(fn, ms) {
+      setTimeout(fn, ms) {
         const id = nextId++;
-        intervals.set(id, { fn, ms });
+        timers.set(id, { fn, ms });
         return id;
       },
-      clearInterval(id) {
-        intervals.delete(id);
+      clearTimeout(id) {
+        timers.delete(id);
       },
     };
     sandbox.window = sandbox;
@@ -193,8 +191,13 @@ test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接�
     return {
       posted,
       attrs,
-      intervals,
-      tick() { for (const { fn } of [...intervals.values()]) fn(); },
+      timers,
+      tick() {
+        for (const [id, { fn }] of [...timers.entries()]) {
+          timers.delete(id);
+          fn();
+        }
+      },
       emitDoc(type) { for (const fn of docListeners.get(type) ?? []) fn(); },
       emitWin(type) { for (const fn of winListeners.get(type) ?? []) fn(); },
     };
@@ -203,23 +206,24 @@ test('[业务] frame-loader：board-request 按 150ms 短间隔重试并在接�
   // 1) 桥脚本接管（data-miyoo-bridge）时停止重试。
   const byBridge = runLoader();
   assert.equal(byBridge.posted.length, 1);
-  assert.equal(byBridge.intervals.size, 1);
-  assert.equal([...byBridge.intervals.values()][0].ms, 150);
+  assert.equal(byBridge.timers.size, 1);
+  assert.equal([...byBridge.timers.values()][0].ms, 150);
   byBridge.tick();
   assert.equal(byBridge.posted.length, 2);
+  assert.equal(byBridge.timers.size, 1);
   byBridge.attrs.add('data-miyoo-bridge');
   byBridge.tick();
   assert.equal(byBridge.posted.length, 2);
-  assert.equal(byBridge.intervals.size, 0);
+  assert.equal(byBridge.timers.size, 0);
 
   // 2) DOMContentLoaded 停表并发送 content-ready。
   const byDcl = runLoader();
   byDcl.emitDoc('DOMContentLoaded');
-  assert.equal(byDcl.intervals.size, 0);
+  assert.equal(byDcl.timers.size, 0);
   assert.equal(byDcl.posted.at(-1).msg.type, 'content-ready');
 
   // 3) pagehide 清理定时器避免泄漏。
   const byPagehide = runLoader();
   byPagehide.emitWin('pagehide');
-  assert.equal(byPagehide.intervals.size, 0);
+  assert.equal(byPagehide.timers.size, 0);
 });
