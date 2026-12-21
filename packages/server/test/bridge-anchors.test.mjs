@@ -14,6 +14,9 @@ function makeStyle(props = {}) {
     overflowX: 'visible',
     overflowY: 'visible',
     transform: 'none',
+    translate: 'none',
+    rotate: 'none',
+    scale: 'none',
     perspective: 'none',
     filter: 'none',
     backdropFilter: 'none',
@@ -301,4 +304,48 @@ test('[业务] anchors：内层普通滚动容器裁切到的元素仍返回 nul
 
   const linkMsg = signals.find(msg => msg.type === 'link-anchors');
   assert.equal(linkMsg?.anchors?.['l-out']?.status, 'offscreen');
+});
+
+test('[业务] anchors：translate/rotate/scale 与 will-change: backdrop-filter 均建立 fixed 包含块裁切（#193）', () => {
+  const cases = [
+    { id: 'translate-clip', style: { translate: '0px 8px', overflowX: 'hidden', overflowY: 'hidden' } },
+    { id: 'rotate-clip', style: { rotate: '1deg', overflowX: 'hidden', overflowY: 'hidden' } },
+    { id: 'scale-clip', style: { scale: '0.9', overflowX: 'hidden', overflowY: 'hidden' } },
+    { id: 'willchange-clip', style: { willChange: 'backdrop-filter', overflowX: 'hidden', overflowY: 'hidden' } },
+  ];
+  const elements = [];
+  const notes = [];
+  const anchors = [];
+  for (const item of cases) {
+    const container = {
+      tagName: 'DIV',
+      style: makeStyle(item.style),
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 200, width: 390, height: 200 }),
+    };
+    const btn = {
+      tagName: 'BUTTON',
+      id: item.id,
+      selectors: [`#${item.id}`],
+      textContent: item.id,
+      parentElement: container,
+      style: makeStyle({ position: 'fixed' }),
+      getBoundingClientRect: () => ({ left: 20, top: 300, right: 370, bottom: 348, width: 350, height: 48 }),
+    };
+    elements.push(container, btn);
+    notes.push({ id: `n-${item.id}`, anchor: { route: '/home', target: { css: `#${item.id}`, tag: 'BUTTON', text: item.id }, x: 0.5, y: 0.5 } });
+    anchors.push({ id: `l-${item.id}`, anchor: { route: '/home', selector: `#${item.id}` } });
+  }
+
+  const { send, signals, flushRaf } = createAnchorBridge({ elements });
+  send({ type: 'init' });
+  send({ id: '1', type: 'request', cmd: 'syncAnchors', payload: { notes } });
+  send({ id: '2', type: 'request', cmd: 'syncLinkAnchors', payload: { anchors } });
+  flushRaf();
+
+  const anchorMsg = signals.find(msg => msg.type === 'anchor-points');
+  const linkMsg = signals.find(msg => msg.type === 'link-anchors');
+  for (const item of cases) {
+    assert.equal(anchorMsg?.points?.[`n-${item.id}`], null, item.id);
+    assert.equal(linkMsg?.anchors?.[`l-${item.id}`]?.status, 'offscreen', item.id);
+  }
 });

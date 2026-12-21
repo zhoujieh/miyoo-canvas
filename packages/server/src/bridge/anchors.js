@@ -35,11 +35,14 @@ export function installAnchorsModule(ctx) {
   function establishesFixedContainingBlock(style) {
     if (!style) return false;
     if (style.transform && style.transform !== 'none') return true;
+    if (style.translate && style.translate !== 'none') return true;
+    if (style.rotate && style.rotate !== 'none') return true;
+    if (style.scale && style.scale !== 'none') return true;
     if (style.perspective && style.perspective !== 'none') return true;
     if (style.filter && style.filter !== 'none') return true;
     if (style.backdropFilter && style.backdropFilter !== 'none') return true;
     if (style.contain && /\b(paint|layout|strict|content)\b/.test(style.contain)) return true;
-    if (style.willChange && /\b(transform|perspective|filter)\b/.test(style.willChange)) return true;
+    if (style.willChange && /\b(transform|perspective|filter|backdrop-filter)\b/.test(style.willChange)) return true;
     return false;
   }
   function forEachClippingAncestor(el, visitor) {

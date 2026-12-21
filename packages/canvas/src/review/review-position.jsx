@@ -103,7 +103,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
       const adding = review.draft?.type === 'add';
       const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id, adding);
       const voicePoint = (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor)
-        ? point(voiceState.anchor, true, voiceState.id)
+        ? point(voiceState.anchor, true, voiceState.id, true)
         : null;
       const next = {
         bounds, pins, parked, anchor, voicePoint, adding, anchorId: targetId, moving: viewport.hasAttribute('data-camera-moving'),

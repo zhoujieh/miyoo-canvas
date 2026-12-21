@@ -108,6 +108,7 @@ test('[业务] review-position：新建草稿在 anchorPoints 为 null 时回退
     state: { route: '/home', viewport: { w: 390, h: 844 }, scrollY: 0 },
     anchorPoints: {
       'draft-1': null,
+      'voice-1': null,
       'saved-1': null,
       'parked-1': null,
     },
@@ -175,4 +176,26 @@ test('[业务] review-position：新建草稿在 anchorPoints 为 null 时回退
   assert.equal(noteProjection.anchor, null);
   assert.deepEqual(noteProjection.pins, []);
   assert.deepEqual(noteProjection.parked, []);
+
+  // 3. 新建语音评论（targetKind === 'new'）遇到 anchorPoints[id] === null 时同样回退点击坐标
+  const voiceProjection = runProjection(useReviewProjection, {
+    scene,
+    bridges,
+    area,
+    visible: true,
+    review: {
+      items: [savedItem],
+      note: null,
+      parked: [parkedDraft],
+      draft: null,
+      active: null,
+    },
+    voiceState: {
+      phase: 'recording',
+      targetKind: 'new',
+      id: 'voice-1',
+      anchor: { ...draftAnchor, point: { x: 0.2, y: 0.5 } },
+    },
+  });
+  assert.deepEqual(voiceProjection.voicePoint, { x: 100 + 0.2 * 390, y: 50 + 0.5 * 844, scene: 'home' });
 });
