@@ -15,11 +15,12 @@ import {
 } from './voice-audio.mjs';
 import {
   INITIAL_VOICE_COMMENT_STATE,
-  buildVoiceSummarizeHeaders,
+  executeVoiceSummarizeFlow,
   reduceVoiceComment,
   resolveVoiceAvailability,
   shouldShowVoiceBeacon,
-  shouldTranscodeVoiceToWav,
+  startCompanionDictationSafely,
+  stopCompanionDictationSafely,
 } from './voice-comment-model.mjs';
 import {
   finalizeBrowserDictation,
@@ -57,6 +58,7 @@ export function useVoiceComment({
 
   const captureRef = useRef(null);
   const dictationRef = useRef(null);
+  const companionDictationRef = useRef(null);
   const dictationWaveTimerRef = useRef(null);
   const stoppingRef = useRef(false);
   const summarizeAbortRef = useRef(null);
@@ -96,6 +98,9 @@ export function useVoiceComment({
     const dict = dictationRef.current;
     dictationRef.current = null;
     if (dict) dict.cancel();
+    const companion = companionDictationRef.current;
+    companionDictationRef.current = null;
+    if (companion) companion.cancel();
     setLevels(IDLE_LEVELS);
   }, [stopDictationWave]);
 
@@ -107,51 +112,25 @@ export function useVoiceComment({
 
     try {
       const baseMime = normalizeBaseAudioMime(snapshot.audioMime) || 'audio/webm';
-      const voiceApiConfig = prefs?.voiceApiConfig;
-      const useOpenAiTranscode = shouldTranscodeVoiceToWav({
-        serverMode,
-        voiceApiConfig,
-        voiceSummarizeProtocol,
+      const outcome = await executeVoiceSummarizeFlow({
+        snapshot,
         baseMime,
-      });
-
-      let summarizeBlob = snapshot.audioBlob;
-      let summarizeMime = baseMime;
-      if (useOpenAiTranscode) {
-        summarizeBlob = await transcodeAudioBlobToWav(snapshot.audioBlob);
-        summarizeMime = 'audio/wav';
-      }
-
-      const headers = buildVoiceSummarizeHeaders({
         serverMode,
-        voiceApiConfig,
-        audioMime: summarizeMime,
-      });
-
-      const response = await fetch(projectUrl('/api/voice/summarize'), {
-        method: 'POST',
-        headers,
-        body: summarizeBlob,
+        voiceApiConfig: prefs?.voiceApiConfig,
+        voiceSummarizeProtocol,
+        url: projectUrl('/api/voice/summarize'),
+        transcodeToWav: transcodeAudioBlobToWav,
         signal: controller.signal,
       });
-
-      if (!response.ok) {
-        let message = '语音提炼失败，请重试';
-        try {
-          const errJson = await response.json();
-          if (typeof errJson?.message === 'string' && errJson.message.trim()) message = errJson.message.trim();
-        } catch {
-          // 非 JSON 错误体保留默认轻文案
-        }
-        throw new Error(message);
-      }
-
-      const result = await response.json();
       if (controller.signal.aborted) return;
 
-      if (result?.status === 'empty' || !String(result?.summary || '').trim()) {
+      if (outcome.kind === 'empty') {
         dispatch({ type: 'SUMMARIZE_EMPTY' });
         statusRef.current?.('未检测到有效修改意见');
+        return;
+      }
+      if (outcome.kind === 'error') {
+        dispatch({ type: 'SUMMARIZE_ERROR', error: outcome.message });
         return;
       }
 
@@ -179,8 +158,8 @@ export function useVoiceComment({
 
       const committed = await onCommitRef.current?.({
         snapshot,
-        summary: String(result.summary).trim(),
-        transcript: typeof result.transcript === 'string' ? result.transcript.trim() : '',
+        summary: outcome.summary,
+        transcript: outcome.transcript,
         attachment,
       });
       if (committed === false) {
@@ -206,6 +185,8 @@ export function useVoiceComment({
     stopDictationWave();
     const dict = dictationRef.current;
     dictationRef.current = null;
+    const companion = companionDictationRef.current;
+    companionDictationRef.current = null;
     const cap = captureRef.current;
     captureRef.current = null;
     const currentSnapshot = stateRef.current;
@@ -226,21 +207,26 @@ export function useVoiceComment({
         return;
       }
       if (!cap) {
+        if (companion) companion.cancel();
         dispatch({ type: 'DISMISS' });
         return;
       }
-      const { blob, mime } = await cap.stop();
+      const [{ blob, mime }, companionTranscript] = await Promise.all([
+        cap.stop(),
+        stopCompanionDictationSafely(companion),
+      ]);
       if (durationMs < VOICE_MIN_DURATION_MS || !blob || !blob.size) {
         dispatch({ type: 'STOP_CAPTURED', blob: null, mime, durationMs });
         return;
       }
       const createdAt = new Date().toISOString();
-      dispatch({ type: 'STOP_CAPTURED', blob, mime, durationMs, createdAt });
+      dispatch({ type: 'STOP_CAPTURED', blob, mime, companionTranscript, durationMs, createdAt });
       void runSummarize({
         ...currentSnapshot,
         phase: 'summarizing',
         audioBlob: blob,
         audioMime: mime,
+        companionTranscript,
         durationMs,
         createdAt,
       });
@@ -385,6 +371,10 @@ export function useVoiceComment({
         },
       });
       captureRef.current = cap;
+      companionDictationRef.current = startCompanionDictationSafely({
+        startDictation: startBrowserDictation,
+        enabled: serverMode !== 'public-review' && browserDictationSupported,
+      });
       dispatch({
         type: 'START',
         id,
@@ -399,7 +389,7 @@ export function useVoiceComment({
       statusRef.current?.('无法访问麦克风，已切换文本输入');
       return { ok: false, fallbackText: true };
     }
-  }, [availability, cleanupCapture, currentSceneTabId]);
+  }, [availability, browserDictationSupported, cleanupCapture, currentSceneTabId, serverMode]);
 
   const updateAnchor = useCallback((id, patch) => {
     dispatch({ type: 'UPDATE_ANCHOR', id, patch });

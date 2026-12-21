@@ -9,6 +9,7 @@ import { start } from '../src/server.mjs';
 import {
   DEFAULT_VOICE_SYSTEM_PROMPT,
   buildGeminiTargetUrl,
+  detectAudioUnsupportedHint,
   getServerVoiceRuntimeInfo,
   isServerVoiceSummarizeConfigured,
   parseVoiceSummarizeResponse,
@@ -711,5 +712,125 @@ test('[鉴权] voice-summarize：服务端放行内网网关但仍拦 selfPort/3
   assert.equal(resOa.status, 200);
   assert.equal(oaCaptured.length, 1);
   assert.ok(oaCaptured[0].url.href.endsWith('/v1/chat/completions'));
+});
+
+test('[业务] voice-summarize：detectAudioUnsupportedHint 精准区分音频未透传与真静音 → 音频未透传附 audioUnsupported（#186）', () => {
+  assert.equal(detectAudioUnsupportedHint('未收到可听取的音频内容，请重新上传'), true);
+  assert.equal(detectAudioUnsupportedHint('NO_AUDIO provided in request'), true);
+  assert.equal(detectAudioUnsupportedHint(''), false);
+  assert.equal(detectAudioUnsupportedHint('全段静音无有效修改意见'), false);
+
+  const droppedAudioRaw = JSON.stringify({
+    candidates: [{ content: { parts: [{ text: '{"status":"empty","summary":"未收到可听取的音频内容","transcript":""}' }] } }],
+  });
+  assert.deepEqual(parseVoiceSummarizeResponse(droppedAudioRaw, 'gemini', { mode: 'audio' }), {
+    status: 'empty',
+    summary: '',
+    transcript: '',
+    audioUnsupported: true,
+  });
+
+  // 普通真静音仍返回不带 audioUnsupported 的原始结构
+  const realSilenceRaw = JSON.stringify({
+    candidates: [{ content: { parts: [{ text: '{"status":"empty","summary":"","transcript":""}' }] } }],
+  });
+  const silenceParsed = parseVoiceSummarizeResponse(realSilenceRaw, 'gemini', { mode: 'audio' });
+  assert.deepEqual(silenceParsed, { status: 'empty', summary: '', transcript: '' });
+  assert.equal(Object.hasOwn(silenceParsed, 'audioUnsupported'), false);
+});
+
+test('[鉴权] voice-summarize：application/json 文本提炼模式（Gemini 与 OpenAI）及安全与限长校验 → 正常提炼且非法/超限拒绝（#186）', async t => {
+  const geminiCalls = [];
+  const { origin, projectBase } = await setupLocalServer(t, {
+    env: { MIYOO_VOICE_API_KEY: 'gem-text-key', MIYOO_VOICE_MODEL: 'gemini-2.5-flash' },
+    lookupAll: async () => [{ address: '142.250.190.42', family: 4 }],
+    requestImpl: async req => {
+      geminiCalls.push(req);
+      return {
+        status: 200,
+        text: JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"status":"ok","summary":"顶部按钮间距改小到 8px","transcript":"嗯顶部按钮间距改小到 8px"}' }] } }],
+        }),
+      };
+    },
+  });
+  const token = await fetchPageToken(projectBase);
+
+  // 1. 缺 Page Token 拒绝 403
+  const noTok = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: '按钮改小' }),
+  });
+  assert.equal(noTok.status, 403);
+
+  // 2. 空逐字稿或超 10000 字拒绝 400
+  const emptyRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: '   ' }),
+  });
+  assert.equal(emptyRes.status, 400);
+  assert.equal((await emptyRes.json()).code, 'VOICE_TRANSCRIPT_INVALID');
+
+  const tooLongRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: 'a'.repeat(10_001) }),
+  });
+  assert.equal(tooLongRes.status, 400);
+
+  // 3. 请求体超过 64 KiB 拒绝 413
+  const over64k = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: '测'.repeat(25_000) }),
+  });
+  assert.equal(over64k.status, 413);
+
+  // 4. Gemini 纯文本模式正常提炼且请求体不含 inlineData
+  const gemRes = await fetch(`${projectBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': token, 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({ transcript: '嗯顶部按钮间距改小到 8px' }),
+  });
+  assert.equal(gemRes.status, 200);
+  assert.deepEqual(await gemRes.json(), {
+    status: 'ok',
+    summary: '顶部按钮间距改小到 8px',
+    transcript: '嗯顶部按钮间距改小到 8px',
+  });
+  assert.equal(geminiCalls.length, 1);
+  assert.equal(geminiCalls[0].body.includes('inlineData'), false);
+
+  // 5. OpenAI 兼容端点纯文本模式正常提炼且请求体不含 input_audio
+  const oaCalls = [];
+  const { origin: oaOrigin, projectBase: oaBase } = await setupLocalServer(t, {
+    env: { OPENAI_API_KEY: 'sk-oa-text', OPENAI_BASE_URL: 'http://10.0.0.9:8787/v1' },
+    requestImpl: async req => {
+      oaCalls.push(req);
+      return {
+        status: 200,
+        text: JSON.stringify({
+          choices: [{ message: { content: '{"status":"ok","summary":"卡片圆角改为 12px","transcript":""}' } }],
+        }),
+      };
+    },
+  });
+  const oaToken = await fetchPageToken(oaBase);
+  const oaRes = await fetch(`${oaBase}/api/voice/summarize`, {
+    method: 'POST',
+    headers: { Origin: oaOrigin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': oaToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: '把卡片圆角改成 12px' }),
+  });
+  assert.equal(oaRes.status, 200);
+  // 若上游漏填 transcript，服务端自动回填输入逐字稿
+  assert.deepEqual(await oaRes.json(), {
+    status: 'ok',
+    summary: '卡片圆角改为 12px',
+    transcript: '把卡片圆角改成 12px',
+  });
+  assert.equal(oaCalls.length, 1);
+  assert.equal(oaCalls[0].body.includes('input_audio'), false);
 });
 

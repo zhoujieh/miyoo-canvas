@@ -43,6 +43,13 @@ export const DEFAULT_VOICE_TIMEOUT_MS = 45_000;
 export const DEFAULT_VOICE_MAX_CONCURRENT = 3;
 export const DEFAULT_VOICE_MAX_QUEUE = 6;
 const MAX_URL_LENGTH = 2048;
+const MAX_TEXT_REQUEST_BYTES = 64 * 1024;
+const AUDIO_UNSUPPORTED_HINT_RE = /未收到(?:可听取的)?音频|没有收到(?:可听取的)?音频|未传入音频|未附带音频|无法听取|没有听到|未能听到|不支持(?:直接)?(?:传|输入|处理)?音频|无法处理音频|未提供音频|音频(?:未收到|缺失|内容为空|不受支持)|no[\s_-]*audio|audio[\s_-]*(?:not[\s_-]*supported|unsupported|missing|not[\s_-]*provided|not[\s_-]*received)|cannot[\s_-]*(?:hear|listen|process[\s_-]*audio)|unsupported[\s_-]*(?:audio|modality|media)/i;
+const UPSTREAM_AUDIO_REJECT_RE = /input_audio|inlinedata|inline_data|audio\/(?:webm|mp4|wav|mpeg)|unsupported[\s_-]*(?:mime|media|modality|audio)|does not support audio|audio.*not supported/i;
+
+export function detectAudioUnsupportedHint(rawText) {
+  return typeof rawText === 'string' && rawText.trim().length > 0 && AUDIO_UNSUPPORTED_HINT_RE.test(rawText);
+}
 const MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024;
 const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f\\]/;
 const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyoo-control-token'];
@@ -305,60 +312,50 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   };
 }
 
-function buildUpstreamPayload({ apiBaseUrl, apiKey, model, systemPrompt, audioBytes, audioMime, protocol: preferredProtocol = null }) {
+function buildTextUserPrompt(transcript) {
+  return [
+    '以下是用户口述的 UI/UX 评审语音逐字稿。请按系统指令的「短话直出 / 长聊取拍板 / 零脑补零套话 / 无效拦截」规则提炼核心修改要点，并将规范整理后的逐字稿输出到 transcript 字段，仅输出严格 JSON：',
+    transcript,
+  ].join('\n\n');
+}
+
+function buildUpstreamPayload({
+  apiBaseUrl, apiKey, model, systemPrompt, mode = 'audio',
+  audioBytes = null, audioMime = '', transcript = '', protocol: preferredProtocol = null,
+}) {
   const openAiMode = preferredProtocol ? preferredProtocol === 'openai' : isOpenAiCompatibleEndpoint(apiBaseUrl, model);
   const base = apiBaseUrl.replace(/\/+$/, '');
-  const audioBase64 = audioBytes.toString('base64');
 
   if (openAiMode) {
-    const format = audioMime === 'audio/wav' ? 'wav' : audioMime === 'audio/mpeg' ? 'mp3' : null;
-    if (!format) {
-      throw new VoiceSummarizeError(400, 'VOICE_AUDIO_FORMAT_UNSUPPORTED', 'OpenAI 兼容接口仅支持 WAV/MP3 音频');
-    }
     const targetUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-    const headers = {
-      'Content-Type': 'application/json',
-      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-    };
+    const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
+    let userContent;
+    if (mode === 'text') {
+      userContent = buildTextUserPrompt(transcript);
+    } else {
+      const format = audioMime === 'audio/wav' ? 'wav' : audioMime === 'audio/mpeg' ? 'mp3' : null;
+      if (!format) throw new VoiceSummarizeError(400, 'VOICE_AUDIO_FORMAT_UNSUPPORTED', 'OpenAI 兼容接口仅支持 WAV/MP3 音频');
+      userContent = [
+        { type: 'text', text: '请按系统指令处理这段评审语音并仅输出 JSON。' },
+        { type: 'input_audio', input_audio: { data: audioBytes.toString('base64'), format } },
+      ];
+    }
     const body = JSON.stringify({
-      model,
-      max_tokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS,
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: '请按系统指令处理这段评审语音并仅输出 JSON。' },
-            { type: 'input_audio', input_audio: { data: audioBase64, format } },
-          ],
-        },
-      ],
+      model, max_tokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS, temperature: 0.2,
+      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
     });
     return { protocol: 'openai', targetUrl, headers, body };
   }
 
   const targetUrl = buildGeminiTargetUrl(base, model);
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
-  };
+  const headers = { 'Content-Type': 'application/json', ...(apiKey ? { 'x-goog-api-key': apiKey } : {}) };
+  const parts = mode === 'text'
+    ? [{ text: buildTextUserPrompt(transcript) }]
+    : [{ inlineData: { mimeType: audioMime, data: audioBytes.toString('base64') } }, { text: '请按系统指令处理这段评审语音并仅输出 JSON。' }];
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: systemPrompt }] },
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { inlineData: { mimeType: audioMime, data: audioBase64 } },
-          { text: '请按系统指令处理这段评审语音并仅输出 JSON。' },
-        ],
-      },
-    ],
-    generationConfig: {
-      maxOutputTokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS,
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
+    contents: [{ role: 'user', parts }],
+    generationConfig: { maxOutputTokens: DEFAULT_VOICE_MAX_OUTPUT_TOKENS, responseMimeType: 'application/json', temperature: 0.2 },
   });
   return { protocol: 'gemini', targetUrl, headers, body };
 }
@@ -438,7 +435,7 @@ function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, b
 /**
  * 解析多模态模型返回的结构化 JSON（容错剥离 code fence，截断过长逐字稿，空总结自动归为 empty）。
  */
-export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini') {
+export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini', { mode = 'audio', fallbackTranscript = '' } = {}) {
   let outer;
   try {
     outer = JSON.parse(rawText);
@@ -497,28 +494,53 @@ export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini') {
     : '';
   const status = parsed.status === 'empty' || !summary ? 'empty' : 'ok';
 
+  if (status === 'empty') {
+    const audioUnsupported = mode === 'audio' && detectAudioUnsupportedHint(summary || contentText);
+    return audioUnsupported
+      ? { status: 'empty', summary: '', transcript: '', audioUnsupported: true }
+      : { status: 'empty', summary: '', transcript: '' };
+  }
+
   return {
-    status,
-    summary: status === 'ok' ? summary.slice(0, 2000) : '',
-    transcript: status === 'ok' ? transcript : '',
+    status: 'ok',
+    summary: summary.slice(0, 2000),
+    transcript: transcript || (mode === 'text' ? String(fallbackTranscript || '').trim().slice(0, MAX_TRANSCRIPT_LENGTH) : ''),
   };
 }
 
-async function readAudioBody(request, maxBytes) {
+async function readRequestBody(request, maxBytes, tooLargeMessage) {
   const contentLength = Number(request.headers['content-length']);
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    throw new VoiceSummarizeError(413, 'VOICE_AUDIO_TOO_LARGE', '音频文件不能超过 10 MiB');
+    throw new VoiceSummarizeError(413, 'VOICE_BODY_TOO_LARGE', tooLargeMessage);
   }
   const chunks = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
     if (length > maxBytes) {
-      throw new VoiceSummarizeError(413, 'VOICE_AUDIO_TOO_LARGE', '音频文件不能超过 10 MiB');
+      throw new VoiceSummarizeError(413, 'VOICE_BODY_TOO_LARGE', tooLargeMessage);
     }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, length);
+}
+
+async function readTextTranscriptPayload(request) {
+  const bytes = await readRequestBody(request, MAX_TEXT_REQUEST_BYTES, '逐字稿请求体不能超过 64 KiB');
+  let parsed;
+  try {
+    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new VoiceSummarizeError(400, 'VOICE_TRANSCRIPT_INVALID', '请求体不是有效的 UTF-8 JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.transcript !== 'string') {
+    throw new VoiceSummarizeError(400, 'VOICE_TRANSCRIPT_INVALID', '逐字稿字段无效');
+  }
+  const transcript = parsed.transcript.trim();
+  if (!transcript || transcript.length > MAX_TRANSCRIPT_LENGTH) {
+    throw new VoiceSummarizeError(400, 'VOICE_TRANSCRIPT_INVALID', `逐字稿长度须在 1 到 ${MAX_TRANSCRIPT_LENGTH} 字之间`);
+  }
+  return transcript;
 }
 
 function assertVoiceInboundAuth(request, origin, verifyPageToken) {
@@ -633,14 +655,24 @@ export function createVoiceSummarizer({
       const preferredProtocol = (!isCustomEndpoint && serverConfig.configured) ? serverConfig.protocol : null;
       const systemPrompt = trimVoiceString(env?.MIYOO_VOICE_SYSTEM_PROMPT) || DEFAULT_VOICE_SYSTEM_PROMPT;
 
-      const audioMime = normalizeVoiceAudioMime(request.headers['content-type']);
-      if (!audioMime) {
-        throw new VoiceSummarizeError(415, 'VOICE_UNSUPPORTED_MEDIA_TYPE', '仅支持 audio/webm、audio/mp4、audio/wav 与 audio/mpeg');
-      }
-
-      const audioBytes = await readAudioBody(request, maxAudioBytes);
-      if (!validVoiceAudioBuffer(audioBytes, audioMime)) {
-        throw new VoiceSummarizeError(400, 'VOICE_AUDIO_INVALID', '音频数据格式无效');
+      const baseContentType = normalizeMediaMime(request.headers['content-type']);
+      const isTextMode = baseContentType === 'application/json';
+      let mode = 'audio';
+      let audioMime = '';
+      let audioBytes = null;
+      let inputTranscript = '';
+      if (isTextMode) {
+        mode = 'text';
+        inputTranscript = await readTextTranscriptPayload(request);
+      } else {
+        audioMime = normalizeVoiceAudioMime(request.headers['content-type']);
+        if (!audioMime) {
+          throw new VoiceSummarizeError(415, 'VOICE_UNSUPPORTED_MEDIA_TYPE', '仅支持 audio/webm、audio/mp4、audio/wav、audio/mpeg 与 application/json');
+        }
+        audioBytes = await readRequestBody(request, maxAudioBytes, '音频文件不能超过 10 MiB');
+        if (!validVoiceAudioBuffer(audioBytes, audioMime)) {
+          throw new VoiceSummarizeError(400, 'VOICE_AUDIO_INVALID', '音频数据格式无效');
+        }
       }
 
       const { protocol, targetUrl, headers, body } = buildUpstreamPayload({
@@ -648,8 +680,10 @@ export function createVoiceSummarizer({
         apiKey,
         model,
         systemPrompt,
+        mode,
         audioBytes,
         audioMime,
+        transcript: inputTranscript,
         protocol: preferredProtocol,
       });
 
@@ -693,10 +727,14 @@ export function createVoiceSummarizer({
         if (upstream.status < 200 || upstream.status >= 300) {
           const safeDetail = scrubVoiceText(upstream.text.slice(0, 300), secretsToRedact);
           logger?.error?.(`[miyoo-voice] 上游返回异常 status=${upstream.status} detail=${safeDetail}`);
+          if (mode === 'audio' && upstream.status >= 400 && upstream.status < 500
+            && (UPSTREAM_AUDIO_REJECT_RE.test(upstream.text) || detectAudioUnsupportedHint(upstream.text))) {
+            throw new VoiceSummarizeError(422, 'VOICE_AUDIO_UNSUPPORTED', '当前语音接口不支持直接传音频，请更换支持音频的模型接口或在 Safari 中使用');
+          }
           throw new VoiceSummarizeError(502, 'VOICE_UPSTREAM_FAILED', `语音提炼服务返回异常（HTTP ${upstream.status}）`);
         }
 
-        const result = parseVoiceSummarizeResponse(upstream.text, protocol);
+        const result = parseVoiceSummarizeResponse(upstream.text, protocol, { mode, fallbackTranscript: inputTranscript });
         sendJson(200, result);
       } finally {
         clearTimeout(timeoutHandle);

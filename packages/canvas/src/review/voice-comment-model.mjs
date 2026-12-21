@@ -7,6 +7,8 @@ import {
   isOpenAiCompatibleVoiceUrl,
 } from './voice-audio.mjs';
 
+export const VOICE_AUDIO_UNSUPPORTED_MESSAGE = '当前语音接口不支持直接传音频，请更换支持音频的模型接口或在 Safari 中使用';
+
 export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
   phase: 'idle', // 'idle' | 'recording' | 'summarizing' | 'error'
   id: null,
@@ -22,6 +24,7 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
   confirmCancel: false,
   audioBlob: null,
   audioMime: '',
+  companionTranscript: '',
   durationMs: 0,
   error: '',
   createdAt: '',
@@ -294,6 +297,7 @@ export function reduceVoiceComment(state, action) {
         confirmCancel: false,
         audioBlob: blob,
         audioMime: action.mime || 'audio/webm',
+        companionTranscript: typeof action.companionTranscript === 'string' ? action.companionTranscript.trim() : '',
         durationMs,
         elapsedMs: durationMs,
         error: '',
@@ -322,4 +326,169 @@ export function reduceVoiceComment(state, action) {
     default:
       return state;
   }
+}
+
+const AUDIO_FALLBACK_ERROR_CODES = new Set([
+  'VOICE_AUDIO_UNSUPPORTED',
+  'VOICE_AUDIO_FORMAT_UNSUPPORTED',
+  'VOICE_UNSUPPORTED_MEDIA_TYPE',
+  'VOICE_UPSTREAM_FAILED',
+]);
+
+/**
+ * 静默启动伴随听写：任何异常/不支持均吞错返回 null，绝不影响主 MediaRecorder 录音或弹提示。
+ */
+export function startCompanionDictationSafely({ startDictation, enabled = false } = {}) {
+  if (!enabled || typeof startDictation !== 'function') return null;
+  try {
+    return startDictation({
+      onError: () => {},
+      onEnd: () => {},
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 幂等停止伴随听写并提取去空白逐字稿，任何异常均安全回退空串。
+ */
+export async function stopCompanionDictationSafely(companion) {
+  if (!companion || typeof companion.stop !== 'function') return '';
+  try {
+    const result = await companion.stop();
+    return typeof result?.text === 'string' ? result.text.trim() : '';
+  } catch {
+    try { companion.cancel?.(); } catch { /* 清理忽略 */ }
+    return '';
+  }
+}
+
+async function parseErrorResponse(response) {
+  let code = '';
+  let message = '语音提炼失败，请重试';
+  try {
+    const errJson = await response.json();
+    if (typeof errJson?.code === 'string') code = errJson.code;
+    if (typeof errJson?.message === 'string' && errJson.message.trim()) message = errJson.message.trim();
+  } catch {
+    // 非 JSON 错误体保留默认轻文案
+  }
+  return { code, message };
+}
+
+/**
+ * 执行音频提炼主链路 + 纯文本大模型网关自动兜底：
+ * 1) 优先发原始音频流（按需 WAV 重采样）；
+ * 2) 若网关静默丢弃音频（audioUnsupported）或返回音频不支持错误、或返回 empty 但存在伴随听写文本，
+ *    自动二次请求 JSON 文本提炼模式；
+ * 3) 若确认网关不支持音频且无伴随听写文本，返回明确错误提示，绝不误报「未检测到有效修改意见」。
+ */
+export async function executeVoiceSummarizeFlow({
+  snapshot,
+  baseMime = 'audio/webm',
+  serverMode = 'local',
+  voiceApiConfig = null,
+  voiceSummarizeProtocol = null,
+  url = '/api/voice/summarize',
+  fetchImpl = fetch,
+  transcodeToWav = null,
+  doc,
+  signal,
+}) {
+  const companionTranscript = typeof snapshot?.companionTranscript === 'string'
+    ? snapshot.companionTranscript.trim()
+    : '';
+  const useOpenAiTranscode = shouldTranscodeVoiceToWav({
+    serverMode,
+    voiceApiConfig,
+    voiceSummarizeProtocol,
+    baseMime,
+  });
+
+  let summarizeBlob = snapshot.audioBlob;
+  let summarizeMime = baseMime;
+  if (useOpenAiTranscode && typeof transcodeToWav === 'function') {
+    summarizeBlob = await transcodeToWav(snapshot.audioBlob);
+    summarizeMime = 'audio/wav';
+  }
+
+  const audioHeaders = buildVoiceSummarizeHeaders({
+    serverMode,
+    voiceApiConfig,
+    audioMime: summarizeMime,
+    doc,
+  });
+  const audioResponse = await fetchImpl(url, {
+    method: 'POST',
+    headers: audioHeaders,
+    body: summarizeBlob,
+    signal,
+  });
+
+  const runTextFallback = async () => {
+    const textHeaders = buildVoiceSummarizeHeaders({
+      serverMode,
+      voiceApiConfig,
+      audioMime: 'application/json',
+      doc,
+    });
+    const textResponse = await fetchImpl(url, {
+      method: 'POST',
+      headers: textHeaders,
+      body: JSON.stringify({ transcript: companionTranscript }),
+      signal,
+    });
+    if (!textResponse.ok) {
+      const err = await parseErrorResponse(textResponse);
+      throw new Error(err.message);
+    }
+    const textResult = await textResponse.json();
+    if (textResult?.status === 'empty' || !String(textResult?.summary || '').trim()) {
+      return { kind: 'empty' };
+    }
+    return {
+      kind: 'ok',
+      summary: String(textResult.summary).trim(),
+      transcript: (typeof textResult.transcript === 'string' && textResult.transcript.trim())
+        ? textResult.transcript.trim()
+        : companionTranscript,
+    };
+  };
+
+  if (!audioResponse.ok) {
+    const err = await parseErrorResponse(audioResponse);
+    const canFallback = companionTranscript && (
+      AUDIO_FALLBACK_ERROR_CODES.has(err.code)
+      || audioResponse.status === 400
+      || audioResponse.status === 415
+      || audioResponse.status === 422
+      || audioResponse.status === 502
+    );
+    if (canFallback) {
+      return await runTextFallback();
+    }
+    if (err.code === 'VOICE_AUDIO_UNSUPPORTED') {
+      return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+    }
+    throw new Error(err.message);
+  }
+
+  const audioResult = await audioResponse.json();
+  if (audioResult?.status === 'ok' && String(audioResult?.summary || '').trim()) {
+    return {
+      kind: 'ok',
+      summary: String(audioResult.summary).trim(),
+      transcript: typeof audioResult.transcript === 'string' ? audioResult.transcript.trim() : '',
+    };
+  }
+
+  const audioUnsupported = Boolean(audioResult?.audioUnsupported);
+  if (companionTranscript) {
+    return await runTextFallback();
+  }
+  if (audioUnsupported) {
+    return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+  }
+  return { kind: 'empty' };
 }

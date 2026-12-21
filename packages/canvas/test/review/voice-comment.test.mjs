@@ -7,9 +7,13 @@ import {
 } from '../../src/review/voice-audio.mjs';
 import {
   INITIAL_VOICE_COMMENT_STATE,
+  VOICE_AUDIO_UNSUPPORTED_MESSAGE,
   buildVoiceCommitPatch,
+  executeVoiceSummarizeFlow,
   reduceVoiceComment,
   shouldShowVoiceBeacon,
+  startCompanionDictationSafely,
+  stopCompanionDictationSafely,
 } from '../../src/review/voice-comment-model.mjs';
 import {
   finalizeBrowserDictation,
@@ -405,5 +409,76 @@ test('[业务] voice-speech-recognition：异步报错回退原落点文本框�
   const stopped = await dictKeepAlive.stop();
   assert.equal(stopped.text, '第一段意见，第二段补充');
   assert.equal(prematureEnds, 0);
+});
+
+test('[业务] voice-comment：纯文本网关自动兜底（伴随听写转 JSON 提炼）、明确错误提示与伴随听写异常隔离（#186）', async () => {
+  const fakeDoc = { querySelector: () => ({ getAttribute: () => 'b'.repeat(64) }) };
+  const fakeBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' });
+
+  // 1. 音频直出返回 audioUnsupported 且有 companionTranscript：无缝二次调用 JSON 文本提炼，保留逐字稿
+  const requests = [];
+  const fallbackOutcome = await executeVoiceSummarizeFlow({
+    snapshot: { audioBlob: fakeBlob, companionTranscript: '嗯把提交按钮改成主色蓝' },
+    baseMime: 'audio/webm',
+    serverMode: 'local',
+    doc: fakeDoc,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, headers: init.headers, body: init.body });
+      if (requests.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'empty', summary: '', transcript: '', audioUnsupported: true }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'ok', summary: '提交按钮改为主色蓝', transcript: '把提交按钮改成主色蓝' }),
+      };
+    },
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].headers['Content-Type'], 'audio/webm');
+  assert.equal(requests[1].headers['Content-Type'], 'application/json');
+  assert.equal(requests[1].headers['X-Miyoo-Page-Token'], 'b'.repeat(64));
+  assert.deepEqual(JSON.parse(requests[1].body), { transcript: '嗯把提交按钮改成主色蓝' });
+  assert.deepEqual(fallbackOutcome, {
+    kind: 'ok',
+    summary: '提交按钮改为主色蓝',
+    transcript: '把提交按钮改成主色蓝',
+  });
+
+  // 2. audioUnsupported 且无 companionTranscript：返回明确错误提示，绝不误报静音 empty
+  const unsupportedOutcome = await executeVoiceSummarizeFlow({
+    snapshot: { audioBlob: fakeBlob, companionTranscript: '' },
+    baseMime: 'audio/webm',
+    serverMode: 'local',
+    doc: fakeDoc,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'empty', summary: '', transcript: '', audioUnsupported: true }),
+    }),
+  });
+  assert.deepEqual(unsupportedOutcome, {
+    kind: 'error',
+    message: VOICE_AUDIO_UNSUPPORTED_MESSAGE,
+  });
+
+  // 3. 伴随听写启动或停止抛错不影响主 MediaRecorder 录音，安全回退 null / 空串
+  const safeStart = startCompanionDictationSafely({
+    enabled: true,
+    startDictation: () => { throw new Error('speech service offline'); },
+  });
+  assert.equal(safeStart, null);
+
+  let cancelCalled = false;
+  const safeText = await stopCompanionDictationSafely({
+    stop: async () => { throw new Error('stop failed'); },
+    cancel: () => { cancelCalled = true; },
+  });
+  assert.equal(safeText, '');
+  assert.equal(cancelCalled, true);
 });
 
