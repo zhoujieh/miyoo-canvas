@@ -185,6 +185,28 @@ test('[业务] voice-comment-model：模式区分、来源文案 5 态与 OpenAI
     '未配置语音服务（填入下方 API 即可启用）',
   );
 
+  // 2.1 STT 组合链路文案（#189）
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'env-gemini', voiceSttSource: 'local-whisper' }),
+    '当前使用：本地离线转写 + 本机通用 API 提炼',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'env-openai', voiceSttSource: 'env-stt' }),
+    '当前使用：Whisper 转写 + 通用 API 提炼',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'env-voice', voiceSttSource: 'local-config-stt' }),
+    '当前使用：Whisper 转写 + 通用 API 提炼',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceApiConfig: { apiKey: 'sk-personal' }, voiceSummarizeSource: 'none', voiceSttSource: 'local-whisper' }),
+    '当前使用：本地离线转写 + 个人语音 API 提炼',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'local-config', voiceSttSource: 'env-stt' }),
+    '当前使用：Whisper 转写 + 本机配置文件提炼',
+  );
+
   // 3. 服务端 voiceSummarizeProtocol === 'openai' 且未填自定义 apiBaseUrl 时自动走 WAV 重采样
   assert.equal(shouldTranscodeVoiceToWav({
     serverMode: 'local',

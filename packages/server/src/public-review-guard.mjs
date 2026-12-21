@@ -166,6 +166,8 @@ export function buildCanvasApiResponse({
     voiceSummarizeEnabled: enabled,
     voiceSummarizeSource: voiceRuntime?.voiceSummarizeSource ?? (enabled ? 'env-voice' : 'none'),
     voiceSummarizeProtocol: enabled ? (voiceRuntime?.voiceSummarizeProtocol ?? null) : null,
+    voiceSttSource: voiceRuntime?.voiceSttSource ?? 'none',
+    voiceSttNeedsWav: Boolean(voiceRuntime?.voiceSttNeedsWav),
   };
 
   const baseSummary = routing?.summary ?? null;

@@ -104,20 +104,32 @@ export function shouldTranscodeVoiceToWav({
 export function describeVoiceRuntimeSource({
   voiceApiConfig = null,
   voiceSummarizeSource = 'none',
+  voiceSttSource = 'none',
   browserDictationSupported = false,
 } = {}) {
+  const sttPrefix = voiceSttSource === 'local-whisper'
+    ? '本地离线转写'
+    : (voiceSttSource === 'env-stt' || voiceSttSource === 'local-config-stt')
+      ? 'Whisper 转写'
+      : '';
   if (hasPersonalVoiceApiConfig(voiceApiConfig)) {
-    return '当前使用：个人语音 API';
+    return sttPrefix ? `当前使用：${sttPrefix} + 个人语音 API 提炼` : '当前使用：个人语音 API';
   }
   if (
     voiceSummarizeSource === 'env-voice'
     || voiceSummarizeSource === 'env-gemini'
     || voiceSummarizeSource === 'env-openai'
   ) {
+    if (voiceSttSource === 'local-whisper') {
+      return '当前使用：本地离线转写 + 本机通用 API 提炼';
+    }
+    if (sttPrefix) {
+      return `当前使用：${sttPrefix} + 通用 API 提炼`;
+    }
     return '当前使用：本机通用 API（已自动连接）';
   }
   if (voiceSummarizeSource === 'local-config') {
-    return '当前使用：本机配置文件语音服务';
+    return sttPrefix ? `当前使用：${sttPrefix} + 本机配置文件提炼` : '当前使用：本机配置文件语音服务';
   }
   if (browserDictationSupported) {
     return '当前使用：浏览器原生听写（仅转文字，配置 API 可开启 AI 提炼）';
@@ -406,26 +418,6 @@ export async function executeVoiceSummarizeFlow({
     baseMime,
   });
 
-  let summarizeBlob = snapshot.audioBlob;
-  let summarizeMime = baseMime;
-  if (useOpenAiTranscode && typeof transcodeToWav === 'function') {
-    summarizeBlob = await transcodeToWav(snapshot.audioBlob);
-    summarizeMime = 'audio/wav';
-  }
-
-  const audioHeaders = buildVoiceSummarizeHeaders({
-    serverMode,
-    voiceApiConfig,
-    audioMime: summarizeMime,
-    doc,
-  });
-  const audioResponse = await fetchImpl(url, {
-    method: 'POST',
-    headers: audioHeaders,
-    body: summarizeBlob,
-    signal,
-  });
-
   const runTextFallback = async () => {
     const textHeaders = buildVoiceSummarizeHeaders({
       serverMode,
@@ -456,22 +448,80 @@ export async function executeVoiceSummarizeFlow({
     };
   };
 
+  let summarizeBlob = snapshot.audioBlob;
+  let summarizeMime = baseMime;
+  if (useOpenAiTranscode && typeof transcodeToWav === 'function') {
+    try {
+      summarizeBlob = await transcodeToWav(snapshot.audioBlob);
+      summarizeMime = 'audio/wav';
+    } catch (transcodeErr) {
+      if (companionTranscript) {
+        return await runTextFallback();
+      }
+      throw transcodeErr;
+    }
+  }
+
+  const sendAudioRequest = (blob, mime) => {
+    const audioHeaders = buildVoiceSummarizeHeaders({
+      serverMode,
+      voiceApiConfig,
+      audioMime: mime,
+      doc,
+    });
+    return fetchImpl(url, {
+      method: 'POST',
+      headers: audioHeaders,
+      body: blob,
+      signal,
+    });
+  };
+
+  let audioResponse = await sendAudioRequest(summarizeBlob, summarizeMime);
+  let wavRetried = false;
+
   if (!audioResponse.ok) {
-    const err = await parseErrorResponse(audioResponse);
-    const canFallback = companionTranscript && (
-      AUDIO_FALLBACK_ERROR_CODES.has(err.code)
-      || audioResponse.status === 400
-      || audioResponse.status === 415
-      || audioResponse.status === 422
-      || audioResponse.status === 502
-    );
-    if (canFallback) {
-      return await runTextFallback();
+    let err = await parseErrorResponse(audioResponse);
+    // 服务端本地 Whisper CLI 需要 WAV 时，自动转 16kHz 单声道 WAV 重试一次（最多 1 次防死循环）
+    if (
+      audioResponse.status === 422
+      && err.code === 'VOICE_AUDIO_NEEDS_WAV'
+      && !wavRetried
+      && summarizeMime !== 'audio/wav'
+      && typeof transcodeToWav === 'function'
+    ) {
+      wavRetried = true;
+      try {
+        summarizeBlob = await transcodeToWav(snapshot.audioBlob);
+        summarizeMime = 'audio/wav';
+      } catch (transcodeErr) {
+        if (companionTranscript) {
+          return await runTextFallback();
+        }
+        throw transcodeErr;
+      }
+      audioResponse = await sendAudioRequest(summarizeBlob, summarizeMime);
+      if (!audioResponse.ok) {
+        err = await parseErrorResponse(audioResponse);
+      }
     }
-    if (err.code === 'VOICE_AUDIO_UNSUPPORTED') {
-      return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+
+    if (!audioResponse.ok) {
+      const canFallback = companionTranscript && (
+        AUDIO_FALLBACK_ERROR_CODES.has(err.code)
+        || audioResponse.status === 400
+        || audioResponse.status === 415
+        || audioResponse.status === 422
+        || audioResponse.status === 502
+      );
+      if (canFallback) {
+        return await runTextFallback();
+      }
+      if (err.code === 'VOICE_AUDIO_UNSUPPORTED') {
+        return { kind: 'error', message: VOICE_AUDIO_UNSUPPORTED_MESSAGE };
+      }
+      throw new Error(err.message);
     }
-    throw new Error(err.message);
   }
 
   const audioResult = await audioResponse.json();

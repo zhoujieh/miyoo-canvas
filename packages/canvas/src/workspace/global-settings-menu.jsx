@@ -22,6 +22,7 @@ export function useGlobalSettingsSections({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceSummarizeSource = 'none',
+  voiceSttSource = 'none',
 } = {}) {
   const fontSizeControlId = useId();
   const commentInputControlId = useId();
@@ -33,8 +34,9 @@ export function useGlobalSettingsSections({
   const voiceSourceHint = useMemo(() => describeVoiceRuntimeSource({
     voiceApiConfig: voiceApi,
     voiceSummarizeSource,
+    voiceSttSource,
     browserDictationSupported,
-  }), [voiceApi, voiceSummarizeSource, browserDictationSupported]);
+  }), [voiceApi, voiceSummarizeSource, voiceSttSource, browserDictationSupported]);
 
   return useMemo(() => {
     const list = [

@@ -68,7 +68,7 @@ export function startBrowserDictation({
   onTranscript,
   onError,
   onEnd,
-  stopTimeoutMs = 600,
+  stopTimeoutMs = 2500,
   maxAutoRestarts = 20,
 } = {}) {
   const Ctor = getSpeechRecognitionCtor(win);

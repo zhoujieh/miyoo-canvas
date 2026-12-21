@@ -553,7 +553,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none' });
+  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none', voiceSttSource: data?.runtime?.voiceSttSource ?? 'none' });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
