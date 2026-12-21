@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Button, Tooltip } from '../ui/controls';
-import { AgentBrandGlyph, AgentPlaceholderGlyph } from '../ui/icons';
+import { Tooltip } from '../ui/controls';
+import { AgentBrandGlyph } from '../ui/icons';
+import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { AgentAuroraGlow } from './agent-aurora-glow';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { AgentPickerPopover } from './agent-picker-popover';
@@ -91,13 +92,10 @@ export function AgentToolbarEntry({
   };
 
   const button = (
-    <Button
+    <button
       ref={triggerRef}
-      size="sm"
-      variant="ghost"
       type="button"
-      className="agent-toolbar-trigger"
-      label={ariaLabel}
+      className="ui-tool-button agent-toolbar-trigger"
       data-testid="agent-toolbar-trigger"
       data-layout="toolbar"
       data-connected={isConnected ? 'true' : 'false'}
@@ -138,12 +136,12 @@ export function AgentToolbarEntry({
             )}
           </span>
         ) : (
-          <span className="agent-placeholder-circle">
-            <AgentPlaceholderGlyph size={20} />
+          <span className="agent-placeholder-circle agent-toolbar-miyoo">
+            <MiyooAvatar size={22} breathing={isConnected} />
           </span>
         )}
       </span>
-    </Button>
+    </button>
   );
 
   return (

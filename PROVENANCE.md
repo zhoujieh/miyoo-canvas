@@ -195,6 +195,7 @@
 - `packages/canvas/src/ui/icons.css`
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`
+- `packages/canvas/src/ui/miyoo-avatar.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
 - `packages/canvas/src/ui/panel-state.mjs`
