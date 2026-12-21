@@ -12,6 +12,7 @@ import {
   popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,
 } from './app-stack.mjs';
 import { createContainerHandshakeGuard, shouldExpectAppContainer } from './container-handshake.mjs';
+import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -567,6 +568,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         ['dom', 'image', 'route', 'storage', 'font', 'load', 'auth'].includes(data.reason)) {
       contentRevision = data.revision;
       for (const listener of contentListeners) listener(data.reason, data.revision);
+    } else if (data.type === BRIDGE_PAGE_TYPES.AUTH_REQUIRED && data.status === 401) {
+      options?.onAuthRequired?.();
     }
   }
   const onError = () => { failed = true; onStatus('failed'); changed(); };
@@ -679,7 +682,7 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
-      { expectAppContainer },
+      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id) },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);

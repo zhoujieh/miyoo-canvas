@@ -6,6 +6,7 @@ import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
 import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
+import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 export const ALLOWED_CANVAS_IDENTITY_KEYS = Object.freeze(new Set(['id', 'name', 'description', 'isDefault']));
@@ -205,6 +206,8 @@ ajv.addFormat('miyoo-http-url', value => httpUrl(value) !== null);
 ajv.addFormat('miyoo-date-time', dateTime);
 ajv.addFormat('miyoo-service-path', isValidServicePath);
 ajv.addFormat('miyoo-bridge-url', isValidBridgeUrl);
+ajv.addFormat('miyoo-service-login-path', isValidServiceLoginPath);
+ajv.addFormat('miyoo-logged-in-cookie', isValidLoggedInCookieName);
 
 function readSchema(name) {
   for (const dir of ['../schema/', './schema/']) {

@@ -62,6 +62,7 @@
      - `viewerWritePolicy`：可选，`viewer` 只读角色的上游写门控（`"inherit"` | `"block"` | `"allow-auth"`，默认 `"inherit"` 跟随 `writePolicy`）。设为 `"block"` 时，`viewer` 可正常 `GET` 渲染场景页，但非安全写请求与 WebSocket Upgrade 返回 `403`。
      - `denyWritePaths`：可选，追加禁写路径模式。`scenario-only` 模式下默认内置拦截登出、登录、改密、注销与解绑等破坏测试号生命周期的接口（返回 `403 SCENARIO_AUTH_PROTECTED`），无视角色生效。
      - `exposeCookieNames`：可选，双提交 CSRF 白名单（如 `["XSRF-TOKEN"]`，默认 `[]`）。命中白名单且非内部 `miyoo_*` 的 Cookie 会剥离 `Domain` 转为当前代理子域 Host-only + `Secure` 下发浏览器供前端读取，主认证会话 Cookie 仍仅留服务端 Jar。
+     - `loginPath` / `loggedInCookie`：可选，服务级快捷登录弹窗入口配置。`loginPath` 须为 `/` 开头的站内相对路径（严禁协议头、`//`、反斜杠、空白与控制字符）；`loggedInCookie` 须为合法 Cookie 名且严禁 `miyoo_*` / `__host-miyoo_*` / `__secure-miyoo_*` 保留前缀。前端仅接收 `loginPath` 与 `hasLoggedInCookieCheck` 布尔标志，绝不回传 Cookie 名或值；`scenario-only` 服务强制不开放登录入口。
      - `headers`：可选，上游固定受信请求头（支持 `"$ENV:VAR_NAME"`），例如向预发 WAF 传递固定标识头以豁免同出口 IP 频控；黑名单头（`host`/`cookie`/`set-cookie`/`connection`/`upgrade`/`proxy-*` 等）启动时会被拦截。
 2. 复制 [`templates/miyoo-server.service.example`](templates/miyoo-server.service.example) 到 `/etc/systemd/system/miyoo-server.service`，替换 `<YOUR_SERVER_USER>` 与实际路径。
 3. 确认配置文件权限并启动服务：

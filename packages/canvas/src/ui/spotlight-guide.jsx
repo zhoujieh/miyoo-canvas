@@ -1,0 +1,159 @@
+import React, { useEffect, useLayoutEffect, useState } from 'react';
+import { IconButton, Text } from './controls';
+import { Glyph } from './icons';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
+import './spotlight-guide.css';
+
+const DEFAULT_PADDING = 4;
+const BUBBLE_GAP = 10;
+const VIEWPORT_MARGIN = 12;
+
+function measureRect(target, padding) {
+  if (!target || typeof target.getBoundingClientRect !== 'function') return null;
+  const r = target.getBoundingClientRect();
+  if (!r || (r.width === 0 && r.height === 0)) return null;
+  const left = Math.max(0, r.left - padding);
+  const top = Math.max(0, r.top - padding);
+  const right = Math.min(window.innerWidth, r.right + padding);
+  const bottom = Math.min(window.innerHeight, r.bottom + padding);
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+function buildCutoutClipPath(rect) {
+  if (!rect) return undefined;
+  const { left, top, right, bottom } = rect;
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px)`;
+}
+
+function bubblePosition(rect) {
+  if (!rect) return null;
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const top = Math.round(rect.bottom + BUBBLE_GAP);
+  const right = Math.max(VIEWPORT_MARGIN, Math.round(viewportWidth - rect.right));
+  return { top: `${top}px`, right: `${right}px` };
+}
+
+/**
+ * 通用聚光灯首次引导组件（收口于 src/ui/）：
+ * - 通过 evenodd clip-path 挖空目标按钮，保留原生点击/悬停直达；
+ * - 毛玻璃提示气泡入场首帧 opacity: 1，支持双主题与 prefers-reduced-motion；
+ * - 焦点环仅在 html[data-input-modality="keyboard"] 下显现；
+ * - 点击目标按钮、气泡关闭按钮或遮罩空白处即刻收起。
+ */
+export function SpotlightGuide({
+  open,
+  targetRef,
+  message,
+  onDismiss,
+  padding = DEFAULT_PADDING,
+  testId = 'spotlight-guide',
+}) {
+  const reduced = Boolean(useReducedMotion());
+  const [rect, setRect] = useState(null);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setRect(null);
+      return undefined;
+    }
+    const update = () => setRect(measureRect(targetRef?.current, padding));
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    const observer = typeof ResizeObserver === 'function' && targetRef?.current
+      ? new ResizeObserver(update)
+      : null;
+    if (observer && targetRef.current) observer.observe(targetRef.current);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+      observer?.disconnect();
+    };
+  }, [open, targetRef, padding]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const target = targetRef?.current;
+    const onTargetClick = () => onDismiss?.('target');
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onDismiss?.('escape');
+      }
+    };
+    target?.addEventListener('click', onTargetClick, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      target?.removeEventListener('click', onTargetClick, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open, targetRef, onDismiss]);
+
+  const clipPath = buildCutoutClipPath(rect);
+  const bubbleStyle = bubblePosition(rect);
+  const bubbleInitial = reduced ? { opacity: 0 } : { opacity: 1, y: -4, scale: 0.98 };
+  const bubbleAnimate = { opacity: 1, y: 0, scale: 1 };
+  const bubbleExit = reduced ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 };
+  const bubbleTransition = reduced
+    ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
+    : {
+        default: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out },
+        opacity: { duration: 0 },
+      };
+
+  return (
+    <AnimatePresence>
+      {open && rect && (
+        <div className="ui-spotlight-layer" data-testid={testId} role="presentation">
+          <motion.div
+            className="ui-spotlight-scrim"
+            data-testid={`${testId}-scrim`}
+            style={{ clipPath }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out }}
+            onClick={() => onDismiss?.('scrim')}
+          />
+          <motion.div
+            className="ui-spotlight-ring"
+            aria-hidden="true"
+            style={{
+              left: `${rect.left}px`,
+              top: `${rect.top}px`,
+              width: `${rect.width}px`,
+              height: `${rect.height}px`,
+            }}
+            initial={reduced ? { opacity: 0 } : { opacity: 1, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={bubbleTransition}
+          />
+          <motion.div
+            className="ui-spotlight-bubble ui-glass"
+            role="status"
+            aria-live="polite"
+            data-testid={`${testId}-bubble`}
+            style={bubbleStyle}
+            initial={bubbleInitial}
+            animate={bubbleAnimate}
+            exit={bubbleExit}
+            transition={bubbleTransition}
+            onClick={event => event.stopPropagation()}
+          >
+            <Text size="sm" className="ui-spotlight-message">{message}</Text>
+            <IconButton
+              tool
+              size="sm"
+              label="关闭引导"
+              className="ui-spotlight-close"
+              data-testid={`${testId}-close`}
+              icon={<Glyph name="X" size={14} />}
+              onClick={() => onDismiss?.('close')}
+            />
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}

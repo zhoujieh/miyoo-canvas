@@ -13,6 +13,7 @@
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
     "./layout": "./src/layout/index.mjs",
+    "./service-login": "./src/service-login.mjs",
     "./uuid": "./src/uuid.mjs"
   },
   "files": ["schema", "src"],

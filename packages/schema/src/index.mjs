@@ -49,3 +49,13 @@ export {
   isForbiddenPrototypeKey,
   mergeProfileServicesWithCanvas,
 } from './container.mjs';
+export {
+  INTERNAL_MIYOO_COOKIE_RE,
+  hasCookieNamed,
+  hasNavigatedAwayFromLogin,
+  isInternalMiyooCookieName,
+  isLoginEligibleService,
+  isValidLoggedInCookieName,
+  isValidServiceLoginPath,
+  resolveServiceLoginUrl,
+} from './service-login.mjs';

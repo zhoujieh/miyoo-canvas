@@ -183,6 +183,7 @@ export function installMessagingModule(ctx) {
       if (typeof CustomEvent === 'function') window.dispatchEvent?.(new CustomEvent('miyoo:theme', { detail: { theme } }));
       ctx.scheduleStatusSample();
     },
+    [BRIDGE_COMMANDS.CHECK_AUTH_STATE]: () => ctx.checkAuthState?.() ?? { hasLoginCookie: null, route: cleanURL() },
   };
 
   window.addEventListener('pageshow', event => {
@@ -296,6 +297,7 @@ export function installMessagingModule(ctx) {
         ctx.publishNavigationState();
         ctx.flushNativeCalls();
         ctx.scheduleStatusSample();
+        ctx.notifyPendingAuthRequired?.();
       };
       if (hasInitialSafeArea && !ctx.isPc && typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => requestAnimationFrame(emitInitialState));

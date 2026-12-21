@@ -46,6 +46,8 @@ import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from
 import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
+import { useServiceLogin } from './workspace/use-service-login';
+import { ServiceLoginOverlay } from './workspace/service-login-modal';
 import { useAgentSelection } from './workspace/use-agent-selection';
 import { createCapabilityGate } from './workspace/capabilities.mjs';
 import { PublicAuthGate, PublicReviewerEntryDialog, shouldShowReviewerEntry } from './workspace/public-review-gates';
@@ -396,20 +398,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
-  const {
-    refreshingScene,
-    refreshCurrentScene,
-    handleRefreshCurrentPage,
-    suppressedAnnotationBoardIds,
-  } = useBoardRefresh({
-    bridges,
-    changeSheet,
-    styles,
-    board,
-    scene,
-    allBoards: model?.boards,
-    agents,
-  });
+  const { refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
+  const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, onStatus: showTransientStatus });
 
   function clearAnnotationHighlights(annotationId) {
     if (!annotationId) return;
@@ -568,7 +558,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
-        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus}
+        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} serviceLogin={serviceLogin.headerAction}
         globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip"
           onClick={event => event.stopPropagation()}>
           <GlobalSettingsMenu profile={review.authorProfile}
@@ -764,6 +754,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       />
     </Presence>
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
+    <ServiceLoginOverlay login={serviceLogin} />
     {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}
       onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
       onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}

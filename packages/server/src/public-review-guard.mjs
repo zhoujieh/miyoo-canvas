@@ -176,6 +176,7 @@ export function buildCanvasApiResponse({
       proxy: service.proxy !== false,
       proxyOrigin: service.proxyOrigin ?? null,
       ...(typeof service.label === 'string' ? { label: service.label } : {}),
+      ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,
       shareCookies: false,

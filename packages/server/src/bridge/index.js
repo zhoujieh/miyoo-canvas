@@ -1,6 +1,7 @@
 import { BRIDGE_CHANNEL } from '@miyoo/schema/bridge-messages';
 import { installAnchorsModule } from './anchors.js';
 import { installContainerModule, normalizeSafeArea } from './container.js';
+import { installLoginMonitor } from './login-monitor.js';
 import { installMeasureModule } from './measure.js';
 import { installMessagingModule } from './messaging.js';
 import { installNavigationModule } from './navigation.js';
@@ -136,6 +137,7 @@ function installBridge(entry) {
   installAnchorsModule(ctx);
   installSelectionModule(ctx);
   installNavigationModule(ctx);
+  installLoginMonitor(ctx);
   installMessagingModule(ctx);
 
   if (typeof globalThis !== 'undefined' && script?.dataset?.miyooTestHooks === 'true') {

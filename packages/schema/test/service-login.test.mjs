@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  hasCookieNamed,
+  hasNavigatedAwayFromLogin,
+  isLoginEligibleService,
+  isValidLoggedInCookieName,
+  isValidServiceLoginPath,
+  resolveServiceLoginUrl,
+  SCHEMA_VERSION,
+  validateDocument,
+} from '../src/index.mjs';
+
+test('[鉴权] service-login：loginPath 校验 → 仅放行站内相对路径', () => {
+  for (const valid of ['/login', '/auth/signin?next=/home', '/#/login', '/sso/entry?redirect=%2Fdashboard']) {
+    assert.equal(isValidServiceLoginPath(valid), true, `应放行合法路径: ${valid}`);
+  }
+  for (const invalid of [
+    '',
+    'login',
+    'https://evil.example/login',
+    'http://evil.example/login',
+    '//evil.example/login',
+    'javascript:alert(1)',
+    '/login\\@evil.example',
+    '/login with space',
+    '/login\r\nSet-Cookie: a=b',
+    '/login\0',
+    '/' + 'a'.repeat(512),
+  ]) {
+    assert.equal(isValidServiceLoginPath(invalid), false, `应拒绝非法路径: ${JSON.stringify(invalid)}`);
+  }
+});
+
+test('[鉴权] service-login：loggedInCookie 校验 → 拒绝保留前缀与非法字符', () => {
+  for (const valid of ['SID', 'session_id', 'app-auth.token', 'JSESSIONID']) {
+    assert.equal(isValidLoggedInCookieName(valid), true, `应放行合法 Cookie 名: ${valid}`);
+  }
+  for (const invalid of [
+    '',
+    'miyoo_review_session',
+    'MIYOO_TOKEN',
+    '__host-miyoo_sid',
+    '__Host-miyoo_review_session_demo',
+    '__secure-miyoo_auth',
+    '__Secure-miyoo_x',
+    'bad name',
+    'bad;name',
+    'bad=name',
+    'a'.repeat(129),
+  ]) {
+    assert.equal(isValidLoggedInCookieName(invalid), false, `应拒绝非法或保留 Cookie 名: ${JSON.stringify(invalid)}`);
+  }
+});
+
+test('[鉴权] service-login：profile.schema.json 校验 loginPath 与 loggedInCookie 格式', () => {
+  const validProfile = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-app',
+    services: [{
+      id: 'web',
+      origin: 'http://127.0.0.1:3000',
+      loginPath: '/login',
+      loggedInCookie: 'app_sid',
+    }],
+  };
+  assert.deepEqual(validateDocument('profile', validProfile), []);
+
+  const badPath = structuredClone(validProfile);
+  badPath.services[0].loginPath = '//evil.example/login';
+  assert.ok(validateDocument('profile', badPath).length > 0);
+
+  const badCookie = structuredClone(validProfile);
+  badCookie.services[0].loggedInCookie = '__Host-miyoo_session';
+  assert.ok(validateDocument('profile', badCookie).length > 0);
+});
+
+test('[鉴权] service-login：hasCookieNamed 仅返回布尔且不匹配空值', () => {
+  assert.equal(hasCookieNamed('theme=dark; app_sid=secret-123; foo=bar', 'app_sid'), true);
+  assert.equal(hasCookieNamed('app_sid=; theme=dark', 'app_sid'), false);
+  assert.equal(hasCookieNamed('other_app_sid=secret', 'app_sid'), false);
+  assert.equal(hasCookieNamed('', 'app_sid'), false);
+  assert.equal(hasCookieNamed('miyoo_review_session=x', 'miyoo_review_session'), false);
+});
+
+test('[隔离] service-login：scenario-only 与禁用代理服务强制无登录入口', () => {
+  assert.equal(isLoginEligibleService({
+    id: 'web',
+    proxy: true,
+    proxyOrigin: 'https://p--web--demo.canvas.example.com',
+    loginPath: '/login',
+    credentialMode: 'visitor-login',
+  }), true);
+  assert.equal(isLoginEligibleService({
+    id: 'web',
+    proxy: true,
+    proxyOrigin: 'https://p--web--demo.canvas.example.com',
+    loginPath: '/login',
+    credentialMode: 'scenario-only',
+  }), false);
+  assert.equal(isLoginEligibleService({
+    id: 'web',
+    proxy: false,
+    proxyOrigin: null,
+    loginPath: '/login',
+  }), false);
+  assert.equal(resolveServiceLoginUrl({
+    id: 'web',
+    proxy: true,
+    proxyOrigin: 'https://p--web--demo.canvas.example.com',
+    loginPath: '/auth/login?from=canvas',
+  }), 'https://p--web--demo.canvas.example.com/auth/login?from=canvas');
+  assert.equal(resolveServiceLoginUrl({
+    id: 'web',
+    proxy: true,
+    proxyOrigin: 'https://p--web--demo.canvas.example.com',
+    loginPath: '//evil.example/login',
+  }), null);
+});
+
+test('[业务] service-login：hasNavigatedAwayFromLogin 过滤同页抖动并识别真实跳离', () => {
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/login'), false);
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/login?captcha=1&t=123'), false);
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/login#sms'), false);
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/__miyoo/auth-state'), false);
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/home'), true);
+  assert.equal(hasNavigatedAwayFromLogin('/login', '/dashboard?tab=1'), true);
+  assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/login?step=captcha'), false);
+  assert.equal(hasNavigatedAwayFromLogin('/#/login', '/#/home'), true);
+});
