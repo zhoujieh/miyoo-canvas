@@ -12,17 +12,26 @@ function measureRect(target, padding) {
   if (!target || typeof target.getBoundingClientRect !== 'function') return null;
   const r = target.getBoundingClientRect();
   if (!r || (r.width === 0 && r.height === 0)) return null;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
   const left = Math.max(0, r.left - padding);
   const top = Math.max(0, r.top - padding);
-  const right = Math.min(window.innerWidth, r.right + padding);
-  const bottom = Math.min(window.innerHeight, r.bottom + padding);
-  return { left, top, right, bottom, width: right - left, height: bottom - top };
+  const right = Math.min(vw, r.right + padding);
+  const bottom = Math.min(vh, r.bottom + padding);
+  return { left, top, right, bottom, width: right - left, height: bottom - top, vw, vh };
 }
 
-function buildCutoutClipPath(rect) {
+export function buildCutoutClipPath(rect) {
   if (!rect) return undefined;
-  const { left, top, right, bottom } = rect;
-  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px)`;
+  const { left, top, right, bottom, width, height } = rect;
+  const vw = rect.vw ?? (typeof window !== 'undefined' ? window.innerWidth : Math.max(right, 1280));
+  const vh = rect.vh ?? (typeof window !== 'undefined' ? window.innerHeight : Math.max(bottom, 720));
+  const r = Math.max(0, Math.min(width, height) / 2);
+  const outer = `M 0 0 H ${vw} V ${vh} H 0 Z`;
+  const inner = r > 0
+    ? `M ${left + r} ${top} H ${right - r} A ${r} ${r} 0 0 1 ${right} ${top + r} V ${bottom - r} A ${r} ${r} 0 0 1 ${right - r} ${bottom} H ${left + r} A ${r} ${r} 0 0 1 ${left} ${bottom - r} V ${top + r} A ${r} ${r} 0 0 1 ${left + r} ${top} Z`
+    : '';
+  return `path(evenodd, '${outer}${inner ? ` ${inner}` : ''}')`;
 }
 
 function bubblePosition(rect) {
