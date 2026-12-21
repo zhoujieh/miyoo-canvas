@@ -226,6 +226,7 @@ export function useServiceLogin({
             label="登录服务账号"
             title={undefined}
             icon="LockKeyhole"
+            size={16}
             data-testid="service-login-trigger"
             onClick={() => openLoginModal(only.id)}
           />
@@ -247,6 +248,7 @@ export function useServiceLogin({
               label="登录服务账号"
               title={undefined}
               icon="LockKeyhole"
+              size={16}
               data-testid="service-login-trigger"
             />
           </Tooltip>
