@@ -137,65 +137,17 @@
   color: var(--colors-danger);
 }
 
-/* 评论面板内 26px 级克制内联音频播放控件 */
-.ui-voice-player {
+/* 评论/回复顶部操作区紧凑音频播放按钮 */
+.ui-voice-audio-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xs);
-  block-size: 26px;
-  min-block-size: 26px;
-  padding-inline: var(--spacing-xxs) var(--spacing-sm);
-  border-radius: var(--rounded-full);
-  background: var(--fill-control);
-  border: 1px solid var(--edge-weak);
-  color: var(--colors-text);
-  max-inline-size: 100%;
-  box-sizing: border-box;
-}
-
-.ui-voice-player-play {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 20px;
-  block-size: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--rounded-full);
-  background: var(--colors-surface);
-  color: var(--colors-text);
-  cursor: pointer;
+  gap: var(--spacing-xxs);
   flex: none;
 }
 
-.ui-voice-player-play:hover {
-  background: var(--fill-hover);
-}
-
-.ui-voice-player-track {
-  position: relative;
-  inline-size: 84px;
-  block-size: 4px;
-  border-radius: var(--rounded-full);
-  background: var(--colors-border);
-  overflow: hidden;
-  cursor: pointer;
-  flex: 1 1 64px;
-}
-
-.ui-voice-player-fill {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  background: var(--colors-primary);
-  border-radius: var(--rounded-full);
-}
-
-.ui-voice-player-time {
-  font-variant-numeric: tabular-nums;
-  font-size: var(--typography-caption-size);
-  color: var(--colors-text-secondary);
-  line-height: 1;
+.ui-voice-audio-item {
+  display: inline-flex;
+  align-items: center;
   flex: none;
 }
 

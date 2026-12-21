@@ -3,29 +3,29 @@ import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
-import { VoiceAudioPlayer, VoicePill } from '../ui/voice-pill';
+import { VoiceAudioButton, VoicePill } from '../ui/voice-pill';
 import { audioAttachmentsOf, audioMediaUrl } from './review-attachments';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
 import { PIN_SIZE } from './review-geometry.mjs';
 
 /**
- * 评论/回复内 26px 级内联音频回听列表。
+ * 评论/回复顶部操作区紧凑音频回听图标按钮列表。
  */
 export function VoiceAudioList({ entry }) {
   const audios = audioAttachmentsOf(entry);
   if (!audios.length) return null;
   return (
-    <div className="ui-voice-audio-list">
+    <span className="ui-voice-audio-actions" data-testid="voice-audio-list">
       {audios.map(audio => (
-        <VoiceAudioPlayer
+        <VoiceAudioButton
           key={audio.id}
           src={audioMediaUrl(audio.id)}
           durationMs={audio.durationMs}
-          label={audio.name || '回听语音'}
+          label="播放原声"
         />
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -219,11 +219,10 @@ export function VoiceComposerCapsule({ voice }) {
 /**
  * 回复输入条的语音录音 / 提炼 / 重试态视图。
  */
-export function VoiceReplyBar({ voice, authorProfile }) {
+export function VoiceReplyBar({ voice }) {
   if (voice.state.phase === 'recording') {
     return (
       <div className="canvas-inline-reply-bar">
-        <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
         <VoicePill
           elapsedMs={voice.state.elapsedMs}
           levels={voice.levels}
@@ -240,7 +239,6 @@ export function VoiceReplyBar({ voice, authorProfile }) {
   const isError = voice.state.phase === 'error';
   return (
     <div className="canvas-inline-reply-bar">
-      <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
       <div className="ui-voice-error-row" style={{ flex: 1 }}>
         <Text type="caption" color="secondary" className={isError ? undefined : 'ui-voice-processing-text'}>
           {isError ? (voice.state.error || '提炼失败，请重试') : 'AI 正在处理…'}
