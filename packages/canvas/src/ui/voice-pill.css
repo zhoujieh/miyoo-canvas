@@ -217,8 +217,21 @@
   pointer-events: none;
 }
 
-/* 提炼期间卡片外圈 AI 光晕（100% 复用画布 .agent-board-aurora 结构，不被 overflow: hidden 裁切） */
-.ui-voice-card-aurora {
+/* 提炼期间卡片与回复输入条外圈 AI 光晕（100% 复用画布 .agent-board-aurora 结构，不被 overflow: hidden 裁切） */
+.ui-voice-reply-wrap {
+  position: relative;
+  width: 100%;
+  overflow: visible;
+  flex: none;
+}
+
+.ui-voice-reply-wrap > .canvas-inline-reply-bar {
+  position: relative;
+  z-index: 1;
+}
+
+.ui-voice-card-aurora,
+.ui-voice-reply-aurora {
   --rainbow-1: #0dc1fd;
   --rainbow-2: #d915ef;
   --rainbow-3: #ff3f2e;
@@ -237,17 +250,60 @@
   pointer-events: none;
 }
 
+.ui-voice-reply-aurora {
+  inset: -2px;
+  border-radius: var(--rounded-full);
+}
+
+/* 首帧瞬时可见的极光描边，避免短时转写时因 WebGL 编译耗时显得无光效 */
+.ui-voice-card-aurora::before,
+.ui-voice-reply-aurora::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: 0;
+  padding: 2px;
+  border-radius: calc(var(--rounded-lg) + 2px);
+  background: var(--rainbow-gradient);
+  background-size: 200% 100%;
+  opacity: 0.9;
+  animation: agent-rainbow 2s linear infinite;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.ui-voice-reply-aurora::before {
+  inset: 0;
+  border-radius: var(--rounded-full);
+}
+
 .ui-voice-card-aurora > .agent-aurora-glow {
   position: absolute;
   inset: calc((1 / var(--aurora-scale, 0.6) - 1) * -50%);
+  z-index: 1;
   width: auto;
   height: auto;
   display: block;
   pointer-events: none;
 }
 
-.ui-voice-card-aurora > .agent-aurora-fallback {
+.ui-voice-reply-aurora > .agent-aurora-glow {
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-voice-card-aurora > .agent-aurora-fallback,
+.ui-voice-reply-aurora > .agent-aurora-fallback {
   inset: -3px;
+  z-index: 1;
   width: auto;
   height: auto;
   padding: 3px;
@@ -260,6 +316,12 @@
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
+}
+
+.ui-voice-reply-aurora > .agent-aurora-fallback {
+  inset: 0;
+  padding: 2px;
+  border-radius: var(--rounded-full);
 }
 
 .ui-voice-card-aurora + [data-motion-surface] {
@@ -285,7 +347,7 @@
   display: inline-block;
   flex: none;
   border-radius: var(--rounded-full);
-  background: conic-gradient(var(--colors-accent) var(--voice-progress, 4%), var(--edge-weak) 0);
+  background: conic-gradient(var(--colors-inspect) var(--voice-progress, 4%), var(--edge-weak) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
 }

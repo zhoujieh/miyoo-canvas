@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   VOICE_WARN_DURATION_MS,
   encodeMonoPcm16Wav,
@@ -690,4 +694,58 @@ test('[业务] voice-comment：waitingForModel 状态流转、自动续跑防重
   assert.equal(dismissed.waitingForModel, false);
   assert.equal(dismissed.audioBlob, null);
 });
+
+test('[业务] voice-comment-ui：VoiceReplyBar 仅在 summarizing 渲染极光层且 voice-pill.css 无未定义 --colors-accent（#174）', async () => {
+  const { VoiceReplyBar } = await loadBundledModule('src/review/voice-comment-ui.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const baseVoice = {
+    levels: [],
+    stopAndSummarize: () => {},
+    requestCancel: () => {},
+    confirmCancel: () => {},
+    keepRecording: () => {},
+    retry: () => {},
+    dismiss: () => {},
+  };
+
+  const summarizingHtml = renderToStaticMarkup(
+    React.createElement(VoiceReplyBar, {
+      voice: { ...baseVoice, state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'summarizing' } },
+    }),
+  );
+  assert.match(summarizingHtml, /data-testid="voice-reply-aurora"/);
+
+  const recordingHtml = renderToStaticMarkup(
+    React.createElement(VoiceReplyBar, {
+      voice: { ...baseVoice, state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'recording' } },
+    }),
+  );
+  assert.doesNotMatch(recordingHtml, /data-testid="voice-reply-aurora"/);
+
+  const waitingHtml = renderToStaticMarkup(
+    React.createElement(VoiceReplyBar, {
+      voice: {
+        ...baseVoice,
+        state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'error', waitingForModel: true },
+      },
+    }),
+  );
+  assert.doesNotMatch(waitingHtml, /data-testid="voice-reply-aurora"/);
+
+  const errorHtml = renderToStaticMarkup(
+    React.createElement(VoiceReplyBar, {
+      voice: {
+        ...baseVoice,
+        state: { ...INITIAL_VOICE_COMMENT_STATE, phase: 'error', waitingForModel: false, error: '失败' },
+      },
+    }),
+  );
+  assert.doesNotMatch(errorHtml, /data-testid="voice-reply-aurora"/);
+
+  const css = await readFile(new URL('../../src/ui/voice-pill.css', import.meta.url), 'utf8');
+  assert.equal(css.includes('--colors-accent'), false);
+});
+
 

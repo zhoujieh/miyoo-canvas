@@ -159,6 +159,18 @@ export function VoiceCardAuroraOverlay({ active = false }) {
 }
 
 /**
+ * 回复输入条外圈 AI 光晕层（与 VoiceCardAuroraOverlay 同源，贴合回复胶囊圆角）。
+ */
+export function VoiceReplyAuroraOverlay({ active = false }) {
+  if (!active) return null;
+  return (
+    <div className="ui-voice-reply-aurora" aria-hidden="true" data-testid="voice-reply-aurora">
+      <AgentAuroraGlow active variant="board" borderRadius={22} thickness={0.1} scale={0.78} speed={1} />
+    </div>
+  );
+}
+
+/**
  * 停录后前端内存态乐观评论面板（100% 复用原有 canvas-inline-card 评论卡片结构与样式）：
  * - summarizing 态：外圈由 VoiceCardAuroraOverlay 挂载 AgentAuroraGlow，正文单行显示「AI 正在处理…」；
  * - waitingForModel 态：单行提示「正在下载离线语音模型…」，右侧渲染紧凑 SVG 圆形进度条（无重试按钮、无光晕）；
@@ -300,6 +312,7 @@ export function VoiceReplyBar({ voice }) {
   }
   const isWaitingModel = Boolean(voice.state.waitingForModel);
   const isError = voice.state.phase === 'error' && !isWaitingModel;
+  const isSummarizing = voice.state.phase === 'summarizing' && !isWaitingModel && !isError;
   const downloadPercent = computeBrowserSttPercent(browserSttStatus);
   const text = isWaitingModel
     ? (voice.state.error || VOICE_MODEL_DOWNLOADING_MESSAGE)
@@ -308,47 +321,50 @@ export function VoiceReplyBar({ voice }) {
       : 'AI 正在处理…';
 
   return (
-    <div className="canvas-inline-reply-bar">
-      <div className="ui-voice-error-row" style={{ flex: 1 }}>
-        <Text type="caption" color="secondary" className={isError ? undefined : 'ui-voice-processing-text'}>
-          {text}
-        </Text>
-        {isWaitingModel && (
-          <div className="ui-voice-pill-actions">
-            <VoiceModelProgressRing size={20} percent={downloadPercent} />
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label="关闭"
-              tooltip="关闭"
-              data-testid="voice-reply-dismiss"
-              icon={<Glyph name="X" size={14} />}
-              onClick={voice.dismiss}
-            />
-          </div>
-        )}
-        {isError && (
-          <div className="ui-voice-pill-actions">
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label="重试提炼"
-              tooltip="重试"
-              data-testid="voice-reply-retry"
-              icon={<Glyph name="RotateCcw" size={14} />}
-              onClick={voice.retry}
-            />
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label="关闭"
-              tooltip="关闭"
-              data-testid="voice-reply-dismiss"
-              icon={<Glyph name="X" size={14} />}
-              onClick={voice.dismiss}
-            />
-          </div>
-        )}
+    <div className="ui-voice-reply-wrap">
+      <VoiceReplyAuroraOverlay active={isSummarizing} />
+      <div className="canvas-inline-reply-bar">
+        <div className="ui-voice-error-row" style={{ flex: 1 }}>
+          <Text type="caption" color="secondary" className={isError ? undefined : 'ui-voice-processing-text'}>
+            {text}
+          </Text>
+          {isWaitingModel && (
+            <div className="ui-voice-pill-actions">
+              <VoiceModelProgressRing size={20} percent={downloadPercent} />
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="关闭"
+                tooltip="关闭"
+                data-testid="voice-reply-dismiss"
+                icon={<Glyph name="X" size={14} />}
+                onClick={voice.dismiss}
+              />
+            </div>
+          )}
+          {isError && (
+            <div className="ui-voice-pill-actions">
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="重试提炼"
+                tooltip="重试"
+                data-testid="voice-reply-retry"
+                icon={<Glyph name="RotateCcw" size={14} />}
+                onClick={voice.retry}
+              />
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="关闭"
+                tooltip="关闭"
+                data-testid="voice-reply-dismiss"
+                icon={<Glyph name="X" size={14} />}
+                onClick={voice.dismiss}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
