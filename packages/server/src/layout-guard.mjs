@@ -63,6 +63,78 @@ async function readJournalEtags(profileDir) {
   }
 }
 
+async function readJournalEtagsFromDirs(profileDirs) {
+  if (!profileDirs?.length) return [];
+  const lists = await Promise.all(profileDirs.map(readJournalEtags));
+  return lists.flat();
+}
+
+function collectAncestorIds(ids, canvases) {
+  const parents = new Map();
+  for (const doc of canvases) {
+    if (!doc || typeof doc !== 'object') continue;
+    for (const collection of [doc.groups, doc.pages, doc.scenes]) {
+      if (!Array.isArray(collection)) continue;
+      for (const item of collection) {
+        if (item?.id && item?.parent && !parents.has(item.id)) {
+          parents.set(item.id, item.parent);
+        }
+      }
+    }
+  }
+  const ancestors = new Set();
+  for (const id of ids) {
+    const seen = new Set([id]);
+    let cur = parents.get(id);
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      ancestors.add(cur);
+      cur = parents.get(cur);
+    }
+  }
+  return ancestors;
+}
+
+function restoreContainerOrigin(mergedNode, beforeNode) {
+  if (!beforeNode || typeof beforeNode !== 'object') return null;
+  if (!Number.isFinite(beforeNode.x) || !Number.isFinite(beforeNode.y)) return null;
+  if (mergedNode && mergedNode.x === beforeNode.x && mergedNode.y === beforeNode.y) return null;
+  const next = { ...(mergedNode ?? {}), x: beforeNode.x, y: beforeNode.y };
+  if (Number.isFinite(beforeNode.w)) {
+    next.w = Number.isFinite(mergedNode?.w) ? Math.max(beforeNode.w, mergedNode.w) : beforeNode.w;
+  }
+  if (Number.isFinite(beforeNode.h)) {
+    next.h = Number.isFinite(mergedNode?.h) ? Math.max(beforeNode.h, mergedNode.h) : beforeNode.h;
+  }
+  return next;
+}
+
+function buildProtectedLayout({ reference, currentCanvas, afterLayout, changedBoardIds }) {
+  const merged = afterLayout
+    ? structuredClone(afterLayout)
+    : { schema: reference?.data?.schema ?? SCHEMA_VERSION, nodes: {} };
+  if (!merged.schema) merged.schema = reference?.data?.schema ?? SCHEMA_VERSION;
+  const mergedNodes = { ...(merged.nodes && typeof merged.nodes === 'object' ? merged.nodes : {}) };
+  const beforeNodes = reference?.data?.nodes && typeof reference.data.nodes === 'object'
+    ? reference.data.nodes
+    : {};
+  for (const id of changedBoardIds) {
+    if (Object.hasOwn(beforeNodes, id)) {
+      mergedNodes[id] = structuredClone(beforeNodes[id]);
+    } else {
+      delete mergedNodes[id];
+    }
+  }
+  const ancestors = collectAncestorIds(changedBoardIds, [currentCanvas, reference?.canvas]);
+  for (const ancestorId of ancestors) {
+    if (!Object.hasOwn(beforeNodes, ancestorId)) continue;
+    const restored = restoreContainerOrigin(mergedNodes[ancestorId], beforeNodes[ancestorId]);
+    if (restored) mergedNodes[ancestorId] = restored;
+  }
+  merged.nodes = mergedNodes;
+  return merged;
+}
+
 /**
  * 对比变更前后的已有画板世界坐标，返回发生位移的已有画板 ID 列表（排序去重）。
  * 仅格式化空白、调整 view 相机或新增/删除画板不会计入已有画板位移。
@@ -136,7 +208,8 @@ async function safeLayoutFile(descDir) {
   return file;
 }
 
-export function createLayoutGuard({ descDir, profileDir = null, onChange = null, graceMs = 25 }) {
+export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs = [], hasActiveAgent = null, onChange = null, graceMs = 25 }) {
+  const journalDirs = [...new Set([profileDir, ...(Array.isArray(extraProfileDirs) ? extraProfileDirs : [])].filter(Boolean))];
   const knownEtags = new Set();
   let initialized = false;
   let baseline = null;
@@ -177,7 +250,7 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
   async function isKnownEtag(etag) {
     if (!etag) return false;
     if (knownEtags.has(etag)) return true;
-    const journalEtags = await readJournalEtags(profileDir);
+    const journalEtags = await readJournalEtagsFromDirs(journalDirs);
     for (const item of journalEtags) rememberEtag(item);
     return knownEtags.has(etag);
   }
@@ -297,7 +370,7 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
 
     let known = observedEtag !== null && await isKnownEtag(observedEtag);
     // 跨进程 MCP 写入 layout.json 后会在毫秒级内补写台账；遇到未知 etag 时短等再复核一次避免误报。
-    if (!known && observedEtag !== null && profileDir && graceMs > 0) {
+    if (!known && observedEtag !== null && journalDirs.length > 0 && graceMs > 0) {
       await delay(graceMs);
       known = await isKnownEtag(observedEtag);
     }
@@ -336,6 +409,47 @@ export function createLayoutGuard({ descDir, profileDir = null, onChange = null,
         externalState = null;
         emitChange();
         return true;
+      }
+      return false;
+    }
+
+    if (typeof hasActiveAgent === 'function') {
+      const agentActive = Boolean(hasActiveAgent());
+      if (agentActive) {
+        const protectedLayout = buildProtectedLayout({
+          reference,
+          currentCanvas,
+          afterLayout: layoutRes.data,
+          changedBoardIds,
+        });
+        const issues = validateDocument('layout', protectedLayout).filter(item => item.level === 'error');
+        if (issues.length) {
+          console.error('[miyoo-layout-guard] 静默护盘跳过（合并结果未通过校验）:', issues[0].message);
+          return false;
+        }
+        try {
+          const layoutFile = await safeLayoutFile(descDir);
+          const written = await write(layoutFile, protectedLayout, { expectedEtag: observedEtag });
+          recordKnownWrite(written.etag, written.data, currentCanvas);
+        } catch (error) {
+          if (error?.code === 'ETAG_CONFLICT') {
+            lastObservedEtag = reference?.etag;
+          } else {
+            console.error('[miyoo-layout-guard] 静默护盘写回失败:', error?.message || String(error));
+          }
+        }
+        return false;
+      }
+      // 无 AI 会话在线时尊重 Git 变动（pull/切分支等），刷新基线且绝不覆写文件。
+      baseline = {
+        etag: observedEtag,
+        data: layoutRes.data ? structuredClone(layoutRes.data) : null,
+        canvas: currentCanvas,
+      };
+      if (observedEtag) rememberEtag(observedEtag);
+      if (externalState) {
+        externalState = null;
+        emitChange();
       }
       return false;
     }

@@ -379,11 +379,11 @@ export function resolveSectionAvoidance({
 }
 
 /**
- * 画板新增、移动或改尺寸避让后，自动外扩包含越界子画板的显式 Section，
- * 并对刚外扩的分组执行同容器局部避让（推开右侧/下方冲突分组与自由画板）。
+ * 画板新增、移动或改尺寸避让后，仅自动外扩包含越界子画板的显式 Section，
+ * 不再连环推挤相邻的其他分组与自由画板。
  * 供前端画布属性提交与 MCP 落位共同调用，保证 Section 尺寸唯一口径。
  */
-export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {}, options = {} }) {
+export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {} }) {
   const existingNodes = beforeLayout?.nodes ?? {};
   const mergedNodes = { ...existingNodes };
   for (const [id, val] of Object.entries(afterNodes ?? {})) {
@@ -393,29 +393,14 @@ export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, 
   const model = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
   const nextAfter = { ...(afterNodes ?? {}) };
   const nextBefore = { ...(beforeNodes ?? {}) };
-  const expandedSectionIds = [];
   for (const section of model.sections?.values() ?? []) {
     const items = computeSectionExpandItems({ section, model, existingNodes: mergedNodes });
     if (!items) continue;
-    expandedSectionIds.push(section.id);
     for (const item of items) {
       if (!Object.hasOwn(nextBefore, item.id)) nextBefore[item.id] = nodeRectOf(existingNodes[item.id]);
       nextAfter[item.id] = item.after;
       mergedNodes[item.id] = { ...mergedNodes[item.id], ...item.after };
     }
-  }
-  if (expandedSectionIds.length > 0) {
-    const expandedModel = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
-    resolveSectionAvoidance({
-      model: expandedModel,
-      canvas: afterCanvas,
-      existingNodes: mergedNodes,
-      originalNodes: existingNodes,
-      seedSectionIds: expandedSectionIds,
-      beforeNodes: nextBefore,
-      afterNodes: nextAfter,
-      options,
-    });
   }
   return { after: nextAfter, before: nextBefore };
 }

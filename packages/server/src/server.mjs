@@ -147,7 +147,7 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
   };
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null, isPublicReview = false } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, resolveProfileDir = null, layoutJournalDir = null, extraLayoutJournalDirs = [], projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null, isPublicReview = false } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -160,15 +160,16 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
-  const layoutGuard = isPublicReview
-    ? createDisabledLayoutGuard()
-    : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, onChange: state => broadcast(layoutExternalEvent(state)) });
-  if (!isPublicReview) void layoutGuard.prime();
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
     expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
   });
+  const hasActiveAgent = () => (presence.snapshot()?.agents?.length ?? 0) > 0 || (agents.snapshot()?.agents?.length ?? 0) > 0;
+  const layoutGuard = isPublicReview
+    ? createDisabledLayoutGuard()
+    : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, extraProfileDirs: extraLayoutJournalDirs, hasActiveAgent, onChange: state => broadcast(layoutExternalEvent(state)) });
+  if (!isPublicReview) void layoutGuard.prime();
   sessionsBridge = createProjectAgentSessionsBridge({
     projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence,
     notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
@@ -448,8 +449,11 @@ export async function start(options = {}) {
     const { tokens: validPageTokens, issue: issuePageToken, verify: verifyPageToken } = createPageTokenStore({ compare: validControlToken });
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
+    const defaultJournalDir = meta.projectId ? profileDirFor(meta.projectId, capturedMiyooHome) : null;
+    const primaryJournalDir = profileDir ?? defaultJournalDir;
+    const extraLayoutJournalDirs = defaultJournalDir && defaultJournalDir !== primaryJournalDir ? [defaultJournalDir] : [];
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: profileDir ?? profileDirFor(meta.projectId, capturedMiyooHome), projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
+      projectDir: meta.projectDir, profileDir, resolveProfileDir: () => resolveEffectiveProfileDir(meta), layoutJournalDir: primaryJournalDir, extraLayoutJournalDirs, projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles, isPublicReview: network.isPublicReview,
     });
     const maxMediaBytes = resolveEffectiveMaxMediaBytes({
       isPublicReview: network.isPublicReview, cloudProject: cloudConfig.projects.get(meta.slug) ?? null, cloudConfig,
