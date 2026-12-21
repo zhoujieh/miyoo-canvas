@@ -547,9 +547,12 @@ test('[业务] voice-summarize：多级自动发现优先级、Gemini 路径补�
   assert.equal(r4.source, 'local-config');
   assert.equal(r4.allowNoKey, true);
 
-  // 官方默认域名配 allowNoKey 无效
+  // 官方默认域名配 allowNoKey 无效（含 FQDN 末尾点）
   assert.equal(resolveServerVoiceConfig({
     env: { MIYOO_VOICE_API_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta', MIYOO_VOICE_ALLOW_NO_KEY: '1' },
+  }).configured, false);
+  assert.equal(resolveServerVoiceConfig({
+    env: { MIYOO_VOICE_API_BASE_URL: 'https://generativelanguage.googleapis.com./v1beta', MIYOO_VOICE_ALLOW_NO_KEY: '1' },
   }).configured, false);
 
   // 2. Gemini URL 拼接兼容带/不带 /v1beta、/v1 与 /models/...
@@ -602,6 +605,24 @@ test('[鉴权] voice-summarize：服务端放行内网网关但仍拦 selfPort/3
       isCustom: false,
       selfPort: 47631,
       lookupAll: async () => [{ address: '127.0.0.1', family: 4 }],
+    }),
+    err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
+  );
+  for (const loopbackUrl of [
+    'http://[::ffff:127.0.0.1]:47631/v1',
+    'http://[::ffff:0.0.0.0]:47631/v1',
+    'http://0.0.0.1:47631/v1',
+  ]) {
+    await assert.rejects(
+      validateAndPinVoiceEndpoint(loopbackUrl, { isCustom: false, selfPort: 47631 }),
+      err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
+    );
+  }
+  await assert.rejects(
+    validateAndPinVoiceEndpoint('http://gateway.lan.test:47631/v1', {
+      isCustom: false,
+      selfPort: 47631,
+      lookupAll: async () => [{ address: '::ffff:7f00:1', family: 6 }],
     }),
     err => err.status === 403 && err.code === 'VOICE_SELF_PORT_FORBIDDEN',
   );
@@ -665,5 +686,30 @@ test('[鉴权] voice-summarize：服务端放行内网网关但仍拦 selfPort/3
   });
   assert.equal(res503.status, 503);
   assert.equal((await res503.json()).code, 'VOICE_NOT_CONFIGURED');
+
+  // 4. 服务端 env-openai 下仅覆盖模型名（留空 apiBaseUrl）仍保持 openai 协议对齐前端 WAV 重采样
+  const oaCaptured = [];
+  const { origin: origin3, projectBase: base3 } = await setupLocalServer(t, {
+    env: { OPENAI_API_KEY: 'sk-oa-test', OPENAI_BASE_URL: 'http://10.0.0.8:8787/v1' },
+    requestImpl: async req => {
+      oaCaptured.push(req);
+      return { status: 200, text: JSON.stringify({ choices: [{ message: { content: '{"status":"ok","summary":"模型覆盖","transcript":"原话"}' } }] }) };
+    },
+  });
+  const token3 = await fetchPageToken(base3);
+  const resOa = await fetch(`${base3}/api/voice/summarize`, {
+    method: 'POST',
+    headers: {
+      Origin: origin3,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': token3,
+      'X-Miyoo-Voice-Model': 'gemini-compat-alias',
+      'Content-Type': 'audio/wav',
+    },
+    body: buildMinimalWav(),
+  });
+  assert.equal(resOa.status, 200);
+  assert.equal(oaCaptured.length, 1);
+  assert.ok(oaCaptured[0].url.href.endsWith('/v1/chat/completions'));
 });
 

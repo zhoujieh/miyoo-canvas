@@ -548,9 +548,13 @@ export function useCanvasReview({
       saved: isReply ? undefined : () => setSavedId(snapshot.id),
     });
   }
+  const fallbackVoiceToText = snap => {
+    if (!snap || snap.targetKind !== 'new' || !snap.anchor) return;
+    setDraft({ type: 'add', id: snap.id, anchor: snap.anchor, text: snap.draftText || '' });
+  };
   const startDraftVoice = currentDraft => {
     if (!currentDraft || !voice) return;
-    void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, sceneTabId: currentSceneTabId })
+    void voice.startCaptureSession({ id: currentDraft.id, targetKind: 'new', anchor: currentDraft.anchor, draftText: currentDraft.text || '', sceneTabId: currentSceneTabId })
       .then(res => { if (res?.ok) setDraft(null); });
   };
   const startReplyVoice = targetNote => {
@@ -594,6 +598,7 @@ export function useCanvasReview({
     submit,
     voice,
     commitVoice,
+    fallbackVoiceToText,
     startDraftVoice,
     startReplyVoice,
     submitDirect: onDirectDispatchComment ? submitDirect : undefined,

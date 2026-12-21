@@ -22,7 +22,9 @@ import {
 } from './voice-comment-model.mjs';
 import {
   finalizeBrowserDictation,
+  handleBrowserDictationError,
   isBrowserDictationSupported,
+  shouldAutoFinalizeDictationOnEnd,
   startBrowserDictation,
 } from './voice-speech-recognition.mjs';
 
@@ -42,6 +44,7 @@ export function useVoiceComment({
   currentSceneTabId = null,
   mode = 'preview',
   onCommitVoice,
+  onFallbackToText,
   onJumpToVoice,
   showTransientStatus,
 }) {
@@ -58,6 +61,8 @@ export function useVoiceComment({
   const summarizeAbortRef = useRef(null);
   const onCommitRef = useRef(onCommitVoice);
   onCommitRef.current = onCommitVoice;
+  const onFallbackRef = useRef(onFallbackToText);
+  onFallbackRef.current = onFallbackToText;
   const statusRef = useRef(showTransientStatus);
   statusRef.current = showTransientStatus;
 
@@ -298,6 +303,7 @@ export function useVoiceComment({
     targetKind = 'new',
     replyNoteId = null,
     anchor = null,
+    draftText = '',
     sceneTabId = currentSceneTabId,
   }) => {
     // 全画布全局互斥：已有进行中的录音/提炼时，不覆盖原会话
@@ -319,12 +325,17 @@ export function useVoiceComment({
         const dict = startBrowserDictation({
           onError: ({ message }) => {
             if (dictationRef.current !== dict) return;
-            cleanupCapture();
-            dispatch({ type: 'DISMISS' });
-            statusRef.current?.(message || '浏览器语音识别不可用，已切换文本输入');
+            handleBrowserDictationError({
+              snapshot: stateRef.current,
+              message,
+              cleanupCapture,
+              onDismiss: () => dispatch({ type: 'DISMISS' }),
+              onFallbackToText: snap => onFallbackRef.current?.(snap),
+              onStatus: msg => statusRef.current?.(msg),
+            });
           },
           onEnd: () => {
-            if (dictationRef.current === dict && stateRef.current.phase === 'recording') {
+            if (dictationRef.current === dict && shouldAutoFinalizeDictationOnEnd(stateRef.current)) {
               void stopAndSummarizeRef.current();
             }
           },
@@ -343,6 +354,7 @@ export function useVoiceComment({
           replyNoteId,
           sceneTabId,
           anchor,
+          draftText,
           startedAt: Date.now(),
         });
         return { ok: true };

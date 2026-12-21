@@ -42,6 +42,26 @@ function collectTranscript(results) {
   return { text, finalText: finalText.trim(), interimText: interimText.trim() };
 }
 
+export function shouldAutoFinalizeDictationOnEnd(state) {
+  return Boolean(state && state.phase === 'recording' && !state.confirmCancel);
+}
+
+export function handleBrowserDictationError({
+  snapshot,
+  message,
+  cleanupCapture,
+  onDismiss,
+  onFallbackToText,
+  onStatus,
+}) {
+  cleanupCapture?.();
+  onDismiss?.();
+  if (snapshot?.targetKind === 'new' && snapshot.anchor) {
+    onFallbackToText?.(snapshot);
+  }
+  onStatus?.(message || '浏览器语音识别不可用，已切换文本输入');
+}
+
 export function startBrowserDictation({
   win = typeof window !== 'undefined' ? window : null,
   lang,
@@ -49,6 +69,7 @@ export function startBrowserDictation({
   onError,
   onEnd,
   stopTimeoutMs = 600,
+  maxAutoRestarts = 20,
 } = {}) {
   const Ctor = getSpeechRecognitionCtor(win);
   if (!Ctor) {
@@ -60,12 +81,24 @@ export function startBrowserDictation({
   recognition.interimResults = true;
   recognition.lang = lang || win?.navigator?.language || 'zh-CN';
 
-  let latestText = '';
+  let committedText = '';
+  let currentSegmentText = '';
   let ended = false;
   let cancelled = false;
   let stopping = false;
+  let fatalError = false;
+  let restartCount = 0;
   let stopTimer = null;
   let resolveStop = null;
+
+  const getCombinedText = () => `${committedText}${currentSegmentText}`.trim();
+
+  const archiveCurrentSegment = () => {
+    const seg = currentSegmentText.trim();
+    if (!seg) return;
+    committedText = committedText ? `${committedText}${seg}` : seg;
+    currentSegmentText = '';
+  };
 
   const finishStop = text => {
     if (stopTimer) {
@@ -80,53 +113,76 @@ export function startBrowserDictation({
   recognition.onresult = event => {
     if (cancelled) return;
     const collected = collectTranscript(event?.results);
-    if (collected.text) latestText = collected.text;
-    onTranscript?.(collected);
+    currentSegmentText = collected.text;
+    onTranscript?.({ ...collected, text: getCombinedText() });
   };
 
   recognition.onerror = event => {
     if (cancelled) return;
     const code = String(event?.error || 'unknown');
     if (code === 'no-speech' || code === 'aborted') return;
+    fatalError = true;
     ended = true;
     if (stopping) {
-      finishStop(latestText.trim());
+      archiveCurrentSegment();
+      finishStop(getCombinedText());
       return;
     }
     onError?.({ code, message: dictationErrorMessage(code) });
   };
 
   recognition.onend = () => {
-    ended = true;
-    if (stopping) {
-      finishStop(latestText.trim());
+    if (cancelled) {
+      ended = true;
       return;
     }
-    if (!cancelled) {
-      onEnd?.({ text: latestText.trim() });
+    if (stopping) {
+      ended = true;
+      archiveCurrentSegment();
+      finishStop(getCombinedText());
+      return;
     }
+    if (fatalError) {
+      ended = true;
+      return;
+    }
+    // 浏览器在停顿/长语音期间被动触发 onend 时，归档当前段并尝试续录保活
+    archiveCurrentSegment();
+    if (restartCount < maxAutoRestarts) {
+      restartCount += 1;
+      try {
+        recognition.start();
+        return;
+      } catch {
+        // 续录重启失败时降级结束
+      }
+    }
+    ended = true;
+    onEnd?.({ text: getCombinedText() });
   };
 
   recognition.start();
 
   return {
     getText() {
-      return latestText.trim();
+      return getCombinedText();
     },
     stop() {
       if (cancelled) return Promise.resolve({ text: '' });
-      if (ended) return Promise.resolve({ text: latestText.trim() });
+      if (ended) return Promise.resolve({ text: getCombinedText() });
       stopping = true;
       return new Promise(resolve => {
         resolveStop = resolve;
         stopTimer = setTimeout(() => {
-          finishStop(latestText.trim());
+          archiveCurrentSegment();
+          finishStop(getCombinedText());
         }, stopTimeoutMs);
         try {
           recognition.stop();
         } catch {
           // 已停止或浏览器抛出状态异常时直接返回已捕获文本
-          finishStop(latestText.trim());
+          archiveCurrentSegment();
+          finishStop(getCombinedText());
         }
       });
     },

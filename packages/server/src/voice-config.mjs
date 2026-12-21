@@ -26,7 +26,8 @@ function parseVoiceUrlHostname(rawUrl) {
   if (!trimmed) return '';
   try {
     const host = new URL(trimmed).hostname.toLowerCase();
-    return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    const unbracketed = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    return unbracketed.replace(/\.+$/, '');
   } catch {
     return '';
   }

@@ -10,7 +10,7 @@ import {
   validAudioMp4,
   validWebm,
 } from './review-media.mjs';
-import { isBlockedIp, resolvePinnedAddresses } from './snapshot-image.mjs';
+import { isBlockedIp, parseIpv6Groups, resolvePinnedAddresses } from './snapshot-image.mjs';
 import {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
@@ -48,14 +48,24 @@ const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f\\]/;
 const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyoo-control-token'];
 const REDIRECT_STATUSES = new Set([300, 301, 302, 303, 307, 308]);
 
-function isLoopbackIp(ip) {
-  const lower = String(ip || '').trim().toLowerCase();
-  if (!lower) return false;
-  if (lower === '::1' || lower === '::' || lower === '0.0.0.0') return true;
-  if (lower.startsWith('127.')) return true;
-  if (lower.startsWith('::ffff:')) {
-    const mapped = lower.slice(7);
-    return mapped === '0.0.0.0' || mapped.startsWith('127.');
+function isLoopbackIp(rawIp) {
+  const trimmed = String(rawIp || '').trim().toLowerCase();
+  if (!trimmed || trimmed.includes('%')) return false;
+  const unbracketed = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
+  const kind = isIP(unbracketed);
+  if (kind === 4) {
+    const firstOctet = Number(unbracketed.split('.')[0]);
+    return firstOctet === 127 || firstOctet === 0;
+  }
+  if (kind === 6) {
+    const g = parseIpv6Groups(unbracketed);
+    if (!g) return false;
+    const isZeroPrefix = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    if (isZeroPrefix && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    if (isZeroPrefix && g[5] === 0xffff) {
+      const firstOctet = g[6] >> 8;
+      return firstOctet === 127 || firstOctet === 0;
+    }
   }
   return false;
 }
@@ -620,7 +630,7 @@ export function createVoiceSummarizer({
         ? customModel
         : (isCustomEndpoint ? DEFAULT_VOICE_MODEL : serverConfig.model);
       const allowNoKey = !isCustomEndpoint && !customApiKey && serverConfig.allowNoKey && !isOfficialVoiceHost(apiBaseUrl);
-      const preferredProtocol = (!isCustomEndpoint && !customModel && serverConfig.configured) ? serverConfig.protocol : null;
+      const preferredProtocol = (!isCustomEndpoint && serverConfig.configured) ? serverConfig.protocol : null;
       const systemPrompt = trimVoiceString(env?.MIYOO_VOICE_SYSTEM_PROMPT) || DEFAULT_VOICE_SYSTEM_PROMPT;
 
       const audioMime = normalizeVoiceAudioMime(request.headers['content-type']);
