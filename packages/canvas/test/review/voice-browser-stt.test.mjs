@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   BROWSER_STT_IDLE_TTL_MS,
+  BROWSER_STT_TRANSCRIBE_TIMEOUT_MS,
   computeBrowserSttPercent,
   createBrowserSttClient,
   createBrowserSttStore,
@@ -283,6 +284,45 @@ describe('voice-browser-stt Worker 生命周期、中止与状态 Store', () => 
     assert.equal(client.isWorkerAlive(), false);
   });
 
+  test('[业务] createBrowserSttClient：transcribe 超时后立即终止 Worker 并抛出明确中文错误', async () => {
+    assert.equal(BROWSER_STT_TRANSCRIBE_TIMEOUT_MS, 45_000);
+    const workers = [];
+    const timers = new Map();
+    let timerId = 1;
+    const client = createBrowserSttClient({
+      workerFactory: () => {
+        const w = makeFakeWorker();
+        workers.push(w);
+        return w;
+      },
+      decodeAudio: async () => new Float32Array([0.3]),
+      transcribeTimeoutMs: 50,
+      setTimeoutImpl: (fn, ms) => {
+        const id = timerId;
+        timerId += 1;
+        timers.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeoutImpl: id => {
+        timers.delete(id);
+      },
+    });
+
+    const promise = client.transcribe(new Blob(['a']), {
+      assetBaseUrl: '/demo/api/voice/stt-browser/asset/',
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(client.isWorkerAlive(), true);
+    assert.equal(timers.size, 1);
+    const [{ fn, ms }] = [...timers.values()];
+    assert.equal(ms, 50);
+
+    fn();
+    await assert.rejects(() => promise, /离线语音识别超时，请重试/);
+    assert.equal(workers[0].isTerminated(), true);
+    assert.equal(client.isWorkerAlive(), false);
+  });
+
   test('[业务] createBrowserSttStore：下载轮询推进状态与清理缓存重置状态', async () => {
     let tickFn = null;
     let pollCalls = 0;
@@ -318,26 +358,26 @@ describe('voice-browser-stt Worker 生命周期、中止与状态 Store', () => 
 
     await store.clear();
     assert.equal(store.getSnapshot().state, 'not_installed');
-    assert.equal(formatBrowserSttSize(274474879), '262 MB');
-    assert.equal(formatBrowserSttSize(0), '262 MB');
+    assert.equal(formatBrowserSttSize(324729305), '310 MB');
+    assert.equal(formatBrowserSttSize(0), '310 MB');
     assert.deepEqual(states, ['downloading', 'downloading', 'ready', 'not_installed']);
     unsub();
 
     // 设置页四态文案与动作映射
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 274474879 }),
-      { detail: '约 262 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
+      describeBrowserSttStatus({ state: 'not_installed', totalBytes: 324729305 }),
+      { detail: '约 310 MB（仅首次）', actionLabel: '下载', actionKind: 'download' },
     );
     assert.deepEqual(
       describeBrowserSttStatus({ state: 'downloading', totalBytes: 100, downloadedBytes: 42 }),
       { detail: '下载中 42%', actionLabel: '取消', actionKind: 'cancel' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'ready', totalBytes: 274474879, downloadedBytes: 274474879 }),
-      { detail: '已就绪 · 262 MB', actionLabel: '清理缓存', actionKind: 'clear' },
+      describeBrowserSttStatus({ state: 'ready', totalBytes: 324729305, downloadedBytes: 324729305 }),
+      { detail: '已就绪 · 310 MB', actionLabel: '清理缓存', actionKind: 'clear' },
     );
     assert.deepEqual(
-      describeBrowserSttStatus({ state: 'error', totalBytes: 274474879, error: '网络连接超时' }),
+      describeBrowserSttStatus({ state: 'error', totalBytes: 324729305, error: '网络连接超时' }),
       { detail: '网络连接超时', actionLabel: '重试', actionKind: 'download' },
     );
   });

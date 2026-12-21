@@ -427,6 +427,23 @@ export function createBrowserSttManager({
     }
   }
 
+  function cleanupObsoleteVersionDirs(cacheRoot) {
+    const rootStat = lstatSync(cacheRoot, { throwIfNoEntry: false });
+    if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return;
+    for (const entry of readdirSync(cacheRoot, { withFileTypes: true })) {
+      if (entry.name === manifestVersion) continue;
+      const full = path.join(cacheRoot, entry.name);
+      const stat = lstatSync(full, { throwIfNoEntry: false });
+      // 拒绝符号链接，仅清理真实的历史版本目录
+      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      try {
+        rmSync(full, { recursive: true, force: true });
+      } catch (err) {
+        logger?.error?.(`[miyoo-browser-stt] 清理旧版本缓存失败: ${err?.message || '未知错误'}`);
+      }
+    }
+  }
+
   function versionDir() {
     return path.join(resolveCacheRoot(miyooHomeDir), manifestVersion);
   }
@@ -595,6 +612,7 @@ export function createBrowserSttManager({
           downloadedBytes = completedBytes;
         }
 
+        cleanupObsoleteVersionDirs(root);
         state = 'ready';
         downloadedBytes = totalBytes;
         currentFile = '';
@@ -706,38 +724,25 @@ export function createBrowserSttManager({
       }
 
       if (subpath === '/api/voice/stt-browser/status') {
-        if (request.method !== 'GET') {
-          throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 GET 请求');
-        }
+        if (request.method !== 'GET') throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 GET 请求');
         assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken: true, requireOrigin: false });
         return sendJson(200, getStatus());
       }
-
       if (subpath === '/api/voice/stt-browser/download') {
-        if (request.method !== 'POST') {
-          throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
-        }
+        if (request.method !== 'POST') throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
         assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken: true, requireOrigin: true });
         const { started, status } = startDownload();
         return sendJson(started || status.state === 'downloading' ? 202 : 200, status);
       }
-
       if (subpath === '/api/voice/stt-browser/cancel') {
-        if (request.method !== 'POST') {
-          throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
-        }
+        if (request.method !== 'POST') throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
         assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken: true, requireOrigin: true });
-        const status = await cancelDownload();
-        return sendJson(200, status);
+        return sendJson(200, await cancelDownload());
       }
-
       if (subpath === '/api/voice/stt-browser/cache') {
-        if (request.method !== 'DELETE') {
-          throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 DELETE 请求');
-        }
+        if (request.method !== 'DELETE') throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 DELETE 请求');
         assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken: true, requireOrigin: true });
-        const status = await clearCache();
-        return sendJson(200, status);
+        return sendJson(200, await clearCache());
       }
 
       const assetPrefix = '/api/voice/stt-browser/asset/';
@@ -746,27 +751,22 @@ export function createBrowserSttManager({
           throw new BrowserSttError(405, 'METHOD_NOT_ALLOWED', '仅支持 GET/HEAD 请求');
         }
         assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken: false, requireOrigin: false });
-        const manifestKey = subpath.slice(assetPrefix.length);
-        const { entry, filePath, stat } = resolveAssetFile(manifestKey);
+        const { entry, filePath, stat } = resolveAssetFile(subpath.slice(assetPrefix.length));
         const headers = {
           'Content-Type': entry.contentType,
           'Content-Length': String(stat.size),
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'private, no-store',
         };
+        response.writeHead(200, headers);
         if (request.method === 'HEAD') {
-          response.writeHead(200, headers);
           response.end();
           return;
         }
-        response.writeHead(200, headers);
         await new Promise((resolve, reject) => {
           const readStream = createReadStream(filePath);
           readStream.on('error', reject);
-          response.on('close', () => {
-            readStream.destroy();
-            resolve();
-          });
+          response.on('close', () => { readStream.destroy(); resolve(); });
           readStream.on('end', resolve);
           readStream.pipe(response);
         });
@@ -776,8 +776,7 @@ export function createBrowserSttManager({
       throw new BrowserSttError(404, 'STT_ROUTE_NOT_FOUND', '离线语音模型接口路径不存在');
     } catch (error) {
       if (error instanceof BrowserSttError) {
-        const extra = error.status === 405 ? { Allow: 'GET, POST, DELETE' } : {};
-        sendJson(error.status, { code: error.code, message: error.message }, extra);
+        sendJson(error.status, { code: error.code, message: error.message }, error.status === 405 ? { Allow: 'GET, POST, DELETE' } : {});
         return;
       }
       logger?.error?.(`[miyoo-browser-stt] 请求处理失败: ${error?.message || '未知错误'}`);
@@ -785,14 +784,5 @@ export function createBrowserSttManager({
     }
   }
 
-  return {
-    getStatus,
-    getCanvasSummary,
-    startDownload,
-    cancelDownload,
-    clearCache,
-    resolveAssetFile,
-    versionDir,
-    handle,
-  };
+  return { getStatus, getCanvasSummary, startDownload, cancelDownload, clearCache, resolveAssetFile, versionDir, handle };
 }

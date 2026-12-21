@@ -3,6 +3,7 @@ import { decodeAudioBlobToPcm16k } from './voice-audio.mjs';
 
 export const BROWSER_STT_WORKER_URL = '/ui/voice-stt-worker.js';
 export const BROWSER_STT_IDLE_TTL_MS = 3 * 60 * 1000;
+export const BROWSER_STT_TRANSCRIBE_TIMEOUT_MS = 45_000;
 export const BROWSER_STT_POLL_INTERVAL_MS = 1000;
 
 export const INITIAL_BROWSER_STT_STATUS = Object.freeze({
@@ -36,7 +37,7 @@ export function normalizeBrowserSttStatus(raw) {
 }
 
 export function formatBrowserSttSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '262 MB';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '310 MB';
   const mb = Math.round(bytes / (1024 * 1024));
   return `${Math.max(1, mb)} MB`;
 }
@@ -107,6 +108,7 @@ export function createBrowserSttClient({
   workerFactory = () => new Worker(BROWSER_STT_WORKER_URL, { type: 'module' }),
   decodeAudio = decodeAudioBlobToPcm16k,
   idleTimeoutMs = BROWSER_STT_IDLE_TTL_MS,
+  transcribeTimeoutMs = BROWSER_STT_TRANSCRIBE_TIMEOUT_MS,
   setTimeoutImpl = globalThis.setTimeout?.bind(globalThis),
   clearTimeoutImpl = globalThis.clearTimeout?.bind(globalThis),
 } = {}) {
@@ -177,6 +179,7 @@ export function createBrowserSttClient({
     assetBaseUrl = projectUrl('/api/voice/stt-browser/asset/'),
     language = 'chinese',
     signal,
+    timeoutMs = transcribeTimeoutMs,
   } = {}) {
     if (signal?.aborted) {
       throw new DOMException('已取消离线转写', 'AbortError');
@@ -195,6 +198,14 @@ export function createBrowserSttClient({
     nextReqId += 1;
 
     return await new Promise((resolve, reject) => {
+      let timeoutTimer = null;
+      const cleanup = () => {
+        signal?.removeEventListener?.('abort', onAbort);
+        if (timeoutTimer !== null) {
+          clearTimeoutImpl?.(timeoutTimer);
+          timeoutTimer = null;
+        }
+      };
       const onAbort = () => {
         if (pending && pending.id === id) {
           pending = null;
@@ -204,8 +215,14 @@ export function createBrowserSttClient({
         terminateWorker();
         reject(new DOMException('已取消离线转写', 'AbortError'));
       };
-      const cleanup = () => {
-        signal?.removeEventListener?.('abort', onAbort);
+      const onTimeout = () => {
+        timeoutTimer = null;
+        if (!pending || pending.id !== id) return;
+        pending = null;
+        cleanup();
+        // 超时后立即销毁 Worker，避免页面长期停留在处理中状态
+        terminateWorker();
+        reject(new Error('离线语音识别超时，请重试'));
       };
       pending = { id, resolve, reject, cleanup };
       if (signal?.aborted) {
@@ -213,6 +230,9 @@ export function createBrowserSttClient({
         return;
       }
       signal?.addEventListener?.('abort', onAbort, { once: true });
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        timeoutTimer = setTimeoutImpl?.(onTimeout, timeoutMs) ?? null;
+      }
       try {
         const transfer = pcm?.buffer instanceof ArrayBuffer ? [pcm.buffer] : [];
         activeWorker.postMessage({ type: 'transcribe', id, pcm, assetBaseUrl, language }, transfer);

@@ -1,9 +1,9 @@
 /**
- * 浏览器端离线高清语音模型（onnx-community/whisper-small int8/q8）与
+ * 浏览器端离线高清语音模型（onnx-community/whisper-small q4 WebGPU 原生加速版）与
  * @huggingface/transformers 浏览器运行时固定清单（所有字节数与 SHA-256 均为实测钉死）。
  */
 
-export const BROWSER_STT_MANIFEST_VERSION = 'v2-whisper-small-q8-tf3.8.1';
+export const BROWSER_STT_MANIFEST_VERSION = 'v3-whisper-small-q4-tf3.8.1';
 export const BROWSER_STT_MODEL_ID = 'onnx-community/whisper-small';
 export const BROWSER_STT_MODEL_REVISION = '36050c46d777d46dc4b5f43f6d90574fc38f8732';
 export const BROWSER_STT_TRANSFORMERS_VERSION = '3.8.1';
@@ -111,18 +111,18 @@ export const BROWSER_STT_MANIFEST = Object.freeze([
     urls: hfUrls('quantize_config.json'),
   }),
   Object.freeze({
-    key: 'whisper-small/onnx/encoder_model_quantized.onnx',
-    size: 92326160,
-    sha256: 'a43a83f3c5361cd591cfa7c36f14b43cf7cb22f47a415cc14a8d557be800fa92',
+    key: 'whisper-small/onnx/encoder_model_q4.onnx',
+    size: 66182104,
+    sha256: '9f088ad0fe15ba2cf094c9fb22ac7fe1111fc9ef317c1e4d1f6a3bca38a931ba',
     contentType: 'application/octet-stream',
-    urls: hfUrls('onnx/encoder_model_quantized.onnx'),
+    urls: hfUrls('onnx/encoder_model_q4.onnx'),
   }),
   Object.freeze({
-    key: 'whisper-small/onnx/decoder_model_merged_quantized.onnx',
-    size: 156750845,
-    sha256: 'ec07c3cbb64172c39791e26ee870a65ac22b458c36722bfe2776b3dbf741e0c9',
+    key: 'whisper-small/onnx/decoder_model_merged_q4.onnx',
+    size: 233149327,
+    sha256: '795c61b344576719c2b249cc9911c78b4cc552c8c6a5407be21a3380a0791b13',
     contentType: 'application/octet-stream',
-    urls: hfUrls('onnx/decoder_model_merged_quantized.onnx'),
+    urls: hfUrls('onnx/decoder_model_merged_q4.onnx'),
   }),
 ]);
 

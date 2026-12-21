@@ -68,7 +68,7 @@ async function getOrCreatePipeline(mod, device) {
   }
   await disposeTranscriber();
   transcriber = await mod.pipeline('automatic-speech-recognition', 'whisper-small', {
-    dtype: 'q8',
+    dtype: 'q4',
     device,
     local_files_only: true,
   });
@@ -85,6 +85,7 @@ async function runTranscribe({ pcm, assetBaseUrl, language = 'chinese' }) {
     chunk_length_s: 30,
     stride_length_s: 5,
     return_timestamps: false,
+    max_new_tokens: 128,
   };
 
   if (preferWebGpu) {

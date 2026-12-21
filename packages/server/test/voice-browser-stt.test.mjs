@@ -86,8 +86,8 @@ function makeHttpMock({ method = 'GET', origin = 'http://127.0.0.1:47631', heade
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
 describe('voice-browser-stt 清单与 URL 安全校验', () => {
-  test('[业务] voice-browser-stt-manifest：固定清单首项为自包含 transformers.min.js 且总字节一致', () => {
-    assert.equal(BROWSER_STT_MANIFEST_VERSION, 'v2-whisper-small-q8-tf3.8.1');
+  test('[业务] voice-browser-stt-manifest：固定清单为 v3 q4 且首项为自包含 transformers.min.js', () => {
+    assert.equal(BROWSER_STT_MANIFEST_VERSION, 'v3-whisper-small-q4-tf3.8.1');
     assert.equal(BROWSER_STT_MANIFEST[0].key, 'runtime/transformers.min.js');
     assert.ok(BROWSER_STT_MANIFEST.length >= 10);
     let sum = 0;
@@ -105,6 +105,8 @@ describe('voice-browser-stt 清单与 URL 安全校验', () => {
       }
       sum += item.size;
     }
+    assert.equal(keys.has('whisper-small/onnx/encoder_model_q4.onnx'), true);
+    assert.equal(keys.has('whisper-small/onnx/decoder_model_merged_q4.onnx'), true);
     assert.equal(sum, BROWSER_STT_TOTAL_BYTES);
     assert.equal(isAllowedBrowserSttHost('us.aws.cdn.hf.co'), true);
     assert.equal(isAllowedBrowserSttHost('cas-bridge.xethub.hf.co'), true);
@@ -449,6 +451,47 @@ describe('voice-browser-stt 下载校验、重定向与缓存管理', () => {
     assert.equal(clearedStatus.state, 'not_installed');
     assert.equal(requestCalls, 1);
     assert.equal(existsSync(path.join(home, 'stt-browser')), false);
+  });
+
+  test('[持久化] browser-stt：新版下载就绪后自动清理旧版本目录并拒绝跟随软链', async t => {
+    const home = makeTempHome(t);
+    const cacheRoot = path.join(home, 'stt-browser');
+    const legacyDir = path.join(cacheRoot, 'v2-whisper-small-q8-tf3.8.1');
+    mkdirSync(path.join(legacyDir, 'whisper-small'), { recursive: true });
+    writeFileSync(path.join(legacyDir, 'whisper-small', 'old.bin'), 'legacy');
+
+    const outsideDir = path.join(home, 'outside-keep');
+    mkdirSync(outsideDir, { recursive: true });
+    const outsideFile = path.join(outsideDir, 'keep.txt');
+    writeFileSync(outsideFile, 'must-not-delete');
+    const symlinkEntry = path.join(cacheRoot, 'v1-symlink');
+    symlinkSync(outsideDir, symlinkEntry);
+
+    const payload = Buffer.from('q4-model-payload');
+    const manifest = [{
+      key: 'whisper-small/onnx/encoder_model_q4.onnx',
+      size: payload.length,
+      sha256: sha256Hex(payload),
+      contentType: 'application/octet-stream',
+      urls: ['https://hf-mirror.com/onnx-community/whisper-small/resolve/main/onnx/encoder_model_q4.onnx'],
+    }];
+    const manager = createBrowserSttManager({
+      miyooHomeDir: home,
+      manifest,
+      manifestVersion: 'v3-whisper-small-q4-tf3.8.1',
+      lookupAll: publicLookup,
+      requestImpl: async () => makeFakeResponse(200, [payload]),
+    });
+
+    const status = await manager.startDownload().promise;
+    assert.equal(status.state, 'ready');
+    // 旧版本真实目录已被清理
+    assert.equal(existsSync(legacyDir), false);
+    // 新版本目录完好保留
+    assert.equal(existsSync(path.join(cacheRoot, 'v3-whisper-small-q4-tf3.8.1', 'whisper-small', 'onnx', 'encoder_model_q4.onnx')), true);
+    // 软链与软链指向的外部目录未被删除
+    assert.equal(existsSync(symlinkEntry), true);
+    assert.equal(existsSync(outsideFile), true);
   });
 });
 
