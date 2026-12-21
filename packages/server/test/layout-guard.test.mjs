@@ -112,7 +112,7 @@ test('[持久化] createLayoutGuard：区分自身/MCP 写入与外部直改、�
   assert.equal(guard.snapshot().active, false);
 });
 
-test('[隔离] HTTP 路由：Origin 校验、多项目隔离、外部改回原值自动消警与一键还原闭环', async t => {
+test('[隔离] HTTP 路由：无 AI 在线放行外部变动不脏 Git、AI 在线静默保原位且保留新板、多项目隔离与自定义 profile 台账兜底', async t => {
   const projA = await setupProject(t, 'miyoo-guard-projA-');
   const projB = await setupProject(t, 'miyoo-guard-projB-');
 
@@ -140,18 +140,55 @@ test('[隔离] HTTP 路由：Origin 校验、多项目隔离、外部改回原�
   assert.equal(initA.layoutExternalChange.active, false);
   assert.equal(initB.layoutExternalChange.active, false);
 
-  // 仅外部直改项目 A 的 layout.json
+  // 1) 无 AI 在线（模拟 git pull）：外部变动直接放行、刷新基线、绝不覆写磁盘且不弹横幅
+  const layoutFileB = path.join(projB.descDir, 'layout.json');
+  const pulledB = await readJson(layoutFileB);
+  pulledB.nodes.b1 = { x: 1200, y: 300 };
+  await writeFile(layoutFileB, JSON.stringify(pulledB, null, 2) + '\n');
+  const afterB = await (await fetch(`${app.origin}/proj-b/api/canvas`)).json();
+  assert.equal(afterB.layoutExternalChange.active, false);
+  assert.deepEqual((await readJson(layoutFileB)).nodes.b1, { x: 1200, y: 300 });
+
+  // 2) 仅在项目 A 上报活跃 AI 会话：外部直改 A 的已有板并新增 b4 -> 静默保留旧板原位且保留新板坐标，不弹横幅
+  const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId: 'ai-a', name: 'AI A', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
+  });
+  assert.equal(presRes.status, 200);
+
+  const canvasFileA = path.join(projA.descDir, 'canvas.json');
+  const canvasA = await readJson(canvasFileA);
+  canvasA.scenes.push({ id: 'b4', parent: 'g1', title: '画板四', source: { kind: 'placeholder' }, device: 'phone' });
+  await writeFile(canvasFileA, JSON.stringify(canvasA, null, 2) + '\n');
+
   const layoutFileA = path.join(projA.descDir, 'layout.json');
   const tamperedA = await readJson(layoutFileA);
   tamperedA.nodes.b1 = { x: 5000, y: 5000 };
   tamperedA.nodes.b2 = { x: 6000, y: 6000 };
+  tamperedA.nodes.b4 = { x: 1700, y: 92 };
   await writeFile(layoutFileA, JSON.stringify(tamperedA, null, 2) + '\n');
 
   const afterA = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
-  const afterB = await (await fetch(`${app.origin}/proj-b/api/canvas`)).json();
-  assert.equal(afterA.layoutExternalChange.active, true);
-  assert.equal(afterA.layoutExternalChange.changedCount, 2);
-  assert.equal(afterB.layoutExternalChange.active, false);
+  assert.equal(afterA.layoutExternalChange.active, false);
+  const protectedA = await readJson(layoutFileA);
+  assert.deepEqual(protectedA.nodes.b1, { x: 48, y: 92 });
+  assert.deepEqual(protectedA.nodes.b2, { x: 598, y: 92 });
+  assert.deepEqual(protectedA.nodes.b4, { x: 1700, y: 92 });
+
+  // 再次读取验证不会触发死循环覆写
+  const etagBeforeRepeat = (await read(layoutFileA)).etag;
+  const repeatA = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
+  assert.equal(repeatA.layoutExternalChange.active, false);
+  assert.equal((await read(layoutFileA)).etag, etagBeforeRepeat);
+
+  // 项目 B 仍无 AI 在线，再次修改 B 依旧放行不覆写（验证多项目隔离）
+  const pulledB2 = await readJson(layoutFileB);
+  pulledB2.nodes.b2 = { x: 2400, y: 400 };
+  await writeFile(layoutFileB, JSON.stringify(pulledB2, null, 2) + '\n');
+  const afterB2 = await (await fetch(`${app.origin}/proj-b/api/canvas`)).json();
+  assert.equal(afterB2.layoutExternalChange.active, false);
+  assert.deepEqual((await readJson(layoutFileB)).nodes.b2, { x: 2400, y: 400 });
 
   // 跨站 Origin 拒绝还原
   const badOrigin = await fetch(`${app.origin}/${app.slug}/api/layout/restore-external`, {
@@ -159,21 +196,6 @@ test('[隔离] HTTP 路由：Origin 校验、多项目隔离、外部改回原�
     headers: { Origin: 'http://evil.example' },
   });
   assert.equal(badOrigin.status, 403);
-
-  // 同源一键还原成功并彻底恢复磁盘坐标
-  const restoreRes = await fetch(`${app.origin}/${app.slug}/api/layout/restore-external`, {
-    method: 'POST',
-    headers: { Origin: app.origin },
-  });
-  assert.equal(restoreRes.status, 200);
-  const restoredBody = await restoreRes.json();
-  assert.equal(restoredBody.ok, true);
-  assert.equal(restoredBody.restoredCount, 2);
-
-  const checkA = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
-  assert.equal(checkA.layoutExternalChange.active, false);
-  assert.deepEqual((await readJson(layoutFileA)).nodes.b1, { x: 48, y: 92 });
-  assert.deepEqual((await readJson(layoutFileA)).nodes.b2, { x: 598, y: 92 });
 });
 
 test('[持久化] diffLayoutBoardPositions 感知 Section 外部平移导致的组内全部画板位移', () => {
@@ -194,7 +216,7 @@ test('[持久化] diffLayoutBoardPositions 感知 Section 外部平移导致的�
   );
 });
 
-test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，外部篡改新画板坐标必检出并可一键还原', async t => {
+test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.canvas，AI 在线时外部篡改新板与旧板坐标均静默保原位', async t => {
   const proj = await setupProject(t, 'miyoo-guard-patch-canvas-');
   const app = await start({
     project: proj.project,
@@ -205,6 +227,14 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
 
   const init = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
   assert.equal(init.layoutExternalChange.active, false);
+
+  // 登记活跃 AI 会话
+  const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId: 'ai-patch', name: 'AI Patch', boardId: 'b1', action: 'editing', ttlMs: 30_000 }),
+  });
+  assert.equal(presRes.status, 200);
 
   // 1) 通过服务端 PATCH /api/canvas 新增画板 b4
   const addSceneRes = await fetch(`${app.origin}/${app.slug}/api/canvas`, {
@@ -233,27 +263,62 @@ test('[持久化] 服务端自身 PATCH 新增画板后同步刷新 baseline.can
   });
   assert.equal(patchLayoutRes.status, 200);
 
-  // 3) 外部直接篡改 layout.json 中新画板 b4 的位置 -> 必须准确检出 b4
+  // 3) 外部直接篡改 layout.json 中新画板 b4 的位置 -> 静默保原位为 (1700, 92)，且不弹横幅
   const layoutFile = path.join(proj.descDir, 'layout.json');
   const tampered = await readJson(layoutFile);
   tampered.nodes.b4 = { x: 4200, y: 900 };
   await writeFile(layoutFile, JSON.stringify(tampered, null, 2) + '\n');
 
   const detected = await (await fetch(`${app.origin}/${app.slug}/api/canvas`)).json();
-  assert.equal(detected.layoutExternalChange.active, true);
-  assert.deepEqual(detected.layoutExternalChange.changedBoardIds, ['b4']);
-  assert.equal(detected.layoutExternalChange.changedCount, 1);
-
-  // 4) 一键还原 -> b4 坐标精准恢复为 (1700, 92)
-  const restoreRes = await fetch(`${app.origin}/${app.slug}/api/layout/restore-external`, {
-    method: 'POST',
-    headers: { Origin: app.origin },
-  });
-  assert.equal(restoreRes.status, 200);
-  const restoredBody = await restoreRes.json();
-  assert.equal(restoredBody.ok, true);
-  assert.equal(restoredBody.restoredCount, 1);
+  assert.equal(detected.layoutExternalChange.active, false);
   assert.deepEqual((await readJson(layoutFile)).nodes.b4, { x: 1700, y: 92 });
+});
+
+test('[持久化] createLayoutGuard：兼查 extraProfileDirs 默认台账、AI 在线静默保原位与父组原点保护、不死循环', async t => {
+  const { tmp, descDir, profileDir, layout } = await setupProject(t, 'miyoo-guard-extra-journal-');
+  const customProfileDir = path.join(tmp, 'custom-profile');
+  await mkdir(customProfileDir, { recursive: true });
+  const layoutFile = path.join(descDir, 'layout.json');
+  const events = [];
+  let agentActive = true;
+  const guard = createLayoutGuard({
+    descDir,
+    profileDir: customProfileDir,
+    extraProfileDirs: [profileDir],
+    hasActiveAgent: () => agentActive,
+    graceMs: 0,
+    onChange: s => events.push(s),
+  });
+  await guard.prime();
+
+  // 1) MCP 写入默认 profileDir 台账，自定义 profileDir 的 guard 应识别为已知写入并放行
+  const mcpLayout = structuredClone(layout);
+  mcpLayout.nodes.b1 = { x: 120, y: 92 };
+  const mcpWritten = await write(layoutFile, mcpLayout, { expectedEtag: (await read(layoutFile)).etag });
+  await recordLayoutWriteJournal(profileDir, mcpWritten.etag, 'mcp');
+  await guard.observe(mcpWritten.etag);
+  assert.deepEqual((await readJson(layoutFile)).nodes.b1, { x: 120, y: 92 });
+  assert.equal(events.length, 0);
+
+  // 2) AI 在线时外部平移父组 g1（导致 b1/b2/b3 位移）-> 静默恢复 g1 原点且不弹提示、不死循环
+  const shifted = structuredClone(mcpLayout);
+  shifted.nodes.g1 = { x: 400, y: 300, w: 1800, h: 1000 };
+  await writeFile(layoutFile, JSON.stringify(shifted, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  assert.deepEqual((await readJson(layoutFile)).nodes.g1, { x: 0, y: 0, w: 1800, h: 1000 });
+  assert.equal(events.length, 0);
+  const settledEtag = (await read(layoutFile)).etag;
+  assert.equal(await guard.observe(settledEtag), false);
+  assert.equal((await read(layoutFile)).etag, settledEtag);
+
+  // 3) AI 离线时外部修改直接接受并刷新基线，不覆写磁盘
+  agentActive = false;
+  const gitPulled = structuredClone(mcpLayout);
+  gitPulled.nodes.b3 = { x: 2048, y: 92 };
+  await writeFile(layoutFile, JSON.stringify(gitPulled, null, 2) + '\n');
+  await guard.observe((await read(layoutFile)).etag);
+  assert.deepEqual((await readJson(layoutFile)).nodes.b3, { x: 2048, y: 92 });
+  assert.equal(events.length, 0);
 });
 
 test('[持久化] 外部写入 Schema 非法字段绝不污染有效回滚快照，且可安全回滚到最近一次合法快照', async t => {
