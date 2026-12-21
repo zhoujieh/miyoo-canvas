@@ -4,6 +4,7 @@ import {
   VOICE_CONFIRM_CANCEL_MS,
   VOICE_MIN_DURATION_MS,
   VOICE_WARN_DURATION_MS,
+  isOpenAiCompatibleVoiceUrl,
 } from './voice-audio.mjs';
 
 export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
@@ -13,6 +14,7 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
   replyNoteId: null,
   sceneTabId: null,
   anchor: null,
+  draftText: '',
   expanded: true,
   startedAt: 0,
   elapsedMs: 0,
@@ -26,13 +28,17 @@ export const INITIAL_VOICE_COMMENT_STATE = Object.freeze({
 });
 
 /**
- * 判断当前会话是否具备发起语音评论的条件（支持录音 + 服务端或本机个人 API 已配置）。
+ * 判断当前会话是否具备发起语音评论的条件：
+ * - 优先 AI 提炼（服务端或本机个人 API 已配置 + 浏览器支持录音）；
+ * - 本机零配置时自动降级为浏览器原生听写（纯转文字兜底）；
+ * - 公网评审台未配服务端语音时仍隐藏入口，不启用浏览器原生听写。
  */
 export function resolveVoiceAvailability({
   serverMode = 'local',
   voiceSummarizeEnabled = false,
   voiceApiConfig = null,
   recordingSupported = true,
+  browserDictationSupported = false,
 } = {}) {
   const isPublicReview = serverMode === 'public-review';
   const hasServer = Boolean(voiceSummarizeEnabled);
@@ -40,15 +46,80 @@ export function resolveVoiceAvailability({
   const configured = hasServer || hasPersonal;
   // 公网评审台下服务端未配语音时直接隐藏语音入口；本机模式下始终保留入口并在点击时友好降级提示
   const visible = isPublicReview ? hasServer : true;
-  let unavailableReason = '';
-  if (!recordingSupported) unavailableReason = '当前浏览器不支持录音，已切换文本输入';
-  else if (!configured) unavailableReason = '未配置语音服务，请在全局设置中配置后重试';
+
+  if (configured) {
+    const canRecord = Boolean(recordingSupported);
+    return {
+      visible,
+      canRecord,
+      configured: true,
+      mode: canRecord ? 'ai-summarize' : 'unavailable',
+      unavailableReason: canRecord ? '' : '当前浏览器不支持录音，已切换文本输入',
+    };
+  }
+
+  if (!isPublicReview && browserDictationSupported) {
+    return {
+      visible,
+      canRecord: true,
+      configured: false,
+      mode: 'browser-dictation',
+      unavailableReason: '',
+    };
+  }
+
   return {
     visible,
-    canRecord: Boolean(recordingSupported && configured),
-    configured,
-    unavailableReason,
+    canRecord: false,
+    configured: false,
+    mode: 'unavailable',
+    unavailableReason: !recordingSupported
+      ? '当前浏览器不支持录音，已切换文本输入'
+      : '未配置语音服务，请在全局设置中配置后重试',
   };
+}
+
+/**
+ * 判断上传提炼前是否需要前端轻量重采样为 16kHz 单声道 WAV（适配 OpenAI input_audio）。
+ */
+export function shouldTranscodeVoiceToWav({
+  serverMode = 'local',
+  voiceApiConfig = null,
+  voiceSummarizeProtocol = null,
+  baseMime = 'audio/webm',
+} = {}) {
+  if (baseMime !== 'audio/webm' && baseMime !== 'audio/mp4') return false;
+  if (serverMode !== 'public-review' && voiceApiConfig?.apiBaseUrl) {
+    return isOpenAiCompatibleVoiceUrl(voiceApiConfig.apiBaseUrl, voiceApiConfig.model);
+  }
+  return voiceSummarizeProtocol === 'openai';
+}
+
+/**
+ * 全局设置「个人语音 API」折叠区的一行克制只读来源提示文案。
+ */
+export function describeVoiceRuntimeSource({
+  voiceApiConfig = null,
+  voiceSummarizeSource = 'none',
+  browserDictationSupported = false,
+} = {}) {
+  if (hasPersonalVoiceApiConfig(voiceApiConfig)) {
+    return '当前使用：个人语音 API';
+  }
+  if (
+    voiceSummarizeSource === 'env-voice'
+    || voiceSummarizeSource === 'env-gemini'
+    || voiceSummarizeSource === 'env-openai'
+  ) {
+    return '当前使用：本机通用 API（已自动连接）';
+  }
+  if (voiceSummarizeSource === 'local-config') {
+    return '当前使用：本机配置文件语音服务';
+  }
+  if (browserDictationSupported) {
+    return '当前使用：浏览器原生听写（仅转文字，配置 API 可开启 AI 提炼）';
+  }
+  return '未配置语音服务（填入下方 API 即可启用）';
 }
 
 /**
@@ -138,6 +209,7 @@ export function reduceVoiceComment(state, action) {
         replyNoteId: action.replyNoteId ?? null,
         sceneTabId: action.sceneTabId ?? null,
         anchor: action.anchor ?? null,
+        draftText: typeof action.draftText === 'string' ? action.draftText : '',
         expanded: true,
         startedAt: action.startedAt ?? Date.now(),
         elapsedMs: 0,

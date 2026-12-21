@@ -155,12 +155,18 @@ export function buildCanvasApiResponse({
   sessionSecret = null,
   maxMediaBytes = null,
   voiceSummarizeEnabled = false,
+  voiceRuntime = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
   const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
-  const voiceCapabilityField = { voiceSummarizeEnabled: Boolean(voiceSummarizeEnabled) };
+  const enabled = voiceRuntime ? Boolean(voiceRuntime.voiceSummarizeEnabled) : Boolean(voiceSummarizeEnabled);
+  const voiceCapabilityField = {
+    voiceSummarizeEnabled: enabled,
+    voiceSummarizeSource: voiceRuntime?.voiceSummarizeSource ?? (enabled ? 'env-voice' : 'none'),
+    voiceSummarizeProtocol: enabled ? (voiceRuntime?.voiceSummarizeProtocol ?? null) : null,
+  };
 
   const baseSummary = routing?.summary ?? null;
   let runtimeInfo;

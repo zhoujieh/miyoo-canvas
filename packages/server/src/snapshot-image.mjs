@@ -134,7 +134,7 @@ function isBlockedIpv4(ip) {
   return false;
 }
 
-function parseIpv6Groups(raw) {
+export function parseIpv6Groups(raw) {
   let ip = raw.toLowerCase();
   if (ip.includes('%')) return null;
   if (ip.includes('.')) {

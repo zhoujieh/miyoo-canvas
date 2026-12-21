@@ -7,7 +7,9 @@ import {
 } from '../../src/workspace/preferences.mjs';
 import {
   buildVoiceSummarizeHeaders,
+  describeVoiceRuntimeSource,
   resolveVoiceAvailability,
+  shouldTranscodeVoiceToWav,
 } from '../../src/review/voice-comment-model.mjs';
 
 function createMockBrowser(initial = {}) {
@@ -123,5 +125,78 @@ test('[鉴权] voice-comment-model：公网评审台隐藏未配语音且物理�
     recordingSupported: false,
   });
   assert.equal(unsupported.canRecord, false);
+  assert.equal(unsupported.mode, 'unavailable');
   assert.ok(unsupported.unavailableReason.includes('不支持'));
 });
+
+test('[业务] voice-comment-model：模式区分、来源文案 5 态与 OpenAI WAV 重采样判定 → 行为一致（#186）', () => {
+  // 1. resolveVoiceAvailability：ai-summarize / browser-dictation / unavailable（公网禁降级）
+  const aiMode = resolveVoiceAvailability({
+    serverMode: 'local',
+    voiceSummarizeEnabled: true,
+    recordingSupported: true,
+    browserDictationSupported: true,
+  });
+  assert.equal(aiMode.mode, 'ai-summarize');
+  assert.equal(aiMode.canRecord, true);
+
+  const dictationMode = resolveVoiceAvailability({
+    serverMode: 'local',
+    voiceSummarizeEnabled: false,
+    recordingSupported: false,
+    browserDictationSupported: true,
+  });
+  assert.equal(dictationMode.mode, 'browser-dictation');
+  assert.equal(dictationMode.canRecord, true);
+
+  const pubNoFallback = resolveVoiceAvailability({
+    serverMode: 'public-review',
+    voiceSummarizeEnabled: false,
+    recordingSupported: true,
+    browserDictationSupported: true,
+  });
+  assert.equal(pubNoFallback.visible, false);
+  assert.equal(pubNoFallback.canRecord, false);
+  assert.equal(pubNoFallback.mode, 'unavailable');
+
+  // 2. describeVoiceRuntimeSource 5 种状态文案
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceApiConfig: { apiKey: 'sk-personal' }, voiceSummarizeSource: 'env-gemini' }),
+    '当前使用：个人语音 API',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'env-gemini' }),
+    '当前使用：本机通用 API（已自动连接）',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'env-openai' }),
+    '当前使用：本机通用 API（已自动连接）',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'local-config' }),
+    '当前使用：本机配置文件语音服务',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'none', browserDictationSupported: true }),
+    '当前使用：浏览器原生听写（仅转文字，配置 API 可开启 AI 提炼）',
+  );
+  assert.equal(
+    describeVoiceRuntimeSource({ voiceSummarizeSource: 'none', browserDictationSupported: false }),
+    '未配置语音服务（填入下方 API 即可启用）',
+  );
+
+  // 3. 服务端 voiceSummarizeProtocol === 'openai' 且未填自定义 apiBaseUrl 时自动走 WAV 重采样
+  assert.equal(shouldTranscodeVoiceToWav({
+    serverMode: 'local',
+    voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
+    voiceSummarizeProtocol: 'openai',
+    baseMime: 'audio/webm',
+  }), true);
+  assert.equal(shouldTranscodeVoiceToWav({
+    serverMode: 'local',
+    voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
+    voiceSummarizeProtocol: 'gemini',
+    baseMime: 'audio/webm',
+  }), false);
+});
+

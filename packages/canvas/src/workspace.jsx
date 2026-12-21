@@ -209,8 +209,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, [changeSheet.state.items]);
   const reviewBridgeRef = useRef({});
   const voice = useVoiceComment({
-    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), currentSceneTabId: current.id, mode, showTransientStatus,
+    serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
     onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
+    onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
     onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
 
@@ -557,10 +558,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections({
-    serverMode: capabilities.serverMode,
-    voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled),
-  });
+  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none' });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
