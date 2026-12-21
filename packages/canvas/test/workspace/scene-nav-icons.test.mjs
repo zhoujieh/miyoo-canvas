@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as lucide from 'lucide-react';
+import { icons as lucideAllIcons } from 'lucide';
+import { LUCIDE_ICON_NAME_SET } from '@miyoo/schema/layout';
 import { iconNameSet } from '../../src/ui/icon-names.mjs';
 import {
   buildFullSceneIconCatalog,
@@ -98,6 +100,14 @@ test('#156 全量 Lucide 图标名校验、精选置顶合并与中英文搜索'
     assert.equal(isValidSceneNavIcon(name), true, `schema 应接受合法 Lucide 图标：${name}`);
     assert.equal(sceneNavGlyph('flow', name), name);
   }
+  // 防漂移校验：前端选择器实际打包来源为 lucide.icons，须与 schema 白名单 100% 对齐
+  const selectorIconNames = Object.keys(lucideAllIcons ?? {}).sort();
+  assert.equal(LUCIDE_ICON_NAME_SET.size, selectorIconNames.length, 'schema 白名单数量应与 lucide.icons 完全一致');
+  for (const name of selectorIconNames) {
+    assert.equal(isValidSceneNavIcon(name), true, `schema 应接受 lucide.icons 全部图标：${name}`);
+  }
+  assert.equal(isValidSceneNavIcon('Album'), true);
+  assert.equal(isValidSceneNavIcon('AlertCircle'), true);
   assert.equal(isValidSceneNavIcon('AlarmClock'), true);
   assert.equal(isValidSceneNavIcon('Anchor'), true);
   assert.equal(isValidSceneNavIcon('Icon'), false);
