@@ -106,17 +106,35 @@ export function startFrameLoader() {
       doc.defaultView.addEventListener('pagehide', () => { if (owner) watch(owner); });
     }
   }
+  let retryTimer = null;
+  let retryCount = 0;
+  function stopBoardRetry() {
+    if (retryTimer != null) {
+      clearInterval(retryTimer);
+      retryTimer = null;
+    }
+  }
   observe(document);
   addEventListener('pagehide', () => {
     pending.clear();
     clearTimeout(timer);
     timer = null;
+    stopBoardRetry();
   });
   if (!direct) return;
-  parent.postMessage({ channel, type: 'board-request', nonce }, canvas);
-  if (!script.dataset.miyooLoadFailed) {
-    document.addEventListener('DOMContentLoaded', () => {
+  const requestBoard = () => parent.postMessage({ channel, type: 'board-request', nonce }, canvas);
+  requestBoard();
+  retryTimer = setInterval(() => {
+    if (document.documentElement.hasAttribute('data-miyoo-bridge') || ++retryCount >= 20) {
+      stopBoardRetry();
+      return;
+    }
+    requestBoard();
+  }, 150);
+  document.addEventListener('DOMContentLoaded', () => {
+    stopBoardRetry();
+    if (!script.dataset.miyooLoadFailed) {
       parent.postMessage({ channel, type: 'content-ready', nonce }, canvas);
-    }, { once: true });
-  }
+    }
+  }, { once: true });
 }

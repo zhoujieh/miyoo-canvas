@@ -339,6 +339,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   let binding;
   let probingBinding;
   let loaded = false;
+  let failed = false;
   let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
@@ -423,7 +424,10 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       return;
     }
     invalidate(false);
-    if (!source.bridgeOrigin) onStatus('ready');
+    if (!source.bridgeOrigin) {
+      onStatus('ready');
+      changed();
+    }
   }
 
   function receive(event) {
@@ -494,11 +498,14 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     } else if (data.type === BRIDGE_PAGE_TYPES.STATE && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
         if (resume) { fallback(); return; }
+        failed = true;
         iframe.dataset.miyooBridge = 'failed';
         onStatus('failed', sanitizeLoadError(data.state.loadError));
+        changed();
         return;
       }
       if (resume && data.state.url !== resume.href) resume = null;
+      failed = false;
       state = data.state;
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -563,7 +570,11 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       for (const listener of contentListeners) listener(data.reason, data.revision);
     }
   }
-  const onError = () => onStatus('failed');
+  const onError = () => {
+    failed = true;
+    onStatus('failed');
+    changed();
+  };
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
   if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
@@ -572,6 +583,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
+    get settled() { return Boolean(state) || failed || (!source.bridgeOrigin && loaded); },
     get resumedRoute() { return state && resume?.route; },
     returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
@@ -622,6 +634,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     },
     reload() {
       loaded = false;
+      failed = false;
       loadingNonce = undefined;
       invalidate();
       iframe.src = source.url;

@@ -99,3 +99,42 @@ test('[业务] 静止编辑超过保活时长后从离屏开始计时，回到�
   assert.deepEqual(entries(go(1, 91200), 'warm'), ['b0']);
   assert.deepEqual(entries(go(1, 121000), 'warm'), []);
 });
+
+test('[业务] live-scheduler：同源未绑定加载并发限流 ≤ 4，绑定完成后立即释放槽位（#182）', () => {
+  const schedule = createLiveScheduler();
+  const wide = { left: 0, top: 0, right: 2000, bottom: 400 };
+  const sameOriginBoards = Array.from({ length: 6 }, (_, i) => ({
+    id: 's' + i, x: i * 120 + 20, y: 20, w: 100, h: 100,
+    device: { top: 0, bottom: 0, left: 0, right: 0 },
+  }));
+  const otherOriginBoard = {
+    id: 'other', x: 800, y: 20, w: 100, h: 100,
+    device: { top: 0, bottom: 0, left: 0, right: 0 },
+  };
+  const allBoards = [...sameOriginBoards, otherOriginBoard];
+  const sameSources = new Map([
+    ...sameOriginBoards.map(({ id }) => [id, { url: `http://app.demo.localhost:47631/${id}`, bridgeOrigin: 'http://app.demo.localhost:47631' }]),
+    ['other', { url: 'http://other.demo.localhost:47631/home', bridgeOrigin: 'http://other.demo.localhost:47631' }],
+  ]);
+  const settled = new Set();
+
+  const first = schedule({
+    boards: allBoards, sources: sameSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 1 }, selection: 's0', budget: { maxFrames: 10 }, settled,
+  }, 0);
+  const sameLive = sameOriginBoards.filter(b => first.displays.get(b.id) === 'live');
+  assert.equal(sameLive.length, 4, '同源未绑定加载并发不得超过 4');
+  assert.equal(first.displays.get('other'), 'live', '不同源画板不受同源限流影响');
+  assert.equal(first.throttled, true);
+
+  // 首批 2 块画板完成绑定后，槽位立即释放，剩余 2 块排队画板进入 live。
+  settled.add(sameLive[0].id);
+  settled.add(sameLive[1].id);
+  const second = schedule({
+    boards: allBoards, sources: sameSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 1 }, selection: 's0', budget: { maxFrames: 10 }, settled,
+  }, 200);
+  const sameLiveAfter = sameOriginBoards.filter(b => second.displays.get(b.id) === 'live');
+  assert.equal(sameLiveAfter.length, 6);
+  assert.equal(second.throttled, false);
+});
