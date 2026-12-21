@@ -11,6 +11,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 ## 2. 什么时候该用哪些工具
 
+- **共享进程与多项目路由（可选 `project` 参数）**：在共享 MCP 进程或多项目会话下，服务会按「单次调用 `project` 参数 > MCP 会话 `roots` > 启动参数 `--project` / `MIYOO_PROJECT` > 当前工作目录」动态路由到对应项目的画布服务，并在不同项目间严格隔离目标端口与本机 `profileDir`。若会话运行在家目录等宽泛目录或包含多个项目，请在操作项目的工具调用中传入目标项目目录的绝对路径 `project`（例如 `{ "project": "/path/to/your-project" }`）。
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
@@ -61,6 +62,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `note` ≤ 500。
   - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
+  - `project` ≤ 1024。
   - `steps`、`notes` ≤ 2000。
   - `targets[].itemId` ≤ 2048。
   - `cookies` ≤ 16384。
