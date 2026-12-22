@@ -1,10 +1,11 @@
-import { boardSourceSignature, liveFrames, nextOverviewState } from './live-budget.mjs';
+import { boardSourceSignature, liveFrames, nextOverviewState, nextSnapshotOverviewState } from './live-budget.mjs';
+import { hasCachedBoardSnapshot } from './snapshot-cache.mjs';
 
 const settleMs = 140;
 const overviewMs = 1200;
 const keepMs = 30_000;
 const keepLimit = 6;
-export const MAX_UNBOUND_PER_ORIGIN = 4;
+export const MAX_UNBOUND_PER_ORIGIN = 3;
 
 function sourceOrigin(source) {
   if (!source) return null;
@@ -34,11 +35,11 @@ function buildBoardLookup(boards, allBoards) {
 
 // 跨场景共享预算保活池（按 board.id 唯一去重）。只记页面身份、配置签名和使用顺序，不读取网页输入。
 export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIGIN } = {}) {
-  let camera, direction, selected, lastSceneId, settledAt = 0, overviewUntil = 0, sequence = 0, overview;
+  let camera, direction, selected, lastSceneId, settledAt = 0, overviewUntil = 0, snapshotOverviewUntil = 0, sequence = 0, overview, snapshotOverview;
   let mounted = new Map(), prefetched;
 
   return function schedule({
-    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision,
+    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision, hasSnapshot,
   }, now) {
     if (sceneId !== undefined && lastSceneId !== undefined && sceneId !== lastSceneId) {
       // 切换场景时重置单场景相机运动与缩放概览态，避免误把切场景当作高速平移或继承旧场景概览态。
@@ -48,21 +49,31 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
       prefetched = undefined;
       overview = undefined;
       overviewUntil = 0;
+      snapshotOverview = undefined;
+      snapshotOverviewUntil = 0;
     }
     if (sceneId !== undefined) lastSceneId = sceneId;
 
     const nextOverview = nextOverviewState(overview, view.zoom);
+    const nextSnapshotOverview = nextSnapshotOverviewState(snapshotOverview, view.zoom);
     if (camera && (view.x !== camera.x || view.y !== camera.y || view.zoom !== camera.zoom)) {
       settledAt = now + settleMs;
       direction = view.zoom === camera.zoom ? { x: camera.x - view.x, y: camera.y - view.y } : null;
       if (overview === false && nextOverview) overviewUntil = now + overviewMs;
+      if (snapshotOverview === false && nextSnapshotOverview) snapshotOverviewUntil = now + overviewMs;
     }
     overview = nextOverview;
+    snapshotOverview = nextSnapshotOverview;
     camera = view;
     const moving = now < settledAt;
     const boardById = buildBoardLookup(boards, allBoards);
     const inSceneIds = new Set((boards ?? []).map(board => board.id));
     const readRevision = typeof snapshotRevision === 'function' ? id => (snapshotRevision(id) ?? 0) : null;
+    const checkHasSnapshot = typeof hasSnapshot === 'function'
+      ? id => Boolean(hasSnapshot(id))
+      : hasSnapshot instanceof Set
+        ? id => hasSnapshot.has(id)
+        : id => hasCachedBoardSnapshot(id) || Boolean(boardById.get(id)?.poster);
     const previous = new Map();
     for (const [id, entry] of mounted) {
       const source = sources.get(id);
@@ -86,8 +97,10 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
     }
     selected = selection;
     const plan = {
-      moving, drafts, keepLimit, now, prefetched, overview,
+      moving, drafts, keepLimit, now, prefetched, overview, snapshotOverview,
+      hasSnapshot: checkHasSnapshot,
       keep: !overview || now < overviewUntil,
+      keepSnapshotOverview: !snapshotOverview || now < snapshotOverviewUntil,
       keepBackground: true,
       direction: overview ? null : direction,
     };
@@ -110,7 +123,7 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
         if (!origin) continue;
         const inflight = inflightByOrigin.get(origin) ?? 0;
         if (inflight >= maxUnboundPerOrigin) {
-          displays.set(id, 'snapshot');
+          displays.set(id, 'queued');
           throttled = true;
         } else {
           inflightByOrigin.set(origin, inflight + 1);
@@ -138,7 +151,8 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
       if (entry.live) entry.snapshotRevision = rev;
       if (!entry.live) {
         const inScene = inSceneIds.has(id);
-        wake = Math.min(wake, entry.expires, inScene && overview ? overviewUntil : Infinity);
+        const snapshotWake = inScene && snapshotOverview && checkHasSnapshot(id) ? snapshotOverviewUntil : Infinity;
+        wake = Math.min(wake, entry.expires, inScene && overview ? overviewUntil : Infinity, snapshotWake);
       }
       mounted.set(id, entry);
     }

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBoardSnapshotKey, previewBadge, resolveLockedStatusAppearance } from '../../src/board/board-status.mjs';
-import { capacity, liveFrames, liveSource } from '../../src/board/live-budget.mjs';
+import {
+  buildBoardSnapshotKey,
+  previewBadge,
+  resolveLockedStatusAppearance,
+  resolveSnapshotFetchPlan,
+} from '../../src/board/board-status.mjs';
+import { capacity, liveFrames, liveSource, nextSnapshotOverviewState } from '../../src/board/live-budget.mjs';
 
 test('[业务] 右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]
@@ -156,4 +161,57 @@ test('[业务] liveSource：explicit-app 不为非 App/无桥网页画板挂载 
     services,
   );
   assert.equal(appSource.container?.kind, 'app');
+});
+
+test('[业务] board-status：queued 排队态仅读 cached 缓存且挂起 15s 超时，不触发新截屏（#198）', () => {
+  // queued 无内存快照：仅允许 cached=1 读取磁盘缓存，严禁触发非 cached 后端截屏，严禁启动 15s 超时。
+  const queuedCold = resolveSnapshotFetchPlan({ display: 'queued', hasImage: false });
+  assert.equal(queuedCold.shouldFetch, true);
+  assert.equal(queuedCold.useCacheOnly, true);
+  assert.equal(queuedCold.startDeadline, false);
+  assert.equal(queuedCold.initialStatus, 'loading');
+
+  // queued 即使携带 forceRefresh 也不得触发后端新截屏。
+  const queuedForce = resolveSnapshotFetchPlan({ display: 'queued', hasImage: false, forceRefresh: true });
+  assert.equal(queuedForce.useCacheOnly, true);
+  assert.equal(queuedForce.startDeadline, false);
+
+  // queued 已有内存快照：直接就绪，零网络请求。
+  const queuedWarm = resolveSnapshotFetchPlan({ display: 'queued', hasImage: true });
+  assert.equal(queuedWarm.shouldFetch, false);
+  assert.equal(queuedWarm.startDeadline, false);
+  assert.equal(queuedWarm.initialStatus, 'ready');
+
+  // snapshot 无内存快照：保持原有完整快照请求与 15s 超时。
+  const snapCold = resolveSnapshotFetchPlan({ display: 'snapshot', hasImage: false });
+  assert.equal(snapCold.shouldFetch, true);
+  assert.equal(snapCold.useCacheOnly, false);
+  assert.equal(snapCold.startDeadline, true);
+
+  // live 态不触发快照拉取。
+  assert.equal(resolveSnapshotFetchPlan({ display: 'live', effectiveLive: true }).shouldFetch, false);
+});
+
+test('[业务] live-budget：有快照画板低缩放阈值 0.38/0.42 迟滞，无快照画板不受阻断（#198）', () => {
+  assert.equal(nextSnapshotOverviewState(undefined, 0.35), true);
+  assert.equal(nextSnapshotOverviewState(undefined, 0.40), false);
+  assert.equal(nextSnapshotOverviewState(false, 0.38), false);
+  assert.equal(nextSnapshotOverviewState(false, 0.379), true);
+  assert.equal(nextSnapshotOverviewState(true, 0.419), true);
+  assert.equal(nextSnapshotOverviewState(true, 0.42), false);
+
+  const result = Object.fromEntries(liveFrames(
+    boards,
+    sources,
+    viewport,
+    { x: 0, y: 0, zoom: 0.35 },
+    null,
+    { maxFrames: 3 },
+    new Map(),
+    viewport,
+    { hasSnapshot: new Set(['a']), snapshotOverview: true, overview: false },
+  ));
+  assert.equal(result.a, 'snapshot', '已有快照的画板在 0.35 缩放下优先展示快照');
+  assert.equal(result.b, 'live', '无快照的画板不受 0.38/0.42 阻断');
+  assert.equal(result.c, 'live', '无快照的画板不受 0.38/0.42 阻断');
 });

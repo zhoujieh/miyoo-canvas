@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLiveScheduler } from '../../src/board/live-scheduler.mjs';
+import { createLiveScheduler, MAX_UNBOUND_PER_ORIGIN } from '../../src/board/live-scheduler.mjs';
+import { createSnapshotCache } from '../../src/board/snapshot-cache.mjs';
 
 const full = { left: 0, top: 0, right: 300, bottom: 300 };
 const boards = Array.from({ length: 100 }, (_, i) => ({
@@ -100,7 +101,8 @@ test('[业务] 静止编辑超过保活时长后从离屏开始计时，回到�
   assert.deepEqual(entries(go(1, 121000), 'warm'), []);
 });
 
-test('[业务] live-scheduler：同源未绑定加载并发限流 ≤ 4，绑定完成后立即释放槽位（#182）', () => {
+test('[业务] live-scheduler：同源未绑定限流 ≤ 3 且超限标记 queued，前序 settled 后自动推进（#182/#198）', () => {
+  assert.equal(MAX_UNBOUND_PER_ORIGIN, 3);
   const schedule = createLiveScheduler();
   const wide = { left: 0, top: 0, right: 2000, bottom: 400 };
   const sameOriginBoards = Array.from({ length: 6 }, (_, i) => ({
@@ -123,20 +125,98 @@ test('[业务] live-scheduler：同源未绑定加载并发限流 ≤ 4，绑定
     view: { x: 0, y: 0, zoom: 1 }, selection: 's0', budget: { maxFrames: 10 }, settled,
   }, 0);
   const sameLive = sameOriginBoards.filter(b => first.displays.get(b.id) === 'live');
-  assert.equal(sameLive.length, 4, '同源未绑定加载并发不得超过 4');
+  const sameQueued = sameOriginBoards.filter(b => first.displays.get(b.id) === 'queued');
+  assert.equal(sameLive.length, 3, '同源未绑定加载并发不得超过 3');
+  assert.equal(sameQueued.length, 3, '超限画板必须标记为 queued 而非 snapshot');
   assert.equal(first.displays.get('other'), 'live', '不同源画板不受同源限流影响');
   assert.equal(first.throttled, true);
 
-  // 首批 2 块画板完成绑定或超时终止后，槽位立即释放，剩余 2 块排队画板进入 live，不会永久饿死。
+  // 首批 2 块画板完成绑定后，立即推进 2 块 queued 画板进入 live，剩余 1 块继续 queued。
   settled.add(sameLive[0].id);
   settled.add(sameLive[1].id);
   const second = schedule({
     boards: allBoards, sources: sameSources, full: wide, local: wide,
     view: { x: 0, y: 0, zoom: 1 }, selection: 's0', budget: { maxFrames: 10 }, settled,
   }, 200);
-  const sameLiveAfter = sameOriginBoards.filter(b => second.displays.get(b.id) === 'live');
-  assert.equal(sameLiveAfter.length, 6);
-  assert.equal(second.throttled, false);
+  assert.equal(sameOriginBoards.filter(b => second.displays.get(b.id) === 'live').length, 5);
+  assert.equal(sameOriginBoards.filter(b => second.displays.get(b.id) === 'queued').length, 1);
+  assert.equal(second.throttled, true);
+
+  // 再完成 1 块，最后 1 块 queued 推进为 live，不再限流。
+  settled.add(sameLive[2].id);
+  const third = schedule({
+    boards: allBoards, sources: sameSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 1 }, selection: 's0', budget: { maxFrames: 10 }, settled,
+  }, 400);
+  assert.equal(sameOriginBoards.filter(b => third.displays.get(b.id) === 'live').length, 6);
+  assert.equal(third.throttled, false);
+});
+
+test('[业务] live-scheduler：低缩放有快照画板按 0.38/0.42 迟滞优先快照，无快照画板按队列有序加载（#198）', t => {
+  const cache = createSnapshotCache({ trackGlobal: true, revoke() {} });
+  t.after(() => cache.clear());
+  cache.set('with-snap\0v1', 'blob:with-snap');
+
+  const schedule = createLiveScheduler();
+  const wide = { left: 0, top: 0, right: 2000, bottom: 800 };
+  const zoomBoards = [
+    { id: 'with-snap', x: 20, y: 20, w: 100, h: 100, device: { top: 0, bottom: 0, left: 0, right: 0 } },
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: 'no-snap-' + i, x: (i + 1) * 140 + 20, y: 20, w: 100, h: 100,
+      device: { top: 0, bottom: 0, left: 0, right: 0 },
+    })),
+  ];
+  const zoomSources = new Map(zoomBoards.map(({ id }) => [
+    id,
+    { url: `http://app.demo.localhost:47631/${id}`, bridgeOrigin: 'http://app.demo.localhost:47631' },
+  ]));
+  const settled = new Set();
+
+  // 初始缩放 0.35（< 0.40）：有快照画板直接用 snapshot，无快照画板不受阻断且按 3 并发 + queued 有序加载。
+  const initial = schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.35 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 0);
+  assert.equal(initial.displays.get('with-snap'), 'snapshot');
+  const noSnapLive = zoomBoards.slice(1).filter(b => initial.displays.get(b.id) === 'live');
+  const noSnapQueued = zoomBoards.slice(1).filter(b => initial.displays.get(b.id) === 'queued');
+  assert.equal(noSnapLive.length, 3);
+  assert.equal(noSnapQueued.length, 1);
+
+  // 缩放到 0.41（仍在 [0.38, 0.42) 迟滞区）：有快照画板保持 snapshot 不闪切。
+  const hysteresis = schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.41 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 300);
+  assert.equal(hysteresis.displays.get('with-snap'), 'snapshot');
+
+  // 放大到 >= 0.42 且等待移动停稳：有快照画板恢复参与 live/queued 调度。
+  for (const b of noSnapLive) settled.add(b.id);
+  schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.42 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 600);
+  const restored = schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.42 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 800);
+  assert.equal(restored.displays.get('with-snap'), 'live');
+
+  // 从 live 缩小到 0.39（未低于 0.38）：保持 live；低于 0.38 且超过概览宽限期后退回 snapshot。
+  const stillLive = schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.39 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 1000);
+  assert.equal(stillLive.displays.get('with-snap'), 'live');
+  schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.37 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 1200);
+  const backToSnap = schedule({
+    boards: zoomBoards, sources: zoomSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.37 }, selection: null, budget: { maxFrames: 10 }, settled,
+  }, 2600);
+  assert.equal(backToSnap.displays.get('with-snap'), 'snapshot');
 });
 
 const sceneBoard = (id, x = 20, theme = 'light') => ({

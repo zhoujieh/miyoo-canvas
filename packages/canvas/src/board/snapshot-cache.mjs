@@ -1,7 +1,28 @@
-export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObjectURL(url) } = {}) {
+const globalBoardSnapshots = new Map();
+
+function boardIdFromKey(key) {
+  if (typeof key !== 'string') return null;
+  const sep = key.indexOf('\0');
+  return sep > 0 ? key.slice(0, sep) : null;
+}
+
+export function hasCachedBoardSnapshot(boardId) {
+  return (globalBoardSnapshots.get(boardId) ?? 0) > 0;
+}
+
+export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObjectURL(url), trackGlobal = false } = {}) {
   const entries = new Map();
   const refs = new Map();
   const entryCounts = new Map();
+
+  function trackBoard(key, delta) {
+    if (!trackGlobal) return;
+    const boardId = boardIdFromKey(key);
+    if (!boardId) return;
+    const next = (globalBoardSnapshots.get(boardId) ?? 0) + delta;
+    if (next <= 0) globalBoardSnapshots.delete(boardId);
+    else globalBoardSnapshots.set(boardId, next);
+  }
 
   function maybeRevoke(url) {
     if (!url) return;
@@ -13,12 +34,14 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
   function addEntry(key, url) {
     entries.set(key, url);
     entryCounts.set(url, (entryCounts.get(url) ?? 0) + 1);
+    trackBoard(key, 1);
   }
 
   function removeEntry(key) {
     const url = entries.get(key);
     if (!url) return null;
     entries.delete(key);
+    trackBoard(key, -1);
     const next = (entryCounts.get(url) ?? 1) - 1;
     if (next <= 0) entryCounts.delete(url);
     else entryCounts.set(url, next);
@@ -86,6 +109,7 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
     },
     clear() {
       const urls = new Set([...entries.values(), ...refs.keys()]);
+      for (const key of entries.keys()) trackBoard(key, -1);
       entries.clear();
       entryCounts.clear();
       refs.clear();

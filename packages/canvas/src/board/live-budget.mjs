@@ -60,10 +60,18 @@ export function liveSource(board, services, previews = [], scenarios = null) {
 export const liveZoom = 0.25;
 export const liveZoomExit = 0.22;
 export const liveZoomEnter = 0.28;
+export const snapshotLiveZoom = 0.40;
+export const snapshotLiveZoomExit = 0.38;
+export const snapshotLiveZoomEnter = 0.42;
 
 export function nextOverviewState(wasOverview, zoom) {
   if (wasOverview === undefined || wasOverview === null) return zoom < liveZoom;
   return wasOverview ? zoom < liveZoomEnter : zoom < liveZoomExit;
+}
+
+export function nextSnapshotOverviewState(wasOverview, zoom) {
+  if (wasOverview === undefined || wasOverview === null) return zoom < snapshotLiveZoom;
+  return wasOverview ? zoom < snapshotLiveZoomEnter : zoom < snapshotLiveZoomExit;
 }
 
 export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, policy) {
@@ -101,6 +109,11 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const { x, y, zoom } = camera;
   const candidates = [];
   const inSceneIds = new Set();
+  const hasSnapshot = typeof plan?.hasSnapshot === 'function'
+    ? id => Boolean(plan.hasSnapshot(id))
+    : plan?.hasSnapshot instanceof Set
+      ? id => plan.hasSnapshot.has(id)
+      : null;
   let ahead;
   for (const board of boards) {
     inSceneIds.add(board.id);
@@ -115,8 +128,13 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const visible = visibleW > 0 && visibleH > 0;
     const id = board.id;
     const prior = plan && previous.get(id);
+    const boardHasSnapshot = hasSnapshot ? hasSnapshot(id) : false;
+    const snapshotOverviewActive = boardHasSnapshot && (
+      plan?.snapshotOverview !== undefined ? plan.snapshotOverview : zoom < snapshotLiveZoom
+    );
+    const isBoardOverview = Boolean(plan?.overview) || snapshotOverviewActive;
     // 缩小进入概览态时直接锁定 snapshot，避免移动中反复在 deferred 与 snapshot 间闪烁。
-    if (visible) displays.set(id, plan?.moving && !plan?.overview ? 'deferred' : 'snapshot');
+    if (visible) displays.set(id, plan?.moving && !isBoardOverview ? 'deferred' : 'snapshot');
     if (!maxFrames || areaRatio === 0) continue;
     const predictive = plan?.direction && (!plan.moving || plan.prefetched === id);
     if (!visible && !prior && !predictive) continue;
@@ -130,9 +148,13 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     }
     const exposed = Math.max(0, Math.min(left + w, priority.right) - Math.max(left, priority.left)) *
       Math.max(0, Math.min(top + h, priority.bottom) - Math.max(top, priority.top));
-    const liveAllowed = plan?.overview !== undefined ? !plan.overview : zoom >= liveZoom;
+    const baseLiveAllowed = plan?.overview !== undefined ? !plan.overview : zoom >= liveZoom;
+    const liveAllowed = baseLiveAllowed && !snapshotOverviewActive;
     const live = visible && liveAllowed && (exposed > 0 || id === selected);
-    if (!live && !(plan?.keep && prior?.expires > plan.now)) continue;
+    const keepBoard = snapshotOverviewActive
+      ? (plan?.keepSnapshotOverview !== undefined ? plan.keepSnapshotOverview : plan?.keep)
+      : plan?.keep;
+    if (!live && !(keepBoard && prior?.expires > plan.now)) continue;
     if (plan?.moving && !prior) continue;
     candidates.push({
       id, live, inScene: true, distance, area: live ? exposed : w * h, selected: live && id === selected,
