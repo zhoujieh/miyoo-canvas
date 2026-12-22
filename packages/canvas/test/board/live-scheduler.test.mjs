@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLiveScheduler, DEFAULT_KEEP_LIMIT, DEFAULT_KEEP_MS, MAX_UNBOUND_PER_ORIGIN } from '../../src/board/live-scheduler.mjs';
+import {
+  createLiveScheduler,
+  DEFAULT_KEEP_LIMIT,
+  DEFAULT_KEEP_MS,
+  MAX_UNBOUND_PER_ORIGIN,
+  MAX_UNBOUND_TOTAL,
+  PUBLIC_MAX_UNBOUND_TOTAL,
+} from '../../src/board/live-scheduler.mjs';
 import { createSnapshotCache } from '../../src/board/snapshot-cache.mjs';
 
 const full = { left: 0, top: 0, right: 300, bottom: 300 };
@@ -499,4 +506,77 @@ test('[业务] live-scheduler：超出安全上限时优先按 LRU 休眠已有�
   assert.deepEqual(entries(atS4, 'live').sort(), ['active-0', 'active-1']);
   assert.deepEqual(entries(atS4, 'warm').sort(), ['new-with-snap', 'old-no-snap']);
   assert.equal(atS4.displays.has('old-with-snap'), false, '超限时最先休眠已有持久化快照的最老后台画板');
+});
+
+test('[业务] live-scheduler：全局冷启动上限约束 b-- 隔离画板并按五档质量优先级出队（#210）', () => {
+  assert.equal(MAX_UNBOUND_TOTAL, 3);
+  assert.equal(PUBLIC_MAX_UNBOUND_TOTAL, 2);
+
+  const wide = { left: 0, top: 0, right: 1000, bottom: 400 };
+  // 视口中心在 x=500：6 块画板各自拥有独立 b-- 子域，避免触发单源上限，纯测全局上限与五档优先级。
+  const specs = [
+    ['fresh-near', 450], // 中心 x=500（距中心 0），新鲜好快照（第 5 档近）
+    ['fresh-far', 50],   // 中心 x=100（距中心 400），新鲜好快照（第 5 档远）
+    ['stale-good', 430], // 中心 x=480（距中心 20），超龄好快照（第 4 档）
+    ['partial', 550],    // 中心 x=600（距中心 100），残缺快照（第 3 档）
+    ['blank', 750],      // 中心 x=800（距中心 300），无任何快照（第 2 档）
+    ['sel-fresh', 850],  // 中心 x=900（距中心 400），选中画板（第 1 档）
+  ];
+  const sceneBoards = specs.map(([id, x]) => ({
+    id, x, y: 100, w: 100, h: 100, device: { top: 0, bottom: 0, left: 0, right: 0 },
+  }));
+  const allBoards = new Map(sceneBoards.map(b => [b.id, b]));
+  const isoSources = new Map(specs.map(([id]) => [
+    id,
+    { url: `http://b--${id}.app.demo.miyoo.localhost:47631/`, bridgeOrigin: `http://b--${id}.app.demo.miyoo.localhost:47631` },
+  ]));
+  const hasSnapshot = new Set(['partial', 'stale-good', 'fresh-near', 'fresh-far', 'sel-fresh']);
+  const hasGoodSnapshot = new Set(['stale-good', 'fresh-near', 'fresh-far', 'sel-fresh']);
+  const hasFreshSnapshot = new Set(['fresh-near', 'fresh-far', 'sel-fresh']);
+  const settled = new Set();
+
+  const schedule = createLiveScheduler({ maxUnboundTotal: MAX_UNBOUND_TOTAL });
+  const run = (now) => schedule({
+    sceneId: 'iso-scene',
+    boards: sceneBoards,
+    allBoards,
+    sources: isoSources,
+    full: wide,
+    local: wide,
+    view: { x: 0, y: 0, zoom: 1 },
+    selection: 'sel-fresh',
+    budget: { maxFrames: 20 },
+    settled,
+    hasSnapshot,
+    hasGoodSnapshot,
+    hasFreshSnapshot,
+  }, now);
+
+  // 首轮：全局上限 3 拦住多块 b-- 齐发，按 选中 > 空白 > 残缺 优先拿到 3 个 live 槽，其余 3 块排队 queued。
+  const r1 = run(0);
+  assert.equal(r1.throttled, true);
+  assert.deepEqual(entries(r1, 'live').sort(), ['blank', 'partial', 'sel-fresh']);
+  assert.deepEqual(entries(r1, 'queued').sort(), ['fresh-far', 'fresh-near', 'stale-good']);
+
+  // partial 就绪后空出 1 个未就绪槽：第 4 档（超龄好快照 stale-good）先于新鲜好快照递补。
+  settled.add('partial');
+  const r2 = run(200);
+  assert.deepEqual(entries(r2, 'live').sort(), ['blank', 'partial', 'sel-fresh', 'stale-good']);
+  assert.deepEqual(entries(r2, 'queued').sort(), ['fresh-far', 'fresh-near']);
+
+  // stale-good 就绪后：同为第 5 档（新鲜好快照）内，离视口中心更近的 fresh-near 优先于 fresh-far 递补。
+  settled.add('stale-good');
+  const r3 = run(400);
+  assert.deepEqual(entries(r3, 'live').sort(), ['blank', 'fresh-near', 'partial', 'sel-fresh', 'stale-good']);
+  assert.deepEqual(entries(r3, 'queued'), ['fresh-far']);
+
+  // 公网上限 2：未就绪并发严格不超过 2 块。
+  const publicSchedule = createLiveScheduler({ maxUnboundTotal: PUBLIC_MAX_UNBOUND_TOTAL });
+  const pubRes = publicSchedule({
+    sceneId: 'iso-scene', boards: sceneBoards, allBoards, sources: isoSources,
+    full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: 'sel-fresh',
+    budget: { maxFrames: 20 }, settled: new Set(), hasSnapshot, hasGoodSnapshot, hasFreshSnapshot,
+  }, 0);
+  assert.deepEqual(entries(pubRes, 'live').sort(), ['blank', 'sel-fresh']);
+  assert.equal(entries(pubRes, 'queued').length, 4);
 });

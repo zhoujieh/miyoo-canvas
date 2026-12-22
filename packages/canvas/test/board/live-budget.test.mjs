@@ -337,3 +337,29 @@ test('[业务] live-budget：areaRatio 仅对视口 live 画板扣减，后台�
   assert.equal(res.get('bg0'), 'warm', '后台停泊画板绝不因 areaRatio 被误杀');
   assert.equal(res.get('bg1'), 'warm', '后台停泊画板绝不因 areaRatio 被误杀');
 });
+
+test('[业务] live-budget：好快照超龄后在低缩放概览仍保持 snapshot 零重载，残缺快照允许挂活页（#210）', () => {
+  // a: 超龄好快照（hasGoodSnapshot=true, hasFreshSnapshot=false）
+  // b: 残缺快照（hasSnapshot=true, hasGoodSnapshot=false）
+  // c: 无任何快照
+  const plan = {
+    hasSnapshot: new Set(['a', 'b']),
+    hasGoodSnapshot: new Set(['a']),
+    hasFreshSnapshot: new Set(),
+    snapshotOverview: true,
+    overview: false,
+  };
+  const at35 = Object.fromEntries(liveFrames(
+    boards, sources, viewport, { x: 0, y: 0, zoom: 0.35 }, null, { maxFrames: 3 }, new Map(), viewport, plan,
+  ));
+  assert.equal(at35.a, 'snapshot', '好快照即使超龄，在 <40% 缩览态也直接展示快照不重挂活页');
+  assert.equal(at35.b, 'live', '仅有残缺快照的画板允许挂活页补拍升级');
+  assert.equal(at35.c, 'live', '无快照画板正常挂活页');
+
+  // 放大到 >=40%（snapshotOverview=false）后，超龄好快照允许低优挂活页刷新。
+  const at45 = Object.fromEntries(liveFrames(
+    boards, sources, viewport, { x: 0, y: 0, zoom: 0.45 }, null, { maxFrames: 3 }, new Map(), viewport,
+    { ...plan, snapshotOverview: false },
+  ));
+  assert.equal(at45.a, 'live');
+});

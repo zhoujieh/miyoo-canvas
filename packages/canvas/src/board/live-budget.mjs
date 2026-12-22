@@ -143,6 +143,7 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const inSceneIds = new Set();
   const hasSnapshot = toIdPredicate(plan?.hasSnapshot);
   const hasFreshSnapshot = toIdPredicate(plan?.hasFreshSnapshot) ?? hasSnapshot;
+  const hasGoodSnapshot = toIdPredicate(plan?.hasGoodSnapshot) ?? hasFreshSnapshot;
   const canKeepWarm = toIdPredicate(plan?.isSettled);
   let ahead;
   for (const board of boards) {
@@ -159,8 +160,8 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const id = board.id;
     const prior = plan && previous.get(id);
     const boardHasSnapshot = hasSnapshot ? hasSnapshot(id) : false;
-    const boardHasFreshSnapshot = hasFreshSnapshot ? hasFreshSnapshot(id) : boardHasSnapshot;
-    const snapshotOverviewActive = !prior?.live && boardHasFreshSnapshot && (
+    const boardHasGoodSnapshot = hasGoodSnapshot ? hasGoodSnapshot(id) : boardHasSnapshot;
+    const snapshotOverviewActive = !prior?.live && boardHasGoodSnapshot && (
       plan?.snapshotOverview !== undefined ? plan.snapshotOverview : zoom < snapshotLiveZoom
     );
     const isBoardOverview = Boolean(plan?.overview) || snapshotOverviewActive;

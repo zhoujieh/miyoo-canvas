@@ -20,11 +20,20 @@ import {
   writeStoredViewerScope,
 } from './snapshot-store.mjs';
 
+const MAX_PREWARM_CONCURRENCY = 2;
+
+async function defaultPrewarmDecode(url) {
+  if (typeof Image !== 'function') return;
+  const decoded = new Image();
+  decoded.src = url;
+  await decoded.decode();
+}
+
 /**
  * 为单个画布实例创建快照控制器（挂在 bridges 实例上）：
  * - 统一管理内存快照缓存（零全局 Map 耦合）、IndexedDB 持久化、质量档位（good / partial）与超龄判定；
  * - 挂载画布级冲印队列（组件卸载不取消、仅快照键失效时取消）与全局外链资源队列（≤3 并发、同 URL 合并）；
- * - 维护实例级 hasSnapshot / hasFreshSnapshot（仅认 good）/ authEpoch 与 snapshotStateVersion。
+ * - 维护实例级 hasSnapshot / hasGoodSnapshot / hasFreshSnapshot（仅认 good）/ 悬停预热与 snapshotStateVersion。
  */
 export function createBoardSnapshotController({
   isPublicReviewRef,
@@ -34,6 +43,7 @@ export function createBoardSnapshotController({
   snapshotImages = null,
   externalQueue: injectedExternalQueue = null,
   developQueueOptions = null,
+  prewarmOptions = null,
   localStorage = defaultLocalStorage(),
   sessionStorage = defaultSessionStorage(),
   fetchImpl = null,
@@ -52,8 +62,17 @@ export function createBoardSnapshotController({
   const memoryBoardMeta = new Map();
   const persistedKeyMeta = new Map();
   const persistedBoardMeta = new Map();
+  const prewarmingKeys = new Set();
+  const prewarmCreateUrl = prewarmOptions?.createObjectURL ?? developQueueOptions?.createObjectURL ?? (blob => URL.createObjectURL(blob));
+  const prewarmRevokeUrl = prewarmOptions?.revokeObjectURL ?? developQueueOptions?.revokeObjectURL ?? (url => URL.revokeObjectURL(url));
+  const prewarmDecodeImage = prewarmOptions?.decodeImage !== undefined
+    ? prewarmOptions.decodeImage
+    : (developQueueOptions?.decodeImage !== undefined ? developQueueOptions.decodeImage : defaultPrewarmDecode);
+  let prewarmActive = 0;
+  const prewarmPending = [];
   let stateVersion = 0;
   let hydrateToken = 0;
+  let hydratePromise = null;
   let config = {
     origin: defaultOrigin(),
     projectSlug: defaultProjectSlug(),
@@ -88,10 +107,21 @@ export function createBoardSnapshotController({
   };
 
   const clearAllMeta = () => {
+    prewarmPending.length = 0;
     memoryKeyMeta.clear();
     memoryBoardMeta.clear();
     persistedKeyMeta.clear();
     persistedBoardMeta.clear();
+  };
+
+  const isBoardGood = boardId => {
+    if (!boardId) return false;
+    if (cache.hasBoard(boardId)) {
+      const meta = memoryBoardMeta.get(boardId);
+      return !meta || meta.quality === 'good';
+    }
+    const persisted = persistedBoardMeta.get(boardId);
+    return Boolean(persisted && persisted.quality === 'good');
   };
 
   const isBoardFreshAt = (boardId, nowMs) => {
@@ -126,7 +156,7 @@ export function createBoardSnapshotController({
       ? store.listSnapshotMeta({ context: ctx }).then(entries => ({ kind: 'meta', entries }))
       : store.listBoardStates({ context: ctx }).then(boardMap => ({ kind: 'boardMap', boardMap }));
 
-    void loader.then(payload => {
+    const currentHydrate = loader.then(payload => {
       if (token !== hydrateToken) return;
       persistedKeyMeta.clear();
       persistedBoardMeta.clear();
@@ -151,7 +181,71 @@ export function createBoardSnapshotController({
         }
       }
       if (hasAny) bumpStateVersion();
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (hydratePromise === currentHydrate) hydratePromise = null;
+    });
+    hydratePromise = currentHydrate;
+  }
+
+  function findLatestPersistedKey(boardId) {
+    if (!boardId) return null;
+    const prefix = boardId + '\0';
+    let bestKey = null;
+    let bestMeta = null;
+    for (const [key, meta] of persistedKeyMeta) {
+      if (!key.startsWith(prefix)) continue;
+      if (!bestMeta || meta.capturedAt > bestMeta.capturedAt || (meta.capturedAt === bestMeta.capturedAt && meta.quality === 'good')) {
+        bestKey = key;
+        bestMeta = meta;
+      }
+    }
+    return bestKey;
+  }
+
+  function drainPrewarmQueue() {
+    while (prewarmActive < MAX_PREWARM_CONCURRENCY && prewarmPending.length > 0) {
+      const task = prewarmPending.shift();
+      prewarmActive += 1;
+      void (async () => {
+        let prewarmed = false;
+        try {
+          if (task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+            return false;
+          }
+          const loaded = await controller.loadPersistentSnapshot(task.key);
+          if (!loaded?.blob || task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+            return false;
+          }
+          const url = prewarmCreateUrl(loaded.blob);
+          let adopted = false;
+          try {
+            if (prewarmDecodeImage) await prewarmDecodeImage(url);
+            if (task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+              return false;
+            }
+            const accepted = controller.setSnapshot(task.key, url, {
+              capturedAt: loaded.capturedAt,
+              quality: loaded.quality,
+              persist: false,
+            });
+            if (accepted !== false) {
+              adopted = true;
+              prewarmed = true;
+            }
+          } finally {
+            if (!adopted) prewarmRevokeUrl(url);
+          }
+          return prewarmed;
+        } catch {
+          return false;
+        } finally {
+          prewarmingKeys.delete(task.key);
+          prewarmActive = Math.max(0, prewarmActive - 1);
+          task.resolve(prewarmed);
+          drainPrewarmQueue();
+        }
+      })();
+    }
   }
 
   let developQueue = null;
@@ -176,6 +270,7 @@ export function createBoardSnapshotController({
       const boardId = boardIdFromSnapshotKey(key);
       const checkTime = now();
       const hadBefore = boardId ? (cache.hasBoard(boardId) || persistedBoardMeta.has(boardId)) : false;
+      const wasGood = boardId ? isBoardGood(boardId) : false;
       const wasFresh = boardId ? isBoardFreshAt(boardId, checkTime) : false;
       const prevUrl = cache.peek(key);
       const prevKeyQuality = memoryKeyMeta.get(key)?.quality ?? null;
@@ -193,8 +288,9 @@ export function createBoardSnapshotController({
             context: getCurrentContext(),
           }).catch(() => {});
         }
+        const nowGood = isBoardGood(boardId);
         const nowFresh = isBoardFreshAt(boardId, checkTime);
-        if (!hadBefore || wasFresh !== nowFresh) {
+        if (!hadBefore || wasGood !== nowGood || wasFresh !== nowFresh) {
           bumpStateVersion();
         } else if (prevUrl !== url || prevKeyQuality !== normQuality) {
           changed();
@@ -230,8 +326,42 @@ export function createBoardSnapshotController({
     hasSnapshot(boardId) {
       return Boolean(boardId && (cache.hasBoard(boardId) || persistedBoardMeta.has(boardId)));
     },
+    hasGoodSnapshot(boardId) {
+      return isBoardGood(boardId);
+    },
     hasFreshSnapshot(boardId, nowMs = now()) {
       return isBoardFreshAt(boardId, nowMs);
+    },
+    async prewarmBoardSnapshots(boardIds, { limit = 16 } = {}) {
+      if (!Array.isArray(boardIds) || !boardIds.length) return 0;
+      const maxBoards = Number.isFinite(limit) && limit >= 1 ? Math.trunc(limit) : 16;
+      if (hydratePromise && persistedKeyMeta.size === 0) {
+        await hydratePromise;
+      }
+      const seenBoards = new Set();
+      const tasks = [];
+      for (const boardId of boardIds) {
+        if (seenBoards.size >= maxBoards) break;
+        if (typeof boardId !== 'string' || !boardId || seenBoards.has(boardId)) continue;
+        seenBoards.add(boardId);
+        const key = findLatestPersistedKey(boardId);
+        if (!key || cache.peek(key) || prewarmingKeys.has(key)) continue;
+        prewarmingKeys.add(key);
+        let resolveTask;
+        const promise = new Promise(resolve => { resolveTask = resolve; });
+        prewarmPending.push({
+          key,
+          boardId,
+          token: hydrateToken,
+          rev: controller.snapshotRevision(boardId),
+          resolve: resolveTask,
+        });
+        tasks.push(promise);
+      }
+      if (!tasks.length) return 0;
+      drainPrewarmQueue();
+      const results = await Promise.all(tasks);
+      return results.filter(Boolean).length;
     },
     configureSnapshotStore({ origin, projectSlug, isPublicReview, viewerScope = '' } = {}) {
       const nextPublic = isPublicReview !== undefined
@@ -330,6 +460,7 @@ export function createBoardSnapshotController({
     retainSnapshot: url => cache.retain(url),
     releaseSnapshot: url => cache.release(url),
     clearSnapshots: () => {
+      prewarmPending.length = 0;
       developQueue.cancelAll();
       externalQueue.clear();
       cache.clear();

@@ -5,6 +5,8 @@ const settleMs = 140;
 export const DEFAULT_KEEP_MS = 600_000;
 export const DEFAULT_KEEP_LIMIT = 14;
 export const MAX_UNBOUND_PER_ORIGIN = 3;
+export const MAX_UNBOUND_TOTAL = 3;
+export const PUBLIC_MAX_UNBOUND_TOTAL = 2;
 
 function sourceOrigin(source) {
   if (!source) return null;
@@ -35,6 +37,7 @@ function buildBoardLookup(boards, allBoards) {
 // 跨场景共享预算保活池（按 board.id 唯一去重）。只记页面身份、配置签名和使用顺序，不读取网页输入。
 export function createLiveScheduler({
   maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIGIN,
+  maxUnboundTotal = Infinity,
   keepMs = DEFAULT_KEEP_MS,
   keepLimit = DEFAULT_KEEP_LIMIT,
 } = {}) {
@@ -42,7 +45,7 @@ export function createLiveScheduler({
   let mounted = new Map(), prefetched;
 
   return function schedule({
-    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision, hasSnapshot, hasFreshSnapshot,
+    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision, hasSnapshot, hasGoodSnapshot, hasFreshSnapshot,
   }, now) {
     if (sceneId !== undefined && lastSceneId !== undefined && sceneId !== lastSceneId) {
       // 切换场景时重置单场景相机运动与缩放概览态，避免误把切场景当作高速平移或继承旧场景概览态。
@@ -78,6 +81,11 @@ export function createLiveScheduler({
       : hasFreshSnapshot instanceof Set
         ? id => hasFreshSnapshot.has(id)
         : checkHasSnapshot;
+    const checkHasGoodSnapshot = typeof hasGoodSnapshot === 'function'
+      ? id => Boolean(hasGoodSnapshot(id))
+      : hasGoodSnapshot instanceof Set
+        ? id => hasGoodSnapshot.has(id)
+        : checkHasFreshSnapshot;
     const hasSettledTracker = settled instanceof Set || typeof settled === 'function';
     const isSettled = hasSettledTracker
       ? id => (typeof settled === 'function' ? Boolean(settled(id)) : settled.has(id))
@@ -108,6 +116,7 @@ export function createLiveScheduler({
     const plan = {
       moving, drafts, keepLimit, now, prefetched, overview, snapshotOverview,
       hasSnapshot: checkHasSnapshot,
+      hasGoodSnapshot: checkHasGoodSnapshot,
       hasFreshSnapshot: checkHasFreshSnapshot,
       isSettled,
       // 缩览仅禁止新挂载未加载画板，池中已 settled 的活页继续作为 warm 静默保活（视觉盖高清快照），不再 1.2s 杀光。
@@ -118,16 +127,20 @@ export function createLiveScheduler({
     };
     const displays = liveFrames(boards, sources, full, view, selection, budget, previous, local, plan);
     let throttled = false;
-    if (isSettled && Number.isFinite(maxUnboundPerOrigin) && maxUnboundPerOrigin > 0) {
+    const enforceOriginLimit = Number.isFinite(maxUnboundPerOrigin) && maxUnboundPerOrigin > 0;
+    const enforceTotalLimit = Number.isFinite(maxUnboundTotal) && maxUnboundTotal > 0;
+    if (isSettled && (enforceOriginLimit || enforceTotalLimit)) {
       const inflightByOrigin = new Map();
+      let inflightTotal = 0;
       const pendingLive = [];
-      // 同源未就绪并发上限仅由当前激活场景视口内 display === 'live' 且尚未 settled 的画板占用。
+      // 未就绪并发上限仅由当前激活场景视口内 display === 'live' 且尚未 settled 的画板占用（含 b-- 隔离子域及无 origin 画板）。
       for (const [id, display] of displays) {
         if (display !== 'live' || !inSceneIds.has(id) || isSettled(id)) continue;
         const origin = sourceOrigin(sources.get(id));
-        if (!origin) continue;
+        if (!origin && !enforceTotalLimit) continue;
         if (previous.has(id)) {
-          inflightByOrigin.set(origin, (inflightByOrigin.get(origin) ?? 0) + 1);
+          inflightTotal += 1;
+          if (origin) inflightByOrigin.set(origin, (inflightByOrigin.get(origin) ?? 0) + 1);
         } else {
           pendingLive.push({ id, origin });
         }
@@ -143,17 +156,27 @@ export function createLiveScheduler({
           const by = view.y + (board.y + board.h / 2) * view.zoom;
           return Math.hypot(bx - centerX, by - centerY);
         };
+        const snapshotUrgencyOf = id => {
+          if (!checkHasSnapshot(id)) return 0;
+          if (!checkHasGoodSnapshot(id)) return 1;
+          if (!checkHasFreshSnapshot(id)) return 2;
+          return 3;
+        };
         pendingLive.sort((a, b) =>
           Number(b.id === selection) - Number(a.id === selection)
+          || snapshotUrgencyOf(a.id) - snapshotUrgencyOf(b.id)
           || distanceOf(a.id) - distanceOf(b.id),
         );
         for (const { id, origin } of pendingLive) {
-          const inflight = inflightByOrigin.get(origin) ?? 0;
-          if (inflight >= maxUnboundPerOrigin) {
+          const originInflight = origin ? (inflightByOrigin.get(origin) ?? 0) : 0;
+          const overOrigin = enforceOriginLimit && Boolean(origin) && originInflight >= maxUnboundPerOrigin;
+          const overTotal = enforceTotalLimit && inflightTotal >= maxUnboundTotal;
+          if (overOrigin || overTotal) {
             displays.set(id, 'queued');
             throttled = true;
           } else {
-            inflightByOrigin.set(origin, inflight + 1);
+            inflightTotal += 1;
+            if (origin) inflightByOrigin.set(origin, originInflight + 1);
           }
         }
       }

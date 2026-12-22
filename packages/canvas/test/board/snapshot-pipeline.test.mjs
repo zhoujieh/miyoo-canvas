@@ -303,6 +303,7 @@ describe('snapshot-pipeline 质量关、跨域样式字体冲印与桥白名单�
     const rgba = makeRichRgba();
     assert.equal(assessSnapshotQuality({ rgba, unresolvedStyles: 1 }), 'partial');
     assert.equal(assessSnapshotQuality({ rgba, unresolvedFonts: 1 }), 'partial');
+    assert.equal(assessSnapshotQuality({ rgba, pendingImages: 1 }), 'partial');
     // 4 张外链图失败 1 张（25%，未超 25%）→ good；失败 2 张（50% > 25%）→ partial
     assert.equal(assessSnapshotQuality({ rgba, failedImages: 1, totalImages: 4 }), 'good');
     assert.equal(assessSnapshotQuality({ rgba, failedImages: 2, totalImages: 4 }), 'partial');
@@ -319,15 +320,22 @@ describe('snapshot-pipeline 质量关、跨域样式字体冲印与桥白名单�
     });
 
     const key = 'home\0v1';
-    // 先写入 partial：hasSnapshot=true（可作过桥图），但 hasFreshSnapshot=false（允许挂活页纠正）。
+    // 先写入 partial：hasSnapshot=true（可作过桥图），但 hasGoodSnapshot 与 hasFreshSnapshot 均为 false。
     assert.equal(ctrl.setSnapshot(key, 'blob:partial-1', { blob: new Blob(['p1']), quality: 'partial' }), true);
     assert.equal(ctrl.hasSnapshot('home'), true);
+    assert.equal(ctrl.hasGoodSnapshot('home'), false);
     assert.equal(ctrl.hasFreshSnapshot('home', clock), false);
 
-    // 活页纠正产出 good：覆盖 partial，hasFreshSnapshot 变为 true。
+    // 活页纠正产出 good：覆盖 partial，hasGoodSnapshot 与 hasFreshSnapshot 均变为 true。
     assert.equal(ctrl.setSnapshot(key, 'blob:good-1', { blob: new Blob(['g1']), quality: 'good' }), true);
     assert.equal(ctrl.peekSnapshot(key), 'blob:good-1');
+    assert.equal(ctrl.hasGoodSnapshot('home'), true);
     assert.equal(ctrl.hasFreshSnapshot('home', clock), true);
+
+    // 时间推进 10 小时（超过保鲜期）：hasFreshSnapshot 变为 false，但 hasGoodSnapshot 仍保持 true。
+    const tenHoursLater = clock + 10 * 3600_000;
+    assert.equal(ctrl.hasFreshSnapshot('home', tenHoursLater), false);
+    assert.equal(ctrl.hasGoodSnapshot('home'), true);
 
     // 同一 snapshotKey 下后续若因网络抖动产出 partial，绝不覆盖已有 good。
     assert.equal(ctrl.setSnapshot(key, 'blob:partial-2', { blob: new Blob(['p2']), quality: 'partial' }), false);
@@ -592,6 +600,76 @@ describe('snapshot-store 持久化质量字段与旧记录兼容（#210）', () 
     assert.equal(ctrl.hasSnapshot('b1'), true);
     assert.equal(ctrl.hasFreshSnapshot('b1', clock), false, '索引恢复后 partial 快照不算 fresh');
     assert.equal(ctrl.hasSnapshot('legacy'), true);
+    assert.equal(ctrl.hasGoodSnapshot('legacy'), true);
     assert.equal(ctrl.hasFreshSnapshot('legacy', clock), true, '旧记录无 quality 字段兼容视为 good');
+  });
+
+  test('[持久化] snapshot-controller：prewarmBoardSnapshots 受控并发解码入内存缓存且零网络请求（#210）', async () => {
+    const store = makeMemoryStore();
+    await store.set('p1\0v1', new Blob(['img1']), { capturedAt: 1000, quality: 'good' });
+    await store.set('p2\0v1', new Blob(['img2']), { capturedAt: 1100, quality: 'good' });
+    await store.set('p3\0v1', new Blob(['img3']), { capturedAt: 1200, quality: 'good' });
+    await store.set('p4\0v1', new Blob(['img4']), { capturedAt: 1300, quality: 'partial' });
+
+    let fetchCalls = 0;
+    let activeDecode = 0;
+    let maxActiveDecode = 0;
+    const decodeGates = [];
+    let urlSeq = 0;
+    const revoked = [];
+
+    let twoEnteredResolve;
+    const twoEntered = new Promise(resolve => { twoEnteredResolve = resolve; });
+
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: async () => { fetchCalls += 1; throw new Error('prewarm 严禁触发任何网络请求'); },
+      prewarmOptions: {
+        createObjectURL: () => `blob:prewarm-${++urlSeq}`,
+        revokeObjectURL: url => revoked.push(url),
+        decodeImage: async () => {
+          activeDecode += 1;
+          maxActiveDecode = Math.max(maxActiveDecode, activeDecode);
+          const gate = createDeferred();
+          decodeGates.push(gate);
+          if (decodeGates.length === 2) twoEnteredResolve();
+          await gate.promise;
+          activeDecode -= 1;
+        },
+      },
+    });
+    ctrl.configureSnapshotStore({ origin: 'http://127.0.0.1:47631', projectSlug: 'shop', isPublicReview: false });
+
+    // p1 已在内存缓存中：预热应直接跳过，不重复读取或解码。
+    ctrl.setSnapshot('p1\0v1', 'blob:already-cached', { quality: 'good', persist: false });
+
+    const run1 = ctrl.prewarmBoardSnapshots(['p1', 'p2', 'p3', 'p4', 'missing']);
+    // 连续悬停重复触发同一批画板：在途 key 去重，不启动重复解码。
+    const run2 = ctrl.prewarmBoardSnapshots(['p2', 'p3']);
+
+    // 等待前 2 个解码任务进入队列，验证并发上限 <= 2。
+    await twoEntered;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(activeDecode, 2);
+    assert.equal(maxActiveDecode, 2);
+
+    while (decodeGates.length > 0) {
+      const batch = decodeGates.splice(0, decodeGates.length);
+      for (const g of batch) g.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+
+    const [warmed1, warmed2] = await Promise.all([run1, run2]);
+    assert.equal(warmed1, 3, 'p2/p3/p4 共 3 块未命中内存的持久化快照完成预热');
+    assert.equal(warmed2, 0, '在途重复悬停不重复解码');
+    assert.equal(maxActiveDecode, 2, '预热解码并发严格不超过 2');
+    assert.equal(fetchCalls, 0, '预热全程零网络请求');
+    assert.equal(ctrl.peekSnapshot('p1\0v1'), 'blob:already-cached');
+    assert.equal(ctrl.peekSnapshot('p2\0v1'), 'blob:prewarm-1');
+    assert.equal(ctrl.peekSnapshot('p3\0v1'), 'blob:prewarm-2');
+    assert.equal(ctrl.peekSnapshot('p4\0v1'), 'blob:prewarm-3');
+    assert.equal(ctrl.getSnapshotQuality('p4\0v1'), 'partial');
+    assert.equal(revoked.length, 0);
   });
 });
