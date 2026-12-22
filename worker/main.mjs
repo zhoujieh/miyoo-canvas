@@ -226,7 +226,7 @@ async function hasValidCanvasProject(projectDir) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.12.2";
+var RUNTIME_VERSION = "0.12.3";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
