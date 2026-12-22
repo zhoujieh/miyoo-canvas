@@ -13,7 +13,7 @@
   "files": ["src", "dist", "guide.md"],
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test"
+    "test": "node --test --import ./test/helpers/guard-miyoo-home.mjs"
   },
   "dependencies": { "@miyoo/schema": "0.12.0" }
 }

@@ -92,16 +92,20 @@ async function eventReader(response) {
 
 test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE 广播', { timeout: 12000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-'));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-mcp-'));
   await cp(fixture, project, { recursive: true });
   const canvas = path.join(project, 'canvas/canvas.json');
   const layout = path.join(project, 'canvas/layout.json');
-  const app = await start({ project, port: 0 });
+  const app = await start({ project, port: 0, miyooHome });
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
-    await rm(project, { recursive: true, force: true });
+    await Promise.all([
+      rm(project, { recursive: true, force: true }),
+      rm(miyooHome, { recursive: true, force: true }),
+    ]);
   });
-  const c = launch(t, ['--project', project, '--server', app.origin]);
+  const c = launch(t, ['--project', project, '--server', app.origin], { ...cleanAnonEnv(), MIYOO_HOME: miyooHome });
   const initResult = (await c.rpc('initialize', { protocolVersion: '2025-03-26' })).result;
   assert.equal(initResult.protocolVersion, '2025-03-26');
   assert.deepEqual(initResult.capabilities, { tools: {}, prompts: {} });
@@ -180,13 +184,17 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
 
 test('[MCP] MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并创建缺省布局', { timeout: 6000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-offline-'));
-  t.after(() => rm(project, { recursive: true, force: true }));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-offline-'));
+  t.after(() => Promise.all([
+    rm(project, { recursive: true, force: true }),
+    rm(miyooHome, { recursive: true, force: true }),
+  ]));
   await cp(fixture, project, { recursive: true });
   const file = path.join(project, 'canvas/layout.json');
   await unlink(file);
-  const app = await start({ project, port: 0 });
+  const app = await start({ project, port: 0, miyooHome });
   await app.close();
-  const c = launch(t, [], { ...process.env, MIYOO_PROJECT: project, MIYOO_SERVER: app.origin });
+  const c = launch(t, [], { ...process.env, MIYOO_HOME: miyooHome, MIYOO_PROJECT: project, MIYOO_SERVER: app.origin });
   const result = await c.tool('miyoo_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });
   assert.equal(result.board.id, 'offline-board');
   assert.deepEqual((await readJson(file)).nodes['offline-board'], { x: 15, y: 0 });
@@ -195,9 +203,13 @@ test('[MCP] MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画�
 
 test('[MCP] miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数校验', { timeout: 6000 }, async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-guide-'));
-  t.after(() => rm(project, { recursive: true, force: true }));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-guide-'));
+  t.after(() => Promise.all([
+    rm(project, { recursive: true, force: true }),
+    rm(miyooHome, { recursive: true, force: true }),
+  ]));
   await cp(fixture, project, { recursive: true });
-  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49998']);
+  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49998'], { ...cleanAnonEnv(), MIYOO_HOME: miyooHome });
 
   const listReply = (await c.rpc('prompts/list')).result;
   assert.deepEqual(listReply.prompts.map(item => item.name), ['init', 'add']);
@@ -821,10 +833,14 @@ test('[MCP] MCP 设备预设、图标键名与 guide.md/schema 保持同步', as
   assert.deepEqual([...iconNames].sort(), [...new Set(jsxKeys)].sort(), 'icon-names.mjs 必须与 icons.jsx 保持 1:1 同步');
 
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-sync-'));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-sync-'));
   await cp(fixture, project, { recursive: true });
-  t.after(() => rm(project, { recursive: true, force: true }));
+  t.after(() => Promise.all([
+    rm(project, { recursive: true, force: true }),
+    rm(miyooHome, { recursive: true, force: true }),
+  ]));
 
-  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49994)]);
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49994)], { ...cleanAnonEnv(), MIYOO_HOME: miyooHome });
   const listed = await c.rpc('tools/list', {});
   const upsertTool = listed.result.tools.find(item => item.name === 'miyoo_upsert_board');
   assert.ok(upsertTool);
@@ -840,10 +856,14 @@ test('[MCP] MCP 设备预设、图标键名与 guide.md/schema 保持同步', as
 
 test('[鉴权] miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏布局尺寸互换', async t => {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-ctx-'));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-ctx-'));
   await cp(fixture, project, { recursive: true });
-  t.after(() => rm(project, { recursive: true, force: true }));
+  t.after(() => Promise.all([
+    rm(project, { recursive: true, force: true }),
+    rm(miyooHome, { recursive: true, force: true }),
+  ]));
 
-  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49995)]);
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49995)], { ...cleanAnonEnv(), MIYOO_HOME: miyooHome });
   const res1 = await c.tool('miyoo_upsert_board', {
     boardId: 'app-home',
     title: 'App 首页',
@@ -917,10 +937,14 @@ test('[MCP] Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 
   }
 
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-duo-layout-'));
+  const miyooHome = await mkdtemp(path.join(tmpdir(), 'miyoo-home-duo-'));
   await cp(fixture, project, { recursive: true });
-  t.after(() => rm(project, { recursive: true, force: true }));
+  t.after(() => Promise.all([
+    rm(project, { recursive: true, force: true }),
+    rm(miyooHome, { recursive: true, force: true }),
+  ]));
 
-  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49996)]);
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49996)], { ...cleanAnonEnv(), MIYOO_HOME: miyooHome });
   const parent = 'duo-group';
   const created = [];
   for (let i = 0; i < cases.length; i++) {
