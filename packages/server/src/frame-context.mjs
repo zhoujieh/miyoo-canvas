@@ -1,7 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 // 每个代理 HTML 只登记一次握手，不保留文档或业务数据。宿主确认和浏览器预加载桥脚本可能以任意顺序到达。
-export function createFrameContexts({ timeout = 3500, lifetime = 10000, limit = 512 } = {}) {
+export const DEFAULT_FRAME_CONTEXT_TIMEOUT = 9000;
+export const DEFAULT_FRAME_CONTEXT_LIFETIME = 20000;
+
+export function createFrameContexts({
+  timeout = DEFAULT_FRAME_CONTEXT_TIMEOUT,
+  lifetime = DEFAULT_FRAME_CONTEXT_LIFETIME,
+  limit = 512,
+} = {}) {
   const pending = new Map();
   const releases = new Map();
   let timeoutDegradations = 0;
