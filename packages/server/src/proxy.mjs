@@ -29,10 +29,10 @@ import {
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
-import { serveStaticUpstream } from './static-upstream.mjs';
+import { isStaticCacheablePath, mergeVaryHeader, serveStaticUpstream } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
 
-export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
+export { isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 
@@ -63,30 +63,6 @@ const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
-const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico|wasm|map)$/i;
-const HMR_PATH_RE = /(?:^|\/)(?:__webpack_hmr|__vite_ping|@vite\/client|@react-refresh)(?:$|\/)|\.hot-update\.[^/]+$/i;
-
-export function isStaticCacheablePath(pathname, { rewriteCss = false } = {}) {
-  if (typeof pathname !== 'string' || !pathname) return false;
-  if (HMR_PATH_RE.test(pathname)) return false;
-  if (!STATIC_ASSET_EXT_RE.test(pathname)) return false;
-  if (rewriteCss && /\.css$/i.test(pathname)) return false;
-  return true;
-}
-
-export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie']) {
-  const raw = Array.isArray(existing) ? existing.join(',') : String(existing ?? '');
-  const tokens = raw.split(',').map(item => item.trim()).filter(Boolean);
-  if (tokens.includes('*')) return '*';
-  const seen = new Set(tokens.map(item => item.toLowerCase()));
-  for (const name of required) {
-    if (!seen.has(name.toLowerCase())) {
-      tokens.push(name);
-      seen.add(name.toLowerCase());
-    }
-  }
-  return tokens.join(', ');
-}
 
 function loopbackOrigin(value) {
   const url = URL.parse(value);
@@ -689,20 +665,14 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     }
     if (target.static) {
       void serveStaticUpstream(request, response, service, runtime, boardContext, {
-        injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation,
-        isStaticCacheablePath, mergeVaryHeader, allowStaticCache: !matchedRule,
+        injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation, allowStaticCache: !matchedRule,
       }).catch(fail);
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';
-    const allowStaticCacheRequest = isGetOrHead && !matchedRule && !isDocumentOrStyleDest &&
-      isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
+    const allowStaticCacheRequest = isGetOrHead && !matchedRule && !isDocumentOrStyleDest && isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
     const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
-    const upstream = upstreamRequest(
-      request, target, service, upstreamPath, false,
-      { disableConditional: !allowStaticCacheRequest, allowCompression: allowStaticCacheRequest },
-      boardContext.identitySession, cookieHooks,
-    );
+    const upstream = upstreamRequest(request, target, service, upstreamPath, false, { disableConditional: !allowStaticCacheRequest, allowCompression: allowStaticCacheRequest }, boardContext.identitySession, cookieHooks);
     upstream.on('error', fail);
     upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
     response.on('close', () => upstream.destroy());

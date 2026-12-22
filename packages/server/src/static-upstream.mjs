@@ -35,6 +35,30 @@ const NON_FALLBACK_EXTS = new Set([
   '.woff', '.woff2', '.ttf', '.otf', '.mp4', '.webm', '.pdf',
 ]);
 
+const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico|wasm|map)$/i;
+const HMR_PATH_RE = /(?:^|\/)(?:__webpack_hmr|__vite_ping|@vite\/client|@react-refresh)(?:$|\/)|\.hot-update\.[^/]+$/i;
+
+export function isStaticCacheablePath(pathname, { rewriteCss = false } = {}) {
+  if (typeof pathname !== 'string' || !pathname) return false;
+  if (HMR_PATH_RE.test(pathname)) return false;
+  if (!STATIC_ASSET_EXT_RE.test(pathname)) return false;
+  return !(rewriteCss && /\.css$/i.test(pathname));
+}
+
+export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie']) {
+  const raw = Array.isArray(existing) ? existing.join(',') : String(existing ?? '');
+  const tokens = raw.split(',').map(item => item.trim()).filter(Boolean);
+  if (tokens.includes('*')) return '*';
+  const seen = new Set(tokens.map(item => item.toLowerCase()));
+  for (const name of required) {
+    if (!seen.has(name.toLowerCase())) {
+      tokens.push(name);
+      seen.add(name.toLowerCase());
+    }
+  }
+  return tokens.join(', ');
+}
+
 function decodeStaticSegments(pathname) {
   let decoded;
   try {
@@ -147,7 +171,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const canStaticCache = helpers?.allowStaticCache !== false &&
-    Boolean(helpers?.isStaticCacheablePath?.(target.filePath, { rewriteCss: rewriteEnabled })) &&
+    isStaticCacheablePath(target.filePath, { rewriteCss: rewriteEnabled }) &&
     ext !== '.html' && ext !== '.htm' &&
     !(ext === '.css' && rewriteEnabled);
   if (canStaticCache && target.stat) {
@@ -155,7 +179,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     headers['cache-control'] = 'no-cache';
     headers.etag = etag;
     headers['last-modified'] = target.stat.mtime.toUTCString();
-    headers.vary = helpers?.mergeVaryHeader ? helpers.mergeVaryHeader(headers.vary) : 'Accept-Encoding, Cookie';
+    headers.vary = mergeVaryHeader(headers.vary);
     const inm = String(request.headers['if-none-match'] ?? '').trim();
     const normalizedEtag = etag.replace(/^W\//, '');
     if (inm && (inm === '*' || inm.split(',').some(tag => tag.trim().replace(/^W\//, '') === normalizedEtag))) {
