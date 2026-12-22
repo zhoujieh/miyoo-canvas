@@ -3,6 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
+import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
@@ -163,10 +164,6 @@ function reconcileInFlightDoc(doc, { serverInstanceId = null, now = new Date().t
     changed: true,
     doc: { ...doc, items: nextItems, batches: nextBatches },
   };
-}
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export class ChangesError extends Error {

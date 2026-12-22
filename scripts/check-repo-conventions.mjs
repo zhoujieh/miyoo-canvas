@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { IGNORED_SYSTEM_FILES, sha256File, walkFiles as walkFilesBase } from './fs-utils.mjs';
 import { isValidSemver, WORKSPACE_DIRS } from './release-bump.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -12,27 +12,11 @@ const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
 const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/', 'packages/*/dist/'];
-const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
 function walkFiles(dir, prefix = '', skipDirs = new Set(['dist', 'node_modules', '.git'])) {
-  if (!existsSync(dir)) return [];
-  const results = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.has(entry.name) || ignoredSystemFiles.has(entry.name)) continue;
-    const rel = prefix ? prefix + '/' + entry.name : entry.name;
-    if (entry.isDirectory()) {
-      results.push(...walkFiles(path.join(dir, entry.name), rel, skipDirs));
-    } else if (entry.isFile()) {
-      results.push(rel);
-    }
-  }
-  return results;
-}
-
-function sha256File(file) {
-  return createHash('sha256').update(readFileSync(file)).digest('hex');
+  return walkFilesBase(dir, { prefix, skipNames: IGNORED_SYSTEM_FILES, skipDirs });
 }
 
 function readJson(file) {
@@ -231,7 +215,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       if (!pkg.isDirectory()) continue;
       const pkgDir = path.join(rootDir, 'packages', pkg.name);
       for (const entry of readdirSync(pkgDir, { withFileTypes: true })) {
-        if (ignoredSystemFiles.has(entry.name)) continue;
+        if (IGNORED_SYSTEM_FILES.has(entry.name)) continue;
         if (entry.isFile() && /\.(?:mjs|js|jsx|css|json|html)$/.test(entry.name) && !kebabFilePattern.test(entry.name)) {
           errors.push('代码文件或目录名非小写 kebab-case：packages/' + pkg.name + '/' + entry.name);
         }

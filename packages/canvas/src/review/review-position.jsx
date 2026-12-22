@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
+import { clamp } from '../canvas/shared-utils.mjs';
 
-const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
 export const contentSize = ({ device }) => ({
   w: device.w,
   h: device.h,

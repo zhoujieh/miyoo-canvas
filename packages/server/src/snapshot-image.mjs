@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { safeEqualText } from './runtime-utils.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
@@ -53,11 +54,7 @@ class SnapshotImageError extends Error {
 
 const DEFAULT_PAGE_TOKEN_LIMIT = 512;
 
-function defaultCompareToken(provided, candidate) {
-  const a = Buffer.from(provided);
-  const b = Buffer.from(candidate);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const defaultCompareToken = safeEqualText;
 
 /**
  * Determine whether an incoming project root request should be issued a fresh page token.

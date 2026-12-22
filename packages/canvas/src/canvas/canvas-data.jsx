@@ -4,6 +4,7 @@ import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-gu
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
 import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
+import { sameJson } from './shared-utils.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
@@ -280,7 +281,7 @@ export function useCanvasData() {
     try {
       const payload = JSON.parse(event.data);
       const next = Array.isArray(payload?.oversizedServices) ? payload.oversizedServices : noOversized;
-      setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+      setOversizedServices(old => sameJson(old, next) ? old : next);
     } catch { /* 忽略格式异常的状态事件。 */ }
   }, []);
 
@@ -320,7 +321,7 @@ export function useCanvasData() {
         }
         if (Array.isArray(data.runtime?.oversizedServices)) {
           const next = data.runtime.oversizedServices;
-          setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+          setOversizedServices(old => sameJson(old, next) ? old : next);
         }
         failed.current = false;
         setState(old => old.data === current.current && !old.error ? old : { data: current.current });

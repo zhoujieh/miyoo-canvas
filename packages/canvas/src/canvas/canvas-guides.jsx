@@ -4,8 +4,9 @@ import { MotionList } from '../ui/motion';
 import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+import { getSafeStorage } from './shared-utils.mjs';
 
-const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
+const getStorage = () => getSafeStorage('local');
 
 export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment, spacing }) {
   const [state, setState] = useState(() => readGuides(getStorage(), scope, scene));

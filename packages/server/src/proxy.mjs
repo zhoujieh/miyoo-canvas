@@ -5,9 +5,9 @@ import { lookup } from 'node:dns';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { isStackActive } from '../../canvas/src/board/app-stack.mjs';
 import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
+import { decompressResponseBody, lookupLoopback } from './loopback-http.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
@@ -479,17 +479,6 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   return { prefix, finish: bound => bridgeTag(bound) + rest };
 }
 
-// 即使本机解析配置变化，也只把 localhost 连接到允许的回环地址。
-function lookupLoopback(hostname, options, callback) {
-  lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
-    const local = addresses.filter(({ address }) => address === '127.0.0.1' || address === '::1');
-    if (!local.length) return callback(new Error('上游主机未解析到回环地址'));
-    if (options.all) callback(null, local);
-    else callback(null, local[0].address, local[0].family);
-  });
-}
-
 function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
@@ -578,12 +567,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
 }
 
 function decompressBody(buffer, encoding) {
-  if (!encoding || encoding === 'identity') return buffer;
-  const options = { maxOutputLength: maxRewriteBytes };
-  if (encoding === 'gzip' || encoding === 'x-gzip') return gunzipSync(buffer, options);
-  if (encoding === 'br') return brotliDecompressSync(buffer, options);
-  if (encoding === 'deflate') return inflateSync(buffer, options);
-  return null;
+  return decompressResponseBody(buffer, encoding, { maxOutputLength: maxRewriteBytes, onUnknown: 'null' });
 }
 
 async function serveScript(request, response, pathname, service, boardContext) {

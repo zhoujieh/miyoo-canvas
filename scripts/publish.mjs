@@ -40,19 +40,13 @@ export const FORBIDDEN_BASENAMES = new Set([
   'credentials.json',
 ]);
 
-const IGNORED_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
+import { IGNORED_SYSTEM_FILES as IGNORED_NAMES, normalizeOptionalDir } from './fs-utils.mjs';
 
 function isForbiddenName(fileName) {
   return FORBIDDEN_BASENAMES.has(fileName)
     || IGNORED_NAMES.has(fileName)
     || fileName.endsWith('.lock')
     || fileName.endsWith('.tmp');
-}
-
-function normalizeOptionalDir(dir) {
-  if (typeof dir !== 'string') return undefined;
-  const trimmed = dir.trim();
-  return trimmed ? trimmed : undefined;
 }
 
 function normalizeAnnotationsDoc(doc) {

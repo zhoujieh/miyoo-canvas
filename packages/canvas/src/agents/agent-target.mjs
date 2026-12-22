@@ -1,10 +1,12 @@
-const BRAND_RULES = [
-  { brand: 'claude', label: 'Claude', pattern: /claude|anthropic/i },
-  { brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b/i },
-  { brand: 'codex', label: 'Codex', pattern: /codex|openai/i },
-  { brand: 'cursor', label: 'Cursor', pattern: /cursor/i },
-  { brand: 'copilot', label: 'Copilot', pattern: /copilot/i },
-];
+export const AGENT_BRAND_RULES = Object.freeze([
+  Object.freeze({ brand: 'claude', label: 'Claude', pattern: /claude|anthropic/i }),
+  Object.freeze({ brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b/i }),
+  Object.freeze({ brand: 'codex', label: 'Codex', pattern: /codex|openai/i }),
+  Object.freeze({ brand: 'cursor', label: 'Cursor', pattern: /cursor/i }),
+  Object.freeze({ brand: 'copilot', label: 'Copilot', pattern: /copilot/i }),
+]);
+
+const BRAND_RULES = AGENT_BRAND_RULES;
 
 function sanitizeAgentLabel(raw) {
   if (typeof raw !== 'string') return '';

@@ -10,6 +10,7 @@ import {
   sectionContentBounds,
   sectionParentOrigin,
 } from '@miyoo/schema/layout';
+import { sameJson as same } from './shared-utils.mjs';
 import {
   clearSessionOriginParents,
   deleteSessionOriginParent,
@@ -36,7 +37,6 @@ import {
 
 export { clearSessionOriginParents, executeDeleteCategory, executeDeleteGroup, executeMoveSceneToCategory, executeRenameCategory, executeReorderGroups, mergeSectionAutoExpand, ORIGIN_PARENTS_FIELD };
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const SECTION_HISTORY_KINDS = new Set([
   'addGroup',

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { promisify } from 'node:util';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
@@ -40,10 +41,6 @@ export function sanitizeOrcaCliErrorMessage(raw, maxLen = 160) {
       return `${prefix}[path]`;
     });
   return sanitizeDisplayName(redacted, maxLen) || '';
-}
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function normalizeOrcaSessionId(rawId) {

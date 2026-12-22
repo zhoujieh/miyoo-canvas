@@ -5,6 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
 import { localRequest, readRecentProjects, samePath } from '../../../server/src/control.mjs';
 import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
+import { createSerialQueue, expectedOrcaAgentId, isPlainObject } from '../../../server/src/runtime-utils.mjs';
+export { createSerialQueue };
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -35,7 +37,7 @@ export const tool = (toolName, description, properties = {}, required = []) => (
   inputSchema: { type: 'object', additionalProperties: false, properties, required },
 });
 
-export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+export const object = isPlainObject;
 
 const SENSITIVE_KEY_TOKENS = new Set([
   'password', 'passwd', 'pwd', 'passphrase',
@@ -335,7 +337,7 @@ export function resolveRegisteredAgentId(trustedCaller) {
   if (!trustedCaller) return null;
   if (trustedCaller.agentId) return trustedCaller.agentId;
   if (trustedCaller.sessionId) {
-    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
+    return expectedOrcaAgentId(trustedCaller.sessionId);
   }
   return null;
 }

@@ -1,8 +1,7 @@
 import { createSceneModel, nodeRectOf } from '@miyoo/schema/layout';
 import { commitLayoutOrRollback } from './dual-write.mjs';
 import { clearSessionOriginParents, freezeUnplacedScopeNodes } from './section-scope-freeze.mjs';
-
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+import { sameJson as same } from './shared-utils.mjs';
 
 function runAtomicDualWrite(patchDocument, hasLayoutPatch, fn) {
   if (hasLayoutPatch && typeof patchDocument?.withDeferredRefresh === 'function') {

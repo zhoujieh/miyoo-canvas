@@ -1,11 +1,8 @@
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { filterLaunchableAgents } from './agent-launch-model.mjs';
 
 export function readPageAuthHeaders(extra = {}) {
-  const token = typeof document === 'undefined'
-    ? ''
-    : (document.querySelector('meta[name="miyoo-page-token"]')?.getAttribute('content') ?? '');
-  return token ? { ...extra, 'X-Miyoo-Page-Token': token } : extra;
+  return withPageTokenHeaders(extra);
 }
 
 /**

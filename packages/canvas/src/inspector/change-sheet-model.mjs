@@ -1,3 +1,5 @@
+import { AGENT_BRAND_RULES } from '../agents/agent-target.mjs';
+
 export const CHANGE_STATUS = Object.freeze({
   PENDING: 'pending',
   NOTIFIED: 'notified',
@@ -23,23 +25,15 @@ export const UNIFIED_STATE_LABELS = Object.freeze({
   [UNIFIED_CHANGE_STATE.VERIFIED]: '已验证',
 });
 
-const AGENT_BRAND_PATTERNS = [
-  { brand: 'claude', pattern: /claude|anthropic/i },
-  { brand: 'antigravity', pattern: /antigravity|\bagy\b/i },
-  { brand: 'codex', pattern: /codex|openai/i },
-  { brand: 'cursor', pattern: /cursor/i },
-  { brand: 'copilot', pattern: /copilot/i },
-];
-
 function inferUnifiedAgentBrand(agent) {
   if (typeof agent?.brand === 'string' && agent.brand.trim()) {
     const rawBrand = agent.brand.trim().toLowerCase();
-    if (AGENT_BRAND_PATTERNS.some(entry => entry.brand === rawBrand)) return rawBrand;
+    if (AGENT_BRAND_RULES.some(entry => entry.brand === rawBrand)) return rawBrand;
   }
   const candidates = [agent?.clientInfo?.name, agent?.agentType, agent?.name, agent?.label, agent?.agentLabel, agent?.agentId]
     .filter(value => typeof value === 'string' && value.trim());
   for (const text of candidates) {
-    const matched = AGENT_BRAND_PATTERNS.find(entry => entry.pattern.test(text));
+    const matched = AGENT_BRAND_RULES.find(entry => entry.pattern.test(text));
     if (matched) return matched.brand;
   }
   return null;

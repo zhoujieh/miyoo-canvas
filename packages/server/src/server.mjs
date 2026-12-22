@@ -1,5 +1,6 @@
 import http from 'node:http';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isMainEntry, safeEqualText } from './runtime-utils.mjs';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -275,12 +276,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   };
 }
 
-function validControlToken(provided, expected) {
-  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const validControlToken = safeEqualText;
 
 async function readJsonBody(request, maxBytes = 64 * 1024) {
   const chunks = [];
@@ -1165,16 +1161,7 @@ async function main() {
   console.log('画板服务 ' + app.origin);
 }
 
-function isMainEntry() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMainEntry()) {
+if (isMainEntry(import.meta.url)) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

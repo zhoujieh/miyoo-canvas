@@ -1,10 +1,7 @@
-import http from 'node:http';
-import https from 'node:https';
-import { lookup } from 'node:dns';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { boardNeedsIsolatedSubdomain, patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { LOOPBACK_HOSTS, requestLoopbackEndpoint } from './loopback-http.mjs';
 import { profileDirFor, resolveSafeLocalProfileDir, within } from './project-location.mjs';
 import {
   isValidIdentityId,
@@ -20,7 +17,6 @@ import {
 } from './mock-engine.mjs';
 import { sanitizeRecordedResponse } from './mock-sanitizer.mjs';
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
 const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const UNSAFE_HEADER_CHARS = /[\r\n\0]/;
@@ -46,26 +42,6 @@ function checkSameOrigin(request, origin, verifyPageToken, mutating = false) {
     }
   }
   return null;
-}
-
-function lookupLoopback(hostname, options, callback) {
-  lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
-    const local = addresses.filter(({ address }) => address === '127.0.0.1' || address === '::1');
-    if (!local.length) return callback(new Error('上游主机未解析到回环地址'));
-    if (options.all) callback(null, local);
-    else callback(null, local[0].address, local[0].family);
-  });
-}
-
-function decompressResponse(buffer, encoding) {
-  const enc = String(encoding ?? '').trim().toLowerCase();
-  if (!enc || enc === 'identity') return buffer;
-  const options = { maxOutputLength: MAX_RECORD_BYTES };
-  if (enc === 'gzip' || enc === 'x-gzip') return gunzipSync(buffer, options);
-  if (enc === 'br') return brotliDecompressSync(buffer, options);
-  if (enc === 'deflate') return inflateSync(buffer, options);
-  return buffer;
 }
 
 async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = '/', identitySession = null, requestBody = null, requestHeaders = {} }) {
@@ -118,39 +94,18 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
     headers['content-length'] = String(payload.length);
   }
 
-  return new Promise((resolve, reject) => {
-    const transport = target.protocol === 'https:' ? https : http;
-    const req = transport.request(target, {
-      path: reqPath,
-      method: method.toUpperCase(),
-      headers,
-      lookup: lookupLoopback,
-      timeout: 10_000,
-    }, res => {
-      const chunks = [];
-      let total = 0;
-      res.on('data', chunk => {
-        total += chunk.length;
-        if (total > MAX_RECORD_BYTES) {
-          req.destroy(Object.assign(new Error('接口响应体积超过 2MB 录制上限'), { status: 413 }));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.once('end', () => {
-        try {
-          const raw = Buffer.concat(chunks);
-          const decoded = decompressResponse(raw, res.headers['content-encoding']);
-          resolve({ status: res.statusCode ?? 200, headers: res.headers, bodyBuffer: decoded });
-        } catch (err) {
-          reject(err);
-        }
-      });
-    });
-    req.on('timeout', () => req.destroy(Object.assign(new Error('录制请求上游超时'), { status: 504 })));
-    req.on('error', reject);
-    if (payload) req.write(payload);
-    req.end();
+  return requestLoopbackEndpoint({
+    origin: serviceOrigin,
+    method,
+    reqPath,
+    headers,
+    body: payload,
+    maxBytes: MAX_RECORD_BYTES,
+    timeoutMs: 10_000,
+    hostErrorMessage: '仅允许录制已登记的回环服务接口',
+    sizeErrorMessage: '接口响应体积超过 2MB 录制上限',
+    timeoutErrorMessage: '录制请求上游超时',
+    statusOnError: true,
   });
 }
 

@@ -2,6 +2,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { isPlainObject } from './runtime-utils.mjs';
 import { isValidLoggedInCookieName, isValidServiceLoginPath } from '@miyoo/schema/service-login';
 import { isValidIdentityId } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
@@ -33,10 +34,6 @@ const BLOCKED_REMOTE_HOSTS = new Set([
   'metadata.google.internal',
 ]);
 const BLOCKED_REMOTE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validServiceId(id) {
   return typeof id === 'string' &&

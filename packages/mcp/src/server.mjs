@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { localRequest } from '../../server/src/control.mjs';
 import { sanitizeDisplayName } from '../../server/src/presence.mjs';
 import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+import { createSerialQueue, isMainEntry } from '../../server/src/runtime-utils.mjs';
 import {
   checkArguments,
   MAX_STDIN_LINE_BYTES,
@@ -738,16 +739,7 @@ export function serve({
   };
 }
 
-function isMainEntry() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMainEntry()) {
+if (isMainEntry(import.meta.url)) {
   (async () => {
     const { values } = parseArgs({
       options: {
