@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLiveScheduler, MAX_UNBOUND_PER_ORIGIN } from '../../src/board/live-scheduler.mjs';
+import { createLiveScheduler, DEFAULT_KEEP_LIMIT, DEFAULT_KEEP_MS, MAX_UNBOUND_PER_ORIGIN } from '../../src/board/live-scheduler.mjs';
 import { createSnapshotCache } from '../../src/board/snapshot-cache.mjs';
 
 const full = { left: 0, top: 0, right: 300, bottom: 300 };
@@ -34,22 +34,25 @@ test('[业务] 快速平移不启动途经页，反向只预读新方向一个�
   assert.deepEqual(entries(fixture()(70, 1800), 'warm'), []);
 });
 
-test('[业务] 最多六块短期保活，按交互顺序淘汰，过期回收，来源改变不重建离屏页', () => {
-  const go = fixture();
+test('[业务] 最多 14 块 10 分钟保活，按 LRU 淘汰，过期回收，来源改变不重建离屏页（#198）', () => {
+  assert.equal(DEFAULT_KEEP_MS, 600_000);
+  assert.equal(DEFAULT_KEEP_LIMIT, 14);
+  const go = fixture(20);
   let end;
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 17; i++) {
     go(i, i * 300);
     end = go(i, i * 300 + 200);
   }
-  assert.deepEqual(entries(end, 'warm'), ['b7', 'b6', 'b5', 'b4', 'b3', 'b2']);
+  const expectedWarm = Array.from({ length: 14 }, (_, idx) => 'b' + (15 - idx));
+  assert.deepEqual(entries(end, 'warm'), expectedWarm);
   const changed = new Map(sources);
-  changed.set('b7', { url: '/changed' });
-  changed.set('b6', { offline: true });
-  assert.deepEqual(entries(go(8, 3000, { sources: changed }), 'warm'), ['b5', 'b4', 'b3', 'b2']);
-  assert.deepEqual(entries(go(8, 34000), 'warm'), []);
+  changed.set('b15', { url: '/changed' });
+  changed.set('b14', { offline: true });
+  assert.deepEqual(entries(go(16, 6000, { sources: changed }), 'warm'), expectedWarm.slice(2));
+  assert.deepEqual(entries(go(16, 610_000), 'warm'), []);
 });
 
-test('[业务] 实时和离屏共用数量与面积，选中优先，其次保护草稿，低配置自适应', () => {
+test('[业务] 实时和离屏共用数量配额、后台不扣面积，选中优先并保护草稿（#198）', () => {
   const go = fixture(2);
   const drafts = new Map([['b0', {}]]);
   go(0, 0);
@@ -60,45 +63,48 @@ test('[业务] 实时和离屏共用数量与面积，选中优先，其次保�
   assert.deepEqual(entries(end, 'live'), ['b2']);
   assert.deepEqual(entries(end, 'warm'), ['b0']);
   assert.deepEqual(entries(end, 'prefetch'), []);
-  assert.deepEqual(entries(go(2, 700, { budget: { maxFrames: 3, areaRatio: 0.2 } }), 'warm'), []);
+  // 后台停泊画板 b0 绝不因 areaRatio 被误杀。
+  assert.deepEqual(entries(go(2, 700, { budget: { maxFrames: 3, areaRatio: 0.2 } }), 'warm'), ['b0']);
   assert.deepEqual(entries(go(2, 800, { budget: { maxFrames: 0 } }), 'live'), []);
 });
 
-test('[业务] 缩放临界区间滞回防抖，进入概览后锁定 snapshot 不闪切 deferred', () => {
-  const go = fixture(1);
+test('[业务] 缩放临界区间滞回防抖，进入概览后已 settled 活页持续 warm 保活不杀，新板禁挂（#198）', () => {
+  const go = fixture(2);
   const zoom = value => ({ view: { x: 0, y: 0, zoom: value }, selection: null });
-  go(0, 0);
+  const settled = new Set(['b0']);
+  go(0, 0, { settled });
   // 0.24 与 0.26 落在滞回区 [0.22, 0.28) 内，保持 live 不横跳。
   for (let i = 1; i <= 6; i++) {
-    const result = go(0, i * 100, zoom(i % 2 ? 0.24 : 0.26));
+    const result = go(0, i * 100, { ...zoom(i % 2 ? 0.24 : 0.26), settled });
     assert.equal(result.displays.get('b0'), 'live');
   }
-  // 低于 0.22 才进入概览；期间即使反弹到 0.25/0.27 也不切回 live，移动中非保活板直接锁定 snapshot 而非 deferred。
-  const enterOverview = go(0, 700, zoom(0.21));
+  // 低于 0.22 进入概览；即使超过旧 1.2s（如 5s 后），已 settled 的 b0 仍保持 warm 静默保活不卸载。
+  const enterOverview = go(0, 700, { ...zoom(0.21), settled });
   assert.equal(enterOverview.displays.get('b0'), 'warm');
-  assert.equal(go(0, 800, zoom(0.25)).displays.get('b0'), 'warm');
-  assert.equal(go(0, 900, zoom(0.27)).displays.get('b0'), 'warm');
-  const settled = go(0, 2200, zoom(0.27));
-  assert.ok([...settled.displays.values()].every(value => value === 'snapshot'));
-  // 概览态下继续平移缩放，新进视野画板直接用 snapshot，不走 deferred。
-  const panned = go(1, 2250, { view: { x: 0, y: 0, zoom: 0.2 }, selection: null });
+  assert.equal(go(0, 800, { ...zoom(0.25), settled }).displays.get('b0'), 'warm');
+  assert.equal(go(0, 900, { ...zoom(0.27), settled }).displays.get('b0'), 'warm');
+  const stillWarmAfterLongOverview = go(0, 5000, { ...zoom(0.27), settled });
+  assert.equal(stillWarmAfterLongOverview.displays.get('b0'), 'warm', '缩览超过 1.2s 不卸载已 settled 活页');
+  // 概览态下新进视野未加载画板直接用 snapshot，绝不新挂 live，也不走 deferred。
+  const panned = go(1, 5050, { view: { x: 0, y: 0, zoom: 0.2 }, selection: null, settled });
+  assert.equal(panned.displays.get('b0'), 'warm');
   assert.equal(panned.displays.get('b1'), 'snapshot');
-  // 回到 >= 0.28 才恢复 live，并优先居中画板。
-  go(0, 2600, zoom(0.28));
-  assert.deepEqual(entries(go(0, 2800, zoom(0.28)), 'live'), ['b1']);
+  // 放大回 >= 0.28 立刻恢复 live（0 次重载）。
+  const zoomedBack = go(0, 5600, { ...zoom(0.28), settled });
+  assert.equal(zoomedBack.displays.get('b0'), 'live');
 });
 
-test('[业务] 静止编辑超过保活时长后从离屏开始计时，回到视野续期', () => {
+test('[业务] 静止编辑超过保活时长后从离屏开始计时 10 分钟，回到视野续期（#198）', () => {
   const go = fixture();
   go(0, 0);
-  go(1, 60000);
-  const first = go(1, 60200);
+  go(1, 60_000);
+  const first = go(1, 60_200);
   assert.deepEqual(entries(first, 'warm'), ['b0']);
-  assert.equal(first.wake, 90000);
-  go(0, 89990);
-  go(1, 91000);
-  assert.deepEqual(entries(go(1, 91200), 'warm'), ['b0']);
-  assert.deepEqual(entries(go(1, 121000), 'warm'), []);
+  assert.equal(first.wake, 660_000);
+  go(0, 659_990);
+  go(1, 661_000);
+  assert.deepEqual(entries(go(1, 661_200), 'warm'), ['b0']);
+  assert.deepEqual(entries(go(1, 1_261_000), 'warm'), []);
 });
 
 test('[业务] live-scheduler：同源未绑定限流 ≤ 3 且超限标记 queued，前序 settled 后自动推进（#182/#198）', () => {
@@ -365,4 +371,94 @@ test('[业务] live-scheduler：后台停泊画板配置/主题变更、快照�
   }, 1000);
   assert.deepEqual(entries(afterInvalidate, 'live'), ['b0']);
   assert.deepEqual(entries(afterInvalidate, 'warm'), []);
+});
+
+test('[业务] live-scheduler：低缩放有快照概览保活已 settled 活页、立即卸载未 settled 半成品（#198）', () => {
+  const schedule = createLiveScheduler();
+  const wide = { left: 0, top: 0, right: 1200, bottom: 600 };
+  const snapBoards = [sceneBoard('settled-board', 20), sceneBoard('half-board', 200)];
+  const snapSources = new Map(snapBoards.map(b => [
+    b.id,
+    { url: `http://app.demo.localhost:47631/${b.id}`, bridgeOrigin: 'http://app.demo.localhost:47631' },
+  ]));
+  const hasSnapshot = new Set(['settled-board', 'half-board']);
+  const settled = new Set(['settled-board']);
+
+  // 先在 0.5 缩放下挂载两块画板，其中只有 settled-board 完成就绪，half-board 仍在加载。
+  const init = schedule({
+    boards: snapBoards, sources: snapSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.5 }, selection: null, budget: { maxFrames: 10 }, settled, hasSnapshot,
+  }, 0);
+  assert.deepEqual(entries(init, 'live').sort(), ['half-board', 'settled-board']);
+
+  // 缩小至 0.35 并持续 5 秒（远超原 1.2s）：settled-board 保持 warm，half-board 立刻卸载退回 snapshot。
+  schedule({
+    boards: snapBoards, sources: snapSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.35 }, selection: null, budget: { maxFrames: 10 }, settled, hasSnapshot,
+  }, 200);
+  const later = schedule({
+    boards: snapBoards, sources: snapSources, full: wide, local: wide,
+    view: { x: 0, y: 0, zoom: 0.35 }, selection: null, budget: { maxFrames: 10 }, settled, hasSnapshot,
+  }, 5200);
+  assert.equal(later.displays.get('settled-board'), 'warm', '已 settled 活页在有快照缩览态继续 warm 保活');
+  assert.equal(later.displays.get('half-board'), 'snapshot', '未 settled 半成品立即卸载让槽');
+});
+
+test('[业务] live-scheduler：离屏/切场景半成品立刻让槽、旧视野 queued 立即出队且视口中心优先占槽（#198）', () => {
+  const schedule = createLiveScheduler();
+  const wide = { left: 0, top: 0, right: 1000, bottom: 400 };
+  const origin = 'http://app.demo.localhost:47631';
+  const sceneA = Array.from({ length: 5 }, (_, i) => sceneBoard('a' + i, i * 160 + 20));
+  // 场景 B 的 5 块画板横向铺开，b2 正好位于视口中心（x=500）。
+  const sceneB = Array.from({ length: 5 }, (_, i) => sceneBoard('b' + i, 50 + i * 200));
+  const allBoards = new Map([...sceneA, ...sceneB].map(b => [b.id, b]));
+  const allSources = new Map([...allBoards.keys()].map(id => [id, { url: `${origin}/${id}`, bridgeOrigin: origin }]));
+  const settled = new Set(['a0']);
+
+  // 场景 A：a0 已 settled，a1/a2/a3 占满同源 3 个未就绪槽，a4 排队 queued。
+  const atA = schedule({
+    sceneId: 'sceneA', boards: sceneA, allBoards, sources: allSources,
+    full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 12 }, settled,
+  }, 0);
+  assert.equal(entries(atA, 'live').filter(id => !settled.has(id)).length, 3);
+  assert.equal(entries(atA, 'queued').length, 1);
+
+  // 切换到场景 B：a0（已 settled）后台 warm 保活；a1..a3 未 settled 半成品立即卸载让出 3 槽，a4 立刻出队；
+  // 场景 B 离视口中心最近的 b2、b1、b3 最高优先级立即开跑 live，边缘 b0/b4 进入 queued。
+  const atB = schedule({
+    sceneId: 'sceneB', boards: sceneB, allBoards, sources: allSources,
+    full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 12 }, settled,
+  }, 500);
+  assert.deepEqual(entries(atB, 'warm'), ['a0'], '后台仅保活已 settled 的 a0，未 settled 半成品全部卸载');
+  assert.equal(atB.displays.has('a4'), false, '切场景后旧视野 queued 立即出队');
+  assert.deepEqual(entries(atB, 'live').sort(), ['b1', 'b2', 'b3'], '视口中心最近 3 块画板最高优先级占满同源 3 槽');
+  assert.deepEqual(entries(atB, 'queued').sort(), ['b0', 'b4']);
+});
+
+test('[业务] live-scheduler：超出安全上限时优先按 LRU 休眠已有持久化快照的最老后台画板（#198）', () => {
+  const schedule = createLiveScheduler();
+  const wide = { left: 0, top: 0, right: 800, bottom: 300 };
+  const s1 = [sceneBoard('old-no-snap', 20)];
+  const s2 = [sceneBoard('old-with-snap', 20)];
+  const s3 = [sceneBoard('new-with-snap', 20)];
+  const s4 = [sceneBoard('active-0', 20), sceneBoard('active-1', 160)];
+  const allBoards = new Map([...s1, ...s2, ...s3, ...s4].map(b => [b.id, b]));
+  const allSources = new Map([...allBoards.keys()].map(id => [id, { url: '/' + id }]));
+  const settled = new Set(allBoards.keys());
+  const hasSnapshot = new Set(['old-with-snap', 'new-with-snap']);
+
+  // 依次访问 s1 -> s2 -> s3，建立明确 LRU 顺序：old-no-snap 最老，old-with-snap 次老，new-with-snap 最新。
+  schedule({ sceneId: 's1', boards: s1, allBoards, sources: allSources, full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 6 }, settled, hasSnapshot }, 0);
+  schedule({ sceneId: 's2', boards: s2, allBoards, sources: allSources, full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 6 }, settled, hasSnapshot }, 100);
+  schedule({ sceneId: 's3', boards: s3, allBoards, sources: allSources, full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 6 }, settled, hasSnapshot }, 200);
+
+  // 切到 s4（2 块 live），maxFrames=4 只剩 2 个后台 warm 槽：
+  // 应优先休眠「已有快照且最老」的 old-with-snap，保留无快照的 old-no-snap 与较新的 new-with-snap。
+  const atS4 = schedule({
+    sceneId: 's4', boards: s4, allBoards, sources: allSources,
+    full: wide, local: wide, view: { x: 0, y: 0, zoom: 1 }, selection: null, budget: { maxFrames: 4 }, settled, hasSnapshot,
+  }, 300);
+  assert.deepEqual(entries(atS4, 'live').sort(), ['active-0', 'active-1']);
+  assert.deepEqual(entries(atS4, 'warm').sort(), ['new-with-snap', 'old-no-snap']);
+  assert.equal(atS4.displays.has('old-with-snap'), false, '超限时最先休眠已有持久化快照的最老后台画板');
 });
