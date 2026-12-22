@@ -1,3 +1,5 @@
+import { boardAlignment, boardDragPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
+
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
 export const MAX_FREE_TEXT_LENGTH = 20000;
@@ -489,6 +491,21 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       }),
     }),
   };
+}
+
+/**
+ * 计算自由元素拖动时的锁轴位移、磁吸坐标、对齐线与间距提示（Shift 锁轴时非活动轴绝不吸偏）。
+ */
+export function computeFreeElementMovePosition(element, origin, point, peers, zoom, { snap = true, shift = false } = {}) {
+  const { dx, dy, axis: lockedAxis } = constrainDragDelta({
+    dx: point.x - origin.x,
+    dy: point.y - origin.y,
+    lockAxis: Boolean(shift),
+  });
+  const grid = boardDragPosition(element, { x: dx, y: dy }, zoom, snap, { lockedAxis });
+  const { position, spacing } = snapBoardDrag(grid, element, peers, zoom, snap, { lockedAxis });
+  const alignment = snap ? boardAlignment({ ...element, ...position }, peers, zoom, { markers: true }) : null;
+  return { position, alignment, spacing: snap ? spacing : [], lockedAxis };
 }
 
 /**

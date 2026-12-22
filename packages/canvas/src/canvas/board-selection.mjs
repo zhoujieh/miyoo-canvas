@@ -149,18 +149,18 @@ export function groupBounds(boards) {
 /**
  * 多选拖动时保持所选画板相对位置不变，对组外包围盒计算网格/对齐/间距吸附与参考线。
  */
-export function snapGroupDrag(boards, primaryBoard, pixelDelta, peers, zoom, snap) {
+export function snapGroupDrag(boards, primaryBoard, pixelDelta, peers, zoom, snap, { lockedAxis = null } = {}) {
   const bounds = groupBounds(boards);
   if (!bounds || !primaryBoard) {
     return { delta: { x: 0, y: 0 }, positionsById: {}, alignment: null, spacing: [] };
   }
-  const alignedPrimary = boardDragPosition(primaryBoard, pixelDelta, zoom, snap);
+  const alignedPrimary = boardDragPosition(primaryBoard, pixelDelta, zoom, snap, { lockedAxis });
   const desiredDelta = { x: alignedPrimary.x - primaryBoard.x, y: alignedPrimary.y - primaryBoard.y };
   const desiredBounds = { x: bounds.x + desiredDelta.x, y: bounds.y + desiredDelta.y };
-  const { position: snappedBoundsPos, spacing } = snapBoardDrag(desiredBounds, bounds, peers, zoom, snap);
+  const { position: snappedBoundsPos, spacing } = snapBoardDrag(desiredBounds, bounds, peers, zoom, snap, { lockedAxis });
   const delta = {
-    x: snappedBoundsPos.x - bounds.x,
-    y: snappedBoundsPos.y - bounds.y,
+    x: lockedAxis === 'y' ? 0 : snappedBoundsPos.x - bounds.x,
+    y: lockedAxis === 'x' ? 0 : snappedBoundsPos.y - bounds.y,
   };
   const positionsById = {};
   for (const board of boards) {

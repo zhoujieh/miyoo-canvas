@@ -200,6 +200,7 @@
 - `packages/canvas/src/ui/miyoo-avatar.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
+- `packages/canvas/src/ui/motion/spring-world.mjs`
 - `packages/canvas/src/ui/panel-state.mjs`
 - `packages/canvas/src/ui/primitives.css`
 - `packages/canvas/src/ui/shell.css`
@@ -275,6 +276,7 @@
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
+- `packages/canvas/src/canvas/board-swap.mjs`
 - `packages/canvas/src/canvas/free-element-node.jsx`
 - `packages/canvas/src/canvas/free-text-toolbar.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`

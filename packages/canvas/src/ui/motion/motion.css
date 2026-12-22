@@ -454,6 +454,68 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-selection {
   transition: none;
 }
+
+.ui-board-swap-handle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  cursor: grab;
+  outline: none;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--miyoo-camera-zoom, 1)));
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.ui-board-swap-handle::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  border: 2px solid var(--canvas-highlight);
+  box-shadow: 0 1px 4px var(--colors-cursor-shadow);
+  transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+.ui-board-swap-handle:hover::after {
+  background: var(--canvas-highlight);
+  transform: scale(1.18);
+}
+.ui-board-swap-handle:active {
+  cursor: grabbing;
+}
+html[data-input-modality="keyboard"] .ui-board-swap-handle:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+.canvas-plane[data-board-moving]:not([data-board-swapping]) .ui-board-swap-handle,
+.canvas-plane[data-space-pan] .ui-board-swap-handle {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.canvas-plane[data-board-swapping] .ui-board-swap-handle {
+  transition: none;
+}
+.canvas-plane[data-board-swapping] .ui-board-swap-handle::after {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-board-swap-handle,
+  .ui-board-swap-handle::after {
+    transition: none;
+  }
+  .ui-board-swap-handle:hover::after {
+    transform: none;
+  }
+}
 [data-link-state],
 .flow-link,
 .flow-link-label-frame {

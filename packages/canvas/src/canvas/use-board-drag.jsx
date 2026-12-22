@@ -1,17 +1,190 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { boardAlignment, boardDragPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
+import { createWorldSpringController } from '../ui/motion';
+import { boardAlignment, boardDragPosition, constrainDragDelta, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { snapGroupDrag } from './board-selection.mjs';
+import {
+  computeSwapSlotPositions,
+  createSwapSession,
+  isSwapOrderChanged,
+  reorderSwapIds,
+  resolveSwapTargetIndex,
+} from './board-swap.mjs';
 
 /**
- * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示。
+ * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示（支持 Shift 轴向锁定防吸偏）。
  */
 export function computeBoardDragPosition(drag) {
-  const delta = { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y };
+  const { dx, dy, axis: lockedAxis } = constrainDragDelta({
+    dx: drag.point.x - drag.origin.x,
+    dy: drag.point.y - drag.origin.y,
+    lockAxis: Boolean(drag.shift),
+  });
+  const delta = { x: dx, y: dy };
   if (drag.boards) {
-    return snapGroupDrag(drag.boards, drag.board, delta, drag.peers, drag.zoom, drag.snap);
+    return snapGroupDrag(drag.boards, drag.board, delta, drag.peers, drag.zoom, drag.snap, { lockedAxis });
   }
-  const grid = boardDragPosition(drag.board, delta, drag.zoom, drag.snap);
-  return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap);
+  const grid = boardDragPosition(drag.board, delta, drag.zoom, drag.snap, { lockedAxis });
+  return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap, { lockedAxis });
+}
+
+/**
+ * 多选画板换位交互控制器（封装 Motion 世界坐标弹簧驱动、Esc 取消弹回、未换位零写入与原子落盘协调）。
+ */
+export function createBoardSwapController({
+  onPreview,
+  onCommitDrop,
+  createSpring = createWorldSpringController,
+} = {}) {
+  let spring = null;
+  let settleToken = 0;
+  let activeMeta = null;
+
+  const ensureSpring = () => {
+    if (spring) return spring;
+    spring = createSpring({
+      onFrame: positionsById => {
+        if (!activeMeta) return;
+        onPreview?.({
+          ids: activeMeta.movingIds,
+          positionsById,
+          moving: activeMeta.moving,
+          swapping: activeMeta.swapping,
+          activeId: activeMeta.activeId,
+          alignment: null,
+          spacing: null,
+        });
+      },
+      onSettled: () => {
+        if (!activeMeta?.settling) return;
+        activeMeta.springDone = true;
+        if (activeMeta.commitDone && activeMeta.token === settleToken) {
+          activeMeta = null;
+          onPreview?.(null);
+        }
+      },
+    });
+    return spring;
+  };
+
+  const stop = ({ clearPreview = false } = {}) => {
+    settleToken += 1;
+    activeMeta = null;
+    spring?.stop();
+    if (clearPreview) onPreview?.(null);
+  };
+
+  const update = drag => {
+    const zoom = drag.zoom > 0 ? drag.zoom : 1;
+    const activePos = {
+      x: drag.board.x + (drag.point.x - drag.origin.x) / zoom,
+      y: drag.board.y + (drag.point.y - drag.origin.y) / zoom,
+    };
+    const activeCenter = {
+      x: activePos.x + drag.board.w / 2,
+      y: activePos.y + drag.board.h / 2,
+    };
+    const nextIndex = resolveSwapTargetIndex(drag.session, activeCenter, drag.currentIndex);
+    if (nextIndex !== drag.currentIndex) {
+      drag.currentIndex = nextIndex;
+      drag.currentOrder = reorderSwapIds(drag.session.initialOrder, drag.board.id, nextIndex);
+    }
+    const slotTargets = computeSwapSlotPositions(drag.session, drag.currentOrder);
+    const targets = { ...slotTargets, [drag.board.id]: activePos };
+    activeMeta = {
+      movingIds: drag.movingIds,
+      activeId: drag.board.id,
+      moving: true,
+      swapping: true,
+      settling: false,
+      springDone: false,
+      commitDone: false,
+      token: settleToken,
+    };
+    ensureSpring().setTargets(targets, {
+      immediateIds: [drag.board.id],
+      initialPositions: drag.session.beforeWorldById,
+    });
+    return targets;
+  };
+
+  const settleBack = drag => {
+    const token = ++settleToken;
+    activeMeta = {
+      movingIds: drag.movingIds,
+      activeId: drag.board.id,
+      moving: true,
+      swapping: true,
+      settling: true,
+      springDone: false,
+      commitDone: true,
+      token,
+    };
+    ensureSpring().setTargets(drag.session.beforeWorldById, {
+      initialPositions: drag.session.beforeWorldById,
+    });
+  };
+
+  const drop = async drag => {
+    // 松手时按抬起点再校准一次目标槽位，防止快速甩动丢最后一步。
+    const zoom = drag.zoom > 0 ? drag.zoom : 1;
+    const activePos = {
+      x: drag.board.x + (drag.point.x - drag.origin.x) / zoom,
+      y: drag.board.y + (drag.point.y - drag.origin.y) / zoom,
+    };
+    const activeCenter = {
+      x: activePos.x + drag.board.w / 2,
+      y: activePos.y + drag.board.h / 2,
+    };
+    const nextIndex = resolveSwapTargetIndex(drag.session, activeCenter, drag.currentIndex);
+    if (nextIndex !== drag.currentIndex) {
+      drag.currentIndex = nextIndex;
+      drag.currentOrder = reorderSwapIds(drag.session.initialOrder, drag.board.id, nextIndex);
+    }
+
+    if (!isSwapOrderChanged(drag.session.initialOrder, drag.currentOrder)) {
+      settleBack(drag);
+      return { committed: false, order: drag.currentOrder };
+    }
+
+    const finalPositions = computeSwapSlotPositions(drag.session, drag.currentOrder);
+    const token = ++settleToken;
+    const meta = {
+      movingIds: drag.movingIds,
+      activeId: drag.board.id,
+      moving: false,
+      swapping: true,
+      settling: true,
+      springDone: false,
+      commitDone: false,
+      token,
+    };
+    activeMeta = meta;
+    ensureSpring().setTargets(finalPositions, {
+      initialPositions: drag.session.beforeWorldById,
+    });
+    try {
+      await onCommitDrop?.(drag, finalPositions);
+    } finally {
+      meta.commitDone = true;
+      if (meta.springDone && activeMeta === meta && token === settleToken) {
+        activeMeta = null;
+        onPreview?.(null);
+      }
+    }
+    return { committed: true, order: drag.currentOrder, positionsById: finalPositions };
+  };
+
+  return {
+    update,
+    cancel: settleBack,
+    drop,
+    stop,
+    destroy: () => {
+      stop({ clearPreview: false });
+      spring?.destroy();
+      spring = null;
+    },
+  };
 }
 
 /**
@@ -41,15 +214,46 @@ export function useBoardDrag({
     boardMoves, sections, suppressBoardClick, onPreview, onStopCamera,
   };
 
-  const stopBoardDrag = useCallback(({ keepPreview = false } = {}) => {
+  const swapControllerRef = useRef(null);
+  if (!swapControllerRef.current) {
+    swapControllerRef.current = createBoardSwapController({
+      onPreview: next => stateRef.current?.onPreview(next),
+      onCommitDrop: async (drag, finalPositions) => {
+        const current = stateRef.current;
+        const dropPayload = {
+          boards: drag.boards,
+          positionsById: finalPositions,
+          beforeMap: drag.beforeMap,
+          etag: drag.etag,
+        };
+        const handled = await current.sections.commitBoardDrop(dropPayload);
+        if (!handled) {
+          await current.boardMoves.moveBatch(drag.boards, drag.beforeMap, finalPositions, drag.etag);
+        }
+      },
+    });
+  }
+
+  const stopBoardDrag = useCallback(({ keepPreview = false, animateBack = false } = {}) => {
     const drag = gestureRef.current;
-    if (!drag) return;
+    if (!drag) {
+      if (!keepPreview) swapControllerRef.current?.stop({ clearPreview: false });
+      return;
+    }
     gestureRef.current = null;
     drag.viewport.removeAttribute('data-board-press');
     clearTimeout(drag.timer);
     cancelAnimationFrame(drag.frame);
     if (drag.viewport.hasPointerCapture(drag.id)) drag.viewport.releasePointerCapture(drag.id);
     if (drag.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
+    if (drag.kind === 'swap') {
+      if (drag.dragging && animateBack && !keepPreview) {
+        swapControllerRef.current?.cancel(drag);
+      } else if (!keepPreview) {
+        swapControllerRef.current?.stop({ clearPreview: true });
+      }
+      return drag;
+    }
     if (drag.dragging && !keepPreview) stateRef.current?.onPreview(null);
     return drag;
   }, []);
@@ -58,6 +262,10 @@ export function useBoardDrag({
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
+      if (drag.kind === 'swap') {
+        swapControllerRef.current?.update(drag);
+        return;
+      }
       const setPreview = stateRef.current.onPreview;
       if (drag.boards) {
         const { positionsById, alignment, spacing } = computeBoardDragPosition(drag);
@@ -94,26 +302,74 @@ export function useBoardDrag({
   }, [scheduleBoardDrag]);
 
   useEffect(() => {
-    const updateAlt = event => {
+    const updateModifier = event => {
       const drag = gestureRef.current;
-      if (event.key !== 'Alt' || !drag?.dragging || drag.snap === !event.altKey) return;
-      drag.snap = !event.altKey;
-      scheduleBoardDrag(drag);
+      if (!drag?.dragging || drag.kind === 'swap') return;
+      if (event.key === 'Alt' && drag.snap !== !event.altKey) {
+        drag.snap = !event.altKey;
+        scheduleBoardDrag(drag);
+      } else if (event.key === 'Shift' && drag.shift !== Boolean(event.shiftKey)) {
+        drag.shift = Boolean(event.shiftKey);
+        scheduleBoardDrag(drag);
+      }
     };
-    if (!active) { stopBoardDrag(); return; }
+    if (!active) { stopBoardDrag(); swapControllerRef.current?.stop({ clearPreview: true }); return; }
     // 不监听 window blur 取消拖动（live iframe 抢焦点会让父窗口 blur，拖动中途被取消会回原位）；卡住的手势由 moveBoardDrag 的 buttons===0 兜底。
-    window.addEventListener('keydown', updateAlt);
-    window.addEventListener('keyup', updateAlt);
+    window.addEventListener('keydown', updateModifier);
+    window.addEventListener('keyup', updateModifier);
     return () => {
-      window.removeEventListener('keydown', updateAlt);
-      window.removeEventListener('keyup', updateAlt);
+      window.removeEventListener('keydown', updateModifier);
+      window.removeEventListener('keyup', updateModifier);
       stopBoardDrag();
+      swapControllerRef.current?.destroy();
     };
   }, [active, scheduleBoardDrag, stopBoardDrag]);
+
+  const startBoardSwap = useCallback((event, handle) => {
+    const current = stateRef.current;
+    if (!current.canMoveBoards || gestureRef.current || !event.isPrimary || event.button !== 0) return;
+    swapControllerRef.current?.stop({ clearPreview: false });
+    const id = handle.dataset.boardSwapHandle || handle.closest('[data-board]')?.dataset.board;
+    if (!id || !current.selectedSet.has(id) || current.selectedList.length < 2) return;
+    const multiBoards = current.selectedList
+      .map(itemId => current.scene.boards.find(item => item.id === itemId))
+      .filter(Boolean);
+    if (multiBoards.length < 2) return;
+    const board = multiBoards.find(item => item.id === id);
+    if (!board) return;
+    const session = createSwapSession(multiBoards, id);
+    if (!session) return;
+    const point = { x: event.clientX, y: event.clientY };
+    const movingIds = new Set(multiBoards.map(item => item.id));
+    const drag = {
+      kind: 'swap',
+      id: event.pointerId,
+      board,
+      boards: multiBoards,
+      movingIds,
+      beforeMap: Object.fromEntries(multiBoards.map(item => [item.id, current.boardMoves.position(item.id)])),
+      session,
+      currentIndex: session.initialIndex,
+      currentOrder: session.initialOrder,
+      origin: point,
+      point,
+      touch: false,
+      etag: current.boardMoves.etag,
+      viewport: current.area.current,
+      target: event.target,
+      dragging: false,
+      frame: 0,
+    };
+    gestureRef.current = drag;
+    drag.viewport.setAttribute('data-board-press', '');
+    drag.target.setPointerCapture(drag.id);
+    event.stopPropagation();
+  }, []);
 
   const startBoardDrag = useCallback((event, handle) => {
     const current = stateRef.current;
     if (!current.canMoveBoards || gestureRef.current || !event.isPrimary || event.button !== 0) return;
+    swapControllerRef.current?.stop({ clearPreview: false });
     const id = handle.closest('[data-board]').dataset.board;
     const board = current.scene.boards.find(item => item.id === id);
     if (!board) return;
@@ -133,6 +389,7 @@ export function useBoardDrag({
             origin: point,
             point,
             snap: !event.altKey,
+            shift: Boolean(event.shiftKey),
             touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
             etag: current.boardMoves.etag,
             peers: current.scene.boards.filter(item => !movingIds.has(item.id)),
@@ -146,6 +403,7 @@ export function useBoardDrag({
           origin: point,
           point,
           snap: !event.altKey,
+          shift: Boolean(event.shiftKey),
           touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
           etag: current.boardMoves.etag,
           before: current.boardMoves.position(id),
@@ -165,6 +423,7 @@ export function useBoardDrag({
     if (event.pointerType === 'mouse' && event.buttons === 0) { stopBoardDrag(); return; }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     if (!drag.dragging) {
       if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < (drag.touch ? 8 : 4)) return;
       if (drag.touch) { stopBoardDrag(); return; }
@@ -198,7 +457,11 @@ export function useBoardDrag({
       current.suppressBoardClick.current = true;
     }
     drag.point = { x: event.clientX, y: event.clientY };
+    if (drag.kind === 'swap') {
+      return swapControllerRef.current?.drop(drag);
+    }
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     if (drag.boards) {
       const { delta: desiredDelta } = computeBoardDragPosition(drag);
       if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }
@@ -224,6 +487,7 @@ export function useBoardDrag({
   return {
     gestureRef,
     startBoardDrag,
+    startBoardSwap,
     moveBoardDrag,
     stopBoardDrag,
     dropBoard,

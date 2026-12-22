@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
-import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFontSize,
   clampFreeText,
   computeAutoTextHeight,
+  computeFreeElementMovePosition,
   createFreeElementId,
   DEFAULT_FREE_TEXT_WIDTH,
   extractClipboardPayload,
@@ -388,6 +388,7 @@ export function useFreeElements({
       etag: boardMoves?.etag,
       baseline: boardMoves?.rect?.(element.id) ?? null,
       snap: !event.altKey,
+      shift: Boolean(event.shiftKey),
       dragging: false,
     };
     return true;
@@ -438,9 +439,9 @@ export function useFreeElements({
         const next = resizeGeometry(g, delta);
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
       } else {
-        const grid = boardDragPosition(g.element, delta, g.zoom, g.snap);
-        const { position, spacing } = snapBoardDrag(grid, g.element, g.peers, g.zoom, g.snap);
-        const alignment = g.snap ? boardAlignment({ ...g.element, ...position }, g.peers, g.zoom, { markers: true }) : null;
+        const { position, alignment, spacing } = computeFreeElementMovePosition(
+          g.element, g.origin, g.point, g.peers, g.zoom, { snap: g.snap, shift: g.shift },
+        );
         onElementPreview?.({
           id: g.element.id,
           x: position.x,
@@ -448,11 +449,35 @@ export function useFreeElements({
           w: g.element.w,
           h: g.element.h,
           alignment,
-          spacing: g.snap ? spacing : [],
+          spacing,
         });
       }
     });
   }
+
+  const schedulePreviewRef = useRef(null);
+  schedulePreviewRef.current = scheduleElementPreview;
+
+  useEffect(() => {
+    if (!active) return;
+    const updateModifier = event => {
+      const g = gestureRef.current;
+      if (!g?.dragging || g.kind !== 'move') return;
+      if (event.key === 'Alt' && g.snap !== !event.altKey) {
+        g.snap = !event.altKey;
+        schedulePreviewRef.current?.(g);
+      } else if (event.key === 'Shift' && g.shift !== Boolean(event.shiftKey)) {
+        g.shift = Boolean(event.shiftKey);
+        schedulePreviewRef.current?.(g);
+      }
+    };
+    window.addEventListener('keydown', updateModifier);
+    window.addEventListener('keyup', updateModifier);
+    return () => {
+      window.removeEventListener('keydown', updateModifier);
+      window.removeEventListener('keyup', updateModifier);
+    };
+  }, [active]);
 
   function moveElementGesture(event) {
     const g = gestureRef.current;
@@ -463,6 +488,7 @@ export function useFreeElements({
     }
     g.point = { x: event.clientX, y: event.clientY };
     g.snap = !event.altKey;
+    g.shift = Boolean(event.shiftKey);
     if (g.kind === 'resize') {
       g.lockAspect = g.element.kind === 'image';
     }
@@ -514,8 +540,10 @@ export function useFreeElements({
       afterRect = { x: next.x, y: next.y, w: next.w, h: next.h };
     } else {
       const snap = !event.altKey;
-      const grid = boardDragPosition(g.element, delta, g.zoom, snap);
-      const { position } = snapBoardDrag(grid, g.element, g.peers, g.zoom, snap);
+      const shift = Boolean(event.shiftKey);
+      const { position } = computeFreeElementMovePosition(
+        g.element, g.origin, { x: event.clientX, y: event.clientY }, g.peers, g.zoom, { snap, shift },
+      );
       afterRect = isAutoText
         ? { x: position.x, y: position.y, h: g.element.h }
         : { x: position.x, y: position.y, w: g.element.w, h: g.element.h };
