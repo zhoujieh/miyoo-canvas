@@ -193,6 +193,7 @@
 - `packages/canvas/src/agents/agent-status-pill.jsx`
 - `packages/canvas/src/tokens.css`
 - `packages/canvas/src/ui/controls.jsx`
+- `packages/canvas/src/ui/error-boundary.jsx`
 - `packages/canvas/src/ui/icons.css`
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`

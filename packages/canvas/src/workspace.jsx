@@ -36,6 +36,7 @@ import { useChangeSheet } from './inspector/use-change-sheet';
 import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from './ui';
+import { ErrorBoundary } from './ui/error-boundary';
 import { MOTION_PRESETS, MotionPanel, Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
@@ -779,7 +780,9 @@ function App() {
 
   return <MiYooProvider theme={canvasTheme} mode={mode}>
     <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>
-      {slug ? <CanvasApp /> : <ProjectListPage />}
+      <ErrorBoundary kind={slug ? 'canvas-open-failed' : 'project-list-failed'} project={slug}>
+        {slug ? <CanvasApp /> : <ProjectListPage />}
+      </ErrorBoundary>
     </SizeProvider>
   </MiYooProvider>;
 }

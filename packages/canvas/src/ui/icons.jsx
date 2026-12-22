@@ -105,12 +105,19 @@ export function useLucideIcons() {
   return useSyncExternalStore(subscribeLucideIcons, getLucideSnapshot, getLucideSnapshot);
 }
 
+function GlyphPlaceholder({ name, size, className, ref }) {
+  return <span ref={ref} className={className} data-glyph={name} data-glyph-size={size} aria-hidden="true" />;
+}
+
 function LazyGlyph({ name, size, className, ref }) {
   const snapshot = useLucideIcons();
   useEffect(() => {
     if (!snapshot.loaded) void preloadLucideIcons().catch(() => {});
   }, [snapshot.loaded]);
   const resolved = snapshot.loaded ? resolveDynamicLucideComponent(name) : undefined;
+  if (!resolved) {
+    return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
+  }
   return <Icon icon={resolved} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
@@ -129,12 +136,12 @@ export function Glyph({ name, size = 16, className, ref }) {
       return <Icon icon={lazyIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
         className={className} data-glyph={name} data-glyph-size={size} />;
     }
+    return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
   }
   if (typeof name === 'string' && DYNAMIC_LUCIDE_NAME_RE.test(name)) {
     return <LazyGlyph name={name} size={size} className={className} ref={ref} />;
   }
-  return <Icon icon={undefined} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
-    className={className} data-glyph={name} data-glyph-size={size} />;
+  return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
 }
 
 /**
