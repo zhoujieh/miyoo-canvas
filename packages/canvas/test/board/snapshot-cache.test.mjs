@@ -40,3 +40,16 @@ test('[业务] 所有缓存项均在显示时不会误撤旧图，释放后自�
   assert.equal(cache.size, 2);
   assert.deepEqual(revoked, ['blob:a']);
 });
+
+test('[隔离] snapshot-cache：实例级 hasBoard 互不耦合，clear 后立即归零（#198）', () => {
+  const cacheA = createSnapshotCache({ revoke() {} });
+  const cacheB = createSnapshotCache({ revoke() {} });
+  cacheA.set('home\0v1', 'blob:home');
+  assert.equal(cacheA.hasBoard('home'), true);
+  assert.equal(cacheB.hasBoard('home'), false);
+  cacheA.deleteByPrefix('home\0');
+  assert.equal(cacheA.hasBoard('home'), false);
+  cacheA.set('detail\0v1', 'blob:detail');
+  cacheA.clear();
+  assert.equal(cacheA.hasBoard('detail'), false);
+});

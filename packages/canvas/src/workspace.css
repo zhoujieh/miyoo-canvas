@@ -70,9 +70,9 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 .flow-viewport .react-flow { background: transparent; }
 .flow-viewport .react-flow__pane,
 .flow-viewport .react-flow__pane.draggable { cursor: inherit; }
-/* 空节点保留图坐标，离屏保活仅保留实例，均无需绘制内容。 */
+/* 空节点保留图坐标；离屏/停泊保活使用 visibility: hidden 避免冻结跨源 iframe 合成管线导致切回白闪。 */
 .flow-viewport .react-flow__node-board:empty { display: none; }
-.flow-viewport .canvas-board[inert] { content-visibility: hidden; contain: strict; height: 100%; }
+.flow-viewport .canvas-board[inert] { visibility: hidden; pointer-events: none; height: 100%; }
 .canvas-group-title {
   position: absolute; top: calc(-1 * var(--canvas-caption-gap)); transform: translateY(-100%);
   margin: 0;

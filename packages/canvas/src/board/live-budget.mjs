@@ -1,10 +1,29 @@
 import {
+  BOARD_SUBDOMAIN_PREFIX,
   boardNeedsIsolatedSubdomain,
   buildBoardProxyOrigin,
   effectiveBoardIdentityId,
   effectiveBoardMockId,
 } from '@miyoo/schema/board-subdomain';
 import { containerMatchesContext } from '@miyoo/schema/container';
+
+export const ISOLATED_SUBDOMAIN_BUDGET_WEIGHT = 1.8;
+
+/**
+ * 判断画板来源是否使用独立隔离 `b--` 子域（用于 OOPIF 内存预算 1.8x 折算）。
+ */
+export function isIsolatedSubdomainSource(source) {
+  if (!source || typeof source !== 'object') return false;
+  if (source.isolatedSubdomain === true) return true;
+  const candidate = source.bridgeOrigin || source.disabledBridgeOrigin || source.url;
+  if (typeof candidate !== 'string' || !candidate) return false;
+  try {
+    const hostname = new URL(candidate).hostname.toLowerCase();
+    return hostname.startsWith(BOARD_SUBDOMAIN_PREFIX) || hostname.includes('.' + BOARD_SUBDOMAIN_PREFIX);
+  } catch {
+    return false;
+  }
+}
 
 export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board.source;
@@ -25,7 +44,8 @@ export function liveSource(board, services, previews = [], scenarios = null) {
   }
   const identityId = effectiveBoardIdentityId(board);
   const mockId = effectiveBoardMockId(board);
-  if (service.proxy && boardNeedsIsolatedSubdomain(board)) {
+  const isolatedSubdomain = Boolean(service.proxy && boardNeedsIsolatedSubdomain(board));
+  if (isolatedSubdomain) {
     origin = buildBoardProxyOrigin(origin, board.id) ?? origin;
   }
   // 服务路径已经过 schema 校验。再次限定来源，避免 URL 解析把路径变成主机。
@@ -54,6 +74,7 @@ export function liveSource(board, services, previews = [], scenarios = null) {
     ...(previewId && { previewId }),
     ...(identityId && { identityId }),
     ...(mockId && { mockId }),
+    ...(isolatedSubdomain && { isolatedSubdomain: true }),
   };
 }
 
@@ -74,10 +95,15 @@ export function nextSnapshotOverviewState(wasOverview, zoom) {
   return wasOverview ? zoom < snapshotLiveZoomEnter : zoom < snapshotLiveZoomExit;
 }
 
-export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, policy) {
-  const cores = Math.max(2, hardwareConcurrency * 2);
-  const memory = Math.max(1, Math.floor(deviceMemory * 2));
-  return Math.min(14, cores, memory, policy?.maxFrames ?? Infinity);
+export function capacity({ deviceMemory } = {}, policy) {
+  let tier = 22;
+  if (Number.isFinite(deviceMemory) && deviceMemory > 0) {
+    if (deviceMemory <= 4) tier = 10;
+    else if (deviceMemory <= 8) tier = 16;
+    else tier = 22;
+  }
+  const maxPolicy = Number.isFinite(policy?.maxFrames) ? Math.max(0, policy.maxFrames) : Infinity;
+  return Math.min(tier, maxPolicy);
 }
 
 export function boardSourceSignature(source, board = null) {
@@ -100,6 +126,12 @@ export function boardSourceSignature(source, board = null) {
   ].join('\0');
 }
 
+function toIdPredicate(input) {
+  if (typeof input === 'function') return id => Boolean(input(id));
+  if (input instanceof Set) return id => input.has(id);
+  return null;
+}
+
 export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport, plan) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();
@@ -109,11 +141,9 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const { x, y, zoom } = camera;
   const candidates = [];
   const inSceneIds = new Set();
-  const hasSnapshot = typeof plan?.hasSnapshot === 'function'
-    ? id => Boolean(plan.hasSnapshot(id))
-    : plan?.hasSnapshot instanceof Set
-      ? id => plan.hasSnapshot.has(id)
-      : null;
+  const hasSnapshot = toIdPredicate(plan?.hasSnapshot);
+  const hasFreshSnapshot = toIdPredicate(plan?.hasFreshSnapshot) ?? hasSnapshot;
+  const canKeepWarm = toIdPredicate(plan?.isSettled);
   let ahead;
   for (const board of boards) {
     inSceneIds.add(board.id);
@@ -129,77 +159,114 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const id = board.id;
     const prior = plan && previous.get(id);
     const boardHasSnapshot = hasSnapshot ? hasSnapshot(id) : false;
-    const snapshotOverviewActive = boardHasSnapshot && (
+    const boardHasFreshSnapshot = hasFreshSnapshot ? hasFreshSnapshot(id) : boardHasSnapshot;
+    const snapshotOverviewActive = boardHasFreshSnapshot && (
       plan?.snapshotOverview !== undefined ? plan.snapshotOverview : zoom < snapshotLiveZoom
     );
     const isBoardOverview = Boolean(plan?.overview) || snapshotOverviewActive;
     // 缩小进入概览态时直接锁定 snapshot，避免移动中反复在 deferred 与 snapshot 间闪烁。
     if (visible) displays.set(id, plan?.moving && !isBoardOverview ? 'deferred' : 'snapshot');
-    if (!maxFrames || areaRatio === 0) continue;
-    const predictive = plan?.direction && (!plan.moving || plan.prefetched === id);
+    if (!maxFrames) continue;
+    const predictive = areaRatio !== 0 && plan?.direction && (!plan.moving || plan.prefetched === id);
     if (!visible && !prior && !predictive) continue;
     const dx = left + w / 2 - centerX, dy = top + h / 2 - centerY;
     const distance = Math.hypot(dx, dy);
     if (!visible && !prior && predictive) {
       // 只预读前方一块的缓存，禁止为预测路径访问业务页面。
-      const { x, y } = plan.direction;
-      if (visibleW > -width && visibleH > -height && dx * x + dy * y > distance * Math.hypot(x, y) * 0.7 &&
+      const { x: dirX, y: dirY } = plan.direction;
+      if (visibleW > -width && visibleH > -height && dx * dirX + dy * dirY > distance * Math.hypot(dirX, dirY) * 0.7 &&
           (!ahead || distance < ahead.distance)) ahead = { id, distance };
     }
     const exposed = Math.max(0, Math.min(left + w, priority.right) - Math.max(left, priority.left)) *
       Math.max(0, Math.min(top + h, priority.bottom) - Math.max(top, priority.top));
     const baseLiveAllowed = plan?.overview !== undefined ? !plan.overview : zoom >= liveZoom;
-    const liveAllowed = baseLiveAllowed && !snapshotOverviewActive;
+    const liveAllowed = areaRatio !== 0 && baseLiveAllowed && !snapshotOverviewActive;
     const live = visible && liveAllowed && (exposed > 0 || id === selected);
     const keepBoard = snapshotOverviewActive
       ? (plan?.keepSnapshotOverview !== undefined ? plan.keepSnapshotOverview : plan?.keep)
       : plan?.keep;
-    if (!live && !(keepBoard && prior?.expires > plan.now)) continue;
+    const warmAllowed = Boolean(keepBoard && prior?.expires > plan.now && (!canKeepWarm || canKeepWarm(id)));
+    if (!live && !warmAllowed) continue;
     if (plan?.moving && !prior) continue;
     candidates.push({
-      id, live, inScene: true, distance, area: live ? exposed : w * h, selected: live && id === selected,
-      retained: previous.get(id) === 'live', dirty: Boolean(prior && plan?.drafts?.has(id)),
-      used: prior?.used ?? 0, expires: prior?.expires ?? 0,
+      id,
+      live,
+      inScene: true,
+      distance,
+      area: live ? exposed : 0,
+      weight: isIsolatedSubdomainSource(source) ? ISOLATED_SUBDOMAIN_BUDGET_WEIGHT : 1,
+      hasSnapshot: boardHasSnapshot,
+      selected: live && id === selected,
+      retained: previous.get(id) === 'live',
+      dirty: Boolean(prior && plan?.drafts?.has(id)),
+      used: prior?.used ?? 0,
+      expires: prior?.expires ?? 0,
     });
   }
-  if (plan && maxFrames && areaRatio !== 0 && plan.keepBackground !== false && previous?.size) {
+  if (plan && maxFrames && plan.keepBackground !== false && previous?.size) {
     for (const [id, prior] of previous) {
       if (inSceneIds.has(id)) continue;
       const source = typeof sources.get === 'function' ? sources.get(id) : sources.has(id);
       if (!source || source.offline) continue;
       if (!(prior?.expires > plan.now)) continue;
-      const area = (prior.w > 0 && prior.h > 0) ? (prior.w * zoom) * (prior.h * zoom) : 0;
+      if (canKeepWarm && !canKeepWarm(id)) continue;
       candidates.push({
-        id, live: false, inScene: false, distance: Infinity, area, selected: false,
-        retained: false, dirty: Boolean(plan.drafts?.has(id)),
-        used: prior.used ?? 0, expires: prior.expires ?? 0,
+        id,
+        live: false,
+        inScene: false,
+        distance: Infinity,
+        area: 0,
+        weight: isIsolatedSubdomainSource(source) ? ISOLATED_SUBDOMAIN_BUDGET_WEIGHT : 1,
+        hasSnapshot: hasSnapshot ? hasSnapshot(id) : false,
+        selected: false,
+        retained: false,
+        dirty: Boolean(plan.drafts?.has(id)),
+        used: prior.used ?? 0,
+        expires: prior.expires ?? 0,
       });
     }
   }
   if (plan) {
-    // 当前激活场景优先于跨场景后台停泊画板；同场景内为视野内目标留出入口，再保护草稿与最近交互。
+    // 当前激活场景视口画板优先于后台停泊；超限淘汰时优先休眠已有持久化快照的最老后台画板。
     const center = candidates.filter(item => item.live).sort((a, b) => a.distance - b.distance)[0];
-    candidates.sort((a, b) => Number(b.inScene) - Number(a.inScene) ||
-      Number(b.selected) - Number(a.selected) ||
-      Number(b === center) - Number(a === center) || Number(b.dirty) - Number(a.dirty) ||
-      b.used - a.used || Number(b.live) - Number(a.live) ||
-      (a.live ? a.distance - b.distance : b.expires - a.expires));
+    const tierOf = item => {
+      if (item.selected) return 4;
+      if (item === center) return 3;
+      if (item.inScene && item.dirty) return 2;
+      if (item.inScene && item.live) return 1;
+      return 0;
+    };
+    candidates.sort((a, b) => {
+      const tierDiff = tierOf(b) - tierOf(a);
+      if (tierDiff) return tierDiff;
+      if (a.live && b.live) return a.distance - b.distance;
+      return Number(b.dirty) - Number(a.dirty)
+        || Number(a.hasSnapshot) - Number(b.hasSnapshot)
+        || b.used - a.used
+        || b.expires - a.expires
+        || Number(b.inScene) - Number(a.inScene);
+    });
   } else {
     candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
       Number(b.retained) - Number(a.retained) || a.distance - b.distance);
   }
   let remaining = areaRatio === undefined ? Infinity : width * height * areaRatio;
-  let count = 0, warm = 0;
+  let usedBudget = 0, warm = 0;
+  const budgetEps = 1e-9;
   for (const board of candidates) {
-    if (count === maxFrames) break;
+    if (usedBudget >= maxFrames - budgetEps) break;
     if (!board.live && warm >= plan.keepLimit) continue;
-    // 显式配置的面积上限仍保留一个选中页供交互。离屏按完整投影面积计费。
-    if (board.area > remaining && !board.selected) continue;
+    const weight = board.weight ?? 1;
+    if (usedBudget + weight > maxFrames + budgetEps && !(usedBudget === 0 && maxFrames >= 1 && board.live)) {
+      continue;
+    }
+    // 显式配置的面积上限仅对当前视口 live 画板扣减（仍保留选中页供交互）；后台停泊画板绝不扣 areaRatio。
+    if (board.live && board.area > remaining && !board.selected) continue;
     displays.set(board.id, board.live ? 'live' : 'warm');
-    if (!board.live) warm++;
-    remaining -= board.area;
-    count++;
+    if (board.live) remaining -= board.area;
+    else warm++;
+    usedBudget += weight;
   }
-  if (ahead && count < maxFrames && remaining > 0) displays.set(ahead.id, 'prefetch');
+  if (ahead && usedBudget + 1 <= maxFrames + budgetEps && remaining > 0) displays.set(ahead.id, 'prefetch');
   return displays;
 }

@@ -27,6 +27,7 @@ import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
 import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
+import { projectSlugFromLocation } from './project-path.mjs';
 import { EmptyState } from '../ui';
 
 export { dispatchCanvasDeleteKeydown };
@@ -146,8 +147,18 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
-  const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), updateLiveRef = useRef(null);
+  const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), snapVersionRef = useRef(0), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
+  useLayoutEffect(() => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const projectSlug = projectSlugFromLocation() || 'default';
+    bridges?.configureSnapshotStore?.({
+      origin,
+      projectSlug,
+      isPublicReview,
+      viewerScope: runtime?.viewerAuthorId || scope || '',
+    });
+  }, [bridges, isPublicReview, runtime?.viewerAuthorId, scope]);
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {
@@ -169,6 +180,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       selection: primarySelected, drafts, budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
       settled: id => Boolean(bridges?.get?.(id)?.settled),
       snapshotRevision: id => bridges?.snapshotRevision?.(id) ?? 0,
+      hasSnapshot: id => Boolean(bridges?.hasSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      hasFreshSnapshot: id => Boolean(bridges?.hasFreshSnapshot?.(id) || model?.boards?.get(id)?.poster),
     }, now);
     throttledRef.current = Boolean(throttled);
     hasParkedRef.current = [...next].some(([id, display]) => display === 'warm' && !sceneBoardIds.has(id));
@@ -232,8 +245,14 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     });
   }, [scene.id]);
   useLayoutEffect(() => {
+    snapVersionRef.current = bridges?.snapshotStateVersion?.() ?? 0;
     updateLive();
-    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current || hasParkedRef.current) updateLiveRef.current?.(); }) : null;
+    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => {
+      const nextSnapVersion = bridges?.snapshotStateVersion?.() ?? 0;
+      const snapChanged = nextSnapVersion !== snapVersionRef.current;
+      snapVersionRef.current = nextSnapVersion;
+      if (throttledRef.current || hasParkedRef.current || snapChanged) updateLiveRef.current?.();
+    }) : null;
     return () => { clearTimeout(wake.current); unsub?.(); };
   }, [active, bridges, updateLive]);
 

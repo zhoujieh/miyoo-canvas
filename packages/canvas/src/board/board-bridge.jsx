@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resumePage } from './route-recovery.mjs';
 import { createBackBoundaryHub } from './back-boundary.mjs';
-import { createSnapshotCache } from './snapshot-cache.mjs';
-import { createExternalImageCache } from './snapshot-capture.mjs';
+import { createBoardSnapshotController } from './snapshot-store.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
@@ -61,10 +60,6 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
-    const snapshots = createSnapshotCache({ trackGlobal: true });
-    const snapshotImages = createExternalImageCache();
-    const snapshotRevisions = new Map();
-    const loadedLive = new Set();
     const listeners = new Set();
     const backBoundary = createBackBoundaryHub();
     let version = 0;
@@ -72,6 +67,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
       version += 1;
       for (const listener of listeners) listener();
     };
+    const snapshotCtrl = createBoardSnapshotController({ isPublicReviewRef, changed });
     const clearExitTimer = id => {
       const timer = exitTimers.get(id);
       if (timer) {
@@ -218,31 +214,8 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         clearExitTimer(id);
         if (stacks.delete(id)) changed();
       },
-      getSnapshot: key => snapshots.get(key),
-      setSnapshot(key, url) {
-        snapshots.set(key, url);
-      },
-      deleteSnapshot: key => snapshots.delete(key),
-      retainSnapshot: url => snapshots.retain(url),
-      releaseSnapshot: url => snapshots.release(url),
-      snapshotImages,
-      clearSnapshots: () => { snapshots.clear(); snapshotImages.clear(); },
-      snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
-      invalidateSnapshots(id) {
-        snapshots.deleteByPrefix(id + '\0');
-        snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
-        changed();
-        if (!isPublicReviewRef.current && typeof fetch === 'function') {
-          void fetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }).catch(() => {});
-        }
-      },
-      hasLoadedLive: key => loadedLive.has(key),
-      markLoadedLive(key) {
-        loadedLive.add(key);
-      },
-      clearLoadedLive(key) {
-        loadedLive.delete(key);
-      },
+      ...snapshotCtrl,
+      get isPublicReview() { return Boolean(isPublicReviewRef.current); },
       changed,
     };
     return api;
