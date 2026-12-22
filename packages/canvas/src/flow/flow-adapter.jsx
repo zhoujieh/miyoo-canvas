@@ -18,7 +18,7 @@ import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
 import { resolveBoardInteractive } from '../canvas/board-selection.mjs';
-import { PARKED_BOARD_POSITION } from '../board/live-pool.mjs';
+import { PARKED_BOARD_POSITION, resolveBoardNodeDisplay } from '../board/live-pool.mjs';
 export const minimumZoom = 0.02;
 export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -120,8 +120,9 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
   const canGoBack = singlePressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
   const canInspectBoard = !parked && Boolean(onInspectBoard) && selectedSet.size < 2;
   const display = live.get(id);
+  const effectiveDisplay = resolveBoardNodeDisplay(display, parked);
   const source = sources.get(id);
-  const liveSurface = !parked && display === 'live' && Boolean(source) && !source.offline;
+  const liveSurface = !parked && effectiveDisplay === 'live' && Boolean(source) && !source.offline;
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
   const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
@@ -165,7 +166,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
       </div>}
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
-        <DeviceFrame board={board} source={source} display={display} selected={pressed} visible={!offscreen}
+        <DeviceFrame board={board} source={source} display={effectiveDisplay} selected={pressed} visible={!offscreen}
           interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard}>
           {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
           {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
