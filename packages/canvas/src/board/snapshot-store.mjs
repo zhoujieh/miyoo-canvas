@@ -4,6 +4,7 @@ import { boardIdFromSnapshotKey } from './snapshot-cache.mjs';
 export const SNAPSHOT_STORE_DB_NAME = 'miyoo-board-snapshots';
 export const SNAPSHOT_STORE_NAME = 'snapshots';
 export const SNAPSHOT_STORE_DB_VERSION = 1;
+export const SNAPSHOT_FORMAT_VERSION = 2;
 export const SNAPSHOT_STORE_MAX_ENTRIES = 150;
 export const SNAPSHOT_STORE_MAX_BYTES = 80 * 1024 * 1024;
 export const SNAPSHOT_STORE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -13,6 +14,11 @@ export const SNAPSHOT_QUALITIES = Object.freeze(['good', 'partial', 'bad']);
 
 export function normalizeStoredSnapshotQuality(quality) {
   return quality === 'partial' ? 'partial' : 'good';
+}
+
+function isCurrentSnapshotFormat(record) {
+  const version = Number(record?.formatVersion ?? 1);
+  return Number.isFinite(version) && version >= SNAPSHOT_FORMAT_VERSION;
 }
 
 const SESSION_KEY_PREFIX = 'miyoo-snapshot-aes:';
@@ -449,6 +455,7 @@ export function createSnapshotStore({
 
       const record = {
         id,
+        formatVersion: SNAPSHOT_FORMAT_VERSION,
         projectKey: info.projectKey,
         bucket: info.bucket,
         boardId,
@@ -471,7 +478,7 @@ export function createSnapshotStore({
         for (const item of all ?? []) {
           if (!item?.id) continue;
           const itemTtl = Number.isFinite(item.ttlMs) ? item.ttlMs : ttlMs;
-          if ((currentNow - (item.capturedAt ?? 0)) > itemTtl) {
+          if (!isCurrentSnapshotFormat(item) || (currentNow - (item.capturedAt ?? 0)) > itemTtl) {
             store.delete(item.id);
           } else {
             alive.push(item);
@@ -513,7 +520,7 @@ export function createSnapshotStore({
       if (!record) return null;
       const currentNow = now();
       const itemTtl = Number.isFinite(record.ttlMs) ? record.ttlMs : ttlMs;
-      if ((currentNow - (record.capturedAt ?? 0)) > itemTtl) {
+      if (!isCurrentSnapshotFormat(record) || (currentNow - (record.capturedAt ?? 0)) > itemTtl) {
         await deleteIds(db, [id]);
         return null;
       }
@@ -575,7 +582,7 @@ export function createSnapshotStore({
       for (const item of all) {
         if (!item?.id) continue;
         const itemTtl = Number.isFinite(item.ttlMs) ? item.ttlMs : ttlMs;
-        if ((currentNow - (item.capturedAt ?? 0)) > itemTtl) {
+        if (!isCurrentSnapshotFormat(item) || (currentNow - (item.capturedAt ?? 0)) > itemTtl) {
           staleOrBrokenIds.push(item.id);
           continue;
         }

@@ -10,7 +10,11 @@ import {
   SNAPSHOT_PRIORITIES,
 } from '../../src/board/snapshot-pipeline.mjs';
 import { createSnapshotExternalQueue } from '../../src/board/snapshot-external-queue.mjs';
-import { createBoardSnapshotController, createSnapshotStore } from '../../src/board/snapshot-store.mjs';
+import {
+  SNAPSHOT_FORMAT_VERSION,
+  createBoardSnapshotController,
+  createSnapshotStore,
+} from '../../src/board/snapshot-store.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function createDeferred() {
@@ -521,8 +525,9 @@ describe('snapshot-pipeline 质量关、跨域样式字体冲印与桥白名单�
   });
 });
 
-describe('snapshot-store 持久化质量字段与旧记录兼容（#210）', () => {
-  test('[持久化] snapshot-store：持久化 quality 字段，拒绝 bad 且旧记录无字段兼容为 good（#210）', async () => {
+describe('snapshot-store 持久化质量字段与格式版本淘汰（#210/#211）', () => {
+  test('[持久化] snapshot-store：v2 兼容无 quality 字段并自动淘汰旧版记录（#211）', async () => {
+    assert.equal(SNAPSHOT_FORMAT_VERSION, 2);
     const tables = new Map();
     const fakeIdb = {
       open() {
@@ -576,17 +581,45 @@ describe('snapshot-store 持久化质量字段与旧记录兼容（#210）', () 
     const loadedPartial = await store.get('b1\0v1', { context });
     assert.equal(loadedPartial.quality, 'partial');
 
-    // 模拟旧版本写入的无 quality 字段记录：读取与索引恢复均自动视为 good。
     const rawTable = tables.get('snapshots');
-    const legacyRecord = structuredClone([...rawTable.values()][0]);
-    legacyRecord.id = legacyRecord.id.replace('b1\0v1', 'legacy\0v1');
-    legacyRecord.boardId = 'legacy';
-    legacyRecord.snapshotKey = 'legacy\0v1';
-    delete legacyRecord.quality;
-    rawTable.set(legacyRecord.id, legacyRecord);
+    const template = structuredClone([...rawTable.values()][0]);
+    assert.equal(template.formatVersion, SNAPSHOT_FORMAT_VERSION);
 
-    const loadedLegacy = await store.get('legacy\0v1', { context });
-    assert.equal(loadedLegacy.quality, 'good');
+    // 1. formatVersion === SNAPSHOT_FORMAT_VERSION 且缺失 quality 字段：默认视为 good。
+    const v2NoQuality = structuredClone(template);
+    v2NoQuality.id = template.id.replace('b1\0v1', 'v2ok\0v1');
+    v2NoQuality.boardId = 'v2ok';
+    v2NoQuality.snapshotKey = 'v2ok\0v1';
+    delete v2NoQuality.quality;
+    rawTable.set(v2NoQuality.id, v2NoQuality);
+
+    const loadedV2NoQuality = await store.get('v2ok\0v1', { context });
+    assert.equal(loadedV2NoQuality?.quality, 'good');
+
+    // 2. 缺失 formatVersion 或 formatVersion < SNAPSHOT_FORMAT_VERSION 的旧版残留记录：读取与列表扫描自动淘汰清理。
+    const legacyNoVerGet = structuredClone(template);
+    legacyNoVerGet.id = template.id.replace('b1\0v1', 'old-get\0v1');
+    legacyNoVerGet.boardId = 'old-get';
+    legacyNoVerGet.snapshotKey = 'old-get\0v1';
+    delete legacyNoVerGet.formatVersion;
+    rawTable.set(legacyNoVerGet.id, legacyNoVerGet);
+
+    const legacyNoVerList = structuredClone(template);
+    legacyNoVerList.id = template.id.replace('b1\0v1', 'old-nover\0v1');
+    legacyNoVerList.boardId = 'old-nover';
+    legacyNoVerList.snapshotKey = 'old-nover\0v1';
+    delete legacyNoVerList.formatVersion;
+    rawTable.set(legacyNoVerList.id, legacyNoVerList);
+
+    const legacyV1List = structuredClone(template);
+    legacyV1List.id = template.id.replace('b1\0v1', 'old-v1\0v1');
+    legacyV1List.boardId = 'old-v1';
+    legacyV1List.snapshotKey = 'old-v1\0v1';
+    legacyV1List.formatVersion = 1;
+    rawTable.set(legacyV1List.id, legacyV1List);
+
+    assert.equal(await store.get('old-get\0v1', { context }), null);
+    assert.equal(rawTable.has(legacyNoVerGet.id), false, 'get 遇到旧格式记录应立即从 IDB 删除');
 
     const ctrl = createBoardSnapshotController({
       isPublicReviewRef: { current: false },
@@ -599,9 +632,15 @@ describe('snapshot-store 持久化质量字段与旧记录兼容（#210）', () 
 
     assert.equal(ctrl.hasSnapshot('b1'), true);
     assert.equal(ctrl.hasFreshSnapshot('b1', clock), false, '索引恢复后 partial 快照不算 fresh');
-    assert.equal(ctrl.hasSnapshot('legacy'), true);
-    assert.equal(ctrl.hasGoodSnapshot('legacy'), true);
-    assert.equal(ctrl.hasFreshSnapshot('legacy', clock), true, '旧记录无 quality 字段兼容视为 good');
+    assert.equal(ctrl.hasSnapshot('v2ok'), true);
+    assert.equal(ctrl.hasGoodSnapshot('v2ok'), true);
+    assert.equal(ctrl.hasFreshSnapshot('v2ok', clock), true, '当前格式版本无 quality 字段默认 good');
+    assert.equal(ctrl.hasSnapshot('old-nover'), false, '无 formatVersion 旧记录不得恢复为快照');
+    assert.equal(ctrl.hasSnapshot('old-v1'), false, '低 formatVersion 旧记录不得恢复为快照');
+    assert.equal(rawTable.has(legacyNoVerList.id), false, '列表扫描应批量清理无 formatVersion 旧记录');
+    assert.equal(rawTable.has(legacyV1List.id), false, '列表扫描应批量清理低 formatVersion 旧记录');
+    assert.equal((await store.listBoardStates({ context })).has('old-nover'), false);
+    assert.equal((await store.listBoardStates({ context })).has('old-v1'), false);
   });
 
   test('[持久化] snapshot-controller：prewarmBoardSnapshots 受控并发解码入内存缓存且零网络请求（#210）', async () => {
