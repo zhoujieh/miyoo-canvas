@@ -106,7 +106,7 @@ export function checkPublicProjectRoute(method, subpath) {
   }
   if (subpath === '/api/snapshot-image') {
     return method === 'POST'
-      ? { allowed: true, auth: 'write', rateKey: 'snapshot-image' }
+      ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
   if (subpath === '/api/voice/summarize') {

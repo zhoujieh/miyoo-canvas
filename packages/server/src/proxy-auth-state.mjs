@@ -1,10 +1,17 @@
 import {
   hasCookieNamed,
+  isInternalMiyooCookieName,
   isLoginEligibleService,
   isValidLoggedInCookieName,
 } from '@miyoo/schema/service-login';
+import { boardNeedsIsolatedSubdomain } from '@miyoo/schema/board-subdomain';
+import { normalizeCredentialCookies, parseCookieString } from './identities.mjs';
 
 export const AUTH_STATE_PATH = '/__miyoo/auth-state';
+
+const DEFAULT_RELOAD_EPOCH_TTL_MS = 5_000;
+const DEFAULT_MAX_RELOAD_EPOCHS = 256;
+const NON_AUTH_NOISE_COOKIE_RE = /^(?:_ga(?:_.*)?|_gid|_gat(?:_.*)?|_gcl_.*|_fbp|_fbc|_hj.*|_ym_.*|__utm[a-z]|ajs_.*|intercom-.*|mp_.*|(?:__host-|__secure-)?(?:csrf|xsrf|x-csrf|x-xsrf|csrftoken|csrf_token|xsrf-token)(?:[_-].*)?)$/i;
 
 /**
  * 组装暴露给前端 runtime.services 的最小安全登录配置：
@@ -39,6 +46,247 @@ export function buildAuthStateConnectSrc(routing) {
     }
   }
   return origins.size ? `'self' ${[...origins].join(' ')}` : null;
+}
+
+function parseSetCookieEntry(raw, currentNow) {
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(';');
+  const first = parts[0]?.trim();
+  if (!first) return null;
+  const eq = first.indexOf('=');
+  if (eq <= 0) return null;
+  const name = first.slice(0, eq).trim();
+  const value = first.slice(eq + 1).trim();
+  if (!name || isInternalMiyooCookieName(name)) return null;
+  let expired = false;
+  for (let i = 1; i < parts.length; i++) {
+    const attr = parts[i].trim();
+    const attrEq = attr.indexOf('=');
+    const attrKey = (attrEq >= 0 ? attr.slice(0, attrEq) : attr).trim().toLowerCase();
+    const attrVal = attrEq >= 0 ? attr.slice(attrEq + 1).trim() : '';
+    if (attrKey === 'max-age') {
+      const seconds = Number(attrVal);
+      if (Number.isFinite(seconds) && seconds <= 0) expired = true;
+    } else if (attrKey === 'expires') {
+      const ts = Date.parse(attrVal);
+      if (Number.isFinite(ts) && ts <= currentNow()) expired = true;
+    }
+  }
+  return { name, value, expired };
+}
+
+/**
+ * 判断代理上游返回的 Set-Cookie 是否真正构成身份态变化：
+ * - 过滤 _ga / CSRF 等非身份追踪 Cookie 与同值续期；
+ * - 若服务声明了 loggedInCookie 或当前画板存在受管身份 Cookie，则仅当对应 Cookie 的值或存活态发生真实变更时返回 true。
+ */
+export function shouldNotifyAuthChanged({
+  setCookies,
+  requestCookieHeader = '',
+  service = null,
+  managedCookieNames = null,
+  observedChanged = null,
+  now = Date.now,
+}) {
+  const list = Array.isArray(setCookies) ? setCookies : (setCookies ? [setCookies] : []);
+  if (!list.length) return false;
+  const currentNow = typeof now === 'function' ? now : Date.now;
+  const parsed = list.map(raw => parseSetCookieEntry(raw, currentNow)).filter(Boolean);
+  if (!parsed.length) return false;
+
+  const loggedInCookie = isValidLoggedInCookieName(service?.loggedInCookie) ? service.loggedInCookie : null;
+  const managedSet = managedCookieNames instanceof Set
+    ? managedCookieNames
+    : (Array.isArray(managedCookieNames) ? new Set(managedCookieNames) : null);
+
+  const relevant = (loggedInCookie || (managedSet && managedSet.size > 0))
+    ? parsed.filter(entry => entry.name === loggedInCookie || Boolean(managedSet?.has(entry.name)))
+    : parsed.filter(entry => !NON_AUTH_NOISE_COOKIE_RE.test(entry.name));
+
+  if (!relevant.length) return false;
+  if (observedChanged === false) return false;
+
+  const priorMap = parseCookieString(typeof requestCookieHeader === 'string' ? requestCookieHeader : '');
+  return relevant.some(entry => (
+    entry.expired
+      ? priorMap.has(entry.name)
+      : (!priorMap.has(entry.name) || priorMap.get(entry.name) !== entry.value)
+  ));
+}
+
+export function collectManagedCookieNames(boardContext, runtime) {
+  const names = new Set();
+  if (typeof boardContext?.identitySession?.cookieHeader === 'string') {
+    for (const name of parseCookieString(boardContext.identitySession.cookieHeader).keys()) {
+      names.add(name);
+    }
+  }
+  const identityId = boardContext?.effectiveIdentityId;
+  const cred = identityId && runtime?.profileIdentities && Object.hasOwn(runtime.profileIdentities, identityId)
+    ? runtime.profileIdentities[identityId]
+    : null;
+  if (cred?.cookies) {
+    for (const name of normalizeCredentialCookies(cred.cookies).keys()) {
+      names.add(name);
+    }
+  }
+  return names.size ? names : null;
+}
+
+export function resolveIsolatedBoardId(service, boardContext) {
+  const boardId = typeof boardContext?.boardId === 'string' && boardContext.boardId ? boardContext.boardId : null;
+  if (!boardId) return null;
+  const isIsolated = Boolean(
+    boardContext.isIsolatedBoardSubdomain ||
+    boardContext.effectiveIdentityId ||
+    boardContext.identitySession ||
+    /^https?:\/\/b--/i.test(String(service?.proxyOrigin ?? '')),
+  );
+  return isIsolated ? boardId : null;
+}
+
+/**
+ * 代理收到 Set-Cookie 后按收窄规则通知快照失效；b-- 隔离画板仅定向失效自身。
+ */
+export function notifyProxyAuthChanged({ request, responseHeaders, service, runtime, boardContext, observedChanged = null }) {
+  if (!responseHeaders?.['set-cookie']?.length || typeof boardContext?.onAuthChanged !== 'function') return false;
+  const requestCookieHeader = boardContext.identitySession?.cookieHeader ?? request?.headers?.cookie ?? '';
+  const managedCookieNames = collectManagedCookieNames(boardContext, runtime);
+  if (!shouldNotifyAuthChanged({
+    setCookies: responseHeaders['set-cookie'],
+    requestCookieHeader,
+    service,
+    managedCookieNames,
+    observedChanged,
+  })) {
+    return false;
+  }
+  const isolatedBoardId = resolveIsolatedBoardId(service, boardContext);
+  boardContext.onAuthChanged(
+    service.id,
+    !isolatedBoardId && service.shareCookies !== false,
+    isolatedBoardId ? { boardId: isolatedBoardId, isolatedBoardId } : undefined,
+  );
+  return true;
+}
+
+/**
+ * 手动刷新画板 5 秒 reloadEpoch 缓存穿透窗口（按 boardId 记录并在 TTL 后自动过期清理）。
+ */
+export function createReloadEpochStore({
+  ttlMs = DEFAULT_RELOAD_EPOCH_TTL_MS,
+  maxEntries = DEFAULT_MAX_RELOAD_EPOCHS,
+  now = Date.now,
+} = {}) {
+  const currentNow = typeof now === 'function' ? now : Date.now;
+  const entries = new Map();
+
+  function removeEntry(boardId) {
+    const existing = entries.get(boardId);
+    if (!existing) return;
+    if (existing.timer) clearTimeout(existing.timer);
+    entries.delete(boardId);
+  }
+
+  function prune(ts = currentNow()) {
+    for (const [boardId, entry] of entries) {
+      if (entry.expiresAt <= ts) removeEntry(boardId);
+    }
+  }
+
+  function mark(boardId, { serviceId = null, isolated = false } = {}) {
+    if (typeof boardId !== 'string' || !boardId) return 0;
+    const ts = currentNow();
+    prune(ts);
+    removeEntry(boardId);
+    while (entries.size >= maxEntries) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      removeEntry(oldest);
+    }
+    const expiresAt = ts + ttlMs;
+    const timer = setTimeout(() => {
+      const cur = entries.get(boardId);
+      if (cur && cur.expiresAt <= currentNow()) entries.delete(boardId);
+    }, ttlMs);
+    timer.unref?.();
+    entries.set(boardId, { expiresAt, serviceId: serviceId || null, isolated: Boolean(isolated), timer });
+    return expiresAt;
+  }
+
+  function isActive({
+    serviceId = null,
+    boardId = null,
+    resolvedBoardId = null,
+    requestUrl = '',
+    referer = '',
+    isIsolatedSubdomain = false,
+  } = {}) {
+    if (!entries.size) return false;
+    const ts = currentNow();
+    prune(ts);
+    if (!entries.size) return false;
+    const isBoardLive = id => {
+      const entry = id ? entries.get(id) : null;
+      return Boolean(entry && entry.expiresAt > ts);
+    };
+    if (isIsolatedSubdomain) return isBoardLive(boardId);
+    if (isBoardLive(boardId) || isBoardLive(resolvedBoardId)) return true;
+    for (const raw of [requestUrl, referer]) {
+      if (typeof raw !== 'string' || !raw.includes('__miyoo_board=')) continue;
+      const parsed = URL.parse(raw, 'http://localhost');
+      const paramId = parsed?.searchParams.get('__miyoo_board');
+      if (isBoardLive(paramId)) return true;
+    }
+    if (serviceId) {
+      for (const entry of entries.values()) {
+        if (!entry.isolated && entry.serviceId === serviceId && entry.expiresAt > ts) return true;
+      }
+    }
+    return false;
+  }
+
+  async function handleRoute(request, response, { boardId, origin, isPublicReview, verifyPageToken, load, send, json }) {
+    if (isPublicReview) {
+      return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
+    }
+    if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
+    if (request.headers.origin !== origin) {
+      return json(response, 403, { ok: false, message: '请求来源不匹配' });
+    }
+    const fetchSite = request.headers['sec-fetch-site'];
+    if (fetchSite !== undefined && fetchSite !== 'same-origin') {
+      return json(response, 403, { ok: false, message: '禁止跨站触发画板穿透刷新' });
+    }
+    if (typeof verifyPageToken !== 'function' || !verifyPageToken(request.headers['x-miyoo-page-token'])) {
+      return json(response, 403, { ok: false, message: '可信画布页面令牌缺失或无效' });
+    }
+    if (typeof boardId !== 'string' || !boardId || boardId.length > 128) {
+      return json(response, 400, { ok: false, message: '缺少有效的 boardId' });
+    }
+    const data = await load();
+    const board = (data?.view ?? data?.canvas)?.scenes?.find(item => item.id === boardId);
+    if (!board) return json(response, 404, { ok: false, message: '未找到对应的画板' });
+    mark(boardId, {
+      serviceId: board.source?.kind === 'url' ? (board.source.service ?? null) : null,
+      isolated: boardNeedsIsolatedSubdomain(board),
+    });
+    return send(response, 204);
+  }
+
+  function clear() {
+    for (const entry of entries.values()) {
+      if (entry.timer) clearTimeout(entry.timer);
+    }
+    entries.clear();
+  }
+
+  function size() {
+    prune();
+    return entries.size;
+  }
+
+  return { mark, isActive, handleRoute, clear, size };
 }
 
 function corsHeadersFor(request, runtime) {

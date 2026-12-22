@@ -29,10 +29,14 @@ import {
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
-import { isStaticCacheablePath, mergeVaryHeader, serveStaticUpstream } from './static-upstream.mjs';
-import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
+import {
+  buildSafeAreaCssCacheKey, createSafeAreaCssCache, formatSafeAreaKey, isHashedImmutableStaticPath, isHmrPath,
+  isStaticCacheablePath, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
+  sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
+} from './static-upstream.mjs';
+import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
-export { isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
+export { createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 
@@ -266,6 +270,8 @@ function upstreamHeaders(request, service, target, upgrade, options = {}, identi
   if (disableConditional) {
     delete headers['if-none-match'];
     delete headers['if-modified-since'];
+  } else if (typeof headers['if-none-match'] === 'string') {
+    headers['if-none-match'] = normalizeUpstreamIfNoneMatch(headers['if-none-match']);
   }
   if (!upgrade && !headers['content-length'] && request.headers['transfer-encoding']?.toLowerCase() === 'chunked') {
     headers['transfer-encoding'] = 'chunked';
@@ -670,7 +676,8 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';
-    const allowStaticCacheRequest = isGetOrHead && !matchedRule && !isDocumentOrStyleDest && isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
+    const bypassStaticCache = Boolean(boardContext.bypassStaticCache);
+    const allowStaticCacheRequest = !bypassStaticCache && isGetOrHead && !matchedRule && !isDocumentOrStyleDest && isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
     const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
     const upstream = upstreamRequest(request, target, service, upstreamPath, false, { disableConditional: !allowStaticCacheRequest, allowCompression: allowStaticCacheRequest }, boardContext.identitySession, cookieHooks);
     upstream.on('error', fail);
@@ -680,9 +687,10 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     upstream.on('response', async result => {
       try {
         const status = result.statusCode;
-        if (result.headers['set-cookie']?.length) boardContext.recordSetCookies?.(result.headers['set-cookie']);
+        const upstreamEtag = typeof result.headers.etag === 'string' ? result.headers.etag.trim() : '';
+        const observedCookieChange = result.headers['set-cookie']?.length ? (boardContext.recordSetCookies?.(result.headers['set-cookie']) ?? null) : null;
         const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
-        if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
+        notifyProxyAuthChanged({ request, responseHeaders: headers, service, runtime, boardContext, observedChanged: observedCookieChange });
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
         const contentType = headers['content-type'] ?? '';
         const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
@@ -695,8 +703,10 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           !isHtml && !isNonStaticJson && !isEventStream &&
           !(isCss && rewriteEnabled) &&
           !headers['set-cookie']?.length;
+        const allowRewrittenCssCache = !bypassStaticCache && isGetOrHead && !matchedRule && !isHmrPath(pathname) &&
+          status === 200 && isCss && rewriteEnabled && !headers['set-cookie']?.length;
         if (allowStaticCacheResponse) {
-          headers['cache-control'] = 'no-cache';
+          headers['cache-control'] = staticCacheControlFor(pathname);
           headers.vary = mergeVaryHeader(headers.vary);
         } else if (readOnly && status >= 200 && status < 400) {
           headers['cache-control'] = 'no-store';
@@ -704,6 +714,13 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           delete headers['last-modified'];
         }
         resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext);
+        const safeAreaKey = formatSafeAreaKey(safeArea, rewriteEnabled), cssCache = resolveSafeAreaCssCache(boardContext, runtime);
+        const cachedCss = allowRewrittenCssCache && upstreamEtag ? cssCache.get(buildSafeAreaCssCacheKey(service, upstreamPath, upstreamEtag, safeAreaKey)) : null;
+        if (cachedCss) {
+          result.resume();
+          await sendSafeAreaCssResponse({ request, response, status, headers, rewrittenEntry: cachedCss, safeAreaKey, allowCache: true, cssCache, rewriteSafeAreaCss });
+          return;
+        }
         const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
         const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
         const declaredLength = Number(headers['content-length']);
@@ -711,22 +728,10 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           supportedEncoding && (isPatchRule || isHtml || (isCss && rewriteEnabled));
 
         if (!shouldBuffer) {
-          if (request.method !== 'HEAD' && status !== 204 && status !== 304) {
-            tapTrafficResponse(result, {
-              traffic: boardContext.traffic,
-              boardId: boardContext.trafficBoardId || boardContext.boardId || null,
-              serviceId: service.id,
-              method: request.method,
-              url: upstreamPath,
-              status,
-              headers,
-              decompress: decompressBody,
-            });
-          }
-          response.writeHead(status, headers);
-          response.flushHeaders();
-          await pipeline(result, response);
-          return;
+          return await streamProxyStaticResponse({
+            request, response, result, status, headers, allowStaticCacheResponse, bypassStaticCache, tapTrafficResponse,
+            tapContext: { traffic: boardContext.traffic, boardId: boardContext.trafficBoardId || boardContext.boardId || null, serviceId: service.id, method: request.method, url: upstreamPath, status, decompress: decompressBody },
+          });
         }
 
         if (Number.isFinite(declaredLength) && declaredLength > maxRewriteBytes) {
@@ -799,24 +804,24 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         }
 
         const text = decoded.toString('utf8');
-        let body, frame;
-        if (isHtml) {
-          const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
-          const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
-          const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
-            directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
-          frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
-            !(status >= 300 && status < 400 && headers.location) &&
-            boardContext.frames.issue(service.proxyOrigin);
-          if (frame) headers['cache-control'] = 'no-store';
-          body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-            { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null });
-          headers['content-type'] = 'text/html; charset=utf-8';
-          boardContext.applyStorageIsolation?.(headers);
-        } else {
-          body = rewriteSafeAreaCss(text);
-          headers['content-type'] = 'text/css; charset=utf-8';
+        if (!isHtml) {
+          const contentToken = upstreamEtag || ('body:' + createHash('sha256').update(rawBuffer).digest('hex').slice(0, 16));
+          const cacheKey = buildSafeAreaCssCacheKey(service, upstreamPath, contentToken, safeAreaKey);
+          await sendSafeAreaCssResponse({ request, response, status, headers, rawText: text, cacheKey, safeAreaKey, allowCache: allowRewrittenCssCache, cssCache, rewriteSafeAreaCss });
+          return;
         }
+        const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
+        const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
+        const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
+          directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
+        const frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
+          !(status >= 300 && status < 400 && headers.location) &&
+          boardContext.frames.issue(service.proxyOrigin);
+        if (frame) headers['cache-control'] = 'no-store';
+        const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
+          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null });
+        headers['content-type'] = 'text/html; charset=utf-8';
+        boardContext.applyStorageIsolation?.(headers);
         delete headers['content-encoding'];
         if (typeof body !== 'string') delete headers['content-length'];
         else headers['content-length'] = Buffer.byteLength(body);

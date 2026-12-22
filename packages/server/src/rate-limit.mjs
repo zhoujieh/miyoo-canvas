@@ -6,7 +6,7 @@ const DEFAULT_LIMITS = {
   annotations: { max: 30, windowMs: 60_000 },
   media: { max: 10, windowMs: 60_000 },
   voice: { max: 6, windowMs: 60_000 },
-  'snapshot-image': { max: 60, windowMs: 60_000 },
+  'snapshot-image': { max: 180, windowMs: 60_000 },
   sync: { max: 30, windowMs: 60_000 },
   proxyWrite: { max: 120, windowMs: 60_000 },
   proxyTotal: { max: 600, windowMs: 60_000 },
