@@ -1,1 +1,1 @@
-export const RUNTIME_VERSION = '0.12.4';
+export const RUNTIME_VERSION = '0.12.5';
