@@ -678,12 +678,15 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   assert.doesNotMatch(res.body, /name="miyoo-server-mode"/);
 });
 
-test('[鉴权] public-review：只读 viewer 调 /api/snapshot-image 带 PageToken 返回 200、SSRF 拦截仍在且限流 180/min（#198）', async t => {
+test('[鉴权] public-review：只读访客调外链代理 → 放行不缓存、拦内网并独立限流（#198、#210）', async t => {
+  let upstreamHits = 0;
   const png1x1 = Buffer.from(
     '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
     'hex',
   );
-  const imgServer = http.createServer((_req, res) => {
+  const imgServer = http.createServer((req, res) => {
+    upstreamHits++;
+    if (req.url.endsWith('.css')) return res.writeHead(200, { 'Content-Type': 'text/css' }).end('body{margin:0}');
     res.writeHead(200, { 'Content-Type': 'image/png' }).end(png1x1);
   });
   await new Promise(resolve => imgServer.listen(0, '127.0.0.1', resolve));
@@ -711,6 +714,10 @@ test('[鉴权] public-review：只读 viewer 调 /api/snapshot-image 带 PageTok
     baseDomain: 'canvas.example.com',
     publicProtocol: 'https',
     snapshotImageOptions: {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      createConnection: () => netConnect({ host: '127.0.0.1', port: imgPort }),
+    },
+    snapshotAssetOptions: {
       lookup: async () => [{ address: '93.184.216.34', family: 4 }],
       createConnection: () => netConnect({ host: '127.0.0.1', port: imgPort }),
     },
@@ -763,10 +770,37 @@ test('[鉴权] public-review：只读 viewer 调 /api/snapshot-image 带 PageTok
   assert.equal(ssrfRes.status, 403);
   assert.doesNotMatch(ssrfRes.body, /CAPABILITY_DENIED/);
 
-  // 默认突发限流窗口提升至 180/min
+  // 外链 CSS 代理：Viewer 带 PageToken 放行，公网模式不缓存（同 URL 两次都回源，避免跨访客共享）
+  const assetCall = body => rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/snapshot-asset',
+    headers: {
+      Host: mainHost, Origin: mainOrigin, Referer: `${mainOrigin}/demo/`, 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'application/json', Cookie: viewCookie,
+    },
+    body: JSON.stringify(body),
+  });
+  const hitsBefore = upstreamHits;
+  for (let i = 0; i < 2; i++) {
+    const cssRes = await assetCall({ boardId: 'home', url: 'http://cdn.example.com/a.css', kind: 'css' });
+    assert.equal(cssRes.status, 200);
+    assert.match(cssRes.headers['content-type'], /^text\/css/);
+    assert.equal(cssRes.headers['cache-control'], 'no-store');
+  }
+  assert.equal(upstreamHits - hitsBefore, 2, '公网模式不启用服务端缓存');
+  assert.equal((await assetCall({ boardId: 'home', url: 'http://127.0.0.1/a.css', kind: 'css' })).status, 403);
+  assert.equal((await assetCall({ boardId: 'home', url: 'http://cdn.example.com/a.css' })).status, 422);
+  const assetGet = await rawReq(app.port, { path: '/demo/api/snapshot-asset', headers: { Host: mainHost, Cookie: viewCookie } });
+  assert.equal(assetGet.status, 403);
+
+  // 默认突发限流窗口：图片 180/min，外链资源 240/min
   const limiter = createRateLimiter();
   for (let i = 0; i < 180; i++) {
     assert.equal(limiter.check('snapshot-image', '203.0.113.10', 1000).allowed, true);
   }
   assert.equal(limiter.check('snapshot-image', '203.0.113.10', 1000).allowed, false);
+  for (let i = 0; i < 240; i++) {
+    assert.equal(limiter.check('snapshot-asset', '203.0.113.10', 1000).allowed, true);
+  }
+  assert.equal(limiter.check('snapshot-asset', '203.0.113.10', 1000).allowed, false);
 });
