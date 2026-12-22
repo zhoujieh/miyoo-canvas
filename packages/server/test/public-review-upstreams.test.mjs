@@ -383,7 +383,7 @@ test('[鉴权] public-review-guard Default-Deny 白名单与能力门控契约�
   assert.equal(checkPublicProjectRoute('HEAD', '/api/annotations/media').allowed, true);
   assert.equal(checkPublicProjectRoute('POST', '/api/annotations/media').auth, 'write');
   assert.equal(checkPublicProjectRoute('POST', '/api/snapshot-image').allowed, true);
-  assert.equal(checkPublicProjectRoute('POST', '/api/snapshot-image').auth, 'write');
+  assert.equal(checkPublicProjectRoute('POST', '/api/snapshot-image').auth, 'view');
   assert.equal(checkPublicProjectRoute('PATCH', '/api/annotations').auth, 'write');
   assert.equal(checkPublicProjectRoute('GET', '/api/sync/annotations').auth, 'sync');
   assert.equal(checkPublicProjectRoute('PUT', '/api/sync/annotations').auth, 'sync');

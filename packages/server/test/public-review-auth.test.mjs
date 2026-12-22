@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { connect as netConnect } from 'node:net';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import {
   verifySessionCookie,
 } from '../src/public-auth.mjs';
 import { DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from '../src/review-media.mjs';
-import { extractClientIp } from '../src/rate-limit.mjs';
+import { createRateLimiter, extractClientIp } from '../src/rate-limit.mjs';
 
 function rawReq(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -166,7 +167,7 @@ test('[鉴权] 双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Ho
   const crossProj = await rawReq(app.port, { path: '/other/api/canvas', headers: { Host: mainHost, Cookie: viewCookie } });
   assert.equal(crossProj.status, 401);
 
-  // 只读 Viewer 禁止写标注、上传视频和调用 /api/snapshot-image（收窄为 annotation:write）
+  // 只读 Viewer 禁止写标注，但允许携带 PageToken 访问 /api/snapshot-image（放行至 auth: 'view'，不再返回 CAPABILITY_DENIED）
   const viewerHtml = await rawReq(app.port, { path: '/demo/', headers: { Host: mainHost, Cookie: viewCookie } });
   const viewerPageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(viewerHtml.body)?.[1];
   assert.ok(viewerPageToken);
@@ -182,17 +183,16 @@ test('[鉴权] 双口令鉴权、HTML 壳与 401 约定、?token 302 剥离、Ho
   });
   assert.equal(viewerWrite.status, 403);
 
-  const viewerSnapshotImage = await rawReq(app.port, {
+  const viewerSnapshotNoToken = await rawReq(app.port, {
     method: 'POST',
     path: '/demo/api/snapshot-image',
     headers: {
       Host: mainHost, Origin: mainOrigin, Referer: `${mainOrigin}/demo/`, 'Sec-Fetch-Site': 'same-origin',
-      'X-Miyoo-Page-Token': viewerPageToken, 'Content-Type': 'application/json', Cookie: viewCookie,
+      'Content-Type': 'application/json', Cookie: viewCookie,
     },
     body: JSON.stringify({ boardId: 'home', url: 'https://cdn.example.com/a.png' }),
   });
-  assert.equal(viewerSnapshotImage.status, 403);
-  assert.equal(JSON.parse(viewerSnapshotImage.body).code, 'CAPABILITY_DENIED');
+  assert.equal(viewerSnapshotNoToken.status, 403);
 
   // 3) POST /demo/api/auth 校验 reviewToken 种下会话 Cookie + 匿名归属 Cookie（miyoo_reviewer_id）
   const wrongAuth = await rawReq(app.port, {
@@ -676,4 +676,97 @@ test('[鉴权] serveHtml：本地模式不注入 miyoo-server-mode meta 标签�
   assert.equal(res.status, 200);
   assert.match(res.body, /<meta name="miyoo-page-token"/);
   assert.doesNotMatch(res.body, /name="miyoo-server-mode"/);
+});
+
+test('[鉴权] public-review：只读 viewer 调 /api/snapshot-image 带 PageToken 返回 200、SSRF 拦截仍在且限流 180/min（#198）', async t => {
+  const png1x1 = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
+    'hex',
+  );
+  const imgServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'image/png' }).end(png1x1);
+  });
+  await new Promise(resolve => imgServer.listen(0, '127.0.0.1', resolve));
+  const imgPort = imgServer.address().port;
+  t.after(() => new Promise(resolve => imgServer.close(resolve)));
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-snap-viewer-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const projectDir = path.join(tmp, 'demo');
+  const staticRoot = path.join(tmp, 'static-app');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(staticRoot, { recursive: true });
+  await writeFile(path.join(staticRoot, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'Viewer Snapshot Demo',
+    scenes: [{ id: 'home', title: 'Home', source: { kind: 'url', service: 'web', path: '/' } }],
+  }));
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    snapshotImageOptions: {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      createConnection: () => netConnect({ host: '127.0.0.1', port: imgPort }),
+    },
+    cloudConfig: {
+      sessionSecret: 'viewer-snap-secret-0123456789abcdef',
+      projects: {
+        demo: {
+          projectDir,
+          viewToken: 'viewer-only-tok',
+          reviewToken: 'reviewer-tok',
+          upstreams: { web: { type: 'static', root: staticRoot } },
+        },
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const mainHost = 'canvas.example.com';
+  const mainOrigin = 'https://canvas.example.com';
+  const exchange = await rawReq(app.port, { path: '/demo/?token=viewer-only-tok', headers: { Host: mainHost } });
+  assert.equal(exchange.status, 302);
+  const viewCookie = cookiePairHeader(exchange.headers['set-cookie']);
+
+  const html = await rawReq(app.port, { path: '/demo/', headers: { Host: mainHost, Cookie: viewCookie } });
+  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html.body)?.[1];
+  assert.ok(pageToken);
+
+  const okRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/snapshot-image',
+    headers: {
+      Host: mainHost, Origin: mainOrigin, Referer: `${mainOrigin}/demo/`, 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'application/json', Cookie: viewCookie,
+    },
+    body: JSON.stringify({ boardId: 'home', url: 'http://cdn.example.com/ok.png' }),
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers['content-type'], 'image/png');
+
+  // SSRF 内网地址仍严格拦截
+  const ssrfRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/snapshot-image',
+    headers: {
+      Host: mainHost, Origin: mainOrigin, Referer: `${mainOrigin}/demo/`, 'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken, 'Content-Type': 'application/json', Cookie: viewCookie,
+    },
+    body: JSON.stringify({ boardId: 'home', url: 'http://127.0.0.1/secret.png' }),
+  });
+  assert.equal(ssrfRes.status, 403);
+  assert.doesNotMatch(ssrfRes.body, /CAPABILITY_DENIED/);
+
+  // 默认突发限流窗口提升至 180/min
+  const limiter = createRateLimiter();
+  for (let i = 0; i < 180; i++) {
+    assert.equal(limiter.check('snapshot-image', '203.0.113.10', 1000).allowed, true);
+  }
+  assert.equal(limiter.check('snapshot-image', '203.0.113.10', 1000).allowed, false);
 });

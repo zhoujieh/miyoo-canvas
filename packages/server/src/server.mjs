@@ -467,7 +467,7 @@ export async function start(options = {}) {
       projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
       maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
-    const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy();
+    const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy(options.snapshotImageOptions);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
     const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker();
     let lastLoggedMismatch = null;
