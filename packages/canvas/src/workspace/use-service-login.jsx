@@ -46,6 +46,7 @@ export function useServiceLogin({
   const [activeServiceId, setActiveServiceId] = useState(null);
   const [guideServiceId, setGuideServiceId] = useState(null);
   const [authByService, setAuthByService] = useState(() => ({}));
+  const authByServiceRef = useRef({});
   const probedKeysRef = useRef(new Set());
   const directProbedKeysRef = useRef(new Set());
   const allBoardsRef = useRef(allBoards);
@@ -61,15 +62,25 @@ export function useServiceLogin({
   const activeService = activeServiceId ? (loginableById.get(activeServiceId) ?? null) : null;
 
   const updateServiceAuth = useCallback((serviceId, patch) => {
+    const current = authByServiceRef.current[serviceId] ?? { hasLoginCookie: null, saw401: false };
+    const next = { ...current, ...patch };
+    if (next.hasLoginCookie === current.hasLoginCookie && next.saw401 === current.saw401) {
+      return;
+    }
+    authByServiceRef.current = { ...authByServiceRef.current, [serviceId]: next };
+    // 观测到已登录态失效（登出或登录态后出现 401）：递增 authEpoch 并清空该项目 IDB 快照防敏感残图。
+    if (current.hasLoginCookie === true && (next.hasLoginCookie === false || next.saw401 === true)) {
+      bridges?.bumpAuthEpoch?.({ clearStore: true });
+    }
     setAuthByService(prev => {
-      const current = prev[serviceId] ?? { hasLoginCookie: null, saw401: false };
-      const next = { ...current, ...patch };
-      if (next.hasLoginCookie === current.hasLoginCookie && next.saw401 === current.saw401) {
+      const prevEntry = prev[serviceId] ?? { hasLoginCookie: null, saw401: false };
+      const merged = { ...prevEntry, ...patch };
+      if (merged.hasLoginCookie === prevEntry.hasLoginCookie && merged.saw401 === prevEntry.saw401) {
         return prev;
       }
-      return { ...prev, [serviceId]: next };
+      return { ...prev, [serviceId]: merged };
     });
-  }, []);
+  }, [bridges]);
 
   const probeServiceAuth = useCallback(async serviceId => {
     const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { sharedCookieOnly: true });
@@ -205,15 +216,17 @@ export function useServiceLogin({
   const handleLoginSuccess = useCallback(service => {
     setActiveServiceId(null);
     if (!service?.id) return;
+    bridges?.bumpAuthEpoch?.({ clearStore: false });
     updateServiceAuth(service.id, { hasLoginCookie: true, saw401: false });
     onStatus?.(`已登录 ${service.label || service.id}，正在刷新页面…`);
     void refreshServiceBoards(service.id);
-  }, [updateServiceAuth, refreshServiceBoards, onStatus]);
+  }, [bridges, updateServiceAuth, refreshServiceBoards, onStatus]);
 
   const handleFallbackRefresh = useCallback(service => {
     if (!service?.id) return;
+    bridges?.bumpAuthEpoch?.({ clearStore: false });
     void refreshServiceBoards(service.id);
-  }, [refreshServiceBoards]);
+  }, [bridges, refreshServiceBoards]);
 
   const headerAction = useMemo(() => {
     if (!loginableServices.length) return null;

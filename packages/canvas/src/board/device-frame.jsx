@@ -16,6 +16,7 @@ import {
   boardLoadLabels,
   boardSlowAfter,
   buildBoardSnapshotKey,
+  canCaptureLiveSnapshot,
   resolveLockedStatusAppearance,
   resolveSnapshotFetchPlan,
 } from './board-status.mjs';
@@ -23,6 +24,7 @@ import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { createSnapshotCaptureScheduler, rasterizeSnapshotResult } from './snapshot-capture.mjs';
+import { canAdoptHydratedSnapshot } from './snapshot-store.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -328,7 +330,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   }
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
-  const canCaptureLive = !isPublicReview && (display === 'live' || flushing);
+  // 放开公网评审模式客户端活页截图，严禁触发服务端 /api/board-snapshot（由 resolveSnapshotFetchPlan 守门）。
+  const canCaptureLive = canCaptureLiveSnapshot({ display, flushing });
   const handleBoardDeadline = useCallback(() => {
     bridges?.get?.(board.id)?.markFailed?.();
   }, [bridges, board.id]);
@@ -347,6 +350,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   });
   const getSnapshotRevision = () => bridges?.snapshotRevision?.(board.id) ?? 0;
   const snapshotRevision = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getSnapshotRevision, getSnapshotRevision);
+  const getSnapshotEpoch = () => bridges?.snapshotEpoch?.() ?? 0;
+  const snapshotEpoch = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getSnapshotEpoch, getSnapshotEpoch);
   const getFrameReady = () => Boolean(bridges?.get?.(board.id)?.ready);
   const frameReady = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameReady, getFrameReady);
   const getFrameCanCapture = () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false;
@@ -358,6 +363,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const basePageRef = useRef(basePage);
   basePageRef.current = basePage;
   const activeCaptureKeyRef = useRef('');
+  const [hydratingPersistent, setHydratingPersistent] = useState(false);
   const lastRevisionRef = useRef(snapshotRevision);
   if (lastRevisionRef.current !== snapshotRevision) {
     lastRevisionRef.current = snapshotRevision;
@@ -365,18 +371,55 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   }
 
   useLayoutEffect(() => {
-    const activeKey = snapshotKey + '\0' + snapshotRevision;
+    const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
     activeCaptureKeyRef.current = activeKey;
     const remembered = bridges?.getSnapshot?.(snapshotKey) ?? null;
     image.current = remembered;
     setSnapshot(remembered);
     setRefreshing(false);
     setSnapshotStatus(remembered ? 'ready' : (isPublicReview || bridges?.hasLoadedLive?.(snapshotKey)) ? 'empty' : 'loading');
+    let cancelled = false;
+    if (!remembered && typeof bridges?.loadPersistentSnapshot === 'function') {
+      const hydrateSeq = ++captureSeqRef.current;
+      setHydratingPersistent(true);
+      void bridges.loadPersistentSnapshot(snapshotKey).then(async loaded => {
+        if (!loaded?.blob || !canAdoptHydratedSnapshot({
+          activeKey, currentActiveKey: activeCaptureKeyRef.current, hydrateSeq,
+          adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
+        })) return;
+        const url = URL.createObjectURL(loaded.blob);
+        let adopted = false;
+        try {
+          const decoded = new Image();
+          decoded.src = url;
+          await decoded.decode();
+          if (!canAdoptHydratedSnapshot({
+            activeKey, currentActiveKey: activeCaptureKeyRef.current, hydrateSeq,
+            adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
+          })) return;
+          adoptedSeqRef.current = hydrateSeq;
+          image.current = url;
+          bridges.setSnapshot?.(snapshotKey, url, { capturedAt: loaded.capturedAt, persist: false });
+          adopted = true;
+          setSnapshot(url);
+          setSnapshotStatus('ready');
+        } catch {
+          // 持久化快照解码失败时静默降级常规加载。
+        } finally {
+          if (!adopted) URL.revokeObjectURL(url);
+        }
+      }).catch(() => {}).finally(() => {
+        if (!cancelled && activeCaptureKeyRef.current === activeKey) setHydratingPersistent(false);
+      });
+    } else {
+      setHydratingPersistent(false);
+    }
     return () => {
+      cancelled = true;
       activeCaptureKeyRef.current = '';
       image.current = null;
     };
-  }, [bridges, snapshotKey, snapshotRevision]);
+  }, [bridges, isPublicReview, snapshotKey, snapshotRevision, snapshotEpoch]);
   useLayoutEffect(() => {
     if (!cached || !bridges?.retainSnapshot) return undefined;
     bridges.retainSnapshot(cached);
@@ -391,7 +434,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       schedulerRef.current = null;
       return undefined;
     }
-    const activeKey = snapshotKey + '\0' + snapshotRevision;
+    const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
     const controller = new AbortController();
     const doCapture = async () => {
       const frame = bridges?.get?.(board.id);
@@ -424,7 +467,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
         adoptedSeqRef.current = seq;
         pendingRefreshRef.current = false;
         image.current = url;
-        bridges?.setSnapshot?.(snapshotKey, url);
+        bridges?.setSnapshot?.(snapshotKey, url, { blob, capturedAt: Date.now() });
         adopted = true;
         setSnapshot(url);
         setSnapshotStatus('ready');
@@ -446,7 +489,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       scheduler.dispose();
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
+  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision, snapshotEpoch]);
   const prevRouteRef = useRef('');
   useEffect(() => {
     const prev = prevRouteRef.current;
@@ -480,6 +523,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     };
   }, [flushing]);
   useEffect(() => {
+    if (hydratingPersistent) return;
     const prefetch = display === 'prefetch';
     const isQueued = display === 'queued';
     const plan = resolveSnapshotFetchPlan({
@@ -496,6 +540,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       if (plan.initialStatus !== null) setSnapshotStatus(plan.initialStatus);
       return;
     }
+    const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
     const { useCacheOnly, startDeadline, initialStatus, forceRefresh } = plan;
     const controller = new AbortController();
     setSnapshotStatus(initialStatus);
@@ -518,16 +563,16 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       }
       if (!response.ok) throw new Error('画板快照请求失败');
       const blob = await response.blob();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
       const url = URL.createObjectURL(blob);
       const decoded = new Image();
       decoded.src = url;
       let adopted = false;
       try {
         await decoded.decode();
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
         image.current = url;
-        if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url);
+        if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now() });
         adopted = true;
         setSnapshot(url);
         setSnapshotStatus('ready');
@@ -546,7 +591,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [display, effectiveLive, isPublicReview, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
+  }, [display, effectiveLive, isPublicReview, board.id, bridges, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);

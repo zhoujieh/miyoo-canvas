@@ -16,6 +16,15 @@ export const boardLoadLabels = {
 };
 
 /**
+ * 判断画板当前显示态是否允许触发客户端活页截图：
+ * 本地与公网评审双模式均允许对已挂载的 live / flushing 活页本地截屏；
+ * 服务端无头截屏 /api/board-snapshot 仍由 resolveSnapshotFetchPlan 对公网模式严格禁行。
+ */
+export function canCaptureLiveSnapshot({ display, flushing = false } = {}) {
+  return display === 'live' || Boolean(flushing);
+}
+
+/**
  * 计算非实时画板的快照拉取与超时策略：
  * - queued 排队态严禁触发后端新截屏（仅读 cached=1 磁盘缓存），且挂起 15s 超时倒计时；
  * - prefetch 预读态同样仅读缓存且不计超时；
