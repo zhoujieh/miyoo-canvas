@@ -191,3 +191,13 @@ test('支持 docs/architecture/ 白名单与 200 行上限，拦截已删除旧�
 
   assert.deepEqual(ok, []);
 });
+
+test('check-docs：补扫 .ts/.tsx 中的未登记 MIYOO_* 环境变量并拒绝已清理的历史根文件白名单', async () => {
+  const bad = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'packages/plugin/panels/panel.tsx': 'export const flag = process.env.MIYOO_TS_UNREGISTERED;\n',
+    'docs/plan/方案v5.md': '# old\n',
+  }, dir => docGovernanceViolations(dir));
+  assert.ok(bad.some(e => e.includes('panel.tsx -> MIYOO_TS_UNREGISTERED')));
+  assert.ok(bad.some(e => e.includes('docs/plan/方案v5.md')));
+});

@@ -214,10 +214,33 @@ function extractJsxStyleExpressions(source) {
   return expressions;
 }
 
+const astryxJsStyleRule = /\.astryx-[a-z0-9-]+[^;{}\n]*\{/;
+const astryxJsInsertRule = /\binsertRule\s*\([^)]*\.astryx-[a-z0-9-]+/;
+const styleAssignCall = /Object\.assign\s*\(\s*[^,)]+\.style\s*,\s*\{([^{}]*)\}/g;
+
+function astryxJsOverrideViolations(source, relative) {
+  const found = new Set();
+  const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  for (const m of clean.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g)) {
+    const literal = m[1] ?? m[2] ?? m[3] ?? '';
+    if (astryxJsStyleRule.test(literal)) {
+      found.add(`${relative} 禁止在脚本内通过样式规则覆写 .astryx-* 内部类名`);
+    }
+  }
+  if (astryxJsInsertRule.test(clean)) {
+    found.add(`${relative} 禁止通过 insertRule 覆写 .astryx-* 内部类名`);
+  }
+  return [...found];
+}
+
 function inlineStyleViolations(source, relative) {
   const found = new Set();
   const allowedProps = inlineStyleAllowlist.get(relative);
-  for (const expr of extractJsxStyleExpressions(source)) {
+  const expressions = [
+    ...extractJsxStyleExpressions(source),
+    ...[...source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ').matchAll(styleAssignCall)].map(match => match[1]),
+  ];
+  for (const expr of expressions) {
     const clean = expr.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
     for (const [, prop] of clean.matchAll(inlineStyleProp)) {
       if (!allowedProps?.has(prop)) {
@@ -273,6 +296,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
           errors.push(relative + ' ' + boundary.message);
         }
       }
+      errors.push(...astryxJsOverrideViolations(source, relative));
     }
     if (relative.endsWith('.css')) {
       const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -299,7 +323,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       errors.push(...capsuleNestingViolations(source, relative));
     }
     if (relative.startsWith('ui/')) continue;
-    if (/\.[jt]sx$/.test(relative)) {
+    if (/\.[cm]?[jt]sx?$/.test(relative)) {
       errors.push(...inlineStyleViolations(source, relative));
     }
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;

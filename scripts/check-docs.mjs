@@ -7,10 +7,10 @@ const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'deploy', 'local']);
 const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
 const allowedRoleRootFiles = {
-  plan: new Set(['方案v5.md']),
+  plan: new Set(),
   conventions: new Set(),
-  tasks: new Set(['任务书-chore-代码命名与历史截图清理.md']),
-  results: new Set(['chore-代码命名与历史截图清理结果.md']),
+  tasks: new Set(),
+  results: new Set(),
 };
 const MAX_ARCHITECTURE_LINES = 200;
 const REPO_PATH_PREFIX_RE = /^(?:packages|scripts|examples|docs)\/[A-Za-z0-9._\-\/\u4e00-\u9fff]+$/;
@@ -262,7 +262,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
       if (!existsSync(baseDir)) continue;
       for (const rel of walkFiles(baseDir)) {
         if (rel.includes('dist/') || rel.includes('node_modules/') || rel.endsWith('.test.mjs')) continue;
-        if (!/\.(?:mjs|js|jsx|json)$/.test(rel)) continue;
+        if (!/\.(?:mjs|js|jsx|ts|tsx|json)$/.test(rel)) continue;
         const content = readFileSync(path.join(baseDir, rel), 'utf8');
         for (const m of content.matchAll(/(?<![A-Za-z0-9_])(MIYOO_[A-Z0-9_]+)\b/g)) {
           if (!registered.has(m[1])) {
