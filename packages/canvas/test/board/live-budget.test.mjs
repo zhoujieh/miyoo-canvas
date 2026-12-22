@@ -12,6 +12,7 @@ import {
   isIsolatedSubdomainSource,
   liveFrames,
   liveSource,
+  nextOverviewState,
   nextSnapshotOverviewState,
 } from '../../src/board/live-budget.mjs';
 
@@ -57,9 +58,18 @@ test('[业务] live-budget：capacity 按 deviceMemory 分档并尊重显式 max
   assert.equal(capacity({ deviceMemory: 16 }, { maxFrames: 0 }), 0);
 });
 
-test('[业务] 25% 以下只用快照，已挂载页面和选中页优先占用席位', () => {
-  assert.deepEqual(state(0.2, 3, 'a'), { a: 'snapshot', b: 'snapshot', c: 'snapshot' });
-  assert.deepEqual(state(0.25, 3), { a: 'live', b: 'live', c: 'live' });
+test('[业务] 16% 以下只用快照，已挂载页面和选中页优先占用席位（#208）', () => {
+  assert.equal(nextOverviewState(undefined, 0.24), false);
+  assert.equal(nextOverviewState(undefined, 0.16), false);
+  assert.equal(nextOverviewState(undefined, 0.14), true);
+  assert.equal(nextOverviewState(false, 0.14), false);
+  assert.equal(nextOverviewState(false, 0.139), true);
+  assert.equal(nextOverviewState(true, 0.179), true);
+  assert.equal(nextOverviewState(true, 0.18), false);
+
+  assert.deepEqual(state(0.14, 3, 'a'), { a: 'snapshot', b: 'snapshot', c: 'snapshot', away: 'snapshot' });
+  assert.deepEqual(state(0.16, 4), { a: 'live', b: 'live', c: 'live', away: 'live' });
+  assert.deepEqual(state(0.24, 3), { a: 'live', b: 'live', c: 'live' });
   const mounted = new Map([['a', 'live'], ['b', 'live']]);
   assert.deepEqual(state(1, 2, null, mounted), { a: 'live', b: 'live', c: 'snapshot' });
   assert.deepEqual(state(1, 2, 'c', mounted), { a: 'snapshot', b: 'live', c: 'live' });
@@ -240,6 +250,34 @@ test('[业务] live-budget：有快照画板低缩放阈值 0.38/0.42 迟滞，�
     { hasSnapshot: new Set(['a']), hasFreshSnapshot: new Set(), snapshotOverview: true, overview: false },
   ));
   assert.equal(staleResult.a, 'live', '超龄快照画板进入视口时允许正常挂载活页静默刷新');
+
+  // 已在当前视口挂起 live（prior.live = true）的画板，刚拍出首张新鲜快照时保持 live 不被反手踢回 warm。
+  const keepLiveResult = Object.fromEntries(liveFrames(
+    boards,
+    sources,
+    viewport,
+    { x: 0, y: 0, zoom: 0.35 },
+    null,
+    { maxFrames: 3 },
+    new Map([['a', { live: true, expires: 100_000, used: 1 }]]),
+    viewport,
+    { now: 1000, keep: true, keepLimit: 14, keepSnapshotOverview: true, hasSnapshot: new Set(['a']), snapshotOverview: true, overview: false },
+  ));
+  assert.equal(keepLiveResult.a, 'live', '已在视口 live 的画板首拍出快照后保持 live');
+
+  // prior.live = false（已离屏/切离/缩远为 warm）且有新鲜快照时，在 0.35 缩放下仍保持 warm 不新挂 live。
+  const warmResult = Object.fromEntries(liveFrames(
+    boards,
+    sources,
+    viewport,
+    { x: 0, y: 0, zoom: 0.35 },
+    null,
+    { maxFrames: 3 },
+    new Map([['a', { live: false, expires: 100_000, used: 1 }]]),
+    viewport,
+    { now: 1000, keep: true, keepLimit: 14, keepSnapshotOverview: true, hasSnapshot: new Set(['a']), snapshotOverview: true, overview: false },
+  ));
+  assert.equal(warmResult.a, 'warm', 'prior.live=false 且有新鲜快照时保持 warm 不新挂 iframe');
 });
 
 test('[业务] live-budget：b-- 隔离子域画板按 1.8x 权重折算且单板预算仍可挂载（#198）', () => {

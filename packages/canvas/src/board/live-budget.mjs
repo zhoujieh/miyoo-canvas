@@ -78,9 +78,9 @@ export function liveSource(board, services, previews = [], scenarios = null) {
   };
 }
 
-export const liveZoom = 0.25;
-export const liveZoomExit = 0.22;
-export const liveZoomEnter = 0.28;
+export const liveZoom = 0.16;
+export const liveZoomExit = 0.14;
+export const liveZoomEnter = 0.18;
 export const snapshotLiveZoom = 0.40;
 export const snapshotLiveZoomExit = 0.38;
 export const snapshotLiveZoomEnter = 0.42;
@@ -160,7 +160,7 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const prior = plan && previous.get(id);
     const boardHasSnapshot = hasSnapshot ? hasSnapshot(id) : false;
     const boardHasFreshSnapshot = hasFreshSnapshot ? hasFreshSnapshot(id) : boardHasSnapshot;
-    const snapshotOverviewActive = boardHasFreshSnapshot && (
+    const snapshotOverviewActive = !prior?.live && boardHasFreshSnapshot && (
       plan?.snapshotOverview !== undefined ? plan.snapshotOverview : zoom < snapshotLiveZoom
     );
     const isBoardOverview = Boolean(plan?.overview) || snapshotOverviewActive;
