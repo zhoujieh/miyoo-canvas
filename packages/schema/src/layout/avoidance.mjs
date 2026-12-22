@@ -6,6 +6,7 @@ import {
   BOARD_CLEARANCE,
   BOARD_GRID,
   BOARD_HEADING_HEIGHT,
+  SECTION_GAP,
   STANDARD_COL_GAP,
   STANDARD_ROW_GAP,
   boardBounds,
@@ -262,10 +263,20 @@ export function resolveSectionAvoidance({
     for (const section of model.sections?.values?.() ?? []) {
       if ((section.parent ?? null) !== containerKey || !section.frame) continue;
       const isSeed = seedSet.has(section.id);
+      const origRect = nodeRectOf(originalNodes?.[section.id]);
+      const parentOrigin = sectionParentOrigin(model, section);
+      const prevX = origRect ? parentOrigin.x + origRect.x : section.frame.x;
+      const prevY = origRect ? parentOrigin.y + origRect.y : section.frame.y;
+      const prevW = origRect?.w ?? section.frame.w;
+      const prevH = origRect?.h ?? section.frame.h;
       const entry = {
         id: section.id,
         kind: 'section',
         isSeed,
+        prevX,
+        prevY,
+        prevW,
+        prevH,
         oldX: section.frame.x,
         oldY: section.frame.y,
         oldW: section.frame.w,
@@ -287,6 +298,10 @@ export function resolveSectionAvoidance({
         id: board.id,
         kind: 'board',
         isSeed: false,
+        prevX: board.x,
+        prevY: board.y,
+        prevW: board.w,
+        prevH: board.h,
         oldX: board.x,
         oldY: board.y,
         oldW: board.w,
@@ -316,13 +331,37 @@ export function resolveSectionAvoidance({
         if (other.id === current.id) continue;
         const anchor = byOrder(current, other) <= 0 ? current : other;
         const pushed = anchor === current ? other : current;
-        if (!overlapsWithClearance(anchor, pushed, clearance, headingHeight)) continue;
 
-        const dxNeed = Math.max(0, align(anchor.x + anchor.w + clearance) - pushed.x);
-        const dyNeed = Math.max(0, align(anchor.y + anchor.h + headingHeight + clearance) - pushed.y);
+        const bothSections = anchor.kind === 'section' && pushed.kind === 'section';
+        const overlapX = Math.min(anchor.x + anchor.w, pushed.x + pushed.w) - Math.max(anchor.x, pushed.x);
+        const wasAbove = anchor.prevY + anchor.prevH <= pushed.prevY;
+        const wasLeft = anchor.prevX + anchor.prevW <= pushed.prevX;
+        const anchorGrewDown = anchor.y + anchor.h > anchor.prevY + anchor.prevH;
+        const forceVertical = bothSections && overlapX > 0 && (
+          (wasAbove && !wasLeft)
+          || (!wasLeft && pushed.oldY > anchor.oldY && overlapX >= Math.min(anchor.w, pushed.w) * 0.5)
+        );
+        const forceHorizontal = bothSections && wasLeft && !wasAbove;
+
+        const minGapY = headingHeight + clearance;
+        const origGapY = pushed.prevY - (anchor.prevY + anchor.prevH);
+        const gapY = bothSections && wasAbove
+          ? Math.max(minGapY, Math.min(SECTION_GAP, origGapY))
+          : minGapY;
+        const origGapX = pushed.prevX - (anchor.prevX + anchor.prevW);
+        const gapX = bothSections && wasLeft
+          ? Math.max(clearance, Math.min(SECTION_GAP, origGapX))
+          : clearance;
+
+        const overlapped = overlapsWithClearance(anchor, pushed, clearance, headingHeight);
+        const verticalPassed = forceVertical && wasAbove && anchorGrewDown && pushed.y < align(anchor.y + anchor.h + gapY);
+        if (!overlapped && !verticalPassed) continue;
+
+        const dxNeed = Math.max(0, align(anchor.x + anchor.w + gapX) - pushed.x);
+        const dyNeed = Math.max(0, align(anchor.y + anchor.h + gapY) - pushed.y);
         if (dxNeed === 0 && dyNeed === 0) continue;
 
-        if (dyNeed < dxNeed) {
+        if (forceVertical || (!forceHorizontal && dyNeed < dxNeed)) {
           pushed.y += dyNeed;
         } else {
           pushed.x += dxNeed;
@@ -379,9 +418,9 @@ export function resolveSectionAvoidance({
 }
 
 /**
- * 画板新增、移动或改尺寸避让后，仅自动外扩包含越界子画板的显式 Section，
- * 不再连环推挤相邻的其他分组与自由画板。
- * 供前端画布属性提交与 MCP 落位共同调用，保证 Section 尺寸唯一口径。
+ * 画板新增、移动或改尺寸避让后，自动外扩包含越界子画板的显式 Section，
+ * 并仅对本次实际发生尺寸外扩的 Section 触发同容器局部避让（不波及未外扩分组与不冲突对象）。
+ * 供前端画布属性提交与 MCP 落位共同调用，保证 Section 尺寸与避让唯一口径。
  */
 export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {} }) {
   const existingNodes = beforeLayout?.nodes ?? {};
@@ -393,14 +432,27 @@ export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, 
   const model = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
   const nextAfter = { ...(afterNodes ?? {}) };
   const nextBefore = { ...(beforeNodes ?? {}) };
+  const expandedSectionIds = [];
   for (const section of model.sections?.values() ?? []) {
     const items = computeSectionExpandItems({ section, model, existingNodes: mergedNodes });
     if (!items) continue;
+    expandedSectionIds.push(section.id);
     for (const item of items) {
       if (!Object.hasOwn(nextBefore, item.id)) nextBefore[item.id] = nodeRectOf(existingNodes[item.id]);
       nextAfter[item.id] = item.after;
       mergedNodes[item.id] = { ...mergedNodes[item.id], ...item.after };
     }
+  }
+  if (expandedSectionIds.length > 0) {
+    const expandedModel = createSceneModel(afterCanvas, { ...beforeLayout, nodes: mergedNodes }, devices);
+    resolveSectionAvoidance({
+      model: expandedModel,
+      existingNodes: mergedNodes,
+      originalNodes: existingNodes,
+      seedSectionIds: expandedSectionIds,
+      beforeNodes: nextBefore,
+      afterNodes: nextAfter,
+    });
   }
   return { after: nextAfter, before: nextBefore };
 }

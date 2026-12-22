@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  collectDirectChildren,
   createSceneModel,
+  mergeSectionAutoExpand,
   OVERVIEW_ID,
   planAutoArrange,
+  planSectionLayoutNodes,
   SECTION_GAP,
   SECTION_PADDING,
   SECTION_TOP_INSET,
+  sectionParentOrigin,
   STANDARD_COL_GAP,
 } from '@miyoo/schema/layout';
 
@@ -98,4 +102,104 @@ test('[业务] planAutoArrange：4 种 scope（总览刚体 / 多选 Section 刚
     scope: { kind: 'selection', boardIds: ['u1', 'u2'] },
   });
   assert.ok(boardsPlan.movedBoardIds.length > 0);
+});
+
+test('[业务] mergeSectionAutoExpand：上方窄 Section 向下撑高时强制沿 Y 轴级联下推下方兄弟 Section（绝不歪推到右边）', () => {
+  const beforeCanvas = {
+    groups: [
+      { id: 'sec-top', title: '上方分组', kind: 'section', nav: false },
+      { id: 'sec-mid', title: '中间分组', kind: 'section', nav: false },
+      { id: 'sec-bot', title: '底部分组', kind: 'section', nav: false },
+    ],
+    pages: [],
+    scenes: [
+      { id: 't1', parent: 'sec-top', device: { w: 390, h: 844 } },
+      { id: 'm1', parent: 'sec-mid', device: { w: 390, h: 400 } },
+      { id: 'b1', parent: 'sec-bot', device: { w: 390, h: 400 } },
+    ],
+  };
+  const beforeLayout = {
+    nodes: {
+      'sec-top': { x: 0, y: 0, w: 590, h: 1044 },
+      t1: { x: 100, y: 100 },
+      'sec-mid': { x: 0, y: 1044 + SECTION_GAP, w: 590, h: 600 },
+      m1: { x: 100, y: 100 },
+      'sec-bot': { x: 0, y: 1044 + SECTION_GAP + 600 + SECTION_GAP, w: 590, h: 600 },
+      b1: { x: 100, y: 100 },
+    },
+  };
+
+  // 模拟 MCP 往 sec-top 塞入位于下方的新画板 t2，使 sec-top 高度从 1044 暴增至 2500（远超宽度 590）
+  const afterCanvas = structuredClone(beforeCanvas);
+  afterCanvas.scenes.push({ id: 't2', parent: 'sec-top', device: { w: 390, h: 844 } });
+  const expanded = mergeSectionAutoExpand({
+    beforeLayout,
+    afterCanvas,
+    afterNodes: { t2: { x: 100, y: 1556 } },
+    beforeNodes: { t2: null },
+  });
+
+  // sec-top 外扩到 h = 1556 + 844 + 100 = 2500
+  assert.equal(expanded.after['sec-top'].h, 2500);
+  assert.equal(expanded.after['sec-top'].w, 590);
+  // sec-mid 与 sec-bot 必须强制沿 Y 轴级联下推（x 仍为 0，保持 SECTION_GAP 净距），绝不歪推到右边
+  assert.deepEqual(expanded.after['sec-mid'], {
+    x: 0,
+    y: 2500 + SECTION_GAP,
+    w: 590,
+    h: 600,
+  });
+  assert.deepEqual(expanded.after['sec-bot'], {
+    x: 0,
+    y: 2500 + SECTION_GAP + 600 + SECTION_GAP,
+    w: 590,
+    h: 600,
+  });
+  // 子画板相对坐标不变
+  assert.equal(Object.hasOwn(expanded.after, 'm1'), false);
+  assert.equal(Object.hasOwn(expanded.after, 'b1'), false);
+});
+
+test('[业务] 未发生外扩或手动拖动 Section 重叠时不触发避让（保持自由重叠）', () => {
+  const canvas = {
+    groups: [
+      { id: 'sec-1', title: 'S1', kind: 'section', nav: false },
+      { id: 'sec-2', title: 'S2', kind: 'section', nav: false },
+    ],
+    pages: [],
+    scenes: [
+      { id: 's1b', parent: 'sec-1', device: { w: 200, h: 300 } },
+      { id: 's2b', parent: 'sec-2', device: { w: 200, h: 300 } },
+    ],
+  };
+  const overlapLayout = {
+    nodes: {
+      'sec-1': { x: 0, y: 0, w: 500, h: 500 },
+      s1b: { x: 100, y: 100 },
+      'sec-2': { x: 100, y: 100, w: 500, h: 500 },
+      s2b: { x: 100, y: 100 },
+    },
+  };
+
+  // 1) 未发生外扩时 mergeSectionAutoExpand 不触发避让
+  const noExpand = mergeSectionAutoExpand({
+    beforeLayout: overlapLayout,
+    afterCanvas: canvas,
+    afterNodes: {},
+    beforeNodes: {},
+  });
+  assert.deepEqual(noExpand.after, {});
+
+  // 2) 手动拖动 sec-1 叠到 sec-2 上（planSectionLayoutNodes）不推挤 sec-2
+  const model = createSceneModel(canvas, overlapLayout, {});
+  const sec1 = model.sections.get('sec-1');
+  const manualMoveItems = planSectionLayoutNodes({
+    section: sec1,
+    nextFrame: { x: 120, y: 120, w: 500, h: 500 },
+    directChildren: collectDirectChildren(model, 'sec-1'),
+    existingNodes: overlapLayout.nodes,
+    shiftChildrenBy: { x: 120, y: 120 },
+    parentOrigin: sectionParentOrigin(model, sec1),
+  });
+  assert.deepEqual(manualMoveItems.map(i => i.id), ['sec-1']);
 });
