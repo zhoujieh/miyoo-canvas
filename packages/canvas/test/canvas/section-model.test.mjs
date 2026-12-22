@@ -41,26 +41,64 @@ import { deviceGeometry, isCustomDeviceBoard } from '../../src/board/devices.mjs
 import { boardAlignment, snapBoardDrag } from '../../src/canvas/canvas-guides.mjs';
 import { createSceneModel, overviewId } from '../../src/workspace/scene-model.mjs';
 
-test('sectionContentBounds 计入 44px 画板标题带与统一 100px 四边视觉内间距，空列表返回 null', () => {
+test('sectionContentBounds：显式口径四边 100px 内边距，默认 includeHeading 兼容旧版 44px 标题带', () => {
   assert.equal(SECTION_PADDING, 100);
-  assert.equal(SECTION_TOP_INSET, 144);
+  assert.equal(SECTION_TOP_INSET, 100);
   assert.equal(SECTION_DEFAULT_RADIUS, 24);
   assert.equal(sectionContentBounds([]), null);
-  const bounds = sectionContentBounds([
+  const boards = [
     { x: 100, y: 200, w: 300, h: 400 },
     { x: 500, y: 240, w: 320, h: 500 },
-  ]);
-  assert.deepEqual(bounds, {
+  ];
+  const explicitBounds = sectionContentBounds(boards, { includeHeading: false });
+  assert.deepEqual(explicitBounds, {
+    x: 100 - SECTION_PADDING,
+    y: 200 - SECTION_PADDING,
+    w: (820 - 100) + SECTION_PADDING * 2,
+    h: (740 - 200) + SECTION_PADDING * 2,
+  });
+  assert.equal(100 - explicitBounds.x, 100);
+  assert.equal(200 - explicitBounds.y, 100);
+  assert.equal((explicitBounds.x + explicitBounds.w) - 820, 100);
+  assert.equal((explicitBounds.y + explicitBounds.h) - 740, 100);
+
+  const legacyBounds = sectionContentBounds(boards);
+  assert.deepEqual(legacyBounds, {
     x: 100 - SECTION_PADDING,
     y: 200 - SECTION_BOARD_HEADING - SECTION_PADDING,
     w: (820 - 100) + SECTION_PADDING * 2,
     h: (740 - (200 - SECTION_BOARD_HEADING)) + SECTION_PADDING * 2,
   });
-  // 验证四边视觉留白严格均为 100px（顶边自画板标题带顶部 y-44 起算）
-  assert.equal(100 - bounds.x, 100);
-  assert.equal((200 - SECTION_BOARD_HEADING) - bounds.y, 100);
-  assert.equal((bounds.x + bounds.w) - 820, 100);
-  assert.equal((bounds.y + bounds.h) - 740, 100);
+});
+
+test('[业务] computeSectionFrame：显式 Section 新画板 y=100 不向上顶扩 44px，老项目 y=144 零位移兼容', () => {
+  const freshExplicit = computeSectionFrame(
+    { x: 0, y: 0 },
+    [{ x: 100, y: 100, w: 390, h: 844 }],
+    { x: 0, y: 0, w: 590, h: 1044 },
+  );
+  assert.deepEqual(freshExplicit, { x: 0, y: 0, w: 590, h: 1044, empty: false, explicit: true });
+
+  const legacyExplicit = computeSectionFrame(
+    { x: 0, y: 0 },
+    [{ x: 100, y: 144, w: 390, h: 844 }],
+    { x: 0, y: 0, w: 590, h: 1088 },
+  );
+  assert.deepEqual(legacyExplicit, { x: 0, y: 0, w: 590, h: 1088, empty: false, explicit: true });
+
+  const legacyImplicit = computeSectionFrame(
+    { x: 0, y: 0 },
+    [{ x: 100, y: 200, w: 300, h: 400 }],
+    undefined,
+  );
+  assert.deepEqual(legacyImplicit, {
+    x: 0,
+    y: 200 - SECTION_BOARD_HEADING - SECTION_PADDING,
+    w: 500,
+    h: 400 + SECTION_BOARD_HEADING + SECTION_PADDING * 2,
+    empty: false,
+    explicit: false,
+  });
 });
 
 test('[业务] computeSectionFrame：空旧版分组使用默认最小尺寸；显式分组在子板超出时自动并集外扩', () => {

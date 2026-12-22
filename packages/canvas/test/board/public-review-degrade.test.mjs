@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { canCaptureLiveSnapshot, resolveSnapshotFetchPlan } from '../../src/board/board-status.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function makeBoard(overrides = {}) {
@@ -109,4 +110,19 @@ test('[鉴权] useBoardBridges：public-review 模式下 invalidateSnapshots 跳
   localBridges.invalidateSnapshots('home');
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /\/api\/board-snapshot\?id=home&invalidate=1$/);
+});
+
+test('[鉴权] board-status：public-review 放开客户端活页截图，同时仍严禁请求 /api/board-snapshot（#198）', () => {
+  // 公网评审模式下允许对 live / flushing 活页在访客浏览器侧本地截图。
+  assert.equal(canCaptureLiveSnapshot({ display: 'live', flushing: false }), true);
+  assert.equal(canCaptureLiveSnapshot({ display: 'snapshot', flushing: true }), true);
+  assert.equal(canCaptureLiveSnapshot({ display: 'snapshot', flushing: false }), false);
+  assert.equal(canCaptureLiveSnapshot({ display: 'warm', flushing: false }), false);
+
+  // 公网评审模式在任何非 live 显示态均绝不触发服务端 /api/board-snapshot。
+  for (const display of ['snapshot', 'queued', 'prefetch', 'deferred']) {
+    const plan = resolveSnapshotFetchPlan({ display, isPublicReview: true, hasImage: false, forceRefresh: true });
+    assert.equal(plan.shouldFetch, false, `public-review 下 ${display} 严禁调用服务端截屏`);
+    assert.equal(plan.startDeadline, false);
+  }
 });

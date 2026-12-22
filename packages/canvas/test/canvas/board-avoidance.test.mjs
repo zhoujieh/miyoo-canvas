@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
 import { computeLayoutAvoidance, mergeSectionAutoExpand, resolveLocalAvoidance, resolveSectionAvoidance } from '../../src/canvas/board-avoidance.mjs';
 import {
   commitPropertyHistory,
@@ -269,7 +270,7 @@ test('[业务] 纯变宽不会把右下角邻居错误向下推乱，全自动�
   );
 });
 
-test('[业务] mergeSectionAutoExpand 仅外扩自身 Section，不连环推挤相邻分组与自由画板', () => {
+test('[业务] mergeSectionAutoExpand 外扩自身 Section 并推开重叠兄弟分组，不冲突对象保持原地', () => {
   const beforeCanvas = {
     schema: 'miyoo/0',
     groups: [
@@ -311,8 +312,9 @@ test('[业务] mergeSectionAutoExpand 仅外扩自身 Section，不连环推挤�
   assert.equal(expanded.after['sec-a'].w, 1640);
   assert.equal(expanded.after['sec-a'].h, 1144);
   assert.deepEqual(expanded.before['sec-a'], { x: 0, y: 0, w: 590, h: 1088 });
-  // 相邻分组 sec-b 与自由画板均不再被连环推挤
-  assert.equal(Object.hasOwn(expanded.after, 'sec-b'), false, '相邻分组 sec-b 不应被外扩连环推挤');
+  // 右侧重叠兄弟 sec-b 沿 X 轴顺推开并保持原净距 110px（700 - 590），不冲突对象与子板相对坐标不变
+  assert.deepEqual(expanded.after['sec-b'], { x: 1640 + 110, y: 0, w: 590, h: 1088 });
+  assert.deepEqual(expanded.before['sec-b'], { x: 700, y: 0, w: 590, h: 1088 });
   assert.equal(Object.hasOwn(expanded.after, 'free-far'), false, '不冲突对象应保持 0px 位移');
   assert.equal(Object.hasOwn(expanded.after, 'p-in-b'), false);
   assert.equal(Object.hasOwn(expanded.after, 'b1'), false);
@@ -344,4 +346,52 @@ test('[业务] mergeSectionAutoExpand 仅外扩自身 Section，不连环推挤�
   });
   assert.deepEqual(vRes.movedIds, ['s-bot']);
   assert.equal(vRes.after['s-bot'].y, 300 + 44 + 48, '垂直冲突应向下推开并留出标题带与 48px 安全距');
+});
+
+test('[业务] mergeSectionAutoExpand：画板下移撑大显式 Section → 纵向级联下推兄弟 Section 并可一步撤销（#195）', () => {
+  const canvas = {
+    schema: SCHEMA_VERSION,
+    defaults: { device: { w: 390, h: 844 } },
+    groups: [
+      { id: 'sc-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-top', title: '上组', kind: 'section', nav: false, parent: 'sc-main' },
+      { id: 'sec-bot', title: '下组', kind: 'section', nav: false, parent: 'sc-main' },
+    ],
+    scenes: [
+      { id: 'b-top', parent: 'sec-top' },
+      { id: 'b-bot', parent: 'sec-bot' },
+    ],
+  };
+  const beforeLayout = {
+    schema: SCHEMA_VERSION,
+    nodes: {
+      'sc-main': { x: 0, y: 0 },
+      'sec-top': { x: 0, y: 0, w: 590, h: 1088 },
+      'b-top': { x: 100, y: 144 },
+      'sec-bot': { x: 0, y: 1200, w: 590, h: 1088 },
+      'b-bot': { x: 100, y: 144 },
+    },
+  };
+
+  // 将 b-top 在 sec-top 内向下拖动 400px，撑大 sec-top 底部边界并压到 sec-bot
+  const expanded = mergeSectionAutoExpand({
+    beforeLayout,
+    afterCanvas: canvas,
+    beforeNodes: { 'b-top': { x: 100, y: 144 } },
+    afterNodes: { 'b-top': { x: 100, y: 544 } },
+  });
+
+  // sec-top 外扩：544 + 844 + 100 = 1488
+  assert.equal(expanded.after['sec-top'].h, 1488);
+  assert.deepEqual(expanded.before['sec-top'], { x: 0, y: 0, w: 590, h: 1088 });
+  // sec-bot 被纵向级联下推且记录完整 before/after 供单次 moveNodes 原子提交与一步撤销
+  assert.ok(expanded.after['sec-bot'].y > 1488, `sec-bot 应被下推至 sec-top 下方，实际 y=${expanded.after['sec-bot'].y}`);
+  assert.deepEqual(expanded.before['sec-bot'], { x: 0, y: 1200, w: 590, h: 1088 });
+  assert.deepEqual(expanded.before['b-top'], { x: 100, y: 144 });
+  assert.deepEqual(expanded.after['b-top'], { x: 100, y: 544 });
+
+  // 按单次 moveNodes 记录的 before 快照回退，验证可一步完整撤销
+  const restored = { ...beforeLayout.nodes };
+  for (const id of Object.keys(expanded.after)) restored[id] = expanded.before[id];
+  assert.deepEqual(restored, beforeLayout.nodes);
 });

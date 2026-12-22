@@ -11,25 +11,46 @@ export const standardRowGap = 120;
 const horizontalSnapGaps = [boardClearance, standardColGap];
 const verticalSnapGaps = [boardClearance, standardRowGap];
 
-export function boardDragPosition(origin, delta, zoom, snap) {
+/**
+ * 按拖动起点到当前指针的总位移执行 Shift 轴向锁定：
+ * - lockAxis 为假时原样返回；
+ * - |dx| >= |dy| 锁定水平（dy = 0, axis = 'x'），否则锁定垂直（dx = 0, axis = 'y'）。
+ */
+export function constrainDragDelta({ dx = 0, dy = 0, lockAxis = false } = {}) {
+  const safeDx = Number.isFinite(dx) ? dx : 0;
+  const safeDy = Number.isFinite(dy) ? dy : 0;
+  if (!lockAxis) return { dx: safeDx, dy: safeDy, axis: null };
+  if (Math.abs(safeDx) >= Math.abs(safeDy)) {
+    return { dx: safeDx, dy: 0, axis: 'x' };
+  }
+  return { dx: 0, dy: safeDy, axis: 'y' };
+}
+
+export function boardDragPosition(origin, delta, zoom, snap, { lockedAxis = null } = {}) {
   if (delta.x === 0 && delta.y === 0) return { x: origin.x, y: origin.y };
   const align = value => snap ? Math.round(value / boardGrid) * boardGrid : value;
-  return { x: align(origin.x + delta.x / zoom), y: align(origin.y + delta.y / zoom) };
+  const x = lockedAxis === 'y' ? origin.x : align(origin.x + delta.x / zoom);
+  const y = lockedAxis === 'x' ? origin.y : align(origin.y + delta.y / zoom);
+  return { x, y };
 }
 
 /**
  * 自由拖动时按当前缩放提供轻量磁吸（同排/同列边界对齐 + 标准间距 48/160/120），
- * 仅在垂直交叠轴不重叠时吸边对齐，避免重叠拖动时抢占目标坐标。
+ * 仅在垂直交叠轴不重叠时吸边对齐，避免重叠拖动时抢占目标坐标；
+ * lockedAxis 为 'x' 时绝不改变 Y，为 'y' 时绝不改变 X。
  */
-export function snapBoardDrag(desired, board, others, zoom, snap) {
+export function snapBoardDrag(desired, board, others, zoom, snap, { lockedAxis = null } = {}) {
   if (!snap || !others?.length) return { position: desired, spacing: [] };
   const tolerance = Math.min(10, 4 / (zoom > 0 ? zoom : 1));
+  const allowX = lockedAxis !== 'y';
+  const allowY = lockedAxis !== 'x';
   let bestX = desired.x;
   let distX = Infinity;
   let bestY = desired.y;
   let distY = Infinity;
 
   const tryX = candidate => {
+    if (!allowX) return;
     const d = Math.abs(candidate - desired.x);
     if (d <= tolerance && d < distX) {
       distX = d;
@@ -37,6 +58,7 @@ export function snapBoardDrag(desired, board, others, zoom, snap) {
     }
   };
   const tryY = candidate => {
+    if (!allowY) return;
     const d = Math.abs(candidate - desired.y);
     if (d <= tolerance && d < distY) {
       distY = d;

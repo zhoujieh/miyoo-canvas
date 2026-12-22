@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { installLoginMonitor } from '../src/bridge/login-monitor.js';
 import { loadCloudConfig } from '../src/cloud-config.mjs';
-import { proxyRuntime } from '../src/proxy.mjs';
-import { buildAuthStateConnectSrc, buildServiceLoginSummary, handleAuthStateRequest } from '../src/proxy-auth-state.mjs';
+import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
+import {
+  buildAuthStateConnectSrc,
+  buildServiceLoginSummary,
+  handleAuthStateRequest,
+  shouldNotifyAuthChanged,
+} from '../src/proxy-auth-state.mjs';
 import { buildCanvasApiResponse } from '../src/public-review-guard.mjs';
 
 function createMockResponse() {
@@ -351,4 +357,81 @@ test('[鉴权] proxy-auth-state：buildAuthStateConnectSrc 精确放行配齐 lo
   assert.equal(buildAuthStateConnectSrc(routing), "'self' https://p--shop--demo.canvas.example.com");
   assert.equal(buildAuthStateConnectSrc(null), null);
   assert.equal(buildAuthStateConnectSrc({ summary: { services: [{ id: 'no-cookie', proxy: true, proxyOrigin: 'https://p--nc.example.com', loginPath: '/login', hasLoggedInCookieCheck: false }] } }), null);
+});
+
+test('[代理] proxy-auth-state：追踪/CSRF/同值 Set-Cookie 不触发 onAuthChanged，命中 loggedInCookie 才触发且 b-- 隔离板仅失效自身（#198）', async t => {
+  const svcWithLogin = { id: 'shop-web', loggedInCookie: 'sid', shareCookies: true };
+  // 1) 规则单测：_ga / CSRF / 无关 Cookie / 同值续期均不触发，真实值或存活态变更才触发
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['_ga=GA1.2.123; Path=/'], service: svcWithLogin }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['csrf_token=xyz; Path=/'], service: { id: 'shop-web' } }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['_ga=GA1.2.999; Path=/'], service: { id: 'shop-web' } }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['sid=v1; Path=/'], requestCookieHeader: 'sid=v1', service: svcWithLogin }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['sid=v1; Path=/', '_ga=new; Path=/'], requestCookieHeader: 'sid=v1', service: svcWithLogin, observedChanged: true }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['sid=v2; Path=/'], requestCookieHeader: 'sid=v1', service: svcWithLogin }), true);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['sid=; Max-Age=0; Path=/'], requestCookieHeader: 'sid=v1', service: svcWithLogin }), true);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['sid=; Max-Age=0; Path=/'], requestCookieHeader: '', service: svcWithLogin }), false);
+  assert.equal(shouldNotifyAuthChanged({ setCookies: ['token=abc; Path=/'], requestCookieHeader: '', service: { id: 'shop-web' }, observedChanged: false }), false);
+
+  // 2) 代理端到端：主预览域与 b-- 隔离板 Set-Cookie 行为验证
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/track') return res.writeHead(200, { 'Set-Cookie': ['_ga=GA1.2.1; Path=/', 'csrf_token=tok1; Path=/'] }).end('ok');
+    if (req.url === '/renew') return res.writeHead(200, { 'Set-Cookie': 'sid=v1; Path=/' }).end('ok');
+    if (req.url === '/login') return res.writeHead(200, { 'Set-Cookie': 'sid=v2; Path=/' }).end('ok');
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+
+  const calls = [];
+  let currentMode = 'shared';
+  const baseService = {
+    id: 'shop-web',
+    origin: 'http://127.0.0.1:' + upstream.address().port,
+    proxyOrigin: 'http://shop-web.demo.localhost:47631',
+    loggedInCookie: 'sid',
+    shareCookies: true,
+  };
+  const isolatedService = { ...baseService, proxyOrigin: 'http://b--vip.shop-web.demo.localhost:47631' };
+  const runtime = { canvasOrigin: 'http://localhost:47631', policy: {} };
+  const proxyServer = http.createServer((req, res) => {
+    const isIso = currentMode === 'isolated';
+    proxyRequest(req, res, isIso ? isolatedService : baseService, runtime, {
+      boardId: isIso ? 'vip-board' : '',
+      isIsolatedBoardSubdomain: isIso,
+      onAuthChanged: (serviceId, includeShared, meta) => calls.push({ serviceId, includeShared, meta }),
+    });
+  });
+  await new Promise(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => proxyServer.close(resolve)));
+
+  const hit = (reqPath, cookie = '') => new Promise((resolve, reject) => {
+    const r = http.request({
+      host: '127.0.0.1',
+      port: proxyServer.address().port,
+      path: reqPath,
+      headers: cookie ? { Cookie: cookie } : {},
+    }, res => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    r.on('error', reject);
+    r.end();
+  });
+
+  await hit('/track');
+  await hit('/renew', 'sid=v1');
+  assert.equal(calls.length, 0, '_ga/CSRF 与同值续期不应触发 onAuthChanged');
+
+  await hit('/login', 'sid=v1');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { serviceId: 'shop-web', includeShared: true, meta: undefined });
+
+  currentMode = 'isolated';
+  await hit('/login', 'sid=v1');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], {
+    serviceId: 'shop-web',
+    includeShared: false,
+    meta: { boardId: 'vip-board', isolatedBoardId: 'vip-board' },
+  });
 });

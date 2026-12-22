@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBoardSnapshotKey, previewBadge, resolveLockedStatusAppearance } from '../../src/board/board-status.mjs';
-import { capacity, liveFrames, liveSource } from '../../src/board/live-budget.mjs';
+import {
+  buildBoardSnapshotKey,
+  previewBadge,
+  resolveLockedStatusAppearance,
+  resolveSnapshotFetchPlan,
+} from '../../src/board/board-status.mjs';
+import {
+  ISOLATED_SUBDOMAIN_BUDGET_WEIGHT,
+  capacity,
+  isIsolatedSubdomainSource,
+  liveFrames,
+  liveSource,
+  nextSnapshotOverviewState,
+} from '../../src/board/live-budget.mjs';
 
 test('[业务] 右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]
@@ -33,11 +45,16 @@ const sources = new Set(['a', 'b', 'c', 'away']);
 const state = (zoom, maxFrames, selected, previous = new Map(), areaRatio) =>
   Object.fromEntries(liveFrames(boards, sources, viewport, { x: 0, y: 0, zoom }, selected, { maxFrames, areaRatio }, previous));
 
-test('[业务] 并发上限遵循设备能力和显式配置', () => {
-  assert.equal(capacity({ hardwareConcurrency: 8, deviceMemory: 16 }), 14);
-  assert.equal(capacity({ hardwareConcurrency: 8, deviceMemory: 2 }), 4);
-  assert.equal(capacity({ hardwareConcurrency: 2 }), 4);
-  assert.equal(capacity({ hardwareConcurrency: 16 }, { maxFrames: 3 }), 3);
+test('[业务] live-budget：capacity 按 deviceMemory 分档并尊重显式 maxFrames（#198）', () => {
+  assert.equal(capacity({ deviceMemory: 2 }), 10);
+  assert.equal(capacity({ deviceMemory: 4 }), 10);
+  assert.equal(capacity({ deviceMemory: 8 }), 16);
+  assert.equal(capacity({ deviceMemory: 16 }), 22);
+  assert.equal(capacity({}), 22);
+  assert.equal(capacity({ deviceMemory: Infinity }), 22);
+  assert.equal(capacity({ deviceMemory: 16 }, { maxFrames: 3 }), 3);
+  assert.equal(capacity({ deviceMemory: 4 }, { maxFrames: 20 }), 10);
+  assert.equal(capacity({ deviceMemory: 16 }, { maxFrames: 0 }), 0);
 });
 
 test('[业务] 25% 以下只用快照，已挂载页面和选中页优先占用席位', () => {
@@ -156,4 +173,129 @@ test('[业务] liveSource：explicit-app 不为非 App/无桥网页画板挂载 
     services,
   );
   assert.equal(appSource.container?.kind, 'app');
+});
+
+test('[业务] board-status：queued 排队态仅读 cached 缓存且挂起 15s 超时，不触发新截屏（#198）', () => {
+  // queued 无内存快照：仅允许 cached=1 读取磁盘缓存，严禁触发非 cached 后端截屏，严禁启动 15s 超时。
+  const queuedCold = resolveSnapshotFetchPlan({ display: 'queued', hasImage: false });
+  assert.equal(queuedCold.shouldFetch, true);
+  assert.equal(queuedCold.useCacheOnly, true);
+  assert.equal(queuedCold.startDeadline, false);
+  assert.equal(queuedCold.initialStatus, 'loading');
+
+  // queued 即使携带 forceRefresh 也不得触发后端新截屏。
+  const queuedForce = resolveSnapshotFetchPlan({ display: 'queued', hasImage: false, forceRefresh: true });
+  assert.equal(queuedForce.useCacheOnly, true);
+  assert.equal(queuedForce.startDeadline, false);
+
+  // queued 已有内存快照：直接就绪，零网络请求。
+  const queuedWarm = resolveSnapshotFetchPlan({ display: 'queued', hasImage: true });
+  assert.equal(queuedWarm.shouldFetch, false);
+  assert.equal(queuedWarm.startDeadline, false);
+  assert.equal(queuedWarm.initialStatus, 'ready');
+
+  // snapshot 无内存快照：保持原有完整快照请求与 15s 超时。
+  const snapCold = resolveSnapshotFetchPlan({ display: 'snapshot', hasImage: false });
+  assert.equal(snapCold.shouldFetch, true);
+  assert.equal(snapCold.useCacheOnly, false);
+  assert.equal(snapCold.startDeadline, true);
+
+  // live 态不触发快照拉取。
+  assert.equal(resolveSnapshotFetchPlan({ display: 'live', effectiveLive: true }).shouldFetch, false);
+});
+
+test('[业务] live-budget：有快照画板低缩放阈值 0.38/0.42 迟滞，无快照画板不受阻断（#198）', () => {
+  assert.equal(nextSnapshotOverviewState(undefined, 0.35), true);
+  assert.equal(nextSnapshotOverviewState(undefined, 0.40), false);
+  assert.equal(nextSnapshotOverviewState(false, 0.38), false);
+  assert.equal(nextSnapshotOverviewState(false, 0.379), true);
+  assert.equal(nextSnapshotOverviewState(true, 0.419), true);
+  assert.equal(nextSnapshotOverviewState(true, 0.42), false);
+
+  const result = Object.fromEntries(liveFrames(
+    boards,
+    sources,
+    viewport,
+    { x: 0, y: 0, zoom: 0.35 },
+    null,
+    { maxFrames: 3 },
+    new Map(),
+    viewport,
+    { hasSnapshot: new Set(['a']), snapshotOverview: true, overview: false },
+  ));
+  assert.equal(result.a, 'snapshot', '已有快照的画板在 0.35 缩放下优先展示快照');
+  assert.equal(result.b, 'live', '无快照的画板不受 0.38/0.42 阻断');
+  assert.equal(result.c, 'live', '无快照的画板不受 0.38/0.42 阻断');
+
+  // 快照超龄（hasSnapshot=true 但 hasFreshSnapshot=false）时，允许进入视口挂载一次 live 后台静默刷新。
+  const staleResult = Object.fromEntries(liveFrames(
+    boards,
+    sources,
+    viewport,
+    { x: 0, y: 0, zoom: 0.35 },
+    null,
+    { maxFrames: 3 },
+    new Map(),
+    viewport,
+    { hasSnapshot: new Set(['a']), hasFreshSnapshot: new Set(), snapshotOverview: true, overview: false },
+  ));
+  assert.equal(staleResult.a, 'live', '超龄快照画板进入视口时允许正常挂载活页静默刷新');
+});
+
+test('[业务] live-budget：b-- 隔离子域画板按 1.8x 权重折算且单板预算仍可挂载（#198）', () => {
+  assert.equal(ISOLATED_SUBDOMAIN_BUDGET_WEIGHT, 1.8);
+  assert.equal(isIsolatedSubdomainSource({ isolatedSubdomain: true, url: 'http://app.local/a' }), true);
+  assert.equal(isIsolatedSubdomainSource({ bridgeOrigin: 'http://b--home.app.demo.miyoo.localhost:47631' }), true);
+  assert.equal(isIsolatedSubdomainSource({ bridgeOrigin: 'https://b--a1b2c3d4e5f6.canvas.example.com' }), true);
+  assert.equal(isIsolatedSubdomainSource({ bridgeOrigin: 'https://p--app--demo.canvas.example.com' }), false);
+
+  const services = new Map([
+    ['web', { id: 'web', proxy: true, proxyOrigin: 'http://web.demo.miyoo.localhost:47631' }],
+  ]);
+  const isolatedBoard = { id: 'b1', theme: 'light', data: { identity: 'vip' }, source: { kind: 'url', service: 'web', path: '/' } };
+  assert.equal(liveSource(isolatedBoard, services)?.isolatedSubdomain, true);
+
+  const wide = { left: 0, top: 0, right: 2000, bottom: 300 };
+  const isoBoards = Array.from({ length: 7 }, (_, i) => ({
+    id: 'iso' + i, x: i * 110, y: 0, w: 100, h: 100, device,
+  }));
+  const isoSources = new Map(isoBoards.map(({ id }) => [
+    id,
+    { url: `http://b--${id}.app.demo.miyoo.localhost:47631/`, bridgeOrigin: `http://b--${id}.app.demo.miyoo.localhost:47631` },
+  ]));
+  const res = liveFrames(isoBoards, isoSources, wide, { x: 0, y: 0, zoom: 1 }, null, { maxFrames: 10 }, new Map());
+  const liveCount = [...res.values()].filter(v => v === 'live').length;
+  assert.equal(liveCount, 5, 'maxFrames=10 下 1.8x 权重最多同时容纳 5 块 b-- 隔离板（9.0 <= 10 < 10.8）');
+
+  // maxFrames=1 时仍应允许挂载 1 块视口内 b-- 隔离板，避免低配极限下无法打开单板。
+  const singleRes = liveFrames([isoBoards[0]], isoSources, wide, { x: 0, y: 0, zoom: 1 }, 'iso0', { maxFrames: 1 }, new Map());
+  assert.equal(singleRes.get('iso0'), 'live');
+});
+
+test('[业务] live-budget：areaRatio 仅对视口 live 画板扣减，后台停泊画板绝不扣面积（#198）', () => {
+  const previous = new Map([
+    ['bg0', { expires: 100_000, used: 2, w: 500, h: 500, live: false }],
+    ['bg1', { expires: 100_000, used: 1, w: 500, h: 500, live: false }],
+  ]);
+  const allSources = new Map([
+    ['a', { url: '/a' }],
+    ['b', { url: '/b' }],
+    ['bg0', { url: '/bg0' }],
+    ['bg1', { url: '/bg1' }],
+  ]);
+  const res = liveFrames(
+    [boards[0], boards[1]],
+    allSources,
+    viewport,
+    { x: 0, y: 0, zoom: 1 },
+    'a',
+    { maxFrames: 5, areaRatio: 0.05 },
+    previous,
+    viewport,
+    { now: 1000, keepLimit: 14, keep: true, keepBackground: true },
+  );
+  assert.equal(res.get('a'), 'live', '选中视口画板保留 live');
+  assert.equal(res.get('b'), 'snapshot', '超出 areaRatio 的非选中视口画板不挂载 live');
+  assert.equal(res.get('bg0'), 'warm', '后台停泊画板绝不因 areaRatio 被误杀');
+  assert.equal(res.get('bg1'), 'warm', '后台停泊画板绝不因 areaRatio 被误杀');
 });

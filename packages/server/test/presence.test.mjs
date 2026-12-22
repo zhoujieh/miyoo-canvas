@@ -626,3 +626,66 @@ test('[业务] presence：targets[0] 过期晋升 targets[1] 时清空旧顶层�
   });
   assert.equal(hub.snapshot().agents.some(a => a.agentId === 'orca-long'), false);
 });
+
+test('[业务] presence：mergeTargets 增量合并、单目标剔除与 done 短保活覆盖（#197）', async t => {
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+
+  // 1. 参数校验拒绝非法 mergeTargets / removeBoardIds / removeTargetKeys
+  for (const bad of [
+    { mergeTargets: 'yes' },
+    { removeBoardIds: 'b1' },
+    { removeBoardIds: [''] },
+    { removeTargetKeys: [123] },
+  ]) {
+    assert.throws(() => hub.upsert({ agentId: 'a-bad', name: 'Claude', ...bad }), { status: 422 });
+  }
+
+  // 2. mergeTargets: true 增量累加多画板不互相顶掉
+  const postJson = async body => {
+    const req = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:47631' },
+      async *iterator() { yield Buffer.from(JSON.stringify(body)); },
+    };
+    return handlePresence(hub, req, '/api/presence', 'http://127.0.0.1:47631');
+  };
+
+  let res = await postJson({ agentId: 'claude-197', name: 'Claude', boardId: 'b1', action: 'editing', ttlMs: 30_000, mergeTargets: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.agent.boardId, 'b1');
+
+  res = await postJson({ agentId: 'claude-197', name: 'Claude', boardId: 'b2', action: 'generating', ttlMs: 30_000, mergeTargets: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.agent.targets.map(x => x.boardId), ['b1', 'b2']);
+
+  // 3. 对单板发送 done + 2500ms：只缩短该板 TTL，不影响另一块活跃板且顶层保持活跃态
+  const beforeDone = Date.now();
+  res = await postJson({ agentId: 'claude-197', name: 'Claude', boardId: 'b1', action: 'done', ttlMs: 2_500, mergeTargets: true });
+  assert.equal(res.status, 200);
+  const b1 = res.body.agent.targets.find(x => x.boardId === 'b1');
+  const b2 = res.body.agent.targets.find(x => x.boardId === 'b2');
+  assert.equal(b1.action, 'done');
+  assert.ok(b1.expiresAt - beforeDone <= 3_500, 'done 短保活应覆盖原有 30s TTL');
+  assert.equal(b2.action, 'generating');
+  assert.equal(res.body.agent.action, 'generating');
+
+  // 4. removeBoardIds 精准剔除 b1，保留 b2
+  res = await postJson({ agentId: 'claude-197', name: 'Claude', action: 'editing', mergeTargets: true, removeBoardIds: ['b1'] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.agent.targets.map(x => x.boardId), ['b2']);
+  assert.equal(res.body.agent.boardId, 'b2');
+
+  // 5. removeTargetKeys 剔除最后目标后自动清空会话
+  res = await postJson({ agentId: 'claude-197', name: 'Claude', action: 'editing', mergeTargets: true, removeTargetKeys: ['board:b2'] });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.agent, null);
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'claude-197'), false);
+
+  // 6. 对不存在会话执行纯移除不会创建幽灵光标
+  res = await postJson({ agentId: 'ghost-197', name: 'Claude', action: 'editing', mergeTargets: true, removeBoardIds: ['b1'] });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.agent, null);
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'ghost-197'), false);
+});
+

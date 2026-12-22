@@ -3,8 +3,10 @@ import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
+import { projectUrl } from './project-path.mjs';
+import { requestJsonResponse } from '../lib/request-json.mjs';
 import { sameJson } from './shared-utils.mjs';
+import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
@@ -299,6 +301,7 @@ export function useCanvasData() {
           if (sequence.current !== revision) return;
           current.current = null;
           failed.current = true;
+          void clearProjectPersistentSnapshots({ isPublicReview: true });
           setAuthRequired(true);
           setState({ data: null });
           return;
@@ -314,7 +317,13 @@ export function useCanvasData() {
           deferredRefresh.current.markDirty();
           return;
         }
-        if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
+        if (
+          !sameEtags(current.current?.etags, data.etags) ||
+          current.current?.scope !== data.scope ||
+          current.current?.runtime?.viewerScope !== data.runtime?.viewerScope
+        ) {
+          current.current = data;
+        }
         if (Array.isArray(data.runtime?.previews)) {
           const next = data.runtime.previews;
           setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
@@ -391,12 +400,12 @@ export function useCanvasData() {
     if (!createCapabilityGate(current.current?.runtime).isPatchAllowed(name)) {
       return { ok: false, status: 403, diagnostics: [{ level: 'error', message: '当前模式不允许修改' }] };
     }
-    const response = await fetch(projectUrl('/api/' + name), {
+    const { response, payload: result } = await requestJsonResponse('/api/' + name, {
       method: 'PATCH',
-      headers: withPageTokenHeaders({ 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' }),
-      body: JSON.stringify(body),
+      etag,
+      withPageToken: true,
+      body,
     });
-    const result = await response.json().catch(() => ({}));
     if ((response.ok || response.status === 409) && typeof result?.etag === 'string' && result.etag) {
       latestEtags.current[name] = result.etag;
     }
@@ -476,17 +485,16 @@ export function useCanvasData() {
     setAuthPending(true);
     setAuthError('');
     try {
-      const response = await fetch(projectUrl('/api/auth'), {
+      const { response, payload: result } = await requestJsonResponse('/api/auth', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: trimmed }),
+        body: { token: trimmed },
       });
-      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
         const message = result?.message || result?.error || '口令无效或已过期，请检查后重试';
         setAuthError(message);
         return { ok: false, message };
       }
+      await clearProjectPersistentSnapshots({ isPublicReview: true });
       setAuthError('');
       failed.current = false;
       return { ok: true };

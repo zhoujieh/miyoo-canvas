@@ -7,6 +7,7 @@ import {
 } from '@miyoo/schema/service-login';
 
 const GUIDE_STORAGE_PREFIX = 'miyoo-login-guide:';
+const LOGGED_IN_STORAGE_PREFIX = 'miyoo-service-logged-in:';
 const AUTH_STATE_PATH = '/__miyoo/auth-state';
 const BOARD_NONCE_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const NESTED_NONCE_RE = /^[a-f0-9]{36}$/;
@@ -70,6 +71,40 @@ export function markLoginGuideSeen(storage, scope, serviceId) {
     storage.setItem(loginGuideStorageKey(scope, serviceId), '1');
   } catch {
     // 会话存储不可用时静默跳过持久化，不影响当次交互。
+  }
+}
+
+/**
+ * 构建服务「曾登录」标记键（按 scope + serviceId 隔离），用于跨刷新检测上游登出/401 并清理残图。
+ */
+export function serviceLoggedInStorageKey(scope, serviceId) {
+  return `${LOGGED_IN_STORAGE_PREFIX}${scope ?? 'default'}:${serviceId}`;
+}
+
+export function hasRecordedServiceLogin(storage, scope, serviceId) {
+  if (!storage || !serviceId) return false;
+  try {
+    return storage.getItem(serviceLoggedInStorageKey(scope, serviceId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markServiceLoggedIn(storage, scope, serviceId) {
+  if (!storage || !serviceId) return;
+  try {
+    storage.setItem(serviceLoggedInStorageKey(scope, serviceId), '1');
+  } catch {
+    // 存储不可用时静默跳过，保留内存态判定。
+  }
+}
+
+export function clearServiceLoggedIn(storage, scope, serviceId) {
+  if (!storage || !serviceId) return;
+  try {
+    storage.removeItem(serviceLoggedInStorageKey(scope, serviceId));
+  } catch {
+    // 存储不可用时静默忽略。
   }
 }
 

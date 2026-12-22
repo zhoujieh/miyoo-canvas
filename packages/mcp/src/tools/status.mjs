@@ -436,6 +436,19 @@ export const statusTools = [
     y: number,
     action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'),
     ttlMs: { type: 'integer', minimum: 1000, maximum: 600000 },
+    mergeTargets: boolean,
+    removeBoardIds: {
+      type: 'array',
+      maxItems: 200,
+      items: boardId,
+      description: '可选要从当前会话活跃目标中剔除的画板 ID 列表。',
+    },
+    removeTargetKeys: {
+      type: 'array',
+      maxItems: 200,
+      items: { type: 'string', minLength: 1, maxLength: 256 },
+      description: '可选要从当前会话活跃目标中剔除的 targetKey 列表。',
+    },
   }, ['agentId', 'name']),
   tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
   tool('miyoo_register_preview', '向本机画布服务登记或心跳续期子工作树独立预览（纯内存，带 TTL），返回 previewId、proxyOrigin、suggestedPort 与 expiresAt。', {

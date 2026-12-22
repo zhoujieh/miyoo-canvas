@@ -1,10 +1,10 @@
-import { boardSourceSignature, liveFrames, nextOverviewState } from './live-budget.mjs';
+import { boardSourceSignature, liveFrames, nextOverviewState, nextSnapshotOverviewState } from './live-budget.mjs';
+import { hasCachedBoardSnapshot } from './snapshot-cache.mjs';
 
 const settleMs = 140;
-const overviewMs = 1200;
-const keepMs = 30_000;
-const keepLimit = 6;
-export const MAX_UNBOUND_PER_ORIGIN = 4;
+export const DEFAULT_KEEP_MS = 600_000;
+export const DEFAULT_KEEP_LIMIT = 14;
+export const MAX_UNBOUND_PER_ORIGIN = 3;
 
 function sourceOrigin(source) {
   if (!source) return null;
@@ -33,12 +33,16 @@ function buildBoardLookup(boards, allBoards) {
 }
 
 // 跨场景共享预算保活池（按 board.id 唯一去重）。只记页面身份、配置签名和使用顺序，不读取网页输入。
-export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIGIN } = {}) {
-  let camera, direction, selected, lastSceneId, settledAt = 0, overviewUntil = 0, sequence = 0, overview;
+export function createLiveScheduler({
+  maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIGIN,
+  keepMs = DEFAULT_KEEP_MS,
+  keepLimit = DEFAULT_KEEP_LIMIT,
+} = {}) {
+  let camera, direction, selected, lastSceneId, settledAt = 0, sequence = 0, overview, snapshotOverview;
   let mounted = new Map(), prefetched;
 
   return function schedule({
-    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision,
+    sceneId, boards, allBoards, sources, full, local, view, selection, drafts, budget, settled, snapshotRevision, hasSnapshot, hasFreshSnapshot,
   }, now) {
     if (sceneId !== undefined && lastSceneId !== undefined && sceneId !== lastSceneId) {
       // 切换场景时重置单场景相机运动与缩放概览态，避免误把切场景当作高速平移或继承旧场景概览态。
@@ -47,22 +51,38 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
       settledAt = 0;
       prefetched = undefined;
       overview = undefined;
-      overviewUntil = 0;
+      snapshotOverview = undefined;
     }
     if (sceneId !== undefined) lastSceneId = sceneId;
 
     const nextOverview = nextOverviewState(overview, view.zoom);
+    const nextSnapshotOverview = nextSnapshotOverviewState(snapshotOverview, view.zoom);
     if (camera && (view.x !== camera.x || view.y !== camera.y || view.zoom !== camera.zoom)) {
       settledAt = now + settleMs;
       direction = view.zoom === camera.zoom ? { x: camera.x - view.x, y: camera.y - view.y } : null;
-      if (overview === false && nextOverview) overviewUntil = now + overviewMs;
     }
     overview = nextOverview;
+    snapshotOverview = nextSnapshotOverview;
     camera = view;
     const moving = now < settledAt;
     const boardById = buildBoardLookup(boards, allBoards);
     const inSceneIds = new Set((boards ?? []).map(board => board.id));
     const readRevision = typeof snapshotRevision === 'function' ? id => (snapshotRevision(id) ?? 0) : null;
+    const checkHasSnapshot = typeof hasSnapshot === 'function'
+      ? id => Boolean(hasSnapshot(id))
+      : hasSnapshot instanceof Set
+        ? id => hasSnapshot.has(id)
+        : id => hasCachedBoardSnapshot(id) || Boolean(boardById.get(id)?.poster);
+    const checkHasFreshSnapshot = typeof hasFreshSnapshot === 'function'
+      ? id => Boolean(hasFreshSnapshot(id))
+      : hasFreshSnapshot instanceof Set
+        ? id => hasFreshSnapshot.has(id)
+        : checkHasSnapshot;
+    const hasSettledTracker = settled instanceof Set || typeof settled === 'function';
+    const isSettled = hasSettledTracker
+      ? id => (typeof settled === 'function' ? Boolean(settled(id)) : settled.has(id))
+      : null;
+
     const previous = new Map();
     for (const [id, entry] of mounted) {
       const source = sources.get(id);
@@ -86,34 +106,55 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
     }
     selected = selection;
     const plan = {
-      moving, drafts, keepLimit, now, prefetched, overview,
-      keep: !overview || now < overviewUntil,
+      moving, drafts, keepLimit, now, prefetched, overview, snapshotOverview,
+      hasSnapshot: checkHasSnapshot,
+      hasFreshSnapshot: checkHasFreshSnapshot,
+      isSettled,
+      // 缩览仅禁止新挂载未加载画板，池中已 settled 的活页继续作为 warm 静默保活（视觉盖高清快照），不再 1.2s 杀光。
+      keep: true,
+      keepSnapshotOverview: true,
       keepBackground: true,
       direction: overview ? null : direction,
     };
     const displays = liveFrames(boards, sources, full, view, selection, budget, previous, local, plan);
     let throttled = false;
-    const hasSettledTracker = settled instanceof Set || typeof settled === 'function';
-    if (hasSettledTracker && Number.isFinite(maxUnboundPerOrigin) && maxUnboundPerOrigin > 0) {
-      const isSettled = id => (typeof settled === 'function' ? Boolean(settled(id)) : settled.has(id));
+    if (isSettled && Number.isFinite(maxUnboundPerOrigin) && maxUnboundPerOrigin > 0) {
       const inflightByOrigin = new Map();
-      // 已挂载且尚未绑定完成的画板优先占槽，避免正在握手的 iframe 被中途卸载。
+      const pendingLive = [];
+      // 同源未就绪并发上限仅由当前激活场景视口内 display === 'live' 且尚未 settled 的画板占用。
       for (const [id, display] of displays) {
-        if ((display !== 'live' && display !== 'warm') || !previous.has(id) || isSettled(id)) continue;
+        if (display !== 'live' || !inSceneIds.has(id) || isSettled(id)) continue;
         const origin = sourceOrigin(sources.get(id));
         if (!origin) continue;
-        inflightByOrigin.set(origin, (inflightByOrigin.get(origin) ?? 0) + 1);
-      }
-      for (const [id, display] of displays) {
-        if ((display !== 'live' && display !== 'warm') || previous.has(id) || isSettled(id)) continue;
-        const origin = sourceOrigin(sources.get(id));
-        if (!origin) continue;
-        const inflight = inflightByOrigin.get(origin) ?? 0;
-        if (inflight >= maxUnboundPerOrigin) {
-          displays.set(id, 'snapshot');
-          throttled = true;
+        if (previous.has(id)) {
+          inflightByOrigin.set(origin, (inflightByOrigin.get(origin) ?? 0) + 1);
         } else {
-          inflightByOrigin.set(origin, inflight + 1);
+          pendingLive.push({ id, origin });
+        }
+      }
+      if (pendingLive.length) {
+        const focusViewport = local ?? full;
+        const centerX = (focusViewport.left + focusViewport.right) / 2;
+        const centerY = (focusViewport.top + focusViewport.bottom) / 2;
+        const distanceOf = id => {
+          const board = boardById.get(id);
+          if (!board) return Infinity;
+          const bx = view.x + (board.x + board.w / 2) * view.zoom;
+          const by = view.y + (board.y + board.h / 2) * view.zoom;
+          return Math.hypot(bx - centerX, by - centerY);
+        };
+        pendingLive.sort((a, b) =>
+          Number(b.id === selection) - Number(a.id === selection)
+          || distanceOf(a.id) - distanceOf(b.id),
+        );
+        for (const { id, origin } of pendingLive) {
+          const inflight = inflightByOrigin.get(origin) ?? 0;
+          if (inflight >= maxUnboundPerOrigin) {
+            displays.set(id, 'queued');
+            throttled = true;
+          } else {
+            inflightByOrigin.set(origin, inflight + 1);
+          }
         }
       }
     }
@@ -126,19 +167,22 @@ export function createLiveScheduler({ maxUnboundPerOrigin = MAX_UNBOUND_PER_ORIG
       const source = sources.get(id);
       const board = boardById.get(id);
       const rev = readRevision ? readRevision(id) : 0;
-      const entry = previous.get(id) ?? {
+      const prevEntry = previous.get(id);
+      const entry = prevEntry ?? {
         url: source.url,
         sourceKey: boardSourceSignature(source, board),
         snapshotRevision: rev,
-        used: id === selected ? ++sequence : 0,
+        used: ++sequence,
         w: board?.w ?? 0,
         h: board?.h ?? 0,
       };
+      const wasLive = Boolean(prevEntry?.live);
       entry.live = display === 'live';
-      if (entry.live) entry.snapshotRevision = rev;
-      if (!entry.live) {
-        const inScene = inSceneIds.has(id);
-        wake = Math.min(wake, entry.expires, inScene && overview ? overviewUntil : Infinity);
+      if (entry.live) {
+        entry.snapshotRevision = rev;
+        if (!wasLive) entry.used = ++sequence;
+      } else {
+        wake = Math.min(wake, entry.expires);
       }
       mounted.set(id, entry);
     }

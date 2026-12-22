@@ -276,6 +276,13 @@ test('[代理] notifyAuthChanged 采用 leading + trailing 节流并合并 inclu
     mock.timers.tick(800);
     assert.equal(cache.peek('w1'), undefined);
     assert.equal(cache.peek('s1'), undefined);
+
+    // b-- 隔离画板定向失效：仅清除目标 boardId，绝不株连同服务其他画板
+    await cache.get('iso-a', { tag: 'a' }, false, { boardId: 'board-a', serviceId: 'web', shareCookies: true });
+    await cache.get('iso-b', { tag: 'b' }, false, { boardId: 'board-b', serviceId: 'web', shareCookies: true });
+    assert.equal(cache.notifyAuthChanged('web', true, { boardId: 'board-a' }), true);
+    assert.equal(cache.peek('iso-a'), undefined);
+    assert.ok(cache.peek('iso-b'), '同服务其他画板快照应保留');
   } finally {
     mock.timers.reset();
     await cache.close();

@@ -5,12 +5,12 @@ import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
-import { boardAlignment, boardDragPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
-import { bindCanvasZoom } from './canvas-zoom-input.mjs';
+import { useBoardDrag } from './use-board-drag';
+import { broadcastBridgeCommand, useCanvasViewportInput } from './use-canvas-viewport-input';
 import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
-import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
+import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
 import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
@@ -25,29 +25,14 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
+import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
+import { projectSlugFromLocation } from './project-path.mjs';
 import { EmptyState } from '../ui';
 
 export { dispatchCanvasDeleteKeydown };
 
 const zoomStep = 1.25;
-const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
-
-function broadcastBridgeCommand(bridges, cmd, payload, excludeFrame = null) {
-  for (const [, targetFrame] of bridges.entries()) {
-    if (!targetFrame?.ready || targetFrame === excludeFrame) continue;
-    void targetFrame.request(cmd, payload).catch(() => {});
-  }
-}
-
-function commandZoom(event) {
-  if (!event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.key === '0') return 'zoom-fit';
-  if (event.key === '-' || event.key === '−') return 'zoom-out';
-  if (event.key === '+' || event.key === '=') return 'zoom-in';
-}
-
 const fit = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, clampZoom);
 
 export function Canvas({ data, model, onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
@@ -126,7 +111,6 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       if (gesture.current?.kind === 'marquee') gesture.current = null;
     }
   }, [active, mode, setHostPick]);
-  const boardGesture = useRef(null);
   const suppressBoardClick = useRef(false);
   const restore = useRef(restoreCanvas);
   restore.current = restoreCanvas;
@@ -163,8 +147,18 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
-  const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), updateLiveRef = useRef(null);
+  const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), snapVersionRef = useRef(0), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
+  useLayoutEffect(() => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const projectSlug = projectSlugFromLocation() || 'default';
+    bridges?.configureSnapshotStore?.({
+      origin,
+      projectSlug,
+      isPublicReview,
+      viewerScope: runtime?.viewerScope || runtime?.viewerAuthorId || scope || '',
+    });
+  }, [bridges, isPublicReview, runtime?.viewerScope, runtime?.viewerAuthorId, scope]);
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {
@@ -186,6 +180,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       selection: primarySelected, drafts, budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
       settled: id => Boolean(bridges?.get?.(id)?.settled),
       snapshotRevision: id => bridges?.snapshotRevision?.(id) ?? 0,
+      hasSnapshot: id => Boolean(bridges?.hasSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      hasFreshSnapshot: id => Boolean(bridges?.hasFreshSnapshot?.(id) || model?.boards?.get(id)?.poster),
     }, now);
     throttledRef.current = Boolean(throttled);
     hasParkedRef.current = [...next].some(([id, display]) => display === 'warm' && !sceneBoardIds.has(id));
@@ -249,8 +245,14 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     });
   }, [scene.id]);
   useLayoutEffect(() => {
+    snapVersionRef.current = bridges?.snapshotStateVersion?.() ?? 0;
     updateLive();
-    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current || hasParkedRef.current) updateLiveRef.current?.(); }) : null;
+    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => {
+      const nextSnapVersion = bridges?.snapshotStateVersion?.() ?? 0;
+      const snapChanged = nextSnapVersion !== snapVersionRef.current;
+      snapVersionRef.current = nextSnapVersion;
+      if (throttledRef.current || hasParkedRef.current || snapChanged) updateLiveRef.current?.();
+    }) : null;
     return () => { clearTimeout(wake.current); unsub?.(); };
   }, [active, bridges, updateLive]);
 
@@ -331,6 +333,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardResizeRef = useRef(boardResize);
   boardResizeRef.current = boardResize;
+  const boardDrag = useBoardDrag({ active, scene, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
+  const boardDragRef = useRef(boardDrag);
+  boardDragRef.current = boardDrag;
+  const { gestureRef: boardGesture, startBoardDrag, startBoardSwap, moveBoardDrag, stopBoardDrag, dropBoard } = boardDrag;
   const follow = useCallback((id, animate, onComplete) => {
     stopCamera();
     select(id, false);
@@ -441,293 +447,26 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     };
   }, [cameraControlRef, pan]);
 
-  useEffect(() => {
-    if (!active) return;
-    const viewport = area.current;
-    const controller = new AbortController();
-    const options = { capture: true, signal: controller.signal };
-    const releaseSpace = () => setSpacePan(false);
-    const releaseModPick = () => setHostPick(false);
-    window.addEventListener('keydown', event => {
-      if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
-        document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
-      if (event.key === 'Escape' && gesture.current?.kind === 'marquee') {
-        const current = gesture.current;
-        gesture.current = null;
-        setMarquee(null);
-        if (viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
-        event.preventDefault();
-        return;
-      }
-      if (sectionsRef.current?.handleKeyDown(event) || boardResizeRef.current?.handleKeyDown(event)) return;
-      if (event.key === 'Escape' && boardGesture.current) {
-        stopBoardDrag();
-        event.preventDefault();
-        return;
-      }
-      if (flowLinksRef.current?.handleKeyDown(event, { active, mode: viewport.dataset.mode, hasGuideSelection: Boolean(guidesRef.current?.selected) })) return;
-      if (canMoveBoards && dispatchCanvasDeleteKeydown(event, {
-        active,
-        mode: viewport.dataset.mode,
-        hasGuideSelection: Boolean(guidesRef.current?.selected),
-        selectedCount: selectedListRef.current.length,
-        canDeleteSingle: selectedListRef.current.some(id =>
-          sceneRef.current.boards?.some(board => board.id === id) ||
-          sceneRef.current.elements?.some(el => el.id === id) ||
-          sectionsRef.current?.hasSection(id)),
-        onDelete: () => onDeleteSelectedRef.current?.(),
-      })) return;
-      if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
-        // 编辑元素时由原有快捷键分发处理，局部控件先接收按键。
-        if (canMoveBoards && (boardGesture.current?.dragging || (viewport.dataset.mode !== 'edit' &&
-            !document.querySelector(':popover-open :is([role="menu"],[role="dialog"],[role="listbox"]), :popover-open:is([role="menu"],[role="dialog"],[role="listbox"])') &&
-            restore.current(event.shiftKey)))) event.preventDefault();
-        return;
-      }
-      const command = commandZoom(event);
-      if (command) {
-        event.preventDefault();
-        runZoomCommand(command);
-      }
-      if ((event.key === 'Meta' || event.key === 'Control') && !event.altKey && (event.metaKey || event.ctrlKey) &&
-          viewport.dataset.mode === 'preview' && !viewport.hasAttribute('data-space-pan')) {
-        setHostPick(true);
-      }
-      if (!isSpaceKey(event) || event.altKey || event.ctrlKey || event.metaKey ||
-          (!viewport.matches(':hover') && !viewport.contains(event.target)) ||
-          (event.target.closest?.('button,a,[role="button"]') && !event.target.closest?.('.board-title, .board-hit-target, .section-title-btn'))) return;
-      event.preventDefault();
-      releaseModPick();
-      setSpacePan(true);
-    }, options);
-    window.addEventListener('keyup', event => {
-      if (isSpaceKey(event)) releaseSpace();
-      if (event.key === 'Meta' || event.key === 'Control') releaseModPick();
-    }, options);
-    window.addEventListener('blur', () => { releaseSpace(); releaseModPick(); }, options);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseSpace(); releaseModPick(); } }, options);
-    viewport.addEventListener('pointermove', event => {
-      lastPointer.current = { x: event.clientX, y: event.clientY };
-    }, options);
-    viewport.addEventListener('pointerleave', () => { lastPointer.current = null; }, options);
-    const stopZoom = bindCanvasZoom(viewport, {
-      pointAt(x, y, event) {
-        if (boardGesture.current?.dragging && event.type !== 'touchstart') return;
-        if (event.target.closest?.('[data-canvas-controls]')) return;
-        const point = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : lastPointer.current;
-        const hit = point && document.elementFromPoint(point.x, point.y);
-        if (hit && viewport.contains(hit) && !hit.closest('[data-canvas-controls]')) return point;
-      },
-      zoom({ x, y, factor, dx, dy }) {
-        stopCamera();
-        broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CLEAR_HOVER);
-        const rect = viewport.getBoundingClientRect();
-        zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
-      },
-      pageHeight: () => viewport.clientHeight,
-      onTouchStart() {
-        stopBoardDrag();
-        setMarquee(null);
-        const current = gesture.current;
-        gesture.current = null;
-        if (current && viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
-      },
-      onOtherWheel(event) {
-        if (event.target.closest?.('[data-canvas-controls]') || event.metaKey || event.ctrlKey) return;
-        event.preventDefault();
-        if (viewport.hasAttribute('data-space-pan')) return;
-        if (!boardGesture.current?.dragging) pan(-event.deltaX, -event.deltaY);
-      },
-    });
-    return () => { controller.abort(); stopZoom(); releaseSpace(); releaseModPick(); };
-  }, [active, bridges, pan, runZoomCommand, setHostPick, setSpacePan, stopCamera, zoomAt]);
-
-  useEffect(() => {
-    const updateAlt = event => {
-      const drag = boardGesture.current;
-      if (event.key !== 'Alt' || !drag?.dragging || drag.snap === !event.altKey) return;
-      drag.snap = !event.altKey;
-      scheduleBoardDrag(drag);
-    };
-    if (!active) { stopBoardDrag(); return; }
-    // 不监听 window blur 取消拖动（live iframe 抢焦点会让父窗口 blur，拖动中途被取消会回原位）；卡住的手势由 moveBoardDrag 的 buttons===0 兜底。
-    window.addEventListener('keydown', updateAlt);
-    window.addEventListener('keyup', updateAlt);
-    return () => {
-      window.removeEventListener('keydown', updateAlt);
-      window.removeEventListener('keyup', updateAlt);
-      stopBoardDrag();
-    };
-  }, [active]);
-
-  function startBoardDrag(event, handle) {
-    if (!canMoveBoards || boardGesture.current || !event.isPrimary || event.button !== 0) return;
-    const id = handle.closest('[data-board]').dataset.board;
-    const board = scene.boards.find(item => item.id === id);
-    if (!board) return;
-    const point = { x: event.clientX, y: event.clientY };
-    const multiBoards = selectedSet.has(id) && selectedList.length >= 2
-      ? selectedList.map(itemId => scene.boards.find(item => item.id === itemId)).filter(Boolean)
-      : [];
-    const drag = multiBoards.length >= 2
-      ? (() => {
-          const movingIds = new Set(multiBoards.map(item => item.id));
-          return {
-            id: event.pointerId,
-            board,
-            boards: multiBoards,
-            movingIds,
-            beforeMap: Object.fromEntries(multiBoards.map(item => [item.id, boardMoves.position(item.id)])),
-            origin: point,
-            point,
-            snap: !event.altKey,
-            touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
-            etag: boardMoves.etag,
-            peers: scene.boards.filter(item => !movingIds.has(item.id)),
-            viewport: area.current,
-            target: event.target,
-          };
-        })()
-      : {
-          id: event.pointerId,
-          board,
-          origin: point,
-          point,
-          snap: !event.altKey,
-          touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
-          etag: boardMoves.etag,
-          before: boardMoves.position(id),
-          peers: scene.boards.filter(item => item.id !== id),
-          viewport: area.current,
-          target: event.target,
-        };
-    boardGesture.current = drag;
-    drag.viewport.setAttribute('data-board-press', '');
-    drag.target.setPointerCapture(drag.id);
-    if (drag.touch) drag.timer = setTimeout(() => activateBoardDrag(drag), 350);
-  }
-
-  function activateBoardDrag(drag) {
-    stopCamera();
-    behavior.current = 'free';
-    drag.dragging = true;
-    drag.zoom = camera.current.zoom;
-    drag.viewport.setPointerCapture(drag.id);
-    drag.viewport.focus({ preventScroll: true });
-    suppressBoardClick.current = true;
-    scheduleBoardDrag(drag);
-  }
-
-  function dragPosition(drag) {
-    if (drag.boards) {
-      return snapGroupDrag(
-        drag.boards,
-        drag.board,
-        { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y },
-        drag.peers,
-        drag.zoom,
-        drag.snap,
-      );
-    }
-    const grid = boardDragPosition(drag.board, { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y }, drag.zoom, drag.snap);
-    return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap);
-  }
-
-  function scheduleBoardDrag(drag) {
-    if (drag.frame) return;
-    drag.frame = requestAnimationFrame(() => {
-      drag.frame = 0;
-      if (drag.boards) {
-        const { positionsById, alignment, spacing } = dragPosition(drag);
-        setPreview({
-          ids: drag.movingIds,
-          positionsById,
-          moving: true,
-          alignment: drag.snap ? alignment : null,
-          spacing: drag.snap ? spacing : null,
-        });
-        return;
-      }
-      const { position, spacing } = dragPosition(drag);
-      setPreview({ id: drag.board.id, position, moving: true,
-        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom, { markers: true }) : null,
-        spacing: drag.snap ? spacing : null });
-    });
-  }
-
-  function moveBoardDrag(event) {
-    const drag = boardGesture.current;
-    if (drag?.id !== event.pointerId) return;
-    if (event.pointerType === 'mouse' && event.buttons === 0) { stopBoardDrag(); return; }
-    drag.point = { x: event.clientX, y: event.clientY };
-    drag.snap = !event.altKey;
-    if (!drag.dragging) {
-      if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < (drag.touch ? 8 : 4)) return;
-      if (drag.touch) { stopBoardDrag(); return; }
-      activateBoardDrag(drag);
-    }
-    scheduleBoardDrag(drag);
-  }
-
-  function stopBoardDrag({ keepPreview = false } = {}) {
-    const drag = boardGesture.current;
-    if (!drag) return;
-    boardGesture.current = null;
-    drag.viewport.removeAttribute('data-board-press');
-    clearTimeout(drag.timer);
-    cancelAnimationFrame(drag.frame);
-    if (drag.viewport.hasPointerCapture(drag.id)) drag.viewport.releasePointerCapture(drag.id);
-    if (drag.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
-    if (drag.dragging && !keepPreview) setPreview(null);
-    return drag;
-  }
-
-  async function commitDropPreview(lockedPreview, dropPayload, fallbackSave) {
-    setPreview(lockedPreview);
-    let saving = null;
-    try {
-      const handled = await sections.commitBoardDrop(dropPayload);
-      if (!handled) saving = fallbackSave();
-    } finally {
-      setPreview(current => (current === lockedPreview ? null : current));
-    }
-    await saving;
-  }
-
-  async function dropBoard(event) {
-    if (boardGesture.current?.id !== event.pointerId) return;
-    const drag = stopBoardDrag({ keepPreview: true });
-    if (!drag.dragging) {
-      // 快速一拽缺少足够 pointermove：松手时按抬起点补激活（<4px 仍是点击；触摸拖动只能长按激活）。
-      if (drag.touch || Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < 4) return;
-      drag.dragging = true;
-      drag.zoom = camera.current.zoom;
-      suppressBoardClick.current = true;
-    }
-    drag.point = { x: event.clientX, y: event.clientY };
-    drag.snap = !event.altKey;
-    if (drag.boards) {
-      const { delta: desiredDelta } = dragPosition(drag);
-      if (desiredDelta.x === 0 && desiredDelta.y === 0) { setPreview(null); return; }
-      const currentGroup = drag.boards.map(item => boardMoves.boards.get(item.id) ?? item);
-      const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + desiredDelta.x, y: item.y + desiredDelta.y }]));
-      const locked = { ids: drag.movingIds, positionsById, moving: false, alignment: null, spacing: null };
-      return commitDropPreview(locked, { boards: drag.boards, positionsById, beforeMap: drag.beforeMap, etag: drag.etag }, () => boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag));
-    }
-    const { position: desired } = dragPosition(drag);
-    if (sameBoardPosition(drag.board, desired)) { setPreview(null); return; }
-    const locked = { id: drag.board.id, position: desired, moving: false, alignment: null, spacing: null };
-    return commitDropPreview(locked, { boards: [drag.board], positionsById: { [drag.board.id]: desired }, beforeMap: { [drag.board.id]: drag.before }, etag: drag.etag }, () => boardMoves.move(drag.board, drag.before, desired, drag.etag));
-  }
+  useCanvasViewportInput({
+    active, area, bridges, canMoveBoards, gesture, lastPointer,
+    sectionsRef, boardResizeRef, boardDragRef, flowLinksRef, guidesRef,
+    sceneRef, selectedListRef, onDeleteSelectedRef, restore,
+    pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt,
+  });
 
   function marqueeHits(start, end) {
     const box = marqueeRect(start, end);
     const worldBox = screenRectToWorld(box, camera.current);
+    const startWorld = screenRectToWorld({ left: start.x, top: start.y, right: start.x, bottom: start.y }, camera.current);
     const heading = titleGeometry(camera.current.zoom).height / (camera.current.zoom || 1);
-    const hits = [
-      ...boardsInMarquee(scene.boards, worldBox, { heading }),
-      ...elementsInMarquee(free.geometryScene.elements, worldBox),
-    ];
+    const hits = resolveMarqueeHits({
+      startWorld: { x: startWorld.left, y: startWorld.top },
+      worldRect: worldBox,
+      boards: scene.boards,
+      captions: scene.captions,
+      elementIds: elementsInMarquee(free.geometryScene.elements, worldBox),
+      heading,
+    });
     return { box, hits };
   }
 
@@ -737,6 +476,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     if (free.handlePointerDown(event, space)) return;
     if (boardResize.handlePointerDown(event, space)) return;
     if (sections.handlePointerDown(event, space)) return;
+    const swapHandle = event.target.closest('[data-board-swap-handle]');
+    if (swapHandle && !space) { startBoardSwap(event, swapHandle); return; }
     const handle = event.target.closest('[data-board-move-handle]');
     if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
@@ -837,6 +578,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      data-board-swapping={preview?.swapping || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
@@ -880,7 +622,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
@@ -900,7 +642,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
-      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && scene.boards.length ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理')} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
+      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && (scene.boards.length || scene.captions.some(c => c.kind === 'section')) ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedBoardIds.size === 0 && selectedList.filter(id => sections.hasSection(id)).length >= 2 ? '自动整理所选分组' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理'))} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />

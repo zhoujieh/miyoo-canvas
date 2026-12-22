@@ -200,6 +200,7 @@
 - `packages/canvas/src/ui/miyoo-avatar.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
+- `packages/canvas/src/ui/motion/spring-world.mjs`
 - `packages/canvas/src/ui/panel-state.mjs`
 - `packages/canvas/src/ui/primitives.css`
 - `packages/canvas/src/ui/shell.css`
@@ -256,6 +257,8 @@
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
 - `packages/canvas/src/board/device-selector.jsx`
+- `packages/canvas/src/board/snapshot-controller.mjs`
+- `packages/canvas/src/board/snapshot-store.mjs`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`
 - `packages/canvas/src/workspace/scene-icon-picker.jsx`
@@ -275,6 +278,7 @@
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
+- `packages/canvas/src/canvas/board-swap.mjs`
 - `packages/canvas/src/canvas/free-element-node.jsx`
 - `packages/canvas/src/canvas/free-text-toolbar.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
@@ -312,6 +316,15 @@
 - `packages/canvas/src/workspace/service-login-modal.jsx`
 - `packages/canvas/src/workspace/service-login-model.mjs`
 - `packages/canvas/src/workspace/use-service-login.jsx`
+- `packages/canvas/src/lib/request-json.mjs`
+- `packages/canvas/src/ui/overlay-dismiss.mjs`
+- `packages/canvas/src/ui/use-overlay-dismiss.jsx`
+- `packages/canvas/src/canvas/use-board-drag.jsx`
+- `packages/canvas/src/canvas/use-canvas-viewport-input.jsx`
+- `packages/canvas/src/inspector/change-sheet-delivery.mjs`
+- `packages/canvas/src/inspector/change-sheet-mutations.mjs`
+- `packages/canvas/src/inspector/change-sheet-projection.mjs`
+- `packages/canvas/src/inspector/change-sheet-state.mjs`
 - `packages/server/src/bridge/login-monitor.js`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。

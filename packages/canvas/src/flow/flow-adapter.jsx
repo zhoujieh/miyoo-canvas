@@ -188,6 +188,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
         {multiPressed && canMoveBoards && !onAnnotate && <button className="board-hit-target board-multi-drag-layer" type="button"
           data-board-move-handle="surface" aria-label={'拖动或选中 ' + board.title}
           onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
+        {multiPressed && canMoveBoards && mode === 'preview' && !onAnnotate && <button
+          className="ui-board-swap-handle"
+          type="button"
+          data-board-swap-handle={id}
+          aria-label={'拖动换位 ' + board.title}
+          title="拖动换位"
+          onClick={event => event.stopPropagation()}
+        />}
       </div>
       {(canGoBack || canInspectBoard) && <div className="board-title-actions">
         {canInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
@@ -283,7 +291,7 @@ const SectionFlowNode = memo(function SectionFlowNode({ id, data }) {
     data={data}
     selected={selectedSet.has(id)}
     inspected={inspectedSet.has(id)}
-    moving={movingSectionId === id}
+    moving={movingSectionId instanceof Set ? movingSectionId.has(id) : movingSectionId === id}
     canMove={canMoveBoards}
     onSelect={onSelect}
     onInspectSection={onInspectBoard}

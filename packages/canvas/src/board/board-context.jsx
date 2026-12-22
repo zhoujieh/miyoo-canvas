@@ -10,6 +10,7 @@ import { preferencesStore } from '../workspace/preferences.mjs';
 import { consumeContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
+import { notifyBoardReloadEpoch } from '../workspace/use-board-refresh';
 import { buildScenarioDataPatch } from './board-scenario-section';
 
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
@@ -319,19 +320,29 @@ export function BoardContext({
       bridges.back(menu.boardId);
       return;
     }
-    if (action === 'reload') bridges.invalidateSnapshots?.(menu.boardId);
+    if (action === 'reload') {
+      const targetId = menu.boardId;
+      void notifyBoardReloadEpoch(targetId, { isPublicReview: Boolean(bridges?.isPublicReview) }).finally(() => {
+        bridges.invalidateSnapshots?.(targetId);
+        if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
+        else frame?.reload();
+      });
+      return;
+    }
     if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
-    else if (action === 'reload') frame?.reload();
   };
   const reloadAll = () => {
     const boardIds = new Set([...(sources?.keys?.() ?? [])]);
-    for (const [id, targetFrame] of bridges.entries()) {
-      boardIds.add(id);
-      if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
-      else targetFrame?.reload?.();
-    }
-    for (const id of boardIds) bridges.invalidateSnapshots?.(id);
-    onRefreshAll?.();
+    for (const [id] of bridges.entries()) boardIds.add(id);
+    const isPublic = Boolean(bridges?.isPublicReview);
+    void Promise.allSettled([...boardIds].map(id => notifyBoardReloadEpoch(id, { isPublicReview: isPublic }))).finally(() => {
+      for (const [id, targetFrame] of bridges.entries()) {
+        if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+        else targetFrame?.reload?.();
+      }
+      for (const id of boardIds) bridges.invalidateSnapshots?.(id);
+      onRefreshAll?.();
+    });
   };
   const boardItem = menu?.boardId ? (data?.canvas?.scenes?.find(scene => scene.id === menu.boardId) ?? null) : null;
   const onChangeScenario = canManageScenarios && propertyHistory && data?.etags?.canvas ? (targetId, change) => {

@@ -369,3 +369,87 @@ test('[MCP] miyoo_set_presence：支持 targets[] / boardIds[] 多目标并兼�
   assert.equal(legacy.x, 0.4);
   assert.equal(legacy.y, 0.5);
 });
+
+test('[MCP] miyoo_upsert_board/link/remove：增量合并、ready 转 2.5s done 与删板剔除（#197）', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-merge-197-'));
+  const miyooHome = path.join(temp, 'home');
+  isolateProcessAgentEnv(t, { MIYOO_HOME: miyooHome });
+  const projRaw = path.join(temp, 'proj');
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
+  const proj = await realpath(projRaw);
+
+  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections?.();
+    await app.close();
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({
+    input,
+    output,
+    project: proj,
+    server: app.origin,
+    miyooHomeDir: miyooHome,
+  });
+  t.after(() => instance.close());
+
+  await sendRpc(input, output, {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      clientInfo: { name: 'Claude Code', version: '1.0.0' },
+    },
+  });
+
+  // 1) 连续写入两块画板 -> mergeTargets 保留两块画板目标
+  await sendRpc(input, output, {
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'board-m1', title: '板1', 'x-agent-status': 'building', agentId: 'mcp-merge-197', agentName: 'Claude' } },
+  });
+  await sendRpc(input, output, {
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'board-m2', title: '板2', 'x-agent-status': 'building', agentId: 'mcp-merge-197', agentName: 'Claude' } },
+  });
+  let agents = await fetchPresence(app);
+  const waitFor = async pred => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const list = await fetchPresence(app);
+      if (pred(list)) return list;
+      await delay(30);
+    }
+    return fetchPresence(app);
+  };
+  agents = await waitFor(list => list.length === 1 && list[0].targets?.length === 2);
+  assert.deepEqual(agents[0].targets.map(x => x.boardId).sort(), ['board-m1', 'board-m2']);
+
+  // 2) board-m1 切为 ready -> 上报 done 且 TTL 为短保活（2500ms），board-m2 仍为 generating
+  const beforeReady = Date.now();
+  await sendRpc(input, output, {
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'board-m1', 'x-agent-status': 'ready', agentId: 'mcp-merge-197', agentName: 'Claude' } },
+  });
+  agents = await waitFor(list => list[0]?.targets?.find(x => x.boardId === 'board-m1')?.action === 'done');
+  const m1 = agents[0].targets.find(x => x.boardId === 'board-m1');
+  const m2 = agents[0].targets.find(x => x.boardId === 'board-m2');
+  assert.equal(m1.action, 'done');
+  assert.ok(m1.expiresAt - beforeReady <= 4000);
+  assert.equal(m2.action, 'generating');
+
+  // 3) 通过 miyoo_set_presence removeBoardIds 精准剔除 m1（未注册会话下 miyoo_remove 无 registeredAgentId）
+  await sendRpc(input, output, {
+    id: 5,
+    method: 'tools/call',
+    params: { name: 'miyoo_set_presence', arguments: { agentId: 'mcp-merge-197', name: 'Claude', action: 'editing', mergeTargets: true, removeBoardIds: ['board-m1'] } },
+  });
+  agents = await waitFor(list => list[0]?.targets?.every(x => x.boardId !== 'board-m1'));
+  assert.ok(agents[0].targets.some(x => x.boardId === 'board-m2'));
+});
+

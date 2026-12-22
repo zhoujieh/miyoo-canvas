@@ -466,7 +466,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
     const movingIds = new Set(incoming.map(move => move.id));
     const existingBoards = collectSectionBoards(beforeModel, sectionId).filter(b => !movingIds.has(b.id));
     const allBoards = [...existingBoards, ...incomingBoards];
-    const content = sectionContentBounds(allBoards);
+    const content = sectionContentBounds(allBoards, { includeHeading: false });
     const currentFrame = section.frame;
     const left = Math.min(currentFrame.x, content.x);
     const top = Math.min(currentFrame.y, content.y);

@@ -75,6 +75,52 @@ export function boardsInMarquee(boards, worldRect, { heading = 0 } = {}) {
   return hits;
 }
 
+export function sectionsInMarquee(captions, worldRect) {
+  if (!Array.isArray(captions) || !worldRect) return [];
+  if (worldRect.right <= worldRect.left && worldRect.bottom <= worldRect.top) return [];
+  const hits = [];
+  for (const caption of captions) {
+    if (caption?.type !== 'group' || caption.kind !== 'section' || !caption.id || !caption.frame) continue;
+    const { x, y, w, h } = caption.frame;
+    if (x < worldRect.right && x + w > worldRect.left &&
+        y < worldRect.bottom && y + h > worldRect.top) {
+      hits.push(caption.id);
+    }
+  }
+  return hits;
+}
+
+/**
+ * 解析框选命中结果：
+ * - 起拉点在某个 Section 内部空白处时，只框选画板与自由元素（不把外层 Section 选入）；
+ * - 起拉点在 Section 外部（画布空白处）且框选命中任意 Section 时，仅返回命中的 Section，不混选内部子画板；
+ * - 其余情况返回命中的画板与自由元素。
+ */
+export function resolveMarqueeHits({
+  startWorld = null,
+  worldRect,
+  boards = [],
+  captions = [],
+  elementIds = [],
+  heading = 0,
+} = {}) {
+  const startedInsideSection = Boolean(
+    startWorld && Array.isArray(captions) && captions.some(caption => {
+      if (caption?.type !== 'group' || caption.kind !== 'section' || !caption.frame) return false;
+      const { x, y, w, h } = caption.frame;
+      return startWorld.x >= x && startWorld.x <= x + w && startWorld.y >= y && startWorld.y <= y + h;
+    }),
+  );
+  if (!startedInsideSection) {
+    const sectionHits = sectionsInMarquee(captions, worldRect);
+    if (sectionHits.length > 0) return sectionHits;
+  }
+  return [
+    ...boardsInMarquee(boards, worldRect, { heading }),
+    ...(Array.isArray(elementIds) ? elementIds : []),
+  ];
+}
+
 export function mergeMarqueeSelection(baseIds, hitIds, { additive = false, validIds = null } = {}) {
   return normalizeSelection(additive ? [...(baseIds ?? []), ...(hitIds ?? [])] : hitIds, validIds);
 }
@@ -103,18 +149,18 @@ export function groupBounds(boards) {
 /**
  * 多选拖动时保持所选画板相对位置不变，对组外包围盒计算网格/对齐/间距吸附与参考线。
  */
-export function snapGroupDrag(boards, primaryBoard, pixelDelta, peers, zoom, snap) {
+export function snapGroupDrag(boards, primaryBoard, pixelDelta, peers, zoom, snap, { lockedAxis = null } = {}) {
   const bounds = groupBounds(boards);
   if (!bounds || !primaryBoard) {
     return { delta: { x: 0, y: 0 }, positionsById: {}, alignment: null, spacing: [] };
   }
-  const alignedPrimary = boardDragPosition(primaryBoard, pixelDelta, zoom, snap);
+  const alignedPrimary = boardDragPosition(primaryBoard, pixelDelta, zoom, snap, { lockedAxis });
   const desiredDelta = { x: alignedPrimary.x - primaryBoard.x, y: alignedPrimary.y - primaryBoard.y };
   const desiredBounds = { x: bounds.x + desiredDelta.x, y: bounds.y + desiredDelta.y };
-  const { position: snappedBoundsPos, spacing } = snapBoardDrag(desiredBounds, bounds, peers, zoom, snap);
+  const { position: snappedBoundsPos, spacing } = snapBoardDrag(desiredBounds, bounds, peers, zoom, snap, { lockedAxis });
   const delta = {
-    x: snappedBoundsPos.x - bounds.x,
-    y: snappedBoundsPos.y - bounds.y,
+    x: lockedAxis === 'y' ? 0 : snappedBoundsPos.x - bounds.x,
+    y: lockedAxis === 'x' ? 0 : snappedBoundsPos.y - bounds.y,
   };
   const positionsById = {};
   for (const board of boards) {

@@ -655,3 +655,32 @@ test('[业务] agent-presence：多目标展开与场景过滤剥离顶层定位
   assert.equal(agentInScene(agent, { id: 'scene-c', boards: [{ id: 'board-c' }] }), true);
   assert.equal(agentInScene(agent, { id: 'scene-d', boards: [{ id: 'board-d' }] }), false);
 });
+
+test('[业务] deriveAgentCursors：orcaState=working 且无显式 presence 时补齐 lastBoardId 兜底（#197）', () => {
+  const connected = [
+    { agentId: 's-working', name: 'Claude', orcaState: 'working', lastBoardId: 'board-1', lastSceneId: 'scene-1' },
+    { agentId: 's-working-2', name: 'Codex', orcaState: 'working', lastBoardId: 'board-1' },
+    { agentId: 's-idle', name: 'Gemini', orcaState: 'done', lastBoardId: 'board-2' },
+    { agentId: 's-no-board', name: 'Other', orcaState: 'working', lastBoardId: null },
+    { agentId: 's-explicit', name: 'Explicit', orcaState: 'working', lastBoardId: 'board-3' },
+  ];
+  const explicitPresence = [
+    { agentId: 's-explicit', name: 'Explicit', boardId: 'board-4', action: 'reviewing' },
+  ];
+  const derived = deriveAgentCursors({ presenceAgents: explicitPresence, connectedAgents: connected });
+  const ids = derived.map(a => a.agentId);
+  assert.deepEqual(ids, ['s-explicit', 's-working', 's-working-2']);
+  assert.equal(derived.find(a => a.agentId === 's-explicit').boardId, 'board-4');
+  assert.equal(derived.find(a => a.agentId === 's-working').boardId, 'board-1');
+  assert.equal(derived.find(a => a.agentId === 's-working').action, 'editing');
+  assert.notEqual(
+    derived.find(a => a.agentId === 's-working').displayColor,
+    derived.find(a => a.agentId === 's-working-2').displayColor,
+  );
+  // 同板光效去重：s-working 与 s-working-2 同在 board-1 只返回 1 个 board-1
+  assert.deepEqual(collectActiveGlowBoardIds(derived, []).sort(), ['board-1', 'board-4']);
+  // 展开光标项保留全部会话
+  const expanded = expandAgentCursorTargets(derived);
+  assert.equal(expanded.length, 3);
+});
+

@@ -24,6 +24,7 @@ import {
 import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
 import { createAgentRegistry } from '../src/agents.mjs';
 import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
+import { createPresenceHub } from '../src/presence.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { resolveItemRouting } from '../src/wakeup-message.mjs';
@@ -548,3 +549,172 @@ test('[业务] v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤�
   assert.equal(replaced.sessions[sidOnline], undefined, '被顶替且不再绑定其他分组的旧会话应自动清理');
   assert.ok(replaced.sessions[sidUngrouped], '未分组关联会话仍保留');
 });
+
+test('[业务] agent-sessions：working→done 平滑转为 2.5s done 且不误杀活跃修改单批次（#197）', async t => {
+  const sidFree = 'orca_session_id:11111111-1111-4111-8111-111111111111';
+  const sidBatch = 'orca_session_id:22222222-2222-4222-8222-222222222222';
+  const idFree = expectedOrcaAgentId(sidFree);
+  const idBatch = expectedOrcaAgentId(sidBatch);
+
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+  const registry = createAgentRegistry(() => {}, { expectedProjectId: 'proj-197' });
+  t.after(() => registry.close());
+  registry.register({ agentId: idFree, name: 'FreeAgent', sessionId: sidFree, agentType: 'claude' });
+  registry.register({ agentId: idBatch, name: 'BatchAgent', sessionId: sidBatch, agentType: 'claude' });
+
+  hub.upsert({ agentId: idFree, name: 'FreeAgent', boardId: 'b1', action: 'editing', ttlMs: 30_000 });
+  hub.upsert({ agentId: idBatch, name: 'BatchAgent', boardId: 'b2', batchId: 'batch-1', itemId: 'item-1', action: 'editing', ttlMs: 30_000 });
+
+  let currentState = 'working';
+  const listSessionsCalls = [];
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir: '/tmp/proj-197',
+    profileDir: null,
+    projectId: 'proj-197',
+    agentRegistry: registry,
+    presenceHub: hub,
+    hasActiveClients: () => false,
+    hostAdapter: {
+      name: 'orca',
+      async listSessions() {
+        listSessionsCalls.push(currentState);
+        return {
+          ok: true,
+          agents: [
+            { sessionId: sidFree, agent: 'claude', state: currentState },
+            { sessionId: sidBatch, agent: 'claude', state: currentState },
+          ],
+        };
+      },
+    },
+  });
+  t.after(() => bridge.close());
+
+  // 初始同步记录 working
+  await bridge.refreshFromOrca({ force: true });
+  assert.equal(hub.snapshot().agents.find(a => a.agentId === idFree)?.action, 'editing');
+  assert.equal(hub.snapshot().agents.find(a => a.agentId === idBatch)?.action, 'editing');
+
+  // 切为 done 后：非修改单 presence 平滑转为 done (2.5s)，带 batchId/itemId 的活跃修改单不受影响
+  currentState = 'done';
+  const beforeSettle = Date.now();
+  await bridge.refreshFromOrca({ force: true });
+
+  const freeAfter = hub.snapshot().agents.find(a => a.agentId === idFree);
+  const batchAfter = hub.snapshot().agents.find(a => a.agentId === idBatch);
+  assert.equal(freeAfter?.action, 'done');
+  assert.ok(freeAfter.expiresAt - beforeSettle <= 3_500);
+  assert.equal(batchAfter?.action, 'editing');
+  assert.equal(batchAfter?.batchId, 'batch-1');
+});
+
+test('[业务] agent-sessions：noteClientActivity 驱动定时同步并在客户端归零后停表（#197）', async t => {
+  const sid = 'orca_session_id:33333333-3333-4333-8333-333333333333';
+  const agentId = expectedOrcaAgentId(sid);
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+  const registry = createAgentRegistry(() => {}, { expectedProjectId: 'proj-197-sse' });
+  t.after(() => registry.close());
+  registry.register({ agentId, name: 'SseAgent', sessionId: sid, agentType: 'claude' });
+  hub.upsert({ agentId, name: 'SseAgent', boardId: 'b1', action: 'editing', ttlMs: 30_000 });
+
+  let active = true;
+  let calls = 0;
+  const states = ['working', 'done'];
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir: '/tmp/proj-197-sse',
+    profileDir: null,
+    projectId: 'proj-197-sse',
+    agentRegistry: registry,
+    presenceHub: hub,
+    hasActiveClients: () => active,
+    syncIntervalMs: 30,
+    hostAdapter: {
+      name: 'orca',
+      async listSessions() {
+        const state = states[Math.min(calls, states.length - 1)];
+        calls += 1;
+        return { ok: true, agents: [{ sessionId: sid, agent: 'claude', state }] };
+      },
+    },
+  });
+  t.after(() => bridge.close());
+
+  bridge.noteClientActivity();
+  const started = Date.now();
+  while (Date.now() - started < 500) {
+    const live = hub.snapshot().agents.find(a => a.agentId === agentId);
+    if (calls >= 2 && live?.action === 'done') break;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  const doneLive = hub.snapshot().agents.find(a => a.agentId === agentId);
+  assert.ok(calls >= 2, '活跃客户端应持续驱动定时同步');
+  assert.equal(doneLive?.action, 'done', 'working→done 应平滑转为 2.5s done');
+  assert.ok(doneLive.expiresAt - Date.now() <= 3_500);
+
+  // 客户端归零后调用 noteClientActivity 应立即停止定时器，不再轮询 listSessions
+  active = false;
+  bridge.noteClientActivity();
+  const callsAfterDisconnect = calls;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(calls, callsAfterDisconnect, '客户端归零后应停止同步定时器');
+});
+
+test('[业务] server：仅建立 SSE /api/events 连接即可触发 orcaState 同步（#197）', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-sse-197-')));
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = path.join(root, 'home');
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    return rm(root, { recursive: true, force: true });
+  });
+
+  const projectDir = path.join(root, 'repo');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await writeFile(
+    path.join(projectDir, 'canvas', 'canvas.json'),
+    JSON.stringify({ schema: SCHEMA_VERSION, name: 'SSE197', groups: [], scenes: [] }),
+  );
+  await writeFile(
+    path.join(projectDir, 'canvas', 'layout.json'),
+    JSON.stringify({ schema: SCHEMA_VERSION, nodes: {} }),
+  );
+
+  const sid = 'orca_session_id:44444444-4444-4444-8444-444444444444';
+  let listCalls = 0;
+  let notified;
+  const synced = new Promise(resolve => { notified = resolve; });
+  const app = await start({
+    project: projectDir,
+    miyooHome: process.env.MIYOO_HOME,
+    port: 0,
+    lock: false,
+    hostAdapter: {
+      name: 'orca',
+      async listSessions() {
+        listCalls += 1;
+        notified();
+        return { ok: true, agents: [{ sessionId: sid, agent: 'claude', state: 'working' }] };
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  // 不调用 GET /api/agents，仅打开 SSE /api/events
+  const abort = new AbortController();
+  const sseRes = await fetch(`${app.origin}/${app.slug}/api/events`, {
+    headers: { Accept: 'text/event-stream' },
+    signal: abort.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  await Promise.race([
+    synced,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('SSE 建连后未触发 listSessions')), 1500)),
+  ]);
+  assert.ok(listCalls >= 1, '仅靠 SSE 建连即应启动 Orca 状态同步');
+  abort.abort();
+  await sseRes.body?.cancel().catch(() => {});
+});
+

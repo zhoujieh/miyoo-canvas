@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { preferencesStore } from '../workspace/preferences.mjs';
+import { useOutsidePointerDown } from '../ui/use-overlay-dismiss';
 import {
   VOICE_MAX_BYTES,
   VOICE_MAX_DURATION_MS,
@@ -370,24 +371,28 @@ export function useVoiceComment({
     }
   }, [mode]);
 
+  const voiceExpandedActive = state.phase === 'recording' && state.expanded;
+  useOutsidePointerDown({
+    active: voiceExpandedActive,
+    target: typeof window !== 'undefined' ? window : null,
+    capture: true,
+    isInside: event => {
+      const target = event.target;
+      if (!target?.closest?.('#workspace-panel-canvas')) return true;
+      return Boolean(target.closest('[data-testid="inline-voice-composer"], [data-testid="voice-recording-pin"], [data-testid="voice-pill"], [data-testid="inline-comment-bubble"]'));
+    },
+    onOutside: () => dispatch({ type: 'COLLAPSE' }),
+  });
   useEffect(() => {
-    if (state.phase !== 'recording' || !state.expanded) return undefined;
+    if (!voiceExpandedActive) return undefined;
     const onWheel = event => {
       if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' });
     };
-    const onPointerDown = event => {
-      const target = event.target;
-      if (!target?.closest?.('#workspace-panel-canvas')) return;
-      if (target.closest('[data-testid="inline-voice-composer"], [data-testid="voice-recording-pin"], [data-testid="voice-pill"], [data-testid="inline-comment-bubble"]')) return;
-      dispatch({ type: 'COLLAPSE' });
-    };
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
-    window.addEventListener('pointerdown', onPointerDown, true);
     return () => {
       window.removeEventListener('wheel', onWheel, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
     };
-  }, [state.phase, state.expanded]);
+  }, [voiceExpandedActive]);
 
   const startCaptureSession = useCallback(async ({
     id,

@@ -1,9 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
-export { AnimatePresence, LayoutGroup, motion, useReducedMotion };
+export { AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useReducedMotion };
 
 export const MOTION_DURATION = {
   fast: 0.12,

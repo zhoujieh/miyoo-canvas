@@ -336,8 +336,13 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
     invalidateService: (serviceId, { includeShared = false } = {}) => Boolean(serviceId) && invalidateWhere(
       meta => meta?.serviceId === serviceId || (includeShared && meta?.shareCookies === true),
     ),
-    notifyAuthChanged(serviceId, includeShared = false) {
-      if (!serviceId || closed) return false;
+    notifyAuthChanged(serviceId, includeShared = false, options = null) {
+      if (closed) return false;
+      const isolatedBoardId = typeof options?.boardId === 'string' && options.boardId ? options.boardId : null;
+      if (isolatedBoardId) {
+        return invalidateWhere(meta => meta?.boardId === isolatedBoardId);
+      }
+      if (!serviceId) return false;
       const runInvalidate = shared => invalidateWhere(
         meta => meta?.serviceId === serviceId || (shared && meta?.shareCookies === true),
       );

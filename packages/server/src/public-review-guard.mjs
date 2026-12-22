@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -106,7 +107,7 @@ export function checkPublicProjectRoute(method, subpath) {
   }
   if (subpath === '/api/snapshot-image') {
     return method === 'POST'
-      ? { allowed: true, auth: 'write', rateKey: 'snapshot-image' }
+      ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
   if (subpath === '/api/voice/summarize') {
@@ -144,6 +145,12 @@ function scrubHostPaths(text, knownDirs = []) {
   return out.replace(ABSOLUTE_PATH_RE, '<redacted>');
 }
 
+function deriveViewerScope(session) {
+  const visitorKey = typeof session?.visitorKey === 'string' ? session.visitorKey.trim() : '';
+  if (!visitorKey) return null;
+  return createHash('sha256').update(`miyoo-viewer-scope:${visitorKey}`).digest('hex').slice(0, 16);
+}
+
 /**
  * 组装 `/<slug>/api/canvas` 响应体与统一能力门控 runtime 对象，并在公网模式下彻底剔除宿主机路径。
  */
@@ -164,6 +171,7 @@ export function buildCanvasApiResponse({
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
+  const viewerScope = isPublicReview ? deriveViewerScope(session) : null;
   const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
   const enabled = voiceRuntime ? Boolean(voiceRuntime.voiceSummarizeEnabled) : Boolean(voiceSummarizeEnabled);
   const voiceCapabilityField = {
@@ -211,6 +219,7 @@ export function buildCanvasApiResponse({
       serverMode,
       capabilities,
       viewerAuthorId,
+      viewerScope,
       ...mediaLimitField,
       ...voiceCapabilityField,
     };
@@ -221,6 +230,7 @@ export function buildCanvasApiResponse({
       serverMode,
       capabilities,
       viewerAuthorId,
+      viewerScope,
       ...mediaLimitField,
       ...voiceCapabilityField,
     };
