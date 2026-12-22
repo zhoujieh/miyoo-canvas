@@ -11,6 +11,7 @@ import {
   rewriteFontFaces,
   snapshotToken,
 } from '@miyoo/schema/snapshot-css';
+import { currentPageOrigin, shouldProxyExternalUrl } from './snapshot-assets.js';
 
 export { pickFontSource };
 export const MAX_EXTERNAL_STYLES = 16;
@@ -95,17 +96,29 @@ function isHttpUrl(url) {
  * - 仅保留页面已加载且被使用的 @font-face，字体转 data URL，失败登记字体占位；
  * - 非字体 url() 统一替换为透明像素（元素实际背景已由计算样式内联）。
  */
-export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality }) {
+export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin = null }) {
   const selector = 'link[rel~="stylesheet"],style';
   const origNodes = Array.from(origRoot.querySelectorAll(selector));
   const cloneNodes = Array.from(root.querySelectorAll(selector));
   const count = Math.min(origNodes.length, cloneNodes.length);
-  const fetchCss = url => assets.fetchCss(url, budgetMs);
   const base = documentBase();
+  const pageOrigin = currentPageOrigin();
+  const resolveExternalUrl = url => shouldProxyExternalUrl(url, base, pageOrigin, canvasOrigin);
+  const fetchCssEntry = typeof assets.fetchCssEntry === 'function'
+    ? url => assets.fetchCssEntry(url, budgetMs)
+    : async url => {
+        const css = await assets.fetchCss(url, budgetMs);
+        return typeof css === 'string' ? { text: css, baseHref: url } : null;
+      };
+  const fetchCss = async url => {
+    const entry = await fetchCssEntry(url);
+    return typeof entry?.text === 'string' ? absolutizeCssUrls(entry.text, entry.baseHref || url) : null;
+  };
 
   const loadEntry = async (orig, clone) => {
     let text = null;
     let href = '';
+    let importBase = base;
     if (orig.localName === 'style') {
       if (orig.disabled || orig.sheet?.disabled) return { clone, remove: true };
       text = orig.sheet ? readSheetText(orig.sheet) : null;
@@ -114,16 +127,24 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
       if (!orig.sheet || orig.sheet.disabled) return { clone, remove: true };
       text = readSheetText(orig.sheet);
       href = orig.sheet.href || orig.href || '';
+      importBase = href || base;
       if (text === null) {
-        const fetched = isHttpUrl(href) ? await fetchCss(href) : null;
-        if (typeof fetched !== 'string') {
-          return { clone, href, external: isHttpUrl(href), media: orig.getAttribute?.('media') || '' };
+        const fetched = isHttpUrl(href) ? await fetchCssEntry(href) : null;
+        if (!fetched || typeof fetched.text !== 'string') {
+          const proxyHref = resolveExternalUrl(href);
+          return {
+            clone,
+            href: proxyHref || href,
+            external: Boolean(proxyHref),
+            media: orig.getAttribute?.('media') || '',
+          };
         }
-        text = absolutizeCssUrls(fetched, href);
+        importBase = fetched.baseHref || href || base;
+        text = absolutizeCssUrls(fetched.text, importBase);
       }
     }
     if (/@import/i.test(text)) {
-      const inlined = await inlineCssImports({ css: text, baseHref: href || base, fetchCss });
+      const inlined = await inlineCssImports({ css: text, baseHref: importBase, fetchCss });
       text = inlined.css;
       quality.unresolvedStyles += inlined.unresolved;
     }
@@ -159,11 +180,12 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
   }
   const externalFonts = [];
   for (const { url, sameOrigin, result } of await Promise.all(fontJobs)) {
+    const proxyUrl = !sameOrigin ? resolveExternalUrl(url) : null;
     if (result?.dataUrl) fontResults.set(url, { value: result.dataUrl });
     else if (result?.tooBig) fontResults.set(url, null);
-    else if (!sameOrigin && isHttpUrl(url) && externalFonts.length < MAX_EXTERNAL_FONTS) {
+    else if (proxyUrl && externalFonts.length < MAX_EXTERNAL_FONTS) {
       const token = snapshotToken('font', externalFonts.length, nonce);
-      externalFonts.push({ token, url });
+      externalFonts.push({ token, url: proxyUrl });
       fontResults.set(url, { value: token });
     } else {
       quality.unresolvedFonts += 1;
