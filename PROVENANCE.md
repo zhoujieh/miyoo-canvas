@@ -143,6 +143,7 @@
 - `packages/canvas/src/board/board-properties.jsx`
 - `packages/canvas/src/board/board-bridge.jsx`
 - `packages/canvas/src/board/live-budget.mjs`
+- `packages/canvas/src/board/live-pool.mjs`
 - `packages/canvas/src/board/live-scheduler.mjs`
 - `packages/canvas/src/board/route-recovery.mjs`
 - `packages/canvas/src/board/snapshot-cache.mjs`
