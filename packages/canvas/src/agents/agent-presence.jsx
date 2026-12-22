@@ -287,6 +287,28 @@ export function deriveAgentCursors({
     });
   }
 
+  for (const conn of connectedAgents ?? []) {
+    if (!conn?.agentId) continue;
+    if (seenAgentIds.has(conn.agentId)) continue;
+    if (activeDirectByAgent.has(conn.agentId)) continue;
+    if (conn.orcaState !== 'working') continue;
+    if (!conn.lastBoardId) continue;
+    seenAgentIds.add(conn.agentId);
+    list.push({
+      ...conn,
+      agentId: conn.agentId,
+      agentType: conn.agentType ?? null,
+      clientInfo: conn.clientInfo ?? null,
+      name: conn.name || conn.sessionTitle || conn.agentId,
+      color: conn.color,
+      boardId: conn.lastBoardId,
+      ...(conn.lastSceneId ? { sceneId: conn.lastSceneId } : {}),
+      action: 'editing',
+      fromChangeSheet: false,
+      connectionMode: conn.connectionMode ?? null,
+    });
+  }
+
   const labeled = formatAgentSessionLabels(list);
   return assignAgentColors(labeled, []);
 }

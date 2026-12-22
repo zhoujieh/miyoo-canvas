@@ -18,9 +18,12 @@ import { createAgentLaunchHandlers } from './agent-launch-api.mjs';
 import { handleAgents } from './agents.mjs';
 import { assertBrowserWriteAuthorized } from './changes.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
+import { DONE_LINGER_TTL_MS } from './presence.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const CANDIDATE_TTL_MS = 5 * 60 * 1000;
+const ORCA_STATE_SYNC_INTERVAL_MS = 3_000;
+const ORCA_CLIENT_ACTIVE_WINDOW_MS = 15_000;
 
 class SessionApiError extends Error {
   constructor(status, code, message) {
@@ -106,14 +109,124 @@ export function createProjectAgentSessionsBridge({
   broadcastAgents,
   presenceHub = null,
   notifyChangesUpdated = null,
+  hasActiveClients = null,
+  syncIntervalMs = ORCA_STATE_SYNC_INTERVAL_MS,
 }) {
   let cachedDoc = emptyAgentSessionsDoc(projectId);
   let orcaMetaBySession = new Map();
   let orcaRefreshInflight = null;
   let candidateCache = new Map();
   let candidateFetchedAt = 0;
+  let lastOrcaSyncAt = 0;
+  let lastClientActivityAt = 0;
+  let syncTimer = null;
+  let closed = false;
   const launchingSessions = new Map();
   const launchingTimers = new Map();
+
+  function isClientActive(now = Date.now()) {
+    if (typeof hasActiveClients === 'function') return Boolean(hasActiveClients());
+    return lastClientActivityAt > 0 && (now - lastClientActivityAt) < ORCA_CLIENT_ACTIVE_WINDOW_MS;
+  }
+
+  function stopSyncTimer() {
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+    }
+  }
+
+  function scheduleSyncTick() {
+    if (closed || syncTimer || typeof hostAdapter?.listSessions !== 'function') return;
+    if (!isClientActive()) return;
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      if (closed || !isClientActive()) return;
+      void refreshFromOrca({ force: false }).catch(() => {}).finally(() => {
+        if (!closed && isClientActive()) scheduleSyncTick();
+      });
+    }, syncIntervalMs);
+    syncTimer.unref?.();
+  }
+
+  function noteClientActivity() {
+    lastClientActivityAt = Date.now();
+    if (typeof hostAdapter?.listSessions !== 'function') return;
+    if (lastClientActivityAt - lastOrcaSyncAt >= syncIntervalMs) {
+      void refreshFromOrca({ force: false }).catch(() => {});
+    }
+    scheduleSyncTick();
+  }
+
+  function settleFinishedOrcaPresence(prevMeta, nextMeta) {
+    if (!presenceHub || typeof presenceHub.snapshot !== 'function' || typeof presenceHub.upsert !== 'function') {
+      return 0;
+    }
+    const livePresence = presenceHub.snapshot()?.agents ?? [];
+    if (!livePresence.length) return 0;
+    const liveCandidates = agentRegistry.listRoutingCandidates();
+    let settled = 0;
+
+    for (const [sid, nextInfo] of nextMeta.entries()) {
+      const prevState = prevMeta.get(sid)?.state ?? null;
+      const nextState = nextInfo?.state ?? null;
+      if (prevState !== 'working') continue;
+      if (nextState !== 'done' && nextState !== 'idle') continue;
+      if (directManager?.hasActiveForSession?.(sid)) continue;
+
+      const agentIds = new Set();
+      for (const candidate of liveCandidates) {
+        if (normalizeOrcaSessionId(candidate?.sessionId) === sid && candidate?.agentId) {
+          agentIds.add(candidate.agentId);
+        }
+      }
+      const persisted = cachedDoc?.sessions?.[sid];
+      if (persisted?.agentId) agentIds.add(persisted.agentId);
+      const fallbackId = expectedOrcaAgentId(sid);
+      if (fallbackId) agentIds.add(fallbackId);
+
+      for (const live of livePresence) {
+        if (!live?.agentId || !agentIds.has(live.agentId)) continue;
+        if (live.action === 'done' || live.action === 'idle') continue;
+        const liveTargets = Array.isArray(live.targets) ? live.targets : [];
+        const hasActiveChangeTarget = liveTargets.some(
+          t => t && t.itemId && t.action !== 'done' && t.action !== 'idle',
+        );
+        if (live.batchId || live.itemId || hasActiveChangeTarget) continue;
+
+        const cleanedTargets = liveTargets.length > 0
+          ? liveTargets
+              .filter(t => t && t.action !== 'idle')
+              .map(({ expiresAt: _expiresAt, ...rest }) => ({
+                ...rest,
+                action: 'done',
+                ttlMs: DONE_LINGER_TTL_MS,
+              }))
+          : undefined;
+        try {
+          presenceHub.upsert({
+            agentId: live.agentId,
+            name: live.name,
+            ...(live.color ? { color: live.color } : {}),
+            ...(live.agentType ? { agentType: live.agentType } : {}),
+            ...(live.sessionTitle ? { sessionTitle: live.sessionTitle } : {}),
+            ...(live.boardId ? { boardId: live.boardId } : {}),
+            ...(live.sceneId ? { sceneId: live.sceneId } : {}),
+            ...(live.selector ? { selector: live.selector } : {}),
+            ...(live.anchor ? { anchor: live.anchor } : {}),
+            ...(live.x !== undefined ? { x: live.x } : {}),
+            ...(live.y !== undefined ? { y: live.y } : {}),
+            ...(live.route ? { route: live.route } : {}),
+            ...(cleanedTargets && cleanedTargets.length > 0 ? { targets: cleanedTargets } : {}),
+            action: 'done',
+            ttlMs: DONE_LINGER_TTL_MS,
+          });
+          settled += 1;
+        } catch {}
+      }
+    }
+    return settled;
+  }
 
   function clearLaunchingTimer(sid) {
     const timer = launchingTimers.get(sid);
@@ -174,6 +287,8 @@ export function createProjectAgentSessionsBridge({
   }
 
   function close() {
+    closed = true;
+    stopSyncTimer();
     for (const timer of launchingTimers.values()) {
       clearTimeout(timer);
     }
@@ -226,10 +341,13 @@ export function createProjectAgentSessionsBridge({
     }
     const run = (async () => {
       await reloadDoc();
+      lastOrcaSyncAt = Date.now();
       let changed = false;
+      let settledPresence = 0;
       if (typeof hostAdapter?.listSessions === 'function') {
         const res = await hostAdapter.listSessions({ force }).catch(() => ({ ok: false, agents: [] }));
         if (res?.ok && Array.isArray(res.agents)) {
+          const prevMeta = orcaMetaBySession;
           const nextMeta = new Map();
           for (const item of res.agents) {
             const sid = normalizeOrcaSessionId(
@@ -244,10 +362,11 @@ export function createProjectAgentSessionsBridge({
               state: typeof item.state === 'string' ? item.state.trim().toLowerCase() : null,
             });
           }
-          const prevSerialized = JSON.stringify([...orcaMetaBySession.entries()]);
+          const prevSerialized = JSON.stringify([...prevMeta.entries()]);
           const nextSerialized = JSON.stringify([...nextMeta.entries()]);
           orcaMetaBySession = nextMeta;
           if (prevSerialized !== nextSerialized) changed = true;
+          settledPresence = settleFinishedOrcaPresence(prevMeta, nextMeta);
         }
       }
       let clearedLaunching = false;
@@ -263,7 +382,7 @@ export function createProjectAgentSessionsBridge({
       if (changed || titleRes?.changed) {
         broadcastAgents?.(snapshot());
       }
-      return { ok: true, changed: Boolean(changed || titleRes?.changed || clearedLaunching) };
+      return { ok: true, changed: Boolean(changed || titleRes?.changed || clearedLaunching || settledPresence > 0) };
     })();
     if (!force) {
       orcaRefreshInflight = run.finally(() => {
@@ -508,6 +627,7 @@ export function createProjectAgentSessionsBridge({
       if (sessionRes) return sessionRes;
       if (subpath === '/api/agents' && request.method === 'GET') {
         await reloadDoc();
+        noteClientActivity();
         const persistedIds = Object.keys(cachedDoc?.sessions ?? {});
         const hasMissingOrcaMeta = persistedIds.some(sid => !orcaMetaBySession.has(sid));
         if (

@@ -24,6 +24,7 @@ import {
 import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
 import { createAgentRegistry } from '../src/agents.mjs';
 import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
+import { createPresenceHub } from '../src/presence.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { resolveItemRouting } from '../src/wakeup-message.mjs';
@@ -548,3 +549,63 @@ test('[业务] v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤�
   assert.equal(replaced.sessions[sidOnline], undefined, '被顶替且不再绑定其他分组的旧会话应自动清理');
   assert.ok(replaced.sessions[sidUngrouped], '未分组关联会话仍保留');
 });
+
+test('[业务] agent-sessions：working→done 平滑转为 2.5s done 且不误杀活跃修改单批次（#197）', async t => {
+  const sidFree = 'orca_session_id:11111111-1111-4111-8111-111111111111';
+  const sidBatch = 'orca_session_id:22222222-2222-4222-8222-222222222222';
+  const idFree = expectedOrcaAgentId(sidFree);
+  const idBatch = expectedOrcaAgentId(sidBatch);
+
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+  const registry = createAgentRegistry(() => {}, { expectedProjectId: 'proj-197' });
+  t.after(() => registry.close());
+  registry.register({ agentId: idFree, name: 'FreeAgent', sessionId: sidFree, agentType: 'claude' });
+  registry.register({ agentId: idBatch, name: 'BatchAgent', sessionId: sidBatch, agentType: 'claude' });
+
+  hub.upsert({ agentId: idFree, name: 'FreeAgent', boardId: 'b1', action: 'editing', ttlMs: 30_000 });
+  hub.upsert({ agentId: idBatch, name: 'BatchAgent', boardId: 'b2', batchId: 'batch-1', itemId: 'item-1', action: 'editing', ttlMs: 30_000 });
+
+  let currentState = 'working';
+  const listSessionsCalls = [];
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir: '/tmp/proj-197',
+    profileDir: null,
+    projectId: 'proj-197',
+    agentRegistry: registry,
+    presenceHub: hub,
+    hasActiveClients: () => false,
+    hostAdapter: {
+      name: 'orca',
+      async listSessions() {
+        listSessionsCalls.push(currentState);
+        return {
+          ok: true,
+          agents: [
+            { sessionId: sidFree, agent: 'claude', state: currentState },
+            { sessionId: sidBatch, agent: 'claude', state: currentState },
+          ],
+        };
+      },
+    },
+  });
+  t.after(() => bridge.close());
+
+  // 初始同步记录 working
+  await bridge.refreshFromOrca({ force: true });
+  assert.equal(hub.snapshot().agents.find(a => a.agentId === idFree)?.action, 'editing');
+  assert.equal(hub.snapshot().agents.find(a => a.agentId === idBatch)?.action, 'editing');
+
+  // 切为 done 后：非修改单 presence 平滑转为 done (2.5s)，带 batchId/itemId 的活跃修改单不受影响
+  currentState = 'done';
+  const beforeSettle = Date.now();
+  await bridge.refreshFromOrca({ force: true });
+
+  const freeAfter = hub.snapshot().agents.find(a => a.agentId === idFree);
+  const batchAfter = hub.snapshot().agents.find(a => a.agentId === idBatch);
+  assert.equal(freeAfter?.action, 'done');
+  assert.ok(freeAfter.expiresAt - beforeSettle <= 3_500);
+  assert.equal(batchAfter?.action, 'editing');
+  assert.equal(batchAfter?.batchId, 'batch-1');
+});
+
