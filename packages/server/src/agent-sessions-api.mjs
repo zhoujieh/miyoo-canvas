@@ -138,10 +138,16 @@ export function createProjectAgentSessionsBridge({
 
   function scheduleSyncTick() {
     if (closed || syncTimer || typeof hostAdapter?.listSessions !== 'function') return;
-    if (!isClientActive()) return;
+    if (!isClientActive()) {
+      stopSyncTimer();
+      return;
+    }
     syncTimer = setTimeout(() => {
       syncTimer = null;
-      if (closed || !isClientActive()) return;
+      if (closed || !isClientActive()) {
+        stopSyncTimer();
+        return;
+      }
       void refreshFromOrca({ force: false }).catch(() => {}).finally(() => {
         if (!closed && isClientActive()) scheduleSyncTick();
       });
@@ -152,6 +158,10 @@ export function createProjectAgentSessionsBridge({
   function noteClientActivity() {
     lastClientActivityAt = Date.now();
     if (typeof hostAdapter?.listSessions !== 'function') return;
+    if (!isClientActive(lastClientActivityAt)) {
+      stopSyncTimer();
+      return;
+    }
     if (lastClientActivityAt - lastOrcaSyncAt >= syncIntervalMs) {
       void refreshFromOrca({ force: false }).catch(() => {});
     }
@@ -385,10 +395,12 @@ export function createProjectAgentSessionsBridge({
       return { ok: true, changed: Boolean(changed || titleRes?.changed || clearedLaunching || settledPresence > 0) };
     })();
     if (!force) {
-      orcaRefreshInflight = run.finally(() => {
-        if (orcaRefreshInflight === run) orcaRefreshInflight = null;
+      let tracked = null;
+      tracked = run.finally(() => {
+        if (orcaRefreshInflight === tracked) orcaRefreshInflight = null;
       });
-      return orcaRefreshInflight;
+      orcaRefreshInflight = tracked;
+      return tracked;
     }
     return run;
   }
@@ -478,6 +490,7 @@ export function createProjectAgentSessionsBridge({
     pruneOrphans,
     markLaunching,
     clearLaunching,
+    noteClientActivity,
     close,
     async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
       try {

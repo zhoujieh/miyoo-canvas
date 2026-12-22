@@ -175,6 +175,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   if (!isPublicReview) void layoutGuard.prime();
   sessionsBridge = createProjectAgentSessionsBridge({
     projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence,
+    hasActiveClients: () => clients.size > 0,
     notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
@@ -262,7 +263,11 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
       }
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
-      response.on('close', () => clients.delete(response));
+      response.on('close', () => {
+        clients.delete(response);
+        if (!isPublicReview && clients.size === 0) sessionsBridge.noteClientActivity?.();
+      });
+      if (!isPublicReview) sessionsBridge.noteClientActivity?.();
       void poll();
     },
     close() {
