@@ -165,7 +165,7 @@ function planSectionArrange({ sectionId, model, links, existingNodes, colGap, ro
         return owner === sectionId && b.parent !== sectionId;
       }),
     ];
-    const content = sectionContentBounds(allBoards);
+    const content = sectionContentBounds(allBoards, { includeHeading: false });
     if (content) {
       const parentOrigin = sectionParentOrigin(model, section);
       const localOriginX = existingNodes[sectionId].x;
@@ -182,7 +182,7 @@ function planSectionArrange({ sectionId, model, links, existingNodes, colGap, ro
       }
     }
   } else {
-    const content = sectionContentBounds(arrangedWorldBoards);
+    const content = sectionContentBounds(arrangedWorldBoards, { includeHeading: true });
     if (content) nextFrame = content;
   }
 

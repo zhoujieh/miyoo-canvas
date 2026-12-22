@@ -275,7 +275,7 @@ export function useSections({
       pointerId: event.pointerId,
       section,
       originFrame: { ...section.frame },
-      minBounds: resizeHandle ? sectionContentBounds(boards) : null,
+      minBounds: resizeHandle ? sectionContentBounds(boards, { includeHeading: false }) : null,
       peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, id),
       origin: point,
       point,
@@ -358,7 +358,7 @@ export function useSections({
     let frame = explicitFrame;
     if (!frame) {
       if (pickedBoards.length > 0) {
-        frame = sectionContentBounds(pickedBoards);
+        frame = sectionContentBounds(pickedBoards, { includeHeading: false });
       } else if (worldPoint && Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y)) {
         frame = {
           x: Math.round(worldPoint.x - SECTION_DEFAULT_WIDTH / 2),
@@ -658,7 +658,7 @@ export function useSections({
     const section = current.model.sections?.get(id);
     if (!section?.frame) return false;
     const boards = collectSectionBoards(current.model, id);
-    const bounds = sectionContentBounds(boards);
+    const bounds = sectionContentBounds(boards, { includeHeading: false });
     if (!bounds) return false;
     const left = Math.floor(bounds.x / boardGrid) * boardGrid;
     const top = Math.floor(bounds.y / boardGrid) * boardGrid;

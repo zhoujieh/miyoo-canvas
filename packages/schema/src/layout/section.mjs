@@ -94,10 +94,13 @@ export function nodeRectOf(node) {
 }
 
 /**
- * 计算一组画板（含 44px 标题带）加 Section 内边距后的最小包围盒；空列表返回 null。
+ * 计算一组画板加 Section 内边距后的最小包围盒；空列表返回 null。
+ * - `includeHeading = true`（默认，兼容旧版无显式尺寸 Section）：顶边额外计入 44px 画板标题带；
+ * - `includeHeading = false`（显式 Section 统一口径）：画板本体四边均距 Section 边 100px（44px 标题带落在上边距内）。
  */
-export function sectionContentBounds(boards) {
+export function sectionContentBounds(boards, { includeHeading = true } = {}) {
   if (!Array.isArray(boards) || boards.length === 0) return null;
+  const heading = includeHeading ? SECTION_BOARD_HEADING : 0;
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -105,7 +108,7 @@ export function sectionContentBounds(boards) {
   for (const board of boards) {
     if (!board || !finite(board.x) || !finite(board.y) || !finite(board.w) || !finite(board.h)) continue;
     left = Math.min(left, board.x);
-    top = Math.min(top, board.y - SECTION_BOARD_HEADING);
+    top = Math.min(top, board.y - heading);
     right = Math.max(right, board.x + board.w);
     bottom = Math.max(bottom, board.y + board.h);
   }
@@ -137,9 +140,9 @@ export function unionRects(a, b) {
  * - 旧版 Section（缺节点或缺 `w/h`）：有子画板时按子画板包围盒加内边距；空分组按默认最小尺寸兜底。
  */
 export function computeSectionFrame(group, boards, placed) {
-  const content = sectionContentBounds(boards);
-  const empty = !content;
   const explicit = hasExplicitSectionSize(placed);
+  const content = sectionContentBounds(boards, { includeHeading: !explicit });
+  const empty = !content;
   if (explicit) {
     const base = { x: placed.x, y: placed.y, w: placed.w, h: placed.h };
     const merged = content ? unionRects(base, content) : base;
@@ -356,7 +359,7 @@ export function collectSectionBoards(model, sectionId, overrides = null) {
 export function computeSectionExpandItems({ section, model, existingNodes = {}, boardOverrides = null }) {
   if (!section || !hasExplicitSectionSize(existingNodes[section.id])) return null;
   const boards = collectSectionBoards(model, section.id, boardOverrides);
-  const content = sectionContentBounds(boards);
+  const content = sectionContentBounds(boards, { includeHeading: false });
   if (!content) return null;
   const parentOrigin = sectionParentOrigin(model, section);
   const current = {
@@ -526,7 +529,7 @@ export function resolveDrawnSectionFrame(
   if (!worldRect || !finite(worldRect.x) || !finite(worldRect.y) || !finite(worldRect.w) || !finite(worldRect.h)) {
     return null;
   }
-  const content = sectionContentBounds(capturedBoards);
+  const content = sectionContentBounds(capturedBoards, { includeHeading: false });
   if (contentOnly && content) {
     return {
       x: Math.round(content.x),
