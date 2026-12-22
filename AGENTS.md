@@ -19,7 +19,8 @@
 - **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（运行 `build`、`npm test`、`lint`、`check:conventions:dist`）。
 
 ## 3. 分支、提交与交付
-- 日常按版本工作区/分支（如 `version/v0.x.y`、热修 `hotfix/v0.x.y`）持续推进并及时推送上游，禁止强推（`--force`）；每完成一个小改动打清晰 commit（关联 Issue 时包含 `Refs #<n>`；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`）。
+- **分支规范（MiYoo 全线统一）**：唯一常驻主干 `main`（禁强推、禁塞半成品），只读产物分支 `release` 仅由发版脚本更新；开发一律切短分支——版本集成 `version/v<x.y.z>`（并行子任务加 `-<模块>`）、紧急热修 `hotfix/v<x.y.z>`（从线上 Tag 切出）、单主题 `feat|fix|refactor|docs/<topic>`，合入后立即删除本地与远端短分支；仅纯文档规则小改允许直推 `main`，编码 Worker 严禁直推 `main`。
+- **提交规范（MiYoo 全线统一）**：采用 `<type>(<scope>): <中文简述> (Refs #<n>)`，`type` 限于 `feat`/`fix`/`perf`/`refactor`/`style`/`docs`/`test`/`chore`（封板可用 `release:`）；按小点原子提交、提之前必过门禁；过程提交一律写 `Refs #<n>`，**严禁写 `Closes/Fixes #n`**（防未验收自动关单）；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`。
 - 新增或变更面向用户的画布功能/场景时，按需在独立演示仓（`https://github.com/zhoujieh/miyoo-demo`）补充演示画板；主仓 `examples/demo-shop/` 仅作极简自包含测试夹具使用。
 - 发版、版本号同步与变更日志登记统一遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)；更新日志（`docs/release/未发布变更.md`、`CHANGELOG.md`、GitHub Release）遵循：**单条 `≤ 25–30` 字**（不含 `#编号`），禁止逗号连环套娃，统一写成 `**短标题**：一句话说清变化`（不写像素值、快捷键、减敏模式等细节）；**单版总数 `≤ 8` 条**，显式分 `### 新增功能` / `### 优化与修复`，发版前合并零碎微调。
 
