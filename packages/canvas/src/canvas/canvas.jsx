@@ -17,13 +17,14 @@ import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
 import { FreeTextToolbar } from './free-text-toolbar';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
-import { capacity, liveSource } from '../board/live-budget.mjs';
+import { capacity } from '../board/live-budget.mjs';
+import { buildAllBoardSources, buildBoardOrderIndex, collectParkedBoards, pauseLiveDisplays } from '../board/live-pool.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
-import { SCENE_FIT_CEILING, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
+import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
 import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, snapGroupDrag } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
@@ -156,68 +157,44 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const behavior = useRef((!enteringScene && destination !== defaultCamera) || enteringScene ? 'free' : 'fit');
   const [zoom, setZoom] = useState(initialCamera.s);
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
-  const sources = useMemo(() => {
-    const services = new Map(runtime?.services.map(service => [service.id, service]));
-    return new Map(scene.boards.flatMap(board => {
-      const source = liveSource(board, services, previews, runtime);
-      if (!source) return [];
-      const service = board.source?.kind === 'url' && board.source.service ? services.get(board.source.service) : null;
-      const enriched = service?.proxy && service.themeVia === 'query' && service.themeParam
-        ? { ...source, themeParam: service.themeParam, themeValue: board.theme }
-        : source;
-      return [[board.id, enriched]];
-    }));
-  }, [scene, runtime, previews]);
+  const sources = useMemo(() => buildAllBoardSources({ model, scene, runtime, previews }), [model, scene, runtime, previews]);
+  const sceneBoardIds = useMemo(() => new Set(scene.boards.map(board => board.id)), [scene.boards]);
   const policy = runtime?.policy.liveBudget;
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
-  const wake = useRef(null), throttledRef = useRef(false), updateLiveRef = useRef(null);
+  const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {
-      scheduler.current = null; throttledRef.current = false;
+      scheduler.current = null; throttledRef.current = false; hasParkedRef.current = false;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
     if (!active) {
-      scheduler.current = null; throttledRef.current = false;
-      // 切离画布标签时释放实时 iframe 预算（P5a/style-handoff 契约），已加载板退回已捕获快照占位而不触发后台请求。
-      setLive(previous => {
-        let changed = false;
-        const next = new Map();
-        for (const [id, display] of previous) {
-          const source = sources.get(id);
-          if (!source || source.offline || display === 'prefetch') {
-            changed = true;
-            continue;
-          }
-          const paused = (display === 'live' || display === 'warm') ? 'snapshot' : display;
-          if (paused !== display) changed = true;
-          next.set(id, paused);
-        }
-        return changed ? next : previous;
-      });
+      scheduler.current = null; throttledRef.current = false; hasParkedRef.current = false;
+      // 切离画布标签时释放实时与后台停泊 iframe 预算（P5a/style-handoff 契约），已加载板退回快照占位而不触发后台请求。
+      setLive(previous => pauseLiveDisplays({ previous, sceneBoardIds, sources }));
       return;
     }
     scheduler.current ??= createLiveScheduler();
     const { local, full } = measureViewport(area.current);
     const now = performance.now();
     const { displays: next, wake: deadline, throttled } = scheduler.current({
-      boards: scene.boards, sources, full, local, view: camera.current, selection: primarySelected, drafts,
-      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling }, settled: id => Boolean(bridges?.get?.(id)?.settled),
+      sceneId: scene.id, boards: scene.boards, allBoards: model?.boards, sources, full, local, view: camera.current,
+      selection: primarySelected, drafts, budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
+      settled: id => Boolean(bridges?.get?.(id)?.settled),
+      snapshotRevision: id => bridges?.snapshotRevision?.(id) ?? 0,
     }, now);
     throttledRef.current = Boolean(throttled);
+    hasParkedRef.current = [...next].some(([id, display]) => display === 'warm' && !sceneBoardIds.has(id));
     if (Number.isFinite(deadline)) wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
     setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next);
-  }, [active, bridges, ceiling, policy?.areaRatio, scene, primarySelected, sources, drafts]);
-  useLayoutEffect(() => {
-    updateLiveRef.current = updateLive;
-    updateLive();
-    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current) updateLiveRef.current?.(); }) : null;
-    return () => { clearTimeout(wake.current); unsub?.(); };
-  }, [active, bridges, updateLive]);
+  }, [active, bridges, ceiling, model, policy?.areaRatio, scene, sceneBoardIds, primarySelected, sources, drafts]);
+  const parkedBoards = useMemo(() => collectParkedBoards({ scene, live, allBoards: model?.boards }), [scene, live, model]);
+  const boardOrder = useMemo(() => buildBoardOrderIndex({ allBoards: model?.boards, sceneBoards: scene.boards }), [model, scene.boards]);
+  useLayoutEffect(() => { updateLiveRef.current = updateLive; }, [updateLive]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     if (!area.current) return;
     camera.current = viewport;
@@ -234,9 +211,9 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     style.setProperty('--miyoo-camera-y', viewport.y + 'px');
     style.setProperty('--miyoo-camera-zoom', viewport.zoom);
     setZoom(viewport.zoom);
-    updateLive();
+    updateLiveRef.current?.();
     guidePaint.current?.();
-    if (!sceneEntering.current) cameraSession.update(scene.id, viewport);
+    if (!sceneEntering.current) cameraSession.update(sceneRef.current.id, viewport);
   });
   const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing });
   const guidesRef = useRef(guides);
@@ -254,14 +231,28 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     animateCamera(adapter, next, clusterZoom, area.current, () => { behavior.current = focus ? 'focus' : 'fit'; onComplete?.(); });
   }, [adapter, scene, primarySelected]);
 
+  const prevSceneIdRef = useRef(scene.id);
   useLayoutEffect(() => {
-    if (!enteringScene || !area.current) return;
-    runSceneEntryTransition({
-      plane: area.current, scene, boardFocus, reduced: reducedMotion(), clamp: clampZoom,
+    const switched = prevSceneIdRef.current !== scene.id;
+    prevSceneIdRef.current = scene.id;
+    if (switched) {
+      stopCamera(); setSpacePan(false);
+      setMarquee(null); setPreview(null); setElementPreview(null); setSectionGuides(null); setPointer(null);
+      gesture.current = null;
+      if (boardGesture.current) { clearTimeout(boardGesture.current.timer); cancelAnimationFrame(boardGesture.current.frame); boardGesture.current = null; area.current?.removeAttribute('data-board-press'); }
+    }
+    if (!switched && !enteringScene) return;
+    applySceneSwitchCamera({
+      plane: area.current, scene, enteringScene, boardFocus, reduced: reducedMotion(), clamp: clampZoom,
       adapter, animateCamera, frameRef: clusterZoom, behaviorRef: behavior,
       fitCeilingRef: fitCeiling, sceneEnteringRef: sceneEntering, cameraSession,
     });
-  }, []);
+  }, [scene.id]);
+  useLayoutEffect(() => {
+    updateLive();
+    const unsub = active && bridges?.subscribe ? bridges.subscribe(() => { if (throttledRef.current || hasParkedRef.current) updateLiveRef.current?.(); }) : null;
+    return () => { clearTimeout(wake.current); unsub?.(); };
+  }, [active, bridges, updateLive]);
 
   const fitRef = useRef(fitView);
   const measured = useRef(null);
@@ -357,7 +348,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     return subscribeAllBridgeInspections(bridges, (boardId, frame, message) => {
       const current = canvasBridgeRef.current;
       const viewport = area.current;
-      if (!current || !viewport) return;
+      if (!current || !viewport || !sceneRef.current.boards.some(board => board.id === boardId)) return;
       if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) current.runZoomCommand(message.key);
       else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && message.key === 'escape' &&
           shouldDeselectOnBridgeEscape({ mode: current.mode, inspectedBoardId: current.inspectedBoardId, hasOpenDialog: Boolean(document.querySelector('dialog[open]')), selectedCount: selectedListRef.current.length })) {
@@ -893,7 +884,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
-          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} sources={sources} live={live} bridges={bridges} />
+          onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} sources={sources} live={live} bridges={bridges} parkedBoards={parkedBoards} boardOrder={boardOrder} />
         {guides.guideLayer}
       </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"

@@ -100,6 +100,26 @@ export function runSceneEntryTransition({
   }, { pace: 'base', ease: 'ease-out' });
 }
 
+export function applySceneSwitchCamera({
+  plane, scene, enteringScene, boardFocus, reduced, clamp = defaultClampZoom,
+  adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
+}) {
+  if (!plane) return;
+  if (enteringScene) {
+    runSceneEntryTransition({
+      plane, scene, boardFocus, reduced, clamp,
+      adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
+    });
+    return;
+  }
+  const restored = cameraSession.view(scene.id);
+  const next = restored
+    ? { x: -restored.x / restored.zoom, y: -restored.y / restored.zoom, s: restored.zoom }
+    : fitSceneCamera(plane, [...scene.boards, ...scene.captions], fitCeilingRef.current, clamp);
+  behaviorRef.current = restored ? 'free' : 'fit';
+  adapter.setCamera(next, { immediate: true });
+}
+
 export function createCameraSession(scope, scenes, storage) {
   const key = typeof scope === 'string' && scope ? 'miyoo-canvas-view:' + scope : null;
   const validIds = new Set(scenes.map(scene => scene.id));

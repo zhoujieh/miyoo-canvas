@@ -629,8 +629,8 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
   assert.match(cameraSessionSource, /const fitTarget = fitSceneCamera\(slot, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
   assert.match(cameraSessionSource, /const target = fitSceneCamera\(plane, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
   assert.match(cameraSessionSource, /animateCamera\(adapter,\s*target,\s*frameRef,\s*plane,[\s\S]*?\{\s*pace:\s*'base',\s*ease:\s*'ease-out'\s*\}\)/);
-  assert.match(canvasSource, /if\s*\(!sceneEntering\.current\)\s*cameraSession\.update\(scene\.id,\s*viewport\)/);
-  assert.match(canvasSource, /runSceneEntryTransition\(\{/);
+  assert.match(canvasSource, /if\s*\(!sceneEntering\.current\)\s*cameraSession\.update\(sceneRef\.current\.id,\s*viewport\)/);
+  assert.match(canvasSource, /applySceneSwitchCamera\(\{/);
   assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
   assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
 });
