@@ -7,6 +7,7 @@ import { overviewId } from './scene-model.mjs';
 import { isEmbeddedHostBrowser } from './host-browser.mjs';
 import { ThemeToggle } from './theme-toggle';
 import { requestJsonResponse } from '../lib/request-json.mjs';
+import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 
 export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, serviceLogin = null, globalSettings = null }) {
   const [opening, setOpening] = useState(false);
@@ -105,17 +106,16 @@ export function DesktopScenePanel({ expanded, temporary, setTemporary, resizable
       window.removeEventListener('pointercancel', endResize, true);
     };
   }, []);
-  useEffect(() => {
-    if (expanded || !temporary) return;
-    function escape(event) {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')) return;
+  useEscapeDismiss({
+    active: !expanded && Boolean(temporary),
+    capture: true,
+    shouldIgnore: event => Boolean(event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')),
+    onEscape: event => {
       if (region.current?.contains(document.activeElement)) trigger.current?.focus();
       event.preventDefault();
       setTemporary(false);
-    }
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
-  }, [expanded, temporary, setTemporary]);
+    },
+  });
   const open = expanded || temporary;
   const reduced = Boolean(useReducedMotion());
   const panelMotion = getPanelMotionProps(open, { reduced, preset: MOTION_PRESETS.panelLeft });

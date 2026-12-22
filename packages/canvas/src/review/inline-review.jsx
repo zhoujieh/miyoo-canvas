@@ -3,6 +3,7 @@ import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding, usePointerMotion } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
+import { useEscapeDismiss, useHoverIntent } from '../ui/use-overlay-dismiss';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { CommentComposerBar } from './comment-components';
@@ -601,12 +602,8 @@ export function InlineReviewOverlay({
   onStartReplyVoice = null,
 }) {
 
-  const hoverTimer = useRef(null);
   const [preview, setPreview] = useState(null);
-  function cancelLeave() {
-    clearTimeout(hoverTimer.current);
-    hoverTimer.current = null;
-  }
+  const { scheduleLeave: leavePin, cancelLeave } = useHoverIntent({ delay: 150, onLeave: clearHover });
   function hoverPin(id, layout) {
     cancelLeave();
     onHoverChange?.(id);
@@ -616,9 +613,6 @@ export function InlineReviewOverlay({
     cancelLeave();
     onHoverChange?.(null);
     setPreview(null);
-  }
-  function leavePin() {
-    hoverTimer.current ??= setTimeout(clearHover, 150);
   }
   // 穿过跨源 iframe 边界时浏览器不一定派发父文档的 pointerleave。
   useLayoutEffect(() => {
@@ -661,16 +655,16 @@ export function InlineReviewOverlay({
     }
     return cancelLeave;
   }, [activeNote?.id, draft?.id, visible, showPassivePins, isViewingBusy, preview?.id, itemsById]);
-  useLayoutEffect(() => {
-    if (!preview) return;
-    function escape(event) {
-      if (event.key !== 'Escape' || event.isComposing) return;
+  useEscapeDismiss({
+    active: Boolean(preview),
+    layout: true,
+    capture: true,
+    shouldIgnore: event => Boolean(event.isComposing),
+    onEscape: event => {
       event.preventDefault();
       clearHover();
-    }
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
-  }, [preview]);
+    },
+  });
 
   const [height, setHeight] = useState(0);
   const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || (viewing && !isViewingBusy)));
