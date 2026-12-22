@@ -106,8 +106,16 @@ export function createBoardSnapshotController({
     }
   };
 
+  const clearPrewarmPending = () => {
+    while (prewarmPending.length > 0) {
+      const task = prewarmPending.shift();
+      prewarmingKeys.delete(task.key);
+      task.resolve(false);
+    }
+  };
+
   const clearAllMeta = () => {
-    prewarmPending.length = 0;
+    clearPrewarmPending();
     memoryKeyMeta.clear();
     memoryBoardMeta.clear();
     persistedKeyMeta.clear();
@@ -460,7 +468,7 @@ export function createBoardSnapshotController({
     retainSnapshot: url => cache.retain(url),
     releaseSnapshot: url => cache.release(url),
     clearSnapshots: () => {
-      prewarmPending.length = 0;
+      clearPrewarmPending();
       developQueue.cancelAll();
       externalQueue.clear();
       cache.clear();
