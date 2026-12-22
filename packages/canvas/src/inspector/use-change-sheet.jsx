@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
-import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { readJsonResponse, requestJson, requestJsonResponse } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+
+export { readJsonResponse };
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
@@ -34,19 +36,6 @@ function buildStyleDiffChanges(beforeDraft, afterDraft) {
     }
   }
   return result;
-}
-
-async function readJsonResponse(response) {
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = payload?.message || payload?.diagnostics?.[0]?.message || `请求失败（HTTP ${response.status}）`;
-    const error = new Error(message);
-    error.status = response.status;
-    error.code = payload?.code;
-    error.payload = payload;
-    throw error;
-  }
-  return payload;
 }
 
 function isAwaitingVerifyItem(item) {
@@ -187,8 +176,7 @@ export function useChangeSheet({
 
   const fetchChanges = useCallback(async () => {
     try {
-      const response = await fetch(projectUrl('/api/changes'));
-      const payload = await readJsonResponse(response);
+      const payload = await requestJson('/api/changes');
       setLoadError('');
       applyServerPayload(payload);
       return payload;
@@ -243,15 +231,12 @@ export function useChangeSheet({
       const etag = etagRef.current ?? 'missing';
       const body = buildBody(current);
       if (!body) return current;
-      const response = await fetch(projectUrl('/api/changes'), {
+      return requestJson('/api/changes', {
         method: 'PATCH',
-        headers: withPageTokenHeaders({
-          'Content-Type': 'application/json',
-          'If-Match': `"${etag}"`,
-        }),
-        body: JSON.stringify({ ...body, projectId: current.projectId }),
+        etag,
+        withPageToken: true,
+        body: { ...body, projectId: current.projectId },
       });
-      return readJsonResponse(response);
     };
 
     try {
@@ -336,15 +321,12 @@ export function useChangeSheet({
       && !item.activeBatchId);
     for (const item of pendingStyles) {
       const etag = etagRef.current ?? 'missing';
-      const response = await fetch(projectUrl('/api/changes'), {
+      const updated = await requestJson('/api/changes', {
         method: 'PATCH',
-        headers: withPageTokenHeaders({
-          'Content-Type': 'application/json',
-          'If-Match': `"${etag}"`,
-        }),
-        body: JSON.stringify({ op: 'deleteStyleDraft', projectId: current.projectId, id: item.id }),
+        etag,
+        withPageToken: true,
+        body: { op: 'deleteStyleDraft', projectId: current.projectId, id: item.id },
       });
-      const updated = await readJsonResponse(response);
       applyServerPayload({ ...(payloadRef.current ?? {}), ...updated });
     }
   }), [enqueue, fetchChanges, applyServerPayload]);
@@ -414,18 +396,17 @@ export function useChangeSheet({
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const response = await fetch(projectUrl('/api/changes/notify'), {
+        const result = await requestJson('/api/changes/notify', {
           method: 'POST',
-          headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
+          withPageToken: true,
+          body: {
             projectId: current.projectId,
             ...(typeof targetAgentId === 'string' && targetAgentId.trim() ? { targetAgentId: targetAgentId.trim() } : {}),
             ...(normalizedItemIds.length ? { itemIds: normalizedItemIds } : {}),
             ...(normalizedSceneIds.length ? { sceneIds: normalizedSceneIds } : {}),
             ...(typeof serviceId === 'string' && serviceId.trim() ? { serviceId: serviceId.trim() } : {}),
-          }),
+          },
         });
-        const result = await readJsonResponse(response);
         if (result?.split && typeof result.message === 'string' && result.message) {
           noticeRef.current = result.message;
         }
@@ -456,18 +437,15 @@ export function useChangeSheet({
       const execute = async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch(projectUrl('/api/changes/recall'), {
+        return requestJson('/api/changes/recall', {
           method: 'POST',
-          headers: withPageTokenHeaders({
-            'Content-Type': 'application/json',
-            'If-Match': `"${etag}"`,
-          }),
-          body: JSON.stringify({
+          etag,
+          withPageToken: true,
+          body: {
             projectId: current.projectId,
             itemIds: ids,
-          }),
+          },
         });
-        return readJsonResponse(response);
       };
       try {
         const result = await execute();
@@ -506,12 +484,11 @@ export function useChangeSheet({
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const response = await fetch(projectUrl('/api/changes/retry'), {
+        const result = await requestJson('/api/changes/retry', {
           method: 'POST',
-          headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ projectId: current.projectId, batchId }),
+          withPageToken: true,
+          body: { projectId: current.projectId, batchId },
         });
-        const result = await readJsonResponse(response);
         await fetchChanges();
         return result;
       });
@@ -534,20 +511,17 @@ export function useChangeSheet({
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch(projectUrl('/api/changes/supersede'), {
+        const result = await requestJson('/api/changes/supersede', {
           method: 'POST',
-          headers: withPageTokenHeaders({
-            'Content-Type': 'application/json',
-            'If-Match': `"${etag}"`,
-          }),
-          body: JSON.stringify({
+          etag,
+          withPageToken: true,
+          body: {
             projectId: current.projectId,
             batchId,
             confirmDuplicateRisk: true,
             renotify: true,
-          }),
+          },
         });
-        const result = await readJsonResponse(response);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         return true;
       });
@@ -582,38 +556,32 @@ export function useChangeSheet({
           }
         }
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch(projectUrl('/api/changes/verify'), {
+        const result = await requestJson('/api/changes/verify', {
           method: 'POST',
-          headers: withPageTokenHeaders({
-            'Content-Type': 'application/json',
-            'If-Match': `"${etag}"`,
-          }),
-          body: JSON.stringify({
+          etag,
+          withPageToken: true,
+          body: {
             projectId: current.projectId,
             itemIds: ids,
             verifiedBy: 'user',
             ...(allowPending ? { allowPending: true } : {}),
-          }),
+          },
         });
-        const result = await readJsonResponse(response);
         const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         if (nextFocus && result.data) {
-          const selectRes = await fetch(projectUrl('/api/changes'), {
+          const selectRes = await requestJsonResponse('/api/changes', {
             method: 'PATCH',
-            headers: withPageTokenHeaders({
-              'Content-Type': 'application/json',
-              'If-Match': `"${etagRef.current ?? 'missing'}"`,
-            }),
-            body: JSON.stringify({
+            etag: etagRef.current ?? 'missing',
+            withPageToken: true,
+            body: {
               op: 'select',
               projectId: result.projectId,
               selectedItemId: nextFocus,
-            }),
+            },
           }).catch(() => null);
-          if (selectRes?.ok) {
-            const selectPayload = await selectRes.json().catch(() => null);
-            if (selectPayload) applyServerPayload({ ...(payloadRef.current ?? {}), ...selectPayload });
+          if (selectRes?.ok && selectRes.payload) {
+            applyServerPayload({ ...(payloadRef.current ?? {}), ...selectRes.payload });
           }
         }
         return true;
@@ -633,15 +601,12 @@ export function useChangeSheet({
       try {
         const current = await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch(projectUrl('/api/changes/mark-handled'), {
+        const result = await requestJson('/api/changes/mark-handled', {
           method: 'POST',
-          headers: withPageTokenHeaders({
-            'Content-Type': 'application/json',
-            'If-Match': `"${etag}"`,
-          }),
-          body: JSON.stringify({ projectId: current.projectId, itemIds: ids }),
+          etag,
+          withPageToken: true,
+          body: { projectId: current.projectId, itemIds: ids },
         });
-        const result = await readJsonResponse(response);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         return true;
       } catch (err) {

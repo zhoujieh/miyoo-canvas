@@ -6,7 +6,7 @@ import { MOTION_PRESETS, getPanelMotionProps, motion, useReducedMotion, useSelec
 import { overviewId } from './scene-model.mjs';
 import { isEmbeddedHostBrowser } from './host-browser.mjs';
 import { ThemeToggle } from './theme-toggle';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { requestJsonResponse } from '../lib/request-json.mjs';
 
 export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, serviceLogin = null, globalSettings = null }) {
   const [opening, setOpening] = useState(false);
@@ -15,13 +15,11 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     setOpening(true);
     onStatus('');
     try {
-      const response = await fetch(projectUrl('/api/open-external'), {
+      const { ok, payload: result } = await requestJsonResponse('/api/open-external', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scene: sceneId === overviewId ? '.' : sceneId ?? '' }),
+        body: { scene: sceneId === overviewId ? '.' : sceneId ?? '' },
       });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
+      if (!ok) {
         onStatus(result.message || '无法打开系统浏览器');
       }
     } catch {
