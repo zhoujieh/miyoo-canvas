@@ -94,6 +94,12 @@ export function validateMockProfileIssues(doc, expectedId = null) {
     if (rule.delayMs !== undefined && (!Number.isFinite(rule.delayMs) || rule.delayMs < 0 || rule.delayMs > MAX_MOCK_DELAY_MS)) {
       push('MOCK_INVALID', `${ptr}/delayMs`, `${at}.delayMs 必须在 0..${MAX_MOCK_DELAY_MS} 之间`);
     }
+    if (rule.skipFirst !== undefined && (!Number.isInteger(rule.skipFirst) || rule.skipFirst < 0)) {
+      push('MOCK_INVALID', `${ptr}/skipFirst`, `${at}.skipFirst 必须是非负整数`);
+    }
+    if (rule.times !== undefined && (!Number.isInteger(rule.times) || rule.times < 1)) {
+      push('MOCK_INVALID', `${ptr}/times`, `${at}.times 必须是大于等于 1 的整数`);
+    }
     if (rule.status !== undefined && (!Number.isInteger(rule.status) || rule.status < 100 || rule.status > 599)) {
       push('MOCK_INVALID', `${ptr}/status`, `${at}.status 必须是 100..599 的整数`);
     }
@@ -364,10 +370,50 @@ function matchesPath(pathname, pattern, mode = 'exact') {
 }
 
 /**
+ * 进程内存 Mock 规则命中计数器：按 (boardId, mockId, ruleIndex) 记录 skipFirst/times 规则的已匹配次数。
+ * 画板刷新主 HTML 文档或项目 mock 配置 ETag 变更时自动清零重置。
+ */
+export function createMockHitTracker() {
+  const counts = new Map();
+  let lastEtag = undefined;
+
+  return {
+    syncEtag(etag) {
+      if (etag !== lastEtag) {
+        counts.clear();
+        lastEtag = etag;
+      }
+    },
+    checkAndRecord({ boardId = null, mockId = null, ruleIndex, rule }) {
+      const skip = rule?.skipFirst ?? 0;
+      const hasTimes = rule?.times !== undefined;
+      if (skip === 0 && !hasTimes) return true;
+      const key = `${boardId ?? ''}\0${mockId ?? ''}\0${ruleIndex}`;
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (count <= skip) return false;
+      if (hasTimes && count > skip + rule.times) return false;
+      return true;
+    },
+    resetBoard(boardId) {
+      const prefix = `${boardId ?? ''}\0`;
+      for (const key of counts.keys()) {
+        if (key.startsWith(prefix)) counts.delete(key);
+      }
+    },
+    clear() {
+      counts.clear();
+      lastEtag = undefined;
+    },
+  };
+}
+
+/**
  * 匹配请求对应的首条启用模拟规则。
  */
-export function matchMockRule(mockProfile, { method = 'GET', url = '/' }) {
+export function matchMockRule(mockProfile, { method = 'GET', url = '/' }, options = {}) {
   if (!mockProfile || !Array.isArray(mockProfile.rules)) return null;
+  const { hitTracker = null, boardId = null } = options && typeof options === 'object' ? options : {};
   const parsed = URL.parse(url, 'http://localhost');
   if (!parsed) return null;
   parsed.searchParams.delete('__miyoo_board');
@@ -400,9 +446,15 @@ export function matchMockRule(mockProfile, { method = 'GET', url = '/' }) {
       if (!queryOk) continue;
     }
 
+    if (hitTracker && ((rule.skipFirst ?? 0) > 0 || rule.times !== undefined)) {
+      const active = hitTracker.checkAndRecord({ boardId, mockId: mockProfile.id, ruleIndex: i, rule });
+      if (!active) continue;
+    }
+
     return {
       ...rule,
       id: rule.id || `rule-${i + 1}`,
+      ruleIndex: i,
     };
   }
   return null;

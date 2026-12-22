@@ -1,6 +1,9 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { countLines, walkFiles } from './fs-utils.mjs';
+
+export { countLines };
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_BASELINE_REL = 'scripts/file-size-baseline.json';
@@ -21,40 +24,15 @@ const SKIP_DIRS = new Set([
 const SKIP_REL_PREFIXES = ['packages/canvas/audit'];
 const TEST_FILE_PATTERN = /\.test\.[^/]+$/;
 
-/**
- * Count lines in a UTF-8 text file, matching `wc -l` for newline-terminated files
- * while also counting a non-empty final line without a trailing newline.
- */
-export function countLines(text) {
-  if (!text) return 0;
-  const lines = text.split(/\r?\n/);
-  if (lines.at(-1) === '') lines.pop();
-  return lines.length;
-}
-
-/**
- * Walk repository source files (.js/.mjs/.jsx/.ts/.tsx), excluding build outputs,
- * tests, examples, audit scripts, and local/runtime directories.
- */
 export function collectSourceFiles(rootDir = defaultRoot) {
-  const results = [];
-  function walk(dir, prefix = '') {
-    if (!existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
-        if (SKIP_REL_PREFIXES.some(p => rel === p || rel.startsWith(`${p}/`))) continue;
-        walk(path.join(dir, entry.name), rel);
-      } else if (entry.isFile()) {
-        if (!SOURCE_EXTS.has(path.extname(entry.name))) continue;
-        if (TEST_FILE_PATTERN.test(entry.name)) continue;
-        results.push(rel);
-      }
-    }
-  }
-  walk(rootDir);
-  return results.sort();
+  return walkFiles(rootDir, {
+    skipNames: null,
+    skipDirs: SKIP_DIRS,
+    skipRelPrefixes: SKIP_REL_PREFIXES,
+  }).filter(rel => {
+    const base = path.posix.basename(rel);
+    return SOURCE_EXTS.has(path.extname(base)) && !TEST_FILE_PATTERN.test(base);
+  }).sort();
 }
 
 function readBaseline(baselinePath) {

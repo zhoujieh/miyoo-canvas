@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
@@ -34,16 +34,6 @@ function buildStyleDiffChanges(beforeDraft, afterDraft) {
     }
   }
   return result;
-}
-
-function readPageToken() {
-  if (typeof document === 'undefined') return '';
-  return document.querySelector('meta[name="miyoo-page-token"]')?.getAttribute('content') ?? '';
-}
-
-function writeAuthHeaders(extra = {}) {
-  const token = readPageToken();
-  return token ? { ...extra, 'X-Miyoo-Page-Token': token } : extra;
 }
 
 async function readJsonResponse(response) {
@@ -255,7 +245,7 @@ export function useChangeSheet({
       if (!body) return current;
       const response = await fetch(projectUrl('/api/changes'), {
         method: 'PATCH',
-        headers: writeAuthHeaders({
+        headers: withPageTokenHeaders({
           'Content-Type': 'application/json',
           'If-Match': `"${etag}"`,
         }),
@@ -348,7 +338,7 @@ export function useChangeSheet({
       const etag = etagRef.current ?? 'missing';
       const response = await fetch(projectUrl('/api/changes'), {
         method: 'PATCH',
-        headers: writeAuthHeaders({
+        headers: withPageTokenHeaders({
           'Content-Type': 'application/json',
           'If-Match': `"${etag}"`,
         }),
@@ -426,7 +416,7 @@ export function useChangeSheet({
         const current = payloadRef.current ?? await fetchChanges();
         const response = await fetch(projectUrl('/api/changes/notify'), {
           method: 'POST',
-          headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             projectId: current.projectId,
             ...(typeof targetAgentId === 'string' && targetAgentId.trim() ? { targetAgentId: targetAgentId.trim() } : {}),
@@ -468,7 +458,7 @@ export function useChangeSheet({
         const etag = etagRef.current ?? 'missing';
         const response = await fetch(projectUrl('/api/changes/recall'), {
           method: 'POST',
-          headers: writeAuthHeaders({
+          headers: withPageTokenHeaders({
             'Content-Type': 'application/json',
             'If-Match': `"${etag}"`,
           }),
@@ -518,7 +508,7 @@ export function useChangeSheet({
         const current = payloadRef.current ?? await fetchChanges();
         const response = await fetch(projectUrl('/api/changes/retry'), {
           method: 'POST',
-          headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ projectId: current.projectId, batchId }),
         });
         const result = await readJsonResponse(response);
@@ -546,7 +536,7 @@ export function useChangeSheet({
         const etag = etagRef.current ?? 'missing';
         const response = await fetch(projectUrl('/api/changes/supersede'), {
           method: 'POST',
-          headers: writeAuthHeaders({
+          headers: withPageTokenHeaders({
             'Content-Type': 'application/json',
             'If-Match': `"${etag}"`,
           }),
@@ -594,7 +584,7 @@ export function useChangeSheet({
         const etag = etagRef.current ?? 'missing';
         const response = await fetch(projectUrl('/api/changes/verify'), {
           method: 'POST',
-          headers: writeAuthHeaders({
+          headers: withPageTokenHeaders({
             'Content-Type': 'application/json',
             'If-Match': `"${etag}"`,
           }),
@@ -611,7 +601,7 @@ export function useChangeSheet({
         if (nextFocus && result.data) {
           const selectRes = await fetch(projectUrl('/api/changes'), {
             method: 'PATCH',
-            headers: writeAuthHeaders({
+            headers: withPageTokenHeaders({
               'Content-Type': 'application/json',
               'If-Match': `"${etagRef.current ?? 'missing'}"`,
             }),
@@ -645,7 +635,7 @@ export function useChangeSheet({
         const etag = etagRef.current ?? 'missing';
         const response = await fetch(projectUrl('/api/changes/mark-handled'), {
           method: 'POST',
-          headers: writeAuthHeaders({
+          headers: withPageTokenHeaders({
             'Content-Type': 'application/json',
             'If-Match': `"${etag}"`,
           }),

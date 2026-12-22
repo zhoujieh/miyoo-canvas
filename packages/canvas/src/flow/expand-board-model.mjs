@@ -1,3 +1,5 @@
+import { sameJson } from '../canvas/shared-utils.mjs';
+
 const DEFAULT_COL_GAP = 160;
 const DEFAULT_ROW_GAP = 120;
 const DEFAULT_HEADING_HEIGHT = 44;
@@ -527,7 +529,6 @@ export async function runExpandSelectedElement({
   return true;
 }
 
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const pointOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
   ? { x: node.x, y: node.y }
   : null);

@@ -14,8 +14,10 @@ test('[MCP] #129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑�
 
   const projectDir = path.join(root, 'app');
   const profileDir = path.join(root, 'profile');
+  const miyooHomeDir = path.join(root, 'miyoo-home');
   await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
   await mkdir(profileDir, { recursive: true });
+  await mkdir(miyooHomeDir, { recursive: true });
   const projectId = projectIdFor(projectDir);
   await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -30,6 +32,7 @@ test('[MCP] #129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑�
     project: projectDir,
     server: 'http://127.0.0.1:1',
     profile: profileDir,
+    miyooHomeDir,
     sessionId: sessA,
     getClientDisplayName: () => 'Claude A',
     getClientType: () => 'claude',
@@ -38,6 +41,7 @@ test('[MCP] #129 MCP miyoo_upsert_board 创建新分组与首次落板自动绑�
     project: projectDir,
     server: 'http://127.0.0.1:1',
     profile: profileDir,
+    miyooHomeDir,
     sessionId: sessB,
     getClientDisplayName: () => 'Codex B',
     getClientType: () => 'codex',

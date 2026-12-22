@@ -8,6 +8,9 @@ import { createOrcaCliOps, ORCA_AGENT_LIST_CACHE_TTL_MS, ORCA_MAX_CONCURRENT_PRO
 import { createOrcaLaunchOps } from './orca-launch.mjs';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
+import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
+
+export { expectedOrcaAgentId };
 
 const execFileAsync = promisify(execFile);
 
@@ -31,10 +34,6 @@ const FORBIDDEN_BINDING_KEYS = new Set([
   'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
 ]);
 
-export function expectedOrcaAgentId(sessionId) {
-  return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
-}
-
 export const sanitizeSessionTitle = (value, maxLen = 60) => sanitizeDisplayName(value, maxLen);
 
 /**
@@ -54,10 +53,6 @@ export function extractOrcaSessionTitle(payload, sessionId = null) {
     if (cleaned) return cleaned;
   }
   return null;
-}
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function findForbiddenBindingKey(value) {

@@ -1,25 +1,22 @@
-import http from 'node:http';
-import https from 'node:https';
-import { lookup } from 'node:dns';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { localRequest } from '../../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
+import { localRequest } from '@miyoo/server/control';
+import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
+import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
 import {
   isValidIdentityId,
   normalizeCredentialCookies,
   normalizeCredentialHeaders,
   summarizeIdentities,
-} from '../../../server/src/identities.mjs';
+} from '@miyoo/server/identities';
 import {
   deleteMockProfile,
   isValidMockId,
   loadProjectMocks,
   saveMockProfile,
-} from '../../../server/src/mock-engine.mjs';
-import { sanitizeRecordedResponse } from '../../../server/src/mock-sanitizer.mjs';
+} from '@miyoo/server/mock-engine';
+import { sanitizeRecordedResponse } from '@miyoo/server/mock-sanitizer';
 import {
   boardId,
   boolean,
@@ -82,7 +79,7 @@ export const scenarioTools = [
         maxProperties: 64,
         maxBytes: 131072,
         maxStringLength: 16384,
-        description: '模拟规则数组；每条含 match({method?,path,pathMatch?,query?})、mode("replace"|"patch"|"fault") 及对应字段(body/patch/unset/fault/delayMs/status/headers/businessCode/businessMessage)。',
+        description: '模拟规则数组；每条含 match({method?,path,pathMatch?,query?})、mode("replace"|"patch"|"fault") 及对应字段(body/patch/unset/fault/delayMs/status/headers/businessCode/businessMessage/skipFirst/times)。',
       },
       boardIds: {
         type: 'array',
@@ -180,70 +177,24 @@ async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false
   return mounted;
 }
 
-function lookupLoopback(hostname, options, callback) {
-  lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
-    const local = addresses.filter(({ address }) => address === '127.0.0.1' || address === '::1');
-    if (!local.length) return callback(new Error('上游主机未解析到回环地址'));
-    if (options.all) callback(null, local);
-    else callback(null, local[0].address, local[0].family);
-  });
-}
-
-function decompress(buffer, encoding) {
-  const enc = String(encoding ?? '').trim().toLowerCase();
-  if (!enc || enc === 'identity') return buffer;
-  const opts = { maxOutputLength: MAX_RECORD_BYTES };
-  if (enc === 'gzip' || enc === 'x-gzip') return gunzipSync(buffer, opts);
-  if (enc === 'br') return brotliDecompressSync(buffer, opts);
-  if (enc === 'deflate') return inflateSync(buffer, opts);
-  return buffer;
-}
-
 async function directLoopbackFetch({ origin, method, reqPath, cred }) {
   const target = URL.parse(origin);
-  if (!target || !['http:', 'https:'].includes(target.protocol) || target.origin !== origin || !LOOPBACK_HOSTS.has(target.hostname)) {
-    throw new Error('仅允许录制本机回环服务的接口');
-  }
-  const headers = { 'accept-encoding': 'identity', host: target.host };
+  const headers = { 'accept-encoding': 'identity', host: target?.host ?? '' };
   const cookies = [...normalizeCredentialCookies(cred?.cookies).entries()].map(([k, v]) => `${k}=${v}`).join('; ');
   if (cookies) headers.cookie = cookies;
   for (const [k, v] of normalizeCredentialHeaders(cred?.headers)) headers[k] = v;
 
-  return new Promise((resolve, reject) => {
-    const transport = target.protocol === 'https:' ? https : http;
-    const req = transport.request(target, {
-      path: reqPath,
-      method,
-      headers,
-      lookup: lookupLoopback,
-      timeout: 10_000,
-    }, res => {
-      const chunks = [];
-      let total = 0;
-      res.on('data', chunk => {
-        total += chunk.length;
-        if (total > MAX_RECORD_BYTES) {
-          req.destroy(new Error('录制响应体积超过 2MB 上限'));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.once('end', () => {
-        try {
-          resolve({
-            status: res.statusCode ?? 200,
-            headers: res.headers,
-            bodyBuffer: decompress(Buffer.concat(chunks), res.headers['content-encoding']),
-          });
-        } catch (err) {
-          reject(err);
-        }
-      });
-    });
-    req.on('timeout', () => req.destroy(new Error('录制请求超时')));
-    req.on('error', reject);
-    req.end();
+  return requestLoopbackEndpoint({
+    origin,
+    method,
+    reqPath,
+    headers,
+    maxBytes: MAX_RECORD_BYTES,
+    timeoutMs: 10_000,
+    hostErrorMessage: '仅允许录制本机回环服务的接口',
+    sizeErrorMessage: '录制响应体积超过 2MB 上限',
+    timeoutErrorMessage: '录制请求超时',
+    statusOnError: false,
   });
 }
 
@@ -430,6 +381,7 @@ async function handleUpsertMock(args, ctx) {
     mock: saved.profile,
     relativePath: `canvas/mocks/${mockId}.json`,
     mountedBoards,
+    notice: '挂载 data.mock 会切换至独立画板子域；本机代理会自动继承主预览域 Cookie，但不共享 localStorage。',
   };
 }
 

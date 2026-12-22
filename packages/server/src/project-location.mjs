@@ -4,6 +4,7 @@ import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN, SLUG_PATTERN } from '@miyoo/schema/board-subdomain';
 
 export function within(base, target) {
   const relative = path.relative(base, target);
@@ -11,12 +12,12 @@ export function within(base, target) {
 }
 
 const execFileAsync = promisify(execFile);
-const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const reservedIds = new Set(['canvas', 'www', 'api', 'miyoo']);
+const projectIdPattern = SERVICE_ID_PATTERN;
+const reservedIds = RESERVED_SERVICE_IDS;
 
 export const SLUG_MIN_LENGTH = 2;
 export const SLUG_MAX_LENGTH = 24;
-export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export { SLUG_PATTERN };
 export const RESERVED_SLUGS = new Set([
   'api', 'assets', 'ui', '__miyoo', 'projects', 'status', 'health', 'settings', 'static',
   'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',

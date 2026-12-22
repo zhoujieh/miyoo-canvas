@@ -15,8 +15,8 @@ import {
   MAX_MOCK_DELAY_MS,
   serializeMockBody,
 } from './mock-engine.mjs';
-import { collectManagedHeaderNames } from './identities.mjs';
-import { filterUpstreamSetCookies } from './public-auth.mjs';
+import { collectManagedHeaderNames, formatCookieHeader, parseCookieString, applySetCookieToJar } from './identities.mjs';
+import { filterUpstreamSetCookies, stripInternalMiyooCookies } from './public-auth.mjs';
 import {
   checkPublicProxyWriteGate,
   filterPublicProxyResponseSetCookies,
@@ -148,6 +148,80 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
 }
 
 /**
+ * 本机代理进程内存主预览域 Cookie 镜像（按 serviceId 隔离，挂载在单项目 runtime 上等价按 (project, service) 隔离）。
+ * 仅在非公网评审台模式下启用，不落盘、重启清空。
+ */
+export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxBytes = 16 * 1024 } = {}) {
+  const jars = new Map();
+
+  function getOrCreateJar(serviceId) {
+    if (!serviceId) return null;
+    let jar = jars.get(serviceId);
+    if (!jar) {
+      if (jars.size >= maxServices) {
+        const oldestKey = jars.keys().next().value;
+        if (oldestKey !== undefined) jars.delete(oldestKey);
+      }
+      jar = new Map();
+      jars.set(serviceId, jar);
+    }
+    return jar;
+  }
+
+  return {
+    observeRequestCookie(serviceId, rawCookieHeader) {
+      if (!serviceId || typeof rawCookieHeader !== 'string') return false;
+      const cleaned = stripInternalMiyooCookies(rawCookieHeader);
+      if (!cleaned) return false;
+      const parsed = parseCookieString(cleaned);
+      if (!parsed.size) return false;
+      const jar = getOrCreateJar(serviceId);
+      let changed = false;
+      let currentBytes = 0;
+      for (const [k, v] of jar) currentBytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(v, 'utf8') + 2;
+      for (const [name, value] of parsed) {
+        const hasExisting = jar.has(name);
+        const prevVal = hasExisting ? jar.get(name) : null;
+        if (hasExisting && prevVal === value) continue;
+        if (!hasExisting && jar.size >= maxCookies) continue;
+        const prevBytes = hasExisting ? Buffer.byteLength(name, 'utf8') + Buffer.byteLength(prevVal, 'utf8') + 2 : 0;
+        const nextBytes = Buffer.byteLength(name, 'utf8') + Buffer.byteLength(value, 'utf8') + 2;
+        if (currentBytes - prevBytes + nextBytes > maxBytes) continue;
+        currentBytes = currentBytes - prevBytes + nextBytes;
+        jar.set(name, value);
+        changed = true;
+      }
+      return changed;
+    },
+    observeSetCookies(serviceId, rawSetCookies) {
+      if (!serviceId || !rawSetCookies) return false;
+      const list = Array.isArray(rawSetCookies) ? rawSetCookies : [rawSetCookies];
+      const safe = filterUpstreamSetCookies(list);
+      if (!safe.length) return false;
+      const jar = getOrCreateJar(serviceId);
+      return applySetCookieToJar(jar, safe, { maxCookies, maxBytes });
+    },
+    mergeWithMirror(serviceId, boardCookieHeader) {
+      const jar = serviceId ? jars.get(serviceId) : null;
+      if (!jar || !jar.size) return typeof boardCookieHeader === 'string' && boardCookieHeader ? boardCookieHeader : null;
+      const merged = new Map(jar);
+      if (typeof boardCookieHeader === 'string' && boardCookieHeader) {
+        const cleaned = stripInternalMiyooCookies(boardCookieHeader);
+        if (cleaned) {
+          for (const [name, value] of parseCookieString(cleaned)) {
+            merged.set(name, value);
+          }
+        }
+      }
+      return formatCookieHeader(merged);
+    },
+    clear() {
+      jars.clear();
+    },
+  };
+}
+
+/**
  * 为代理请求组装身份隔离会话、Set-Cookie 回写与 Vault 过滤、公网写策略门控、模拟方案与脱敏流量采集器。
  */
 export function buildScenarioProxyContext({
@@ -155,6 +229,8 @@ export function buildScenarioProxyContext({
   routing,
   identityStore,
   traffic,
+  mainCookieMirror = null,
+  mockHitTracker = null,
   publicSession = null,
   isPublicReview = false,
 }) {
@@ -181,19 +257,36 @@ export function buildScenarioProxyContext({
       managedHeaderNames: collectManagedHeaderNames(routing?.profileIdentities),
     };
   }
+  // 仅非公网评审台、未绑定身份（含 defaultIdentity）且服务允许共享 Cookie 时，启用主预览域 Cookie 镜像与 mock-only 画板继承。
+  const canUseMainCookieMirror = !isPublicReview &&
+    Boolean(mainCookieMirror) &&
+    Boolean(resolved?.service?.id) &&
+    !effectiveIdentityId &&
+    resolved?.service?.shareCookies !== false;
+  const isMainPreviewDomain = canUseMainCookieMirror && !resolved?.board;
+  const shouldInheritMainCookies = canUseMainCookieMirror && Boolean(resolved?.board) && Boolean(resolved?.mockId);
+
   return {
     effectiveIdentityId,
     isScenarioOnly,
     publicSession: isPublicReview ? (publicSession ?? null) : null,
     phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
+    observeMainRequestCookie: isMainPreviewDomain
+      ? rawCookie => mainCookieMirror.observeRequestCookie(resolved.service.id, rawCookie)
+      : null,
+    mergeInheritedCookies: shouldInheritMainCookies
+      ? boardCookie => mainCookieMirror.mergeWithMirror(resolved.service.id, boardCookie)
+      : null,
     recordSetCookies: effectiveIdentityId && identityStore && hasVisitorScope
       ? setCookies => {
           const safe = filterUpstreamSetCookies(Array.isArray(setCookies) ? setCookies : [setCookies]);
           if (!safe.length) return false;
           return identityStore.recordSetCookies(effectiveIdentityId, safe, routing?.profileIdentities, visitorScope);
         }
-      : null,
+      : (isMainPreviewDomain
+          ? setCookies => mainCookieMirror.observeSetCookies(resolved.service.id, setCookies)
+          : null),
     filterSetCookies: isPublicReview
       ? (rawSetCookies, rewriteSetCookie) => filterPublicProxyResponseSetCookies(rawSetCookies, {
           service: resolved?.service,
@@ -224,6 +317,8 @@ export function buildScenarioProxyContext({
         }
       : null,
     mockProfile: resolved?.mockId ? (routing?.mocks?.get(resolved.mockId) ?? null) : null,
+    mockHitTracker: resolved?.mockId && mockHitTracker ? mockHitTracker : null,
+    resetMockHits: resolved?.mockId && mockHitTracker ? () => mockHitTracker.resetBoard(boardId) : null,
     traffic,
   };
 }
@@ -261,7 +356,14 @@ export function applyBoardStorageIsolationHeaders(headers, resetPlan) {
  * 只要画板绑定了 identityId，就剥离浏览器自带 Cookie、Authorization 及其他身份已声明的认证头，
  * 防止父域共享 Cookie 或旧身份 Authorization 残留串号。
  */
-export function applyIdentityToUpstreamHeaders(headers, identitySession, service = null) {
+export function applyIdentityToUpstreamHeaders(headers, identitySession, service = null, cookieHooks = null) {
+  if (cookieHooks?.observeMainRequestCookie && typeof headers.cookie === 'string') {
+    cookieHooks.observeMainRequestCookie(headers.cookie);
+  }
+  if (!identitySession && cookieHooks?.mergeInheritedCookies) {
+    const merged = cookieHooks.mergeInheritedCookies(headers.cookie);
+    if (merged) headers.cookie = merged;
+  }
   if (identitySession) {
     delete headers.authorization;
     delete headers['proxy-authorization'];
@@ -283,6 +385,17 @@ export function applyIdentityToUpstreamHeaders(headers, identitySession, service
     }
   }
   return headers;
+}
+
+/**
+ * 画板重新加载主 HTML 文档时重置该画板的 skipFirst/times Mock 命中计数。
+ */
+export function resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext) {
+  if (!isHtml || status < 200 || status >= 300 || !boardContext?.resetMockHits) return;
+  const fetchDest = request.headers['sec-fetch-dest'];
+  const isMainDocLoad = fetchDest === 'document' || fetchDest === 'iframe' ||
+    (!fetchDest && readOnly && request.headers['x-requested-with'] !== 'XMLHttpRequest');
+  if (isMainDocLoad) boardContext.resetMockHits();
 }
 
 const MAX_SHORT_CIRCUIT_DRAIN_BYTES = 256 * 1024;
@@ -355,9 +468,12 @@ async function waitDelay(ms, response) {
 /**
  * 代理转发前检查并执行可短路模拟规则（replace / fault:disconnect / fault:http-error / fault:business-error / fault:delay）。
  */
-export async function handlePreUpstreamMock(request, response, upstreamPath, mockProfile) {
+export async function handlePreUpstreamMock(request, response, upstreamPath, mockProfile, options = {}) {
   if (!mockProfile) return { matched: false, handled: false, rule: null };
-  const rule = matchMockRule(mockProfile, { method: request.method, url: upstreamPath });
+  const rule = matchMockRule(mockProfile, { method: request.method, url: upstreamPath }, {
+    hitTracker: options?.hitTracker ?? null,
+    boardId: options?.boardId ?? null,
+  });
   if (!rule) return { matched: false, handled: false, rule: null };
 
   const mockTag = `${mockProfile.id}/${rule.id}`;

@@ -14,9 +14,9 @@ import {
 import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { deviceValue } from './board-properties';
+import { sameJson as same } from '../canvas/shared-utils.mjs';
 
 const batchGroups = ['排列', '设备'];
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const allEqual = list => list.length > 0 && list.every(value => value === list[0]);
 const allEqualJson = list => list.length > 0 && list.every(value => same(value, list[0]));
 

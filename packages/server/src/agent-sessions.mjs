@@ -3,6 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
+import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
 import { within } from './project-location.mjs';
@@ -13,10 +14,6 @@ export const VALID_ORIGINS = new Set(['canvas', 'linked', 'mcp']);
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 const GROUP_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const MAX_PATCH_ATTEMPTS = 24;
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function pickColor(agentId) {
   let hash = 2166136261;

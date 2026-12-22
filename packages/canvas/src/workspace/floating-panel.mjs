@@ -1,7 +1,8 @@
+import { clamp } from '../canvas/shared-utils.mjs';
+
 const gap = 16;
 export const floatingHideRatio = 0.2;
 export const floatingShowRatio = 0.3;
-const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 export function visibilityRatio(target, viewport) {

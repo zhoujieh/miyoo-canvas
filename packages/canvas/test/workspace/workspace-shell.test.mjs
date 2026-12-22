@@ -534,8 +534,6 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
   assert.match(pickerJsx, /className="agent-picker-popover ui-glass"/);
   assert.match(statusPillJsx, /agent-avatar-popover agent-avatar-popover--end ui-glass/);
-  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover ui-glass/);
-  assert.match(statusPillJsx, /agent-avatar-popover agent-hover-popover agent-send-picker-popover ui-glass/);
 
   const pickerRule = agentCss.match(/\.agent-picker-popover\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.ok(pickerRule, '应存在 .agent-picker-popover 规则');

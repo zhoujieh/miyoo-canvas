@@ -27,6 +27,8 @@ import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/rev
 const execFileAsync = promisify(execFile);
 
 export const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+import { normalizeOptionalDir, sha256 } from './fs-utils.mjs';
+
 export const SYNC_STATE_SCHEMA = 'miyoo/sync-state/v0';
 const MAX_PATCH_RETRIES = 5;
 const SAFE_SSH_USER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -34,16 +36,6 @@ const SAFE_SSH_HOST_RE = /^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Z
 const SAFE_REMOTE_PATH_RE = /^(?:~(?:\/[A-Za-z0-9._/@+-]+)*|\/?[A-Za-z0-9._/@+-]+)$/;
 const CONTROL_OR_DANGEROUS_RE = /[\x00-\x1f\x7f\s;&|`$<>\\'"()!{}[\]*?#]/;
 const SCOPE_HEX_RE = /^[a-f0-9]{64}$/;
-
-function sha256(input) {
-  return createHash('sha256').update(input).digest('hex');
-}
-
-function normalizeOptionalDir(dir) {
-  if (typeof dir !== 'string') return undefined;
-  const trimmed = dir.trim();
-  return trimmed ? trimmed : undefined;
-}
 
 /**
  * 按与服务端 `projectScope` 完全一致的算法计算跨机远端作用域哈希（接受远端绝对路径字符串）。

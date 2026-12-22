@@ -13,3 +13,4 @@ export * from './scene-model.mjs';
 export * from './avoidance.mjs';
 export * from './tidy.mjs';
 export * from './scene-icons.mjs';
+export * from './icon-names.mjs';

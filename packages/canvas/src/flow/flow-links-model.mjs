@@ -1,4 +1,4 @@
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+import { clamp, sameJson as same } from '../canvas/shared-utils.mjs';
 
 /**
  * 计算连线高亮与降噪强调集：
@@ -119,7 +119,6 @@ const PULSE_TRAIL_SEGMENTS = Object.freeze([
 
 const EPS = 1e-6;
 const round2 = value => Math.round(value * 100) / 100;
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 export function resolveLinkPulseState({ hovered = false, following = false, editing = false, dragging = false } = {}) {
   if (following) return { mode: 'follow', strokeMultiplier: 1.55 };

@@ -1,4 +1,5 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { safeEqualText } from './runtime-utils.mjs';
 import { assertValidPublicSessionSecret } from './cloud-config.mjs';
 import { capabilitiesFor, checkPublicProjectRoute, checkPublicRootRoute } from './public-review-guard.mjs';
 import { extractClientIp } from './rate-limit.mjs';
@@ -62,13 +63,6 @@ export function filterUpstreamSetCookies(cookies) {
     const name = (eq >= 0 ? nameValue.slice(0, eq) : nameValue).trim();
     return !isInternalMiyooCookieName(name);
   });
-}
-
-function safeEqualText(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
 function tokenFingerprint(token) {
