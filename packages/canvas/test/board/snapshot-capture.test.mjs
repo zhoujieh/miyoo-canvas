@@ -148,6 +148,63 @@ test('[业务] flush 立即绕过防抖补抓，并合并在途捕获与期间�
   scheduler.dispose();
 });
 
+test('[业务] snapshot-capture：默认首拍 600ms，首拍期变更按 debounceMs 顺延并受 maxWaitMs 保底（#208）', async () => {
+  const clock1 = createFakeClock();
+  const cap1 = [];
+  const s1 = createSnapshotCaptureScheduler({
+    capture: rev => { cap1.push({ t: clock1.now(), rev }); return true; },
+    now: clock1.now,
+    schedule: clock1.schedule,
+    cancel: clock1.cancel,
+  });
+  s1.markDirty('initial');
+  await clock1.advance(599);
+  assert.equal(cap1.length, 0);
+  await clock1.advance(1);
+  assert.equal(cap1.length, 1);
+  assert.equal(cap1[0].t, 600);
+  s1.dispose();
+
+  // 首拍等待期收到异步内容变更，按默认 debounceMs=450 延后至落稳。
+  const clock2 = createFakeClock();
+  const cap2 = [];
+  const s2 = createSnapshotCaptureScheduler({
+    capture: rev => { cap2.push({ t: clock2.now(), rev }); return true; },
+    now: clock2.now,
+    schedule: clock2.schedule,
+    cancel: clock2.cancel,
+  });
+  s2.markDirty('initial');
+  await clock2.advance(400);
+  s2.markDirty('dom');
+  await clock2.advance(449);
+  assert.equal(cap2.length, 0);
+  await clock2.advance(1);
+  assert.equal(cap2.length, 1);
+  assert.equal(cap2[0].t, 850);
+  s2.dispose();
+
+  // 首拍等待期持续高频变更，受默认 maxWaitMs=2000 保底出图。
+  const clock3 = createFakeClock();
+  const cap3 = [];
+  const s3 = createSnapshotCaptureScheduler({
+    capture: rev => { cap3.push({ t: clock3.now(), rev }); return true; },
+    now: clock3.now,
+    schedule: clock3.schedule,
+    cancel: clock3.cancel,
+  });
+  s3.markDirty('initial');
+  for (let i = 0; i < 6; i++) {
+    await clock3.advance(300);
+    s3.markDirty('dom');
+  }
+  assert.equal(cap3.length, 0);
+  await clock3.advance(200);
+  assert.equal(cap3.length, 1);
+  assert.equal(cap3[0].t, 2000);
+  s3.dispose();
+});
+
 test('[业务] resolveExternalSnapshotImages 缓存命中、去重、失败降级透明像素且不接受非法 data URL', async () => {
   const clock = createFakeClock();
   const cache = createExternalImageCache({ limit: 4, ttlMs: 10_000, now: clock.now });

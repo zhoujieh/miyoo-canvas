@@ -442,7 +442,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
         return false;
       }
       const seq = ++captureSeqRef.current;
-      const result = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 4000).catch(() => null);
+      const result = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 8000).catch(() => null);
       if (!result || controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
         return false;
       }
@@ -505,7 +505,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [effectiveLive, frameReady, canCaptureNow]);
+  }, [canCaptureLive, frameReady, canCaptureNow]);
   useEffect(() => {
     if (!flushing) return undefined;
     let done = false;

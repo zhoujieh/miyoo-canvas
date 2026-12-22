@@ -17,11 +17,11 @@ export const boardLoadLabels = {
 
 /**
  * 判断画板当前显示态是否允许触发客户端活页截图：
- * 本地与公网评审双模式均允许对已挂载的 live / flushing 活页本地截屏；
+ * 本地与公网评审双模式均允许对已挂载的 live / warm / flushing 活页本地截屏；
  * 服务端无头截屏 /api/board-snapshot 仍由 resolveSnapshotFetchPlan 对公网模式严格禁行。
  */
 export function canCaptureLiveSnapshot({ display, flushing = false } = {}) {
-  return display === 'live' || Boolean(flushing);
+  return display === 'live' || display === 'warm' || Boolean(flushing);
 }
 
 /**

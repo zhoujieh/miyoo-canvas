@@ -52,7 +52,7 @@ export function createExternalImageCache({ limit = 64, ttlMs = 5 * 60_000, now =
  * continuous-mutation backoff, and immediate flush for pre-unload transitions.
  */
 export function createSnapshotCaptureScheduler({
-  initialDelayMs = 150,
+  initialDelayMs = 600,
   debounceMs = 450,
   maxWaitMs = 2000,
   minIntervalMs = 800,
@@ -98,11 +98,11 @@ export function createSnapshotCaptureScheduler({
       debounceTimer = null;
       void runCapture();
     }, delay);
-    if (maxWaitTimer === null && !isInitial) {
+    if (maxWaitTimer === null) {
       maxWaitTimer = schedule(() => {
         maxWaitTimer = null;
         void runCapture();
-      }, Math.max(maxWaitMs, cooldown));
+      }, Math.max(maxWaitMs, delay));
     }
   }
 
