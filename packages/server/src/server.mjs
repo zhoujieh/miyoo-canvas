@@ -36,7 +36,7 @@ import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-pro
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
-import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
+import { createSafeAreaCssCache, frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
@@ -469,7 +469,7 @@ export async function start(options = {}) {
     });
     const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy(options.snapshotImageOptions);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
-    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker();
+    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker(), cssCache = createSafeAreaCssCache();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -503,14 +503,14 @@ export async function start(options = {}) {
       media,
       snapshots,
       snapshotImages,
-      identityStore, traffic, mainCookieMirror, mockHitTracker,
+      identityStore, traffic, mainCookieMirror, mockHitTracker, cssCache,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); wsRegistry.disconnectProject(meta.slug);
+        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); cssCache.clear(); wsRegistry.disconnectProject(meta.slug);
         await snapshots.close();
       },
     };
@@ -891,6 +891,7 @@ export async function start(options = {}) {
           ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, mainCookieMirror: rt.mainCookieMirror, mockHitTracker: rt.mockHitTracker, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           isPublicReview: network.isPublicReview,
+          cssCache: rt.cssCache,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),

@@ -451,7 +451,8 @@ test('[代理] 安全区 CSS/HTML 改写平衡括号与注释，并正确处理�
 
   const br = await f.request('/br.css', { headers: { Accept: 'text/css' } });
   assert.equal(br.headers['content-encoding'], undefined);
-  assert.equal(br.headers['cache-control'], 'no-store');
+  assert.equal(br.headers['cache-control'], 'private, no-cache');
+  assert.match(br.headers.etag ?? '', /^W\/"[0-9a-f]{16}-sa"$/);
   assert.match(br.body.toString('utf8'), /var\(--miyoo-safe-left, 4px\)/);
 
   const def = await f.request('/deflate.css', { headers: { Accept: 'text/css' } });

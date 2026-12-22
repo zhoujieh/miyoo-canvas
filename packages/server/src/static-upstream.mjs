@@ -1,6 +1,17 @@
+import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
+import { createGzip, gzip as gzipCallback } from 'node:zlib';
 import { within } from './project-location.mjs';
+
+const gzipAsync = promisify(gzipCallback);
+
+export const MIN_DYNAMIC_GZIP_BYTES = 16 * 1024;
+export const MAX_SYNTHETIC_ETAG_BYTES = 4 * 1024 * 1024;
+export const MAX_SAFE_AREA_CSS_CACHE_ENTRIES = 64;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -37,12 +48,28 @@ const NON_FALLBACK_EXTS = new Set([
 
 const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico|wasm|map)$/i;
 const HMR_PATH_RE = /(?:^|\/)(?:__webpack_hmr|__vite_ping|@vite\/client|@react-refresh)(?:$|\/)|\.hot-update\.[^/]+$/i;
+const HASHED_HEX_ASSET_RE = /(?:^|\/)[^/]+[.-][0-9a-f]{8,}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/i;
+const HASHED_VITE_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[A-Za-z0-9]{8,}\.)(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{8,}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/;
+const COMPRESSIBLE_STATIC_MIME_RE = /^(?:text\/(?:javascript|css|plain|xml)|application\/(?:x-)?javascript|application\/(?:ecmascript|json|xml)|image\/svg\+xml)(?:\s*;|$)/i;
+
+export function isHmrPath(pathname) {
+  return typeof pathname === 'string' && HMR_PATH_RE.test(pathname);
+}
 
 export function isStaticCacheablePath(pathname, { rewriteCss = false } = {}) {
   if (typeof pathname !== 'string' || !pathname) return false;
   if (HMR_PATH_RE.test(pathname)) return false;
   if (!STATIC_ASSET_EXT_RE.test(pathname)) return false;
   return !(rewriteCss && /\.css$/i.test(pathname));
+}
+
+export function isHashedImmutableStaticPath(pathname) {
+  if (typeof pathname !== 'string' || !pathname || HMR_PATH_RE.test(pathname)) return false;
+  return HASHED_HEX_ASSET_RE.test(pathname) || HASHED_VITE_ASSET_RE.test(pathname);
+}
+
+export function staticCacheControlFor(pathname) {
+  return isHashedImmutableStaticPath(pathname) ? 'private, max-age=300' : 'private, no-cache';
 }
 
 export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie']) {
@@ -57,6 +84,379 @@ export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie
     }
   }
   return tokens.join(', ');
+}
+
+export function acceptsGzip(acceptEncoding) {
+  if (typeof acceptEncoding !== 'string' || !acceptEncoding.trim()) return false;
+  for (const part of acceptEncoding.split(',')) {
+    const [rawCoding, ...params] = part.trim().split(';');
+    const coding = rawCoding.trim().toLowerCase();
+    if (coding !== 'gzip' && coding !== 'x-gzip') continue;
+    const qParam = params.find(p => p.trim().toLowerCase().startsWith('q='));
+    if (qParam) {
+      const q = Number(qParam.split('=')[1]);
+      if (Number.isFinite(q) && q <= 0) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function isCompressibleStaticMime(contentType) {
+  return typeof contentType === 'string' && COMPRESSIBLE_STATIC_MIME_RE.test(contentType.trim());
+}
+
+export function appendGzipEtag(etag) {
+  if (typeof etag !== 'string') return etag;
+  const trimmed = etag.trim();
+  const match = /^(W\/)?"([^"]*)"$/.exec(trimmed);
+  if (!match) return etag;
+  const [, weak = '', inner] = match;
+  if (inner.endsWith('-gz')) return `${weak}"${inner}"`;
+  return `${weak}"${inner}-gz"`;
+}
+
+export function normalizeUpstreamIfNoneMatch(ifNoneMatchHeader) {
+  if (typeof ifNoneMatchHeader !== 'string' || !ifNoneMatchHeader.includes('-gz"')) {
+    return ifNoneMatchHeader;
+  }
+  return ifNoneMatchHeader.replace(/((?:W\/)?"[^"]*)-gz"/g, '$1"');
+}
+
+function normalizeEtagForCompare(rawTag) {
+  const trimmed = String(rawTag ?? '').trim();
+  const match = /^(?:W\/)?"([^"]*)"$/.exec(trimmed);
+  if (!match) return null;
+  const inner = match[1];
+  return inner.endsWith('-gz') ? inner.slice(0, -3) : inner;
+}
+
+export function matchesIfNoneMatch(ifNoneMatchHeader, etag) {
+  const raw = String(ifNoneMatchHeader ?? '').trim();
+  if (!raw || !etag) return false;
+  if (raw === '*') return true;
+  const target = normalizeEtagForCompare(etag);
+  if (target === null) return false;
+  for (const part of raw.split(',')) {
+    const candidate = normalizeEtagForCompare(part);
+    if (candidate !== null && candidate === target) return true;
+  }
+  return false;
+}
+
+export function computeWeakEtag(buffer) {
+  const digest = createHash('sha256').update(buffer).digest('hex').slice(0, 16);
+  return `W/"${digest}"`;
+}
+
+export function formatSafeAreaKey(safeArea, rewriteEnabled = true) {
+  if (!rewriteEnabled) return 'off';
+  const area = safeArea ?? {};
+  return `${Number(area.top) || 0},${Number(area.right) || 0},${Number(area.bottom) || 0},${Number(area.left) || 0}`;
+}
+
+export function buildSafeAreaCssEtag(rewrittenCss, safeAreaKey = '') {
+  const digest = createHash('sha256')
+    .update(`${String(safeAreaKey ?? '')}\0${rewrittenCss}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+  return `W/"${digest}-sa"`;
+}
+
+export function buildSafeAreaCssCacheKey(service, upstreamPath, upstreamToken, safeAreaKey) {
+  const scope = service?.origin || service?.staticRoot || '';
+  return `${service?.id ?? ''}\0${scope}\0${upstreamPath ?? ''}\0${upstreamToken ?? ''}\0${safeAreaKey ?? ''}`;
+}
+
+/**
+ * 代理侧轻量安全区改写 CSS 内存 LRU 缓存（默认上限 64 项）。
+ */
+export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_ENTRIES } = {}) {
+  const limit = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : MAX_SAFE_AREA_CSS_CACHE_ENTRIES;
+  const store = new Map();
+  return {
+    get(key) {
+      if (!key) return null;
+      const entry = store.get(key);
+      if (!entry) return null;
+      store.delete(key);
+      store.set(key, entry);
+      return entry;
+    },
+    set(key, value) {
+      if (!key || !value) return;
+      if (store.has(key)) store.delete(key);
+      else if (store.size >= limit) {
+        const oldest = store.keys().next().value;
+        if (oldest !== undefined) store.delete(oldest);
+      }
+      store.set(key, value);
+    },
+    clear() {
+      store.clear();
+    },
+    size() {
+      return store.size;
+    },
+  };
+}
+
+const defaultSafeAreaCssCache = createSafeAreaCssCache();
+
+export function resolveSafeAreaCssCache(boardContext, runtime) {
+  return boardContext?.cssCache ?? runtime?.cssCache ?? defaultSafeAreaCssCache;
+}
+
+function applyGzipHeaders(headers) {
+  delete headers['content-length'];
+  delete headers['accept-ranges'];
+  delete headers['content-md5'];
+  delete headers.digest;
+  headers['content-encoding'] = 'gzip';
+  headers.vary = mergeVaryHeader(headers.vary);
+  if (headers.etag) headers.etag = appendGzipEtag(headers.etag);
+}
+
+/**
+ * 输出安全区改写后的 CSS 响应：支持 64 项 LRU、W/"<sha256前16位>-sa" ETag、304 短路与 >16KB 按需动态 gzip。
+ */
+export async function sendSafeAreaCssResponse({
+  request,
+  response,
+  status = 200,
+  headers,
+  rewrittenEntry = null,
+  rawText = null,
+  cacheKey = null,
+  safeAreaKey = '',
+  allowCache = true,
+  cssCache = null,
+  rewriteSafeAreaCss,
+}) {
+  const cache = cssCache ?? defaultSafeAreaCssCache;
+  let entry = rewrittenEntry;
+  if (!entry && allowCache && cacheKey) {
+    entry = cache.get(cacheKey);
+  }
+  if (!entry) {
+    const body = rewriteSafeAreaCss(rawText ?? '');
+    const etag = buildSafeAreaCssEtag(body, safeAreaKey);
+    entry = { body, etag };
+    if (allowCache && cacheKey) cache.set(cacheKey, entry);
+  }
+
+  for (const h of ['content-encoding', 'etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) {
+    delete headers[h];
+  }
+  headers['content-type'] = 'text/css; charset=utf-8';
+  const bodyBuf = Buffer.from(entry.body, 'utf8');
+
+  if (!allowCache || status !== 200) {
+    headers['cache-control'] = 'no-store';
+    headers['content-length'] = String(bodyBuf.length);
+    response.writeHead(status, headers).end(request.method === 'HEAD' ? undefined : bodyBuf);
+    return;
+  }
+
+  const willGzip = request.method !== 'HEAD' &&
+    bodyBuf.length > MIN_DYNAMIC_GZIP_BYTES &&
+    acceptsGzip(request.headers['accept-encoding']);
+  const effectiveEtag = willGzip ? appendGzipEtag(entry.etag) : entry.etag;
+  headers['cache-control'] = 'private, no-cache';
+  headers.etag = effectiveEtag;
+  headers.vary = mergeVaryHeader(headers.vary);
+
+  if (matchesIfNoneMatch(request.headers['if-none-match'], entry.etag)) {
+    delete headers['content-length'];
+    response.writeHead(304, headers).end();
+    return;
+  }
+
+  if (request.method === 'HEAD') {
+    headers['content-length'] = String(bodyBuf.length);
+    response.writeHead(200, headers).end();
+    return;
+  }
+
+  if (willGzip) {
+    const gz = await gzipAsync(bodyBuf);
+    if (response.destroyed) return;
+    delete headers['content-length'];
+    delete headers['accept-ranges'];
+    headers['content-encoding'] = 'gzip';
+    response.writeHead(200, headers).end(gz);
+    return;
+  }
+
+  headers['content-length'] = String(bodyBuf.length);
+  response.writeHead(200, headers).end(bodyBuf);
+}
+
+function tapBufferedTraffic(tapTrafficResponse, tapContext, rawBuffer, originalHeaders) {
+  if (!tapContext?.traffic || !tapTrafficResponse) return;
+  const tapStream = Readable.from([rawBuffer]);
+  tapTrafficResponse(tapStream, { ...tapContext, headers: originalHeaders });
+  tapStream.resume();
+}
+
+/**
+ * 流式/有界缓冲转发代理非改写响应：处理无 ETag 开发服弱 ETag 补全（<=4MB）与 >16KB 静态文本按需动态 gzip。
+ */
+export async function streamProxyStaticResponse({
+  request,
+  response,
+  result,
+  status,
+  headers,
+  allowStaticCacheResponse,
+  bypassStaticCache,
+  tapTrafficResponse,
+  tapContext,
+}) {
+  if (
+    allowStaticCacheResponse &&
+    status === 304 &&
+    headers.etag &&
+    typeof request.headers['if-none-match'] === 'string' &&
+    request.headers['if-none-match'].includes('-gz"') &&
+    matchesIfNoneMatch(request.headers['if-none-match'], headers.etag)
+  ) {
+    headers.etag = appendGzipEtag(headers.etag);
+  }
+
+  const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
+  const isUncompressed = !encoding || encoding === 'identity';
+  const contentType = headers['content-type'] ?? '';
+  const declaredLength = headers['content-length'] !== undefined ? Number(headers['content-length']) : NaN;
+  const canDynamicGzip = allowStaticCacheResponse &&
+    !bypassStaticCache &&
+    status === 200 &&
+    request.method !== 'HEAD' &&
+    isUncompressed &&
+    acceptsGzip(request.headers['accept-encoding']) &&
+    isCompressibleStaticMime(contentType);
+  const needsSyntheticEtag = allowStaticCacheResponse &&
+    !bypassStaticCache &&
+    status === 200 &&
+    request.method !== 'HEAD' &&
+    !headers.etag &&
+    !headers['last-modified'] &&
+    (!Number.isFinite(declaredLength) || declaredLength <= MAX_SYNTHETIC_ETAG_BYTES);
+
+  if (needsSyntheticEtag) {
+    const tapHeaders = { ...headers };
+    const chunks = [];
+    let total = 0;
+    const iterator = result[Symbol.asyncIterator]();
+    while (true) {
+      const next = await iterator.next();
+      if (next.done) break;
+      const chunk = next.value;
+      total += chunk.length;
+      if (total > MAX_SYNTHETIC_ETAG_BYTES) {
+        const replay = Readable.from((async function* () {
+          yield* chunks;
+          yield chunk;
+          while (true) {
+            const rest = await iterator.next();
+            if (rest.done) break;
+            yield rest.value;
+          }
+        })());
+        if (tapContext?.traffic) tapTrafficResponse(replay, { ...tapContext, headers: tapHeaders });
+        if (canDynamicGzip) {
+          applyGzipHeaders(headers);
+          response.writeHead(status, headers);
+          response.flushHeaders();
+          await pipeline(replay, createGzip(), response);
+        } else {
+          response.writeHead(status, headers);
+          response.flushHeaders();
+          await pipeline(replay, response);
+        }
+        return;
+      }
+      chunks.push(chunk);
+    }
+    const rawBuffer = Buffer.concat(chunks);
+    const baseEtag = computeWeakEtag(rawBuffer);
+    const willGzip = canDynamicGzip && rawBuffer.length > MIN_DYNAMIC_GZIP_BYTES;
+    const effectiveEtag = willGzip ? appendGzipEtag(baseEtag) : baseEtag;
+    headers.etag = effectiveEtag;
+    headers.vary = mergeVaryHeader(headers.vary);
+    if (matchesIfNoneMatch(request.headers['if-none-match'], baseEtag)) {
+      delete headers['content-length'];
+      delete headers['content-encoding'];
+      delete headers['accept-ranges'];
+      response.writeHead(304, headers).end();
+      return;
+    }
+    tapBufferedTraffic(tapTrafficResponse, tapContext, rawBuffer, tapHeaders);
+    if (willGzip) {
+      const gz = await gzipAsync(rawBuffer);
+      if (response.destroyed) return;
+      applyGzipHeaders(headers);
+      response.writeHead(200, headers).end(gz);
+      return;
+    }
+    headers['content-length'] = String(rawBuffer.length);
+    response.writeHead(200, headers).end(rawBuffer);
+    return;
+  }
+
+  if (canDynamicGzip) {
+    const tapHeaders = { ...headers };
+    if (Number.isFinite(declaredLength)) {
+      if (declaredLength > MIN_DYNAMIC_GZIP_BYTES) {
+        if (tapContext?.traffic) tapTrafficResponse(result, { ...tapContext, headers: tapHeaders });
+        applyGzipHeaders(headers);
+        response.writeHead(status, headers);
+        response.flushHeaders();
+        await pipeline(result, createGzip(), response);
+        return;
+      }
+    } else {
+      const chunks = [];
+      let total = 0;
+      const iterator = result[Symbol.asyncIterator]();
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        const chunk = next.value;
+        total += chunk.length;
+        if (total > MIN_DYNAMIC_GZIP_BYTES) {
+          const replay = Readable.from((async function* () {
+            yield* chunks;
+            yield chunk;
+            while (true) {
+              const rest = await iterator.next();
+              if (rest.done) break;
+              yield rest.value;
+            }
+          })());
+          if (tapContext?.traffic) tapTrafficResponse(replay, { ...tapContext, headers: tapHeaders });
+          applyGzipHeaders(headers);
+          response.writeHead(status, headers);
+          response.flushHeaders();
+          await pipeline(replay, createGzip(), response);
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const rawBuffer = Buffer.concat(chunks);
+      tapBufferedTraffic(tapTrafficResponse, tapContext, rawBuffer, tapHeaders);
+      headers['content-length'] = String(rawBuffer.length);
+      response.writeHead(status, headers).end(rawBuffer);
+      return;
+    }
+  }
+
+  if (request.method !== 'HEAD' && status !== 204 && status !== 304 && tapContext?.traffic) {
+    tapTrafficResponse(result, { ...tapContext, headers });
+  }
+  response.writeHead(status, headers);
+  response.flushHeaders();
+  await pipeline(result, response);
 }
 
 function decodeStaticSegments(pathname) {
@@ -170,19 +570,48 @@ export async function serveStaticUpstream(request, response, service, runtime, b
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const bypassStaticCache = Boolean(boardContext.bypassStaticCache);
+  const fileEtag = target.stat ? `W/"${target.stat.size.toString(16)}-${Math.trunc(target.stat.mtimeMs).toString(16)}"` : '';
+
+  if (ext === '.css' && rewriteEnabled) {
+    const allowCssCache = helpers?.allowStaticCache !== false && !bypassStaticCache && !isHmrPath(rawPath);
+    const safeAreaKey = formatSafeAreaKey(safeArea, rewriteEnabled);
+    const cssCache = resolveSafeAreaCssCache(boardContext, runtime);
+    const cacheKey = fileEtag ? buildSafeAreaCssCacheKey(service, rawPath, fileEtag, safeAreaKey) : null;
+    const cached = allowCssCache && cacheKey ? cssCache.get(cacheKey) : null;
+    const rawText = cached ? null : (await readFile(target.filePath)).toString('utf8');
+    await sendSafeAreaCssResponse({
+      request,
+      response,
+      status: 200,
+      headers,
+      rewrittenEntry: cached,
+      rawText,
+      cacheKey,
+      safeAreaKey,
+      allowCache: allowCssCache,
+      cssCache,
+      rewriteSafeAreaCss: helpers.rewriteSafeAreaCss,
+    });
+    return;
+  }
+
   const canStaticCache = helpers?.allowStaticCache !== false &&
+    !bypassStaticCache &&
     isStaticCacheablePath(target.filePath, { rewriteCss: rewriteEnabled }) &&
     ext !== '.html' && ext !== '.htm' &&
     !(ext === '.css' && rewriteEnabled);
+  let willGzip = false;
   if (canStaticCache && target.stat) {
-    const etag = `W/"${target.stat.size.toString(16)}-${Math.trunc(target.stat.mtimeMs).toString(16)}"`;
-    headers['cache-control'] = 'no-cache';
-    headers.etag = etag;
+    willGzip = request.method !== 'HEAD' &&
+      target.stat.size > MIN_DYNAMIC_GZIP_BYTES &&
+      acceptsGzip(request.headers['accept-encoding']) &&
+      isCompressibleStaticMime(contentType);
+    headers['cache-control'] = staticCacheControlFor(rawPath);
+    headers.etag = willGzip ? appendGzipEtag(fileEtag) : fileEtag;
     headers['last-modified'] = target.stat.mtime.toUTCString();
     headers.vary = mergeVaryHeader(headers.vary);
-    const inm = String(request.headers['if-none-match'] ?? '').trim();
-    const normalizedEtag = etag.replace(/^W\//, '');
-    if (inm && (inm === '*' || inm.split(',').some(tag => tag.trim().replace(/^W\//, '') === normalizedEtag))) {
+    if (matchesIfNoneMatch(request.headers['if-none-match'], fileEtag)) {
       response.writeHead(304, headers).end();
       return;
     }
@@ -218,10 +647,11 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     return;
   }
 
-  if (ext === '.css' && rewriteEnabled) {
-    const rewritten = helpers.rewriteSafeAreaCss(rawBuffer.toString('utf8'));
-    headers['content-length'] = String(Buffer.byteLength(rewritten));
-    response.writeHead(200, headers).end(rewritten);
+  if (willGzip && rawBuffer.length > MIN_DYNAMIC_GZIP_BYTES) {
+    const gz = await gzipAsync(rawBuffer);
+    if (response.destroyed) return;
+    applyGzipHeaders(headers);
+    response.writeHead(200, headers).end(gz);
     return;
   }
 
