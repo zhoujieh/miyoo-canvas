@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
 import { createDebouncedSceneRefresher, createDoneItemTracker } from '../inspector/use-change-sheet';
 import { waitForFrame } from '../review/canvas-review';
@@ -12,6 +13,41 @@ import {
   removeBoardIdFromSet,
 } from './board-refresh-model.mjs';
 
+const RELOAD_EPOCH_TIMEOUT_MS = 300;
+
+/**
+ * 通知代理服务递增指定画板的 reload-epoch 以穿透静态资源缓存（仅非公网评审手动刷新调用）。
+ * 失败、超时或端点未启用时静默忽略，绝不阻塞画板刷新。
+ */
+export async function notifyBoardReloadEpoch(boardId, {
+  isPublicReview = false,
+  fetchImpl = typeof globalThis.fetch === 'function' ? globalThis.fetch : null,
+  doc,
+  pathname,
+  timeoutMs = RELOAD_EPOCH_TIMEOUT_MS,
+} = {}) {
+  if (!boardId || isPublicReview || typeof fetchImpl !== 'function') return false;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  try {
+    const response = await fetchImpl(
+      projectUrl('/api/boards/' + encodeURIComponent(boardId) + '/reload-epoch', pathname),
+      {
+        method: 'POST',
+        headers: withPageTokenHeaders({}, doc),
+        ...(controller ? { signal: controller.signal } : {}),
+      },
+    );
+    return Boolean(response?.ok);
+  } catch {
+    return false;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 /**
  * 画板工作区「画板刷新」状态领域 hook：管理刷新中画板状态、静默防抖刷新与标注暂隐同步。
  */
@@ -23,6 +59,7 @@ export function useBoardRefresh({
   scene,
   allBoards = null,
   agents,
+  isPublicReview,
 }) {
   const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
   const [refreshingScene, setRefreshingScene] = useState(false);
@@ -34,10 +71,13 @@ export function useBoardRefresh({
   const allBoardsRef = useRef(allBoards);
   sceneBoardsRef.current = scene?.boards ?? [];
   allBoardsRef.current = allBoards;
+  const isPublicMode = () => Boolean(isPublicReview ?? bridges?.isPublicReview);
 
-  async function refreshScene(targetSceneId, { silent = false } = {}) {
+  async function refreshScene(targetSceneId, { silent = false, manual = false } = {}) {
+    if (!targetSceneId) return;
     const frame = bridges.get(targetSceneId);
     if (!frame?.ready) {
+      if (manual) await notifyBoardReloadEpoch(targetSceneId, { isPublicReview: isPublicMode() });
       bridges.invalidateSnapshots?.(targetSceneId);
       return;
     }
@@ -51,6 +91,7 @@ export function useBoardRefresh({
       const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
       const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
       const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
+      if (manual) await notifyBoardReloadEpoch(targetSceneId, { isPublicReview: isPublicMode() });
       bridges.invalidateSnapshots?.(targetSceneId);
       await frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
       const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
@@ -73,7 +114,7 @@ export function useBoardRefresh({
       sceneBoards: scene.boards,
       changeItems: changeSheet.state.items,
     });
-    await refreshScene(targetSceneId);
+    await refreshScene(targetSceneId, { manual: true });
   }
 
   async function refreshCurrentScene() {
@@ -82,15 +123,20 @@ export function useBoardRefresh({
       sceneBoards: sceneBoardsRef.current,
       bridges,
     });
-    for (const targetSceneId of invalidateSnapshotBoardIds) {
-      bridges.invalidateSnapshots?.(targetSceneId);
+    if (invalidateSnapshotBoardIds.length) {
+      await Promise.allSettled(
+        invalidateSnapshotBoardIds.map(async targetSceneId => {
+          await notifyBoardReloadEpoch(targetSceneId, { isPublicReview: isPublicMode() });
+          bridges.invalidateSnapshots?.(targetSceneId);
+        }),
+      );
     }
     if (!refreshBoardIds.length) return;
     refreshingSceneRef.current = true;
     setRefreshingScene(true);
     try {
       await Promise.allSettled(
-        refreshBoardIds.map(targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true })),
+        refreshBoardIds.map(targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true, manual: true })),
       );
     } finally {
       refreshingSceneRef.current = false;
