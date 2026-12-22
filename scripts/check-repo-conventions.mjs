@@ -245,11 +245,11 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     if (existsSync(path.join(rootDir, rootFile))) scanRoots.push(rootFile);
   }
   for (const rel of scanRoots) {
-    if (!/\.(?:mjs|js|jsx|css|json|html)$/.test(rel)) continue;
+    if (!/\.(?:mjs|js|jsx|ts|tsx|css|json|html)$/.test(rel)) continue;
     const text = readFileSync(path.join(rootDir, rel), 'utf8');
     if (text.includes(forbiddenHome)) errors.push(`代码中出现本机用户目录前缀：${rel}`);
     if (text.includes(forbiddenPrivTmp)) errors.push(`代码中出现硬编码本机临时路径前缀：${rel}`);
-    if (/^(?:packages|scripts)\//.test(rel) && /\.(?:mjs|js|jsx)$/.test(rel)) {
+    if (/^(?:packages|scripts)\//.test(rel) && /\.(?:mjs|js|jsx|ts|tsx)$/.test(rel)) {
       for (const m of text.matchAll(/\bX-Miyoo-[A-Za-z0-9-]+\b/g)) {
         if (!headerPattern.test(m[0])) errors.push(`HTTP 头不符合 X-Miyoo-* 命名规范：${rel} -> ${m[0]}`);
       }
@@ -261,7 +261,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           errors.push(`系统临时目录前缀必须为 miyoo-：${rel} -> ${m[1]}`);
         }
       }
-      if (/^packages\/server\/src\/.+\.(?:mjs|js)$/.test(rel)) {
+      if (/^packages\/server\/src\/.+\.(?:mjs|js|ts)$/.test(rel)) {
         for (const m of text.matchAll(/['"](\/api\/[^'"?#]+)/g)) {
           if (!apiRoutePattern.test(m[1])) errors.push(`HTTP API 路径不符合小写 kebab-case 规范：${rel} -> ${m[1]}`);
         }

@@ -145,3 +145,15 @@ test('日常检查不强制要求 packages/*/dist 存在，显式 --check-dist �
   const distErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: true }));
   assert.ok(distErrors.some(e => e.includes('packages/plugin/dist/main.mjs') && e.includes('npm run build')));
 });
+
+test('check-repo-conventions：补扫 .ts/.tsx 中的本机路径泄漏、X-Miyoo-* 头与 server 路由', async () => {
+  const homeLeak = '/' + 'Users' + '/bob/secret';
+  const badHeader = 'X-' + 'Miyoo-badHeader';
+  const bad = await withTempRepo({
+    'packages/plugin/panels/panel.tsx': `export const h = '${badHeader}';\nexport const p = '${homeLeak}';\n`,
+    'packages/server/src/bad-route.ts': "export const r = '/api/badRoute';\n",
+  }, dir => repoConventionViolations(dir));
+  assert.ok(bad.some(e => e.includes('panel.tsx') && e.includes(badHeader)));
+  assert.ok(bad.some(e => e.includes('panel.tsx') && e.includes('本机用户目录前缀')));
+  assert.ok(bad.some(e => e.includes('bad-route.ts') && e.includes('HTTP API 路径不符合小写 kebab-case 规范')));
+});

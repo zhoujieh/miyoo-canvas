@@ -202,3 +202,24 @@ test('拦截 胶囊或顶栏内嵌套 .workspace-pill 与二次毛玻璃/阴影�
     'workspace/bad-header.jsx 胶囊内 ThemeToggle 须传入 inCapsule 以避免嵌套 .workspace-pill',
   ]);
 });
+
+test('ui-boundary：拦截 JS/JSX/TS 内 .astryx-* 规则覆写与 Object.assign 违规内联样式，放行查询与 className 复用', async () => {
+  const okErrors = await withTempSrc({
+    'inspector/ok-query.jsx': 'export const A = () => <span className="astryx-icon" />;\nexport const q = () => document.querySelector(".astryx-context-menu");\n',
+    'canvas/ok-geom.mjs': 'export function pin(el, x) { Object.assign(el.style, { left: `${x}px`, top: "0px" }); }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(okErrors, []);
+
+  const badErrors = await withTempSrc({
+    'inspector/bad-rule.jsx': 'export const S = () => <style>{".astryx-button { padding: 0; }"}</style>;\n',
+    'inspector/bad-insert.mjs': 'export const add = sheet => sheet.insertRule(".astryx-popover { opacity: 0 }");\n',
+    'inspector/bad-assign.ts': 'export function paint(el: HTMLElement) { Object.assign(el.style, { borderRadius: "8px", color: "#fff" }); }\n',
+  }, uiBoundaryViolations);
+  assert.deepEqual(badErrors, [
+    'inspector/bad-assign.ts 内联 style 使用 borderRadius',
+    'inspector/bad-assign.ts 内联 style 使用颜色字面量',
+    'inspector/bad-insert.mjs 禁止在脚本内通过样式规则覆写 .astryx-* 内部类名',
+    'inspector/bad-insert.mjs 禁止通过 insertRule 覆写 .astryx-* 内部类名',
+    'inspector/bad-rule.jsx 禁止在脚本内通过样式规则覆写 .astryx-* 内部类名',
+  ]);
+});

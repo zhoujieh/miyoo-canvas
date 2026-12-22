@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { IconButton, Text } from './controls';
 import { Glyph } from './icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
+import { useEscapeDismiss } from './use-overlay-dismiss';
 import './spotlight-guide.css';
 
 const DEFAULT_PADDING = 4;
@@ -108,21 +109,22 @@ export function SpotlightGuide({
     };
   }, [open, targetRef, padding]);
 
+  useEscapeDismiss({
+    active: open,
+    capture: true,
+    onEscape: event => {
+      event.stopPropagation();
+      onDismiss?.('escape');
+    },
+  });
+
   useEffect(() => {
     if (!open) return undefined;
     const target = targetRef?.current;
     const onTargetClick = () => onDismiss?.('target');
-    const onKeyDown = event => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onDismiss?.('escape');
-      }
-    };
     target?.addEventListener('click', onTargetClick, true);
-    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       target?.removeEventListener('click', onTargetClick, true);
-      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open, targetRef, onDismiss]);
 

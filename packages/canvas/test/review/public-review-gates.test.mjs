@@ -170,9 +170,9 @@ test('[鉴权] submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareA
   const { prepareAttachment, submitAttachments, DEFAULT_MAX_VIDEO_BYTES } = await loadBundledModule('src/review/review-attachments.jsx');
   const { readFile } = await import('node:fs/promises');
 
-  // 1) canvas-data.jsx sendPatch 必须使用 withPageTokenHeaders 携带 X-Miyoo-Page-Token
+  // 1) canvas-data.jsx sendPatch 必须经 requestJsonResponse(..., { withPageToken: true }) 注入 X-Miyoo-Page-Token
   const canvasDataSrc = await readFile(new URL('../../src/canvas/canvas-data.jsx', import.meta.url), 'utf8');
-  assert.match(canvasDataSrc, /withPageTokenHeaders\(\{\s*'Content-Type': 'application\/json'/);
+  assert.match(canvasDataSrc, /requestJsonResponse\('\/api\/' \+ name,\s*\{[\s\S]*?withPageToken:\s*true/);
 
   // 2) submitAttachments 从 meta[name="miyoo-page-token"] 读取并随 POST /api/annotations/media 携带请求头
   const fakeDoc = {
