@@ -677,10 +677,13 @@ export function useSections({
     const current = stateRef.current;
     if (!current?.canMoveBoards || !current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
     const selectedBoards = (current.selectedList ?? []).filter(id => current.model.boards?.has(id));
+    const selectedSections = (current.selectedList ?? []).filter(id => current.model.sections?.has(id));
     let scope = scopeOverride;
     if (!scope) {
       if (selectedBoards.length >= 2) {
         scope = { kind: 'selection', boardIds: selectedBoards };
+      } else if (selectedSections.length >= 2 && selectedBoards.length === 0) {
+        scope = { kind: 'sections', sectionIds: selectedSections };
       } else if (current.selectedList?.length === 1 && current.model.sections?.has(current.selectedList[0])) {
         scope = { kind: 'section', sectionId: current.selectedList[0] };
       } else {
@@ -688,6 +691,8 @@ export function useSections({
       }
     } else if (scope.kind === 'selection' && !scope.boardIds?.length) {
       scope = { kind: 'selection', boardIds: selectedBoards };
+    } else if (scope.kind === 'sections' && !scope.sectionIds?.length) {
+      scope = { kind: 'sections', sectionIds: selectedSections };
     } else if (scope.kind === 'scene' && !scope.sceneId) {
       scope = { kind: 'scene', sceneId: current.scene?.id ?? overviewId };
     }
@@ -699,7 +704,7 @@ export function useSections({
     });
     if (!plan.items.length) return { ok: true, movedCount: 0 };
     await current.boardMoves.moveNodes(plan.items, current.boardMoves.etag);
-    return { ok: true, movedCount: plan.movedBoardIds.length };
+    return { ok: true, movedCount: plan.movedBoardIds.length || plan.items.length };
   }, []);
 
   const fitSectionToContent = useCallback(async id => {

@@ -20,9 +20,11 @@ import {
 import { flowLayout } from './placement.mjs';
 import { boardLocalPosition } from './scene-model.mjs';
 import {
+  collectDirectChildren,
   computeSectionExpandItems,
   hasExplicitSectionSize,
   nodeRectOf,
+  planSectionLayoutNodes,
   sectionContentBounds,
   sectionParentOrigin,
   unionRects,
@@ -222,6 +224,62 @@ export function planAutoArrange({
     return { items, movedBoardIds };
   }
 
+  // 1b. 多选 ≥2 个 Section：作为刚体锚定选区左上角整齐排开（不动内部画板坐标与容器尺寸，未选中对象不动）。
+  if (scope.kind === 'sections') {
+    const uniqueIds = [...new Set(scope.sectionIds ?? [])];
+    const selectedSections = uniqueIds
+      .map(id => model.sections?.get(id))
+      .filter(sec => sec?.frame);
+    if (selectedSections.length < 2) return { items: [], movedBoardIds: [] };
+
+    const originX = alignGrid(Math.min(...selectedSections.map(sec => sec.frame.x)));
+    const originY = alignGrid(Math.min(...selectedSections.map(sec => sec.frame.y)));
+    const orderedSections = [...selectedSections].sort((a, b) => (a.frame.y - b.frame.y) || (a.frame.x - b.frame.x));
+    const itemsById = new Map();
+    let cursorY = originY;
+
+    for (const section of orderedSections) {
+      const frame = section.frame;
+      const targetWorldX = originX;
+      const targetWorldY = alignGrid(cursorY);
+      const explicit = hasExplicitSectionSize(existingNodes[section.id]);
+      if (explicit) {
+        const parentOrigin = sectionParentOrigin(model, section);
+        const beforeSec = nodeRectOf(existingNodes[section.id]);
+        const afterSec = {
+          x: Math.round(targetWorldX - parentOrigin.x),
+          y: Math.round(targetWorldY - parentOrigin.y),
+          w: Math.round(beforeSec.w),
+          h: Math.round(beforeSec.h),
+        };
+        if (!sameNodeRect(beforeSec, afterSec)) {
+          itemsById.set(section.id, { id: section.id, before: beforeSec, after: afterSec });
+        }
+      } else {
+        const dx = Math.round(targetWorldX - frame.x);
+        const dy = Math.round(targetWorldY - frame.y);
+        if (dx !== 0 || dy !== 0) {
+          const patchItems = planSectionLayoutNodes({
+            section,
+            nextFrame: { x: targetWorldX, y: targetWorldY, w: Math.round(frame.w), h: Math.round(frame.h) },
+            directChildren: collectDirectChildren(model, section.id),
+            existingNodes,
+            shiftChildrenBy: { x: dx, y: dy },
+            parentOrigin: sectionParentOrigin(model, section),
+          });
+          for (const item of patchItems) {
+            if (!sameNodeRect(item.before, item.after)) {
+              itemsById.set(item.id, item);
+            }
+          }
+        }
+      }
+      cursorY = targetWorldY + Math.round(frame.h) + SECTION_GAP;
+    }
+
+    return { items: [...itemsById.values()], movedBoardIds: [] };
+  }
+
   // 2. 按多选画板范围整理（锚定选区左上角，支持跨容器并自动外扩显式 Section）。
   if (scope.kind === 'selection') {
     const uniqueIds = [...new Set(scope.boardIds ?? [])];
@@ -319,31 +377,20 @@ export function planAutoArrange({
       ));
       let nextSectionY = 0;
 
-      // 先各自整理每个 Section 内部画板，再将显式 Section 纵向整齐排开（统一留出 SECTION_GAP = 320px 净距）。
+      // 将每个 Section 当作刚体纵向整齐排开（统一留出 SECTION_GAP = 320px 净距），完全不动其内部画板坐标与容器尺寸。
       const orderedSections = [...sections].sort((a, b) => (a.frame.y - b.frame.y) || (a.frame.x - b.frame.x));
       let hasExplicitOrPlaced = false;
       for (const section of orderedSections) {
-        const plan = planSectionArrange({
-          sectionId: section.id,
-          model,
-          links,
-          existingNodes,
-          colGap,
-          rowGap,
-        });
-        for (const item of plan.items) itemsById.set(item.id, item);
-        movedBoardIds.push(...plan.movedBoardIds);
-
         const explicit = hasExplicitSectionSize(existingNodes[section.id]);
-        const frame = plan.nextFrame ?? section.frame;
+        const frame = section.frame;
         if (explicit && frame) {
           const targetY = alignGrid(nextSectionY);
           const beforeSec = nodeRectOf(existingNodes[section.id]);
-          const afterSec = { x: 0, y: targetY, w: Math.round(frame.w), h: Math.round(frame.h) };
+          const afterSec = { x: 0, y: targetY, w: Math.round(beforeSec.w), h: Math.round(beforeSec.h) };
           if (!sameNodeRect(beforeSec, afterSec)) {
             itemsById.set(section.id, { id: section.id, before: beforeSec, after: afterSec });
           }
-          nextSectionY = targetY + afterSec.h + SECTION_GAP;
+          nextSectionY = targetY + Math.round(frame.h) + SECTION_GAP;
           hasExplicitOrPlaced = true;
         } else if (frame) {
           const localBottom = frame.y + frame.h - parentOriginY;
