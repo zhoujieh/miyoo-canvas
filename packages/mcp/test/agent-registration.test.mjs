@@ -692,7 +692,7 @@ test('[MCP] 建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board�
   assert.equal(maxConcurrentPresence, 1);
   assert.deepEqual(presenceEvents.map(e => ({ action: e.action, boardId: e.boardId, token: e.token })), [
     { action: 'generating', boardId: 'cart-ready', token: 'lease-async-1' },
-    { action: 'idle', boardId: 'cart-ready', token: 'lease-async-1' },
+    { action: 'done', boardId: 'cart-ready', token: 'lease-async-1' },
   ]);
 
   // 2) 在场上报返回 500 时，miyoo_upsert_board 写入仍正常成功

@@ -11,7 +11,7 @@ const fields = [
   'agentId', 'name', 'color', 'agentType', 'sessionTitle', 'sceneId', 'boardId',
   'x', 'y', 'action', 'label', 'ttlMs',
   'selector', 'itemId', 'batchId', 'route', 'anchor',
-  'targets', 'boardIds',
+  'targets', 'boardIds', 'mergeTargets', 'removeBoardIds', 'removeTargetKeys',
 ];
 const targetFields = [
   'targetKey', 'boardId', 'sceneId', 'itemId', 'selector',
@@ -189,6 +189,9 @@ function validate(input, now = Date.now()) {
     action = 'editing', label, ttlMs = 12000,
     selector, itemId, batchId, route, anchor,
     targets: rawTargets, boardIds: rawBoardIds,
+    mergeTargets: rawMergeTargets,
+    removeBoardIds: rawRemoveBoardIds,
+    removeTargetKeys: rawRemoveTargetKeys,
   } = input;
   const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
   const validAnchor = anchor === undefined || (
@@ -208,6 +211,9 @@ function validate(input, now = Date.now()) {
       (batchId !== undefined && !chars(batchId, 1, 128)) || (route !== undefined && !chars(route, 1, 256)) ||
       (rawTargets !== undefined && !Array.isArray(rawTargets)) ||
       (rawBoardIds !== undefined && (!Array.isArray(rawBoardIds) || rawBoardIds.some(id => !chars(id, 1, 128)))) ||
+      (rawMergeTargets !== undefined && typeof rawMergeTargets !== 'boolean') ||
+      (rawRemoveBoardIds !== undefined && (!Array.isArray(rawRemoveBoardIds) || rawRemoveBoardIds.length > 200 || rawRemoveBoardIds.some(id => !chars(id, 1, 128)))) ||
+      (rawRemoveTargetKeys !== undefined && (!Array.isArray(rawRemoveTargetKeys) || rawRemoveTargetKeys.length > 200 || rawRemoveTargetKeys.some(key => !chars(key, 1, 256)))) ||
       !validAnchor || !position(x) || !position(y) || !actions.includes(action) ||
       (label !== undefined && !chars(label, 0, 80)) || !Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > PRESENCE_MAX_TTL_MS) {
     throw new PresenceError(422, '光标状态值无效');
@@ -308,7 +314,7 @@ function mergeTargetLists(baseTargets, incomingTargets, max = PRESENCE_MAX_TARGE
     if (!t) continue;
     const key = t.targetKey || deriveTargetKey(t);
     const prev = byKey.get(key);
-    if (prev && prev.expiresAt > t.expiresAt && isActiveTargetAction(prev.action) && prev.action !== 'idle') {
+    if (prev && prev.expiresAt > t.expiresAt && isActiveTargetAction(prev.action) && prev.action !== 'idle' && isActiveTargetAction(t.action)) {
       byKey.set(key, { ...prev, ...t, targetKey: key, expiresAt: prev.expiresAt });
     } else {
       if (byKey.has(key)) byKey.delete(key);
@@ -351,9 +357,16 @@ export function createPresenceHub(broadcast = () => {}) {
       const now = Date.now();
       const state = validate(input, now);
       prune(now);
+      const shouldMergeTargets = mergeTargets === true || input?.mergeTargets === true;
+      const removeBoardIdSet = new Set(Array.isArray(input?.removeBoardIds) ? input.removeBoardIds : []);
+      const removeTargetKeySet = new Set(Array.isArray(input?.removeTargetKeys) ? input.removeTargetKeys : []);
+      const hasRemovals = removeBoardIdSet.size > 0 || removeTargetKeySet.size > 0;
       const existing = agents.get(state.agentId);
-      if (!existing && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
       const hasExplicitTargets = Array.isArray(state.targets);
+      if (!existing && hasRemovals && !hasTargetLocator(state) && !hasExplicitTargets) {
+        return null;
+      }
+      if (!existing && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
       const preserveChangeContext = Boolean(
         existing
         && existing.expiresAt > now
@@ -363,6 +376,7 @@ export function createPresenceHub(broadcast = () => {}) {
         && !state.itemId
         && !state.selector
         && !hasExplicitTargets
+        && !hasRemovals
         && state.action !== 'done',
       );
       const incomingExpiresAt = hasExplicitTargets && state.targets.length > 0
@@ -374,17 +388,42 @@ export function createPresenceHub(broadcast = () => {}) {
         : Math.max(1000, Math.min(PRESENCE_MAX_TTL_MS, Math.ceil(incomingExpiresAt - now)));
 
       let nextTargets = state.targets;
-      if (mergeTargets || (preserveChangeContext && hasTargetLocator(state))) {
-        const baseTargets = existingTargetsOf(existing, now);
+      let removedToEmpty = false;
+      let hydratedFromPrimary = false;
+      if (shouldMergeTargets || hasRemovals || (preserveChangeContext && hasTargetLocator(state))) {
+        const rawBaseTargets = existingTargetsOf(existing, now);
+        const baseTargets = hasRemovals
+          ? rawBaseTargets.filter(t => {
+              const key = t.targetKey || deriveTargetKey(t);
+              if (removeTargetKeySet.has(key)) return false;
+              if (t.boardId && removeBoardIdSet.has(t.boardId)) return false;
+              return true;
+            })
+          : rawBaseTargets;
         const incomingTargets = hasExplicitTargets
           ? state.targets
           : (hasTargetLocator(state) ? [snapshotTargetFromState(state, now + state.ttlMs)] : []);
-        if (baseTargets.length > 0 || incomingTargets.length > 0) {
-          const merged = mergeTargetLists(baseTargets, incomingTargets);
+        const merged = mergeTargetLists(baseTargets, incomingTargets);
+        if (hasRemovals && !hasTargetLocator(state) && !hasExplicitTargets) {
+          if (merged.length === 0) {
+            removedToEmpty = true;
+          } else {
+            nextTargets = merged;
+            hydratedFromPrimary = true;
+          }
+        } else if (baseTargets.length > 0 || incomingTargets.length > 0) {
           if (hasExplicitTargets || merged.length > 1 || Array.isArray(existing?.targets)) {
             nextTargets = merged;
           }
         }
+      }
+
+      if (removedToEmpty) {
+        if (existing) {
+          agents.delete(state.agentId);
+          broadcast(snapshot());
+        }
+        return null;
       }
 
       const targetsExpiresAt = Array.isArray(nextTargets) && nextTargets.length > 0
@@ -394,6 +433,13 @@ export function createPresenceHub(broadcast = () => {}) {
         ? Math.max(now + effectiveTtlMs, targetsExpiresAt ?? 0)
         : (targetsExpiresAt ?? (now + state.ttlMs));
       const finalTtlMs = Math.ceil(Math.min(PRESENCE_MAX_TTL_MS, Math.max(1000, finalExpiresAt - now)));
+
+      const activeMergedTarget = shouldMergeTargets && Array.isArray(nextTargets)
+        ? [...nextTargets].reverse().find(t => t && isActiveTargetAction(t.action))
+        : null;
+      const primaryMerged = hydratedFromPrimary && Array.isArray(nextTargets) && nextTargets.length > 0
+        ? (activeMergedTarget ?? nextTargets[0])
+        : null;
 
       const agent = preserveChangeContext
         ? {
@@ -410,8 +456,9 @@ export function createPresenceHub(broadcast = () => {}) {
             expiresAt: finalExpiresAt,
           }
         : {
-            ...state,
+            ...(primaryMerged ? { ...stripTopLevelTargetFields(state), ...pickTopLevelTargetFields(primaryMerged) } : state),
             ...(Array.isArray(nextTargets) ? { targets: nextTargets } : {}),
+            ...(activeMergedTarget && !isActiveTargetAction(state.action) ? { action: activeMergedTarget.action } : {}),
             ttlMs: finalTtlMs,
             expiresAt: finalExpiresAt,
           };

@@ -6,7 +6,7 @@ import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-s
 import { summarizeIdentities } from '@miyoo/server/identities';
 import { loadProjectMocks } from '@miyoo/server/mock-engine';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
-import { sanitizeDisplayName } from '@miyoo/server/presence';
+import { DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
 import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
@@ -782,17 +782,15 @@ export async function handleBoardTool(toolName, args, ctx) {
       }).catch(() => {});
     }
   }
-  if (toolName === 'miyoo_upsert_board' && (ctx.registeredAgentId || args.agentId)) {
-    const effectiveAgentId = ctx.registeredAgentId ?? args.agentId;
+  const effectiveAgentId = ctx.registeredAgentId ?? (toolName === 'miyoo_upsert_board' ? args.agentId : null);
+  const removedIds = toolName === 'miyoo_remove' && Array.isArray(result?.removed?.removedIds) ? result.removed.removedIds.slice(0, 200) : [];
+  if (effectiveAgentId && (toolName === 'miyoo_upsert_board' || removedIds.length > 0)) {
+    const isReady = args['x-agent-status'] === 'ready';
+    const payload = toolName === 'miyoo_remove'
+      ? { action: 'editing', removeBoardIds: removedIds }
+      : { label: args.label, boardId: args.boardId, action: args['x-agent-status'] === 'building' ? 'generating' : (isReady ? 'done' : 'editing'), ttlMs: isReady ? DONE_LINGER_TTL_MS : 30_000 };
     void ctx.enqueuePresence(() => ctx.report({
-      agentId: effectiveAgentId,
-      name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
-      label: args.label,
-      boardId: args.boardId,
-      action: args['x-agent-status'] === 'building'
-        ? 'generating'
-        : (args['x-agent-status'] === 'ready' ? 'idle' : 'editing'),
-      ttlMs: 30_000,
+      agentId: effectiveAgentId, name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40), mergeTargets: true, ...payload,
     })).catch(() => {});
   }
   return result;
