@@ -71,6 +71,9 @@ export function createSnapshotCache({ limit = 96, revoke = url => URL.revokeObje
     hasBoard(boardId) {
       return (boardCounts.get(boardId) ?? 0) > 0;
     },
+    peek(key) {
+      return entries.get(key) ?? null;
+    },
     get(key) {
       const url = entries.get(key);
       if (!url) return null;

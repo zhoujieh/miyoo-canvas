@@ -1,0 +1,597 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { cssPlaceholderMarker, snapshotToken } from '@miyoo/schema/snapshot-css';
+import {
+  assessSnapshotQuality,
+  computeSnapshotFingerprint,
+  developFrozenSnapshot,
+  isMonochromeRgbaSample,
+  SNAPSHOT_PRIORITIES,
+} from '../../src/board/snapshot-pipeline.mjs';
+import { createSnapshotExternalQueue } from '../../src/board/snapshot-external-queue.mjs';
+import { createBoardSnapshotController, createSnapshotStore } from '../../src/board/snapshot-store.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+function createDeferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function makeRgbaGrid({ dominant = [15, 23, 42, 255], accent = [255, 255, 255, 255], accentPixels = 0 } = {}) {
+  const total = 16 * 16;
+  const buf = new Uint8ClampedArray(total * 4);
+  for (let i = 0; i < total; i++) {
+    const color = i < accentPixels ? accent : dominant;
+    buf[i * 4] = color[0];
+    buf[i * 4 + 1] = color[1];
+    buf[i * 4 + 2] = color[2];
+    buf[i * 4 + 3] = color[3];
+  }
+  return buf;
+}
+
+function makeRichRgba() {
+  return makeRgbaGrid({ dominant: [255, 255, 255, 255], accent: [24, 24, 27, 255], accentPixels: 48 });
+}
+
+function makeMemoryStore() {
+  const records = new Map();
+  return {
+    records,
+    async set(key, blob, { capturedAt = 0, quality = 'good' } = {}) {
+      if (quality === 'bad') return false;
+      records.set(key, { blob, capturedAt, quality });
+      return true;
+    },
+    async get(key) {
+      return records.get(key) ?? null;
+    },
+    async listSnapshotMeta() {
+      return [...records.entries()].map(([snapshotKey, val]) => ({
+        boardId: snapshotKey.split('\0')[0],
+        snapshotKey,
+        capturedAt: val.capturedAt,
+        quality: val.quality,
+      }));
+    },
+    async listBoardStates() {
+      const m = new Map();
+      for (const [k, v] of records) m.set(k.split('\0')[0], v.capturedAt);
+      return m;
+    },
+    async deleteByBoard(boardId) {
+      for (const key of [...records.keys()]) {
+        if (key.startsWith(boardId + '\0')) records.delete(key);
+      }
+    },
+    async clearProject() { records.clear(); },
+    rotateSessionKey() {},
+  };
+}
+
+describe('snapshot-pipeline 画布级冲印队列生命周期与去重（#210）', () => {
+  test('[持久化] snapshot-pipeline：组件卸载或降级不取消冲印，完成后落盘并通知订阅者（#210）', async () => {
+    const store = makeMemoryStore();
+    const gate = createDeferred();
+    let notifyCount = 0;
+    let nextUrlId = 0;
+    const revoked = [];
+
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      changed: () => { notifyCount += 1; },
+      store,
+      fetchImpl: null,
+      developQueueOptions: {
+        createObjectURL: () => `blob:snap-${++nextUrlId}`,
+        revokeObjectURL: url => revoked.push(url),
+        decodeImage: null,
+        develop: async frozen => {
+          await gate.promise;
+          return {
+            blob: new Blob([frozen.svgXml], { type: 'image/webp' }),
+            quality: 'good',
+            stats: { unresolvedStyles: 0, unresolvedFonts: 0, failedImages: 0, totalImages: 0 },
+          };
+        },
+      },
+    });
+
+    const key = 'home\0["http://app.local/"]';
+    // 模拟活页离场冻结后立即卸载组件（无组件持有 AbortController），冲印仍在后台继续执行。
+    const jobPromise = ctrl.submitFrozenSnapshot({
+      snapshotKey: key,
+      boardId: 'home',
+      frozen: { svgXml: '<svg>home-v1</svg>', outW: 390, outH: 844, nonce: '0123456789abcdef' },
+      priority: SNAPSHOT_PRIORITIES.OTHER,
+    });
+    assert.equal(ctrl.snapshotDevelopQueue.hasPendingOrActive(key), true);
+
+    gate.resolve();
+    const outcome = await jobPromise;
+    assert.equal(outcome.status, 'stored');
+    assert.equal(outcome.url, 'blob:snap-1');
+    assert.equal(ctrl.peekSnapshot(key), 'blob:snap-1');
+    assert.equal(ctrl.hasSnapshot('home'), true);
+    assert.equal(ctrl.hasFreshSnapshot('home'), true);
+    assert.equal(store.records.has(key), true);
+    assert.ok(notifyCount >= 1, '冲印落盘后必须通知画布订阅者以便已挂载/重挂载组件立即取图');
+    assert.deepEqual(revoked, []);
+  });
+
+  test('[持久化] snapshot-pipeline：快照键失效或换代时取消冲印且绝不落盘（#210）', async () => {
+    const store = makeMemoryStore();
+    const gates = new Map();
+    const revoked = [];
+    let urlSeq = 0;
+
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: null,
+      developQueueOptions: {
+        concurrency: 2,
+        createObjectURL: () => `blob:cancel-${++urlSeq}`,
+        revokeObjectURL: url => revoked.push(url),
+        decodeImage: null,
+        develop: async (frozen, { boardId, signal }) => {
+          const gate = createDeferred();
+          gates.set(boardId, { gate, signal });
+          await gate.promise;
+          return {
+            blob: new Blob([frozen.svgXml], { type: 'image/webp' }),
+            quality: 'good',
+            stats: { unresolvedStyles: 0, unresolvedFonts: 0, failedImages: 0, totalImages: 0 },
+          };
+        },
+      },
+    });
+
+    const pHome = ctrl.submitFrozenSnapshot({
+      snapshotKey: 'home\0v1',
+      boardId: 'home',
+      frozen: { svgXml: '<svg>home</svg>', outW: 390, outH: 844, nonce: '1111222233334444' },
+    });
+    const pCart = ctrl.submitFrozenSnapshot({
+      snapshotKey: 'cart\0v1',
+      boardId: 'cart',
+      frozen: { svgXml: '<svg>cart</svg>', outW: 390, outH: 844, nonce: '5555666677778888' },
+    });
+    await Promise.resolve();
+
+    // 1. 单板刷新失效 invalidateSnapshots('home')：仅取消 home，且底层 signal 已 abort。
+    ctrl.invalidateSnapshots('home');
+    assert.equal(gates.get('home').signal.aborted, true);
+    gates.get('home').gate.resolve();
+    assert.equal((await pHome).status, 'cancelled');
+    assert.equal(ctrl.hasSnapshot('home'), false);
+    assert.equal(store.records.has('home\0v1'), false);
+
+    // 2. 登录代际变化 bumpAuthEpoch：取消剩余在途 cart 任务，绝不写入新代际缓存或 IDB。
+    ctrl.bumpAuthEpoch({ clearStore: true });
+    assert.equal(gates.get('cart').signal.aborted, true);
+    gates.get('cart').gate.resolve();
+    assert.equal((await pCart).status, 'cancelled');
+    assert.equal(ctrl.hasSnapshot('cart'), false);
+    assert.equal(store.records.size, 0);
+  });
+
+  test('[业务] snapshot-pipeline：同快照键新指纹替换旧任务，去 nonce 指纹相同跳过冲印（#210）', async () => {
+    const store = makeMemoryStore();
+    const gates = [];
+    let developCalls = 0;
+
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: null,
+      developQueueOptions: {
+        createObjectURL: () => `blob:ver-${developCalls}`,
+        revokeObjectURL: () => {},
+        decodeImage: null,
+        develop: async frozen => {
+          developCalls += 1;
+          const gate = createDeferred();
+          gates.push(gate);
+          await gate.promise;
+          return {
+            blob: new Blob([frozen.svgXml], { type: 'image/webp' }),
+            quality: 'good',
+            stats: { unresolvedStyles: 0, unresolvedFonts: 0, failedImages: 0, totalImages: 0 },
+          };
+        },
+      },
+    });
+
+    const key = 'detail\0v1';
+    const draftV1 = {
+      svgXml: '<svg><img src="data:miyoo-snapshot-img-0-aaaa1111bbbb2222"/><span>v1</span></svg>',
+      outW: 390,
+      outH: 844,
+      nonce: 'aaaa1111bbbb2222',
+      externalImages: [{ token: 'data:miyoo-snapshot-img-0-aaaa1111bbbb2222', url: 'https://cdn.example/p.png' }],
+    };
+    const draftV2 = {
+      svgXml: '<svg><img src="data:miyoo-snapshot-img-0-cccc3333dddd4444"/><span>v2</span></svg>',
+      outW: 390,
+      outH: 844,
+      nonce: 'cccc3333dddd4444',
+      externalImages: [{ token: 'data:miyoo-snapshot-img-0-cccc3333dddd4444', url: 'https://cdn.example/p.png' }],
+    };
+    const draftV2DifferentNonce = {
+      svgXml: '<svg><img src="data:miyoo-snapshot-img-0-eeee5555ffff6666"/><span>v2</span></svg>',
+      outW: 390,
+      outH: 844,
+      nonce: 'eeee5555ffff6666',
+      externalImages: [{ token: 'data:miyoo-snapshot-img-0-eeee5555ffff6666', url: 'https://cdn.example/p.png' }],
+    };
+
+    assert.equal(
+      computeSnapshotFingerprint(draftV2),
+      computeSnapshotFingerprint(draftV2DifferentNonce),
+      '仅随机 nonce 不同的两份冻结稿指纹必须一致',
+    );
+
+    const first = ctrl.submitFrozenSnapshot({ snapshotKey: key, boardId: 'detail', frozen: draftV1 });
+    await Promise.resolve();
+    const second = ctrl.submitFrozenSnapshot({ snapshotKey: key, boardId: 'detail', frozen: draftV2 });
+    gates[0].resolve();
+    assert.equal((await first).status, 'cancelled', '同键新内容任务应立即替换旧在途任务');
+
+    await Promise.resolve();
+    gates[1].resolve();
+    const secondRes = await second;
+    assert.equal(secondRes.status, 'stored');
+    assert.equal(developCalls, 2);
+
+    // 第三次仅随机 nonce 变化、DOM 内容未变：直接跳过冲印。
+    const thirdRes = await ctrl.submitFrozenSnapshot({ snapshotKey: key, boardId: 'detail', frozen: draftV2DifferentNonce });
+    assert.equal(thirdRes.status, 'deduped');
+    assert.equal(developCalls, 2);
+  });
+});
+
+describe('snapshot-pipeline 质量关、跨域样式字体冲印与桥白名单（#210）', () => {
+  test('[业务] snapshot-pipeline：16×16 采样 ≥97% 近主色判 bad → 丢弃不落盘（#210）', async () => {
+    // 256 像素中有 5 个纯绿圆点像素（251/256 = 98.04% >= 97% 为深蓝底色）→ 判 bad
+    const solidDarkBlueWithGreenDot = makeRgbaGrid({
+      dominant: [15, 23, 42, 255],
+      accent: [34, 197, 94, 255],
+      accentPixels: 5,
+    });
+    assert.equal(isMonochromeRgbaSample(solidDarkBlueWithGreenDot), true);
+    assert.equal(assessSnapshotQuality({ rgba: solidDarkBlueWithGreenDot }), 'bad');
+
+    // 正常页面（208/256 = 81.25% 白底 + 48 像素标题与卡片文字）→ 判 good
+    const normalPage = makeRichRgba();
+    assert.equal(isMonochromeRgbaSample(normalPage), false);
+    assert.equal(assessSnapshotQuality({ rgba: normalPage }), 'good');
+
+    // 接入控制器：bad 快照必须丢弃，不写内存也不落盘。
+    const store = makeMemoryStore();
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: null,
+      developQueueOptions: {
+        createObjectURL: () => 'blob:should-not-create',
+        revokeObjectURL: () => {},
+        decodeImage: null,
+        develop: async frozen => developFrozenSnapshot(frozen, {
+          boardId: 'broken',
+          rasterizeSvg: async () => ({
+            rgba: solidDarkBlueWithGreenDot,
+            toBlob: async () => new Blob(['bad'], { type: 'image/webp' }),
+          }),
+        }),
+      },
+    });
+
+    const res = await ctrl.submitFrozenSnapshot({
+      snapshotKey: 'broken\0v1',
+      boardId: 'broken',
+      frozen: { svgXml: '<svg/>', outW: 390, outH: 844, nonce: '0123456789abcdef' },
+    });
+    assert.equal(res.status, 'bad');
+    assert.equal(ctrl.hasSnapshot('broken'), false);
+    assert.equal(store.records.size, 0);
+  });
+
+  test('[业务] snapshot-pipeline：缺样式缺字体或外链图失败率超 25% 判 partial（#210）', () => {
+    const rgba = makeRichRgba();
+    assert.equal(assessSnapshotQuality({ rgba, unresolvedStyles: 1 }), 'partial');
+    assert.equal(assessSnapshotQuality({ rgba, unresolvedFonts: 1 }), 'partial');
+    // 4 张外链图失败 1 张（25%，未超 25%）→ good；失败 2 张（50% > 25%）→ partial
+    assert.equal(assessSnapshotQuality({ rgba, failedImages: 1, totalImages: 4 }), 'good');
+    assert.equal(assessSnapshotQuality({ rgba, failedImages: 2, totalImages: 4 }), 'partial');
+  });
+
+  test('[持久化] snapshot-controller：hasFreshSnapshot 只认 good 且同键 partial 不覆盖 good（#210）', () => {
+    const store = makeMemoryStore();
+    let clock = 10_000;
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: null,
+      now: () => clock,
+    });
+
+    const key = 'home\0v1';
+    // 先写入 partial：hasSnapshot=true（可作过桥图），但 hasFreshSnapshot=false（允许挂活页纠正）。
+    assert.equal(ctrl.setSnapshot(key, 'blob:partial-1', { blob: new Blob(['p1']), quality: 'partial' }), true);
+    assert.equal(ctrl.hasSnapshot('home'), true);
+    assert.equal(ctrl.hasFreshSnapshot('home', clock), false);
+
+    // 活页纠正产出 good：覆盖 partial，hasFreshSnapshot 变为 true。
+    assert.equal(ctrl.setSnapshot(key, 'blob:good-1', { blob: new Blob(['g1']), quality: 'good' }), true);
+    assert.equal(ctrl.peekSnapshot(key), 'blob:good-1');
+    assert.equal(ctrl.hasFreshSnapshot('home', clock), true);
+
+    // 同一 snapshotKey 下后续若因网络抖动产出 partial，绝不覆盖已有 good。
+    assert.equal(ctrl.setSnapshot(key, 'blob:partial-2', { blob: new Blob(['p2']), quality: 'partial' }), false);
+    assert.equal(ctrl.peekSnapshot(key), 'blob:good-1');
+    assert.equal(store.records.get(key).quality, 'good');
+
+    // 刷新版本变化（invalidateSnapshots）后，允许新版本先写入 partial。
+    ctrl.invalidateSnapshots('home');
+    assert.equal(ctrl.setSnapshot(key, 'blob:partial-new-rev', { blob: new Blob(['p3']), quality: 'partial' }), true);
+    assert.equal(ctrl.peekSnapshot(key), 'blob:partial-new-rev');
+    assert.equal(ctrl.hasFreshSnapshot('home', clock), false);
+  });
+
+  test('[持久化] snapshot-pipeline：冲印补全跨域样式、递归 @import 与已用图标字体（#210）', async () => {
+    const nonce = 'abcdef0123456789';
+    const cssTok = snapshotToken('css', 0, nonce);
+    const imgTok = snapshotToken('img', 0, nonce);
+    const requests = [];
+
+    const externalQueue = createSnapshotExternalQueue({
+      imageEndpoint: '/api/snapshot-image',
+      assetEndpoint: '/api/snapshot-asset',
+      blobToDataUrl: async () => 'data:image/webp;base64,UklGRh4AAABXRUJQ',
+      fetchFn: async (endpoint, init) => {
+        const body = JSON.parse(init.body);
+        requests.push({ endpoint, headers: init.headers, body });
+        if (endpoint === '/api/snapshot-asset' && body.kind === 'css' && body.url.endsWith('/app.css')) {
+          return {
+            ok: true,
+            headers: new Map([['content-type', 'text/css']]),
+            text: async () => '@import "./icons.css";\n.hero > .banner { background: url("./bg.jpg"); }',
+          };
+        }
+        if (endpoint === '/api/snapshot-asset' && body.kind === 'css' && body.url.endsWith('/icons.css')) {
+          return {
+            ok: true,
+            headers: new Map([['content-type', 'text/css']]),
+            text: async () => `
+              @font-face { font-family: "ShopIcon"; src: url("../fonts/shop.woff2") format("woff2"); }
+              @font-face { font-family: "UnusedIcon"; src: url("../fonts/unused.woff2") format("woff2"); }
+              .ic::before { content: "<ok>"; }
+            `,
+          };
+        }
+        if (endpoint === '/api/snapshot-asset' && body.kind === 'font' && body.url.endsWith('/shop.woff2')) {
+          return {
+            ok: true,
+            headers: new Map([['content-type', 'font/woff2']]),
+            arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+          };
+        }
+        if (endpoint === '/api/snapshot-image') {
+          return { ok: true, blob: async () => new Blob([new Uint8Array([9, 9])], { type: 'image/webp' }) };
+        }
+        return { ok: false, status: 404 };
+      },
+    });
+
+    let renderedXml = '';
+    const out = await developFrozenSnapshot({
+      svgXml: `<svg><style data-miyoo-ext-css="${cssTok}">${cssPlaceholderMarker(cssTok)}</style><img src="${imgTok}"/></svg>`,
+      outW: 780,
+      outH: 1688,
+      nonce,
+      externalStyles: [{ token: cssTok, href: 'https://cdn.example/css/app.css' }],
+      externalFonts: [],
+      externalImages: [{ token: imgTok, url: 'https://cdn.example/img/hero.png' }],
+      usedFontFamilies: ['shopicon'],
+      quality: { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 },
+    }, {
+      boardId: 'home',
+      externalQueue,
+      pageToken: 'page-tok-1',
+      rasterizeSvg: async ({ svgXml }) => {
+        renderedXml = svgXml;
+        return { rgba: makeRichRgba(), blob: new Blob(['webp-ok'], { type: 'image/webp' }) };
+      },
+    });
+
+    assert.equal(out.quality, 'good');
+    assert.ok(requests.every(r => r.headers['X-Miyoo-Page-Token'] === 'page-tok-1'));
+    assert.equal(requests.some(r => String(r.body.url).includes('unused.woff2')), false, '未使用的字体不得请求代拉端点');
+    assert.ok(renderedXml.includes('data:font/woff2;base64,AQIDBA=='), '已用图标字体应转为 base64 data URL 填入');
+    assert.ok(!renderedXml.includes('bg.jpg'), '代拉样式表中的非字体 url() 必须替换为透明像素');
+    assert.ok(renderedXml.includes('.hero &gt; .banner') && renderedXml.includes('&lt;ok&gt;'), '填入 SVG 的 CSS 必须经 XML 转义');
+    assert.ok(renderedXml.includes('data:image/webp;base64,UklGRh4AAABXRUJQ'));
+  });
+
+  test('[业务] board-bridge：接收 safe-area 脏信号 → 透传给内容变更订阅者（#210）', async t => {
+    const savedWin = globalThis.window;
+    const savedDoc = globalThis.document;
+    const winListeners = new Map();
+    const postedToFrame = [];
+    const fakeContentWin = { postMessage: msg => postedToFrame.push(msg) };
+
+    globalThis.window = {
+      location: { pathname: '/' },
+      devicePixelRatio: 1,
+      addEventListener: (name, fn) => winListeners.set(name, fn),
+      removeEventListener: name => winListeners.delete(name),
+    };
+    globalThis.document = {
+      querySelector: () => null,
+      hasFocus: () => false,
+    };
+    let activeFrame = null;
+    t.after(() => {
+      activeFrame?.close();
+      globalThis.window = savedWin;
+      globalThis.document = savedDoc;
+    });
+
+    const { connect } = await loadBundledModule('src/board/board-bridge.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    const iframeListeners = new Map();
+    const fakeIframe = {
+      contentWindow: fakeContentWin,
+      dataset: {},
+      clientWidth: 390,
+      clientHeight: 844,
+      isConnected: true,
+      closest: () => null,
+      addEventListener: (name, fn) => iframeListeners.set(name, fn),
+      removeEventListener: name => iframeListeners.delete(name),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }),
+    };
+
+    const bridgeOrigin = 'http://web.demo.miyoo.localhost:47631';
+    const frame = connect(
+      fakeIframe,
+      { url: bridgeOrigin + '/home', bridgeOrigin },
+      'home',
+      () => {},
+      () => {},
+    );
+    activeFrame = frame;
+
+    const dirtyEvents = [];
+    frame.subscribeContentChange((reason, rev) => dirtyEvents.push({ reason, rev }));
+
+    // 1. iframe load → HELLO → 宿主回 INIT(frameId, token) → STATE 就绪
+    iframeListeners.get('load')();
+    const onMessage = winListeners.get('message');
+    onMessage({
+      source: fakeContentWin,
+      origin: bridgeOrigin,
+      data: { channel: BRIDGE_CHANNEL, type: BRIDGE_PAGE_TYPES.HELLO, sandboxed: false, containerBound: null },
+    });
+    const initMsg = postedToFrame.find(m => m.type === BRIDGE_HOST_TYPES.INIT);
+    assert.ok(initMsg);
+
+    onMessage({
+      source: fakeContentWin,
+      origin: bridgeOrigin,
+      data: {
+        channel: BRIDGE_CHANNEL,
+        type: BRIDGE_PAGE_TYPES.STATE,
+        frameId: initMsg.frameId,
+        token: initMsg.token,
+        state: { sandboxed: false, route: '/home', scrollX: 0, scrollY: 0, viewport: { w: 390, h: 844 } },
+      },
+    });
+    assert.equal(frame.ready, true);
+
+    // 2. 子页上报 reason: 'safe-area' 的 SNAPSHOT_DIRTY，宿主白名单放行并通知订阅者
+    onMessage({
+      source: fakeContentWin,
+      origin: bridgeOrigin,
+      data: {
+        channel: BRIDGE_CHANNEL,
+        type: BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY,
+        frameId: initMsg.frameId,
+        token: initMsg.token,
+        reason: 'safe-area',
+        revision: 7,
+      },
+    });
+    assert.equal(frame.contentRevision, 7);
+    assert.deepEqual(dirtyEvents, [{ reason: 'safe-area', rev: 7 }]);
+  });
+});
+
+describe('snapshot-store 持久化质量字段与旧记录兼容（#210）', () => {
+  test('[持久化] snapshot-store：持久化 quality 字段，拒绝 bad 且旧记录无字段兼容为 good（#210）', async () => {
+    const tables = new Map();
+    const fakeIdb = {
+      open() {
+        const req = { result: null, onupgradeneeded: null, onsuccess: null };
+        queueMicrotask(() => {
+          if (!tables.has('snapshots')) tables.set('snapshots', new Map());
+          const table = tables.get('snapshots');
+          req.result = {
+            objectStoreNames: { contains: name => tables.has(name) },
+            createObjectStore: name => { tables.set(name, new Map()); return {}; },
+            close() {},
+            transaction() {
+              const tx = { oncomplete: null, onerror: null, onabort: null };
+              let pending = 0;
+              let done = false;
+              const finish = () => {
+                if (pending === 0 && !done) { done = true; queueMicrotask(() => tx.oncomplete?.()); }
+              };
+              const wrap = fn => {
+                pending += 1;
+                const r = { result: undefined, onsuccess: null };
+                queueMicrotask(() => { r.result = fn(); r.onsuccess?.(); pending -= 1; finish(); });
+                return r;
+              };
+              queueMicrotask(finish);
+              return {
+                set oncomplete(fn) { tx.oncomplete = fn; },
+                set onerror(fn) { tx.onerror = fn; },
+                set onabort(fn) { tx.onabort = fn; },
+                objectStore: () => ({
+                  get: k => wrap(() => table.get(k)),
+                  put: v => wrap(() => { table.set(v.id, structuredClone(v)); return v.id; }),
+                  delete: k => wrap(() => { table.delete(k); }),
+                  getAll: () => wrap(() => [...table.values()].map(x => structuredClone(x))),
+                }),
+              };
+            },
+          };
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const clock = 20_000;
+    const context = { origin: 'http://127.0.0.1:47631', projectSlug: 'shop', isPublicReview: false, authEpoch: 0 };
+    const store = createSnapshotStore({ indexedDB: fakeIdb, now: () => clock });
+
+    assert.equal(await store.set('b0\0v1', new Blob(['bad']), { quality: 'bad', context }), false);
+    assert.equal(await store.set('b1\0v1', new Blob(['partial-img']), { quality: 'partial', context }), true);
+    const loadedPartial = await store.get('b1\0v1', { context });
+    assert.equal(loadedPartial.quality, 'partial');
+
+    // 模拟旧版本写入的无 quality 字段记录：读取与索引恢复均自动视为 good。
+    const rawTable = tables.get('snapshots');
+    const legacyRecord = structuredClone([...rawTable.values()][0]);
+    legacyRecord.id = legacyRecord.id.replace('b1\0v1', 'legacy\0v1');
+    legacyRecord.boardId = 'legacy';
+    legacyRecord.snapshotKey = 'legacy\0v1';
+    delete legacyRecord.quality;
+    rawTable.set(legacyRecord.id, legacyRecord);
+
+    const loadedLegacy = await store.get('legacy\0v1', { context });
+    assert.equal(loadedLegacy.quality, 'good');
+
+    const ctrl = createBoardSnapshotController({
+      isPublicReviewRef: { current: false },
+      store,
+      fetchImpl: null,
+      now: () => clock,
+    });
+    ctrl.configureSnapshotStore(context);
+    for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(ctrl.hasSnapshot('b1'), true);
+    assert.equal(ctrl.hasFreshSnapshot('b1', clock), false, '索引恢复后 partial 快照不算 fresh');
+    assert.equal(ctrl.hasSnapshot('legacy'), true);
+    assert.equal(ctrl.hasFreshSnapshot('legacy', clock), true, '旧记录无 quality 字段兼容视为 good');
+  });
+});

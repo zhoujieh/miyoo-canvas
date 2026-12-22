@@ -9,6 +9,11 @@ export const SNAPSHOT_STORE_MAX_BYTES = 80 * 1024 * 1024;
 export const SNAPSHOT_STORE_TTL_MS = 24 * 60 * 60 * 1000;
 export const LOCAL_SNAPSHOT_STALE_MS = 30 * 60 * 1000;
 export const PUBLIC_SNAPSHOT_STALE_MS = 6 * 60 * 60 * 1000;
+export const SNAPSHOT_QUALITIES = Object.freeze(['good', 'partial', 'bad']);
+
+export function normalizeStoredSnapshotQuality(quality) {
+  return quality === 'partial' ? 'partial' : 'good';
+}
 
 const SESSION_KEY_PREFIX = 'miyoo-snapshot-aes:';
 const AUTH_EPOCH_PREFIX = 'miyoo-snapshot-auth-epoch:';
@@ -397,7 +402,8 @@ export function createSnapshotStore({
   }
 
   return {
-    async set(snapshotKey, blob, { capturedAt = now(), context = {} } = {}) {
+    async set(snapshotKey, blob, { capturedAt = now(), quality = 'good', context = {} } = {}) {
+      if (quality === 'bad') return false;
       const boardId = boardIdFromSnapshotKey(snapshotKey);
       if (!boardId) return false;
       const db = await openDb();
@@ -406,6 +412,7 @@ export function createSnapshotStore({
       if (!plainBuffer || plainBuffer.byteLength <= 0 || plainBuffer.byteLength > maxBytes) return false;
 
       const info = buildPersistentSnapshotBucket(context);
+      const normalizedQuality = normalizeStoredSnapshotQuality(quality);
       const mime = (typeof blob?.type === 'string' && blob.type) ? blob.type : 'image/webp';
       const id = `${info.bucket}\0${snapshotKey}`;
       let payload;
@@ -450,6 +457,7 @@ export function createSnapshotStore({
         lastReadAt: capturedAt,
         ttlMs,
         mime,
+        quality: normalizedQuality,
         ...payload,
       };
 
@@ -549,13 +557,14 @@ export function createSnapshotStore({
       return {
         blob: new Blob([plainBuffer], { type: record.mime || 'image/webp' }),
         capturedAt: record.capturedAt ?? currentNow,
+        quality: normalizeStoredSnapshotQuality(record.quality),
       };
     },
 
-    async listBoardStates({ context = {} } = {}) {
-      const result = new Map();
+    async listSnapshotMeta({ context = {} } = {}) {
+      const entries = [];
       const db = await openDb();
-      if (!db) return result;
+      if (!db) return entries;
       const info = buildPersistentSnapshotBucket(context);
       const sessionKey = info.isPublicReview
         ? await resolveSessionKey(info.projectKey, { createIfMissing: false })
@@ -579,11 +588,24 @@ export function createSnapshotStore({
         } else if (item.encrypted) {
           continue;
         }
-        const prev = result.get(item.boardId);
-        const ts = item.capturedAt ?? 0;
-        if (prev === undefined || ts > prev) result.set(item.boardId, ts);
+        entries.push({
+          boardId: item.boardId,
+          snapshotKey: item.snapshotKey,
+          capturedAt: item.capturedAt ?? 0,
+          quality: normalizeStoredSnapshotQuality(item.quality),
+        });
       }
       if (staleOrBrokenIds.length) await deleteIds(db, staleOrBrokenIds);
+      return entries;
+    },
+
+    async listBoardStates({ context = {} } = {}) {
+      const result = new Map();
+      const entries = await this.listSnapshotMeta({ context });
+      for (const item of entries) {
+        const prev = result.get(item.boardId);
+        if (prev === undefined || item.capturedAt > prev) result.set(item.boardId, item.capturedAt);
+      }
       return result;
     },
 
