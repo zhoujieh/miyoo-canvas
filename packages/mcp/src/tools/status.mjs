@@ -2,8 +2,8 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { read, validate } from '@miyoo/schema';
-import { canvasOriginFor, fetchServerStatus, pidAlive, samePath } from '../../../server/src/control.mjs';
-import { DEFAULT_SERVER_PORT, isValidSlug, lockFilePath, projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
+import { canvasOriginFor, fetchServerStatus, pidAlive, samePath } from '@miyoo/server/control';
+import { DEFAULT_SERVER_PORT, isValidSlug, lockFilePath, projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
 import { initProject } from '../init-project.mjs';
 import {
   agentId,

@@ -1,4 +1,5 @@
 import { isBasicAuthBase64 } from '@miyoo/schema';
+import { CORE_SENSITIVE_KEY_EXACT } from '@miyoo/schema/redaction';
 
 /**
  * 脱敏录制清洗器：录制真实接口返回为模拟底稿时，自动剥离/脱敏敏感头与敏感字段，防止凭据入仓。
@@ -24,19 +25,7 @@ const SENSITIVE_HEADER_NAMES = new Set([
 
 const SENSITIVE_HEADER_PATTERN = /(?:cookie|auth|token|secret|password|passwd|pwd|credential|session|sessid|sesskey|jsessionid|phpsessid|connect\.?sid|(?:^|[-_.])sid(?:$|[-_.])|api[-_]?key|private[-_]?key|signature|jwt)/i;
 
-const SENSITIVE_KEY_EXACT = new Set([
-  'password', 'passwd', 'pwd', 'passphrase',
-  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken',
-  'csrftoken', 'xsrftoken', 'sessiontoken', 'bearertoken', 'oauthtoken', 'jwt',
-  'secret', 'clientsecret', 'appsecret', 'apisecret',
-  'privatekey', 'signingkey', 'encryptionkey',
-  'apikey', 'accesskey', 'secretkey',
-  'authorization', 'cookie', 'cookies', 'setcookie',
-  'credential', 'credentials',
-  'session', 'sessionid', 'sessionkey', 'sessid', 'sesskey',
-  'jsessionid', 'phpsessid', 'connectsid', 'sid',
-  'signature',
-]);
+const SENSITIVE_KEY_EXACT = new Set(CORE_SENSITIVE_KEY_EXACT);
 
 const SENSITIVE_KEY_PATTERN = /(?:password|passwd|passphrase|pwd|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|sessionkey|sessid|sesskey|jsessionid|phpsessid|connectsid|^session$|^jwt$|^sid$)/i;
 

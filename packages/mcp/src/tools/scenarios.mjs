@@ -1,22 +1,22 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { localRequest } from '../../../server/src/control.mjs';
-import { requestLoopbackEndpoint } from '../../../server/src/loopback-http.mjs';
-import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
+import { localRequest } from '@miyoo/server/control';
+import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
+import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
 import {
   isValidIdentityId,
   normalizeCredentialCookies,
   normalizeCredentialHeaders,
   summarizeIdentities,
-} from '../../../server/src/identities.mjs';
+} from '@miyoo/server/identities';
 import {
   deleteMockProfile,
   isValidMockId,
   loadProjectMocks,
   saveMockProfile,
-} from '../../../server/src/mock-engine.mjs';
-import { sanitizeRecordedResponse } from '../../../server/src/mock-sanitizer.mjs';
+} from '@miyoo/server/mock-engine';
+import { sanitizeRecordedResponse } from '@miyoo/server/mock-sanitizer';
 import {
   boardId,
   boolean,

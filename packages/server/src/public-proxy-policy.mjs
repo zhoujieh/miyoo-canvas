@@ -1,3 +1,4 @@
+import { CORE_KNOWN_TOKEN_RE, CORE_URL_USERINFO_RE } from '@miyoo/schema/redaction';
 import { allowsUpstreamWrite, normalizeWritePolicyPath } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, isInternalMiyooCookieName, verifyProxySubdomainAccess } from './public-auth.mjs';
 import { extractClientIp } from './rate-limit.mjs';
@@ -19,8 +20,8 @@ const SENSITIVE_KEY_RE = /^(?:cookie|set-cookie|authorization|proxy-authorizatio
 const SENSITIVE_HEADER_TEXT_RE = /\b(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key)\s*[:=]\s*[^\r\n;,]+/gi;
 const BEARER_OR_BASIC_RE = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const KNOWN_TOKEN_RE = /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/g;
-const URL_USERINFO_RE = /(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi;
+const KNOWN_TOKEN_RE = new RegExp(CORE_KNOWN_TOKEN_RE.source, 'g');
+const URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source.replace('https?:\\/\\/', '(https?:\\/\\/)'), 'gi');
 
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

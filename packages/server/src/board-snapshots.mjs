@@ -5,7 +5,7 @@ import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
+import { deviceGeometry } from '@miyoo/schema/layout';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
 const cacheLifetime = 5 * 60_000;

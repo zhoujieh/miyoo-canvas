@@ -8,8 +8,8 @@ import {
   isBuiltinExampleProject,
   readRecentProjects,
   samePath,
-} from '../../server/src/control.mjs';
-import { recordLayoutWriteJournal } from '../../server/src/layout-guard.mjs';
+} from '@miyoo/server/control';
+import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
@@ -20,7 +20,7 @@ import {
   projectIdFor,
   resolveProjectLocation,
   within,
-} from '../../server/src/project-location.mjs';
+} from '@miyoo/server/project-location';
 
 const frameworkPorts = [
   [/\bvite\b/i, 5173, 'vite'],

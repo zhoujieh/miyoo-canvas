@@ -9,9 +9,9 @@ export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:
 export const VERSION_SOURCE_FILES = [
   { relPath: 'package.json', type: 'json' },
   { relPath: 'packages/schema/package.json', type: 'json' },
-  { relPath: 'packages/canvas/package.json', type: 'json' },
+  { relPath: 'packages/canvas/package.json', type: 'json', schemaDep: true },
   { relPath: 'packages/server/package.json', type: 'json', schemaDep: true },
-  { relPath: 'packages/mcp/package.json', type: 'json', schemaDep: true },
+  { relPath: 'packages/mcp/package.json', type: 'json', schemaDep: true, serverDep: true },
   { relPath: 'packages/plugin/package.json', type: 'json', serverDep: true },
   { relPath: 'orca-plugin.json', type: 'json' },
   { relPath: 'packages/server/src/version.mjs', type: 'runtime-version' },

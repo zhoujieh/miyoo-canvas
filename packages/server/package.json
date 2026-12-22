@@ -10,8 +10,17 @@
   "main": "./src/server.mjs",
   "exports": {
     ".": "./src/server.mjs",
+    "./agent-sessions": "./src/agent-sessions.mjs",
+    "./changes": "./src/changes.mjs",
     "./control": "./src/control.mjs",
+    "./identities": "./src/identities.mjs",
+    "./layout-guard": "./src/layout-guard.mjs",
+    "./loopback-http": "./src/loopback-http.mjs",
+    "./mock-engine": "./src/mock-engine.mjs",
+    "./mock-sanitizer": "./src/mock-sanitizer.mjs",
+    "./presence": "./src/presence.mjs",
     "./project-location": "./src/project-location.mjs",
+    "./runtime-utils": "./src/runtime-utils.mjs",
     "./version": "./src/version.mjs"
   },
   "files": ["src", "dist"],

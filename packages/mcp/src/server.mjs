@@ -6,10 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { localRequest } from '../../server/src/control.mjs';
-import { sanitizeDisplayName } from '../../server/src/presence.mjs';
-import { RUNTIME_VERSION } from '../../server/src/version.mjs';
-import { createSerialQueue, isMainEntry } from '../../server/src/runtime-utils.mjs';
+import { localRequest } from '@miyoo/server/control';
+import { sanitizeDisplayName } from '@miyoo/server/presence';
+import { RUNTIME_VERSION } from '@miyoo/server/version';
+import { createSerialQueue, isMainEntry } from '@miyoo/server/runtime-utils';
 import {
   checkArguments,
   MAX_STDIN_LINE_BYTES,

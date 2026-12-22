@@ -13,6 +13,8 @@
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
     "./layout": "./src/layout/index.mjs",
+    "./redaction": "./src/redaction.mjs",
+    "./security-constants": "./src/security-constants.mjs",
     "./service-login": "./src/service-login.mjs",
     "./uuid": "./src/uuid.mjs"
   },

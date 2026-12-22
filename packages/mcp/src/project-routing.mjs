@@ -2,9 +2,9 @@ import { lstat, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CANVAS_HOSTNAME } from '../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation } from '../../server/src/project-location.mjs';
-import { sanitizeDisplayName } from '../../server/src/presence.mjs';
+import { CANVAS_HOSTNAME } from '@miyoo/server/control';
+import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
+import { sanitizeDisplayName } from '@miyoo/server/presence';
 import {
   object,
   resolveBoundSlug,

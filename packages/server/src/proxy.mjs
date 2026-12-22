@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 import { isStackActive } from '../../canvas/src/board/app-stack.mjs';
-import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
+import { deviceGeometry } from '@miyoo/schema/layout';
 import { decompressResponseBody, lookupLoopback } from './loopback-http.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
