@@ -34,7 +34,7 @@ import {
   isStaticCacheablePath, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
   sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
 } from './static-upstream.mjs';
-import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
+import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
 export { createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
@@ -688,9 +688,9 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       try {
         const status = result.statusCode;
         const upstreamEtag = typeof result.headers.etag === 'string' ? result.headers.etag.trim() : '';
-        if (result.headers['set-cookie']?.length) boardContext.recordSetCookies?.(result.headers['set-cookie']);
+        const observedCookieChange = result.headers['set-cookie']?.length ? (boardContext.recordSetCookies?.(result.headers['set-cookie']) ?? null) : null;
         const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
-        if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
+        notifyProxyAuthChanged({ request, responseHeaders: headers, service, runtime, boardContext, observedChanged: observedCookieChange });
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
         const contentType = headers['content-type'] ?? '';
         const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);

@@ -589,3 +589,151 @@ test('[代理] static-upstream：分级静态缓存、安全区 CSS -sa ETag/304
   assert.equal(isStaticCacheablePath('/a.css', { rewriteCss: false }), true);
   assert.equal(mergeVaryHeader('*'), '*');
 });
+
+test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口内强制穿透缓存，过期恢复且公网模式拒绝（#198）', async t => {
+  let cssVer = 1;
+  let jsVer = 1;
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push({ url: req.url, inm: req.headers['if-none-match'] });
+    if (req.url === '/assets/app.a1b2c3d4.js') {
+      if (req.headers['if-none-match'] === `"js-${jsVer}"`) {
+        return res.writeHead(304, { ETag: `"js-${jsVer}"` }).end();
+      }
+      return res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        ETag: `"js-${jsVer}"`,
+      }).end(`window.__ver=${jsVer};`);
+    }
+    if (req.url === '/assets/style.css') {
+      return res.writeHead(200, {
+        'Content-Type': 'text/css; charset=utf-8',
+        ETag: `"css-same"`,
+      }).end(`.v${cssVer}{padding-top:env(safe-area-inset-top)}`);
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('<!doctype html><html><body>ok</body></html>');
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+
+  const base = await mkdtemp(path.join(os.tmpdir(), 'miyoo-reload-epoch-'));
+  const project = path.join(base, 'project');
+  const desc = path.join(project, 'canvas');
+  const profileDir = path.join(base, 'profile');
+  await Promise.all([cp(example, desc, { recursive: true }), mkdir(profileDir, { recursive: true })]);
+  const canvasDoc = JSON.parse(await (await import('node:fs/promises')).readFile(path.join(desc, 'canvas.json'), 'utf8'));
+  const targetBoardId = canvasDoc.scenes.find(scene => scene.source?.service === 'shop-web').id;
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: 'demo',
+    services: [{ id: 'shop-web', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true }],
+  }));
+
+  let fakeNow = 1_000_000;
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = path.join(base, 'home');
+  const app = await start({ project, profile: profileDir, port: 0, reloadEpochOptions: { now: () => fakeNow } });
+  const pubApp = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(base, 'pub-home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: {
+      sessionSecret: 'reload-epoch-public-secret-0123456789',
+      projects: { demo: { projectDir: project, viewToken: 'v-tok', reviewToken: 'r-tok' } },
+    },
+  });
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    app.server.closeAllConnections();
+    pubApp.server.closeAllConnections();
+    upstream.closeAllConnections();
+    await Promise.all([app.close(), pubApp.close(), new Promise(resolve => upstream.close(resolve))]);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const canvasHost = new URL(app.origin).host;
+  const proxyHost = `shop-web.${app.slug}.${canvasHost}`;
+  const call = (port, reqPath, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, path: reqPath, method, headers }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    r.on('error', reject);
+    r.end();
+  });
+
+  const html = await call(app.port, `/${app.slug}/`, { headers: { Host: canvasHost } });
+  const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html.body)?.[1];
+  assert.ok(pageToken);
+
+  // 触发前：哈希资源返回 private, max-age=300；安全区 CSS 命中 -sa 304
+  const jsBefore = await call(app.port, '/assets/app.a1b2c3d4.js', { headers: { Host: proxyHost } });
+  assert.equal(jsBefore.headers['cache-control'], 'private, max-age=300');
+  const cssBefore = await call(app.port, '/assets/style.css', { headers: { Host: proxyHost } });
+  assert.match(cssBefore.headers.etag ?? '', /^W\/"[0-9a-f]{16}-sa"$/);
+  const cssBefore304 = await call(app.port, '/assets/style.css', {
+    headers: { Host: proxyHost, 'If-None-Match': cssBefore.headers.etag },
+  });
+  assert.equal(cssBefore304.status, 304);
+
+  // 缺少 PageToken 或跨源调用 reload-epoch 拒绝 403
+  const noTok = await call(app.port, `/${app.slug}/api/boards/${encodeURIComponent(targetBoardId)}/reload-epoch`, {
+    method: 'POST',
+    headers: { Host: canvasHost, Origin: app.origin, 'Sec-Fetch-Site': 'same-origin' },
+  });
+  assert.equal(noTok.status, 403);
+
+  // 合法调用返回 204
+  const okEpoch = await call(app.port, `/${app.slug}/api/boards/${encodeURIComponent(targetBoardId)}/reload-epoch`, {
+    method: 'POST',
+    headers: { Host: canvasHost, Origin: app.origin, 'Sec-Fetch-Site': 'same-origin', 'X-Miyoo-Page-Token': pageToken },
+  });
+  assert.equal(okEpoch.status, 204);
+
+  // 5s 窗口内：强制穿透缓存（跳过 max-age=300 / CSS LRU / 304，不向上游发 If-None-Match）
+  fakeNow += 1000;
+  cssVer = 2;
+  const jsBypass = await call(app.port, '/assets/app.a1b2c3d4.js', {
+    headers: { Host: proxyHost, 'If-None-Match': '"js-1"' },
+  });
+  assert.equal(jsBypass.status, 200);
+  assert.equal(jsBypass.headers['cache-control'], 'no-store');
+  assert.equal(seen.at(-1).inm, undefined);
+
+  const cssBypass = await call(app.port, '/assets/style.css', {
+    headers: { Host: proxyHost, 'If-None-Match': cssBefore.headers.etag },
+  });
+  assert.equal(cssBypass.status, 200);
+  assert.equal(cssBypass.headers['cache-control'], 'no-store');
+  assert.match(cssBypass.body, /\.v2\{/);
+
+  // 超过 5s 自动过期，恢复正常分级缓存
+  fakeNow += 5000;
+  const jsAfter = await call(app.port, '/assets/app.a1b2c3d4.js', { headers: { Host: proxyHost } });
+  assert.equal(jsAfter.status, 200);
+  assert.equal(jsAfter.headers['cache-control'], 'private, max-age=300');
+
+  // 公网评审模式拒绝 reload-epoch（即使带合法会话 Cookie 与 PageToken 也返回 403）
+  const pubExchange = await call(pubApp.port, '/demo/?token=v-tok', {
+    headers: { Host: 'canvas.example.com' },
+  });
+  const pubCookie = (pubExchange.headers['set-cookie'] ?? []).map(c => c.split(';', 1)[0]).join('; ');
+  const pubHtml = await call(pubApp.port, '/demo/', { headers: { Host: 'canvas.example.com', Cookie: pubCookie } });
+  const pubToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(pubHtml.body)?.[1];
+  assert.ok(pubToken);
+  const pubEpoch = await call(pubApp.port, `/demo/api/boards/${encodeURIComponent(targetBoardId)}/reload-epoch`, {
+    method: 'POST',
+    headers: {
+      Host: 'canvas.example.com',
+      Origin: 'https://canvas.example.com',
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pubToken,
+      Cookie: pubCookie,
+    },
+  });
+  assert.equal(pubEpoch.status, 403);
+});

@@ -37,7 +37,7 @@ import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { createSafeAreaCssCache, frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
-import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
+import { buildAuthStateConnectSrc, createReloadEpochStore } from './proxy-auth-state.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
 import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
@@ -469,7 +469,7 @@ export async function start(options = {}) {
     });
     const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy(options.snapshotImageOptions);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
-    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker(), cssCache = createSafeAreaCssCache();
+    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker(), cssCache = createSafeAreaCssCache(), reloadEpochs = createReloadEpochStore(options.reloadEpochOptions);
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -503,14 +503,14 @@ export async function start(options = {}) {
       media,
       snapshots,
       snapshotImages,
-      identityStore, traffic, mainCookieMirror, mockHitTracker, cssCache,
+      identityStore, traffic, mainCookieMirror, mockHitTracker, cssCache, reloadEpochs,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); cssCache.clear(); wsRegistry.disconnectProject(meta.slug);
+        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); cssCache.clear(); reloadEpochs.clear(); wsRegistry.disconnectProject(meta.slug);
         await snapshots.close();
       },
     };
@@ -677,6 +677,10 @@ export async function start(options = {}) {
     if (subpath === '/api/board-snapshot') {
       const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots, { slug: meta.slug });
       return send(response, status, body, headers);
+    }
+    const reloadEpochMatch = /^\/api\/boards\/([^/]+)\/reload-epoch$/.exec(subpath);
+    if (reloadEpochMatch) {
+      return await rt.reloadEpochs.handleRoute(request, response, { boardId: reloadEpochMatch[1], origin, isPublicReview: network.isPublicReview, verifyPageToken: rt.verifyPageToken, load: rt.load, send, json });
     }
     if (subpath === '/api/snapshot-image') {
       const { status, body, headers } = await rt.snapshotImages.handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken, response });
@@ -890,12 +894,14 @@ export async function start(options = {}) {
           ...resolvedBoardContext,
           ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, mainCookieMirror: rt.mainCookieMirror, mockHitTracker: rt.mockHitTracker, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
+          isIsolatedBoardSubdomain: Boolean(resolved.board?.id),
+          bypassStaticCache: rt.reloadEpochs.isActive({ serviceId: resolved.service.id, boardId: resolved.board?.id ?? null, resolvedBoardId: resolvedBoardContext.boardId || null, requestUrl: request.url, referer: request.headers.referer ?? '', isIsolatedSubdomain: Boolean(resolved.board?.id) }),
           isPublicReview: network.isPublicReview,
           cssCache: rt.cssCache,
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),
-          onAuthChanged: (serviceId, includeShared) => rt.snapshots.notifyAuthChanged?.(serviceId, includeShared),
+          onAuthChanged: (serviceId, includeShared, meta) => (meta?.isolatedBoardId ? rt.snapshots.invalidateBoard?.(meta.isolatedBoardId) : rt.snapshots.notifyAuthChanged?.(serviceId, includeShared)),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
       } catch {
