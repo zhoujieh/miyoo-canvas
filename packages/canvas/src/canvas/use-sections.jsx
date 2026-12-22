@@ -9,6 +9,7 @@ import {
   boardLocalPosition,
   snapBoardDrag,
 } from './canvas-guides.mjs';
+import { groupBounds } from './board-selection.mjs';
 import {
   classifySectionDrawCapture,
   collectDirectChildren,
@@ -21,9 +22,11 @@ import {
   nextSectionTitle,
   nodeRectOf,
   planAutoArrange,
+  planMultiSectionMove,
   planSectionDrawPreview,
   planSectionLayoutNodes,
   resizeSectionRect,
+  resolveEnterSectionBoards,
   resolveGroupCreationPlan,
   resolveGroupShortcutAction,
   resolveSectionDrawPointerPoint,
@@ -158,24 +161,34 @@ export function useSections({
         drag.minBounds,
         { snap },
       );
-      return { frame: nextFrame, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
+      return { frame: nextFrame, framesById: null, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
     }
+    const anchorFrame = drag.groupFrame ?? drag.originFrame;
     const desired = boardDragPosition(
-      { x: drag.originFrame.x, y: drag.originFrame.y },
+      { x: anchorFrame.x, y: anchorFrame.y },
       rawDelta,
       zoom,
       snap,
     );
-    const box = { id: drag.section.id, w: drag.originFrame.w, h: drag.originFrame.h };
+    const box = { id: drag.section.id, w: anchorFrame.w, h: anchorFrame.h };
     const { position, spacing } = snapBoardDrag(desired, box, drag.peers, zoom, snap);
     const nextX = Math.round(position.x);
     const nextY = Math.round(position.y);
+    const dx = nextX - anchorFrame.x;
+    const dy = nextY - anchorFrame.y;
     const alignment = snap
       ? boardAlignment({ ...box, x: nextX, y: nextY }, drag.peers, zoom, { markers: true })
       : null;
+    const framesById = drag.sections?.length > 1
+      ? Object.fromEntries(drag.sections.map(sec => {
+          const base = drag.originFrames.get(sec.id) ?? sec.frame;
+          return [sec.id, { ...base, x: base.x + dx, y: base.y + dy }];
+        }))
+      : null;
     return {
-      frame: { ...drag.originFrame, x: nextX, y: nextY },
-      delta: { x: nextX - drag.originFrame.x, y: nextY - drag.originFrame.y },
+      frame: { ...drag.originFrame, x: drag.originFrame.x + dx, y: drag.originFrame.y + dy },
+      framesById,
+      delta: { x: dx, y: dy },
       alignment,
       spacing: snap ? spacing : [],
     };
@@ -218,10 +231,12 @@ export function useSections({
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      const { frame, delta, alignment, spacing } = computeDragResult(drag);
+      const { frame, framesById, delta, alignment, spacing } = computeDragResult(drag);
       setSectionPreview({
         id: drag.section.id,
+        ids: drag.sectionIds,
         frame,
+        framesById,
         delta,
         moving: drag.kind === 'move',
         resizing: drag.kind === 'resize',
@@ -269,14 +284,27 @@ export function useSections({
 
     const boards = collectSectionBoards(current.model, id);
     const point = { x: event.clientX, y: event.clientY };
+    const selectedSections = !resizeHandle && current.selectedList?.includes(id)
+      ? current.selectedList.map(sid => current.model?.sections?.get(sid)).filter(sec => sec?.frame)
+      : [];
+    const dragSections = selectedSections.length > 1 ? selectedSections : [section];
+    const sectionIds = new Set(dragSections.map(sec => sec.id));
+    const originFrames = new Map(dragSections.map(sec => [sec.id, { ...sec.frame }]));
+    const groupFrame = dragSections.length > 1
+      ? groupBounds(dragSections.map(sec => ({ id: sec.id, ...sec.frame })))
+      : { ...section.frame };
     const drag = {
       kind: resizeHandle ? 'resize' : 'move',
       handle: resizeHandle?.dataset?.sectionResizeHandle ?? null,
       pointerId: event.pointerId,
       section,
+      sections: dragSections,
+      sectionIds,
       originFrame: { ...section.frame },
+      originFrames,
+      groupFrame,
       minBounds: resizeHandle ? sectionContentBounds(boards, { includeHeading: false }) : null,
-      peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, id),
+      peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, sectionIds),
       origin: point,
       point,
       snap: !event.altKey,
@@ -442,9 +470,21 @@ export function useSections({
     const { frame: nextFrame, delta } = computeDragResult(drag);
     if (sameRect(drag.originFrame, nextFrame)) return;
 
+    const existingNodes = current.data?.layout?.nodes ?? {};
+    if (drag.kind === 'move' && drag.sections?.length > 1) {
+      const items = planMultiSectionMove({
+        sections: drag.sections,
+        originFrames: drag.originFrames,
+        delta,
+        model: current.model,
+        existingNodes,
+      });
+      if (items.length) await current.boardMoves.moveNodes(items, drag.etag);
+      return;
+    }
+
     const section = current.model?.sections?.get(drag.section.id) ?? drag.section;
     const directChildren = collectDirectChildren(current.model, section.id);
-    const existingNodes = current.data?.layout?.nodes ?? {};
     const items = planSectionLayoutNodes({
       section,
       nextFrame,
@@ -500,12 +540,22 @@ export function useSections({
     return result;
   }, [showNotice]);
 
-  // ⌘G / Ctrl+G 成组（选中 1+ 画板），⌘⇧G / Ctrl+Shift+G 解散分组（单选 Section）；Shift+S 切换自由框选绘制分组模式。
+  // ⌘G / Ctrl+G 成组（选中 1+ 画板），⌘⇧G / Ctrl+Shift+G 解散分组（单选 Section）；Shift+S 切换自由框选绘制分组模式；Enter 选中分组内全部画板。
   useEffect(() => {
     if (!active) return;
     const onKeyDown = event => {
       if (event.defaultPrevented || event.repeat || composingEvent(event) || editingEvent(event) || openLayerPresent()) return;
       const current = stateRef.current;
+      if (event.key === 'Enter' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (current.mode !== 'preview') return;
+        if (event.target?.closest?.('[data-canvas-controls], button:not(.section-title-btn), a, [role="button"]:not(.section-title-btn)')) return;
+        const boardIds = resolveEnterSectionBoards({ selectedList: current.selectedList, model: current.model });
+        if (!boardIds) return;
+        event.preventDefault();
+        event.stopPropagation();
+        current.onSelect?.(boardIds, true);
+        return;
+      }
       if (!current.canMoveBoards) return;
       const key = event.key.toLowerCase();
       if (!event.altKey && event.metaKey !== event.ctrlKey && key === 'g') {
@@ -687,7 +737,9 @@ export function useSections({
   }, []);
 
   return {
-    movingSectionId: sectionPreview?.moving ? sectionPreview.id : null,
+    movingSectionId: sectionPreview?.moving
+      ? (sectionPreview.ids?.size > 1 ? sectionPreview.ids : sectionPreview.id)
+      : null,
     drawPreview,
     notice,
     isActive: Boolean(sectionPreview?.moving || sectionPreview?.resizing || drawPreview),

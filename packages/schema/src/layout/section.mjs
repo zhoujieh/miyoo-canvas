@@ -659,17 +659,36 @@ export function findContainingSection(boardRect, sections, excludeId = null) {
 }
 
 /**
- * 合并 Section 拖动/缩放预览到渲染场景（实时平移整组 Section 及其全部后代画板，连线同步跟随）。
+ * 合并 Section 拖动/缩放预览到渲染场景（支持单/多 Section 实时平移及其全部后代画板，连线同步跟随）。
  */
 export function mergeSectionPreview(scene, sectionPreview, model) {
   if (!sectionPreview) return scene;
-  const { id, frame, delta, dropTargetId } = sectionPreview;
+  const { id, frame, framesById, ids, delta, dropTargetId } = sectionPreview;
   const dx = delta?.x ?? 0;
   const dy = delta?.y ?? 0;
-  const inSection = nodeId => (model?.sectionOf ? model.sectionOf(nodeId) : model?.groupOf?.(nodeId)) === id;
+  const movedSet = ids instanceof Set
+    ? ids
+    : Array.isArray(ids)
+      ? new Set(ids)
+      : framesById instanceof Map
+        ? new Set(framesById.keys())
+        : framesById && typeof framesById === 'object'
+          ? new Set(Object.keys(framesById))
+          : id
+            ? new Set([id])
+            : new Set();
+  const frameOf = captionId => {
+    if (framesById instanceof Map) return framesById.get(captionId) ?? null;
+    if (framesById && typeof framesById === 'object' && Object.hasOwn(framesById, captionId)) {
+      return framesById[captionId];
+    }
+    return captionId === id ? frame : null;
+  };
+  const inSection = nodeId => movedSet.has(model?.sectionOf ? model.sectionOf(nodeId) : model?.groupOf?.(nodeId));
   const captions = (scene.captions ?? []).map(caption => {
-    if (caption.id === id && frame) {
-      return { ...caption, frame: { ...caption.frame, ...frame } };
+    const nextFrame = frameOf(caption.id);
+    if (nextFrame) {
+      return { ...caption, frame: { ...caption.frame, ...nextFrame } };
     }
     if (caption.id === dropTargetId) {
       return { ...caption, dropTarget: true };

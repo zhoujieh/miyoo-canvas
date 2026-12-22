@@ -1,4 +1,10 @@
-import { resolveGroupParentForBoards } from '@miyoo/schema/layout';
+import {
+  collectDirectChildren,
+  collectSectionBoards,
+  planSectionLayoutNodes,
+  resolveGroupParentForBoards,
+  sectionParentOrigin,
+} from '@miyoo/schema/layout';
 
 export {
   boardsCapturedBySectionRect,
@@ -158,11 +164,19 @@ export function resolveGroupShortcutAction({ selectedList = [], model = null, sh
 /**
  * 收集拖动 Section 时的对齐磁吸参考矩形：
  * 当前视图内其他 Section 外框 + 不属于任何 Section 的自由画板。
+ * 支持排除单个 Section ID 或一组 Section ID（多选整体拖动时互不磁吸）。
  */
-export function collectSectionSnapPeers(model, scene, sectionId) {
+export function collectSectionSnapPeers(model, scene, excludeSectionIds) {
+  const excluded = excludeSectionIds instanceof Set
+    ? excludeSectionIds
+    : Array.isArray(excludeSectionIds)
+      ? new Set(excludeSectionIds)
+      : excludeSectionIds
+        ? new Set([excludeSectionIds])
+        : new Set();
   const peers = [];
   for (const caption of scene?.captions ?? []) {
-    if (caption?.type === 'group' && caption.kind === 'section' && caption.frame && caption.id !== sectionId) {
+    if (caption?.type === 'group' && caption.kind === 'section' && caption.frame && !excluded.has(caption.id)) {
       peers.push({
         id: caption.id,
         x: caption.frame.x,
@@ -174,9 +188,62 @@ export function collectSectionSnapPeers(model, scene, sectionId) {
   }
   for (const board of scene?.boards ?? []) {
     const owner = model?.sectionOf ? model.sectionOf(board.id) : model?.groupOf?.(board.id);
-    if (owner === sectionId) continue;
+    if (excluded.has(owner)) continue;
     if (owner && model?.sections?.has?.(owner)) continue;
     peers.push({ id: board.id, x: board.x, y: board.y, w: board.w, h: board.h });
   }
   return peers;
+}
+
+/**
+ * 选中 1 个或多个 Section 按 Enter 时，解析应切换选中的内部全部画板 ID 列表：
+ * - 仅当当前选区非空且全部为 Section 时生效；
+ * - 收集这些 Section 内的全部画板（去重保序），全部为空分组时返回 null（保持原选区不变）。
+ */
+export function resolveEnterSectionBoards({ selectedList = [], model = null } = {}) {
+  if (!model?.sections || !Array.isArray(selectedList) || !selectedList.length) return null;
+  if (!selectedList.every(id => model.sections.has(id))) return null;
+  const seen = new Set();
+  const boardIds = [];
+  for (const sectionId of selectedList) {
+    for (const board of collectSectionBoards(model, sectionId)) {
+      if (!board?.id || seen.has(board.id)) continue;
+      seen.add(board.id);
+      boardIds.push(board.id);
+    }
+  }
+  return boardIds.length > 0 ? boardIds : null;
+}
+
+/**
+ * 将多个被选中的 Section 按同一位移 delta 整体平移，汇总为单次原子写入的 layout.nodes 补丁列表。
+ */
+export function planMultiSectionMove({ sections = [], originFrames = null, delta = { x: 0, y: 0 }, model, existingNodes = {} } = {}) {
+  if (!Array.isArray(sections) || !sections.length || !model) return [];
+  const dx = Math.round(delta?.x ?? 0);
+  const dy = Math.round(delta?.y ?? 0);
+  if (dx === 0 && dy === 0) return [];
+  const itemsById = new Map();
+  for (const sec of sections) {
+    const liveSection = model.sections?.get(sec.id) ?? sec;
+    const baseFrame = originFrames?.get?.(sec.id) ?? originFrames?.[sec.id] ?? sec.frame ?? liveSection?.frame;
+    if (!liveSection || !baseFrame) continue;
+    const nextFrame = {
+      ...baseFrame,
+      x: Math.round(baseFrame.x + dx),
+      y: Math.round(baseFrame.y + dy),
+    };
+    const patchItems = planSectionLayoutNodes({
+      section: liveSection,
+      nextFrame,
+      directChildren: collectDirectChildren(model, liveSection.id),
+      existingNodes,
+      shiftChildrenBy: { x: dx, y: dy },
+      parentOrigin: sectionParentOrigin(model, liveSection),
+    });
+    for (const item of patchItems) {
+      itemsById.set(item.id, item);
+    }
+  }
+  return [...itemsById.values()];
 }

@@ -25,7 +25,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
+import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
@@ -438,11 +438,16 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   function marqueeHits(start, end) {
     const box = marqueeRect(start, end);
     const worldBox = screenRectToWorld(box, camera.current);
+    const startWorld = screenRectToWorld({ left: start.x, top: start.y, right: start.x, bottom: start.y }, camera.current);
     const heading = titleGeometry(camera.current.zoom).height / (camera.current.zoom || 1);
-    const hits = [
-      ...boardsInMarquee(scene.boards, worldBox, { heading }),
-      ...elementsInMarquee(free.geometryScene.elements, worldBox),
-    ];
+    const hits = resolveMarqueeHits({
+      startWorld: { x: startWorld.left, y: startWorld.top },
+      worldRect: worldBox,
+      boards: scene.boards,
+      captions: scene.captions,
+      elementIds: elementsInMarquee(free.geometryScene.elements, worldBox),
+      heading,
+    });
     return { box, hits };
   }
 

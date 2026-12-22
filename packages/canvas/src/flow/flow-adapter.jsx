@@ -283,7 +283,7 @@ const SectionFlowNode = memo(function SectionFlowNode({ id, data }) {
     data={data}
     selected={selectedSet.has(id)}
     inspected={inspectedSet.has(id)}
-    moving={movingSectionId === id}
+    moving={movingSectionId instanceof Set ? movingSectionId.has(id) : movingSectionId === id}
     canMove={canMoveBoards}
     onSelect={onSelect}
     onInspectSection={onInspectBoard}

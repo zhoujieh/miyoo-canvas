@@ -75,6 +75,52 @@ export function boardsInMarquee(boards, worldRect, { heading = 0 } = {}) {
   return hits;
 }
 
+export function sectionsInMarquee(captions, worldRect) {
+  if (!Array.isArray(captions) || !worldRect) return [];
+  if (worldRect.right <= worldRect.left && worldRect.bottom <= worldRect.top) return [];
+  const hits = [];
+  for (const caption of captions) {
+    if (caption?.type !== 'group' || caption.kind !== 'section' || !caption.id || !caption.frame) continue;
+    const { x, y, w, h } = caption.frame;
+    if (x < worldRect.right && x + w > worldRect.left &&
+        y < worldRect.bottom && y + h > worldRect.top) {
+      hits.push(caption.id);
+    }
+  }
+  return hits;
+}
+
+/**
+ * 解析框选命中结果：
+ * - 起拉点在某个 Section 内部空白处时，只框选画板与自由元素（不把外层 Section 选入）；
+ * - 起拉点在 Section 外部（画布空白处）且框选命中任意 Section 时，仅返回命中的 Section，不混选内部子画板；
+ * - 其余情况返回命中的画板与自由元素。
+ */
+export function resolveMarqueeHits({
+  startWorld = null,
+  worldRect,
+  boards = [],
+  captions = [],
+  elementIds = [],
+  heading = 0,
+} = {}) {
+  const startedInsideSection = Boolean(
+    startWorld && Array.isArray(captions) && captions.some(caption => {
+      if (caption?.type !== 'group' || caption.kind !== 'section' || !caption.frame) return false;
+      const { x, y, w, h } = caption.frame;
+      return startWorld.x >= x && startWorld.x <= x + w && startWorld.y >= y && startWorld.y <= y + h;
+    }),
+  );
+  if (!startedInsideSection) {
+    const sectionHits = sectionsInMarquee(captions, worldRect);
+    if (sectionHits.length > 0) return sectionHits;
+  }
+  return [
+    ...boardsInMarquee(boards, worldRect, { heading }),
+    ...(Array.isArray(elementIds) ? elementIds : []),
+  ];
+}
+
 export function mergeMarqueeSelection(baseIds, hitIds, { additive = false, validIds = null } = {}) {
   return normalizeSelection(additive ? [...(baseIds ?? []), ...(hitIds ?? [])] : hitIds, validIds);
 }
