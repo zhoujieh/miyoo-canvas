@@ -568,6 +568,16 @@ test('[代理] static-upstream：分级静态缓存、安全区 CSS -sa ETag/304
   });
   assert.equal(hashed304.status, 304);
 
+  // 非 gzip 请求携带 -gz ETag 不得误返 304，必须返回 200 未压缩正文与非 -gz ETag
+  const hashedIdentity200 = await req('/assets/chunk.deadbeef.js', {
+    'Accept-Encoding': 'identity',
+    'If-None-Match': hashedBig.headers.etag,
+  });
+  assert.equal(hashedIdentity200.status, 200);
+  assert.equal(hashedIdentity200.headers['content-encoding'], undefined);
+  assert.doesNotMatch(hashedIdentity200.headers.etag ?? '', /-gz"$/);
+  assert.equal(hashedIdentity200.body.toString('utf8'), bigJs);
+
   const html = await req('/index.html');
   assert.equal(html.headers['cache-control'], 'no-store');
   assert.equal(html.headers.etag, undefined);
@@ -711,11 +721,16 @@ test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口
   assert.equal(cssBypass.headers['cache-control'], 'no-store');
   assert.match(cssBypass.body, /\.v2\{/);
 
-  // 超过 5s 自动过期，恢复正常分级缓存
+  // 超过 5s 自动过期，恢复正常分级缓存，且 CSS 缓存不再回退到穿透前的旧 .v1 内容
   fakeNow += 5000;
   const jsAfter = await call(app.port, '/assets/app.a1b2c3d4.js', { headers: { Host: proxyHost } });
   assert.equal(jsAfter.status, 200);
   assert.equal(jsAfter.headers['cache-control'], 'private, max-age=300');
+
+  const cssAfter = await call(app.port, '/assets/style.css', { headers: { Host: proxyHost } });
+  assert.equal(cssAfter.status, 200);
+  assert.equal(cssAfter.headers['cache-control'], 'private, no-cache');
+  assert.match(cssAfter.body, /\.v2\{/);
 
   // 公网评审模式拒绝 reload-epoch（即使带合法会话 Cookie 与 PageToken 也返回 403）
   const pubExchange = await call(pubApp.port, '/demo/?token=v-tok', {

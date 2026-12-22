@@ -127,8 +127,7 @@ function normalizeEtagForCompare(rawTag) {
   const trimmed = String(rawTag ?? '').trim();
   const match = /^(?:W\/)?"([^"]*)"$/.exec(trimmed);
   if (!match) return null;
-  const inner = match[1];
-  return inner.endsWith('-gz') ? inner.slice(0, -3) : inner;
+  return match[1];
 }
 
 export function matchesIfNoneMatch(ifNoneMatchHeader, etag) {
@@ -192,6 +191,10 @@ export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_EN
       }
       store.set(key, value);
     },
+    delete(key) {
+      if (!key) return false;
+      return store.delete(key);
+    },
     clear() {
       store.clear();
     },
@@ -242,7 +245,10 @@ export async function sendSafeAreaCssResponse({
     const body = rewriteSafeAreaCss(rawText ?? '');
     const etag = buildSafeAreaCssEtag(body, safeAreaKey);
     entry = { body, etag };
-    if (allowCache && cacheKey) cache.set(cacheKey, entry);
+    if (cacheKey) {
+      if (allowCache) cache.set(cacheKey, entry);
+      else cache.delete?.(cacheKey);
+    }
   }
 
   for (const h of ['content-encoding', 'etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) {
@@ -266,7 +272,7 @@ export async function sendSafeAreaCssResponse({
   headers.etag = effectiveEtag;
   headers.vary = mergeVaryHeader(headers.vary);
 
-  if (matchesIfNoneMatch(request.headers['if-none-match'], entry.etag)) {
+  if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
     delete headers['content-length'];
     response.writeHead(304, headers).end();
     return;
@@ -319,7 +325,7 @@ export async function streamProxyStaticResponse({
     headers.etag &&
     typeof request.headers['if-none-match'] === 'string' &&
     request.headers['if-none-match'].includes('-gz"') &&
-    matchesIfNoneMatch(request.headers['if-none-match'], headers.etag)
+    matchesIfNoneMatch(request.headers['if-none-match'], appendGzipEtag(headers.etag))
   ) {
     headers.etag = appendGzipEtag(headers.etag);
   }
@@ -384,7 +390,7 @@ export async function streamProxyStaticResponse({
     const effectiveEtag = willGzip ? appendGzipEtag(baseEtag) : baseEtag;
     headers.etag = effectiveEtag;
     headers.vary = mergeVaryHeader(headers.vary);
-    if (matchesIfNoneMatch(request.headers['if-none-match'], baseEtag)) {
+    if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
       delete headers['content-length'];
       delete headers['content-encoding'];
       delete headers['accept-ranges'];
@@ -607,11 +613,12 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       target.stat.size > MIN_DYNAMIC_GZIP_BYTES &&
       acceptsGzip(request.headers['accept-encoding']) &&
       isCompressibleStaticMime(contentType);
+    const effectiveEtag = willGzip ? appendGzipEtag(fileEtag) : fileEtag;
     headers['cache-control'] = staticCacheControlFor(rawPath);
-    headers.etag = willGzip ? appendGzipEtag(fileEtag) : fileEtag;
+    headers.etag = effectiveEtag;
     headers['last-modified'] = target.stat.mtime.toUTCString();
     headers.vary = mergeVaryHeader(headers.vary);
-    if (matchesIfNoneMatch(request.headers['if-none-match'], fileEtag)) {
+    if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
       response.writeHead(304, headers).end();
       return;
     }
