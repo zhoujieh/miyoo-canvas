@@ -81,7 +81,7 @@ async function resolveSafeFile(rootReal, segments) {
   if (!within(rootReal, resolved)) return { kind: 'forbidden' };
   const realStat = await lstat(resolved);
   if (!realStat.isFile()) return { kind: 'forbidden' };
-  return { kind: 'file', filePath: resolved };
+  return { kind: 'file', filePath: resolved, stat: realStat };
 }
 
 function shouldSpaFallback(pathname, acceptHeader) {
@@ -143,10 +143,28 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     ...(service.originAgentCluster !== false ? { 'origin-agent-cluster': '?1' } : {}),
   };
 
-  const rawBuffer = await readFile(target.filePath);
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const canStaticCache = helpers?.allowStaticCache !== false &&
+    Boolean(helpers?.isStaticCacheablePath?.(target.filePath, { rewriteCss: rewriteEnabled })) &&
+    ext !== '.html' && ext !== '.htm' &&
+    !(ext === '.css' && rewriteEnabled);
+  if (canStaticCache && target.stat) {
+    const etag = `W/"${target.stat.size.toString(16)}-${Math.trunc(target.stat.mtimeMs).toString(16)}"`;
+    headers['cache-control'] = 'no-cache';
+    headers.etag = etag;
+    headers['last-modified'] = target.stat.mtime.toUTCString();
+    headers.vary = helpers?.mergeVaryHeader ? helpers.mergeVaryHeader(headers.vary) : 'Accept-Encoding, Cookie';
+    const inm = String(request.headers['if-none-match'] ?? '').trim();
+    const normalizedEtag = etag.replace(/^W\//, '');
+    if (inm && (inm === '*' || inm.split(',').some(tag => tag.trim().replace(/^W\//, '') === normalizedEtag))) {
+      response.writeHead(304, headers).end();
+      return;
+    }
+  }
+
+  const rawBuffer = await readFile(target.filePath);
 
   if (request.method === 'HEAD') {
     headers['content-length'] = String(rawBuffer.length);
