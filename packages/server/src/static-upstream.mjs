@@ -48,8 +48,10 @@ const NON_FALLBACK_EXTS = new Set([
 
 const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico|wasm|map)$/i;
 const HMR_PATH_RE = /(?:^|\/)(?:__webpack_hmr|__vite_ping|@vite\/client|@react-refresh)(?:$|\/)|\.hot-update\.[^/]+$/i;
-const HASHED_HEX_ASSET_RE = /(?:^|\/)[^/]+[.-][0-9a-f]{8,}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/i;
-const HASHED_VITE_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[A-Za-z0-9]{8,}\.)(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{8,}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/;
+// 内容哈希段必须紧邻扩展名且前有 `.`/`-`：hex 哈希 ≥8 位且至少含一个 a-f 字母（排除 `style-20240101.css` 这类纯数字日期戳）；
+// Vite/Rollup 风格哈希恰为 8 位且同时含数字、大写、小写（排除 `chunk-Components2.js` 这类普通驼峰词）。
+const HASHED_HEX_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[0-9a-f]{8,}\.)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/i;
+const HASHED_VITE_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[A-Za-z0-9]{8}\.)(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{8}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/;
 const COMPRESSIBLE_STATIC_MIME_RE = /^(?:text\/(?:javascript|css|plain|xml)|application\/(?:x-)?javascript|application\/(?:ecmascript|json|xml)|image\/svg\+xml)(?:\s*;|$)/i;
 
 export function isHmrPath(pathname) {
@@ -68,8 +70,21 @@ export function isHashedImmutableStaticPath(pathname) {
   return HASHED_HEX_ASSET_RE.test(pathname) || HASHED_VITE_ASSET_RE.test(pathname);
 }
 
-export function staticCacheControlFor(pathname) {
-  return isHashedImmutableStaticPath(pathname) ? 'private, max-age=300' : 'private, no-cache';
+// 上游自己声明 `Vary: Cookie` / `*` 说明响应随登录态变化，不能按「内容哈希恒定」长缓存。
+function varyBlocksImmutable(existingVary) {
+  const raw = Array.isArray(existingVary) ? existingVary.join(',') : String(existingVary ?? '');
+  return raw.split(',').some(item => {
+    const token = item.trim().toLowerCase();
+    return token === '*' || token === 'cookie';
+  });
+}
+
+export const IMMUTABLE_CACHE_CONTROL = 'private, max-age=31536000, immutable';
+
+export function staticCacheControlFor(pathname, upstreamVary) {
+  return isHashedImmutableStaticPath(pathname) && !varyBlocksImmutable(upstreamVary)
+    ? IMMUTABLE_CACHE_CONTROL
+    : 'private, no-cache';
 }
 
 export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie']) {
@@ -84,6 +99,14 @@ export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie
     }
   }
   return tokens.join(', ');
+}
+
+/**
+ * 按已写入的 Cache-Control 合并 Vary：长缓存哈希资源只依赖 Accept-Encoding（内容与 Cookie 无关）；其余保持 Accept-Encoding + Cookie。
+ */
+export function mergeResponseVary(headers) {
+  const immutable = String(headers['cache-control'] ?? '') === IMMUTABLE_CACHE_CONTROL;
+  return immutable ? mergeVaryHeader(headers.vary, ['Accept-Encoding']) : mergeVaryHeader(headers.vary);
 }
 
 export function acceptsGzip(acceptEncoding) {
@@ -216,7 +239,7 @@ function applyGzipHeaders(headers) {
   delete headers['content-md5'];
   delete headers.digest;
   headers['content-encoding'] = 'gzip';
-  headers.vary = mergeVaryHeader(headers.vary);
+  headers.vary = mergeResponseVary(headers);
   if (headers.etag) headers.etag = appendGzipEtag(headers.etag);
 }
 
@@ -270,7 +293,7 @@ export async function sendSafeAreaCssResponse({
   const effectiveEtag = willGzip ? appendGzipEtag(entry.etag) : entry.etag;
   headers['cache-control'] = 'private, no-cache';
   headers.etag = effectiveEtag;
-  headers.vary = mergeVaryHeader(headers.vary);
+  headers.vary = mergeResponseVary(headers);
 
   if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
     delete headers['content-length'];
@@ -389,7 +412,7 @@ export async function streamProxyStaticResponse({
     const willGzip = canDynamicGzip && rawBuffer.length > MIN_DYNAMIC_GZIP_BYTES;
     const effectiveEtag = willGzip ? appendGzipEtag(baseEtag) : baseEtag;
     headers.etag = effectiveEtag;
-    headers.vary = mergeVaryHeader(headers.vary);
+    headers.vary = mergeResponseVary(headers);
     if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
       delete headers['content-length'];
       delete headers['content-encoding'];
@@ -614,10 +637,10 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       acceptsGzip(request.headers['accept-encoding']) &&
       isCompressibleStaticMime(contentType);
     const effectiveEtag = willGzip ? appendGzipEtag(fileEtag) : fileEtag;
-    headers['cache-control'] = staticCacheControlFor(rawPath);
+    headers['cache-control'] = staticCacheControlFor(rawPath, headers.vary);
     headers.etag = effectiveEtag;
     headers['last-modified'] = target.stat.mtime.toUTCString();
-    headers.vary = mergeVaryHeader(headers.vary);
+    headers.vary = mergeResponseVary(headers);
     if (matchesIfNoneMatch(request.headers['if-none-match'], effectiveEtag)) {
       response.writeHead(304, headers).end();
       return;

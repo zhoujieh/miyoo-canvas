@@ -31,7 +31,7 @@ import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } fr
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
 import {
   buildSafeAreaCssCacheKey, createSafeAreaCssCache, formatSafeAreaKey, isHashedImmutableStaticPath, isHmrPath,
-  isStaticCacheablePath, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
+  isStaticCacheablePath, mergeResponseVary, mergeVaryHeader, normalizeUpstreamIfNoneMatch, resolveSafeAreaCssCache,
   sendSafeAreaCssResponse, serveStaticUpstream, staticCacheControlFor, streamProxyStaticResponse,
 } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
@@ -706,8 +706,8 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const allowRewrittenCssCache = !bypassStaticCache && isGetOrHead && !matchedRule && !isHmrPath(pathname) &&
           status === 200 && isCss && rewriteEnabled && !headers['set-cookie']?.length;
         if (allowStaticCacheResponse) {
-          headers['cache-control'] = staticCacheControlFor(pathname);
-          headers.vary = mergeVaryHeader(headers.vary);
+          headers['cache-control'] = staticCacheControlFor(pathname, headers.vary);
+          headers.vary = mergeResponseVary(headers);
         } else if (readOnly && status >= 200 && status < 400) {
           headers['cache-control'] = 'no-store';
           delete headers.etag;
