@@ -66,7 +66,7 @@ export function useCanvasViewportInput({
       }
       if (sectionsRef.current?.handleKeyDown(event) || boardResizeRef.current?.handleKeyDown(event)) return;
       if (event.key === 'Escape' && boardDragRef.current?.gestureRef.current) {
-        boardDragRef.current.stopBoardDrag();
+        boardDragRef.current.stopBoardDrag({ animateBack: true });
         event.preventDefault();
         return;
       }

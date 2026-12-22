@@ -317,7 +317,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const boardDrag = useBoardDrag({ active, scene, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardDragRef = useRef(boardDrag);
   boardDragRef.current = boardDrag;
-  const { gestureRef: boardGesture, startBoardDrag, moveBoardDrag, stopBoardDrag, dropBoard } = boardDrag;
+  const { gestureRef: boardGesture, startBoardDrag, startBoardSwap, moveBoardDrag, stopBoardDrag, dropBoard } = boardDrag;
   const follow = useCallback((id, animate, onComplete) => {
     stopCamera();
     select(id, false);
@@ -457,6 +457,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     if (free.handlePointerDown(event, space)) return;
     if (boardResize.handlePointerDown(event, space)) return;
     if (sections.handlePointerDown(event, space)) return;
+    const swapHandle = event.target.closest('[data-board-swap-handle]');
+    if (swapHandle && !space) { startBoardSwap(event, swapHandle); return; }
     const handle = event.target.closest('[data-board-move-handle]');
     if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
@@ -557,6 +559,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      data-board-swapping={preview?.swapping || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
@@ -600,7 +603,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}

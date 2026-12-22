@@ -100,3 +100,96 @@ test('[业务] board-swap：异尺寸画板互换保持原宽高且自动顺移�
   assert.equal(positions.narrow.y, 100);
   assert.ok(positions.wide.x + wide.w < positions.narrow.x);
 });
+
+test('[业务] board-swap：Esc 取消弹回、未换位零写入与已换位单次原子落盘（#196）', async () => {
+  const { createSwapSession } = await loadBundledModule('src/canvas/board-swap.mjs');
+  const { createBoardSwapController } = await loadBundledModule('src/canvas/use-board-drag.jsx');
+  const { createWorldSpringController } = await loadBundledModule('src/ui/motion/spring-world.mjs');
+
+  let time = 0;
+  let nextId = 1;
+  const callbacks = new Map();
+  const clock = {
+    now: () => time,
+    scheduleFrame(cb) { const id = nextId++; callbacks.set(id, cb); return id; },
+    cancelFrame(id) { callbacks.delete(id); },
+    flush() {
+      for (let i = 0; i < 80 && callbacks.size > 0; i++) {
+        time += 16;
+        const pending = [...callbacks.values()];
+        callbacks.clear();
+        for (const cb of pending) cb(time);
+      }
+    },
+  };
+
+  const a = { id: 'a', x: 0, y: 100, w: 390, h: 844 };
+  const b = { id: 'b', x: 550, y: 100, w: 390, h: 844 };
+
+  const makeDrag = () => {
+    const session = createSwapSession([a, b], 'a');
+    return {
+      kind: 'swap',
+      board: a,
+      boards: [a, b],
+      movingIds: new Set(['a', 'b']),
+      beforeMap: { a: { x: 0, y: 100 }, b: { x: 550, y: 100 } },
+      session,
+      currentIndex: session.initialIndex,
+      currentOrder: session.initialOrder,
+      origin: { x: 100, y: 100 },
+      point: { x: 100, y: 100 },
+      zoom: 1,
+      etag: 'v1',
+    };
+  };
+
+  let lastPreview = undefined;
+  const commits = [];
+  const controller = createBoardSwapController({
+    onPreview: next => { lastPreview = next; },
+    onCommitDrop: async (_drag, finalPositions) => { commits.push(finalPositions); },
+    createSpring: opts => createWorldSpringController({
+      ...opts,
+      isReducedMotion: () => false,
+      now: clock.now,
+      scheduleFrame: clock.scheduleFrame,
+      cancelFrame: clock.cancelFrame,
+    }),
+  });
+
+  // 1. 拖动触发互换后按 Esc 取消：弹簧弹回初始位置，零写入，静止后清空 preview
+  const dragCancel = makeDrag();
+  dragCancel.point = { x: 700, y: 100 };
+  controller.update(dragCancel);
+  assert.deepEqual(dragCancel.currentOrder, ['b', 'a']);
+  controller.cancel(dragCancel);
+  clock.flush();
+  assert.equal(commits.length, 0);
+  assert.equal(lastPreview, null);
+
+  // 2. 拖走又拖回原槽位松手：未换位零写入，静止后清空 preview
+  const dragNoop = makeDrag();
+  dragNoop.point = { x: 700, y: 100 };
+  controller.update(dragNoop);
+  dragNoop.point = { x: 110, y: 100 };
+  const noopResult = await controller.drop(dragNoop);
+  clock.flush();
+  assert.equal(noopResult.committed, false);
+  assert.equal(commits.length, 0);
+  assert.equal(lastPreview, null);
+
+  // 3. 拖动换位后松手：仅提交 1 次原子落盘，收敛后清空 preview
+  const dragCommit = makeDrag();
+  dragCommit.point = { x: 700, y: 100 };
+  controller.update(dragCommit);
+  const dropPromise = controller.drop(dragCommit);
+  clock.flush();
+  const commitResult = await dropPromise;
+  assert.equal(commitResult.committed, true);
+  assert.equal(commits.length, 1);
+  assert.deepEqual(commits[0], { b: { x: 0, y: 100 }, a: { x: 550, y: 100 } });
+  assert.equal(lastPreview, null);
+
+  controller.destroy();
+});
