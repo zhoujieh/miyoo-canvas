@@ -435,41 +435,6 @@ test('[业务] snapshot-styles：跨域样式与已用图标字体 → 失败登
   const savedDoc = globalThis.document;
   const savedLoc = globalThis.location;
 
-  const makeEl = (localName, props = {}) => {
-    const attrs = new Map(Object.entries(props.attrs ?? {}));
-    return {
-      localName,
-      sheet: props.sheet ?? null,
-      href: props.href ?? '',
-      textContent: props.textContent ?? '',
-      getAttribute: name => attrs.get(name) ?? null,
-      setAttribute: (name, val) => attrs.set(name, String(val)),
-      replaceWith(next) { this._replaced = next; if (this._parent) this._parent.replace(this, next); },
-      remove() { this._removed = true; if (this._parent) this._parent.remove(this); },
-      _attrs: attrs,
-    };
-  };
-
-  const makeTree = nodes => {
-    const list = [...nodes];
-    for (const n of list) n._parent = {
-      replace(oldNode, newNode) {
-        const idx = list.indexOf(oldNode);
-        if (idx >= 0) { list[idx] = newNode; newNode._parent = this; }
-      },
-      remove(oldNode) {
-        const idx = list.indexOf(oldNode);
-        if (idx >= 0) list.splice(idx, 1);
-      },
-      appendChild(node) { list.push(node); node._parent = this; },
-    };
-    return {
-      list,
-      querySelector: sel => (sel === 'head' ? list[0]._parent : null),
-      querySelectorAll: () => [...list],
-    };
-  };
-
   const crossSheetBlocked = {
     href: 'https://cdn.no-cors.example/blocked.css',
     get cssRules() { throw new Error('SecurityError'); },
@@ -479,21 +444,23 @@ test('[业务] snapshot-styles：跨域样式与已用图标字体 → 失败登
     @font-face { font-family: "UnusedFont"; src: url("https://cdn.no-cors.example/unused.woff2") format("woff2"); }
     .btn { background-image: url("https://cdn.no-cors.example/bg.png"); }
   `;
-  const origTree = makeTree([
-    makeEl('link', { href: 'https://cdn.no-cors.example/blocked.css', sheet: crossSheetBlocked, attrs: { media: 'screen' } }),
-    makeEl('style', { textContent: inlineCss }),
-  ]);
-  const cloneTree = makeTree([
-    makeEl('link', { href: 'https://cdn.no-cors.example/blocked.css', attrs: { media: 'screen' } }),
-    makeEl('style', { textContent: inlineCss }),
-  ]);
+  const origTree = createMockDomNode('html', {
+    children: [createMockDomNode('head', {
+      children: [
+        createMockDomNode('link', { href: 'https://cdn.no-cors.example/blocked.css', sheet: crossSheetBlocked, attrs: { media: 'screen' } }),
+        createMockDomNode('style', { textContent: inlineCss }),
+      ],
+    })],
+  });
+  const cloneTree = origTree.cloneNode(true);
+  const cloneHead = cloneTree.querySelector('head');
 
   globalThis.location = { href: 'http://app.local/home', origin: 'http://app.local' };
   globalThis.document = {
     baseURI: 'http://app.local/home',
     fonts: [{ family: '"UsedIcon"', status: 'loaded' }, { family: 'PendingFont', status: 'loading' }],
     adoptedStyleSheets: [{ cssRules: [{ type: 1, cssText: '.adopted { color: green; }' }] }],
-    createElement: tag => makeEl(tag),
+    createElement: tag => createMockDomNode(tag),
   };
 
   try {
@@ -512,19 +479,19 @@ test('[业务] snapshot-styles：跨域样式与已用图标字体 → 失败登
 
     assert.equal(result.externalStyles.length, 1);
     assert.equal(result.externalStyles[0].href, 'https://cdn.no-cors.example/blocked.css');
-    assert.equal(cloneTree.list[0].getAttribute('data-miyoo-ext-css'), result.externalStyles[0].token);
-    assert.equal(cloneTree.list[0].getAttribute('media'), 'screen');
+    assert.equal(cloneHead.children[0].getAttribute('data-miyoo-ext-css'), result.externalStyles[0].token);
+    assert.equal(cloneHead.children[0].getAttribute('media'), 'screen');
 
     assert.equal(result.externalFonts.length, 1);
     assert.equal(result.externalFonts[0].url, 'https://cdn.no-cors.example/used.woff2');
     assert.deepEqual(result.usedFontFamilies, ['usedicon']);
     assert.equal(quality.unresolvedFonts, 1, 'status=loading 的未加载完字体应计入 unresolvedFonts');
 
-    const inlinedStyleText = cloneTree.list[1].textContent;
+    const inlinedStyleText = cloneHead.children[1].textContent;
     assert.ok(inlinedStyleText.includes(result.externalFonts[0].token), '已用跨域字体直连失败应写入字体占位 token');
     assert.ok(!inlinedStyleText.includes('UnusedFont'), '未加载或未使用的 @font-face 必须剔除');
     assert.ok(!inlinedStyleText.includes('bg.png'), '样式表内非字体 url() 必须替换为透明像素');
-    assert.ok(cloneTree.list[2].textContent.includes('.adopted { color: green; }'), 'adoptedStyleSheets 应按序追加内联');
+    assert.ok(cloneHead.children[2].textContent.includes('.adopted { color: green; }'), 'adoptedStyleSheets 应按序追加内联');
   } finally {
     globalThis.document = savedDoc;
     globalThis.location = savedLoc;
@@ -537,6 +504,7 @@ function createMockDomNode(tag, opts = {}) {
   const children = [...(opts.children ?? [])];
   const node = {
     nodeType: 1, tagName: tag.toUpperCase(), localName: tag.toLowerCase(), id: opts.id ?? '',
+    href: opts.href ?? opts.attrs?.href ?? '', sheet: opts.sheet ?? null,
     complete: opts.complete ?? true, naturalWidth: opts.naturalWidth ?? 200, naturalHeight: opts.naturalHeight ?? 100,
     currentSrc: opts.attrs?.src ?? '', textContent: opts.textContent ?? '', children,
     style: { width: '', height: '', overflow: '', marginTop: '', marginLeft: '', setProperty: (k, v, p) => styleProps.set(k, { v, p }) },
@@ -546,10 +514,21 @@ function createMockDomNode(tag, opts = {}) {
     hasAttribute: k => attrs.has(k), getAttribute: k => attrs.get(k) ?? null,
     setAttribute: (k, v) => attrs.set(k, String(v)), removeAttribute: k => attrs.delete(k),
     closest: () => null, getBoundingClientRect() { return this._rect; },
-    appendChild(child) { children.push(child); return child; }, remove() { this._removed = true; },
+    appendChild(child) { child._parent = this; children.push(child); return child; },
+    replaceWith(next) {
+      if (!this._parent) return;
+      const idx = this._parent.children.indexOf(this);
+      if (idx >= 0) { next._parent = this._parent; this._parent.children[idx] = next; }
+    },
+    remove() {
+      this._removed = true;
+      if (!this._parent) return;
+      const idx = this._parent.children.indexOf(this);
+      if (idx >= 0) this._parent.children.splice(idx, 1);
+    },
     cloneNode() {
       return createMockDomNode(tag, {
-        id: node.id, attrs: Object.fromEntries(attrs), rect: node._rect,
+        id: node.id, href: node.href, attrs: Object.fromEntries(attrs), rect: node._rect,
         bg: node._bg, pseudoBg: node._pseudoBg, textContent: node.textContent,
         children: children.map(c => c.cloneNode(true)),
       });
@@ -565,7 +544,15 @@ function createMockDomNode(tag, opts = {}) {
       return out;
     },
   };
+  for (const child of children) child._parent = node;
   return node;
+}
+
+function serializeMockDom(node) {
+  if (!node) return '';
+  const attrs = (node.attributes ?? []).map(a => ` ${a.name}="${a.value}"`).join('');
+  const inner = node.children?.length ? node.children.map(serializeMockDom).join('') : (node.textContent ?? '');
+  return `<${node.localName}${attrs}>${inner}</${node.localName}>`;
 }
 
 test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可见伪元素背景（#210）', async () => {
@@ -611,8 +598,7 @@ test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可�
   };
   globalThis.XMLSerializer = class {
     serializeToString(svgNode) {
-      const peStyle = svgNode.querySelector('head')?.children?.at(-1)?.textContent ?? '';
-      return `<svg width="${svgNode.getAttribute('width')}" height="${svgNode.getAttribute('height')}">${peStyle}</svg>`;
+      return serializeMockDom(svgNode);
     }
   };
 
@@ -685,6 +671,129 @@ test('[业务] snapshot：视口内未完成慢图计入 pendingImages，破图�
     assert.equal(frozen.quality.pendingImages, 1);
   } finally {
     Object.assign(globalThis, saved);
+  }
+});
+
+test('[业务] snapshot：冻结输出注入动画终态静止样式且不改动原业务 DOM（#211）', async () => {
+  const saved = {
+    window: globalThis.window, document: globalThis.document, location: globalThis.location,
+    fetch: globalThis.fetch, getComputedStyle: globalThis.getComputedStyle, XMLSerializer: globalThis.XMLSerializer,
+  };
+  const bizStyle = createMockDomNode('style', {
+    textContent: '@keyframes fadeIn{0%{opacity:0}100%{opacity:1}}.item{animation:fadeIn .3s ease}',
+  });
+  const head = createMockDomNode('head', { children: [bizStyle] });
+  const bizCard = createMockDomNode('div', {
+    attrs: { class: 'item', 'data-product-id': '42' },
+    textContent: '商品卡片',
+  });
+  const body = createMockDomNode('body', { children: [bizCard] });
+  const docEl = createMockDomNode('html', { children: [head, body] });
+
+  globalThis.location = { href: 'http://app.local/#/user', origin: 'http://app.local' };
+  globalThis.window = { innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0 };
+  globalThis.fetch = async () => ({ ok: false, status: 403 });
+  globalThis.getComputedStyle = () => ({ backgroundImage: 'none', backgroundColor: '#102a43', marginTop: '0px', marginLeft: '0px' });
+  globalThis.document = {
+    baseURI: 'http://app.local/#/user', documentElement: docEl, body,
+    fonts: { ready: Promise.resolve(), [Symbol.iterator]: function* () {} }, adoptedStyleSheets: [],
+    createElement: tag => createMockDomNode(tag),
+    createElementNS: (_ns, tag) => createMockDomNode(tag),
+  };
+  globalThis.XMLSerializer = class { serializeToString(svgNode) { return serializeMockDom(svgNode); } };
+
+  try {
+    const ctx = { canvasOrigin: 'http://miyoo.localhost:47631', boardTheme: 'dark', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
+    installSnapshotModule(ctx);
+    const frozen = await ctx.captureSnapshot({ scale: 1 });
+    const expectedFreeze = '<style data-miyoo-snapshot-freeze="">*,*::before,*::after{animation-delay:-9999s !important;animation-duration:0.0001s !important;animation-iteration-count:1 !important;animation-play-state:paused !important;transition:none !important}</style>';
+    assert.ok(frozen.svgXml.includes(expectedFreeze), '冻结 SVG 末尾应注入动画终态静止样式');
+    assert.ok(
+      frozen.svgXml.indexOf('fadeIn') < frozen.svgXml.indexOf('data-miyoo-snapshot-freeze=""'),
+      '静止样式必须追加在业务样式表之后以覆盖入场动画',
+    );
+    assert.ok(frozen.svgXml.includes('<div class="item" data-product-id="42">商品卡片</div>'), '克隆稿业务节点应原样保留');
+    assert.equal(head.children.length, 1, '原页面真实 DOM head 不得被写入冻结样式');
+    assert.equal(bizCard.getAttribute('data-product-id'), '42');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('[代理] snapshot-styles：回环样式直连失败回退同源 CSS 且拦截 HTML 兜底（#211）', async () => {
+  const { createSnapshotAssetFetcher } = await import('../src/bridge/snapshot-assets.js');
+  const { inlineSnapshotStyles } = await import('../src/bridge/snapshot-styles.js');
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+
+  globalThis.location = { href: 'http://web.shop.miyoo.localhost:47631/#/user', origin: 'http://web.shop.miyoo.localhost:47631' };
+  globalThis.document = {
+    baseURI: 'http://web.shop.miyoo.localhost:47631/#/user',
+    fonts: [{ family: 'LocalIcon', status: 'loaded' }],
+    adoptedStyleSheets: [],
+    createElement: tag => createMockDomNode(tag),
+  };
+
+  try {
+    // 1. 127.0.0.1 跨域直连失败，但同源 /__local/share.css 返回 text/css → 成功内联且 externalStyles 为空、unresolvedStyles === 0。
+    const callsA = [];
+    const assetsA = createSnapshotAssetFetcher({
+      fetchImpl: async (url, init) => {
+        callsA.push({ url, credentials: init?.credentials });
+        if (url.startsWith('http://127.0.0.1:8081/')) throw new TypeError('Failed to fetch');
+        if (url === '/__local/share.css') {
+          return {
+            ok: true,
+            headers: new Map([['content-type', 'text/css; charset=utf-8']]),
+            text: async () => '@font-face{font-family:"LocalIcon";src:url("./icon.woff2") format("woff2")}.share-card{color:#123456}',
+          };
+        }
+        return { ok: false, status: 404 };
+      },
+    });
+    const shareHref = 'http://127.0.0.1:8081/__local/share.css';
+    const blockedShareSheet = { href: shareHref, get cssRules() { throw new Error('SecurityError'); } };
+    const origA = createMockDomNode('html', { children: [createMockDomNode('head', { children: [createMockDomNode('link', { href: shareHref, sheet: blockedShareSheet })] })] });
+    const cloneA = origA.cloneNode(true);
+    const qualityA = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
+    const resA = await inlineSnapshotStyles({
+      origRoot: origA, root: cloneA, assets: assetsA, budgetMs: 500,
+      nonce: '0123456789abcdef', quality: qualityA, canvasOrigin: 'http://miyoo.localhost:47631',
+    });
+    assert.deepEqual(resA.externalStyles, []);
+    assert.equal(qualityA.unresolvedStyles, 0);
+    assert.equal(cloneA.querySelector('head').children.length, 1);
+    assert.match(cloneA.querySelector('head').children[0].textContent, /\.share-card\{color:#123456\}/);
+    assert.ok(callsA.some(c => c.url === '/__local/share.css' && c.credentials === 'same-origin'));
+    assert.ok(callsA.some(c => c.url === 'http://web.shop.miyoo.localhost:47631/__local/icon.woff2' && c.credentials === 'same-origin'));
+
+    // 2. 同源回退返回 text/html（SPA 兜底页）→ 绝不误当成 CSS 内联，且 127.0.0.1 绝不出现在 externalStyles 中。
+    globalThis.document.fonts = [];
+    const assetsB = createSnapshotAssetFetcher({
+      fetchImpl: async url => {
+        if (url.startsWith('http://127.0.0.1:8081/')) return { ok: false, status: 403 };
+        return {
+          ok: true,
+          headers: new Map([['content-type', 'text/html; charset=utf-8']]),
+          text: async () => '<!doctype html><html><body>SPA Fallback</body></html>',
+        };
+      },
+    });
+    const spaHref = 'http://127.0.0.1:8081/__local/share.css';
+    const blockedSpaSheet = { href: spaHref, get cssRules() { throw new Error('SecurityError'); } };
+    const origB = createMockDomNode('html', { children: [createMockDomNode('head', { children: [createMockDomNode('link', { href: spaHref, sheet: blockedSpaSheet })] })] });
+    const cloneB = origB.cloneNode(true);
+    const qualityB = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
+    const resB = await inlineSnapshotStyles({
+      origRoot: origB, root: cloneB, assets: assetsB, budgetMs: 500,
+      nonce: 'fedcba9876543210', quality: qualityB, canvasOrigin: 'http://miyoo.localhost:47631',
+    });
+    assert.deepEqual(resB.externalStyles, []);
+    assert.equal(cloneB.querySelector('head').children.length, 0);
+    assert.equal(qualityB.unresolvedStyles, 1);
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
   }
 });
 });

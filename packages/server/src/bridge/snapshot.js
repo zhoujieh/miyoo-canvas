@@ -14,6 +14,7 @@ import {
   imageTargetSize,
   isRectInViewport,
   resolveSnapshotScale,
+  shouldProxyExternalUrl,
 } from './snapshot-assets.js';
 import { inlineSnapshotStyles } from './snapshot-styles.js';
 
@@ -21,6 +22,7 @@ export {
   extractCssUrls,
   isSafeImageDataUrl,
   replaceCssUrls,
+  shouldProxyExternalUrl,
   SNAPSHOT_DIRTY_REASONS,
   TRANSPARENT_PIXEL,
 };
@@ -31,7 +33,7 @@ const SAME_ORIGIN_IMAGE_TIMEOUT_MS = 1200;
 const DIRTY_THROTTLE_MS = 160;
 const PSEUDO_ELEMENTS = ['::before', '::after'];
 const SKIP_BG_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME']);
-const LOCAL_HOSTNAMES = new Set(['localhost', 'localhost.localdomain', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+const SNAPSHOT_FREEZE_CSS = '*,*::before,*::after{animation-delay:-9999s !important;animation-duration:0.0001s !important;animation-iteration-count:1 !important;animation-play-state:paused !important;transition:none !important}';
 
 function randomNonce() {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -76,47 +78,6 @@ export function isMiyooMutation(mutation) {
     return !added.some(nonMiyoo) && !removed.some(nonMiyoo);
   }
   return false;
-}
-
-function isSameCustomBaseDomain(host, canvasOrigin) {
-  if (!host || typeof canvasOrigin !== 'string' || !canvasOrigin) return false;
-  let baseHost;
-  try {
-    baseHost = new URL(canvasOrigin).hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return false;
-  }
-  if (!baseHost || LOCAL_HOSTNAMES.has(baseHost) || baseHost === 'miyoo.localhost') return false;
-  return host === baseHost || host.endsWith('.' + baseHost);
-}
-
-/**
- * Return true if a URL is a cross-origin HTTP(S) image worth requesting via the canvas proxy.
- */
-export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin = null) {
-  if (typeof raw !== 'string' || !raw || raw.startsWith('data:') || raw.startsWith('blob:') || raw.startsWith('#')) {
-    return null;
-  }
-  let parsed;
-  try {
-    parsed = new URL(raw, pageHref);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password) return null;
-  if (pageOrigin && parsed.origin === pageOrigin) return null;
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-  if (!host || LOCAL_HOSTNAMES.has(host)) {
-    return null;
-  }
-  if (isSameCustomBaseDomain(host, canvasOrigin)) {
-    return parsed.href;
-  }
-  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return null;
-  }
-  return parsed.href;
 }
 
 export function installSnapshotModule(ctx) {
@@ -385,7 +346,7 @@ export function installSnapshotModule(ctx) {
     // 3. 样式表与图标字体（与图片直连并行）。
     const imageEntries = [...imageJobs.entries()];
     const [styleResult, imageResults] = await Promise.all([
-      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality }),
+      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: ctx.canvasOrigin }),
       Promise.all(imageEntries.map(([, job]) => job.catch(() => null))),
     ]);
     const externalImages = [];
@@ -461,6 +422,11 @@ export function installSnapshotModule(ctx) {
         cloneBody.style.marginLeft = (parseFloat(cs.marginLeft || '0') - window.scrollX) + 'px';
       }
     }
+
+    const freezeStyle = document.createElement('style');
+    freezeStyle.setAttribute('data-miyoo-snapshot-freeze', '');
+    freezeStyle.textContent = SNAPSHOT_FREEZE_CSS;
+    (root.querySelector('head') || root).appendChild(freezeStyle);
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');

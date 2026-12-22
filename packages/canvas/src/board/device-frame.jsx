@@ -169,7 +169,7 @@ function PausedBoard({ board, onRefresh, isPublicReview = false }) {
 
 export function LayerCover({ ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
   return <>
-    <Presence show={!ready && !failure && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
+    <Presence initial={false} show={!ready && !failure && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
         alt={title + '的页面快照'} draggable={false} />}
     </Presence>

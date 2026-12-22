@@ -31,7 +31,7 @@ export function buildAllBoardSources({ model, scene, runtime, previews }) {
 }
 
 /**
- * 收集当前处于后台保活态（warm）但不属于当前激活场景的画板，供跨场景停泊渲染。
+ * 收集当前处于后台保活态（warm）或切场景首帧尚未降级的已加载态（live）但不属于当前激活场景的画板，供跨场景停泊渲染。
  * 若某画板已出现在当前 scene.boards 中（如切换总览 ↔ 具体场景），绝不重复加入停泊列表。
  */
 export function collectParkedBoards({ scene, live, allBoards }) {
@@ -39,11 +39,18 @@ export function collectParkedBoards({ scene, live, allBoards }) {
   const activeIds = new Set((scene?.boards ?? []).map(board => board.id));
   const parked = [];
   for (const [id, display] of live) {
-    if (display !== 'warm' || activeIds.has(id)) continue;
+    if (activeIds.has(id) || (display !== 'warm' && display !== 'live')) continue;
     const board = allBoards.get(id);
     if (board) parked.push(board);
   }
   return parked;
+}
+
+/**
+ * 归一化画板节点的生效展示态：停泊节点在切场景过渡首帧若仍标为 live，立即按 warm 传给设备容器以触发失焦与离场冻结。
+ */
+export function resolveBoardNodeDisplay(display, parked = false) {
+  return parked && display === 'live' ? 'warm' : display;
 }
 
 /**

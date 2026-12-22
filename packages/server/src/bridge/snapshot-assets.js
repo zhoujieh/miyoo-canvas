@@ -9,10 +9,92 @@ export { fontMimeFor };
 export const DIRECT_FETCH_TIMEOUT_MS = 1500;
 export const MAX_DIRECT_FONT_BYTES = MAX_SNAPSHOT_FONT_BYTES;
 export const MAX_IMAGE_DIM = 1200;
+export const LOCAL_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  '127.0.0.1',
+  '0.0.0.0',
+  '::1',
+  '[::1]',
+]);
 const MAX_CSS_CHARS = 2 * 1024 * 1024;
 const MAX_SNAPSHOT_SIDE = 2400;
 const MAX_SNAPSHOT_PIXELS = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 96;
+
+export function currentPageOrigin() {
+  try {
+    return typeof location !== 'undefined' && typeof location.origin === 'string' ? location.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+export function isLoopbackHostname(hostname) {
+  if (typeof hostname !== 'string' || !hostname) return false;
+  const host = hostname.toLowerCase().replace(/\.+$/, '');
+  return LOCAL_HOSTNAMES.has(host) || host.endsWith('.localhost');
+}
+
+function isSameCustomBaseDomain(host, canvasOrigin) {
+  if (!host || typeof canvasOrigin !== 'string' || !canvasOrigin) return false;
+  let baseHost;
+  try {
+    baseHost = new URL(canvasOrigin).hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return false;
+  }
+  if (!baseHost || LOCAL_HOSTNAMES.has(baseHost) || baseHost === 'miyoo.localhost') return false;
+  return host === baseHost || host.endsWith('.' + baseHost);
+}
+
+/**
+ * 判断一个 URL 是否为允许经画布服务端受控外链代理（/api/snapshot-image 或 /api/snapshot-asset）拉取的跨域资源。
+ */
+export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin = null) {
+  if (typeof raw !== 'string' || !raw || raw.startsWith('data:') || raw.startsWith('blob:') || raw.startsWith('#')) {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw, pageHref);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (pageOrigin && parsed.origin === pageOrigin) return null;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!host || LOCAL_HOSTNAMES.has(host)) {
+    return null;
+  }
+  if (isSameCustomBaseDomain(host, canvasOrigin)) {
+    return parsed.href;
+  }
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return null;
+  }
+  return parsed.href;
+}
+
+function resolveLoopbackSameOriginFallback(href, pageOrigin) {
+  if (!pageOrigin || typeof pageOrigin !== 'string' || pageOrigin === 'null') return null;
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.origin === pageOrigin) return null;
+  if (!isLoopbackHostname(parsed.hostname)) return null;
+  const relativePath = parsed.pathname + parsed.search;
+  try {
+    return { relativePath, baseHref: new URL(relativePath, pageOrigin).href };
+  } catch {
+    return null;
+  }
+}
 
 /** 元素矩形是否与视口相交（首屏判定）。 */
 export function isRectInViewport(rect, width, height) {
@@ -75,16 +157,45 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
   const imageCache = new Map();
   const corsInit = { mode: 'cors', credentials: 'omit' };
 
-  function fetchCss(href, budgetMs = DIRECT_FETCH_TIMEOUT_MS) {
-    const pending = remember(cssCache, href, async () => {
-      const response = await fetchImpl(href, corsInit);
-      if (!response?.ok) return null;
-      const type = (response.headers?.get?.('content-type') || '').toLowerCase();
-      if (type && !type.includes('text/css') && !type.includes('text/plain')) return null;
-      const text = await response.text();
-      return typeof text === 'string' && text.length <= MAX_CSS_CHARS ? text : null;
+  function loadCssEntry(href) {
+    return remember(cssCache, href, async () => {
+      try {
+        const response = await fetchImpl(href, corsInit);
+        if (response?.ok) {
+          const type = (response.headers?.get?.('content-type') || '').toLowerCase();
+          if (!type || type.includes('text/css') || type.includes('text/plain')) {
+            const text = await response.text();
+            if (typeof text === 'string' && text.length <= MAX_CSS_CHARS) {
+              return { text, baseHref: href };
+            }
+          }
+        }
+      } catch {
+        // 跨域无 CORS 或直连失败时继续检查是否允许本机回环同源回退。
+      }
+      const fallback = resolveLoopbackSameOriginFallback(href, currentPageOrigin());
+      if (!fallback) return null;
+      try {
+        const fallbackRes = await fetchImpl(fallback.relativePath, { credentials: 'same-origin' });
+        if (!fallbackRes?.ok) return null;
+        const fallbackType = (fallbackRes.headers?.get?.('content-type') || '').toLowerCase();
+        if (!fallbackType.includes('text/css')) return null;
+        const text = await fallbackRes.text();
+        return typeof text === 'string' && text.length <= MAX_CSS_CHARS
+          ? { text, baseHref: fallback.baseHref }
+          : null;
+      } catch {
+        return null;
+      }
     });
-    return withTimeout(pending, Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
+  }
+
+  function fetchCssEntry(href, budgetMs = DIRECT_FETCH_TIMEOUT_MS) {
+    return withTimeout(loadCssEntry(href), Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
+  }
+
+  function fetchCss(href, budgetMs = DIRECT_FETCH_TIMEOUT_MS) {
+    return fetchCssEntry(href, budgetMs).then(entry => (entry ? entry.text : null));
   }
 
   /** 返回 { dataUrl } / { tooBig: true } / null。 */
@@ -130,5 +241,5 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
     }).catch(() => null), Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
   }
 
-  return { fetchCss, fetchFont, fetchImage };
+  return { fetchCss, fetchCssEntry, fetchFont, fetchImage };
 }

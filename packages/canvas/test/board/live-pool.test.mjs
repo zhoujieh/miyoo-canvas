@@ -6,6 +6,7 @@ import {
   buildBoardOrderIndex,
   collectParkedBoards,
   pauseLiveDisplays,
+  resolveBoardNodeDisplay,
 } from '../../src/board/live-pool.mjs';
 
 const makeBoard = (id, path = '/' + id, extra = {}) => ({
@@ -21,19 +22,32 @@ const makeBoard = (id, path = '/' + id, extra = {}) => ({
   ...extra,
 });
 
-test('[业务] live-pool：collectParkedBoards 仅收集后台 warm 画板且与当前场景严格去重（#168）', () => {
+test('[业务] live-pool：切场景首帧纳入旧场景 live/warm 画板并与当前场景去重（#211）', () => {
   const a0 = makeBoard('a0');
   const a1 = makeBoard('a1');
+  const a2 = makeBoard('a2');
   const b0 = makeBoard('b0');
-  const allBoards = new Map([['a0', a0], ['a1', a1], ['b0', b0]]);
-  const live = new Map([['a0', 'warm'], ['a1', 'snapshot'], ['b0', 'live'], ['ghost', 'warm']]);
+  const allBoards = new Map([['a0', a0], ['a1', a1], ['a2', a2], ['b0', b0]]);
+  // 模拟切到场景 B 的第 1 次渲染：旧场景 a1 尚未经 useLayoutEffect 降为 warm（仍为 live），a0 已为 warm。
+  const live = new Map([
+    ['a0', 'warm'],
+    ['a1', 'live'],
+    ['a2', 'snapshot'],
+    ['b0', 'live'],
+    ['ghost', 'warm'],
+  ]);
 
-  // 场景 B 激活时，仅后台 warm 且存在的 a0 进入停泊列表；snapshot / 当前场景板 / 已删板均不入列。
+  // 场景 B 激活首帧：后台 warm(a0) 与尚未降级的旧场景 live(a1) 均进入停泊列表防止首帧卸载；当前场景 b0 与 snapshot/已删板不入列。
   const parkedInB = collectParkedBoards({ scene: { boards: [b0] }, live, allBoards });
-  assert.deepEqual(parkedInB.map(b => b.id), ['a0']);
+  assert.deepEqual(parkedInB.map(b => b.id), ['a0', 'a1']);
 
-  // 总览同时包含 a0 与 b0 时，a0 不重复进入停泊列表（同板始终唯一实例）。
-  const parkedInOverview = collectParkedBoards({ scene: { boards: [a0, a1, b0] }, live, allBoards });
+  // 停泊节点首帧 display 仍为 live 时立即归一为 warm，活跃节点保持 live。
+  assert.equal(resolveBoardNodeDisplay('live', true), 'warm');
+  assert.equal(resolveBoardNodeDisplay('warm', true), 'warm');
+  assert.equal(resolveBoardNodeDisplay('live', false), 'live');
+
+  // 总览同时包含 a0/a1/a2/b0 时，任何已出现在当前场景的画板绝不重复进入停泊列表。
+  const parkedInOverview = collectParkedBoards({ scene: { boards: [a0, a1, a2, b0] }, live, allBoards });
   assert.deepEqual(parkedInOverview, []);
   assert.ok(PARKED_BOARD_POSITION.x <= -10000 && PARKED_BOARD_POSITION.y <= -10000);
 });

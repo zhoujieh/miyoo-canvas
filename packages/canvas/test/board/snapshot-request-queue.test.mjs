@@ -183,6 +183,7 @@ test('[业务] LayerCover：失败态不与旧快照叠显且携带实底覆盖�
     onPosterError: () => {},
   }));
   assert.match(loadingWithSnapHtml, /data-content-state="snapshot"/);
+  assert.match(loadingWithSnapHtml, /data-motion-initial="false"[^>]*><img[^>]*data-content-state="snapshot"/);
   assert.doesNotMatch(loadingWithSnapHtml, /data-state-overlay="true"/);
 
   const plainStateHtml = renderToStaticMarkup(React.createElement(StateView, {
