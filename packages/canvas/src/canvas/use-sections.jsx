@@ -7,12 +7,12 @@ import {
   boardLocalPosition,
 } from './canvas-guides.mjs';
 import { groupBounds } from './board-selection.mjs';
+import { mergeSectionAutoExpand } from './board-avoidance.mjs';
 import {
   classifySectionDrawCapture,
   collectDirectChildren,
   collectSectionBoards,
   collectSectionSnapPeers,
-  computeSectionExpandItems,
   computeSectionMoveDrag,
   createSectionId,
   findContainingSection,
@@ -603,36 +603,38 @@ export function useSections({
       }
     }
 
-    // 检查是否有显式 Section 需要随画板移动自动外扩。
-    const overrides = new Map();
+    // 检查是否有显式 Section 需要随画板移动自动外扩，并联动同容器兄弟 Section 级联避让。
+    const movedIds = new Set();
     const touchedSectionIds = new Set();
-    for (const board of boards) {
-      const target = positionsById[board.id];
-      if (!target) continue;
-      overrides.set(board.id, target);
-      const sid = current.model.sectionOf ? current.model.sectionOf(board.id) : current.model.groupOf(board.id);
-      if (sid && current.model.sections?.has(sid)) touchedSectionIds.add(sid);
-    }
-    const mergedById = new Map();
+    const baseBeforeNodes = {};
+    const baseAfterNodes = {};
     for (const board of boards) {
       const target = positionsById[board.id];
       if (!target) continue;
       const before = beforeMap?.[board.id] ?? nodeRectOf(existingNodes[board.id]);
       const after = boardLocalPosition(current.model, board, target);
-      mergedById.set(board.id, { id: board.id, before, after });
+      movedIds.add(board.id);
+      baseBeforeNodes[board.id] = before;
+      baseAfterNodes[board.id] = after;
+      const sid = current.model.sectionOf ? current.model.sectionOf(board.id) : current.model.groupOf(board.id);
+      if (sid && current.model.sections?.has(sid)) touchedSectionIds.add(sid);
     }
-    let expandedAny = false;
-    for (const sectionId of touchedSectionIds) {
-      const section = current.model.sections.get(sectionId);
-      const expandItems = computeSectionExpandItems({ section, model: current.model, existingNodes, boardOverrides: overrides });
-      if (!expandItems) continue;
-      expandedAny = true;
-      for (const item of expandItems) {
-        mergedById.set(item.id, item);
-      }
-    }
-    if (!expandedAny) return false;
-    await current.boardMoves.moveNodes([...mergedById.values()], etag);
+    if (!touchedSectionIds.size) return false;
+    const expanded = mergeSectionAutoExpand({
+      beforeLayout: current.data.layout,
+      afterCanvas: current.data.canvas,
+      afterNodes: baseAfterNodes,
+      beforeNodes: baseBeforeNodes,
+      devices: current.data.devices,
+    });
+    const extraIds = Object.keys(expanded.after).filter(id => !movedIds.has(id));
+    if (!extraIds.length) return false;
+    const items = Object.entries(expanded.after).map(([id, after]) => ({
+      id,
+      before: expanded.before[id] ?? nodeRectOf(existingNodes[id]),
+      after,
+    }));
+    await current.boardMoves.moveNodes(items, etag);
     return true;
   }, []);
 
