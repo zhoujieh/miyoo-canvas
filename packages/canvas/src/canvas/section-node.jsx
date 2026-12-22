@@ -57,7 +57,7 @@ export const SectionNode = memo(function SectionNode({
             onFocus={showTruncatedSectionTitle}
             onClick={event => {
               event.stopPropagation();
-              onSelect?.(id, true, { shiftKey: false });
+              onSelect?.(id, true, { shiftKey: event.shiftKey });
             }}
             onDoubleClick={event => {
               event.stopPropagation();
@@ -94,7 +94,7 @@ export const SectionNode = memo(function SectionNode({
         data-section-move-handle={canMove ? 'surface' : undefined}
         onClick={event => {
           event.stopPropagation();
-          onSelect?.(id, true, { shiftKey: false });
+          onSelect?.(id, true, { shiftKey: event.shiftKey });
         }}
       />
 
@@ -107,7 +107,7 @@ export const SectionNode = memo(function SectionNode({
           ariaLabelPrefix="调整分组大小"
           onHandleClick={event => {
             event.stopPropagation();
-            onSelect?.(id, true, { shiftKey: false });
+            onSelect?.(id, true, { shiftKey: event.shiftKey });
           }}
           onHandleDoubleClick={onFitSection ? (event, handle) => {
             if (handle !== 'n' && handle !== 's' && handle !== 'e' && handle !== 'w') return;

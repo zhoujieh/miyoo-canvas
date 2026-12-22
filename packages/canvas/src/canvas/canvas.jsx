@@ -25,7 +25,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { boardsInMarquee, marqueeRect, mergeMarqueeSelection, normalizeSelection, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
+import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
 
@@ -438,11 +438,16 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   function marqueeHits(start, end) {
     const box = marqueeRect(start, end);
     const worldBox = screenRectToWorld(box, camera.current);
+    const startWorld = screenRectToWorld({ left: start.x, top: start.y, right: start.x, bottom: start.y }, camera.current);
     const heading = titleGeometry(camera.current.zoom).height / (camera.current.zoom || 1);
-    const hits = [
-      ...boardsInMarquee(scene.boards, worldBox, { heading }),
-      ...elementsInMarquee(free.geometryScene.elements, worldBox),
-    ];
+    const hits = resolveMarqueeHits({
+      startWorld: { x: startWorld.left, y: startWorld.top },
+      worldRect: worldBox,
+      boards: scene.boards,
+      captions: scene.captions,
+      elementIds: elementsInMarquee(free.geometryScene.elements, worldBox),
+      heading,
+    });
     return { box, hits };
   }
 
@@ -615,7 +620,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
-      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && scene.boards.length ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理')} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
+      <CanvasToolbar onZoomCommand={runZoomCommand} onCreateGroup={canMoveBoards && model ? () => onMode(mode === 'section' ? 'preview' : 'section') : null} onAutoArrange={canMoveBoards && model && (scene.boards.length || scene.captions.some(c => c.kind === 'section')) ? () => { void sections.autoArrange(); } : null} autoArrangeLabel={selectedBoardIds.size >= 2 ? '自动整理所选画板' : (selectedBoardIds.size === 0 && selectedList.filter(id => sections.hasSection(id)).length >= 2 ? '自动整理所选分组' : (selectedList.length === 1 && sections.hasSection(selectedList[0]) ? '自动整理分组' : '自动整理'))} hasBoardSelection={selectedBoardIds.size > 0} canEditCanvas={Boolean(canMoveBoards)} canWriteAnnotation={canWriteAnnotation}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />

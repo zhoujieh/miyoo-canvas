@@ -269,7 +269,7 @@ test('[业务] 纯变宽不会把右下角邻居错误向下推乱，全自动�
   );
 });
 
-test('[业务] mergeSectionAutoExpand 仅外扩自身 Section，不连环推挤相邻分组与自由画板', () => {
+test('[业务] mergeSectionAutoExpand 外扩自身 Section 并推开重叠兄弟分组，不冲突对象保持原地', () => {
   const beforeCanvas = {
     schema: 'miyoo/0',
     groups: [
@@ -311,8 +311,9 @@ test('[业务] mergeSectionAutoExpand 仅外扩自身 Section，不连环推挤�
   assert.equal(expanded.after['sec-a'].w, 1640);
   assert.equal(expanded.after['sec-a'].h, 1144);
   assert.deepEqual(expanded.before['sec-a'], { x: 0, y: 0, w: 590, h: 1088 });
-  // 相邻分组 sec-b 与自由画板均不再被连环推挤
-  assert.equal(Object.hasOwn(expanded.after, 'sec-b'), false, '相邻分组 sec-b 不应被外扩连环推挤');
+  // 右侧重叠兄弟 sec-b 沿 X 轴顺推开并保持原净距 110px（700 - 590），不冲突对象与子板相对坐标不变
+  assert.deepEqual(expanded.after['sec-b'], { x: 1640 + 110, y: 0, w: 590, h: 1088 });
+  assert.deepEqual(expanded.before['sec-b'], { x: 700, y: 0, w: 590, h: 1088 });
   assert.equal(Object.hasOwn(expanded.after, 'free-far'), false, '不冲突对象应保持 0px 位移');
   assert.equal(Object.hasOwn(expanded.after, 'p-in-b'), false);
   assert.equal(Object.hasOwn(expanded.after, 'b1'), false);

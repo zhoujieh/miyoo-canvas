@@ -9,6 +9,7 @@ import {
   boardLocalPosition,
   snapBoardDrag,
 } from './canvas-guides.mjs';
+import { groupBounds } from './board-selection.mjs';
 import {
   classifySectionDrawCapture,
   collectDirectChildren,
@@ -21,9 +22,11 @@ import {
   nextSectionTitle,
   nodeRectOf,
   planAutoArrange,
+  planMultiSectionMove,
   planSectionDrawPreview,
   planSectionLayoutNodes,
   resizeSectionRect,
+  resolveEnterSectionBoards,
   resolveGroupCreationPlan,
   resolveGroupShortcutAction,
   resolveSectionDrawPointerPoint,
@@ -158,24 +161,34 @@ export function useSections({
         drag.minBounds,
         { snap },
       );
-      return { frame: nextFrame, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
+      return { frame: nextFrame, framesById: null, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
     }
+    const anchorFrame = drag.groupFrame ?? drag.originFrame;
     const desired = boardDragPosition(
-      { x: drag.originFrame.x, y: drag.originFrame.y },
+      { x: anchorFrame.x, y: anchorFrame.y },
       rawDelta,
       zoom,
       snap,
     );
-    const box = { id: drag.section.id, w: drag.originFrame.w, h: drag.originFrame.h };
+    const box = { id: drag.section.id, w: anchorFrame.w, h: anchorFrame.h };
     const { position, spacing } = snapBoardDrag(desired, box, drag.peers, zoom, snap);
     const nextX = Math.round(position.x);
     const nextY = Math.round(position.y);
+    const dx = nextX - anchorFrame.x;
+    const dy = nextY - anchorFrame.y;
     const alignment = snap
       ? boardAlignment({ ...box, x: nextX, y: nextY }, drag.peers, zoom, { markers: true })
       : null;
+    const framesById = drag.sections?.length > 1
+      ? Object.fromEntries(drag.sections.map(sec => {
+          const base = drag.originFrames.get(sec.id) ?? sec.frame;
+          return [sec.id, { ...base, x: base.x + dx, y: base.y + dy }];
+        }))
+      : null;
     return {
-      frame: { ...drag.originFrame, x: nextX, y: nextY },
-      delta: { x: nextX - drag.originFrame.x, y: nextY - drag.originFrame.y },
+      frame: { ...drag.originFrame, x: drag.originFrame.x + dx, y: drag.originFrame.y + dy },
+      framesById,
+      delta: { x: dx, y: dy },
       alignment,
       spacing: snap ? spacing : [],
     };
@@ -218,10 +231,12 @@ export function useSections({
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      const { frame, delta, alignment, spacing } = computeDragResult(drag);
+      const { frame, framesById, delta, alignment, spacing } = computeDragResult(drag);
       setSectionPreview({
         id: drag.section.id,
+        ids: drag.sectionIds,
         frame,
+        framesById,
         delta,
         moving: drag.kind === 'move',
         resizing: drag.kind === 'resize',
@@ -269,14 +284,27 @@ export function useSections({
 
     const boards = collectSectionBoards(current.model, id);
     const point = { x: event.clientX, y: event.clientY };
+    const selectedSections = !resizeHandle && current.selectedList?.includes(id)
+      ? current.selectedList.map(sid => current.model?.sections?.get(sid)).filter(sec => sec?.frame)
+      : [];
+    const dragSections = selectedSections.length > 1 ? selectedSections : [section];
+    const sectionIds = new Set(dragSections.map(sec => sec.id));
+    const originFrames = new Map(dragSections.map(sec => [sec.id, { ...sec.frame }]));
+    const groupFrame = dragSections.length > 1
+      ? groupBounds(dragSections.map(sec => ({ id: sec.id, ...sec.frame })))
+      : { ...section.frame };
     const drag = {
       kind: resizeHandle ? 'resize' : 'move',
       handle: resizeHandle?.dataset?.sectionResizeHandle ?? null,
       pointerId: event.pointerId,
       section,
+      sections: dragSections,
+      sectionIds,
       originFrame: { ...section.frame },
-      minBounds: resizeHandle ? sectionContentBounds(boards) : null,
-      peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, id),
+      originFrames,
+      groupFrame,
+      minBounds: resizeHandle ? sectionContentBounds(boards, { includeHeading: false }) : null,
+      peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, sectionIds),
       origin: point,
       point,
       snap: !event.altKey,
@@ -358,7 +386,7 @@ export function useSections({
     let frame = explicitFrame;
     if (!frame) {
       if (pickedBoards.length > 0) {
-        frame = sectionContentBounds(pickedBoards);
+        frame = sectionContentBounds(pickedBoards, { includeHeading: false });
       } else if (worldPoint && Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y)) {
         frame = {
           x: Math.round(worldPoint.x - SECTION_DEFAULT_WIDTH / 2),
@@ -442,9 +470,21 @@ export function useSections({
     const { frame: nextFrame, delta } = computeDragResult(drag);
     if (sameRect(drag.originFrame, nextFrame)) return;
 
+    const existingNodes = current.data?.layout?.nodes ?? {};
+    if (drag.kind === 'move' && drag.sections?.length > 1) {
+      const items = planMultiSectionMove({
+        sections: drag.sections,
+        originFrames: drag.originFrames,
+        delta,
+        model: current.model,
+        existingNodes,
+      });
+      if (items.length) await current.boardMoves.moveNodes(items, drag.etag);
+      return;
+    }
+
     const section = current.model?.sections?.get(drag.section.id) ?? drag.section;
     const directChildren = collectDirectChildren(current.model, section.id);
-    const existingNodes = current.data?.layout?.nodes ?? {};
     const items = planSectionLayoutNodes({
       section,
       nextFrame,
@@ -500,12 +540,22 @@ export function useSections({
     return result;
   }, [showNotice]);
 
-  // ⌘G / Ctrl+G 成组（选中 1+ 画板），⌘⇧G / Ctrl+Shift+G 解散分组（单选 Section）；Shift+S 切换自由框选绘制分组模式。
+  // ⌘G / Ctrl+G 成组（选中 1+ 画板），⌘⇧G / Ctrl+Shift+G 解散分组（单选 Section）；Shift+S 切换自由框选绘制分组模式；Enter 选中分组内全部画板。
   useEffect(() => {
     if (!active) return;
     const onKeyDown = event => {
       if (event.defaultPrevented || event.repeat || composingEvent(event) || editingEvent(event) || openLayerPresent()) return;
       const current = stateRef.current;
+      if (event.key === 'Enter' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (current.mode !== 'preview') return;
+        if (event.target?.closest?.('[data-canvas-controls], button:not(.section-title-btn), a, [role="button"]:not(.section-title-btn)')) return;
+        const boardIds = resolveEnterSectionBoards({ selectedList: current.selectedList, model: current.model });
+        if (!boardIds) return;
+        event.preventDefault();
+        event.stopPropagation();
+        current.onSelect?.(boardIds, true);
+        return;
+      }
       if (!current.canMoveBoards) return;
       const key = event.key.toLowerCase();
       if (!event.altKey && event.metaKey !== event.ctrlKey && key === 'g') {
@@ -627,10 +677,13 @@ export function useSections({
     const current = stateRef.current;
     if (!current?.canMoveBoards || !current?.model || !current?.boardMoves) return { ok: false, movedCount: 0 };
     const selectedBoards = (current.selectedList ?? []).filter(id => current.model.boards?.has(id));
+    const selectedSections = (current.selectedList ?? []).filter(id => current.model.sections?.has(id));
     let scope = scopeOverride;
     if (!scope) {
       if (selectedBoards.length >= 2) {
         scope = { kind: 'selection', boardIds: selectedBoards };
+      } else if (selectedSections.length >= 2 && selectedBoards.length === 0) {
+        scope = { kind: 'sections', sectionIds: selectedSections };
       } else if (current.selectedList?.length === 1 && current.model.sections?.has(current.selectedList[0])) {
         scope = { kind: 'section', sectionId: current.selectedList[0] };
       } else {
@@ -638,6 +691,8 @@ export function useSections({
       }
     } else if (scope.kind === 'selection' && !scope.boardIds?.length) {
       scope = { kind: 'selection', boardIds: selectedBoards };
+    } else if (scope.kind === 'sections' && !scope.sectionIds?.length) {
+      scope = { kind: 'sections', sectionIds: selectedSections };
     } else if (scope.kind === 'scene' && !scope.sceneId) {
       scope = { kind: 'scene', sceneId: current.scene?.id ?? overviewId };
     }
@@ -649,7 +704,7 @@ export function useSections({
     });
     if (!plan.items.length) return { ok: true, movedCount: 0 };
     await current.boardMoves.moveNodes(plan.items, current.boardMoves.etag);
-    return { ok: true, movedCount: plan.movedBoardIds.length };
+    return { ok: true, movedCount: plan.movedBoardIds.length || plan.items.length };
   }, []);
 
   const fitSectionToContent = useCallback(async id => {
@@ -658,7 +713,7 @@ export function useSections({
     const section = current.model.sections?.get(id);
     if (!section?.frame) return false;
     const boards = collectSectionBoards(current.model, id);
-    const bounds = sectionContentBounds(boards);
+    const bounds = sectionContentBounds(boards, { includeHeading: false });
     if (!bounds) return false;
     const left = Math.floor(bounds.x / boardGrid) * boardGrid;
     const top = Math.floor(bounds.y / boardGrid) * boardGrid;
@@ -687,7 +742,9 @@ export function useSections({
   }, []);
 
   return {
-    movingSectionId: sectionPreview?.moving ? sectionPreview.id : null,
+    movingSectionId: sectionPreview?.moving
+      ? (sectionPreview.ids?.size > 1 ? sectionPreview.ids : sectionPreview.id)
+      : null,
     drawPreview,
     notice,
     isActive: Boolean(sectionPreview?.moving || sectionPreview?.resizing || drawPreview),

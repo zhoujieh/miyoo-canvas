@@ -295,8 +295,16 @@ test('[业务] 总览视角含多个分组与未分组画板时，连续执行�
   const modelAfter1 = createSceneModel(canvas, { nodes: nodesAfter1 }, {});
 
   // 未分组画板应排在所有分组下方且彼此不重叠，相邻 Section 及 Section 与下方画板间距均为 SECTION_GAP (320)
+  // 且每个 Section 作为刚体移动：内部画板相对坐标与容器尺寸完全不变
   const secA = modelAfter1.sections.get('sec-a');
   const secB = modelAfter1.sections.get('sec-b');
+  assert.equal(nodesAfter1['sec-a'].w, 1200);
+  assert.equal(nodesAfter1['sec-a'].h, 720);
+  assert.equal(nodesAfter1['sec-b'].w, 600);
+  assert.equal(nodesAfter1['sec-b'].h, 640);
+  assert.deepEqual(nodesAfter1.a1, layout.nodes.a1);
+  assert.deepEqual(nodesAfter1.a2, layout.nodes.a2);
+  assert.deepEqual(nodesAfter1.b1, layout.nodes.b1);
   assert.equal(secB.frame.y - (secA.frame.y + secA.frame.h), SECTION_GAP);
   const maxSectionBottom = Math.max(
     ...[...modelAfter1.sections.values()].map(sec => sec.frame.y + sec.frame.h),
