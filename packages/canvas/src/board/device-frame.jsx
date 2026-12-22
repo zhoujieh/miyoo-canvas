@@ -471,6 +471,7 @@ function LiveContent({
     };
     const scheduler = createSnapshotCaptureScheduler({
       mode: effectiveWarm ? 'warm' : 'live',
+      shouldRecaptureOnResource: () => bridges?.getSnapshotQuality?.(snapshotKey) !== 'good',
       capture: doFreeze,
     });
     schedulerRef.current = scheduler;

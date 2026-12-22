@@ -331,11 +331,23 @@ export function installSnapshotModule(ctx) {
       clone.removeAttribute('srcset');
       clone.removeAttribute('loading');
       const rect = rectOf(orig);
-      if (!orig.complete || !orig.naturalWidth || !orig.naturalHeight || !isRectInViewport(rect, width, height)) {
+      if (!isRectInViewport(rect, width, height)) {
         clone.removeAttribute('src');
         return;
       }
       const src = orig.currentSrc || orig.getAttribute('src') || '';
+      if (!orig.complete) {
+        if (src) {
+          quality.droppedImages += 1;
+          quality.pendingImages = (quality.pendingImages || 0) + 1;
+        }
+        clone.removeAttribute('src');
+        return;
+      }
+      if (!orig.naturalWidth || !orig.naturalHeight || !src) {
+        clone.removeAttribute('src');
+        return;
+      }
       if (src.startsWith('data:')) {
         if (!isSafeImageDataUrl(src)) clone.removeAttribute('src');
         return;

@@ -103,6 +103,9 @@ test('[代理] snapshot-asset：抓取样式与字体 → 返回规范类型、�
       '/gz.css': ['text/css', gzipSync(CSS), 'gzip'],
       '/a.woff2': ['font/woff2', woff2],
       '/octet.woff2': ['application/octet-stream', woff2],
+      '/bin-octet.woff2': ['binary/octet-stream', woff2],
+      '/ms-opentype.otf': ['application/vnd.ms-opentype', otf],
+      '/empty-ct.woff2': ['', woff2],
       '/a.woff': ['application/font-woff', woff],
       '/a.ttf': ['application/x-font-ttf', ttf],
       '/true.ttf': ['font/ttf', ttfTrue],
@@ -110,7 +113,8 @@ test('[代理] snapshot-asset：抓取样式与字体 → 返回规范类型、�
     };
     const route = routes[req.url];
     if (route) {
-      res.writeHead(200, { 'Content-Type': route[0], ...(route[2] && { 'Content-Encoding': route[2] }), 'Set-Cookie': 'sid=leak; Path=/' });
+      const headers = { ...(route[0] !== '' && { 'Content-Type': route[0] }), ...(route[2] && { 'Content-Encoding': route[2] }), 'Set-Cookie': 'sid=leak; Path=/' };
+      res.writeHead(200, headers);
       return res.end(route[1]);
     }
     if (req.url === '/redirect.css') return res.writeHead(302, { Location: '/ok.css' }).end();
@@ -135,7 +139,8 @@ test('[代理] snapshot-asset：抓取样式与字体 → 返回规范类型、�
     assert.equal((await call('http://cdn.example/redirect.css', 'css')).status, 200);
 
     const fonts = [
-      ['/a.woff2', 'font/woff2'], ['/octet.woff2', 'font/woff2'], ['/a.woff', 'font/woff'],
+      ['/a.woff2', 'font/woff2'], ['/octet.woff2', 'font/woff2'], ['/bin-octet.woff2', 'font/woff2'],
+      ['/ms-opentype.otf', 'font/otf'], ['/empty-ct.woff2', 'font/woff2'], ['/a.woff', 'font/woff'],
       ['/a.ttf', 'font/ttf'], ['/true.ttf', 'font/ttf'], ['/a.otf', 'font/otf'],
     ];
     for (const [file, mime] of fonts) {
@@ -158,6 +163,7 @@ test('[代理] snapshot-asset：类型或魔数不符 → 返回 415，超限与
       case '/text.css': return send('text/plain', CSS);
       case '/html.css': return send('text/html', '<h1>x</h1>');
       case '/png.woff2': return send('font/woff2', PNG_MAGIC);
+      case '/bin-png.woff2': return send('binary/octet-stream', PNG_MAGIC);
       case '/html.woff2': return send('text/html', woff2);
       case '/svg.woff2': return send('image/svg+xml', woff2);
       case '/big.css': return send('text/css', Buffer.alloc(2 * 1024 * 1024 + 16, 0x61));
@@ -172,7 +178,7 @@ test('[代理] snapshot-asset：类型或魔数不符 → 返回 415，超限与
   try {
     for (const [file, kind, status] of [
       ['/text.css', 'css', 415], ['/html.css', 'css', 415],
-      ['/png.woff2', 'font', 415], ['/html.woff2', 'font', 415], ['/svg.woff2', 'font', 415],
+      ['/png.woff2', 'font', 415], ['/bin-png.woff2', 'font', 415], ['/html.woff2', 'font', 415], ['/svg.woff2', 'font', 415],
       ['/big.css', 'css', 413], ['/big-header.css', 'css', 413], ['/bomb.css', 'css', 413],
       ['/big.woff2', 'font', 413], ['/missing.css', 'css', 502],
     ]) {

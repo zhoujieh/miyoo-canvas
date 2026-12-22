@@ -518,6 +518,7 @@ test('[业务] snapshot-styles：跨域样式与已用图标字体 → 失败登
     assert.equal(result.externalFonts.length, 1);
     assert.equal(result.externalFonts[0].url, 'https://cdn.no-cors.example/used.woff2');
     assert.deepEqual(result.usedFontFamilies, ['usedicon']);
+    assert.equal(quality.unresolvedFonts, 1, 'status=loading 的未加载完字体应计入 unresolvedFonts');
 
     const inlinedStyleText = cloneTree.list[1].textContent;
     assert.ok(inlinedStyleText.includes(result.externalFonts[0].token), '已用跨域字体直连失败应写入字体占位 token');
@@ -630,6 +631,58 @@ test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可�
     assert.equal(fetchedUrls.includes('https://cdn.no-cors.example/off.png'), false);
     assert.equal(fetchedUrls.includes('https://cdn.no-cors.example/off-bg.png'), false);
     assert.match(frozen.svgXml, /\[data-miyoo-snap-pe="0"\]::before\{background-image:url\("data:miyoo-snapshot-img-/);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('[业务] snapshot：视口内未完成慢图计入 pendingImages，破图与屏外未完成图不误锁（#210）', async () => {
+  const saved = {
+    window: globalThis.window, document: globalThis.document, location: globalThis.location,
+    fetch: globalThis.fetch, getComputedStyle: globalThis.getComputedStyle, XMLSerializer: globalThis.XMLSerializer,
+  };
+  const head = createMockDomNode('head');
+  const pendingVisible = createMockDomNode('img', {
+    attrs: { src: 'https://cdn.no-cors.example/slow.png' },
+    complete: false,
+    rect: { top: 20, left: 10, bottom: 120, right: 110, width: 100, height: 100 },
+  });
+  const emptySrcPending = createMockDomNode('img', {
+    attrs: { src: '' },
+    complete: false,
+    rect: { top: 20, left: 120, bottom: 120, right: 220, width: 100, height: 100 },
+  });
+  const brokenDone = createMockDomNode('img', {
+    attrs: { src: 'https://cdn.no-cors.example/broken.png' },
+    complete: true, naturalWidth: 0, naturalHeight: 0,
+    rect: { top: 130, left: 10, bottom: 230, right: 110, width: 100, height: 100 },
+  });
+  const offscreenPending = createMockDomNode('img', {
+    attrs: { src: 'https://cdn.no-cors.example/off-slow.png' },
+    complete: false,
+    rect: { top: 1200, left: 10, bottom: 1300, right: 110, width: 100, height: 100 },
+  });
+  const body = createMockDomNode('body', { children: [pendingVisible, emptySrcPending, brokenDone, offscreenPending] });
+  const docEl = createMockDomNode('html', { children: [head, body] });
+
+  globalThis.location = { href: 'http://app.local/home', origin: 'http://app.local' };
+  globalThis.window = { innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0 };
+  globalThis.fetch = async () => ({ ok: false, status: 403 });
+  globalThis.getComputedStyle = () => ({ backgroundImage: 'none', backgroundColor: '#fff', marginTop: '0px', marginLeft: '0px' });
+  globalThis.document = {
+    baseURI: 'http://app.local/home', documentElement: docEl, body,
+    fonts: { ready: Promise.resolve(), [Symbol.iterator]: function* () {} }, adoptedStyleSheets: [],
+    createElement: tag => createMockDomNode(tag),
+    createElementNS: (_ns, tag) => createMockDomNode(tag),
+  };
+  globalThis.XMLSerializer = class { serializeToString() { return '<svg/>'; } };
+
+  try {
+    const ctx = { canvasOrigin: 'http://canvas.local', boardTheme: 'light', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
+    installSnapshotModule(ctx);
+    const frozen = await ctx.captureSnapshot({ scale: 1 });
+    assert.equal(frozen.quality.droppedImages, 1);
+    assert.equal(frozen.quality.pendingImages, 1);
   } finally {
     Object.assign(globalThis, saved);
   }

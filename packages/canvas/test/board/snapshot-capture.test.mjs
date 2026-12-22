@@ -144,7 +144,7 @@ test('[业务] snapshot-capture：页面级信号重新触发稳定后冻结（#
   await clock.advance(600);
   assert.equal(captured.length, 1);
 
-  for (const reason of ['route', 'auth', 'load', 'storage', 'safe-area']) {
+  for (const reason of ['route', 'auth', 'load', 'storage', 'safe-area', 'font']) {
     scheduler.markDirty(reason);
     await clock.advance(599);
     const prevCount = captured.length;
@@ -206,6 +206,37 @@ test('[业务] snapshot-capture：flush 合并在途冻结并在期间新增脏�
   await Promise.all([firstFlush, secondFlush]);
   assert.equal(calls, 2);
   assert.equal(scheduler.isDirty(), false);
+  scheduler.dispose();
+});
+
+test('[业务] snapshot-capture：首拍残缺时慢图加载完自动补拍升级，升级 good 后忽略轮播换图（#210）', async () => {
+  const clock = createFakeClock();
+  const captured = [];
+  let quality = 'partial';
+  const scheduler = createSnapshotCaptureScheduler({
+    capture: rev => { captured.push({ t: clock.now(), rev }); return true; },
+    shouldRecaptureOnResource: () => quality !== 'good',
+    schedule: clock.schedule,
+    cancel: clock.cancel,
+  });
+
+  scheduler.markDirty('initial');
+  await clock.advance(600);
+  assert.equal(captured.length, 1);
+
+  // 首拍因慢图未完判了 partial，随后慢图触发 image 信号：自动进入一次 600ms 稳定补拍。
+  scheduler.markDirty('image');
+  await clock.advance(599);
+  assert.equal(captured.length, 1);
+  await clock.advance(1);
+  assert.equal(captured.length, 2);
+
+  // 补拍升级为 good 后，后续轮播连续触发 image 只记脏，不再定时重拍。
+  quality = 'good';
+  scheduler.markDirty('image');
+  assert.equal(scheduler.isDirty(), true);
+  await clock.advance(5000);
+  assert.equal(captured.length, 2);
   scheduler.dispose();
 });
 

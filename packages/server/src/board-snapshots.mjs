@@ -7,7 +7,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { effectiveBoardIdentityId, effectiveBoardMockId } from '@miyoo/schema/board-subdomain';
 import { deviceGeometry } from '@miyoo/schema/layout';
-import { isLoginEligibleService, isValidLoggedInCookieName } from '@miyoo/schema/service-login';
+import { isLoginEligibleService } from '@miyoo/schema/service-login';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
 export const DEFAULT_SNAPSHOT_TTL_MS = 30 * 60_000;
@@ -429,8 +429,10 @@ export function createBoardSnapshots({
 }
 
 function isLoginGatedWithoutScenario(board, service) {
-  return isLoginEligibleService(service) && isValidLoggedInCookieName(service.loggedInCookie) &&
-    !effectiveBoardIdentityId(board) && !effectiveBoardMockId(board);
+  return isLoginEligibleService(service)
+    && !effectiveBoardIdentityId(board)
+    && !effectiveBoardMockId(board)
+    && board?.data?.mode !== 'mock';
 }
 
 export async function boardSnapshot(request, url, origin, load, snapshots, { slug } = {}) {

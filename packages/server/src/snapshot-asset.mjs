@@ -8,7 +8,7 @@ const DEFAULT_MAX_CONCURRENT = 4;
 const ALLOWED_BODY_KEYS = new Set(['boardId', 'url', 'kind']);
 const CSS_ACCEPT = 'text/css,*/*;q=0.1';
 const FONT_ACCEPT = 'font/woff2,font/woff,font/ttf,font/otf,application/font-woff2,application/font-woff,*/*;q=0.1';
-const FONT_MIME_RE = /^(?:font\/[a-z0-9.+-]+|application\/(?:x-)?font-[a-z0-9.+-]+|application\/octet-stream)$/;
+const FONT_MIME_RE = /^(?:$|font\/[a-z0-9.+-]+|application\/(?:(?:x-)?font-[a-z0-9.+-]+|octet-stream|vnd\.ms-opentype)|binary\/octet-stream)$/;
 
 /**
  * 按魔数识别字体格式并返回规范 MIME；非字体返回 null。

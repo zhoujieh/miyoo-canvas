@@ -157,6 +157,7 @@ export function assessSnapshotQuality({
   isMonochrome = false,
   unresolvedStyles = 0,
   unresolvedFonts = 0,
+  pendingImages = 0,
   failedImages = 0,
   totalImages = 0,
   ratioThreshold = MONOCHROME_RATIO_THRESHOLD,
@@ -165,7 +166,7 @@ export function assessSnapshotQuality({
   if (isMonochrome || (rgba && isMonochromeRgbaSample(rgba, { ratioThreshold, colorDiffThreshold }))) {
     return 'bad';
   }
-  if (unresolvedStyles > 0 || unresolvedFonts > 0) return 'partial';
+  if (unresolvedStyles > 0 || unresolvedFonts > 0 || pendingImages > 0) return 'partial';
   if (totalImages > 0 && (failedImages / totalImages) > PARTIAL_IMAGE_FAILURE_RATIO) return 'partial';
   return 'good';
 }
@@ -267,6 +268,7 @@ export async function developFrozenSnapshot(frozen, {
   let unresolvedStyles = Math.max(0, Number(frozen.quality?.unresolvedStyles) || 0);
   let unresolvedFonts = Math.max(0, Number(frozen.quality?.unresolvedFonts) || 0);
   const droppedImages = Math.max(0, Number(frozen.quality?.droppedImages) || 0);
+  const pendingImages = Math.max(0, Number(frozen.quality?.pendingImages) || 0);
   const usedFamilies = new Set((frozen.usedFontFamilies ?? []).map(normalizeFontFamily).filter(Boolean));
   let fontBudgetLeft = MAX_EXTERNAL_FONTS;
 
@@ -412,6 +414,7 @@ export async function developFrozenSnapshot(frozen, {
     rgba: rasterized.rgba ?? null,
     unresolvedStyles,
     unresolvedFonts,
+    pendingImages,
     failedImages,
     totalImages,
   });

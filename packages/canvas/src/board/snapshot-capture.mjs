@@ -4,7 +4,7 @@ export { readPageToken };
 export const TRANSPARENT_PIXEL =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-export const PAGE_CHANGE_REASONS = Object.freeze(['initial', 'route', 'auth', 'load', 'storage', 'safe-area']);
+export const PAGE_CHANGE_REASONS = Object.freeze(['initial', 'route', 'auth', 'load', 'storage', 'safe-area', 'font']);
 const PAGE_CHANGE_SET = new Set(PAGE_CHANGE_REASONS);
 export const VALID_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
 const VALID_TOKEN_RE = /^data:miyoo-snapshot-img-\d+-[a-f0-9]{16}$/;
@@ -60,6 +60,7 @@ export function createSnapshotCaptureScheduler({
   debounceMs,
   maxWaitMs = 3000,
   mode: initialMode = 'live',
+  shouldRecaptureOnResource = null,
   capture,
   schedule = (fn, ms) => setTimeout(fn, ms),
   cancel = id => clearTimeout(id),
@@ -147,10 +148,15 @@ export function createSnapshotCaptureScheduler({
 
   function markDirty(reason = 'dom') {
     if (disposed) return;
-    const isPageChange = PAGE_CHANGE_SET.has(reason);
     if (currentMode === 'warm' && reason === 'dom') return;
+    const isPageChange = PAGE_CHANGE_SET.has(reason);
+    const shouldUpgradeResource = !isPageChange
+      && currentMode === 'live'
+      && reason === 'image'
+      && !settleCycleActive
+      && Boolean(shouldRecaptureOnResource?.());
     dirtyRevision += 1;
-    if (isPageChange) {
+    if (isPageChange || shouldUpgradeResource) {
       if (inFlight) {
         pendingPageChangeWhileInFlight = true;
         return;

@@ -13,6 +13,7 @@ const data = {
     board('plain', 'shop'),
     board('with-identity', 'shop', { identity: 'alice' }),
     board('with-mock', 'shop', { mock: 'empty-cart' }),
+    board('legacy-mock', 'shop', { mode: 'mock' }),
     board('blank-scenario', 'shop', { identity: '  ', mock: '' }),
     board('open', 'open'),
     board('no-cookie-check', 'weak'),
@@ -36,7 +37,7 @@ test('[代理] board-snapshot：需登录服务的无身份画板 → 204 不渲
   const snapshots = createBoardSnapshots({ render: async () => Buffer.from(String(++renders)) });
   const get = (id, query) => boardSnapshot(request, endpoint(id, query), origin, () => data, snapshots);
   try {
-    for (const id of ['plain', 'blank-scenario']) {
+    for (const id of ['plain', 'blank-scenario', 'no-cookie-check']) {
       assert.equal((await get(id)).status, 204, id);
       assert.equal((await get(id, '&refresh=1')).status, 204, id);
       assert.equal((await get(id, '&cached=1')).status, 204, id);
@@ -53,7 +54,7 @@ test('[代理] board-snapshot：绑定身份/模拟方案、免登录或无登�
   const snapshots = createBoardSnapshots({ render: async () => Buffer.from(String(++renders)) });
   const get = (id, query) => boardSnapshot(request, endpoint(id, query), origin, () => data, snapshots);
   try {
-    for (const id of ['with-identity', 'with-mock', 'open', 'no-cookie-check', 'default-identity']) {
+    for (const id of ['with-identity', 'with-mock', 'legacy-mock', 'open', 'default-identity']) {
       const reply = await get(id);
       assert.equal(reply.status, 200, id);
       assert.equal(reply.headers['Content-Type'], 'image/webp');

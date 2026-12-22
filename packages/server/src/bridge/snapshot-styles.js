@@ -59,10 +59,14 @@ export function readSheetText(sheet, depth = 0) {
   return absolutizeCssUrls(out, base);
 }
 
-function collectUsedFontFamilies() {
+function collectUsedFontFamilies(quality) {
   const used = new Set();
   try {
     for (const face of document.fonts ?? []) {
+      if (face?.status === 'loading') {
+        if (quality) quality.unresolvedFonts += 1;
+        continue;
+      }
       if (face?.status === 'loaded') {
         const family = normalizeFontFamily(face.family);
         if (family && family.length <= 128) used.add(family);
@@ -135,7 +139,7 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
     }
   } catch { /* adoptedStyleSheets 不可读时忽略。 */ }
 
-  const used = collectUsedFontFamilies();
+  const used = collectUsedFontFamilies(quality);
   const fontResults = new Map();
   const fontJobs = [];
   for (const entry of entries) {
