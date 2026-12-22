@@ -2,6 +2,10 @@ import { projectUrl } from '../canvas/project-path.mjs';
 import { boardIdFromSnapshotKey, createSnapshotCache } from './snapshot-cache.mjs';
 import { createExternalImageCache } from './snapshot-capture.mjs';
 import {
+  createSnapshotDevelopQueue,
+  createSnapshotExternalQueue,
+} from './snapshot-pipeline.mjs';
+import {
   buildPersistentSnapshotBucket,
   createSnapshotStore,
   defaultLocalStorage,
@@ -9,34 +13,66 @@ import {
   defaultProjectSlug,
   defaultSessionStorage,
   isSnapshotStale,
+  normalizeStoredSnapshotQuality,
   readStoredAuthEpoch,
   readStoredViewerScope,
   writeStoredAuthEpoch,
   writeStoredViewerScope,
 } from './snapshot-store.mjs';
 
+const MAX_PREWARM_CONCURRENCY = 2;
+
+async function defaultPrewarmDecode(url) {
+  if (typeof Image !== 'function') return;
+  const decoded = new Image();
+  decoded.src = url;
+  await decoded.decode();
+}
+
 /**
  * 为单个画布实例创建快照控制器（挂在 bridges 实例上）：
- * - 统一管理内存快照缓存（零全局 Map 耦合）、IndexedDB 持久化与 capturedAt 超龄判定；
- * - 维护实例级 hasSnapshot / hasFreshSnapshot / authEpoch 与 snapshotStateVersion。
+ * - 统一管理内存快照缓存（零全局 Map 耦合）、IndexedDB 持久化、质量档位（good / partial）与超龄判定；
+ * - 挂载画布级冲印队列（组件卸载不取消、仅快照键失效时取消）与全局外链资源队列（≤3 并发、同 URL 合并）；
+ * - 维护实例级 hasSnapshot / hasGoodSnapshot / hasFreshSnapshot（仅认 good）/ 悬停预热与 snapshotStateVersion。
  */
 export function createBoardSnapshotController({
   isPublicReviewRef,
   changed = () => {},
   store = createSnapshotStore(),
   cache = createSnapshotCache({ trackGlobal: false }),
-  snapshotImages = createExternalImageCache(),
+  snapshotImages = null,
+  externalQueue: injectedExternalQueue = null,
+  developQueueOptions = null,
+  prewarmOptions = null,
   localStorage = defaultLocalStorage(),
   sessionStorage = defaultSessionStorage(),
   fetchImpl = null,
   now = () => Date.now(),
 } = {}) {
+  const imageCache = snapshotImages ?? createExternalImageCache({ limit: 256, ttlMs: 30 * 60_000, now });
+  const externalQueue = injectedExternalQueue ?? createSnapshotExternalQueue({
+    imageCache,
+    ...(typeof fetchImpl === 'function' ? { fetchFn: fetchImpl } : {}),
+    now,
+  });
+
   const snapshotRevisions = new Map();
   const loadedLive = new Set();
-  const memoryBoardCapturedAt = new Map();
-  const persistedBoardCapturedAt = new Map();
+  const memoryKeyMeta = new Map();
+  const memoryBoardMeta = new Map();
+  const persistedKeyMeta = new Map();
+  const persistedBoardMeta = new Map();
+  const prewarmingKeys = new Set();
+  const prewarmCreateUrl = prewarmOptions?.createObjectURL ?? developQueueOptions?.createObjectURL ?? (blob => URL.createObjectURL(blob));
+  const prewarmRevokeUrl = prewarmOptions?.revokeObjectURL ?? developQueueOptions?.revokeObjectURL ?? (url => URL.revokeObjectURL(url));
+  const prewarmDecodeImage = prewarmOptions?.decodeImage !== undefined
+    ? prewarmOptions.decodeImage
+    : (developQueueOptions?.decodeImage !== undefined ? developQueueOptions.decodeImage : defaultPrewarmDecode);
+  let prewarmActive = 0;
+  const prewarmPending = [];
   let stateVersion = 0;
   let hydrateToken = 0;
+  let hydratePromise = null;
   let config = {
     origin: defaultOrigin(),
     projectSlug: defaultProjectSlug(),
@@ -52,78 +88,288 @@ export function createBoardSnapshotController({
     isPublicReview: isPublicReviewRef ? Boolean(isPublicReviewRef.current) : config.isPublicReview,
   });
 
+  const getResourceCacheScope = () => {
+    const ctx = getCurrentContext();
+    if (!ctx.isPublicReview) return '';
+    const info = buildPersistentSnapshotBucket(ctx);
+    return `${info.projectKey}\0${info.viewer}`;
+  };
+
   const bumpStateVersion = () => {
     stateVersion += 1;
     changed();
   };
 
+  const clearMetaByPrefix = (map, prefix) => {
+    for (const key of [...map.keys()]) {
+      if (key.startsWith(prefix)) map.delete(key);
+    }
+  };
+
+  const clearPrewarmPending = () => {
+    while (prewarmPending.length > 0) {
+      const task = prewarmPending.shift();
+      prewarmingKeys.delete(task.key);
+      task.resolve(false);
+    }
+  };
+
+  const clearAllMeta = () => {
+    clearPrewarmPending();
+    memoryKeyMeta.clear();
+    memoryBoardMeta.clear();
+    persistedKeyMeta.clear();
+    persistedBoardMeta.clear();
+  };
+
+  const isBoardGood = boardId => {
+    if (!boardId) return false;
+    if (cache.hasBoard(boardId)) {
+      const meta = memoryBoardMeta.get(boardId);
+      return !meta || meta.quality === 'good';
+    }
+    const persisted = persistedBoardMeta.get(boardId);
+    return Boolean(persisted && persisted.quality === 'good');
+  };
+
+  const isBoardFreshAt = (boardId, nowMs) => {
+    if (!boardId) return false;
+    const isPublic = getCurrentContext().isPublicReview;
+    if (cache.hasBoard(boardId)) {
+      const meta = memoryBoardMeta.get(boardId);
+      if (!meta) return true;
+      if (meta.quality !== 'good') return false;
+      return !isSnapshotStale(meta.capturedAt, { isPublicReview: isPublic, now: nowMs });
+    }
+    const persisted = persistedBoardMeta.get(boardId);
+    if (persisted) {
+      if (persisted.quality !== 'good') return false;
+      return !isSnapshotStale(persisted.capturedAt, { isPublicReview: isPublic, now: nowMs });
+    }
+    return false;
+  };
+
+  const canAcceptSnapshot = (key, quality = 'good') => {
+    if (!key || quality === 'bad') return false;
+    const normQuality = normalizeStoredSnapshotQuality(quality);
+    if (normQuality === 'good') return true;
+    const existing = memoryKeyMeta.get(key)?.quality ?? persistedKeyMeta.get(key)?.quality ?? null;
+    return existing !== 'good';
+  };
+
   function hydratePersistedIndex() {
     const token = ++hydrateToken;
     const ctx = getCurrentContext();
-    void store.listBoardStates({ context: ctx }).then(boardMap => {
+    const loader = typeof store.listSnapshotMeta === 'function'
+      ? store.listSnapshotMeta({ context: ctx }).then(entries => ({ kind: 'meta', entries }))
+      : store.listBoardStates({ context: ctx }).then(boardMap => ({ kind: 'boardMap', boardMap }));
+
+    const currentHydrate = loader.then(payload => {
       if (token !== hydrateToken) return;
-      persistedBoardCapturedAt.clear();
-      for (const [boardId, ts] of boardMap) {
-        persistedBoardCapturedAt.set(boardId, ts);
+      persistedKeyMeta.clear();
+      persistedBoardMeta.clear();
+      let hasAny = false;
+      if (payload.kind === 'meta') {
+        for (const item of payload.entries) {
+          if (!item?.boardId) continue;
+          hasAny = true;
+          const quality = normalizeStoredSnapshotQuality(item.quality);
+          if (item.snapshotKey) {
+            persistedKeyMeta.set(item.snapshotKey, { capturedAt: item.capturedAt, quality });
+          }
+          const prev = persistedBoardMeta.get(item.boardId);
+          if (!prev || item.capturedAt > prev.capturedAt || (item.capturedAt === prev.capturedAt && quality === 'good')) {
+            persistedBoardMeta.set(item.boardId, { capturedAt: item.capturedAt, quality });
+          }
+        }
+      } else {
+        for (const [boardId, ts] of payload.boardMap) {
+          hasAny = true;
+          persistedBoardMeta.set(boardId, { capturedAt: ts, quality: 'good' });
+        }
       }
-      if (boardMap.size > 0) bumpStateVersion();
-    }).catch(() => {});
+      if (hasAny) bumpStateVersion();
+    }).catch(() => {}).finally(() => {
+      if (hydratePromise === currentHydrate) hydratePromise = null;
+    });
+    hydratePromise = currentHydrate;
   }
 
-  return {
+  function findLatestPersistedKey(boardId) {
+    if (!boardId) return null;
+    const prefix = boardId + '\0';
+    let bestKey = null;
+    let bestMeta = null;
+    for (const [key, meta] of persistedKeyMeta) {
+      if (!key.startsWith(prefix)) continue;
+      if (!bestMeta || meta.capturedAt > bestMeta.capturedAt || (meta.capturedAt === bestMeta.capturedAt && meta.quality === 'good')) {
+        bestKey = key;
+        bestMeta = meta;
+      }
+    }
+    return bestKey;
+  }
+
+  function drainPrewarmQueue() {
+    while (prewarmActive < MAX_PREWARM_CONCURRENCY && prewarmPending.length > 0) {
+      const task = prewarmPending.shift();
+      prewarmActive += 1;
+      void (async () => {
+        let prewarmed = false;
+        try {
+          if (task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+            return false;
+          }
+          const loaded = await controller.loadPersistentSnapshot(task.key);
+          if (!loaded?.blob || task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+            return false;
+          }
+          const url = prewarmCreateUrl(loaded.blob);
+          let adopted = false;
+          try {
+            if (prewarmDecodeImage) await prewarmDecodeImage(url);
+            if (task.token !== hydrateToken || controller.snapshotRevision(task.boardId) !== task.rev || cache.peek(task.key)) {
+              return false;
+            }
+            const accepted = controller.setSnapshot(task.key, url, {
+              capturedAt: loaded.capturedAt,
+              quality: loaded.quality,
+              persist: false,
+            });
+            if (accepted !== false) {
+              adopted = true;
+              prewarmed = true;
+            }
+          } finally {
+            if (!adopted) prewarmRevokeUrl(url);
+          }
+          return prewarmed;
+        } catch {
+          return false;
+        } finally {
+          prewarmingKeys.delete(task.key);
+          prewarmActive = Math.max(0, prewarmActive - 1);
+          task.resolve(prewarmed);
+          drainPrewarmQueue();
+        }
+      })();
+    }
+  }
+
+  let developQueue = null;
+
+  const controller = {
     get isPublicReview() {
       return isPublicReviewRef ? Boolean(isPublicReviewRef.current) : config.isPublicReview;
     },
-    snapshotImages,
+    snapshotImages: imageCache,
+    snapshotExternalQueue: externalQueue,
+    get snapshotDevelopQueue() { return developQueue; },
+    getResourceCacheScope,
     snapshotStateVersion: () => stateVersion,
     snapshotEpoch: () => config.authEpoch,
+    peekSnapshot: key => cache.peek(key),
     getSnapshot: key => cache.get(key),
-    setSnapshot(key, url, { blob = null, capturedAt = now(), persist = true } = {}) {
+    getSnapshotQuality: key => memoryKeyMeta.get(key)?.quality ?? persistedKeyMeta.get(key)?.quality ?? null,
+    canAcceptSnapshot,
+    setSnapshot(key, url, { blob = null, capturedAt = now(), quality = 'good', persist = true } = {}) {
+      if (!canAcceptSnapshot(key, quality)) return false;
+      const normQuality = normalizeStoredSnapshotQuality(quality);
       const boardId = boardIdFromSnapshotKey(key);
-      const isPublic = getCurrentContext().isPublicReview;
-      const hadBefore = boardId ? (cache.hasBoard(boardId) || persistedBoardCapturedAt.has(boardId)) : false;
-      const prevTs = boardId ? (memoryBoardCapturedAt.get(boardId) ?? persistedBoardCapturedAt.get(boardId)) : undefined;
-      const wasStale = prevTs !== undefined && isSnapshotStale(prevTs, { isPublicReview: isPublic, now: now() });
-      const nowStale = isSnapshotStale(capturedAt, { isPublicReview: isPublic, now: now() });
+      const checkTime = now();
+      const hadBefore = boardId ? (cache.hasBoard(boardId) || persistedBoardMeta.has(boardId)) : false;
+      const wasGood = boardId ? isBoardGood(boardId) : false;
+      const wasFresh = boardId ? isBoardFreshAt(boardId, checkTime) : false;
+      const prevUrl = cache.peek(key);
+      const prevKeyQuality = memoryKeyMeta.get(key)?.quality ?? null;
+
       cache.set(key, url);
+      memoryKeyMeta.set(key, { capturedAt, quality: normQuality });
       if (boardId) {
-        memoryBoardCapturedAt.set(boardId, capturedAt);
+        memoryBoardMeta.set(boardId, { capturedAt, quality: normQuality });
         if (persist && blob) {
-          persistedBoardCapturedAt.set(boardId, capturedAt);
-          void store.set(key, blob, { capturedAt, context: getCurrentContext() }).catch(() => {});
+          persistedKeyMeta.set(key, { capturedAt, quality: normQuality });
+          persistedBoardMeta.set(boardId, { capturedAt, quality: normQuality });
+          void store.set(key, blob, {
+            capturedAt,
+            quality: normQuality,
+            context: getCurrentContext(),
+          }).catch(() => {});
         }
-        if (!hadBefore || wasStale !== nowStale) {
+        const nowGood = isBoardGood(boardId);
+        const nowFresh = isBoardFreshAt(boardId, checkTime);
+        if (!hadBefore || wasGood !== nowGood || wasFresh !== nowFresh) {
           bumpStateVersion();
+        } else if (prevUrl !== url || prevKeyQuality !== normQuality) {
+          changed();
         }
+      } else if (prevUrl !== url) {
+        changed();
       }
+      return true;
     },
     async loadPersistentSnapshot(key) {
       const ctx = getCurrentContext();
       const loaded = await store.get(key, { context: ctx });
       if (!loaded) return null;
+      const quality = normalizeStoredSnapshotQuality(loaded.quality);
       const boardId = boardIdFromSnapshotKey(key);
+      persistedKeyMeta.set(key, { capturedAt: loaded.capturedAt, quality });
       if (boardId) {
-        const prev = persistedBoardCapturedAt.get(boardId);
-        persistedBoardCapturedAt.set(boardId, loaded.capturedAt);
-        if (prev !== loaded.capturedAt) bumpStateVersion();
+        const prev = persistedBoardMeta.get(boardId);
+        persistedBoardMeta.set(boardId, { capturedAt: loaded.capturedAt, quality });
+        if (!prev || prev.capturedAt !== loaded.capturedAt || prev.quality !== quality) {
+          bumpStateVersion();
+        }
       }
-      return loaded;
+      return { ...loaded, quality };
+    },
+    submitFrozenSnapshot({ snapshotKey, boardId, frozen, priority } = {}) {
+      const resolvedBoardId = boardId || boardIdFromSnapshotKey(snapshotKey);
+      return developQueue.submit({ snapshotKey, boardId: resolvedBoardId, frozen, priority });
+    },
+    updateSnapshotPriority(snapshotKey, priority) {
+      developQueue.updatePriority(snapshotKey, priority);
     },
     hasSnapshot(boardId) {
-      return Boolean(boardId && (cache.hasBoard(boardId) || persistedBoardCapturedAt.has(boardId)));
+      return Boolean(boardId && (cache.hasBoard(boardId) || persistedBoardMeta.has(boardId)));
+    },
+    hasGoodSnapshot(boardId) {
+      return isBoardGood(boardId);
     },
     hasFreshSnapshot(boardId, nowMs = now()) {
-      if (!boardId) return false;
-      const isPublic = getCurrentContext().isPublicReview;
-      if (cache.hasBoard(boardId)) {
-        const ts = memoryBoardCapturedAt.get(boardId);
-        return ts === undefined ? true : !isSnapshotStale(ts, { isPublicReview: isPublic, now: nowMs });
+      return isBoardFreshAt(boardId, nowMs);
+    },
+    async prewarmBoardSnapshots(boardIds, { limit = 16 } = {}) {
+      if (!Array.isArray(boardIds) || !boardIds.length) return 0;
+      const maxBoards = Number.isFinite(limit) && limit >= 1 ? Math.trunc(limit) : 16;
+      if (hydratePromise && persistedKeyMeta.size === 0) {
+        await hydratePromise;
       }
-      if (persistedBoardCapturedAt.has(boardId)) {
-        const ts = persistedBoardCapturedAt.get(boardId);
-        return !isSnapshotStale(ts, { isPublicReview: isPublic, now: nowMs });
+      const seenBoards = new Set();
+      const tasks = [];
+      for (const boardId of boardIds) {
+        if (seenBoards.size >= maxBoards) break;
+        if (typeof boardId !== 'string' || !boardId || seenBoards.has(boardId)) continue;
+        seenBoards.add(boardId);
+        const key = findLatestPersistedKey(boardId);
+        if (!key || cache.peek(key) || prewarmingKeys.has(key)) continue;
+        prewarmingKeys.add(key);
+        let resolveTask;
+        const promise = new Promise(resolve => { resolveTask = resolve; });
+        prewarmPending.push({
+          key,
+          boardId,
+          token: hydrateToken,
+          rev: controller.snapshotRevision(boardId),
+          resolve: resolveTask,
+        });
+        tasks.push(promise);
       }
-      return false;
+      if (!tasks.length) return 0;
+      drainPrewarmQueue();
+      const results = await Promise.all(tasks);
+      return results.filter(Boolean).length;
     },
     configureSnapshotStore({ origin, projectSlug, isPublicReview, viewerScope = '' } = {}) {
       const nextPublic = isPublicReview !== undefined
@@ -164,16 +410,18 @@ export function createBoardSnapshotController({
       };
       if (viewerChanged) {
         hydrateToken += 1;
+        developQueue.cancelAll();
+        externalQueue.clearCaches();
         cache.clear();
-        memoryBoardCapturedAt.clear();
-        persistedBoardCapturedAt.clear();
+        clearAllMeta();
         loadedLive.clear();
         store.rotateSessionKey({ context: info });
         void store.clearProject({ context: info }).catch(() => {});
         bumpStateVersion();
         return;
       }
-      persistedBoardCapturedAt.clear();
+      persistedKeyMeta.clear();
+      persistedBoardMeta.clear();
       hydratePersistedIndex();
     },
     bumpAuthEpoch({ clearStore = false } = {}) {
@@ -183,11 +431,12 @@ export function createBoardSnapshotController({
       config = { ...config, authEpoch: nextEpoch };
       writeStoredAuthEpoch(epochStorage(info.isPublicReview), info.projectKey, info.isPublicReview, nextEpoch);
       hydrateToken += 1;
+      developQueue.cancelAll();
       cache.clear();
-      memoryBoardCapturedAt.clear();
-      persistedBoardCapturedAt.clear();
+      clearAllMeta();
       loadedLive.clear();
       if (clearStore) {
+        externalQueue.clearCaches();
         if (info.isPublicReview) store.rotateSessionKey({ context: ctx });
         void store.clearProject({ context: ctx }).catch(() => {});
       }
@@ -198,26 +447,43 @@ export function createBoardSnapshotController({
       const ctx = getCurrentContext();
       const info = buildPersistentSnapshotBucket(ctx);
       hydrateToken += 1;
+      developQueue.cancelAll();
+      externalQueue.clearCaches();
       cache.clear();
-      memoryBoardCapturedAt.clear();
-      persistedBoardCapturedAt.clear();
+      clearAllMeta();
       if (info.isPublicReview) store.rotateSessionKey({ context: ctx });
       void store.clearProject({ context: ctx }).catch(() => {});
       bumpStateVersion();
     },
-    deleteSnapshot: key => cache.delete(key),
+    deleteSnapshot(key) {
+      developQueue.cancelByKey(key);
+      memoryKeyMeta.delete(key);
+      const boardId = boardIdFromSnapshotKey(key);
+      const removed = cache.delete(key);
+      if (boardId && !cache.hasBoard(boardId)) {
+        memoryBoardMeta.delete(boardId);
+      }
+      return removed;
+    },
     retainSnapshot: url => cache.retain(url),
     releaseSnapshot: url => cache.release(url),
     clearSnapshots: () => {
+      clearPrewarmPending();
+      developQueue.cancelAll();
+      externalQueue.clear();
       cache.clear();
-      snapshotImages.clear();
-      memoryBoardCapturedAt.clear();
+      memoryKeyMeta.clear();
+      memoryBoardMeta.clear();
     },
     snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
     invalidateSnapshots(id) {
-      cache.deleteByPrefix(id + '\0');
-      memoryBoardCapturedAt.delete(id);
-      persistedBoardCapturedAt.delete(id);
+      developQueue.cancelByBoard(id);
+      const prefix = id + '\0';
+      cache.deleteByPrefix(prefix);
+      clearMetaByPrefix(memoryKeyMeta, prefix);
+      clearMetaByPrefix(persistedKeyMeta, prefix);
+      memoryBoardMeta.delete(id);
+      persistedBoardMeta.delete(id);
       void store.deleteByBoard(id, { context: getCurrentContext() }).catch(() => {});
       snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
       bumpStateVersion();
@@ -234,4 +500,13 @@ export function createBoardSnapshotController({
       loadedLive.delete(key);
     },
   };
+
+  developQueue = createSnapshotDevelopQueue({
+    controller,
+    externalQueue,
+    now,
+    ...developQueueOptions,
+  });
+
+  return controller;
 }

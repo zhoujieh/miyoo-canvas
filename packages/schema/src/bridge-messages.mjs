@@ -444,7 +444,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       nestedMode: 'nestedQuery',
     },
     [BRIDGE_COMMANDS.CAPTURE_SNAPSHOT]: {
-      payloadFields: [],
+      payloadFields: ['scale', 'fetchBudgetMs'],
       nestedMode: 'none',
     },
     [BRIDGE_COMMANDS.NAVIGATE]: {

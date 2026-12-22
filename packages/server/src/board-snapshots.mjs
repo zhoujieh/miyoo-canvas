@@ -5,7 +5,9 @@ import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { effectiveBoardIdentityId, effectiveBoardMockId } from '@miyoo/schema/board-subdomain';
 import { deviceGeometry } from '@miyoo/schema/layout';
+import { isLoginEligibleService } from '@miyoo/schema/service-login';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
 export const DEFAULT_SNAPSHOT_TTL_MS = 30 * 60_000;
@@ -426,6 +428,13 @@ export function createBoardSnapshots({
   };
 }
 
+function isLoginGatedWithoutScenario(board, service) {
+  return isLoginEligibleService(service)
+    && !effectiveBoardIdentityId(board)
+    && !effectiveBoardMockId(board)
+    && board?.data?.mode !== 'mock';
+}
+
 export async function boardSnapshot(request, url, origin, load, snapshots, { slug } = {}) {
   if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' } };
   if (request.headers.origin !== origin || (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {
@@ -474,6 +483,8 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
     ? previews.find(item => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
     : null;
   const service = [...routing.services.values()].find(item => item.id === board.source.service);
+  // 服务端无头浏览器没有访客的登录态：需要登录且画板未绑定场景身份 / 模拟方案时，只会拍到登录页或错误内容，直接不渲染。
+  if (url.searchParams.get('invalidate') !== '1' && isLoginGatedWithoutScenario(board, service)) return { status: 204 };
   const upstream = preview?.origin ?? service?.origin;
   const projectSlug = slug ?? (/^\/([^/]+)\/api\/board-snapshot$/.exec(url.pathname)?.[1] || undefined);
   if (app) input.app = { origin, ...(projectSlug && { slug: projectSlug }), id, bridgeOrigin: source.bridgeOrigin,

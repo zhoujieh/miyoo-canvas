@@ -16,6 +16,7 @@ import {
   proxyRequest,
 } from '../src/proxy.mjs';
 import { createTrafficRecorder } from '../src/mock-engine.mjs';
+import { staticCacheControlFor } from '../src/static-upstream.mjs';
 
 const example = fileURLToPath(new URL('./fixtures/schema-v0/canvas/', import.meta.url));
 
@@ -63,7 +64,7 @@ async function createProxyFixture(t, handler) {
   return { app, desc, service, profile, writeProfile, host, req };
 }
 
-test('[代理] proxy：静态 JS/字体/图片透传压缩与分级缓存，普通资源 private, no-cache，哈希产物 private, max-age=300（#198）', async t => {
+test('[代理] proxy：静态资源分级缓存 → 普通资源协商缓存，哈希产物长缓存去 Cookie（#198、#210）', async t => {
   const seen = new Map();
   const jsPayload = 'console.log("miyoo-bundle");'.repeat(40);
   const jsGzip = gzipSync(jsPayload);
@@ -91,6 +92,13 @@ test('[代理] proxy：静态 JS/字体/图片透传压缩与分级缓存，普�
         'Content-Type': 'text/javascript; charset=utf-8',
         ETag: '"hash-v1"',
       }).end('console.log("immutable");');
+    }
+    if (req.url === '/assets/user.a1b2c3d4.js') {
+      return res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        ETag: '"user-v1"',
+        Vary: 'Cookie',
+      }).end('console.log("per-user");');
     }
     if (req.url === '/fonts/inter.woff2') {
       return res.writeHead(200, {
@@ -129,9 +137,13 @@ test('[代理] proxy：静态 JS/字体/图片透传压缩与分级缓存，普�
   for (const hashedPath of ['/assets/app.a1b2c3d4.js', '/assets/index-B3k9x2Lm.js']) {
     const hashed = await f.req(hashedPath, { headers: { 'Accept-Encoding': 'gzip' } });
     assert.equal(hashed.status, 200);
-    assert.equal(hashed.headers['cache-control'], 'private, max-age=300');
-    assert.equal(hashed.headers.vary, 'Accept-Encoding, Cookie');
+    assert.equal(hashed.headers['cache-control'], 'private, max-age=31536000, immutable');
+    assert.equal(hashed.headers.vary, 'Accept-Encoding');
   }
+
+  const perUser = await f.req('/assets/user.a1b2c3d4.js', { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(perUser.headers['cache-control'], 'private, no-cache', '上游声明 Vary: Cookie 的哈希路径不得长缓存');
+  assert.equal(perUser.headers.vary, 'Cookie, Accept-Encoding');
 
   const font = await f.req('/fonts/inter.woff2', { headers: { 'Accept-Encoding': 'br, gzip' } });
   assert.equal(seen.get('/fonts/inter.woff2')['accept-encoding'], 'br, gzip');
@@ -147,6 +159,15 @@ test('[代理] proxy：静态 JS/字体/图片透传压缩与分级缓存，普�
   assert.equal(isHashedImmutableStaticPath('/assets/app.a1b2c3d4.js'), true);
   assert.equal(isHashedImmutableStaticPath('/assets/index-B3k9x2Lm.js'), true);
   assert.equal(isHashedImmutableStaticPath('/assets/my-component.js'), false);
+  // 纯数字日期戳、普通驼峰词、非 8 位的 Vite 风格段不得误判为内容哈希
+  for (const loose of ['/assets/style-20240101.css', '/assets/report.12345678.js', '/assets/chunk-Components2.js', '/assets/chunk-Vendor2Components.js']) {
+    assert.equal(isHashedImmutableStaticPath(loose), false, loose);
+  }
+  assert.equal(staticCacheControlFor('/assets/app.a1b2c3d4.js'), 'private, max-age=31536000, immutable');
+  assert.equal(staticCacheControlFor('/assets/app.a1b2c3d4.js', 'Accept-Encoding'), 'private, max-age=31536000, immutable');
+  assert.equal(staticCacheControlFor('/assets/app.a1b2c3d4.js', 'Origin, Cookie'), 'private, no-cache', '上游自带 Vary: Cookie 时不得长缓存');
+  assert.equal(staticCacheControlFor('/assets/app.a1b2c3d4.js', '*'), 'private, no-cache');
+  assert.equal(staticCacheControlFor('/assets/app.js'), 'private, no-cache');
   assert.equal(isHashedImmutableStaticPath('/main.12345678.hot-update.js'), false);
 });
 
@@ -556,7 +577,8 @@ test('[代理] static-upstream：分级静态缓存、安全区 CSS -sa ETag/304
 
   const hashedBig = await req('/assets/chunk.deadbeef.js', { 'Accept-Encoding': 'gzip' });
   assert.equal(hashedBig.status, 200);
-  assert.equal(hashedBig.headers['cache-control'], 'private, max-age=300');
+  assert.equal(hashedBig.headers['cache-control'], 'private, max-age=31536000, immutable');
+  assert.equal(hashedBig.headers.vary, 'Accept-Encoding', '动态 gzip 后 Vary 仍不得加回 Cookie');
   assert.equal(hashedBig.headers['content-encoding'], 'gzip');
   assert.equal(hashedBig.headers['content-length'], undefined);
   assert.match(hashedBig.headers.etag ?? '', /-gz"$/);
@@ -680,9 +702,9 @@ test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口
   const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html.body)?.[1];
   assert.ok(pageToken);
 
-  // 触发前：哈希资源返回 private, max-age=300；安全区 CSS 命中 -sa 304
+  // 触发前：哈希资源返回一年 immutable；安全区 CSS 命中 -sa 304
   const jsBefore = await call(app.port, '/assets/app.a1b2c3d4.js', { headers: { Host: proxyHost } });
-  assert.equal(jsBefore.headers['cache-control'], 'private, max-age=300');
+  assert.equal(jsBefore.headers['cache-control'], 'private, max-age=31536000, immutable');
   const cssBefore = await call(app.port, '/assets/style.css', { headers: { Host: proxyHost } });
   assert.match(cssBefore.headers.etag ?? '', /^W\/"[0-9a-f]{16}-sa"$/);
   const cssBefore304 = await call(app.port, '/assets/style.css', {
@@ -704,7 +726,7 @@ test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口
   });
   assert.equal(okEpoch.status, 204);
 
-  // 5s 窗口内：强制穿透缓存（跳过 max-age=300 / CSS LRU / 304，不向上游发 If-None-Match）
+  // 5s 窗口内：强制穿透缓存（跳过 max-age=31536000 / CSS LRU / 304，不向上游发 If-None-Match）
   fakeNow += 1000;
   cssVer = 2;
   const jsBypass = await call(app.port, '/assets/app.a1b2c3d4.js', {
@@ -725,7 +747,7 @@ test('[代理] server：POST /<slug>/api/boards/<boardId>/reload-epoch 5s 窗口
   fakeNow += 5000;
   const jsAfter = await call(app.port, '/assets/app.a1b2c3d4.js', { headers: { Host: proxyHost } });
   assert.equal(jsAfter.status, 200);
-  assert.equal(jsAfter.headers['cache-control'], 'private, max-age=300');
+  assert.equal(jsAfter.headers['cache-control'], 'private, max-age=31536000, immutable');
 
   const cssAfter = await call(app.port, '/assets/style.css', { headers: { Host: proxyHost } });
   assert.equal(cssAfter.status, 200);

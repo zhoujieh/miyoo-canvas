@@ -23,9 +23,13 @@ import {
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
-import { createSnapshotCaptureScheduler, rasterizeSnapshotResult } from './snapshot-capture.mjs';
+import { createSnapshotCaptureScheduler } from './snapshot-capture.mjs';
+import { decodeAndCommitSnapshotBlob, resolveSnapshotTaskPriority } from './snapshot-pipeline.mjs';
 import { scheduleSnapshotFetch, snapshotRequestQueue } from './snapshot-request-queue.mjs';
 import { canAdoptHydratedSnapshot } from './snapshot-store.mjs';
+
+const DEPARTURE_FREEZE_TIMEOUT_MS = 800;
+const DEPARTURE_FETCH_BUDGET_MS = 450;
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -151,6 +155,8 @@ function useLiveLoadStatus(active, attempt, onDeadline = null) {
 }
 
 const noopSubscribe = () => () => {};
+const useBridgeSelector = (bridges, selector) =>
+  useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, selector, selector);
 
 function PausedBoard({ board, onRefresh, isPublicReview = false }) {
   return <section className="pending-board" data-content-state="paused">
@@ -287,10 +293,13 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive, allowUnloadFlush = false }) {
+function LiveContent({
+  board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive,
+  selected = false, visible = undefined,
+}) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [cached, setSnapshot] = useState(null);
+  const [localSnapshot, setLocalSnapshot] = useState(null);
   const [snapshotStatus, setSnapshotStatus] = useState(isPublicReview ? 'empty' : 'loading');
   const [refreshing, setRefreshing] = useState(false);
   const [posterBroken, setPosterBroken] = useState(false);
@@ -304,8 +313,15 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const live = warm || display === 'live';
   const queued = display === 'queued';
   const appContainer = Boolean(tabBar || stackActive);
+  const snapshotScale = board.device?.kind === 'phone' ? 2 : 1;
+  const taskPriority = resolveSnapshotTaskPriority({
+    selected: Boolean(selected),
+    visible: visible !== undefined ? Boolean(visible) : (display === 'live' || display === 'snapshot'),
+  });
+  const priorityRef = useRef(taskPriority);
+  priorityRef.current = taskPriority;
 
-  const { w, h, top, bottom, left, right } = board.device;
+  const { top, bottom, left, right } = board.device;
   const deviceSafeArea = useMemo(
     () => ({ top, right, bottom, left }),
     [top, right, bottom, left],
@@ -316,6 +332,21 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const pages = useContext(PageRecovery);
   const entry = stack?.layers.at(-1)?.url ?? source.url;
   const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
+  const hideDeviceNotch = useSyncExternalStore(
+    preferencesStore?.subscribe ?? noopSubscribe,
+    () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true,
+    () => true,
+  );
+  const snapshotKey = buildBoardSnapshotKey(board.id, {
+    source, context: board.context, theme: board.theme, device: board.device, hideDeviceNotch,
+  });
+  const hasControllerSnapshots = typeof bridges?.peekSnapshot === 'function';
+  const controllerSnapshot = useBridgeSelector(
+    bridges,
+    () => (hasControllerSnapshots ? bridges.peekSnapshot(snapshotKey) : (bridges?.getSnapshot?.(snapshotKey) ?? null)),
+  );
+  const cached = controllerSnapshot ?? localSnapshot;
+  image.current = cached;
   const snapshot = basePage ? cached : null;
   const canCaptureNow = Boolean(source.bridgeOrigin) && basePage && (!appContainer || (stack?.layers.length ?? 1) <= 1);
   const [prevLive, setPrevLive] = useState(live);
@@ -323,45 +354,22 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   if (prevLive !== live) {
     setPrevLive(live);
     if (live && flushing) setFlushing(false);
-    // 已有可用快照时缩出直接锁定展示，不再二次回切 flushing 造成揭开/重盖闪烁。
-    else if (!live && allowUnloadFlush && display === 'snapshot' && !image.current && canCaptureNow && schedulerRef.current?.isDirty?.()) {
-      setFlushing(true);
-    }
-  } else if (flushing && (!allowUnloadFlush || display !== 'snapshot' || !canCaptureNow)) {
+    else if (!live && canCaptureNow && schedulerRef.current?.isDirty?.()) setFlushing(true);
+  } else if (flushing && !canCaptureNow) {
     setFlushing(false);
   }
   const effectiveLive = live || flushing;
   const effectiveWarm = warm || flushing;
   // 放开公网评审模式客户端活页截图，严禁触发服务端 /api/board-snapshot（由 resolveSnapshotFetchPlan 守门）。
   const canCaptureLive = canCaptureLiveSnapshot({ display, flushing });
-  const handleBoardDeadline = useCallback(() => {
-    bridges?.get?.(board.id)?.markFailed?.();
-  }, [bridges, board.id]);
+  const handleBoardDeadline = useCallback(() => { bridges?.get?.(board.id)?.markFailed?.(); }, [bridges, board.id]);
   const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt, handleBoardDeadline);
-  const hideDeviceNotch = useSyncExternalStore(
-    preferencesStore?.subscribe ?? noopSubscribe,
-    () => preferencesStore?.getSnapshot()?.hideDeviceNotch ?? true,
-    () => true,
-  );
-  const snapshotKey = buildBoardSnapshotKey(board.id, {
-    source,
-    context: board.context,
-    theme: board.theme,
-    device: board.device,
-    hideDeviceNotch,
-  });
-  const getSnapshotRevision = () => bridges?.snapshotRevision?.(board.id) ?? 0;
-  const snapshotRevision = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getSnapshotRevision, getSnapshotRevision);
-  const getSnapshotEpoch = () => bridges?.snapshotEpoch?.() ?? 0;
-  const snapshotEpoch = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getSnapshotEpoch, getSnapshotEpoch);
-  const getFrameReady = () => Boolean(bridges?.get?.(board.id)?.ready);
-  const frameReady = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameReady, getFrameReady);
-  const getFrameCanCapture = () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false;
-  const frameCanCapture = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameCanCapture, getFrameCanCapture);
-  const getFrameDocKey = () => bridges?.get?.(board.id)?.documentKey ?? '';
-  const frameDocKey = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameDocKey, getFrameDocKey);
-  const getFrameRoute = () => bridges?.get?.(board.id)?.state?.route ?? '';
-  const frameRoute = useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, getFrameRoute, getFrameRoute);
+  const snapshotRevision = useBridgeSelector(bridges, () => bridges?.snapshotRevision?.(board.id) ?? 0);
+  const snapshotEpoch = useBridgeSelector(bridges, () => bridges?.snapshotEpoch?.() ?? 0);
+  const frameReady = useBridgeSelector(bridges, () => Boolean(bridges?.get?.(board.id)?.ready));
+  const frameCanCapture = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false);
+  const frameDocKey = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.documentKey ?? '');
+  const frameRoute = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.state?.route ?? '');
   const basePageRef = useRef(basePage);
   basePageRef.current = basePage;
   const activeCaptureKeyRef = useRef('');
@@ -372,44 +380,42 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     pendingRefreshRef.current = true;
   }
 
+  useEffect(() => {
+    bridges?.updateSnapshotPriority?.(snapshotKey, taskPriority);
+  }, [bridges, snapshotKey, taskPriority]);
+
   useLayoutEffect(() => {
     const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
     activeCaptureKeyRef.current = activeKey;
     const remembered = bridges?.getSnapshot?.(snapshotKey) ?? null;
     image.current = remembered;
-    setSnapshot(remembered);
+    if (!hasControllerSnapshots) setLocalSnapshot(remembered);
     setRefreshing(false);
     setSnapshotStatus(remembered ? 'ready' : (isPublicReview || bridges?.hasLoadedLive?.(snapshotKey)) ? 'empty' : 'loading');
     let cancelled = false;
     if (!remembered && typeof bridges?.loadPersistentSnapshot === 'function') {
       const hydrateSeq = ++captureSeqRef.current;
+      const canAdopt = () => canAdoptHydratedSnapshot({
+        activeKey, currentActiveKey: activeCaptureKeyRef.current, hydrateSeq,
+        adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
+      });
       setHydratingPersistent(true);
       void bridges.loadPersistentSnapshot(snapshotKey).then(async loaded => {
-        if (!loaded?.blob || !canAdoptHydratedSnapshot({
-          activeKey, currentActiveKey: activeCaptureKeyRef.current, hydrateSeq,
-          adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
-        })) return;
-        const url = URL.createObjectURL(loaded.blob);
-        let adopted = false;
-        try {
-          const decoded = new Image();
-          decoded.src = url;
-          await decoded.decode();
-          if (!canAdoptHydratedSnapshot({
-            activeKey, currentActiveKey: activeCaptureKeyRef.current, hydrateSeq,
-            adoptedSeq: adoptedSeqRef.current, hasCurrentImage: Boolean(image.current), cancelled,
-          })) return;
-          adoptedSeqRef.current = hydrateSeq;
-          image.current = url;
-          bridges.setSnapshot?.(snapshotKey, url, { capturedAt: loaded.capturedAt, persist: false });
-          adopted = true;
-          setSnapshot(url);
-          setSnapshotStatus('ready');
-        } catch {
-          // 持久化快照解码失败时静默降级常规加载。
-        } finally {
-          if (!adopted) URL.revokeObjectURL(url);
-        }
+        if (!loaded?.blob || !canAdopt()) return;
+        await decodeAndCommitSnapshotBlob(loaded.blob, {
+          canCommit: canAdopt,
+          commit: url => {
+            const ok = bridges.setSnapshot
+              ? bridges.setSnapshot(snapshotKey, url, { capturedAt: loaded.capturedAt, quality: loaded.quality, persist: false })
+              : true;
+            if (ok === false) return false;
+            adoptedSeqRef.current = hydrateSeq;
+            image.current = url;
+            if (!hasControllerSnapshots) setLocalSnapshot(url);
+            setSnapshotStatus('ready');
+            return true;
+          },
+        });
       }).catch(() => {}).finally(() => {
         if (!cancelled && activeCaptureKeyRef.current === activeKey) setHydratingPersistent(false);
       });
@@ -421,7 +427,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       activeCaptureKeyRef.current = '';
       image.current = null;
     };
-  }, [bridges, isPublicReview, snapshotKey, snapshotRevision, snapshotEpoch]);
+  }, [bridges, hasControllerSnapshots, isPublicReview, snapshotKey, snapshotRevision, snapshotEpoch]);
   useLayoutEffect(() => {
     if (!cached || !bridges?.retainSnapshot) return undefined;
     bridges.retainSnapshot(cached);
@@ -437,61 +443,58 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       return undefined;
     }
     const activeKey = `${snapshotKey}\0${snapshotRevision}\0${snapshotEpoch}`;
-    const controller = new AbortController();
-    const doCapture = async () => {
+    const doFreeze = async (_rev, { departure = false } = {}) => {
       const frame = bridges?.get?.(board.id);
-      if (!frame?.ready || frame.canCaptureSnapshot === false || !basePageRef.current || activeCaptureKeyRef.current !== activeKey || controller.signal.aborted) {
+      if (!frame?.ready || frame.canCaptureSnapshot === false || !basePageRef.current || activeCaptureKeyRef.current !== activeKey) {
         return false;
       }
-      const seq = ++captureSeqRef.current;
-      const result = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 8000).catch(() => null);
-      if (!result || controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
+      const timeoutMs = departure ? DEPARTURE_FREEZE_TIMEOUT_MS : 6000;
+      const payload = departure
+        ? { scale: snapshotScale, fetchBudgetMs: DEPARTURE_FETCH_BUDGET_MS }
+        : { scale: snapshotScale };
+      const frozen = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, payload, timeoutMs).catch(() => null);
+      if (!frozen || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
         return false;
       }
-      const blob = await rasterizeSnapshotResult(result, {
-        boardId: board.id,
-        endpoint: projectUrl('/api/snapshot-image'),
-        imageCache: bridges?.snapshotImages,
-        signal: controller.signal,
-      }).catch(() => null);
-      if (!blob || controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
-        return false;
-      }
-      const url = URL.createObjectURL(blob);
-      const decoded = new Image();
-      decoded.src = url;
-      let adopted = false;
-      try {
-        await decoded.decode();
-        if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current || seq < adoptedSeqRef.current) {
-          return false;
-        }
-        adoptedSeqRef.current = seq;
-        pendingRefreshRef.current = false;
-        image.current = url;
-        bridges?.setSnapshot?.(snapshotKey, url, { blob, capturedAt: Date.now() });
-        adopted = true;
-        setSnapshot(url);
-        setSnapshotStatus('ready');
+      adoptedSeqRef.current = ++captureSeqRef.current;
+      pendingRefreshRef.current = false;
+      if (typeof bridges?.submitFrozenSnapshot === 'function') {
+        void bridges.submitFrozenSnapshot({
+          snapshotKey,
+          boardId: board.id,
+          frozen,
+          priority: priorityRef.current,
+        });
         return true;
-      } catch {
-        return false;
-      } finally {
-        if (!adopted) URL.revokeObjectURL(url);
       }
+      return false;
     };
-    const scheduler = createSnapshotCaptureScheduler({ capture: doCapture });
+    const scheduler = createSnapshotCaptureScheduler({
+      mode: effectiveWarm ? 'warm' : 'live',
+      shouldRecaptureOnResource: () => bridges?.getSnapshotQuality?.(snapshotKey) !== 'good',
+      capture: doFreeze,
+    });
     schedulerRef.current = scheduler;
     scheduler.markDirty('initial');
     const frame = bridges?.get?.(board.id);
     const unsubscribe = frame?.subscribeContentChange?.(reason => scheduler.markDirty(reason));
     return () => {
-      controller.abort();
       unsubscribe?.();
       scheduler.dispose();
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision, snapshotEpoch]);
+  }, [canCaptureLive, frameReady, frameCanCapture, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision, snapshotEpoch, snapshotScale]);
+  const prevDisplayRef = useRef(display);
+  useEffect(() => {
+    const prevDisplay = prevDisplayRef.current;
+    prevDisplayRef.current = display;
+    const scheduler = schedulerRef.current;
+    if (!scheduler) return;
+    if (prevDisplay === 'live' && display === 'warm' && scheduler.isDirty()) {
+      void scheduler.flush({ departure: true });
+    }
+    scheduler.setMode(effectiveWarm ? 'warm' : 'live');
+  }, [display, effectiveWarm]);
   const prevRouteRef = useRef('');
   useEffect(() => {
     const prev = prevRouteRef.current;
@@ -503,7 +506,9 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   useEffect(() => {
     if (!canCaptureLive || !frameReady || !canCaptureNow) return undefined;
     const onVisibility = () => {
-      if (document.hidden) void schedulerRef.current?.flush();
+      if (document.hidden && schedulerRef.current?.isDirty?.()) {
+        void schedulerRef.current.flush({ departure: true });
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
@@ -517,8 +522,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       clearTimeout(timer);
       setFlushing(false);
     };
-    const timer = setTimeout(finish, 350);
-    void (schedulerRef.current?.flush() ?? Promise.resolve()).finally(finish);
+    const timer = setTimeout(finish, DEPARTURE_FREEZE_TIMEOUT_MS);
+    void (schedulerRef.current?.flush({ departure: true }) ?? Promise.resolve()).finally(finish);
     return () => {
       done = true;
       clearTimeout(timer);
@@ -533,7 +538,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       effectiveLive,
       basePage,
       isPublicReview,
-      hasImage: Boolean(image.current),
+      hasImage: Boolean(cached),
       hasLoadedLive: Boolean(bridges?.hasLoadedLive?.(snapshotKey)),
       forceRefresh: refresh.current || pendingRefreshRef.current,
       snapshotRevision,
@@ -567,21 +572,19 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       onTimeout: () => controller.abort(),
       onEmpty: () => { if (!prefetch && !isQueued) setSnapshotStatus('empty'); },
       onBlob: async (blob, signal) => {
-        const url = URL.createObjectURL(blob);
-        const decoded = new Image();
-        decoded.src = url;
-        let adopted = false;
-        try {
-          await decoded.decode();
-          if (signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
-          image.current = url;
-          if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now() });
-          adopted = true;
-          setSnapshot(url);
-          setSnapshotStatus('ready');
-        } finally {
-          if (!adopted) URL.revokeObjectURL(url);
-        }
+        await decodeAndCommitSnapshotBlob(blob, {
+          canCommit: () => !signal.aborted && activeCaptureKeyRef.current === activeKey,
+          commit: url => {
+            const ok = bridges?.setSnapshot
+              ? bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now(), quality: 'good' })
+              : true;
+            if (ok === false) return false;
+            image.current = url;
+            if (!hasControllerSnapshots) setLocalSnapshot(url);
+            setSnapshotStatus('ready');
+            return true;
+          },
+        });
       },
       onFinally: () => setRefreshing(false),
     });
@@ -589,7 +592,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       stopTimers();
       controller.abort();
     };
-  }, [display, effectiveLive, isPublicReview, board.id, bridges, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent]);
+  }, [display, effectiveLive, isPublicReview, board.id, bridges, cached, hasControllerSnapshots, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
@@ -685,7 +688,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     );
   }
 
-  const ready = effectiveLive && !flushing && status === 'ready' && !(effectiveWarm && snapshot);
+  const ready = effectiveLive && status === 'ready' && !(effectiveWarm && snapshot);
   const loadStatus = live ? status : effectiveSnapshotStatus;
   const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
@@ -716,7 +719,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   </>;
 }
 
-export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, isPublicReview = false, onRetryBoard = null, allowUnloadFlush = false, children }) {
+export function DeviceFrame({
+  board, source, display: state, interactive: enabled, mode, bridges,
+  isPublicReview = false, onRetryBoard = null, selected = false, visible = undefined, children,
+}) {
   const warm = state === 'warm';
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
   const display = warm ? 'live' : state;
@@ -784,7 +790,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
           isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />
         : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
+          isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} selected={selected} visible={visible} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} isPublicReview={isPublicReview} />}
       {children}
     </div>;

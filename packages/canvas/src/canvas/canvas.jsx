@@ -16,7 +16,7 @@ import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
 import { FreeTextToolbar } from './free-text-toolbar';
-import { createLiveScheduler } from '../board/live-scheduler.mjs';
+import { createLiveScheduler, MAX_UNBOUND_TOTAL, PUBLIC_MAX_UNBOUND_TOTAL } from '../board/live-scheduler.mjs';
 import { capacity } from '../board/live-budget.mjs';
 import { buildAllBoardSources, buildBoardOrderIndex, collectParkedBoards, pauseLiveDisplays } from '../board/live-pool.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
@@ -146,7 +146,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const policy = runtime?.policy.liveBudget;
   const ceiling = capacity(navigator, policy);
   const [live, setLive] = useState(() => new Map());
-  const scheduler = useRef(null);
+  const scheduler = useRef(null), schedulerLimitRef = useRef(0);
   const wake = useRef(null), throttledRef = useRef(false), hasParkedRef = useRef(false), snapVersionRef = useRef(0), updateLiveRef = useRef(null);
   const drafts = styleHistory?.drafts;
   useLayoutEffect(() => {
@@ -172,7 +172,11 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       setLive(previous => pauseLiveDisplays({ previous, sceneBoardIds, sources }));
       return;
     }
-    scheduler.current ??= createLiveScheduler();
+    const maxUnboundTotal = isPublicReview ? PUBLIC_MAX_UNBOUND_TOTAL : MAX_UNBOUND_TOTAL;
+    if (!scheduler.current || schedulerLimitRef.current !== maxUnboundTotal) {
+      scheduler.current = createLiveScheduler({ maxUnboundTotal });
+      schedulerLimitRef.current = maxUnboundTotal;
+    }
     const { local, full } = measureViewport(area.current);
     const now = performance.now();
     const { displays: next, wake: deadline, throttled } = scheduler.current({
@@ -181,6 +185,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       settled: id => Boolean(bridges?.get?.(id)?.settled),
       snapshotRevision: id => bridges?.snapshotRevision?.(id) ?? 0,
       hasSnapshot: id => Boolean(bridges?.hasSnapshot?.(id) || model?.boards?.get(id)?.poster),
+      hasGoodSnapshot: id => Boolean(bridges?.hasGoodSnapshot?.(id) || model?.boards?.get(id)?.poster),
       hasFreshSnapshot: id => Boolean(bridges?.hasFreshSnapshot?.(id) || model?.boards?.get(id)?.poster),
     }, now);
     throttledRef.current = Boolean(throttled);

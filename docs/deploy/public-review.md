@@ -19,6 +19,8 @@
 | 公网只读 (`Viewer`) | `["canvas:view"]` | 仅浏览画板与查看已有标注，隐藏编辑/标注/Agent/修改单/场景管理入口 |
 | 公网评论 (`Commenter`) | `["canvas:view", "annotation:write"]` | 可新增/回复标注（`Enter` 降级为纯保存评论，不直发 Agent）；仅当 `x-reviewer-id` 匹配 `runtime.viewerAuthorId` 时可编辑/删除本人评论；无解决/验证按钮 |
 
+公网模式对画板快照的外链抓取口径：`POST /<slug>/api/snapshot-image`（图片）与 `POST /<slug>/api/snapshot-asset`（外链 CSS / 字体，`kind: css|font`）共用同一套 SSRF 防护与同源 + 页面令牌鉴权，且**不带任何访客凭据**；两者仅对已通过公网鉴权的访客开放（`auth: view`，Viewer 亦可用），按单 IP 限流（图片 180 次/分、资源 240 次/分），且公网模式**不启用服务端内存缓存**，避免跨访客共享抓取结果。
+
 ## 2. 环境变量说明
 
 | 变量 | 示例值 | 说明 |

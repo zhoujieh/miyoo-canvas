@@ -86,7 +86,7 @@ function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFini
 }
 
 export function SceneEntry({
-  scene, groupId, selected, editing, layoutTransition, onStartEdit, onEndEdit, onSwitch,
+  scene, groupId, selected, editing, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown,
 }) {
   const canManage = Boolean(scene.id && !scene.id.startsWith(':'));
@@ -160,13 +160,17 @@ export function SceneEntry({
   const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
   const iconNode = <Glyph name={glyphName} size={15} />;
   const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
+  const handleHoverOrFocus = () => {
+    measureOverflow();
+    if (!selected) onPrewarmScene?.(scene);
+  };
   const labelContent = editing ? (
     <InlineTitleInput inputRef={inputRef} value={draft} ariaLabel="重命名场景" testId={`scene-rename-input-${scene.id}`} onChange={setDraft} onFinish={finish} />
   ) : (
     <button type="button" className="bm-item scene-nav-item" aria-current={selected ? 'true' : undefined}
       aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       data-active={selected || undefined} data-selected={selected || undefined}
-      onPointerEnter={measureOverflow} onFocus={measureOverflow} onClick={() => onSwitch(scene)}
+      onPointerEnter={handleHoverOrFocus} onFocus={handleHoverOrFocus} onClick={() => onSwitch(scene)}
       onDoubleClick={canManage && onRenameGroup ? event => { event.stopPropagation(); onStartEdit?.(scene.id); } : undefined}>
       <span ref={labelRef} className="bm-item-label ui-list-text">{displayLabel}</span>
     </button>
@@ -201,7 +205,7 @@ export function SceneEntry({
 }
 
 function SceneBranchSection({
-  groupId, index, total, title, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch,
+  groupId, index, total, title, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorderScene,
   canSortCategories, editingCategory, onStartCategoryEdit, onEndCategoryEdit,
   onRenameCategory, onDeleteCategory, onMoveCategory, onCategoryKeyDown,
@@ -305,7 +309,7 @@ function SceneBranchSection({
               {items.map((scene, sceneIndex) => (
                 <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
                   layoutTransition={layoutTransition}
-                  onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch}
+                  onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch} onPrewarmScene={onPrewarmScene}
                   onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
                   canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, sceneIndex) : undefined} />
               ))}
@@ -318,7 +322,7 @@ function SceneBranchSection({
 }
 
 export function Scenes({
-  scope, groups, current, onSwitch, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
+  scope, groups, current, onSwitch, onPrewarmScene, onRenameGroup, onUpdateGroupIcon, onDeleteGroup,
   onReorderGroups, onRenameCategory, onDeleteCategory, onMoveSceneToCategory,
   editingId: controlledEditingId, onEditingIdChange,
 }) {
@@ -522,7 +526,7 @@ export function Scenes({
               onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
               current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
               layoutTransition={layoutTransition}
-              onSwitch={onSwitch} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+              onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
               canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
               onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
               canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
