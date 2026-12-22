@@ -114,10 +114,24 @@ export const linkTools = [
 ];
 
 /** Dispatch link-related MCP tools (`miyoo_upsert_link`). */
-export function handleLinkTool(toolName, args, ctx) {
-  return ctx.runSerializedWrite(async () => {
+export async function handleLinkTool(toolName, args, ctx) {
+  const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     if (toolName === 'miyoo_upsert_link') return upsertLink(file, args);
     throw new Error('未知工具：' + toolName);
   });
+  if (toolName === 'miyoo_upsert_link' && ctx.registeredAgentId) {
+    const boardIds = [...new Set([args.from, args.to].filter(Boolean))];
+    if (boardIds.length > 0) {
+      void ctx.enqueuePresence(() => ctx.report({
+        agentId: ctx.registeredAgentId,
+        name: ctx.getClientDisplayName?.() ?? ctx.registeredAgentId.slice(0, 40),
+        boardIds,
+        action: 'editing',
+        ttlMs: 30_000,
+        mergeTargets: true,
+      })).catch(() => {});
+    }
+  }
+  return result;
 }
