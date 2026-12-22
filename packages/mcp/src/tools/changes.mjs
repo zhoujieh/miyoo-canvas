@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
-import { agentAckChanges, agentGetChanges, agentReportChanges } from '../../../server/src/changes.mjs';
-import { deriveBatchPresence } from '../../../server/src/presence.mjs';
-import { resolveProjectLocation } from '../../../server/src/project-location.mjs';
+import { agentAckChanges, agentGetChanges, agentReportChanges } from '@miyoo/server/changes';
+import { deriveBatchPresence } from '@miyoo/server/presence';
+import { resolveProjectLocation } from '@miyoo/server/project-location';
 import {
   agentId,
   batchIdSchema,

@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validate, validateDocument, write } from '@miyoo/schema';
 import { isValidSlug, profileDirFor, projectIdFor, within } from './project-location.mjs';
+import { isPlainObject } from './runtime-utils.mjs';
 
 const BOARD_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const CONNECT_PROXY_ROUTE_PATTERN = /^\/api\/boards\/([^/]+)\/connect-proxy$/;
@@ -23,10 +24,6 @@ class ConnectProxyError extends Error {
 
 function reject(status, code, message, extra) {
   throw new ConnectProxyError(status, code, message, extra);
-}
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isValidSameOriginReferer(referer, origin) {

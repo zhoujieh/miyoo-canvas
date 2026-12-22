@@ -3,8 +3,10 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { fetchServerStatus, localRequest, samePath } from '../../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
+import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN as SERVICE_ID_RE } from '@miyoo/schema/board-subdomain';
+import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_URL_USERINFO_RE } from '@miyoo/schema/redaction';
+import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
+import { projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
 import {
   boolean,
   isSensitiveKey,
@@ -17,8 +19,6 @@ import {
   tool,
 } from './common.mjs';
 
-const RESERVED_SERVICE_IDS = new Set(['canvas', 'www', 'api', 'miyoo']);
-const SERVICE_ID_RE = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'serviceId',
   'origin',
@@ -51,10 +51,10 @@ const CONTAINER_LEGACY_CALL_KEYS = new Set(['action', 'urlPath', 'url', 'label',
 
 const SENSITIVE_VALUE_PATTERNS = [
   { label: 'Authorization/Bearer 凭证', re: /(?:^|[\s;])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/i },
-  { label: 'JWT 令牌', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
+  { label: 'JWT 令牌', re: CORE_JWT_RE },
   { label: 'Cookie/Authorization/API-Key 头', re: /(?:^|[\s;])(?:cookie|set-cookie|authorization|x-api-key|api-key)\s*[:=]/i },
-  { label: '敏感访问令牌', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/ },
-  { label: 'URL 内嵌账密', re: /https?:\/\/[^/\s@]+:[^/\s@]+@/i },
+  { label: '敏感访问令牌', re: CORE_KNOWN_TOKEN_RE },
+  { label: 'URL 内嵌账密', re: CORE_URL_USERINFO_RE },
 ];
 
 function hasSensitiveUrlQueryParam(value) {

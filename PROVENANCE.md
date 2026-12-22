@@ -143,6 +143,7 @@
 - `packages/canvas/src/board/board-properties.jsx`
 - `packages/canvas/src/board/board-bridge.jsx`
 - `packages/canvas/src/board/live-budget.mjs`
+- `packages/canvas/src/board/live-pool.mjs`
 - `packages/canvas/src/board/live-scheduler.mjs`
 - `packages/canvas/src/board/route-recovery.mjs`
 - `packages/canvas/src/board/snapshot-cache.mjs`
@@ -192,6 +193,7 @@
 - `packages/canvas/src/agents/agent-status-pill.jsx`
 - `packages/canvas/src/tokens.css`
 - `packages/canvas/src/ui/controls.jsx`
+- `packages/canvas/src/ui/error-boundary.jsx`
 - `packages/canvas/src/ui/icons.css`
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`
@@ -286,6 +288,7 @@
 - `packages/canvas/src/canvas/section-model.mjs`
 - `packages/canvas/src/canvas/section-node.jsx`
 - `packages/canvas/src/canvas/section-scope-freeze.mjs`
+- `packages/canvas/src/canvas/shared-utils.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
 - `packages/canvas/src/canvas/use-sections.jsx`

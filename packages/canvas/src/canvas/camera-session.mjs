@@ -74,8 +74,13 @@ export function runSceneEntryTransition({
   if (!plane) return;
   const focusTargetBoard = boardFocus && scene.boards.find(board => board.id === boardFocus.id);
   if (focusTargetBoard) {
-    if (boardFocus.animate === false) return;
     const focusTarget = fitSceneCamera(plane, [focusTargetBoard], 1, clamp);
+    if (boardFocus.animate === false) {
+      sceneEnteringRef.current = false;
+      behaviorRef.current = 'focus';
+      adapter.setCamera(focusTarget, { immediate: true });
+      return;
+    }
     const entry = reduced ? focusTarget : sceneEntryCamera(focusTarget, measureViewport(plane).local, clamp);
     sceneEnteringRef.current = !reduced;
     adapter.setCamera(entry, { immediate: true });
@@ -98,6 +103,26 @@ export function runSceneEntryTransition({
     behaviorRef.current = 'fit';
     cameraSession.update(scene.id, { x: -target.x * target.s, y: -target.y * target.s, zoom: target.s });
   }, { pace: 'base', ease: 'ease-out' });
+}
+
+export function applySceneSwitchCamera({
+  plane, scene, enteringScene, boardFocus, reduced, clamp = defaultClampZoom,
+  adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
+}) {
+  if (!plane) return;
+  if (enteringScene) {
+    runSceneEntryTransition({
+      plane, scene, boardFocus, reduced, clamp,
+      adapter, animateCamera, frameRef, behaviorRef, fitCeilingRef, sceneEnteringRef, cameraSession,
+    });
+    return;
+  }
+  const restored = cameraSession.view(scene.id);
+  const next = restored
+    ? { x: -restored.x / restored.zoom, y: -restored.y / restored.zoom, s: restored.zoom }
+    : fitSceneCamera(plane, [...scene.boards, ...scene.captions], fitCeilingRef.current, clamp);
+  behaviorRef.current = restored ? 'free' : 'fit';
+  adapter.setCamera(next, { immediate: true });
 }
 
 export function createCameraSession(scope, scenes, storage) {

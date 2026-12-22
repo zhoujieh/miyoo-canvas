@@ -3,10 +3,10 @@ import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps } fr
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
+import { sameJson as same } from './shared-utils.mjs';
 
 export { executeAddLink, executeAddScene, executeDeleteLinks };
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 export const targetOf = (canvas, target) => {

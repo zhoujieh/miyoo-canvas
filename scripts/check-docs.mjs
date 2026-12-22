@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { countLines, IGNORED_SYSTEM_FILES, sha256File, walkFiles as walkFilesBase } from './fs-utils.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'deploy', 'local']);
@@ -15,31 +15,11 @@ const allowedRoleRootFiles = {
 const MAX_ARCHITECTURE_LINES = 200;
 const REPO_PATH_PREFIX_RE = /^(?:packages|scripts|examples|docs)\/[A-Za-z0-9._\-\/\u4e00-\u9fff]+$/;
 const IGNORED_REPO_PATH_PREFIXES = ['docs/local/', 'docs/tasks/', 'docs/results/'];
-const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
-function sha256File(file) {
-  return createHash('sha256').update(readFileSync(file)).digest('hex');
-}
-
 function walkFiles(dir, prefix = '') {
-  if (!existsSync(dir)) return [];
-  const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (ignoredSystemFiles.has(entry.name)) continue;
-    const rel = prefix ? prefix + '/' + entry.name : entry.name;
-    if (entry.isDirectory()) out.push(...walkFiles(path.join(dir, entry.name), rel));
-    else if (entry.isFile()) out.push(rel);
-  }
-  return out;
-}
-
-function countLines(text) {
-  if (!text) return 0;
-  const lines = text.split(/\r?\n/);
-  if (lines.at(-1) === '') lines.pop();
-  return lines.length;
+  return walkFilesBase(dir, { prefix, skipNames: IGNORED_SYSTEM_FILES });
 }
 
 function stripFencedCode(text) {
@@ -107,7 +87,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
 
   const docsDir = path.join(rootDir, 'docs');
   for (const entry of existsSync(docsDir) ? readdirSync(docsDir, { withFileTypes: true }) : []) {
-    if (ignoredSystemFiles.has(entry.name)) continue;
+    if (IGNORED_SYSTEM_FILES.has(entry.name)) continue;
     if (entry.isFile() && entry.name !== 'README.md') {
       errors.push(`docs/ 根目录只允许 README.md，发现多余文件：docs/${entry.name}`);
     } else if (entry.isDirectory() && !allowedDocsDirs.has(entry.name)) {
@@ -119,7 +99,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     const roleDir = path.join(docsDir, role);
     if (!existsSync(roleDir)) continue;
     for (const entry of readdirSync(roleDir, { withFileTypes: true })) {
-      if (ignoredSystemFiles.has(entry.name)) continue;
+      if (IGNORED_SYSTEM_FILES.has(entry.name)) continue;
       if (entry.isDirectory() && !allowedModuleDirs.has(entry.name)) {
         errors.push(`docs/${role}/ 二级模块目录不在白名单中：docs/${role}/${entry.name}`);
       } else if (entry.isFile()) {

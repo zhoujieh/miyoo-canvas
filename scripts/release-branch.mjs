@@ -15,9 +15,9 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { repoConventionViolations } from './check-repo-conventions.mjs';
+import { IGNORED_SYSTEM_FILES as IGNORED_FILES } from './fs-utils.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
 const FORBIDDEN_RELEASE_SEGMENTS = new Set([
   'node_modules',
   'examples',

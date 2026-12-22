@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { read } from '@miyoo/schema';
-import { fetchServerStatus, localRequest, samePath } from '../../../server/src/control.mjs';
-import { projectIdFor, resolveProjectLocation } from '../../../server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../../../server/src/version.mjs';
+import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
+import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
+import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { boolean, enumeration, isSensitiveKey, resolveEffectiveProfileDir, tool } from './common.mjs';
 
 export const FEEDBACK_REPO = 'zhoujieh/miyoo-ux-canvas';

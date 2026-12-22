@@ -1,14 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { projectUrl } from '../canvas/project-path.mjs';
-
-function writeAuthHeaders(extra = {}) {
-  const token = typeof document === 'undefined'
-    ? ''
-    : (document.querySelector('meta[name="miyoo-page-token"]')?.getAttribute('content') ?? '');
-  return token ? { ...extra, 'X-Miyoo-Page-Token': token } : extra;
-}
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const UNGROUPED_LABEL = '项目默认';
 
@@ -67,7 +60,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     try {
       const response = await fetch(projectUrl('/api/agents/sessions/link'), {
         method: 'POST',
-        headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentIds, groupId }),
       });
       const data = await response.json().catch(() => ({}));
@@ -90,7 +83,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     try {
       const response = await fetch(projectUrl('/api/agents/sessions/bind'), {
         method: 'POST',
-        headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId, groupId }),
       });
       const data = await response.json().catch(() => ({}));
@@ -114,7 +107,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
     try {
       const response = await fetch(projectUrl('/api/agents/sessions/unlink'), {
         method: 'POST',
-        headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ agentId }),
       });
       const data = await response.json().catch(() => ({}));

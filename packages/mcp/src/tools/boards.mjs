@@ -2,12 +2,12 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
 import { boardLocalPosition, createSceneModel } from '@miyoo/schema/layout';
-import { autoBindSessionGroup, resolveBoardGroupId } from '../../../server/src/agent-sessions.mjs';
-import { summarizeIdentities } from '../../../server/src/identities.mjs';
-import { loadProjectMocks } from '../../../server/src/mock-engine.mjs';
-import { recordLayoutWriteJournal } from '../../../server/src/layout-guard.mjs';
-import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
-import { projectIdFor, resolveSafeLocalProfileDir } from '../../../server/src/project-location.mjs';
+import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
+import { summarizeIdentities } from '@miyoo/server/identities';
+import { loadProjectMocks } from '@miyoo/server/mock-engine';
+import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
+import { sanitizeDisplayName } from '@miyoo/server/presence';
+import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
   computeAutoPosition,

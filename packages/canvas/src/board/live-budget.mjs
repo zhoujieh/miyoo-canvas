@@ -72,6 +72,26 @@ export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, p
   return Math.min(14, cores, memory, policy?.maxFrames ?? Infinity);
 }
 
+export function boardSourceSignature(source, board = null) {
+  if (!source) return '';
+  const device = board?.device;
+  const devicePart = device
+    ? `${device.kind ?? ''}:${device.w ?? ''}x${device.h ?? ''}:${device.top ?? 0},${device.right ?? 0},${device.bottom ?? 0},${device.left ?? 0}`
+    : '';
+  const contextPart = board?.context ? JSON.stringify(board.context) : '';
+  return [
+    source.url ?? '',
+    source.configHash ?? '',
+    source.bridgeOrigin ?? '',
+    source.disabledBridgeOrigin ?? '',
+    source.previewId ?? '',
+    source.themeVia ?? '',
+    board?.theme ?? '',
+    devicePart,
+    contextPart,
+  ].join('\0');
+}
+
 export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport, plan) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();
@@ -80,8 +100,10 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const centerX = priority.left + width / 2, centerY = priority.top + height / 2;
   const { x, y, zoom } = camera;
   const candidates = [];
+  const inSceneIds = new Set();
   let ahead;
   for (const board of boards) {
+    inSceneIds.add(board.id);
     const source = typeof sources.get === 'function' ? sources.get(board.id) : sources.has(board.id);
     if (!source || source.offline) continue;
     const left = x + board.x * zoom;
@@ -113,15 +135,30 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     if (!live && !(plan?.keep && prior?.expires > plan.now)) continue;
     if (plan?.moving && !prior) continue;
     candidates.push({
-      id, live, distance, area: live ? exposed : w * h, selected: live && id === selected,
+      id, live, inScene: true, distance, area: live ? exposed : w * h, selected: live && id === selected,
       retained: previous.get(id) === 'live', dirty: Boolean(prior && plan?.drafts?.has(id)),
       used: prior?.used ?? 0, expires: prior?.expires ?? 0,
     });
   }
+  if (plan && maxFrames && areaRatio !== 0 && plan.keepBackground !== false && previous?.size) {
+    for (const [id, prior] of previous) {
+      if (inSceneIds.has(id)) continue;
+      const source = typeof sources.get === 'function' ? sources.get(id) : sources.has(id);
+      if (!source || source.offline) continue;
+      if (!(prior?.expires > plan.now)) continue;
+      const area = (prior.w > 0 && prior.h > 0) ? (prior.w * zoom) * (prior.h * zoom) : 0;
+      candidates.push({
+        id, live: false, inScene: false, distance: Infinity, area, selected: false,
+        retained: false, dirty: Boolean(plan.drafts?.has(id)),
+        used: prior.used ?? 0, expires: prior.expires ?? 0,
+      });
+    }
+  }
   if (plan) {
-    // 为视野内目标留出入口，再保护已有草稿和最近交互。其余实例按离屏顺序释放。
+    // 当前激活场景优先于跨场景后台停泊画板；同场景内为视野内目标留出入口，再保护草稿与最近交互。
     const center = candidates.filter(item => item.live).sort((a, b) => a.distance - b.distance)[0];
-    candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
+    candidates.sort((a, b) => Number(b.inScene) - Number(a.inScene) ||
+      Number(b.selected) - Number(a.selected) ||
       Number(b === center) - Number(a === center) || Number(b.dirty) - Number(a.dirty) ||
       b.used - a.used || Number(b.live) - Number(a.live) ||
       (a.live ? a.distance - b.distance : b.expires - a.expires));

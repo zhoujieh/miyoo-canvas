@@ -1,6 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
+import { safeEqualText } from './runtime-utils.mjs';
 
 export { expectedOrcaAgentId };
 
@@ -23,10 +24,8 @@ function chars(value, min, max) {
 }
 
 function validLeaseToken(provided, expected) {
-  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided) return false;
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (!provided) return false;
+  return safeEqualText(provided, expected);
 }
 
 function pickColor(agentId) {

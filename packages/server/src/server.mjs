@@ -1,5 +1,6 @@
 import http from 'node:http';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isMainEntry, safeEqualText } from './runtime-utils.mjs';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -46,8 +47,8 @@ import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSe
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { createIdentityStore } from './identities.mjs';
-import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
-import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
+import { computeMocksEtag, createMockHitTracker, createTrafficRecorder } from './mock-engine.mjs';
+import { buildScenarioProxyContext, createMainCookieMirror } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
@@ -275,12 +276,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   };
 }
 
-function validControlToken(provided, expected) {
-  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const validControlToken = safeEqualText;
 
 async function readJsonBody(request, maxBytes = 64 * 1024) {
   const chunks = [];
@@ -468,7 +464,7 @@ export async function start(options = {}) {
     });
     const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy();
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
-    const traffic = network.isPublicReview ? null : createTrafficRecorder();
+    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -490,6 +486,7 @@ export async function start(options = {}) {
         isPublicReview: network.isPublicReview, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
         cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug) : null,
       });
+      mockHitTracker.syncEtag(data.etags?.mocks ?? null);
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);
       logProfileDiagnostics(data.diagnostics);
       return data;
@@ -501,15 +498,14 @@ export async function start(options = {}) {
       media,
       snapshots,
       snapshotImages,
-      identityStore,
-      traffic,
+      identityStore, traffic, mainCookieMirror, mockHitTracker,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close(); identityStore?.close?.(); wsRegistry.disconnectProject(meta.slug);
+        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); wsRegistry.disconnectProject(meta.slug);
         await snapshots.close();
       },
     };
@@ -887,7 +883,7 @@ export async function start(options = {}) {
         const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
           ...resolvedBoardContext,
-          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, publicSession, isPublicReview: network.isPublicReview }),
+          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, mainCookieMirror: rt.mainCookieMirror, mockHitTracker: rt.mockHitTracker, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           isPublicReview: network.isPublicReview,
           frames,
@@ -1165,16 +1161,7 @@ async function main() {
   console.log('画板服务 ' + app.origin);
 }
 
-function isMainEntry() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMainEntry()) {
+if (isMainEntry(import.meta.url)) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

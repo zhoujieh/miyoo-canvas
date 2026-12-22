@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
-import { devicePresets } from '../../canvas/src/board/devices.mjs';
-import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
+import { devicePresets } from './layout/devices.mjs';
+import { iconNameSet } from './layout/icon-names.mjs';
+import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_SENSITIVE_KEY_EXACT, CORE_SENSITIVE_KEY_SUFFIX_RE, CORE_URL_USERINFO_RE } from './redaction.mjs';
+import { FORBIDDEN_IDENTITY_HEADERS, HTTP_HEADER_NAME_PATTERN, IDENTITY_ID_PATTERN, UNSAFE_HEADER_CHARS } from './security-constants.mjs';
 import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
@@ -20,35 +22,24 @@ const forbiddenBindingKeys = new Set([
   'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
 ]);
 const repoCredentialKeyExact = new Set([
-  'cookie', 'cookies', 'setcookie', 'authorization', 'auth', 'bearer', 'token',
-  'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'csrftoken', 'xsrftoken',
-  'sessiontoken', 'bearertoken', 'oauthtoken', 'jwt',
-  'session', 'sessionid', 'sessionkey', 'sessid', 'sesskey',
-  'jsessionid', 'phpsessid', 'connectsid', 'sid',
-  'password', 'passwd', 'pwd', 'passphrase',
-  'secret', 'clientsecret', 'appsecret', 'apisecret',
-  'apikey', 'accesskey', 'secretkey', 'privatekey', 'signingkey', 'encryptionkey',
-  'credential', 'credentials', 'headers', 'authheader', 'authheaders', 'signature',
+  ...CORE_SENSITIVE_KEY_EXACT,
+  'auth', 'headers', 'authheader', 'authheaders',
 ]);
-const repoCredentialKeySuffix = /(?:password|passwd|passphrase|pwd|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|sessionkey|sessid|sesskey|jsessionid|phpsessid|connectsid)$/;
+const repoCredentialKeySuffix = CORE_SENSITIVE_KEY_SUFFIX_RE;
 const repoCredentialValuePatterns = [
   /(?:^|[\s;,"'])bearer\s+[A-Za-z0-9._~+/=-]{6,}/i,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  CORE_JWT_RE,
   /(?:^|[\s;,"'])(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key|api-key)\s*[:=]\s*(?!\[REDACTED\](?:$|[\s;,"']))\S+/i,
   /(?:^|[\s;,"'?&])(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd)\s*=\s*(?!\[REDACTED\](?:$|[\s;&,"']))[^\s;&,"']+/i,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/,
-  /https?:\/\/[^/\s@]+:[^/\s@]+@/i,
+  CORE_KNOWN_TOKEN_RE,
+  CORE_URL_USERINFO_RE,
 ];
 const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
 const sensitiveQueryParamPattern = /[?&#]([A-Za-z0-9_.-]{1,64})=(?!\[REDACTED\](?:$|[&#\s,"']))/g;
-const identityIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const httpHeaderNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const forbiddenIdentityHeaders = new Set([
-  'host', 'cookie', 'set-cookie', 'content-length', 'transfer-encoding',
-  'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'proxy-authenticate',
-  'proxy-authorization', 'te', 'trailer',
-]);
-const unsafeHeaderChars = /[\r\n\0]/;
+const identityIdPattern = IDENTITY_ID_PATTERN;
+const httpHeaderNamePattern = HTTP_HEADER_NAME_PATTERN;
+const forbiddenIdentityHeaders = FORBIDDEN_IDENTITY_HEADERS;
+const unsafeHeaderChars = UNSAFE_HEADER_CHARS;
 
 export function isBasicAuthBase64(token) {
   if (typeof token !== 'string' || token.length < 4 || token.length % 4 !== 0) return false;

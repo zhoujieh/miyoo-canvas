@@ -8,6 +8,7 @@ import {
   findEvictedAssetSrcs,
 } from '../canvas/free-elements-model.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { sameJson as same } from '../canvas/shared-utils.mjs';
 import {
   commitPropertyHistory,
   executeAddElement,
@@ -70,7 +71,6 @@ const asText = value => (value && typeof value === 'object' ? value.w + ' × ' +
 const fieldText = (item, key) => (key === 'radius'
   ? asText(item?.radius ?? (typeof item?.device === 'object' ? item.device?.radius : undefined))
   : asText(item?.[key]));
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanvas = true, isPublicReview = false } = {}) {
   const [history, setHistory] = useState({ past: [], future: [] });

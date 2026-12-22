@@ -1,4 +1,10 @@
 import { createHash, createHmac } from 'node:crypto';
+import {
+  FORBIDDEN_IDENTITY_HEADERS,
+  HTTP_HEADER_NAME_PATTERN,
+  IDENTITY_ID_PATTERN,
+  UNSAFE_HEADER_CHARS,
+} from '@miyoo/schema/security-constants';
 
 export const DEFAULT_VISITOR_KEY = 'local';
 export const DEFAULT_IDENTITY_STORE_LIMITS = Object.freeze({
@@ -9,15 +15,6 @@ export const DEFAULT_IDENTITY_STORE_LIMITS = Object.freeze({
   idleTtlMs: 2 * 60 * 60 * 1000,
   sweepIntervalMs: 60_000,
 });
-
-const IDENTITY_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
-const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const UNSAFE_HEADER_CHARS = /[\r\n\0]/;
-const FORBIDDEN_IDENTITY_HEADERS = new Set([
-  'host', 'cookie', 'set-cookie', 'content-length', 'transfer-encoding',
-  'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'proxy-authenticate',
-  'proxy-authorization', 'te', 'trailer',
-]);
 
 export function isValidIdentityId(value) {
   return typeof value === 'string' && IDENTITY_ID_PATTERN.test(value);

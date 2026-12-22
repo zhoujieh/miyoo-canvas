@@ -5,9 +5,9 @@ import { lookup } from 'node:dns';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { isStackActive } from '../../canvas/src/board/app-stack.mjs';
-import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
+import { deviceGeometry } from '@miyoo/schema/layout';
+import { decompressResponseBody, lookupLoopback } from './loopback-http.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
@@ -22,6 +22,7 @@ import {
   buildFlatBoardSubdomainIndex,
   collectBoardProxyOrigins,
   handlePreUpstreamMock,
+  resetMockHitsOnHtmlNavigation,
   resolveBoardSubdomainTarget,
   tapTrafficResponse,
 } from './proxy-scenarios.mjs';
@@ -249,7 +250,7 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null) {
+function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null, cookieHooks = null) {
   const source = service.proxyOrigin;
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
@@ -273,7 +274,7 @@ function upstreamHeaders(request, service, target, upgrade, disableConditional =
   }
   stripInternalCookiesFromHeaders(headers);
   if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
-  return applyIdentityToUpstreamHeaders(headers, identitySession, service);
+  return applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks);
 }
 
 function allowsWrite(request, service) {
@@ -478,23 +479,12 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   return { prefix, finish: bound => bridgeTag(bound) + rest };
 }
 
-// 即使本机解析配置变化，也只把 localhost 连接到允许的回环地址。
-function lookupLoopback(hostname, options, callback) {
-  lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
-    const local = addresses.filter(({ address }) => address === '127.0.0.1' || address === '::1');
-    if (!local.length) return callback(new Error('上游主机未解析到回环地址'));
-    if (options.all) callback(null, local);
-    else callback(null, local[0].address, local[0].family);
-  });
-}
-
-function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null) {
+function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
     path, method: request.method, lookup: lookupFn,
-    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession),
+    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession, cookieHooks),
   });
 }
 
@@ -577,12 +567,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
 }
 
 function decompressBody(buffer, encoding) {
-  if (!encoding || encoding === 'identity') return buffer;
-  const options = { maxOutputLength: maxRewriteBytes };
-  if (encoding === 'gzip' || encoding === 'x-gzip') return gunzipSync(buffer, options);
-  if (encoding === 'br') return brotliDecompressSync(buffer, options);
-  if (encoding === 'deflate') return inflateSync(buffer, options);
-  return null;
+  return decompressResponseBody(buffer, encoding, { maxOutputLength: maxRewriteBytes, onUnknown: 'null' });
 }
 
 async function serveScript(request, response, pathname, service, boardContext) {
@@ -676,19 +661,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       request.resume(); return;
     }
     if (target.static) {
-      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame }).catch(fail);
+      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation }).catch(fail);
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';
-    const upstream = upstreamRequest(
-      request,
-      target,
-      service,
-      upstreamPath,
-      false,
-      (maybeRewritableRequest && rewriteEnabled) || isPatchRule,
-      boardContext.identitySession,
-    );
+    const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
+    const upstream = upstreamRequest(request, target, service, upstreamPath, false, (maybeRewritableRequest && rewriteEnabled) || isPatchRule, boardContext.identitySession, cookieHooks);
     upstream.on('error', fail);
     upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
     response.on('close', () => upstream.destroy());
@@ -708,6 +686,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const contentType = headers['content-type'] ?? '';
         const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
         const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
+        resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext);
         const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
         const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
         const declaredLength = Number(headers['content-length']);
@@ -838,7 +817,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 
   if (boardContext.mockProfile) {
     request.pause();
-    void handlePreUpstreamMock(request, response, upstreamPath, boardContext.mockProfile)
+    void handlePreUpstreamMock(request, response, upstreamPath, boardContext.mockProfile, { hitTracker: boardContext.mockHitTracker ?? null, boardId: boardContext.trafficBoardId || boardContext.boardId || null })
       .then(({ handled, rule, mockTag }) => { if (!handled) forwardToUpstream(rule, mockTag); })
       .catch(fail);
     return;

@@ -14,9 +14,9 @@ const BOARD_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const DIRECT_LABEL_PATTERN = /^[a-z][a-z0-9-]{1,59}$/;
 const VALID_SUBDOMAIN_LABEL_PATTERN = /^b--[a-z0-9]+(?:-[a-z0-9]+)*(?:--[0-9a-f]{10})?$/;
 const FLAT_BOARD_LABEL_PATTERN = /^b--[0-9a-f]{12}$/;
-const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_SERVICE_IDS = new Set(['canvas', 'www', 'api', 'miyoo']);
-const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const RESERVED_SERVICE_IDS = Object.freeze(new Set(['canvas', 'www', 'api', 'miyoo']));
+export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function fnv1a32(input, seed) {
   let hash = seed >>> 0;
@@ -39,7 +39,7 @@ function stableHash12(input) {
   return (hi + lo).slice(0, 12);
 }
 
-function validServiceId(value) {
+export function validServiceId(value) {
   return typeof value === 'string' &&
     value.length >= 2 &&
     value.length <= 30 &&
@@ -48,7 +48,7 @@ function validServiceId(value) {
     !RESERVED_SERVICE_IDS.has(value);
 }
 
-function validFlatSlug(value) {
+export function validFlatSlug(value) {
   return typeof value === 'string' &&
     value.length >= 2 &&
     value.length <= 24 &&

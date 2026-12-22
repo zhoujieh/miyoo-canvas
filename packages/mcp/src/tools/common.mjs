@@ -3,8 +3,12 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
-import { localRequest, readRecentProjects, samePath } from '../../../server/src/control.mjs';
-import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '../../../server/src/project-location.mjs';
+import { SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
+import { CORE_CREDENTIAL_KEY_TOKENS } from '@miyoo/schema/redaction';
+import { localRequest, readRecentProjects, samePath } from '@miyoo/server/control';
+import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
+import { createSerialQueue, expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
+export { createSerialQueue };
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -17,8 +21,8 @@ const DEFAULT_CONTAINER_LIMITS = {
 
 export const agentId = { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$' };
 export const boardId = { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' };
-export const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
-export const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
+export const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: SERVICE_ID_PATTERN.source };
+export const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: SERVICE_ID_PATTERN.source };
 export const batchIdSchema = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$' };
 export const changeItemIdSchema = { type: 'string', minLength: 1, maxLength: 512 };
 export const name = { type: 'string', minLength: 1, maxLength: 40 };
@@ -35,17 +39,11 @@ export const tool = (toolName, description, properties = {}, required = []) => (
   inputSchema: { type: 'object', additionalProperties: false, properties, required },
 });
 
-export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+export const object = isPlainObject;
 
 const SENSITIVE_KEY_TOKENS = new Set([
-  'password', 'passwd', 'pwd', 'passphrase',
-  'secret', 'secrets',
-  'token', 'tokens',
-  'auth', 'authorization',
-  'cookie', 'cookies',
-  'sid', 'jwt', 'bearer',
-  'apikey', 'privatekey',
-  'credential', 'credentials',
+  ...CORE_CREDENTIAL_KEY_TOKENS,
+  'secrets', 'tokens', 'auth', 'cookies', 'sid',
   'account', 'username',
 ]);
 
@@ -335,7 +333,7 @@ export function resolveRegisteredAgentId(trustedCaller) {
   if (!trustedCaller) return null;
   if (trustedCaller.agentId) return trustedCaller.agentId;
   if (trustedCaller.sessionId) {
-    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
+    return expectedOrcaAgentId(trustedCaller.sessionId);
   }
   return null;
 }

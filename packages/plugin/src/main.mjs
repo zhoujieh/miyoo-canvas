@@ -70,18 +70,8 @@ const PLUGIN_ROOT = resolvePluginRoot(HERE);
 const CORE_RUNTIME_FILES = [
   'mcp-stdio.mjs',
   'guide.md',
-  'schema/annotations.schema.json',
-  'schema/canvas.schema.json',
-  'schema/layout.schema.json',
-  'schema/overrides.schema.json',
-  'schema/profile.schema.json',
   'server/server.mjs',
   'server/bridge.js',
-  'server/schema/annotations.schema.json',
-  'server/schema/canvas.schema.json',
-  'server/schema/layout.schema.json',
-  'server/schema/overrides.schema.json',
-  'server/schema/profile.schema.json',
   'canvas-dist/index.html',
   'canvas-dist/workspace.js',
   'canvas-dist/workspace.css',
@@ -230,6 +220,8 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
     ...await listRelativeFiles(serverDist, 'server'),
     ...await listRelativeFiles(canvasDist, 'canvas-dist'),
   ];
+  const hasSchemaFiles = discoveredFiles.some(rel => /^schema\/.+\.schema\.json$/.test(rel));
+  const hasServerSchemaFiles = discoveredFiles.some(rel => /^server\/schema\/.+\.schema\.json$/.test(rel));
   const requiredRelatives = Array.from(new Set([
     ...CORE_RUNTIME_FILES,
     ...(Array.isArray(manifest?.requiredFiles) ? manifest.requiredFiles : []),
@@ -244,7 +236,8 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   } catch { /* 需要首次或重新落盘。 */ }
 
   const currentStat = await lstat(currentLink).catch(() => null);
-  const allPresent = Boolean(currentStat?.isSymbolicLink()) &&
+  const allPresent = hasSchemaFiles && hasServerSchemaFiles &&
+    Boolean(currentStat?.isSymbolicLink()) &&
     (await Promise.all(requiredRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
   if (installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };

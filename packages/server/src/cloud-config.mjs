@@ -2,26 +2,25 @@ import { lstat, readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { isPlainObject } from './runtime-utils.mjs';
+import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
+import {
+  FORBIDDEN_IDENTITY_HEADERS as FORBIDDEN_UPSTREAM_HEADERS,
+  HTTP_HEADER_NAME_PATTERN as HTTP_HEADER_NAME_RE,
+  UNSAFE_HEADER_CHARS,
+} from '@miyoo/schema/security-constants';
 import { isValidLoggedInCookieName, isValidServiceLoginPath } from '@miyoo/schema/service-login';
 import { isValidIdentityId } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { isBlockedIp } from './snapshot-image.mjs';
 
-const SERVICE_ID_RE = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_SERVICE_IDS = new Set(['canvas', 'www', 'api', 'miyoo']);
+const SERVICE_ID_RE = SERVICE_ID_PATTERN;
 const VALID_WRITE_POLICIES = new Set(['block', 'allow-auth', 'allow-all']);
 const VALID_CREDENTIAL_MODES = new Set(['none', 'scenario-only', 'visitor-login']);
 const VALID_VIEWER_WRITE_POLICIES = new Set(['inherit', 'block', 'allow-auth']);
 const PLACEHOLDER_SECRET_RE = /^<[^>]+>$/;
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const UNSAFE_HEADER_CHARS = /[\r\n\0]/;
 const INTERNAL_MIYOO_COOKIE_RE = /^(?:__(?:host|secure)-)?miyoo_/i;
-const FORBIDDEN_UPSTREAM_HEADERS = new Set([
-  'host', 'cookie', 'set-cookie', 'content-length', 'transfer-encoding',
-  'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'proxy-authenticate',
-  'proxy-authorization', 'te', 'trailer',
-]);
 export const MIN_SESSION_SECRET_LENGTH = 16;
 const MIN_MEDIA_BYTES = 1024;
 const BLOCKED_REMOTE_HOSTS = new Set([
@@ -33,10 +32,6 @@ const BLOCKED_REMOTE_HOSTS = new Set([
   'metadata.google.internal',
 ]);
 const BLOCKED_REMOTE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validServiceId(id) {
   return typeof id === 'string' &&

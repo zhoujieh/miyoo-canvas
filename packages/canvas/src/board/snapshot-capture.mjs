@@ -1,3 +1,6 @@
+import { readPageToken } from '../canvas/project-path.mjs';
+export { readPageToken };
+
 export const TRANSPARENT_PIXEL =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -12,10 +15,6 @@ const MAX_SNAPSHOT_SVG_CHARS = 12 * 1024 * 1024;
 const MAX_SNAPSHOT_RESOLVED_SVG_CHARS = 32 * 1024 * 1024;
 const MAX_SNAPSHOT_DIM = 4096;
 const MAX_SNAPSHOT_PIXELS = 4 * 1024 * 1024;
-
-export function readPageToken(doc = typeof document === 'undefined' ? null : document) {
-  return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
-}
 
 /**
  * In-memory LRU + TTL cache for downscaled external snapshot image data URLs.

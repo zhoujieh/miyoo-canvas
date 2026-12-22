@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/schema",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,8 @@
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
     "./layout": "./src/layout/index.mjs",
+    "./redaction": "./src/redaction.mjs",
+    "./security-constants": "./src/security-constants.mjs",
     "./service-login": "./src/service-login.mjs",
     "./uuid": "./src/uuid.mjs"
   },

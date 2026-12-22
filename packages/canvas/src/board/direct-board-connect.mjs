@@ -1,4 +1,5 @@
-import { projectUrl } from '../canvas/project-path.mjs';
+import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
+export { readPageToken as readPageTokenFromDocument } from '../canvas/project-path.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const UNSAFE_URL_CHARS = /[\s\p{Cc}\\]/u;
@@ -111,15 +112,11 @@ export function directPromptToToast(prompt, { onConnect, onClose } = {}) {
   };
 }
 
-export function readPageTokenFromDocument(doc = typeof document !== 'undefined' ? document : null) {
-  return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
-}
-
 export async function connectBoardProxy({
   boardId,
   origin,
   fetchImpl = fetch,
-  pageToken = readPageTokenFromDocument(),
+  pageToken = readPageToken(),
 } = {}) {
   const response = await fetchImpl(projectUrl(`/api/boards/${encodeURIComponent(boardId)}/connect-proxy`), {
     method: 'POST',

@@ -1,3 +1,4 @@
+import { isPlainObject as isObject } from './runtime-utils.mjs';
 import {
   bareOrcaSessionId,
   normalizeOrcaSessionId,
@@ -25,10 +26,6 @@ function isCapabilityUnsupported(code, message) {
   if (typeof code === 'string' && code.trim().toLowerCase() === 'capability_unsupported') return true;
   return typeof message === 'string'
     && /does not support --model|not support discovery|capability_unsupported/i.test(message);
-}
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

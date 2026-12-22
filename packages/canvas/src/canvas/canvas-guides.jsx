@@ -4,8 +4,9 @@ import { MotionList } from '../ui/motion';
 import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+import { getSafeStorage } from './shared-utils.mjs';
 
-const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
+const getStorage = () => getSafeStorage('local');
 
 export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment, spacing }) {
   const [state, setState] = useState(() => readGuides(getStorage(), scope, scene));
@@ -13,6 +14,17 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
   const layer = useRef(null);
   const drag = useRef(null);
   const latest = useRef(state); latest.current = state;
+  const loadedKeyRef = useRef(`${scope ?? ''}\0${scene ?? ''}`);
+  useEffect(() => {
+    const key = `${scope ?? ''}\0${scene ?? ''}`;
+    if (loadedKeyRef.current === key) return;
+    loadedKeyRef.current = key;
+    drag.current = null;
+    setSelected(null);
+    const next = readGuides(getStorage(), scope, scene);
+    latest.current = next;
+    setState(next);
+  }, [scope, scene]);
   const update = fn => {
     const next = fn(latest.current);
     latest.current = next;
