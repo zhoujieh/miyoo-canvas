@@ -5,7 +5,14 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
+import {
+  boardSnapshot,
+  createBoardSnapshots,
+  DEFAULT_SNAPSHOT_CONCURRENCY,
+  DEFAULT_SNAPSHOT_TTL_MS,
+  resolveSnapshotConcurrency,
+  resolveSnapshotTtlMs,
+} from '../src/board-snapshots.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { proxyRuntime } from '../src/proxy.mjs';
 import { start } from '../src/server.mjs';
@@ -178,7 +185,7 @@ test('[代理] 普通设备画板快照同样使用完整设备屏幕尺寸，�
   }
 });
 
-test('[代理] 默认快照缓存不因超过 60 秒而静默在后台重加载，超过 5 分钟 TTL 后过期且 peek 不再返回旧图', async () => {
+test('[代理] 默认快照缓存 TTL 为 30 分钟，超过 TTL 后过期且 peek 不再返回旧图（#209）', async () => {
   let calls = 0;
   let releaseRefresh;
   const cache = createBoardSnapshots({
@@ -192,13 +199,13 @@ test('[代理] 默认快照缓存不因超过 60 秒而静默在后台重加载�
   mock.timers.enable({ apis: ['Date'] });
   try {
     assert.equal((await cache.get('board', {})).toString(), '1');
-    mock.timers.tick(120_000);
+    mock.timers.tick(10 * 60_000);
     assert.equal((await cache.get('board', {})).toString(), '1');
     assert.equal(calls, 1);
     assert.equal((await cache.get('board', {}, true)).toString(), '2');
     assert.equal(calls, 2);
-    // 超过默认 5 分钟 TTL 后，peek 不再返回过期旧图，get 触发后台刷新。
-    mock.timers.tick(5 * 60_000 + 1);
+    // 超过默认 30 分钟 TTL 后，peek 不再返回过期旧图，get 触发后台刷新。
+    mock.timers.tick(DEFAULT_SNAPSHOT_TTL_MS + 1);
     assert.equal(cache.peek('board'), undefined);
     assert.equal((await cache.get('board', {})).toString(), '2');
     assert.equal(calls, 3);
@@ -208,6 +215,88 @@ test('[代理] 默认快照缓存不因超过 60 秒而静默在后台重加载�
     releaseRefresh?.();
     mock.timers.reset();
     await cache.close();
+  }
+});
+
+test('[代理] createBoardSnapshots：默认 4 并发并支持环境变量解析与越界夹紧（#209）', async t => {
+  const prevConcurrency = process.env.MIYOO_SNAPSHOT_CONCURRENCY;
+  const prevTtl = process.env.MIYOO_SNAPSHOT_TTL_MS;
+  t.after(() => {
+    if (prevConcurrency === undefined) delete process.env.MIYOO_SNAPSHOT_CONCURRENCY;
+    else process.env.MIYOO_SNAPSHOT_CONCURRENCY = prevConcurrency;
+    if (prevTtl === undefined) delete process.env.MIYOO_SNAPSHOT_TTL_MS;
+    else process.env.MIYOO_SNAPSHOT_TTL_MS = prevTtl;
+  });
+
+  delete process.env.MIYOO_SNAPSHOT_CONCURRENCY;
+  delete process.env.MIYOO_SNAPSHOT_TTL_MS;
+  assert.equal(DEFAULT_SNAPSHOT_CONCURRENCY, 4);
+  assert.equal(DEFAULT_SNAPSHOT_TTL_MS, 30 * 60_000);
+  assert.equal(resolveSnapshotConcurrency('12'), 8);
+  assert.equal(resolveSnapshotConcurrency('0'), 4);
+  assert.equal(resolveSnapshotConcurrency('abc'), 4);
+  assert.equal(resolveSnapshotConcurrency('2'), 2);
+  assert.equal(resolveSnapshotTtlMs('500'), 10_000);
+  assert.equal(resolveSnapshotTtlMs('999999999'), 86_400_000);
+  assert.equal(resolveSnapshotTtlMs('-1'), DEFAULT_SNAPSHOT_TTL_MS);
+  assert.equal(resolveSnapshotTtlMs('bad'), DEFAULT_SNAPSHOT_TTL_MS);
+
+  let active = 0;
+  let peak = 0;
+  const gates = [];
+  const snapshots = createBoardSnapshots({
+    render: () => new Promise(resolve => {
+      active += 1;
+      peak = Math.max(peak, active);
+      gates.push(() => {
+        active -= 1;
+        resolve(Buffer.from('ok'));
+      });
+    }),
+  });
+  try {
+    const jobs = Array.from({ length: 6 }, (_, i) => snapshots.get('k' + i, {}));
+    await Promise.resolve();
+    assert.equal(peak, 4, '默认并发上限应为 4');
+    assert.equal(active, 4);
+    while (gates.length < 6 || gates.length > 0) {
+      const done = gates.shift();
+      if (done) done();
+      await Promise.resolve();
+      if (gates.length === 0 && active === 0) break;
+    }
+    await Promise.all(jobs);
+  } finally {
+    while (gates.length) gates.shift()();
+    await snapshots.close();
+  }
+
+  let overrideActive = 0;
+  let overridePeak = 0;
+  const overrideGates = [];
+  const overrideSnapshots = createBoardSnapshots({
+    concurrency: 2,
+    render: () => new Promise(resolve => {
+      overrideActive += 1;
+      overridePeak = Math.max(overridePeak, overrideActive);
+      overrideGates.push(() => {
+        overrideActive -= 1;
+        resolve(Buffer.from('ok'));
+      });
+    }),
+  });
+  try {
+    const jobs = Array.from({ length: 4 }, (_, i) => overrideSnapshots.get('o' + i, {}));
+    await Promise.resolve();
+    assert.equal(overridePeak, 2, '显式 concurrency 参数应生效');
+    while (overrideGates.length) {
+      overrideGates.shift()();
+      await Promise.resolve();
+    }
+    await Promise.all(jobs);
+  } finally {
+    while (overrideGates.length) overrideGates.shift()();
+    await overrideSnapshots.close();
   }
 });
 

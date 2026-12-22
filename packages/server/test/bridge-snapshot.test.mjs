@@ -259,3 +259,121 @@ test('[业务] INIT 携带 initialSafeArea 时先同步应用安全区再改写 
     globalThis.requestAnimationFrame = savedRaf;
   }
 });
+
+test('[代理] 无 INIT 的快照/沙箱页面启动即改写既有与动态插入 style 的 env(safe-area-inset-*)，且收到 INIT 不重复挂 observer（#209）', async () => {
+  const { installContainerModule } = await import('../src/bridge/container.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedMO = globalThis.MutationObserver;
+  const listeners = new Map();
+  const observers = [];
+  const parentWin = { postMessage: () => {} };
+
+  const makeStyleEl = (text = '') => ({
+    nodeType: 1,
+    localName: 'style',
+    id: '',
+    textContent: text,
+    closest: () => null,
+    getAttribute: () => null,
+    setAttribute: () => {},
+    querySelectorAll: () => [],
+  });
+
+  const existingStyle = makeStyleEl('.header{padding-top:env(safe-area-inset-top, 0px)}');
+  const dynamicStyle = makeStyleEl('.bar{padding-top:env(safe-area-inset-top)}');
+  const appendedTextStyle = makeStyleEl('.late{padding-bottom:env(safe-area-inset-bottom, 0px)}');
+  const safeStyleEl = makeStyleEl('');
+
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    origin: 'null',
+    scrollX: 0,
+    scrollY: 0,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    dispatchEvent: () => {},
+  };
+  globalThis.document = {
+    readyState: 'loading',
+    hidden: false,
+    head: { appendChild: () => {} },
+    documentElement: {
+      scrollWidth: 390,
+      scrollHeight: 844,
+      style: { setProperty: () => {}, removeProperty: () => {} },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+      appendChild: () => {},
+    },
+    getElementById: id => (id === 'miyoo-safe-style' ? safeStyleEl : null),
+    createElement: () => makeStyleEl(''),
+    querySelector: () => null,
+    querySelectorAll: sel => (sel === 'style, [style]' ? [existingStyle] : []),
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://proxy.local/home', pathname: '/home', search: '', hash: '' };
+  globalThis.MutationObserver = class {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) { this.observed.push({ target, opts }); }
+    disconnect() {}
+  };
+  try {
+    const ctx = {
+      script: { dataset: { miyooSafeArea: JSON.stringify({ top: 47, right: 0, bottom: 34, left: 0 }) } },
+      canvasOrigin: 'http://canvas.local',
+      sandboxed: true,
+      isPc: false,
+      rewriteEnabled: true,
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      boardId: 'b1',
+      boardTheme: 'light',
+      miyooOverlaySelector: '[data-miyoo-overlay],[data-miyoo-vscroll]',
+      appendRawParam: s => s,
+      paramName: s => s,
+      later: () => 0,
+      unlater: () => {},
+      cleanURL: () => '/home',
+      mountSurface: () => {},
+      startNested: () => {},
+      publishNavigationState: () => {},
+      flushNativeCalls: () => {},
+      scheduleStatusSample: () => {},
+      hasStyleEntries: () => false,
+    };
+    installContainerModule(ctx);
+    installMessagingModule(ctx);
+
+    assert.match(existingStyle.textContent, /var\(--miyoo-safe-top/);
+    assert.equal(observers.length, 1, '启动阶段即应挂载 1 个 CSS 改写监听');
+
+    // 模拟无 INIT 情况下 style-loader 动态插入 <style> 元素与追加文本节点
+    observers[0].cb([
+      { type: 'childList', target: globalThis.document.head, addedNodes: [dynamicStyle] },
+      { type: 'childList', target: appendedTextStyle, addedNodes: [{ nodeType: 3 }] },
+    ]);
+    assert.match(dynamicStyle.textContent, /var\(--miyoo-safe-top/);
+    assert.match(appendedTextStyle.textContent, /var\(--miyoo-safe-bottom/);
+
+    // 后续收到 INIT 时复用同一 MutationObserver，不重复挂载
+    const onMessage = listeners.get('message');
+    await onMessage({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'f1', token: 'tok-1' },
+    });
+    assert.equal(observers.length, 1, 'INIT 后应复用既有 observer 而不重复创建');
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.MutationObserver = savedMO;
+  }
+});

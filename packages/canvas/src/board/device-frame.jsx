@@ -24,6 +24,7 @@ import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
 import { createSnapshotCaptureScheduler, rasterizeSnapshotResult } from './snapshot-capture.mjs';
+import { scheduleSnapshotFetch, snapshotRequestQueue } from './snapshot-request-queue.mjs';
 import { canAdoptHydratedSnapshot } from './snapshot-store.mjs';
 
 export function sourceLabel(source) {
@@ -84,13 +85,14 @@ function PreviewOffline({ board, previewId, isPublicReview = false, onRetry }) {
   />;
 }
 
-function LoadStatus({ status, retry, board, source, loadError, bridges, isPublicReview = false }) {
+function LoadStatus({ status, retry, board, source, loadError, bridges, isPublicReview = false, isOverlay = false }) {
   const failed = status === 'failed';
   if (failed) {
     const isUpstreamDown = loadError?.kind === 'upstream-down';
     const openUrl = !isPublicReview && !isUpstreamDown ? resolveBoardOpenUrl(source, bridges?.get?.(board?.id)) : null;
     return <StateView
       isCompact
+      isOverlay={isOverlay}
       kind={isUpstreamDown ? 'upstream-down' : 'page-load-failed'}
       theme={board?.theme}
       isPublicReview={isPublicReview}
@@ -159,14 +161,14 @@ function PausedBoard({ board, onRefresh, isPublicReview = false }) {
   </section>;
 }
 
-function LayerCover({ ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
+export function LayerCover({ ready, snapshot, failure, fallback, paused, board, source, loadError, bridges, isPublicReview, poster, title, loadStatus, showCover, retry, onPosterError }) {
   return <>
-    <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
+    <Presence show={!ready && !failure && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
         alt={title + '的页面快照'} draggable={false} />}
     </Presence>
     {!ready && failure && <div style={{ position: 'absolute', inset: 0 }}>
-      <LoadStatus status="failed" retry={retry} board={board} source={source} loadError={loadError} bridges={bridges} isPublicReview={isPublicReview} />
+      <LoadStatus status="failed" isOverlay retry={retry} board={board} source={source} loadError={loadError} bridges={bridges} isPublicReview={isPublicReview} />
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
@@ -544,11 +546,6 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
     const { useCacheOnly, startDeadline, initialStatus, forceRefresh } = plan;
     const controller = new AbortController();
     setSnapshotStatus(initialStatus);
-    const slow = startDeadline ? setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter) : null;
-    const deadline = startDeadline ? setTimeout(() => {
-      setSnapshotStatus('failed');
-      controller.abort();
-    }, boardLoadDeadline) : null;
     const params = new URLSearchParams({ id: board.id, hideDeviceNotch: hideDeviceNotch ? '1' : '0' });
     if (useCacheOnly) params.set('cached', '1');
     else if (forceRefresh) params.set('refresh', '1');
@@ -556,39 +553,40 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       refresh.current = false;
       pendingRefreshRef.current = false;
     }
-    void fetch(projectUrl('/api/board-snapshot?' + params), { method: 'POST', signal: controller.signal }).then(async response => {
-      if (response.status === 204) {
-        if (!prefetch && !isQueued) setSnapshotStatus('empty');
-        return;
-      }
-      if (!response.ok) throw new Error('画板快照请求失败');
-      const blob = await response.blob();
-      if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
-      const url = URL.createObjectURL(blob);
-      const decoded = new Image();
-      decoded.src = url;
-      let adopted = false;
-      try {
-        await decoded.decode();
-        if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
-        image.current = url;
-        if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now() });
-        adopted = true;
-        setSnapshot(url);
-        setSnapshotStatus('ready');
-      } finally {
-        if (!adopted) URL.revokeObjectURL(url);
-      }
-    }).catch(() => {
-      if (!controller.signal.aborted && !useCacheOnly) setSnapshotStatus('failed');
-    }).finally(() => {
-      clearTimeout(slow);
-      clearTimeout(deadline);
-      setRefreshing(false);
+    const stopTimers = scheduleSnapshotFetch({
+      url: projectUrl('/api/board-snapshot?' + params),
+      signal: controller.signal,
+      queue: bridges?.snapshotQueue ?? snapshotRequestQueue,
+      useCacheOnly,
+      startDeadline,
+      priority: forceRefresh ? 0 : (display === 'snapshot' ? 1 : 2),
+      slowAfterMs: boardSlowAfter,
+      deadlineMs: boardLoadDeadline,
+      isActive: () => activeCaptureKeyRef.current === activeKey,
+      onStatus: setSnapshotStatus,
+      onTimeout: () => controller.abort(),
+      onEmpty: () => { if (!prefetch && !isQueued) setSnapshotStatus('empty'); },
+      onBlob: async (blob, signal) => {
+        const url = URL.createObjectURL(blob);
+        const decoded = new Image();
+        decoded.src = url;
+        let adopted = false;
+        try {
+          await decoded.decode();
+          if (signal.aborted || activeCaptureKeyRef.current !== activeKey) return;
+          image.current = url;
+          if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url, { blob, capturedAt: Date.now() });
+          adopted = true;
+          setSnapshot(url);
+          setSnapshotStatus('ready');
+        } finally {
+          if (!adopted) URL.revokeObjectURL(url);
+        }
+      },
+      onFinally: () => setRefreshing(false),
     });
     return () => {
-      clearTimeout(slow);
-      clearTimeout(deadline);
+      stopTimers();
       controller.abort();
     };
   }, [display, effectiveLive, isPublicReview, board.id, bridges, snapshotKey, snapshotRevision, snapshotEpoch, attempt, basePage, hydratingPersistent]);

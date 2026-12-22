@@ -13,6 +13,18 @@
   padding: var(--spacing-lg);
 }
 
+.ui-state-view[data-state-overlay="true"] {
+  background: var(--colors-surface);
+}
+
+.ui-state-view[data-state-overlay="true"][data-board-theme="dark"] {
+  background: var(--colors-device-dark);
+}
+
+.ui-state-view[data-state-overlay="true"][data-board-theme="light"] {
+  background: var(--colors-device-light);
+}
+
 /* 局部画板主题与外层工作台主题相反时，成对覆写 Button/EmptyState 读取的语义令牌，确保高对比度。 */
 .ui-state-view[data-board-theme="dark"] {
   --colors-text: var(--colors-device-light);

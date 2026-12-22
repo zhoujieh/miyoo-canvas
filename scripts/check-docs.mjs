@@ -251,7 +251,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
   {
     // 已登记的 MIYOO_* 环境变量（含 #28 新增：AGENT_ID/ORCA_SESSION_ID 用于 MCP 修改单调用者身份，PROFILE 指定配置目录，E2E_SHOT_DIR 指定 E2E 截图输出目录；#157 新增公网评审台参数）
     const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
-      'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
+      'CHROME', 'SNAPSHOT_CONCURRENCY', 'SNAPSHOT_TTL_MS', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
       'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR',
       'BASE_DOMAIN', 'PUBLIC_PROTOCOL', 'PUBLIC_PORT', 'BIND_HOST', 'SERVER_MODE', 'CLOUD_CONFIG',
       'SESSION_SECRET', 'SYNC_TOKEN',

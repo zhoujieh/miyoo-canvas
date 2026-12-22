@@ -245,7 +245,67 @@ export function installMessagingModule(ctx) {
     releaseSpace('hidden');
   });
 
+  function rewriteAllDomCssNodes() {
+    if (!ctx.isPc && ctx.rewriteEnabled) {
+      document.querySelectorAll?.('style, [style]')?.forEach?.(ctx.rewriteDomCssNode);
+    }
+  }
+
+  function rewriteMutations(mutations) {
+    if (ctx.isPc || !ctx.rewriteEnabled) return;
+    for (const m of mutations) {
+      if (m.type === 'attributes') ctx.rewriteDomCssNode(m.target);
+      else if (m.type === 'characterData') ctx.rewriteDomCssNode(m.target.parentElement);
+      else if (m.type === 'childList') {
+        if (m.target?.localName === 'style') ctx.rewriteDomCssNode(m.target);
+        for (const node of m.addedNodes) {
+          if (ctx.isElementNode(node)) {
+            ctx.rewriteDomCssNode(node);
+            node.querySelectorAll?.('style, [style]').forEach(ctx.rewriteDomCssNode);
+          }
+        }
+      }
+    }
+  }
+
+  const hasEarlySafeArea = Boolean(
+    ctx.script?.dataset?.miyooSafeArea
+    || (ctx.currentSafeArea && (
+      ctx.currentSafeArea.top > 0
+      || ctx.currentSafeArea.right > 0
+      || ctx.currentSafeArea.bottom > 0
+      || ctx.currentSafeArea.left > 0
+    )),
+  );
   let pageObserver;
+  let pageObserverAttached = false;
+  const observeOptions = { childList: true, subtree: true, attributes: true, characterData: true };
+
+  function attachPageObserver() {
+    if (pageObserverAttached || typeof MutationObserver !== 'function' || !document.documentElement) return;
+    pageObserver ??= new MutationObserver(mutations => {
+      rewriteMutations(mutations);
+      if (!ctx.binding) return;
+      ctx.notifySnapshotMutations?.(mutations);
+      updatePage();
+    });
+    pageObserver.observe(document.documentElement, observeOptions);
+    pageObserverAttached = true;
+  }
+
+  if (!ctx.isPc && ctx.rewriteEnabled && hasEarlySafeArea) {
+    if (document.documentElement) {
+      rewriteAllDomCssNodes();
+      attachPageObserver();
+    } else if (typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', () => {
+        if (ctx.isPc || !ctx.rewriteEnabled || pageObserverAttached) return;
+        rewriteAllDomCssNodes();
+        attachPageObserver();
+      }, { once: true });
+    }
+  }
+
   window.addEventListener('message', async event => {
     const data = event.data;
     if (event.source !== window.parent) {
@@ -269,26 +329,8 @@ export function installMessagingModule(ctx) {
       ctx.mountSurface();
       ctx.startSnapshotObserver?.();
       if (!sandboxed) ctx.startNested();
-      pageObserver ??= new MutationObserver(mutations => {
-        if (!ctx.isPc && ctx.rewriteEnabled) {
-          for (const m of mutations) {
-            if (m.type === 'attributes') ctx.rewriteDomCssNode(m.target);
-            else if (m.type === 'characterData') ctx.rewriteDomCssNode(m.target.parentElement);
-            else if (m.type === 'childList') {
-              for (const node of m.addedNodes) {
-                if (ctx.isElementNode(node)) {
-                  ctx.rewriteDomCssNode(node);
-                  node.querySelectorAll?.('style, [style]').forEach(ctx.rewriteDomCssNode);
-                }
-              }
-            }
-          }
-        }
-        ctx.notifySnapshotMutations?.(mutations);
-        updatePage();
-      });
-      if (!ctx.isPc && ctx.rewriteEnabled) document.querySelectorAll('style, [style]').forEach(ctx.rewriteDomCssNode);
-      pageObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+      rewriteAllDomCssNodes();
+      attachPageObserver();
       const emitInitialState = () => {
         if (ctx.binding !== receivedBinding) return;
         const state = { ...snapshot(), ...(hasInitialSafeArea ? { safeAreaReady: true } : {}) };
