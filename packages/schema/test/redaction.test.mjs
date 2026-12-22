@@ -24,6 +24,7 @@ test('[鉴权] redaction：核心凭据词表与正则被冻结且保持严格�
   assert.ok(CORE_SENSITIVE_KEY_EXACT.includes('jsessionid'));
   assert.ok(CORE_SENSITIVE_KEY_EXACT.includes('connectsid'));
   assert.ok(CORE_SENSITIVE_KEY_EXACT.includes('signature'));
+  assert.ok(CORE_SENSITIVE_KEY_EXACT.includes('bearer'));
   assert.equal(CORE_SENSITIVE_KEY_SUFFIX_RE.test('useraccesstoken'), true);
   assert.equal(CORE_SENSITIVE_KEY_SUFFIX_RE.test('displayname'), false);
   assert.equal(CORE_JWT_RE.test('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmno'), true);
@@ -33,7 +34,10 @@ test('[鉴权] redaction：核心凭据词表与正则被冻结且保持严格�
   assert.equal(isRepoCredentialKey('headers'), true);
   assert.equal(isRepoCredentialKey('headers', { allowHeadersKey: true }), false);
   assert.equal(isRepoCredentialKey('auth'), true);
+  assert.equal(isRepoCredentialKey('bearer'), true);
   assert.equal(hasRepoCredentialValue('https://user:pass@example.com/api'), true);
+  assert.equal(hasRepoCredentialValue('https://example.com/api?bearer=secret123'), true);
+  assert.equal(hasRepoCredentialValue('https://example.com/api?bearer=[REDACTED]'), false);
 });
 
 test('[鉴权] security-constants：禁止代理头与服务 ID/Slug 正则单一来源冻结', () => {

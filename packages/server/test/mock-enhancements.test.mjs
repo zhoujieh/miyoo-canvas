@@ -7,8 +7,10 @@ import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../src/server.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
-import { saveMockProfile, validateMockProfileIssues } from '../src/mock-engine.mjs';
+import { createMockHitTracker, saveMockProfile, validateMockProfileIssues } from '../src/mock-engine.mjs';
 import { buildScenarioProxyContext, createMainCookieMirror } from '../src/proxy-scenarios.mjs';
+import { buildCloudProfile, loadCloudConfig } from '../src/cloud-config.mjs';
+import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
 
 const exampleCanvas = new URL('./fixtures/schema-v0/canvas', import.meta.url);
 
@@ -281,4 +283,76 @@ test('[业务] mock-engine：skipFirst + times 按次数生效并在主文档刷
   assert.equal((await hit('/api/step')).source, 'upstream');
   assert.equal((await hit('/api/step')).source, 'mock-v2');
   assert.equal((await hit('/api/step')).source, 'upstream');
+});
+
+test('[业务] mock-engine：静态上游服务刷新画板 HTML 主文档时重置 skipFirst/times 计数（#190）', async t => {
+  const staticDir = await mkdtemp(path.join(tmpdir(), 'miyoo-static-mock-'));
+  await writeFile(path.join(staticDir, 'index.html'), '<!doctype html><html><body>STATIC_PAGE</body></html>');
+  await writeFile(path.join(staticDir, 'data.json'), JSON.stringify({ source: 'static-file' }));
+
+  const cfg = await loadCloudConfig({
+    cloudConfig: {
+      projects: {
+        demo: {
+          upstreams: {
+            'static-web': { type: 'static', root: staticDir, spaFallback: true },
+          },
+        },
+      },
+    },
+  });
+  const routing = proxyRuntime(buildCloudProfile(cfg.projects.get('demo'), 'demo'), 'canvas.example.com', [], 'demo', {
+    publicProtocol: 'https',
+    flatSubdomains: true,
+  });
+  const mockProfile = {
+    id: 'm-static',
+    rules: [
+      { id: 'once', match: { path: '/data.json' }, mode: 'replace', skipFirst: 1, times: 1, body: { source: 'mock' } },
+    ],
+  };
+  const mockHitTracker = createMockHitTracker();
+  const boardId = 'static-counted';
+  const proxyServer = http.createServer((req, res) => {
+    const svc = routing.services.get(req.headers.host);
+    if (!svc) return res.writeHead(421).end('bad host');
+    proxyRequest(req, res, svc, routing, {
+      boardId,
+      mockProfile,
+      mockHitTracker,
+      resetMockHits: () => mockHitTracker.resetBoard(boardId),
+      isPc: false,
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    });
+  });
+  await new Promise(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+  const port = proxyServer.address().port;
+  t.after(async () => {
+    proxyServer.closeAllConnections();
+    await new Promise(resolve => proxyServer.close(resolve));
+    await rm(staticDir, { recursive: true, force: true });
+  });
+
+  const host = [...routing.services.keys()][0];
+  const hit = async p => JSON.parse((await httpRequest(port, p, { headers: { Host: host } })).body);
+
+  // skipFirst: 1, times: 1 → 第 1 次读静态文件，第 2 次命中 mock，第 3 次回到静态文件
+  assert.equal((await hit('/data.json')).source, 'static-file');
+  assert.equal((await hit('/data.json')).source, 'mock');
+  assert.equal((await hit('/data.json')).source, 'static-file');
+
+  // 非主文档请求（XHR 拉 HTML）不触发重置
+  await httpRequest(port, '/', {
+    headers: { Host: host, 'X-Requested-With': 'XMLHttpRequest' },
+  });
+  assert.equal((await hit('/data.json')).source, 'static-file');
+
+  // 刷新画板 HTML 主文档（iframe/document 导航）→ 自动清零计数重新按 skipFirst/times 生效
+  const htmlRes = await httpRequest(port, '/', {
+    headers: { Host: host, 'Sec-Fetch-Dest': 'iframe', Accept: 'text/html' },
+  });
+  assert.equal(htmlRes.status, 200);
+  assert.equal((await hit('/data.json')).source, 'static-file');
+  assert.equal((await hit('/data.json')).source, 'mock');
+  assert.equal((await hit('/data.json')).source, 'static-file');
 });

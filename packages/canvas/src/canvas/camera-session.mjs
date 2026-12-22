@@ -74,8 +74,13 @@ export function runSceneEntryTransition({
   if (!plane) return;
   const focusTargetBoard = boardFocus && scene.boards.find(board => board.id === boardFocus.id);
   if (focusTargetBoard) {
-    if (boardFocus.animate === false) return;
     const focusTarget = fitSceneCamera(plane, [focusTargetBoard], 1, clamp);
+    if (boardFocus.animate === false) {
+      sceneEnteringRef.current = false;
+      behaviorRef.current = 'focus';
+      adapter.setCamera(focusTarget, { immediate: true });
+      return;
+    }
     const entry = reduced ? focusTarget : sceneEntryCamera(focusTarget, measureViewport(plane).local, clamp);
     sceneEnteringRef.current = !reduced;
     adapter.setCamera(entry, { immediate: true });

@@ -155,6 +155,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
   }
 
   if (ext === '.html' || ext === '.htm') {
+    helpers.resetMockHitsOnHtmlNavigation?.(request, 200, true, true, boardContext);
     const text = rawBuffer.toString('utf8');
     const rewritten = rewriteEnabled ? helpers.rewriteSafeAreaHtml(text) : text;
     const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';

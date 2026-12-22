@@ -661,7 +661,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       request.resume(); return;
     }
     if (target.static) {
-      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame }).catch(fail);
+      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation }).catch(fail);
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';

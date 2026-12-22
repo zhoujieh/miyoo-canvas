@@ -17,7 +17,7 @@ export const CORE_CREDENTIAL_KEY_TOKENS = Object.freeze([
 export const CORE_SENSITIVE_KEY_EXACT = Object.freeze([
   'password', 'passwd', 'pwd', 'passphrase',
   'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken',
-  'csrftoken', 'xsrftoken', 'sessiontoken', 'bearertoken', 'oauthtoken', 'jwt',
+  'csrftoken', 'xsrftoken', 'sessiontoken', 'bearer', 'bearertoken', 'oauthtoken', 'jwt',
   'secret', 'clientsecret', 'appsecret', 'apisecret',
   'privatekey', 'signingkey', 'encryptionkey',
   'apikey', 'accesskey', 'secretkey',
