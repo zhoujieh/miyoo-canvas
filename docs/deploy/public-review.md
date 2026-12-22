@@ -33,6 +33,8 @@
 | `MIYOO_CLOUD_CONFIG` | `/srv/miyoo/config/cloud-config.json` | 项目 Token、密钥、配额与上游映射配置文件路径 |
 | `MIYOO_SESSION_SECRET` | `<YOUR_SESSION_SECRET>` | 可选环境变量兜底，未在 `cloud-config.json` 配置 `sessionSecret` 时生效（公网模式缺失或过短将直接拒绝启动） |
 | `MIYOO_SYNC_TOKEN` | `<YOUR_SYNC_TOKEN>` | 可选环境变量兜底，供 `scripts/publish.mjs` 走服务端 CAS 同步端点鉴权 |
+| `MIYOO_SNAPSHOT_CONCURRENCY` | `4` | 可选服务端快照渲染并发上限（合法正整数夹紧至 `1–8`，默认 `4`） |
+| `MIYOO_SNAPSHOT_TTL_MS` | `1800000` | 可选服务端快照内存缓存 TTL 毫秒数（合法正整数夹紧至 `10000–86400000`，默认 30 分钟） |
 
 ## 3. 单层通配符 DNS 与证书（DNS-01）
 

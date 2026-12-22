@@ -16,6 +16,7 @@ export function StateView({
   icon: iconProp,
   actions: actionsProp,
   isCompact = false,
+  isOverlay = false,
   theme,
   isPublicReview,
   diagnostic,
@@ -92,6 +93,7 @@ export function StateView({
       className="ui-state-view"
       data-state-view={kind || 'empty'}
       data-state-compact={isCompact ? 'true' : undefined}
+      data-state-overlay={isOverlay ? 'true' : undefined}
       data-board-theme={theme}
       role={kind ? 'status' : undefined}
     >

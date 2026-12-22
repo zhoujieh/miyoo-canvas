@@ -8,11 +8,34 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { deviceGeometry } from '@miyoo/schema/layout';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
-const cacheLifetime = 5 * 60_000;
+export const DEFAULT_SNAPSHOT_TTL_MS = 30 * 60_000;
+export const MIN_SNAPSHOT_TTL_MS = 10_000;
+export const MAX_SNAPSHOT_TTL_MS = 86_400_000;
+export const DEFAULT_SNAPSHOT_CONCURRENCY = 4;
+export const MIN_SNAPSHOT_CONCURRENCY = 1;
+export const MAX_SNAPSHOT_CONCURRENCY = 8;
+const DEFAULT_QUEUE_LIMIT = 64;
+
 const browserIdle = 30_000;
 const pageDeadline = 15_000;
-const concurrency = 2;
 const cacheBytes = 32 * 1024 * 1024;
+
+function parsePositiveIntClamped(value, fallback, min, max) {
+  if (value === undefined || value === null) return fallback;
+  const parsed = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : NaN);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+export function resolveSnapshotConcurrency(value = process.env.MIYOO_SNAPSHOT_CONCURRENCY) {
+  return parsePositiveIntClamped(value, DEFAULT_SNAPSHOT_CONCURRENCY, MIN_SNAPSHOT_CONCURRENCY, MAX_SNAPSHOT_CONCURRENCY);
+}
+
+export function resolveSnapshotTtlMs(value = process.env.MIYOO_SNAPSHOT_TTL_MS) {
+  return parsePositiveIntClamped(value, DEFAULT_SNAPSHOT_TTL_MS, MIN_SNAPSHOT_TTL_MS, MAX_SNAPSHOT_TTL_MS);
+}
 
 // 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
@@ -217,7 +240,24 @@ async function launchRenderer() {
   };
 }
 
-export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime, authThrottleMs = 1000 } = {}) {
+export function createBoardSnapshots({
+  render,
+  launch = launchRenderer,
+  lifetime,
+  concurrency,
+  queueLimit = DEFAULT_QUEUE_LIMIT,
+  authThrottleMs = 1000,
+} = {}) {
+  const maxConcurrency = concurrency === undefined
+    ? resolveSnapshotConcurrency(process.env.MIYOO_SNAPSHOT_CONCURRENCY)
+    : parsePositiveIntClamped(concurrency, DEFAULT_SNAPSHOT_CONCURRENCY, MIN_SNAPSHOT_CONCURRENCY, MAX_SNAPSHOT_CONCURRENCY);
+  // 显式传 lifetime: 0 供单测模拟立即过期；未传或非法值则读取并夹紧 MIYOO_SNAPSHOT_TTL_MS。
+  const effectiveLifetime = lifetime === 0
+    ? 0
+    : (Number.isSafeInteger(lifetime) && lifetime > 0
+      ? Math.max(MIN_SNAPSHOT_TTL_MS, Math.min(MAX_SNAPSHOT_TTL_MS, lifetime))
+      : resolveSnapshotTtlMs(process.env.MIYOO_SNAPSHOT_TTL_MS));
+  const maxQueue = parsePositiveIntClamped(queueLimit, DEFAULT_QUEUE_LIMIT, 1, 256);
   let renderer, idle, closed = false, running = 0, bytes = 0;
   const cache = new Map(), requests = new Map(), authNotifyAt = new Map(), authPending = new Map(), queue = [];
 
@@ -249,7 +289,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
   }
 
   function run() {
-    while (!closed && running < concurrency && queue.length) {
+    while (!closed && running < maxConcurrency && queue.length) {
       running++;
       void queue.shift()().finally(() => {
         running--;
@@ -271,12 +311,12 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
     if (saved) {
       cache.delete(key);
       cache.set(key, saved);
-      if (!refresh && Date.now() - saved.time < lifetime) return Promise.resolve(saved.image);
+      if (!refresh && Date.now() - saved.time < effectiveLifetime) return Promise.resolve(saved.image);
     }
     const stale = !refresh && saved;
     const existing = requests.get(key);
     if (existing) return stale ? Promise.resolve(stale.image) : existing.promise;
-    if (queue.length >= 32) return stale ? Promise.resolve(stale.image) : Promise.reject(new Error('快照队列已满'));
+    if (queue.length >= maxQueue) return stale ? Promise.resolve(stale.image) : Promise.reject(new Error('快照队列已满'));
     clearTimeout(idle);
     const reqEntry = { promise: null, meta };
     const promise = new Promise((resolve, reject) => queue.push(async () => {
@@ -328,7 +368,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
     get,
     peek(key) {
       const saved = cache.get(key);
-      if (!saved || Date.now() - saved.time >= lifetime) return undefined;
+      if (!saved || Date.now() - saved.time >= effectiveLifetime) return undefined;
       return saved.image;
     },
     delete: deleteKey,
