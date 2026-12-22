@@ -1,24 +1,37 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import {
+  extractCssUrls,
+  isSafeImageDataUrl,
+  isSnapshotDirtyReason,
+  replaceCssUrls,
+  SNAPSHOT_DIRTY_REASONS,
+  snapshotToken,
+  TRANSPARENT_PIXEL,
+} from '@miyoo/schema/snapshot-css';
+import {
+  createSnapshotAssetFetcher,
+  DIRECT_FETCH_TIMEOUT_MS,
+  imageTargetSize,
+  isRectInViewport,
+  resolveSnapshotScale,
+} from './snapshot-assets.js';
+import { inlineSnapshotStyles } from './snapshot-styles.js';
 
-export const TRANSPARENT_PIXEL =
-  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+export {
+  extractCssUrls,
+  isSafeImageDataUrl,
+  replaceCssUrls,
+  SNAPSHOT_DIRTY_REASONS,
+  TRANSPARENT_PIXEL,
+};
 
-export const SNAPSHOT_DIRTY_REASONS = Object.freeze([
-  'dom', 'image', 'route', 'storage', 'font', 'load', 'auth', 'safe-area',
-]);
-
-const REASON_SET = new Set(SNAPSHOT_DIRTY_REASONS);
 const HIGH_PRIORITY_REASONS = new Set(['route', 'auth', 'image', 'storage', 'load', 'safe-area']);
-const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/i;
 const MAX_EXTERNAL_URLS = 32;
-const MAX_IMAGE_DIM = 1200;
 const SAME_ORIGIN_IMAGE_TIMEOUT_MS = 1200;
 const DIRTY_THROTTLE_MS = 160;
+const PSEUDO_ELEMENTS = ['::before', '::after'];
 const SKIP_BG_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME']);
 const LOCAL_HOSTNAMES = new Set(['localhost', 'localhost.localdomain', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
-const NON_IMAGE_BLOCK_AT_RULE_RE = /^@(?:font-face|font-palette-values|font-feature-values)\b/i;
-const NON_IMAGE_STMT_AT_RULE_RE = /^@(?:import|namespace|charset)\b/i;
-const FONT_EXT_RE = /\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)/i;
 
 function randomNonce() {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -65,184 +78,6 @@ export function isMiyooMutation(mutation) {
   return false;
 }
 
-function scanCssQuoted(css, start) {
-  const quote = css[start];
-  let i = start + 1;
-  while (i < css.length) {
-    if (css[i] === '\\') i += 2;
-    else if (css[i] === quote) return i + 1;
-    else i += 1;
-  }
-  return css.length;
-}
-
-function unescapeCssString(raw) {
-  return raw.replace(/\\(.)/g, '$1').trim();
-}
-
-function skipCssBlockAtRule(css, start) {
-  let i = start;
-  while (i < css.length) {
-    const ch = css[i];
-    if (ch === '/' && css[i + 1] === '*') {
-      const end = css.indexOf('*/', i + 2);
-      i = end < 0 ? css.length : end + 2;
-    } else if (ch === '"' || ch === "'") {
-      i = scanCssQuoted(css, i);
-    } else if (ch === ';') {
-      return i + 1;
-    } else if (ch === '{') {
-      let depth = 1;
-      i += 1;
-      while (i < css.length && depth > 0) {
-        const c = css[i];
-        if (c === '/' && css[i + 1] === '*') {
-          const end = css.indexOf('*/', i + 2);
-          i = end < 0 ? css.length : end + 2;
-        } else if (c === '"' || c === "'") {
-          i = scanCssQuoted(css, i);
-        } else if (c === '{') {
-          depth += 1;
-          i += 1;
-        } else if (c === '}') {
-          depth -= 1;
-          i += 1;
-        } else {
-          i += 1;
-        }
-      }
-      return i;
-    } else {
-      i += 1;
-    }
-  }
-  return css.length;
-}
-
-function skipCssStmtAtRule(css, start) {
-  let i = start;
-  let paren = 0;
-  while (i < css.length) {
-    const ch = css[i];
-    if (ch === '/' && css[i + 1] === '*') {
-      const end = css.indexOf('*/', i + 2);
-      i = end < 0 ? css.length : end + 2;
-    } else if (ch === '"' || ch === "'") {
-      i = scanCssQuoted(css, i);
-    } else if (ch === '(') {
-      paren += 1;
-      i += 1;
-    } else if (ch === ')') {
-      paren = Math.max(0, paren - 1);
-      i += 1;
-    } else if (ch === ';' && paren === 0) {
-      return i + 1;
-    } else if (ch === '{' && paren === 0) {
-      return skipCssBlockAtRule(css, i);
-    } else {
-      i += 1;
-    }
-  }
-  return css.length;
-}
-
-function walkCssUrls(css, onUrl) {
-  if (typeof css !== 'string' || !/url\s*\(/i.test(css)) return css;
-  let out = '';
-  let i = 0;
-  while (i < css.length) {
-    const ch = css[i];
-    if (ch === '/' && css[i + 1] === '*') {
-      const end = css.indexOf('*/', i + 2);
-      const next = end < 0 ? css.length : end + 2;
-      out += css.slice(i, next);
-      i = next;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const next = scanCssQuoted(css, i);
-      out += css.slice(i, next);
-      i = next;
-      continue;
-    }
-    if (ch === '@') {
-      const tail = css.slice(i);
-      const blockMatch = NON_IMAGE_BLOCK_AT_RULE_RE.exec(tail);
-      if (blockMatch) {
-        const next = skipCssBlockAtRule(css, i + blockMatch[0].length);
-        out += css.slice(i, next);
-        i = next;
-        continue;
-      }
-      const stmtMatch = NON_IMAGE_STMT_AT_RULE_RE.exec(tail);
-      if (stmtMatch) {
-        const next = skipCssStmtAtRule(css, i + stmtMatch[0].length);
-        out += css.slice(i, next);
-        i = next;
-        continue;
-      }
-    }
-    if ((ch === 'u' || ch === 'U') && (i === 0 || !/[\w-]/.test(css[i - 1]))) {
-      const match = /^url\s*\(/i.exec(css.slice(i));
-      if (match) {
-        let j = i + match[0].length;
-        while (j < css.length && /\s/.test(css[j])) j += 1;
-        let raw = '';
-        let close = -1;
-        if (css[j] === '"' || css[j] === "'") {
-          const quoteEnd = scanCssQuoted(css, j);
-          raw = unescapeCssString(css.slice(j + 1, Math.max(j + 1, quoteEnd - 1)));
-          let k = quoteEnd;
-          while (k < css.length && /\s/.test(css[k])) k += 1;
-          if (css[k] === ')') close = k;
-        } else {
-          let k = j;
-          while (k < css.length && css[k] !== ')') {
-            if (css[k] === '\\') k += 2;
-            else k += 1;
-          }
-          if (k < css.length) {
-            raw = unescapeCssString(css.slice(j, k));
-            close = k;
-          }
-        }
-        if (close >= 0) {
-          const replacement = onUrl(raw);
-          out += replacement === undefined ? css.slice(i, close + 1) : `url("${replacement.replace(/["\\]/g, '\\$&')}")`;
-          i = close + 1;
-          continue;
-        }
-      }
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-/**
- * Extract all raw URL strings inside CSS `url(...)` functions.
- */
-export function extractCssUrls(css) {
-  const urls = [];
-  walkCssUrls(css, raw => {
-    if (raw) urls.push(raw);
-    return undefined;
-  });
-  return urls;
-}
-
-/**
- * Synchronously replace CSS `url(...)` targets using `replacer(rawUrl)`.
- */
-export function replaceCssUrls(css, replacer) {
-  return walkCssUrls(css, raw => replacer(raw));
-}
-
-export function isSafeImageDataUrl(raw) {
-  return typeof raw === 'string' && SAFE_DATA_IMAGE_RE.test(raw);
-}
-
 function isSameCustomBaseDomain(host, canvasOrigin) {
   if (!host || typeof canvasOrigin !== 'string' || !canvasOrigin) return false;
   let baseHost;
@@ -284,27 +119,8 @@ export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin =
   return parsed.href;
 }
 
-async function runPool(items, limit, worker) {
-  let cursor = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const item = items[cursor++];
-      await worker(item);
-    }
-  });
-  await Promise.all(runners);
-}
-
-function isInViewport(el, width, height) {
-  try {
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < height && rect.left < width;
-  } catch {
-    return false;
-  }
-}
-
 export function installSnapshotModule(ctx) {
+  const assets = createSnapshotAssetFetcher();
   let dirtyRevision = 0;
   let dirtyTimer = 0;
   let pendingReason = 'dom';
@@ -320,7 +136,7 @@ export function installSnapshotModule(ctx) {
 
   function markSnapshotDirty(reason = 'dom') {
     if (!ctx.binding || ctx.sandboxed) return;
-    const normalized = REASON_SET.has(reason) ? reason : 'dom';
+    const normalized = isSnapshotDirtyReason(reason) ? reason : 'dom';
     dirtyRevision += 1;
     if (HIGH_PRIORITY_REASONS.has(normalized) || !HIGH_PRIORITY_REASONS.has(pendingReason)) {
       pendingReason = normalized;
@@ -361,19 +177,17 @@ export function installSnapshotModule(ctx) {
     } catch { /* 忽略字体监听异常。 */ }
   }
 
-  function toCanvasDataUrl(img) {
-    const natW = img.naturalWidth || img.width;
-    const natH = img.naturalHeight || img.height;
-    if (!natW || !natH) return null;
-    const imgScale = Math.min(1, MAX_IMAGE_DIM / Math.max(natW, natH));
+  function toCanvasDataUrl(img, displayW = 0, displayH = 0) {
+    const size = imageTargetSize(img.naturalWidth || img.width, img.naturalHeight || img.height, displayW, displayH);
+    if (!size) return null;
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(natW * imgScale));
-    c.height = Math.max(1, Math.round(natH * imgScale));
+    c.width = size.width;
+    c.height = size.height;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/webp', 0.85);
   }
 
-  function loadSameOriginImage(absUrl) {
+  function loadSameOriginImage(absUrl, displayW, displayH) {
     return new Promise(resolve => {
       const img = new Image();
       let done = false;
@@ -387,49 +201,36 @@ export function installSnapshotModule(ctx) {
       };
       const timer = setTimeout(() => finish(null), SAME_ORIGIN_IMAGE_TIMEOUT_MS);
       img.onload = () => {
-        try { finish(toCanvasDataUrl(img)); } catch { finish(null); }
+        try { finish(toCanvasDataUrl(img, displayW, displayH)); } catch { finish(null); }
       };
       img.onerror = () => finish(null);
       img.src = absUrl;
     });
   }
 
-  async function captureSnapshot() {
+  /**
+   * 冻结：只克隆首屏，返回 SVG 克隆稿与待宿主补全的资源清单（不在业务页内光栅化）。
+   * payload.scale（1～2）决定输出倍率；payload.fetchBudgetMs 收紧直连等待（离场冻结用）。
+   */
+  async function captureSnapshot(payload = {}) {
     if (typeof ctx.waitForSafeArea === 'function') {
       await ctx.waitForSafeArea().catch(() => {});
     }
     await Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]).catch(() => {});
     const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
     const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));
-    const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(width, height));
+    const scale = resolveSnapshotScale(width, height, Number(payload?.scale));
     const outW = Math.max(1, Math.round(width * scale));
     const outH = Math.max(1, Math.round(height * scale));
+    const budgetMs = Number.isFinite(payload?.fetchBudgetMs)
+      ? Math.max(100, Math.min(DIRECT_FETCH_TIMEOUT_MS, payload.fetchBudgetMs))
+      : DIRECT_FETCH_TIMEOUT_MS;
     const origRoot = document.documentElement;
     const root = origRoot.cloneNode(true);
     const pageHref = location.href;
     const pageOrigin = location.origin;
     const nonce = randomNonce();
-
-    const externalByUrl = new Map();
-    const externalImages = [];
-    const sameOriginCache = new Map();
-
-    const registerExternal = absUrl => {
-      const existing = externalByUrl.get(absUrl);
-      if (existing) return existing;
-      if (externalImages.length >= MAX_EXTERNAL_URLS) return null;
-      const token = `data:miyoo-snapshot-img-${externalImages.length}-${nonce}`;
-      externalByUrl.set(absUrl, token);
-      externalImages.push({ token, url: absUrl });
-      return token;
-    };
-
-    const resolveSameOrigin = async absUrl => {
-      if (sameOriginCache.has(absUrl)) return sameOriginCache.get(absUrl);
-      const dataUrl = await loadSameOriginImage(absUrl);
-      sameOriginCache.set(absUrl, dataUrl);
-      return dataUrl;
-    };
+    const quality = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
 
     const classifyUrl = (raw, baseHref) => {
       if (!raw || raw.startsWith('#')) return { kind: 'keep', value: raw };
@@ -445,31 +246,56 @@ export function installSnapshotModule(ctx) {
       return external ? { kind: 'external', url: external } : { kind: 'drop' };
     };
 
-    // 1. 在替换任何节点之前扫描 1:1 对应的计算背景图，保证节点索引严格一致。
+    // 可见图片：同源直接转码；跨域先 CORS 直连缩放，失败才登记占位交宿主（按发起顺序编号，保证指纹稳定）。
+    const imageJobs = new Map();
+    const requestImage = (info, rect) => {
+      if (imageJobs.has(info.url)) return;
+      const displayW = rect?.width || 0;
+      const displayH = rect?.height || 0;
+      imageJobs.set(info.url, info.kind === 'same-origin'
+        ? loadSameOriginImage(info.url, displayW, displayH).then(value => ({ value, external: false }))
+        : assets.fetchImage(info.url, { displayW, displayH, budgetMs }).then(value => ({ value, external: true })));
+    };
+    const requestCssImages = (bg, rect) => {
+      for (const raw of extractCssUrls(bg)) {
+        const info = classifyUrl(raw, pageHref);
+        if (info.kind === 'same-origin' || info.kind === 'external') requestImage(info, rect);
+      }
+    };
+    const rectOf = el => {
+      try { return el.getBoundingClientRect(); } catch { return null; }
+    };
+
+    // 1. 在替换任何节点之前按 1:1 索引扫描计算背景图；视口外元素背景置空，可见元素连同伪元素背景一并登记。
     const bgTargets = [];
+    const pseudoTargets = [];
     const allOrig = origRoot.querySelectorAll('*');
     const allClone = root.querySelectorAll('*');
     const allCount = Math.min(allOrig.length, allClone.length);
-    const sameOriginNeeded = new Set();
-    const pendingExternal = [];
-
-    const collectBgFor = (orig, clone) => {
+    const collectFor = (orig, clone) => {
       if (!orig || !clone || SKIP_BG_TAGS.has(orig.tagName) || isMiyooNode(orig)) return;
       let bg;
       try { bg = getComputedStyle(orig).backgroundImage; } catch { return; }
-      if (!bg || bg === 'none' || !bg.includes('url(')) return;
-      const urls = extractCssUrls(bg);
-      if (!urls.length) return;
-      const visible = isInViewport(orig, width, height);
-      for (const raw of urls) {
-        const info = classifyUrl(raw, pageHref);
-        if (info.kind === 'same-origin') sameOriginNeeded.add(info.url);
-        else if (info.kind === 'external') pendingExternal.push({ visible, url: info.url });
+      const hasBgUrl = Boolean(bg && bg !== 'none' && bg.includes('url('));
+      const rect = rectOf(orig);
+      const visible = isRectInViewport(rect, width, height);
+      if (hasBgUrl && !visible) clone.style?.setProperty?.('background-image', 'none', 'important');
+      if (!visible) return;
+      if (hasBgUrl) {
+        bgTargets.push({ clone, bg });
+        requestCssImages(bg, rect);
       }
-      bgTargets.push({ clone, bg, priority: orig.style?.getPropertyPriority?.('background-image') || '' });
+      for (const pseudo of PSEUDO_ELEMENTS) {
+        let pseudoBg;
+        try { pseudoBg = getComputedStyle(orig, pseudo).backgroundImage; } catch { continue; }
+        if (pseudoBg && pseudoBg !== 'none' && pseudoBg.includes('url(')) {
+          pseudoTargets.push({ clone, pseudo, bg: pseudoBg });
+          requestCssImages(pseudoBg, rect);
+        }
+      }
     };
-    collectBgFor(origRoot, root);
-    for (let i = 0; i < allCount; i++) collectBgFor(allOrig[i], allClone[i]);
+    collectFor(origRoot, root);
+    for (let i = 0; i < allCount; i++) collectFor(allOrig[i], allClone[i]);
 
     const syncFields = (origSelector, apply) => {
       const origNodes = origRoot.querySelectorAll(origSelector);
@@ -499,12 +325,13 @@ export function installSnapshotModule(ctx) {
       }
     });
 
-    // 2. 处理 <img>：同源/CORS 直接转 WebP，跨域污染登记占位符由宿主受控代理补全。
-    const deferredImgs = [];
+    // 2. 处理 <img>：视口外移除 src；可见的同源 / CORS 干净图直接按显示尺寸转码，被污染的跨域图走直连 / 占位。
+    const imgTargets = [];
     syncFields('img', (orig, clone) => {
       clone.removeAttribute('srcset');
       clone.removeAttribute('loading');
-      if (!orig.complete || !orig.naturalWidth || !orig.naturalHeight) {
+      const rect = rectOf(orig);
+      if (!orig.complete || !orig.naturalWidth || !orig.naturalHeight || !isRectInViewport(rect, width, height)) {
         clone.removeAttribute('src');
         return;
       }
@@ -514,33 +341,23 @@ export function installSnapshotModule(ctx) {
         return;
       }
       try {
-        const dataUrl = toCanvasDataUrl(orig);
+        const dataUrl = toCanvasDataUrl(orig, rect.width, rect.height);
         if (dataUrl) clone.setAttribute('src', dataUrl);
         else clone.removeAttribute('src');
       } catch {
         const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, ctx.canvasOrigin);
         if (external) {
-          const visible = isInViewport(orig, width, height);
-          deferredImgs.push({ clone, url: external, visible });
+          const info = { kind: 'external', url: external };
+          imgTargets.push({ clone, url: external });
+          requestImage(info, rect);
         } else {
           clone.removeAttribute('src');
         }
       }
     });
 
-    // 3. 优先为视口内图片和背景图分配外链配额。
-    const allExternalRequests = [
-      ...deferredImgs.map(item => ({ visible: item.visible, url: item.url })),
-      ...pendingExternal,
-    ].sort((a, b) => Number(b.visible) - Number(a.visible));
-    for (const item of allExternalRequests) registerExternal(item.url);
-
-    for (const item of deferredImgs) {
-      const token = externalByUrl.get(item.url);
-      item.clone.setAttribute('src', token || TRANSPARENT_PIXEL);
-    }
-
     syncFields('canvas', (orig, clone) => {
+      if (!isRectInViewport(rectOf(orig), width, height)) return;
       try {
         const dataUrl = orig.toDataURL('image/png');
         const img = document.createElement('img');
@@ -553,68 +370,55 @@ export function installSnapshotModule(ctx) {
       } catch { /* 跨域画布不可导出时忽略。 */ }
     });
 
-    // 4. 内联同源样式表并收集样式表内 url(...)。
-    const readRules = sheet => {
-      let out = '';
-      let rules;
-      try { rules = sheet.cssRules; } catch { return ''; }
-      if (!rules) return '';
-      for (const rule of rules) {
-        if (rule.type === 3 && rule.styleSheet) out += readRules(rule.styleSheet) + '\n';
-        else out += rule.cssText + '\n';
+    // 3. 样式表与图标字体（与图片直连并行）。
+    const imageEntries = [...imageJobs.entries()];
+    const [styleResult, imageResults] = await Promise.all([
+      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality }),
+      Promise.all(imageEntries.map(([, job]) => job.catch(() => null))),
+    ]);
+    const externalImages = [];
+    const resolvedImages = new Map();
+    imageEntries.forEach(([url], index) => {
+      const result = imageResults[index];
+      if (result?.value && isSafeImageDataUrl(result.value)) {
+        resolvedImages.set(url, result.value);
+      } else if (result?.external && externalImages.length < MAX_EXTERNAL_URLS) {
+        const token = snapshotToken('img', externalImages.length, nonce);
+        externalImages.push({ token, url });
+        resolvedImages.set(url, token);
+      } else {
+        quality.droppedImages += 1;
       }
-      return out;
-    };
-    const styleEntries = [];
-    syncFields('link[rel~="stylesheet"]', (orig, clone) => {
-      const css = orig.sheet ? readRules(orig.sheet) : '';
-      if (!css) {
-        clone.remove();
-        return;
-      }
-      const style = document.createElement('style');
-      style.textContent = css;
-      clone.replaceWith(style);
-      styleEntries.push({ style, baseHref: orig.sheet?.href || orig.href || pageHref });
     });
-    for (const style of root.querySelectorAll('style')) {
-      if (!styleEntries.some(item => item.style === style)) {
-        styleEntries.push({ style, baseHref: pageHref });
-      }
-    }
-    for (const entry of styleEntries) {
-      for (const raw of extractCssUrls(entry.style.textContent || '')) {
-        if (FONT_EXT_RE.test(raw)) continue;
-        const info = classifyUrl(raw, entry.baseHref);
-        if (info.kind === 'same-origin') sameOriginNeeded.add(info.url);
-        else if (info.kind === 'external') registerExternal(info.url);
-      }
-    }
-
-    // 5. 并发内联同源/blob 背景图资源（不经过服务端，保留浏览器自身登录态）。
-    if (sameOriginNeeded.size > 0) {
-      await runPool([...sameOriginNeeded].slice(0, MAX_EXTERNAL_URLS), 6, resolveSameOrigin);
-    }
-
-    const resolveCssTarget = (raw, baseHref) => {
-      const info = classifyUrl(raw, baseHref);
+    const resolveCssTarget = raw => {
+      const info = classifyUrl(raw, pageHref);
       if (info.kind === 'keep') return undefined;
-      if (info.kind === 'same-origin') return sameOriginCache.get(info.url) || TRANSPARENT_PIXEL;
-      if (info.kind === 'external') return externalByUrl.get(info.url) || TRANSPARENT_PIXEL;
-      return TRANSPARENT_PIXEL;
+      if (info.kind === 'drop') return TRANSPARENT_PIXEL;
+      return resolvedImages.get(info.url) || TRANSPARENT_PIXEL;
     };
     for (const target of bgTargets) {
-      const rewritten = replaceCssUrls(target.bg, raw => resolveCssTarget(raw, pageHref));
-      target.clone.style.setProperty('background-image', rewritten, target.priority);
+      target.clone.style.setProperty('background-image', replaceCssUrls(target.bg, resolveCssTarget), 'important');
     }
-    for (const entry of styleEntries) {
-      const text = entry.style.textContent || '';
-      if (text.includes('url(')) {
-        entry.style.textContent = replaceCssUrls(text, raw => (FONT_EXT_RE.test(raw) ? undefined : resolveCssTarget(raw, entry.baseHref)));
+    for (const item of imgTargets) {
+      item.clone.setAttribute('src', resolvedImages.get(item.url) || TRANSPARENT_PIXEL);
+    }
+    if (pseudoTargets.length) {
+      const ids = new Map();
+      let rules = '';
+      for (const target of pseudoTargets) {
+        if (!ids.has(target.clone)) {
+          ids.set(target.clone, ids.size);
+          target.clone.setAttribute('data-miyoo-snap-pe', String(ids.get(target.clone)));
+        }
+        const rewritten = replaceCssUrls(target.bg, resolveCssTarget);
+        rules += `[data-miyoo-snap-pe="${ids.get(target.clone)}"]${target.pseudo}{background-image:${rewritten} !important}\n`;
       }
+      const style = document.createElement('style');
+      style.textContent = rules;
+      (root.querySelector('head') || root).appendChild(style);
     }
 
-    // 6. 清理脚本、嵌入节点、覆盖层与内联事件处理器。
+    // 4. 清理脚本、嵌入节点、覆盖层与内联事件处理器。
     for (const node of root.querySelectorAll('script,noscript,iframe,object,embed,video,audio,picture > source,' + ctx.miyooOverlaySelector)) {
       node.remove();
     }
@@ -648,8 +452,9 @@ export function installSnapshotModule(ctx) {
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('width', String(width));
-    svg.setAttribute('height', String(height));
+    // 固有尺寸即输出尺寸，viewBox 保持视口坐标，宿主按 outW × outH 光栅化不发糊。
+    svg.setAttribute('width', String(outW));
+    svg.setAttribute('height', String(outH));
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const foreign = document.createElementNS(svgNS, 'foreignObject');
     foreign.setAttribute('x', '0');
@@ -659,39 +464,25 @@ export function installSnapshotModule(ctx) {
     foreign.appendChild(root);
     svg.appendChild(foreign);
 
-    const xml = new XMLSerializer().serializeToString(svg);
+    const svgXml = new XMLSerializer().serializeToString(svg);
     const rootBg = getComputedStyle(origRoot).backgroundColor;
     const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
     const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
     const bgColor = transparent(rootBg) && transparent(bodyBg)
       ? (ctx.boardTheme === 'dark' ? '#111111' : '#ffffff')
       : null;
-
-    if (externalImages.length > 0) {
-      return { svgXml: xml, outW, outH, bgColor, externalImages };
-    }
-
-    const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
-    try {
-      const img = new Image();
-      img.decoding = 'sync';
-      img.src = svgUrl;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
-      const context2d = canvas.getContext('2d');
-      if (bgColor) {
-        context2d.fillStyle = bgColor;
-        context2d.fillRect(0, 0, outW, outH);
-      }
-      context2d.drawImage(img, 0, 0, outW, outH);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
-      if (!blob) return null;
-      return { mime: blob.type || 'image/webp', bytes: new Uint8Array(await blob.arrayBuffer()) };
-    } catch {
-      return { svgXml: xml, outW, outH, bgColor };
-    }
+    return {
+      svgXml,
+      outW,
+      outH,
+      bgColor,
+      nonce,
+      externalImages,
+      externalStyles: styleResult.externalStyles,
+      externalFonts: styleResult.externalFonts,
+      usedFontFamilies: styleResult.usedFontFamilies,
+      quality,
+    };
   }
 
   ctx.markSnapshotDirty = markSnapshotDirty;

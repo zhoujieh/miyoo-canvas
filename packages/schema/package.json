@@ -16,6 +16,7 @@
     "./redaction": "./src/redaction.mjs",
     "./security-constants": "./src/security-constants.mjs",
     "./service-login": "./src/service-login.mjs",
+    "./snapshot-css": "./src/snapshot-css.mjs",
     "./uuid": "./src/uuid.mjs"
   },
   "files": ["schema", "src"],

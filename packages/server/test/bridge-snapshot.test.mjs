@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { installMessagingModule } from '../src/bridge/messaging.js';
 import {
@@ -12,7 +12,8 @@ import {
   TRANSPARENT_PIXEL,
 } from '../src/bridge/snapshot.js';
 
-test('extractCssUrls 与 replaceCssUrls 正确处理引号、注释、多层渐变与无引号 URL', () => {
+describe('CSS URL 解析、脏信号节流与外链代理白名单', () => {
+test('[业务] snapshot：extractCssUrls 与 replaceCssUrls 处理引号注释与多层渐变', () => {
   const css = `
     /* url(https://ignored.example/comment.png) */
     background-image: linear-gradient(to bottom, #000, #fff),
@@ -139,7 +140,7 @@ test('[业务] markSnapshotDirty 节流上报并保留高优先级原因（route
   assert.equal(timers.length, 1);
 });
 
-test('extractCssUrls 与 replaceCssUrls 跳过 @font-face/@import/@namespace 等非图片 at-rule，保留 @media 内图片', () => {
+test('[业务] snapshot：extractCssUrls 与 replaceCssUrls 跳过非图片 at-rule', () => {
   const css = `
     @charset "utf-8";
     @import url("https://cdn.example/base.css");
@@ -183,6 +184,9 @@ test('[业务] markSnapshotDirty 支持 safe-area 高优先级原因', () => {
   assert.equal(signals.length, 1);
   assert.equal(signals[0].detail.reason, 'safe-area');
 });
+});
+
+describe('安全区改写与首屏快照冻结（#161/#209/#210）', () => {
 
 test('[业务] INIT 携带 initialSafeArea 时先同步应用安全区再改写 CSS 并等待 2 帧后才上报 STATE（#161）', async () => {
   const events = [];
@@ -376,4 +380,258 @@ test('[代理] 无 INIT 的快照/沙箱页面启动即改写既有与动态插�
     globalThis.location = savedLoc;
     globalThis.MutationObserver = savedMO;
   }
+});
+
+test('[业务] snapshot-assets：首屏视口判定与输出倍率 → 裁剪屏外并限制 2400/4M（#210）', async () => {
+  const {
+    createSnapshotAssetFetcher,
+    imageTargetSize,
+    isRectInViewport,
+    resolveSnapshotScale,
+  } = await import('../src/bridge/snapshot-assets.js');
+
+  assert.equal(isRectInViewport({ top: 0, left: 0, bottom: 100, right: 100, width: 100, height: 100 }, 390, 844), true);
+  assert.equal(isRectInViewport({ top: 900, left: 0, bottom: 1000, right: 100, width: 100, height: 100 }, 390, 844), false);
+  assert.equal(isRectInViewport({ top: -50, left: 0, bottom: 0, right: 100, width: 100, height: 50 }, 390, 844), false);
+  assert.equal(isRectInViewport({ top: 10, left: 10, bottom: 10, right: 50, width: 40, height: 0 }, 390, 844), false);
+
+  // 手机 390×844 请求 scale=2 → 780×1688（未超 2400 与 4M）
+  assert.equal(resolveSnapshotScale(390, 844, 2), 2);
+  // 宽屏桌面 1920×1080 请求 scale=2 → 受 2400 最长边限制为 1.25
+  assert.equal(resolveSnapshotScale(1920, 1080, 2), 2400 / 1920);
+  // 图片按显示尺寸 × 2 缩小且不放大原图
+  assert.deepEqual(imageTargetSize(2000, 1000, 200, 100), { width: 400, height: 200 });
+  assert.deepEqual(imageTargetSize(300, 150, 400, 200), { width: 300, height: 150 });
+
+  let calls = 0;
+  const fetcher = createSnapshotAssetFetcher({
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      assert.equal(init.credentials, 'omit');
+      if (url.endsWith('.woff2')) {
+        return {
+          ok: true,
+          headers: new Map([['content-type', 'font/woff2'], ['content-length', String(600 * 1024)]]),
+          arrayBuffer: async () => new ArrayBuffer(600 * 1024),
+        };
+      }
+      return { ok: true, headers: new Map([['content-type', 'text/css']]), text: async () => '.ok{color:red}' };
+    },
+  });
+  const [cssA, cssB] = await Promise.all([
+    fetcher.fetchCss('https://cdn.example.com/app.css'),
+    fetcher.fetchCss('https://cdn.example.com/app.css'),
+  ]);
+  assert.equal(cssA, '.ok{color:red}');
+  assert.equal(cssB, '.ok{color:red}');
+  assert.equal(calls, 1, '页面级样式缓存同一 href 仅请求一次');
+
+  const bigFont = await fetcher.fetchFont('https://cdn.example.com/cjk.woff2');
+  assert.deepEqual(bigFont, { tooBig: true });
+});
+
+test('[业务] snapshot-styles：跨域样式与已用图标字体 → 失败登记占位并筛除未用字体（#210）', async () => {
+  const { inlineSnapshotStyles } = await import('../src/bridge/snapshot-styles.js');
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+
+  const makeEl = (localName, props = {}) => {
+    const attrs = new Map(Object.entries(props.attrs ?? {}));
+    return {
+      localName,
+      sheet: props.sheet ?? null,
+      href: props.href ?? '',
+      textContent: props.textContent ?? '',
+      getAttribute: name => attrs.get(name) ?? null,
+      setAttribute: (name, val) => attrs.set(name, String(val)),
+      replaceWith(next) { this._replaced = next; if (this._parent) this._parent.replace(this, next); },
+      remove() { this._removed = true; if (this._parent) this._parent.remove(this); },
+      _attrs: attrs,
+    };
+  };
+
+  const makeTree = nodes => {
+    const list = [...nodes];
+    for (const n of list) n._parent = {
+      replace(oldNode, newNode) {
+        const idx = list.indexOf(oldNode);
+        if (idx >= 0) { list[idx] = newNode; newNode._parent = this; }
+      },
+      remove(oldNode) {
+        const idx = list.indexOf(oldNode);
+        if (idx >= 0) list.splice(idx, 1);
+      },
+      appendChild(node) { list.push(node); node._parent = this; },
+    };
+    return {
+      list,
+      querySelector: sel => (sel === 'head' ? list[0]._parent : null),
+      querySelectorAll: () => [...list],
+    };
+  };
+
+  const crossSheetBlocked = {
+    href: 'https://cdn.no-cors.example/blocked.css',
+    get cssRules() { throw new Error('SecurityError'); },
+  };
+  const inlineCss = `
+    @font-face { font-family: "UsedIcon"; src: url("https://cdn.no-cors.example/used.woff2") format("woff2"); }
+    @font-face { font-family: "UnusedFont"; src: url("https://cdn.no-cors.example/unused.woff2") format("woff2"); }
+    .btn { background-image: url("https://cdn.no-cors.example/bg.png"); }
+  `;
+  const origTree = makeTree([
+    makeEl('link', { href: 'https://cdn.no-cors.example/blocked.css', sheet: crossSheetBlocked, attrs: { media: 'screen' } }),
+    makeEl('style', { textContent: inlineCss }),
+  ]);
+  const cloneTree = makeTree([
+    makeEl('link', { href: 'https://cdn.no-cors.example/blocked.css', attrs: { media: 'screen' } }),
+    makeEl('style', { textContent: inlineCss }),
+  ]);
+
+  globalThis.location = { href: 'http://app.local/home', origin: 'http://app.local' };
+  globalThis.document = {
+    baseURI: 'http://app.local/home',
+    fonts: [{ family: '"UsedIcon"', status: 'loaded' }, { family: 'PendingFont', status: 'loading' }],
+    adoptedStyleSheets: [{ cssRules: [{ type: 1, cssText: '.adopted { color: green; }' }] }],
+    createElement: tag => makeEl(tag),
+  };
+
+  try {
+    const quality = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
+    const result = await inlineSnapshotStyles({
+      origRoot: origTree,
+      root: cloneTree,
+      assets: {
+        fetchCss: async () => null,
+        fetchFont: async () => null,
+      },
+      budgetMs: 500,
+      nonce: '0123456789abcdef',
+      quality,
+    });
+
+    assert.equal(result.externalStyles.length, 1);
+    assert.equal(result.externalStyles[0].href, 'https://cdn.no-cors.example/blocked.css');
+    assert.equal(cloneTree.list[0].getAttribute('data-miyoo-ext-css'), result.externalStyles[0].token);
+    assert.equal(cloneTree.list[0].getAttribute('media'), 'screen');
+
+    assert.equal(result.externalFonts.length, 1);
+    assert.equal(result.externalFonts[0].url, 'https://cdn.no-cors.example/used.woff2');
+    assert.deepEqual(result.usedFontFamilies, ['usedicon']);
+
+    const inlinedStyleText = cloneTree.list[1].textContent;
+    assert.ok(inlinedStyleText.includes(result.externalFonts[0].token), '已用跨域字体直连失败应写入字体占位 token');
+    assert.ok(!inlinedStyleText.includes('UnusedFont'), '未加载或未使用的 @font-face 必须剔除');
+    assert.ok(!inlinedStyleText.includes('bg.png'), '样式表内非字体 url() 必须替换为透明像素');
+    assert.ok(cloneTree.list[2].textContent.includes('.adopted { color: green; }'), 'adoptedStyleSheets 应按序追加内联');
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+  }
+});
+
+function createMockDomNode(tag, opts = {}) {
+  const attrs = new Map(Object.entries(opts.attrs ?? {}));
+  const styleProps = new Map();
+  const children = [...(opts.children ?? [])];
+  const node = {
+    nodeType: 1, tagName: tag.toUpperCase(), localName: tag.toLowerCase(), id: opts.id ?? '',
+    complete: opts.complete ?? true, naturalWidth: opts.naturalWidth ?? 200, naturalHeight: opts.naturalHeight ?? 100,
+    currentSrc: opts.attrs?.src ?? '', textContent: opts.textContent ?? '', children,
+    style: { width: '', height: '', overflow: '', marginTop: '', marginLeft: '', setProperty: (k, v, p) => styleProps.set(k, { v, p }) },
+    _rect: opts.rect ?? { top: 0, left: 0, bottom: 100, right: 100, width: 100, height: 100 },
+    _bg: opts.bg ?? 'none', _pseudoBg: opts.pseudoBg ?? {},
+    get attributes() { return [...attrs.entries()].map(([name, value]) => ({ name, value })); },
+    hasAttribute: k => attrs.has(k), getAttribute: k => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, String(v)), removeAttribute: k => attrs.delete(k),
+    closest: () => null, getBoundingClientRect() { return this._rect; },
+    appendChild(child) { children.push(child); return child; }, remove() { this._removed = true; },
+    cloneNode() {
+      return createMockDomNode(tag, {
+        id: node.id, attrs: Object.fromEntries(attrs), rect: node._rect,
+        bg: node._bg, pseudoBg: node._pseudoBg, textContent: node.textContent,
+        children: children.map(c => c.cloneNode(true)),
+      });
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const match = n => sel === '*' || (sel === 'img' && n.localName === 'img')
+        || (sel === 'head' && n.localName === 'head') || (sel === 'body' && n.localName === 'body')
+        || (sel === 'link[rel~="stylesheet"],style' && (n.localName === 'style' || n.localName === 'link'));
+      const walk = list => { for (const item of list) { if (match(item)) out.push(item); if (item.children?.length) walk(item.children); } };
+      walk(this.children);
+      return out;
+    },
+  };
+  return node;
+}
+
+test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可见伪元素背景（#210）', async () => {
+  const saved = {
+    window: globalThis.window, document: globalThis.document, location: globalThis.location,
+    fetch: globalThis.fetch, getComputedStyle: globalThis.getComputedStyle, XMLSerializer: globalThis.XMLSerializer,
+  };
+  const fetchedUrls = [];
+  const head = createMockDomNode('head');
+  const visibleImg = createMockDomNode('img', {
+    attrs: { src: 'https://cdn.no-cors.example/vis.png', loading: 'lazy' },
+    rect: { top: 20, left: 10, bottom: 120, right: 210, width: 200, height: 100 },
+  });
+  const offscreenImg = createMockDomNode('img', {
+    attrs: { src: 'https://cdn.no-cors.example/off.png' },
+    rect: { top: 1200, left: 10, bottom: 1300, right: 210, width: 200, height: 100 },
+  });
+  const visibleHero = createMockDomNode('div', {
+    rect: { top: 0, left: 0, bottom: 200, right: 390, width: 390, height: 200 },
+    pseudoBg: { '::before': 'url("https://cdn.no-cors.example/badge.png")' },
+  });
+  const offscreenCard = createMockDomNode('div', {
+    rect: { top: 950, left: 0, bottom: 1150, right: 390, width: 390, height: 200 },
+    bg: 'url("https://cdn.no-cors.example/off-bg.png")',
+  });
+  const body = createMockDomNode('body', { children: [visibleImg, offscreenImg, visibleHero, offscreenCard] });
+  const docEl = createMockDomNode('html', { children: [head, body] });
+
+  globalThis.location = { href: 'http://app.local/home', origin: 'http://app.local' };
+  globalThis.window = { innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0 };
+  globalThis.fetch = async url => { fetchedUrls.push(String(url)); return { ok: false, status: 403 }; };
+  globalThis.getComputedStyle = (el, pseudo) => ({
+    backgroundImage: pseudo ? (el._pseudoBg?.[pseudo] ?? 'none') : (el._bg ?? 'none'),
+    backgroundColor: '#ffffff', marginTop: '0px', marginLeft: '0px',
+  });
+  globalThis.document = {
+    baseURI: 'http://app.local/home', documentElement: docEl, body,
+    fonts: { ready: Promise.resolve(), [Symbol.iterator]: function* () {} }, adoptedStyleSheets: [],
+    createElement: tag => (tag === 'canvas'
+      ? { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL: () => { throw new Error('tainted'); } }
+      : createMockDomNode(tag)),
+    createElementNS: (_ns, tag) => createMockDomNode(tag),
+  };
+  globalThis.XMLSerializer = class {
+    serializeToString(svgNode) {
+      const peStyle = svgNode.querySelector('head')?.children?.at(-1)?.textContent ?? '';
+      return `<svg width="${svgNode.getAttribute('width')}" height="${svgNode.getAttribute('height')}">${peStyle}</svg>`;
+    }
+  };
+
+  try {
+    const ctx = { canvasOrigin: 'http://canvas.local', boardTheme: 'light', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
+    installSnapshotModule(ctx);
+    const frozen = await ctx.captureSnapshot({ scale: 2 });
+
+    assert.equal(frozen.outW, 780);
+    assert.equal(frozen.outH, 1688);
+    assert.deepEqual(Object.keys(frozen.quality).sort(), ['droppedImages', 'unresolvedFonts', 'unresolvedStyles']);
+    assert.deepEqual(frozen.externalImages.map(item => item.url).sort(), [
+      'https://cdn.no-cors.example/badge.png',
+      'https://cdn.no-cors.example/vis.png',
+    ]);
+    assert.equal(fetchedUrls.includes('https://cdn.no-cors.example/off.png'), false);
+    assert.equal(fetchedUrls.includes('https://cdn.no-cors.example/off-bg.png'), false);
+    assert.match(frozen.svgXml, /\[data-miyoo-snap-pe="0"\]::before\{background-image:url\("data:miyoo-snapshot-img-/);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
 });
