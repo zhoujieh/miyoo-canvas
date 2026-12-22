@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { boardAlignment, boardDragPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
+import { boardAlignment, boardDragPosition, constrainDragDelta, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { snapGroupDrag } from './board-selection.mjs';
 
 /**
- * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示。
+ * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示（支持 Shift 轴向锁定防吸偏）。
  */
 export function computeBoardDragPosition(drag) {
-  const delta = { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y };
+  const { dx, dy, axis: lockedAxis } = constrainDragDelta({
+    dx: drag.point.x - drag.origin.x,
+    dy: drag.point.y - drag.origin.y,
+    lockAxis: Boolean(drag.shift),
+  });
+  const delta = { x: dx, y: dy };
   if (drag.boards) {
-    return snapGroupDrag(drag.boards, drag.board, delta, drag.peers, drag.zoom, drag.snap);
+    return snapGroupDrag(drag.boards, drag.board, delta, drag.peers, drag.zoom, drag.snap, { lockedAxis });
   }
-  const grid = boardDragPosition(drag.board, delta, drag.zoom, drag.snap);
-  return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap);
+  const grid = boardDragPosition(drag.board, delta, drag.zoom, drag.snap, { lockedAxis });
+  return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap, { lockedAxis });
 }
 
 /**
@@ -94,19 +99,24 @@ export function useBoardDrag({
   }, [scheduleBoardDrag]);
 
   useEffect(() => {
-    const updateAlt = event => {
+    const updateModifier = event => {
       const drag = gestureRef.current;
-      if (event.key !== 'Alt' || !drag?.dragging || drag.snap === !event.altKey) return;
-      drag.snap = !event.altKey;
-      scheduleBoardDrag(drag);
+      if (!drag?.dragging) return;
+      if (event.key === 'Alt' && drag.snap !== !event.altKey) {
+        drag.snap = !event.altKey;
+        scheduleBoardDrag(drag);
+      } else if (event.key === 'Shift' && drag.shift !== Boolean(event.shiftKey)) {
+        drag.shift = Boolean(event.shiftKey);
+        scheduleBoardDrag(drag);
+      }
     };
     if (!active) { stopBoardDrag(); return; }
     // 不监听 window blur 取消拖动（live iframe 抢焦点会让父窗口 blur，拖动中途被取消会回原位）；卡住的手势由 moveBoardDrag 的 buttons===0 兜底。
-    window.addEventListener('keydown', updateAlt);
-    window.addEventListener('keyup', updateAlt);
+    window.addEventListener('keydown', updateModifier);
+    window.addEventListener('keyup', updateModifier);
     return () => {
-      window.removeEventListener('keydown', updateAlt);
-      window.removeEventListener('keyup', updateAlt);
+      window.removeEventListener('keydown', updateModifier);
+      window.removeEventListener('keyup', updateModifier);
       stopBoardDrag();
     };
   }, [active, scheduleBoardDrag, stopBoardDrag]);
@@ -133,6 +143,7 @@ export function useBoardDrag({
             origin: point,
             point,
             snap: !event.altKey,
+            shift: Boolean(event.shiftKey),
             touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
             etag: current.boardMoves.etag,
             peers: current.scene.boards.filter(item => !movingIds.has(item.id)),
@@ -146,6 +157,7 @@ export function useBoardDrag({
           origin: point,
           point,
           snap: !event.altKey,
+          shift: Boolean(event.shiftKey),
           touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
           etag: current.boardMoves.etag,
           before: current.boardMoves.position(id),
@@ -165,6 +177,7 @@ export function useBoardDrag({
     if (event.pointerType === 'mouse' && event.buttons === 0) { stopBoardDrag(); return; }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     if (!drag.dragging) {
       if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < (drag.touch ? 8 : 4)) return;
       if (drag.touch) { stopBoardDrag(); return; }
@@ -199,6 +212,7 @@ export function useBoardDrag({
     }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     if (drag.boards) {
       const { delta: desiredDelta } = computeBoardDragPosition(drag);
       if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }

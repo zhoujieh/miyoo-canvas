@@ -5,6 +5,7 @@ import {
   resolveGroupParentForBoards,
   sectionParentOrigin,
 } from '@miyoo/schema/layout';
+import { boardAlignment, boardDragPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
 
 export {
   boardsCapturedBySectionRect,
@@ -247,3 +248,47 @@ export function planMultiSectionMove({ sections = [], originFrames = null, delta
   }
   return [...itemsById.values()];
 }
+
+/**
+ * 计算单选或多选 Section 移动时的锁轴位移、磁吸坐标、对齐线与各分组目标 frame。
+ */
+export function computeSectionMoveDrag(drag) {
+  const { dx: rawDx, dy: rawDy, axis: lockedAxis } = constrainDragDelta({
+    dx: drag.point.x - drag.origin.x,
+    dy: drag.point.y - drag.origin.y,
+    lockAxis: Boolean(drag.shift),
+  });
+  const zoom = drag.zoom > 0 ? drag.zoom : 1;
+  const snap = Boolean(drag.snap);
+  const anchorFrame = drag.groupFrame ?? drag.originFrame;
+  const desired = boardDragPosition(
+    { x: anchorFrame.x, y: anchorFrame.y },
+    { x: rawDx, y: rawDy },
+    zoom,
+    snap,
+    { lockedAxis },
+  );
+  const box = { id: drag.section.id, w: anchorFrame.w, h: anchorFrame.h };
+  const { position, spacing } = snapBoardDrag(desired, box, drag.peers, zoom, snap, { lockedAxis });
+  const nextX = lockedAxis === 'y' ? anchorFrame.x : Math.round(position.x);
+  const nextY = lockedAxis === 'x' ? anchorFrame.y : Math.round(position.y);
+  const dx = nextX - anchorFrame.x;
+  const dy = nextY - anchorFrame.y;
+  const alignment = snap
+    ? boardAlignment({ ...box, x: nextX, y: nextY }, drag.peers, zoom, { markers: true })
+    : null;
+  const framesById = drag.sections?.length > 1
+    ? Object.fromEntries(drag.sections.map(sec => {
+        const base = drag.originFrames?.get?.(sec.id) ?? sec.frame;
+        return [sec.id, { ...base, x: base.x + dx, y: base.y + dy }];
+      }))
+    : null;
+  return {
+    frame: { ...drag.originFrame, x: drag.originFrame.x + dx, y: drag.originFrame.y + dy },
+    framesById,
+    delta: { x: dx, y: dy },
+    alignment,
+    spacing: snap ? spacing : [],
+  };
+}
+

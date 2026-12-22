@@ -3,11 +3,8 @@ import { editingEvent, composingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { writeMessage } from './canvas-data';
 import {
-  boardAlignment,
-  boardDragPosition,
   boardGrid,
   boardLocalPosition,
-  snapBoardDrag,
 } from './canvas-guides.mjs';
 import { groupBounds } from './board-selection.mjs';
 import {
@@ -16,6 +13,7 @@ import {
   collectSectionBoards,
   collectSectionSnapPeers,
   computeSectionExpandItems,
+  computeSectionMoveDrag,
   createSectionId,
   findContainingSection,
   mergeSectionPreview,
@@ -163,35 +161,7 @@ export function useSections({
       );
       return { frame: nextFrame, framesById: null, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
     }
-    const anchorFrame = drag.groupFrame ?? drag.originFrame;
-    const desired = boardDragPosition(
-      { x: anchorFrame.x, y: anchorFrame.y },
-      rawDelta,
-      zoom,
-      snap,
-    );
-    const box = { id: drag.section.id, w: anchorFrame.w, h: anchorFrame.h };
-    const { position, spacing } = snapBoardDrag(desired, box, drag.peers, zoom, snap);
-    const nextX = Math.round(position.x);
-    const nextY = Math.round(position.y);
-    const dx = nextX - anchorFrame.x;
-    const dy = nextY - anchorFrame.y;
-    const alignment = snap
-      ? boardAlignment({ ...box, x: nextX, y: nextY }, drag.peers, zoom, { markers: true })
-      : null;
-    const framesById = drag.sections?.length > 1
-      ? Object.fromEntries(drag.sections.map(sec => {
-          const base = drag.originFrames.get(sec.id) ?? sec.frame;
-          return [sec.id, { ...base, x: base.x + dx, y: base.y + dy }];
-        }))
-      : null;
-    return {
-      frame: { ...drag.originFrame, x: drag.originFrame.x + dx, y: drag.originFrame.y + dy },
-      framesById,
-      delta: { x: dx, y: dy },
-      alignment,
-      spacing: snap ? spacing : [],
-    };
+    return computeSectionMoveDrag(drag);
   }, []);
 
   const computeDrawGeometry = useCallback(drag => {
@@ -308,6 +278,7 @@ export function useSections({
       origin: point,
       point,
       snap: !event.altKey,
+      shift: Boolean(event.shiftKey),
       dragging: false,
       zoom: current.camera.current?.zoom || 1,
       etag: current.boardMoves.etag,
@@ -330,6 +301,7 @@ export function useSections({
     }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     if (drag.kind === 'draw') {
       if (!drag.dragging) {
         if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < SECTION_DRAW_MIN_DRAG) return;
@@ -467,6 +439,7 @@ export function useSections({
     if (!drag.dragging) return;
     drag.point = resolveSectionDrawPointerPoint(drag, event, { lostCapture });
     drag.snap = !event.altKey;
+    drag.shift = Boolean(event.shiftKey);
     const { frame: nextFrame, delta } = computeDragResult(drag);
     if (sameRect(drag.originFrame, nextFrame)) return;
 
@@ -576,8 +549,25 @@ export function useSections({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, createGroup, dissolveGroup]);
+    const updateDragModifier = event => {
+      const drag = gestureRef.current;
+      if (!drag?.dragging || drag.kind !== 'move') return;
+      if (event.key === 'Alt' && drag.snap !== !event.altKey) {
+        drag.snap = !event.altKey;
+        schedulePreview(drag);
+      } else if (event.key === 'Shift' && drag.shift !== Boolean(event.shiftKey)) {
+        drag.shift = Boolean(event.shiftKey);
+        schedulePreview(drag);
+      }
+    };
+    window.addEventListener('keydown', updateDragModifier);
+    window.addEventListener('keyup', updateDragModifier);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', updateDragModifier);
+      window.removeEventListener('keyup', updateDragModifier);
+    };
+  }, [active, createGroup, dissolveGroup, schedulePreview]);
 
   // 拖动画板落位时：总览或场景视角下支持同场景跨 Section 拖入/拖出改归属；显式 Section 内超出边界则自动外扩。
   const commitBoardDrop = useCallback(async ({ boards, positionsById, beforeMap, etag }) => {
