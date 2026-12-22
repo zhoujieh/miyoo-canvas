@@ -29,10 +29,10 @@ import {
 import { rewriteSafeAreaCss, rewriteSafeAreaHtml } from './safe-area-rewrite.mjs';
 import { allowsUpstreamWrite, lookupPublicOnly, parseControlledRemoteTarget } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, rejectUpgradeSocket, stripInternalCookiesFromHeaders } from './public-auth.mjs';
-import { serveStaticUpstream } from './static-upstream.mjs';
+import { isStaticCacheablePath, mergeVaryHeader, serveStaticUpstream } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest } from './proxy-auth-state.mjs';
 
-export { rewriteSafeAreaCss, rewriteSafeAreaHtml };
+export { isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 
@@ -250,14 +250,19 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null, cookieHooks = null) {
+function upstreamHeaders(request, service, target, upgrade, options = {}, identitySession = null, cookieHooks = null) {
+  const { disableConditional = false, allowCompression = false } = typeof options === 'boolean'
+    ? { disableConditional: options, allowCompression: false }
+    : (options ?? {});
   const source = service.proxyOrigin;
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name];
   }
   headers.host = target.host;
-  headers['accept-encoding'] = 'identity';
+  if (!allowCompression) {
+    headers['accept-encoding'] = 'identity';
+  }
   if (disableConditional) {
     delete headers['if-none-match'];
     delete headers['if-modified-since'];
@@ -479,12 +484,12 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   return { prefix, finish: bound => bridgeTag(bound) + rest };
 }
 
-function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null, cookieHooks = null) {
+function upstreamRequest(request, target, service, path = request.url, upgrade = false, options = {}, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
     path, method: request.method, lookup: lookupFn,
-    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession, cookieHooks),
+    headers: upstreamHeaders(request, service, target, upgrade, options, identitySession, cookieHooks),
   });
 }
 
@@ -647,11 +652,9 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const fail = err => sendProxyFailure({ err, request, response, service, target, upstreamPath, runtime, boardContext, safeArea, isPc, rewriteEnabled, injectBridge });
-  const maybeRewritableRequest = readOnly && (
-    ['document', 'iframe', 'style', ''].includes(request.headers['sec-fetch-dest'] ?? '') ||
-    /\.(?:html?|css)(?:\?|$)/i.test(upstreamPath) ||
-    /(?:text\/html|text\/css)/i.test(request.headers.accept ?? '')
-  );
+  const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
+  const fetchDest = request.headers['sec-fetch-dest'] ?? '';
+  const isDocumentOrStyleDest = fetchDest === 'document' || fetchDest === 'iframe' || (rewriteEnabled && fetchDest === 'style');
   const forwardToUpstream = (matchedRule = null, mockTag = null) => {
     if (response.destroyed) return;
     const writeGate = readOnly ? null : (boardContext.checkWriteGate?.(pathname) ?? (allowsUpstreamWrite(service, pathname) ? null : { status: 403, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
@@ -661,12 +664,15 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       request.resume(); return;
     }
     if (target.static) {
-      void serveStaticUpstream(request, response, service, runtime, boardContext, { injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation }).catch(fail);
+      void serveStaticUpstream(request, response, service, runtime, boardContext, {
+        injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation, allowStaticCache: !matchedRule,
+      }).catch(fail);
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';
+    const allowStaticCacheRequest = isGetOrHead && !matchedRule && !isDocumentOrStyleDest && isStaticCacheablePath(pathname, { rewriteCss: rewriteEnabled });
     const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
-    const upstream = upstreamRequest(request, target, service, upstreamPath, false, (maybeRewritableRequest && rewriteEnabled) || isPatchRule, boardContext.identitySession, cookieHooks);
+    const upstream = upstreamRequest(request, target, service, upstreamPath, false, { disableConditional: !allowStaticCacheRequest, allowCompression: allowStaticCacheRequest }, boardContext.identitySession, cookieHooks);
     upstream.on('error', fail);
     upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
     response.on('close', () => upstream.destroy());
@@ -678,14 +684,25 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
         if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
         if (mockTag && matchedRule?.mode === 'fault') headers['x-miyoo-mock'] = mockTag;
-        if (readOnly && status >= 200 && status < 400 && status !== 304) {
+        const contentType = headers['content-type'] ?? '';
+        const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
+        const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
+        const isJson = /^(?:application\/(?:[a-z0-9.+-]+\+)?json|text\/json)(?:\s*;|$)/i.test(contentType);
+        const isNonStaticJson = isJson && !/\.map$/i.test(pathname);
+        const isEventStream = /^text\/event-stream(?:\s*;|$)/i.test(contentType);
+        const allowStaticCacheResponse = allowStaticCacheRequest &&
+          (status === 200 || status === 304) &&
+          !isHtml && !isNonStaticJson && !isEventStream &&
+          !(isCss && rewriteEnabled) &&
+          !headers['set-cookie']?.length;
+        if (allowStaticCacheResponse) {
+          headers['cache-control'] = 'no-cache';
+          headers.vary = mergeVaryHeader(headers.vary);
+        } else if (readOnly && status >= 200 && status < 400) {
           headers['cache-control'] = 'no-store';
           delete headers.etag;
           delete headers['last-modified'];
         }
-        const contentType = headers['content-type'] ?? '';
-        const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
-        const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
         resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext);
         const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
         const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);

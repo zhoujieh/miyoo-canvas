@@ -61,7 +61,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
-    const snapshots = createSnapshotCache();
+    const snapshots = createSnapshotCache({ trackGlobal: true });
     const snapshotImages = createExternalImageCache();
     const snapshotRevisions = new Map();
     const loadedLive = new Set();

@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
-import { createFrameContexts } from '../src/frame-context.mjs';
+import {
+  createFrameContexts,
+  DEFAULT_FRAME_CONTEXT_LIFETIME,
+  DEFAULT_FRAME_CONTEXT_TIMEOUT,
+} from '../src/frame-context.mjs';
 import { startFrameLoader } from '../src/frame-loader.mjs';
 
 const canvas = 'http://canvas.example';
@@ -109,6 +113,39 @@ test('[业务] 子页放行早于预加载，或请求已取消时，不留下�
   assert.equal(bind(frames, cancelled.nonce, 'parent'), 404);
   assert.ok(frames.issue(origin));
   frames.close();
+});
+
+test('[业务] frame-context：默认放宽为 timeout=9000 与 lifetime=20000，假时钟精确边界校验（#198）', async t => {
+  assert.equal(DEFAULT_FRAME_CONTEXT_TIMEOUT, 9000);
+  assert.equal(DEFAULT_FRAME_CONTEXT_LIFETIME, 20000);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const frames = createFrameContexts();
+  t.after(() => frames.close());
+
+  // 1) 未 take 的预发凭证在 19999ms 仍有效，到 20000ms 才过期失效。
+  const issuedKeep = frames.issue(origin);
+  t.mock.timers.tick(19999);
+  assert.equal(bind(frames, issuedKeep.nonce, 'still-alive'), 204);
+  assert.equal(await frames.take(issuedKeep.nonce, origin, new EventEmitter()), 'still-alive');
+
+  const issuedExpire = frames.issue(origin);
+  t.mock.timers.tick(20000);
+  assert.equal(bind(frames, issuedExpire.nonce, 'too-late'), 404);
+
+  // 2) 已 take 的握手在 8999ms 内可成功绑定，到 9000ms 才超时退化。
+  const takingOk = frames.issue(origin);
+  const pOk = frames.take(takingOk.nonce, origin, new EventEmitter());
+  t.mock.timers.tick(8999);
+  assert.equal(bind(frames, takingOk.nonce, 'bound-at-8999'), 204);
+  assert.equal(await pOk, 'bound-at-8999');
+  assert.equal(frames.stats().timeoutDegradations, 0);
+
+  const takingTimeout = frames.issue(origin);
+  const pTimeout = frames.take(takingTimeout.nonce, origin, new EventEmitter());
+  t.mock.timers.tick(9000);
+  assert.equal(await pTimeout, null);
+  assert.equal(frames.stats().timeoutDegradations, 1);
 });
 
 test('[业务] frame-context：take() 放宽默认超时并记录 toolsOnly 超时退化计数（#182）', async () => {

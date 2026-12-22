@@ -17,6 +17,7 @@ import {
   boardSlowAfter,
   buildBoardSnapshotKey,
   resolveLockedStatusAppearance,
+  resolveSnapshotFetchPlan,
 } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -297,6 +298,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   const adoptedSeqRef = useRef(0);
   const warm = display === 'warm';
   const live = warm || display === 'live';
+  const queued = display === 'queued';
   const appContainer = Boolean(tabBar || stackActive);
 
   const { w, h, top, bottom, left, right } = board.device;
@@ -479,38 +481,39 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   }, [flushing]);
   useEffect(() => {
     const prefetch = display === 'prefetch';
-    if (effectiveLive || !basePage) return;
-    if (isPublicReview) {
-      setSnapshotStatus(image.current ? 'ready' : 'empty');
+    const isQueued = display === 'queued';
+    const plan = resolveSnapshotFetchPlan({
+      display,
+      effectiveLive,
+      basePage,
+      isPublicReview,
+      hasImage: Boolean(image.current),
+      hasLoadedLive: Boolean(bridges?.hasLoadedLive?.(snapshotKey)),
+      forceRefresh: refresh.current || pendingRefreshRef.current,
+      snapshotRevision,
+    });
+    if (!plan.shouldFetch) {
+      if (plan.initialStatus !== null) setSnapshotStatus(plan.initialStatus);
       return;
     }
-    if (display === 'deferred') {
-      if (image.current) setSnapshotStatus('ready');
-      else if (bridges?.hasLoadedLive?.(snapshotKey) && !refresh.current && !pendingRefreshRef.current) setSnapshotStatus('empty');
-      return;
-    }
-    if (!prefetch && display !== 'snapshot') return;
-    const forceRefresh = refresh.current || pendingRefreshRef.current;
-    if (image.current && !forceRefresh) {
-      setSnapshotStatus('ready');
-      return;
-    }
-    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !forceRefresh && snapshotRevision === 0);
+    const { useCacheOnly, startDeadline, initialStatus, forceRefresh } = plan;
     const controller = new AbortController();
-    setSnapshotStatus(useCacheOnly ? 'empty' : 'loading');
-    const slow = useCacheOnly ? null : setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
-    const deadline = useCacheOnly ? null : setTimeout(() => {
+    setSnapshotStatus(initialStatus);
+    const slow = startDeadline ? setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter) : null;
+    const deadline = startDeadline ? setTimeout(() => {
       setSnapshotStatus('failed');
       controller.abort();
-    }, boardLoadDeadline);
+    }, boardLoadDeadline) : null;
     const params = new URLSearchParams({ id: board.id, hideDeviceNotch: hideDeviceNotch ? '1' : '0' });
     if (useCacheOnly) params.set('cached', '1');
     else if (forceRefresh) params.set('refresh', '1');
-    refresh.current = false;
-    pendingRefreshRef.current = false;
+    if (!isQueued) {
+      refresh.current = false;
+      pendingRefreshRef.current = false;
+    }
     void fetch(projectUrl('/api/board-snapshot?' + params), { method: 'POST', signal: controller.signal }).then(async response => {
       if (response.status === 204) {
-        if (!prefetch) setSnapshotStatus('empty');
+        if (!prefetch && !isQueued) setSnapshotStatus('empty');
         return;
       }
       if (!response.ok) throw new Error('画板快照请求失败');
@@ -554,9 +557,9 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
   }, [appContainer, bridges, board.id, effectiveLive]);
 
   const loadedBefore = Boolean(bridges?.hasLoadedLive?.(snapshotKey));
-  const effectiveSnapshotStatus = snapshot ? 'ready' : (loadedBefore && !refreshing) ? 'empty' : snapshotStatus;
+  const effectiveSnapshotStatus = snapshot ? 'ready' : (loadedBefore && !refreshing && !queued) ? 'empty' : snapshotStatus;
   const fallback = basePage && !effectiveLive && (effectiveSnapshotStatus === 'failed' || effectiveSnapshotStatus === 'empty') && poster;
-  const paused = !effectiveLive && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
+  const paused = !effectiveLive && !queued && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
   const retrySnapshot = () => {
     if (isPublicReview) return;
     bridges?.clearLoadedLive?.(snapshotKey);
@@ -585,7 +588,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
         poster={poster}
         title={board.title}
         loadStatus={effectiveSnapshotStatus}
-        showCover={(display === 'snapshot' || display === 'deferred') && effectiveSnapshotStatus !== 'empty'}
+        showCover={(display === 'snapshot' || display === 'deferred' || display === 'queued') && effectiveSnapshotStatus !== 'empty'}
         retry={retrySnapshot}
         onPosterError={() => setPosterBroken(true)}
       />;
@@ -663,7 +666,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, isPub
       poster={poster}
       title={board.title}
       loadStatus={loadStatus}
-      showCover={live || ((display === 'snapshot' || display === 'deferred') && effectiveSnapshotStatus !== 'empty')}
+      showCover={live || ((display === 'snapshot' || display === 'deferred' || display === 'queued') && effectiveSnapshotStatus !== 'empty')}
       retry={retry}
       onPosterError={() => setPosterBroken(true)}
     />
