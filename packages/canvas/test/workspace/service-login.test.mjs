@@ -21,6 +21,7 @@ function createMemoryStorage() {
   return {
     getItem: key => (map.has(key) ? map.get(key) : null),
     setItem: (key, val) => map.set(key, String(val)),
+    removeItem: key => map.delete(key),
   };
 }
 
@@ -349,6 +350,100 @@ test('[业务] useServiceLogin：概览态直接探测 auth-state 触发引导�
   const probed = await result.probeServiceAuth('shop');
   assert.deepEqual(probed, { hasLoginCookie: true });
   assert.equal(fetchCalls.length, 2);
+});
+
+test('[鉴权] useServiceLogin：登录成功清旧代际，刷新后探测登出或 401 递增 authEpoch 并清空残图（#198）', async t => {
+  const React = await import('react');
+  const prevFetch = globalThis.fetch;
+  const prevWindow = globalThis.window;
+  const local = createMemoryStorage();
+  const session = createMemoryStorage();
+  let cookieState = true;
+  globalThis.window = { localStorage: local, sessionStorage: session };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, hasLoginCookie: cookieState }) });
+  t.after(() => {
+    globalThis.fetch = prevFetch;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  });
+
+  const { useServiceLogin } = await loadBundledModule('src/workspace/use-service-login.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const mountHook = props => {
+    const runner = createHookRunner();
+    const render = (nextProps = props) => {
+      runner.resetCursor();
+      const prev = internals.H;
+      internals.H = runner.dispatcher;
+      try {
+        return useServiceLogin(nextProps);
+      } finally {
+        internals.H = prev;
+      }
+    };
+    const flushEffects = () => {
+      for (const entry of runner.effects) {
+        if (!entry?.pending) continue;
+        entry.pending = false;
+        if (typeof entry.cleanup === 'function') entry.cleanup();
+        entry.cleanup = entry.create();
+      }
+    };
+    return { render, flushEffects };
+  };
+
+  const service = {
+    id: 'shop',
+    label: '微购店铺',
+    proxy: true,
+    proxyOrigin: 'https://p--shop--shop265.example.com',
+    loginPath: '/login',
+    hasLoggedInCookieCheck: true,
+  };
+  const bumpCalls = [];
+  const bridges = {
+    get: () => null,
+    subscribe: () => () => {},
+    bumpAuthEpoch: opts => bumpCalls.push(opts),
+  };
+  const baseProps = {
+    scope: 'shop265',
+    runtimeServices: [service],
+    allBoards: new Map(),
+    bridges,
+    refreshScene: async () => {},
+    reviewerEntryOpen: false,
+  };
+
+  // 1) 登录成功：必须以 clearStore: true 切换代际，避免旧代际密文残留，并持久化「曾登录」标记。
+  const firstMount = mountHook(baseProps);
+  const res = firstMount.render();
+  firstMount.flushEffects();
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  res.handleLoginSuccess(service);
+  assert.deepEqual(bumpCalls, [{ clearStore: true }]);
+
+  // 2) 模拟整页刷新（全新 hook 实例，authByServiceRef 为空）且上游已登出（hasLoginCookie === false）：
+  // 首次探测到未登录立即触发 bumpAuthEpoch({ clearStore: true }) 并清除「曾登录」标记。
+  cookieState = false;
+  bumpCalls.length = 0;
+  const afterRefreshLogout = mountHook(baseProps);
+  afterRefreshLogout.render();
+  afterRefreshLogout.flushEffects();
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.deepEqual(bumpCalls, [{ clearStore: true }]);
+
+  // 3) 再次刷新仍处于未登录状态：因标记已清除，不再重复触发 bumpAuthEpoch。
+  bumpCalls.length = 0;
+  const secondUnauthMount = mountHook(baseProps);
+  secondUnauthMount.render();
+  secondUnauthMount.flushEffects();
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.deepEqual(bumpCalls, []);
 });
 
 test('[业务] ServiceLoginModal：PanelShell 透传 service-login-panel-body 类名', async () => {

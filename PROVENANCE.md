@@ -257,6 +257,7 @@
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
 - `packages/canvas/src/board/device-selector.jsx`
+- `packages/canvas/src/board/snapshot-controller.mjs`
 - `packages/canvas/src/board/snapshot-store.mjs`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`

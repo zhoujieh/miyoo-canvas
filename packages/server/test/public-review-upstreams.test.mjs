@@ -404,26 +404,48 @@ test('[鉴权] public-review-guard Default-Deny 白名单与能力门控契约�
   assert.equal(localResp.runtime.serverMode, 'local');
   assert.deepEqual(localResp.runtime.capabilities, [...LOCAL_CAPABILITIES]);
   assert.equal(localResp.runtime.viewerAuthorId, null);
+  assert.equal(localResp.runtime.viewerScope, null);
 
   const viewerResp = buildCanvasApiResponse({
     data: { canvas: { scenes: [] }, diagnostics: [{ level: 'warning', path: '/', message: '读取 /srv/secret/demo/canvas 异常' }] },
     routing: null,
     meta: { slug: 'demo', title: 'Demo', projectDir: '/srv/secret/demo', profileDir: '/srv/secret/profile' },
     isPublicReview: true,
-    session: { role: 'viewer', viewerAuthorId: null },
+    session: { role: 'viewer', viewerAuthorId: null, visitorKey: 'vk-secret-viewer-a' },
   });
   assert.equal(viewerResp.runtime.serverMode, 'public-review');
   assert.deepEqual(viewerResp.runtime.capabilities, [...PUBLIC_VIEWER_CAPABILITIES]);
   assert.equal(viewerResp.runtime.viewerAuthorId, null);
-  assert.doesNotMatch(JSON.stringify(viewerResp), /\/srv\/secret/);
+  assert.match(viewerResp.runtime.viewerScope ?? '', /^[0-9a-f]{16}$/);
+  assert.doesNotMatch(JSON.stringify(viewerResp), /\/srv\/secret|vk-secret-viewer-a/);
+
+  const viewerRespB = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] }, diagnostics: [] },
+    routing: null,
+    meta: { slug: 'demo', title: 'Demo', projectDir: '/srv/secret/demo' },
+    isPublicReview: true,
+    session: { role: 'viewer', viewerAuthorId: null, visitorKey: 'vk-secret-viewer-b' },
+  });
+  assert.match(viewerRespB.runtime.viewerScope ?? '', /^[0-9a-f]{16}$/);
+  assert.notEqual(viewerRespB.runtime.viewerScope, viewerResp.runtime.viewerScope);
 
   const commenterResp = buildCanvasApiResponse({
     data: { canvas: { scenes: [] }, diagnostics: [] },
     routing: null,
     meta: { slug: 'demo', title: 'Demo', projectDir: '/srv/secret/demo' },
     isPublicReview: true,
-    session: { role: 'commenter', viewerAuthorId: 'anon-0123456789ab' },
+    session: { role: 'commenter', viewerAuthorId: 'anon-0123456789ab', visitorKey: 'vk-commenter-1' },
+  });
+  const commenterReloginResp = buildCanvasApiResponse({
+    data: { canvas: { scenes: [] }, diagnostics: [] },
+    routing: null,
+    meta: { slug: 'demo', title: 'Demo', projectDir: '/srv/secret/demo' },
+    isPublicReview: true,
+    session: { role: 'commenter', viewerAuthorId: 'anon-0123456789ab', visitorKey: 'vk-commenter-2' },
   });
   assert.deepEqual(commenterResp.runtime.capabilities, [...PUBLIC_COMMENTER_CAPABILITIES]);
   assert.equal(commenterResp.runtime.viewerAuthorId, 'anon-0123456789ab');
+  assert.match(commenterResp.runtime.viewerScope ?? '', /^[0-9a-f]{16}$/);
+  assert.notEqual(commenterResp.runtime.viewerScope, commenterReloginResp.runtime.viewerScope);
+  assert.doesNotMatch(JSON.stringify(commenterResp), /vk-commenter-1/);
 });

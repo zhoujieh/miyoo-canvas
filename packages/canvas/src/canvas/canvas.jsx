@@ -156,9 +156,9 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       origin,
       projectSlug,
       isPublicReview,
-      viewerScope: runtime?.viewerAuthorId || scope || '',
+      viewerScope: runtime?.viewerScope || runtime?.viewerAuthorId || scope || '',
     });
-  }, [bridges, isPublicReview, runtime?.viewerAuthorId, scope]);
+  }, [bridges, isPublicReview, runtime?.viewerScope, runtime?.viewerAuthorId, scope]);
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
     if (!sources.size) {

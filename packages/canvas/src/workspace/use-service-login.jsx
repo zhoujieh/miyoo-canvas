@@ -2,19 +2,27 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { ToolButton } from '../ui';
 import { DropdownMenu, Tooltip } from '../ui/controls';
+import { getSafeStorage } from '../canvas/shared-utils.mjs';
 import {
+  clearServiceLoggedIn,
   collectServiceBoardIds,
   fetchServiceAuthState,
   getLoginableServices,
+  hasRecordedServiceLogin,
   hasSeenLoginGuide,
   isVisitorLoginBoard,
   markLoginGuideSeen,
+  markServiceLoggedIn,
   shouldTriggerLoginGuide,
   subscribeBoardAuthRequired,
 } from './service-login-model.mjs';
 
 function sessionStorageSafe() {
-  try { return window.sessionStorage; } catch { return undefined; }
+  return getSafeStorage('session');
+}
+
+function loginStateStorageSafe() {
+  return getSafeStorage('local') ?? getSafeStorage('session');
 }
 
 function mergeRefs(...refs) {
@@ -68,8 +76,14 @@ export function useServiceLogin({
       return;
     }
     authByServiceRef.current = { ...authByServiceRef.current, [serviceId]: next };
-    // 观测到已登录态失效（登出或登录态后出现 401）：递增 authEpoch 并清空该项目 IDB 快照防敏感残图。
-    if (current.hasLoginCookie === true && (next.hasLoginCookie === false || next.saw401 === true)) {
+    const loginStorage = loginStateStorageSafe();
+    const hadRecordedLogin = hasRecordedServiceLogin(loginStorage, scope, serviceId);
+    const wasLoggedIn = current.hasLoginCookie === true || hadRecordedLogin;
+    if (next.hasLoginCookie === true && next.saw401 !== true) {
+      markServiceLoggedIn(loginStorage, scope, serviceId);
+    } else if (wasLoggedIn && (next.hasLoginCookie === false || next.saw401 === true)) {
+      // 观测到已登录态（含跨刷新持久化标记）失效：递增 authEpoch 并清空该项目 IDB 快照防敏感残图。
+      clearServiceLoggedIn(loginStorage, scope, serviceId);
       bridges?.bumpAuthEpoch?.({ clearStore: true });
     }
     setAuthByService(prev => {
@@ -80,7 +94,7 @@ export function useServiceLogin({
       }
       return { ...prev, [serviceId]: merged };
     });
-  }, [bridges]);
+  }, [bridges, scope]);
 
   const probeServiceAuth = useCallback(async serviceId => {
     const boardIds = collectServiceBoardIds(allBoardsRef.current, serviceId, { sharedCookieOnly: true });
@@ -216,15 +230,16 @@ export function useServiceLogin({
   const handleLoginSuccess = useCallback(service => {
     setActiveServiceId(null);
     if (!service?.id) return;
-    bridges?.bumpAuthEpoch?.({ clearStore: false });
+    bridges?.bumpAuthEpoch?.({ clearStore: true });
+    markServiceLoggedIn(loginStateStorageSafe(), scope, service.id);
     updateServiceAuth(service.id, { hasLoginCookie: true, saw401: false });
     onStatus?.(`已登录 ${service.label || service.id}，正在刷新页面…`);
     void refreshServiceBoards(service.id);
-  }, [bridges, updateServiceAuth, refreshServiceBoards, onStatus]);
+  }, [bridges, scope, updateServiceAuth, refreshServiceBoards, onStatus]);
 
   const handleFallbackRefresh = useCallback(service => {
     if (!service?.id) return;
-    bridges?.bumpAuthEpoch?.({ clearStore: false });
+    bridges?.bumpAuthEpoch?.({ clearStore: true });
     void refreshServiceBoards(service.id);
   }, [bridges, refreshServiceBoards]);
 

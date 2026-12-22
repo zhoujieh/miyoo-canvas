@@ -10,6 +10,7 @@ import {
   buildPersistentSnapshotBucket,
   buildPersistentSnapshotId,
   canAdoptHydratedSnapshot,
+  clearProjectPersistentSnapshots,
   createBoardSnapshotController,
   createSnapshotStore,
   isSnapshotStale,
@@ -375,5 +376,85 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
     assert.equal(ctrlA.hasSnapshot('home'), false);
     await flushAsync();
     assert.equal(getRawRecords(fakeIdb).length, 0);
+  });
+
+  test('[鉴权] createBoardSnapshotController：公网 viewerScope 变化自动轮换密钥并清空旧 IDB，401 统一清理（#198）', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    const session = createMemoryStorage();
+    let clock = 200_000;
+    const flushAsync = async () => {
+      for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+    };
+
+    const storeA = createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock });
+    const ctrlA = createBoardSnapshotController({
+      isPublicReviewRef: { current: true },
+      store: storeA,
+      sessionStorage: session,
+      fetchImpl: null,
+      now: () => clock,
+    });
+    ctrlA.configureSnapshotStore({
+      origin: 'https://review.example.com',
+      projectSlug: 'demo',
+      isPublicReview: true,
+      viewerScope: 'aaaa1111bbbb2222',
+    });
+    ctrlA.setSnapshot('home\0v1', 'blob:home-a', { blob: makeBlob('secret-visitor-a'), capturedAt: clock });
+    await flushAsync();
+    assert.equal(getRawRecords(fakeIdb).length, 1);
+    const keyA = session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo');
+    assert.ok(keyA);
+
+    // 同标签页同 viewerScope 刷新：保留密钥并可 0ms 解密恢复。
+    const storeReloadSame = createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock });
+    const ctrlReloadSame = createBoardSnapshotController({
+      isPublicReviewRef: { current: true },
+      store: storeReloadSame,
+      sessionStorage: session,
+      fetchImpl: null,
+      now: () => clock,
+    });
+    ctrlReloadSame.configureSnapshotStore({
+      origin: 'https://review.example.com',
+      projectSlug: 'demo',
+      isPublicReview: true,
+      viewerScope: 'aaaa1111bbbb2222',
+    });
+    await flushAsync();
+    assert.equal(ctrlReloadSame.hasSnapshot('home'), true);
+    assert.equal(session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo'), keyA);
+
+    // 换口令/切新会话（viewerScope 变化）：自动轮换 sessionStorage AES 密钥并清空旧 IDB 记录。
+    ctrlReloadSame.configureSnapshotStore({
+      origin: 'https://review.example.com',
+      projectSlug: 'demo',
+      isPublicReview: true,
+      viewerScope: 'cccc3333dddd4444',
+    });
+    await flushAsync();
+    assert.equal(session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo'), null);
+    assert.equal(ctrlReloadSame.hasSnapshot('home'), false);
+    assert.equal(getRawRecords(fakeIdb).length, 0);
+
+    // 新会话落盘后再触发 401/重登统一清理出口 clearProjectPersistentSnapshots：清空密钥与本项目 IDB，不影响他项目。
+    ctrlReloadSame.setSnapshot('home\0v1', 'blob:home-b', { blob: makeBlob('secret-visitor-b'), capturedAt: clock });
+    await storeReloadSame.set('other\0v1', makeBlob('other-project'), {
+      context: { origin: 'https://review.example.com', projectSlug: 'other', isPublicReview: true, viewerScope: 'eeee5555ffff6666' },
+    });
+    await flushAsync();
+    assert.equal(getRawRecords(fakeIdb).length, 2);
+
+    await clearProjectPersistentSnapshots({
+      origin: 'https://review.example.com',
+      projectSlug: 'demo',
+      isPublicReview: true,
+      sessionStorage: session,
+      indexedDB: fakeIdb,
+    });
+    assert.equal(session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo'), null);
+    assert.equal(session.getItem('miyoo-snapshot-viewer-scope:https://review.example.com\0demo'), null);
+    assert.equal(getRawRecords(fakeIdb).length, 1);
+    assert.equal(getRawRecords(fakeIdb)[0].projectKey, 'https://review.example.com\0other');
   });
 });
