@@ -82,7 +82,7 @@ export const scenarioTools = [
         maxProperties: 64,
         maxBytes: 131072,
         maxStringLength: 16384,
-        description: '模拟规则数组；每条含 match({method?,path,pathMatch?,query?})、mode("replace"|"patch"|"fault") 及对应字段(body/patch/unset/fault/delayMs/status/headers/businessCode/businessMessage)。',
+        description: '模拟规则数组；每条含 match({method?,path,pathMatch?,query?})、mode("replace"|"patch"|"fault") 及对应字段(body/patch/unset/fault/delayMs/status/headers/businessCode/businessMessage/skipFirst/times)。',
       },
       boardIds: {
         type: 'array',
@@ -430,6 +430,7 @@ async function handleUpsertMock(args, ctx) {
     mock: saved.profile,
     relativePath: `canvas/mocks/${mockId}.json`,
     mountedBoards,
+    notice: '挂载 data.mock 会切换至独立画板子域；本机代理会自动继承主预览域 Cookie，但不共享 localStorage。',
   };
 }
 

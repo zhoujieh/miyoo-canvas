@@ -46,8 +46,8 @@ import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSe
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { createIdentityStore } from './identities.mjs';
-import { computeMocksEtag, createTrafficRecorder } from './mock-engine.mjs';
-import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
+import { computeMocksEtag, createMockHitTracker, createTrafficRecorder } from './mock-engine.mjs';
+import { buildScenarioProxyContext, createMainCookieMirror } from './proxy-scenarios.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
@@ -468,7 +468,7 @@ export async function start(options = {}) {
     });
     const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy();
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
-    const traffic = network.isPublicReview ? null : createTrafficRecorder();
+    const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -490,6 +490,7 @@ export async function start(options = {}) {
         isPublicReview: network.isPublicReview, sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
         cloudProfile: network.isPublicReview ? buildCloudProfile(cloudProject, meta.slug) : null,
       });
+      mockHitTracker.syncEtag(data.etags?.mocks ?? null);
       if (network.useFlatSubdomains && data.routing) flatBoardRoutes.sync(meta.slug, data.routing);
       logProfileDiagnostics(data.diagnostics);
       return data;
@@ -501,15 +502,14 @@ export async function start(options = {}) {
       media,
       snapshots,
       snapshotImages,
-      identityStore,
-      traffic,
+      identityStore, traffic, mainCookieMirror, mockHitTracker,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close(); identityStore?.close?.(); wsRegistry.disconnectProject(meta.slug);
+        events.close(); identityStore?.close?.(); mainCookieMirror?.clear(); mockHitTracker.clear(); wsRegistry.disconnectProject(meta.slug);
         await snapshots.close();
       },
     };
@@ -887,7 +887,7 @@ export async function start(options = {}) {
         const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
         const boardContext = {
           ...resolvedBoardContext,
-          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, publicSession, isPublicReview: network.isPublicReview }),
+          ...buildScenarioProxyContext({ resolved, routing, identityStore: rt.identityStore, traffic: rt.traffic, mainCookieMirror: rt.mainCookieMirror, mockHitTracker: rt.mockHitTracker, publicSession, isPublicReview: network.isPublicReview }),
           trafficBoardId: resolved.board?.id || resolvedBoardContext.boardId || null,
           isPublicReview: network.isPublicReview,
           frames,

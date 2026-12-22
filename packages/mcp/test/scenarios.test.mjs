@@ -230,6 +230,12 @@ test('[鉴权] miyoo_upsert_mock、miyoo_record_mock 与 miyoo_upsert_board 完�
     boardIds: ['home'],
   });
   assert.deepEqual(upsertedMock.mountedBoards, ['home']);
+  assert.match(upsertedMock.notice ?? '', /data\.mock/);
+  assert.match(upsertedMock.notice ?? '', /Cookie/);
+  assert.match(upsertedMock.notice ?? '', /localStorage/);
+  assert.match(upsertedMock.notice ?? '', /data\.mock/);
+  assert.match(upsertedMock.notice ?? '', /Cookie/);
+  assert.match(upsertedMock.notice ?? '', /localStorage/);
 
   // 4) miyoo_upsert_board 绑定身份 + get_state 核对
   await call('miyoo_upsert_board', { boardId: 'home', identity: 'vip' });

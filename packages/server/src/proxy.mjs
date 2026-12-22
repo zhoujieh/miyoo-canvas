@@ -22,6 +22,7 @@ import {
   buildFlatBoardSubdomainIndex,
   collectBoardProxyOrigins,
   handlePreUpstreamMock,
+  resetMockHitsOnHtmlNavigation,
   resolveBoardSubdomainTarget,
   tapTrafficResponse,
 } from './proxy-scenarios.mjs';
@@ -249,7 +250,7 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null) {
+function upstreamHeaders(request, service, target, upgrade, disableConditional = false, identitySession = null, cookieHooks = null) {
   const source = service.proxyOrigin;
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
@@ -273,7 +274,7 @@ function upstreamHeaders(request, service, target, upgrade, disableConditional =
   }
   stripInternalCookiesFromHeaders(headers);
   if (upgrade) { headers.connection = 'Upgrade'; headers.upgrade = 'websocket'; }
-  return applyIdentityToUpstreamHeaders(headers, identitySession, service);
+  return applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks);
 }
 
 function allowsWrite(request, service) {
@@ -489,12 +490,12 @@ function lookupLoopback(hostname, options, callback) {
   });
 }
 
-function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null) {
+function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
     path, method: request.method, lookup: lookupFn,
-    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession),
+    headers: upstreamHeaders(request, service, target, upgrade, disableConditional, identitySession, cookieHooks),
   });
 }
 
@@ -680,15 +681,8 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       return;
     }
     const isPatchRule = matchedRule?.mode === 'patch';
-    const upstream = upstreamRequest(
-      request,
-      target,
-      service,
-      upstreamPath,
-      false,
-      (maybeRewritableRequest && rewriteEnabled) || isPatchRule,
-      boardContext.identitySession,
-    );
+    const cookieHooks = (boardContext.observeMainRequestCookie || boardContext.mergeInheritedCookies) ? boardContext : null;
+    const upstream = upstreamRequest(request, target, service, upstreamPath, false, (maybeRewritableRequest && rewriteEnabled) || isPatchRule, boardContext.identitySession, cookieHooks);
     upstream.on('error', fail);
     upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
     response.on('close', () => upstream.destroy());
@@ -708,6 +702,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const contentType = headers['content-type'] ?? '';
         const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
         const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
+        resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext);
         const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
         const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
         const declaredLength = Number(headers['content-length']);
@@ -838,7 +833,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 
   if (boardContext.mockProfile) {
     request.pause();
-    void handlePreUpstreamMock(request, response, upstreamPath, boardContext.mockProfile)
+    void handlePreUpstreamMock(request, response, upstreamPath, boardContext.mockProfile, { hitTracker: boardContext.mockHitTracker ?? null, boardId: boardContext.trafficBoardId || boardContext.boardId || null })
       .then(({ handled, rule, mockTag }) => { if (!handled) forwardToUpstream(rule, mockTag); })
       .catch(fail);
     return;
