@@ -110,6 +110,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/snapshot-asset') {
+    return method === 'POST'
+      ? { allowed: true, auth: 'view', rateKey: 'snapshot-asset' }
+      : { allowed: false, status: 403 };
+  }
   if (subpath === '/api/voice/summarize') {
     return method === 'POST'
       ? { allowed: true, auth: 'write', rateKey: 'voice' }

@@ -89,6 +89,7 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
     rateLimits: {
       sseConcurrent: 2,
       'snapshot-image': { max: 2, windowMs: 60_000 },
+      'snapshot-asset': { max: 1, windowMs: 60_000 },
     },
     cloudConfig: {
       sessionSecret: 'test-session-secret-0123456789',
@@ -285,6 +286,25 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
     body: JSON.stringify({ boardId: 'home', url: 'https://cdn.example.com/a.png' }),
   });
   assert.equal(snapLimited.status, 429);
+
+  // 7b) POST /demo/api/snapshot-asset 使用独立限流键 snapshot-asset（限额 1，第 2 次 429），不与图片计数互相挤占
+  const assetCall = () => rawReq(app.port, {
+    method: 'POST',
+    path: '/demo/api/snapshot-asset',
+    headers: {
+      Host: mainHost,
+      Origin: mainOrigin,
+      Referer: `${mainOrigin}/demo/`,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Forwarded-For': '203.0.113.20',
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+    },
+    body: JSON.stringify({ boardId: 'home', url: 'http://127.0.0.1/blocked.css', kind: 'css' }),
+  });
+  assert.equal((await assetCall()).status, 403);
+  assert.equal((await assetCall()).status, 429);
 
   assert.equal(hostAdapterCalled, false);
   assert.equal(directCloseCalled, false);

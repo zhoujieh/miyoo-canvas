@@ -39,7 +39,8 @@ import { createFrameContexts } from './frame-context.mjs';
 import { createSafeAreaCssCache, frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { buildAuthStateConnectSrc, createReloadEpochStore } from './proxy-auth-state.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
-import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
+import { createPageTokenStore, shouldIssuePageToken } from './snapshot-image.mjs';
+import { createSnapshotExternalProxies } from './snapshot-asset.mjs';
 import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { createAgentRegistry } from './agents.mjs';
@@ -467,7 +468,7 @@ export async function start(options = {}) {
       projectDir: meta.projectDir, descDir, profileDir, homeDir: capturedMiyooHome,
       maxVideoBytes: maxMediaBytes, maxTotalBytes: options.maxMediaTotalBytes,
     });
-    const snapshots = createBoardSnapshots(), snapshotImages = createSnapshotImageProxy(options.snapshotImageOptions);
+    const snapshots = createBoardSnapshots(), { snapshotImages, snapshotAssets } = createSnapshotExternalProxies(options, network.isPublicReview);
     const identityStore = createIdentityStore(network.isPublicReview ? { isPublicReview: true, ...(options.identityStoreLimits ?? {}) } : undefined);
     const traffic = network.isPublicReview ? null : createTrafficRecorder(), mainCookieMirror = network.isPublicReview ? null : createMainCookieMirror(), mockHitTracker = createMockHitTracker(), cssCache = createSafeAreaCssCache(), reloadEpochs = createReloadEpochStore(options.reloadEpochOptions);
     let lastLoggedMismatch = null;
@@ -502,7 +503,7 @@ export async function start(options = {}) {
       events,
       media,
       snapshots,
-      snapshotImages,
+      snapshotImages, snapshotAssets,
       identityStore, traffic, mainCookieMirror, mockHitTracker, cssCache, reloadEpochs,
       validPageTokens,
       issuePageToken,
@@ -682,8 +683,8 @@ export async function start(options = {}) {
     if (reloadEpochMatch) {
       return await rt.reloadEpochs.handleRoute(request, response, { boardId: reloadEpochMatch[1], origin, isPublicReview: network.isPublicReview, verifyPageToken: rt.verifyPageToken, load: rt.load, send, json });
     }
-    if (subpath === '/api/snapshot-image') {
-      const { status, body, headers } = await rt.snapshotImages.handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken, response });
+    if (subpath === '/api/snapshot-image' || subpath === '/api/snapshot-asset') {
+      const { status, body, headers } = await (subpath === '/api/snapshot-image' ? rt.snapshotImages : rt.snapshotAssets).handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken, response });
       return send(response, status, body, headers);
     }
     if (subpath === '/api/open-external') {
@@ -868,7 +869,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-image|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|snapshot-image$)/.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|snapshot-(?:image|asset)$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
       if (hostMatch.kind === 'legacy-proxy') {
