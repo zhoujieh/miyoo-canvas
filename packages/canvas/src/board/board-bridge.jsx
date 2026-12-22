@@ -5,6 +5,7 @@ import { createBoardSnapshotController } from './snapshot-store.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { isSnapshotDirtyReason } from '@miyoo/schema/snapshot-css';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import {
   clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
@@ -300,7 +301,7 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
+export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback, options = {}) {
   const frameId = safeRandomUUID();
   const pending = new Map(), inspectionListeners = new Set(), contentListeners = new Set();
   const handshakeGuard = createContainerHandshakeGuard({ expectAppContainer: Boolean(options?.expectAppContainer) });
@@ -540,7 +541,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     } else if (data.type === BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY && Number.isSafeInteger(data.revision) && data.revision > 0 &&
-        ['dom', 'image', 'route', 'storage', 'font', 'load', 'auth'].includes(data.reason)) {
+        isSnapshotDirtyReason(data.reason)) {
       contentRevision = data.revision;
       for (const listener of contentListeners) listener(data.reason, data.revision);
     } else if (data.type === BRIDGE_PAGE_TYPES.AUTH_REQUIRED && data.status === 401) {
