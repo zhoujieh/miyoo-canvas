@@ -5,11 +5,19 @@ import {
   BRIDGE_PAGE_TYPES,
 } from '@miyoo/schema/bridge-messages';
 
+export const RAF_SETTLE_FALLBACK_MS = 60;
+
 export function installMessagingModule(ctx) {
   const { sandboxed, loadFailed, loadError, block, parentBridgeOrigin, cleanURL } = ctx;
+  const later = ctx.later ?? (typeof setTimeout === 'function' ? (fn, ms) => setTimeout(fn, ms) : () => 0);
+  const unlater = ctx.unlater ?? (typeof clearTimeout === 'function' ? id => clearTimeout(id) : () => {});
   let scheduled = false;
+  let publishFallbackTimer = 0;
 
-  const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
+  const send = message => {
+    if (typeof window === 'undefined' || !window?.parent) return;
+    window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
+  };
   const signal = (type, detail) => {
     if (ctx.binding) send({ type, ...ctx.binding, ...detail });
   };
@@ -29,20 +37,30 @@ export function installMessagingModule(ctx) {
   function publish() {
     if (!ctx.binding || scheduled) return;
     scheduled = true;
-    requestAnimationFrame(() => {
+    const flushPublish = () => {
+      if (!scheduled) return;
       scheduled = false;
-      if (!ctx.binding) return;
+      if (publishFallbackTimer) {
+        unlater(publishFallbackTimer);
+        publishFallbackTimer = 0;
+      }
+      if (!ctx.binding || typeof document === 'undefined' || !document?.documentElement) return;
       const state = snapshot();
       const signature = JSON.stringify(state);
       if (signature !== ctx.publishedState) {
         ctx.publishedState = signature;
         signal(BRIDGE_PAGE_TYPES.STATE, { state });
       }
-    });
+    };
+    publishFallbackTimer = later(flushPublish, RAF_SETTLE_FALLBACK_MS);
+    publishFallbackTimer?.unref?.();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(flushPublish);
+    }
   }
 
   function announce() {
-    setTimeout(() => send({
+    later(() => send({
       type: BRIDGE_PAGE_TYPES.HELLO,
       sandboxed,
       containerBound: Boolean(ctx.containerBound),
@@ -193,6 +211,11 @@ export function installMessagingModule(ctx) {
   if (document.readyState === 'complete') announce();
 
   window.addEventListener('pagehide', () => {
+    if (publishFallbackTimer) {
+      unlater(publishFallbackTimer);
+      publishFallbackTimer = 0;
+    }
+    scheduled = false;
     ctx.modifierPickPress = false;
     ctx.setCanvasPick(false);
     releaseSpace('hidden');
@@ -331,8 +354,16 @@ export function installMessagingModule(ctx) {
       if (!sandboxed) ctx.startNested();
       rewriteAllDomCssNodes();
       attachPageObserver();
+      let initialEmitted = false;
+      let initialFallbackTimer = 0;
       const emitInitialState = () => {
-        if (ctx.binding !== receivedBinding) return;
+        if (initialEmitted) return;
+        initialEmitted = true;
+        if (initialFallbackTimer) {
+          unlater(initialFallbackTimer);
+          initialFallbackTimer = 0;
+        }
+        if (ctx.binding !== receivedBinding || typeof document === 'undefined' || !document?.documentElement) return;
         const state = { ...snapshot(), ...(hasInitialSafeArea ? { safeAreaReady: true } : {}) };
         ctx.publishedState = JSON.stringify(state);
         signal(BRIDGE_PAGE_TYPES.STATE, { state });
@@ -342,7 +373,12 @@ export function installMessagingModule(ctx) {
         ctx.notifyPendingAuthRequired?.();
       };
       if (hasInitialSafeArea && !ctx.isPc && typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => requestAnimationFrame(emitInitialState));
+        initialFallbackTimer = later(emitInitialState, RAF_SETTLE_FALLBACK_MS);
+        initialFallbackTimer?.unref?.();
+        requestAnimationFrame(() => {
+          if (initialEmitted) return;
+          requestAnimationFrame(emitInitialState);
+        });
       } else {
         emitInitialState();
       }

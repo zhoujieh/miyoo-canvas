@@ -309,6 +309,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
   let contentRevision = 0;
   let binding;
   let probingBinding;
+  let pendingHello = null;
   let loaded = false;
   let failed = false;
   let loadingNonce, hasLoader = false;
@@ -343,6 +344,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     const hadLinks = Object.keys(linkAnchors).length > 0;
     binding = undefined;
     probingBinding = undefined;
+    pendingHello = null;
     state = undefined;
     contentRevision = 0;
     canGoBack = false;
@@ -378,6 +380,21 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     });
   }
 
+  function acceptHello({ origin, sandboxed, containerBound }) {
+    if (binding && binding !== probingBinding) return;
+    const verdict = handshakeGuard.onHello(containerBound, { sandboxed });
+    if (verdict.ignored) return;
+    if (verdict.degraded) {
+      iframe.dataset.miyooContainerDegraded = 'true';
+      if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
+    } else delete iframe.dataset.miyooContainerDegraded;
+    if (binding && binding === probingBinding) { probingBinding = undefined; invalidate(false); }
+    binding = { token: safeRandomUUID(), origin, target: sandboxed ? '*' : source.bridgeOrigin };
+    // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
+    if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
+    send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
+  }
+
   function onLoad() {
     if (reloader.consumeBlankLoad()) return;
     // 非 HTML 错误页没有代理加载器，不会再有可验证的状态消息。
@@ -395,8 +412,11 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       });
       return;
     }
+    const earlyHello = pendingHello;
+    pendingHello = null;
     invalidate(false);
     if (!source.bridgeOrigin) { onStatus('ready'); changed(); }
+    else if (earlyHello) acceptHello(earlyHello);
     else if (!hasLoader) changed();
   }
 
@@ -433,23 +453,11 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       return;
     }
     if (data.type === BRIDGE_PAGE_TYPES.HELLO) {
-      if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
-      const verdict = handshakeGuard.onHello(typeof data.containerBound === 'boolean' ? data.containerBound : null, { sandboxed });
-      if (verdict.ignored) return;
-      if (verdict.degraded) {
-        iframe.dataset.miyooContainerDegraded = 'true';
-        if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
-      } else delete iframe.dataset.miyooContainerDegraded;
-      if (binding && binding === probingBinding) {
-        probingBinding = undefined;
-        invalidate(false);
-      }
-      binding = { token: safeRandomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
-      // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
-      if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
-      send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
+      const helloInfo = { origin: event.origin, sandboxed, containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null };
+      if (!loaded) { if (!reloader.reloadingBlank) pendingHello = helloInfo; return; }
+      acceptHello(helloInfo);
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;

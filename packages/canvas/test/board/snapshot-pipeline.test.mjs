@@ -523,11 +523,86 @@ describe('snapshot-pipeline 质量关、跨域样式字体冲印与桥白名单�
     assert.equal(frame.contentRevision, 7);
     assert.deepEqual(dirtyEvents, [{ reason: 'safe-area', rev: 7 }]);
   });
+
+  test('[代理] board-bridge：沙盒帧 HELLO 早于 load 到达 → load 后补消费完成握手（#212）', async t => {
+    const savedWin = globalThis.window;
+    const savedDoc = globalThis.document;
+    const winListeners = new Map();
+    const postedToFrame = [];
+    const fakeContentWin = { postMessage: (msg, target) => postedToFrame.push({ msg, target }) };
+
+    globalThis.window = {
+      location: { pathname: '/' },
+      devicePixelRatio: 1,
+      addEventListener: (name, fn) => winListeners.set(name, fn),
+      removeEventListener: name => winListeners.delete(name),
+    };
+    globalThis.document = { querySelector: () => null, hasFocus: () => false };
+    let activeFrame = null;
+    t.after(() => {
+      activeFrame?.close();
+      globalThis.window = savedWin;
+      globalThis.document = savedDoc;
+    });
+
+    const { connect } = await loadBundledModule('src/board/board-bridge.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    const iframeListeners = new Map();
+    const fakeIframe = {
+      src: 'http://sandbox.demo.miyoo.localhost:47631/?state=err',
+      getAttribute: name => (name === 'src' ? fakeIframe.src : null),
+      contentWindow: fakeContentWin,
+      dataset: {},
+      clientWidth: 390,
+      clientHeight: 844,
+      isConnected: true,
+      closest: () => null,
+      addEventListener: (name, fn) => iframeListeners.set(name, fn),
+      removeEventListener: name => iframeListeners.delete(name),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }),
+    };
+
+    const statuses = [];
+    const bridgeOrigin = 'http://sandbox.demo.miyoo.localhost:47631';
+    activeFrame = connect(fakeIframe, { url: fakeIframe.src, bridgeOrigin }, 'err-1', () => {}, s => statuses.push(s));
+    const onMessage = winListeners.get('message');
+
+    // 跨进程沙盒帧 pageshow 的 HELLO 先于父页 iframe load 到达：先暂存，load 触发后立即发 INIT 并完成 STATE 就绪。
+    onMessage({
+      source: fakeContentWin,
+      origin: 'null',
+      data: { channel: BRIDGE_CHANNEL, type: BRIDGE_PAGE_TYPES.HELLO, sandboxed: true, containerBound: false },
+    });
+    assert.equal(postedToFrame.length, 0);
+
+    iframeListeners.get('load')();
+    assert.equal(postedToFrame.length, 1);
+    assert.equal(postedToFrame[0].target, '*');
+    assert.equal(postedToFrame[0].msg.type, BRIDGE_HOST_TYPES.INIT);
+
+    onMessage({
+      source: fakeContentWin,
+      origin: 'null',
+      data: {
+        channel: BRIDGE_CHANNEL,
+        type: BRIDGE_PAGE_TYPES.STATE,
+        frameId: postedToFrame[0].msg.frameId,
+        token: postedToFrame[0].msg.token,
+        state: { sandboxed: true, route: '/?state=err', scrollX: 0, scrollY: 0, viewport: { w: 390, h: 844 } },
+      },
+    });
+    assert.equal(activeFrame.ready, true);
+    assert.equal(fakeIframe.dataset.miyooBridge, 'sandboxed');
+    assert.equal(statuses.at(-1), 'ready');
+  });
 });
 
-describe('snapshot-store 持久化质量字段与格式版本淘汰（#210/#211）', () => {
-  test('[持久化] snapshot-store：v2 兼容无 quality 字段并自动淘汰旧版记录（#211）', async () => {
-    assert.equal(SNAPSHOT_FORMAT_VERSION, 2);
+describe('snapshot-store 持久化质量字段与格式版本淘汰（#210/#211/#212）', () => {
+  test('[持久化] snapshot-store：v3 兼容无 quality 字段并自动淘汰 v2 及更早旧版记录（#212）', async () => {
+    assert.equal(SNAPSHOT_FORMAT_VERSION, 3);
     const tables = new Map();
     const fakeIdb = {
       open() {
@@ -618,6 +693,13 @@ describe('snapshot-store 持久化质量字段与格式版本淘汰（#210/#211�
     legacyV1List.formatVersion = 1;
     rawTable.set(legacyV1List.id, legacyV1List);
 
+    const legacyV2List = structuredClone(template);
+    legacyV2List.id = template.id.replace('b1\0v1', 'old-v2\0v1');
+    legacyV2List.boardId = 'old-v2';
+    legacyV2List.snapshotKey = 'old-v2\0v1';
+    legacyV2List.formatVersion = 2;
+    rawTable.set(legacyV2List.id, legacyV2List);
+
     assert.equal(await store.get('old-get\0v1', { context }), null);
     assert.equal(rawTable.has(legacyNoVerGet.id), false, 'get 遇到旧格式记录应立即从 IDB 删除');
 
@@ -637,8 +719,10 @@ describe('snapshot-store 持久化质量字段与格式版本淘汰（#210/#211�
     assert.equal(ctrl.hasFreshSnapshot('v2ok', clock), true, '当前格式版本无 quality 字段默认 good');
     assert.equal(ctrl.hasSnapshot('old-nover'), false, '无 formatVersion 旧记录不得恢复为快照');
     assert.equal(ctrl.hasSnapshot('old-v1'), false, '低 formatVersion 旧记录不得恢复为快照');
+    assert.equal(ctrl.hasSnapshot('old-v2'), false, 'v2 视口翻倍旧记录不得恢复为快照');
     assert.equal(rawTable.has(legacyNoVerList.id), false, '列表扫描应批量清理无 formatVersion 旧记录');
     assert.equal(rawTable.has(legacyV1List.id), false, '列表扫描应批量清理低 formatVersion 旧记录');
+    assert.equal(rawTable.has(legacyV2List.id), false, '列表扫描应批量清理 v2 旧记录');
     assert.equal((await store.listBoardStates({ context })).has('old-nover'), false);
     assert.equal((await store.listBoardStates({ context })).has('old-v1'), false);
   });
