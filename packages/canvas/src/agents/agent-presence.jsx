@@ -320,9 +320,16 @@ export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
 
 /**
  * 判断画板是否应渲染整板外圈流光：
- * 当画板处于 building、直发模式，或存在正在该画板工作的活跃 Agent（非 idle/done）时返回 true。
+ * 传入 activeGlowBoardIds（派生层已剔除孤儿 building 与 done 态）时以其为唯一真相源；
+ * 未传入时回退旧判定（兼容直接调用方与存量单测）。
  */
-export function shouldShowBoardGlow({ board, work } = {}) {
+export function shouldShowBoardGlow({ board, work, activeGlowBoardIds = null } = {}) {
+  if (activeGlowBoardIds != null) {
+    if (!board?.id) return false;
+    return activeGlowBoardIds instanceof Set
+      ? activeGlowBoardIds.has(board.id)
+      : Array.isArray(activeGlowBoardIds) && activeGlowBoardIds.includes(board.id);
+  }
   if (!work) return false;
   if (board?.['x-agent-status'] === 'building') return true;
   const boardAgents = Array.isArray(work.agents) ? work.agents : noAgents;

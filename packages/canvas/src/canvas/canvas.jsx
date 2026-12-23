@@ -38,7 +38,7 @@ const fit = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, c
 
 export function Canvas({ data, model, onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus, isPublicReview = false,
-  statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp, agents = noAgents, connectedAgents = noAgents, derivedAgents = null,
+  statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp, agents = noAgents, connectedAgents = noAgents, derivedAgents = null, activeGlowBoardIds = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
   cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, agentTrigger = null, changeSheetTrigger = null }) {
@@ -67,6 +67,12 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     const visible = cursorAgents.filter(agent => agentInScene(agent, scene));
     return visible.length ? visible : noAgents;
   }, [canCollaborateAgent, cursorAgents, scene]);
+  const resolvedGlowBoardIds = useMemo(() => {
+    if (!canCollaborateAgent) return noAgents;
+    if (Array.isArray(activeGlowBoardIds)) return activeGlowBoardIds;
+    if (activeGlowBoardIds instanceof Set) return [...activeGlowBoardIds];
+    return null;
+  }, [canCollaborateAgent, activeGlowBoardIds]);
   const area = useRef(null);
   const elementBoxes = useAgentElementBoxes({ agents: sceneAgents, scene, bridges, planeRef: area });
   const gesture = useRef(null);
@@ -672,7 +678,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : (elementPreview?.moving ? elementPreview.ids : sections.movingIds)} movingSectionId={sections.movingSectionId ?? preview?.sectionIds ?? elementPreview?.sectionIds}
-          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={canCollaborateAgent ? changeBatches : noAgents} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
+          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={canCollaborateAgent ? changeBatches : noAgents} activeGlowBoardIds={resolvedGlowBoardIds} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}
           onAnnotate={mode === 'comment' && canWriteAnnotation ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} isPublicReview={isPublicReview} onRetryBoard={onRefreshScene} sources={sources} live={live} bridges={bridges} parkedBoards={parkedBoards} boardOrder={boardOrder} />
