@@ -464,31 +464,6 @@ export default function MiyooStatusPanel() {
       <Card title="连接 AI 到画板">
         <Stack gap="sm">
           <Stack gap="xs">
-            <Text size="xs" weight="semibold">连接画布</Text>
-            <Text size="xs" muted>已安装后，新开会话发给 AI 连接当前项目：</Text>
-            <Box direction="row" gap="xs" align="center">
-              <Box grow minWidth={0}>
-                <Input
-                  label="连接画布提示词"
-                  labelHidden
-                  value={CONNECT_AI_PROMPT}
-                />
-              </Box>
-              <Box shrink={false}>
-                <Button
-                  variant={copiedPrompt === 'connect' ? 'solid' : 'outline'}
-                  tone={copiedPrompt === 'connect' ? 'success' : 'neutral'}
-                  size="sm"
-                  icon={copiedPrompt === 'connect' ? 'check' : 'copy'}
-                  onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
-                >
-                  {copiedPrompt === 'connect' ? '已复制' : '复制'}
-                </Button>
-              </Box>
-            </Box>
-          </Stack>
-          <Separator />
-          <Stack gap="xs">
             <Text size="xs" weight="semibold">安装插件</Text>
             <Text size="xs" muted>分享给同事或新环境，发给任意 Orca Agent 安装：</Text>
             <Box direction="row" gap="xs" align="center">
@@ -508,6 +483,31 @@ export default function MiyooStatusPanel() {
                   onPress={() => void handleCopyPrompt('install', INSTALL_PLUGIN_PROMPT)}
                 >
                   {copiedPrompt === 'install' ? '已复制' : '复制'}
+                </Button>
+              </Box>
+            </Box>
+          </Stack>
+          <Separator />
+          <Stack gap="xs">
+            <Text size="xs" weight="semibold">连接画布</Text>
+            <Text size="xs" muted>已安装后，新开会话发给 AI 连接当前项目：</Text>
+            <Box direction="row" gap="xs" align="center">
+              <Box grow minWidth={0}>
+                <Input
+                  label="连接画布提示词"
+                  labelHidden
+                  value={CONNECT_AI_PROMPT}
+                />
+              </Box>
+              <Box shrink={false}>
+                <Button
+                  variant={copiedPrompt === 'connect' ? 'solid' : 'outline'}
+                  tone={copiedPrompt === 'connect' ? 'success' : 'neutral'}
+                  size="sm"
+                  icon={copiedPrompt === 'connect' ? 'check' : 'copy'}
+                  onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
+                >
+                  {copiedPrompt === 'connect' ? '已复制' : '复制'}
                 </Button>
               </Box>
             </Box>
