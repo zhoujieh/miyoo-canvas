@@ -17,7 +17,7 @@ import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mj
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
-const { FreeElementNode, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+const { FreeElementNode, insertMarkdownAtCaret, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
 
 test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
   const md = [
@@ -278,4 +278,80 @@ test('[业务] FreeElementNode：缩放态测宽不受 transform scale 影响，
   assert.equal(shouldIgnoreEditorBlur(editor, { relatedTarget: { tagName: 'BODY' } }), false);
   assert.equal(shouldIgnoreEditorBlur(editor, { relatedTarget: null }), false);
   assert.equal(htmlToMarkdown(editor), '- [x] 待办项');
+
+  // 3. 新建空文本立刻粘贴时若 selection 无有效 range 或 range 不在 editor 内，兜底追加到末尾并放置光标
+  const makeNode = (tagName = 'DIV', nodeValue = '') => ({
+    nodeType: tagName === '#text' ? 3 : 1,
+    tagName,
+    nodeValue,
+    parentNode: null,
+    childNodes: [],
+    attrs: {},
+    style: {},
+    get firstChild() { return this.childNodes[0] ?? null; },
+    get lastChild() { return this.childNodes.at(-1) ?? null; },
+    appendChild(child) {
+      if (child?.nodeType === 11) {
+        const list = [...child.childNodes];
+        child.childNodes = [];
+        for (const item of list) this.appendChild(item);
+        return child;
+      }
+      if (child?.parentNode) {
+        const idx = child.parentNode.childNodes.indexOf(child);
+        if (idx >= 0) child.parentNode.childNodes.splice(idx, 1);
+      }
+      if (child) child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k] ?? ''; },
+    contains() { return false; },
+  });
+  const docStub = {
+    createElement: tag => makeNode(tag.toUpperCase()),
+    createTextNode: text => makeNode('#text', text),
+    createDocumentFragment: () => {
+      const frag = makeNode('#frag');
+      frag.nodeType = 11;
+      return frag;
+    },
+    createRange: () => {
+      const r = { startAfter: null, collapsed: false };
+      return {
+        setStartAfter(node) { r.startAfter = node; },
+        collapse(flag) { r.collapsed = flag; },
+        _state: r,
+      };
+    },
+  };
+  let addedRange = null;
+  const winNoRange = {
+    getSelection: () => ({
+      rangeCount: 0,
+      removeAllRanges() {},
+      addRange(r) { addedRange = r; },
+    }),
+  };
+  const emptyEditor = makeNode('DIV');
+  assert.equal(insertMarkdownAtCaret(emptyEditor, '# 标题\n\n- 条目', 'plain', docStub, winNoRange), true);
+  assert.equal(htmlToMarkdown(emptyEditor), '# 标题\n\n- 条目');
+  assert.equal(addedRange?._state?.startAfter?.tagName, 'UL');
+  assert.equal(addedRange?._state?.collapsed, true);
+
+  // range 在 editor 外同样兜底追加
+  const outsideEditor = makeNode('DIV');
+  let addedOutside = null;
+  const winOutside = {
+    getSelection: () => ({
+      rangeCount: 1,
+      getRangeAt: () => ({ startContainer: makeNode('BODY'), deleteContents() {}, insertNode() { assert.fail('不得向 editor 外插入'); } }),
+      removeAllRanges() {},
+      addRange(r) { addedOutside = r; },
+    }),
+  };
+  assert.equal(insertMarkdownAtCaret(outsideEditor, '**重点**', 'plain', docStub, winOutside), true);
+  assert.equal(htmlToMarkdown(outsideEditor), '**重点**');
+  assert.equal(addedOutside?._state?.startAfter?.tagName, 'STRONG');
 });

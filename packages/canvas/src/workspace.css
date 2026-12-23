@@ -1059,6 +1059,10 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   margin: 0.35em 0 0.5em;
   padding-left: 1.4em;
 }
+.canvas-free-text-body ul { list-style: disc; }
+.canvas-free-text-body ul ul { list-style: circle; }
+.canvas-free-text-body ul ul ul { list-style: square; }
+.canvas-free-text-body ol { list-style: decimal; }
 .canvas-free-text-body li { margin: 0.15em 0; }
 .canvas-free-text-body li[data-task="true"] {
   list-style: none;

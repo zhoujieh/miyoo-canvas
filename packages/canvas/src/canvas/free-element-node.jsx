@@ -153,31 +153,33 @@ function tryApplySpaceShortcut(editor) {
   return true;
 }
 
-function insertMarkdownAtCaret(editor, text, source) {
-  if (typeof window === 'undefined' || typeof document === 'undefined' || !editor) return false;
-  const selection = window.getSelection?.();
-  if (!selection?.rangeCount) return false;
-  const range = selection.getRangeAt(0);
-  if (!editor.contains(range.startContainer)) return false;
-
-  const frag = createMarkdownFragment(text, document);
+export function insertMarkdownAtCaret(editor, text, source, doc = typeof document !== 'undefined' ? document : null, win = typeof window !== 'undefined' ? window : null) {
+  if (!win || !doc || !editor) return false;
+  const frag = createMarkdownFragment(text, doc);
   if (!frag) return false;
 
   // 若仅为单段落无块级结构，解包为行内节点插入光标处，避免打断当前句子。
   let insertNode = frag;
   if (source !== 'html' || frag.childNodes.length === 1) {
     if (frag.childNodes.length === 1 && frag.firstChild?.tagName === 'P') {
-      const inlineFrag = document.createDocumentFragment();
+      const inlineFrag = doc.createDocumentFragment();
       while (frag.firstChild.firstChild) inlineFrag.appendChild(frag.firstChild.firstChild);
       insertNode = inlineFrag;
     }
   }
 
   const lastInserted = insertNode.lastChild;
-  range.deleteContents();
-  range.insertNode(insertNode);
-  if (lastInserted) {
-    const after = document.createRange();
+  const selection = win.getSelection?.();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (range && editor.contains(range.startContainer)) {
+    range.deleteContents();
+    range.insertNode(insertNode);
+  } else {
+    // 新建空文本立刻粘贴时若 selection 无有效 range 或不在 editor 内，兜底追加到末尾并放置光标。
+    editor.appendChild(insertNode);
+  }
+  if (selection && lastInserted) {
+    const after = doc.createRange();
     after.setStartAfter(lastInserted);
     after.collapse(true);
     selection.removeAllRanges();
@@ -243,7 +245,7 @@ export const FreeElementNode = memo(function FreeElementNode({
     dirtyRef.current = false;
     populateEditorDom(node, element.text ?? '', document);
     node.focus();
-    if (element.text) placeCaretAtEnd(node);
+    placeCaretAtEnd(node);
     syncEditorMetrics();
   }, [editing, element.id, element.kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
