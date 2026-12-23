@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
+import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
 
 export function runExec(cmd, args, opts = {}) {
-  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;
+  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile, ...execOpts } = opts;
+  const safeCwd = resolveSafeCwd(execOpts.cwd);
+  const finalOpts = { timeout: 15000, maxBuffer, ...execOpts, ...(safeCwd ? { cwd: safeCwd } : {}) };
   const sliceOutput = (text) => (maxOutputBytes === null || maxOutputBytes === Infinity
     ? String(text)
     : String(text).slice(0, maxOutputBytes));
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 15000, maxBuffer, ...execOpts }, (err, stdout, stderr) => {
+    execFileImpl(cmd, args, finalOpts, (err, stdout, stderr) => {
       resolve({
         cmd,
         args,

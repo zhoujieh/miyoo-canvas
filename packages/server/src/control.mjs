@@ -23,6 +23,7 @@ import {
   recentProjectsFilePath,
   truncateSlug,
 } from './project-location.mjs';
+import { resolveSafeCwd } from './runtime-utils.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const RECENT_PROJECTS_VERSION = 1;
@@ -1111,7 +1112,8 @@ export async function ensureProjectServer({
   const args = [serverScript, '--project', projectDir, '--port', String(port), '--lock'];
   if (profileDir) args.push('--profile', profileDir);
 
-  const child = spawn(node.cmd, args, { detached: true, stdio: 'ignore', env });
+  const safeCwd = resolveSafeCwd(projectDir);
+  const child = spawn(node.cmd, args, { detached: true, stdio: 'ignore', env, ...(safeCwd ? { cwd: safeCwd } : {}) });
   child.unref();
 
   const deadline = performance.now() + 6000;
