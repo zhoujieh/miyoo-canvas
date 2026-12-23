@@ -8,6 +8,7 @@ import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { useCanvasHistory } from './history/use-canvas-history';
 import { createBoardMoveCommand } from './history/canvas-commands.mjs';
+import { pruneDeliveredSheetCommands } from './history/comment-commands.mjs';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
@@ -35,7 +36,6 @@ import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
 import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
-import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from './ui';
 import { ErrorBoundary } from './ui/error-boundary';
@@ -221,16 +221,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
 
-  const review = useCanvasReview({
-    data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
-    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id,
-    onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
-    onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
-    onDismissActive: () => {
-      if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
-    },
-  });
-  reviewBridgeRef.current = review;
   const canvasHistory = useCanvasHistory({
     getLatestSnapshot: () => patchDocument.getLatestSnapshot?.() ?? { data, etags: data.etags ?? {} },
     canEditCanvas: capabilities.canEditCanvas,
@@ -238,15 +228,25 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     isPublicReview,
     onAfterRestore: command => {
       const targetScene = command?.sceneScopeId;
-      if (targetScene && targetScene !== current.id && entries.some(entry => entry.id === targetScene)) {
-        chooseScene(targetScene);
-      }
+      if (targetScene && targetScene !== current.id && entries.some(entry => entry.id === targetScene)) chooseScene(targetScene);
       const focusBoardId = command?.focusTarget?.boardIds?.[0];
-      if (focusBoardId && model.boards.has(focusBoardId)) {
-        locateBoard(focusBoardId);
-      }
+      if (focusBoardId && model.boards.has(focusBoardId)) locateBoard(focusBoardId);
     },
   });
+  useEffect(() => {
+    pruneDeliveredSheetCommands(canvasHistory.engine, changeSheet.state.items, changeItemsByAnnotationId);
+  }, [changeSheet.state.items, changeItemsByAnnotationId, canvasHistory.engine]);
+
+  const review = useCanvasReview({
+    data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
+    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id, historyEngine: canvasHistory.engine,
+    onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
+    onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
+    onDismissActive: () => {
+      if (changeSheet.state.selectedItemId) { ++locating.current; changeSheet.selectItem(null); }
+    },
+  });
+  reviewBridgeRef.current = review;
   const handleRestoreWithScene = useCallback((ids, entry, redo) => {
     handleRestoreProperty(ids, entry, redo);
     applySceneRestoreTransition(entry, redo, { currentId: current.id, entries, chooseScene });
