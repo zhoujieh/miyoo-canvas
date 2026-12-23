@@ -1,0 +1,643 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
+import { boardLocalPosition, createSceneModel } from '@miyoo/schema/layout';
+import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
+import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
+import { BUILDING_LEASE_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
+import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
+import {
+  computeAutoPosition,
+  mergeSectionAutoExpand,
+  resolveBoardSize,
+} from '../layout-helper.mjs';
+import { normalizeContextPatch } from './board-context.mjs';
+import {
+  agentId,
+  boardId,
+  checkDiagnostics,
+  enumeration,
+  label,
+  name,
+  number,
+  object,
+  projectFiles,
+  readLayout,
+  readOptionalProfile,
+  resolveEffectiveProfileDir,
+  retryConflict,
+  title,
+  tool,
+  updatePosition,
+} from './common.mjs';
+
+const PLAN_MAX_BOARDS = 20;
+const themeSchema = { type: 'string', minLength: 1, maxLength: 40 };
+
+export function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds = null) {
+  const scenes = canvas?.scenes ?? [];
+  const nodes = layoutData?.nodes ?? {};
+  const unplacedScenes = scenes.filter(scene => {
+    if (!scene?.id || excludeIds?.has(scene.id)) return false;
+    const existing = Object.hasOwn(nodes, scene.id) ? nodes[scene.id] : null;
+    return !existing || !Number.isFinite(existing.x) || !Number.isFinite(existing.y);
+  });
+  if (!unplacedScenes.length) return null;
+  const model = createSceneModel(canvas, layoutData ?? { nodes: {} }, devices);
+  const pinned = {};
+  for (const scene of unplacedScenes) {
+    const board = model.boards.get(scene.id);
+    if (!board) continue;
+    const local = boardLocalPosition(model, board, board);
+    if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) continue;
+    const prev = Object.hasOwn(nodes, scene.id) && object(nodes[scene.id]) ? nodes[scene.id] : {};
+    pinned[scene.id] = { ...prev, x: Math.round(local.x), y: Math.round(local.y) };
+  }
+  return Object.keys(pinned).length ? pinned : null;
+}
+
+export async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDir) {
+  const rawJournalDir = resolveEffectiveProfileDir(projectRoot, profileOpt, miyooHomeDir);
+  try {
+    const { profileDir } = await resolveSafeLocalProfileDir(projectRoot, rawJournalDir);
+    return profileDir;
+  } catch {
+    return null;
+  }
+}
+
+export async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalDir, excludeIds = null }) {
+  if (!canvas?.scenes?.length) return false;
+  return retryConflict(async () => {
+    const { data, etag } = await readLayout(layoutFile);
+    const pinned = computePinnedUnplacedNodes(canvas, data, profile?.devices ?? {}, excludeIds);
+    if (!pinned) return false;
+    const nextLayout = { ...data, nodes: { ...(data.nodes ?? {}), ...pinned } };
+    checkDiagnostics(validateDocument('layout', nextLayout));
+    const written = await write(layoutFile, nextLayout, { expectedEtag: etag });
+    if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+    return true;
+  });
+}
+
+export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema }) {
+  const boardItemSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['boardId'],
+    properties: {
+      boardId,
+      title,
+      device: deviceSchema,
+      radius: radiusSchema,
+      theme: { ...themeSchema, description: '可选主题名（如 light / dark）。' },
+      context: contextSchema,
+      after: { ...boardId, description: '语义相对定位：紧跟指定同容器参考画板（含本批前序画板）右侧落位；与 x/y 互斥。' },
+      x: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after 互斥），优先省略由容器自动整齐排开。' },
+      y: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after 互斥），优先省略由容器自动整齐排开。' },
+    },
+  };
+  return tool(
+    'miyoo_plan_boards',
+    '新做或重做多页前，一次性批量先摆好全部空画板（placeholder + x-agent-status: "building"）并自动整齐排布不重叠。串行逐页做选 mode="sequential"（默认，先点亮第 1 块，每写完 1 页调 miyoo_upsert_board 点亮后光标自动接力下一块）；并行一起做选 mode="parallel"（一次同时点亮全部流光与光标，各页写完各自点亮）。已有真实画板不会被覆盖 source 与坐标。',
+    {
+      parent: { ...boardId, description: '推荐。目标顶层左侧导航场景（role="scene"）、子分组 Section 或页面 ID；无匹配时搭配 parentTitle 自动新建顶层场景。' },
+      parentTitle: { ...title, description: '当 parent 不存在时，用于自动新建顶层导航场景（nav: true）的标题。' },
+      parentKind: enumeration('flow', 'state', 'free'),
+      mode: { ...enumeration('sequential', 'parallel'), description: '节奏模式：sequential（默认，串行逐页做，先亮第 1 块并在完工后自动接力）或 parallel（并行一起做，全部同亮）。' },
+      boards: {
+        type: 'array',
+        minItems: 1,
+        maxItems: PLAN_MAX_BOARDS,
+        maxDepth: 7,
+        maxProperties: 32,
+        maxBytes: 32768,
+        maxStringLength: 1024,
+        items: boardItemSchema,
+        description: `待先摆的空画板列表（1–${PLAN_MAX_BOARDS} 项），按顺序整齐排开不重叠。`,
+      },
+      agentId,
+      agentName: name,
+      label,
+    },
+    ['boards'],
+  );
+}
+
+export function ensurePlanState(ctx) {
+  if (!ctx.plannedQueues) ctx.plannedQueues = new Map();
+  if (!ctx.activeGeneratingTargets) ctx.activeGeneratingTargets = new Map();
+  return { plannedQueues: ctx.plannedQueues, activeGenerating: ctx.activeGeneratingTargets };
+}
+
+export function recordPlannedQueue(ctx, effectiveAgentId, boardIds) {
+  if (!effectiveAgentId || !boardIds.length) return;
+  const { plannedQueues } = ensurePlanState(ctx);
+  const existing = plannedQueues.get(effectiveAgentId) ?? [];
+  const merged = [...existing];
+  for (const id of boardIds) {
+    if (!merged.includes(id)) merged.push(id);
+  }
+  plannedQueues.set(effectiveAgentId, merged);
+}
+
+export function markActiveGenerating(ctx, effectiveAgentId, boardIds) {
+  if (!effectiveAgentId || !boardIds.length) return;
+  const { activeGenerating } = ensurePlanState(ctx);
+  let set = activeGenerating.get(effectiveAgentId);
+  if (!set) {
+    set = new Set();
+    activeGenerating.set(effectiveAgentId, set);
+  }
+  for (const id of boardIds) set.add(id);
+}
+
+export function clearActiveGenerating(ctx, effectiveAgentId, boardIds) {
+  if (!effectiveAgentId || !boardIds.length) return;
+  const { activeGenerating } = ensurePlanState(ctx);
+  const set = activeGenerating.get(effectiveAgentId);
+  if (!set) return;
+  for (const id of boardIds) set.delete(id);
+  if (set.size === 0) activeGenerating.delete(effectiveAgentId);
+}
+
+export function removeBoardsFromPlanState(ctx, removedIds) {
+  if (!removedIds?.length) return;
+  const removedSet = new Set(removedIds);
+  const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
+  for (const [aid, queue] of plannedQueues.entries()) {
+    const next = queue.filter(id => !removedSet.has(id));
+    if (next.length) plannedQueues.set(aid, next);
+    else plannedQueues.delete(aid);
+  }
+  for (const [aid, set] of activeGenerating.entries()) {
+    for (const id of removedSet) set.delete(id);
+    if (set.size === 0) activeGenerating.delete(aid);
+  }
+}
+
+export function pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, finishedBoardId, finishedGroupId) {
+  if (!writtenCanvas) return null;
+  const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
+  const activeSet = effectiveAgentId ? activeGenerating.get(effectiveAgentId) : null;
+  activeSet?.delete(finishedBoardId);
+
+  const sceneById = new Map((writtenCanvas.scenes ?? []).map(scene => [scene.id, scene]));
+  const isBuildingPlaceholder = board => Boolean(
+    board
+    && board.id !== finishedBoardId
+    && board['x-agent-status'] === 'building'
+    && (!board.source || board.source.kind === 'placeholder'),
+  );
+  const isEligible = board => isBuildingPlaceholder(board) && !activeSet?.has(board.id);
+
+  if (effectiveAgentId && plannedQueues.has(effectiveAgentId)) {
+    const rawQueue = plannedQueues.get(effectiveAgentId) ?? [];
+    const prunedQueue = rawQueue.filter(id => id !== finishedBoardId && isBuildingPlaceholder(sceneById.get(id)));
+    if (prunedQueue.length) plannedQueues.set(effectiveAgentId, prunedQueue);
+    else plannedQueues.delete(effectiveAgentId);
+
+    for (const candidateId of prunedQueue) {
+      const candidate = sceneById.get(candidateId);
+      if (isEligible(candidate)) {
+        return { board: candidate, groupId: resolveBoardGroupId(writtenCanvas, candidate.id) };
+      }
+    }
+  }
+
+  const finishedBoard = sceneById.get(finishedBoardId);
+  const finishedParent = finishedBoard?.parent ?? null;
+  for (const scene of writtenCanvas.scenes ?? []) {
+    if (!isEligible(scene)) continue;
+    const candidateGroupId = resolveBoardGroupId(writtenCanvas, scene.id);
+    const sameContainer = finishedGroupId
+      ? candidateGroupId === finishedGroupId
+      : (candidateGroupId === null && (scene.parent ?? null) === finishedParent);
+    if (sameContainer) {
+      return { board: scene, groupId: candidateGroupId };
+    }
+  }
+  return null;
+}
+
+export function buildPlanNextStepHint(mode, buildingBoardIds) {
+  if (!buildingBoardIds.length) {
+    return '本次规划的画板均已存在真实页面，未覆盖原内容与坐标。';
+  }
+  if (mode === 'parallel') {
+    return '已按并行模式一次摆好全部空画板并同时点亮流光与光标。各页面完工后请各自立刻调用 miyoo_upsert_board 传入真实 url 与 x-agent-status: "ready" 点亮对应画板。';
+  }
+  return `已按串行模式摆好 ${buildingBoardIds.length} 块空画板并点亮第 1 块「${buildingBoardIds[0]}」。请写完第 1 页代码后立刻调用 miyoo_upsert_board 传入真实 url 与 x-agent-status: "ready" 点亮该板，光标会自动接力到下一块空画板；复用已运行开发服热更新，切勿全部写完再一起点亮。`;
+}
+
+function validatePlanItems(items) {
+  const seen = new Set();
+  for (const item of items) {
+    if (seen.has(item.boardId)) {
+      throw new Error('boards 包含重复的 boardId：' + item.boardId);
+    }
+    seen.add(item.boardId);
+    const hasExplicit = item.x !== undefined || item.y !== undefined;
+    const hasAfter = item.after !== undefined;
+    if (hasAfter && hasExplicit) {
+      throw new Error('after 与 x/y 不能同时传入，请优先使用语义定位参数 after');
+    }
+    if (hasAfter && item.after === item.boardId) {
+      throw new Error('after 不能指向当前画板自身：' + item.boardId);
+    }
+  }
+}
+
+function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, placementSteps, profile }) {
+  const placedIds = new Set(priorCanvas.scenes?.map(s => s.id) ?? []);
+  const progressiveScenes = [...(priorCanvas.scenes ?? [])];
+  const devices = profile?.devices ?? {};
+
+  for (const step of placementSteps) {
+    const board = finalCanvas.scenes.find(s => s.id === step.boardId);
+    if (!board) continue;
+    if (!placedIds.has(board.id)) {
+      progressiveScenes.push(board);
+      placedIds.add(board.id);
+    }
+    if (!step.needsPlacement) continue;
+
+    const progressiveCanvas = { ...finalCanvas, scenes: progressiveScenes };
+    const beforeSnapshot = structuredClone(draftLayout);
+    if (step.applyExplicitPosition) {
+      updatePosition(draftLayout, { boardId: board.id, x: step.x, y: step.y });
+    } else {
+      const size = resolveBoardSize(board, progressiveCanvas, profile);
+      const autoPos = computeAutoPosition({
+        boardId: board.id,
+        parent: board.parent,
+        after: step.applyAfter,
+        w: size.w,
+        h: size.h,
+        canvas: progressiveCanvas,
+        layout: draftLayout,
+        profile,
+      });
+      updatePosition(draftLayout, { boardId: board.id, ...autoPos });
+    }
+    const expanded = mergeSectionAutoExpand({
+      beforeLayout: beforeSnapshot,
+      afterCanvas: progressiveCanvas,
+      afterNodes: { [board.id]: draftLayout.nodes[board.id] },
+      beforeNodes: {},
+      devices,
+    });
+    for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
+      if (nodeVal) updatePosition(draftLayout, { boardId: nodeId, ...nodeVal });
+    }
+  }
+}
+
+export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsWritten = null) {
+  const { parent, parentTitle, parentKind, mode = 'sequential', boards: items } = args;
+  validatePlanItems(items);
+
+  const canvasFile = await file('canvas');
+  const layoutFile = await file('layout');
+  const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
+
+  let warnings = [];
+  let placementSteps = [];
+  let priorCanvasSnapshot = null;
+  let buildingBoardIds = [];
+  let placedGroupIds = [];
+  let initialLayoutNodes = {};
+
+  const result = await retryConflict(async () => {
+    const { data: priorCanvas, etag } = await read(canvasFile);
+    const rawLayout = await readLayout(layoutFile);
+    const pinnedPreview = computePinnedUnplacedNodes(priorCanvas, rawLayout.data, profile?.devices ?? {});
+    const currentLayout = pinnedPreview
+      ? { ...rawLayout, data: { ...rawLayout.data, nodes: { ...(rawLayout.data.nodes ?? {}), ...pinnedPreview } } }
+      : rawLayout;
+    initialLayoutNodes = currentLayout.data.nodes ?? {};
+
+    let attemptWarnings = [];
+    let attemptSteps = [];
+    let attemptBuildingIds = [];
+    let attemptPlacedGroups = new Set();
+
+    const written = await patch(canvasFile, async canvas => {
+      checkDiagnostics(validateDocument('canvas', canvas));
+      canvas.scenes ??= [];
+      if (parent && (parentTitle !== undefined || parentKind !== undefined)) {
+        const hasGroup = (canvas.groups ?? []).some(item => item.id === parent);
+        const hasPage = (canvas.pages ?? []).some(item => item.id === parent);
+        if (!hasGroup && !hasPage) {
+          canvas.groups ??= [];
+          const resolvedKind = parentKind ?? 'free';
+          canvas.groups.push({
+            id: parent,
+            title: parentTitle ?? parent,
+            kind: resolvedKind,
+            ...(resolvedKind !== 'section' ? { nav: true } : {}),
+          });
+        }
+      }
+
+      const collected = [];
+      const steps = [];
+      const buildingIds = [];
+      const placedGroups = new Set();
+
+      for (const item of items) {
+        const id = item.boardId;
+        const explicitPosition = item.x !== undefined || item.y !== undefined;
+        const hasAfter = item.after !== undefined;
+        const existingIndex = canvas.scenes.findIndex(b => b.id === id);
+        const existingScene = existingIndex >= 0 ? canvas.scenes[existingIndex] : null;
+        const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
+        const hasValidPos = Boolean(existingPos && Number.isFinite(existingPos.x) && Number.isFinite(existingPos.y));
+
+        const afterBoard = hasAfter ? canvas.scenes.find(b => b.id === item.after) : null;
+        if (hasAfter && !afterBoard) {
+          throw new Error('after 指定的参考画板不存在：' + item.after);
+        }
+
+        if (existingScene) {
+          const hasRealSource = Boolean(existingScene.source && existingScene.source.kind !== 'placeholder');
+          if (hasRealSource) {
+            collected.push({
+              level: 'warning',
+              path: `/canvas.json/scenes/${existingIndex}`,
+              code: 'EXISTING_BOARD_PROTECTED',
+              message: `画板「${id}」已存在真实页面源，已保留原 source 与坐标未覆盖`,
+            });
+            if (explicitPosition || hasAfter) {
+              collected.push({
+                level: 'warning',
+                path: `/layout.json/nodes/${id}`,
+                code: 'POSITION_IGNORED',
+                message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
+              });
+            }
+            steps.push({ boardId: id, needsPlacement: false, applyExplicitPosition: false, applyAfter: null });
+            continue;
+          }
+
+          // Existing placeholder board: preserve coordinates, update optional fields and ensure building status.
+          const updated = {
+            ...existingScene,
+            source: existingScene.source ?? { kind: 'placeholder' },
+            'x-agent-status': 'building',
+          };
+          if (item.title !== undefined) updated.title = item.title;
+          if (item.device !== undefined) updated.device = item.device;
+          if (item.radius === null) delete updated.radius;
+          else if (item.radius !== undefined) updated.radius = item.radius;
+          if (item.theme !== undefined) updated.theme = item.theme;
+          if (item.context !== undefined) {
+            const mergedContext = normalizeContextPatch(existingScene.context, item.context);
+            if (mergedContext === null) delete updated.context;
+            else updated.context = mergedContext;
+          }
+          canvas.scenes[existingIndex] = updated;
+          buildingIds.push(id);
+
+          if (hasValidPos && (explicitPosition || hasAfter)) {
+            collected.push({
+              level: 'warning',
+              path: `/layout.json/nodes/${id}`,
+              code: 'POSITION_IGNORED',
+              message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
+            });
+          }
+          const needsPlacement = !hasValidPos;
+          const applyAfter = needsPlacement && hasAfter ? item.after : null;
+          if (applyAfter && (updated.parent ?? undefined) !== (afterBoard.parent ?? undefined)) {
+            throw new Error(`after 指定的参考画板「${item.after}」与目标画板不在同一父容器内`);
+          }
+          steps.push({
+            boardId: id,
+            needsPlacement,
+            applyExplicitPosition: needsPlacement && explicitPosition,
+            applyAfter,
+            x: item.x,
+            y: item.y,
+          });
+          continue;
+        }
+
+        // Brand-new placeholder board.
+        let targetParent = parent;
+        if (targetParent === undefined && hasAfter && afterBoard.parent !== undefined) {
+          targetParent = afterBoard.parent;
+        }
+        if (hasAfter && (targetParent ?? undefined) !== (afterBoard.parent ?? undefined)) {
+          throw new Error(`after 指定的参考画板「${item.after}」与目标画板不在同一父容器内`);
+        }
+
+        const board = {
+          id,
+          ...(targetParent !== undefined ? { parent: targetParent } : {}),
+          ...(item.title !== undefined ? { title: item.title } : {}),
+          source: { kind: 'placeholder' },
+          ...(item.device !== undefined ? { device: item.device } : {}),
+          ...(item.radius !== undefined && item.radius !== null ? { radius: item.radius } : {}),
+          ...(item.theme !== undefined ? { theme: item.theme } : {}),
+          'x-agent-status': 'building',
+        };
+        if (item.context !== undefined) {
+          const mergedContext = normalizeContextPatch(undefined, item.context);
+          if (mergedContext !== null) board.context = mergedContext;
+        }
+        canvas.scenes.push(board);
+        buildingIds.push(id);
+        const gid = resolveBoardGroupId(canvas, id);
+        if (gid) placedGroups.add(gid);
+
+        steps.push({
+          boardId: id,
+          needsPlacement: true,
+          applyExplicitPosition: explicitPosition,
+          applyAfter: hasAfter ? item.after : null,
+          x: item.x,
+          y: item.y,
+        });
+      }
+
+      const draftLayout = structuredClone(currentLayout.data);
+      applySequentialLayoutPlan({
+        draftLayout,
+        priorCanvas,
+        finalCanvas: canvas,
+        placementSteps: steps,
+        profile,
+      });
+
+      const diagnostics = await validate(
+        {
+          canvas,
+          layout: draftLayout,
+          ...(profile !== undefined && { profile }),
+        },
+        {
+          origin: profile !== undefined ? 'local' : 'repo',
+          profileDir: profileDir ?? '.',
+          descDir: path.dirname(canvasFile),
+          realpath,
+        },
+      );
+      checkDiagnostics(diagnostics.filter(d => !d.path.startsWith('/profile.json')));
+
+      if (pinnedPreview) {
+        await pinUnplacedBoardsInLayout({ canvas: priorCanvas, layoutFile, profile, journalDir });
+      }
+      attemptWarnings = collected;
+      attemptSteps = steps;
+      attemptBuildingIds = buildingIds;
+      attemptPlacedGroups = placedGroups;
+    }, { expectedEtag: etag });
+
+    priorCanvasSnapshot = priorCanvas;
+    warnings = attemptWarnings;
+    placementSteps = attemptSteps;
+    buildingBoardIds = attemptBuildingIds;
+    placedGroupIds = [...attemptPlacedGroups];
+    return written;
+  });
+
+  const needsAnyLayoutWrite = placementSteps.some(step => step.needsPlacement);
+  let layoutNodes = initialLayoutNodes;
+  if (needsAnyLayoutWrite) {
+    try {
+      const writtenLayout = await retryConflict(async () => {
+        const latestCanvas = await read(canvasFile);
+        const { data, etag } = await readLayout(layoutFile);
+        checkDiagnostics(validateDocument('layout', data));
+        applySequentialLayoutPlan({
+          draftLayout: data,
+          priorCanvas: priorCanvasSnapshot,
+          finalCanvas: latestCanvas.data,
+          placementSteps,
+          profile,
+        });
+        const written = await write(layoutFile, data, { expectedEtag: etag });
+        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        return written;
+      });
+      layoutNodes = writtenLayout.data.nodes ?? {};
+    } catch (error) {
+      throw new Error('批量画板已写入，布局写入失败。可重试同一调用。' + error.message);
+    }
+  }
+
+  const finalBoardById = new Map(result.data.scenes.map(b => [b.id, b]));
+  const plannedBoards = items.map(item => finalBoardById.get(item.boardId)).filter(Boolean);
+  const positions = {};
+  for (const item of items) {
+    if (Object.hasOwn(layoutNodes, item.boardId)) {
+      positions[item.boardId] = layoutNodes[item.boardId];
+    }
+  }
+
+  onBoardsWritten?.(result.data, file.projectRoot, {
+    mode,
+    buildingBoardIds,
+    placedGroupIds,
+  });
+
+  return {
+    boards: plannedBoards,
+    positions,
+    mode,
+    nextStepHint: buildPlanNextStepHint(mode, buildingBoardIds),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+export async function handlePlanBoards(args, ctx) {
+  let writtenCanvas = null;
+  let writtenProjectRoot = null;
+  let planMeta = null;
+  const result = await ctx.runSerializedWrite(async () => {
+    const file = await projectFiles(ctx.project);
+    return planBoards(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
+      writtenCanvas = canvasDoc;
+      writtenProjectRoot = rootDir;
+      planMeta = meta;
+    });
+  });
+
+  const groupIds = planMeta?.placedGroupIds ?? [];
+  if (groupIds.length && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
+    const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
+    const displayLabel = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null;
+    for (const groupId of groupIds) {
+      await autoBindSessionGroup({
+        projectDir: writtenProjectRoot,
+        profileDir,
+        projectId: projectIdFor(writtenProjectRoot),
+        sessionId: ctx.trustedCaller.sessionId,
+        agentId: ctx.registeredAgentId ?? null,
+        groupId,
+        origin: 'mcp',
+        provider: ctx.getClientType?.() ?? null,
+        label: displayLabel,
+      }).catch(() => {});
+    }
+  }
+
+  const effectiveAgentId = ctx.registeredAgentId ?? args.agentId ?? null;
+  const buildingIds = planMeta?.buildingBoardIds ?? [];
+  if (effectiveAgentId && buildingIds.length > 0 && writtenCanvas) {
+    const displayName = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40);
+    const mode = planMeta?.mode ?? 'sequential';
+    if (mode === 'parallel') {
+      markActiveGenerating(ctx, effectiveAgentId, buildingIds);
+      const targets = buildingIds.map(id => {
+        const gid = resolveBoardGroupId(writtenCanvas, id);
+        return {
+          boardId: id,
+          ...(gid ? { sceneId: gid } : {}),
+          ...(args.label !== undefined ? { label: args.label } : {}),
+          action: 'generating',
+          buildingLease: true,
+          ttlMs: BUILDING_LEASE_TTL_MS,
+        };
+      });
+      void ctx.enqueuePresence(() => ctx.report({
+        agentId: effectiveAgentId,
+        name: displayName,
+        mergeTargets: true,
+        label: args.label,
+        boardId: targets[0].boardId,
+        ...(targets[0].sceneId ? { sceneId: targets[0].sceneId } : {}),
+        action: 'generating',
+        ttlMs: BUILDING_LEASE_TTL_MS,
+        targets,
+      })).catch(() => {});
+    } else {
+      recordPlannedQueue(ctx, effectiveAgentId, buildingIds);
+      const firstId = buildingIds[0];
+      const firstGroupId = resolveBoardGroupId(writtenCanvas, firstId);
+      markActiveGenerating(ctx, effectiveAgentId, [firstId]);
+      const firstTarget = {
+        boardId: firstId,
+        ...(firstGroupId ? { sceneId: firstGroupId } : {}),
+        ...(args.label !== undefined ? { label: args.label } : {}),
+        action: 'generating',
+        buildingLease: true,
+        ttlMs: BUILDING_LEASE_TTL_MS,
+      };
+      void ctx.enqueuePresence(() => ctx.report({
+        agentId: effectiveAgentId,
+        name: displayName,
+        mergeTargets: true,
+        label: args.label,
+        boardId: firstId,
+        ...(firstGroupId ? { sceneId: firstGroupId } : {}),
+        action: 'generating',
+        ttlMs: BUILDING_LEASE_TTL_MS,
+        targets: [firstTarget],
+      })).catch(() => {});
+    }
+  }
+  return result;
+}
