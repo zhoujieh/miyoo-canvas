@@ -606,9 +606,9 @@ test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可�
     const ctx = { canvasOrigin: 'http://canvas.local', boardTheme: 'light', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
     installSnapshotModule(ctx);
     const frozen = await ctx.captureSnapshot({ scale: 2 });
-
     assert.equal(frozen.outW, 780);
     assert.equal(frozen.outH, 1688);
+    assert.match(frozen.svgXml, /^<svg width="390" height="844" viewBox="0 0 390 844">/);
     assert.deepEqual(Object.keys(frozen.quality).sort(), ['droppedImages', 'unresolvedFonts', 'unresolvedStyles']);
     assert.deepEqual(frozen.externalImages.map(item => item.url).sort(), [
       'https://cdn.no-cors.example/badge.png',

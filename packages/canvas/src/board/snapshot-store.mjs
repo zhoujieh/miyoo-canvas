@@ -4,7 +4,7 @@ import { boardIdFromSnapshotKey } from './snapshot-cache.mjs';
 export const SNAPSHOT_STORE_DB_NAME = 'miyoo-board-snapshots';
 export const SNAPSHOT_STORE_NAME = 'snapshots';
 export const SNAPSHOT_STORE_DB_VERSION = 1;
-export const SNAPSHOT_FORMAT_VERSION = 2;
+export const SNAPSHOT_FORMAT_VERSION = 3;
 export const SNAPSHOT_STORE_MAX_ENTRIES = 150;
 export const SNAPSHOT_STORE_MAX_BYTES = 80 * 1024 * 1024;
 export const SNAPSHOT_STORE_TTL_MS = 24 * 60 * 60 * 1000;

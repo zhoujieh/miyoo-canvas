@@ -430,9 +430,9 @@ export function installSnapshotModule(ctx) {
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');
-    // 固有尺寸即输出尺寸，viewBox 保持视口坐标，宿主按 outW × outH 光栅化不发糊。
-    svg.setAttribute('width', String(outW));
-    svg.setAttribute('height', String(outH));
+    // 固有尺寸保持真实视口以对齐 100vw/100vh 与媒体查询，宿主 drawImage 按 outW × outH 矢量光栅化不发糊。
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const foreign = document.createElementNS(svgNS, 'foreignObject');
     foreign.setAttribute('x', '0');
