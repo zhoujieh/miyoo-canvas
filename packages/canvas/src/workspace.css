@@ -1042,6 +1042,84 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.canvas-free-text-body > :first-child { margin-top: 0; }
+.canvas-free-text-body > :last-child { margin-bottom: 0; }
+.canvas-free-text-body p { margin: 0 0 0.5em; }
+.canvas-free-text-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.65em 0 0.35em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.canvas-free-text-body h1 { font-size: 1.6em; }
+.canvas-free-text-body h2 { font-size: 1.35em; }
+.canvas-free-text-body h3 { font-size: 1.15em; }
+.canvas-free-text-body h4 { font-size: 1.05em; }
+.canvas-free-text-body :is(h5, h6) { font-size: 1em; }
+.canvas-free-text-body :is(ul, ol) {
+  margin: 0.35em 0 0.5em;
+  padding-left: 1.4em;
+}
+.canvas-free-text-body li { margin: 0.15em 0; }
+.canvas-free-text-body li[data-task="true"] {
+  list-style: none;
+  margin-left: -1.15em;
+}
+.canvas-free-text-body .canvas-md-checkbox {
+  vertical-align: -0.12em;
+  margin: 0 0.45em 0 0;
+  accent-color: var(--colors-inspect);
+}
+.canvas-free-text-body blockquote {
+  margin: 0.4em 0 0.5em;
+  padding: 0.1em 0 0.1em 0.75em;
+  border-left: 2.5px solid color-mix(in srgb, var(--colors-text) 24%, transparent);
+  color: color-mix(in srgb, var(--colors-text) 78%, transparent);
+}
+.canvas-free-text-body blockquote > :first-child { margin-top: 0; }
+.canvas-free-text-body blockquote > :last-child { margin-bottom: 0; }
+.canvas-free-text-body hr {
+  margin: 0.75em 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--colors-text) 16%, transparent);
+}
+.canvas-free-text-body :not(pre) > code {
+  padding: 0.1em 0.35em;
+  background: color-mix(in srgb, var(--colors-text) 8%, transparent);
+  font-family: var(--typography-mono-family);
+  font-size: 0.9em;
+}
+.canvas-free-text-body pre {
+  margin: 0.45em 0 0.55em;
+  padding: 0.55em 0.75em;
+  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
+  white-space: pre;
+  overflow-x: auto;
+}
+.canvas-free-text-body pre code {
+  padding: 0;
+  background: transparent;
+  font-family: var(--typography-mono-family);
+  font-size: 0.88em;
+}
+.canvas-free-text-body table {
+  margin: 0.45em 0 0.55em;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.canvas-free-text-body :is(th, td) {
+  padding: 0.3em 0.6em;
+  border: 1px solid color-mix(in srgb, var(--colors-text) 16%, transparent);
+}
+.canvas-free-text-body th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--colors-text) 5%, transparent);
+}
+.canvas-free-text-body a {
+  color: var(--colors-inspect);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--colors-inspect) 45%, transparent);
+  text-underline-offset: 2px;
+}
 .canvas-free-text-editor {
   display: block;
   width: 100%;

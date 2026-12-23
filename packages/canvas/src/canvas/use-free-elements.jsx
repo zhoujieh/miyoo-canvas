@@ -30,6 +30,7 @@ import {
   shouldStopElementGestureOnMove,
   withMeasuredScene,
 } from './free-elements-model.mjs';
+import { populateEditorDom } from './free-text-markdown.mjs';
 
 function openLayerPresent() {
   if (typeof document === 'undefined') return false;
@@ -85,7 +86,11 @@ function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
     minHeight: '0',
     fontSize: `${fontSize}px`,
   });
-  mirror.textContent = text ? String(text) : ' ';
+  if (text) {
+    populateEditorDom(mirror, String(text), document);
+  } else {
+    mirror.textContent = ' ';
+  }
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().height || mirror.scrollHeight;
   mirror.remove();

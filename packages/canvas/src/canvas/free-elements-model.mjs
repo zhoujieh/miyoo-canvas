@@ -1,5 +1,6 @@
 import { boardAlignment, boardDragPosition, boardLocalPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
 import { snapGroupDrag } from './board-selection.mjs';
+import { populateEditorDom, resolveClipboardText } from './free-text-markdown.mjs';
 
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
@@ -321,7 +322,11 @@ export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE, 
     minHeight: '0',
     fontSize: `${size}px`,
   });
-  mirror.textContent = content || ' ';
+  if (content) {
+    populateEditorDom(mirror, content, document);
+  } else {
+    mirror.textContent = ' ';
+  }
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().width || mirror.scrollWidth;
   mirror.remove();
@@ -438,7 +443,7 @@ export function elementsInMarquee(elements, worldRect) {
 }
 
 /**
- * 从剪贴板数据中提取优先图片文件或纯文本。
+ * 从剪贴板数据中提取优先图片文件，或按富文本 HTML / Markdown 源码保真提取文本。
  */
 export function extractClipboardPayload(clipboardData) {
   if (!clipboardData) return null;
@@ -455,9 +460,9 @@ export function extractClipboardPayload(clipboardData) {
       return { kind: 'image', file };
     }
   }
-  const text = clipboardData.getData?.('text/plain');
-  if (typeof text === 'string' && text.length > 0) {
-    return { kind: 'text', text };
+  const resolved = resolveClipboardText(clipboardData);
+  if (resolved?.text) {
+    return { kind: 'text', text: resolved.text, source: resolved.source };
   }
   return null;
 }

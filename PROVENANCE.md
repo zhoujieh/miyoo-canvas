@@ -285,6 +285,8 @@
 - `packages/canvas/src/canvas/deferred-refresh.mjs`
 - `packages/canvas/src/canvas/dual-write.mjs`
 - `packages/canvas/src/canvas/free-elements-model.mjs`
+- `packages/canvas/src/canvas/free-text-html.mjs`
+- `packages/canvas/src/canvas/free-text-markdown.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
 - `packages/canvas/src/canvas/resize-handles.jsx`
 - `packages/canvas/src/canvas/scene-group-history.mjs`

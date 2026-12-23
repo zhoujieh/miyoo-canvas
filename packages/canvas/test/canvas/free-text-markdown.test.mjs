@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  hasMarkdownSyntax,
+  htmlToMarkdown,
+  looksLikeRichHtml,
+  markdownToSafeHtml,
+  matchMarkdownShortcut,
+  parseMarkdownBlocks,
+  renderMarkdownReact,
+  resolveClipboardText,
+  sanitizeSafeUrl,
+} from '../../src/canvas/free-text-markdown.mjs';
+import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mjs';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
+const { FreeElementNode } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
+  const md = [
+    '# 主标题',
+    '',
+    '这是 **加粗**、*斜体*、~~删除线~~、`inline()` 和 [官网](https://example.com)。',
+    '',
+    '> 引用内容',
+    '',
+    '- 无序 A',
+    '  - 嵌套 B',
+    '- [x] 已完成',
+    '- [ ] 待办',
+    '',
+    '1. 第一步',
+    '2. 第二步',
+    '',
+    '---',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    '| 列一 | 列二 |',
+    '| :--- | ---: |',
+    '| 左 | 右 |',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.ok(blocks.some(b => b.type === 'heading' && b.level === 1));
+  assert.ok(blocks.some(b => b.type === 'blockquote'));
+  assert.ok(blocks.some(b => b.type === 'hr'));
+  assert.ok(blocks.some(b => b.type === 'code' && b.lang === 'js'));
+  assert.ok(blocks.some(b => b.type === 'table'));
+
+  const safeHtml = markdownToSafeHtml(md);
+  assert.match(safeHtml, /<h1>主标题<\/h1>/);
+  assert.match(safeHtml, /<strong>加粗<\/strong>/);
+  assert.match(safeHtml, /<em>斜体<\/em>/);
+  assert.match(safeHtml, /<del>删除线<\/del>/);
+  assert.match(safeHtml, /<code>inline\(\)<\/code>/);
+  assert.match(safeHtml, /<a href="https:\/\/example\.com" rel="noopener noreferrer" target="_blank">官网<\/a>/);
+  assert.match(safeHtml, /<blockquote><p>引用内容<\/p><\/blockquote>/);
+  assert.match(safeHtml, /data-task="true" data-checked="true"/);
+  assert.match(safeHtml, /data-task="true" data-checked="false"/);
+  assert.match(safeHtml, /<pre data-lang="js"><code class="language-js" data-lang="js">const x = 1;<\/code><\/pre>/);
+  assert.match(safeHtml, /<th style="text-align:left">列一<\/th>/);
+  assert.match(safeHtml, /<th style="text-align:right">列二<\/th>/);
+  assert.match(safeHtml, /<hr>/);
+
+  const ssrHtml = renderToStaticMarkup(React.createElement('div', null, renderMarkdownReact(md, React)));
+  assert.match(ssrHtml, /<h1>主标题<\/h1>/);
+  assert.match(ssrHtml, /<strong>加粗<\/strong>/);
+  assert.match(ssrHtml, /<table>/);
+  assert.doesNotMatch(ssrHtml, /##|# 主标题|\*\*加粗\*\*/, '渲染态不得暴露 Markdown 源码符号');
+});
+
+test('[业务] free-text-markdown：Markdown ↔ HTML 双向往返一致，普通纯文本与下划线标识符无噪音（#221）', () => {
+  const plain = '第一行\n第二行\n\n第三行 foo_bar_baz\n\n\n第四行';
+  const plainHtml = markdownToSafeHtml(plain);
+  assert.equal(plainHtml, '<p>第一行<br>第二行</p><p>第三行 foo_bar_baz</p><p><br></p><p>第四行</p>');
+  assert.equal(htmlToMarkdown(plainHtml), plain);
+
+  const rich = [
+    '## 小标题',
+    '',
+    '包含 **加粗** 与 *斜体* 与 ~~删除~~ 与 `code` 与 [文档](https://example.com/doc)',
+    '',
+    '> 引用行',
+    '',
+    '- 项 1',
+    '  - 子项',
+    '- [x] 完成',
+    '- [ ] 未完成',
+    '',
+    '1. 有序一',
+    '2. 有序二',
+    '',
+    '---',
+    '',
+    '```ts',
+    'export const ok = true;',
+    '```',
+    '',
+    '| 名称 | 数值 |',
+    '| :---: | ---: |',
+    '| A | 1 |',
+  ].join('\n');
+
+  assert.equal(htmlToMarkdown(markdownToSafeHtml(rich)), rich);
+
+  // 真实 DOM checkbox 取消勾选状态优先于残留 HTML checked / data-checked 属性
+  const fakeUncheckedLi = {
+    nodeType: 1,
+    tagName: 'LI',
+    getAttribute: name => (name === 'data-task' ? 'true' : name === 'data-checked' ? 'true' : ''),
+    childNodes: [
+      { nodeType: 1, tagName: 'INPUT', checked: false, getAttribute: name => (name === 'type' ? 'checkbox' : name === 'checked' ? '' : '') },
+      { nodeType: 3, nodeValue: '取消完成' },
+    ],
+  };
+  const fakeUl = { nodeType: 1, tagName: 'UL', getAttribute: () => '', childNodes: [fakeUncheckedLi] };
+  const fakeRoot = { nodeType: 1, tagName: 'DIV', getAttribute: () => '', childNodes: [fakeUl] };
+  assert.equal(htmlToMarkdown(fakeRoot), '- [ ] 取消完成');
+});
+
+test('[业务] free-text-markdown：安全护栏拦截脚本标签、事件属性与危险链接协议（#221）', () => {
+  assert.equal(sanitizeSafeUrl('https://example.com/a?b=1'), 'https://example.com/a?b=1');
+  assert.equal(sanitizeSafeUrl('mailto:hi@example.com'), 'mailto:hi@example.com');
+  assert.equal(sanitizeSafeUrl('/relative/path'), '/relative/path');
+  assert.equal(sanitizeSafeUrl('#anchor'), '#anchor');
+  assert.equal(sanitizeSafeUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeSafeUrl('java\tscript:alert(1)'), null);
+  assert.equal(sanitizeSafeUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeSafeUrl('vbscript:msgbox(1)'), null);
+  assert.equal(sanitizeSafeUrl('//evil.example/x'), null);
+
+  const xssMd = '<script>alert(1)</script> <img src=x onerror=alert(1)> [bad](javascript:alert(1)) [data](data:text/html,hi)';
+  const safeOut = markdownToSafeHtml(xssMd);
+  assert.doesNotMatch(safeOut, /<script|<img|<a\b|<[^>]*onerror=/i);
+  assert.match(safeOut, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(safeOut, /&lt;img src=x onerror=alert\(1\)&gt;/);
+
+  const dirtyHtml = '<p>保留<script>evil()</script><style>.x{}</style><iframe src="x"></iframe><img src="x" onerror="boom()"><a href="javascript:alert(1)">点我</a></p>';
+  assert.equal(htmlToMarkdown(dirtyHtml), '保留点我');
+});
+
+test('[业务] free-text-markdown：剪贴板决策保真飞书富文本与编辑器 Markdown 源码，图片仍优先（#221）', () => {
+  const makeClipboard = (map, { files = [] } = {}) => ({
+    items: [],
+    files,
+    getData: type => map[type] ?? '',
+  });
+
+  // 1. 飞书/网页富文本 HTML（含语义标签与 inline style 粗体）→ 转为标准 Markdown
+  const richHtml = '<div><h2>方案概览</h2><p><span style="font-weight:700">关键点</span> 和 <a href="https://example.com">链接</a></p><ul><li>第一条</li></ul></div>';
+  assert.equal(looksLikeRichHtml(richHtml, '方案概览\n关键点 和 链接\n第一条'), true);
+  const richRes = resolveClipboardText(makeClipboard({ 'text/html': richHtml, 'text/plain': '方案概览\n关键点 和 链接\n第一条' }));
+  assert.equal(richRes.source, 'html');
+  assert.equal(richRes.text, '## 方案概览\n\n**关键点** 和 [链接](https://example.com)\n\n- 第一条');
+
+  // 2. VS Code 等编辑器复制的 Markdown 源码（text/html 仅含彩色 span / div / pre）→ 保留 text/plain Markdown 源码
+  const vscodePlain = '# 标题\n\n- **重点**\n- [链接](https://example.com)';
+  const vscodeHtml = '<div style="color:#d4d4d4"><div><span style="color:#569cd6"># 标题</span></div><br><div><span style="color:#ce9178">- **重点**</span></div></div>';
+  assert.equal(hasMarkdownSyntax(vscodePlain), true);
+  assert.equal(looksLikeRichHtml(vscodeHtml, vscodePlain), false);
+  const codeRes = resolveClipboardText(makeClipboard({ 'text/html': vscodeHtml, 'text/plain': vscodePlain }));
+  assert.deepEqual(codeRes, { text: vscodePlain, source: 'plain' });
+
+  // 3. 图片文件仍保持最高优先级
+  const fakeImage = { type: 'image/png', name: 'shot.png' };
+  const imgPayload = extractClipboardPayload(makeClipboard({ 'text/html': richHtml, 'text/plain': vscodePlain }, { files: [fakeImage] }));
+  assert.deepEqual(imgPayload, { kind: 'image', file: fakeImage });
+});
+
+test('[业务] FreeElementNode & 快捷键：双击无感 contentEditable 编辑不露源码，画布快捷键不误抢（#221）', () => {
+  assert.deepEqual(matchMarkdownShortcut('#'), { kind: 'heading', level: 1 });
+  assert.deepEqual(matchMarkdownShortcut('###'), { kind: 'heading', level: 3 });
+  assert.deepEqual(matchMarkdownShortcut('-'), { kind: 'bullet' });
+  assert.deepEqual(matchMarkdownShortcut('1.'), { kind: 'ordered' });
+  assert.deepEqual(matchMarkdownShortcut('>'), { kind: 'blockquote' });
+  assert.deepEqual(matchMarkdownShortcut('[x]'), { kind: 'task', checked: true });
+  assert.deepEqual(matchMarkdownShortcut('[ ]'), { kind: 'task', checked: false });
+  assert.equal(matchMarkdownShortcut('hello'), null);
+
+  const el = { id: 'txt-md', kind: 'text', text: '# 标题\n\n**加粗**', x: 0, y: 0, w: 200, h: 64, fontSize: 16 };
+  const viewHtml = renderToStaticMarkup(React.createElement(FreeElementNode, {
+    id: el.id, data: el, selected: true, editing: false,
+  }));
+  assert.match(viewHtml, /<h1>标题<\/h1>/);
+  assert.match(viewHtml, /<strong>加粗<\/strong>/);
+  assert.doesNotMatch(viewHtml, /<textarea|# 标题|\*\*加粗\*\*/);
+
+  const editHtml = renderToStaticMarkup(React.createElement(FreeElementNode, {
+    id: el.id, data: el, selected: true, editing: true,
+  }));
+  assert.match(editHtml, /data-testid="free-text-editor"/);
+  assert.match(editHtml, /contenteditable="true"/i);
+  assert.match(editHtml, /canvas-free-text-editor canvas-free-text-body nodrag/);
+  assert.doesNotMatch(editHtml, /<textarea/i, '编辑态严禁退回 textarea');
+
+  // contentEditable 编辑态下，画布删除/模式切换/Tab 等快捷键一律放行不误抢
+  const ceNode = {
+    tagName: 'DIV',
+    isContentEditable: true,
+    matches: sel => sel.includes('contenteditable'),
+    closest: sel => (sel.includes('contenteditable') ? {} : null),
+  };
+  const makeKeyEvent = key => ({
+    key,
+    defaultPrevented: false,
+    repeat: false,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    target: ceNode,
+    composedPath: () => [ceNode],
+    preventDefault() {},
+  });
+  assert.equal(editingEvent(makeKeyEvent('Backspace')), true);
+  assert.equal(isTextInputEvent(makeKeyEvent('Tab')), true);
+  let deleted = false;
+  assert.equal(dispatchCanvasDeleteKeydown(makeKeyEvent('Backspace'), {
+    active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 1, canDeleteSingle: true, onDelete: () => { deleted = true; },
+  }), false);
+  assert.equal(deleted, false);
+  let mode = 'preview';
+  assert.equal(dispatchReviewKeydown(makeKeyEvent('t'), {
+    active: true, mode, changeMode: next => { mode = next; }, togglePanels: () => {}, openHelp: () => {},
+    dismissExpanded: () => false, dismissInspector: () => false, restore: () => false,
+  }, () => false), false);
+  assert.equal(mode, 'preview');
+});
