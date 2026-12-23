@@ -13,7 +13,13 @@ import {
   resolveClipboardText,
   sanitizeSafeUrl,
 } from '../../src/canvas/free-text-markdown.mjs';
-import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mjs';
+import {
+  applyPendingTextPatch,
+  commitFreeTextDraft,
+  extractClipboardPayload,
+  mergePaintedScene,
+  shouldClearPendingTextPatch,
+} from '../../src/canvas/free-elements-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
@@ -425,4 +431,89 @@ test('[业务] FreeElementNode & useFreeElements：按 Esc 保存并保持选中
     id: el.id, data: { ...el, text: '# 标题' }, selected: true, editing: false,
   }));
   assert.equal((displayHtml.match(/<h1>标题<\/h1>/g) ?? []).length, 1);
+});
+
+test('[业务] 自由文本乐观提交：mergePaintedScene 去重、草稿提交不提前置空、失败清理与二次编辑防闪回（#221）', async () => {
+  const draft = { id: 'txt-new', kind: 'text', text: '', x: 40, y: 60, w: 48, h: 32 };
+  const persisted = { id: 'txt-new', kind: 'text', text: '新文本', x: 40, y: 60, w: 96, h: 36 };
+
+  // 1. mergePaintedScene：未落盘时追加 draftElement，已落盘同 id 时自动去重
+  const pendingScene = mergePaintedScene({ boards: [], elements: [] }, null, { ...draft, text: '新文本', w: 96, h: 36 }, null);
+  assert.equal(pendingScene.elements.length, 1);
+  assert.equal(pendingScene.elements[0].text, '新文本');
+
+  const syncedScene = mergePaintedScene({ boards: [], elements: [persisted] }, null, { ...draft, text: '旧草稿' }, null);
+  assert.equal(syncedScene.elements.length, 1);
+  assert.equal(syncedScene.elements[0].text, '新文本');
+
+  // 2. commitFreeTextDraft：非空草稿不提前置空；成功且未同步时继续保留；失败时清理并 report
+  let currentDraft = draft;
+  const draftStates = [];
+  const modes = [];
+  const selects = [];
+  const reports = [];
+  let refocusCount = 0;
+  let resolveAdd;
+  const addPromise = new Promise(resolve => { resolveAdd = resolve; });
+  const commitPromise = commitFreeTextDraft({
+    draft,
+    nextText: '你好世界',
+    measureLayout: () => ({ w: 120, h: 36 }),
+    setDraftElement: updater => {
+      currentDraft = typeof updater === 'function' ? updater(currentDraft) : updater;
+      draftStates.push(currentDraft);
+    },
+    onMode: m => modes.push(m),
+    onSelect: (...args) => selects.push(args),
+    refocus: () => { refocusCount += 1; },
+    history: {
+      addElement: () => addPromise,
+      report: outcome => reports.push(outcome),
+    },
+    getElements: () => [],
+  });
+  assert.deepEqual(modes, ['preview']);
+  assert.deepEqual(selects, [['txt-new', true]]);
+  assert.equal(refocusCount, 1);
+  assert.deepEqual(draftStates, [{ ...draft, text: '你好世界', w: 120, h: 36 }], '落盘前必须乐观更新草稿而非置空');
+
+  resolveAdd({ ok: true });
+  await commitPromise;
+  assert.equal(currentDraft.text, '你好世界', '落盘返回但 scene 尚未同步时继续保留草稿消除闪灭');
+
+  // 失败路径清理草稿并 report
+  let failDraft = draft;
+  const failOutcome = { ok: false, status: 500 };
+  await commitFreeTextDraft({
+    draft,
+    nextText: '失败文本',
+    measureLayout: () => ({ w: 120, h: 36 }),
+    setDraftElement: updater => { failDraft = typeof updater === 'function' ? updater(failDraft) : updater; },
+    history: { addElement: async () => failOutcome, report: o => reports.push(o) },
+    getElements: () => [],
+  });
+  assert.equal(failDraft, null);
+  assert.deepEqual(reports, [failOutcome]);
+
+  // 空白草稿立即清空并取消选中
+  let emptyDraft = draft;
+  const emptySelects = [];
+  await commitFreeTextDraft({
+    draft,
+    nextText: '   ',
+    setDraftElement: updater => { emptyDraft = typeof updater === 'function' ? updater(emptyDraft) : updater; },
+    onSelect: (...args) => emptySelects.push(args),
+    history: { addElement: async () => assert.fail('空白草稿不应写入服务端') },
+  });
+  assert.equal(emptyDraft, null);
+  assert.deepEqual(emptySelects, [[null, true]]);
+
+  // 3. 已有文本二次编辑乐观覆盖与清理判定
+  const patch = { id: 'txt-old', text: '新内容', w: 140, h: 48, settled: false };
+  const oldScene = { boards: [], elements: [{ id: 'txt-old', kind: 'text', text: '旧内容', w: 90, h: 32 }] };
+  const patched = applyPendingTextPatch(oldScene, patch);
+  assert.deepEqual(patched.elements[0], { id: 'txt-old', kind: 'text', text: '新内容', w: 140, h: 48 });
+  assert.equal(shouldClearPendingTextPatch(patch, oldScene.elements), false);
+  assert.equal(shouldClearPendingTextPatch(patch, [{ id: 'txt-old', text: '新内容', h: 48 }]), true);
+  assert.equal(shouldClearPendingTextPatch({ ...patch, settled: true }, oldScene.elements), true);
 });

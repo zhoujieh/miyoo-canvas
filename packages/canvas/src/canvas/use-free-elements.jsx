@@ -3,10 +3,12 @@ import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 import {
+  applyPendingTextPatch,
   buildGroupMoveItems,
   canHandleCanvasPaste,
   clampFontSize,
   clampFreeText,
+  commitFreeTextDraft,
   computeAutoTextHeight,
   computeFreeElementMovePosition,
   computeGroupDragPosition,
@@ -27,6 +29,7 @@ import {
   resizeTextWidth,
   resolveGroupDragMembers,
   resolvePasteWorldPoint,
+  shouldClearPendingTextPatch,
   shouldStopElementGestureOnMove,
   withMeasuredScene,
 } from './free-elements-model.mjs';
@@ -153,12 +156,32 @@ export function useFreeElements({
   const scene = useMeasuredTextScene(rawScene);
   const [editingElementId, setEditingElementId] = useState(null);
   const [draftElement, setDraftElement] = useState(null);
+  const [pendingTextPatch, setPendingTextPatch] = useState(null);
   const [pasteNotice, setPasteNotice] = useState('');
   const gestureRef = useRef(null);
   const frameRef = useRef(0);
 
   const latestRef = useRef({});
   latestRef.current = { active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
+
+  // 已落盘的草稿或已有文本覆盖同步到位后自动清除乐观过渡态，避免提前消失或闪回旧内容。
+  useEffect(() => {
+    if (!draftElement || editingElementId === draftElement.id) return;
+    if ((rawScene?.elements ?? []).some(el => el?.id === draftElement.id)) {
+      setDraftElement(old => (old?.id === draftElement.id ? null : old));
+    }
+  }, [draftElement, editingElementId, rawScene?.elements]);
+
+  useEffect(() => {
+    if (shouldClearPendingTextPatch(pendingTextPatch, rawScene?.elements)) {
+      setPendingTextPatch(old => (old === pendingTextPatch ? null : old));
+    }
+  }, [pendingTextPatch, rawScene?.elements]);
+
+  const displayScene = useMemo(
+    () => applyPendingTextPatch(scene, pendingTextPatch),
+    [pendingTextPatch, scene],
+  );
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
@@ -278,27 +301,18 @@ export function useFreeElements({
     setEditingElementId(null);
     const draft = latestRef.current.draftElement;
     if (draft?.id === id) {
-      setDraftElement(null);
-      latestRef.current.onMode?.('preview');
-      if (!nextText.trim()) {
-        latestRef.current.onSelect?.(null, true);
-        refocusCanvasIfNeeded();
-        return;
-      }
-      const { text, truncated } = clampFreeText(nextText);
-      const { h } = measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, draft.fontSize ?? 16, latestRef.current.area?.current);
-      const outcome = await latestRef.current.history?.addElement({
-        id,
-        kind: 'text',
-        ...(draft.scene ? { scene: draft.scene } : {}),
-        ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
-        text,
-      }, { x: draft.x, y: draft.y, h });
-      if (outcome?.ok) {
-        latestRef.current.onSelect?.(id, true);
-        refocusCanvasIfNeeded();
-        if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-      } else if (outcome) latestRef.current.history?.report(outcome);
+      await commitFreeTextDraft({
+        draft,
+        nextText,
+        measureLayout: (value, fontSize) => measureTextLayout(value, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current),
+        setDraftElement,
+        onMode: latestRef.current.onMode,
+        onSelect: latestRef.current.onSelect,
+        refocus: refocusCanvasIfNeeded,
+        history: latestRef.current.history,
+        getElements: () => latestRef.current.scene?.elements ?? [],
+        onTruncated: () => setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`),
+      });
       return;
     }
 
@@ -316,15 +330,34 @@ export function useFreeElements({
     refocusCanvasIfNeeded();
     const { text, truncated } = clampFreeText(nextText);
     const fontSize = existing.fontSize ?? 16;
-    const nextH = isFixedWidthText(existing)
+    const isFixed = isFixedWidthText(existing);
+    const measured = isFixed ? null : measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current);
+    const nextW = isFixed ? existing.w : measured.w;
+    const nextH = isFixed
       ? measureTextBoxHeight(text, existing.w, fontSize, latestRef.current.area?.current)
-      : measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current).h;
+      : measured.h;
     if (text !== existing.text || nextH !== existing.h) {
       const changes = text !== existing.text ? { text } : {};
       const layoutPatch = nextH !== existing.h ? { h: nextH } : null;
-      const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
-      if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-      else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+      const patch = { id, text, w: nextW, h: nextH, settled: false };
+      setPendingTextPatch(patch);
+      try {
+        const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
+        if (outcome?.ok) {
+          patch.settled = true;
+          if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
+          const latestEl = (latestRef.current.scene?.elements ?? []).find(el => el?.id === id);
+          if (!latestEl || (latestEl.text === text && latestEl.h === nextH)) {
+            setPendingTextPatch(old => (old === patch ? null : old));
+          }
+        } else {
+          setPendingTextPatch(old => (old === patch ? null : old));
+          if (outcome) latestRef.current.history?.report(outcome);
+        }
+      } catch (error) {
+        setPendingTextPatch(old => (old === patch ? null : old));
+        throw error;
+      }
     }
   }, [refocusCanvasIfNeeded]);
 
@@ -683,7 +716,7 @@ export function useFreeElements({
   }
 
   return {
-    geometryScene: scene,
+    geometryScene: displayScene,
     editingElementId,
     draftElement,
     pasteNotice,

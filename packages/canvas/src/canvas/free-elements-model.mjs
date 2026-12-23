@@ -471,7 +471,9 @@ export function extractClipboardPayload(clipboardData) {
  * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象（支持多选自由元素及画板 + 自由元素混选的 positionsById 同步预览）。
  */
 export function mergePaintedScene(scene, preview, draftElement, elementPreview) {
-  const baseElements = draftElement ? [...(scene.elements ?? []), draftElement] : (scene.elements ?? []);
+  const rawElements = scene.elements ?? [];
+  const shouldAppendDraft = Boolean(draftElement && !rawElements.some(el => el?.id === draftElement.id));
+  const baseElements = shouldAppendDraft ? [...rawElements, draftElement] : rawElements;
   const previewPos = preview?.positionsById;
   const elPreviewPos = elementPreview?.positionsById;
   const hasElementUpdate = Boolean(
@@ -511,6 +513,89 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       }),
     }),
   };
+}
+
+/**
+ * 把已有自由文本的乐观编辑覆盖合入渲染场景（消除退出编辑态至落盘同步期间闪回旧文本）。
+ */
+export function applyPendingTextPatch(scene, patch) {
+  if (!patch || !Array.isArray(scene?.elements)) return scene;
+  let changed = false;
+  const elements = scene.elements.map(el => {
+    if (el?.id !== patch.id) return el;
+    changed = true;
+    return {
+      ...el,
+      text: patch.text,
+      ...(Number.isFinite(patch.w) ? { w: patch.w } : {}),
+      h: patch.h,
+    };
+  });
+  return changed ? { ...scene, elements } : scene;
+}
+
+/**
+ * 判断已有文本乐观覆盖是否已可安全清除（目标被移除、请求已结算、或底层场景已同步一致）。
+ */
+export function shouldClearPendingTextPatch(patch, elements = []) {
+  if (!patch) return false;
+  const persisted = (elements ?? []).find(el => el?.id === patch.id);
+  if (!persisted || patch.settled) return true;
+  return persisted.text === patch.text && (persisted.h === patch.h || !Number.isFinite(patch.h));
+}
+
+/**
+ * 执行新建自由文本草稿提交：
+ * - 空白内容立即清除草稿并取消选中；
+ * - 非空内容先同步乐观更新为最终渲染内容与实测尺寸（不提前置空），落盘成功且已同步或失败/异常时再清除。
+ */
+export async function commitFreeTextDraft({
+  draft,
+  nextText,
+  measureLayout,
+  setDraftElement,
+  onMode,
+  onSelect,
+  refocus,
+  history,
+  getElements,
+  onTruncated,
+}) {
+  onMode?.('preview');
+  if (!nextText.trim()) {
+    setDraftElement?.(null);
+    onSelect?.(null, true);
+    refocus?.();
+    return { ok: true, empty: true };
+  }
+  const { text, truncated } = clampFreeText(nextText);
+  const { w: renderW, h } = measureLayout(text, draft.fontSize ?? 16);
+  const id = draft.id;
+  setDraftElement?.(old => (old?.id === id ? { ...old, text, w: renderW, h } : old));
+  onSelect?.(id, true);
+  refocus?.();
+  try {
+    const outcome = await history?.addElement({
+      id,
+      kind: 'text',
+      ...(draft.scene ? { scene: draft.scene } : {}),
+      ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
+      text,
+    }, { x: draft.x, y: draft.y, h });
+    if (outcome?.ok) {
+      if (truncated) onTruncated?.();
+      if ((getElements?.() ?? []).some(el => el?.id === id)) {
+        setDraftElement?.(old => (old?.id === id ? null : old));
+      }
+    } else {
+      setDraftElement?.(old => (old?.id === id ? null : old));
+      if (outcome) history?.report?.(outcome);
+    }
+    return outcome ?? null;
+  } catch (error) {
+    setDraftElement?.(old => (old?.id === id ? null : old));
+    throw error;
+  }
 }
 
 /**
