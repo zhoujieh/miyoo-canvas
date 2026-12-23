@@ -14,6 +14,7 @@ import {
   executeDeleteElements,
   executeDeleteLinks,
   executeDeleteMixed,
+  executeDeleteTopLevel,
   executePropertyCommit,
   executePropertyRestore,
   executeUpdateElement,
@@ -187,6 +188,13 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     );
   }
 
+  function deleteTopLevel(groupIds, sceneIds, elementIds) {
+    return runCommit(
+      () => executeDeleteTopLevel({ data: dataRef.current, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      '选中内容已删除，但清理布局失败。',
+    );
+  }
+
   function updateLink(id, changes) {
     return save({ link: id }, changes);
   }
@@ -326,7 +334,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, deleteTopLevel, updateLink, deleteLinks, addLink, addScene,
     addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory, moveSceneToCategory,
     restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
