@@ -673,3 +673,74 @@ test('[业务] 画板交互开关：未选/多选/分组禁用，单选激活，
   assert.equal(shouldDeselectOnBridgeEscape({ mode: 'edit', inspectedBoardId: null, hasOpenDialog: false, selectedCount: 1 }), false);
   assert.equal(shouldDeselectOnBridgeEscape({ mode: 'preview', inspectedBoardId: null, hasOpenDialog: false, selectedCount: 0 }), false);
 });
+
+test('[业务] 框选收尾：极速拉框、iframe lostpointercapture 回退、按住重捕与短距冒泡 click 抑制（#222）', async () => {
+  const {
+    finishMarqueeGesture,
+    resolveMarqueeEndPoint,
+    resolveMarqueeRelease,
+    shouldRecaptureMarquee,
+  } = await import('../../src/canvas/board-selection.mjs');
+  const rect = { left: 10, top: 20 };
+
+  // 1. 极速框选：无中间 pointermove（previous.moved === false）直接 pointerup 且位移 >= 4px → 提交选中并抑制冒泡 click
+  const suppressFast = { current: false };
+  const committed = [];
+  let cleared = 0;
+  const fastResult = finishMarqueeGesture({
+    previous: { id: 1, kind: 'marquee', additive: false, baseSelection: [], start: { x: 100, y: 100 }, current: { x: 100, y: 100 }, moved: false },
+    event: { pointerId: 1, clientX: 120, clientY: 130 },
+    rect,
+    marqueeHits: (start, end) => ({ hits: start.x === 100 && end.x === 110 && end.y === 110 ? ['b1', 'txt-1'] : [] }),
+    suppressBoardClick: suppressFast,
+    onCommit: sel => committed.push(sel),
+    onClear: () => { cleared += 1; },
+  });
+  assert.equal(fastResult.committed, true);
+  assert.deepEqual(committed, [['b1', 'txt-1']]);
+  assert.equal(cleared, 0);
+  assert.equal(suppressFast.current, true, '有效框选提交后必须抑制松手冒泡 click');
+
+  // 模拟短距框选后紧随的冒泡 click（onClickCapture 语义：消费 suppressBoardClick 不清空选区）
+  const clickConsumed = suppressFast.current;
+  if (clickConsumed) suppressFast.current = false;
+  assert.equal(clickConsumed, true);
+  assert.equal(suppressFast.current, false);
+
+  // 普通空白点击（位移 < 4px）：清空选区且不设 suppressBoardClick
+  const suppressBlank = { current: false };
+  const blankResult = finishMarqueeGesture({
+    previous: { id: 2, kind: 'marquee', additive: false, baseSelection: ['b1'], start: { x: 100, y: 100 }, current: { x: 100, y: 100 }, moved: false },
+    event: { pointerId: 2, clientX: 112, clientY: 121 },
+    rect,
+    marqueeHits: () => ({ hits: ['b1'] }),
+    suppressBoardClick: suppressBlank,
+    onCommit: () => assert.fail('小于 4px 不应提交框选'),
+    onClear: () => { cleared += 1; },
+  });
+  assert.equal(blankResult.committed, false);
+  assert.equal(cleared, 1);
+  assert.equal(suppressBlank.current, false);
+
+  // 2. 松手落在画板 iframe 触发 lostpointercapture（clientX/Y 为 0,0 或 NaN）→ 回退 previous.current 不拉回左上角
+  const prevIframe = { id: 3, kind: 'marquee', additive: false, baseSelection: [], start: { x: 50, y: 60 }, current: { x: 260, y: 220 }, moved: true };
+  assert.deepEqual(resolveMarqueeEndPoint(prevIframe, { clientX: 0, clientY: 0 }, rect, { lostCapture: true }), { x: 260, y: 220 });
+  assert.deepEqual(resolveMarqueeEndPoint(prevIframe, { clientX: Number.NaN, clientY: 10 }, rect, { lostCapture: true }), { x: 260, y: 220 });
+  // 若 lostpointercapture 携带真实非零坐标（且快扫跳过 pointermove），按真实终点提交
+  const fastLost = resolveMarqueeRelease(
+    { id: 4, kind: 'marquee', start: { x: 50, y: 60 }, current: { x: 50, y: 60 }, moved: false },
+    { clientX: 190, clientY: 180 },
+    rect,
+    { lostCapture: true },
+  );
+  assert.deepEqual(fastLost, { current: { x: 180, y: 160 }, moved: true });
+
+  // 正常 pointerup 在 (0, 0) 不回退，尊重真实坐标
+  assert.deepEqual(resolveMarqueeEndPoint(prevIframe, { clientX: 0, clientY: 0 }, rect, { lostCapture: false }), { x: -10, y: -20 });
+
+  // 3. 按住拉框期间触发 lostpointercapture（buttons !== 0）→ 尝试重捕且不丢框选；松手或不匹配指针不重捕
+  assert.equal(shouldRecaptureMarquee(prevIframe, 3, 1), true);
+  assert.equal(shouldRecaptureMarquee(prevIframe, 3, 0), false);
+  assert.equal(shouldRecaptureMarquee(prevIframe, 9, 1), false);
+  assert.equal(shouldRecaptureMarquee({ id: 3, kind: 'pan' }, 3, 1), false);
+});

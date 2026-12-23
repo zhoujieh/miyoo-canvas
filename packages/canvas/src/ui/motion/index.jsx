@@ -196,6 +196,64 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
   </div>;
 }
 
+/**
+ * 使用 motion 原生 animate 平滑过渡输入条（如回复框）单行/多行形变与圆角变化。
+ */
+export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule', enabled = true } = {}) {
+  const prevMultiline = useRef(isMultiline);
+  const prevHeight = useRef(0);
+  const animating = useRef(false);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!enabled || !node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (!animating.current && node.offsetHeight > 0) prevHeight.current = node.offsetHeight;
+    });
+    observer.observe(node, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [ref, enabled]);
+  useLayoutEffect(() => {
+    if (!enabled) return undefined;
+    const node = ref.current;
+    if (!node) return undefined;
+    const nextHeight = node.offsetHeight;
+    const wasMultiline = prevMultiline.current;
+    const lastHeight = prevHeight.current;
+    prevMultiline.current = isMultiline;
+    prevHeight.current = nextHeight;
+    if (!lastHeight || (wasMultiline === isMultiline && lastHeight === nextHeight)) return undefined;
+    const collapsedRadius = token(node, collapsedToken);
+    const fromRadius = wasMultiline ? expandedRadius : collapsedRadius;
+    const targetRadius = isMultiline ? expandedRadius : collapsedRadius;
+    if (reducedMotion()) {
+      node.style.height = '';
+      node.style.borderRadius = targetRadius;
+      return undefined;
+    }
+    let cancelled = false;
+    animating.current = true;
+    const animation = play(node, {
+      height: [`${lastHeight}px`, `${nextHeight}px`],
+      borderRadius: [fromRadius, targetRadius],
+    }, 'base');
+    animation.then(() => {
+      if (!cancelled && ref.current === node) {
+        animating.current = false;
+        prevHeight.current = node.offsetHeight;
+        node.style.height = '';
+        node.style.borderRadius = '';
+      }
+    });
+    return () => {
+      cancelled = true;
+      animating.current = false;
+      animation.stop();
+      node.style.height = '';
+      node.style.borderRadius = '';
+    };
+  }, [ref, isMultiline, expandedRadius, collapsedToken, enabled]);
+}
+
 // 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，
 // 受 max-height 钳制并在任意高度变化时使用项目 Motion 令牌自然减速过渡。
 export function useAnimatedPanelHeight(panelRef, partRefs) {

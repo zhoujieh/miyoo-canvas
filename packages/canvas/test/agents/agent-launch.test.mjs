@@ -217,10 +217,10 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(minimalHtml, /class="effort-elastic-points"[\s\S]*class="effort-elastic-ticks"[\s\S]*data-testid="effort-elastic-thumb"/);
   assert.match(minimalHtml, /role="slider"/);
   assert.match(minimalHtml, /aria-valuetext="高"/);
-  assert.match(minimalHtml, /data-effort-tick="low"/);
+  assert.doesNotMatch(minimalHtml, /data-effort-tick="low"/);
   assert.match(minimalHtml, /data-effort-tick="medium"/);
   assert.match(minimalHtml, /data-effort-tick="high"/);
-  assert.match(minimalHtml, /data-effort-tick="xhigh"/);
+  assert.doesNotMatch(minimalHtml, /data-effort-tick="xhigh"/);
   assert.match(minimalHtml, /data-testid="effort-elastic-value">高</);
   assert.doesNotMatch(minimalHtml, /data-testid="agent-picker-footer-slot"/, '默认不渲染底部扩展槽');
   assert.doesNotMatch(minimalHtml, /复制提示词|agent-connect-guide/, '不保留复制提示词入口');

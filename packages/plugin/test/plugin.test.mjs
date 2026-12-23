@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolvePluginRoot } from '../src/main.mjs';
+import { buildUpdateRunnerLaunch, resolvePluginRoot } from '../src/main.mjs';
 import { categorizeReleaseNotes, loadPluginChangelog, parseChangelogEntries } from '../src/changelog-helper.mjs';
-import { ensureServerForOpen, extractCliError } from '../src/canvas-open-helper.mjs';
+import { ensureServerForOpen, extractCliError, runExec } from '../src/canvas-open-helper.mjs';
+import { runDetachedUpdate } from '../src/update-runner.mjs';
 import { writeClipboardText } from '../src/clipboard-helper.mjs';
-import { isBuiltinExampleProject } from '@miyoo/server/control';
+import { findSystemNode, isBuiltinExampleProject } from '@miyoo/server/control';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -394,4 +395,112 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     quickEntryIdx < connectAiIdx && connectAiIdx < changelogIdx,
     '「连接 AI 到画板」卡片应位于「画布快捷入口」与「版本更新日志」之间',
   );
+
+  const installHeadingIdx = panelSource.indexOf('>安装插件</Text>', connectAiIdx);
+  const connectHeadingIdx = panelSource.indexOf('>连接画布</Text>', connectAiIdx);
+  assert.ok(installHeadingIdx !== -1 && connectHeadingIdx !== -1);
+  assert.ok(
+    installHeadingIdx < connectHeadingIdx,
+    '「安装插件」引导应位于「连接画布」上方',
+  );
+});
+
+test('canvas-open-helper 与 update-runner：execFile 默认传入有效 cwd 并在失效时回退家目录（#213）', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-plugin-cwd-'));
+  try {
+    const validDir = path.join(tmp, 'valid');
+    const missingDir = path.join(tmp, 'missing-shipit-dir');
+    await mkdir(validDir, { recursive: true });
+
+    const execCalls = [];
+    const mockExecFile = (_cmd, _args, opts, cb) => {
+      execCalls.push(opts);
+      cb(null, JSON.stringify({ ok: true, result: { updated: false } }), '');
+    };
+
+    await runExec('echo', ['ok'], { execFileImpl: mockExecFile });
+    assert.equal(execCalls.at(-1)?.cwd, homedir());
+
+    await runExec('echo', ['ok'], { cwd: missingDir, execFileImpl: mockExecFile });
+    assert.equal(execCalls.at(-1)?.cwd, homedir());
+
+    await runExec('echo', ['ok'], { cwd: validDir, execFileImpl: mockExecFile });
+    assert.equal(execCalls.at(-1)?.cwd, validDir);
+
+    await runDetachedUpdate({
+      pluginKey: 'miyoo-ux-canvas',
+      execFileImpl: mockExecFile,
+    });
+    assert.equal(execCalls.at(-1)?.cwd, homedir());
+
+    await runDetachedUpdate({
+      pluginKey: 'miyoo-ux-canvas',
+      cwd: missingDir,
+      execFileImpl: mockExecFile,
+    });
+    assert.equal(execCalls.at(-1)?.cwd, homedir());
+
+    await runDetachedUpdate({
+      pluginKey: 'miyoo-ux-canvas',
+      cwd: validDir,
+      execFileImpl: mockExecFile,
+    });
+    assert.equal(execCalls.at(-1)?.cwd, validDir);
+
+    const origHome = process.env.HOME;
+    const origUserProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = missingDir;
+      process.env.USERPROFILE = missingDir;
+      await runExec('echo', ['ok'], { cwd: missingDir, execFileImpl: mockExecFile });
+      assert.equal('cwd' in (execCalls.at(-1) ?? {}), false);
+    } finally {
+      if (origHome === undefined) delete process.env.HOME;
+      else process.env.HOME = origHome;
+      if (origUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = origUserProfile;
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('miyoo.runUpdate：Bun AOT 宿主（orca-runtime）走系统 node 启动 update-runner 且清理 ELECTRON_RUN_AS_NODE（#217）', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-plugin-bun-host-'));
+  try {
+    const fakeBinDir = path.join(tmp, 'bin');
+    await mkdir(fakeBinDir, { recursive: true });
+    const fakeNode = path.join(fakeBinDir, 'node');
+    await writeFile(fakeNode, '#!/bin/sh\n', 'utf8');
+    execFileSync('chmod', ['+x', fakeNode]);
+
+    const orcaRuntime = '/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime';
+    const launch = buildUpdateRunnerLaunch({
+      findNode: () => findSystemNode({
+        execPath: orcaRuntime,
+        versions: { bun: '1.2.0' },
+        env: { PATH: fakeBinDir },
+      }),
+      baseEnv: { PATH: fakeBinDir, ELECTRON_RUN_AS_NODE: '1' },
+      runnerScript: path.join(tmp, 'update-runner.mjs'),
+      pluginKey: 'miyoo-ux-canvas',
+      receiptPath: path.join(tmp, 'receipt.json'),
+      fromVersion: '0.12.7',
+      targetVersion: '0.12.8',
+    });
+
+    assert.equal(launch.cmd, fakeNode);
+    assert.notEqual(launch.cmd, orcaRuntime);
+    assert.equal(launch.spawnOpts.env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(launch.spawnOpts.cwd, homedir());
+    assert.deepEqual(launch.args, [
+      path.join(tmp, 'update-runner.mjs'),
+      '--plugin-key', 'miyoo-ux-canvas',
+      '--receipt', path.join(tmp, 'receipt.json'),
+      '--from', '0.12.7',
+      '--target', '0.12.8',
+    ]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

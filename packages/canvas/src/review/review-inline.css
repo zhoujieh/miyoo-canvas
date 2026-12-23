@@ -110,7 +110,8 @@
   flex-shrink: 0;
 }
 :is(.canvas-inline-stage, .change-sheet-popover) .canvas-comment-input textarea {
-  padding: var(--spacing-xs);
+  padding-block: var(--spacing-xs);
+  padding-inline: var(--spacing-sm) var(--spacing-xs);
   font-size: calc(14px * var(--ui-font-scale, 1));
   line-height: 20px;
   min-height: 28px;
@@ -173,8 +174,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
-  padding: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-lg);
   overflow: auto;
+}
+.canvas-inline-card:has(.canvas-inline-reply-bar) {
+  padding-block-end: var(--spacing-md);
 }
 
 .canvas-inline-card-header {
@@ -290,11 +294,9 @@
 .canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-multiline="true"] :is(.review-avatar, .review-author-trigger) {
   align-self: flex-start;
 }
+html[data-input-modality="keyboard"] :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-comment-input, .canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) :is(input, textarea):is(:focus, :focus-visible),
+html[data-input-modality="keyboard"] .canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible),
 .canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible) { outline: none; }
-:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar):focus-within {
-  outline: 1px solid var(--edge-weak);
-  outline-offset: -1px;
-}
 .canvas-screen-pin[data-draft-pin] { cursor: none; }
 
 /* 共享评论 / 修改单条目卡片 */

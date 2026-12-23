@@ -119,3 +119,216 @@ test('[代理] bridge-messaging：隐藏沙盒帧 rAF 挂起 → 定时器兜底
     globalThis.requestAnimationFrame = savedRaf;
   }
 });
+
+test('[代理] bridge-messaging：html 与 body 均透明时上报 transparentBackground，有背景色或背景图时不上报（#215）', async () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedGetComputedStyle = globalThis.getComputedStyle;
+
+  const posted = [];
+  const listeners = new Map();
+  const timers = new Map();
+  let nextTimerId = 0;
+  let rootStyle = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none' };
+  let bodyStyle = { backgroundColor: 'transparent', backgroundImage: 'none' };
+  let route = '/t1';
+
+  const parentWin = { postMessage: msg => posted.push(msg) };
+  const rootEl = { scrollWidth: 390, scrollHeight: 844 };
+  const bodyEl = {};
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    origin: 'http://app.local',
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  globalThis.document = {
+    title: 'Transparent Bg Check',
+    readyState: 'complete',
+    documentElement: rootEl,
+    body: bodyEl,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  globalThis.location = {
+    get href() { return 'http://app.local' + route; },
+    get pathname() { return route; },
+    search: '',
+    hash: '',
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.getComputedStyle = el => (el === bodyEl ? bodyStyle : rootStyle);
+
+  try {
+    const ctx = {
+      canvasOrigin: 'http://canvas.local',
+      sandboxed: false,
+      later: (fn, ms) => { const id = ++nextTimerId; timers.set(id, { fn, ms }); return id; },
+      unlater: id => { timers.delete(id); },
+      cleanURL: () => route,
+      mountSurface: () => {},
+      publishNavigationState: () => {},
+      flushNativeCalls: () => {},
+      scheduleStatusSample: () => {},
+      refreshLinkAnchors: () => {},
+      renderOverlay: () => {},
+      repositionSharedOutlines: () => {},
+      hasStyleEntries: () => false,
+      nestedFrames: new Map(),
+      binding: { frameId: 'f-bg', token: 'tok-bg' },
+    };
+    installMessagingModule(ctx);
+
+    const flush = () => {
+      const entry = [...timers.values()].find(t => t.ms === RAF_SETTLE_FALLBACK_MS);
+      entry?.fn();
+    };
+
+    ctx.updatePage();
+    flush();
+    assert.equal(posted.at(-1).state.transparentBackground, true);
+
+    route = '/t2';
+    bodyStyle = { backgroundColor: 'rgb(18, 18, 20)', backgroundImage: 'none' };
+    ctx.updatePage();
+    flush();
+    assert.equal(posted.at(-1).state.transparentBackground, undefined);
+
+    route = '/t3';
+    bodyStyle = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'linear-gradient(#000, #111)' };
+    ctx.updatePage();
+    flush();
+    assert.equal(posted.at(-1).state.transparentBackground, undefined);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.requestAnimationFrame = savedRaf;
+    globalThis.getComputedStyle = savedGetComputedStyle;
+  }
+});
+
+test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 toggle-panels，输入态/Shift+Tab/模态框放行（#216）', async () => {
+  const { installSelectionModule } = await import('../src/bridge/selection.js');
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedCancelRaf = globalThis.cancelAnimationFrame;
+  const keyListeners = [];
+  const signals = [];
+  const blocked = [];
+  let hasDialog = false;
+
+  globalThis.cancelAnimationFrame = () => {};
+
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener: (type, fn) => { if (type === 'keydown') keyListeners.push(fn); },
+  };
+  globalThis.document = {
+    documentElement: { dataset: {}, matches: () => true, removeAttribute: () => {}, setAttribute: () => {} },
+    body: {},
+    querySelector: sel => (sel === 'dialog[open]' && hasDialog ? {} : null),
+    addEventListener: () => {},
+    elementsFromPoint: () => [],
+  };
+
+  try {
+    const ctx = {
+      miyooOverlaySelector: '[data-miyoo-overlay]',
+      canvas: true,
+      channel: 'miyoo-bridge/1',
+      canvasInteractive: true,
+      canvasTool: 'preview',
+      space: false,
+      hostSpace: false,
+      host: {},
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 },
+      nestedFrames: new Map(),
+      block: ev => { blocked.push(ev); ev.preventDefault(); },
+      signal: (type, payload) => signals.push({ type, payload }),
+      renderOverlay: () => {},
+      clearSharedOutlines: () => {},
+      setSpaceOverlay: () => {},
+    };
+    installSelectionModule(ctx);
+
+    const makeEv = (key, { tag = 'DIV', type = '', role = '', expanded = '', shiftKey = false, isComposing = false } = {}) => {
+      let prevented = false;
+      const target = {
+        tagName: tag,
+        localName: tag.toLowerCase(),
+        type,
+        isContentEditable: false,
+        getAttribute: name => (name === 'type' ? type : name === 'role' ? role : name === 'aria-expanded' ? expanded : null),
+        matches: sel => sel.split(',').some(p => {
+          const c = p.trim();
+          return c === tag.toLowerCase() || (role && c === `[role="${role}"]`);
+        }),
+        closest: sel => (target.matches(sel) ? target : null),
+      };
+      return {
+        key,
+        isTrusted: true,
+        repeat: false,
+        isComposing,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey,
+        target,
+        composedPath: () => [target],
+        get defaultPrevented() { return prevented; },
+        preventDefault() { prevented = true; },
+      };
+    };
+
+    for (const opts of [
+      { tag: 'DIV' },
+      { tag: 'INPUT', type: 'checkbox' },
+      { tag: 'INPUT', type: 'radio' },
+      { tag: 'SELECT' },
+      { tag: 'BUTTON', role: 'combobox', expanded: 'false' },
+    ]) {
+      const ev = makeEv('Tab', opts);
+      for (const fn of keyListeners) fn(ev);
+      assert.equal(ev.defaultPrevented, true, JSON.stringify(opts));
+    }
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 5);
+
+    for (const opts of [
+      { tag: 'INPUT', type: 'text' },
+      { tag: 'TEXTAREA' },
+      { tag: 'BUTTON', role: 'combobox', expanded: 'true' },
+    ]) {
+      const ev = makeEv('Tab', opts);
+      for (const fn of keyListeners) fn(ev);
+      assert.equal(ev.defaultPrevented, false, JSON.stringify(opts));
+    }
+
+    const shiftTab = makeEv('Tab', { shiftKey: true });
+    for (const fn of keyListeners) fn(shiftTab);
+    assert.equal(shiftTab.defaultPrevented, false);
+
+    const composingTab = makeEv('Tab', { isComposing: true });
+    for (const fn of keyListeners) fn(composingTab);
+    assert.equal(composingTab.defaultPrevented, false);
+
+    hasDialog = true;
+    const dialogTab = makeEv('Tab');
+    for (const fn of keyListeners) fn(dialogTab);
+    assert.equal(dialogTab.defaultPrevented, false);
+
+    assert.equal(signals.length, 5);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.cancelAnimationFrame = savedCancelRaf;
+  }
+});

@@ -640,7 +640,7 @@ export function useSections({
 
   // 拖动过程中实时计算画板悬停的同场景目标 Section 高亮。
   const dropTargetId = useMemo(() => {
-    if (!boardPreview?.moving || !model?.sections?.size) return null;
+    if (!boardPreview?.moving || boardPreview?.hasElements || !model?.sections?.size) return null;
     if (scene.id !== overviewId && !isSceneContainer(model, scene.id)) return null;
     const leadId = boardPreview.id ?? (boardPreview.ids ? [...boardPreview.ids][0] : null);
     if (!leadId) return null;

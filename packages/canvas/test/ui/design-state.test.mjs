@@ -24,7 +24,7 @@ test('画板标题与连接线在缩放低于 25% 时隐藏，Section 标题不�
   const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
   assert.match(
     workspaceCss,
-    /\.canvas-plane\[data-board-titles-hidden\]\s+\.board-heading,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.react-flow__edges,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.flow-link-leads\s*\{\s*display:\s*none;\s*\}/,
+    /\.canvas-plane\[data-board-titles-hidden\]\s+\.board-heading,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.board-title-actions,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.react-flow__edges,\s*\.canvas-plane\[data-board-titles-hidden\]\s+\.flow-link-leads\s*\{\s*display:\s*none;\s*\}/,
   );
   assert.doesNotMatch(workspaceCss, /\[data-board-titles-hidden\][^{]*\.section-heading/);
 });

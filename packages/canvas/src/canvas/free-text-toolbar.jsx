@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { DropdownMenu, IconButton, NumberInput } from '../ui/controls';
 import {
@@ -20,7 +20,7 @@ export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onC
   const [box, setBox] = useState(null);
   const size = clampFontSize(fontSize);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0;
     const tick = () => {
       const host = area.current?.querySelector(`[data-element="${CSS.escape(id)}"]`);

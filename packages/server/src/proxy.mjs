@@ -5,8 +5,7 @@ import { lookup } from 'node:dns';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
-import { isStackActive } from '../../canvas/src/board/app-stack.mjs';
-import { deviceGeometry } from '@miyoo/schema/layout';
+import { resolveProxyBoardContext } from './proxy-board-context.mjs';
 import { decompressResponseBody, lookupLoopback } from './loopback-http.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
@@ -36,7 +35,7 @@ import {
 } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
-export { createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, rewriteSafeAreaCss, rewriteSafeAreaHtml };
+export { createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 
@@ -508,73 +507,6 @@ function targetFor(service) {
 
 function requestPath(url) {
   return url?.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url) ? url.split('?')[0] : null;
-}
-
-export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId) {
-  if (!service) return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
-  const scenes = (data?.view ?? data?.canvas)?.scenes ?? [];
-  const defaults = (data?.view ?? data?.canvas)?.defaults;
-  const candidates = scenes.filter(scene => {
-    if (scene.source?.kind !== 'url' || scene.source.service !== service.id) return false;
-    const previewId = typeof scene['x-preview'] === 'string' && scene['x-preview'] ? scene['x-preview'] : null;
-    return preview ? previewId === preview.previewId : !previewId;
-  });
-  if (!candidates.length) {
-    return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
-  }
-  const normalizedUrl = value => {
-    const parsed = URL.parse(value, 'http://localhost');
-    if (!parsed) return null;
-    parsed.searchParams.delete('__miyoo_board');
-    if (service.themeVia === 'query' && service.themeParam) parsed.searchParams.delete(service.themeParam);
-    return parsed.pathname + parsed.search;
-  };
-  const refUrl = refererHeader ? URL.parse(refererHeader) : null;
-  const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
-  // 仅宿主确认的 ID 能选容器，且必须同时属于该服务、该预览并启用桥。路径只供资源样式改写。
-  const enabled = candidates.filter(scene => scene.embed?.bridge !== false);
-  const canBind = enabled.length > 0;
-  const exactBoard = boardId ? enabled.filter(scene => scene.id === boardId) : [];
-  const reqTarget = normalizedUrl(requestUrl);
-  const refTarget = refPath ? normalizedUrl(refPath) : null;
-  const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
-  const reqMatches = pathMatch(reqTarget);
-  const refMatches = pathMatch(refTarget);
-  let matchedList = null;
-  if (exactBoard.length) matchedList = exactBoard;
-  else if (reqMatches.length === 1) matchedList = reqMatches;
-  else if (refMatches.length === 1) matchedList = refMatches;
-  else if (candidates.length === 1) matchedList = candidates;
-  if (!matchedList) {
-    return {
-      boardId: '', canBind,
-      ambiguous: true,
-      isPc: false,
-      stack: false,
-      context: null,
-      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
-    };
-  }
-  const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
-  const chosen = nonPc ?? matchedList[0];
-  const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
-  const context = exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null;
-  return {
-    boardId: exactBoard.length ? chosen.id : '', canBind,
-    isPc: geom.isPc,
-    context,
-    // 与画布 isStackActive 同源：页面桥据此在首帧决定是否接管历史状态，不必等宿主异步消息。
-    stack: exactBoard.length > 0 && isStackActive(
-      { context: context ?? {}, device: { isPc: geom.isPc, kind: geom.kind } },
-      { url: true, offline: false, container: service.container },
-    ),
-    safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
-      top: Math.round(geom.top * 100) / 100,
-      right: Math.round(geom.right * 100) / 100,
-      bottom: Math.round(geom.bottom * 100) / 100,
-      left: Math.round(geom.left * 100) / 100,
-    },
-  };
 }
 
 function decompressBody(buffer, encoding) {

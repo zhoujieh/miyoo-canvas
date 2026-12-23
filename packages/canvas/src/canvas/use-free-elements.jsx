@@ -3,31 +3,39 @@ import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 import {
+  applyPendingTextPatch,
+  buildGroupMoveItems,
   canHandleCanvasPaste,
   clampFontSize,
   clampFreeText,
+  commitFreeTextDraft,
   computeAutoTextHeight,
   computeFreeElementMovePosition,
+  computeGroupDragPosition,
   createFreeElementId,
   DEFAULT_FREE_TEXT_WIDTH,
   extractClipboardPayload,
   hasLaidOutWorkspace,
   initialImageSize,
   initialTextSize,
+  isDraftPersisted,
   isFixedWidthText,
   isUntouchedAutoWidth,
   MAX_FREE_TEXT_LENGTH,
-  MIN_FREE_TEXT_HEIGHT,
   measureFreeTextNatural,
   MIN_FREE_TEXT_WIDTH,
   oneLineTextHeight,
   renderedTextWidth,
   resizeFreeElement,
   resizeTextWidth,
+  resolveGroupDragMembers,
   resolvePasteWorldPoint,
+  shouldBlurEditorOnCanvasPointerDown,
+  shouldClearPendingTextPatch,
   shouldStopElementGestureOnMove,
   withMeasuredScene,
 } from './free-elements-model.mjs';
+import { populateEditorDom } from './free-text-markdown.mjs';
 
 function openLayerPresent() {
   if (typeof document === 'undefined') return false;
@@ -83,7 +91,11 @@ function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
     minHeight: '0',
     fontSize: `${fontSize}px`,
   });
-  mirror.textContent = text ? String(text) : ' ';
+  if (text) {
+    populateEditorDom(mirror, String(text), document);
+  } else {
+    mirror.textContent = ' ';
+  }
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().height || mirror.scrollHeight;
   mirror.remove();
@@ -128,6 +140,7 @@ function useMeasuredTextScene(scene) {
 export function useFreeElements({
   active,
   scene: rawScene,
+  model,
   mode,
   onMode,
   area,
@@ -135,6 +148,9 @@ export function useFreeElements({
   lastPointer,
   history,
   boardMoves,
+  selectedList = [],
+  selectedSet = null,
+  suppressBoardClick = null,
   onSelect,
   onElementPreview,
   canEditCanvas = true,
@@ -142,12 +158,36 @@ export function useFreeElements({
   const scene = useMeasuredTextScene(rawScene);
   const [editingElementId, setEditingElementId] = useState(null);
   const [draftElement, setDraftElement] = useState(null);
+  const [draftSelected, setDraftSelected] = useState(false);
+  const [pendingTextPatch, setPendingTextPatch] = useState(null);
   const [pasteNotice, setPasteNotice] = useState('');
   const gestureRef = useRef(null);
   const frameRef = useRef(0);
 
   const latestRef = useRef({});
-  latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement, canEditCanvas };
+  latestRef.current = { active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
+
+  const clearDraftSelection = useCallback(() => setDraftSelected(false), []);
+
+  // 已落盘且已落位的草稿或已有文本覆盖同步到位后自动清除乐观过渡态，避免提前消失、跳回 (0,0) 或闪回旧内容。
+  useEffect(() => {
+    if (!draftElement || editingElementId === draftElement.id) return;
+    if (isDraftPersisted(rawScene?.elements, draftElement.id)) {
+      setDraftElement(old => (old?.id === draftElement.id ? null : old));
+      setDraftSelected(false);
+    }
+  }, [draftElement, editingElementId, rawScene?.elements]);
+
+  useEffect(() => {
+    if (shouldClearPendingTextPatch(pendingTextPatch, rawScene?.elements)) {
+      setPendingTextPatch(old => (old === pendingTextPatch ? null : old));
+    }
+  }, [pendingTextPatch, rawScene?.elements]);
+
+  const displayScene = useMemo(
+    () => applyPendingTextPatch(scene, pendingTextPatch),
+    [pendingTextPatch, scene],
+  );
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
@@ -251,33 +291,36 @@ export function useFreeElements({
       h: oneLineTextHeight(),
     };
     setDraftElement(draft);
+    setDraftSelected(true);
     setEditingElementId(id);
     onSelect?.(id, true);
   }, [adapter, area, onSelect, scene.id]);
+
+  const refocusCanvasIfNeeded = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const activeEl = document.activeElement;
+    if (!activeEl || activeEl === document.body || activeEl.matches?.('[data-testid="free-text-editor"]') || activeEl.closest?.('[data-testid="free-text-editor"]')) {
+      latestRef.current.area?.current?.focus?.({ preventScroll: true });
+    }
+  }, []);
 
   const onCommitElementText = useCallback(async (id, nextText) => {
     setEditingElementId(null);
     const draft = latestRef.current.draftElement;
     if (draft?.id === id) {
-      setDraftElement(null);
-      latestRef.current.onMode?.('preview');
-      if (!nextText.trim()) {
-        latestRef.current.onSelect?.(null, true);
-        return;
-      }
-      const { text, truncated } = clampFreeText(nextText);
-      const { h } = measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, draft.fontSize ?? 16, latestRef.current.area?.current);
-      const outcome = await latestRef.current.history?.addElement({
-        id,
-        kind: 'text',
-        ...(draft.scene ? { scene: draft.scene } : {}),
-        ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
-        text,
-      }, { x: draft.x, y: draft.y, h });
-      if (outcome?.ok) {
-        latestRef.current.onSelect?.(id, true);
-        if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-      } else if (outcome) latestRef.current.history?.report(outcome);
+      await commitFreeTextDraft({
+        draft,
+        nextText,
+        measureLayout: (value, fontSize) => measureTextLayout(value, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current),
+        setDraftElement,
+        setDraftSelected,
+        onMode: latestRef.current.onMode,
+        onSelect: latestRef.current.onSelect,
+        refocus: refocusCanvasIfNeeded,
+        history: latestRef.current.history,
+        getElements: () => latestRef.current.scene?.elements ?? [],
+        onTruncated: () => setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`),
+      });
       return;
     }
 
@@ -285,23 +328,46 @@ export function useFreeElements({
     if (!existing) return;
     if (!nextText.trim()) {
       const outcome = await latestRef.current.history?.deleteElements([id]);
-      if (outcome?.ok) latestRef.current.onSelect?.(null, true);
-      else if (outcome) latestRef.current.history?.report(outcome);
+      if (outcome?.ok) {
+        latestRef.current.onSelect?.(null, true);
+        refocusCanvasIfNeeded();
+      } else if (outcome) latestRef.current.history?.report(outcome);
       return;
     }
+    latestRef.current.onSelect?.(id, true);
+    refocusCanvasIfNeeded();
     const { text, truncated } = clampFreeText(nextText);
     const fontSize = existing.fontSize ?? 16;
-    const nextH = isFixedWidthText(existing)
+    const isFixed = isFixedWidthText(existing);
+    const measured = isFixed ? null : measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current);
+    const nextW = isFixed ? existing.w : measured.w;
+    const nextH = isFixed
       ? measureTextBoxHeight(text, existing.w, fontSize, latestRef.current.area?.current)
-      : measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current).h;
+      : measured.h;
     if (text !== existing.text || nextH !== existing.h) {
       const changes = text !== existing.text ? { text } : {};
       const layoutPatch = nextH !== existing.h ? { h: nextH } : null;
-      const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
-      if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-      else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+      const patch = { id, text, w: nextW, h: nextH, settled: false };
+      setPendingTextPatch(patch);
+      try {
+        const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
+        if (outcome?.ok) {
+          patch.settled = true;
+          if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
+          const latestEl = (latestRef.current.scene?.elements ?? []).find(el => el?.id === id);
+          if (!latestEl || (latestEl.text === text && latestEl.h === nextH)) {
+            setPendingTextPatch(old => (old === patch ? null : old));
+          }
+        } else {
+          setPendingTextPatch(old => (old === patch ? null : old));
+          if (outcome) latestRef.current.history?.report(outcome);
+        }
+      } catch (error) {
+        setPendingTextPatch(old => (old === patch ? null : old));
+        throw error;
+      }
     }
-  }, []);
+  }, [refocusCanvasIfNeeded]);
 
   // 字号调整：新建草稿直接改草稿；已落盘文本走属性历史 updateElement（高度按新字号重算，撤销重做一致）。
   // 连续点击合并为「最后一次目标值」串行应用，避免被「正在保存另一项修改」吞掉。
@@ -366,21 +432,39 @@ export function useFreeElements({
     setEditingElementId(null);
     if (latestRef.current.draftElement?.id === id) {
       setDraftElement(null);
+      setDraftSelected(false);
       latestRef.current.onMode?.('preview');
       latestRef.current.onSelect?.(null, true);
+      refocusCanvasIfNeeded();
+      return;
     }
-  }, []);
+    const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+    if (existing) latestRef.current.onSelect?.(id, true);
+    refocusCanvasIfNeeded();
+  }, [refocusCanvasIfNeeded]);
 
   function startElementDrag(event, element) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;
-    const peers = [
-      ...(scene.boards ?? []),
-      ...(scene.elements ?? []).filter(item => item.id !== element.id),
-    ];
+    const allElements = scene.elements ?? [];
+    const group = resolveGroupDragMembers({
+      selectedList,
+      selectedSet,
+      triggerId: element.id,
+      boards: scene.boards ?? [],
+      elements: allElements,
+    });
+    const peers = group
+      ? [...(scene.boards ?? []), ...allElements].filter(item => !group.movingIds.has(item.id))
+      : [...(scene.boards ?? []), ...allElements.filter(item => item.id !== element.id)];
+    const beforeById = group
+      ? Object.fromEntries(group.items.map(item => [item.id, boardMoves?.rect?.(item.id) ?? null]))
+      : null;
     gestureRef.current = {
       kind: 'move',
       pointerId: event.pointerId,
       element,
+      group,
+      beforeById,
       peers,
       origin: { x: event.clientX, y: event.clientY },
       point: { x: event.clientX, y: event.clientY },
@@ -438,6 +522,26 @@ export function useFreeElements({
       if (g.kind === 'resize') {
         const next = resizeGeometry(g, delta);
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
+      } else if (g.group) {
+        const { positionsById, alignment, spacing } = computeGroupDragPosition({
+          items: g.group.items,
+          primary: g.element,
+          origin: g.origin,
+          point: g.point,
+          peers: g.peers,
+          zoom: g.zoom,
+          snap: g.snap,
+          shift: g.shift,
+        });
+        onElementPreview?.({
+          ids: g.group.movingIds,
+          positionsById,
+          moving: true,
+          hasBoards: g.group.hasBoards,
+          hasElements: true,
+          alignment,
+          spacing,
+        });
       } else {
         const { position, alignment, spacing } = computeFreeElementMovePosition(
           g.element, g.origin, g.point, g.peers, g.zoom, { snap: g.snap, shift: g.shift },
@@ -496,7 +600,11 @@ export function useFreeElements({
       if (Math.hypot(g.point.x - g.origin.x, g.point.y - g.origin.y) < 4) return true;
       g.dragging = true;
       area.current?.setPointerCapture?.(event.pointerId);
-      onSelect?.(g.element.id, true);
+      if (g.group) {
+        if (suppressBoardClick) suppressBoardClick.current = true;
+      } else {
+        onSelect?.(g.element.id, true);
+      }
     }
     scheduleElementPreview(g);
     return true;
@@ -524,7 +632,40 @@ export function useFreeElements({
       Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) >= 4;
     stopElementGesture({ keepPreview: g.dragging || lateMove });
     if (!g.dragging && !lateMove) return true;
-    if (lateMove) onSelect?.(g.element.id, true);
+    if (lateMove) {
+      if (g.group) {
+        if (suppressBoardClick) suppressBoardClick.current = true;
+      } else {
+        onSelect?.(g.element.id, true);
+      }
+    }
+    if (g.group) {
+      const { delta: moveDelta } = computeGroupDragPosition({
+        items: g.group.items,
+        primary: g.element,
+        origin: g.origin,
+        point: { x: event.clientX, y: event.clientY },
+        peers: g.peers,
+        zoom: g.zoom,
+        snap: !event.altKey,
+        shift: Boolean(event.shiftKey),
+      });
+      if (moveDelta.x === 0 && moveDelta.y === 0) {
+        onElementPreview?.(null);
+        return true;
+      }
+      const items = buildGroupMoveItems({
+        boards: g.group.boards,
+        elements: g.group.elements,
+        delta: moveDelta,
+        beforeById: g.beforeById,
+        model: latestRef.current.model,
+      });
+      const saving = boardMoves?.moveNodes(items, g.etag);
+      onElementPreview?.(null);
+      await saving;
+      return true;
+    }
     const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
     const isAutoText = g.element.kind === 'text' && !isFixedWidthText(g.element);
     const beforeRect = isAutoText
@@ -563,15 +704,24 @@ export function useFreeElements({
 
   function handlePointerDown(event, space) {
     if (!canEditCanvas) return false;
+    // 正在编辑文本时点画布空白区域直接失焦提交并保持选中，不启动画布框选/清选，避免按下闪选框、松手又清选。
+    if (shouldBlurEditorOnCanvasPointerDown({
+      canEditCanvas,
+      space,
+      isPrimary: event.isPrimary,
+      button: event.button,
+      editingElementId,
+      mode,
+      target: event.target,
+    })) {
+      event.preventDefault();
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (activeEl?.closest?.('[data-testid="free-text-editor"]')) activeEl.blur();
+      return true;
+    }
     if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
         !event.target.closest('[data-canvas-controls], [data-element], textarea')) {
       event.preventDefault();
-      // 正在编辑时点空白只负责提交当前文本（失焦触发），不另起新草稿，避免丢字。
-      if (editingElementId) {
-        const active = typeof document !== 'undefined' ? document.activeElement : null;
-        if (active?.matches?.('[data-testid="free-text-editor"]')) active.blur();
-        return true;
-      }
       startTextAtClientPoint(event.clientX, event.clientY);
       return true;
     }
@@ -584,9 +734,11 @@ export function useFreeElements({
   }
 
   return {
-    geometryScene: scene,
+    geometryScene: displayScene,
     editingElementId,
     draftElement,
+    draftSelected,
+    clearDraftSelection,
     pasteNotice,
     setFontSize,
     resetTextAutoWidth,

@@ -34,13 +34,52 @@ export const SHORTCUT_GROUPS = [
     { keys: ['⏎'], label: '交给 Agent', hint: '提交标注给 Agent，或确认属性修改与回复' },
     { keys: [['⌘', '⏎'], ['⌃', '⏎']], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 Agent' },
     { keys: ['⇧', '⏎'], label: '评论换行' },
-    { keys: [['⌘', '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；使用 Tab 时焦点须在画布空白处' },
+    { keys: [['⌘', '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；非输入态按 Tab 直接切换' },
     { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
     { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
   ]],
 ];
 
 const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
+const nonTextInputTypes = new Set(['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image', 'color', 'hidden']);
+
+function isTextInputNode(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.isContentEditable === true) return true;
+  if (typeof node.isContentEditable !== 'boolean' && node.matches?.('[contenteditable]:not([contenteditable="false"])')) return true;
+  const tag = String(node.tagName ?? node.localName ?? '').toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = String(node.type ?? node.getAttribute?.('type') ?? 'text').toLowerCase();
+    return !nonTextInputTypes.has(type);
+  }
+  const role = String(node.getAttribute?.('role') ?? node.role ?? '').toLowerCase();
+  if (role === 'textbox' || role === 'searchbox' || role === 'spinbutton') return true;
+  if (role === 'combobox') {
+    return String(node.getAttribute?.('aria-expanded') ?? node['aria-expanded'] ?? '') === 'true';
+  }
+  return false;
+}
+
+export function isTextInputEvent(event) {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+  if (path?.length) {
+    const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+    if (primary) {
+      if (isTextInputNode(primary)) return true;
+      if (primary.isContentEditable === false) return path.some(node => node !== primary && isTextInputNode(node));
+      return path.some(isTextInputNode);
+    }
+  }
+  const target = (typeof window !== 'undefined' && event.target === window) || (typeof document !== 'undefined' && event.target === document)
+    ? document.activeElement
+    : event.target;
+  for (let cur = target; cur; cur = cur.parentElement) {
+    if (isTextInputNode(cur)) return true;
+    if (cur.isContentEditable === false && cur !== target) break;
+  }
+  return false;
+}
 
 export function editingEvent(event) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
@@ -74,14 +113,24 @@ function openLayer() {
   return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }
 
-export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer())) {
-  if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || hasOpenLayer()) return false;
+function hasOpenModalDialog() {
+  return typeof document !== 'undefined' && Boolean(document.querySelector('dialog[open]'));
+}
+
+export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer()), hasModalDialog = () => hasOpenModalDialog()) {
+  if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey) return false;
   const {
     active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore,
     canEditCanvas = true, canWriteAnnotation = true,
   } = actions;
   const key = event.key.toLowerCase();
+  if (key === 'tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !isTextInputEvent(event) && !hasModalDialog()) {
+    togglePanels();
+    event.preventDefault();
+    return true;
+  }
   const editable = editingEvent(event);
+  if (hasOpenLayer()) return false;
   let handled = true;
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
     if (!canEditCanvas) return false;
@@ -89,9 +138,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
     togglePanels();
   } else if (event.metaKey || event.ctrlKey) return false;
-  else if (key === 'tab' && !event.shiftKey && !editable && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) {
-    togglePanels();
-  } else if (!active) return false;
+  else if (!active) return false;
   else if (key === 'escape' && !event.shiftKey) {
     if (!dismissExpanded() && !dismissInspector()) {
       if (mode === 'preview') return false;

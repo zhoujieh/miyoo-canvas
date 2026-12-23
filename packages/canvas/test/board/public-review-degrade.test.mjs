@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -126,4 +127,42 @@ test('[鉴权] board-status：public-review 放开客户端活页截图，同时
     assert.equal(plan.shouldFetch, false, `public-review 下 ${display} 严禁调用服务端截屏`);
     assert.equal(plan.startDeadline, false);
   }
+});
+
+test('[业务] DeviceFrame：5 层容器按内容加载态与透明底属性去白底（#215）', async () => {
+  const workspaceCss = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
+  const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
+
+  assert.match(workspaceCss, /\.board-surface:has\(>\s*\.device-screen\[data-board-theme="dark"\]\)\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
+  assert.match(workspaceCss, /:is\(\.board-surface,\s*\.device-screen,\s*\.device-content,\s*\.device-stack-layer\):has\([\s\S]*\[data-content-state="snapshot"\][\s\S]*\[data-content-state="poster"\][\s\S]*\.board-live-frame\[data-frame-ready="true"\]:not\(\[data-transparent-bg="true"\]\)[\s\S]*\)\s*\{\s*background:\s*transparent;\s*\}/);
+  assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
+  assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover:has\(>\s*\[data-content-state="snapshot"\]\)\s*\{\s*background:\s*transparent;\s*\}/);
+
+  const { LiveFrame } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const baseBridges = makeBridges();
+  const readyBeforeStateHtml = renderToStaticMarkup(React.createElement(LiveFrame, {
+    board: makeBoard({ theme: 'dark' }),
+    source: makeSource(),
+    interactive: true,
+    mode: 'preview',
+    bridges: baseBridges,
+    hidden: false,
+    onStatus: () => {},
+  }));
+  assert.match(readyBeforeStateHtml, /data-frame-ready="true"/);
+  assert.match(readyBeforeStateHtml, /data-transparent-bg="true"/, '尚未收到桥侧 state 确认背景前默认保留兜底底色');
+
+  const hiddenLoadingHtml = renderToStaticMarkup(React.createElement(LiveFrame, {
+    board: makeBoard({ theme: 'dark' }),
+    source: makeSource(),
+    interactive: false,
+    mode: 'preview',
+    bridges: baseBridges,
+    hidden: true,
+    onStatus: () => {},
+  }));
+  assert.doesNotMatch(hiddenLoadingHtml, /data-frame-ready="true"/);
 });

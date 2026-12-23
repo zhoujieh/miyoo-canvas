@@ -23,6 +23,7 @@ import {
   recentProjectsFilePath,
   truncateSlug,
 } from './project-location.mjs';
+import { findSystemNode, resolveSafeCwd } from './runtime-utils.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const RECENT_PROJECTS_VERSION = 1;
@@ -206,20 +207,7 @@ export function pidAlive(pid) {
   }
 }
 
-export function findSystemNode() {
-  if (!process.versions.electron) {
-    return { cmd: process.execPath, env: {}, how: 'execPath' };
-  }
-  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  for (const dir of [...dirs, '/usr/local/bin', '/opt/homebrew/bin']) {
-    const candidate = path.join(dir, 'node');
-    try {
-      accessSync(candidate, constants.X_OK);
-      return { cmd: candidate, env: {}, how: `PATH:${dir}` };
-    } catch { /* 尝试下一个目录。 */ }
-  }
-  return { cmd: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' }, how: 'execPath+ELECTRON_RUN_AS_NODE' };
-}
+export { findSystemNode };
 
 export function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   if (!origin) return fallback;
@@ -1111,7 +1099,8 @@ export async function ensureProjectServer({
   const args = [serverScript, '--project', projectDir, '--port', String(port), '--lock'];
   if (profileDir) args.push('--profile', profileDir);
 
-  const child = spawn(node.cmd, args, { detached: true, stdio: 'ignore', env });
+  const safeCwd = resolveSafeCwd(projectDir);
+  const child = spawn(node.cmd, args, { detached: true, stdio: 'ignore', env, ...(safeCwd ? { cwd: safeCwd } : {}) });
   child.unref();
 
   const deadline = performance.now() + 6000;

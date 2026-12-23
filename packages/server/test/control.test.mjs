@@ -10,6 +10,7 @@ import {
   cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
+  findSystemNode,
   hasValidCanvasProject,
   isBuiltinExampleProject,
   isCanvasServerPid,
@@ -944,4 +945,68 @@ test('[业务] Issue #108: 默认过滤无有效 canvas/canvas.json 的空壳目
   const redirectB = await fetch(appB.origin + '/?scene=home', { redirect: 'manual' });
   assert.equal(redirectB.status, 302);
   assert.equal(redirectB.headers.get('location'), '/schema-v0/?scene=home');
+});
+
+test('[业务] control：Bun AOT 宿主与非 node execPath 时 findSystemNode 查系统 node 且绝不回退 orca-runtime（#217）', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-find-node-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const fakeBinDir = path.join(root, 'bin');
+  await mkdir(fakeBinDir, { recursive: true });
+  const fakeNode = path.join(fakeBinDir, 'node');
+  await writeFile(fakeNode, '#!/bin/sh\n', 'utf8');
+  await chmod(fakeNode, 0o755);
+
+  const orcaRuntime = '/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime';
+
+  // 标准 Node 直接复用 execPath
+  const standard = findSystemNode({
+    execPath: '/usr/local/bin/node',
+    versions: {},
+    env: { PATH: '' },
+    checkExecutable: () => false,
+  });
+  assert.deepEqual(standard, { cmd: '/usr/local/bin/node', env: {}, how: 'execPath' });
+
+  // electron 为空但 execPath 为 orca-runtime：必须查找系统 node
+  const byExecPath = findSystemNode({
+    execPath: orcaRuntime,
+    versions: {},
+    env: { PATH: fakeBinDir },
+  });
+  assert.equal(byExecPath.cmd, fakeNode);
+  assert.deepEqual(byExecPath.env, {});
+
+  // versions.bun 存在即使 execPath 名为 node：也必须查找系统 node
+  const byBunVersion = findSystemNode({
+    execPath: '/opt/fake/node',
+    versions: { bun: '1.2.0' },
+    env: { PATH: fakeBinDir },
+  });
+  assert.equal(byBunVersion.cmd, fakeNode);
+  assert.deepEqual(byBunVersion.env, {});
+
+  // Bun AOT 宿主找不到系统 node 时抛清晰错误，绝不回退 orca-runtime
+  assert.throws(
+    () => findSystemNode({
+      execPath: orcaRuntime,
+      versions: { bun: '1.2.0' },
+      env: { PATH: '' },
+      checkExecutable: () => false,
+    }),
+    /未找到系统 node 可执行文件/,
+  );
+
+  // Electron 宿主找不到系统 node 时允许回退 ELECTRON_RUN_AS_NODE=1
+  const electronFallback = findSystemNode({
+    execPath: '/Applications/Orca.app/Contents/MacOS/Orca',
+    versions: { electron: '35.0.0' },
+    env: { PATH: '' },
+    checkExecutable: () => false,
+  });
+  assert.deepEqual(electronFallback, {
+    cmd: '/Applications/Orca.app/Contents/MacOS/Orca',
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+    how: 'execPath+ELECTRON_RUN_AS_NODE',
+  });
 });

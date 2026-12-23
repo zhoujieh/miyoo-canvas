@@ -52,59 +52,74 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, 
   return false;
 }
 
-export function AnnotationInput({ value, className, containerClassName, onMultilineChange, ...props }) {
+export function measureAnnotationTextarea(node, value, state, { multiline: multilineProp = false } = {}) {
+  const style = getComputedStyle(node);
+  const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+  const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const scroll = node.scrollTop;
+  const width = node.clientWidth;
+  state.lastWidth = width;
+  if (!state.lastMultiline && !multilineProp && width > 0) {
+    state.singleLineWidth = width;
+  }
+  node.style.height = '0px';
+  const content = node.scrollHeight + border;
+  const singleLineHeight = line + padding + border;
+  const height = Math.max(singleLineHeight, Math.min(line * 8 + padding + border, content));
+  const text = String(value ?? '');
+  let multiline = false;
+  if (text.length > 0) {
+    if (text.includes('\n')) {
+      multiline = true;
+    } else if (state.lastMultiline && state.singleLineWidth > 0) {
+      const prevWidth = node.style.width;
+      node.style.width = state.singleLineWidth + 'px';
+      node.style.height = '0px';
+      const narrowContent = node.scrollHeight + border;
+      node.style.width = prevWidth;
+      multiline = narrowContent > singleLineHeight + 2;
+    } else {
+      multiline = content > singleLineHeight + 2;
+    }
+  }
+  node.style.height = Math.ceil(height) + 'px';
+  node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
+  node.scrollTop = scroll;
+  const changed = state.lastMultiline !== multiline;
+  state.lastMultiline = multiline;
+  return { height: Math.ceil(height), multiline, changed };
+}
+
+export function AnnotationInput({ value, className, containerClassName, onMultilineChange, multiline: multilineProp, ...props }) {
   const input = useRef(null);
   const multilineCallbackRef = useRef(onMultilineChange);
-  const lastMultilineRef = useRef(null);
-  const singleLineWidthRef = useRef(0);
+  const measureStateRef = useRef({ lastMultiline: null, singleLineWidth: 0, lastWidth: 0 });
   multilineCallbackRef.current = onMultilineChange;
   useLayoutEffect(() => {
     if (props.hasAutoFocus) input.current?.focus({ preventScroll: true });
   }, [props.hasAutoFocus]);
   useLayoutEffect(() => {
     const node = input.current;
-    if (!node) return;
+    if (!node) return undefined;
     function resize() {
-      const style = getComputedStyle(node);
-      const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
-      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-      const scroll = node.scrollTop;
-      if (!lastMultilineRef.current && node.clientWidth > 0) {
-        singleLineWidthRef.current = node.clientWidth;
-      }
-      node.style.height = '0px';
-      const content = node.scrollHeight + border;
-      const singleLineHeight = line + padding + border;
-      const height = Math.max(singleLineHeight, Math.min(line * 8 + padding + border, content));
-      const text = String(value ?? '');
-      let multiline = false;
-      if (text.length > 0) {
-        if (text.includes('\n')) {
-          multiline = true;
-        } else if (lastMultilineRef.current && singleLineWidthRef.current > 0) {
-          const prevWidth = node.style.width;
-          node.style.width = singleLineWidthRef.current + 'px';
-          node.style.height = '0px';
-          const narrowContent = node.scrollHeight + border;
-          node.style.width = prevWidth;
-          multiline = narrowContent > singleLineHeight + 2;
-        } else {
-          multiline = content > singleLineHeight + 2;
-        }
-      }
-      node.style.height = Math.ceil(height) + 'px';
-      node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
-      node.scrollTop = scroll;
-      if (lastMultilineRef.current !== multiline) {
-        lastMultilineRef.current = multiline;
-        multilineCallbackRef.current?.(multiline);
-      }
+      const result = measureAnnotationTextarea(node, value, measureStateRef.current, { multiline: Boolean(multilineProp) });
+      if (result.changed) multilineCallbackRef.current?.(result.multiline);
     }
     resize();
+    let observer = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => {
+        if (node.clientWidth !== measureStateRef.current.lastWidth) resize();
+      });
+      observer.observe(node);
+    }
     window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, [value]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }, [value, multilineProp]);
   const containerClasses = ['canvas-comment-input', containerClassName].filter(Boolean).join(' ');
   return <TextArea ref={input} {...props} value={value} rows={1} width="100%" isLabelHidden maxLength={2000}
     className={className} containerClassName={containerClasses} />;

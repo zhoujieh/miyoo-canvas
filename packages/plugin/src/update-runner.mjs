@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
 import { parseOrcaUpdateOutput } from './update-helper.mjs';
 
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
@@ -18,9 +19,15 @@ function parseArgs(argv) {
   return out;
 }
 
-function execOrcaUpdate(cmd, pluginKey) {
+function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile } = {}) {
+  const safeCwd = resolveSafeCwd(cwd);
+  const execOpts = {
+    timeout: 120000,
+    maxBuffer: 1024 * 1024,
+    ...(safeCwd ? { cwd: safeCwd } : {}),
+  };
   return new Promise((resolve) => {
-    execFile(cmd, ['plugin', 'update', pluginKey, '--json'], { timeout: 120000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFileImpl(cmd, ['plugin', 'update', pluginKey, '--json'], execOpts, (err, stdout, stderr) => {
       if (err?.code === 'ENOENT') {
         resolve({ enoent: true, code: 127, stdout: '', stderr: err.message });
         return;
@@ -44,10 +51,10 @@ async function writeReceiptAtomic(receiptPath, payload) {
   await rename(tmpPath, receiptPath);
 }
 
-export async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null }) {
-  let execResult = await execOrcaUpdate('orca', pluginKey);
+export async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null, cwd, execFileImpl = execFile }) {
+  let execResult = await execOrcaUpdate('orca', pluginKey, { cwd, execFileImpl });
   if (execResult.enoent) {
-    execResult = await execOrcaUpdate(ORCA_FALLBACK, pluginKey);
+    execResult = await execOrcaUpdate(ORCA_FALLBACK, pluginKey, { cwd, execFileImpl });
   }
   const parsed = parseOrcaUpdateOutput({
     code: execResult.code,

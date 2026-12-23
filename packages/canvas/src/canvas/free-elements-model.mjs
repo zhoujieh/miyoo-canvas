@@ -1,4 +1,6 @@
-import { boardAlignment, boardDragPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
+import { boardAlignment, boardDragPosition, boardLocalPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
+import { snapGroupDrag } from './board-selection.mjs';
+import { populateEditorDom, resolveClipboardText } from './free-text-markdown.mjs';
 
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
@@ -320,7 +322,11 @@ export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE, 
     minHeight: '0',
     fontSize: `${size}px`,
   });
-  mirror.textContent = content || ' ';
+  if (content) {
+    populateEditorDom(mirror, content, document);
+  } else {
+    mirror.textContent = ' ';
+  }
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().width || mirror.scrollWidth;
   mirror.remove();
@@ -437,7 +443,7 @@ export function elementsInMarquee(elements, worldRect) {
 }
 
 /**
- * 从剪贴板数据中提取优先图片文件或纯文本。
+ * 从剪贴板数据中提取优先图片文件，或按富文本 HTML / Markdown 源码保真提取文本。
  */
 export function extractClipboardPayload(clipboardData) {
   if (!clipboardData) return null;
@@ -454,32 +460,63 @@ export function extractClipboardPayload(clipboardData) {
       return { kind: 'image', file };
     }
   }
-  const text = clipboardData.getData?.('text/plain');
-  if (typeof text === 'string' && text.length > 0) {
-    return { kind: 'text', text };
+  const resolved = resolveClipboardText(clipboardData);
+  if (resolved?.text) {
+    return { kind: 'text', text: resolved.text, source: resolved.source };
   }
   return null;
 }
 
 /**
- * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象。
+ * 判断新建草稿对应的持久化元素是否已完整同步并落位（避免 canvas 已写入但 layout 尚未落位时回退 (0,0) 闪烁）。
+ */
+export function isDraftPersisted(elements, draftId) {
+  if (!draftId || !Array.isArray(elements)) return false;
+  const persisted = elements.find(el => el?.id === draftId);
+  if (!persisted) return false;
+  return !Object.hasOwn(persisted, 'placed') || Boolean(persisted.placed);
+}
+
+/**
+ * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象（支持多选自由元素及画板 + 自由元素混选的 positionsById 同步预览）。
  */
 export function mergePaintedScene(scene, preview, draftElement, elementPreview) {
-  const baseElements = draftElement ? [...(scene.elements ?? []), draftElement] : (scene.elements ?? []);
-  const elements = elementPreview
-    ? baseElements.map(el => (el.id === elementPreview.id
-        ? { ...el, x: elementPreview.x, y: elementPreview.y, w: elementPreview.w, h: elementPreview.h }
-        : el))
+  const rawElements = scene.elements ?? [];
+  const draftPending = Boolean(draftElement && !isDraftPersisted(rawElements, draftElement.id));
+  const hasRawDraftId = draftPending && rawElements.some(el => el?.id === draftElement.id);
+  const baseElements = !draftPending
+    ? rawElements
+    : hasRawDraftId
+      ? rawElements.map(el => (el?.id === draftElement.id ? draftElement : el))
+      : [...rawElements, draftElement];
+  const previewPos = preview?.positionsById;
+  const elPreviewPos = elementPreview?.positionsById;
+  const hasElementUpdate = Boolean(
+    elementPreview?.id ||
+    elPreviewPos ||
+    (previewPos && baseElements.some(el => previewPos[el.id])),
+  );
+  const elements = hasElementUpdate
+    ? baseElements.map(el => {
+        if (elementPreview?.id === el.id) {
+          return { ...el, x: elementPreview.x, y: elementPreview.y, w: elementPreview.w, h: elementPreview.h };
+        }
+        const nextPos = elPreviewPos?.[el.id] ?? previewPos?.[el.id];
+        return nextPos ? { ...el, ...nextPos } : el;
+      })
     : baseElements;
-  if (!preview && elements === scene.elements) return scene;
+  const hasBoardUpdate = Boolean(
+    preview || (elPreviewPos && scene.boards.some(board => elPreviewPos[board.id])),
+  );
+  if (!hasBoardUpdate && elements === scene.elements) return scene;
   return {
     ...scene,
     elements,
-    ...(preview && {
+    ...(hasBoardUpdate && {
       boards: scene.boards.map(board => {
-        const batchPos = preview.positionsById?.[board.id];
+        const batchPos = previewPos?.[board.id] ?? elPreviewPos?.[board.id];
         if (batchPos) return { ...board, ...batchPos };
-        if (board.id === preview.id) {
+        if (preview && board.id === preview.id) {
           const nextW = Number.isFinite(preview.position?.w) ? preview.position.w : board.w;
           const nextH = Number.isFinite(preview.position?.h) ? preview.position.h : board.h;
           const nextDevice = board.device && (nextW !== board.w || nextH !== board.h)
@@ -491,6 +528,197 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       }),
     }),
   };
+}
+
+/**
+ * 把已有自由文本的乐观编辑覆盖合入渲染场景（消除退出编辑态至落盘同步期间闪回旧文本）。
+ */
+export function applyPendingTextPatch(scene, patch) {
+  if (!patch || !Array.isArray(scene?.elements)) return scene;
+  let changed = false;
+  const elements = scene.elements.map(el => {
+    if (el?.id !== patch.id) return el;
+    changed = true;
+    return {
+      ...el,
+      text: patch.text,
+      ...(Number.isFinite(patch.w) ? { w: patch.w } : {}),
+      h: patch.h,
+    };
+  });
+  return changed ? { ...scene, elements } : scene;
+}
+
+/**
+ * 判断已有文本乐观覆盖是否已可安全清除（目标被移除、请求已结算、或底层场景已同步一致）。
+ */
+export function shouldClearPendingTextPatch(patch, elements = []) {
+  if (!patch) return false;
+  const persisted = (elements ?? []).find(el => el?.id === patch.id);
+  if (!persisted || patch.settled) return true;
+  return persisted.text === patch.text && (persisted.h === patch.h || !Number.isFinite(patch.h));
+}
+
+/**
+ * 执行新建自由文本草稿提交：
+ * - 空白内容立即清除草稿并取消选中；
+ * - 非空内容先同步乐观更新为最终渲染内容与实测尺寸（不提前置空），落盘成功且已同步或失败/异常时再清除。
+ */
+export async function commitFreeTextDraft({
+  draft,
+  nextText,
+  measureLayout,
+  setDraftElement,
+  setDraftSelected,
+  onMode,
+  onSelect,
+  refocus,
+  history,
+  getElements,
+  onTruncated,
+}) {
+  onMode?.('preview');
+  if (!nextText.trim()) {
+    setDraftElement?.(null);
+    setDraftSelected?.(false);
+    onSelect?.(null, true);
+    refocus?.();
+    return { ok: true, empty: true };
+  }
+  const { text, truncated } = clampFreeText(nextText);
+  const { w: renderW, h } = measureLayout(text, draft.fontSize ?? 16);
+  const id = draft.id;
+  setDraftElement?.(old => (old?.id === id ? { ...old, text, w: renderW, h } : old));
+  setDraftSelected?.(true);
+  onSelect?.(id, true);
+  refocus?.();
+  try {
+    const outcome = await history?.addElement({
+      id,
+      kind: 'text',
+      ...(draft.scene ? { scene: draft.scene } : {}),
+      ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
+      text,
+    }, { x: draft.x, y: draft.y, h });
+    if (outcome?.ok) {
+      if (truncated) onTruncated?.();
+      if (isDraftPersisted(getElements?.(), id)) {
+        setDraftElement?.(old => (old?.id === id ? null : old));
+        setDraftSelected?.(false);
+      }
+    } else {
+      setDraftElement?.(old => (old?.id === id ? null : old));
+      setDraftSelected?.(false);
+      if (outcome) history?.report?.(outcome);
+    }
+    return outcome ?? null;
+  } catch (error) {
+    setDraftElement?.(old => (old?.id === id ? null : old));
+    setDraftSelected?.(false);
+    throw error;
+  }
+}
+
+/**
+ * 解析多选拖动成员（支持多选自由元素，以及画板 + 自由元素混选）：
+ * 仅当起拖节点在当前多选内且命中 >= 2 个画板/自由元素时返回成组信息，否则返回 null（回退单节点拖动）。
+ */
+export function resolveGroupDragMembers({
+  selectedList = [],
+  selectedSet = null,
+  triggerId,
+  boards = [],
+  elements = [],
+} = {}) {
+  if (!triggerId || !Array.isArray(selectedList) || selectedList.length < 2) return null;
+  const inSelection = selectedSet ? selectedSet.has(triggerId) : selectedList.includes(triggerId);
+  if (!inSelection) return null;
+  const boardById = new Map(boards.map(item => [item.id, item]));
+  const elementById = new Map(elements.map(item => [item.id, item]));
+  const pickedBoards = [];
+  const pickedElements = [];
+  const seen = new Set();
+  for (const id of selectedList) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const board = boardById.get(id);
+    if (board) { pickedBoards.push(board); continue; }
+    const element = elementById.get(id);
+    if (element) pickedElements.push(element);
+  }
+  const items = [...pickedBoards, ...pickedElements];
+  if (items.length < 2) return null;
+  return {
+    boards: pickedBoards,
+    elements: pickedElements,
+    items,
+    movingIds: new Set(items.map(item => item.id)),
+    hasBoards: pickedBoards.length > 0,
+    hasElements: pickedElements.length > 0,
+  };
+}
+
+/**
+ * 计算多选自由元素或混选组的刚体平移位移、各节点实时位置、外包围盒对齐线与间距提示。
+ */
+export function computeGroupDragPosition({
+  items = [],
+  primary,
+  origin,
+  point,
+  peers = [],
+  zoom = 1,
+  snap = true,
+  shift = false,
+} = {}) {
+  const { dx, dy, axis: lockedAxis } = constrainDragDelta({
+    dx: point.x - origin.x,
+    dy: point.y - origin.y,
+    lockAxis: Boolean(shift),
+  });
+  const result = snapGroupDrag(items, primary, { x: dx, y: dy }, peers, zoom, snap, { lockedAxis });
+  return { ...result, lockedAxis };
+}
+
+/**
+ * 构建 moveNodes 所需的原子移动条目（画板按本地坐标落盘、保留既有 w/h；自由元素保持自动/固定宽度语义）。
+ */
+export function buildGroupMoveItems({
+  boards = [],
+  elements = [],
+  delta,
+  beforeById = {},
+  model = null,
+} = {}) {
+  if (!delta || (delta.x === 0 && delta.y === 0)) return [];
+  const items = [];
+  for (const board of boards) {
+    const before = beforeById?.[board.id] ?? null;
+    const targetWorld = { x: board.x + delta.x, y: board.y + delta.y };
+    const localPos = model ? boardLocalPosition(model, board, targetWorld) : targetWorld;
+    const after = {
+      x: localPos.x,
+      y: localPos.y,
+      ...(Number.isFinite(before?.w) ? { w: before.w } : {}),
+      ...(Number.isFinite(before?.h) ? { h: before.h } : {}),
+    };
+    items.push({ id: board.id, before, after });
+  }
+  for (const element of elements) {
+    const isAutoText = element.kind === 'text' && !isFixedWidthText(element);
+    const fallbackBefore = isAutoText
+      ? { x: element.x, y: element.y, h: element.h }
+      : { x: element.x, y: element.y, w: element.w, h: element.h };
+    const before = beforeById?.[element.id] ?? fallbackBefore;
+    const after = {
+      x: element.x + delta.x,
+      y: element.y + delta.y,
+      ...(Number.isFinite(before.w) ? { w: before.w } : {}),
+      ...(Number.isFinite(before.h) ? { h: before.h } : {}),
+    };
+    items.push({ id: element.id, before, after });
+  }
+  return items;
 }
 
 /**
@@ -506,6 +734,44 @@ export function computeFreeElementMovePosition(element, origin, point, peers, zo
   const { position, spacing } = snapBoardDrag(grid, element, peers, zoom, snap, { lockedAxis });
   const alignment = snap ? boardAlignment({ ...element, ...position }, peers, zoom, { markers: true }) : null;
   return { position, alignment, spacing: snap ? spacing : [], lockedAxis };
+}
+
+/**
+ * 计算画布当前有效选中列表：在新建草稿尚未落盘进 model.elements 前补齐乐观选中，消除首次退出编辑时选框/工具条晚一拍闪现。
+ */
+export function resolveEffectiveSelection({
+  selectedList = [],
+  draftId = null,
+  draftSelected = false,
+  marqueeSelection = null,
+  sectionDrawIds = null,
+} = {}) {
+  if (marqueeSelection) return marqueeSelection;
+  if (sectionDrawIds) return sectionDrawIds;
+  if (draftId && draftSelected && selectedList.length === 0) {
+    return [draftId];
+  }
+  return selectedList;
+}
+
+const previewEditingOutsideIgnoreSelector = '[data-canvas-controls], [data-element], [data-board], [data-section], button, a, input, textarea, select, [contenteditable]';
+const textModeEditingOutsideIgnoreSelector = '[data-canvas-controls], [data-element], textarea';
+
+/**
+ * 判断文本编辑态下点击画布空白区域是否应直接触发失焦提交并拦截画布手势，避免按下选中、松手清空的选框闪烁。
+ */
+export function shouldBlurEditorOnCanvasPointerDown({
+  canEditCanvas = true,
+  space = false,
+  isPrimary = true,
+  button = 0,
+  editingElementId = null,
+  mode = 'preview',
+  target = null,
+} = {}) {
+  if (!canEditCanvas || space || !isPrimary || button !== 0 || !editingElementId) return false;
+  const selector = mode === 'text' ? textModeEditingOutsideIgnoreSelector : previewEditingOutsideIgnoreSelector;
+  return !target?.closest?.(selector);
 }
 
 /**

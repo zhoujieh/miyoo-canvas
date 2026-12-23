@@ -651,3 +651,73 @@ test('[业务] runExpandSelectedElement 在选中内层 span 时优先探测并�
   assert.equal(addScenePatch.body.scene.source.path, '/detail');
   assert.equal(addScenePatch.body.link.anchor?.selector, '#cursor-card');
 });
+
+test('[业务] expand-board-model：继承合并视图与 overrides 的设备/安全区上下文且不泄露计算字段（#207）', () => {
+  const rawSourceScene = {
+    id: 'home',
+    parent: 'app-group',
+    source: { kind: 'url', service: 'shop', path: '/home' },
+    context: { host: 'app-ios' },
+  };
+  const viewSourceScene = {
+    ...rawSourceScene,
+    device: 'iphone-16-pro',
+    radius: 44,
+    theme: 'dark',
+    context: { host: 'app-ios', clientType: 'ios', safeArea: { top: 59, right: 0, bottom: 34, left: 0 } },
+  };
+  const sourceBoard = {
+    ...viewSourceScene,
+    x: 0, y: 0, w: 402, h: 874,
+    device: { w: 402, h: 874, kind: 'phone', isPc: false, presetId: 'iphone-16-pro', isCustomSize: false, top: 59, bottom: 34, left: 0, right: 0 },
+  };
+  const built = buildExpandedSceneAndLink({
+    rawSourceScene,
+    viewSourceScene,
+    sourceBoard,
+    targetPath: '/detail?id=9',
+    element: { selector: '#card', text: '详情' },
+    existingIds: new Set(['home']),
+  });
+  assert.equal(built.scene.device, 'iphone-16-pro');
+  assert.equal(built.scene.radius, 44);
+  assert.equal(built.scene.theme, 'dark');
+  assert.deepEqual(built.scene.context, {
+    host: 'app-ios',
+    clientType: 'ios',
+    safeArea: { top: 59, right: 0, bottom: 34, left: 0 },
+  });
+
+  // 未传 viewSourceScene 时，从 sourceBoard 归一化计算后的 device 对象并合并 context.safeArea
+  const builtFallback = buildExpandedSceneAndLink({
+    rawSourceScene,
+    sourceBoard,
+    targetPath: '/orders',
+    element: { selector: '#orders', text: '订单' },
+    existingIds: new Set(['home']),
+  });
+  assert.equal(builtFallback.scene.device, 'iphone-16-pro');
+  assert.deepEqual(builtFallback.scene.context, {
+    host: 'app-ios',
+    clientType: 'ios',
+    safeArea: { top: 59, right: 0, bottom: 34, left: 0 },
+  });
+
+  // viewSourceScene 与 rawSourceScene 均未显式声明 device 时保持 undefined，继续跟随分组默认
+  const inheritedOnlyBoard = {
+    ...rawSourceScene,
+    x: 0, y: 0, w: 402, h: 874,
+    device: { w: 402, h: 874, kind: 'phone', isPc: false, presetId: 'iphone-16-pro', isCustomSize: false, top: 59, bottom: 34, left: 0, right: 0 },
+  };
+  const builtInherited = buildExpandedSceneAndLink({
+    rawSourceScene,
+    viewSourceScene: rawSourceScene,
+    sourceBoard: inheritedOnlyBoard,
+    targetPath: '/profile',
+    element: { selector: '#me', text: '我的' },
+    existingIds: new Set(['home']),
+  });
+  assert.equal(builtInherited.scene.device, undefined);
+  assert.equal(builtInherited.scene.parent, 'app-group');
+});
+

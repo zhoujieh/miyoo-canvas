@@ -13,6 +13,7 @@ import {
 } from './app-stack.mjs';
 import { createContainerHandshakeGuard, createIframeReloader, shouldExpectAppContainer } from './container-handshake.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
+import { markPointerModality } from '../workspace/preferences.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -514,6 +515,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
         if (document.elementFromPoint(point.x, point.y) !== iframe) return;
       }
+      if (typeof document !== 'undefined') markPointerModality(document);
       const type = data.released === true ? BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
@@ -521,12 +523,14 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (!sanitized) return;
       for (const listener of inspectionListeners) listener(sanitized);
     } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK, BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER].includes(data.type)) {
+      if (data.type !== BRIDGE_PAGE_TYPES.SHORTCUT && typeof document !== 'undefined') markPointerModality(document);
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE && typeof data.active === 'boolean') {
       const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
       if (!keepSpace) setSpace(data.active);
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.CONTEXTMENU && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+      if (typeof document !== 'undefined') markPointerModality(document);
       const rect = iframe.getBoundingClientRect();
       const contextEvent = new MouseEvent('contextmenu', {
         bubbles: true, cancelable: true, button: 2,
@@ -683,7 +687,12 @@ export function LiveFrame({
     controller.current?.applyTheme(board.theme);
   }, [board.theme]);
 
-  const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey);
+  const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey, () => frameInstance?.documentKey);
+  const getTransparentBg = () => {
+    const frameState = frameInstance?.state;
+    return !frameState || Boolean(frameState.transparentBackground);
+  };
+  const transparentBg = useSyncExternalStore(bridges.subscribe, getTransparentBg, getTransparentBg);
   const activeInteractive = Boolean(interactive && isTop);
   useLayoutEffect(() => {
     const frame = controller.current;
@@ -724,7 +733,9 @@ export function LiveFrame({
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
-    tabIndex={activeInteractive && !hidden ? 0 : -1} data-interactive={activeInteractive} />;
+    tabIndex={activeInteractive && !hidden ? 0 : -1} data-interactive={activeInteractive}
+    data-frame-ready={hidden ? undefined : 'true'}
+    data-transparent-bg={transparentBg ? 'true' : undefined} />;
 }
 
 const linkAnchorStatuses = new Set(['resolved', 'not-found', 'hidden', 'offscreen']);

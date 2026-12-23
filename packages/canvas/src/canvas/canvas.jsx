@@ -11,7 +11,7 @@ import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../boa
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
 import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
-import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
+import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
@@ -25,7 +25,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
+import { finishMarqueeGesture, marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape, shouldRecaptureMarquee } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { projectSlugFromLocation } from './project-path.mjs';
 import { EmptyState } from '../ui';
@@ -326,19 +326,26 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const selectedFrame = live.get(primarySelected) === 'live' ? bridges.get(primarySelected) : null;
   const selectedDocument = selectedFrame?.documentKey;
 
+  const freeRef = useRef(null);
   const select = useCallback((id, user = true, options) => {
     behavior.current = 'free';
     if (user) flowLinksRef.current?.clearLinkSelection();
+    const draftId = freeRef.current?.draftElement?.id;
+    if (draftId) {
+      const keepsDraft = Array.isArray(id) ? id.includes(draftId) : id === draftId;
+      if (!keepsDraft) freeRef.current?.clearDraftSelection?.();
+    }
     onSelect(id, user, options);
   }, [onSelect]);
-  const free = useFreeElements({ active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
+  const free = useFreeElements({ active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
+  freeRef.current = free;
   const sections = useSections({ active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardResizeRef = useRef(boardResize);
   boardResizeRef.current = boardResize;
-  const boardDrag = useBoardDrag({ active, scene, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
+  const boardDrag = useBoardDrag({ active, model, scene, elements: free.geometryScene.elements, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardDragRef = useRef(boardDrag);
   boardDragRef.current = boardDrag;
   const { gestureRef: boardGesture, startBoardDrag, startBoardSwap, moveBoardDrag, stopBoardDrag, dropBoard } = boardDrag;
@@ -527,31 +534,37 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     gesture.current = { ...previous, x: event.clientX, y: event.clientY, moved: true };
     pan(dx, dy);
   }
-  function endPan(event) {
+  function endPan(event, options = {}) {
     const previous = gesture.current;
     if (previous?.id !== event.pointerId) return;
     gesture.current = null;
     if (previous.kind === 'marquee') {
       setMarquee(null);
-      if (!previous.moved) {
-        if (!previous.additive) {
+      finishMarqueeGesture({
+        previous,
+        event,
+        rect: area.current.getBoundingClientRect(),
+        lostCapture: Boolean(options?.lostCapture),
+        marqueeHits,
+        suppressBoardClick,
+        onCommit: nextSelection => {
+          freeRef.current?.clearDraftSelection?.();
+          review.leave();
+          guides.setSelected(null);
+          onSelect(nextSelection, true);
+        },
+        onClear: () => {
+          freeRef.current?.clearDraftSelection?.();
           review.leave();
           onSelect(null);
           guides.setSelected(null);
           flowLinksRef.current?.clearLinkSelection();
-        }
-        return;
-      }
-      const rect = area.current.getBoundingClientRect();
-      const current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const { hits } = marqueeHits(previous.start, current);
-      const nextSelection = mergeMarqueeSelection(previous.baseSelection, hits, { additive: previous.additive });
-      review.leave();
-      guides.setSelected(null);
-      onSelect(nextSelection, true);
+        },
+      });
       return;
     }
     if (previous.blank && !previous.moved) {
+      freeRef.current?.clearDraftSelection?.();
       review.leave();
       onSelect(null);
       guides.setSelected(null);
@@ -567,22 +580,33 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   const paintedScene = useMemo(() => sections.applyPreview(mergePaintedScene(free.geometryScene, preview, free.draftElement, elementPreview)), [sections, free.geometryScene, preview, free.draftElement, elementPreview]);
 
-  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
-    () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
-    [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
+  const activeSelectedList = useMemo(
+    () => resolveEffectiveSelection({
+      selectedList,
+      draftId: free.draftElement?.id,
+      draftSelected: free.draftSelected,
+    }),
+    [selectedList, free.draftElement?.id, free.draftSelected],
   );
-  const effectiveSelected = marquee
-    ? marquee.selection
-    : sections.drawPreview
-      ? sections.drawPreview.capturedIds
-      : selectedList;
+  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
+    () => resolveTextToolbar({ active, selectedList: activeSelectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
+    [active, activeSelectedList, paintedScene.elements, free.draftElement, free.editingElementId],
+  );
+  const effectiveSelected = useMemo(
+    () => resolveEffectiveSelection({
+      selectedList: activeSelectedList,
+      marqueeSelection: marquee?.selection ?? null,
+      sectionDrawIds: sections.drawPreview?.capturedIds ?? null,
+    }),
+    [activeSelectedList, marquee, sections.drawPreview],
+  );
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
-      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || elementPreview?.hasBoards || undefined}
       data-board-swapping={preview?.swapping || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
@@ -615,19 +639,19 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (event.target === area.current) {
           const board = boardGesture.current;
           // 鼠标仍按着时捕获被意外释放：重新捕获继续手势。
-          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
+          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || shouldRecaptureMarquee(gesture.current, event.pointerId, event.buttons) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
           // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按合法抬起点落位，随后的 pointerup 即被忽略。
-          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
+          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); endPan(event, { lostCapture: true }); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : (elementPreview?.moving ? elementPreview.ids : undefined)} movingSectionId={sections.movingSectionId}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}

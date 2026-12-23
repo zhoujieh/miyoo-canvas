@@ -279,3 +279,61 @@ test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-mot
   assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transform:\s*none/);
   assert.doesNotMatch(openMarkup, /style="opacity:/, '快捷键弹窗内部不再叠加 opacity 动画壳');
 });
+
+test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非模态菜单一键收放面板，输入框/模态框放行（#216）', async () => {
+  const { dispatchReviewKeydown, SHORTCUT_GROUPS } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  let toggled = 0;
+  const actions = {
+    active: true,
+    mode: 'preview',
+    changeMode: () => {},
+    togglePanels: () => { toggled += 1; },
+    openHelp: () => {},
+    dismissExpanded: () => false,
+    dismissInspector: () => false,
+    restore: () => false,
+  };
+  const button = makeNode({ tag: 'button', isContentEditable: false });
+  const link = makeNode({ tag: 'a', isContentEditable: false });
+  const board = makeNode({ tag: 'div', isContentEditable: false, matchesList: ['[tabindex]:not([tabindex="-1"])'] });
+  const checkbox = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'checkbox' });
+  const radio = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'radio' });
+  const select = makeNode({ tag: 'select', isContentEditable: false });
+  const closedCombo = Object.assign(makeNode({ tag: 'button', role: 'combobox', isContentEditable: false }), {
+    getAttribute: name => (name === 'role' ? 'combobox' : name === 'aria-expanded' ? 'false' : null),
+  });
+  const expandedCombo = Object.assign(makeNode({ tag: 'button', role: 'combobox', isContentEditable: false }), {
+    getAttribute: name => (name === 'role' ? 'combobox' : name === 'aria-expanded' ? 'true' : null),
+  });
+  const input = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'text' });
+  const textarea = makeNode({ tag: 'textarea', isContentEditable: false });
+
+  for (const target of [button, link, board, checkbox, radio, select, closedCombo]) {
+    const ev = makeKeyEvent('Tab', { target, path: [target] });
+    assert.equal(dispatchReviewKeydown(ev, actions, () => true, () => false), true);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.equal(toggled, 7, '按钮、链接、画板、开关、单选、select、闭合 combobox 按纯 Tab 均应切换面板');
+
+  const shiftTab = makeKeyEvent('Tab', { target: button, path: [button], shiftKey: true });
+  assert.equal(dispatchReviewKeydown(shiftTab, actions, () => false, () => false), false);
+  assert.equal(shiftTab.defaultPrevented, false);
+
+  for (const target of [input, textarea, expandedCombo]) {
+    const ev = makeKeyEvent('Tab', { target, path: [target] });
+    assert.equal(dispatchReviewKeydown(ev, actions, () => false, () => false), false);
+    assert.equal(ev.defaultPrevented, false);
+  }
+
+  const modalTab = makeKeyEvent('Tab', { target: button, path: [button] });
+  assert.equal(dispatchReviewKeydown(modalTab, actions, () => true, () => true), false);
+  assert.equal(modalTab.defaultPrevented, false);
+
+  assert.equal(toggled, 7);
+  const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '收放面板');
+  assert.ok(panelToggleRow);
+  assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);
+});

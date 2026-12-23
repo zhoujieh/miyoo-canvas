@@ -22,12 +22,38 @@ export function installMessagingModule(ctx) {
     if (ctx.binding) send({ type, ...ctx.binding, ...detail });
   };
 
+  const isTransparentColor = value => {
+    if (!value || value === 'transparent') return true;
+    const rgbaComma = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i.exec(value);
+    if (rgbaComma) return Number(rgbaComma[1]) === 0;
+    const slashAlpha = /\/\s*([\d.]+)(%?)\s*\)$/i.exec(value);
+    if (slashAlpha) return Number(slashAlpha[1]) === 0;
+    return false;
+  };
+  const isElementBgOpaque = el => {
+    if (!el || typeof getComputedStyle !== 'function') return true;
+    const style = getComputedStyle(el);
+    if (!style) return true;
+    if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+    return !isTransparentColor(style.backgroundColor);
+  };
+  const hasTransparentBackground = () => {
+    if (typeof getComputedStyle !== 'function') return false;
+    const root = document.documentElement;
+    const body = document.body;
+    if (isElementBgOpaque(root)) return false;
+    if (body && isElementBgOpaque(body)) return false;
+    return true;
+  };
+
   const snapshot = () => {
     const root = document.documentElement;
+    const transparentBackground = hasTransparentBackground();
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
       ...(loadFailed && loadError && { loadError }),
+      ...(transparentBackground && { transparentBackground }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,

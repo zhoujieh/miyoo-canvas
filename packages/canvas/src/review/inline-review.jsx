@@ -184,6 +184,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   return <CommentComposerBar
     className="canvas-inline-composer"
     testId="inline-comment-composer"
+    animateShape={false}
     value={text}
     onChange={onChangeText}
     onMultilineChange={onMultilineChange}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createPreferencesStore } from '../../src/workspace/preferences.mjs';
+import { createPreferencesStore, installInputModalityListeners, markPointerModality } from '../../src/workspace/preferences.mjs';
 
 function environment(saved = {}) {
   const values = new Map(Object.entries(saved));
@@ -94,4 +95,63 @@ test('[持久化] 隐藏设备刘海开关默认开启，关闭后移除根节�
   assert.equal(restored.getSnapshot().hideDeviceNotch, true);
   assert.equal(browser.document.documentElement.dataset.hideDeviceNotch, 'true');
   assert.equal(browser.localStorage.getItem('miyoo-hide-device-notch'), 'true');
+});
+
+test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keyboard，Tab 与 pointer 正确切换（#214）', () => {
+  const listeners = new Map();
+  const doc = {
+    documentElement: { dataset: {} },
+    addEventListener(type, fn) { listeners.set(type, fn); },
+  };
+  installInputModalityListeners(doc);
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
+
+  const keydown = listeners.get('keydown');
+  const pointerdown = listeners.get('pointerdown');
+  for (const key of [' ', 'Enter', 'Escape']) {
+    keydown({ key, metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'DIV' } });
+    assert.equal(doc.documentElement.dataset.inputModality, 'pointer', `按键 ${JSON.stringify(key)} 不应触发 keyboard 模态`);
+  }
+
+  keydown({ key: 'ArrowDown', metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'TEXTAREA' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '文本输入内方向键不应触发 keyboard 模态');
+
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'DIV' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '全局收放面板纯 Tab 不应触发 keyboard 模态（#216）');
+
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'TEXTAREA' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '输入框内纯 Tab 不应触发 keyboard 模态（#216）');
+
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: true, target: { tagName: 'TEXTAREA' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard', 'Shift+Tab 显式导航应触发 keyboard 模态');
+
+  markPointerModality(doc);
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
+
+  keydown({ key: 'ArrowRight', metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'BUTTON' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard');
+
+  pointerdown();
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer');
+});
+
+test('focus-visible：关键样式文件中的焦点环规则全部受 keyboard 模态门控（#214）', () => {
+  for (const rel of [
+    'src/ui/agent-presence.css',
+    'src/ui/branched-menu.css',
+    'src/inspector/unified-change-sheet.css',
+  ]) {
+    const content = readFileSync(new URL('../../' + rel, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const match of content.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      const outlineMatch = /(?:^|;)\s*outline\s*:\s*([^;]+)/.exec(body);
+      if (!selector.includes(':focus-visible') || !outlineMatch || /^(?:none|0)\b/i.test(outlineMatch[1].trim())) continue;
+      const parts = selector.split(/,(?![^(]*\))/).map(s => s.trim());
+      for (const part of parts) {
+        if (!part.includes(':focus-visible')) continue;
+        assert.match(part, /data-input-modality="keyboard"/, `${rel} 中 ${part} 缺少 keyboard 模态门控`);
+      }
+    }
+  }
 });

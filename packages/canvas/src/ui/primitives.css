@@ -315,6 +315,8 @@ button.ui-section-header { cursor: pointer; }
     animation: none;
   }
 }
+.canvas-free-text-body :not(pre) > code { border-radius: var(--rounded-sm); }
+.canvas-free-text-body pre { border-radius: var(--rounded-md); }
 .ui-empty-state {
   display: grid;
   align-content: center;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { isPlainObject as isObject } from './runtime-utils.mjs';
+import { isPlainObject as isObject, resolveSafeCwd } from './runtime-utils.mjs';
 import { promisify } from 'node:util';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
@@ -294,7 +294,11 @@ export async function resolveOrcaWorktree({
     const args = ['worktree', 'list', '--json'];
     if (environment) args.push('--environment', environment);
     try {
-      const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
+      const safeCwd = resolveSafeCwd(projectReal, homeDir);
+      const { stdout } = await execFileImpl(orcaBin, args, {
+        timeout: timeoutMs,
+        ...(safeCwd ? { cwd: safeCwd } : {}),
+      });
       const parsed = tryParseOrcaJson(stdout);
       if (!parsed || parsed.ok === false) {
         return {
@@ -624,12 +628,17 @@ export function createOrcaCliOps({
   });
   const listCache = createOrcaListCache({ ttlMs: listCacheTtlMs, nowFn });
 
+  const withSafeCwd = (options = {}) => {
+    const { cwd: _ignored, ...rest } = options;
+    const cwd = resolveSafeCwd(options.cwd);
+    return cwd ? { ...rest, cwd } : rest;
+  };
   const runExec = (args, options = {}) => limiter.run(
-    () => execFileImpl(orcaBin, args, options),
+    () => execFileImpl(orcaBin, args, withSafeCwd(options)),
     { signal: options.signal ?? null },
   );
   const runWaitExec = (args, options = {}) => waitLimiter.run(
-    () => execFileImpl(orcaBin, args, options),
+    () => execFileImpl(orcaBin, args, withSafeCwd(options)),
     { signal: options.signal ?? null },
   );
 
@@ -679,7 +688,7 @@ export function createOrcaCliOps({
         timeoutMs,
         realpathImpl,
         worktrees: wtRes.ok ? wtRes.worktrees : undefined,
-        execFileImpl: (bin, args, opts) => limiter.run(() => execFileImpl(bin, args, opts)),
+        execFileImpl: (bin, args, opts) => limiter.run(() => execFileImpl(bin, args, withSafeCwd(opts))),
         orcaBin,
       });
     },

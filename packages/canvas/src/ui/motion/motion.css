@@ -27,7 +27,7 @@
 .canvas-inline-stage .canvas-inline-composer,
 .canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
 .canvas-inline-stage .canvas-inline-composer[data-multiline="true"],
-.canvas-inline-surface[data-stage="compose"]:has([data-multiline="true"]) > [data-motion-surface] { border-radius: var(--rounded-lg); }
+.canvas-inline-surface[data-stage="compose"]:has([data-multiline="true"]) > [data-motion-surface] { border-radius: 16px; }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
 [data-motion-presence="sheet"] {
   --motion-from: translate3d(8px, 0, 0) scale(.98);
@@ -427,6 +427,13 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   background: var(--colors-device-light);
   pointer-events: none;
   transition-property: opacity;
+}
+.device-screen[data-board-theme="dark"] .ui-board-content-cover {
+  background: var(--colors-device-dark);
+}
+.device-screen .ui-board-content-cover:has(> [data-content-state="snapshot"]),
+.device-screen[data-board-theme="dark"] .ui-board-content-cover:has(> [data-content-state="snapshot"]) {
+  background: transparent;
 }
 .ui-board-content-cover[data-motion-exit] { transition: opacity var(--motion-base) var(--ease-out); }
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-content-cover {

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildGroupMoveItems,
   canHandleCanvasPaste,
   clampFreeText,
   collectHistoryProtectedAssetSrcs,
   collectImageAssetSrcs,
   computeAutoTextHeight,
+  computeGroupDragPosition,
   elementsInMarquee,
   findEvictedAssetSrcs,
   initialImageSize,
@@ -13,6 +15,8 @@ import {
   DEFAULT_FREE_TEXT_WIDTH,
   clampFontSize,
   measureFreeTextNatural,
+  mergePaintedScene,
+  resolveGroupDragMembers,
   resolveTextToolbar,
   oneLineTextHeight,
   FREE_FONT_SIZE_PRESETS,
@@ -26,6 +30,7 @@ import {
   withMeasuredScene,
   resolvePasteWorldPoint,
 } from '../../src/canvas/free-elements-model.mjs';
+import { setBoardMove } from '../../src/canvas/canvas-guides.mjs';
 import { computeLayoutAvoidance } from '../../src/canvas/board-avoidance.mjs';
 import { executeUpdateElement, planPropertyRestore } from '../../src/canvas/property-history.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
@@ -568,4 +573,164 @@ test('[撤销] 孤儿图片撤销保护：撤销/重做栈中的图片受保护�
   assert.deepEqual(findEvictedAssetSrcs(prevHistory, nextHistory, []), ['assets/pasted-b.png']);
   // 若画布当前仍引用 imgB（例如其他元素复用同一 src），则不清理
   assert.deepEqual(findEvictedAssetSrcs(prevHistory, nextHistory, [imgB]), []);
+});
+
+test('[业务] resolveGroupDragMembers：多选自由元素与混选双起点均返回成组，选区外或 Section 混选回退单选（#218）', () => {
+  const boards = [{ id: 'b1', x: 0, y: 0, w: 390, h: 844 }];
+  const elements = [
+    { id: 'txt-1', kind: 'text', x: 450, y: 40, w: 120, h: 32 },
+    { id: 'img-1', kind: 'image', x: 600, y: 40, w: 200, h: 120 },
+  ];
+
+  const multiEl = resolveGroupDragMembers({
+    selectedList: ['txt-1', 'img-1'],
+    selectedSet: new Set(['txt-1', 'img-1']),
+    triggerId: 'txt-1',
+    boards,
+    elements,
+  });
+  assert.equal(multiEl.hasBoards, false);
+  assert.equal(multiEl.hasElements, true);
+  assert.deepEqual([...multiEl.movingIds], ['txt-1', 'img-1']);
+
+  const fromBoard = resolveGroupDragMembers({
+    selectedList: ['b1', 'txt-1'],
+    selectedSet: new Set(['b1', 'txt-1']),
+    triggerId: 'b1',
+    boards,
+    elements,
+  });
+  const fromElement = resolveGroupDragMembers({
+    selectedList: ['b1', 'txt-1'],
+    selectedSet: new Set(['b1', 'txt-1']),
+    triggerId: 'txt-1',
+    boards,
+    elements,
+  });
+  assert.equal(fromBoard.hasBoards && fromBoard.hasElements, true);
+  assert.deepEqual([...fromBoard.movingIds], ['b1', 'txt-1']);
+  assert.deepEqual([...fromElement.movingIds], ['b1', 'txt-1']);
+
+  assert.equal(resolveGroupDragMembers({
+    selectedList: ['txt-1', 'img-1'],
+    selectedSet: new Set(['txt-1', 'img-1']),
+    triggerId: 'b1',
+    boards,
+    elements,
+  }), null, '选区外节点起拖回退单节点');
+  assert.equal(resolveGroupDragMembers({
+    selectedList: ['sec-1', 'txt-1'],
+    selectedSet: new Set(['sec-1', 'txt-1']),
+    triggerId: 'txt-1',
+    boards,
+    elements,
+  }), null, 'Section + 自由元素不纳入本次混选拖动');
+});
+
+test('[业务] computeGroupDragPosition & mergePaintedScene：多选外包围盒磁吸、Alt/Shift 与混选同步预览（#218）', () => {
+  const peer = { id: 'peer', x: 0, y: 100, w: 390, h: 844 };
+  const txt = { id: 'txt-1', kind: 'text', x: 540, y: 103, w: 120, h: 32 };
+  const img = { id: 'img-1', kind: 'image', x: 700, y: 103, w: 160, h: 100 };
+  const board = { id: 'b1', x: 540, y: 200, w: 390, h: 844 };
+
+  // 水平 Shift 锁轴 + 外包围盒 160 间距吸附（txt 左边 540 -> 550，Y 严守 103）
+  const locked = computeGroupDragPosition({
+    items: [txt, img],
+    primary: txt,
+    origin: { x: 0, y: 0 },
+    point: { x: 12, y: -3 },
+    peers: [peer],
+    zoom: 1,
+    snap: true,
+    shift: true,
+  });
+  assert.deepEqual(locked.delta, { x: 10, y: 0 });
+  assert.deepEqual(locked.positionsById['txt-1'], { x: 550, y: 103 });
+  assert.deepEqual(locked.positionsById['img-1'], { x: 710, y: 103 });
+
+  // Alt 关闭磁吸保留浮点位移
+  const free = computeGroupDragPosition({
+    items: [txt, img],
+    primary: txt,
+    origin: { x: 0, y: 0 },
+    point: { x: 12.5, y: -2.5 },
+    peers: [peer],
+    zoom: 1,
+    snap: false,
+  });
+  assert.deepEqual(free.delta, { x: 12.5, y: -2.5 });
+  assert.deepEqual(free.spacing, []);
+
+  // mergePaintedScene 双向合并 positionsById（画板起拖与元素起拖均同步更新两侧）
+  const scene = { boards: [board, peer], elements: [txt, img] };
+  const mixedPositions = { b1: { x: 560, y: 220 }, 'txt-1': { x: 560, y: 123 } };
+  const fromEl = mergePaintedScene(scene, null, null, { ids: new Set(['b1', 'txt-1']), positionsById: mixedPositions, moving: true, hasBoards: true });
+  assert.equal(fromEl.boards[0].x, 560);
+  assert.equal(fromEl.elements[0].x, 560);
+  assert.equal(fromEl.elements[0].w, 120);
+  const fromBoard = mergePaintedScene(scene, { ids: new Set(['b1', 'txt-1']), positionsById: mixedPositions, moving: true, hasElements: true }, null, null);
+  assert.equal(fromBoard.boards[0].y, 220);
+  assert.equal(fromBoard.elements[0].y, 123);
+  const single = mergePaintedScene(scene, null, null, { id: 'txt-1', x: 580, y: 140, w: 120, h: 32 });
+  assert.equal(single.elements[0].x, 580);
+  assert.equal(single.boards[0].x, 540);
+});
+
+test('[撤销] buildGroupMoveItems：保留自动宽文本语义与容器内画板本地坐标，单条 nodes 记录一步撤销/重做（#218）', () => {
+  const model = createSceneModel({
+    schema: 'miyoo/0',
+    groups: [{ id: 'g1', kind: 'flow', title: 'G1' }],
+    scenes: [
+      { id: 'b-in', parent: 'g1', title: 'B1', source: { kind: 'placeholder' } },
+      { id: 'b-auto', title: 'B2', source: { kind: 'placeholder' } },
+    ],
+    elements: [
+      { id: 'txt-auto', kind: 'text', text: '自动宽' },
+      { id: 'img-1', kind: 'image', src: 'assets/a.png', naturalWidth: 100, naturalHeight: 80 },
+    ],
+  }, {
+    schema: 'miyoo/0',
+    nodes: {
+      g1: { x: 100, y: 200 },
+      'b-in': { x: 20, y: 30, w: 390, h: 844 },
+      'txt-auto': { x: 500, y: 100, h: 32 },
+      'img-1': { x: 700, y: 100, w: 100, h: 80 },
+    },
+  }, {});
+
+  const bIn = model.boards.get('b-in');
+  const bAuto = model.boards.get('b-auto');
+  const txtAuto = { id: 'txt-auto', kind: 'text', fixedWidth: false, x: 500, y: 100, w: 60, h: 32 };
+  const img = { id: 'img-1', kind: 'image', x: 700, y: 100, w: 100, h: 80 };
+
+  const items = buildGroupMoveItems({
+    boards: [bIn, bAuto],
+    elements: [txtAuto, img],
+    delta: { x: 40, y: -20 },
+    beforeById: {
+      'b-in': { x: 20, y: 30, w: 390, h: 844 },
+      'b-auto': null,
+      'txt-auto': { x: 500, y: 100, h: 32 },
+      'img-1': { x: 700, y: 100, w: 100, h: 80 },
+    },
+    model,
+  });
+
+  assert.deepEqual(items, [
+    { id: 'b-in', before: { x: 20, y: 30, w: 390, h: 844 }, after: { x: 60, y: 10, w: 390, h: 844 } },
+    { id: 'b-auto', before: null, after: { x: bAuto.x + 40, y: bAuto.y - 20 } },
+    { id: 'txt-auto', before: { x: 500, y: 100, h: 32 }, after: { x: 540, y: 80, h: 32 } },
+    { id: 'img-1', before: { x: 700, y: 100, w: 100, h: 80 }, after: { x: 740, y: 80, w: 100, h: 80 } },
+  ]);
+  assert.equal(Object.hasOwn(items[2].after, 'w'), false, '自动宽文本移动后不写入固定宽度 w');
+
+  const entry = { kind: 'nodes', items, order: 1 };
+  const saved = setBoardMove({ past: [], future: [] }, entry);
+  assert.equal(saved.past.length, 1);
+  const undone = setBoardMove(saved, entry, false, 2);
+  assert.equal(undone.past.length, 0);
+  assert.equal(undone.future.length, 1);
+  const redone = setBoardMove(undone, undone.future.at(-1), true);
+  assert.equal(redone.past.length, 1);
+  assert.equal(redone.future.length, 0);
 });

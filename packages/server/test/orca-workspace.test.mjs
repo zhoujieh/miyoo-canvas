@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { ensureSafeProcessCwd, resolveSafeCwd } from '../src/runtime-utils.mjs';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import {
   bareOrcaSessionId,
@@ -336,4 +337,93 @@ test('[业务] #101 #129 resolveOrcaWorktree 优先级：精确匹配 > 最深�
   });
   assert.equal(unmounted.ok, false);
   assert.equal(unmounted.reason, 'worktree_not_found');
+});
+
+test('[业务] runtime-utils：resolveSafeCwd 与 ensureSafeProcessCwd 校验目录并在失效时回退家目录（#213）', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-safe-cwd-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const validDir = path.join(root, 'valid');
+  const missingDir = path.join(root, 'missing-shipit-dir');
+  await mkdir(validDir, { recursive: true });
+
+  assert.equal(resolveSafeCwd(validDir), validDir);
+  assert.equal(resolveSafeCwd(missingDir), homedir());
+  assert.equal(resolveSafeCwd(undefined, validDir), validDir);
+  assert.equal(resolveSafeCwd(missingDir, path.join(root, 'also-missing')), homedir());
+
+  const chdirCalls = [];
+  const keepRes = ensureSafeProcessCwd(homedir(), {
+    getCwd: () => validDir,
+    chdir: dir => chdirCalls.push(dir),
+  });
+  assert.deepEqual(keepRes, { changed: false, cwd: validDir });
+  assert.equal(chdirCalls.length, 0);
+
+  const fallbackRes = ensureSafeProcessCwd(homedir(), {
+    getCwd: () => {
+      const err = new Error('ENOENT: uv_cwd');
+      err.code = 'ENOENT';
+      throw err;
+    },
+    chdir: dir => chdirCalls.push(dir),
+  });
+  assert.deepEqual(fallbackRes, { changed: true, cwd: homedir() });
+  assert.deepEqual(chdirCalls, [homedir()]);
+
+  const silentErrRes = ensureSafeProcessCwd(homedir(), {
+    getCwd: () => missingDir,
+    chdir: () => {
+      throw new Error('EACCES');
+    },
+  });
+  assert.deepEqual(silentErrRes, { changed: false, cwd: null });
+});
+
+test('[业务] orca-workspace：resolveOrcaWorktree 与 createOrcaCliOps 默认传入有效 cwd（#213）', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-orca-cwd-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const projectDir = path.join(root, 'proj');
+  const missingDir = path.join(root, 'gone');
+  await mkdir(projectDir, { recursive: true });
+
+  const recordedOpts = [];
+  const mockExec = async (_bin, _args, opts) => {
+    recordedOpts.push(opts);
+    return { stdout: JSON.stringify({ ok: true, result: { worktrees: [] } }), stderr: '' };
+  };
+
+  await resolveOrcaWorktree({
+    projectDir,
+    execFileImpl: mockExec,
+  });
+  assert.equal(recordedOpts.at(-1)?.cwd, await realpath(projectDir));
+
+  const cli = createOrcaCliOps({ execFileImpl: mockExec });
+  await cli.runExec(['agent', 'list', '--json']);
+  assert.equal(recordedOpts.at(-1)?.cwd, homedir());
+
+  await cli.runExec(['agent', 'list', '--json'], { cwd: missingDir });
+  assert.equal(recordedOpts.at(-1)?.cwd, homedir());
+
+  await cli.runExec(['agent', 'list', '--json'], { cwd: projectDir });
+  assert.equal(recordedOpts.at(-1)?.cwd, projectDir);
+
+  await cli.runWaitExec(['agent', 'wait', 'req-1'], { cwd: missingDir });
+  assert.equal(recordedOpts.at(-1)?.cwd, homedir());
+
+  // 即使极端环境下 resolveSafeCwd 不可用（返回 undefined），也应剔除调用方传入的失效 cwd
+  const origHome = process.env.HOME;
+  const origUserProfile = process.env.USERPROFILE;
+  process.env.HOME = missingDir;
+  process.env.USERPROFILE = missingDir;
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME;
+    else process.env.HOME = origHome;
+    if (origUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = origUserProfile;
+  });
+  await cli.runExec(['agent', 'list', '--json'], { cwd: missingDir });
+  assert.equal('cwd' in (recordedOpts.at(-1) ?? {}), false);
 });

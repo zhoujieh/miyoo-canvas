@@ -208,7 +208,7 @@
   background: var(--fill-selected);
 }
 
-.change-sheet-connect-guide:focus-visible {
+html[data-input-modality="keyboard"] .change-sheet-connect-guide:focus-visible {
   outline: 2px solid var(--colors-primary);
   outline-offset: 2px;
 }

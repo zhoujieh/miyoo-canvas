@@ -589,11 +589,14 @@ export function AgentPickerPanel({
                             onClick={() => void handleConfirm({ useRetryOp: true })}
                           />
                         ) : (
-                          <Button
+                          <IconButton
                             size="sm"
                             variant="primary"
+                            className="agent-picker-submit-btn"
                             data-testid="agent-launch-submit"
                             label={confirmLabel}
+                            tooltip={confirmLabel}
+                            icon={<Glyph name="ArrowUp" size={14} />}
                             isLoading={busy}
                             isDisabled={!canConfirm}
                             onClick={() => void handleConfirm({ useRetryOp: false })}
