@@ -89,6 +89,12 @@
           },
           "sceneTitle": {
             "type": "string"
+          },
+          "anchorId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 128 }, { "type": "null" }]
+          },
+          "anchor": {
+            "anyOf": [{ "type": "object" }, { "type": "null" }]
           }
         }
       }

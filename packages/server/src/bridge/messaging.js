@@ -95,10 +95,14 @@ export function installMessagingModule(ctx) {
 
   function updatePage() {
     if (!ctx.binding) return;
-    if (ctx.lastRoute !== cleanURL()) {
-      ctx.trail = []; ctx.lastRoute = cleanURL();
+    const nextRoute = cleanURL();
+    if (ctx.lastRoute !== nextRoute) {
+      // 跨页切路由不清空 trail，改为记录路由迁移步进
+      ctx.recordRouteTransition?.(ctx.lastRoute, nextRoute);
+      ctx.lastRoute = nextRoute;
       ctx.markSnapshotDirty?.('route');
       if (ctx.hasStyleEntries()) ctx.reconcileStyles();
+      ctx.scheduleAnchors?.();
     }
     publish();
     ctx.publishNavigationState();
@@ -195,6 +199,7 @@ export function installMessagingModule(ctx) {
       return el ? ctx.context(el, x, y) : null;
     },
     [BRIDGE_COMMANDS.FOCUS_ANCHOR]: ({ note, request }) => ctx.focus(note, request),
+    [BRIDGE_COMMANDS.RESTORE_ANCHOR_V2]: payload => ctx.viaNested(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, payload, ctx.restoreAnchorV2),
     [BRIDGE_COMMANDS.PING]: () => 'pong',
     [BRIDGE_COMMANDS.GET_STATE]: snapshot,
     [BRIDGE_COMMANDS.CAPTURE_SNAPSHOT]: ctx.captureSnapshot,

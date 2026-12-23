@@ -217,9 +217,31 @@ export function installNestedModule(ctx) {
       ctx.editHit = null;
       ctx.renderMeasurement();
       for (const other of nestedFrames.values()) if (other !== record) nestedPost(other, BRIDGE_COMMANDS.CLEAR_SELECTION);
+      const frameEntry = {
+        selector: ctx.selectorOf(record.frame),
+        route: data.element?.anchor?.topology?.route ?? data.element?.anchor?.route ?? '/',
+      };
+      const parentRoute = ctx.cleanURL();
+      const nestedAnchor = data.element?.anchor
+        ? {
+            ...data.element.anchor,
+            route: parentRoute,
+            frames: [frameEntry, ...(data.element.anchor.topology?.frames ?? data.element.anchor.frames ?? [])],
+            ...(data.element.anchor.topology
+              ? {
+                  topology: {
+                    ...data.element.anchor.topology,
+                    route: parentRoute,
+                    frames: [frameEntry, ...(data.element.anchor.topology.frames ?? [])],
+                  },
+                }
+              : {}),
+          }
+        : undefined;
       const element = data.element && {
         ...data.element,
         selector: nestedSelector(record, data.element.selector),
+        ...(nestedAnchor ? { anchor: nestedAnchor } : {}),
         ...(data.element.expandTarget?.selector
           ? { expandTarget: { ...data.element.expandTarget, selector: nestedSelector(record, data.element.expandTarget.selector) } }
           : {}),
@@ -240,12 +262,22 @@ export function installNestedModule(ctx) {
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && ctx.canvasTool === 'comment') {
       const { anchor, point } = data;
+      const frameEntry = { selector: ctx.selectorOf(record.frame), route: anchor?.topology?.route ?? anchor?.route ?? '/' };
+      const nextFrames = [frameEntry, ...(anchor?.topology?.frames ?? anchor?.frames ?? [])];
+      const nextRoute = ctx.cleanURL();
       ctx.signal(BRIDGE_PAGE_TYPES.ANNOTATION_ADD, {
         point: nestedPoint(record, point),
         anchor: {
           ...anchor,
-          route: ctx.cleanURL(),
-          frames: [{ selector: ctx.selectorOf(record.frame), route: anchor.route }, ...anchor.frames || []],
+          route: nextRoute,
+          frames: nextFrames,
+          ...(anchor?.topology ? {
+            topology: {
+              ...anchor.topology,
+              route: nextRoute,
+              frames: nextFrames,
+            },
+          } : {}),
         },
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS) {

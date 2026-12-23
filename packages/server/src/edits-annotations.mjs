@@ -1,3 +1,4 @@
+import { forcePublicAnnotationTrust, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
 import { MediaError } from './review-media.mjs';
 
 const MiB = 1024 ** 2;
@@ -6,7 +7,7 @@ export const DEFAULT_MAX_ANNOTATION_BYTES = 16 * MiB;
 
 const ANNOTATION_FIELDS = [
   'id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
-  'route', 'device', 'scrollY', 'sceneTitle',
+  'route', 'device', 'scrollY', 'sceneTitle', 'anchor', 'anchorId',
 ];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -181,8 +182,30 @@ export async function applyAnnotationEdit(
       }
       item['x-replies'] = validatedReplies;
     }
+    if (item['x-anchor'] && typeof item['x-anchor'] === 'object') {
+      const normalizedAnchor = normalizeElementAnchor(item['x-anchor'], {
+        sceneId: item.scene,
+        route: item.route,
+        point: item.point,
+        scrollY: item.scrollY,
+        trustDomain: publicActor ? 'public' : (item['x-trust-domain'] === 'public' ? 'public' : 'local'),
+      });
+      item['x-anchor'] = normalizedAnchor;
+      item.anchorId = normalizedAnchor.anchorId;
+    } else if (item.anchor && typeof item.anchor === 'object') {
+      const normalizedAnchor = normalizeElementAnchor(item.anchor, {
+        sceneId: item.scene,
+        route: item.route,
+        point: item.point,
+        scrollY: item.scrollY,
+        trustDomain: publicActor ? 'public' : (item['x-trust-domain'] === 'public' ? 'public' : 'local'),
+      });
+      item.anchor = normalizedAnchor;
+      item.anchorId = normalizedAnchor.anchorId;
+    }
     if (publicActor) {
       item['x-reviewer-id'] = publicActor.viewerAuthorId;
+      item = forcePublicAnnotationTrust(item);
     }
     clearAnnotationTombstone(data, item.id);
     if (isRestore && Array.isArray(item['x-replies'])) {

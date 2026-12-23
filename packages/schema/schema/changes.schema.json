@@ -164,6 +164,36 @@
           "anchor": {
             "anyOf": [{ "type": "object" }, { "type": "null" }]
           },
+          "anchorId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 128 }, { "type": "null" }]
+          },
+          "turnId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 128 }, { "type": "null" }]
+          },
+          "itemId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }]
+          },
+          "sessionId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 128 }, { "type": "null" }]
+          },
+          "targetType": {
+            "anyOf": [{ "type": "string", "enum": ["element", "board", "scene", "project"] }, { "type": "null" }]
+          },
+          "beforeSnapshotKey": {
+            "anyOf": [{ "type": "string", "maxLength": 256 }, { "type": "null" }]
+          },
+          "agentReplyExcerpt": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "text": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "skills": {
+            "anyOf": [{ "type": "array", "items": { "type": "string", "maxLength": 64 } }, { "type": "null" }]
+          },
+          "preferredMcps": {
+            "anyOf": [{ "type": "array", "items": { "type": "string", "maxLength": 64 } }, { "type": "null" }]
+          },
           "legacyStatus": {
             "type": "string"
           },
@@ -424,6 +454,12 @@
                 "elementText": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "point": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
                 "anchor": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
+                "anchorId": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },
+                "turnId": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },
+                "sessionId": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },
+                "targetType": { "anyOf": [{ "type": "string", "maxLength": 32 }, { "type": "null" }] },
+                "skills": { "anyOf": [{ "type": "array", "items": { "type": "string", "maxLength": 64 } }, { "type": "null" }] },
+                "preferredMcps": { "anyOf": [{ "type": "array", "items": { "type": "string", "maxLength": 64 } }, { "type": "null" }] },
                 "prop": { "type": "string" },
                 "label": { "type": "string" },
                 "before": { "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }] },

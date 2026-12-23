@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -281,7 +282,9 @@ function stripPublicCanvasTransientFields(canvas) {
   return {
     canvas: stripPublicCanvasTransientFields(data.canvas ?? null),
     layout: data.layout ?? null,
-    annotations: data.annotations ?? null,
+    annotations: data.annotations
+      ? stripPublicAnchorFields(data.annotations, { knownDirs })
+      : null,
     view: data.view ?? null,
     devices: data.devices ?? {},
     diagnostics,

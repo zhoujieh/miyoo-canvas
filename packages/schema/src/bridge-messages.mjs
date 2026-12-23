@@ -65,6 +65,7 @@ export const BRIDGE_COMMANDS = Object.freeze({
   SYNC_LINK_ANCHORS: 'syncLinkAnchors',
   CAPTURE_ANCHOR: 'captureAnchor',
   FOCUS_ANCHOR: 'focusAnchor',
+  RESTORE_ANCHOR_V2: 'restoreAnchorV2',
   PING: 'ping',
   GET_STATE: 'getState',
   CAPTURE_SNAPSHOT: 'captureSnapshot',
@@ -433,6 +434,10 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     },
     [BRIDGE_COMMANDS.FOCUS_ANCHOR]: {
       payloadFields: ['note', 'request'],
+      nestedMode: 'viaNested',
+    },
+    [BRIDGE_COMMANDS.RESTORE_ANCHOR_V2]: {
+      payloadFields: ['anchor', 'note', 'request', 'trustDomain'],
       nestedMode: 'viaNested',
     },
     [BRIDGE_COMMANDS.PING]: {

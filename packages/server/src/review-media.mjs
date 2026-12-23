@@ -12,6 +12,7 @@ const MiB = 1024 ** 2;
 export const DEFAULT_MAX_VIDEO_BYTES = 25 * MiB;
 export const DEFAULT_PUBLIC_MAX_VIDEO_BYTES = 50 * MiB;
 export const DEFAULT_MAX_AUDIO_BYTES = 10 * MiB;
+export const DEFAULT_MAX_CROP_BYTES = 16 * 1024;
 const MAX_AUDIO_DURATION_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_TOTAL_MEDIA_BYTES = 500 * MiB;
 const day = 24 * 60 * 60 * 1000;
@@ -25,6 +26,7 @@ export const MEDIA_MIME_SPECS = Object.freeze({
   'video/mp4': Object.freeze({ kind: 'video', mime: 'video/mp4', ext: 'mp4', defaultName: '视频.mp4' }),
   'audio/webm': Object.freeze({ kind: 'audio', mime: 'audio/webm', ext: 'webm', defaultName: '语音.webm' }),
   'audio/mp4': Object.freeze({ kind: 'audio', mime: 'audio/mp4', ext: 'm4a', defaultName: '语音.m4a' }),
+  'image/webp': Object.freeze({ kind: 'crop', mime: 'image/webp', ext: 'webp', defaultName: '落点裁剪.webp' }),
 });
 const ALLOWED_MEDIA_EXTS = new Set(Object.values(MEDIA_MIME_SPECS).map(spec => spec.ext));
 
@@ -181,17 +183,29 @@ export function validWebm(bytes) {
     && bytes[headerEnd + 3] === 0x67;
 }
 
+export function validWebp(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > DEFAULT_MAX_CROP_BYTES) return false;
+  return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+}
+
 export function validMediaBytes(bytes, mime) {
   const baseMime = normalizeMediaMime(mime);
   if (baseMime === 'video/mp4') return validMp4(bytes);
   if (baseMime === 'audio/webm') return validWebm(bytes);
   if (baseMime === 'audio/mp4') return validAudioMp4(bytes);
+  if (baseMime === 'image/webp') return validWebp(bytes);
   return false;
 }
 
 function mediaReferences(data) {
   const refs = new Map();
   for (const item of list(data?.items)) {
+    for (const anchorCandidate of [item?.['x-anchor'], item?.anchor]) {
+      const cropId = anchorCandidate?.cropRef?.id;
+      if (validId(cropId)) {
+        refs.set(cropId.toLowerCase(), MEDIA_MIME_SPECS['image/webp']);
+      }
+    }
     for (const entry of [item, ...list(item?.['x-replies'])]) {
       for (const attachment of list(entry?.['x-attachments'])) {
         if (!validId(attachment?.id)) continue;
@@ -532,12 +546,14 @@ export function createReviewMedia({
         }
         const baseMime = normalizeMediaMime(request.headers['content-type']);
         const spec = MEDIA_MIME_SPECS[baseMime];
-        if (!spec) throw new MediaError(415, '仅支持 video/mp4、audio/webm 与 audio/mp4');
-        const limitBytes = spec.kind === 'audio' ? effectiveMaxAudioBytes : effectiveMaxVideoBytes;
-        const label = spec.kind === 'audio' ? '音频' : '视频';
+        if (!spec) throw new MediaError(415, '仅支持 video/mp4、audio/webm、audio/mp4 与 image/webp');
+        const limitBytes = spec.kind === 'crop'
+          ? DEFAULT_MAX_CROP_BYTES
+          : (spec.kind === 'audio' ? effectiveMaxAudioBytes : effectiveMaxVideoBytes);
+        const label = spec.kind === 'crop' ? '裁剪小图' : (spec.kind === 'audio' ? '音频' : '视频');
         const bytes = await uploadBytes(request, limitBytes, label);
         if (!validMediaBytes(bytes, spec.mime)) {
-          throw new MediaError(400, spec.kind === 'audio' ? '音频容器格式无效' : 'MP4 容器格式无效');
+          throw new MediaError(400, spec.kind === 'crop' ? 'WebP 裁剪小图格式无效' : (spec.kind === 'audio' ? '音频容器格式无效' : 'MP4 容器格式无效'));
         }
         await transaction(() => publish(id, bytes, spec.ext));
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -578,12 +594,28 @@ export function createReviewMedia({
     }
   }
 
+  async function resolveCropPath(id) {
+    if (!validId(id)) return null;
+    try {
+      const dir = await directory();
+      const target = path.join(dir, mediaPath(id, 'webp'));
+      const handle = await openRegular(target);
+      if (!handle) return null;
+      await handle.close();
+      return target;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     transaction,
     sanitize,
     collect,
     handle,
+    resolveCropPath,
     maxVideoBytes: effectiveMaxVideoBytes,
     maxAudioBytes: effectiveMaxAudioBytes,
+    maxCropBytes: DEFAULT_MAX_CROP_BYTES,
   };
 }

@@ -1,23 +1,34 @@
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { normalizeElementAnchor, sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
+import {
+  buildSafeSelector,
+  compactSemanticClasses,
+  extractFrameworkSourceHint,
+} from './anchor-replay.js';
 
 export function installAnchorsModule(ctx) {
   const { miyooOverlaySelector, sandboxed } = ctx;
   let anchorFrame = 0, anchorSignature = '';
+  let anchorResizeObserver = null;
+  let anchorMutationObserver = null;
+  let anchorMutationTimer = 0;
+  let anchorEventsAttached = false;
 
   function selector(el) {
-    if (!el || el === document.body) return 'body';
-    if (el === document.documentElement) return 'html';
-    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
-    const parts = [];
-    for (let node = el; node?.parentElement && node !== document.body && parts.length < 12; node = node.parentElement) {
-      const peers = [...node.parentElement.children].filter(x => x.tagName === node.tagName);
-      parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + (peers.indexOf(node) + 1) + ')');
-      if (node.parentElement === document.body) parts.unshift('body');
-    }
-    return parts.join(' > ');
+    return buildSafeSelector(el, ctx.find) || 'body';
   }
-  const textOf = el => (el?.getAttribute('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
-  function locator(el) { return { css: selector(el), tag: el.tagName, text: textOf(el) }; }
+  const textOf = el => (el?.getAttribute?.('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+  function locator(el) {
+    const testId = el?.getAttribute?.('data-testid')?.trim() || null;
+    const role = el?.getAttribute?.('role')?.trim() || null;
+    return {
+      css: selector(el),
+      tag: el?.tagName || String(el?.localName || '').toUpperCase(),
+      text: textOf(el),
+      ...(testId ? { testId } : {}),
+      ...(role ? { role } : {}),
+    };
+  }
   function resolve(l) {
     if (!l) return null;
     let el;
@@ -82,36 +93,128 @@ export function installAnchorsModule(ctx) {
   }
   function scrollState(el) {
     const out = [];
-    for (let p = el.parentElement; p; p = p.parentElement) {
+    for (let p = el?.parentElement; p; p = p.parentElement) {
       if (p.scrollHeight > p.clientHeight + 2 || p.scrollWidth > p.clientWidth + 2) {
-        out.push({ target: locator(p), top: p.scrollTop, left: p.scrollLeft });
+        out.push({ target: locator(p), top: p.scrollTop || 0, left: p.scrollLeft || 0 });
       }
     }
-    return { window: { x: scrollX, y: scrollY }, containers: out };
+    const winX = typeof window.scrollX === 'number' ? window.scrollX : 0;
+    const winY = typeof window.scrollY === 'number' ? window.scrollY : 0;
+    return { window: { x: winX, y: winY }, containers: out };
   }
-  // Only UI disclosure actions that actually reveal an overlay are eligible for replay.
+  // Track cross-page navigation & UI disclosure actions (modal/drawer/tab/accordion/popover) without clearing trail on route change.
   const overlaySelector = '[role="dialog"],[aria-modal="true"],dialog[open],[popover]:popover-open,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="Drawer"],[class*="popup"],[class*="Popup"],[class*="sheet"],[class*="Sheet"]';
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
   ctx.trail = [];
   ctx.lastRoute = ctx.cleanURL();
-  const unsafe = el => el.closest('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
+  const unsafe = el => el.closest?.('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
   document.addEventListener('click', e => {
     if (ctx.mode || ctx.restoring || ctx.probingNavigation || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
-    const el = e.target.closest('button,a,[role="button"],[role="tab"],[aria-controls],[tabindex]') || e.target;
+    const el = e.target.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || e.target;
     if (unsafe(el)) return;
     const before = new Set(overlays()), route = ctx.cleanURL(), target = locator(el);
+    const wasExpanded = el.getAttribute?.('aria-expanded');
+    const roleAttr = el.getAttribute?.('role');
+    const isSummary = el.tagName === 'SUMMARY';
+    const hasPopup = el.hasAttribute?.('aria-haspopup') || el.hasAttribute?.('popovertarget');
     scheduleDisclosure(() => {
-      if (route !== ctx.cleanURL()) { ctx.trail = []; ctx.lastRoute = ctx.cleanURL(); return; }
+      const currentRoute = ctx.cleanURL();
+      if (route !== currentRoute) {
+        ctx.recordRouteTransition?.(sanitizeAnchorRoute(route), sanitizeAnchorRoute(currentRoute));
+        ctx.lastRoute = currentRoute;
+        return;
+      }
       const opened = overlays().filter(x => !before.has(x));
-      if (opened.length && !ctx.trail.some(a => a.target.css === target.css)) ctx.trail.push({ target, overlay: locator(opened[opened.length - 1]) });
-      else if (el.getAttribute('role') === 'tab' && overlays().length) ctx.trail.push({ target });
-      if (ctx.trail.length > 8) ctx.trail = ctx.trail.slice(-8);
+      if (opened.length) {
+        const openedEl = opened[opened.length - 1];
+        const kind = openedEl.matches?.('[popover]:popover-open') || hasPopup ? 'popover' : 'disclosure';
+        ctx.pushTrailStep?.({
+          kind,
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          overlay: locator(openedEl),
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (roleAttr === 'tab' || el.hasAttribute?.('aria-selected')) {
+        ctx.pushTrailStep?.({
+          kind: 'tab',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (isSummary || (wasExpanded !== null && el.getAttribute?.('aria-expanded') !== wasExpanded)) {
+        ctx.pushTrailStep?.({
+          kind: 'accordion',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (hasPopup) {
+        ctx.pushTrailStep?.({
+          kind: 'popover',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      }
     }, 180);
   }, true);
-  function context(el, x, y) {
+
+  function context(el, x, y, { includeSourceHint = true } = {}) {
     const r = el.getBoundingClientRect();
     const open = overlays();
-    return { route: ctx.cleanURL(), title: document.title, target: locator(el), x: (x - r.left) / r.width, y: (y - r.top) / r.height, scroll: scrollState(el), trail: open.length ? ctx.trail : [], overlay: open.length ? locator(open[open.length - 1]) : null };
+    const relX = r.width > 0 ? Math.min(1, Math.max(0, (x - r.left) / r.width)) : 0.5;
+    const relY = r.height > 0 ? Math.min(1, Math.max(0, (y - r.top) / r.height)) : 0.5;
+    const loc = locator(el);
+    const { semanticClasses, utilityHints } = compactSemanticClasses(el);
+    const siblings = [...(el.parentElement?.children ?? [])].filter(s => s.tagName === el.tagName);
+    const nthOfType = siblings.length > 0 ? siblings.indexOf(el) + 1 : null;
+    const sourceHint = includeSourceHint ? extractFrameworkSourceHint(el, { budgetMs: 0.5 }) : null;
+    const cleanRoute = sanitizeAnchorRoute(ctx.cleanURL());
+    return normalizeElementAnchor({
+      version: 2,
+      topology: {
+        boardId: ctx.boardId || null,
+        serviceId: ctx.serviceId || null,
+        entryRoute: ctx.entryRoute || cleanRoute,
+        route: cleanRoute,
+        stackDepth: Number.isInteger(ctx.stackDepth) ? ctx.stackDepth : (ctx.hasStackParent ? 1 : 0),
+        frames: [],
+      },
+      trail: Array.isArray(ctx.trail) ? ctx.trail.slice() : [],
+      scroll: scrollState(el),
+      overlay: open.length ? locator(open[open.length - 1]) : null,
+      runtime: {
+        identityId: ctx.identityId || null,
+        mockId: ctx.mockId || null,
+        theme: ctx.boardTheme || 'light',
+        viewport: { w: typeof innerWidth === 'number' ? innerWidth : 0, h: typeof innerHeight === 'number' ? innerHeight : 0 },
+      },
+      element: {
+        selector: loc.css,
+        tag: loc.tag,
+        text: loc.text,
+        testId: loc.testId ?? null,
+        ariaLabel: el.getAttribute?.('aria-label')?.trim() || null,
+        role: loc.role ?? null,
+        semanticClasses,
+        utilityHints,
+        ...(nthOfType ? { nthOfType } : {}),
+        point: { x: relX, y: relY },
+        bbox: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+      },
+      sourceHint,
+      cropRef: null,
+      route: cleanRoute,
+      title: document.title,
+      target: loc,
+      x: relX,
+      y: relY,
+    });
   }
 
   function scheduleDisclosure(callback, delay) {
@@ -187,24 +290,71 @@ export function installAnchorsModule(ctx) {
     throw Error('请先打开对应的组件页面');
   }
 
+  function attachAnchorDirtyObservers() {
+    if (!ctx.notes.length) {
+      anchorResizeObserver?.disconnect();
+      anchorMutationObserver?.disconnect();
+      if (anchorMutationTimer) { clearTimeout(anchorMutationTimer); anchorMutationTimer = 0; }
+      return;
+    }
+    if (!anchorEventsAttached) {
+      anchorEventsAttached = true;
+      const onDirty = () => { if (ctx.notes.length) scheduleAnchors(); };
+      window.addEventListener('scroll', onDirty, { capture: true, passive: true });
+      window.addEventListener('resize', onDirty, { passive: true });
+      window.addEventListener('hashchange', onDirty, { passive: true });
+      window.addEventListener('popstate', onDirty, { passive: true });
+      window.addEventListener('transitionend', onDirty, { capture: true, passive: true });
+      window.addEventListener('animationend', onDirty, { capture: true, passive: true });
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      anchorResizeObserver ??= new ResizeObserver(() => {
+        if (ctx.notes.length) scheduleAnchors();
+      });
+      anchorResizeObserver.disconnect();
+      if (document.documentElement) anchorResizeObserver.observe(document.documentElement);
+      if (document.body) anchorResizeObserver.observe(document.body);
+    }
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      anchorMutationObserver ??= new MutationObserver(() => {
+        if (!ctx.notes.length || anchorMutationTimer) return;
+        anchorMutationTimer = setTimeout(() => {
+          anchorMutationTimer = 0;
+          if (ctx.notes.length) scheduleAnchors();
+        }, 120);
+      });
+      anchorMutationObserver.disconnect();
+      anchorMutationObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden', 'open', 'aria-hidden', 'aria-expanded', 'aria-selected'],
+      });
+    }
+  }
+
   function syncAnchors({ notes: entries }) {
     ctx.notes = Array.isArray(entries) ? entries : [];
     for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: ctx.nestedNotes(record) });
+    attachAnchorDirtyObservers();
     scheduleAnchors();
   }
 
   function scheduleAnchors() {
-    if (!ctx.binding || anchorFrame || !ctx.notes.length && !anchorSignature) return;
+    if (!ctx.binding || anchorFrame || (!ctx.notes.length && !anchorSignature)) return;
     anchorFrame = requestAnimationFrame(() => {
       anchorFrame = 0;
-      const route = ctx.cleanURL();
+      if (!ctx.binding) return;
+      const route = sanitizeAnchorRoute(ctx.cleanURL());
       const points = Object.create(null);
       for (const { id, anchor } of ctx.notes) {
-        if (anchor?.route !== route) continue;
-        if (anchor.frames?.length) {
-          const record = ctx.nestedFrames.get(ctx.find(anchor.frames[0].selector));
+        const anchorRoute = sanitizeAnchorRoute(anchor?.topology?.route ?? anchor?.route ?? '');
+        if (anchorRoute !== route) continue;
+        const frames = anchor?.topology?.frames?.length ? anchor.topology.frames : (anchor?.frames ?? []);
+        if (frames.length) {
+          const record = ctx.nestedFrames.get(ctx.find(frames[0].selector));
           const local = record?.points?.[id];
-          if (local === null || record && !visible(record.frame)) points[id] = null;
+          if (local === null || (record && !visible(record.frame))) points[id] = null;
           else if (local) {
             const screen = ctx.nestedPoint(record, local);
             const hit = document.elementFromPoint(screen.x, screen.y);
@@ -212,9 +362,10 @@ export function installAnchorsModule(ctx) {
           }
           continue;
         }
-        const el = resolve(anchor.target);
+        const el = resolve(anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null));
         if (!el) continue;
-        const visiblePoint = point(el, anchor);
+        const ptAnchor = anchor?.element?.point ?? anchor;
+        const visiblePoint = point(el, ptAnchor);
         points[id] = visiblePoint ? { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight } : null;
       }
       const signature = JSON.stringify(points);
@@ -222,7 +373,7 @@ export function installAnchorsModule(ctx) {
         anchorSignature = signature;
         ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points });
       }
-      if (ctx.notes.length) scheduleAnchors();
+      // 事件驱动脏调度：绝不再自递归 requestAnimationFrame，页面静止时 CPU 占用 0%
     });
   }
 
@@ -503,6 +654,8 @@ export function installAnchorsModule(ctx) {
 
   ctx.visible = visible;
   ctx.context = context;
+  ctx.buildElementAnchorV2 = context;
+  ctx.isUnsafeReplayTarget = unsafe;
   ctx.focus = focus;
   ctx.syncAnchors = syncAnchors;
   ctx.scheduleAnchors = scheduleAnchors;

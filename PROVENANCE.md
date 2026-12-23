@@ -306,6 +306,7 @@
 - `packages/canvas/src/board/board-scenario-section.jsx`
 - `packages/canvas/src/board/snapshot-request-queue.mjs`
 - `packages/canvas/src/workspace/workspace-inspector.jsx`
+- `packages/server/src/bridge/anchor-replay.js`
 - `packages/server/src/bridge/anchors.js`
 - `packages/server/src/bridge/container-legacy.js`
 - `packages/server/src/bridge/index.js`

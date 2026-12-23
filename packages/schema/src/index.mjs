@@ -84,3 +84,22 @@ export {
   isValidServiceLoginPath,
   resolveServiceLoginUrl,
 } from './service-login.mjs';
+export {
+  ANCHOR_TRUST_DOMAINS,
+  ELEMENT_ANCHOR_VERSION,
+  MAX_ANCHOR_FRAMES,
+  MAX_ANCHOR_TRAIL_STEPS,
+  MAX_CROP_BYTES,
+  MAX_SOURCE_COMPONENTS,
+  classifyClasses,
+  computeCanonicalAnchorId,
+  forcePublicAnnotationTrust,
+  isDynamicOrAtomicClass,
+  isEphemeralId,
+  normalizeElementAnchor,
+  parseLegacyNestedSelector,
+  sanitizeAnchorRoute,
+  sanitizeRelativeSourceFile,
+  sanitizeSourceHint,
+  stripPublicAnchorFields,
+} from './element-anchor.mjs';

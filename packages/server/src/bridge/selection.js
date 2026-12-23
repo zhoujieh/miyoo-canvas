@@ -1,4 +1,5 @@
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { buildSafeSelector, compactSemanticClasses } from './anchor-replay.js';
 import { STYLE_PROPERTIES, TOKEN_NAME_RE } from './styles.js';
 
 export function installSelectionModule(ctx) {
@@ -16,45 +17,12 @@ export function installSelectionModule(ctx) {
     }
   }
 
-  const ATOMIC_CLASS_RE = /^x[a-z0-9]{5,7}$/;
   function compactClasses(node) {
-    const list = [...node.classList];
-    const full = list.map(name => '.' + CSS.escape(name)).join('');
-    if (!list.length || (full.length <= 64 && list.length <= 4)) return full;
-    // 对大量原子类（StyleX / Tailwind）优先保留语义类并限长，避免变更单 id 超 schema maxLength。
-    const preferred = list.filter(name => !ATOMIC_CLASS_RE.test(name));
-    let out = '', count = 0;
-    for (const name of (preferred.length ? preferred : list)) {
-      const part = '.' + CSS.escape(name);
-      if (count >= 3) break;
-      if (out.length + part.length > 64) continue;
-      out += part;
-      count += 1;
-    }
-    return out;
+    return compactSemanticClasses(node, { maxLen: 64, maxCount: 3, preserveShortFull: true }).css;
   }
 
   function selectorOf(element) {
-    const unique = candidate => find(candidate) === element && document.querySelectorAll(candidate).length === 1;
-    if (element.id && unique('#' + CSS.escape(element.id))) return '#' + CSS.escape(element.id);
-    if (element.hasAttribute('data-testid')) {
-      const testId = '[data-testid="' + CSS.escape(element.getAttribute('data-testid')) + '"]';
-      if (unique(testId)) return testId;
-    }
-    let path = '';
-    for (let node = element; node; node = node.parentElement) {
-      const tag = CSS.escape(node.localName), classes = compactClasses(node);
-      const siblings = [...(node.parentElement?.children ?? [])].filter(sibling => sibling.localName === node.localName);
-      const suffix = siblings.length > 1 ? ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')' : '';
-      const tail = path ? ' > ' + path : '';
-      const anchor = node !== element && (node.id ? '#' + CSS.escape(node.id)
-        : node.hasAttribute('data-testid') ? '[data-testid="' + CSS.escape(node.getAttribute('data-testid')) + '"]' : null);
-      if (anchor && unique(anchor + tail)) return anchor + tail;
-      if (unique(tag + classes + tail)) return tag + classes + tail;
-      path = tag + classes + suffix + tail;
-      if (unique(path)) return path;
-    }
-    return null;
+    return buildSafeSelector(element, find, { preserveShortFull: true });
   }
 
   function collectTokens(element, computed) {
@@ -117,10 +85,14 @@ export function installSelectionModule(ctx) {
     const expandTarget = expandableTarget && expandableTarget.node !== element
       ? ctx.buildExpandableElementInfo?.(expandableTarget.node, expandableTarget.selector)
       : null;
+    const anchor = includeTokens && typeof ctx.buildElementAnchorV2 === 'function'
+      ? ctx.buildElementAnchorV2(element, x + w / 2, y + h / 2, { includeSourceHint: true })
+      : null;
     return {
       selector, canSelectParent: Boolean(element.parentElement), tag: element.localName, id: element.id, classes: [...element.classList],
       text, hasDirectText, isSvg, isSvgGraphic, expandable,
       ...(expandTarget ? { expandTarget } : {}),
+      ...(anchor ? { anchor, anchorId: anchor.anchorId } : {}),
       rect: { x, y, w, h },
       ...(includeTokens && { tokens: collectTokens(element, computed) }),
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {

@@ -12,6 +12,7 @@
     "./board-subdomain": "./src/board-subdomain.mjs",
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
+    "./element-anchor": "./src/element-anchor.mjs",
     "./layout": "./src/layout/index.mjs",
     "./redaction": "./src/redaction.mjs",
     "./security-constants": "./src/security-constants.mjs",
