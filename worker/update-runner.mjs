@@ -4,6 +4,27 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+// ../server/src/runtime-utils.mjs
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+function isReadableDir(dirPath) {
+  if (typeof dirPath !== "string" || !dirPath.trim()) return false;
+  try {
+    if (!statSync(dirPath).isDirectory()) return false;
+    accessSync(dirPath, constants.R_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
+  if (isReadableDir(preferredDir)) return preferredDir;
+  if (isReadableDir(fallbackDir)) return fallbackDir;
+  const home = homedir();
+  if (isReadableDir(home)) return home;
+  return void 0;
+}
+
 // src/update-helper.mjs
 var DEFAULT_PLUGIN_KEY = "zhoujieh.miyoo-ux-canvas";
 var REMOTE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1e3;
@@ -78,9 +99,15 @@ function parseArgs(argv) {
   }
   return out;
 }
-function execOrcaUpdate(cmd, pluginKey) {
+function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile } = {}) {
+  const safeCwd = resolveSafeCwd(cwd);
+  const execOpts = {
+    timeout: 12e4,
+    maxBuffer: 1024 * 1024,
+    ...safeCwd ? { cwd: safeCwd } : {}
+  };
   return new Promise((resolve) => {
-    execFile(cmd, ["plugin", "update", pluginKey, "--json"], { timeout: 12e4, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFileImpl(cmd, ["plugin", "update", pluginKey, "--json"], execOpts, (err, stdout, stderr) => {
       if (err?.code === "ENOENT") {
         resolve({ enoent: true, code: 127, stdout: "", stderr: err.message });
         return;
@@ -102,10 +129,10 @@ async function writeReceiptAtomic(receiptPath, payload) {
   await writeFile(tmpPath, JSON.stringify(payload, null, 2) + "\n", "utf8");
   await rename(tmpPath, receiptPath);
 }
-async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null }) {
-  let execResult = await execOrcaUpdate("orca", pluginKey);
+async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null, cwd, execFileImpl = execFile }) {
+  let execResult = await execOrcaUpdate("orca", pluginKey, { cwd, execFileImpl });
   if (execResult.enoent) {
-    execResult = await execOrcaUpdate(ORCA_FALLBACK, pluginKey);
+    execResult = await execOrcaUpdate(ORCA_FALLBACK, pluginKey, { cwd, execFileImpl });
   }
   const parsed = parseOrcaUpdateOutput({
     code: execResult.code,

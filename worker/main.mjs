@@ -1,6 +1,6 @@
 // src/main.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { constants as constants2, existsSync } from "node:fs";
+import { constants as constants3, existsSync } from "node:fs";
 import {
   access,
   copyFile,
@@ -15,16 +15,16 @@ import {
   symlink,
   writeFile as writeFile2
 } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // ../server/src/control.mjs
 import { execFile as execFile2, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync as accessSync2, constants as constants2, statSync as statSync2 } from "node:fs";
 import { link, lstat as lstat2, mkdir, readFile as readFile2, readlink, realpath as realpath2, rename, stat as stat2, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
-import path2 from "node:path";
+import path3 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify as promisify2 } from "node:util";
@@ -225,8 +225,71 @@ async function hasValidCanvasProject(projectDir) {
   }
 }
 
+// ../server/src/runtime-utils.mjs
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path2 from "node:path";
+function isReadableDir(dirPath) {
+  if (typeof dirPath !== "string" || !dirPath.trim()) return false;
+  try {
+    if (!statSync(dirPath).isDirectory()) return false;
+    accessSync(dirPath, constants.R_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isStandardNodeExecPath(execPath) {
+  if (typeof execPath !== "string" || !execPath) return false;
+  const base = path2.basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  return base === "node" || base === "node.exe";
+}
+function findSystemNode({
+  execPath = process.execPath,
+  versions = process.versions,
+  env = process.env,
+  platform = process.platform,
+  checkExecutable = (candidate) => {
+    accessSync(candidate, constants.X_OK);
+    return statSync(candidate).isFile();
+  }
+} = {}) {
+  const isElectron = Boolean(versions?.electron);
+  const isBun = Boolean(versions?.bun);
+  if (!isElectron && !isBun && isStandardNodeExecPath(execPath)) {
+    return { cmd: execPath, env: {}, how: "execPath" };
+  }
+  const dirs = (env?.PATH || "").split(path2.delimiter).filter(Boolean);
+  const candidates = platform === "win32" ? ["node.exe", "node"] : ["node"];
+  const searchDirs = platform === "win32" ? dirs : [...dirs, "/usr/local/bin", "/opt/homebrew/bin"];
+  for (const dir of searchDirs) {
+    for (const binName of candidates) {
+      const candidate = path2.join(dir, binName);
+      try {
+        if (checkExecutable(candidate)) {
+          return { cmd: candidate, env: {}, how: `PATH:${dir}` };
+        }
+      } catch {
+      }
+    }
+  }
+  if (isElectron) {
+    return { cmd: execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, how: "execPath+ELECTRON_RUN_AS_NODE" };
+  }
+  throw new Error(
+    `\u672A\u627E\u5230\u7CFB\u7EDF node \u53EF\u6267\u884C\u6587\u4EF6\uFF08\u5F53\u524D\u5BBF\u4E3B ${execPath || "unknown"} \u975E\u6807\u51C6 Node \u8FD0\u884C\u65F6\uFF09\uFF0C\u8BF7\u5B89\u88C5 Node.js >= 22.13.0 \u5E76\u786E\u4FDD node \u5728 PATH \u4E2D\u3002`
+  );
+}
+function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
+  if (isReadableDir(preferredDir)) return preferredDir;
+  if (isReadableDir(fallbackDir)) return fallbackDir;
+  const home = homedir();
+  if (isReadableDir(home)) return home;
+  return void 0;
+}
+
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.12.7";
+var RUNTIME_VERSION = "0.12.8";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -250,7 +313,7 @@ function resolveRepoExampleDirs() {
   ];
   const existing = candidates.filter((dir) => {
     try {
-      accessSync(path2.join(dir, "canvas", "canvas.json"), constants.R_OK);
+      accessSync2(path3.join(dir, "canvas", "canvas.json"), constants2.R_OK);
       return true;
     } catch {
       return false;
@@ -295,7 +358,7 @@ function normalizeSlashes(value) {
 }
 function isExistingFileSync(filePath) {
   try {
-    return statSync(filePath).isFile();
+    return statSync2(filePath).isFile();
   } catch {
     return false;
   }
@@ -307,7 +370,7 @@ function isNonScriptNodeFlag(tok) {
 }
 function isNodeExecutable(execPath, envText = "") {
   if (!execPath) return false;
-  const base = path2.basename(execPath).toLowerCase();
+  const base = path3.basename(execPath).toLowerCase();
   if (base === "node" || base === "node.exe") return true;
   const hasElectronRunAsNode = typeof envText === "string" && /(?:^|[\s\0])ELECTRON_RUN_AS_NODE=(?:1|true)(?:$|[\s\0])/i.test(envText);
   if (!hasElectronRunAsNode) return false;
@@ -338,7 +401,7 @@ function restAfterExecPath(argsLine, execPath) {
   if (execPath && argsLine.startsWith(execPath + " ")) {
     return argsLine.slice(execPath.length + 1).trimStart();
   }
-  const base = execPath ? path2.basename(execPath) : "";
+  const base = execPath ? path3.basename(execPath) : "";
   if (base && argsLine.startsWith(base + " ")) {
     return argsLine.slice(base.length + 1).trimStart();
   }
@@ -392,21 +455,6 @@ function pidAlive(pid) {
   } catch (error) {
     return error.code === "EPERM";
   }
-}
-function findSystemNode() {
-  if (!process.versions.electron) {
-    return { cmd: process.execPath, env: {}, how: "execPath" };
-  }
-  const dirs = (process.env.PATH || "").split(path2.delimiter).filter(Boolean);
-  for (const dir of [...dirs, "/usr/local/bin", "/opt/homebrew/bin"]) {
-    const candidate = path2.join(dir, "node");
-    try {
-      accessSync(candidate, constants.X_OK);
-      return { cmd: candidate, env: {}, how: `PATH:${dir}` };
-    } catch {
-    }
-  }
-  return { cmd: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, how: "execPath+ELECTRON_RUN_AS_NODE" };
 }
 function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   if (!origin) return fallback;
@@ -525,7 +573,7 @@ async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
     const argsLine = argsOut.trim();
     if (!execPath || !argsLine) return false;
     let envText = "";
-    const base = path2.basename(execPath).toLowerCase();
+    const base = path3.basename(execPath).toLowerCase();
     if (base !== "node" && base !== "node.exe") {
       const envOut = await execFileAsync2("ps", ["-ww", "-E", "-p", String(pid), "-o", "command="], { timeout: 2e3 }).then((res) => res.stdout.trim()).catch(() => "");
       if (envOut.startsWith(argsLine)) {
@@ -574,7 +622,7 @@ async function samePath(a, b) {
   try {
     return await realpath2(a) === await realpath2(b);
   } catch {
-    return path2.resolve(a) === path2.resolve(b);
+    return path3.resolve(a) === path3.resolve(b);
   }
 }
 var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
@@ -597,15 +645,15 @@ async function readInstalledPluginRoot() {
   return null;
 }
 async function hasBundledPluginExampleMarker(targetPath) {
-  const resolvedTarget = path2.resolve(targetPath);
-  const baseName = path2.basename(resolvedTarget);
-  const parentDir = path2.dirname(resolvedTarget);
-  const parentName = path2.basename(parentDir);
+  const resolvedTarget = path3.resolve(targetPath);
+  const baseName = path3.basename(resolvedTarget);
+  const parentDir = path3.dirname(resolvedTarget);
+  const parentName = path3.basename(parentDir);
   if (baseName === BUNDLED_STARTER_SUBDIR && parentName === "assets") {
-    const pluginDir2 = path2.dirname(parentDir);
+    const pluginDir2 = path3.dirname(parentDir);
     if (pluginDir2 === parentDir) return false;
     try {
-      const parsed = JSON.parse(await readFile2(path2.join(pluginDir2, "orca-plugin.json"), "utf8"));
+      const parsed = JSON.parse(await readFile2(path3.join(pluginDir2, "orca-plugin.json"), "utf8"));
       return parsed?.id === "miyoo-ux-canvas";
     } catch {
       return false;
@@ -613,11 +661,11 @@ async function hasBundledPluginExampleMarker(targetPath) {
   }
   if (baseName !== BUNDLED_EXAMPLE_SUBDIR) return false;
   if (parentName !== "examples") return false;
-  const pluginDir = path2.dirname(parentDir);
+  const pluginDir = path3.dirname(parentDir);
   if (pluginDir === parentDir) return false;
-  if (await lstat2(path2.join(pluginDir, ".git")).catch(() => null)) return false;
+  if (await lstat2(path3.join(pluginDir, ".git")).catch(() => null)) return false;
   try {
-    const parsed = JSON.parse(await readFile2(path2.join(pluginDir, "orca-plugin.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path3.join(pluginDir, "orca-plugin.json"), "utf8"));
     return parsed?.id === "miyoo-ux-canvas";
   } catch {
     return false;
@@ -625,9 +673,9 @@ async function hasBundledPluginExampleMarker(targetPath) {
 }
 async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return false;
-  const rawResolved = path2.resolve(projectDir);
+  const rawResolved = path3.resolve(projectDir);
   const realResolved = await realpath2(projectDir).catch(() => null);
-  const linkResolved = realResolved ? null : await readlink(rawResolved).then((target) => path2.resolve(path2.dirname(rawResolved), target)).catch(() => null);
+  const linkResolved = realResolved ? null : await readlink(rawResolved).then((target) => path3.resolve(path3.dirname(rawResolved), target)).catch(() => null);
   const pathsToCheck = [rawResolved];
   for (const resolved of [realResolved, linkResolved]) {
     if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
@@ -641,8 +689,8 @@ async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
     if (typeof root === "string" && root.trim()) {
       const trimmedRoot = root.trim();
       candidates.push(
-        path2.join(trimmedRoot, "assets", BUNDLED_STARTER_SUBDIR),
-        path2.join(trimmedRoot, "examples", BUNDLED_EXAMPLE_SUBDIR)
+        path3.join(trimmedRoot, "assets", BUNDLED_STARTER_SUBDIR),
+        path3.join(trimmedRoot, "examples", BUNDLED_EXAMPLE_SUBDIR)
       );
     }
   }
@@ -657,7 +705,7 @@ async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
 async function readProfileSlug(profileDir) {
   if (!profileDir) return null;
   try {
-    const parsed = JSON.parse(await readFile2(path2.join(profileDir, "profile.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path3.join(profileDir, "profile.json"), "utf8"));
     return isValidSlug(parsed?.slug) ? parsed.slug : null;
   } catch {
     return null;
@@ -666,7 +714,7 @@ async function readProfileSlug(profileDir) {
 async function readCanvasTitle(projectDir) {
   if (!projectDir) return null;
   try {
-    const parsed = JSON.parse(await readFile2(path2.join(projectDir, "canvas", "canvas.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path3.join(projectDir, "canvas", "canvas.json"), "utf8"));
     return typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
   } catch {
     return null;
@@ -731,7 +779,7 @@ async function reclaimStaleLock(lockFile) {
 }
 async function withRegistryLock(miyooHomeDir, fn) {
   const file = recentProjectsFilePath(miyooHomeDir);
-  const dir = path2.dirname(file);
+  const dir = path3.dirname(file);
   const lockFile = file + ".lock";
   await mkdir(dir, { recursive: true });
   const deadline = performance.now() + REGISTRY_LOCK_TIMEOUT_MS;
@@ -792,7 +840,7 @@ function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profile
   }
   const base = deriveBaseSlug(projectDir);
   if (!taken.has(base)) return base;
-  const parentRaw = path2.basename(path2.dirname(path2.resolve(projectDir)));
+  const parentRaw = path3.basename(path3.dirname(path3.resolve(projectDir)));
   const parentNorm = normalizeSlugSegment(parentRaw);
   if (parentNorm) {
     let withParent = truncateSlug(`${parentNorm}-${base}`, SLUG_MAX_LENGTH);
@@ -830,7 +878,7 @@ async function readRecentProjects({ miyooHomeDir } = {}) {
         }
       }
       if (duplicate) continue;
-      const resolvedId = typeof item.projectId === "string" && item.projectId.trim() ? item.projectId.trim() : projectIdFor(path2.resolve(projectDir));
+      const resolvedId = typeof item.projectId === "string" && item.projectId.trim() ? item.projectId.trim() : projectIdFor(path3.resolve(projectDir));
       const profileDir = typeof item.profileDir === "string" && item.profileDir.trim() ? item.profileDir : null;
       const slug = isValidSlug(item.slug) ? item.slug : null;
       const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : null;
@@ -849,9 +897,9 @@ async function readRecentProjects({ miyooHomeDir } = {}) {
   }
 }
 async function writeRecentProjectsAtomically(file, payload, verifyLock) {
-  const dir = path2.dirname(file);
+  const dir = path3.dirname(file);
   await mkdir(dir, { recursive: true });
-  const tmpFile = path2.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const tmpFile = path3.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   try {
     await writeFile(tmpFile, JSON.stringify(payload, null, 2) + "\n", { mode: 384 });
     if (!await verifyLock()) throw new LockLostError();
@@ -907,9 +955,9 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
   const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
     if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return null;
     if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
-    const resolvedProjectDir = await realpath2(projectDir).catch(() => path2.resolve(projectDir));
+    const resolvedProjectDir = await realpath2(projectDir).catch(() => path3.resolve(projectDir));
     if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
-    const resolvedProfileDir = profileDir ? await realpath2(profileDir).catch(() => path2.resolve(profileDir)) : null;
+    const resolvedProfileDir = profileDir ? await realpath2(profileDir).catch(() => path3.resolve(profileDir)) : null;
     const resolvedProjectId = typeof projectId === "string" && projectId.trim() ? projectId.trim() : projectIdFor(resolvedProjectDir);
     const existing = await readRecentProjects({ miyooHomeDir });
     let matched = null;
@@ -945,7 +993,7 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
       profileSlug,
       matchedSlug: matched?.slug
     });
-    const resolvedTitle = (typeof title === "string" && title.trim() ? title.trim() : null) ?? await readCanvasTitle(resolvedProjectDir) ?? matched?.title ?? path2.basename(resolvedProjectDir);
+    const resolvedTitle = (typeof title === "string" && title.trim() ? title.trim() : null) ?? await readCanvasTitle(resolvedProjectDir) ?? matched?.title ?? path3.basename(resolvedProjectDir);
     const entry = {
       slug: resolvedSlug,
       projectId: resolvedProjectId,
@@ -1120,7 +1168,7 @@ async function ensureProjectServer({
   pluginRoot
 }) {
   const origin = canvasOriginFor(port);
-  const miyooHomeDir = extraEnv.MIYOO_HOME ? path2.resolve(extraEnv.MIYOO_HOME) : void 0;
+  const miyooHomeDir = extraEnv.MIYOO_HOME ? path3.resolve(extraEnv.MIYOO_HOME) : void 0;
   let recordedEntry = null;
   let registryWarning = null;
   if (trackRecent && await hasValidCanvasProject(projectDir)) {
@@ -1188,7 +1236,8 @@ async function ensureProjectServer({
   env.MIYOO_IDLE_MS ??= "300000";
   const args = [serverScript, "--project", projectDir, "--port", String(port), "--lock"];
   if (profileDir) args.push("--profile", profileDir);
-  const child = spawn(node.cmd, args, { detached: true, stdio: "ignore", env });
+  const safeCwd = resolveSafeCwd(projectDir);
+  const child = spawn(node.cmd, args, { detached: true, stdio: "ignore", env, ...safeCwd ? { cwd: safeCwd } : {} });
   child.unref();
   const deadline = performance.now() + 6e3;
   while (performance.now() < deadline) {
@@ -1482,7 +1531,7 @@ function normalizeUpdateReceipt(receipt, {
 
 // src/changelog-helper.mjs
 import { readFile as readFile3 } from "node:fs/promises";
-import path3 from "node:path";
+import path4 from "node:path";
 var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*(?:-\s*([^\s]+)|[（(]\s*([^）)]+?)\s*[）)]))?\s*$/;
 var SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
 var BULLET_RE = /^[-*]\s+(.+)$/;
@@ -1581,7 +1630,7 @@ function parseChangelogEntries(markdown) {
 }
 async function loadPluginChangelog(pluginRoot, currentVersion) {
   try {
-    const content = await readFile3(path3.join(pluginRoot, "CHANGELOG.md"), "utf8");
+    const content = await readFile3(path4.join(pluginRoot, "CHANGELOG.md"), "utf8");
     const entries = parseChangelogEntries(content);
     const current = entries.find((item) => item.version === currentVersion) ?? entries[0] ?? null;
     const history = entries.filter((item) => item !== current);
@@ -1594,10 +1643,12 @@ async function loadPluginChangelog(pluginRoot, currentVersion) {
 // src/canvas-open-helper.mjs
 import { execFile as execFile3 } from "node:child_process";
 function runExec(cmd, args, opts = {}) {
-  const { maxOutputBytes = 2e3, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;
+  const { maxOutputBytes = 2e3, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile3, cwd: rawCwd, ...execOpts } = opts;
+  const safeCwd = resolveSafeCwd(rawCwd);
+  const finalOpts = { timeout: 15e3, maxBuffer, ...execOpts, ...safeCwd ? { cwd: safeCwd } : {} };
   const sliceOutput = (text) => maxOutputBytes === null || maxOutputBytes === Infinity ? String(text) : String(text).slice(0, maxOutputBytes);
   return new Promise((resolve) => {
-    execFile3(cmd, args, { timeout: 15e3, maxBuffer, ...execOpts }, (err, stdout, stderr) => {
+    execFileImpl(cmd, args, finalOpts, (err, stdout, stderr) => {
       resolve({
         cmd,
         args,
@@ -1725,14 +1776,14 @@ async function writeClipboardText(text, deps = {}) {
 var SERVER_PORT = DEFAULT_SERVER_PORT;
 var CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 var ORCA_FALLBACK = "/Applications/Orca.app/Contents/Resources/bin/orca";
-var HERE = path4.dirname(fileURLToPath2(import.meta.url));
+var HERE = path5.dirname(fileURLToPath2(import.meta.url));
 function resolvePluginRoot(here = HERE) {
-  const parent = path4.resolve(here, "..");
-  if (existsSync(path4.join(parent, "orca-plugin.json")) || existsSync(path4.join(parent, "packages", "mcp", "dist"))) {
+  const parent = path5.resolve(here, "..");
+  if (existsSync(path5.join(parent, "orca-plugin.json")) || existsSync(path5.join(parent, "packages", "mcp", "dist"))) {
     return parent;
   }
-  const workspaceRoot = path4.resolve(here, "..", "..", "..");
-  if (existsSync(path4.join(workspaceRoot, "orca-plugin.json")) || existsSync(path4.join(workspaceRoot, "packages", "mcp", "dist"))) {
+  const workspaceRoot = path5.resolve(here, "..", "..", "..");
+  if (existsSync(path5.join(workspaceRoot, "orca-plugin.json")) || existsSync(path5.join(workspaceRoot, "packages", "mcp", "dist"))) {
     return workspaceRoot;
   }
   return parent;
@@ -1771,7 +1822,7 @@ function parseTempRuntimeOwnerPid(name) {
 }
 async function existsNonEmptyReadable(targetPath) {
   try {
-    await access(targetPath, constants2.R_OK);
+    await access(targetPath, constants3.R_OK);
     const info = await stat3(targetPath);
     return info.isFile() && info.size > 0;
   } catch {
@@ -1782,8 +1833,8 @@ async function copyDirFiles(srcDir, dstDir) {
   await mkdir2(dstDir, { recursive: true });
   const entries = await readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
-    const src = path4.join(srcDir, entry.name);
-    const dst = path4.join(dstDir, entry.name);
+    const src = path5.join(srcDir, entry.name);
+    const dst = path5.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       await copyDirFiles(src, dst);
     } else if (entry.isFile()) {
@@ -1797,7 +1848,7 @@ async function listRelativeFiles(dir, prefix = "", exclude = /* @__PURE__ */ new
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (exclude.has(rel)) continue;
-    const full = path4.join(dir, entry.name);
+    const full = path5.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...await listRelativeFiles(full, rel, exclude));
     } else if (entry.isFile()) {
@@ -1807,9 +1858,9 @@ async function listRelativeFiles(dir, prefix = "", exclude = /* @__PURE__ */ new
   return files;
 }
 async function atomicSymlink(target, linkPath, type = void 0) {
-  const dir = path4.dirname(linkPath);
-  const name = path4.basename(linkPath);
-  const tmpLink = path4.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const dir = path5.dirname(linkPath);
+  const name = path5.basename(linkPath);
+  const tmpLink = path5.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   const existing = await lstat3(linkPath).catch(() => null);
   if (existing?.isSymbolicLink()) {
     const currentTarget = await readlink2(linkPath).catch(() => null);
@@ -1836,7 +1887,7 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   for (const entry of topEntries) {
     const ownerPid = parseTempRuntimeOwnerPid(entry.name);
     if (!ownerPid) continue;
-    const full = path4.join(runtime, entry.name);
+    const full = path5.join(runtime, entry.name);
     const info = await lstat3(full).catch(() => null);
     if (!info) continue;
     if (!pidAlive(ownerPid) || now - info.mtimeMs > 5e3) {
@@ -1844,14 +1895,14 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
       });
     }
   }
-  const releasesDir = path4.join(runtime, "releases");
-  const activeTarget = await readlink2(path4.join(runtime, "current")).catch(() => null);
-  const activeFromLink = activeTarget ? path4.basename(activeTarget) : activeReleaseName;
+  const releasesDir = path5.join(runtime, "releases");
+  const activeTarget = await readlink2(path5.join(runtime, "current")).catch(() => null);
+  const activeFromLink = activeTarget ? path5.basename(activeTarget) : activeReleaseName;
   const releases = await readdir(releasesDir, { withFileTypes: true }).catch(() => []);
   const releaseEntries = [];
   for (const entry of releases) {
     if (!entry.isDirectory()) continue;
-    const full = path4.join(releasesDir, entry.name);
+    const full = path5.join(releasesDir, entry.name);
     const info = await lstat3(full).catch(() => null);
     if (!info) continue;
     releaseEntries.push({ name: entry.name, full, mtimeMs: info.mtimeMs });
@@ -1869,10 +1920,10 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
 }
 async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const runtime = runtimeDir();
-  const mcpDist = path4.join(pluginRoot, "packages", "mcp", "dist");
-  const serverDist = path4.join(pluginRoot, "packages", "server", "dist");
-  const canvasDist = path4.join(pluginRoot, "packages", "canvas", "dist");
-  const manifestPath = path4.join(mcpDist, "runtime-manifest.json");
+  const mcpDist = path5.join(pluginRoot, "packages", "mcp", "dist");
+  const serverDist = path5.join(pluginRoot, "packages", "server", "dist");
+  const canvasDist = path5.join(pluginRoot, "packages", "canvas", "dist");
+  const manifestPath = path5.join(mcpDist, "runtime-manifest.json");
   const manifest = await readFile4(manifestPath, "utf8").then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
@@ -1889,47 +1940,47 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     ...Array.isArray(manifest?.requiredFiles) ? manifest.requiredFiles : [],
     ...discoveredFiles
   ]));
-  const versionFile = path4.join(runtime, "version.json");
-  const currentLink = path4.join(runtime, "current");
+  const versionFile = path5.join(runtime, "version.json");
+  const currentLink = path5.join(runtime, "current");
   let installedVersion = null;
   try {
     installedVersion = JSON.parse(await readFile4(versionFile, "utf8")).version;
   } catch {
   }
   const currentStat = await lstat3(currentLink).catch(() => null);
-  const allPresent = hasSchemaFiles && hasServerSchemaFiles && Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path4.join(runtime, rel))))).every(Boolean);
+  const allPresent = hasSchemaFiles && hasServerSchemaFiles && Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path5.join(runtime, rel))))).every(Boolean);
   if (installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
   }
   await mkdir2(runtime, { recursive: true });
-  const releasesDir = path4.join(runtime, "releases");
+  const releasesDir = path5.join(runtime, "releases");
   await mkdir2(releasesDir, { recursive: true });
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const safeVer = String(targetVersion).replace(/[^a-zA-Z0-9._-]+/g, "_") || "v0";
   const releaseName = `${safeVer}-${token}`;
-  const stagingDir = path4.join(runtime, `.staging-${token}`);
-  const releaseDir = path4.join(releasesDir, releaseName);
+  const stagingDir = path5.join(runtime, `.staging-${token}`);
+  const releaseDir = path5.join(releasesDir, releaseName);
   try {
     await mkdir2(stagingDir, { recursive: true });
     await Promise.all([
-      copyFile(path4.join(mcpDist, "mcp-stdio.mjs"), path4.join(stagingDir, "mcp-stdio.mjs")),
-      copyFile(path4.join(mcpDist, "guide.md"), path4.join(stagingDir, "guide.md")),
-      ...manifest ? [copyFile(manifestPath, path4.join(stagingDir, "runtime-manifest.json"))] : [],
-      copyDirFiles(path4.join(mcpDist, "schema"), path4.join(stagingDir, "schema")),
-      copyDirFiles(serverDist, path4.join(stagingDir, "server")),
-      copyDirFiles(canvasDist, path4.join(stagingDir, "canvas-dist"))
+      copyFile(path5.join(mcpDist, "mcp-stdio.mjs"), path5.join(stagingDir, "mcp-stdio.mjs")),
+      copyFile(path5.join(mcpDist, "guide.md"), path5.join(stagingDir, "guide.md")),
+      ...manifest ? [copyFile(manifestPath, path5.join(stagingDir, "runtime-manifest.json"))] : [],
+      copyDirFiles(path5.join(mcpDist, "schema"), path5.join(stagingDir, "schema")),
+      copyDirFiles(serverDist, path5.join(stagingDir, "server")),
+      copyDirFiles(canvasDist, path5.join(stagingDir, "canvas-dist"))
     ]);
     const checks = await Promise.all(requiredRelatives.map(async (rel) => ({
       rel,
-      ok: await existsNonEmptyReadable(path4.join(stagingDir, rel))
+      ok: await existsNonEmptyReadable(path5.join(stagingDir, rel))
     })));
     const missing = checks.filter((item) => !item.ok).map((item) => item.rel);
     if (missing.length) {
       throw new Error(`\u8FD0\u884C\u65F6\u843D\u76D8\u6821\u9A8C\u5931\u8D25\uFF0C\u7F3A\u5C11\u6216\u4E3A\u7A7A\u7684\u6587\u4EF6: ${missing.join(", ")}`);
     }
     await writeFile2(
-      path4.join(stagingDir, "version.json"),
-      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path4.resolve(pluginRoot) }, null, 2) + "\n",
+      path5.join(stagingDir, "version.json"),
+      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path5.resolve(pluginRoot) }, null, 2) + "\n",
       "utf8"
     );
     await rename2(stagingDir, releaseDir);
@@ -1939,9 +1990,9 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     throw error;
   }
   const symlinkType = process.platform === "win32" ? "junction" : void 0;
-  const tmpCurrent = path4.join(runtime, `.current.tmp-${token}`);
+  const tmpCurrent = path5.join(runtime, `.current.tmp-${token}`);
   try {
-    await symlink(path4.join("releases", releaseName), tmpCurrent, symlinkType);
+    await symlink(path5.join("releases", releaseName), tmpCurrent, symlinkType);
     await rename2(tmpCurrent, currentLink);
   } catch (error) {
     await rm(tmpCurrent, { force: true }).catch(() => {
@@ -1949,9 +2000,9 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     throw error;
   }
   for (const name of RUNTIME_ENTRYPOINTS) {
-    const target = path4.join("current", name);
+    const target = path5.join("current", name);
     const linkType = process.platform === "win32" && !name.includes(".") ? "junction" : void 0;
-    await atomicSymlink(target, path4.join(runtime, name), linkType);
+    await atomicSymlink(target, path5.join(runtime, name), linkType);
   }
   await cleanupRuntimeLeftovers(runtime, releaseName, { keepReleases, releaseMaxAgeMs });
   return { runtime, updated: true, version: targetVersion, release: releaseName };
@@ -1959,12 +2010,12 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
 async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
-  const entry = await lstat3(path4.join(profileDir, "profile.json")).catch(() => null);
+  const entry = await lstat3(path5.join(profileDir, "profile.json")).catch(() => null);
   return entry?.isFile() ? profileDir : null;
 }
 async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
   if (candidateProfileDir) {
-    const entry = await lstat3(path4.join(candidateProfileDir, "profile.json")).catch(() => null);
+    const entry = await lstat3(path5.join(candidateProfileDir, "profile.json")).catch(() => null);
     if (entry?.isFile()) return candidateProfileDir;
   }
   return resolveProfileIfPresent(projectRoot, miyooHomeDir);
@@ -1983,7 +2034,7 @@ async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   return null;
 }
 async function hasCanvasProject(projectRoot) {
-  const entry = await lstat3(path4.join(projectRoot, "canvas", "canvas.json")).catch(() => null);
+  const entry = await lstat3(path5.join(projectRoot, "canvas", "canvas.json")).catch(() => null);
   return Boolean(entry?.isFile());
 }
 async function readActiveWorkspace(orca) {
@@ -2055,9 +2106,9 @@ async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooH
     };
   }
   for (const fallback of [
-    path4.join(pluginRoot, "assets", "starter-project"),
-    path4.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
-    path4.join(pluginRoot, "examples", "schema-v0")
+    path5.join(pluginRoot, "assets", "starter-project"),
+    path5.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
+    path5.join(pluginRoot, "examples", "schema-v0")
   ]) {
     if (await hasCanvasProject(fallback)) {
       return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
@@ -2092,7 +2143,7 @@ function createServerController({
   getUpdateState = null
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedHome = extraEnv.MIYOO_HOME ? path4.resolve(extraEnv.MIYOO_HOME) : miyooHome();
+  const scopedHome = extraEnv.MIYOO_HOME ? path5.resolve(extraEnv.MIYOO_HOME) : miyooHome();
   const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
   async function ensureServerRunning() {
     const target = await resolveInitialTarget(orca, pluginRoot, port, scopedHome);
@@ -2119,7 +2170,7 @@ function createServerController({
   async function refreshStatusBar() {
     const status = await fetchServerStatus(origin);
     const count = Array.isArray(status?.projects) ? status.projects.length : 0;
-    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path4.basename(status.projectDir) : "idle";
+    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path5.basename(status.projectDir) : "idle";
     const updateState = typeof getUpdateState === "function" ? getUpdateState() : null;
     const bar = formatStatusBarState({
       status,
@@ -2188,8 +2239,8 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
 }
 async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
-  const serverScript = path4.join(runtimeInfo.runtime, "server", "server.mjs");
-  const canvasDist = path4.join(runtimeInfo.runtime, "canvas-dist");
+  const serverScript = path5.join(runtimeInfo.runtime, "server", "server.mjs");
+  const canvasDist = path5.join(runtimeInfo.runtime, "canvas-dist");
   const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
   const remoteState = {
     checking: false,
@@ -2205,7 +2256,7 @@ async function activate(orca) {
   let remoteCheckPromise = null;
   let updateInFlight = false;
   let pluginInfoCache = null;
-  const receiptPath = path4.join(miyooHome(), "plugin-update-receipt.json");
+  const receiptPath = path5.join(miyooHome(), "plugin-update-receipt.json");
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
@@ -2235,7 +2286,7 @@ async function activate(orca) {
         origin: CANVAS_ORIGIN,
         version: status?.version ?? null,
         projectDir: status?.projectDir ?? null,
-        projectName: status?.projectDir ? path4.basename(status.projectDir) : null,
+        projectName: status?.projectDir ? path5.basename(status.projectDir) : null,
         projects: Array.isArray(status?.projects) ? status.projects : []
       },
       remote: { ...remoteState },
@@ -2453,28 +2504,17 @@ async function activate(orca) {
         targetVersion,
         startedAt: Date.now()
       };
-      await mkdir2(path4.dirname(receiptPath), { recursive: true });
+      await mkdir2(path5.dirname(receiptPath), { recursive: true });
       await writeFile2(receiptPath, JSON.stringify(initialReceipt, null, 2) + "\n", "utf8");
       await notifyPanelState();
       try {
-        const runnerScript = path4.join(HERE, "update-runner.mjs");
-        const args = [
-          runnerScript,
-          "--plugin-key",
-          resolved.pluginKey,
-          "--receipt",
+        const launch = buildUpdateRunnerLaunch({
+          pluginKey: resolved.pluginKey,
           receiptPath,
-          "--from",
-          RUNTIME_VERSION
-        ];
-        if (targetVersion) {
-          args.push("--target", targetVersion);
-        }
-        const child = spawn3(process.execPath, args, {
-          detached: true,
-          stdio: "ignore",
-          env: { ...process.env }
+          fromVersion: RUNTIME_VERSION,
+          targetVersion
         });
+        const child = spawn3(launch.cmd, launch.args, launch.spawnOpts);
         child.unref();
         const deadline = Date.now() + 2e4;
         while (Date.now() < deadline) {
@@ -2498,6 +2538,43 @@ async function activate(orca) {
     });
   }
 }
+function buildUpdateRunnerLaunch({
+  findNode = findSystemNode,
+  baseEnv = process.env,
+  runnerScript = path5.join(HERE, "update-runner.mjs"),
+  pluginKey,
+  receiptPath,
+  fromVersion = RUNTIME_VERSION,
+  targetVersion = null,
+  preferredCwd
+} = {}) {
+  const node = findNode();
+  const env = { ...baseEnv, ...node.env };
+  if (!node.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
+  const args = [
+    runnerScript,
+    "--plugin-key",
+    pluginKey,
+    "--receipt",
+    receiptPath,
+    "--from",
+    fromVersion
+  ];
+  if (targetVersion) {
+    args.push("--target", targetVersion);
+  }
+  const safeCwd = resolveSafeCwd(preferredCwd);
+  return {
+    cmd: node.cmd,
+    args,
+    spawnOpts: {
+      detached: true,
+      stdio: "ignore",
+      env,
+      ...safeCwd ? { cwd: safeCwd } : {}
+    }
+  };
+}
 async function deactivate() {
   for (const timer of activeTimers) {
     clearInterval(timer);
@@ -2507,6 +2584,7 @@ async function deactivate() {
 }
 export {
   SERVER_PORT,
+  buildUpdateRunnerLaunch,
   createServerController,
   deactivate,
   activate as default,
