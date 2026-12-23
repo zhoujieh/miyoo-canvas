@@ -4,6 +4,7 @@
 
 ## 1. 元原则与基本红线
 - **结构优于文字（Encode Lessons in Structure）**：能写成 `lint` / 单测 / Hook / 脚本的规则一律用机制硬控并删除文字；同一类纠偏出现第 2 次必须转机制。
+- **最小改动与实证闭环**：能删旧代码解决不加新层；修缺陷必先稳定复现再改，基于同一前提连修 2 次仍失败立即停手质疑前提本身；绝不把本可自测的验证推给人类。
 - **改前先查文档**：改代码前先查 [`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md) 与 [`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)。
 - **画布 UI 组件与主题铁律**：改画布界面前先运行 `npx astryx component <Name> --zh --dense` / `npx astryx search <关键词> --json` / `npx astryx theme list --json` 核对组件原语与标准 Props，统一走 `MiYooProvider` + `canvasTheme`，严禁新增 `.astryx-*` 私有样式覆盖。
 - **严守任务范围**：严格按任务单/Issue「本次要做」实施，严禁顺手新增未勾选的功能、UI、按钮、提示文案或跨模块绑定；遇新需求与旧概念/数据结构撞车须先停下请示；交付时单列超范围改动（无则注明无）。
