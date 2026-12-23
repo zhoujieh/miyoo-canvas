@@ -260,6 +260,11 @@
 - `packages/canvas/src/agents/empty-scene-agent-banner.jsx`
 - `packages/canvas/src/agents/companion-entry-model.mjs`
 - `packages/canvas/src/agents/companion-stream-store.mjs`
+- `packages/canvas/src/agents/companion-capabilities-picker.jsx`
+- `packages/canvas/src/agents/companion-ask-user-card.jsx`
+- `packages/canvas/src/agents/companion-session-card.jsx`
+- `packages/canvas/src/agents/companion-entry.jsx`
+- `packages/canvas/src/ui/companion-entry.css`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`

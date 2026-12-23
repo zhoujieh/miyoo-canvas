@@ -8,6 +8,7 @@ import { requestJsonResponse } from '../lib/request-json.mjs';
 import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
+import { companionStreamStore } from '../agents/companion-stream-store.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -295,6 +296,13 @@ export function useCanvasData() {
     setChangesEventKey(prev => prev + 1);
   }, []);
 
+  const receiveAskUser = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      companionStreamStore.applyAskUserEvent(payload);
+    } catch { /* 忽略格式异常的拍板事件。 */ }
+  }, []);
+
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
     async function load() {
@@ -356,6 +364,7 @@ export function useCanvasData() {
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
+    events.addEventListener('ask-user', receiveAskUser);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -382,7 +391,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [authRequired, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

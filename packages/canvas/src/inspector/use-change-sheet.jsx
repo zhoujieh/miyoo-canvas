@@ -312,6 +312,52 @@ export function useChangeSheet({
     }));
   }, [mutateDraftWithRetry]);
 
+  const upsertPrompt = useCallback(async ({
+    id = null,
+    text,
+    sceneId = null,
+    sceneTitle = null,
+    route = null,
+    serviceId = null,
+    selector = null,
+    elementText = null,
+    tag = null,
+    point = null,
+    anchor = null,
+    anchorId = null,
+    targetType = null,
+    skills = [],
+    preferredMcps = [],
+    sessionId = null,
+    beforeSnapshotKey = null,
+  } = {}) => {
+    const trimmed = String(text ?? '').trim();
+    if (!trimmed) return null;
+    const promptId = id || `prompt:${safeRandomUUID().slice(0, 12)}`;
+    const updated = await mutateDraftWithRetry(() => ({
+      op: 'upsertPrompt',
+      id: promptId,
+      text: trimmed,
+      ...(sceneId ? { sceneId } : {}),
+      ...(sceneTitle ? { sceneTitle } : {}),
+      ...(route ? { route } : {}),
+      ...(serviceId ? { serviceId } : {}),
+      ...(selector ? { selector } : {}),
+      ...(elementText ? { elementText } : {}),
+      ...(tag ? { tag } : {}),
+      ...(point ? { point } : {}),
+      ...(anchor ? { anchor } : {}),
+      ...(anchorId ? { anchorId } : {}),
+      ...(targetType ? { targetType } : {}),
+      ...(Array.isArray(skills) && skills.length ? { skills } : {}),
+      ...(Array.isArray(preferredMcps) && preferredMcps.length ? { preferredMcps } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(beforeSnapshotKey ? { beforeSnapshotKey } : {}),
+    }));
+    if (!updated) return null;
+    return updated?.data?.items?.find(entry => entry.id === promptId) ?? { id: promptId };
+  }, [mutateDraftWithRetry]);
+
   const clearPendingStyleDrafts = useCallback(async () => enqueue(async () => {
     const current = payloadRef.current ?? await fetchChanges();
     const pendingStyles = (current?.data?.items ?? []).filter(item =>
@@ -696,6 +742,7 @@ export function useChangeSheet({
     getLatestItems: () => payloadRef.current?.data?.items ?? state.items,
     syncStyleChange,
     syncStyleNote,
+    upsertPrompt,
     clearPendingStyleDrafts,
     deleteStyleItem,
     selectItem,
