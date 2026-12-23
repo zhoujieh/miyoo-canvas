@@ -1,6 +1,6 @@
 {
   "name": "miyoo-canvas",
-  "version": "0.12.8",
+  "version": "0.13.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
