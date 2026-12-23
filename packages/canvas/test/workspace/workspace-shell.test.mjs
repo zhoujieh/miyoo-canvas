@@ -349,7 +349,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const BranchedTreeSvg = () => null;
               export const Collapse = props => ({ type: 'Collapse', props });
               export const LayoutGroup = ({ children }) => children;
-              export const motion = { div: 'div', section: 'section' };
+              export const motion = { div: 'div', section: 'section', svg: 'svg' };
               export const reducedMotion = () => false;
               export const usePanelState = (_k, init) => [init, () => {}];
             `,

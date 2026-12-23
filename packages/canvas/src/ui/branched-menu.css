@@ -114,7 +114,8 @@
 
 .bm-section-head:hover,
 .bm-section[data-open="true"] .bm-section-head,
-.bm-section[data-has-active="true"] .bm-section-head {
+.bm-section[data-has-active="true"] .bm-section-head,
+.bm-section[data-has-working="true"] .bm-section-head {
   color: var(--bm-ink);
 }
 
@@ -413,4 +414,106 @@ html[data-input-modality="keyboard"] .bm-item:focus-visible {
   inline-size: 100%;
   block-size: 100%;
   cursor: col-resize;
+}
+
+/* 左侧场景菜单 AI 实时工作态小圆环（16×16 原位替换，零撑宽） */
+.scene-working-ring {
+  display: block;
+  flex: none;
+  overflow: visible;
+  color: var(--scene-ring-color, var(--colors-primary));
+  transform-origin: 50% 50%;
+}
+.scene-working-ring-track {
+  stroke: var(--scene-ring-color, var(--colors-text-tertiary));
+  opacity: 0.2;
+}
+.scene-working-ring-arc {
+  stroke: var(--scene-ring-color, var(--colors-primary));
+  opacity: 0.95;
+}
+.bm-section[data-has-working="true"] .bm-chevron {
+  color: var(--colors-text-secondary);
+}
+.scene-activity-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+.scene-activity-tooltip-heading {
+  font-weight: 500;
+}
+.scene-activity-tooltip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  white-space: nowrap;
+}
+.scene-activity-tooltip-dot {
+  display: inline-block;
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--agent-color, var(--colors-primary));
+}
+
+/* 0 画板空场景非侵入式 AI 准备胶囊（不抢占指针事件，不硬造假画板） */
+.empty-scene-agent-banner-anchor {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-lg);
+  pointer-events: none;
+}
+.empty-scene-agent-banner {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+  max-inline-size: min(520px, 85vw);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--edge-weak);
+  background: var(--glass-surface-opaque, var(--colors-surface));
+  color: var(--colors-text);
+  box-shadow: var(--elevation-float);
+  font: var(--typography-body-sm);
+  pointer-events: none;
+}
+.empty-scene-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+.empty-scene-agent-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--agent-color, var(--colors-text));
+  line-height: 0;
+}
+.empty-scene-agent-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.empty-scene-agent-status {
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-working-ring {
+    animation: none !important;
+    transform: none !important;
+  }
+  .scene-working-ring-arc {
+    opacity: 0.85;
+  }
 }
