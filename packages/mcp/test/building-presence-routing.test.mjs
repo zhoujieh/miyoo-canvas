@@ -43,6 +43,22 @@ async function fetchPresence(app) {
   return (await res.json()).agents;
 }
 
+async function waitFor(check, { timeoutMs = 2000, intervalMs = 20 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(intervalMs);
+  }
+  if (lastError) throw lastError;
+  return check();
+}
+
 test('[MCP] boards：多 building 占位板并存、单板转 url 局部结算与空场景提示（#201）', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-201-boards-'));
   const miyooHome = path.join(temp, 'home');
@@ -119,8 +135,10 @@ test('[MCP] boards：多 building 占位板并存、单板转 url 局部结算�
     method: 'tools/call',
     params: { name: 'miyoo_upsert_board', arguments: { boardId: 'large-detail', title: '大屏详情', parent: 'scene-large', 'x-agent-status': 'building' } },
   });
-  await delay(80);
-  let agents = await fetchPresence(app);
+  let agents = await waitFor(async () => {
+    const list = await fetchPresence(app);
+    return list.length === 1 && list[0].targets?.length === 2 ? list : null;
+  });
   assert.equal(agents.length, 1);
   assert.equal(agents[0].targets.length, 2);
   assert.ok(agents[0].targets.every(x => x.action === 'generating' && x.buildingLease === true));
@@ -133,8 +151,11 @@ test('[MCP] boards：多 building 占位板并存、单板转 url 局部结算�
   });
   const finishB1Data = JSON.parse(finishB1.result.content[0].text);
   assert.equal(finishB1Data.board['x-agent-status'], 'ready');
-  await delay(80);
-  agents = await fetchPresence(app);
+  agents = await waitFor(async () => {
+    const list = await fetchPresence(app);
+    const home = list[0]?.targets?.find(x => x.boardId === 'large-home');
+    return list.length === 1 && home?.action === 'done' ? list : null;
+  });
   assert.equal(agents.length, 1);
   assert.equal(agents[0].action, 'generating');
   assert.equal(agents[0].boardId, 'large-detail');
