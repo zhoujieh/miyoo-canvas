@@ -162,7 +162,9 @@ export function createPreferencesStore(browser) {
   };
 }
 
-export const preferencesStore = typeof window === 'undefined' ? null : createPreferencesStore(window);
+export const preferencesStore = typeof window === 'undefined' || !window.document?.documentElement
+  ? null
+  : createPreferencesStore(window);
 
 export function markPointerModality(doc = typeof document !== 'undefined' ? document : null) {
   if (!doc?.documentElement?.dataset) return;
