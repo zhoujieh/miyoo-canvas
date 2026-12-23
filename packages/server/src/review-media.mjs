@@ -410,9 +410,9 @@ export function createReviewMedia({
     }
   }
 
-  async function collect(current, previous) {
+  async function collect(current, previous, { deferRemoved = false } = {}) {
     const live = mediaReferences(current);
-    const removed = mediaReferences(previous);
+    const removed = deferRemoved ? new Map() : mediaReferences(previous);
     const dir = await directory();
     const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
       if (error.code === 'ENOENT') return [];
@@ -432,6 +432,52 @@ export function createReviewMedia({
         if (error.code !== 'ENOENT') throw error;
       }
     }));
+  }
+
+  async function cleanupUnreferenced({ targetIds = [], protectedIds = [] } = {}) {
+    const targets = new Set(
+      (Array.isArray(targetIds) ? targetIds : [])
+        .filter(id => typeof id === 'string' && validId(id))
+        .map(id => id.toLowerCase()),
+    );
+    if (targets.size === 0) return [];
+    const protectedSet = new Set(
+      (Array.isArray(protectedIds) ? protectedIds : [])
+        .filter(id => typeof id === 'string' && validId(id))
+        .map(id => id.toLowerCase()),
+    );
+    let live = new Map();
+    const annotations = await openRegular(path.join(descDir, 'annotations.json'));
+    if (annotations) {
+      try {
+        const data = JSON.parse(await annotations.readFile('utf8'));
+        live = mediaReferences(data);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      } finally {
+        await annotations.close();
+      }
+    }
+    const dir = await directory();
+    const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const removedIds = [];
+    await Promise.all(entries.map(async entry => {
+      if (!entry.isFile()) return;
+      const [id, ext, token] = entry.name.split('.');
+      if (token || !validId(id) || !ALLOWED_MEDIA_EXTS.has(ext)) return;
+      const normalized = id.toLowerCase();
+      if (!targets.has(normalized) || protectedSet.has(normalized) || live.has(normalized)) return;
+      try {
+        await rm(path.join(dir, entry.name), { force: true });
+        removedIds.push(normalized);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }));
+    return removedIds;
   }
 
   async function referencedFile(id) {
@@ -454,7 +500,29 @@ export function createReviewMedia({
 
   async function handle(request, response, origin, { verifyPageToken = null, requirePageToken = false } = {}) {
     try {
-      const ids = new URL(request.url, origin).searchParams.getAll('id');
+      const parsedUrl = new URL(request.url, origin);
+      if (request.method === 'POST' && parsedUrl.searchParams.get('action') === 'cleanup') {
+        if (request.headers.origin !== origin) throw new MediaError(403, 'Origin 不匹配');
+        if (requirePageToken) {
+          const fetchSite = request.headers['sec-fetch-site'];
+          if (fetchSite !== undefined && fetchSite !== 'same-origin') throw new MediaError(403, '禁止跨站清理媒体');
+          const pageToken = request.headers['x-miyoo-page-token'];
+          if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
+            throw new MediaError(403, '可信画布页面令牌缺失或无效');
+          }
+        }
+        const rawBytes = await uploadBytes(request, 64 * 1024, '清理请求');
+        let payload;
+        try { payload = JSON.parse(rawBytes.toString('utf8')); }
+        catch { throw new MediaError(400, '清理请求体不是有效 JSON'); }
+        const removed = await transaction(() => cleanupUnreferenced({
+          targetIds: payload?.targetIds,
+          protectedIds: payload?.protectedIds,
+        }));
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return response.end(JSON.stringify({ ok: true, removed }));
+      }
+      const ids = parsedUrl.searchParams.getAll('id');
       const [id] = ids;
       if (ids.length !== 1 || !validId(id)) throw new MediaError(400, '媒体 ID 无效');
       if (request.method === 'POST') {
