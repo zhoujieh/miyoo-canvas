@@ -238,7 +238,7 @@ export async function executeDeleteCategory({ data, patchDocument, ids, activeSc
     }
   }
   const scopeParents = new Set(groups.filter(({ item }) => rootSet.has(item.id)).map(({ item }) => item.parent ?? null));
-  freezeUnplacedScopeNodes({
+  const frozenLayoutIds = freezeUnplacedScopeNodes({
     model: beforeModel,
     canvas: beforeCanvas,
     existingNodes,
@@ -299,6 +299,7 @@ export async function executeDeleteCategory({ data, patchDocument, ids, activeSc
         variants: snap.variants,
         ...(snap.elements.length ? { elements: snap.elements } : {}),
         layout: layoutOutcome.layoutDiff,
+        ...(frozenLayoutIds.length ? { frozenLayoutIds } : {}),
         order,
       },
     };
@@ -391,7 +392,7 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
     }
   }
   // 写前按需固化：删除分组前固化所属父场景及同容器未固化兄弟（顶层时固化未固化场景与未分组画板）
-  freezeUnplacedScopeNodes({
+  const frozenLayoutIds = freezeUnplacedScopeNodes({
     model: beforeModel,
     canvas: beforeCanvas,
     existingNodes,
@@ -453,6 +454,7 @@ export async function executeDeleteGroup({ data, patchDocument, id, getLayoutEta
         variants,
         ...(elements.length ? { elements } : {}),
         layout: layoutOutcome.layoutDiff,
+        ...(frozenLayoutIds.length ? { frozenLayoutIds } : {}),
         order,
       },
     };

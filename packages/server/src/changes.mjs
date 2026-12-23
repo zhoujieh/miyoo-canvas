@@ -890,37 +890,23 @@ async function lockBatchInFlightMutation({ changesFile, annotationsFile, project
   }
 }
 
-export async function markAnnotationRemovedInChanges({
-  projectDir,
-  annotationId,
-  noteText,
-  now = new Date().toISOString(),
-} = {}) {
+async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform }) {
   if (typeof annotationId !== 'string' || !annotationId.trim()) return { changed: false };
   const { projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const existing = await readOptionalDoc(changesFile);
-  if (!existing) return { changed: false };
   const targetId = commentItemKey(annotationId);
-  if (!(existing.data.items ?? []).some(item => item?.id === targetId)) {
-    return { changed: false };
-  }
+  if (!existing || !(existing.data.items ?? []).some(item => item?.id === targetId)) return { changed: false };
   let updated = false;
-  const savedReport = await retryAtomicChanges({
-    changesFile,
-    projectId,
+  await retryAtomicChanges({
+    changesFile, projectId,
     mutator: current => {
       let localChanged = false;
       const items = (current.items ?? []).map(item => {
         if (item?.id !== targetId) return item;
+        const next = transform(item);
+        if (!next) return item;
         localChanged = true;
-        return {
-          ...item,
-          anchorState: 'removed',
-          removedFromSource: true,
-          legacyStatus: 'removed',
-          ...(noteText !== undefined ? { textSnapshot: noteText } : {}),
-          updatedAt: now,
-        };
+        return next;
       });
       updated = localChanged;
       return localChanged ? { ...current, items } : current;
@@ -928,6 +914,16 @@ export async function markAnnotationRemovedInChanges({
   });
   return { changed: updated };
 }
+export const markAnnotationRemovedInChanges = ({ projectDir, annotationId, noteText, now = new Date().toISOString() } = {}) =>
+  updateAnnotationRemovalFlag({
+    projectDir, annotationId,
+    transform: item => ({ ...item, anchorState: 'removed', removedFromSource: true, legacyStatus: 'removed', ...(noteText !== undefined ? { textSnapshot: noteText } : {}), updatedAt: now }),
+  });
+export const unmarkAnnotationRemovedInChanges = ({ projectDir, annotationId, now = new Date().toISOString() } = {}) =>
+  updateAnnotationRemovalFlag({
+    projectDir, annotationId,
+    transform: item => (item.removedFromSource && !item.activeBatchId ? { ...item, anchorState: 'located', removedFromSource: false, legacyStatus: 'open', updatedAt: now } : null),
+  });
 
 // 只保存已入单条目的状态边界，不把一次读取变成对所有标注、批次的重写。
 // 在修改单锁内重读来源，避免过期的编辑事件覆盖后来的状态。

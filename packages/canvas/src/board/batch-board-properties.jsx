@@ -11,6 +11,7 @@ import {
   resolveAlignedOverlaps,
   spaceBoards,
 } from '../canvas/board-selection.mjs';
+import { planArrangedNodesWithSectionExpand } from '../history/canvas-commands.mjs';
 import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { deviceValue } from './board-properties';
@@ -96,6 +97,22 @@ export function BatchBoardProperties({
     </InspectorSection>
   );
 
+  async function commitArrangedPositions(moving, previousById, nextPositions) {
+    const arrangedItems = planArrangedNodesWithSectionExpand({
+      data,
+      model: { boards },
+      movingBoards: moving,
+      previousById,
+      positionsById: nextPositions,
+    });
+    if (arrangedItems === null) return;
+    if (arrangedItems.length > moving.length && typeof boardMoves.moveNodes === 'function') {
+      await boardMoves.moveNodes(arrangedItems, boardMoves.etag);
+      return;
+    }
+    await boardMoves.moveBatch(moving, previousById, nextPositions, boardMoves.etag);
+  }
+
   async function handleArrange(action) {
     if (!canMoveBoards) return;
     if (action.minCount && count < action.minCount) return;
@@ -108,7 +125,7 @@ export function BatchBoardProperties({
     const nextPositions = action.kind === 'align'
       ? resolveAlignedOverlaps(raw, movingBoards, allBoards, action.id)
       : raw;
-    await boardMoves.moveBatch(movingBoards, previousById, nextPositions, boardMoves.etag);
+    await commitArrangedPositions(movingBoards, previousById, nextPositions);
   }
 
   function gapDisplay(axis) {
@@ -121,7 +138,7 @@ export function BatchBoardProperties({
     if (gapDisabled) return;
     const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
     const positions = spaceBoards(movingBoards, { [axis]: gap });
-    await boardMoves.moveBatch(movingBoards, previousById, positions, boardMoves.etag);
+    await commitArrangedPositions(movingBoards, previousById, positions);
   }
 
   async function commitGap(axis, text) {

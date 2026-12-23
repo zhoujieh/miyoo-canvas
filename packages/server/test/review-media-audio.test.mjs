@@ -217,7 +217,7 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
   assert.equal(m4aGetRes.status, 200);
   assert.equal(m4aGetRes.headers.get('content-type'), 'audio/mp4');
 
-  // 7. 删除评论后自动 GC 回收 .webm 和 .m4a
+  // 7. 删除评论采用延迟媒体 GC：磁盘保留音频供撤销回放，显式 cleanup 回收未引用媒体
   const delRes = await fetch(`${projectBase}/api/annotations`, {
     method: 'PATCH',
     headers: {
@@ -230,6 +230,16 @@ test('[持久化] review-media：音频上传、Range 流式回听、x-transcrip
   assert.equal(delRes.status, 200);
 
   const scope = await computeLocalProjectScope(path.join(projectDir, 'canvas'));
+  const afterDelete = await readdir(path.join(homeDir, 'review-media', scope));
+  assert.equal(afterDelete.includes(`${webmId}.webm`), true, '删评论后暂留磁盘供撤销回放');
+  assert.equal(afterDelete.includes(`${m4aId}.m4a`), true, '删评论后暂留磁盘供撤销回放');
+
+  const cleanupRes = await fetch(`${projectBase}/api/annotations/media?action=cleanup`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetIds: [webmId, m4aId], protectedIds: [] }),
+  });
+  assert.equal(cleanupRes.status, 200);
   const remaining = await readdir(path.join(homeDir, 'review-media', scope));
   assert.equal(remaining.includes(`${webmId}.webm`), false);
   assert.equal(remaining.includes(`${m4aId}.m4a`), false);

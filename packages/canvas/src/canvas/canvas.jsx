@@ -37,7 +37,7 @@ const fit = (view, entries, ceiling) => fitSceneCamera(view, entries, ceiling, c
 
 export function Canvas({ data, model, onChooseScene, scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus, isPublicReview = false,
-  statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
+  statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
   cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, agentTrigger = null, changeSheetTrigger = null }) {
@@ -216,7 +216,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     guidePaint.current?.();
     if (!sceneEntering.current) cameraSession.update(sceneRef.current.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing, historyEngine });
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
@@ -460,7 +460,9 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   }, [cameraControlRef, pan]);
 
   useCanvasViewportInput({
-    active, area, bridges, canMoveBoards, gesture, lastPointer,
+    active, area, bridges, canMoveBoards,
+    canUndoRedo: Boolean(canMoveBoards || canWriteAnnotation || canManageScenarios),
+    gesture, lastPointer,
     sectionsRef, boardResizeRef, boardDragRef, flowLinksRef, guidesRef,
     sceneRef, selectedListRef, onDeleteSelectedRef, restore,
     pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt,
@@ -666,8 +668,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         hasFixedWidth={toolbarHasFixedWidth} onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
         onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       {canCollaborateAgent && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
-      {(boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice))
-        ? <p className="board-move-notice" role="alert" data-testid={!boardMoves.notice && !free.pasteNotice && (sections.notice || (!inspectedBoardId && propertyHistory?.notice)) ? 'section-notice' : undefined}>{boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice)}</p>
+      {(historyNotice || boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice))
+        ? <p className="board-move-notice" role="alert" data-testid={!historyNotice && !boardMoves.notice && !free.pasteNotice && (sections.notice || (!inspectedBoardId && propertyHistory?.notice)) ? 'section-notice' : undefined}>{historyNotice || boardMoves.notice || free.pasteNotice || sections.notice || (!inspectedBoardId && propertyHistory?.notice)}</p>
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}

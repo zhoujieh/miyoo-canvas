@@ -103,7 +103,7 @@ export async function applyAnnotationEdit(
     maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
   },
 ) {
-  requireObject(body, ['op', 'id', 'item', 'changes', 'reply', 'replyId', 'text'], '/annotations.json');
+  requireObject(body, ['op', 'id', 'item', 'changes', 'reply', 'replyId', 'text', 'index'], '/annotations.json');
   if (data.items !== undefined && !Array.isArray(data.items)) {
     reject(422, 'STRUCTURE_INVALID', '/annotations.json/items', '现有标注列表格式无效');
   }
@@ -119,17 +119,25 @@ export async function applyAnnotationEdit(
     }
   }
 
-  if (body.op === 'add') {
-    const at = '/annotations.json/items/' + data.items.length;
+  if (body.op === 'add' || body.op === 'restore') {
+    const isRestore = body.op === 'restore';
+    const insertAt = isRestore && Number.isInteger(body.index)
+      ? Math.max(0, Math.min(body.index, data.items.length))
+      : data.items.length;
+    const at = '/annotations.json/items/' + insertAt;
     requireObject(body.item, ANNOTATION_FIELDS, at, true);
     requireId(body.item.id, at + '/id');
     requireText(body.item.text, at + '/text');
     if (Object.hasOwn(body.item, 'device')) requireDevice(body.item.device, at + '/device');
     if (publicActor) {
       if (Object.hasOwn(body.item, 'status') && body.item.status !== 'open') {
-        reject(403, 'PUBLIC_FORBIDDEN', at + '/status', '公网评审访客无权创建非 open 状态标注');
+        reject(403, 'PUBLIC_FORBIDDEN', at + '/status', '公网评审访客无权创建或恢复非 open 状态标注');
       }
-      if (Array.isArray(body.item['x-replies']) && body.item['x-replies'].length > 0) {
+      if (isRestore) {
+        if (body.item['x-reviewer-id'] !== publicActor.viewerAuthorId) {
+          reject(403, 'PUBLIC_FORBIDDEN', at, '仅可恢复本人创建的标注');
+        }
+      } else if (Array.isArray(body.item['x-replies']) && body.item['x-replies'].length > 0) {
         reject(403, 'PUBLIC_FORBIDDEN', at + '/x-replies', '公网评审访客不能在创建标注时附带回复');
       }
     }
@@ -142,17 +150,23 @@ export async function applyAnnotationEdit(
     let item = await cleanAttachments(body.item, at);
     item = cleanTranscript(item, at, reject);
     if (Array.isArray(item['x-replies'])) {
-      item['x-replies'] = await Promise.all(item['x-replies'].map(async (reply, index) => {
+      item['x-replies'] = await Promise.all(item['x-replies'].map(async (reply, replyIdx) => {
         if (!isObject(reply)) return reply;
-        const withAtt = await cleanAttachments(reply, at + '/x-replies/' + index);
-        return cleanTranscript(withAtt, at + '/x-replies/' + index, reject);
+        const withAtt = await cleanAttachments(reply, at + '/x-replies/' + replyIdx);
+        return cleanTranscript(withAtt, at + '/x-replies/' + replyIdx, reject);
       }));
     }
     if (publicActor) {
       item['x-reviewer-id'] = publicActor.viewerAuthorId;
     }
     clearAnnotationTombstone(data, item.id);
-    data.items.push(item);
+    if (isRestore && Array.isArray(item['x-replies'])) {
+      for (const reply of item['x-replies']) {
+        if (typeof reply?.id === 'string') clearReplyTombstone(data, item.id, reply.id);
+      }
+    }
+    if (isRestore) data.items.splice(insertAt, 0, item);
+    else data.items.push(item);
     return;
   }
 
@@ -185,10 +199,15 @@ export async function applyAnnotationEdit(
       data.items.splice(index, 1);
       recordAnnotationTombstone(data, body.id);
       break;
-    case 'reply': {
+    case 'reply':
+    case 'restoreReply': {
+      const isRestoreReply = body.op === 'restoreReply';
       requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
       const { id, text, author, createdAt } = body.reply;
       requireId(id, repliesAt);
+      if (isRestoreReply && publicActor && body.reply['x-reviewer-id'] !== publicActor.viewerAuthorId) {
+        reject(403, 'PUBLIC_FORBIDDEN', repliesAt, '仅可恢复本人发表的回复');
+      }
       let reply = await cleanAttachments(body.reply, repliesAt);
       reply = cleanTranscript(reply, repliesAt, reject);
       requireText(text, repliesAt + '/text', Boolean(reply['x-attachments']?.length));
@@ -207,7 +226,12 @@ export async function applyAnnotationEdit(
         reply['x-reviewer-id'] = publicActor.viewerAuthorId;
       }
       clearReplyTombstone(data, body.id, id);
-      item[key].push(reply);
+      if (isRestoreReply && Number.isInteger(body.index)) {
+        const insertAt = Math.max(0, Math.min(body.index, item[key].length));
+        item[key].splice(insertAt, 0, reply);
+      } else {
+        item[key].push(reply);
+      }
       break;
     }
     case 'editReply':

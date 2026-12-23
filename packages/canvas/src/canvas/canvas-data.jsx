@@ -23,35 +23,26 @@ const elementRect = node => (node && Number.isFinite(node.x) && Number.isFinite(
 const sameElementRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
   a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 ));
-function readBoardMoves(key) {
-  try {
-    const data = JSON.parse(sessionStorage.getItem(key));
-    const point = value => value === null || (
-      Number.isFinite(value?.x) && Number.isFinite(value?.y) &&
-      (value.w === undefined || Number.isFinite(value.w)) &&
-      (value.h === undefined || Number.isFinite(value.h))
-    );
-    const validItem = item => typeof item?.id === 'string' && point(item.before) && point(item.after);
-    const validEntry = entry => Number.isFinite(entry?.order) && (
-      entry.kind === 'batch' || entry.kind === 'nodes'
-        ? Array.isArray(entry.items) && entry.items.length > 0 && entry.items.every(validItem)
-        : validItem(entry)
-    );
-    const stack = entries => Array.isArray(entries) && entries.every(validEntry);
-    if (stack(data?.past) && stack(data.future)) return data;
-  } catch { /* 本机会话存储不可用时使用内存。 */ }
-  return { past: [], future: [] };
+
+function applyLayoutOverrides(baseData, overrides) {
+  if (!overrides || !baseData?.layout) return baseData;
+  const nodes = { ...baseData.layout.nodes };
+  for (const [id, { value }] of Object.entries(overrides)) {
+    if (value === null) { delete nodes[id]; continue; }
+    const merged = { ...nodes[id], ...value };
+    for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
+    nodes[id] = merged;
+  }
+  return { ...baseData, layout: { ...baseData.layout, nodes } };
 }
 
-export function useBoardMoves(data, model, patchDocument) {
-  const key = 'miyoo-board-moves:' + data.scope;
-  const [history, setHistory] = useState(() => readBoardMoves(key));
+export function useBoardMoves(data, model, patchDocument, options = {}) {
+  const { historyEngine = null, createMoveCommand = null, sceneScopeId = null } = options;
+  const [history, setHistory] = useState(() => ({ past: [], future: [] }));
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
   const inflight = useRef(0);
   const historyRef = useRef(history);
-  const restoreRef = useRef(null);
-  const deferredRestores = useRef([]);
   const failures = useRef(0);
   const [noticeKey, setNoticeKey] = useState(0);
   const { layout, etags } = data;
@@ -65,21 +56,23 @@ export function useBoardMoves(data, model, patchDocument) {
     return () => clearTimeout(timer);
   }, [notice, noticeKey]);
 
-  // 保存期间排队的撤销/重做：保存全部结束后的下一次渲染（拿到最新历史与布局）再执行；期间有保存失败则丢弃，保留失败提示。
-  useEffect(() => {
-    if (pending || !deferredRestores.current.length) return;
-    const items = deferredRestores.current.splice(0);
-    for (const item of items) {
-      if (item.failures === failures.current) restoreRef.current?.(item.redo);
-    }
-  }, [pending, history, layout]);
-
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
   function save(entry, etag, redo, baselineOverride) {
+    if (historyEngine && typeof createMoveCommand === 'function' && redo === undefined) {
+      return historyEngine.runAndPush(async snapshot => {
+        const result = await persistEntry(entry, snapshot?.etags?.layout ?? etag, undefined, baselineOverride);
+        if (!result?.ok) return { ok: false, result };
+        return {
+          ok: true,
+          result,
+          command: createMoveCommand({ entry, sceneScopeId }),
+        };
+      });
+    }
     return persist(entry, etag, redo, baselineOverride);
   }
 
-  async function persist(entry, etag, redo, baselineOverride) {
+  async function persistEntry(entry, etag, redo, baselineOverride) {
     inflight.current += 1;
     setPending(true);
     const failuresAtStart = failures.current;
@@ -100,9 +93,7 @@ export function useBoardMoves(data, model, patchDocument) {
             redo === false ? toNodePatch(item.before, item.after) : toNodePatch(item.after, item.before),
           ]))
         : { [entry.id]: redo === false ? toNodePatch(entry.before, entry.after) : toNodePatch(entry.after, entry.before) };
-      // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
       const from = item => (redo === false ? item.after : item.before);
-      // 自由元素的基线取真实落盘字段（scene 模型会给缺 w/h 的节点补默认值，不能当基线）。
       const baseline = entry.kind === 'batch' || entry.kind === 'nodes'
         ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
         : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
@@ -110,21 +101,26 @@ export function useBoardMoves(data, model, patchDocument) {
       if (!result.ok) {
         failures.current += 1;
         showNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
-        return;
+        return result;
       }
-      // 仅当本次保存期间没有其他保存失败时才清提示，不清掉别的失败项的提示。
       if (failures.current === failuresAtStart) setNotice('');
-      const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
-      historyRef.current = next;
-      setHistory(next);
-      try { sessionStorage.setItem(key, JSON.stringify(next)); } catch { /* 本机会话存储是可选的。 */ }
+      return result;
     } catch {
       failures.current += 1;
       showNotice('画板移动未保存，已恢复原位。请检查画板服务连接。');
+      return { ok: false };
     } finally {
       inflight.current -= 1;
       if (inflight.current === 0) setPending(false);
     }
+  }
+
+  async function persist(entry, etag, redo, baselineOverride) {
+    const result = await persistEntry(entry, etag, redo, baselineOverride);
+    if (!result?.ok) return;
+    const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
+    historyRef.current = next;
+    setHistory(next);
   }
 
   function move(board, previous, position, etag) {
@@ -182,11 +178,9 @@ export function useBoardMoves(data, model, patchDocument) {
     return save({ kind: 'nodes', items: changed, order: historyOrder() }, etag);
   }
 
-  // 撤销/重做一律作用于最近一次已落盘的画板/元素移动，不区分「最近一次操作类型」（已知取舍，与属性历史按 order 仲裁）。
   function restore(redo) {
-    if (inflight.current > 0) {
-      // 保存中立刻撤销/重做：排到当前保存之后再执行（此时历史才包含刚保存的这一步），不吞。
-      deferredRestores.current.push({ redo, failures: failures.current });
+    if (historyEngine) {
+      void historyEngine.restore(Boolean(redo));
       return true;
     }
     const entry = (redo ? historyRef.current.future : historyRef.current.past).at(-1);
@@ -238,7 +232,6 @@ export function useBoardMoves(data, model, patchDocument) {
     return true;
   }
 
-  restoreRef.current = restore;
   return { move, moveBatch, moveElement, moveNodes, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
     rect: id => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
@@ -258,6 +251,8 @@ export function useCanvasData() {
   const [state, setState] = useState({});
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
   const [overrides, setOverrides] = useState(null);
+  const overridesRef = useRef(null);
+  overridesRef.current = overrides;
   const layoutQueue = useRef(null);
   const [connected, setConnected] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -409,6 +404,16 @@ export function useCanvasData() {
     if ((response.ok || response.status === 409) && typeof result?.etag === 'string' && result.etag) {
       latestEtags.current[name] = result.etag;
     }
+    if (response.ok && result?.data && current.current) {
+      current.current = {
+        ...current.current,
+        [name]: result.data,
+        etags: {
+          ...(current.current.etags ?? {}),
+          ...(typeof result.etag === 'string' && result.etag ? { [name]: result.etag } : {}),
+        },
+      };
+    }
     if (response.ok || response.status === 409) {
       if (options?.deferRefresh || deferredRefresh.current?.isDeferred()) {
         deferredRefresh.current?.markDirty();
@@ -418,6 +423,21 @@ export function useCanvasData() {
     }
     return { ...result, ok: response.ok, status: response.status };
   }
+
+  const getLatestSnapshot = useCallback(() => {
+    const base = current.current;
+    const mergedData = applyLayoutOverrides(base, overridesRef.current);
+    const mergedEtags = {
+      ...(base?.etags ?? {}),
+      ...Object.fromEntries(
+        Object.entries(latestEtags.current ?? {}).filter(([, value]) => typeof value === 'string' && value),
+      ),
+    };
+    return {
+      data: mergedData ? { ...mergedData, etags: mergedEtags } : null,
+      etags: mergedEtags,
+    };
+  }, []);
 
   async function fetchLatestEtag(name) {
     try {
@@ -463,18 +483,9 @@ export function useCanvasData() {
   patchDocument.withDeferredRefresh = withDeferredRefresh;
   patchDocument.getLatestEtag = name => latestEtags.current?.[name] ?? current.current?.etags?.[name] ?? null;
   patchDocument.fetchLatestEtag = fetchLatestEtag;
+  patchDocument.getLatestSnapshot = getLatestSnapshot;
 
-  const data = useMemo(() => {
-    if (!overrides || !state.data?.layout) return state.data;
-    const nodes = { ...state.data.layout.nodes };
-    for (const [id, { value }] of Object.entries(overrides)) {
-      if (value === null) { delete nodes[id]; continue; }
-      const merged = { ...nodes[id], ...value };
-      for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
-      nodes[id] = merged;
-    }
-    return { ...state.data, layout: { ...state.data.layout, nodes } };
-  }, [state.data, overrides]);
+  const data = useMemo(() => applyLayoutOverrides(state.data, overrides), [state.data, overrides]);
 
   const submitAuthToken = useCallback(async token => {
     const trimmed = String(token ?? '').trim();
@@ -510,7 +521,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    changesEventKey, patchDocument, withDeferredRefresh, refresh,
+    changesEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
   };
 }
 
