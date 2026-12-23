@@ -1,0 +1,541 @@
+import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
+import { formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
+
+export const noAgents = Object.freeze([]);
+
+export const AGENT_ACTION_TEXT = Object.freeze({
+  thinking: '思考中',
+  generating: '构建中',
+  editing: '修改中',
+  reviewing: '评审中',
+  queued: '排队中',
+  done: '已完成',
+  idle: '暂歇',
+});
+
+export const EMPTY_WORKSPACE_AGENT_ACTIVITY = Object.freeze({
+  effectiveAgents: Object.freeze([]),
+  effectiveChangeBatches: Object.freeze([]),
+  sceneActivityById: Object.freeze({}),
+  categoryActivityById: Object.freeze({}),
+  emptySceneAgentsById: Object.freeze({}),
+  activeGlowBoardIds: Object.freeze([]),
+  activeSceneIds: Object.freeze([]),
+  activeCategoryIds: Object.freeze([]),
+  settledSceneIds: Object.freeze([]),
+});
+
+export function isWorkingAction(action) {
+  return Boolean(action && action !== 'idle' && action !== 'done');
+}
+
+export function deriveCursorTargetKey(entry = {}) {
+  if (typeof entry.targetKey === 'string' && entry.targetKey.trim()) return entry.targetKey.trim();
+  if (entry.itemId) return `item:${entry.itemId}`;
+  if (entry.boardId && entry.selector) return `selector:${entry.boardId}:${entry.selector}`;
+  if (entry.boardId) return `board:${entry.boardId}`;
+  if (entry.sceneId) return `scene:${entry.sceneId}`;
+  if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) return `point:${Math.round(entry.x)}:${Math.round(entry.y)}`;
+  return 'default';
+}
+
+function resolveChangeAnchor(item) {
+  const candidate = item?.point && typeof item.point === 'object' ? item.point : item?.anchor;
+  if (!candidate || !Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return undefined;
+  return {
+    x: Math.max(0, Math.min(1, candidate.x)),
+    y: Math.max(0, Math.min(1, candidate.y)),
+  };
+}
+
+function resolveChangeSelector(item) {
+  if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim();
+  if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim();
+  if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim();
+  if (typeof item?.anchor?.target?.css === 'string' && item.anchor.target.css.trim()) return item.anchor.target.css.trim();
+  return undefined;
+}
+
+function isUnfinishedChangeItem(item) {
+  return Boolean(
+    item
+    && item.status !== 'done'
+    && item.status !== 'verified'
+    && item.status !== 'replied'
+    && !item.legacyResolved,
+  );
+}
+
+/**
+ * 结合实时 Presence、已连接 Agent 身份与修改单批次状态，推导画布上应展示的协作光标列表。
+ * 对活跃的 orca-direct 直发批次（已收到宿主回执且尚未结算），自动补齐对应工作态光标定位。
+ */
+export function deriveAgentCursors({
+  presenceAgents = noAgents,
+  connectedAgents = noAgents,
+  changeItems = noAgents,
+  changeBatches = noAgents,
+} = {}) {
+  const connectedById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
+  const itemsById = new Map((changeItems ?? []).filter(item => item?.id).map(item => [item.id, item]));
+  const seenAgentIds = new Set();
+  const list = [];
+
+  for (const raw of presenceAgents ?? []) {
+    if (!raw?.agentId) continue;
+    seenAgentIds.add(raw.agentId);
+    const conn = connectedById.get(raw.agentId);
+    const linkedItem = raw.itemId ? itemsById.get(raw.itemId) : null;
+    const anchor = raw.anchor ?? resolveChangeAnchor(linkedItem);
+    const selector = raw.selector ?? resolveChangeSelector(linkedItem);
+    const enrichedTargets = Array.isArray(raw.targets) && raw.targets.length > 0
+      ? raw.targets.filter(Boolean).map(target => {
+          const item = target.itemId ? itemsById.get(target.itemId) : null;
+          const tAnchor = target.anchor ?? resolveChangeAnchor(item);
+          const tSelector = target.selector ?? resolveChangeSelector(item);
+          const tRoute = target.route ?? item?.route;
+          return {
+            ...target,
+            ...(tSelector ? { selector: tSelector } : {}),
+            ...(tAnchor ? { anchor: tAnchor } : {}),
+            ...(tRoute ? { route: tRoute } : {}),
+            targetKey: deriveCursorTargetKey(target),
+          };
+        })
+      : undefined;
+    const entry = {
+      ...conn,
+      ...raw,
+      agentType: raw.agentType ?? conn?.agentType ?? null,
+      clientInfo: raw.clientInfo ?? conn?.clientInfo ?? null,
+      name: raw.name || conn?.name || raw.agentId,
+      color: raw.color ?? conn?.color,
+      ...(selector ? { selector } : {}),
+      ...(anchor ? { anchor } : {}),
+      ...(raw.route || linkedItem?.route ? { route: raw.route ?? linkedItem?.route } : {}),
+      ...(enrichedTargets ? { targets: enrichedTargets } : {}),
+      fromChangeSheet: Boolean(raw.itemId || raw.batchId),
+    };
+    list.push(entry);
+  }
+
+  const activeDirectByAgent = new Map();
+  for (const batch of changeBatches ?? []) {
+    if (
+      !batch
+      || batch.dispatchOptions?.dispatchMode !== 'orca-direct'
+      || !['notified', 'acked'].includes(batch.status)
+      || !batch.hasHostReceipt
+    ) {
+      continue;
+    }
+    const agentId = batch.agentId || `orca-direct:${batch.batchId}`;
+    if (seenAgentIds.has(agentId)) continue;
+    const existing = activeDirectByAgent.get(agentId);
+    if (!existing || (existing.status !== 'acked' && batch.status === 'acked')) {
+      activeDirectByAgent.set(agentId, batch);
+    }
+  }
+
+  for (const [agentId, batch] of activeDirectByAgent) {
+    const conn = connectedById.get(agentId);
+    const frozenItems = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
+    const hydratedBatchItems = frozenItems.map(fi => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
+    const unfinishedItems = hydratedBatchItems.filter(isUnfinishedChangeItem);
+    const targetItem = unfinishedItems[0] ?? hydratedBatchItems[0] ?? null;
+    const boardId = targetItem?.boardId ?? targetItem?.sceneId ?? (Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined);
+    if (!boardId) continue;
+    const action = batch.status === 'acked' ? 'editing' : 'thinking';
+    const anchor = resolveChangeAnchor(targetItem);
+    const selector = resolveChangeSelector(targetItem);
+    const targets = unfinishedItems.length > 0
+      ? unfinishedItems.slice(0, 20).map(item => {
+          const tBoardId = item.boardId ?? item.sceneId ?? boardId;
+          const tAnchor = resolveChangeAnchor(item);
+          const tSelector = resolveChangeSelector(item);
+          const t = {
+            boardId: tBoardId,
+            ...(item.sceneId ? { sceneId: item.sceneId } : {}),
+            ...(item.id ? { itemId: item.id } : {}),
+            ...(tSelector ? { selector: tSelector } : {}),
+            ...(tAnchor ? { anchor: tAnchor } : {}),
+            ...(item.route ? { route: item.route } : {}),
+            action,
+          };
+          return { ...t, targetKey: deriveCursorTargetKey(t) };
+        })
+      : undefined;
+    list.push({
+      ...conn,
+      agentId,
+      agentType: conn?.agentType ?? null,
+      clientInfo: conn?.clientInfo ?? null,
+      name: conn?.name || batch.agentLabel || agentId,
+      color: conn?.color,
+      boardId,
+      ...(targetItem?.sceneId ? { sceneId: targetItem.sceneId } : {}),
+      ...(targetItem?.id ? { itemId: targetItem.id } : {}),
+      batchId: batch.batchId,
+      ...(selector ? { selector } : {}),
+      ...(anchor ? { anchor } : {}),
+      ...(targetItem?.route ? { route: targetItem.route } : {}),
+      ...(targets ? { targets } : {}),
+      action,
+      fromChangeSheet: true,
+      connectionMode: 'orca-direct',
+    });
+  }
+
+  for (const conn of connectedAgents ?? []) {
+    if (!conn?.agentId) continue;
+    if (seenAgentIds.has(conn.agentId)) continue;
+    if (activeDirectByAgent.has(conn.agentId)) continue;
+    if (conn.orcaState !== 'working') continue;
+    if (!conn.lastBoardId) continue;
+    seenAgentIds.add(conn.agentId);
+    list.push({
+      ...conn,
+      agentId: conn.agentId,
+      agentType: conn.agentType ?? null,
+      clientInfo: conn.clientInfo ?? null,
+      name: conn.name || conn.sessionTitle || conn.agentId,
+      color: conn.color,
+      boardId: conn.lastBoardId,
+      ...(conn.lastSceneId ? { sceneId: conn.lastSceneId } : {}),
+      action: 'editing',
+      fromChangeSheet: false,
+      connectionMode: conn.connectionMode ?? null,
+    });
+  }
+
+  const labeled = formatAgentSessionLabels(list);
+  return assignAgentColors(labeled, []);
+}
+
+/**
+ * 严格解析目标所属的顶层场景 ID：仅认 model.groupOf(boardId) 或显式命中 navEntries.id（含 0 画板空场景）。
+ * 严禁复用 agentInScene 的 `!sceneId => true` 语义，杜绝全局无目标 Agent 点亮全部场景。
+ */
+export function resolveTargetSceneGroupId(target, model = null, navEntryIdSet = null) {
+  if (!target || typeof target !== 'object') return null;
+  const isNavAllowed = id => Boolean(
+    id
+    && typeof id === 'string'
+    && !id.startsWith(':')
+    && (!navEntryIdSet || navEntryIdSet.has(id)),
+  );
+  if (target.boardId && typeof model?.groupOf === 'function') {
+    const groupId = model.groupOf(target.boardId);
+    if (isNavAllowed(groupId)) return groupId;
+  }
+  if (target.sceneId && typeof target.sceneId === 'string') {
+    const sceneId = target.sceneId;
+    if (navEntryIdSet && navEntryIdSet.has(sceneId)) return sceneId;
+    if (typeof model?.groupOf === 'function') {
+      const groupFromBoard = model.groupOf(sceneId);
+      if (isNavAllowed(groupFromBoard)) return groupFromBoard;
+    }
+    if (!navEntryIdSet && !sceneId.startsWith(':') && model?.groups?.has?.(sceneId)) {
+      return sceneId;
+    }
+  }
+  return null;
+}
+
+function resolveBoardTitle(boardId, target, model) {
+  if (typeof target?.boardTitle === 'string' && target.boardTitle.trim()) return target.boardTitle.trim();
+  if (!boardId) return null;
+  const board = model?.boards?.get?.(boardId);
+  if (typeof board?.title === 'string' && board.title.trim()) return board.title.trim();
+  return null;
+}
+
+function pickLatestUpdated(entries) {
+  let latest = null;
+  for (const entry of entries) {
+    if (!latest) {
+      latest = entry;
+      continue;
+    }
+    const entryTs = Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+    const latestTs = Number.isFinite(latest.updatedAt) ? latest.updatedAt : 0;
+    if (entryTs > latestTs || (entryTs === latestTs && entry.order >= latest.order)) {
+      latest = entry;
+    }
+  }
+  return latest;
+}
+
+function formatAgentSummaryLine(agent) {
+  const head = `${agent.name} · ${agent.label || agent.actionLabel}`;
+  if (agent.boardTitles.length > 0) {
+    return `${head}（${agent.boardTitles.join('、')}）`;
+  }
+  return head;
+}
+
+export function formatSceneActivityTooltip(activity) {
+  if (!activity?.active) return '';
+  const lines = [];
+  if (Array.isArray(activity.agents)) {
+    for (const agent of activity.agents) {
+      lines.push(formatAgentSummaryLine(agent));
+    }
+  }
+  if (activity.hasBuildingBoard && lines.length === 0) {
+    const names = Array.isArray(activity.buildingBoardTitles) ? activity.buildingBoardTitles.filter(Boolean) : [];
+    lines.push(names.length > 0 ? `构建中（${names.join('、')}）` : '构建中');
+  }
+  return lines.join('；');
+}
+
+function collectNavEntries(model, navGroupsOverride, navEntriesOverride) {
+  const groups = Array.isArray(navGroupsOverride)
+    ? navGroupsOverride
+    : (Array.isArray(model?.navigation) ? model.navigation : []);
+  if (Array.isArray(navEntriesOverride)) {
+    return { groups, entries: navEntriesOverride };
+  }
+  const entries = groups.flatMap(group => (Array.isArray(group?.items) ? group.items : []));
+  return { groups, entries };
+}
+
+function expandTargetEntries(agent) {
+  if (Array.isArray(agent.targets) && agent.targets.length > 0) {
+    return agent.targets.filter(Boolean).map(target => ({
+      boardId: target.boardId ?? null,
+      sceneId: target.sceneId ?? null,
+      boardTitle: target.boardTitle ?? null,
+      action: target.action ?? agent.action,
+      label: target.label !== undefined ? target.label : agent.label,
+      updatedAt: Number.isFinite(target.updatedAt) ? target.updatedAt : (Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0),
+    }));
+  }
+  return [{
+    boardId: agent.boardId ?? null,
+    sceneId: agent.sceneId ?? null,
+    boardTitle: agent.boardTitle ?? null,
+    action: agent.action,
+    label: agent.label,
+    updatedAt: Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0,
+  }];
+}
+
+function isEmptySceneGroup(model, groupId) {
+  if (!model || typeof model.scene !== 'function') return false;
+  const resolved = model.scene(groupId);
+  return Array.isArray(resolved?.boards) && resolved.boards.length === 0;
+}
+
+/**
+ * 工作区唯一 AI 实时工作态派生选择器：
+ * 一次性产出光标列表、画板流光集合、左侧场景 loading 环、折叠分类态与 0 画板空场景准备胶囊数据。
+ * 公网评审模式（canCollaborateAgent === false）物理短路返回冻结空常量。
+ */
+export function deriveWorkspaceAgentActivity({
+  canCollaborateAgent = true,
+  presenceAgents = noAgents,
+  connectedAgents = noAgents,
+  changeItems = noAgents,
+  changeBatches = noAgents,
+  model = null,
+  navGroups = null,
+  navEntries = null,
+} = {}) {
+  if (canCollaborateAgent === false) {
+    return EMPTY_WORKSPACE_AGENT_ACTIVITY;
+  }
+
+  const effectiveChangeBatches = Array.isArray(changeBatches) ? changeBatches : noAgents;
+  const effectiveAgents = deriveAgentCursors({
+    presenceAgents,
+    connectedAgents,
+    changeItems,
+    changeBatches: effectiveChangeBatches,
+  });
+
+  const { groups, entries } = collectNavEntries(model, navGroups, navEntries);
+  const navEntryIdSet = entries.length > 0 ? new Set(entries.map(item => item?.id).filter(Boolean)) : null;
+  const entryTitleById = new Map(entries.filter(item => item?.id).map(item => [item.id, item.title || item.id]));
+
+  const glowBoardIds = new Set();
+  const workingByScene = new Map();
+  const doneScenes = new Set();
+  const buildingBoardsByScene = new Map();
+  let orderSeq = 0;
+
+  for (const agent of effectiveAgents) {
+    if (!agent?.agentId) continue;
+    const color = agentDisplayColor(agent);
+    const brand = agent.brand ?? resolveAgentBrand(agent).brand;
+    const brandLabel = agent.brandLabel ?? resolveAgentBrand(agent).label;
+    const displayName = agent.displayName || brandLabel || agent.name || agent.agentId;
+
+    for (const target of expandTargetEntries(agent)) {
+      const action = target.action;
+      const groupId = resolveTargetSceneGroupId(target, model, navEntryIdSet);
+
+      if (action === 'done') {
+        if (groupId) doneScenes.add(groupId);
+        continue;
+      }
+      if (!isWorkingAction(action)) continue;
+
+      if (target.boardId) glowBoardIds.add(target.boardId);
+      if (!groupId) continue;
+
+      const boardTitle = resolveBoardTitle(target.boardId, target, model);
+      const actionLabel = AGENT_ACTION_TEXT[action] || AGENT_ACTION_TEXT.editing;
+      const label = (typeof target.label === 'string' && target.label.trim()) ? target.label.trim() : actionLabel;
+      const record = {
+        agentId: agent.agentId,
+        name: displayName,
+        brand,
+        brandLabel,
+        color,
+        action,
+        actionLabel,
+        label,
+        boardId: target.boardId || null,
+        boardTitle,
+        sceneId: groupId,
+        updatedAt: target.updatedAt,
+        order: orderSeq++,
+      };
+      const list = workingByScene.get(groupId) ?? [];
+      list.push(record);
+      workingByScene.set(groupId, list);
+    }
+  }
+
+  // 仅当存在活跃工作态认领该画板时才标记 building 元数据；无主孤儿 building 画板严禁点亮左侧场景环或外圈流光。
+  if (model?.boards && typeof model.boards.values === 'function') {
+    for (const board of model.boards.values()) {
+      if (!board || board['x-agent-status'] !== 'building' || !board.id) continue;
+      if (!glowBoardIds.has(board.id)) continue;
+      const groupId = resolveTargetSceneGroupId({ boardId: board.id }, model, navEntryIdSet);
+      if (!groupId) continue;
+      const list = buildingBoardsByScene.get(groupId) ?? [];
+      list.push({ id: board.id, title: board.title || null });
+      buildingBoardsByScene.set(groupId, list);
+    }
+  }
+
+  const allActiveSceneIds = new Set(workingByScene.keys());
+  const sceneActivityById = {};
+  const emptySceneAgentsById = {};
+
+  for (const sceneId of allActiveSceneIds) {
+    const rawEntries = workingByScene.get(sceneId) ?? [];
+    const buildingBoards = buildingBoardsByScene.get(sceneId) ?? [];
+    const hasBuildingBoard = buildingBoards.length > 0;
+    const latest = pickLatestUpdated(rawEntries);
+    const agentMap = new Map();
+
+    for (const item of rawEntries) {
+      let existing = agentMap.get(item.agentId);
+      if (!existing) {
+        existing = {
+          agentId: item.agentId,
+          name: item.name,
+          brand: item.brand,
+          brandLabel: item.brandLabel,
+          color: item.color,
+          action: item.action,
+          actionLabel: item.actionLabel,
+          label: item.label,
+          boardIds: [],
+          boardTitles: [],
+          updatedAt: item.updatedAt,
+          order: item.order,
+        };
+        agentMap.set(item.agentId, existing);
+      } else if (item.updatedAt > existing.updatedAt || (item.updatedAt === existing.updatedAt && item.order >= existing.order)) {
+        existing.action = item.action;
+        existing.actionLabel = item.actionLabel;
+        existing.label = item.label;
+        existing.updatedAt = item.updatedAt;
+        existing.order = item.order;
+      }
+      if (item.boardId && !existing.boardIds.includes(item.boardId)) {
+        existing.boardIds.push(item.boardId);
+      }
+      if (item.boardTitle && !existing.boardTitles.includes(item.boardTitle)) {
+        existing.boardTitles.push(item.boardTitle);
+      }
+    }
+
+    const agentsList = [...agentMap.values()];
+    const activity = {
+      active: true,
+      sceneId,
+      primaryColor: latest?.color ?? null,
+      agentCount: agentsList.length,
+      agents: agentsList,
+      hasBuildingBoard,
+      buildingBoardTitles: buildingBoards.map(board => board.title).filter(Boolean),
+      latestUpdatedAt: latest?.updatedAt ?? 0,
+      tooltipText: '',
+    };
+    activity.tooltipText = formatSceneActivityTooltip(activity);
+    sceneActivityById[sceneId] = activity;
+
+    if (agentsList.length > 0 && isEmptySceneGroup(model, sceneId)) {
+      emptySceneAgentsById[sceneId] = agentsList;
+    }
+  }
+
+  const settledSceneIds = [...doneScenes].filter(sceneId => !allActiveSceneIds.has(sceneId));
+
+  const categoryActivityById = {};
+  for (const group of groups) {
+    if (!group?.id || !Array.isArray(group.items)) continue;
+    const activeChildren = [];
+    const childEntries = [];
+    const uniqueAgentIds = new Set();
+    let latestColor = null;
+    let latestTs = -1;
+    let latestOrder = -1;
+    let orderIdx = 0;
+
+    for (const item of group.items) {
+      const sceneAct = item?.id ? sceneActivityById[item.id] : null;
+      if (!sceneAct?.active) continue;
+      activeChildren.push({ id: item.id, title: item.title || entryTitleById.get(item.id) || item.id, activity: sceneAct });
+      const raw = workingByScene.get(item.id) ?? [];
+      for (const entry of raw) {
+        uniqueAgentIds.add(entry.agentId);
+        if (entry.updatedAt > latestTs || (entry.updatedAt === latestTs && entry.order >= latestOrder)) {
+          latestTs = entry.updatedAt;
+          latestOrder = entry.order;
+          latestColor = entry.color;
+        }
+      }
+      childEntries.push(`${item.title || item.id}（${sceneAct.tooltipText}）`);
+      orderIdx += 1;
+    }
+
+    if (orderIdx === 0) continue;
+    categoryActivityById[group.id] = {
+      active: true,
+      categoryId: group.id,
+      primaryColor: latestColor,
+      activeSceneIds: activeChildren.map(child => child.id),
+      activeSceneTitles: activeChildren.map(child => child.title),
+      agentCount: uniqueAgentIds.size,
+      tooltipText: childEntries.join('；'),
+    };
+  }
+
+  return {
+    effectiveAgents,
+    effectiveChangeBatches,
+    sceneActivityById,
+    categoryActivityById,
+    emptySceneAgentsById,
+    activeGlowBoardIds: [...glowBoardIds],
+    activeSceneIds: [...allActiveSceneIds],
+    activeCategoryIds: Object.keys(categoryActivityById),
+    settledSceneIds,
+  };
+}
