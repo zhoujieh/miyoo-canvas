@@ -125,6 +125,60 @@ export function mergeMarqueeSelection(baseIds, hitIds, { additive = false, valid
   return normalizeSelection(additive ? [...(baseIds ?? []), ...(hitIds ?? [])] : hitIds, validIds);
 }
 
+/**
+ * 解析框选结束时的视口相对坐标：
+ * - 正常 pointerup 优先使用事件坐标（非有限值时回退到 previous.current / previous.start）；
+ * - lostpointercapture 若坐标非法或为 (0, 0)，安全回退到最近一次记录的 previous.current（无则 previous.start），
+ *   防止松手落在画板 iframe 上时终点异常归零把框选拉到左上角。
+ */
+export function resolveMarqueeEndPoint(previous, event, rect, { lostCapture = false } = {}) {
+  const fallback = previous?.current ?? previous?.start ?? { x: 0, y: 0 };
+  const x = event?.clientX;
+  const y = event?.clientY;
+  const valid = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y);
+  if (!valid) return fallback;
+  if (lostCapture && x === 0 && y === 0) return fallback;
+  return { x: x - (rect?.left ?? 0), y: y - (rect?.top ?? 0) };
+}
+
+export function resolveMarqueeRelease(previous, event, rect, { lostCapture = false, minDistance = 4 } = {}) {
+  const current = resolveMarqueeEndPoint(previous, event, rect, { lostCapture });
+  const start = previous?.start ?? current;
+  const moved = Boolean(previous?.moved || Math.hypot(current.x - start.x, current.y - start.y) >= minDistance);
+  return { current, moved };
+}
+
+export function shouldRecaptureMarquee(gesture, pointerId, buttons) {
+  return Boolean(buttons !== 0 && gesture?.id === pointerId && gesture.kind === 'marquee');
+}
+
+/**
+ * 统一执行框选结束（正常 pointerup 与松手 lostpointercapture 兜底）：
+ * - 仅在有效框选提交（moved）时设置 suppressBoardClick 抑制松手冒泡 click；
+ * - 未达阈值视为空白点击（不设 suppressBoardClick），非加选时清空选区。
+ */
+export function finishMarqueeGesture({
+  previous,
+  event,
+  rect,
+  lostCapture = false,
+  marqueeHits,
+  suppressBoardClick,
+  onCommit,
+  onClear,
+}) {
+  const { current, moved } = resolveMarqueeRelease(previous, event, rect, { lostCapture });
+  if (!moved) {
+    if (!previous?.additive) onClear?.();
+    return { committed: false, selection: null, current };
+  }
+  const { hits } = marqueeHits(previous.start, current);
+  const nextSelection = mergeMarqueeSelection(previous.baseSelection, hits, { additive: previous.additive });
+  if (suppressBoardClick) suppressBoardClick.current = true;
+  onCommit?.(nextSelection);
+  return { committed: true, selection: nextSelection, current };
+}
+
 export function groupBounds(boards) {
   if (!Array.isArray(boards) || !boards.length) return null;
   let minX = Infinity;

@@ -25,7 +25,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
-import { marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape } from './board-selection.mjs';
+import { finishMarqueeGesture, marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, screenRectToWorld, shouldDeselectOnBridgeEscape, shouldRecaptureMarquee } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { projectSlugFromLocation } from './project-path.mjs';
 import { EmptyState } from '../ui';
@@ -527,28 +527,31 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     gesture.current = { ...previous, x: event.clientX, y: event.clientY, moved: true };
     pan(dx, dy);
   }
-  function endPan(event) {
+  function endPan(event, options = {}) {
     const previous = gesture.current;
     if (previous?.id !== event.pointerId) return;
     gesture.current = null;
     if (previous.kind === 'marquee') {
       setMarquee(null);
-      if (!previous.moved) {
-        if (!previous.additive) {
+      finishMarqueeGesture({
+        previous,
+        event,
+        rect: area.current.getBoundingClientRect(),
+        lostCapture: Boolean(options?.lostCapture),
+        marqueeHits,
+        suppressBoardClick,
+        onCommit: nextSelection => {
+          review.leave();
+          guides.setSelected(null);
+          onSelect(nextSelection, true);
+        },
+        onClear: () => {
           review.leave();
           onSelect(null);
           guides.setSelected(null);
           flowLinksRef.current?.clearLinkSelection();
-        }
-        return;
-      }
-      const rect = area.current.getBoundingClientRect();
-      const current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const { hits } = marqueeHits(previous.start, current);
-      const nextSelection = mergeMarqueeSelection(previous.baseSelection, hits, { additive: previous.additive });
-      review.leave();
-      guides.setSelected(null);
-      onSelect(nextSelection, true);
+        },
+      });
       return;
     }
     if (previous.blank && !previous.moved) {
@@ -615,12 +618,12 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (event.target === area.current) {
           const board = boardGesture.current;
           // 鼠标仍按着时捕获被意外释放：重新捕获继续手势。
-          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
+          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || shouldRecaptureMarquee(gesture.current, event.pointerId, event.buttons) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
           // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按合法抬起点落位，随后的 pointerup 即被忽略。
-          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
+          if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); endPan(event, { lostCapture: true }); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
