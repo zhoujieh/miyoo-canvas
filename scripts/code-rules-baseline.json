@@ -8,7 +8,7 @@
   ],
   "oversizedTests": {
     "packages/canvas/test/canvas/section-history.test.mjs": 1546,
-    "packages/canvas/test/inspector/unified-change-sheet.test.mjs": 1697,
+    "packages/canvas/test/inspector/unified-change-sheet.test.mjs": 1682,
     "packages/canvas/test/review/inline-review.test.mjs": 822,
     "packages/mcp/test/agent-registration.test.mjs": 1159,
     "packages/mcp/test/changes.test.mjs": 1711,

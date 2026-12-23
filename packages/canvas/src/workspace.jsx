@@ -31,7 +31,7 @@ import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/globa
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
-import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
+import { CompanionFloatSlot, RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
 import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
@@ -676,6 +676,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       </section>
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={capabilities.canCollaborateAgent && rightDockOpen} registry={slots} />
+      <CompanionFloatSlot registry={slots} />
       {!drawerLayout && <DesktopScenePanel expanded={desktopScenesOpen} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
         resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length === 0}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}

@@ -1,10 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { AgentTargetIcon } from '../agents/agent-status-pill';
-import { AgentSendPicker } from '../agents/agent-send-picker';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
-import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
 
 import { AxisInput, ColorField, CssInput, FourSideRow, InspectorField, InspectorSection, isTransparentColor, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
@@ -364,97 +361,17 @@ export function DraftRefresh({ styles }) {
 export function StyleInspector({
   styles,
   notice,
-  changeItems = [],
-  agents = [],
-  targetAgent = null,
-  needsAgentPick = false,
-  canCreateSession = false,
-  launchContext = null,
-  onSelectTargetAgent = null,
-  onDirectDispatch,
-  onDirectLaunch = null,
   onExpandElement = null,
   expandingElement = false,
 }) {
-  const [dispatching, setDispatching] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerView, setPickerView] = useState('create');
-  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
-  const elementItems = (changeItems ?? []).filter(item =>
-    item.kind === 'style'
-    && item.sceneId === selectedPage.sceneId
-    && item.selector === element.selector
-    && sameStyleRoute(item, selectedPage.route)
-    && !item.removedFromSource
-    && !item.legacyResolved,
-  );
-  const deliverableIds = selectDeliverableItems({ items: elementItems }).map(item => item.id);
-  const hasPendingLocalChanges = Boolean(target?.changes?.some(change => {
-    const existing = elementItems.find(item => item.prop === change.prop);
-    if (!existing) return true;
-    return existing.status === 'pending'
-      || Boolean(existing.hasUnverifiedFollowUp)
-      || (existing.revision ?? 1) > (existing.deliveredRevision ?? 0)
-      || (existing.after ?? '') !== (change.after ?? '');
-  }));
-  const canDirectDispatch = Boolean(onDirectDispatch) && !refreshed && (deliverableIds.length > 0 || hasPendingLocalChanges);
-
-  const hasWakeable = agents.some(agent => agent?.canWake);
-  const canLaunchInline = Boolean(launchContext?.launchState?.available && onDirectLaunch);
-  const shouldOpenPopoverOnClick = needsAgentPick && (canLaunchInline || hasWakeable);
-
-  async function handleDirectDispatch(targetAgentOverride = null) {
-    if (!canDirectDispatch || dispatching) return;
-    const isDomEvent = Boolean(targetAgentOverride?.preventDefault || targetAgentOverride?.nativeEvent);
-    const override = isDomEvent ? null : targetAgentOverride;
-    const overrideId = typeof override?.agentId === 'string' ? override.agentId : null;
-    const createNewSession = Boolean(override?.createNewSession);
-    if (!overrideId && !createNewSession && shouldOpenPopoverOnClick) {
-      setPickerView(canLaunchInline ? 'create' : 'sessions');
-      setPickerFocusNonce(n => n + 1);
-      setPickerOpen(true);
-      return;
-    }
-    setDispatching(true);
-    try {
-      await styles.flush?.();
-      await onDirectDispatch({
-        sceneId: selectedPage.sceneId,
-        route: selectedPage.route,
-        selector: element.selector,
-        serviceId: selectedPage.serviceId ?? null,
-        ...(overrideId ? { targetAgentId: overrideId } : {}),
-        ...(createNewSession ? { createNewSession: true } : {}),
-      });
-    } finally {
-      setDispatching(false);
-    }
-  }
-
-  async function handleConfirmLaunch(launchConfig) {
-    if (!canDirectDispatch || !onDirectLaunch) return { ok: false, message: '当前没有可发送的修改' };
-    setDispatching(true);
-    try {
-      return await onDirectLaunch({
-        sceneId: selectedPage.sceneId,
-        route: selectedPage.route,
-        selector: element.selector,
-        serviceId: selectedPage.serviceId ?? null,
-        launchConfig,
-      });
-    } finally {
-      setDispatching(false);
-    }
-  }
-
   const canExpand = Boolean(element.expandable && onExpandElement);
 
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
-    (styles.sharedCount > 1 || canExpand || onDirectDispatch) && (
+    (styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">
         {styles.sharedCount > 1 && (
           <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
@@ -473,49 +390,6 @@ export function StyleInspector({
             isDisabled={expandingElement || refreshed}
             onClick={() => { void onExpandElement(); }}
           />
-        )}
-        {onDirectDispatch && (
-          <AgentSendPicker
-            agents={agents}
-            targetAgent={targetAgent}
-            canSend={canDirectDispatch && !dispatching}
-            placement="below"
-            alignment="end"
-            open={pickerOpen}
-            onOpenChange={setPickerOpen}
-            view={pickerView}
-            onViewChange={setPickerView}
-            focusNonce={pickerFocusNonce}
-            preventAnchorCloseOnClick={shouldOpenPopoverOnClick}
-            launchState={launchContext?.launchState ?? null}
-            currentGroupId={launchContext?.currentGroupId ?? null}
-            currentGroupTitle={launchContext?.currentGroupTitle ?? null}
-            storage={launchContext?.storage ?? null}
-            confirmLabel="新建并发送"
-            onSelectAgent={agent => onSelectTargetAgent?.(agent, selectedPage.sceneId)}
-            onConfirmLaunch={canLaunchInline ? handleConfirmLaunch : null}
-            onCreateSession={canCreateSession ? () => {
-              void handleDirectDispatch({ createNewSession: true });
-            } : null}
-            onSendToAgent={agent => {
-              setPickerOpen(false);
-              onSelectTargetAgent?.(agent, selectedPage.sceneId);
-              void handleDirectDispatch(agent);
-            }}>
-            <IconButton size="sm" variant="secondary" label="交给 Agent"
-              tooltip={hasWakeable || pickerOpen
-                ? undefined
-                : (targetAgent
-                  ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}`
-                  : (canCreateSession ? '新建 Agent 会话并发送' : '交给 Agent'))}
-              data-testid="inspector-direct-dispatch"
-              data-target-agent-id={targetAgent?.agentId || undefined}
-              data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-              icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
-              isLoading={dispatching}
-              isDisabled={!canDirectDispatch || dispatching}
-              onClick={handleDirectDispatch} />
-          </AgentSendPicker>
         )}
       </HStack>
     )
