@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { historyOrder } from '../canvas/canvas-data';
@@ -33,6 +33,11 @@ export function useStyleDrafts({
   sceneScopeId = null,
 }) {
   useBridgeUpdates(bridges);
+  const engineState = useSyncExternalStore(
+    listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
+    () => (historyEngine ? historyEngine.getState() : null),
+    () => (historyEngine ? historyEngine.getState() : null),
+  );
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
   const [drafts, setDrafts] = useState(() => new Map());
@@ -766,9 +771,12 @@ export function useStyleDrafts({
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
     selectParent: () => element?.canSelectParent && frame.request(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
-    handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice, pending, restore,
+    handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice,
+    pending: engineState ? (pending || engineState.pending) : pending,
+    restore,
     flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
-    canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
+    canUndo: engineState ? engineState.canUndo : history.undo.length > 0,
+    canRedo: engineState ? engineState.canRedo : history.redo.length > 0,
     undoOrder: history.undo.at(-1)?.order, redoOrder: history.redo.at(-1)?.undone,
     selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
   };

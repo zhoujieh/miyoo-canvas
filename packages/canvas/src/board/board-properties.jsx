@@ -69,6 +69,11 @@ const fieldText = (item, key) => (key === 'radius'
   : asText(item?.[key]));
 
 export function usePropertyHistory(data, patchDocument, { onRestore, historyEngine = null, sceneScopeId = null } = {}) {
+  const engineState = useSyncExternalStore(
+    listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
+    () => (historyEngine ? historyEngine.getState() : null),
+    () => (historyEngine ? historyEngine.getState() : null),
+  );
   const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
@@ -337,7 +342,10 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, deleteTopLevel, updateLink, deleteLinks, addLink, addScene,
     addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory, moveSceneToCategory,
     restore, report: result => setNotice(writeMessage(result)),
-    canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
+    canUndo: engineState ? engineState.canUndo : history.past.length > 0,
+    canRedo: engineState ? engineState.canRedo : history.future.length > 0,
+    pending: engineState ? (pending || engineState.pending) : pending,
+    notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };
 }

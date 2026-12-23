@@ -26,7 +26,7 @@ export function planElementHistoryRestore(entry, data, redo = false) {
       };
     }
     if (!existing || !same(existing, entry.element)) return { ok: false, reason: 'stale' };
-    if (entry.layout?.after?.[id] && !same(rectOf(nodes[id]), entry.layout.after[id])) {
+    if (entry.layout?.after?.[id] && !same(rectOf(nodes[id]), rectOf(entry.layout.after[id]))) {
       return { ok: false, reason: 'stale' };
     }
     return {
