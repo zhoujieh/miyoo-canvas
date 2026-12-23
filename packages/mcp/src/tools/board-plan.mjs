@@ -32,7 +32,7 @@ import {
 } from './common.mjs';
 
 const PLAN_MAX_BOARDS = 20;
-const themeSchema = { type: 'string', minLength: 1, maxLength: 40 };
+export const themeSchema = { type: 'string', minLength: 1, maxLength: 40 };
 
 export function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds = null) {
   const scenes = canvas?.scenes ?? [];
@@ -127,18 +127,42 @@ export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema
 export function ensurePlanState(ctx) {
   if (!ctx.plannedQueues) ctx.plannedQueues = new Map();
   if (!ctx.activeGeneratingTargets) ctx.activeGeneratingTargets = new Map();
-  return { plannedQueues: ctx.plannedQueues, activeGenerating: ctx.activeGeneratingTargets };
+  if (!ctx.noAutoRelayBoards) ctx.noAutoRelayBoards = new Map();
+  return {
+    plannedQueues: ctx.plannedQueues,
+    activeGenerating: ctx.activeGeneratingTargets,
+    noAutoRelay: ctx.noAutoRelayBoards,
+  };
 }
 
 export function recordPlannedQueue(ctx, effectiveAgentId, boardIds) {
   if (!effectiveAgentId || !boardIds.length) return;
-  const { plannedQueues } = ensurePlanState(ctx);
+  const { plannedQueues, noAutoRelay } = ensurePlanState(ctx);
   const existing = plannedQueues.get(effectiveAgentId) ?? [];
   const merged = [...existing];
+  const blocked = noAutoRelay.get(effectiveAgentId);
   for (const id of boardIds) {
     if (!merged.includes(id)) merged.push(id);
+    blocked?.delete(id);
   }
+  if (blocked?.size === 0) noAutoRelay.delete(effectiveAgentId);
   plannedQueues.set(effectiveAgentId, merged);
+}
+
+export function clearPlannedQueue(ctx, effectiveAgentId) {
+  if (!effectiveAgentId) return;
+  ensurePlanState(ctx).plannedQueues.delete(effectiveAgentId);
+}
+
+export function markNoAutoRelay(ctx, effectiveAgentId, boardIds) {
+  if (!effectiveAgentId || !boardIds.length) return;
+  const { noAutoRelay } = ensurePlanState(ctx);
+  let set = noAutoRelay.get(effectiveAgentId);
+  if (!set) {
+    set = new Set();
+    noAutoRelay.set(effectiveAgentId, set);
+  }
+  for (const id of boardIds) set.add(id);
 }
 
 export function markActiveGenerating(ctx, effectiveAgentId, boardIds) {
@@ -150,6 +174,11 @@ export function markActiveGenerating(ctx, effectiveAgentId, boardIds) {
     activeGenerating.set(effectiveAgentId, set);
   }
   for (const id of boardIds) set.add(id);
+}
+
+export function isActiveGenerating(ctx, effectiveAgentId, boardIdValue) {
+  if (!effectiveAgentId || !boardIdValue) return false;
+  return Boolean(ensurePlanState(ctx).activeGenerating.get(effectiveAgentId)?.has(boardIdValue));
 }
 
 export function clearActiveGenerating(ctx, effectiveAgentId, boardIds) {
@@ -164,7 +193,7 @@ export function clearActiveGenerating(ctx, effectiveAgentId, boardIds) {
 export function removeBoardsFromPlanState(ctx, removedIds) {
   if (!removedIds?.length) return;
   const removedSet = new Set(removedIds);
-  const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
+  const { plannedQueues, activeGenerating, noAutoRelay } = ensurePlanState(ctx);
   for (const [aid, queue] of plannedQueues.entries()) {
     const next = queue.filter(id => !removedSet.has(id));
     if (next.length) plannedQueues.set(aid, next);
@@ -174,11 +203,40 @@ export function removeBoardsFromPlanState(ctx, removedIds) {
     for (const id of removedSet) set.delete(id);
     if (set.size === 0) activeGenerating.delete(aid);
   }
+  for (const [aid, set] of noAutoRelay.entries()) {
+    for (const id of removedSet) set.delete(id);
+    if (set.size === 0) noAutoRelay.delete(aid);
+  }
+}
+
+export function pickNextPlannedBoard(ctx, effectiveAgentId, writtenCanvas) {
+  if (!effectiveAgentId || !writtenCanvas) return null;
+  const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
+  if (!plannedQueues.has(effectiveAgentId)) return null;
+  const activeSet = activeGenerating.get(effectiveAgentId);
+  const sceneById = new Map((writtenCanvas.scenes ?? []).map(scene => [scene.id, scene]));
+  const isBuildingPlaceholder = board => Boolean(
+    board
+    && board['x-agent-status'] === 'building'
+    && (!board.source || board.source.kind === 'placeholder'),
+  );
+  const rawQueue = plannedQueues.get(effectiveAgentId) ?? [];
+  const prunedQueue = rawQueue.filter(id => isBuildingPlaceholder(sceneById.get(id)));
+  if (prunedQueue.length) plannedQueues.set(effectiveAgentId, prunedQueue);
+  else plannedQueues.delete(effectiveAgentId);
+
+  for (const candidateId of prunedQueue) {
+    const candidate = sceneById.get(candidateId);
+    if (isBuildingPlaceholder(candidate) && !activeSet?.has(candidate.id)) {
+      return { board: candidate, groupId: resolveBoardGroupId(writtenCanvas, candidate.id) };
+    }
+  }
+  return null;
 }
 
 export function pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, finishedBoardId, finishedGroupId) {
   if (!writtenCanvas) return null;
-  const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
+  const { plannedQueues, activeGenerating, noAutoRelay } = ensurePlanState(ctx);
   const activeSet = effectiveAgentId ? activeGenerating.get(effectiveAgentId) : null;
   activeSet?.delete(finishedBoardId);
 
@@ -203,6 +261,15 @@ export function pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, finishe
         return { board: candidate, groupId: resolveBoardGroupId(writtenCanvas, candidate.id) };
       }
     }
+    // 串行队列命中并耗尽末板时直接返回 null，不穿透扫描同容器其余 building 画板。
+    return null;
+  }
+
+  if (effectiveAgentId && noAutoRelay.get(effectiveAgentId)?.has(finishedBoardId)) {
+    const blocked = noAutoRelay.get(effectiveAgentId);
+    blocked.delete(finishedBoardId);
+    if (blocked.size === 0) noAutoRelay.delete(effectiveAgentId);
+    return null;
   }
 
   const finishedBoard = sceneById.get(finishedBoardId);
@@ -259,6 +326,9 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
     if (!placedIds.has(board.id)) {
       progressiveScenes.push(board);
       placedIds.add(board.id);
+    } else {
+      const idx = progressiveScenes.findIndex(s => s.id === board.id);
+      if (idx >= 0) progressiveScenes[idx] = board;
     }
     if (!step.needsPlacement) continue;
 
@@ -381,9 +451,15 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
             continue;
           }
 
-          // Existing placeholder board: preserve coordinates, update optional fields and ensure building status.
+          // Existing placeholder board: apply parent change if requested, preserve coordinates when staying in same parent.
+          let targetParent = parent;
+          if (targetParent === undefined && hasAfter && afterBoard.parent !== undefined) {
+            targetParent = afterBoard.parent;
+          }
+          const parentChanged = targetParent !== undefined && targetParent !== existingScene.parent;
           const updated = {
             ...existingScene,
+            ...(parentChanged ? { parent: targetParent } : {}),
             source: existingScene.source ?? { kind: 'placeholder' },
             'x-agent-status': 'building',
           };
@@ -399,8 +475,12 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           }
           canvas.scenes[existingIndex] = updated;
           buildingIds.push(id);
+          if (parentChanged) {
+            const gid = resolveBoardGroupId(canvas, id);
+            if (gid) placedGroups.add(gid);
+          }
 
-          if (hasValidPos && (explicitPosition || hasAfter)) {
+          if (hasValidPos && !parentChanged && (explicitPosition || hasAfter)) {
             collected.push({
               level: 'warning',
               path: `/layout.json/nodes/${id}`,
@@ -408,7 +488,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
               message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
             });
           }
-          const needsPlacement = !hasValidPos;
+          const needsPlacement = !hasValidPos || parentChanged;
           const applyAfter = needsPlacement && hasAfter ? item.after : null;
           if (applyAfter && (updated.parent ?? undefined) !== (afterBoard.parent ?? undefined)) {
             throw new Error(`after 指定的参考画板「${item.after}」与目标画板不在同一父容器内`);
@@ -590,6 +670,8 @@ export async function handlePlanBoards(args, ctx) {
     const displayName = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40);
     const mode = planMeta?.mode ?? 'sequential';
     if (mode === 'parallel') {
+      clearPlannedQueue(ctx, effectiveAgentId);
+      markNoAutoRelay(ctx, effectiveAgentId, buildingIds);
       markActiveGenerating(ctx, effectiveAgentId, buildingIds);
       const targets = buildingIds.map(id => {
         const gid = resolveBoardGroupId(writtenCanvas, id);

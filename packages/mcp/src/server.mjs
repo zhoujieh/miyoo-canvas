@@ -185,7 +185,7 @@ function renderPrompt(promptName, args = {}) {
         role: 'user',
         content: {
           type: 'text',
-          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；若需新写页面代码，请先用 miyoo_upsert_board 设 x-agent-status: "building" 建占位画板再写代码，完成后更新真实 url 与 "ready"）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
+          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；多页新做/重做前先调 miyoo_plan_boards 一次摆好 building 空画板，再每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 "ready" 逐页点亮；单页也可直接 miyoo_upsert_board 设 "building" 完成后再转 "ready"）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
         },
       }],
     };
@@ -212,6 +212,9 @@ export function createCanvasTools({
   queueState = null,
 }) {
   const queues = queueState ?? { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+  queues.plannedQueues ??= new Map();
+  queues.activeGeneratingTargets ??= new Map();
+  queues.noAutoRelayBoards ??= new Map();
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = validateServerOrigin(server);
@@ -291,8 +294,9 @@ export function createCanvasTools({
     report,
     requestPreviews,
     loadGuideText,
-    plannedQueues: new Map(),
-    activeGeneratingTargets: new Map(),
+    plannedQueues: queues.plannedQueues,
+    activeGeneratingTargets: queues.activeGeneratingTargets,
+    noAutoRelayBoards: queues.noAutoRelayBoards,
   };
 
   return async function call(toolName, args = {}) {
@@ -407,7 +411,7 @@ export function serve({
       const regEntry = regManager.getOrCreate(resolved);
       let queueState = queuesByTarget.get(targetKey);
       if (!queueState) {
-        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve(), plannedQueues: new Map(), activeGeneratingTargets: new Map(), noAutoRelayBoards: new Map() };
         queuesByTarget.set(targetKey, queueState);
       }
       runner = createCanvasTools({
