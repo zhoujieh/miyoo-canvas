@@ -715,7 +715,10 @@ test('[持久化] 写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/�
   assert.equal(addRes.entry.layout.before.m4, null);
   assert.deepEqual(snapshotWorld(), beforeWorld, '成组后所有画板世界坐标必须 0px 位移');
 
-  // 撤销 ⌘Z：固化条目精确删回 undefined，全部画板 0px 位移
+  // 撤销 ⌘Z：被动固化节点单列为 frozenLayoutIds，撤销时不回删为 null，全部画板 0px 位移
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-unplaced'));
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('m1'));
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('m4'));
   const undoAdd = await executePropertyRestore({
     entry: addRes.entry,
     data: harness.state.data,
@@ -723,9 +726,9 @@ test('[持久化] 写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/�
     redo: false,
   });
   assert.equal(undoAdd.ok, true);
-  assert.equal(harness.state.data.layout.nodes['sc-unplaced'], undefined);
-  assert.equal(harness.state.data.layout.nodes.m1, undefined);
-  assert.equal(harness.state.data.layout.nodes.m4, undefined);
+  assert.deepEqual(harness.state.data.layout.nodes['sc-unplaced'], { x: 0, y: 0 });
+  assert.deepEqual(harness.state.data.layout.nodes.m1, beforeWorld.m1);
+  assert.deepEqual(harness.state.data.layout.nodes.m4, beforeWorld.m4);
   assert.deepEqual(snapshotWorld(), beforeWorld, '撤销后世界坐标必须 0px 位移');
 
   // 重做 ⌘⇧Z：再次精确恢复且 0px 位移
@@ -1130,7 +1133,10 @@ test('[持久化] P1-1 回归：场景内建/删/解散分组触达顶层容器�
   assert.equal(addRes.entry.layout.before['top-free'], null);
   assert.deepEqual(snapshotWorld(), beforeWorld, '成组后所有画板世界坐标必须 0px 位移');
 
-  // ⌘Z 撤销：所有固化条目精确还原为未落盘（undefined），0px 位移
+  // ⌘Z 撤销：被动固化节点记入 frozenLayoutIds 不回删为 null，主分组撤销且 0px 位移
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-first'));
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-second'));
+  assert.ok(addRes.entry.frozenLayoutIds?.includes('top-free'));
   const undoRes = await executePropertyRestore({
     entry: addRes.entry,
     data: harness.state.data,
@@ -1138,9 +1144,9 @@ test('[持久化] P1-1 回归：场景内建/删/解散分组触达顶层容器�
     redo: false,
   });
   assert.equal(undoRes.ok, true);
-  assert.equal(harness.state.data.layout.nodes['sc-first'], undefined);
-  assert.equal(harness.state.data.layout.nodes['sc-second'], undefined);
-  assert.equal(harness.state.data.layout.nodes['top-free'], undefined);
+  assert.ok(harness.state.data.layout.nodes['sc-first']);
+  assert.ok(harness.state.data.layout.nodes['sc-second']);
+  assert.deepEqual(harness.state.data.layout.nodes['top-free'], beforeWorld['top-free']);
   assert.deepEqual(snapshotWorld(), beforeWorld, '撤销后世界坐标必须 0px 位移');
 
   // 再次成组后，模拟 sc-second 与 top-free 仍未落盘时解散/删除分组，同样必须固化两者

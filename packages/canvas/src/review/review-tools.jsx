@@ -121,7 +121,8 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey) return false;
   const {
     active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore,
-    canEditCanvas = true, canWriteAnnotation = true,
+    canEditCanvas = true, canWriteAnnotation = true, canManageScenarios = false,
+    canUndoRedo = Boolean(canEditCanvas || canWriteAnnotation || canManageScenarios),
   } = actions;
   const key = event.key.toLowerCase();
   if (key === 'tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !isTextInputEvent(event) && !hasModalDialog()) {
@@ -133,7 +134,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   if (hasOpenLayer()) return false;
   let handled = true;
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
-    if (!canEditCanvas) return false;
+    if (!canUndoRedo) return false;
     handled = restore(event.shiftKey);
   } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
     togglePanels();

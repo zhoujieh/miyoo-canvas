@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
-import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
+import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
 import { applyAddLink, applyAddScene, mergeSceneData } from './edits-expand.mjs';
 import { applyGroupOp, GROUP_OPS, resolveDefaultsTarget } from './edits-groups.mjs';
 import {
@@ -679,14 +679,14 @@ export async function editDocument(
         result = await patch(file, mutate, { expectedEtag });
       }
       if (name === 'annotations' && ['delete', 'deleteReply'].includes(body.op)) {
-        // Recheck references under the same file lock used by other writers.
+        // 延迟媒体 GC：删评论/删回复时不立即删除刚脱引的媒体文件（供 ⌘Z 撤销后完整回放），仅清理 24h TTL 过期孤儿与临时文件。
         try {
           let etag = result.etag;
           for (;;) {
             try {
               await patch(file, async current => {
                 await safeTarget(descDir, name);
-                await media.collect(current, previous);
+                await media.collect(current, previous, { deferRemoved: true });
               }, { expectedEtag: etag });
               break;
             } catch (error) {
@@ -695,7 +695,7 @@ export async function editDocument(
             }
           }
         } catch (error) {
-          console.error('无法清理未引用的视频', error.message);
+          console.error('[miyoo-edits] 无法清理过期未引用媒体', error.message);
         }
       }
       const targets = name === 'canvas'
@@ -728,6 +728,13 @@ export async function editDocument(
         noteText: saved.deletedNote?.text,
       }).catch(() => ({ changed: false }));
       if (removal.changed) saved.changesMutated = true;
+    }
+    if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'restore' && body.item?.id) {
+      const restored = await unmarkAnnotationRemovedInChanges({
+        projectDir,
+        annotationId: body.item.id,
+      }).catch(() => ({ changed: false }));
+      if (restored.changed) saved.changesMutated = true;
     }
     return saved;
   } catch (error) {

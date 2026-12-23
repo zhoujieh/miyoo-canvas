@@ -3,9 +3,16 @@ import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps, wit
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
+import {
+  executeAddElement,
+  executeDeleteElements,
+  executeDeleteMixed,
+  executeUpdateElement,
+  planElementHistoryRestore,
+} from '../history/element-history.mjs';
 import { sameJson as same } from './shared-utils.mjs';
 
-export { executeAddLink, executeAddScene, executeDeleteLinks };
+export { executeAddElement, executeAddLink, executeAddScene, executeDeleteElements, executeDeleteLinks, executeDeleteMixed, executeUpdateElement };
 
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -67,116 +74,8 @@ export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
   if (isSectionHistoryEntry(entry)) return planSectionRestore(entry, data, redo);
   if (entry.kind === 'deleteLinks') return planDeleteLinksRestore(entry, data, redo);
-
-  if (entry.kind === 'addElement') {
-    const id = entry.element?.id;
-    if (!id) return { ok: false, reason: 'missing' };
-    const existing = (data.canvas?.elements ?? []).find(item => item?.id === id);
-    const nodes = data.layout?.nodes ?? {};
-    if (redo) {
-      if (existing) return { ok: false, reason: 'stale' };
-      return {
-        ok: true,
-        canvasBody: { op: 'restoreElements', elements: [{ index: entry.index ?? 0, item: entry.element }] },
-        layoutNodes: entry.layout?.after ?? null,
-      };
-    }
-    if (!existing || !same(existing, entry.element)) return { ok: false, reason: 'stale' };
-    if (entry.layout?.after?.[id] && !same(rectOf(nodes[id]), entry.layout.after[id])) {
-      return { ok: false, reason: 'stale' };
-    }
-    return {
-      ok: true,
-      canvasBody: { op: 'deleteElements', ids: [id] },
-      layoutNodes: entry.layout?.before ?? { [id]: null },
-    };
-  }
-
-  if (entry.kind === 'updateElement') {
-    const current = (data.canvas?.elements ?? []).find(item => item?.id === entry.id);
-    const expected = redo ? entry.before : entry.after;
-    if (!current || Object.entries(expected ?? {}).some(([key, value]) => !same(value, current[key] ?? null))) {
-      return { ok: false, reason: 'stale' };
-    }
-    return {
-      ok: true,
-      canvasBody: Object.keys(redo ? entry.after : entry.before).length
-        ? { op: 'updateElement', id: entry.id, changes: redo ? entry.after : entry.before }
-        : null,
-      layoutNodes: entry.layout ? (redo ? entry.layout.after : entry.layout.before) : null,
-    };
-  }
-
-  if (entry.kind === 'deleteElements') {
-    if (!Array.isArray(entry.elements) || !entry.elements.length) return { ok: false, reason: 'missing' };
-    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-    const deletedIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
-    if (redo) {
-      const byId = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
-      if (entry.elements.some(saved => !same(byId.get(saved?.item?.id), saved?.item))) {
-        return { ok: false, reason: 'stale' };
-      }
-      return {
-        ok: true,
-        canvasBody: { op: 'deleteElements', ids: deletedIds },
-        layoutNodes: entry.layout?.after ?? null,
-      };
-    }
-    if (deletedIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
-    return {
-      ok: true,
-      canvasBody: { op: 'restoreElements', elements: entry.elements },
-      layoutNodes: entry.layout?.before ?? null,
-    };
-  }
-
-  if (entry.kind === 'deleteMixed') {
-    const hasScenes = Array.isArray(entry.scenes) && entry.scenes.length > 0;
-    const hasElements = Array.isArray(entry.elements) && entry.elements.length > 0;
-    if (!hasScenes || !hasElements) return { ok: false, reason: 'missing' };
-    const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
-    const linkIds = new Set((data.canvas?.links ?? []).map(item => item?.id).filter(Boolean));
-    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
-    const deletedSceneIds = entry.scenes.map(item => item?.item?.id).filter(Boolean);
-    const deletedElementIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
-    const nodes = data.layout?.nodes ?? {};
-    const expectedLayout = redo ? entry.layout?.before : entry.layout?.after;
-    for (const [id, expected] of Object.entries(expectedLayout ?? {})) {
-      const actual = deletedElementIds.includes(id) ? rectOf(nodes[id]) : coordinateOf(nodes[id]);
-      if (!same(actual, expected)) return { ok: false, reason: 'stale' };
-    }
-    const mixedLayoutNodes = entry.layout ? (redo ? entry.layout.after : entry.layout.before) : null;
-    if (redo) {
-      const scenesById = new Map((data.canvas?.scenes ?? []).map(item => [item?.id, item]));
-      const elementsById = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
-      if (entry.scenes.some(saved => !same(scenesById.get(saved?.item?.id), saved?.item))) {
-        return { ok: false, reason: 'stale' };
-      }
-      if (entry.elements.some(saved => !same(elementsById.get(saved?.item?.id), saved?.item))) {
-        return { ok: false, reason: 'stale' };
-      }
-      return {
-        ok: true,
-        canvasBody: { op: 'deleteMixed', sceneIds: deletedSceneIds, elementIds: deletedElementIds },
-        layoutNodes: mixedLayoutNodes,
-      };
-    }
-    if (deletedSceneIds.some(id => sceneIds.has(id))) return { ok: false, reason: 'stale' };
-    if (deletedElementIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
-    if ((entry.links ?? []).some(link => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
-    if ((entry.variants ?? []).some(variant => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
-    return {
-      ok: true,
-      canvasBody: {
-        op: 'restoreMixed',
-        scenes: entry.scenes,
-        ...(entry.links?.length ? { links: entry.links } : {}),
-        ...(entry.variants?.length ? { variants: entry.variants } : {}),
-        elements: entry.elements,
-      },
-      layoutNodes: mixedLayoutNodes,
-    };
-  }
+  const elementPlan = planElementHistoryRestore(entry, data, redo);
+  if (elementPlan) return elementPlan;
 
   if (entry.layout) {
     const expectedLayout = redo ? entry.layout.before : entry.layout.after;
@@ -293,11 +192,31 @@ export function commitPropertyHistory(history, entry, redo, undoneOrder) {
     : { past: past.slice(0, -1), future: [...future, { ...entry, undone: undoneOrder }] };
 }
 
-async function commitLayoutPatch(nodesPatch, beforePatch, layoutEtag, patchDocument, message, getLayoutEtag = null) {
-  const outcome = await commitLayoutWithRetry({
-    afterPatch: nodesPatch, beforePatch, initialEtag: layoutEtag, getLayoutEtag, patchDocument, failureMessage: message,
+async function commitAtomicLayout({
+  afterPatch,
+  beforePatch,
+  layoutEtag,
+  canvasEtag,
+  rollbackBody,
+  patchDocument,
+  getLayoutEtag,
+  failureMessage,
+  rollbackTargetLabel = '画布改动',
+}) {
+  if (!afterPatch || !Object.keys(afterPatch).length) {
+    return { ok: true, layoutDiff: null };
+  }
+  return commitLayoutOrRollback({
+    afterPatch,
+    beforePatch,
+    initialLayoutEtag: layoutEtag,
+    getLayoutEtag,
+    rollbackBody,
+    canvasEtag,
+    patchDocument,
+    failureMessage,
+    rollbackTargetLabel,
   });
-  return outcome.ok ? { layoutDiff: outcome.layoutDiff, layoutWarning: null } : { layoutDiff: null, layoutWarning: outcome.result };
 }
 
 /**
@@ -335,65 +254,84 @@ export async function executePropertyCommit({
     ...(target && changes && { ...target, changes }),
   };
 
-  let result;
-  try {
-    result = await patchDocument('canvas', body, base.etag ?? data.etags?.canvas);
-  } catch {
-    return {
-      ok: false,
-      result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] },
+  return withDeferredDualWrite(patchDocument, true, async () => {
+    let result;
+    try {
+      result = await patchDocument('canvas', body, base.etag ?? data.etags?.canvas, { deferRefresh: true });
+    } catch {
+      return {
+        ok: false,
+        result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] },
+      };
+    }
+    if (!result?.ok) return { ok: false, result };
+
+    const afterDefaultsHolder = defaultsHolderOf(result.data, defaultsGroup);
+    const afterDefaults = defaultsPatch
+      ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, afterDefaultsHolder?.defaults?.[key] ?? null]))
+      : null;
+    const savedTarget = target ? targetOf(result.data, target) : null;
+    const afterTarget = target && changes
+      ? Object.fromEntries(Object.keys(changes).map(key => [key, savedTarget?.[key] ?? null]))
+      : null;
+
+    const avoidance = skipAvoidance
+      ? { before: {}, after: {} }
+      : computeLayoutAvoidance({
+          beforeCanvas,
+          afterCanvas: result.data,
+          layout: beforeLayout,
+          devices: data.devices,
+          options: avoidanceOptions,
+        });
+
+    const baseBeforeNodes = { ...avoidance.before };
+    const baseAfterNodes = { ...avoidance.after };
+    if (nodePositionPatch?.id && nodePositionPatch.after) {
+      baseBeforeNodes[nodePositionPatch.id] = nodePositionPatch.before ?? null;
+      baseAfterNodes[nodePositionPatch.id] = nodePositionPatch.after;
+    }
+
+    const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: baseAfterNodes, beforeNodes: baseBeforeNodes, devices: data.devices });
+    const rollbackBody = {
+      ...(beforeDefaults && { defaults: beforeDefaults }),
+      ...(beforeDefaults && defaultsGroup && { defaultsGroup }),
+      ...(target && beforeTarget && { ...target, changes: beforeTarget }),
     };
-  }
-  if (!result?.ok) return { ok: false, result };
+    const layoutOutcome = await commitAtomicLayout({
+      afterPatch: expanded.after,
+      beforePatch: expanded.before,
+      layoutEtag,
+      canvasEtag: result.etag ?? null,
+      rollbackBody,
+      patchDocument,
+      getLayoutEtag,
+      failureMessage: '无法保存相邻画板避让位置',
+      rollbackTargetLabel: '属性修改',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
 
-  const afterDefaultsHolder = defaultsHolderOf(result.data, defaultsGroup);
-  const afterDefaults = defaultsPatch
-    ? Object.fromEntries(Object.keys(defaultsPatch).map(key => [key, afterDefaultsHolder?.defaults?.[key] ?? null]))
-    : null;
-  const savedTarget = target ? targetOf(result.data, target) : null;
-  const afterTarget = target && changes
-    ? Object.fromEntries(Object.keys(changes).map(key => [key, savedTarget?.[key] ?? null]))
-    : null;
+    const layoutDiff = layoutOutcome.layoutDiff;
+    const changed = Boolean(
+      (defaultsPatch && !same(beforeDefaults, afterDefaults)) ||
+      (target && changes && !same(beforeTarget, afterTarget)) ||
+      layoutDiff
+    );
 
-  const avoidance = skipAvoidance
-    ? { before: {}, after: {} }
-    : computeLayoutAvoidance({
-        beforeCanvas,
-        afterCanvas: result.data,
-        layout: beforeLayout,
-        devices: data.devices,
-        options: avoidanceOptions,
-      });
+    const entry = changed
+      ? {
+          target,
+          defaults: defaultsPatch ? { before: beforeDefaults, after: afterDefaults } : null,
+          ...(defaultsPatch && defaultsGroup ? { defaultsGroup } : {}),
+          before: beforeTarget,
+          after: afterTarget,
+          layout: layoutDiff,
+          order,
+        }
+      : null;
 
-  const baseBeforeNodes = { ...avoidance.before };
-  const baseAfterNodes = { ...avoidance.after };
-  if (nodePositionPatch?.id && nodePositionPatch.after) {
-    baseBeforeNodes[nodePositionPatch.id] = nodePositionPatch.before ?? null;
-    baseAfterNodes[nodePositionPatch.id] = nodePositionPatch.after;
-  }
-
-  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: baseAfterNodes, beforeNodes: baseBeforeNodes, devices: data.devices });
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。', getLayoutEtag);
-
-  const changed = Boolean(
-    (defaultsPatch && !same(beforeDefaults, afterDefaults)) ||
-    (target && changes && !same(beforeTarget, afterTarget)) ||
-    layoutDiff
-  );
-
-  const entry = changed
-    ? {
-        target,
-        defaults: defaultsPatch ? { before: beforeDefaults, after: afterDefaults } : null,
-        ...(defaultsPatch && defaultsGroup ? { defaultsGroup } : {}),
-        before: beforeTarget,
-        after: afterTarget,
-        layout: layoutDiff,
-        order,
-      }
-    : null;
-
-  return { ok: true, result, entry, layoutWarning };
+    return { ok: true, result, entry, layoutWarning: null };
+  });
 }
 
 /**
@@ -419,41 +357,55 @@ export async function executeBatchPropertyCommit({
     beforeById.set(scene, Object.fromEntries(Object.keys(changes).map(key => [key, baseItem[key] ?? null])));
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', { scenes: validUpdates }, data.etags?.canvas);
-  } catch {
-    return {
-      ok: false,
-      result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存批量画板属性，请检查画板服务连接。' }] },
-    };
-  }
-  if (!result?.ok) return { ok: false, result };
+  return withDeferredDualWrite(patchDocument, true, async () => {
+    let result;
+    try {
+      result = await patchDocument('canvas', { scenes: validUpdates }, data.etags?.canvas, { deferRefresh: true });
+    } catch {
+      return {
+        ok: false,
+        result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存批量画板属性，请检查画板服务连接。' }] },
+      };
+    }
+    if (!result?.ok) return { ok: false, result };
 
-  const items = [];
-  for (const { scene, changes } of validUpdates) {
-    const saved = targetOf(result.data, { scene });
-    const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved?.[key] ?? null]));
-    const before = beforeById.get(scene) ?? {};
-    if (!same(before, after)) items.push({ id: scene, before, after });
-  }
+    const items = [];
+    for (const { scene, changes } of validUpdates) {
+      const saved = targetOf(result.data, { scene });
+      const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved?.[key] ?? null]));
+      const before = beforeById.get(scene) ?? {};
+      if (!same(before, after)) items.push({ id: scene, before, after });
+    }
 
-  const avoidance = computeLayoutAvoidance({
-    beforeCanvas,
-    afterCanvas: result.data,
-    layout: beforeLayout,
-    devices: data.devices,
-    options: avoidanceOptions,
+    const avoidance = computeLayoutAvoidance({
+      beforeCanvas,
+      afterCanvas: result.data,
+      layout: beforeLayout,
+      devices: data.devices,
+      options: avoidanceOptions,
+    });
+
+    const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
+    const layoutOutcome = await commitAtomicLayout({
+      afterPatch: expanded.after,
+      beforePatch: expanded.before,
+      layoutEtag,
+      canvasEtag: result.etag ?? null,
+      rollbackBody: { scenes: validUpdates.map(({ scene }) => ({ scene, changes: beforeById.get(scene) ?? {} })) },
+      patchDocument,
+      getLayoutEtag,
+      failureMessage: '无法保存相邻画板避让位置',
+      rollbackTargetLabel: '批量属性修改',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
+
+    const layoutDiff = layoutOutcome.layoutDiff;
+    const entry = items.length > 0 || layoutDiff
+      ? { kind: 'batchUpdate', items, layout: layoutDiff, order }
+      : null;
+
+    return { ok: true, result, entry, layoutWarning: null };
   });
-
-  const expanded = mergeSectionAutoExpand({ beforeLayout, afterCanvas: result.data, afterNodes: avoidance.after, beforeNodes: avoidance.before, devices: data.devices });
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(expanded.after, expanded.before, layoutEtag, patchDocument, '无法保存相邻画板避让位置。', getLayoutEtag);
-
-  const entry = items.length > 0 || layoutDiff
-    ? { kind: 'batchUpdate', items, layout: layoutDiff, order }
-    : null;
-
-  return { ok: true, result, entry, layoutWarning };
 }
 
 /**
@@ -495,215 +447,48 @@ export async function executeBatchDelete({ data, patchDocument, ids, order, getL
     }
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', { op: 'deleteScenes', ids: scenes.map(entry => entry.item.id) }, data.etags?.canvas);
-  } catch {
-    return {
-      ok: false,
-      result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除画板，请检查画板服务连接。' }] },
-    };
-  }
-  if (!result?.ok) return { ok: false, result };
-
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    afterNodes,
-    beforeNodes,
-    layoutEtag,
-    patchDocument,
-    '画板已删除，但清理布局坐标失败。',
-    getLayoutEtag,
-  );
-
-  const entry = {
-    kind: 'deleteScenes',
-    scenes,
-    links,
-    variants,
-    layout: layoutDiff,
-    order,
-  };
-
-  return { ok: true, result, entry, layoutWarning };
-}
-
-/**
- * 创建自由元素并写入画布与布局坐标，生成可撤销记录。
- */
-export async function executeAddElement({ data, patchDocument, element, rect, order, getLayoutEtag = null }) {
-  const index = (data.canvas?.elements ?? []).length;
-  const hasLayout = Boolean(rect);
-  return withDeferredDualWrite(patchDocument, hasLayout, async () => {
-    const result = await patchDocument('canvas', { op: 'addElement', element }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
-    if (!result?.ok) return { ok: false, result };
-    const layoutPatch = { [element.id]: rect };
-    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-      layoutPatch, { [element.id]: null }, data.etags?.layout, patchDocument, '自由元素已创建，但保存位置尺寸失败。', getLayoutEtag,
-    );
-    return {
-      ok: true, result, layoutWarning,
-      entry: { kind: 'addElement', element, index, layout: layoutDiff ?? { before: { [element.id]: null }, after: layoutPatch }, order },
-    };
-  });
-}
-
-/**
- * 更新自由元素内容（如文本）并同步更新其自动布局尺寸（如高度 h），生成可一步撤销的记录。
- */
-export async function executeUpdateElement({ data, patchDocument, id, changes = {}, layoutPatch = null, order, getLayoutEtag = null }) {
-  const current = (data.canvas?.elements ?? []).find(item => item?.id === id);
-  if (!current) {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标元素不存在。' }] } };
-  }
-  const before = Object.fromEntries(Object.keys(changes).map(key => [key, current[key] ?? null]));
-  const after = Object.fromEntries(Object.keys(changes).map(key => [key, changes[key] ?? null]));
-  const hasCanvasChange = !same(before, after);
-
-  const existingNode = rectOf(data.layout?.nodes?.[id]);
-  const nextLayout = {};
-  const prevLayout = {};
-  if (layoutPatch && typeof layoutPatch === 'object') {
-    for (const [key, value] of Object.entries(layoutPatch)) {
-      if (!Number.isFinite(value)) continue;
-      const curVal = existingNode?.[key] ?? null;
-      if (curVal !== value) {
-        nextLayout[key] = value;
-        prevLayout[key] = curVal;
-      }
-    }
-  }
-  const hasLayoutChange = Object.keys(nextLayout).length > 0;
-  if (!hasCanvasChange && !hasLayoutChange) return { ok: true, entry: null };
-
-  const hasDualWrite = hasCanvasChange && hasLayoutChange;
-  return withDeferredDualWrite(patchDocument, hasDualWrite, async () => {
-    let result = { ok: true };
-    if (hasCanvasChange) {
-      result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas, hasDualWrite ? { deferRefresh: true } : undefined);
-      if (!result?.ok) return { ok: false, result };
-    }
-    let layoutDiff = null;
-    let layoutWarning = null;
-    if (hasLayoutChange) {
-      const committed = await commitLayoutPatch(
-        { [id]: nextLayout }, { [id]: prevLayout }, data.etags?.layout, patchDocument, '元素内容已更新，但同步布局尺寸失败。', getLayoutEtag,
-      );
-      layoutDiff = committed.layoutDiff;
-      layoutWarning = committed.layoutWarning;
-    }
-    return {
-      ok: true, result, layoutWarning,
-      entry: { kind: 'updateElement', id, before, after, ...(layoutDiff ? { layout: layoutDiff } : {}), order },
-    };
-  });
-}
-
-/**
- * 批量删除自由元素并清理其布局坐标，生成可一步完整撤销的记录。
- */
-export async function executeDeleteElements({ data, patchDocument, ids, order, getLayoutEtag = null }) {
-  const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
-  if (!uniqueIds.length) {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的元素。' }] } };
-  }
-  const idSet = new Set(uniqueIds);
-  const elements = (data.canvas?.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => idSet.has(item?.id));
-  if (!elements.length) {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的元素。' }] } };
-  }
-  const beforeNodes = {};
-  const afterNodes = {};
-  const existingNodes = data.layout?.nodes ?? {};
-  for (const { item } of elements) {
-    const rect = rectOf(existingNodes[item.id]);
-    if (rect) {
-      beforeNodes[item.id] = rect;
-      afterNodes[item.id] = null;
-    }
-  }
-  const hasLayout = Object.keys(afterNodes).length > 0;
-  return withDeferredDualWrite(patchDocument, hasLayout, async () => {
-    const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map(e => e.item.id) }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
-    if (!result?.ok) return { ok: false, result };
-    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-      afterNodes, beforeNodes, data.etags?.layout, patchDocument, '元素已删除，但清理布局坐标失败。', getLayoutEtag,
-    );
-    return { ok: true, result, layoutWarning, entry: { kind: 'deleteElements', elements, layout: layoutDiff, order } };
-  });
-}
-
-/**
- * 原子删除选中的多个画板与自由元素，生成一条可一步完整撤销/重做的历史记录。
- */
-export async function executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order, getLayoutEtag = null }) {
-  const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
-  const uniqueElementIds = [...new Set((elementIds ?? []).filter(Boolean))];
-  if (!uniqueSceneIds.length || !uniqueElementIds.length) {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的画板与自由元素。' }] } };
-  }
-  const beforeCanvas = structuredClone(data.canvas);
-  const beforeLayout = structuredClone(data.layout);
-  const layoutEtag = data.etags?.layout;
-  const sceneIdSet = new Set(uniqueSceneIds);
-  const elementIdSet = new Set(uniqueElementIds);
-
-  const scenes = (beforeCanvas.scenes ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => sceneIdSet.has(item?.id));
-  const elements = (beforeCanvas.elements ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => elementIdSet.has(item?.id));
-  if (!scenes.length || !elements.length) {
-    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的画板或自由元素。' }] } };
-  }
-
-  const links = (beforeCanvas.links ?? [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => sceneIdSet.has(item?.from) || sceneIdSet.has(item?.to));
-  const variants = (beforeCanvas.scenes ?? [])
-    .filter(item => item && !sceneIdSet.has(item.id) && sceneIdSet.has(item.variantOf))
-    .map(item => ({ id: item.id, variantOf: item.variantOf }));
-
-  const beforeNodes = {};
-  const afterNodes = {};
-  const existingNodes = beforeLayout?.nodes ?? {};
-  for (const { item } of scenes) {
-    const coord = coordinateOf(existingNodes[item.id]);
-    if (coord) {
-      beforeNodes[item.id] = coord;
-      afterNodes[item.id] = null;
-    }
-  }
-  for (const { item } of elements) {
-    const rect = rectOf(existingNodes[item.id]);
-    if (rect) {
-      beforeNodes[item.id] = rect;
-      afterNodes[item.id] = null;
-    }
-  }
-
   const hasLayout = Object.keys(afterNodes).length > 0;
   return withDeferredDualWrite(patchDocument, hasLayout, async () => {
     let result;
     try {
-      result = await patchDocument('canvas', {
-        op: 'deleteMixed',
-        sceneIds: scenes.map(entry => entry.item.id),
-        elementIds: elements.map(entry => entry.item.id),
-      }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
+      result = await patchDocument(
+        'canvas',
+        { op: 'deleteScenes', ids: scenes.map(entry => entry.item.id) },
+        data.etags?.canvas,
+        hasLayout ? { deferRefresh: true } : undefined,
+      );
     } catch {
       return {
         ok: false,
-        result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除选中内容，请检查画板服务连接。' }] },
+        result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除画板，请检查画板服务连接。' }] },
       };
     }
     if (!result?.ok) return { ok: false, result };
-    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-      afterNodes, beforeNodes, layoutEtag, patchDocument, '选中内容已删除，但清理布局坐标失败。', getLayoutEtag,
-    );
-    return { ok: true, result, layoutWarning, entry: { kind: 'deleteMixed', scenes, links, variants, elements, layout: layoutDiff, order } };
+
+    const layoutOutcome = await commitAtomicLayout({
+      afterPatch: afterNodes,
+      beforePatch: beforeNodes,
+      layoutEtag,
+      canvasEtag: result.etag ?? null,
+      rollbackBody: {
+        op: 'restoreScenes',
+        scenes,
+        ...(links.length ? { links } : {}),
+        ...(variants.length ? { variants } : {}),
+      },
+      patchDocument,
+      getLayoutEtag,
+      failureMessage: '清理画板布局坐标失败',
+      rollbackTargetLabel: '删除画板',
+    });
+    if (!layoutOutcome.ok) return layoutOutcome;
+
+    return {
+      ok: true,
+      result,
+      entry: { kind: 'deleteScenes', scenes, links, variants, layout: layoutOutcome.layoutDiff, order },
+      layoutWarning: null,
+    };
   });
 }
 

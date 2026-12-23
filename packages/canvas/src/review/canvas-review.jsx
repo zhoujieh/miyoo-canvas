@@ -22,6 +22,7 @@ import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
 import { buildVoiceCommitPatch } from './voice-comment-model.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
+import { pruneDeliveredCommentCommands, recordAnnotationHistory } from '../history/comment-commands.mjs';
 
 const newId = () => 'a-' + safeRandomUUID();
 const timestamp = () => new Date().toISOString();
@@ -31,21 +32,9 @@ const repliesOf = note => Array.isArray(note?.['x-replies'])
   : emptyItems;
 
 export function useCanvasReview({
-  data,
-  storage,
-  patchDocument,
-  selectBoard,
-  boards,
-  bridges,
-  mode,
-  selected,
-  changeItemsByAnnotationId = null,
-  onDirectDispatchComment,
-  onRecallItem,
-  onDismissActive,
-  capabilities: capabilitiesProp,
-  voice = null,
-  currentSceneTabId = null,
+  data, storage, patchDocument, selectBoard, boards, bridges, mode, selected,
+  changeItemsByAnnotationId = null, onDirectDispatchComment, onRecallItem, onDismissActive,
+  capabilities: capabilitiesProp, voice = null, currentSceneTabId = null, historyEngine = null,
 }) {
   const capabilities = useMemo(
     () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
@@ -83,6 +72,10 @@ export function useCanvasReview({
   const [message, setMessage] = useState('');
   const [inspectorMessage, setInspectorMessage] = useState('');
   const busy = useRef(false);
+  const changeItemsRef = useRef(changeItemsByAnnotationId);
+  changeItemsRef.current = changeItemsByAnnotationId;
+  const storedRef = useRef(stored);
+  storedRef.current = stored;
   const frame = bridges.get(selected);
   const documentKey = frame?.documentKey;
   const rawNote = stored.find(item => item.id === active) ?? null;
@@ -371,11 +364,12 @@ export function useCanvasReview({
     return true;
   }
 
-  async function update(operation, etag, { replay, saved, messageTo = setMessage } = {}) {
+  async function update(operation, etag, { replay, saved, messageTo = setMessage, recordHistory = true } = {}) {
     if (busy.current) return false;
     busy.current = true;
     setPending(true);
     messageTo('');
+    const beforeItems = storedRef.current;
     try {
       const body = typeof operation === 'function' ? await operation() : operation;
       let result = await patchDocument('annotations', body, etag);
@@ -383,6 +377,12 @@ export function useCanvasReview({
         result = await patchDocument('annotations', body, result.etag);
       }
       if (result.ok) {
+        if (recordHistory && historyEngine) {
+          recordAnnotationHistory({
+            historyEngine, body, result, beforeItems, sceneScopeId: currentSceneTabId,
+            patchDocument, getSheetItem: id => changeItemsRef.current?.get(id),
+          });
+        }
         saved?.();
         return true;
       }
@@ -467,10 +467,9 @@ export function useCanvasReview({
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        return await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, {
-          ...options,
-          boardId,
-        });
+        const res = await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, { ...options, boardId });
+        if (res?.ok && historyEngine) pruneDeliveredCommentCommands(historyEngine, { annotationIds: [annotationId] });
+        return res;
       } finally {
         setPending(false);
       }
@@ -513,10 +512,9 @@ export function useCanvasReview({
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        return await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, {
-          ...(options ?? {}),
-          boardId,
-        });
+        const res = await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, { ...(options ?? {}), boardId });
+        if (res?.ok && historyEngine) pruneDeliveredCommentCommands(historyEngine, { annotationIds: [annotationId] });
+        return res;
       } finally {
         setPending(false);
       }
