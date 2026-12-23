@@ -15,7 +15,7 @@ import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
-import { useCompanionWorkspace } from './agents/use-companion-workspace';
+import { resolveChangeItemLocateAction, useCompanionWorkspace } from './agents/use-companion-workspace';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
 import { VoiceRecordingBeacon } from './ui/voice-pill';
@@ -218,9 +218,10 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return map;
   }, [changeSheet.state.items]);
   const reviewBridgeRef = useRef({});
+  const companionVoiceRef = useRef(null);
   const voice = useVoiceComment({
     serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
-    onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
+    onCommitVoice: payload => (payload?.snapshot?.targetKind === 'prompt' ? companionVoiceRef.current?.(payload) : reviewBridgeRef.current.commitVoice?.(payload)),
     onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
     onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) { const entry = resolveSceneEntryById(snap.sceneTabId, entries); if (entry) chooseScene(entry); } const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
@@ -388,7 +389,19 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     const missing = () => {
       if (request === locating.current) changeSheet.markMissingTarget(item.id, true);
     };
-    if (!item.sceneId || !model.boards.has(item.sceneId)) return missing();
+    const locateAction = resolveChangeItemLocateAction({ item, model, entries });
+    if (locateAction.kind === 'missing') return missing();
+    if (locateAction.kind === 'section') {
+      review.leave();
+      if (locateAction.sceneEntry && locateAction.sceneEntry.id !== current.id) chooseScene(locateAction.sceneEntry);
+      setSelectedIds([locateAction.sectionId]);
+      return;
+    }
+    if (locateAction.kind === 'scene') {
+      review.leave();
+      if (locateAction.sceneEntry.id !== current.id) chooseScene(locateAction.sceneEntry);
+      return;
+    }
     if (item.kind === 'comment' && mode === 'edit') changeMode('comment');
     if (item.kind === 'style' && mode === 'comment') changeMode('preview');
     if (drawerLayout && item.kind === 'comment') changeSheet.setOpen(false);
@@ -566,6 +579,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
     dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, showTransientStatus,
   });
+  companionVoiceRef.current = companion.handlePromptVoiceResult;
 
   const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
   const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : undefined} />;

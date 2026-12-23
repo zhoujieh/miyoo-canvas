@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { subscribeAllBridgeInspections } from '../board/board-bridge';
+import { waitForFrame } from '../review/canvas-review';
+import { resolveCropRefUrl, uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
 import { CompanionEntryPortal } from './companion-entry';
 import { companionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -37,6 +40,83 @@ function unionRects(rects) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
+function normalizeElementPoint(rect, viewport) {
+  if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
+  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
+  return {
+    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / viewport.w)),
+    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / viewport.h)),
+  };
+}
+
+/**
+ * 跨路由点击现场还原闭环：
+ * 首次下发 `RESTORE_ANCHOR_V2` 若返回 `{ navigating: true }`，通过 `waitForFrame` 等待新路由页面就绪后，
+ * 自动二次下发 `RESTORE_ANCHOR_V2` 完成二级弹窗、Tab 或滚动现场回放。
+ */
+export async function restoreAnchorWithCrossRouteReplay({
+  bridges,
+  boardId,
+  anchor,
+  route = null,
+  trustDomain = 'local',
+  waitForFrameImpl = waitForFrame,
+}) {
+  if (!bridges || !boardId) return { ok: false, located: false };
+  const targetRoute = anchor?.topology?.route ?? anchor?.route ?? route ?? undefined;
+  let frame = bridges.get?.(boardId);
+  if (!frame?.ready) {
+    frame = await waitForFrameImpl(bridges, boardId);
+  }
+  if (!frame?.ready) return { ok: false, located: false };
+
+  const previousKey = frame.documentKey;
+  const first = await frame.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+    anchor,
+    request: Date.now(),
+    trustDomain,
+  });
+  if (first?.located) {
+    return { ok: true, located: true, result: first };
+  }
+  if (first?.navigating) {
+    const nextFrame = await waitForFrameImpl(bridges, boardId, targetRoute, previousKey);
+    if (!nextFrame?.ready) {
+      return { ok: false, located: false, navigating: true };
+    }
+    const second = await nextFrame.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+      anchor,
+      request: Date.now(),
+      trustDomain,
+    });
+    return { ok: Boolean(second?.located), located: Boolean(second?.located), replayedAfterNavigate: true, result: second };
+  }
+  return { ok: false, located: false, result: first };
+}
+
+/**
+ * 解析修改单条目的定位目标类型（画板 / 分组 Section / 场景 Scene / 缺失），
+ * 避免分组或空场景指令因仅查 `model.boards` 被误标 `missingTarget`。
+ */
+export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
+  if (!item?.sceneId) return { kind: 'missing' };
+  const id = item.sceneId;
+  if (model?.boards?.has?.(id)) {
+    return { kind: 'board', boardId: id };
+  }
+  if (item.targetType === 'section' || model?.sections?.has?.(id)) {
+    const section = model?.sections?.get?.(id) ?? null;
+    const parentSceneId = section?.parent ?? model?.groupOf?.(id) ?? null;
+    const sceneEntry = parentSceneId ? entries.find(e => e?.id === parentSceneId) ?? null : null;
+    return { kind: 'section', sectionId: id, sceneEntry };
+  }
+  const sceneEntry = entries.find(e => e?.id === id) ?? null;
+  if (item.targetType === 'scene' || sceneEntry) {
+    return sceneEntry ? { kind: 'scene', sceneEntry } : { kind: 'missing' };
+  }
+  return { kind: 'missing' };
+}
+
 function measureDomAnchor({
   currentSceneId,
   sceneBoards = [],
@@ -48,7 +128,7 @@ function measureDomAnchor({
 }) {
   if (typeof document === 'undefined') return null;
 
-  // 1) 选中页面内元素 / V 编辑属性
+  // 1) 选中页面内元素 / V 编辑属性：完整透传 ElementAnchorV2 与归一化 point
   if (styles?.element && styles.selectedPage?.sceneId) {
     const boardId = styles.selectedPage.sceneId;
     const esc = CSS.escape(boardId);
@@ -69,6 +149,11 @@ function measureDomAnchor({
         height: styles.anchorRect.h * sy,
       };
     }
+    const elementAnchor = styles.element.anchor ?? null;
+    const anchorId = styles.element.anchorId ?? elementAnchor?.anchorId ?? null;
+    const normalizedPoint = elementAnchor?.element?.point
+      ?? normalizeElementPoint(styles.anchorRect ?? styles.element.rect, viewport ?? styles.selectedPage.device);
+
     return {
       kind: COMPANION_ANCHOR_KINDS.ELEMENT,
       sceneId: currentSceneId,
@@ -78,6 +163,9 @@ function measureDomAnchor({
       selector: styles.element.selector,
       elementText: styles.element.text ?? null,
       tag: styles.element.tag ?? null,
+      anchor: elementAnchor,
+      anchorId,
+      point: normalizedPoint,
       rect: elementRect,
       boardRect,
       elementOutOfView: !elementRect,
@@ -131,8 +219,7 @@ function measureDomAnchor({
 }
 
 /**
- * 工作区随行 AI 入口 + 统一头像钉原地闭环 + 中断骨架续跑编排 Hook。
- * 隔离所有流式/定位/对比状态，避免触发 `<Workspace>` 整树高频重渲染。
+ * 工作区随行 AI 入口 + 统一头像钉原地闭环 + 中断骨架续跑 + 异步落点小图上传编排 Hook。
  */
 export function useCompanionWorkspace({
   canvasActive = true,
@@ -167,13 +254,49 @@ export function useCompanionWorkspace({
   const [activeCompare, setActiveCompare] = useState(null);
   const [restoreNotice, setRestoreNotice] = useState(null);
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
+  const [promptVoiceResult, setPromptVoiceResult] = useState(null);
   const prevEditingSceneRef = useRef(editingSceneId);
+  const voiceNonceRef = useRef(0);
+  const uploadedCropsRef = useRef(new Set());
+
+  // 解析当前场景实际绑定的会话（避免未绑定空场景跨场景拉取其他并行会话历史）
+  const sceneBoundAgent = useMemo(() => {
+    const sid = current?.id;
+    if (targetAgent?.agentId) {
+      if (!sid || String(sid).startsWith(':')) return targetAgent;
+      if (Array.isArray(targetAgent.groupIds) && targetAgent.groupIds.includes(sid)) return targetAgent;
+      if (selectedBoardIds.length > 0) return targetAgent;
+    }
+    if (!sid || String(sid).startsWith(':')) return targetAgent ?? null;
+    return mergedAgents.find(a => Array.isArray(a?.groupIds) && a.groupIds.includes(sid)) ?? null;
+  }, [current?.id, targetAgent, mergedAgents, selectedBoardIds.length]);
 
   // 预热本机能力清单缓存（公网评审模式严格不发起探测）
   useEffect(() => {
     if (!canCollaborateAgent || isPublicReview) return;
     void companionStreamStore.prewarmCapabilities({ isPublicReview: false });
   }, [canCollaborateAgent, isPublicReview]);
+
+  // 监听桥端异步发送的 BRIDGE_PAGE_TYPES.ANCHOR_CROP，上传至 /api/annotations/media 并写回 cropRef
+  useEffect(() => {
+    if (!bridges || isPublicReview) return undefined;
+    return subscribeAllBridgeInspections(bridges, (_boardId, _frame, message) => {
+      if (message?.type !== BRIDGE_PAGE_TYPES.ANCHOR_CROP) return;
+      const anchorId = typeof message.anchorId === 'string' ? message.anchorId.trim() : '';
+      if (!anchorId || !message.crop || uploadedCropsRef.current.has(anchorId)) return;
+      uploadedCropsRef.current.add(anchorId);
+      void uploadAnchorCrop({ crop: message.crop }).then(cropRef => {
+        if (!cropRef) {
+          uploadedCropsRef.current.delete(anchorId);
+          return;
+        }
+        companionStreamStore.setAnchorCrop(anchorId, cropRef);
+        void changeSheet?.attachAnchorCrop?.({ anchorId, cropRef });
+      }).catch(() => {
+        uploadedCropsRef.current.delete(anchorId);
+      });
+    });
+  }, [bridges, isPublicReview, changeSheet]);
 
   // 监听新建场景重命名失焦：自动标记并允许空场景轻展开首句输入
   useEffect(() => {
@@ -274,42 +397,44 @@ export function useCompanionWorkspace({
     state.phase,
   ]);
 
-  // 打开会话卡时拉取本场景热会话 /api/threads 归档
+  // 打开会话卡时按当前场景绑定的 agentId + PageToken 拉取 /api/threads 归档，防止跨场景串台
   useEffect(() => {
     if (isPublicReview || !canCollaborateAgent) return;
     if (state.phase !== COMPANION_STATES.SESSION_CARD) return;
     void companionStreamStore.loadSceneThreads({
       sceneId: current?.id,
-      sessionId: targetAgent?.sessionId ?? null,
+      agentId: sceneBoundAgent?.agentId ?? null,
+      sessionId: sceneBoundAgent?.sessionId ?? null,
       turnId: state.focusTurnId ?? null,
       isPublicReview,
     });
-  }, [state.phase, state.focusTurnId, current?.id, targetAgent?.sessionId, canCollaborateAgent, isPublicReview]);
+  }, [state.phase, state.focusTurnId, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
 
   const executeRestoreAnchor = useCallback(async (anchorOrItem, { boardId = null, route = null } = {}) => {
     const anchor = anchorOrItem?.anchor ?? anchorOrItem;
     const targetBoardId = boardId ?? anchorOrItem?.sceneId ?? anchor?.topology?.boardId ?? null;
     if (!targetBoardId) return false;
     locateBoard?.(targetBoardId, true);
-    const frame = bridges?.get?.(targetBoardId);
-    if (!frame?.ready) {
-      setRestoreNotice(buildAnchorRestoreHint(anchor, route ?? anchorOrItem?.route));
-      return false;
-    }
     try {
-      const result = await frame.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+      const outcome = await restoreAnchorWithCrossRouteReplay({
+        bridges,
+        boardId: targetBoardId,
         anchor,
-        request: Date.now(),
+        route: route ?? anchorOrItem?.route ?? null,
         trustDomain: isPublicReview ? 'public' : 'local',
-      }, 6000);
-      if (result?.located || result?.navigating) {
+      });
+      if (outcome.located) {
         setRestoreNotice(null);
         return true;
       }
-      setRestoreNotice(buildAnchorRestoreHint(anchor, route ?? anchorOrItem?.route));
+      const cachedCrop = anchor?.anchorId ? companionStreamStore.getAnchorCrop(anchor.anchorId) : null;
+      const hintAnchor = cachedCrop && !anchor?.cropRef ? { ...anchor, cropRef: cachedCrop } : anchor;
+      setRestoreNotice(buildAnchorRestoreHint(hintAnchor, route ?? anchorOrItem?.route));
       return false;
     } catch {
-      setRestoreNotice(buildAnchorRestoreHint(anchor, route ?? anchorOrItem?.route));
+      const cachedCrop = anchor?.anchorId ? companionStreamStore.getAnchorCrop(anchor.anchorId) : null;
+      const hintAnchor = cachedCrop && !anchor?.cropRef ? { ...anchor, cropRef: cachedCrop } : anchor;
+      setRestoreNotice(buildAnchorRestoreHint(hintAnchor, route ?? anchorOrItem?.route));
       return false;
     }
   }, [bridges, locateBoard, isPublicReview]);
@@ -327,12 +452,10 @@ export function useCompanionWorkspace({
     });
     if (!plan.openSessionCard) return;
 
-    // 步骤 ②：查看 done 态头像钉时立即撤除 APPLY_STYLES 临时草稿规则，展示 100% 真代码效果
     if (plan.clearStyleItems.length > 0) {
       clearDoneStyleRulesOnBridges({ bridges, boards: model?.boards, items: plan.clearStyleItems });
     }
 
-    // 步骤 ①：展开阶段 ③ 会话卡并滚动高亮定位到 turnId
     setRestoreNotice(plan.fallbackHint);
     dispatch({
       type: 'OPEN_SESSION_CARD',
@@ -347,16 +470,16 @@ export function useCompanionWorkspace({
     });
     void companionStreamStore.loadSceneThreads({
       sceneId: current?.id,
+      agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
       turnId: plan.scrollToTurnId,
       anchorId: pin.anchorId,
       isPublicReview,
     });
 
-    // 步骤 ④：Hover 严禁触发路由跳转或弹窗回放；仅显式点击且未命中时触发 RESTORE_ANCHOR_V2
     if (plan.shouldRestoreAnchor) {
       void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
     }
-  }, [bridges, model?.boards, isPublicReview, current?.id, executeRestoreAnchor]);
+  }, [bridges, model?.boards, isPublicReview, current?.id, sceneBoundAgent?.agentId, executeRestoreAnchor]);
 
   const handleHoldCompareStart = useCallback(item => {
     if (!item) return;
@@ -365,7 +488,8 @@ export function useCompanionWorkspace({
       setActiveCompare({ item, kind: 'style', imageUrl: null });
       return;
     }
-    const imageUrl = item.anchor?.cropRef?.dataUrl ?? null;
+    const cropRef = item.anchor?.cropRef ?? (item.anchorId ? companionStreamStore.getAnchorCrop(item.anchorId) : null);
+    const imageUrl = resolveCropRefUrl(cropRef);
     if (imageUrl) {
       setActiveCompare({ item, kind: item.kind, imageUrl });
     }
@@ -379,7 +503,7 @@ export function useCompanionWorkspace({
     setActiveCompare(null);
   }, [activeCompare, bridges, model?.boards]);
 
-  // 随行输入框提交（立即 upsertPrompt + 合并当前元素未发样式 + 直发唤醒并收回）
+  // 随行输入框提交（完整透传 ElementAnchorV2 + point + cropRef，合并元素未发样式后直发并收回）
   const handleSubmitPrompt = useCallback(async ({
     text,
     skills = [],
@@ -411,6 +535,13 @@ export function useCompanionWorkspace({
       }));
     }
 
+    let fullAnchor = anchor?.anchor ?? null;
+    const anchorId = anchor?.anchorId ?? fullAnchor?.anchorId ?? null;
+    const cachedCrop = anchorId ? companionStreamStore.getAnchorCrop(anchorId) : null;
+    if (fullAnchor && cachedCrop && !fullAnchor.cropRef) {
+      fullAnchor = { ...fullAnchor, cropRef: cachedCrop };
+    }
+
     const created = await changeSheet?.upsertPrompt?.({
       text: text.trim(),
       sceneId: isSectionTarget ? anchor.sectionId : (boardId ?? current?.id ?? null),
@@ -420,10 +551,13 @@ export function useCompanionWorkspace({
       selector: anchor?.selector ?? null,
       elementText: anchor?.elementText ?? null,
       tag: anchor?.tag ?? null,
+      point: anchor?.point ?? fullAnchor?.element?.point ?? null,
+      anchor: fullAnchor,
+      anchorId,
       targetType,
       skills,
       preferredMcps,
-      sessionId: targetAgent?.sessionId ?? null,
+      sessionId: sceneBoundAgent?.sessionId ?? targetAgent?.sessionId ?? null,
     });
     if (!created?.id) {
       showTransientStatus?.('指令保存失败，请重试');
@@ -435,7 +569,7 @@ export function useCompanionWorkspace({
       itemIds,
       boardId,
       refreshFirst: false,
-      targetAgentId: targetAgentId ?? targetAgent?.agentId ?? null,
+      targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
     });
     return Boolean(ok);
   }, [
@@ -446,10 +580,21 @@ export function useCompanionWorkspace({
     current?.id,
     current?.title,
     model?.boards,
+    sceneBoundAgent,
     targetAgent,
     dispatchTargetItems,
     showTransientStatus,
   ]);
+
+  // 随行输入框中文语音转写/提炼结果直接回填到随行输入框
+  const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
+    const text = String(summary || transcript || '').trim();
+    if (!text) return false;
+    const target = String(snapshot?.id ?? '').startsWith('companion:followup:') ? 'followup' : 'composer';
+    voiceNonceRef.current += 1;
+    setPromptVoiceResult({ nonce: voiceNonceRef.current, target, text });
+    return true;
+  }, []);
 
   // 僵尸 building 中断恢复：一键「继续生成」唤醒本场景热会话补完
   const handleResumeInterruptedBoard = useCallback(async targetBoard => {
@@ -486,13 +631,14 @@ export function useCompanionWorkspace({
         sceneTitle={current?.title}
         canCollaborateAgent={canCollaborateAgent}
         agents={mergedAgents}
-        targetAgent={targetAgent}
+        targetAgent={sceneBoundAgent ?? targetAgent}
         isSceneWorking={isSceneWorking}
         launchState={agentLaunch}
         storage={storage}
         changeItems={changeSheet?.state?.items ?? []}
         focusItems={activeFocusItems}
         voice={voice}
+        promptVoiceResult={promptVoiceResult}
         restoreNotice={restoreNotice}
         onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
         onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
@@ -519,5 +665,6 @@ export function useCompanionWorkspace({
     overlay,
     unifiedPins,
     handleResumeInterruptedBoard,
+    handlePromptVoiceResult,
   };
 }

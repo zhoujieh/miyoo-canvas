@@ -14,6 +14,7 @@ import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import { resolveCropRefUrl } from '../review/anchor-crop-uploader.mjs';
 
 const EMPTY = Object.freeze([]);
 
@@ -25,10 +26,11 @@ function itemSummaryText(item) {
   return item.text || item.note || item.elementText || item.selector || item.id;
 }
 
-function canCompareItem(item) {
+function canCompareItem(item, cropsByAnchorId = null) {
   if (!item) return false;
   if (item.kind === 'style') return item.before !== undefined && item.before !== null;
-  return Boolean(item.anchor?.cropRef?.dataUrl || item.beforeSnapshotKey);
+  const cropRef = item.anchor?.cropRef ?? (item.anchorId ? cropsByAnchorId?.[item.anchorId] : null);
+  return Boolean(resolveCropRefUrl(cropRef) || item.beforeSnapshotKey);
 }
 
 /**
@@ -49,7 +51,10 @@ export function CompanionSessionCard({
   storage = null,
   canCollaborateAgent = true,
   voiceVisible = false,
-  onStartVoice = null,
+  voicePhase = 'idle',
+  voiceElapsedMs = 0,
+  promptVoiceResult = null,
+  onToggleVoice = null,
   onSelectSession = null,
   onCreateSession = null,
   onSendFollowUp = null,
@@ -74,6 +79,17 @@ export function CompanionSessionCard({
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
   const streamingByTurn = useCompanionStreamStore(state => state.streamingByTurn, store);
   const askQueue = useCompanionStreamStore(state => state.askUserQueue, store);
+  const cropsByAnchorId = useCompanionStreamStore(state => state.cropsByAnchorId, store);
+
+  const lastVoiceNonceRef = useRef(0);
+  useEffect(() => {
+    if (!promptVoiceResult || promptVoiceResult.target !== 'followup' || !promptVoiceResult.nonce) return;
+    if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
+    lastVoiceNonceRef.current = promptVoiceResult.nonce;
+    const incoming = String(promptVoiceResult.text ?? '').trim();
+    if (!incoming) return;
+    setFollowUpText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
+  }, [promptVoiceResult]);
 
   const visibleAsks = useMemo(() => {
     const focusTurn = focusTurnId;
@@ -260,6 +276,7 @@ export function CompanionSessionCard({
                         <ChangeItemActionRow
                           key={item.id}
                           item={item}
+                          cropsByAnchorId={cropsByAnchorId}
                           onHoldCompareStart={onHoldCompareStart}
                           onHoldCompareEnd={onHoldCompareEnd}
                           onRestoreAnchor={onRestoreAnchor}
@@ -278,6 +295,7 @@ export function CompanionSessionCard({
               <ChangeItemActionRow
                 key={item.id}
                 item={item}
+                cropsByAnchorId={cropsByAnchorId}
                 onHoldCompareStart={onHoldCompareStart}
                 onHoldCompareEnd={onHoldCompareEnd}
                 onRestoreAnchor={onRestoreAnchor}
@@ -305,6 +323,16 @@ export function CompanionSessionCard({
 
       {canCollaborateAgent && onSendFollowUp && (
         <div className="companion-session-footer">
+          {(voicePhase === 'recording' || voicePhase === 'summarizing') && (
+            <div className="companion-voice-status" data-testid="companion-voice-status" data-voice-phase={voicePhase} role="status">
+              <span className="companion-voice-dot" aria-hidden="true" />
+              <span>
+                {voicePhase === 'recording'
+                  ? `正在录音 ${Math.max(1, Math.round(voiceElapsedMs / 1000))}s，再次点击麦克风结束`
+                  : '正在转写语音…'}
+              </span>
+            </div>
+          )}
           <div className="companion-composer-input-row">
             <textarea
               className="companion-composer-textarea"
@@ -325,13 +353,16 @@ export function CompanionSessionCard({
                 }
               }}
             />
-            {voiceVisible && onStartVoice && (
+            {voiceVisible && onToggleVoice && (
               <IconButton
                 size="sm"
-                variant="ghost"
-                label="语音追问"
-                icon={<Glyph name="Mic" size={14} />}
-                onClick={onStartVoice}
+                variant={voicePhase === 'recording' ? 'secondary' : 'ghost'}
+                label={voicePhase === 'recording' ? '停止语音追问' : '语音追问'}
+                tooltip={voicePhase === 'recording' ? '停止录音并填入文本' : '中文语音追问'}
+                data-testid="companion-followup-voice-trigger"
+                aria-pressed={voicePhase === 'recording'}
+                icon={<Glyph name={voicePhase === 'recording' ? 'Square' : 'Mic'} size={14} />}
+                onClick={onToggleVoice}
               />
             )}
             <IconButton
@@ -351,9 +382,9 @@ export function CompanionSessionCard({
   );
 }
 
-function ChangeItemActionRow({ item, onHoldCompareStart, onHoldCompareEnd, onRestoreAnchor, onVerifyItem }) {
+function ChangeItemActionRow({ item, cropsByAnchorId = null, onHoldCompareStart, onHoldCompareEnd, onRestoreAnchor, onVerifyItem }) {
   const isDone = item.status === 'done' || item.status === 'replied';
-  const showCompare = canCompareItem(item) && typeof onHoldCompareStart === 'function';
+  const showCompare = canCompareItem(item, cropsByAnchorId) && typeof onHoldCompareStart === 'function';
   return (
     <div className="companion-change-row" data-change-item-id={item.id} data-status={item.status}>
       <span className="companion-change-row-label" title={itemSummaryText(item)}>

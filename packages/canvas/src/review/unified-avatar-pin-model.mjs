@@ -1,4 +1,5 @@
 import { computeCanonicalAnchorId } from '@miyoo/schema/element-anchor';
+import { resolveCropRefUrl } from './anchor-crop-uploader.mjs';
 
 /**
  * 统一「头像钉」派生、聚合与 4 步交互时序纯函数模型（单一事实源）：
@@ -247,7 +248,7 @@ export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
     message,
     route,
     trailLabels,
-    cropUrl: anchor?.cropRef?.dataUrl ?? null,
+    cropUrl: resolveCropRefUrl(anchor?.cropRef),
   };
 }
 

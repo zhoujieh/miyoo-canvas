@@ -96,7 +96,7 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
     return { x: Math.round(rect.right - 16), y: Math.round(rect.top + 14), anchorVisible: true };
   }
 
-  // 元素级：优先读内桥投影点，未命中时退化到画板外壳右上角（并标记 anchorVisible: false 以供点击触发 RESTORE_ANCHOR_V2）
+  // 元素级：优先使用 ElementAnchorV2 实时锚点投影（覆盖 style / prompt / comment），其次使用归一化 point，未命中再退化至画板右上角外壳
   const content = area.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`)
     ?? area.querySelector(`[data-board="${esc}"] .device-content`);
   const rect = content?.getBoundingClientRect();
@@ -106,7 +106,10 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
   const currentRoute = bridge?.state?.route ?? null;
   const routeMatches = !pin.route || !currentRoute || pin.route === currentRoute;
   const noteId = pin.annotationIds?.[0] ?? null;
-  const anchored = noteId ? bridge?.anchorPoints?.[noteId] : null;
+  const anchorPoints = bridge?.anchorPoints ?? null;
+  const anchored = anchorPoints?.[pin.id]
+    ?? (pin.anchorId ? anchorPoints?.[pin.anchorId] : null)
+    ?? (noteId ? anchorPoints?.[noteId] : null);
 
   if (routeMatches && anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0) {
     const x = rect.left + (anchored.x / anchored.width) * rect.width;
@@ -114,14 +117,73 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
     return { x: Math.round(x), y: Math.round(y), anchorVisible: true };
   }
 
-  if (routeMatches && pin.point && Number.isFinite(pin.point.x) && Number.isFinite(pin.point.y)) {
-    const x = rect.left + Math.max(0, Math.min(1, pin.point.x)) * rect.width;
-    const y = rect.top + Math.max(0, Math.min(1, pin.point.y)) * rect.height;
+  const normalizedPoint = pin.point ?? pin.anchor?.element?.point ?? null;
+  if (routeMatches && normalizedPoint && Number.isFinite(normalizedPoint.x) && Number.isFinite(normalizedPoint.y)) {
+    const x = rect.left + Math.max(0, Math.min(1, normalizedPoint.x)) * rect.width;
+    const y = rect.top + Math.max(0, Math.min(1, normalizedPoint.y)) * rect.height;
     return { x: Math.round(x), y: Math.round(y), anchorVisible: true };
   }
 
   // 页面未命中该锚点（例如位于二级页或未打开弹窗）：落画板右上角外壳处提醒，点击触发 RESTORE_ANCHOR_V2
   return { x: Math.round(rect.right - 16), y: Math.round(rect.top - 14), anchorVisible: false };
+}
+
+/**
+ * 同步元素级统一头像钉的 ElementAnchorV2 锚点至对应画板内桥，供实时元素投影使用。
+ */
+function syncUnifiedElementAnchors(pins, bridges, syncedMap) {
+  if (!bridges || !Array.isArray(pins)) return;
+  const byBoard = new Map();
+  for (const pin of pins) {
+    if (!pin || pin.placement !== PIN_PLACEMENTS.ELEMENT || !pin.sceneId || !pin.anchor) continue;
+    const list = byBoard.get(pin.sceneId) ?? [];
+    list.push({ id: pin.id, anchor: pin.anchor });
+    byBoard.set(pin.sceneId, list);
+  }
+  for (const [boardId, notes] of byBoard.entries()) {
+    const bridge = bridges.get?.(boardId);
+    if (!bridge?.ready) {
+      syncedMap.delete(boardId);
+      continue;
+    }
+    const sig = `${bridge.documentKey || ''}:${JSON.stringify(notes.map(n => [n.id, n.anchor?.anchorId, n.anchor?.element?.selector]))}`;
+    if (syncedMap.get(boardId) === sig) continue;
+    syncedMap.set(boardId, sig);
+    void bridge.request(BRIDGE_COMMANDS.SYNC_ANCHORS, { notes }).catch(() => {
+      if (syncedMap.get(boardId) === sig) syncedMap.delete(boardId);
+    });
+  }
+}
+
+/**
+ * 事件驱动单帧脏测量调度器：
+ * - 严禁自递归 60fps `requestAnimationFrame` 空转；
+ * - 仅在外部脏事件（相机变换、窗口尺寸、桥更新、数据变化）到来时合并调度 1 帧测量，画面静止时主线程 CPU 占用 0%。
+ */
+export function createEventDrivenPinScheduler(measure, {
+  scheduleFrame = cb => requestAnimationFrame(cb),
+  cancelFrame = id => cancelAnimationFrame(id),
+} = {}) {
+  let rafId = null;
+  let disposed = false;
+
+  const schedule = () => {
+    if (disposed || rafId !== null) return;
+    rafId = scheduleFrame(() => {
+      rafId = null;
+      if (!disposed) measure();
+    });
+  };
+
+  const dispose = () => {
+    disposed = true;
+    if (rafId !== null) {
+      cancelFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  return { schedule, dispose, isPending: () => rafId !== null };
 }
 
 /**
@@ -233,10 +295,11 @@ export function UnifiedAvatarPinsPortal({
       setProjected(prev => (prev.points.size ? { points: new Map(), zoom: 1 } : prev));
       return undefined;
     }
-    let rafId = 0;
     let lastSig = '';
+    const syncedAnchors = new Map();
     const measure = () => {
       const { pins: curPins, area: curArea, bridges: curBridges } = latestRef.current;
+      syncUnifiedElementAnchors(curPins, curBridges, syncedAnchors);
       const plane = curArea?.current ?? document.querySelector('.canvas-plane');
       const nextPoints = new Map();
       const zoom = Number(plane?.style?.getPropertyValue('--miyoo-camera-zoom')) || 1;
@@ -251,11 +314,39 @@ export function UnifiedAvatarPinsPortal({
         lastSig = sig;
         setProjected({ points: nextPoints, zoom });
       }
-      rafId = requestAnimationFrame(measure);
     };
+
+    const scheduler = createEventDrivenPinScheduler(measure);
     measure();
-    return () => cancelAnimationFrame(rafId);
-  }, [visible, pins.length]);
+
+    const unsubBridge = bridges?.subscribe?.(scheduler.schedule);
+    const plane = area?.current ?? document.querySelector('.canvas-plane');
+    let mutObserver = null;
+    if (plane && typeof MutationObserver === 'function') {
+      mutObserver = new MutationObserver(scheduler.schedule);
+      mutObserver.observe(plane, {
+        attributes: true,
+        attributeFilter: ['style', 'data-camera-moving', 'data-board-moving'],
+      });
+    }
+    let resizeObserver = null;
+    if (plane && typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(scheduler.schedule);
+      resizeObserver.observe(plane);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', scheduler.schedule, { passive: true });
+    }
+    return () => {
+      scheduler.dispose();
+      unsubBridge?.();
+      mutObserver?.disconnect();
+      resizeObserver?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', scheduler.schedule);
+      }
+    };
+  }, [visible, pins, area, bridges]);
 
   const themeSnapshot = useSyncExternalStore(
     themeStore ? themeStore.subscribe : () => () => {},

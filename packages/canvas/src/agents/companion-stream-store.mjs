@@ -31,6 +31,7 @@ export function createCompanionStreamStore({
     askUserQueue: [],
     capabilities: DEFAULT_CAPABILITIES,
     loadingSceneIds: {},
+    cropsByAnchorId: {},
   };
 
   let rafHandle = null;
@@ -138,6 +139,7 @@ export function createCompanionStreamStore({
 
   async function loadSceneThreads({
     sceneId,
+    agentId = null,
     sessionId = null,
     anchorId = null,
     itemId = null,
@@ -146,21 +148,32 @@ export function createCompanionStreamStore({
     isPublicReview = false,
   } = {}) {
     if (isPublicReview || !sceneId) return EMPTY_TURNS;
+    const normalizedAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+    const normalizedSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    // 当前场景尚未绑定任何会话且非精确查询时返回空列表，绝不无条件拉全项目对话串台
+    if (!normalizedAgentId && !normalizedSessionId && !turnId && !anchorId && !itemId) {
+      upsertSceneTurns(sceneId, EMPTY_TURNS, { merge: false });
+      return EMPTY_TURNS;
+    }
     setSnapshot({
       ...snapshot,
       loadingSceneIds: { ...snapshot.loadingSceneIds, [sceneId]: true },
     });
     try {
       const params = new URLSearchParams();
+      if (normalizedAgentId) params.set('agentId', normalizedAgentId);
       if (turnId) params.set('turnId', turnId);
       else {
-        if (sessionId) params.set('sessionId', sessionId);
+        if (normalizedSessionId) params.set('sessionId', normalizedSessionId);
         if (anchorId) params.set('anchorId', anchorId);
         if (itemId) params.set('itemId', itemId);
         if (limit) params.set('limit', String(limit));
       }
       const query = params.toString();
-      const response = await doFetch(urlBuilder(`/api/threads${query ? `?${query}` : ''}`));
+      const response = await doFetch(urlBuilder(`/api/threads${query ? `?${query}` : ''}`), {
+        method: 'GET',
+        headers: headerBuilder({}),
+      });
       if (!response.ok) return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
       const payload = await response.json().catch(() => null);
       const turns = turnId
@@ -175,6 +188,60 @@ export function createCompanionStreamStore({
       delete nextLoading[sceneId];
       setSnapshot({ ...snapshot, loadingSceneIds: nextLoading });
     }
+  }
+
+  /**
+   * 消费服务端 SSE `event: thread-stream` 推送，经 rAF 合批实时驱动阶段 ③ 会话卡流式输出与进度更新。
+   */
+  function applyThreadStreamEvent(event) {
+    if (!event || typeof event !== 'object') return;
+    const turnId = typeof event.turnId === 'string' && event.turnId.trim() ? event.turnId.trim() : null;
+    if (!turnId) return;
+    const text = typeof event.text === 'string' ? event.text : '';
+    const status = typeof event.status === 'string' && event.status.trim() ? event.status.trim() : 'streaming';
+    const progress = typeof event.progress === 'string'
+      ? event.progress
+      : (status === 'streaming' ? '正在生成回复…' : '');
+    pushStreamDelta(turnId, { replaceText: text, progress, status });
+
+    const sceneId = typeof event.sceneGroupId === 'string' && event.sceneGroupId.trim()
+      ? event.sceneGroupId.trim()
+      : null;
+    if (sceneId) {
+      const existing = snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
+      const prevTurn = existing.find(t => t?.turnId === turnId) ?? null;
+      const messages = Array.isArray(event.delta) && event.delta.length
+        ? event.delta
+        : (prevTurn?.messages ?? EMPTY_LIST);
+      upsertSceneTurns(sceneId, [{
+        turnId,
+        sessionId: event.sessionId ?? prevTurn?.sessionId ?? null,
+        agentId: event.agentId ?? prevTurn?.agentId ?? null,
+        batchId: event.batchId ?? prevTurn?.batchId ?? null,
+        itemIds: event.itemId ? [...new Set([...(prevTurn?.itemIds ?? []), event.itemId])] : (prevTurn?.itemIds ?? []),
+        replyExcerpt: text || prevTurn?.replyExcerpt || '',
+        messages,
+        status: status === 'done' ? 'replied' : status,
+        createdAt: prevTurn?.createdAt ?? event.updatedAt ?? new Date().toISOString(),
+        updatedAt: event.updatedAt ?? new Date().toISOString(),
+      }], { merge: true });
+    }
+  }
+
+  function setAnchorCrop(anchorId, cropRef) {
+    if (!anchorId || !cropRef) return;
+    setSnapshot({
+      ...snapshot,
+      cropsByAnchorId: {
+        ...snapshot.cropsByAnchorId,
+        [anchorId]: cropRef,
+      },
+    });
+  }
+
+  function getAnchorCrop(anchorId) {
+    if (!anchorId) return null;
+    return snapshot.cropsByAnchorId[anchorId] ?? null;
   }
 
   function applyAskUserEvent(event) {
@@ -350,6 +417,7 @@ export function createCompanionStreamStore({
       askUserQueue: [],
       capabilities: DEFAULT_CAPABILITIES,
       loadingSceneIds: {},
+      cropsByAnchorId: {},
     });
   }
 
@@ -364,6 +432,9 @@ export function createCompanionStreamStore({
     clearStreamTurn,
     upsertSceneTurns,
     loadSceneThreads,
+    applyThreadStreamEvent,
+    setAnchorCrop,
+    getAnchorCrop,
     applyAskUserEvent,
     dismissAskUser,
     submitAskUserAnswer,

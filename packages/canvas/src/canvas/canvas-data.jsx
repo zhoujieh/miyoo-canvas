@@ -303,6 +303,13 @@ export function useCanvasData() {
     } catch { /* 忽略格式异常的拍板事件。 */ }
   }, []);
 
+  const receiveThreadStream = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      companionStreamStore.applyThreadStreamEvent(payload);
+    } catch { /* 忽略格式异常的对话流式事件。 */ }
+  }, []);
+
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
     async function load() {
@@ -365,6 +372,7 @@ export function useCanvasData() {
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
     events.addEventListener('ask-user', receiveAskUser);
+    events.addEventListener('thread-stream', receiveThreadStream);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -391,7 +399,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [authRequired, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

@@ -6,7 +6,7 @@ import { projectIdFor, within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
-import { applyPromptDraftOperation, buildFrozenSnapshotItem } from './changes-prompt.mjs';
+import { applyPromptDraftOperation, buildFrozenSnapshotItem, extractStyleAnchorFields } from './changes-prompt.mjs';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import {
   DEFAULT_UNACKED_TIMEOUT_MS,
@@ -1206,6 +1206,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     }
 
     const resolvedRoute = route ?? scene?.source?.path ?? '/';
+    const styleAnchorFields = extractStyleAnchorFields(body, { boardId: sceneId, sceneId, serviceId: resolvedServiceId, route: resolvedRoute, selector, elementText: elementText ?? null, tag: tag ?? null });
     const normalizedAffectedScenes = Array.isArray(affectedScenes) ? [...new Set(affectedScenes)] : affectedScenes;
     for (const change of changes) {
       if (!isObject(change) || typeof change.prop !== 'string' || !change.prop.trim()) {
@@ -1245,6 +1246,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
 
         items[existingIdx] = {
           ...existing,
+          ...styleAnchorFields,
           sceneTitle: sceneTitle ?? scene?.title ?? existing.sceneTitle ?? sceneId,
           route: route ?? scene?.source?.path ?? existing.route ?? '/',
           device: device ?? existing.device ?? null,
@@ -1270,6 +1272,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
       } else if (!reverted) {
         items.push({
           id,
+          ...styleAnchorFields,
           kind: 'style',
           projectId,
           sceneId,

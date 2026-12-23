@@ -656,3 +656,54 @@ test('[业务] P1-5②：嵌套 iframe 执行 RESTORE_ANCHOR_V2 使用 14000ms �
   await restorePromise;
 });
 
+test('[业务] P1-3② & P1-4②：upsertStyle 持久化 ElementAnchorV2 + point 且 attachAnchorCrop 写回 cropRef', async () => {
+  const { applyPromptDraftOperation, extractStyleAnchorFields } = await import('../src/changes-prompt.mjs');
+  const styleFields = extractStyleAnchorFields({
+    anchor: {
+      version: 2,
+      topology: { boardId: 'b-home', route: '/home' },
+      element: { selector: '#cta', tag: 'button', text: '立即下单', point: { x: 0.42, y: 0.68 } },
+    },
+  }, { boardId: 'b-home', route: '/home', selector: '#cta', tag: 'button' });
+
+  assert.equal(styleFields.targetType, 'element');
+  assert.ok(styleFields.anchorId);
+  assert.deepEqual(styleFields.point, { x: 0.42, y: 0.68 });
+  assert.equal(styleFields.anchor.version, 2);
+
+  const doc = {
+    items: [{
+      id: 'prompt:1',
+      kind: 'prompt',
+      sceneId: 'b-home',
+      route: '/home',
+      selector: '#cta',
+      anchorId: styleFields.anchorId,
+      anchor: styleFields.anchor,
+      status: 'pending',
+    }],
+  };
+  const updated = applyPromptDraftOperation(doc, {
+    op: 'attachAnchorCrop',
+    anchorId: styleFields.anchorId,
+    cropRef: {
+      id: '22222222-2222-4222-8222-222222222222',
+      mime: 'image/webp',
+      width: 120,
+      height: 44,
+      bytes: 1024,
+      url: '/demo/api/annotations/media?id=22222222-2222-4222-8222-222222222222',
+    },
+  }, {
+    projectId: 'p1',
+    canvas: { scenes: [] },
+    now: '2026-12-23T12:00:00.000Z',
+    reject: (status, code, msg) => { throw Object.assign(new Error(msg), { status, code }); },
+    CHANGE_STATUS: { PENDING: 'pending', NOTIFIED: 'notified', ACKED: 'acked' },
+    sceneIdPattern: /^[a-zA-Z0-9_-]+$/,
+  });
+  assert.equal(updated.items[0].anchor.cropRef.id, '22222222-2222-4222-8222-222222222222');
+  assert.equal(updated.items[0].anchor.cropRef.url, '/demo/api/annotations/media?id=22222222-2222-4222-8222-222222222222');
+});
+
+

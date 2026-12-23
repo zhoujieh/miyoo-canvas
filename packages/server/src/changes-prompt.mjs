@@ -308,5 +308,57 @@ export function applyPromptDraftOperation(doc, body, {
     return { ...doc, items, selectedItemId: doc.selectedItemId === body.id ? null : doc.selectedItemId };
   }
 
+  if (op === 'attachAnchorCrop') {
+    const anchorId = typeof body.anchorId === 'string' ? body.anchorId.trim() : '';
+    const rawCrop = body.cropRef && typeof body.cropRef === 'object' && !Array.isArray(body.cropRef) ? body.cropRef : null;
+    if (!anchorId || !rawCrop || typeof rawCrop.id !== 'string' || !rawCrop.id.trim()) {
+      reject(422, 'PATCH_INVALID', 'attachAnchorCrop 缺少合法 anchorId 或 cropRef');
+    }
+    let mutated = false;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (!item || (item.anchorId !== anchorId && item.anchor?.anchorId !== anchorId)) continue;
+      const baseAnchor = item.anchor && typeof item.anchor === 'object' ? item.anchor : {
+        version: 2,
+        anchorId,
+        topology: { boardId: item.sceneId ?? null, serviceId: item.serviceId ?? null, route: item.route ?? '/' },
+        element: { selector: item.selector ?? null, tag: item.tag ?? null, text: item.elementText ?? '', point: item.point ?? null },
+      };
+      const normalized = normalizeElementAnchor({ ...baseAnchor, cropRef: rawCrop }, {
+        boardId: item.sceneId ?? null,
+        serviceId: item.serviceId ?? null,
+        route: item.route ?? '/',
+        selector: item.selector ?? null,
+        tag: item.tag ?? null,
+        elementText: item.elementText ?? null,
+        point: item.point ?? null,
+      });
+      items[i] = { ...item, anchor: normalized, updatedAt: now };
+      mutated = true;
+    }
+    return mutated ? { ...doc, items } : doc;
+  }
+
   return null;
+}
+
+/**
+ * 从 upsertStyle 请求体提取规范化 ElementAnchorV2、anchorId 与 point 字段。
+ */
+export function extractStyleAnchorFields(body, fallback = {}) {
+  const rawAnchor = body?.anchor && typeof body.anchor === 'object' && !Array.isArray(body.anchor) ? body.anchor : null;
+  const point = body?.point && typeof body.point === 'object' && Number.isFinite(body.point.x) && Number.isFinite(body.point.y)
+    ? { x: Math.max(0, Math.min(1, Number(body.point.x))), y: Math.max(0, Math.min(1, Number(body.point.y))) }
+    : null;
+  const anchor = rawAnchor ? normalizeElementAnchor(rawAnchor, { ...fallback, ...(point ? { point } : {}) }) : null;
+  const resolvedPoint = point ?? anchor?.element?.point ?? null;
+  const anchorId = (typeof body?.anchorId === 'string' && body.anchorId.trim())
+    ? body.anchorId.trim().slice(0, 128)
+    : (anchor?.anchorId ?? computeCanonicalAnchorId({ ...fallback, ...(resolvedPoint ? { point: resolvedPoint } : {}) }));
+  return {
+    ...(anchor ? { anchor } : {}),
+    ...(anchorId ? { anchorId } : {}),
+    ...(resolvedPoint ? { point: resolvedPoint } : {}),
+    targetType: 'element',
+  };
 }

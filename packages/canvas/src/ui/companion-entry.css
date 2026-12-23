@@ -84,6 +84,25 @@
   padding: var(--spacing-sm);
 }
 
+.companion-voice-status {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xxs) var(--spacing-sm);
+  border-radius: var(--rounded-md);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.companion-voice-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-danger);
+  flex: none;
+}
+
 .companion-composer-input-row {
   display: flex;
   align-items: flex-end;

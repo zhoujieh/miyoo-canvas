@@ -370,7 +370,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     changed();
   }
 
-  function sendRequest(cmd, payload, timeoutMs = cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 16000 : 1500) {
+  function sendRequest(cmd, payload, timeoutMs = (cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2) ? 16000 : 1500) {
     const id = safeRandomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -504,7 +504,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS && data.points && typeof data.points === 'object') {
+      const prevSig = JSON.stringify(anchorPoints);
       anchorPoints = data.points;
+      if (JSON.stringify(anchorPoints) !== prevSig) changed();
     } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && state && iframe.isConnected &&
         iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
       let point = null;
@@ -523,8 +525,8 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       const sanitized = sanitizeCanvasZoomMessage(data);
       if (!sanitized) return;
       for (const listener of inspectionListeners) listener(sanitized);
-    } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK, BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER].includes(data.type)) {
-      if (data.type !== BRIDGE_PAGE_TYPES.SHORTCUT && typeof document !== 'undefined') markPointerModality(document);
+    } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK, BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, BRIDGE_PAGE_TYPES.ANCHOR_CROP].includes(data.type)) {
+      if (data.type !== BRIDGE_PAGE_TYPES.SHORTCUT && data.type !== BRIDGE_PAGE_TYPES.ANCHOR_CROP && typeof document !== 'undefined') markPointerModality(document);
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE && typeof data.active === 'boolean') {
       const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;

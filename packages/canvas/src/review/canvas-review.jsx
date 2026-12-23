@@ -21,6 +21,7 @@ import {
 import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
 import { buildVoiceCommitPatch } from './voice-comment-model.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
+import { companionStreamStore } from '../agents/companion-stream-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
 import { buildAnnotationHistoryCommand, pruneDeliveredCommentCommands } from '../history/comment-commands.mjs';
 
@@ -205,11 +206,18 @@ export function useCanvasReview({
           target = await waitForFrame(bridges, item.scene);
           if (target?.ready) {
             try {
-              const result = await target.request(BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+              const trustDomain = (capabilities.serverMode === 'public-review' || item['x-trust-domain'] === 'public' || item['x-anchor']?.['x-trust-domain'] === 'public') ? 'public' : 'local';
+              const restorePayload = () => ({
+                anchor: item['x-anchor'],
+                note: { id: item.id, anchor: item['x-anchor'], ...(item['x-trust-domain'] ? { 'x-trust-domain': item['x-trust-domain'] } : {}) },
+                request: newId(),
+                trustDomain,
+              });
+              const result = await target.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, restorePayload());
               if (result?.navigating) {
-                target = await waitForFrame(bridges, item.scene, item['x-anchor'].route);
+                target = await waitForFrame(bridges, item.scene, item['x-anchor'].route, target.documentKey);
                 if (target) {
-                  const after = await target.request(BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+                  const after = await target.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, restorePayload());
                   located = after?.located === true;
                 }
               } else {
@@ -424,11 +432,16 @@ export function useCanvasReview({
     if (adding ? !canWriteAnnotation : !canEditAnnotation(editingReply ?? note)) return Promise.resolve(false);
     if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return Promise.resolve(false);
     const { id, replyId } = draft;
+    const rawAnchor = adding ? draft.anchor?.['x-anchor'] : null;
+    const cachedCrop = rawAnchor?.anchorId && !rawAnchor.cropRef ? companionStreamStore.getAnchorCrop(rawAnchor.anchorId) : null;
+    const enrichedDraftAnchor = adding && cachedCrop
+      ? { ...draft.anchor, 'x-anchor': { ...rawAnchor, cropRef: cachedCrop } }
+      : draft.anchor;
     const body = adding ? {
       op: 'add',
       item: {
         id,
-        ...draft.anchor,
+        ...enrichedDraftAnchor,
         text,
         author: identity,
         'x-author-avatar': serializeAvatarExtension(authorProfile?.avatar),
@@ -644,6 +657,7 @@ export function CanvasAnnotations({
   area,
   visible,
   overlays = true,
+  hidePassivePins = false,
   suppressedBoardIds = null,
   mode = 'preview',
   hasWakeableAgent = true,
@@ -716,7 +730,7 @@ export function CanvasAnnotations({
       onResolve={review.resolveComment}
       onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       onMarkHandled={onMarkHandled}
-      showPassivePins={overlays}
+      showPassivePins={overlays && !hidePassivePins}
       suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}

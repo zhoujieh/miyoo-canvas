@@ -6,6 +6,15 @@ import { safeRandomUUID } from '@miyoo/schema/uuid';
 
 export { readJsonResponse };
 
+function normalizeElementPoint(rect, device) {
+  if (!rect || !device || !(device.w > 0) || !(device.h > 0)) return null;
+  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
+  return {
+    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / device.w)),
+    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / device.h)),
+  };
+}
+
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
   const beforeChanges = Array.isArray(beforeDraft?.changes) ? beforeDraft.changes : [];
@@ -259,6 +268,9 @@ export function useChangeSheet({
     if (!page?.sceneId || !element?.selector) return null;
     const changes = buildStyleDiffChanges(beforeDraft, afterDraft);
     if (!changes.length) return null;
+    const anchor = element.anchor ?? null;
+    const point = anchor?.element?.point ?? normalizeElementPoint(element.rect, page.device);
+    const anchorId = element.anchorId ?? anchor?.anchorId ?? null;
     return mutateDraftWithRetry(current => ({
       op: 'upsertStyle',
       sceneId: page.sceneId,
@@ -269,6 +281,9 @@ export function useChangeSheet({
       selector: element.selector,
       elementText: element.text ?? null,
       tag: element.tag ?? null,
+      ...(anchor ? { anchor } : {}),
+      ...(anchorId ? { anchorId } : {}),
+      ...(point ? { point } : {}),
       changes,
       ...(sharedMeta ? {
         scopeMode: sharedMeta.scopeMode,
@@ -356,6 +371,16 @@ export function useChangeSheet({
     }));
     if (!updated) return null;
     return updated?.data?.items?.find(entry => entry.id === promptId) ?? { id: promptId };
+  }, [mutateDraftWithRetry]);
+
+  const attachAnchorCrop = useCallback(async ({ anchorId, cropRef } = {}) => {
+    if (!anchorId || !cropRef?.id) return false;
+    try {
+      await mutateDraftWithRetry(() => ({ op: 'attachAnchorCrop', anchorId, cropRef }));
+      return true;
+    } catch {
+      return false;
+    }
   }, [mutateDraftWithRetry]);
 
   const clearPendingStyleDrafts = useCallback(async () => enqueue(async () => {
@@ -743,6 +768,7 @@ export function useChangeSheet({
     syncStyleChange,
     syncStyleNote,
     upsertPrompt,
+    attachAnchorCrop,
     clearPendingStyleDrafts,
     deleteStyleItem,
     selectItem,

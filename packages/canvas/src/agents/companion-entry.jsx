@@ -60,6 +60,7 @@ export function CompanionEntrySurface({
   changeItems = EMPTY,
   focusItems = EMPTY,
   voice = null,
+  promptVoiceResult = null,
   restoreNotice = null,
   viewportRect = null,
   inspectorRect = null,
@@ -93,7 +94,33 @@ export function CompanionEntrySurface({
     [askQueue],
   );
 
+  const isPromptVoice = voice?.state?.targetKind === 'prompt';
+  const promptVoicePhase = isPromptVoice ? (voice?.state?.phase ?? 'idle') : 'idle';
   const isVoiceRecording = Boolean(voice?.state?.phase === 'recording');
+  const lastVoiceNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (!promptVoiceResult || promptVoiceResult.target !== 'composer' || !promptVoiceResult.nonce) return;
+    if (promptVoiceResult.nonce === lastVoiceNonceRef.current) return;
+    lastVoiceNonceRef.current = promptVoiceResult.nonce;
+    const incoming = String(promptVoiceResult.text ?? '').trim();
+    if (!incoming) return;
+    setText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
+  }, [promptVoiceResult]);
+
+  const handleTogglePromptVoice = useCallback(target => {
+    if (!voice) return;
+    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
+      void voice.stopAndSummarize?.();
+      return;
+    }
+    void voice.startCaptureSession?.({
+      id: `companion:${target}:${Date.now()}`,
+      targetKind: 'prompt',
+      sceneTabId: sceneId,
+      draftText: target === 'composer' ? text : '',
+    });
+  }, [voice, sceneId, text]);
 
   useEffect(() => {
     dispatch({
@@ -310,13 +337,10 @@ export function CompanionEntrySurface({
                   storage={storage}
                   canCollaborateAgent={canCollaborateAgent}
                   voiceVisible={Boolean(voice?.availability?.visible)}
-                  onStartVoice={voice?.startCaptureSession ? () => {
-                    void voice.startCaptureSession({
-                      id: `companion-${Date.now()}`,
-                      targetKind: 'prompt',
-                      sceneTabId: sceneId,
-                    });
-                  } : null}
+                  voicePhase={promptVoicePhase}
+                  voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
+                  promptVoiceResult={promptVoiceResult}
+                  onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null}
                   onSelectSession={onSelectSession}
                   onCreateSession={onConfirmLaunch}
                   onSendFollowUp={onSendFollowUp}
@@ -332,6 +356,16 @@ export function CompanionEntrySurface({
                 />
               ) : (
                 <div className="companion-composer" data-testid="companion-entry-composer">
+                  {(promptVoicePhase === 'recording' || promptVoicePhase === 'summarizing') && (
+                    <div className="companion-voice-status" data-testid="companion-voice-status" data-voice-phase={promptVoicePhase} role="status">
+                      <span className="companion-voice-dot" aria-hidden="true" />
+                      <span>
+                        {promptVoicePhase === 'recording'
+                          ? `正在录音 ${Math.max(1, Math.round((voice?.state?.elapsedMs ?? 0) / 1000))}s，再次点击麦克风结束`
+                          : '正在转写语音…'}
+                      </span>
+                    </div>
+                  )}
                   <div className="companion-composer-input-row">
                     <textarea
                       className="companion-composer-textarea"
@@ -364,18 +398,13 @@ export function CompanionEntrySurface({
                     {voice?.availability?.visible && (
                       <IconButton
                         size="sm"
-                        variant={isVoiceRecording ? 'secondary' : 'ghost'}
-                        label="语音输入指令"
-                        tooltip="中文语音输入"
+                        variant={promptVoicePhase === 'recording' ? 'secondary' : 'ghost'}
+                        label={promptVoicePhase === 'recording' ? '停止语音输入' : '语音输入指令'}
+                        tooltip={promptVoicePhase === 'recording' ? '停止录音并填入文本' : '中文语音输入'}
                         data-testid="companion-voice-trigger"
-                        icon={<Glyph name="Mic" size={14} />}
-                        onClick={() => {
-                          void voice.startCaptureSession?.({
-                            id: `companion-${Date.now()}`,
-                            targetKind: 'prompt',
-                            sceneTabId: sceneId,
-                          });
-                        }}
+                        aria-pressed={promptVoicePhase === 'recording'}
+                        icon={<Glyph name={promptVoicePhase === 'recording' ? 'Square' : 'Mic'} size={14} />}
+                        onClick={() => handleTogglePromptVoice('composer')}
                       />
                     )}
                     <IconButton
