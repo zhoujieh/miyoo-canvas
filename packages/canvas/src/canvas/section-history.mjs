@@ -88,21 +88,25 @@ function toNodePatch(target, previous) {
   return target;
 }
 
-function layoutPatchForDirection(layoutDiff, redo) {
+function layoutPatchForDirection(layoutDiff, redo, frozenLayoutIds = null) {
   if (!layoutDiff) return null;
+  const frozenSet = frozenLayoutIds?.length ? new Set(frozenLayoutIds) : null;
   const target = redo ? layoutDiff.after : layoutDiff.before;
   const previous = redo ? layoutDiff.before : layoutDiff.after;
   const patch = {};
   for (const [id, value] of Object.entries(target ?? {})) {
+    if (!redo && frozenSet?.has(id) && value === null) continue;
     patch[id] = toNodePatch(value, previous?.[id] ?? null);
   }
   return Object.keys(patch).length ? patch : null;
 }
 
-function checkLayoutBaseline(layoutDiff, nodes, redo) {
+function checkLayoutBaseline(layoutDiff, nodes, redo, frozenLayoutIds = null) {
   if (!layoutDiff) return true;
+  const frozenSet = frozenLayoutIds?.length ? new Set(frozenLayoutIds) : null;
   const expected = redo ? layoutDiff.before : layoutDiff.after;
   for (const [id, expectedRect] of Object.entries(expected ?? {})) {
+    if (frozenSet?.has(id)) continue;
     if (!same(nodeRectOf(nodes?.[id]), expectedRect)) return false;
   }
   return true;
@@ -171,7 +175,7 @@ export async function executeAddGroup({
   }
 
   // 写前按需固化：父场景自身 + 同容器（及来源容器）未固化兄弟
-  freezeUnplacedScopeNodes({
+  const frozenLayoutIds = freezeUnplacedScopeNodes({
     model,
     canvas: beforeCanvas,
     existingNodes,
@@ -180,6 +184,22 @@ export async function executeAddGroup({
     beforeNodes,
     afterNodes,
   });
+
+  // 同容器兄弟已被被动固化（撤销时不回删为 null），若被成组画板原本未落盘，
+  // 撤销时应回写其成组前的精确局部坐标而非 null，避免被自动布局推到已固化兄弟之后。
+  if (frozenLayoutIds.length > 0) {
+    for (const { id, parent: prevParent } of beforeSceneParents) {
+      if (beforeNodes[id] !== null) continue;
+      const board = model.boards.get(id);
+      if (!board) continue;
+      const prevContainer = prevParent
+        ? (model.sections?.get(prevParent) ?? model.groups?.get(prevParent) ?? model.pages?.get(prevParent))
+        : null;
+      const ox = prevContainer?.x ?? 0;
+      const oy = prevContainer?.y ?? 0;
+      beforeNodes[id] = withPreservedSize(existingNodes[id], board.x - ox, board.y - oy);
+    }
+  }
 
   const serializedOriginParents = serializeOriginParents(originParentMap);
   const persistedGroup = serializedOriginParents
@@ -250,6 +270,7 @@ export async function executeAddGroup({
         sceneIds: uniqueSceneIds,
         beforeSceneParents,
         layout: layoutOutcome.layoutDiff,
+        ...(frozenLayoutIds.length ? { frozenLayoutIds } : {}),
         order,
       },
     };
@@ -342,7 +363,7 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
   }
 
   // 写前按需固化：父场景自身 + 同容器（及目标恢复页面）未固化兄弟，防止解散后兄弟重排错乱（R5）
-  freezeUnplacedScopeNodes({
+  const frozenLayoutIds = freezeUnplacedScopeNodes({
     model: beforeModel,
     canvas: beforeCanvas,
     existingNodes,
@@ -400,6 +421,7 @@ export async function executeDissolveGroup({ data, patchDocument, id, getLayoutE
         pageIds,
         ...(restoreSceneParents.length ? { afterSceneParents: restoreSceneParents } : {}),
         layout: layoutOutcome.layoutDiff,
+        ...(frozenLayoutIds.length ? { frozenLayoutIds } : {}),
         order,
       },
     };
@@ -502,7 +524,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
   }
 
   // 写前按需固化：来源与目标容器（及所属父场景）中尚未落盘的节点
-  freezeUnplacedScopeNodes({
+  const frozenLayoutIds = freezeUnplacedScopeNodes({
     model: beforeModel,
     canvas: beforeCanvas,
     existingNodes,
@@ -572,6 +594,7 @@ export async function executeReparentScenes({ data, patchDocument, moves, getLay
         afterItems,
         ...(originGroupUpdates.length ? { originGroupUpdates } : {}),
         layout: layoutOutcome.layoutDiff,
+        ...(frozenLayoutIds.length ? { frozenLayoutIds } : {}),
         order,
       },
     };
@@ -585,8 +608,8 @@ export function planSectionRestore(entry, data, redo = false) {
   const groups = data.canvas?.groups ?? [];
   const groupIds = new Set(groups.map(item => item?.id).filter(Boolean));
   const nodes = data.layout?.nodes ?? {};
-  if (!checkLayoutBaseline(entry.layout, nodes, redo)) return { ok: false, reason: 'stale' };
-  const layoutNodes = layoutPatchForDirection(entry.layout, redo);
+  if (!checkLayoutBaseline(entry.layout, nodes, redo, entry.frozenLayoutIds)) return { ok: false, reason: 'stale' };
+  const layoutNodes = layoutPatchForDirection(entry.layout, redo, entry.frozenLayoutIds);
 
   if (entry.kind === 'addGroup') {
     const id = entry.group?.id;

@@ -3,18 +3,23 @@ import { AlignmentLayer } from '../ui/icons';
 import { MotionList } from '../ui/motion';
 import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
+import { createGuideCommand } from '../history/guide-commands.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import { getSafeStorage } from './shared-utils.mjs';
 
 const getStorage = () => getSafeStorage('local');
 
-export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment, spacing }) {
+export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment, spacing, historyEngine = null }) {
   const [state, setState] = useState(() => readGuides(getStorage(), scope, scene));
   const [selected, setSelected] = useState(null);
   const layer = useRef(null);
   const drag = useRef(null);
   const latest = useRef(state); latest.current = state;
   const loadedKeyRef = useRef(`${scope ?? ''}\0${scene ?? ''}`);
+  const scopeSceneRef = useRef({ scope, scene });
+  scopeSceneRef.current = { scope, scene };
+  const historyRef = useRef(historyEngine);
+  historyRef.current = historyEngine;
   useEffect(() => {
     const key = `${scope ?? ''}\0${scene ?? ''}`;
     if (loadedKeyRef.current === key) return;
@@ -25,11 +30,35 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
     latest.current = next;
     setState(next);
   }, [scope, scene]);
-  const update = fn => {
+  const syncSceneGuides = (targetScope, targetScene, next) => {
+    if (scopeSceneRef.current.scope === targetScope && scopeSceneRef.current.scene === targetScene) {
+      latest.current = next;
+      setState(next);
+      setSelected(null);
+    }
+  };
+  const pushGuideHistory = (label, beforeLines, afterLines, visibleAfter) => {
+    const engine = historyRef.current;
+    if (!engine) return;
+    const cmd = createGuideCommand({
+      scope: scopeSceneRef.current.scope,
+      sceneScopeId: scopeSceneRef.current.scene,
+      label,
+      beforeLines,
+      afterLines,
+      visibleAfter,
+      storage: getStorage(),
+      onSyncSceneGuides: syncSceneGuides,
+    });
+    if (cmd) engine.push(cmd);
+  };
+  const update = (fn, historyLabel = null) => {
+    const beforeLines = latest.current.lines;
     const next = fn(latest.current);
     latest.current = next;
     setState(next);
     writeGuides(getStorage(), scope, scene, next);
+    if (historyLabel) pushGuideHistory(historyLabel, beforeLines, next.lines, next.visible);
   };
   const paint = () => {
     const ratio = window.devicePixelRatio || 1;
@@ -116,20 +145,20 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
       if (event.key === 'Escape') { setSelected(null); return; }
       if (!selected || !['Delete', 'Backspace'].includes(event.key) || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       if (editingEvent(event)) return;
-      event.preventDefault(); update(old => ({ ...old, lines: old.lines.filter(line => line.id !== selected) })); setSelected(null);
+      event.preventDefault(); update(old => ({ ...old, lines: old.lines.filter(line => line.id !== selected) }), '删除辅助线'); setSelected(null);
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [selected]);
   const add = (axis, clientX, clientY) => {
     const rect = area.current.getBoundingClientRect();
     const value = guideWorldPosition(axis, clientX - rect.left, clientY - rect.top, camera.current, 0);
-    update(old => ({ lines: [...old.lines, { id: safeRandomUUID(), axis, value }], visible: true }));
+    update(old => ({ lines: [...old.lines, { id: safeRandomUUID(), axis, value }], visible: true }), '添加辅助线');
   };
-  const remove = id => { update(old => ({ ...old, lines: old.lines.filter(line => line.id !== id) })); setSelected(null); };
+  const remove = id => { update(old => ({ ...old, lines: old.lines.filter(line => line.id !== id) }), '删除辅助线'); setSelected(null); };
   const start = (event, line) => {
     if (event.button !== 0 || !event.isPrimary || area.current.hasAttribute('data-space-pan')) return;
     event.preventDefault(); event.stopPropagation(); area.current.focus({ preventScroll: true }); setSelected(line.id);
-    drag.current = { id: event.pointerId, line, x: event.clientX, y: event.clientY, moved: false };
+    drag.current = { id: event.pointerId, line, x: event.clientX, y: event.clientY, moved: false, beforeLines: structuredClone(latest.current.lines) };
     area.current.setPointerCapture(event.pointerId);
     area.current.setAttribute('data-guide-drag', '');
   };
@@ -145,8 +174,11 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
     setState(next);
   };
   const end = event => {
-    if (drag.current?.id !== event.pointerId) return;
-    drag.current = null; area.current.removeAttribute('data-guide-drag'); writeGuides(getStorage(), scope, scene, latest.current);
+    const d = drag.current;
+    if (d?.id !== event.pointerId) return;
+    drag.current = null; area.current.removeAttribute('data-guide-drag');
+    writeGuides(getStorage(), scope, scene, latest.current);
+    if (d.moved) pushGuideHistory('移动辅助线', d.beforeLines, latest.current.lines);
   };
   const guideLayer = <section ref={layer} className="canvas-guides" aria-label="画布辅助线">{overlaysVisible && state.visible && state.lines.map(line =>
     <div key={line.id} data-guide-id={line.id} data-guide-axis={line.axis} data-selected={selected === line.id} className="canvas-guide"
@@ -167,6 +199,6 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
       </g>
     ))}
   </AlignmentLayer></section>;
-  return { state, selected, setSelected, add, remove, clear: () => { update(old => ({ ...old, lines: [] })); setSelected(null); },
+  return { state, selected, setSelected, add, remove, clear: () => { update(old => ({ ...old, lines: [] }), '清空辅助线'); setSelected(null); },
     toggle: () => update(old => ({ ...old, visible: !old.visible })), paint, move, end, guideLayer };
 }

@@ -302,3 +302,53 @@ export function pruneDeliveredDrafts(drafts, sceneId, unsentDrafts = []) {
   else next.delete(sceneId);
   return { drafts: next, retained, dropped, kept };
 }
+
+export function collectDraftSnapshots(drafts) {
+  const snapshots = [];
+  for (const pageMap of drafts?.values?.() ?? []) {
+    for (const page of pageMap.values()) {
+      for (const el of page.elements ?? []) {
+        if (el.changes?.length) {
+          snapshots.push({ page: structuredClone(page), target: structuredClone(el), draft: structuredClone(el) });
+        }
+      }
+    }
+  }
+  return snapshots;
+}
+
+export function clearDeletedStylePreview({ bridges, boards, item }) {
+  if (!item?.sceneId || !item.selector || !item.prop) return;
+  const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
+    && Boolean(item.ruleSelector || item.fallbackSignature);
+  const sharedPayload = isShared ? {
+    ...(item.ruleSelector ? { ruleSelector: item.ruleSelector } : {}),
+    ...(item.fallbackSignature ? { fallbackSignature: item.fallbackSignature } : {}),
+  } : {};
+  const targetRoute = item.route || '/';
+  for (const targetFrame of mountedFrames(bridges, item.sceneId)) {
+    if ((targetFrame.state?.route || '/') !== targetRoute) continue;
+    targetFrame.request?.(BRIDGE_COMMANDS.APPLY_STYLES, {
+      selector: item.selector,
+      route: targetFrame.state?.route ?? item.route,
+      patch: { [item.prop]: null },
+      ...sharedPayload,
+    }).catch(() => {});
+  }
+  if (isShared) {
+    const originBoard = lookupBoard(boards, item.sceneId);
+    const serviceId = item.serviceId ?? originBoard?.source?.service ?? null;
+    for (const [bId, bFrame] of bridges.entries()) {
+      if (bId === item.sceneId || !bFrame?.ready) continue;
+      const bBoard = lookupBoard(boards, bId);
+      if ((bBoard?.source?.service ?? null) !== serviceId) continue;
+      bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
+        selector: item.selector,
+        route: bFrame.state.route,
+        patch: { [item.prop]: null },
+        ...sharedPayload,
+        highlightShared: false,
+      }).catch(() => {});
+    }
+  }
+}

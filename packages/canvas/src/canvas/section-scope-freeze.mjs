@@ -141,17 +141,18 @@ function worldOriginOfContainer(model, parentId) {
   };
 }
 
-function recordFreezeNode(id, localPos, existingNodes, excludeIds, beforeNodes, afterNodes) {
+function recordFreezeNode(id, localPos, existingNodes, excludeIds, beforeNodes, afterNodes, frozenIds) {
   if (!id || excludeIds.has(id)) return;
   if (Object.hasOwn(afterNodes, id) || nodeRectOf(existingNodes[id])) return;
   beforeNodes[id] = null;
   afterNodes[id] = { x: Math.round(localPos.x), y: Math.round(localPos.y) };
+  frozenIds?.push(id);
 }
 
 /**
  * 写前按需固化（Freeze-on-Write）：
  * 在分组写盘前，将受影响作用域（父场景自身 + 同容器未固化兄弟；顶层为顶层未固化场景与未分组画板）
- * 的当前渲染局部坐标一并写入 afterNodes（beforeNodes 记为 null），确保无位移且可单步无损撤销。
+ * 的当前渲染局部坐标一并写入 afterNodes（beforeNodes 记为 null），并返回被动固化节点 ID 列表（frozenLayoutIds）。
  */
 export function freezeUnplacedScopeNodes({
   model,
@@ -162,6 +163,7 @@ export function freezeUnplacedScopeNodes({
   beforeNodes,
   afterNodes,
 }) {
+  const frozenIds = [];
   const groupsById = new Map((canvas?.groups ?? []).map(item => [item?.id, item]));
   const pagesById = new Map((canvas?.pages ?? []).map(item => [item?.id, item]));
 
@@ -171,19 +173,19 @@ export function freezeUnplacedScopeNodes({
       if (!group?.id || group.parent || group.kind === 'section') continue;
       const rendered = model.groups?.get(group.id);
       if (!rendered) continue;
-      recordFreezeNode(group.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+      recordFreezeNode(group.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes, frozenIds);
     }
     for (const page of canvas?.pages ?? []) {
       if (!page?.id || page.parent) continue;
       const rendered = model.pages?.get(page.id);
       if (!rendered) continue;
-      recordFreezeNode(page.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+      recordFreezeNode(page.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes, frozenIds);
     }
     for (const scene of canvas?.scenes ?? []) {
       if (!scene?.id || scene.parent) continue;
       const rendered = model.boards?.get(scene.id);
       if (!rendered) continue;
-      recordFreezeNode(scene.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes);
+      recordFreezeNode(scene.id, { x: rendered.x, y: rendered.y }, existingNodes, excludeIds, beforeNodes, afterNodes, frozenIds);
     }
   };
 
@@ -205,6 +207,7 @@ export function freezeUnplacedScopeNodes({
               excludeIds,
               beforeNodes,
               afterNodes,
+              frozenIds,
             );
           }
         }
@@ -224,6 +227,7 @@ export function freezeUnplacedScopeNodes({
             excludeIds,
             beforeNodes,
             afterNodes,
+            frozenIds,
           );
         }
         curId = page.parent ?? null;
@@ -253,6 +257,7 @@ export function freezeUnplacedScopeNodes({
         excludeIds,
         beforeNodes,
         afterNodes,
+        frozenIds,
       );
     }
     for (const scene of canvas?.scenes ?? []) {
@@ -266,6 +271,7 @@ export function freezeUnplacedScopeNodes({
         excludeIds,
         beforeNodes,
         afterNodes,
+        frozenIds,
       );
     }
   }
@@ -273,4 +279,5 @@ export function freezeUnplacedScopeNodes({
   if (touchesRoot) {
     freezeRootScope();
   }
+  return frozenIds;
 }

@@ -27,6 +27,7 @@ export function useCanvasViewportInput({
   area,
   bridges,
   canMoveBoards,
+  canUndoRedo = canMoveBoards,
   gesture,
   lastPointer,
   sectionsRef,
@@ -84,7 +85,7 @@ export function useCanvasViewportInput({
       })) return;
       if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
         // 编辑元素时由原有快捷键分发处理，局部控件先接收按键。
-        if (canMoveBoards && (boardDragRef.current?.gestureRef.current?.dragging || (viewport.dataset.mode !== 'edit' &&
+        if (canUndoRedo && (boardDragRef.current?.gestureRef.current?.dragging || (viewport.dataset.mode !== 'edit' &&
             !document.querySelector(':popover-open :is([role="menu"],[role="dialog"],[role="listbox"]), :popover-open:is([role="menu"],[role="dialog"],[role="listbox"])') &&
             restore.current(event.shiftKey)))) event.preventDefault();
         return;
