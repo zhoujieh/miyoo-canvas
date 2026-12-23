@@ -6,7 +6,8 @@ import {
   createPropertyHistoryCommand,
   planArrangedNodesWithSectionExpand,
 } from '../../src/history/canvas-commands.mjs';
-import { executePropertyCommit, planPropertyRestore, executeUpdateElement } from '../../src/canvas/property-history.mjs';
+import { executeAddElement, executePropertyCommit, planPropertyRestore, executeUpdateElement } from '../../src/canvas/property-history.mjs';
+import { executeAddGroup } from '../../src/canvas/section-history.mjs';
 import { createSceneModel } from '@miyoo/schema/layout';
 
 test('[撤销] canvas-commands：updateElement 补齐尺寸基线校验 → 外部改高度后判 stale', async () => {
@@ -180,4 +181,92 @@ test('[撤销] canvas-commands：连续 runAndPush 读取最新 liveData 与 eta
   assert.equal(u2.ok, true);
   assert.deepEqual(usedCanvasEtags, ['c1', 'c2', 'c3', 'c4'], '每步必须严格使用最新 etag');
   assert.equal(state.data.canvas.scenes[0].title, '初始');
+});
+
+test('[撤销] element-history：addElement 自动宽度文本（含 undefined 宽高键）撤销重做不误判 stale', async () => {
+  const data = {
+    canvas: { elements: [] },
+    layout: { nodes: {} },
+    etags: { canvas: 'c1', layout: 'l1' },
+  };
+  const patchDocument = async (name, body) => {
+    if (name === 'canvas') {
+      if (body.op === 'addElement') data.canvas.elements.push(structuredClone(body.element));
+      else if (body.op === 'deleteElements') data.canvas.elements = data.canvas.elements.filter(e => !body.ids.includes(e.id));
+      else if (body.op === 'restoreElements') for (const s of body.elements) data.canvas.elements.splice(s.index, 0, structuredClone(s.item));
+      return { ok: true, etag: 'c2', data: structuredClone(data.canvas) };
+    }
+    if (name === 'layout') {
+      for (const [id, val] of Object.entries(body.nodes)) {
+        if (val === null) delete data.layout.nodes[id];
+        else data.layout.nodes[id] = Object.fromEntries(Object.entries(val).filter(([, v]) => Number.isFinite(v)));
+      }
+      return { ok: true, etag: 'l2', data: structuredClone(data.layout) };
+    }
+    return { ok: false };
+  };
+  const res = await executeAddElement({
+    data,
+    patchDocument,
+    element: { id: 'txt-auto', kind: 'text', text: '自动宽文本' },
+    rect: { x: 100, y: 120, w: undefined, h: 32 },
+    order: 1,
+  });
+  assert.equal(res.ok, true);
+  // 服务端落盘后 nodes['txt-auto'] 不含 w: undefined，planPropertyRestore 经 rectOf 归一化后必须通过
+  assert.equal(planPropertyRestore(res.entry, data, false).ok, true);
+});
+
+test('[撤销] history-engine：getState 引用稳定且 addElement（文本/图片）与 addGroup（Section）入栈后 canUndo/canRedo 即时切换', async () => {
+  const data = {
+    canvas: { groups: [], scenes: [], elements: [] },
+    layout: { nodes: {} },
+    etags: { canvas: 'c1', layout: 'l1' },
+  };
+  const patchDocument = async (name, body) => {
+    if (name === 'canvas') {
+      if (body.op === 'addElement') data.canvas.elements.push(structuredClone(body.element));
+      else if (body.op === 'deleteElements') data.canvas.elements = data.canvas.elements.filter(e => !body.ids.includes(e.id));
+      else if (body.op === 'restoreElements') for (const s of body.elements) data.canvas.elements.splice(s.index, 0, structuredClone(s.item));
+      else if (body.op === 'addGroup') data.canvas.groups.push(structuredClone(body.group));
+      else if (body.op === 'dissolveGroup') data.canvas.groups = data.canvas.groups.filter(g => g.id !== body.id);
+      return { ok: true, etag: 'c2', data: structuredClone(data.canvas) };
+    }
+    if (name === 'layout') {
+      for (const [id, val] of Object.entries(body.nodes)) {
+        if (val === null) delete data.layout.nodes[id];
+        else data.layout.nodes[id] = structuredClone(val);
+      }
+      return { ok: true, etag: 'l2', data: structuredClone(data.layout) };
+    }
+    return { ok: false };
+  };
+  const engine = createHistoryEngine({ getSnapshot: () => ({ data: structuredClone(data), etags: { ...data.etags } }) });
+  const initialState = engine.getState();
+  assert.equal(engine.getState(), initialState, '无变化时 getState 必须返回稳定引用');
+  assert.equal(initialState.canUndo, false);
+  assert.equal(initialState.canRedo, false);
+
+  await engine.runAndPush(async snap => {
+    const res = await executeAddElement({ data: snap.data, patchDocument, element: { id: 'el-img', kind: 'image', src: '/a.png' }, rect: { x: 10, y: 20, w: 200, h: 120 }, order: 1 });
+    return { ok: res.ok, command: createPropertyHistoryCommand({ entry: res.entry, patchDocument }) };
+  });
+  assert.equal(engine.getState().canUndo, true);
+  assert.equal(engine.getState().canRedo, false);
+
+  await engine.runAndPush(async snap => {
+    const res = await executeAddGroup({ data: snap.data, patchDocument, group: { id: 'sec-1', title: '分组1', kind: 'section', nav: false }, frame: { x: 0, y: 0, w: 400, h: 300 }, sceneIds: [], order: 2 });
+    return { ok: res.ok, command: createPropertyHistoryCommand({ entry: res.entry, patchDocument }) };
+  });
+  assert.equal(data.canvas.groups.length, 1);
+  assert.equal(engine.getState().size, 2);
+
+  assert.equal((await engine.undo()).ok, true);
+  assert.equal(data.canvas.groups.length, 0);
+  assert.equal(engine.getState().canUndo, true);
+  assert.equal(engine.getState().canRedo, true);
+
+  assert.equal((await engine.redo()).ok, true);
+  assert.equal(data.canvas.groups.length, 1);
+  assert.equal(engine.getState().canRedo, false);
 });

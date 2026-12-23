@@ -25,10 +25,21 @@ export function createHistoryEngine({
   let queue = Promise.resolve();
   const listeners = new Set();
 
+  const buildState = () => ({
+    past,
+    future,
+    canUndo: past.length > 0,
+    canRedo: future.length > 0,
+    pending: pendingCount > 0,
+    size: past.length,
+    redoSize: future.length,
+  });
+  let cachedState = buildState();
+
   const emit = () => {
-    const snapshot = getState();
+    cachedState = buildState();
     for (const listener of listeners) {
-      try { listener(snapshot); } catch { /* 订阅方异常不影响引擎状态 */ }
+      try { listener(cachedState); } catch { /* 订阅方异常不影响引擎状态 */ }
     }
   };
 
@@ -40,15 +51,7 @@ export function createHistoryEngine({
   };
 
   function getState() {
-    return {
-      past,
-      future,
-      canUndo: past.length > 0,
-      canRedo: future.length > 0,
-      pending: pendingCount > 0,
-      size: past.length,
-      redoSize: future.length,
-    };
+    return cachedState;
   }
 
   function enqueue(task) {

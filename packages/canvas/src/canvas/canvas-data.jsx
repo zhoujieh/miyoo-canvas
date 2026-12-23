@@ -239,6 +239,14 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
 
 const documents = ['canvas', 'layout', 'annotations', 'profile', 'mocks'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
+export function shouldAcceptCanvasRefresh(currentData, incomingData, { staleView = false } = {}) {
+  return Boolean(
+    staleView ||
+    !sameEtags(currentData?.etags, incomingData?.etags) ||
+    currentData?.scope !== incomingData?.scope ||
+    currentData?.runtime?.viewerScope !== incomingData?.runtime?.viewerScope,
+  );
+}
 const noPreviews = [];
 const noOversized = [];
 const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
@@ -259,6 +267,7 @@ export function useCanvasData() {
   const [authError, setAuthError] = useState('');
   const [authPending, setAuthPending] = useState(false);
   const current = useRef(null);
+  const staleViewRef = useRef(false);
   const latestEtags = useRef({ canvas: null, layout: null, annotations: null });
   const failed = useRef(false);
   const sequence = useRef(0);
@@ -312,12 +321,9 @@ export function useCanvasData() {
           deferredRefresh.current.markDirty();
           return;
         }
-        if (
-          !sameEtags(current.current?.etags, data.etags) ||
-          current.current?.scope !== data.scope ||
-          current.current?.runtime?.viewerScope !== data.runtime?.viewerScope
-        ) {
+        if (shouldAcceptCanvasRefresh(current.current, data, { staleView: staleViewRef.current })) {
           current.current = data;
+          staleViewRef.current = false;
         }
         if (Array.isArray(data.runtime?.previews)) {
           const next = data.runtime.previews;
@@ -363,7 +369,7 @@ export function useCanvasData() {
       resetPresence();
     };
     events.onmessage = event => {
-      if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) {
+      if (failed.current || staleViewRef.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) {
         if (deferredRefresh.current?.isDeferred()) {
           deferredRefresh.current.markDirty();
           return;
@@ -413,6 +419,8 @@ export function useCanvasData() {
           ...(typeof result.etag === 'string' && result.etag ? { [name]: result.etag } : {}),
         },
       };
+      // PATCH 响应不含服务端重新投影的 view，标记为待完整刷新，避免紧接的 flushRefresh/SSE 因 etag 一致误跳过。
+      staleViewRef.current = true;
     }
     if (response.ok || response.status === 409) {
       if (options?.deferRefresh || deferredRefresh.current?.isDeferred()) {
