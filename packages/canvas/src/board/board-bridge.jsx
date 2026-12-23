@@ -5,6 +5,7 @@ import { createBoardSnapshotController } from './snapshot-store.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_HOST_TYPES, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { resolveContainerClientType } from '@miyoo/schema/container';
 import { isSnapshotDirtyReason } from '@miyoo/schema/snapshot-css';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 import {
@@ -721,15 +722,16 @@ export function LiveFrame({
   }, [key, activeInteractive, mode]);
 
   const { top, right, bottom, left, isPc } = board.device;
+  const resolvedClientType = resolveContainerClientType(source.container, board.context, board.device);
   useLayoutEffect(() => {
     controller.current?.applySafeArea({
       top, right, bottom, left, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
-      clientType: board.context?.clientType, version: board.context?.version,
+      clientType: resolvedClientType, version: board.context?.version,
       deviceSafeArea,
     });
   }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
-    board.context?.clientType, board.context?.version]);
+    resolvedClientType, board.context?.version]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

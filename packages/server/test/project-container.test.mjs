@@ -58,3 +58,47 @@ test('[业务] loadProject：合并项目级 container 且本机 profile.json �
   assert.match(missingWarnings[0].message, /missing-page/);
   assert.match(missingWarnings[0].message, /plain-web/);
 });
+
+test('[业务] loadProject：App 容器模板引用缺省变量时在 diagnostics 输出 warning 提示（#227）', async t => {
+  const base = await mkdtemp(path.join(tmpdir(), 'miyoo-project-container-vars-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+
+  const projectDir = path.join(base, 'demo-proj');
+  const descDir = path.join(projectDir, 'canvas');
+  const profileDir = path.join(base, 'profile');
+  await Promise.all([mkdir(descDir, { recursive: true }), mkdir(profileDir, { recursive: true })]);
+
+  const canvas = {
+    schema: SCHEMA_VERSION,
+    scenes: [
+      { id: 'home', device: 'iphone-14', source: { kind: 'url', service: 'app-web', path: '/home' } },
+    ],
+  };
+  const profile = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-proj',
+    services: [
+      {
+        id: 'app-web',
+        origin: 'http://127.0.0.1:4101',
+        container: {
+          kind: 'app',
+          query: { client_type: '${clientType}', version: '${version}' },
+        },
+      },
+    ],
+  };
+
+  await writeFile(path.join(descDir, 'canvas.json'), JSON.stringify(canvas));
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify(profile));
+
+  const loaded = await loadProject(projectDir, profileDir, null, '127.0.0.1:47631', [], 'demo');
+  assert.equal(loaded.diagnostics.filter(item => item.level === 'error').length, 0);
+
+  const varWarnings = loaded.diagnostics.filter(item => item.code === 'CONTAINER_TEMPLATE_VAR_MISSING');
+  assert.equal(varWarnings.length, 1);
+  assert.equal(varWarnings[0].level, 'warning');
+  assert.equal(varWarnings[0].path, '/profile.json/services/0/container/defaults');
+  assert.match(varWarnings[0].message, /\$\{version\}/);
+  assert.match(varWarnings[0].message, /app-web/);
+});

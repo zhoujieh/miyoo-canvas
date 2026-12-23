@@ -140,3 +140,24 @@ test('[代理] proxy-board-context：跨域 Referer 不误命中桌面板，多�
   assert.equal(res.ambiguous, true);
   assert.ok(elapsedMs < 1000, `长斜杠路径耗时异常：${elapsedMs.toFixed(1)}ms`);
 });
+
+test('[代理] proxy-board-context：首帧返回设备预设与类型元信息供 App 容器自动推断 clientType（#227）', () => {
+  const data = {
+    canvas: {
+      groups: [{ id: 'android-flow', defaults: { device: 'pixel-8' } }],
+      scenes: [
+        { id: 'ios-page', device: 'iphone-14', source: { kind: 'url', service: 'shop-web', path: '/ios' } },
+        { id: 'android-inherited', parent: 'android-flow', source: { kind: 'url', service: 'shop-web', path: '/android' } },
+        { id: 'pc-page', device: 'desktop', source: { kind: 'url', service: 'shop-web', path: '/pc' } },
+      ],
+    },
+  };
+  const ios = resolveProxyBoardContext(data, service, null, '/ios', null, 'ios-page');
+  assert.deepEqual(ios.device, { isPc: false, kind: 'phone', category: 'mobile', presetId: 'iphone-14' });
+
+  const android = resolveProxyBoardContext(data, service, null, '/android', null, 'android-inherited');
+  assert.deepEqual(android.device, { isPc: false, kind: 'phone', category: 'mobile', presetId: 'pixel-8' });
+
+  const pc = resolveProxyBoardContext(data, service, null, '/pc', null, 'pc-page');
+  assert.deepEqual(pc.device, { isPc: true, kind: 'pc', category: 'pc', presetId: 'desktop' });
+});

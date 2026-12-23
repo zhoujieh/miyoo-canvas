@@ -12,7 +12,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
-import { containerMatchesContext } from '@miyoo/schema/container';
+import { containerMatchesContext, resolveContainerClientType } from '@miyoo/schema/container';
 import { sendProxyFailure } from './proxy-error-page.mjs';
 import {
   applyIdentityToUpstreamHeaders,
@@ -35,7 +35,7 @@ import {
 } from './static-upstream.mjs';
 import { AUTH_STATE_PATH, buildServiceLoginSummary, handleAuthStateRequest, notifyProxyAuthChanged } from './proxy-auth-state.mjs';
 
-export { createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml };
+export { containerPayload, createSafeAreaCssCache, isHashedImmutableStaticPath, isStaticCacheablePath, mergeVaryHeader, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml };
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 
@@ -404,13 +404,15 @@ function viewportWithCover(html) {
 }
 
 // 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
-function containerPayload(service, context, isPc) {
+function containerPayload(service, context, isPc, device = null) {
   const config = service?.container;
   if (isPc || !containerMatchesContext(config, context)) return null;
   const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
   for (const key of ['clientType', 'version']) {
     if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];
   }
+  const resolvedClientType = resolveContainerClientType(config, context, device);
+  if (resolvedClientType) vars.clientType = resolvedClientType;
   return {
     kind: config.kind === 'app' ? 'app' : 'browser',
     ...(typeof config.userAgentAppend === 'string' && config.userAgentAppend && { userAgentAppend: config.userAgentAppend }),
@@ -552,7 +554,7 @@ function confirmedFrame(service, boardContext, id) {
   return id && frame?.boardId === id ? {
     ...frame,
     rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
-    container: containerPayload(service, frame.context, frame.isPc),
+    container: containerPayload(service, frame.context, frame.isPc, frame.device),
     stack: !frame.isPc && frame.stack === true,
   } : null;
 }
