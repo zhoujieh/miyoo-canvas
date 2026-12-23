@@ -253,6 +253,9 @@
 - `packages/canvas/src/agents/use-agent-launch.jsx`
 - `packages/canvas/src/agents/agent-palette.mjs`
 - `packages/canvas/src/agents/agent-target.mjs`
+- `packages/canvas/src/agents/agent-activity-selector.mjs`
+- `packages/canvas/src/agents/scene-working-ring.jsx`
+- `packages/canvas/src/agents/empty-scene-agent-banner.jsx`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
