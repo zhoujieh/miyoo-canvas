@@ -164,20 +164,26 @@ export function createPreferencesStore(browser) {
 
 export const preferencesStore = typeof window === 'undefined' ? null : createPreferencesStore(window);
 
+export function markPointerModality(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc?.documentElement?.dataset) return;
+  doc.documentElement.dataset.inputModality = 'pointer';
+}
+
 export function installInputModalityListeners(doc = typeof document !== 'undefined' ? document : null) {
   if (!doc) return;
   if (!doc.documentElement.dataset.inputModality) doc.documentElement.dataset.inputModality = 'pointer';
-  doc.addEventListener('pointerdown', () => { doc.documentElement.dataset.inputModality = 'pointer'; }, true);
+  doc.addEventListener('pointerdown', () => { markPointerModality(doc); }, true);
   doc.addEventListener('keydown', event => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
-    const isTextEntry = target instanceof HTMLElement && (
-      target.tagName === 'TEXTAREA'
-      || (target.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type))
-      || target.isContentEditable
+    const tag = target?.tagName;
+    const isTextEntry = Boolean(tag) && (
+      tag === 'TEXTAREA'
+      || (tag === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type))
+      || Boolean(target.isContentEditable)
     );
-    if (isTextEntry && event.key !== 'Tab' && event.key !== 'Escape') return;
-    if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) {
+    if (isTextEntry && event.key !== 'Tab') return;
+    if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       doc.documentElement.dataset.inputModality = 'keyboard';
     }
   }, true);

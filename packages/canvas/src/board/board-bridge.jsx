@@ -13,6 +13,7 @@ import {
 } from './app-stack.mjs';
 import { createContainerHandshakeGuard, createIframeReloader, shouldExpectAppContainer } from './container-handshake.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
+import { markPointerModality } from '../workspace/preferences.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -514,6 +515,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
         if (document.elementFromPoint(point.x, point.y) !== iframe) return;
       }
+      if (typeof document !== 'undefined') markPointerModality(document);
       const type = data.released === true ? BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
@@ -521,12 +523,14 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (!sanitized) return;
       for (const listener of inspectionListeners) listener(sanitized);
     } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK, BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER].includes(data.type)) {
+      if (data.type !== BRIDGE_PAGE_TYPES.SHORTCUT && typeof document !== 'undefined') markPointerModality(document);
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE && typeof data.active === 'boolean') {
       const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
       if (!keepSpace) setSpace(data.active);
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.CONTEXTMENU && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+      if (typeof document !== 'undefined') markPointerModality(document);
       const rect = iframe.getBoundingClientRect();
       const contextEvent = new MouseEvent('contextmenu', {
         bubbles: true, cancelable: true, button: 2,

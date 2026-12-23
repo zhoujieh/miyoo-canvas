@@ -118,7 +118,7 @@
   color: var(--bm-ink);
 }
 
-.bm-section-head:focus-visible {
+html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
   outline-offset: -1px;
 }
@@ -321,7 +321,7 @@
   cursor: pointer;
 }
 
-.bm-item:focus-visible {
+html[data-input-modality="keyboard"] .bm-item:focus-visible {
   outline: 1px solid color-mix(in srgb, var(--bm-ink) 40%, transparent);
   outline-offset: 1px;
 }

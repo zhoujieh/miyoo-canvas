@@ -756,6 +756,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible),
 :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible) {
   outline: none;
 }

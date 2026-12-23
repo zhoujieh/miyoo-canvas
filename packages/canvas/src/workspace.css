@@ -10,7 +10,7 @@ html[data-input-modality="keyboard"] :where(button, a, input, textarea, select, 
 }
 /* The Selector draws its own ring on the wrapper; keep only that ring. */
 .astryx-selector [role="combobox"]:focus-visible { outline: none !important; }
-html:not([data-input-modality="keyboard"]) :where(button, a, select, [tabindex], [role="button"], [role="tab"], [role="menuitem"], [role="option"]):is(:focus, :focus-visible) { outline: none !important; }
+html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, select, [tabindex], [role="button"], [role="tab"], [role="menuitem"], [role="option"]):is(:focus, :focus-visible) { outline: none !important; }
 :where(html, body, body *) { scrollbar-width: none !important; scrollbar-gutter: auto !important; }
 :where(html, body, body *)::-webkit-scrollbar { display: none !important; }
 html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outline: none !important; }
