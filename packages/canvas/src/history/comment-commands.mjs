@@ -291,10 +291,9 @@ export function pruneDeliveredSheetCommands(engine, items, changeItemsByAnnotati
 }
 
 /**
- * 将一次已落盘的标注 PATCH 结果按投递边界封装并推入统一撤销栈（已派发条目自动忽略）。
+ * 将一次已落盘的标注 PATCH 结果按投递边界封装为统一撤销命令（已派发条目返回 null）。
  */
-export function recordAnnotationHistory({
-  historyEngine,
+export function buildAnnotationHistoryCommand({
   body,
   result,
   beforeItems = [],
@@ -302,46 +301,58 @@ export function recordAnnotationHistory({
   patchDocument,
   getSheetItem,
 }) {
-  if (!historyEngine || !body || !result?.ok) return;
+  if (!body || !result?.ok) return null;
   const afterItems = result.data?.items ?? [];
   const targetId = body.op === 'add' ? body.item?.id : body.id;
-  if (!targetId || isCommentDelivered(getSheetItem?.(targetId))) return;
+  if (!targetId || isCommentDelivered(getSheetItem?.(targetId))) return null;
 
   if (body.op === 'add') {
     const idx = afterItems.findIndex(item => item?.id === targetId);
     const saved = idx >= 0 ? afterItems[idx] : body.item;
-    historyEngine.push(createCommentAddCommand({ item: saved, index: idx >= 0 ? idx : afterItems.length, sceneScopeId, patchDocument, getSheetItem }));
-  } else if (body.op === 'update' && body.changes) {
+    return createCommentAddCommand({ item: saved, index: idx >= 0 ? idx : afterItems.length, sceneScopeId, patchDocument, getSheetItem });
+  }
+  if (body.op === 'update' && body.changes) {
     const prev = beforeItems.find(item => item?.id === targetId);
-    if (!prev) return;
+    if (!prev) return null;
     if (Object.hasOwn(body.changes, 'text') && prev.text !== body.changes.text) {
-      historyEngine.push(createCommentUpdateTextCommand({ id: targetId, sceneId: prev.scene, beforeText: prev.text, afterText: body.changes.text, sceneScopeId, patchDocument, getSheetItem }));
-    } else if (Object.hasOwn(body.changes, 'status') && (prev.status ?? 'open') !== body.changes.status) {
-      historyEngine.push(createCommentStatusCommand({ id: targetId, sceneId: prev.scene, beforeStatus: prev.status ?? 'open', afterStatus: body.changes.status, sceneScopeId, patchDocument, getSheetItem }));
+      return createCommentUpdateTextCommand({ id: targetId, sceneId: prev.scene, beforeText: prev.text, afterText: body.changes.text, sceneScopeId, patchDocument, getSheetItem });
+    }
+    if (Object.hasOwn(body.changes, 'status') && (prev.status ?? 'open') !== body.changes.status) {
+      return createCommentStatusCommand({ id: targetId, sceneId: prev.scene, beforeStatus: prev.status ?? 'open', afterStatus: body.changes.status, sceneScopeId, patchDocument, getSheetItem });
     }
   } else if (body.op === 'delete') {
     const idx = beforeItems.findIndex(item => item?.id === targetId);
     if (idx >= 0) {
-      historyEngine.push(createCommentDeleteCommand({ item: beforeItems[idx], index: idx, sceneScopeId, patchDocument, getSheetItem }));
+      return createCommentDeleteCommand({ item: beforeItems[idx], index: idx, sceneScopeId, patchDocument, getSheetItem });
     }
   } else if (body.op === 'reply') {
     const afterParent = afterItems.find(item => item?.id === targetId);
     const replies = afterParent?.['x-replies'] ?? [];
     const idx = replies.findIndex(r => r?.id === body.reply?.id);
     const savedReply = idx >= 0 ? replies[idx] : body.reply;
-    historyEngine.push(createReplyAddCommand({ annotationId: targetId, sceneId: afterParent?.scene, reply: savedReply, index: idx >= 0 ? idx : replies.length, sceneScopeId, patchDocument, getSheetItem }));
+    return createReplyAddCommand({ annotationId: targetId, sceneId: afterParent?.scene, reply: savedReply, index: idx >= 0 ? idx : replies.length, sceneScopeId, patchDocument, getSheetItem });
   } else if (body.op === 'editReply') {
     const prevParent = beforeItems.find(item => item?.id === targetId);
     const prevReply = (prevParent?.['x-replies'] ?? []).find(r => r?.id === body.replyId);
     if (prevReply && prevReply.text !== body.text) {
-      historyEngine.push(createReplyEditCommand({ annotationId: targetId, sceneId: prevParent?.scene, replyId: body.replyId, beforeText: prevReply.text, afterText: body.text, sceneScopeId, patchDocument, getSheetItem }));
+      return createReplyEditCommand({ annotationId: targetId, sceneId: prevParent?.scene, replyId: body.replyId, beforeText: prevReply.text, afterText: body.text, sceneScopeId, patchDocument, getSheetItem });
     }
   } else if (body.op === 'deleteReply') {
     const prevParent = beforeItems.find(item => item?.id === targetId);
     const replies = prevParent?.['x-replies'] ?? [];
     const idx = replies.findIndex(r => r?.id === body.replyId);
     if (idx >= 0) {
-      historyEngine.push(createReplyDeleteCommand({ annotationId: targetId, sceneId: prevParent?.scene, reply: replies[idx], index: idx, sceneScopeId, patchDocument, getSheetItem }));
+      return createReplyDeleteCommand({ annotationId: targetId, sceneId: prevParent?.scene, reply: replies[idx], index: idx, sceneScopeId, patchDocument, getSheetItem });
     }
   }
+  return null;
+}
+
+/**
+ * 将一次已落盘的标注 PATCH 结果按投递边界封装并推入统一撤销栈（已派发条目自动忽略）。
+ */
+export function recordAnnotationHistory({ historyEngine, ...rest }) {
+  if (!historyEngine) return;
+  const cmd = buildAnnotationHistoryCommand(rest);
+  if (cmd) historyEngine.push(cmd);
 }

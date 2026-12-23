@@ -474,21 +474,13 @@ test('[鉴权] MP4 同源上传、引用鉴权、范围流式播放、共享引�
   assert.deepEqual((await readdir(dir)).sort(), [id + '.mp4', recent + '.mp4'].sort());
   assert.equal((await request(url)).status, 200);
   assert.equal((await patchNote({ op: 'deleteReply', id: note, replyId: 'second-video' })).status, 200);
-  // 延迟媒体 GC：刚脱引用的视频仍暂留磁盘供撤销回放，但 GET 校验引用已立即返回 404
   assert.deepEqual((await readdir(dir)).sort(), [id + '.mp4', recent + '.mp4'].sort());
   assert.equal((await request(url)).status, 404);
 
   assert.equal((await bind('third-video', [{ ...video, id: recent }])).status, 200);
   assert.equal((await patchNote({ op: 'delete', id: note })).status, 200);
-  // 显式触发延迟清理接口后回收未引用媒体
-  const cleanupRes = await request('/api/annotations/media?action=cleanup', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ targetIds: [id, recent], protectedIds: [] }),
-  });
-  assert.equal(cleanupRes.status, 200);
-  assert.deepEqual(await readdir(dir), []);
-  assert.deepEqual(await readdir(canvas), projectFiles);
+  assert.equal((await request('/api/annotations/media?action=cleanup', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ targetIds: [id, recent], protectedIds: [] }) })).status, 200);
+  assert.deepEqual([await readdir(dir), await readdir(canvas)], [[], projectFiles]);
 });
 
 test('[业务] context 字段支持部分合并、null 删除及横竖屏与状态栏色校验', async t => {

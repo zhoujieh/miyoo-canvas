@@ -125,17 +125,17 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
     }
   }
 
-  const getLayoutEtag = () => dataRef.current?.etags?.layout ?? null;
+  const getLayoutEtag = () => patchDocument?.getLatestEtag?.('layout') ?? dataRef.current?.etags?.layout ?? null;
 
   function save(target, changes, base, options = {}) {
-    return runCommit(() => executePropertyCommit({
-      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
+    return runCommit(liveData => executePropertyCommit({
+      data: liveData, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
     }));
   }
 
   function saveDefaults(defaultsPatch, sceneClear, base, { defaultsGroup = null } = {}) {
-    return runCommit(() => executePropertyCommit({
-      data,
+    return runCommit(liveData => executePropertyCommit({
+      data: liveData,
       patchDocument,
       target: sceneClear ? { scene: sceneClear.scene } : null,
       changes: sceneClear?.changes ?? null,
@@ -148,49 +148,49 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
   }
 
   function saveBatch(updates) {
-    return runCommit(() => executeBatchPropertyCommit({
-      data, patchDocument, updates, order: historyOrder(), getLayoutEtag,
+    return runCommit(liveData => executeBatchPropertyCommit({
+      data: liveData, patchDocument, updates, order: historyOrder(), getLayoutEtag,
     }));
   }
 
   function removeBatch(ids) {
     return runCommit(
-      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      liveData => executeBatchDelete({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '画板已删除，但清理布局失败。',
     );
   }
 
   function addElement(element, rect) {
     return runCommit(
-      () => executeAddElement({ data, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
+      liveData => executeAddElement({ data: liveData, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
       '自由元素已创建，但保存布局失败。',
     );
   }
 
   function updateElement(id, changes, layoutPatch = null) {
     return runCommit(
-      () => executeUpdateElement({ data, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
+      liveData => executeUpdateElement({ data: liveData, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
       '元素内容已更新，但同步布局尺寸失败。',
     );
   }
 
   function deleteElements(ids) {
     return runCommit(
-      () => executeDeleteElements({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      liveData => executeDeleteElements({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '元素已删除，但清理布局失败。',
     );
   }
 
   function deleteMixed(sceneIds, elementIds) {
     return runCommit(
-      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      liveData => executeDeleteMixed({ data: liveData, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
 
   function deleteTopLevel(groupIds, sceneIds, elementIds) {
     return runCommit(
-      () => executeDeleteTopLevel({ data: dataRef.current, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      liveData => executeDeleteTopLevel({ data: liveData, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
@@ -201,27 +201,27 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
 
   function deleteLinks(ids) {
     return runCommit(
-      () => executeDeleteLinks({ data, patchDocument, ids, order: historyOrder() }),
+      liveData => executeDeleteLinks({ data: liveData, patchDocument, ids, order: historyOrder() }),
       '连线删除失败。',
     );
   }
 
   function addLink(link) {
     return runCommit(
-      () => executeAddLink({ data: dataRef.current, patchDocument, link, order: historyOrder() }),
+      liveData => executeAddLink({ data: liveData, patchDocument, link, order: historyOrder() }),
       '连线创建失败。',
     );
   }
 
   function addScene(scene, { link = null, layoutNodes = null } = {}) {
     return runCommit(
-      () => executeAddScene({
-        data: dataRef.current,
+      liveData => executeAddScene({
+        data: liveData,
         patchDocument,
         scene,
         link,
         layoutNodes,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null,
+        getLayoutEtag,
         order: historyOrder(),
       }),
       '画板已创建，但保存位置失败。',
@@ -230,24 +230,24 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
 
   function addGroup(group, frame, sceneIds = [], options = {}) {
     return runCommit(
-      () => executeAddGroup({
-        data: dataRef.current, patchDocument, group, frame, sceneIds,
+      liveData => executeAddGroup({
+        data: liveData, patchDocument, group, frame, sceneIds,
         index: options?.index,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已创建，但保存布局失败。',
     );
   }
 
   function updateGroup(id, changes) {
-    return runCommit(() => executeUpdateGroup({ data: dataRef.current, patchDocument, id, changes, order: historyOrder() }));
+    return runCommit(liveData => executeUpdateGroup({ data: liveData, patchDocument, id, changes, order: historyOrder() }));
   }
 
   function deleteGroup(id) {
     return runCommit(
-      () => executeDeleteGroup({
-        data: dataRef.current, patchDocument, id,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDeleteGroup({
+        data: liveData, patchDocument, id,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已删除，但清理布局失败。',
     );
@@ -255,9 +255,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
 
   function dissolveGroup(id) {
     return runCommit(
-      () => executeDissolveGroup({
-        data: dataRef.current, patchDocument, id,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDissolveGroup({
+        data: liveData, patchDocument, id,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已解散，但同步画板坐标失败。',
     );
@@ -265,39 +265,39 @@ export function usePropertyHistory(data, patchDocument, { onRestore, historyEngi
 
   function reparentScenes(moves) {
     return runCommit(
-      () => executeReparentScenes({
-        data: dataRef.current, patchDocument, moves,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeReparentScenes({
+        data: liveData, patchDocument, moves,
+        getLayoutEtag, order: historyOrder(),
       }),
       '画板分组已更新，但同步坐标失败。',
     );
   }
 
   function reorderGroups(ids) {
-    return runCommit(() => executeReorderGroups({
-      data: dataRef.current, patchDocument, ids, order: historyOrder(),
+    return runCommit(liveData => executeReorderGroups({
+      data: liveData, patchDocument, ids, order: historyOrder(),
     }));
   }
 
   function renameCategory(items) {
-    return runCommit(() => executeRenameCategory({
-      data: dataRef.current, patchDocument, items, order: historyOrder(),
+    return runCommit(liveData => executeRenameCategory({
+      data: liveData, patchDocument, items, order: historyOrder(),
     }));
   }
 
   function deleteCategory(ids, activeSceneId = null) {
     return runCommit(
-      () => executeDeleteCategory({
-        data: dataRef.current, patchDocument, ids, activeSceneId,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDeleteCategory({
+        data: liveData, patchDocument, ids, activeSceneId,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已删除，但清理布局失败。',
     );
   }
 
   function moveSceneToCategory(id, category, ids) {
-    return runCommit(() => executeMoveSceneToCategory({
-      data: dataRef.current, patchDocument, id, category, ids, order: historyOrder(),
+    return runCommit(liveData => executeMoveSceneToCategory({
+      data: liveData, patchDocument, id, category, ids, order: historyOrder(),
     }));
   }
 

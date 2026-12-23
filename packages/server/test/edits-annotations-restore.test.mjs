@@ -178,3 +178,95 @@ test('[持久化] changes：unmarkAnnotationRemovedInChanges 仅在无活跃批�
   assert.equal(after?.removedFromSource, false);
   assert.equal(after?.anchorState, 'located');
 });
+
+test('[鉴权] edits-annotations：x-replies 结构校验、公网 add 禁带回复、restore 禁冒名恢复回复或擦除他人墓碑', async () => {
+  const reject = (status, code, at, message) => {
+    const err = new Error(message);
+    err.status = status;
+    err.code = code;
+    throw err;
+  };
+  const makeHelpers = (publicActor = null) => ({
+    requireObject: (obj, allowed, at) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) reject(422, 'PATCH_INVALID', at, '必须是对象');
+    },
+    requireId: (id, at) => {
+      if (typeof id !== 'string' || !id) reject(422, 'PATCH_INVALID', at, 'ID 无效');
+    },
+    requireText: (text, at, allowEmpty) => {
+      if (typeof text !== 'string' || (!allowEmpty && !text.trim())) reject(422, 'PATCH_INVALID', at, '文本无效');
+    },
+    requireDevice: () => {},
+    reject,
+    publicActor,
+  });
+  const media = { sanitize: async v => v };
+  const baseNote = {
+    id: 'a-1', scene: 'home', point: { x: 0.1, y: 0.1 }, text: 'hi',
+    author: 'A', createdAt: '2026-12-23T00:00:00.000Z', status: 'open', 'x-reviewer-id': 'reviewer-a',
+  };
+
+  // 1) 非数组或残缺 x-replies 拒绝 422
+  await assert.rejects(
+    () => applyAnnotationEdit({ items: [] }, { op: 'restore', index: 0, item: { ...baseNote, 'x-replies': 'not-array' } }, media, makeHelpers(null)),
+    err => err.status === 422,
+  );
+  await assert.rejects(
+    () => applyAnnotationEdit({ items: [] }, { op: 'restore', index: 0, item: { ...baseNote, 'x-replies': [{ id: 'r-1', text: '缺作者' }] } }, media, makeHelpers(null)),
+    err => err.status === 422,
+  );
+
+  // 2) 公网 op: 'add' 严禁携带任何 x-replies（含空数组）
+  await assert.rejects(
+    () => applyAnnotationEdit({ items: [] }, { op: 'add', item: { ...baseNote, 'x-replies': [] } }, media, makeHelpers({ viewerAuthorId: 'reviewer-a' })),
+    err => err.status === 403 && err.code === 'PUBLIC_FORBIDDEN',
+  );
+
+  // 3) 公网 op: 'restore' 若含非本人回复则拒绝 403，且不得擦除他人删回复墓碑
+  const dataWithTombstone = {
+    items: [],
+    [DELETED_REPLIES_KEY]: [{ annotationId: 'a-1', replyId: 'r-other', deletedAt: '2026-12-23T00:00:00.000Z' }],
+  };
+  await assert.rejects(
+    () => applyAnnotationEdit(
+      dataWithTombstone,
+      {
+        op: 'restore',
+        index: 0,
+        item: {
+          ...baseNote,
+          'x-replies': [{ id: 'r-other', text: '他人回复', author: 'B', createdAt: '2026-12-23T00:01:00.000Z', 'x-reviewer-id': 'reviewer-b' }],
+        },
+      },
+      media,
+      makeHelpers({ viewerAuthorId: 'reviewer-a' }),
+    ),
+    err => err.status === 403 && err.code === 'PUBLIC_FORBIDDEN',
+  );
+  assert.equal(dataWithTombstone[DELETED_REPLIES_KEY].length, 1, '越权恢复失败时绝不得擦除他人删回复墓碑');
+});
+
+test('[鉴权] review-media：公网模式禁用客户端 ?action=cleanup 返回 403 并保留待撤销媒体', async t => {
+  const { projectDir, home } = await createTempProject(t);
+  const { realpath } = await import('node:fs/promises');
+  const { createReviewMedia } = await import('../src/review-media.mjs');
+  const realProject = await realpath(projectDir);
+  const realHome = await realpath(home);
+  const media = createReviewMedia({ descDir: path.join(realProject, 'canvas'), projectDir: realProject, homeDir: realHome });
+  const origin = 'https://review.example.test';
+  const audioId = randomUUID();
+  const makeReq = (url, contentType, buf) => ({
+    method: 'POST',
+    url,
+    headers: { origin, 'content-type': contentType, 'sec-fetch-site': 'same-origin', 'x-miyoo-page-token': 'tok' },
+    iterator: () => (async function* () { yield buf; })(),
+  });
+  const makeRes = () => ({ status: 0, body: '', headers: {}, setHeader() {}, writeHead(s, h) { this.status = s; this.headers = h; }, end(b) { this.body = b ?? ''; } });
+  const upRes = makeRes();
+  await media.handle(makeReq(`/api/annotations/media?id=${audioId}`, 'audio/webm', makeAudioWebm()), upRes, origin, { verifyPageToken: tok => tok === 'tok', requirePageToken: true });
+  assert.equal(upRes.status, 200);
+
+  const cleanupRes = makeRes();
+  await media.handle(makeReq('/api/annotations/media?action=cleanup', 'application/json', Buffer.from(JSON.stringify({ targetIds: [audioId], protectedIds: [] }))), cleanupRes, origin, { verifyPageToken: tok => tok === 'tok', requirePageToken: true });
+  assert.equal(cleanupRes.status, 403);
+});

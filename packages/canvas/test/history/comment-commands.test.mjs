@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistoryEngine } from '../../src/history/history-engine.mjs';
 import {
+  buildAnnotationHistoryCommand,
   isCommentDelivered,
   pruneDeliveredCommentCommands,
   recordAnnotationHistory,
@@ -166,4 +167,39 @@ test('[鉴权] 撤销/重做快捷键一览门控：覆盖公网评论者与场�
   assert.deepEqual(filterShortcutGroups(groups, commenterGate)[0][1].map(i => i.label), ['撤销', '重做']);
   assert.deepEqual(filterShortcutGroups(groups, scenarioGate)[0][1].map(i => i.label), ['撤销', '重做']);
   assert.equal(filterShortcutGroups(groups, viewerGate).length, 0);
+});
+
+test('[撤销] comment-commands：评论写入经 runAndPush 串行化 → 在途按 ⌘Z 等待落盘入栈后再撤销', async () => {
+  const { state, patchDocument } = createAnnotationHarness();
+  let releaseWrite;
+  const gate = new Promise(resolve => { releaseWrite = resolve; });
+  const order = [];
+  const engine = createHistoryEngine({
+    getSnapshot: () => ({ data: state.data, etags: state.data.etags }),
+  });
+
+  const writePromise = engine.runAndPush(async snapshot => {
+    order.push('write:start');
+    await gate;
+    const beforeItems = snapshot?.data?.annotations?.items ?? [];
+    const body = { op: 'add', item: { id: 'a-race', scene: 'home', point: { x: 0.3, y: 0.3 }, text: '在途评论', status: 'open' } };
+    const result = await patchDocument('annotations', body);
+    order.push('write:done');
+    return {
+      ok: true,
+      command: buildAnnotationHistoryCommand({ body, result, beforeItems, patchDocument, getSheetItem: () => null }),
+    };
+  });
+
+  const undoPromise = engine.undo().then(res => {
+    order.push('undo:done');
+    return res;
+  });
+
+  releaseWrite();
+  const [writeRes, undoRes] = await Promise.all([writePromise, undoPromise]);
+  assert.equal(writeRes.ok, true);
+  assert.equal(undoRes.ok, true);
+  assert.deepEqual(order, ['write:start', 'write:done', 'undo:done']);
+  assert.equal(state.data.annotations.items.length, 0);
 });
