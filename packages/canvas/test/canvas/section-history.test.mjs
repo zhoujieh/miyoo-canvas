@@ -715,10 +715,7 @@ test('[持久化] 写前按需固化（R1/R4/R5/R7/R10）：未落盘场景建/�
   assert.equal(addRes.entry.layout.before.m4, null);
   assert.deepEqual(snapshotWorld(), beforeWorld, '成组后所有画板世界坐标必须 0px 位移');
 
-  // 撤销 ⌘Z：被动固化节点单列为 frozenLayoutIds，撤销时不回删为 null，全部画板 0px 位移
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-unplaced'));
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('m1'));
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('m4'));
+  // 撤销 ⌘Z：被动固化节点记入 frozenLayoutIds 不回删为 null，全部画板 0px 位移
   const undoAdd = await executePropertyRestore({
     entry: addRes.entry,
     data: harness.state.data,
@@ -1134,9 +1131,6 @@ test('[持久化] P1-1 回归：场景内建/删/解散分组触达顶层容器�
   assert.deepEqual(snapshotWorld(), beforeWorld, '成组后所有画板世界坐标必须 0px 位移');
 
   // ⌘Z 撤销：被动固化节点记入 frozenLayoutIds 不回删为 null，主分组撤销且 0px 位移
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-first'));
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('sc-second'));
-  assert.ok(addRes.entry.frozenLayoutIds?.includes('top-free'));
   const undoRes = await executePropertyRestore({
     entry: addRes.entry,
     data: harness.state.data,

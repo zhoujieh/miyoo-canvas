@@ -147,10 +147,18 @@ export async function executeDeleteTopLevel({
     .filter(item => item && !groupSceneIds.has(item.id) && groupSceneIds.has(item.variantOf))
     .map(item => ({ id: item.id, variantOf: item.variantOf }));
 
-  // 仅收集未被 Section 级联删除的自由画板与自由元素（索引按第 1 步 deleteGroups 后的数组状态计算）。
+  // 仅收集未被 Section 级联删除的自由画板与自由元素（索引按第 1 步 deleteGroups 后的数组状态计算）；
+  // 第 1 步 deleteGroups 会清除组外画板指向已删组内画板的 variantOf，因此此处同步剥离，撤销时交由第 2 步 restoreGroups.variants 复原。
   const extraSceneIdSet = new Set((sceneIds ?? []).filter(id => id && !groupSceneIds.has(id)));
   const extraElementIdSet = new Set((elementIds ?? []).filter(id => id && !groupElementIds.has(id)));
-  const afterStep1Scenes = (beforeCanvas.scenes ?? []).filter(item => !groupSceneIds.has(item?.id));
+  const afterStep1Scenes = (beforeCanvas.scenes ?? [])
+    .filter(item => !groupSceneIds.has(item?.id))
+    .map(item => {
+      if (!item || !groupSceneIds.has(item.variantOf)) return item;
+      const copy = { ...item };
+      delete copy.variantOf;
+      return copy;
+    });
   const afterStep1Elements = (beforeCanvas.elements ?? []).filter(item => !groupElementIds.has(item?.id));
   const afterStep1Links = (beforeCanvas.links ?? []).filter(item => !groupLinkIds.has(item?.id));
 
@@ -317,13 +325,18 @@ export function planDeleteTopLevelRestore(entry, data, redo = false) {
   const extraRestoreBody = buildExtraRestoreBody(entry);
 
   if (redo) {
+    const groupVariantById = new Map((entry.groupVariants ?? []).map(v => [v.id, v.variantOf]));
     for (const saved of groups) {
       const current = groupById.get(saved?.item?.id);
       if (!current || !same(current, saved.item)) return { ok: false, reason: 'stale' };
     }
     for (const saved of entry.scenes ?? []) {
       const current = sceneById.get(saved?.item?.id);
-      if (!current || !same(current, saved.item)) return { ok: false, reason: 'stale' };
+      const restoredVariantOf = groupVariantById.get(saved?.item?.id);
+      const expected = restoredVariantOf && !saved.item.variantOf
+        ? { ...saved.item, variantOf: restoredVariantOf }
+        : saved.item;
+      if (!current || !same(current, expected)) return { ok: false, reason: 'stale' };
     }
     for (const saved of entry.elements ?? []) {
       const current = elementById.get(saved?.item?.id);
@@ -350,7 +363,8 @@ export function planDeleteTopLevelRestore(entry, data, redo = false) {
     ...extraSceneIds,
     ...(entry.groupScenes ?? []).map(saved => saved?.item?.id).filter(Boolean),
   ]);
-  if ((entry.variants ?? []).some(variant => !sceneById.has(variant.id) && !willRestoreSceneIds.has(variant.id))) {
+  const allVariants = [...(entry.variants ?? []), ...(entry.groupVariants ?? [])];
+  if (allVariants.some(variant => !sceneById.has(variant.id) && !willRestoreSceneIds.has(variant.id))) {
     return { ok: false, reason: 'stale' };
   }
 

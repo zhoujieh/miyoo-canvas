@@ -22,7 +22,7 @@ import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
 import { buildVoiceCommitPatch } from './voice-comment-model.mjs';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
-import { pruneDeliveredCommentCommands, recordAnnotationHistory } from '../history/comment-commands.mjs';
+import { buildAnnotationHistoryCommand, pruneDeliveredCommentCommands } from '../history/comment-commands.mjs';
 
 const newId = () => 'a-' + safeRandomUUID();
 const timestamp = () => new Date().toISOString();
@@ -369,25 +369,27 @@ export function useCanvasReview({
     busy.current = true;
     setPending(true);
     messageTo('');
-    const beforeItems = storedRef.current;
-    try {
+    const executeWrite = async snapshot => {
+      const beforeItems = snapshot?.data?.annotations?.items ?? storedRef.current;
       const body = typeof operation === 'function' ? await operation() : operation;
-      let result = await patchDocument('annotations', body, etag);
+      const useEtag = (body?.op === 'update' || body?.op === 'editReply') ? etag : (snapshot?.etags?.annotations ?? etag);
+      let result = await patchDocument('annotations', body, useEtag);
       if (result.status === 409 && replay && result.etag && result.data && replay(result)) {
         result = await patchDocument('annotations', body, result.etag);
       }
       if (result.ok) {
-        if (recordHistory && historyEngine) {
-          recordAnnotationHistory({
-            historyEngine, body, result, beforeItems, sceneScopeId: currentSceneTabId,
-            patchDocument, getSheetItem: id => changeItemsRef.current?.get(id),
-          });
-        }
+        const command = recordHistory && historyEngine
+          ? buildAnnotationHistoryCommand({ body, result, beforeItems, sceneScopeId: currentSceneTabId, patchDocument, getSheetItem: id => changeItemsRef.current?.get(id) })
+          : null;
         saved?.();
-        return true;
+        return { ok: true, command };
       }
       if (result.status !== 409 || !replay?.(result, true)) messageTo(writeMessage(result));
-      return false;
+      return { ok: false };
+    };
+    try {
+      const outcome = historyEngine ? await historyEngine.runAndPush(executeWrite) : await executeWrite(null);
+      return Boolean(outcome?.ok);
     } catch (error) {
       messageTo(error.message || '无法保存标注，请检查画板服务连接。');
       return false;

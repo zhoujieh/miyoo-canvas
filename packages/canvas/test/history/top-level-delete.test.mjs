@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
 import { executeDeleteTopLevel } from '../../src/history/top-level-delete.mjs';
 import { createPropertyHistoryCommand } from '../../src/history/canvas-commands.mjs';
 import { createHistoryEngine } from '../../src/history/history-engine.mjs';
@@ -59,8 +60,8 @@ function makeMockBackend(initialCanvas, initialLayout) {
       if (body.elements?.length) insertSorted(canvas.elements, body.elements);
       return;
     }
-    if (body.op === 'deleteMixed') {
-      const delScenes = new Set(body.sceneIds ?? []);
+    if (body.op === 'deleteMixed' || body.op === 'deleteScenes') {
+      const delScenes = new Set(body.sceneIds ?? body.ids ?? []);
       const delEls = new Set(body.elementIds ?? []);
       if (delScenes.size) {
         canvas.scenes = (canvas.scenes ?? []).filter(s => !delScenes.has(s.id));
@@ -70,7 +71,7 @@ function makeMockBackend(initialCanvas, initialLayout) {
       if (delEls.size) canvas.elements = (canvas.elements ?? []).filter(e => !delEls.has(e.id));
       return;
     }
-    if (body.op === 'restoreMixed') {
+    if (body.op === 'restoreMixed' || body.op === 'restoreScenes') {
       if (body.scenes?.length) insertSorted(canvas.scenes, body.scenes);
       if (body.links?.length) insertSorted(canvas.links, body.links);
       if (body.variants?.length) {
@@ -255,5 +256,64 @@ describe('顶层混合批量删除与单步撤销/重做', () => {
     assert.equal(undoRes.ok, false);
     assert.equal(undoRes.reason, 'conflict');
     assert.equal(undoRes.popped, true);
+  });
+
+  test('[撤销] deleteTopLevel：混选删除含主画板 B1 的 Section 与组外变体画板 B2 → 撤销不报 422 且完整复原 variantOf', async () => {
+    const canvas = {
+      schema: SCHEMA_VERSION,
+      groups: [{ id: 'sec-a', title: '分组 A', kind: 'section', nav: false }],
+      scenes: [
+        { id: 'b1', parent: 'sec-a', title: '主画板 B1', source: { kind: 'placeholder' } },
+        { id: 'b2', title: '组外变体 B2', variantOf: 'b1', source: { kind: 'placeholder' } },
+      ],
+      links: [],
+      elements: [],
+    };
+    const layout = {
+      schema: SCHEMA_VERSION,
+      nodes: {
+        'sec-a': { x: 0, y: 0, w: 500, h: 500 },
+        b1: { x: 40, y: 60 },
+        b2: { x: 700, y: 60 },
+      },
+    };
+    const backend = makeMockBackend(canvas, layout);
+    // 严格校验 restoreScenes 不允许带指向不存在主画板的 variantOf（模拟服务端 422）
+    const strictPatch = async (name, body, etag, opts) => {
+      if (name === 'canvas' && (body.op === 'restoreScenes' || body.op === 'restoreMixed')) {
+        const curIds = new Set(backend.getCanvas().scenes.map(s => s.id));
+        const incomingIds = new Set((body.scenes ?? []).map(s => s.item?.id));
+        for (const s of body.scenes ?? []) {
+          if (s.item?.variantOf && !curIds.has(s.item.variantOf) && !incomingIds.has(s.item.variantOf)) {
+            return { ok: false, status: 422, diagnostics: [{ level: 'error', message: 'variantOf 目标不存在' }] };
+          }
+        }
+      }
+      return backend.patchDocument(name, body, etag, opts);
+    };
+    strictPatch.withDeferredRefresh = backend.patchDocument.withDeferredRefresh;
+    strictPatch.getLatestEtag = backend.patchDocument.getLatestEtag;
+
+    const engine = createHistoryEngine({ getSnapshot: backend.getSnapshot });
+    const res = await executeDeleteTopLevel({
+      data: backend.getSnapshot().data,
+      patchDocument: strictPatch,
+      groupIds: ['sec-a'],
+      sceneIds: ['b2'],
+      elementIds: [],
+      order: 10,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.entry.scenes[0].item.variantOf, undefined, 'afterStep1Scenes 应剥离跨组 variantOf');
+    assert.deepEqual(res.entry.groupVariants, [{ id: 'b2', variantOf: 'b1' }]);
+
+    engine.push(createPropertyHistoryCommand({ entry: res.entry, patchDocument: strictPatch }));
+    const undoRes = await engine.undo();
+    assert.equal(undoRes.ok, true);
+    assert.equal(backend.getCanvas().scenes.find(s => s.id === 'b2')?.variantOf, 'b1');
+
+    const redoRes = await engine.redo();
+    assert.equal(redoRes.ok, true);
+    assert.equal(backend.getCanvas().scenes.length, 0);
   });
 });

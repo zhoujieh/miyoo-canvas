@@ -502,15 +502,10 @@ export function createReviewMedia({
     try {
       const parsedUrl = new URL(request.url, origin);
       if (request.method === 'POST' && parsedUrl.searchParams.get('action') === 'cleanup') {
-        if (request.headers.origin !== origin) throw new MediaError(403, 'Origin 不匹配');
         if (requirePageToken) {
-          const fetchSite = request.headers['sec-fetch-site'];
-          if (fetchSite !== undefined && fetchSite !== 'same-origin') throw new MediaError(403, '禁止跨站清理媒体');
-          const pageToken = request.headers['x-miyoo-page-token'];
-          if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
-            throw new MediaError(403, '可信画布页面令牌缺失或无效');
-          }
+          throw new MediaError(403, '公网评审模式下禁止客户端清理媒体');
         }
+        if (request.headers.origin !== origin) throw new MediaError(403, 'Origin 不匹配');
         const rawBytes = await uploadBytes(request, 64 * 1024, '清理请求');
         let payload;
         try { payload = JSON.parse(rawBytes.toString('utf8')); }

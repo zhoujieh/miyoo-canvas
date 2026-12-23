@@ -6,7 +6,7 @@ import {
   createPropertyHistoryCommand,
   planArrangedNodesWithSectionExpand,
 } from '../../src/history/canvas-commands.mjs';
-import { planPropertyRestore, executeUpdateElement } from '../../src/canvas/property-history.mjs';
+import { executePropertyCommit, planPropertyRestore, executeUpdateElement } from '../../src/canvas/property-history.mjs';
 import { createSceneModel } from '@miyoo/schema/layout';
 
 test('[撤销] canvas-commands：updateElement 补齐尺寸基线校验 → 外部改高度后判 stale', async () => {
@@ -122,4 +122,62 @@ test('[撤销] canvas-commands：boardMove 与 property 混排统一单栈 → �
   const r2 = await engine.undo();
   assert.equal(r2.ok, true);
   assert.deepEqual(state.data.layout.nodes.s1, { x: 0, y: 0 });
+});
+
+test('[撤销] canvas-commands：连续 runAndPush 读取最新 liveData 与 etag → 紧接 ⌘Z 基线精准不发旧 etag', async () => {
+  let canvasVer = 1;
+  const state = {
+    data: {
+      canvas: { scenes: [{ id: 's1', title: '初始' }] },
+      layout: { nodes: { s1: { x: 0, y: 0 } } },
+      etags: { canvas: 'c1', layout: 'l1' },
+    },
+  };
+  const usedCanvasEtags = [];
+  const patchDocument = async (name, body, etag) => {
+    if (name === 'canvas') {
+      usedCanvasEtags.push(etag);
+      if (etag !== state.data.etags.canvas) return { ok: false, status: 409, etag: state.data.etags.canvas };
+      state.data.canvas.scenes[0].title = body.changes.title;
+      canvasVer += 1;
+      state.data.etags.canvas = `c${canvasVer}`;
+      return { ok: true, etag: state.data.etags.canvas, data: structuredClone(state.data.canvas) };
+    }
+    return { ok: true, etag: state.data.etags.layout, data: structuredClone(state.data.layout) };
+  };
+  patchDocument.getLatestEtag = name => state.data.etags[name];
+
+  const engine = createHistoryEngine({
+    getSnapshot: () => ({ data: structuredClone(state.data), etags: { ...state.data.etags } }),
+  });
+
+  const enqueueTitle = title => engine.runAndPush(async snapshot => {
+    const liveData = snapshot.data;
+    const res = await executePropertyCommit({
+      data: liveData,
+      patchDocument,
+      target: { scene: 's1' },
+      changes: { title },
+      getLayoutEtag: () => patchDocument.getLatestEtag('layout'),
+      order: canvasVer,
+    });
+    return {
+      ok: res.ok,
+      command: res.entry ? createPropertyHistoryCommand({ entry: res.entry, patchDocument }) : null,
+    };
+  });
+
+  // 连续入队两步改标题 + 紧接撤销两次
+  const [p1, p2, u1, u2] = await Promise.all([
+    enqueueTitle('第一步'),
+    enqueueTitle('第二步'),
+    engine.undo(),
+    engine.undo(),
+  ]);
+  assert.equal(p1.ok, true);
+  assert.equal(p2.ok, true);
+  assert.equal(u1.ok, true);
+  assert.equal(u2.ok, true);
+  assert.deepEqual(usedCanvasEtags, ['c1', 'c2', 'c3', 'c4'], '每步必须严格使用最新 etag');
+  assert.equal(state.data.canvas.scenes[0].title, '初始');
 });

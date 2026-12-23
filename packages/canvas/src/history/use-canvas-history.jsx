@@ -85,8 +85,8 @@ export function useCanvasHistory({
   }, []);
 
   const requestMediaCleanup = useCallback((targetIds, protectedIds, { keepalive = false } = {}) => {
-    const { canWriteAnnotation: canWrite } = capsRef.current;
-    if (!canWrite || typeof fetch !== 'function' || !targetIds?.length) return;
+    const { canWriteAnnotation: canWrite, isPublicReview: isPub } = capsRef.current;
+    if (!canWrite || isPub || typeof fetch !== 'function' || !targetIds?.length) return;
     fetch(projectUrl('/api/annotations/media?action=cleanup'), {
       method: 'POST',
       headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
