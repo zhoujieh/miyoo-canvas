@@ -6,7 +6,7 @@ import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-s
 import { summarizeIdentities } from '@miyoo/server/identities';
 import { loadProjectMocks } from '@miyoo/server/mock-engine';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
-import { DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
+import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
 import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
@@ -16,6 +16,7 @@ import {
   mergeSectionAutoExpand,
   resolveBoardSize,
 } from '../layout-helper.mjs';
+import { normalizeContextPatch } from './board-context.mjs';
 import {
   agentId,
   boardId,
@@ -39,98 +40,7 @@ import {
 
 const devicePresetNames = Object.keys(DEVICE_PRESETS).join('/');
 const tabIconSummary = iconNames.join(', ');
-const contextWhitelist = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
-const safeAreaFields = ['top', 'right', 'bottom', 'left'];
-const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-function normalizeContextPatch(existing, patchContext) {
-  if (patchContext === null) return null;
-  if (!object(patchContext)) throw new Error('工具参数无效：context');
-  for (const key of Object.keys(patchContext)) {
-    if (!contextWhitelist.includes(key) && !key.startsWith('x-')) {
-      throw new Error('context 包含不支持的字段：' + key);
-    }
-  }
-  for (const key of ['host', 'clientType', 'version']) {
-    if (Object.hasOwn(patchContext, key) && patchContext[key] !== null && typeof patchContext[key] !== 'string') {
-      throw new Error('context.' + key + ' 必须是字符串或 null');
-    }
-  }
-  if (Object.hasOwn(patchContext, 'orientation') && patchContext.orientation !== null &&
-      !['portrait', 'landscape'].includes(patchContext.orientation)) {
-    throw new Error('context.orientation 必须是 portrait、landscape 或 null');
-  }
-  if (Object.hasOwn(patchContext, 'navigation') && patchContext.navigation !== null &&
-      !['stack', 'single'].includes(patchContext.navigation)) {
-    throw new Error('context.navigation 必须是 stack、single 或 null');
-  }
-  if (Object.hasOwn(patchContext, 'statusBarColor') && patchContext.statusBarColor !== null &&
-      (typeof patchContext.statusBarColor !== 'string' || !statusBarColorPattern.test(patchContext.statusBarColor))) {
-    throw new Error('context.statusBarColor 必须是 #RGB、#RRGGBB 或 null');
-  }
-  if (Object.hasOwn(patchContext, 'safeArea') && patchContext.safeArea !== null) {
-    if (!object(patchContext.safeArea)) throw new Error('context.safeArea 必须是对象或 null');
-    for (const [edge, value] of Object.entries(patchContext.safeArea)) {
-      if (!safeAreaFields.includes(edge)) throw new Error('context.safeArea 包含不支持的字段：' + edge);
-      if (value !== null && !(Number.isFinite(value) && value >= 0)) {
-        throw new Error('context.safeArea.' + edge + ' 必须是非负数或 null');
-      }
-    }
-  }
-  if (Object.hasOwn(patchContext, 'tabBar') && patchContext.tabBar !== null) {
-    const tabBar = patchContext.tabBar;
-    if (!object(tabBar)) throw new Error('context.tabBar 必须是对象或 null');
-    for (const key of Object.keys(tabBar)) {
-      if (!['items', 'active'].includes(key) && !key.startsWith('x-')) {
-        throw new Error('context.tabBar 包含不支持的字段：' + key);
-      }
-    }
-    if (!Array.isArray(tabBar.items) || tabBar.items.length < 2 || tabBar.items.length > 5) {
-      throw new Error('context.tabBar.items 必须包含 2 到 5 项');
-    }
-    if (Object.hasOwn(tabBar, 'active') && typeof tabBar.active !== 'string') {
-      throw new Error('context.tabBar.active 必须是字符串');
-    }
-    for (const [index, entry] of tabBar.items.entries()) {
-      if (!object(entry)) throw new Error(`context.tabBar.items[${index}] 必须是对象`);
-      for (const key of Object.keys(entry)) {
-        if (!['id', 'label', 'icon', 'path'].includes(key) && !key.startsWith('x-')) {
-          throw new Error(`context.tabBar.items[${index}] 包含不支持的字段：` + key);
-        }
-      }
-      for (const field of ['id', 'label', 'icon']) {
-        if (typeof entry[field] !== 'string' || !entry[field].length) {
-          throw new Error(`context.tabBar.items[${index}].${field} 必须是非空字符串`);
-        }
-      }
-      if (Object.hasOwn(entry, 'path') && typeof entry.path !== 'string') {
-        throw new Error(`context.tabBar.items[${index}].path 必须是字符串`);
-      }
-    }
-  }
-  const next = object(existing) ? { ...existing } : {};
-  for (const [key, value] of Object.entries(patchContext)) {
-    if (key === 'safeArea') {
-      if (value === null) {
-        delete next.safeArea;
-      } else {
-        const merged = object(next.safeArea) ? { ...next.safeArea } : {};
-        for (const [edge, edgeVal] of Object.entries(value)) {
-          if (edgeVal === null) delete merged[edge];
-          else merged[edge] = edgeVal;
-        }
-        if (Object.keys(merged).length) next.safeArea = merged;
-        else delete next.safeArea;
-      }
-    } else if (value === null) {
-      delete next[key];
-    } else {
-      next[key] = value;
-    }
-  }
-  return Object.keys(next).length ? next : null;
-}
 
 function parseHttpUrl(value) {
   if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value)) return null;
@@ -166,15 +76,22 @@ async function getState(file, profileOpt, miyooHomeDir) {
   });
   const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas.data;
   const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
+  const boardCountByGroup = new Map();
+  for (const board of scenes) {
+    const gid = resolveBoardGroupId(canvas.data, board.id);
+    if (gid) boardCountByGroup.set(gid, (boardCountByGroup.get(gid) ?? 0) + 1);
+  }
   return {
     groups: groups.map(group => {
       const isSection = group.kind === 'section' || Boolean(group.parent);
       const isNavScene = !isSection && group.nav !== false;
+      const boardCount = boardCountByGroup.get(group.id) ?? 0;
       return {
         ...positionOf(group),
         kind: group.kind,
         nav: group.nav ?? !isSection,
         role: isNavScene ? 'scene' : 'section',
+        ...(isNavScene ? { boardCount, empty: boardCount === 0 } : {}),
       };
     }),
     pages: pages.map(positionOf),
@@ -199,6 +116,7 @@ async function getState(file, profileOpt, miyooHomeDir) {
     })),
     ...(identitySummaries.length ? { identities: identitySummaries } : {}),
     ...(loadedMocks.summaries.length ? { mocks: loadedMocks.summaries } : {}),
+    _workflowHint: '新做或重做页面时：先从 groups（role="scene"，含 empty:true 空场景）选定 parent，立即调用 miyoo_upsert_board(x-agent-status="building") 建占位画板，再写业务代码；完成后再二次调用更新真实 url 与 x-agent-status="ready"。',
   };
 }
 
@@ -269,6 +187,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   let priorCanvasSnapshot = null;
   let warnings = [];
   let boardPlacedIntoGroup = false;
+  let wasBuilding = false;
 
   const result = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
@@ -284,6 +203,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         }
       : rawLayout;
     const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
+    wasBuilding = existingScene?.['x-agent-status'] === 'building';
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
     const afterBoard = hasAfter ? (priorCanvas.scenes ?? []).find(board => board.id === after) : null;
     if (hasAfter && !afterBoard) {
@@ -329,6 +249,9 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       const index = canvas.scenes.findIndex(board => board.id === id);
       const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
       const board = { ...baseBoard, ...effectiveFields };
+      if (baseBoard['x-agent-status'] === 'building' && effectiveFields['x-agent-status'] === undefined && effectiveFields.source?.kind === 'url') {
+        board['x-agent-status'] = 'ready';
+      }
       if (fields.radius === null) delete board.radius;
       if (contextPatch !== undefined) {
         const mergedContext = normalizeContextPatch(baseBoard.context, contextPatch);
@@ -580,11 +503,17 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
     }
   }
-  onBoardWritten?.(result.data, file.projectRoot, { placedIntoGroup: boardPlacedIntoGroup });
+  const finalBoard = result.data.scenes.find(board => board.id === id);
+  const transitionedToReady = Boolean(wasBuilding && finalBoard && finalBoard['x-agent-status'] === 'ready' && args['x-agent-status'] !== 'building');
+  onBoardWritten?.(result.data, file.projectRoot, { placedIntoGroup: boardPlacedIntoGroup, transitionedToReady });
   return {
-    board: result.data.scenes.find(board => board.id === id),
+    board: finalBoard,
     ...(layout && { position: layout.data.nodes[id] }),
     ...(warnings.length && { warnings }),
+    ...(finalBoard?.['x-agent-status'] === 'building' ? {
+      pendingReady: true,
+      nextRequiredAction: `页面代码与路由完成后，请再次调用 miyoo_upsert_board(boardId="${id}", source={kind:"url",...}, "x-agent-status"="ready") 完成收口`,
+    } : {}),
   };
 }
 
@@ -753,42 +682,49 @@ export async function handleBoardTool(toolName, args, ctx) {
   let writtenCanvas = null;
   let writtenProjectRoot = null;
   let placedIntoGroup = false;
+  let transitionedToReady = false;
   const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     if (toolName === 'miyoo_upsert_board') {
       return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
-        writtenCanvas = canvasDoc;
-        writtenProjectRoot = rootDir;
-        placedIntoGroup = Boolean(meta?.placedIntoGroup);
+        writtenCanvas = canvasDoc; writtenProjectRoot = rootDir; placedIntoGroup = Boolean(meta?.placedIntoGroup); transitionedToReady = Boolean(meta?.transitionedToReady);
       });
     }
     if (toolName === 'miyoo_remove') return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir);
     throw new Error('未知工具：' + toolName);
   });
-  if (toolName === 'miyoo_upsert_board' && placedIntoGroup && writtenCanvas && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
-    const resolvedGroupId = resolveBoardGroupId(writtenCanvas, args.boardId);
-    if (resolvedGroupId) {
-      const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
-      await autoBindSessionGroup({
-        projectDir: writtenProjectRoot,
-        profileDir,
-        projectId: projectIdFor(writtenProjectRoot),
-        sessionId: ctx.trustedCaller.sessionId,
-        agentId: ctx.registeredAgentId ?? null,
-        groupId: resolvedGroupId,
-        origin: 'mcp',
-        provider: ctx.getClientType?.() ?? null,
-        label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,
-      }).catch(() => {});
-    }
+  const resolvedGroupId = toolName === 'miyoo_upsert_board' && writtenCanvas ? resolveBoardGroupId(writtenCanvas, args.boardId) : null;
+  if (toolName === 'miyoo_upsert_board' && placedIntoGroup && resolvedGroupId && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
+    const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
+    await autoBindSessionGroup({
+      projectDir: writtenProjectRoot, profileDir, projectId: projectIdFor(writtenProjectRoot), sessionId: ctx.trustedCaller.sessionId,
+      agentId: ctx.registeredAgentId ?? null, groupId: resolvedGroupId, origin: 'mcp',
+      provider: ctx.getClientType?.() ?? null, label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,
+    }).catch(() => {});
   }
   const effectiveAgentId = ctx.registeredAgentId ?? (toolName === 'miyoo_upsert_board' ? args.agentId : null);
   const removedIds = toolName === 'miyoo_remove' && Array.isArray(result?.removed?.removedIds) ? result.removed.removedIds.slice(0, 200) : [];
   if (effectiveAgentId && (toolName === 'miyoo_upsert_board' || removedIds.length > 0)) {
-    const isReady = args['x-agent-status'] === 'ready';
+    const isBuilding = args['x-agent-status'] === 'building';
+    const isReady = args['x-agent-status'] === 'ready' || (!isBuilding && transitionedToReady);
+    const boardTarget = {
+      boardId: args.boardId,
+      ...(resolvedGroupId ? { sceneId: resolvedGroupId } : {}),
+      ...(args.label !== undefined ? { label: args.label } : {}),
+      action: isBuilding ? 'generating' : (isReady ? 'done' : 'editing'),
+      ...(isBuilding ? { buildingLease: true } : {}),
+      ttlMs: isBuilding ? BUILDING_LEASE_TTL_MS : (isReady ? DONE_LINGER_TTL_MS : 30_000),
+    };
     const payload = toolName === 'miyoo_remove'
       ? { action: 'editing', removeBoardIds: removedIds }
-      : { label: args.label, boardId: args.boardId, action: args['x-agent-status'] === 'building' ? 'generating' : (isReady ? 'done' : 'editing'), ttlMs: isReady ? DONE_LINGER_TTL_MS : 30_000 };
+      : {
+          label: args.label,
+          boardId: args.boardId,
+          ...(resolvedGroupId ? { sceneId: resolvedGroupId } : {}),
+          action: boardTarget.action,
+          ttlMs: boardTarget.ttlMs,
+          ...((isBuilding || isReady) ? { targets: [boardTarget] } : {}),
+        };
     void ctx.enqueuePresence(() => ctx.report({
       agentId: effectiveAgentId, name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40), mergeTargets: true, ...payload,
     })).catch(() => {});

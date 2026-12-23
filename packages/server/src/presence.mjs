@@ -1,328 +1,41 @@
-export const PRESENCE_MAX_TTL_MS = 600_000;
-export const ANNOUNCE_WRITE_TTL_MS = 30_000;
-export const DONE_LINGER_TTL_MS = 2_500;
-export const PRESENCE_MAX_TARGETS = 20;
-const PRESENCE_MAX_ITEM_ID_LENGTH = 2048;
+import {
+  ANNOUNCE_WRITE_TTL_MS,
+  BUILDING_LEASE_MAX_AGE_MS,
+  BUILDING_LEASE_TTL_MS,
+  DONE_LINGER_TTL_MS,
+  PRESENCE_ACTIONS,
+  PRESENCE_MAX_TARGETS,
+  PRESENCE_MAX_TTL_MS,
+  PresenceError,
+  deriveTargetKey,
+  existingTargetsOf,
+  hasTargetLocator,
+  isActiveTargetAction,
+  mergeTargetLists,
+  pickTopLevelTargetFields,
+  pruneAgentTargets,
+  sanitizeDisplayName,
+  snapshotTargetFromState,
+  stripTopLevelTargetFields,
+  trimTargets,
+  validAgentId,
+  validatePresenceInput,
+} from './presence-targets.mjs';
+
+export {
+  ANNOUNCE_WRITE_TTL_MS,
+  BUILDING_LEASE_MAX_AGE_MS,
+  BUILDING_LEASE_TTL_MS,
+  DONE_LINGER_TTL_MS,
+  PRESENCE_MAX_TARGETS,
+  PRESENCE_MAX_TTL_MS,
+  deriveTargetKey,
+  sanitizeDisplayName,
+  validAgentId,
+};
+
 const maxAgents = 32;
 const maxBytes = 64 * 1024;
-const palette = ['#7c3aed', '#0369a1', '#047857', '#be185d', '#b45309', '#4338ca', '#b91c1c', '#0e7490'];
-const actions = ['thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'];
-const fields = [
-  'agentId', 'name', 'color', 'agentType', 'sessionTitle', 'sceneId', 'boardId',
-  'x', 'y', 'action', 'label', 'ttlMs',
-  'selector', 'itemId', 'batchId', 'route', 'anchor',
-  'targets', 'boardIds', 'mergeTargets', 'removeBoardIds', 'removeTargetKeys',
-];
-const targetFields = [
-  'targetKey', 'boardId', 'sceneId', 'itemId', 'selector',
-  'anchor', 'x', 'y', 'route', 'action', 'label', 'ttlMs', 'expiresAt',
-];
-const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
-export const validAgentId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
-
-function hashString(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-export function deriveTargetKey(target = {}) {
-  if (typeof target.targetKey === 'string' && target.targetKey.trim()) {
-    const raw = target.targetKey.trim();
-    return raw.length <= 256 ? raw : `${raw.slice(0, 240)}:${hashString(raw)}`;
-  }
-  let base;
-  if (target.itemId) base = `item:${target.itemId}`;
-  else if (target.boardId && target.selector) base = `selector:${target.boardId}:${target.selector}`;
-  else if (target.boardId) base = `board:${target.boardId}`;
-  else if (target.sceneId) base = `scene:${target.sceneId}`;
-  else if (Number.isFinite(target.x) && Number.isFinite(target.y)) base = `point:${Math.round(target.x)}:${Math.round(target.y)}`;
-  else base = 'default';
-  return base.length <= 256 ? base : `${base.slice(0, 240)}:${hashString(base)}`;
-}
-
-function isActiveTargetAction(action) {
-  return action !== 'done' && action !== 'idle';
-}
-
-function trimTargets(list, max = PRESENCE_MAX_TARGETS) {
-  const byKey = new Map();
-  for (const entry of list) {
-    if (!entry) continue;
-    const key = entry.targetKey || deriveTargetKey(entry);
-    if (byKey.has(key)) byKey.delete(key);
-    byKey.set(key, { ...entry, targetKey: key });
-  }
-  const deduped = [...byKey.values()];
-  if (deduped.length <= max) return deduped;
-  const active = deduped.filter(t => isActiveTargetAction(t.action));
-  if (active.length >= max) return active.slice(-max);
-  const passive = deduped.filter(t => !isActiveTargetAction(t.action));
-  return [...passive.slice(-(max - active.length)), ...active];
-}
-
-function stripTopLevelTargetFields(agent) {
-  const {
-    boardId: _boardId,
-    sceneId: _sceneId,
-    itemId: _itemId,
-    selector: _selector,
-    anchor: _anchor,
-    x: _x,
-    y: _y,
-    route: _route,
-    ...rest
-  } = agent;
-  return rest;
-}
-
-function pickTopLevelTargetFields(target) {
-  return {
-    ...(target.boardId !== undefined ? { boardId: target.boardId } : {}),
-    ...(target.sceneId !== undefined ? { sceneId: target.sceneId } : {}),
-    ...(target.itemId !== undefined ? { itemId: target.itemId } : {}),
-    ...(target.selector !== undefined ? { selector: target.selector } : {}),
-    ...(target.anchor !== undefined ? { anchor: target.anchor } : {}),
-    ...(target.x !== undefined ? { x: target.x } : {}),
-    ...(target.y !== undefined ? { y: target.y } : {}),
-    ...(target.route !== undefined ? { route: target.route } : {}),
-    ...(target.action !== undefined ? { action: target.action } : {}),
-    ...(target.label !== undefined ? { label: target.label } : {}),
-  };
-}
-
-function snapshotTargetFromState(state, expiresAt) {
-  return {
-    targetKey: deriveTargetKey(state),
-    ...(state.boardId !== undefined ? { boardId: state.boardId } : {}),
-    ...(state.sceneId !== undefined ? { sceneId: state.sceneId } : {}),
-    ...(state.itemId !== undefined ? { itemId: state.itemId } : {}),
-    ...(state.selector !== undefined ? { selector: state.selector } : {}),
-    ...(state.anchor !== undefined ? { anchor: state.anchor } : {}),
-    ...(state.x !== undefined ? { x: state.x } : {}),
-    ...(state.y !== undefined ? { y: state.y } : {}),
-    ...(state.route !== undefined ? { route: state.route } : {}),
-    action: state.action,
-    ...(state.label !== undefined ? { label: state.label } : {}),
-    expiresAt,
-  };
-}
-
-function hasTargetLocator(state) {
-  return Boolean(
-    state?.boardId !== undefined
-    || state?.sceneId !== undefined
-    || state?.itemId !== undefined
-    || state?.selector !== undefined
-    || (Number.isFinite(state?.x) && Number.isFinite(state?.y)),
-  );
-}
-
-export function sanitizeDisplayName(value, maxLen = 40) {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/\p{C}+/gu, ' ').trim().replace(/\s+/g, ' ');
-  if (!cleaned) return null;
-  return [...cleaned].slice(0, maxLen).join('');
-}
-
-class PresenceError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function validateTarget(input, defaults, now) {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !targetFields.includes(key))) {
-    throw new PresenceError(422, '光标目标字段无效');
-  }
-  const {
-    targetKey, sceneId, boardId, x, y,
-    action = defaults.action, label = defaults.label, ttlMs = defaults.ttlMs,
-    expiresAt: rawExpiresAt,
-    selector, itemId, route, anchor,
-  } = input;
-  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
-  const validAnchor = anchor === undefined || (
-    Boolean(anchor) && typeof anchor === 'object' && !Array.isArray(anchor)
-    && Number.isFinite(anchor.x) && anchor.x >= 0 && anchor.x <= 1
-    && Number.isFinite(anchor.y) && anchor.y >= 0 && anchor.y <= 1
-  );
-  if ((targetKey !== undefined && !chars(targetKey, 1, 256)) ||
-      (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
-      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, PRESENCE_MAX_ITEM_ID_LENGTH)) ||
-      (route !== undefined && !chars(route, 1, 256)) ||
-      !validAnchor || !position(x) || !position(y) || !actions.includes(action) ||
-      (label !== undefined && !chars(label, 0, 80)) ||
-      (rawExpiresAt !== undefined && (!Number.isFinite(rawExpiresAt) || rawExpiresAt <= 0)) ||
-      !Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > PRESENCE_MAX_TTL_MS) {
-    throw new PresenceError(422, '光标目标值无效');
-  }
-  const expiresAt = rawExpiresAt !== undefined
-    ? Math.min(now + PRESENCE_MAX_TTL_MS, Math.max(now + 1000, Math.round(rawExpiresAt)))
-    : now + ttlMs;
-  const resolved = {
-    ...(targetKey !== undefined ? { targetKey } : {}),
-    ...(boardId !== undefined ? { boardId } : {}),
-    ...(sceneId !== undefined ? { sceneId } : {}),
-    ...(itemId !== undefined ? { itemId } : {}),
-    ...(selector !== undefined ? { selector } : {}),
-    ...(anchor !== undefined ? { anchor: { x: anchor.x, y: anchor.y } } : {}),
-    ...(x !== undefined ? { x } : {}),
-    ...(y !== undefined ? { y } : {}),
-    ...(route !== undefined ? { route } : {}),
-    action,
-    ...(label !== undefined ? { label } : {}),
-    expiresAt,
-  };
-  return { ...resolved, targetKey: deriveTargetKey(resolved) };
-}
-
-function validate(input, now = Date.now()) {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
-    throw new PresenceError(422, '光标状态字段无效');
-  }
-  const {
-    agentId, name, color, agentType, sessionTitle, sceneId, boardId, x, y,
-    action = 'editing', label, ttlMs = 12000,
-    selector, itemId, batchId, route, anchor,
-    targets: rawTargets, boardIds: rawBoardIds,
-    mergeTargets: rawMergeTargets,
-    removeBoardIds: rawRemoveBoardIds,
-    removeTargetKeys: rawRemoveTargetKeys,
-  } = input;
-  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
-  const validAnchor = anchor === undefined || (
-    Boolean(anchor) && typeof anchor === 'object' && !Array.isArray(anchor)
-    && Number.isFinite(anchor.x) && anchor.x >= 0 && anchor.x <= 1
-    && Number.isFinite(anchor.y) && anchor.y >= 0 && anchor.y <= 1
-  );
-  const cleanName = sanitizeDisplayName(name, 40);
-  const cleanType = agentType === undefined || agentType === null ? undefined : sanitizeDisplayName(agentType, 64);
-  const cleanSessionTitle = sessionTitle === undefined || sessionTitle === null ? undefined : sanitizeDisplayName(sessionTitle, 60);
-  if (!validAgentId(agentId) || !chars(name, 1, 40) || !cleanName ||
-      (agentType !== undefined && agentType !== null && (!chars(agentType, 1, 64) || !cleanType)) ||
-      (sessionTitle !== undefined && sessionTitle !== null && typeof sessionTitle !== 'string') ||
-      (color !== undefined && (typeof color !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color))) ||
-      (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
-      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, PRESENCE_MAX_ITEM_ID_LENGTH)) ||
-      (batchId !== undefined && !chars(batchId, 1, 128)) || (route !== undefined && !chars(route, 1, 256)) ||
-      (rawTargets !== undefined && !Array.isArray(rawTargets)) ||
-      (rawBoardIds !== undefined && (!Array.isArray(rawBoardIds) || rawBoardIds.some(id => !chars(id, 1, 128)))) ||
-      (rawMergeTargets !== undefined && typeof rawMergeTargets !== 'boolean') ||
-      (rawRemoveBoardIds !== undefined && (!Array.isArray(rawRemoveBoardIds) || rawRemoveBoardIds.length > 200 || rawRemoveBoardIds.some(id => !chars(id, 1, 128)))) ||
-      (rawRemoveTargetKeys !== undefined && (!Array.isArray(rawRemoveTargetKeys) || rawRemoveTargetKeys.length > 200 || rawRemoveTargetKeys.some(key => !chars(key, 1, 256)))) ||
-      !validAnchor || !position(x) || !position(y) || !actions.includes(action) ||
-      (label !== undefined && !chars(label, 0, 80)) || !Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > PRESENCE_MAX_TTL_MS) {
-    throw new PresenceError(422, '光标状态值无效');
-  }
-  const defaults = { action, label, ttlMs };
-  let targets;
-  if (rawTargets !== undefined) {
-    targets = trimTargets(rawTargets.map(entry => validateTarget(entry, defaults, now)));
-  } else if (rawBoardIds !== undefined) {
-    const uniqueBoardIds = [...new Set(rawBoardIds)];
-    targets = trimTargets(uniqueBoardIds.map(id => validateTarget({
-      targetKey: `board:${id}`,
-      boardId: id,
-      action,
-      ...(label !== undefined ? { label } : {}),
-      ttlMs,
-    }, defaults, now)));
-  }
-  const primary = targets?.[0] ?? null;
-  const resolvedBoardId = boardId ?? primary?.boardId;
-  const resolvedSceneId = sceneId ?? primary?.sceneId;
-  const resolvedItemId = itemId ?? primary?.itemId;
-  const resolvedSelector = selector ?? primary?.selector;
-  const resolvedAnchor = anchor ? { x: anchor.x, y: anchor.y } : primary?.anchor;
-  const resolvedX = x ?? primary?.x;
-  const resolvedY = y ?? primary?.y;
-  const resolvedRoute = route ?? primary?.route;
-  let hash = 0;
-  for (const char of agentId) hash = (Math.imul(31, hash) + char.charCodeAt(0)) >>> 0;
-  return {
-    agentId,
-    name: cleanName,
-    color: color ?? palette[hash % palette.length],
-    ...(cleanType ? { agentType: cleanType } : {}),
-    ...(cleanSessionTitle ? { sessionTitle: cleanSessionTitle } : {}),
-    sceneId: resolvedSceneId,
-    boardId: resolvedBoardId,
-    x: resolvedX,
-    y: resolvedY,
-    action,
-    label,
-    ttlMs,
-    ...(resolvedSelector !== undefined ? { selector: resolvedSelector } : {}),
-    ...(resolvedItemId !== undefined ? { itemId: resolvedItemId } : {}),
-    ...(batchId !== undefined ? { batchId } : {}),
-    ...(resolvedRoute !== undefined ? { route: resolvedRoute } : {}),
-    ...(resolvedAnchor !== undefined ? { anchor: resolvedAnchor } : {}),
-    ...(targets !== undefined ? { targets } : {}),
-  };
-}
-
-function pruneAgentTargets(agent, now) {
-  if (!Array.isArray(agent.targets) || !agent.targets.length) {
-    return agent.expiresAt <= now ? { deleted: true, changed: true } : { agent, changed: false };
-  }
-  const liveTargets = agent.targets.filter(t => t && t.expiresAt > now);
-  if (!liveTargets.length) {
-    return agent.expiresAt <= now
-      ? { deleted: true, changed: true }
-      : { agent: { ...stripTopLevelTargetFields(agent), targets: [] }, changed: true };
-  }
-  if (liveTargets.length === agent.targets.length) {
-    return { agent, changed: false };
-  }
-  const primary = liveTargets[0];
-  const nextExpiresAt = Math.max(...liveTargets.map(t => t.expiresAt));
-  return {
-    changed: true,
-    agent: {
-      ...stripTopLevelTargetFields(agent),
-      ...pickTopLevelTargetFields(primary),
-      targets: liveTargets,
-      expiresAt: nextExpiresAt,
-      ttlMs: Math.ceil(Math.min(PRESENCE_MAX_TTL_MS, Math.max(1000, nextExpiresAt - now))),
-    },
-  };
-}
-
-function existingTargetsOf(existing, now) {
-  if (!existing || existing.expiresAt <= now || existing.action === 'done') return [];
-  if (Array.isArray(existing.targets) && existing.targets.length > 0) {
-    return existing.targets.filter(t => t && t.expiresAt > now);
-  }
-  if (hasTargetLocator(existing)) {
-    return [snapshotTargetFromState(existing, existing.expiresAt)];
-  }
-  return [];
-}
-
-function mergeTargetLists(baseTargets, incomingTargets, max = PRESENCE_MAX_TARGETS) {
-  const byKey = new Map();
-  for (const t of baseTargets) {
-    if (!t) continue;
-    const key = t.targetKey || deriveTargetKey(t);
-    byKey.set(key, { ...t, targetKey: key });
-  }
-  for (const t of incomingTargets) {
-    if (!t) continue;
-    const key = t.targetKey || deriveTargetKey(t);
-    const prev = byKey.get(key);
-    if (prev && prev.expiresAt > t.expiresAt && isActiveTargetAction(prev.action) && prev.action !== 'idle' && isActiveTargetAction(t.action)) {
-      byKey.set(key, { ...prev, ...t, targetKey: key, expiresAt: prev.expiresAt });
-    } else {
-      if (byKey.has(key)) byKey.delete(key);
-      byKey.set(key, { ...t, targetKey: key });
-    }
-  }
-  return trimTargets([...byKey.values()], max);
-}
 
 export function createPresenceHub(broadcast = () => {}) {
   const agents = new Map();
@@ -348,14 +61,75 @@ export function createPresenceHub(broadcast = () => {}) {
     }
     return { agents: list };
   };
+  const get = id => {
+    if (!validAgentId(id)) return null;
+    const now = Date.now();
+    const agent = agents.get(id);
+    if (!agent) return null;
+    const result = pruneAgentTargets(agent, now);
+    if (result.deleted || result.agent.expiresAt <= now) return null;
+    return result.agent;
+  };
   const timer = setInterval(() => {
     if (prune(Date.now())) broadcast(snapshot());
   }, 1000).unref();
+
+  function touchTargets(id, { ttlMs, maxLeaseAgeMs, onlyBuildingLease, now = Date.now() }) {
+    if (!validAgentId(id)) return false;
+    const existing = agents.get(id);
+    if (!existing || existing.expiresAt <= now) return false;
+    const pruned = pruneAgentTargets(existing, now);
+    if (pruned.deleted || pruned.agent.expiresAt <= now) {
+      agents.delete(id);
+      return false;
+    }
+    const current = pruned.agent;
+    const clampedTtl = Math.max(1000, Math.min(PRESENCE_MAX_TTL_MS, Math.round(ttlMs)));
+    let renewed = false;
+    if (Array.isArray(current.targets) && current.targets.length > 0) {
+      const nextTargets = current.targets.map(target => {
+        if (!target || !isActiveTargetAction(target.action)) return target;
+        if (onlyBuildingLease && target.buildingLease !== true) return target;
+        if (target.buildingLease === true) {
+          const startedAt = Number.isFinite(target.leaseStartedAt) ? target.leaseStartedAt : now;
+          if ((now - startedAt) >= maxLeaseAgeMs) return target;
+        }
+        const nextExp = Math.min(now + PRESENCE_MAX_TTL_MS, Math.max(target.expiresAt, now + clampedTtl));
+        if (nextExp > target.expiresAt) renewed = true;
+        return nextExp > target.expiresAt ? { ...target, expiresAt: nextExp } : target;
+      });
+      if (!renewed) return false;
+      const nextExpiresAt = Math.max(...nextTargets.map(t => t.expiresAt));
+      agents.set(id, {
+        ...current,
+        targets: nextTargets,
+        expiresAt: nextExpiresAt,
+        ttlMs: Math.ceil(Math.min(PRESENCE_MAX_TTL_MS, Math.max(1000, nextExpiresAt - now))),
+      });
+      return true;
+    }
+    if (!isActiveTargetAction(current.action)) return false;
+    if (onlyBuildingLease && current.buildingLease !== true) return false;
+    if (current.buildingLease === true) {
+      const startedAt = Number.isFinite(current.leaseStartedAt) ? current.leaseStartedAt : now;
+      if ((now - startedAt) >= maxLeaseAgeMs) return false;
+    }
+    const nextExpiresAt = Math.min(now + PRESENCE_MAX_TTL_MS, Math.max(current.expiresAt, now + clampedTtl));
+    if (nextExpiresAt <= current.expiresAt) return false;
+    agents.set(id, {
+      ...current,
+      expiresAt: nextExpiresAt,
+      ttlMs: Math.ceil(Math.min(PRESENCE_MAX_TTL_MS, Math.max(1000, nextExpiresAt - now))),
+    });
+    return true;
+  }
+
   return {
     snapshot,
+    get,
     upsert(input, { mergeTargets = false } = {}) {
       const now = Date.now();
-      const state = validate(input, now);
+      const state = validatePresenceInput(input, now);
       prune(now);
       const shouldMergeTargets = mergeTargets === true || input?.mergeTargets === true;
       const removeBoardIdSet = new Set(Array.isArray(input?.removeBoardIds) ? input.removeBoardIds : []);
@@ -367,8 +141,29 @@ export function createPresenceHub(broadcast = () => {}) {
         return null;
       }
       if (!existing && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
+
+      const incomingSource = state.source ?? 'explicit-mcp';
+      const existingSource = existing?.source ?? 'explicit-mcp';
+      // 显式 MCP / orca-direct 优先于零 MCP 观测推导（orca-inferred）
+      if (
+        existing
+        && existing.expiresAt > now
+        && incomingSource === 'orca-inferred'
+        && existingSource !== 'orca-inferred'
+        && isActiveTargetAction(existing.action)
+      ) {
+        return existing;
+      }
+      const replacingInferred = Boolean(
+        existing
+        && existing.expiresAt > now
+        && existingSource === 'orca-inferred'
+        && incomingSource !== 'orca-inferred',
+      );
+
       const preserveChangeContext = Boolean(
         existing
+        && !replacingInferred
         && existing.expiresAt > now
         && existing.action !== 'done'
         && (existing.batchId || existing.itemId || existing.selector)
@@ -391,7 +186,7 @@ export function createPresenceHub(broadcast = () => {}) {
       let removedToEmpty = false;
       let hydratedFromPrimary = false;
       if (shouldMergeTargets || hasRemovals || (preserveChangeContext && hasTargetLocator(state))) {
-        const rawBaseTargets = existingTargetsOf(existing, now);
+        const rawBaseTargets = replacingInferred ? [] : existingTargetsOf(existing, now);
         const baseTargets = hasRemovals
           ? rawBaseTargets.filter(t => {
               const key = t.targetKey || deriveTargetKey(t);
@@ -402,7 +197,7 @@ export function createPresenceHub(broadcast = () => {}) {
           : rawBaseTargets;
         const incomingTargets = hasExplicitTargets
           ? state.targets
-          : (hasTargetLocator(state) ? [snapshotTargetFromState(state, now + state.ttlMs)] : []);
+          : (hasTargetLocator(state) ? [snapshotTargetFromState(state, now + state.ttlMs, now)] : []);
         const merged = mergeTargetLists(baseTargets, incomingTargets);
         if (hasRemovals && !hasTargetLocator(state) && !hasExplicitTargets) {
           if (merged.length === 0) {
@@ -437,7 +232,9 @@ export function createPresenceHub(broadcast = () => {}) {
       const activeMergedTarget = shouldMergeTargets && Array.isArray(nextTargets)
         ? [...nextTargets].reverse().find(t => t && isActiveTargetAction(t.action))
         : null;
-      const primaryMerged = hydratedFromPrimary && Array.isArray(nextTargets) && nextTargets.length > 0
+      const primaryMerged = (hydratedFromPrimary || (activeMergedTarget && !isActiveTargetAction(state.action)))
+        && Array.isArray(nextTargets)
+        && nextTargets.length > 0
         ? (activeMergedTarget ?? nextTargets[0])
         : null;
 
@@ -468,6 +265,12 @@ export function createPresenceHub(broadcast = () => {}) {
       agents.set(agent.agentId, agent);
       broadcast(snapshot());
       return agent;
+    },
+    touchBuildingLeases(agentId, { ttlMs = BUILDING_LEASE_TTL_MS, maxLeaseAgeMs = BUILDING_LEASE_MAX_AGE_MS, now = Date.now() } = {}) {
+      return touchTargets(agentId, { ttlMs, maxLeaseAgeMs, onlyBuildingLease: true, now });
+    },
+    touchAgent(agentId, { ttlMs = 15_000, maxLeaseAgeMs = BUILDING_LEASE_MAX_AGE_MS, now = Date.now() } = {}) {
+      return touchTargets(agentId, { ttlMs, maxLeaseAgeMs, onlyBuildingLease: false, now });
     },
     remove(id) {
       if (!validAgentId(id)) throw new PresenceError(422, 'Agent ID 无效');
@@ -645,7 +448,7 @@ export function deriveBatchPresence({
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
   const activeItems = list.filter(isUnfinishedItem);
   if (activeItems.length > 0) {
-    const effectiveAction = actions.includes(action) ? action : 'editing';
+    const effectiveAction = PRESENCE_ACTIONS.includes(action) ? action : 'editing';
     const nextItem = activeItems[0];
     const boardId = nextItem.boardId ?? nextItem.sceneId;
     const selector = resolveItemSelector(nextItem);

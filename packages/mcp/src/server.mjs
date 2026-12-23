@@ -108,6 +108,7 @@ const prompts = [
 const SERVER_INSTRUCTIONS =
   '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
   '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
+  '凡新做或重做页面，动笔写业务代码前必须先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并立即调 miyoo_upsert_board（设 x-agent-status: "building"，无需传 url）建占位画板，待页面代码与路由就绪后再二次调用更新真实 url 与 x-agent-status: "ready"。' +
   '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。' +
   '在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。';
 
@@ -181,7 +182,7 @@ function renderPrompt(promptName, args = {}) {
         role: 'user',
         content: {
           type: 'text',
-          text: `请先调用 miyoo_guide 核对规则，再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
+          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；若需新写页面代码，请先用 miyoo_upsert_board 设 x-agent-status: "building" 建占位画板再写代码，完成后更新真实 url 与 "ready"）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
         },
       }],
     };

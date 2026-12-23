@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { isPlainObject as isObject, resolveSafeCwd } from './runtime-utils.mjs';
@@ -364,6 +364,49 @@ export async function resolveOrcaWorktree({
   };
 }
 
+const NESTED_CANVAS_CACHE_TTL_MS = 10_000;
+const nestedCanvasManifestCache = new Map();
+
+export function extractSessionCwd(item) {
+  if (!isObject(item)) return null;
+  for (const candidate of [item.cwd, item.workingDirectory, item.workingDir]) {
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (trimmed && path.isAbsolute(trimmed)) return trimmed;
+    }
+  }
+  return null;
+}
+
+async function hasCanvasManifestCached(dir, { lstatImpl = lstat, nowFn = () => Date.now(), useCache = true } = {}) {
+  const now = nowFn();
+  if (useCache) {
+    const cached = nestedCanvasManifestCache.get(dir);
+    if (cached && (now - cached.at) < NESTED_CANVAS_CACHE_TTL_MS) return cached.exists;
+  }
+  const exists = await lstatImpl(path.join(dir, 'canvas', 'canvas.json')).then(s => s.isFile()).catch(() => false);
+  if (useCache) {
+    if (nestedCanvasManifestCache.size > 512) nestedCanvasManifestCache.clear();
+    nestedCanvasManifestCache.set(dir, { exists, at: now });
+  }
+  return exists;
+}
+
+async function hasNestedCanvasBetween(projectReal, targetReal, { lstatImpl = lstat, hasCanvasManifestImpl = null, nowFn = () => Date.now() } = {}) {
+  let curr = targetReal;
+  const useCache = lstatImpl === lstat && !hasCanvasManifestImpl;
+  for (let depth = 0; depth < 64 && curr && curr !== projectReal; depth += 1) {
+    const exists = hasCanvasManifestImpl
+      ? Boolean(await hasCanvasManifestImpl(curr))
+      : await hasCanvasManifestCached(curr, { lstatImpl, nowFn, useCache });
+    if (exists) return true;
+    const parent = path.dirname(curr);
+    if (!parent || parent === curr || !within(projectReal, parent)) break;
+    curr = parent;
+  }
+  return false;
+}
+
 /**
  * 使用 `realpath` 归一化筛选属于当前项目（含子仓目录）的 Orca 会话列表。
  */
@@ -374,6 +417,9 @@ export async function matchProjectOrcaSessions({
   includeSubdirs = true,
   includeTerminals = false,
   realpathImpl = realpath,
+  lstatImpl = lstat,
+  hasCanvasManifestImpl = null,
+  nowFn = () => Date.now(),
 } = {}) {
   const projectReal = await safeRealpath(projectDir, realpathImpl);
   if (!projectReal) return [];
@@ -409,7 +455,8 @@ export async function matchProjectOrcaSessions({
     if (!sessionId) continue;
 
     const wtId = typeof item.worktreeId === 'string' ? item.worktreeId.trim() : '';
-    const rawPath = extractWorktreePath(item)
+    const rawPath = extractSessionCwd(item)
+      ?? extractWorktreePath(item)
       ?? (wtId ? worktreePathById.get(wtId) ?? worktreePathById.get(formatOrcaWorktreeSelector(wtId)) : null);
     if (!rawPath) continue;
     const wtReal = await resolveCachedReal(rawPath);
@@ -418,6 +465,7 @@ export async function matchProjectOrcaSessions({
     const exact = wtReal === projectReal;
     const isSubdir = includeSubdirs && !exact && within(projectReal, wtReal);
     if (!exact && !isSubdir) continue;
+    if (isSubdir && await hasNestedCanvasBetween(projectReal, wtReal, { lstatImpl, hasCanvasManifestImpl, nowFn })) continue;
 
     matched.push({
       sessionId,
