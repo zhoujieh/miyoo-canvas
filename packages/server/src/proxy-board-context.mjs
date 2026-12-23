@@ -36,9 +36,12 @@ function normalizeMatchUrl(value, service, containerQueryKeys, { stripContainer 
   if (stripContainer && containerQueryKeys.size > 0) {
     for (const key of containerQueryKeys) parsed.searchParams.delete(key);
   }
-  const pathname = trimSlash && parsed.pathname.length > 1
-    ? (parsed.pathname.replace(/\/+$/, '') || '/')
-    : parsed.pathname;
+  let pathname = parsed.pathname;
+  if (trimSlash && pathname.length > 1) {
+    let end = pathname.length;
+    while (end > 1 && pathname.charCodeAt(end - 1) === 47) end--;
+    pathname = end === pathname.length ? pathname : pathname.slice(0, end);
+  }
   if (!sortParams) return pathname + parsed.search;
   const entries = [...parsed.searchParams.entries()].sort((a, b) =>
     a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]));
@@ -104,7 +107,8 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   };
 
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
-  const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
+  const sameOriginRef = Boolean(refUrl && (!service.proxyOrigin || refUrl.origin === service.proxyOrigin));
+  const refPath = sameOriginRef ? refUrl.pathname + refUrl.search : null;
   // 仅宿主确认的 ID 能选容器，且必须同时属于该服务、该预览并启用桥。路径只供资源样式改写。
   const enabled = candidates.filter(scene => scene.embed?.bridge !== false);
   const canBind = enabled.length > 0;
@@ -115,7 +119,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   let matchedList = null;
   if (exactBoard.length) matchedList = exactBoard;
   else if (reqMatches.length === 1) matchedList = reqMatches;
-  else if (refMatches.length === 1) matchedList = refMatches;
+  else if (!reqMatches.length && refMatches.length === 1) matchedList = refMatches;
   else if (candidates.length === 1) matchedList = candidates;
 
   if (!matchedList) {
