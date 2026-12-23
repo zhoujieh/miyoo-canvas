@@ -1,60 +1,34 @@
 # MiYoo ux Canvas
 
-本文件是仓库面向所有开发者与编码 Agent 的唯一工程与协作规范。
+本文件是仓库面向开发者与编码 Agent 的核心工程与协作规范（上限 `≤ 120 行` 且 `≤ 6,000 字符`，由 `scripts/check-docs.mjs` 硬控）。
 
-## 1. 基本红线
-- **改前先查文档**：改代码前先查架构文档（[`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md)）与 UI 约定（[`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)）。
-- **画布 UI 组件与主题铁律**：新增或修改画布界面前先在仓内运行 `npx astryx component <Name> --zh --dense` / `npx astryx search <关键词> --json` / `npx astryx theme list --json` 核对组件原语与标准 Props（如 `isDisabled`），统一走 `MiYooProvider` + `canvasTheme` 主题机制，严禁新增 `.astryx-*` 私有样式覆盖；完整 4 条铁律见 [`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)。
-- **严守任务范围（不私自加戏）**：严格按任务单/Issue「本次要做」实施，范围内的必要逻辑、状态与边界（如空态、撤销、防抖）应考虑周全；**严禁**顺手新增未勾选的功能、UI、按钮、提示文案、显示区域或跨模块绑定关系。若遇新需求与旧概念/旧数据结构撞车（如默认复用旧字段导致联动），须先停下来请示，不私自合并；交付时须单列任何超出原清单的改动（无则注明无）。
+## 1. 元原则与基本红线
+- **结构优于文字（Encode Lessons in Structure）**：能写成 `lint` / 单测 / Hook / 脚本的规则一律用机制硬控并删除文字；同一类纠偏出现第 2 次必须转机制。
+- **改前先查文档**：改代码前先查 [`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md) 与 [`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)。
+- **画布 UI 组件与主题铁律**：改画布界面前先运行 `npx astryx component <Name> --zh --dense` / `npx astryx search <关键词> --json` / `npx astryx theme list --json` 核对组件原语与标准 Props，统一走 `MiYooProvider` + `canvasTheme`，严禁新增 `.astryx-*` 私有样式覆盖。
+- **严守任务范围**：严格按任务单/Issue「本次要做」实施，严禁顺手新增未勾选的功能、UI、按钮、提示文案或跨模块绑定；遇新需求与旧概念/数据结构撞车须先停下请示；交付时单列超范围改动（无则注明无）。
 - **表达与证据**：全程简明中文，严格区分**实测**、**推测**与**未验证项**。
-- **隐私与现场保护**：严禁在仓库代码、测试或文档中写入本机绝对路径、内网域名、账号、Cookie、Token 或私有载荷；不触碰仓库以外的业务项目。
-- **依赖与协议**：本项目采用 Apache-2.0 协议；新增正式依赖须在 Issue/任务书中说明用途，许可证不明或非 MIT / Apache-2.0 时先取得维护者同意。
+- **隐私与现场保护**：严禁写入本机绝对路径、内网域名、账号、Cookie、Token 或私有载荷；不触碰仓库以外的业务项目。
+- **依赖与协议**：Apache-2.0 协议；新增正式依赖须说明用途，非 MIT / Apache-2.0 先取得维护者同意。
 
 ## 2. 构建、测试与门禁（Node `>= 22.13.0`，推荐 Node 24）
-- **Node 版本守卫**：根目录 `.nvmrc` 为 Node 24，`engines` 要求 `>= 22.13.0`；`npm run build` / `test` / `lint` / 发版最前面都会运行 [`scripts/check-node-version.mjs`](scripts/check-node-version.mjs)，版本不对立刻中文报错。测试里启动 Node 子进程一律用 `process.execPath`。
 - **构建**：`npm run build`
-- **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名规范、文档治理、来源登记与 MCP 指南同步）
-- **测试隔离**：所有测试必须使用临时端口与独立 `MIYOO_HOME`，禁止占用或影响常驻画布服务端口（`47631` / `47632`）。
-- **测试分工**：自动化测试全面收口到 `npm test` 单测（专保核心业务逻辑、数据持久化/撤销、安全鉴权隔离、代理与 MCP 协议）；不再写也不再跑任何浏览器 E2E，真浏览器交互与页面体验由维护者在预览环境亲测。
-- **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（运行 `build`、`npm test`、`lint`、`check:conventions:dist`）。
+- **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名、文档治理、`AGENTS.md` 体积棘轮、跨包依赖与测试守卫、来源登记、MCP 指南同步）
+- **测试隔离**：所有测试必须使用临时端口与独立 `MIYOO_HOME`，严禁占用常驻画布端口 `47631` / `47632`；Node 子进程一律用 `process.execPath`。
+- **测试分工**：自动化测试收口到 `npm test` 单测，不再写也不再跑浏览器 E2E，真浏览器体验由维护者在预览环境亲测。
+- **发版门禁**：统一执行 `npm run release:publish -- <x.y.z>`（校验更新日志精简度并运行 `build`、`npm test`、`lint`、`check:conventions:dist`）。
 
 ## 3. 分支、提交与交付
-- **分支规范（MiYoo 全线统一）**：唯一常驻主干 `main`（禁强推、禁塞半成品），只读产物分支 `release` 仅由发版脚本更新；开发一律切短分支——版本集成 `version/v<x.y.z>`（并行子任务加 `-<模块>`）、紧急热修 `hotfix/v<x.y.z>`（从线上 Tag 切出）、单主题 `feat|fix|refactor|docs/<topic>`，合入后立即删除本地与远端短分支；仅纯文档规则小改允许直推 `main`，编码 Worker 严禁直推 `main`。
-- **提交规范（MiYoo 全线统一）**：采用 `<type>(<scope>): <中文简述> (Refs #<n>)`，`type` 限于 `feat`/`fix`/`perf`/`refactor`/`style`/`docs`/`test`/`chore`（封板可用 `release:`）；按小点原子提交、提之前必过门禁；过程提交一律写 `Refs #<n>`，**严禁写 `Closes/Fixes #n`**（防未验收自动关单）；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`。
-- 日常开发预览（`47632`）与交互验收统一使用维护者本机在 `~/.miyoo-dev` 登记的真实项目画布（仅存本机，不入仓），不再要求向独立演示仓（`https://github.com/zhoujieh/miyoo-demo`，冻结为静态对外样品）补充演示画板；主仓 `examples/demo-shop/` 仅作极简自包含测试夹具使用。
-- 发版、版本号同步与变更日志登记统一遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)；更新日志（`docs/release/未发布变更.md`、`CHANGELOG.md`、GitHub Release）遵循：**单条 `≤ 25–30` 字**（不含 `#编号`），禁止逗号连环套娃，统一写成 `**短标题**：一句话说清变化`（不写像素值、快捷键、减敏模式等细节）；**单版总数 `≤ 8` 条**，显式分 `### 新增功能` / `### 优化与修复`，发版前合并零碎微调。
+- **分支规范**：唯一常驻主干 `main`（禁强推、禁塞半成品），只读产物分支 `release` 仅由发版脚本更新；开发一律切短分支（`version/v<x.y.z>`、`hotfix/v<x.y.z>`、`feat|fix|refactor|chore|docs/<topic>`），合入后立即删除；编码 Worker 严禁直推 `main`。
+- **提交规范**：`<type>(<scope>): <中文简述> (Refs #<n>)`，`type` 限于 `feat`/`fix`/`perf`/`refactor`/`style`/`docs`/`test`/`chore`（封板可用 `release:`）；过程提交严禁写 `Closes/Fixes/Resolves #n`。
+- **操作 Hook**：主仓 `.claude/hooks/guard-git.sh` 已硬拦直推 `main`、强推及提交信息中的 `Closes/Fixes/Resolves #n`。
+- **更新日志**：遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)；须包含 `### 新增功能` 或 `### 优化与修复`、总条目 `≤ 8` 条、单条正文 `≤ 35` 字（发版门禁硬控）。
+- **交付汇报**：编码 Worker 仅在受阻或最终交付时汇报（`≤ 15` 行），测试与构建输出只取尾部摘要。
 
-## 4. 本仓 Orca 协作入口
-- 日常按**版本工作区**推进：正式需求、排期与大功能由 MiYoo Bot 按建单逻辑统筹派工；交互 UI 小修小改与验收微调可由维护者直接在对应工作区通过普通编码 Agent 改完构建刷新预览，不再对日常改动强制走 [`scripts/workflow.mjs`](scripts/workflow.mjs) 重门禁（仅保留为存量单可选工具）。
-- **三档降频评审与免机械复审**：纯 UI/样式/文案/体验返修/演示/文档脚本 **0 轮免审**；常规功能与画布状态逻辑 **1 轮内网审**（验收前统一审 1 次）；仅公网安全鉴权、代理转发、持久化与并发写、MCP 协议、多项目隔离 5 类红线走**高阶审**。定点修已知 P1（`≤ 4` 文件 + 精准回归单测）免机械复审，仅 P0 或大块核心架构返修才补 1 轮复审。
-- **发版与 Worker 降本约定**：封板发版由当前推进该版本的会话整理日志后直接执行 `npm run release:publish`，不再另派 Stage 1/2 发版 Worker；同模块续做/返修优先复用原编码 Worker；编码 Worker 仅在受阻需拍板或最终交付时汇报（强制 `≤ 15` 行），测试与构建输出只取尾部摘要，上下文涨至约 15 万或跨阶段时换新会话续做。
-
-## 5. 公共能力、依赖与代码约定（2026-12-19 审查沉淀，存量清理见 Issue #171）
-- **先搜再写**：新增常量表、正则、校验、请求辅助前，先全仓搜索是否已有同类实现；已有则复用，不得手写平行副本。同一段逻辑出现第 2 处时评估抽取，出现第 3 处必须抽取。**抽取必须不改变现有行为**，并先补齐能证明行为一致的单测。
-- **公共能力放哪层**：零 Node/DOM 依赖、且被 ≥ 2 个包使用的常量、校验与算法，下沉到 `@miyoo/schema`；仅 `scripts/` 内共用的放 `scripts/` 内共享模块；仅前端共用的放 `packages/canvas/src/` 对应领域目录。
-- **单一来源**：以下内容只允许一份实现——敏感键与凭据脱敏词表、服务 ID 保留字与格式、禁止的代理/身份头名单、页面令牌读取与注入（前端统一经 `packages/canvas/src/canvas/project-path.mjs` 的 `readPageToken` / `withPageTokenHeaders`，不再各自读 `meta` 标签拼头）。
-- **跨包依赖单向**：`@miyoo/schema` 不得依赖其他内部包（尤其不得反向 import `packages/canvas`）；新代码禁止用 `../<其他包>/src/...` 深链引用他包源码，须经该包 `package.json` 的 `exports` 并在使用方声明依赖；新增 Workspace 包或内部依赖须同步声明。
-- **错误处理**：空 `catch {}` 必须判断预期错误码（如 `ENOENT`）或注释降级原因；持久化、校验、鉴权路径禁止静默吞错；服务端 `console.error` 统一带 `[miyoo-<模块>]` 前缀，且消息经脱敏后输出。
-- **新增事项登记清单**：新增 `MIYOO_*` 环境变量须同步 `scripts/check-docs.mjs` 的已登记清单与文档；新增或修改 `schema/*.schema.json` 须确认构建产物与插件运行时清单同步；升级 `lucide-react` 须同步 `packages/schema/src/layout/lucide-icon-names.mjs` 白名单。
-- **测试**：新增测试样例统一引用 `SCHEMA_VERSION`，不硬编码版本串；修改 `MIYOO_HOME` 的测试须在 `t.after()` 中成对恢复；运行时代码不得引用 `test/fixtures/`。
-
-## 6. 写测试规范（防止测试无限膨胀，2026-12-19 单测审查沉淀）
-单测是唯一自动化安全网，宁可少而稳，不要多而脆。写之前先过这几关：
-- **该不该写**：只为「核心业务逻辑、数据持久化与撤销、安全鉴权与隔离、代理转发、MCP 协议、多项目隔离」写单测；纯界面样式、文案、间距、动效不写测试，由维护者在预览环境亲测。
-- **先搜再加**：新增用例前先在同模块已有测试里搜是否已覆盖同一行为；已覆盖就扩充原用例的断言，不另起一条。修 Bug 只加一条能复现该 Bug 的最小回归用例。同一函数「正常 / 边界 / 错误」各 1 条为宜，不为「以防万一」堆用例。
-- **只测行为，不测写法**：断言输入→输出与可观察结果；**禁止新增**用 `readFile` 正则去匹配源码、CSS 字面量、变量名、JSX 属性顺序或中文文案逐字比对的用例（重构一动就误报，却不保护用户可见行为）。存量这类断言，改到对应文件时顺手改写成行为断言，不要继续复制。
-- **夹具与工具不重复造**：同一个测试工具（取端口、读 JSON、拉页面令牌、内存后端夹具等）出现第 3 份时必须抽到该包 `test/` 下的共享 `helpers/`；样例数据里的版本串统一用 `SCHEMA_VERSION`，不硬编码。
-- **不真实等待**：不用 `setTimeout` 干等，用假时钟或可控 Promise；确需实等的安全网用例（并发、升级回收）须在用例上注明原因。
-- **复用昂贵准备**：打包、起服务、起浏览器这类耗时准备放在文件顶层或 `before` 里复用，不在每个用例里重复做；单个用例超过 5 秒须注明理由。
-- **全局状态成对恢复**：改了 `MIYOO_HOME`、`globalThis`、环境变量或时钟，必须在 `t.after()` / `finally` 中恢复；所有测试使用临时端口与独立 `MIYOO_HOME`；Node 子进程一律用 `process.execPath` 启动，不依赖 PATH 里的 `node`。
-- **体量预算**：新增测试文件 ≤ 800 行、单个用例 ≤ 120 行，超了就拆或合并；存量超限文件（如 1,500 行以上的）只降不增，改动时顺手拆。`npm test` 总耗时以 2026-12-19 基线（约 63 秒）为准，新增后涨幅超过 20% 须说明原因并优先优化。
-- **删测试的规矩**：只删「重复 / 恒真或空断言 / 测已删除功能 / 同一行为已有更稳测试覆盖」的；核心六类只合并不删，合并后断言数不减。删前后对比各包 src 文件行覆盖率，任何文件覆盖率下降即回退。
-
-### 6.1 测试分类与命名（一眼看懂、快速定位）
-- **目录分类**：测试目录镜像源码——`packages/<包>/test/<领域目录>/<被测模块>.test.mjs`，领域目录与该包 `src/` 下的领域目录同名（如 canvas 的 `agents`、`board`、`canvas`、`flow`、`inspector`、`review`、`ui`、`workspace`）。文件不足约 40 个的包保持平铺；超过就按领域分。公共工具放 `test/helpers/`，静态数据放 `test/fixtures/`，二者不放 `*.test.mjs`。测试命令必须递归扫描子目录，新增目录后确认用例总数不少。
-- **文件命名**：`<被测源文件名>.test.mjs`，一个文件只对应一个被测模块；同一模块要拆多个文件时用业务场景词区分（如 `section-history-undo.test.mjs`），不用 `misc`、`utils`、Issue 编号、版本号命名；一律小写 kebab-case（现有规范检查会拦）。
-- **用例标题**：统一写成 `<模块/对象>：<场景> → <预期结果>`，例如 `section-history：撤销删除分组 → 恢复分组与画板位置`。一个用例只验证一个行为，标题里不出现「并且 / 同时」串起多件事；单条标题 ≤ 60 字；Issue 编号放末尾括号 `（#69）`，不作前缀。
-- **核心六类打标签**：属于核心业务、持久化/撤销、鉴权隔离、代理转发、MCP 协议、多项目隔离的用例，标题最前加 `[业务]` `[持久化]` `[撤销]` `[鉴权]` `[代理]` `[MCP]` `[隔离]` 之一。好处：一眼看出哪些只能合并不能删，也能用 `node --test --test-name-pattern='\[鉴权\]'` 单跑某一类。
-- **分组**：同一文件超过 8 个用例时，用 `describe` 按场景分组，组名即场景（如「撤销」「边界」「错误输入」）。
-- **标签只是辅助**：现有标签是 2026-12-19 的一次性初版（约 6 成用例已打，抽样约 1 成归类存疑，也有少量核心用例未打）。标签发现不对就顺手改；**删除或合并测试的依据永远是人工核对 + 覆盖率对比，不能只看标签**，没打标签的用例也要按核心六类的标准判断。
-- **存量**：旧用例标题与文件位置不强制一次改完，改到哪个文件就把它顺手整理成上面的格式。
+## 4. 新增事项登记清单与按需文档
+- 新增 `MIYOO_*` 环境变量 → 同步 `scripts/check-docs.mjs` 已登记清单与文档。
+- 新增或修改 `schema/*.schema.json` → 确认构建产物与插件运行时清单同步。
+- 升级 `lucide-react` → 同步 `packages/schema/src/layout/lucide-icon-names.mjs` 白名单。
+- 公共能力、跨包依赖、错误处理与预览约定 → [`docs/conventions/engineering/code-conventions.md`](docs/conventions/engineering/code-conventions.md)
+- 单测编写、防膨胀、分类命名与标签规范 → [`docs/conventions/engineering/testing.md`](docs/conventions/engineering/testing.md)
+- 发版流程与变更日志细则 → [`docs/release/发版流程.md`](docs/release/发版流程.md)

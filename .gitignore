@@ -16,7 +16,9 @@ probes/ablation/
 .env.*
 .vscode/
 .idea/
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 .cursor/
 .gemini/
 coverage/
