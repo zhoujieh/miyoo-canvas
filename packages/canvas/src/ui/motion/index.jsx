@@ -202,35 +202,50 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
 export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule' } = {}) {
   const prevMultiline = useRef(isMultiline);
   const prevHeight = useRef(0);
+  const animating = useRef(false);
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (!animating.current && node.offsetHeight > 0) prevHeight.current = node.offsetHeight;
+    });
+    observer.observe(node, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [ref]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
     const nextHeight = node.offsetHeight;
     const wasMultiline = prevMultiline.current;
     const lastHeight = prevHeight.current;
     prevMultiline.current = isMultiline;
     prevHeight.current = nextHeight;
-    if (!lastHeight || (wasMultiline === isMultiline && lastHeight === nextHeight)) return;
-    const targetRadius = isMultiline ? expandedRadius : token(node, collapsedToken);
+    if (!lastHeight || (wasMultiline === isMultiline && lastHeight === nextHeight)) return undefined;
+    const collapsedRadius = token(node, collapsedToken);
+    const fromRadius = wasMultiline ? expandedRadius : collapsedRadius;
+    const targetRadius = isMultiline ? expandedRadius : collapsedRadius;
     if (reducedMotion()) {
       node.style.height = '';
       node.style.borderRadius = targetRadius;
-      return;
+      return undefined;
     }
-    const fromRadius = getComputedStyle(node).borderTopLeftRadius;
-    const fromHeight = `${lastHeight}px`;
-    const toHeight = `${nextHeight}px`;
+    let cancelled = false;
+    animating.current = true;
     const animation = play(node, {
-      height: [fromHeight, toHeight],
+      height: [`${lastHeight}px`, `${nextHeight}px`],
       borderRadius: [fromRadius, targetRadius],
     }, 'base');
     animation.then(() => {
-      if (ref.current === node) {
+      if (!cancelled && ref.current === node) {
+        animating.current = false;
+        prevHeight.current = node.offsetHeight;
         node.style.height = '';
         node.style.borderRadius = '';
       }
     });
     return () => {
+      cancelled = true;
+      animating.current = false;
       animation.stop();
       node.style.height = '';
       node.style.borderRadius = '';
