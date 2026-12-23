@@ -9,7 +9,7 @@ import { DeviceFrame } from '../board/device-frame';
 import { previewBadge, scenarioBadges } from '../board/board-status.mjs';
 import { BoardArrivalGlow, FlowLink, flowLabelPositions } from './flow-links';
 import { routeAllEdges } from './edge-routing.mjs';
-import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
+import { boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { linkEmphasisState } from './use-flow-links';
@@ -105,7 +105,7 @@ const toIdSet = value => (
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
   const work = parked ? null : boardWork(board, agents, changeBatches);
   const showBoardGlow = !parked && shouldShowBoardGlow({ board, work, activeGlowBoardIds });
   const boardArrival = !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
@@ -167,8 +167,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         <DeviceFrame board={board} source={source} display={effectiveDisplay} selected={pressed} visible={!offscreen}
-          interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard}>
-          {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
+          interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard} onResumeInterruptedBoard={onResumeInterruptedBoard}>
           {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
           aria-label={'在画板上标注 ' + board.title} onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
@@ -430,7 +429,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards = [], bo
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder), [scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder]);
@@ -453,8 +452,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
     };
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

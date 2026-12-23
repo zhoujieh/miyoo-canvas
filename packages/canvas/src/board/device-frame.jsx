@@ -27,6 +27,8 @@ import { createSnapshotCaptureScheduler } from './snapshot-capture.mjs';
 import { decodeAndCommitSnapshotBlob, resolveSnapshotTaskPriority } from './snapshot-pipeline.mjs';
 import { scheduleSnapshotFetch, snapshotRequestQueue } from './snapshot-request-queue.mjs';
 import { canAdoptHydratedSnapshot } from './snapshot-store.mjs';
+import { BoardCurtainOverlay, BoardInterruptedOverlay, useCurtainReveal } from './curtain-reveal';
+import { CURTAIN_PHASES, isCurtainHoldingLoad } from './curtain-reveal-model.mjs';
 
 const DEPARTURE_FREEZE_TIMEOUT_MS = 800;
 const DEPARTURE_FETCH_BUDGET_MS = 450;
@@ -52,41 +54,19 @@ function BoardContent({ board, isPublicReview = false }) {
     return <img key={imgAttempt} className="board-image" src={url} alt={board.title} draggable={false}
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
   }
-
   const isImage = board.source.kind === 'image';
-  const kind = isImage ? 'image-failed' : 'unconnected';
-  const diagnostic = {
-    boardTitle: board.title,
-    boardId: board.id,
-    filePath: isImage ? board.source.src : '',
-    summary: isImage ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中') : (board.source?.reason || '尚未配置有效的页面地址'),
-  };
-  return <StateView
-    isCompact
-    kind={kind}
-    theme={board.theme}
-    isPublicReview={isPublicReview}
-    diagnostic={diagnostic}
-    onRetry={isImage ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined}
-  />;
+  return <StateView isCompact kind={isImage ? 'image-failed' : 'unconnected'} theme={board.theme} isPublicReview={isPublicReview}
+    diagnostic={{
+      boardTitle: board.title, boardId: board.id, filePath: isImage ? board.source.src : '',
+      summary: isImage ? (url ? '图片资源加载失败' : '图片路径无效或不在项目素材目录中') : (board.source?.reason || '尚未配置有效的页面地址'),
+    }}
+    onRetry={isImage ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined} />;
 }
 
 function PreviewOffline({ board, previewId, isPublicReview = false, onRetry }) {
-  return <StateView
-    isCompact
-    kind="preview-offline"
-    theme={board.theme}
-    isPublicReview={isPublicReview}
-    diagnostic={{
-      boardTitle: board.title,
-      boardId: board.id,
-      service: board.source?.service || '',
-      route: board.source?.path || '',
-      previewId,
-      summary: '对应的分支预览已结束或未注册',
-    }}
-    onRetry={onRetry}
-  />;
+  return <StateView isCompact kind="preview-offline" theme={board.theme} isPublicReview={isPublicReview}
+    diagnostic={{ boardTitle: board.title, boardId: board.id, service: board.source?.service || '', route: board.source?.path || '', previewId, summary: '对应的分支预览已结束或未注册' }}
+    onRetry={onRetry} />;
 }
 
 function LoadStatus({ status, retry, board, source, loadError, bridges, isPublicReview = false, isOverlay = false }) {
@@ -295,7 +275,7 @@ function LiveLayer({
 
 function LiveContent({
   board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive,
-  selected = false, visible = undefined,
+  selected = false, visible = undefined, curtainRetryNonce = 0, suppressFailureOverlay = false, onFrameStatus = null,
 }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
@@ -363,10 +343,11 @@ function LiveContent({
   // 放开公网评审模式客户端活页截图，严禁触发服务端 /api/board-snapshot（由 resolveSnapshotFetchPlan 守门）。
   const canCaptureLive = canCaptureLiveSnapshot({ display, flushing });
   const handleBoardDeadline = useCallback(() => { bridges?.get?.(board.id)?.markFailed?.(); }, [bridges, board.id]);
-  const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt, handleBoardDeadline);
+  const [status, liveStatus, loadError] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt + curtainRetryNonce, handleBoardDeadline);
   const snapshotRevision = useBridgeSelector(bridges, () => bridges?.snapshotRevision?.(board.id) ?? 0);
   const snapshotEpoch = useBridgeSelector(bridges, () => bridges?.snapshotEpoch?.() ?? 0);
   const frameReady = useBridgeSelector(bridges, () => Boolean(bridges?.get?.(board.id)?.ready));
+  useEffect(() => { onFrameStatus?.(frameReady ? 'ready' : status, loadError); }, [frameReady, status, loadError, onFrameStatus]);
   const frameCanCapture = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.canCaptureSnapshot !== false);
   const frameDocKey = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.documentKey ?? '');
   const frameRoute = useBridgeSelector(bridges, () => bridges?.get?.(board.id)?.state?.route ?? '');
@@ -690,13 +671,10 @@ function LiveContent({
 
   const ready = effectiveLive && status === 'ready' && !(effectiveWarm && snapshot);
   const loadStatus = live ? status : effectiveSnapshotStatus;
-  const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
-  const retry = () => {
-    if (live) setLiveAttempt(value => value + 1);
-    else retrySnapshot();
-  };
+  const failure = !suppressFailureOverlay && (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
+  const retry = () => { if (live) setLiveAttempt(value => value + 1); else retrySnapshot(); };
   return <>
-    {effectiveLive && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
+    {effectiveLive && <LiveFrame key={`${liveAttempt}:${curtainRetryNonce}`} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea} />}
     <LayerCover
       ready={ready}
@@ -721,9 +699,21 @@ function LiveContent({
 
 export function DeviceFrame({
   board, source, display: state, interactive: enabled, mode, bridges,
-  isPublicReview = false, onRetryBoard = null, selected = false, visible = undefined, children,
+  isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, selected = false, visible = undefined, children,
 }) {
   const warm = state === 'warm';
+  const [curtainRetryNonce, setCurtainRetryNonce] = useState(0);
+  const [frameStatusInfo, setFrameStatusInfo] = useState({ status: null, error: null });
+  const handleFrameStatus = useCallback((nextStatus, nextError) => {
+    setFrameStatusInfo(prev => (prev.status === nextStatus && prev.error === nextError ? prev : { status: nextStatus, error: nextError }));
+  }, []);
+  const handleSilentRetry = useCallback(() => { setCurtainRetryNonce(n => n + 1); }, []);
+  const curtain = useCurtainReveal({
+    board,
+    frameStatus: source ? frameStatusInfo.status : null,
+    loadError: frameStatusInfo.error,
+    onSilentRetry: handleSilentRetry,
+  });
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
   const display = warm ? 'live' : state;
   const content = useRef(null);
@@ -785,13 +775,18 @@ export function DeviceFrame({
   </div>;
 
   function renderContent(display, interactive) {
+    const holdingCurtain = isCurtainHoldingLoad(curtain.phase);
+    const interrupted = curtain.phase === CURTAIN_PHASES.INTERRUPTED;
     return <div className="device-content" ref={content} inert={warm} style={{ width: w, height: h }}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId}
           isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />
         : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} selected={selected} visible={visible} />
+          isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} selected={selected} visible={visible}
+          curtainRetryNonce={curtainRetryNonce} suppressFailureOverlay={holdingCurtain} onFrameStatus={handleFrameStatus} />
+        : interrupted ? <BoardInterruptedOverlay board={board} isPublicReview={isPublicReview} onResume={onResumeInterruptedBoard} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} isPublicReview={isPublicReview} />}
+      <BoardCurtainOverlay phase={curtain.phase} />
       {children}
     </div>;
   }

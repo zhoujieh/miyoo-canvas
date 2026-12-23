@@ -233,6 +233,8 @@
 - `packages/canvas/src/board/app-tab-bar.jsx`
 - `packages/canvas/src/board/back-boundary.mjs`
 - `packages/canvas/src/board/direct-board-connect.mjs`
+- `packages/canvas/src/board/curtain-reveal-model.mjs`
+- `packages/canvas/src/board/curtain-reveal.jsx`
 - `packages/canvas/src/ui/icon-names.mjs`
 - `packages/canvas/src/ui/voice-pill.jsx`
 - `packages/canvas/src/ui/voice-pill.css`
