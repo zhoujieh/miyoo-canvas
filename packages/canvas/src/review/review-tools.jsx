@@ -34,7 +34,7 @@ export const SHORTCUT_GROUPS = [
     { keys: ['⏎'], label: '交给 Agent', hint: '提交标注给 Agent，或确认属性修改与回复' },
     { keys: [['⌘', '⏎'], ['⌃', '⏎']], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 Agent' },
     { keys: ['⇧', '⏎'], label: '评论换行' },
-    { keys: [['⌘', '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；使用 Tab 时焦点须在画布空白处' },
+    { keys: [['⌘', '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；非输入态按 Tab 直接切换' },
     { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
     { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
   ]],
@@ -74,14 +74,24 @@ function openLayer() {
   return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }
 
-export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer())) {
-  if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || hasOpenLayer()) return false;
+function hasOpenModalDialog() {
+  return typeof document !== 'undefined' && Boolean(document.querySelector('dialog[open]'));
+}
+
+export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer()), hasModalDialog = () => hasOpenModalDialog()) {
+  if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey) return false;
   const {
     active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore,
     canEditCanvas = true, canWriteAnnotation = true,
   } = actions;
   const key = event.key.toLowerCase();
   const editable = editingEvent(event);
+  if (key === 'tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !editable && !hasModalDialog()) {
+    togglePanels();
+    event.preventDefault();
+    return true;
+  }
+  if (hasOpenLayer()) return false;
   let handled = true;
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
     if (!canEditCanvas) return false;
@@ -89,9 +99,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
     togglePanels();
   } else if (event.metaKey || event.ctrlKey) return false;
-  else if (key === 'tab' && !event.shiftKey && !editable && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) {
-    togglePanels();
-  } else if (!active) return false;
+  else if (!active) return false;
   else if (key === 'escape' && !event.shiftKey) {
     if (!dismissExpanded() && !dismissInspector()) {
       if (mode === 'preview') return false;

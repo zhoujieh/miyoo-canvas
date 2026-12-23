@@ -184,8 +184,9 @@ export function installInputModalityListeners(doc = typeof document !== 'undefin
       || (tag === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type))
       || Boolean(target.isContentEditable)
     );
-    if (isTextEntry && event.key !== 'Tab') return;
-    if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    const isShiftTab = event.key === 'Tab' && event.shiftKey;
+    if (isTextEntry && !isShiftTab) return;
+    if (isShiftTab || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       doc.documentElement.dataset.inputModality = 'keyboard';
     }
   }, true);

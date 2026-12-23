@@ -116,8 +116,14 @@ test('[业务] preferences：键盘模态切换 → Space/Enter/Esc 不切 keybo
   keydown({ key: 'ArrowDown', metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'TEXTAREA' } });
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '文本输入内方向键不应触发 keyboard 模态');
 
-  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, target: { tagName: 'TEXTAREA' } });
-  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard');
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'DIV' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '全局收放面板纯 Tab 不应触发 keyboard 模态（#216）');
+
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'TEXTAREA' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'pointer', '输入框内纯 Tab 不应触发 keyboard 模态（#216）');
+
+  keydown({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: true, target: { tagName: 'TEXTAREA' } });
+  assert.equal(doc.documentElement.dataset.inputModality, 'keyboard', 'Shift+Tab 显式导航应触发 keyboard 模态');
 
   markPointerModality(doc);
   assert.equal(doc.documentElement.dataset.inputModality, 'pointer');

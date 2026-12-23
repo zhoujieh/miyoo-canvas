@@ -739,6 +739,12 @@ export function installSelectionModule(ctx) {
     const picking = ctx.canvasTool !== 'preview', key = event.key.toLowerCase();
     const input = isEditableEvent(event);
     if (input && key !== 'escape') return;
+    if (event.isTrusted && !event.repeat && key === 'tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        !document.querySelector('dialog[open]')) {
+      block(event);
+      sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'toggle-panels' });
+      return;
+    }
     if (ctx.canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
       const zoom = key === '0' ? 'zoom-fit' : key === '-' || key === '−' ? 'zoom-out'
         : key === '+' || key === '=' ? 'zoom-in' : '';
@@ -776,23 +782,10 @@ export function installSelectionModule(ctx) {
     return document.elementsFromPoint(x, y).find(element => !element.closest(miyooOverlaySelector));
   }
 
-  ctx.find = find;
-  ctx.selectorOf = selectorOf;
-  ctx.describe = describe;
-  ctx.mountSurface = mountSurface;
-  ctx.renderOverlay = renderOverlay;
-  ctx.setCanvasHover = setCanvasHover;
-  ctx.hasPickModifier = hasPickModifier;
-  ctx.isSpaceKey = isSpaceKey;
-  ctx.isEditableEvent = isEditableEvent;
-  ctx.setSpaceOverlay = setSpaceOverlay;
-  ctx.setCanvasPick = setCanvasPick;
-  ctx.clearCommentPointer = clearCommentPointer;
-  ctx.pointerEnabled = pointerEnabled;
-  ctx.commentPointer = commentPointer;
-  ctx.setCanvasTool = setCanvasTool;
-  ctx.changeCanvasTool = changeCanvasTool;
-  ctx.selectForEdit = selectForEdit;
-  ctx.clearSelection = clearSelection;
-  ctx.targetAt = targetAt;
+  Object.assign(ctx, {
+    find, selectorOf, describe, mountSurface, renderOverlay, setCanvasHover,
+    hasPickModifier, isSpaceKey, isEditableEvent, setSpaceOverlay, setCanvasPick,
+    clearCommentPointer, pointerEnabled, commentPointer, setCanvasTool,
+    changeCanvasTool, selectForEdit, clearSelection, targetAt,
+  });
 }
