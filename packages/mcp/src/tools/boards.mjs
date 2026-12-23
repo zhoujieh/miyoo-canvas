@@ -21,11 +21,14 @@ import {
   computePinnedUnplacedNodes,
   createPlanBoardsTool,
   handlePlanBoards,
+  isActiveGenerating,
   markActiveGenerating,
+  pickNextPlannedBoard,
   pickNextRelayBoard,
   pinUnplacedBoardsInLayout,
   removeBoardsFromPlanState,
   resolveSafeJournalDir,
+  themeSchema,
 } from './board-plan.mjs';
 import {
   agentId,
@@ -115,6 +118,7 @@ async function getState(file, profileOpt, miyooHomeDir) {
       source: board.source,
       device: board.device,
       ...(board.radius !== undefined && { radius: board.radius }),
+      ...(board.theme !== undefined && { theme: board.theme }),
       ...(board.context !== undefined && { context: board.context }),
       ...(board.data !== undefined && { data: board.data }),
       'x-agent-status': board['x-agent-status'],
@@ -487,7 +491,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   };
 }
 
-async function removeTarget(file, args, profileOpt, miyooHomeDir) {
+async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemoved = null) {
   const { id, targetType, cascade = false } = args;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
@@ -498,7 +502,7 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
   let removedKind;
   let removedNodeIds = new Set();
 
-  await retryConflict(async () => {
+  const writtenCanvas = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
     removedNodeIds = new Set();
     return patch(canvasFile, async canvas => {
@@ -578,6 +582,7 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
     });
   }
 
+  onRemoved?.(writtenCanvas.data);
   return { removed: { id, type: removedKind, removedIds: [...removedNodeIds] } };
 }
 
@@ -628,6 +633,7 @@ export const boardTools = [
     },
     device: deviceSchema,
     radius: radiusSchema,
+    theme: { ...themeSchema, description: '可选主题名（如 light / dark）。' },
     context: contextSchema,
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     identity: { anyOf: [boardId, { type: 'null' }], description: '绑定的场景账号身份 ID（写入 data.identity）；传 null 恢复默认身份；省略则保持原样。' },
@@ -645,6 +651,8 @@ export const boardTools = [
     id: boardId,
     targetType: enumeration('board', 'link', 'group', 'page'),
     cascade: boolean,
+    agentId,
+    agentName: name,
   }, ['id']),
 ];
 
@@ -668,7 +676,11 @@ export async function handleBoardTool(toolName, args, ctx) {
         writtenCanvas = canvasDoc; writtenProjectRoot = rootDir; placedIntoGroup = Boolean(meta?.placedIntoGroup); transitionedToReady = Boolean(meta?.transitionedToReady);
       });
     }
-    if (toolName === 'miyoo_remove') return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir);
+    if (toolName === 'miyoo_remove') {
+      return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir, canvasDoc => {
+        writtenCanvas = canvasDoc;
+      });
+    }
     throw new Error('未知工具：' + toolName);
   });
 
@@ -681,8 +693,13 @@ export async function handleBoardTool(toolName, args, ctx) {
       provider: ctx.getClientType?.() ?? null, label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,
     }).catch(() => {});
   }
-  const effectiveAgentId = ctx.registeredAgentId ?? (toolName === 'miyoo_upsert_board' ? args.agentId : null);
+  const effectiveAgentId = ctx.registeredAgentId ?? ((toolName === 'miyoo_upsert_board' || toolName === 'miyoo_remove') ? args.agentId : null);
   const removedIds = toolName === 'miyoo_remove' && Array.isArray(result?.removed?.removedIds) ? result.removed.removedIds.slice(0, 200) : [];
+  const removedActive = Boolean(
+    toolName === 'miyoo_remove'
+    && effectiveAgentId
+    && removedIds.some(removedId => isActiveGenerating(ctx, effectiveAgentId, removedId)),
+  );
   if (toolName === 'miyoo_remove' && removedIds.length > 0) {
     removeBoardsFromPlanState(ctx, removedIds);
   }
@@ -701,23 +718,38 @@ export async function handleBoardTool(toolName, args, ctx) {
       ...(isBuilding ? { buildingLease: true } : {}),
       ttlMs: isBuilding ? BUILDING_LEASE_TTL_MS : (isReady ? DONE_LINGER_TTL_MS : 30_000),
     };
-    const nextRelay = toolName === 'miyoo_upsert_board' && isReady
-      ? pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, args.boardId, resolvedGroupId)
-      : null;
-    const targets = [boardTarget];
-    if (nextRelay) {
-      markActiveGenerating(ctx, effectiveAgentId, [nextRelay.board.id]);
-      targets.push({
-        boardId: nextRelay.board.id,
-        ...(nextRelay.groupId ? { sceneId: nextRelay.groupId } : {}),
-        ...(args.label !== undefined ? { label: args.label } : {}),
-        action: 'generating',
-        buildingLease: true,
-        ttlMs: BUILDING_LEASE_TTL_MS,
-      });
+    let nextRelay = null;
+    if (toolName === 'miyoo_upsert_board' && isReady) {
+      nextRelay = pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, args.boardId, resolvedGroupId);
+    } else if (toolName === 'miyoo_remove' && removedActive) {
+      nextRelay = pickNextPlannedBoard(ctx, effectiveAgentId, writtenCanvas);
     }
+    const relayTarget = nextRelay
+      ? {
+          boardId: nextRelay.board.id,
+          ...(nextRelay.groupId ? { sceneId: nextRelay.groupId } : {}),
+          ...(args.label !== undefined ? { label: args.label } : {}),
+          action: 'generating',
+          buildingLease: true,
+          ttlMs: BUILDING_LEASE_TTL_MS,
+        }
+      : null;
+    if (nextRelay) markActiveGenerating(ctx, effectiveAgentId, [nextRelay.board.id]);
+
+    const targets = toolName === 'miyoo_remove'
+      ? (relayTarget ? [relayTarget] : [])
+      : (relayTarget ? [boardTarget, relayTarget] : [boardTarget]);
     const payload = toolName === 'miyoo_remove'
-      ? { action: 'editing', removeBoardIds: removedIds }
+      ? (relayTarget
+          ? {
+              action: 'generating',
+              boardId: relayTarget.boardId,
+              ...(relayTarget.sceneId ? { sceneId: relayTarget.sceneId } : {}),
+              ttlMs: BUILDING_LEASE_TTL_MS,
+              removeBoardIds: removedIds,
+              targets,
+            }
+          : { action: 'editing', removeBoardIds: removedIds })
       : {
           label: args.label,
           boardId: args.boardId,

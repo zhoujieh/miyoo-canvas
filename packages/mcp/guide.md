@@ -54,7 +54,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `method` ≤ 16。
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
-  - `device`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
+  - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle`、`boards[].title` ≤ 120。
