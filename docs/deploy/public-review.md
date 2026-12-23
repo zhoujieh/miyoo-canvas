@@ -1,6 +1,6 @@
 # 公网评审模式（`public-review`）部署与同步指南
 
-本文档说明如何将 MiYoo ux Canvas 部署为只读 / 受控评论的公网评审实例，并通过 `scripts/publish.mjs` 与 `scripts/pull-feedback.mjs` 完成本机与云端的无冲突双向同步。
+本文档说明如何将 MiYoo Canvas 部署为只读 / 受控评论的公网评审实例，并通过 `scripts/publish.mjs` 与 `scripts/pull-feedback.mjs` 完成本机与云端的无冲突双向同步。
 
 > **安全提示**：本文档全部使用占位符（如 `canvas.example.com`、`<YOUR_SERVER_IP>`、`<YOUR_SECRET>`）。部署前请替换为你的实际域名、路径与高熵随机 Token，严禁将真实凭据提交到代码仓。
 

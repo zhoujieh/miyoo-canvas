@@ -6,7 +6,12 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
+import { useCanvasHistory } from './history/use-canvas-history';
+import { createBoardMoveCommand } from './history/canvas-commands.mjs';
+import { pruneDeliveredSheetCommands } from './history/comment-commands.mjs';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
+import { deriveWorkspaceAgentActivity } from './agents/agent-activity-selector.mjs';
+import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
@@ -33,14 +38,13 @@ import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
 import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
-import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from './ui';
 import { ErrorBoundary } from './ui/error-boundary';
 import { MOTION_PRESETS, MotionPanel, Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
-import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
+import { computeElementLocatePan, resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
 import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
@@ -202,6 +206,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     canvasEtag: data.etags?.canvas, connected, patchDocument, agents: mergedAgents,
     enabled: capabilities.canManageChanges,
   });
+  const workspaceActivity = useMemo(() => deriveWorkspaceAgentActivity({ canCollaborateAgent: capabilities.canCollaborateAgent, presenceAgents: agents, connectedAgents, changeItems: changeSheet.state.items, changeBatches: changeSheet.state.batches, model }), [capabilities.canCollaborateAgent, agents, connectedAgents, changeSheet.state.items, changeSheet.state.batches, model]);
   const changeItemsByAnnotationId = useMemo(() => {
     const map = new Map();
     for (const item of changeSheet.state.items) {
@@ -216,12 +221,26 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
     onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
     onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
-    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
+    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) { const entry = resolveSceneEntryById(snap.sceneTabId, entries); if (entry) chooseScene(entry); } const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
+
+  const canvasHistory = useCanvasHistory({
+    getLatestSnapshot: () => patchDocument.getLatestSnapshot?.() ?? { data, etags: data.etags ?? {} },
+    canEditCanvas: capabilities.canEditCanvas,
+    canWriteAnnotation: capabilities.canWriteAnnotation,
+    isPublicReview,
+    onAfterRestore: command => {
+      const targetScene = resolveRestoreSceneTarget({ command, currentId: current.id, entries, sceneBoards: scene?.boards ?? [], model });
+      if (targetScene) chooseScene(targetScene);
+    },
+  });
+  useEffect(() => {
+    pruneDeliveredSheetCommands(canvasHistory.engine, changeSheet.state.items, changeItemsByAnnotationId);
+  }, [changeSheet.state.items, changeItemsByAnnotationId, canvasHistory.engine]);
 
   const review = useCanvasReview({
     data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected,
-    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id,
+    changeItemsByAnnotationId, capabilities, voice, currentSceneTabId: current.id, historyEngine: canvasHistory.engine,
     onDirectDispatchComment: capabilities.canCollaborateAgent ? handleDirectDispatchComment : undefined,
     onRecallItem: capabilities.canManageChanges ? (id => changeSheet.recallItems([id])) : undefined,
     onDismissActive: () => {
@@ -235,10 +254,19 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, [handleRestoreProperty, chooseScene, current.id, entries]);
   const history = usePropertyHistory(data, patchDocument, {
     onRestore: handleRestoreWithScene,
-    canEditCanvas: capabilities.canEditCanvas,
-    isPublicReview,
+    historyEngine: canvasHistory.engine,
+    sceneScopeId: current.id,
   });
-  const boardMoves = useBoardMoves(data, model, patchDocument);
+  const boardMoves = useBoardMoves(data, model, patchDocument, {
+    historyEngine: canvasHistory.engine,
+    sceneScopeId: current.id,
+    createMoveCommand: ({ entry, sceneScopeId }) => createBoardMoveCommand({
+      entry,
+      sceneScopeId,
+      patchDocument,
+      getModel: () => model,
+    }),
+  });
 
   const styles = useStyleDrafts({
     bridges,
@@ -253,6 +281,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sheetItems: changeSheet.state.items,
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
+    historyEngine: canvasHistory.engine,
+    sceneScopeId: current.id,
   });
   const hasInspector = capabilities.canEditCanvas
     ? (mode === 'edit'
@@ -288,6 +318,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
     canEditCanvas: capabilities.canEditCanvas,
     canWriteAnnotation: capabilities.canWriteAnnotation,
+    canManageScenarios: capabilities.canManageScenarios,
     dismissInspector: escapeInspector,
     dismissExpanded: () => clearSelectedChangeItem() || voice.handleEscape() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
@@ -335,6 +366,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     styles,
     history,
     boardMoves,
+    canvasHistory,
     selectBoard,
     changeMode,
     clearSelectedChangeItem,
@@ -535,7 +567,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} />;
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -573,8 +605,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
         {voice.shouldShowBeacon(review.active) && <VoiceRecordingBeacon elapsedMs={voice.state.elapsedMs} onJumpBack={voice.jumpBack} />}
-        <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents}
-            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
+        {capabilities.canCollaborateAgent && <EmptySceneAgentBanner scene={scene} agents={workspaceActivity.emptySceneAgentsById[current.id]} canCollaborateAgent={capabilities.canCollaborateAgent} />}
+        <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents} derivedAgents={workspaceActivity.effectiveAgents} activeGlowBoardIds={workspaceActivity.activeGlowBoardIds}
+            changeItems={changeSheet.state.items} changeBatches={workspaceActivity.effectiveChangeBatches} selected={selectedList}
             inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
             onSelect={handleSelectBoard}
             onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
@@ -597,7 +630,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onRefreshAll={refreshData}
             onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
             expandingElement={expandBoard.expanding}
-            statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
+            statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} historyEngine={canvasHistory.engine} historyNotice={canvasHistory.notice} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
             canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
@@ -703,45 +736,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
           const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
           const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
           if (ok && item.sceneId) {
-            if (!allowDelivered && item.selector && item.prop) {
-              const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
-                && Boolean(item.ruleSelector || item.fallbackSignature);
-              const sharedPayload = isShared ? {
-                ...(item.ruleSelector ? { ruleSelector: item.ruleSelector } : {}),
-                ...(item.fallbackSignature ? { fallbackSignature: item.fallbackSignature } : {}),
-              } : {};
-              const targetRoute = item.route || '/';
-              for (const targetFrame of mountedFrames(bridges, item.sceneId)) {
-                if ((targetFrame.state?.route || '/') !== targetRoute) continue;
-                targetFrame.request?.(BRIDGE_COMMANDS.APPLY_STYLES, {
-                  selector: item.selector,
-                  route: targetFrame.state?.route ?? item.route,
-                  patch: { [item.prop]: null },
-                  ...sharedPayload,
-                }).catch(() => {});
-              }
-              if (isShared) {
-                const originBoard = data.canvas?.scenes?.find(s => s.id === item.sceneId);
-                const serviceId = item.serviceId ?? originBoard?.source?.service ?? null;
-                for (const [bId, bFrame] of bridges.entries()) {
-                  if (bId === item.sceneId || !bFrame?.ready) continue;
-                  const bBoard = data.canvas?.scenes?.find(s => s.id === bId);
-                  if ((bBoard?.source?.service ?? null) !== serviceId) continue;
-                  bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
-                    selector: item.selector,
-                    route: bFrame.state.route,
-                    patch: { [item.prop]: null },
-                    ...sharedPayload,
-                    highlightShared: false,
-                  }).catch(() => {});
-                }
-              }
+            if (!allowDelivered) {
+              styles.recordDeleteStyleItem?.(item);
+              styles.clearDeletedStylePreview?.(item);
             }
-            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), {
-              sceneId: item.sceneId,
-              excludedItemId: item.id,
-            });
-            styles.pruneDeliveredForScene?.(item.sceneId, remaining);
+            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), { sceneId: item.sceneId, excludedItemId: item.id });
+            styles.pruneDeliveredForScene?.(item.sceneId, remaining, { preserveDeleteHistory: !allowDelivered });
           }
         }}
         onDeleteCommentItem={item => {

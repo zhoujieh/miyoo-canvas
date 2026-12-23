@@ -34,7 +34,7 @@ function comment(data, id = 1) {
   const time = new Date(Date.parse('2026-12-10T10:00:00Z') + id * 60000).toISOString();
   return { user: { login: 'zhoujieh' }, author_association: 'OWNER', id,
     created_at: time, updated_at: time,
-    html_url: 'https://github.com/zhoujieh/miyoo-ux-canvas/issues/7#issuecomment-' + id,
+    html_url: 'https://github.com/zhoujieh/miyoo-canvas/issues/7#issuecomment-' + id,
     body: typeof data === 'string' ? data : 'miyoo-workflow ' + JSON.stringify(data) };
 }
 
@@ -1898,7 +1898,7 @@ function migrationFixture(state = 'succeeded') {
   const f = fixture();
   const original = f.read;
   const date = '2026-12-12T16:29:49Z';
-  f.anchor = { id: 7655588595, body: '切换原始依据', issue_url: 'https://api.github.com/repos/zhoujieh/miyoo-ux-canvas/issues/27',
+  f.anchor = { id: 7655588595, body: '切换原始依据', issue_url: 'https://api.github.com/repos/zhoujieh/miyoo-canvas/issues/27',
     user: { login: 'zhoujieh' }, author_association: 'OWNER', created_at: date, updated_at: date };
   f.runs.ctx_c = 'run_old';
   f.pool.push({ ...worker('ctx_c'), state, host: 'local', terminal: 'sender' });
@@ -2549,12 +2549,12 @@ test('#48 补充验证：运行中评审可补登、错补登与未知派工防�
   wrongSup.created_at = wrongSup.updated_at = '2026-12-10T10:00:02Z';
   badSample.f.extra = [wrongSup];
   assert.throws(() => badSample.f.run('deliver'),
-    /删除该评论或换新提交后重试.*77.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/77.*git commit --allow-empty/);
+    /删除该评论或换新提交后重试.*77.*gh api -X DELETE repos\/zhoujieh\/miyoo-canvas\/issues\/comments\/77.*git commit --allow-empty/);
   const straySup = comment({ ...badTpl, dispatch: 'ctx_typo', role: 'implement', reason: '手误写错派工' }, 88);
   straySup.created_at = straySup.updated_at = '2026-12-10T10:00:02Z';
   badSample.f.extra = [straySup];
   assert.throws(() => badSample.f.run('deliver'),
-    /未知派工 ctx_typo.*删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/88.*git commit --allow-empty/);
+    /未知派工 ctx_typo.*删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-canvas\/issues\/comments\/88.*git commit --allow-empty/);
 
   // 反例1：已声明角色被补登覆盖被拒，且给出删评或换新提交修复命令
   const declaredSample = gitFixture(t);
@@ -2562,7 +2562,7 @@ test('#48 补充验证：运行中评审可补登、错补登与未知派工防�
   overrideEntry.created_at = overrideEntry.updated_at = '2026-12-10T10:00:02Z';
   declaredSample.f.extra = [overrideEntry];
   assert.throws(() => declaredSample.f.run('deliver'),
-    /已声明职责，不得补证覆盖.*下一步：删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/66/);
+    /已声明职责，不得补证覆盖.*下一步：删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-canvas\/issues\/comments\/66/);
 
   // 反例2：同号未绑定工作区仍阻塞当前单
   const sameUnbound = fixture();

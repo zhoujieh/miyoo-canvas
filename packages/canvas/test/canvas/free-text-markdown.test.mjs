@@ -37,6 +37,7 @@ const {
   shouldIgnoreEditorBlur,
 } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
 const { useFreeElements } = await loadBundledModule('src/canvas/use-free-elements.jsx', { shimReactDom: true, jsx: 'automatic' });
+const { resolveFontSizeCommit } = await loadBundledModule('src/canvas/free-text-toolbar.jsx', { shimReactDom: true, jsx: 'automatic' });
 
 test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
   const md = [
@@ -697,4 +698,24 @@ test('[业务] 自由文本输入同构与测宽防抖：空编辑器初始化 <
   assert.deepEqual(metrics, { w: 101, h: 32 });
   assert.equal(rectCalled, false);
   assert.deepEqual(subpixelNode.style, { width: '48px', height: '32px' });
+});
+
+test('[业务] free-text-toolbar：shouldIgnoreEditorBlur 放行工具条与预设菜单且 resolveFontSizeCommit 规整数字草稿（#200）', () => {
+  const editorEl = { contains: target => target?.inEditor === true };
+  const toolbarInput = { closest: sel => (sel.includes('free-text-toolbar') ? {} : null) };
+  const presetMenuItem = { closest: sel => (sel.includes('[role="menu"]') ? {} : null) };
+  const canvasPlane = { closest: () => null };
+
+  assert.equal(shouldIgnoreEditorBlur(editorEl, { relatedTarget: { inEditor: true } }), true);
+  assert.equal(shouldIgnoreEditorBlur(editorEl, { relatedTarget: toolbarInput }), true);
+  assert.equal(shouldIgnoreEditorBlur(editorEl, { relatedTarget: presetMenuItem }), true);
+  assert.equal(shouldIgnoreEditorBlur(editorEl, { relatedTarget: canvasPlane }), false);
+  assert.equal(shouldIgnoreEditorBlur(editorEl, { relatedTarget: null }), false);
+
+  assert.equal(resolveFontSizeCommit('24', 16), 24);
+  assert.equal(resolveFontSizeCommit('96', 16), 96);
+  assert.equal(resolveFontSizeCommit('2', 16), 8);
+  assert.equal(resolveFontSizeCommit('999', 16), 256);
+  assert.equal(resolveFontSizeCommit('', 16), 16);
+  assert.equal(resolveFontSizeCommit('abc', 20), 20);
 });

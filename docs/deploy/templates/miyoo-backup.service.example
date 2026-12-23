@@ -2,7 +2,7 @@
 # 说明：配合 miyoo-backup.timer 使用；替换 <YOUR_SERVER_USER> 后执行 systemctl daemon-reload
 
 [Unit]
-Description=MiYoo ux Canvas daily local backup
+Description=MiYoo Canvas daily local backup
 After=local-fs.target
 
 [Service]

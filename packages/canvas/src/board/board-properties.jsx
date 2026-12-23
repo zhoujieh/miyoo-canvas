@@ -2,12 +2,7 @@ import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 
 import { Glyph } from '../ui/icons';
 import { IconButton, Selector, Switch, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
-import {
-  collectHistoryProtectedAssetSrcs,
-  collectImageAssetSrcs,
-  findEvictedAssetSrcs,
-} from '../canvas/free-elements-model.mjs';
-import { projectUrl } from '../canvas/project-path.mjs';
+import { createPropertyHistoryCommand } from '../history/canvas-commands.mjs';
 import { sameJson as same } from '../canvas/shared-utils.mjs';
 import {
   commitPropertyHistory,
@@ -19,6 +14,7 @@ import {
   executeDeleteElements,
   executeDeleteLinks,
   executeDeleteMixed,
+  executeDeleteTopLevel,
   executePropertyCommit,
   executePropertyRestore,
   executeUpdateElement,
@@ -72,71 +68,55 @@ const fieldText = (item, key) => (key === 'radius'
   ? asText(item?.radius ?? (typeof item?.device === 'object' ? item.device?.radius : undefined))
   : asText(item?.[key]));
 
-export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanvas = true, isPublicReview = false } = {}) {
+export function usePropertyHistory(data, patchDocument, { onRestore, historyEngine = null, sceneScopeId = null } = {}) {
+  const engineState = useSyncExternalStore(
+    listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
+    () => (historyEngine ? historyEngine.getState() : null),
+    () => (historyEngine ? historyEngine.getState() : null),
+  );
   const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
-  const historyRef = useRef(history);
-  historyRef.current = history;
   const dataRef = useRef(data);
   dataRef.current = data;
-  const elementsRef = useRef(data?.canvas?.elements ?? []);
-  elementsRef.current = data?.canvas?.elements ?? [];
-  const prevHistoryRef = useRef(history);
-  const sweptRef = useRef(false);
-  const canCleanupAssets = canEditCanvas && !isPublicReview;
-  const canCleanupAssetsRef = useRef(canCleanupAssets);
-  canCleanupAssetsRef.current = canCleanupAssets;
+  const sceneScopeRef = useRef(sceneScopeId);
+  sceneScopeRef.current = sceneScopeId;
+  const onRestoreRef = useRef(onRestore);
+  onRestoreRef.current = onRestore;
 
-  const requestAssetCleanup = (targetSrcs, protectedSrcs, { keepalive = false } = {}) => {
-    if (!canCleanupAssetsRef.current || typeof fetch !== 'function') return;
-    fetch(projectUrl('/api/assets/cleanup'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetSrcs, protectedSrcs }),
-      ...(keepalive ? { keepalive: true } : {}),
-    }).catch(() => {});
-  };
-
-  useEffect(() => {
-    const prev = prevHistoryRef.current;
-    prevHistoryRef.current = history;
-    if (prev === history) return;
-    const evicted = findEvictedAssetSrcs(prev, history, elementsRef.current);
-    if (evicted.length > 0) {
-      requestAssetCleanup(evicted, [...collectHistoryProtectedAssetSrcs(history)]);
+  async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。', { coalesceKey = null } = {}) {
+    if (historyEngine) {
+      setNotice('');
+      const outcome = await historyEngine.runAndPush(async snapshot => {
+        const liveData = snapshot?.data ?? dataRef.current;
+        const res = await executor(liveData);
+        if (res?.layoutWarning) {
+          setNotice(layoutWarningPrefix + writeMessage(res.layoutWarning));
+        }
+        if (res?.ok && res.entry) {
+          return {
+            ok: true,
+            result: res.result ?? { ok: true },
+            command: createPropertyHistoryCommand({
+              entry: res.entry,
+              sceneScopeId: sceneScopeRef.current,
+              patchDocument,
+              coalesceKey,
+              onRestore: (ids, entry, redo) => onRestoreRef.current?.(ids, entry, redo),
+            }),
+          };
+        }
+        return { ok: Boolean(res?.ok), result: res?.result ?? { ok: Boolean(res?.ok) } };
+      }, { coalesceKey });
+      return outcome?.result ?? { ok: Boolean(outcome?.ok) };
     }
-  }, [history]);
-
-  useEffect(() => {
-    if (sweptRef.current || !data?.canvas || !canCleanupAssets) return;
-    sweptRef.current = true;
-    requestAssetCleanup(null, [...collectHistoryProtectedAssetSrcs(historyRef.current)]);
-  }, [data?.canvas, canCleanupAssets]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPageHide = () => {
-      const protectedSrcs = collectHistoryProtectedAssetSrcs(historyRef.current);
-      if (protectedSrcs.size === 0) return;
-      const activeSrcs = collectImageAssetSrcs(elementsRef.current);
-      const orphans = [...protectedSrcs].filter(src => !activeSrcs.has(src));
-      if (orphans.length > 0) {
-        requestAssetCleanup(orphans, [], { keepalive: true });
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    return () => window.removeEventListener('pagehide', onPageHide);
-  }, []);
-
-  async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。') {
     if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
     busy.current = true;
     setPending(true);
     setNotice('');
     try {
-      const outcome = await executor();
+      const outcome = await executor(dataRef.current);
       if (outcome.ok && outcome.entry) {
         setHistory(old => commitPropertyHistory(old, outcome.entry));
       }
@@ -150,17 +130,17 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
     }
   }
 
-  const getLayoutEtag = () => dataRef.current?.etags?.layout ?? null;
+  const getLayoutEtag = () => patchDocument?.getLatestEtag?.('layout') ?? dataRef.current?.etags?.layout ?? null;
 
   function save(target, changes, base, options = {}) {
-    return runCommit(() => executePropertyCommit({
-      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
+    return runCommit(liveData => executePropertyCommit({
+      data: liveData, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(), getLayoutEtag, ...options,
     }));
   }
 
   function saveDefaults(defaultsPatch, sceneClear, base, { defaultsGroup = null } = {}) {
-    return runCommit(() => executePropertyCommit({
-      data,
+    return runCommit(liveData => executePropertyCommit({
+      data: liveData,
       patchDocument,
       target: sceneClear ? { scene: sceneClear.scene } : null,
       changes: sceneClear?.changes ?? null,
@@ -173,42 +153,49 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
   }
 
   function saveBatch(updates) {
-    return runCommit(() => executeBatchPropertyCommit({
-      data, patchDocument, updates, order: historyOrder(), getLayoutEtag,
+    return runCommit(liveData => executeBatchPropertyCommit({
+      data: liveData, patchDocument, updates, order: historyOrder(), getLayoutEtag,
     }));
   }
 
   function removeBatch(ids) {
     return runCommit(
-      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      liveData => executeBatchDelete({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '画板已删除，但清理布局失败。',
     );
   }
 
   function addElement(element, rect) {
     return runCommit(
-      () => executeAddElement({ data, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
+      liveData => executeAddElement({ data: liveData, patchDocument, element, rect, order: historyOrder(), getLayoutEtag }),
       '自由元素已创建，但保存布局失败。',
     );
   }
 
   function updateElement(id, changes, layoutPatch = null) {
     return runCommit(
-      () => executeUpdateElement({ data, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
+      liveData => executeUpdateElement({ data: liveData, patchDocument, id, changes, layoutPatch, order: historyOrder(), getLayoutEtag }),
       '元素内容已更新，但同步布局尺寸失败。',
     );
   }
 
   function deleteElements(ids) {
     return runCommit(
-      () => executeDeleteElements({ data, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
+      liveData => executeDeleteElements({ data: liveData, patchDocument, ids, order: historyOrder(), getLayoutEtag }),
       '元素已删除，但清理布局失败。',
     );
   }
 
   function deleteMixed(sceneIds, elementIds) {
     return runCommit(
-      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      liveData => executeDeleteMixed({ data: liveData, patchDocument, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
+      '选中内容已删除，但清理布局失败。',
+    );
+  }
+
+  function deleteTopLevel(groupIds, sceneIds, elementIds) {
+    return runCommit(
+      liveData => executeDeleteTopLevel({ data: liveData, patchDocument, groupIds, sceneIds, elementIds, order: historyOrder(), getLayoutEtag }),
       '选中内容已删除，但清理布局失败。',
     );
   }
@@ -219,27 +206,27 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
 
   function deleteLinks(ids) {
     return runCommit(
-      () => executeDeleteLinks({ data, patchDocument, ids, order: historyOrder() }),
+      liveData => executeDeleteLinks({ data: liveData, patchDocument, ids, order: historyOrder() }),
       '连线删除失败。',
     );
   }
 
   function addLink(link) {
     return runCommit(
-      () => executeAddLink({ data: dataRef.current, patchDocument, link, order: historyOrder() }),
+      liveData => executeAddLink({ data: liveData, patchDocument, link, order: historyOrder() }),
       '连线创建失败。',
     );
   }
 
   function addScene(scene, { link = null, layoutNodes = null } = {}) {
     return runCommit(
-      () => executeAddScene({
-        data: dataRef.current,
+      liveData => executeAddScene({
+        data: liveData,
         patchDocument,
         scene,
         link,
         layoutNodes,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null,
+        getLayoutEtag,
         order: historyOrder(),
       }),
       '画板已创建，但保存位置失败。',
@@ -248,24 +235,24 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
 
   function addGroup(group, frame, sceneIds = [], options = {}) {
     return runCommit(
-      () => executeAddGroup({
-        data: dataRef.current, patchDocument, group, frame, sceneIds,
+      liveData => executeAddGroup({
+        data: liveData, patchDocument, group, frame, sceneIds,
         index: options?.index,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已创建，但保存布局失败。',
     );
   }
 
   function updateGroup(id, changes) {
-    return runCommit(() => executeUpdateGroup({ data: dataRef.current, patchDocument, id, changes, order: historyOrder() }));
+    return runCommit(liveData => executeUpdateGroup({ data: liveData, patchDocument, id, changes, order: historyOrder() }));
   }
 
   function deleteGroup(id) {
     return runCommit(
-      () => executeDeleteGroup({
-        data: dataRef.current, patchDocument, id,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDeleteGroup({
+        data: liveData, patchDocument, id,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已删除，但清理布局失败。',
     );
@@ -273,9 +260,9 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
 
   function dissolveGroup(id) {
     return runCommit(
-      () => executeDissolveGroup({
-        data: dataRef.current, patchDocument, id,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDissolveGroup({
+        data: liveData, patchDocument, id,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已解散，但同步画板坐标失败。',
     );
@@ -283,43 +270,47 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
 
   function reparentScenes(moves) {
     return runCommit(
-      () => executeReparentScenes({
-        data: dataRef.current, patchDocument, moves,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeReparentScenes({
+        data: liveData, patchDocument, moves,
+        getLayoutEtag, order: historyOrder(),
       }),
       '画板分组已更新，但同步坐标失败。',
     );
   }
 
   function reorderGroups(ids) {
-    return runCommit(() => executeReorderGroups({
-      data: dataRef.current, patchDocument, ids, order: historyOrder(),
+    return runCommit(liveData => executeReorderGroups({
+      data: liveData, patchDocument, ids, order: historyOrder(),
     }));
   }
 
   function renameCategory(items) {
-    return runCommit(() => executeRenameCategory({
-      data: dataRef.current, patchDocument, items, order: historyOrder(),
+    return runCommit(liveData => executeRenameCategory({
+      data: liveData, patchDocument, items, order: historyOrder(),
     }));
   }
 
   function deleteCategory(ids, activeSceneId = null) {
     return runCommit(
-      () => executeDeleteCategory({
-        data: dataRef.current, patchDocument, ids, activeSceneId,
-        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null, order: historyOrder(),
+      liveData => executeDeleteCategory({
+        data: liveData, patchDocument, ids, activeSceneId,
+        getLayoutEtag, order: historyOrder(),
       }),
       '分组已删除，但清理布局失败。',
     );
   }
 
   function moveSceneToCategory(id, category, ids) {
-    return runCommit(() => executeMoveSceneToCategory({
-      data: dataRef.current, patchDocument, id, category, ids, order: historyOrder(),
+    return runCommit(liveData => executeMoveSceneToCategory({
+      data: liveData, patchDocument, id, category, ids, order: historyOrder(),
     }));
   }
 
   function restore(redo = false) {
+    if (historyEngine) {
+      void historyEngine.restore(Boolean(redo));
+      return true;
+    }
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
     if (!entry || busy.current) return false;
@@ -348,10 +339,13 @@ export function usePropertyHistory(data, patchDocument, { onRestore, canEditCanv
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene,
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, deleteTopLevel, updateLink, deleteLinks, addLink, addScene,
     addGroup, updateGroup, deleteGroup, dissolveGroup, reparentScenes, reorderGroups, renameCategory, deleteCategory, moveSceneToCategory,
     restore, report: result => setNotice(writeMessage(result)),
-    canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
+    canUndo: engineState ? engineState.canUndo : history.past.length > 0,
+    canRedo: engineState ? engineState.canRedo : history.future.length > 0,
+    pending: engineState ? (pending || engineState.pending) : pending,
+    notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };
 }

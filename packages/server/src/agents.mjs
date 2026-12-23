@@ -103,6 +103,7 @@ function toPublicAgent(entry) {
 export function createAgentRegistry(broadcast = () => {}, {
   expectedProjectId = null,
   onRemove = null,
+  onHeartbeat = null,
   resolveSessionTitle = null,
   resolveSessionTitles = null,
   hasActiveClients = null,
@@ -335,6 +336,7 @@ export function createAgentRegistry(broadcast = () => {}, {
       leaseToken: nextLeaseToken,
     };
     agents.set(validated.agentId, next);
+    onHeartbeat?.({ agentId: validated.agentId, sessionId: validated.sessionId });
     const changed = pruned
       || evicted
       || !existing

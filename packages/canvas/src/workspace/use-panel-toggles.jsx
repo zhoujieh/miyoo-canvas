@@ -192,7 +192,11 @@ export function usePanelToggles({
   }
 
   function restoreCanvas(redo) {
-    const { history, boardMoves, styles, mode } = actionsRef.current;
+    const { canvasHistory, history, boardMoves, styles, mode } = actionsRef.current;
+    if (canvasHistory) {
+      void canvasHistory.restore(Boolean(redo));
+      return true;
+    }
     const order = redo ? 'redoOrder' : 'undoOrder';
     const target = resolveCanvasRestoreTarget({
       historyPending: history.pending,

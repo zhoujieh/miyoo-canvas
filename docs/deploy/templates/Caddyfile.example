@@ -1,4 +1,4 @@
-# MiYoo ux Canvas 公网评审部署示例（Caddy）
+# MiYoo Canvas 公网评审部署示例（Caddy）
 # 说明：
 # - 仅需单层通配符证书：canvas.example.com 与 *.canvas.example.com
 # - 须使用支持 DNS-01 校验的 Caddy 构建（按所选 DNS 服务商配置对应环境变量）

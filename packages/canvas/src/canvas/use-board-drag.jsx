@@ -10,6 +10,11 @@ import {
   resolveSwapTargetIndex,
 } from './board-swap.mjs';
 import { buildGroupMoveItems, resolveGroupDragMembers } from './free-elements-model.mjs';
+import {
+  buildTopLevelMoveItems,
+  computeTopLevelDragPosition,
+  resolveTopLevelDragMembers,
+} from './top-level-selection.mjs';
 
 /**
  * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示（支持 Shift 轴向锁定防吸偏）。
@@ -198,6 +203,7 @@ export function createBoardSwapController({
  */
 export function useBoardDrag({
   active,
+  data,
   model,
   scene,
   elements,
@@ -216,7 +222,7 @@ export function useBoardDrag({
   const gestureRef = useRef(null);
   const stateRef = useRef(null);
   stateRef.current = {
-    model, scene, elements, area, camera, behavior, canMoveBoards, selectedList, selectedSet,
+    data, model, scene, elements, area, camera, behavior, canMoveBoards, selectedList, selectedSet,
     boardMoves, sections, suppressBoardClick, onPreview, onStopCamera,
   };
 
@@ -273,6 +279,21 @@ export function useBoardDrag({
         return;
       }
       const setPreview = stateRef.current.onPreview;
+      if (drag.hasSections) {
+        const { positionsById, sectionIds, sectionPreview, alignment, spacing } = computeTopLevelDragPosition(drag);
+        setPreview({
+          ids: drag.movingIds,
+          positionsById,
+          moving: true,
+          hasSections: true,
+          sectionIds,
+          sectionPreview,
+          ...(drag.hasElements ? { hasElements: true } : {}),
+          alignment: drag.snap ? alignment : null,
+          spacing: drag.snap ? spacing : null,
+        });
+        return;
+      }
       if (drag.boards) {
         const { positionsById, alignment, spacing } = computeBoardDragPosition(drag);
         setPreview({
@@ -382,7 +403,16 @@ export function useBoardDrag({
     if (!board) return;
     const point = { x: event.clientX, y: event.clientY };
     const allElements = current.elements ?? current.scene.elements ?? [];
-    const group = resolveGroupDragMembers({
+    const mixed = resolveTopLevelDragMembers({
+      selectedList: current.selectedList,
+      selectedSet: current.selectedSet,
+      triggerId: id,
+      model: current.model,
+      scene: current.scene,
+      boards: current.scene.boards,
+      elements: allElements,
+    });
+    const group = mixed?.hasSections ? mixed : resolveGroupDragMembers({
       selectedList: current.selectedList,
       selectedSet: current.selectedSet,
       triggerId: id,
@@ -393,14 +423,21 @@ export function useBoardDrag({
       ? {
           id: event.pointerId,
           board,
+          ...(group.hasSections ? {
+            hasSections: true,
+            sections: group.sections,
+            sectionIds: group.sectionIds,
+            originFrames: group.originFrames,
+            extraItems: group.extraItems,
+          } : {}),
           boards: group.boards,
           elements: group.elements,
           items: group.items,
           movingIds: group.movingIds,
           hasElements: group.hasElements,
           beforeMap: Object.fromEntries(group.boards.map(item => [item.id, current.boardMoves.position(item.id)])),
-          beforeById: group.hasElements
-            ? Object.fromEntries(group.items.map(item => [item.id, current.boardMoves.rect?.(item.id) ?? null]))
+          beforeById: group.hasElements || group.hasSections
+            ? Object.fromEntries((group.hasSections ? group.extraItems : group.items).map(item => [item.id, current.boardMoves.rect?.(item.id) ?? null]))
             : null,
           origin: point,
           point,
@@ -408,9 +445,11 @@ export function useBoardDrag({
           shift: Boolean(event.shiftKey),
           touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
           etag: current.boardMoves.etag,
-          peers: group.hasElements
-            ? [...current.scene.boards, ...allElements].filter(item => !group.movingIds.has(item.id))
-            : current.scene.boards.filter(item => !group.movingIds.has(item.id)),
+          peers: group.hasSections
+            ? group.peers
+            : group.hasElements
+              ? [...current.scene.boards, ...allElements].filter(item => !group.movingIds.has(item.id))
+              : current.scene.boards.filter(item => !group.movingIds.has(item.id)),
           viewport: current.area.current,
           target: event.target,
         }
@@ -479,6 +518,31 @@ export function useBoardDrag({
     }
     drag.snap = !event.altKey;
     drag.shift = Boolean(event.shiftKey);
+    if (drag.hasSections) {
+      const { delta: desiredDelta, sectionIds, sectionPreview } = computeTopLevelDragPosition(drag);
+      if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }
+      const items = buildTopLevelMoveItems({
+        sections: drag.sections,
+        originFrames: drag.originFrames,
+        boards: drag.boards,
+        elements: drag.elements,
+        delta: desiredDelta,
+        beforeById: drag.beforeById,
+        model: current.model,
+        existingNodes: current.data?.layout?.nodes ?? {},
+      });
+      if (!items.length) { current.onPreview(null); return; }
+      const positionsById = Object.fromEntries(drag.extraItems.map(item => [
+        item.id,
+        { x: item.x + desiredDelta.x, y: item.y + desiredDelta.y },
+      ]));
+      const locked = { ids: drag.movingIds, positionsById, moving: false, hasSections: true, sectionIds, sectionPreview, hasElements: drag.hasElements, alignment: null, spacing: null };
+      current.onPreview(locked);
+      const saving = current.boardMoves.moveNodes(items, drag.etag);
+      current.onPreview(prev => (prev === locked ? null : prev));
+      await saving;
+      return;
+    }
     if (drag.hasElements) {
       const { delta: desiredDelta } = computeBoardDragPosition(drag);
       if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }

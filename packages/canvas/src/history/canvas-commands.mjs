@@ -1,0 +1,302 @@
+import { boardLocalPosition, sameBoardPosition } from '../canvas/canvas-guides.mjs';
+import { executePropertyRestore, planPropertyRestore, restoredSceneIds } from '../canvas/property-history.mjs';
+import { mergeSectionAutoExpand } from '../canvas/section-history.mjs';
+import { collectImageAssetSrcs } from '../canvas/free-elements-model.mjs';
+import { sameJson as same } from '../canvas/shared-utils.mjs';
+import { coordinateOf, formatConflictMessage, rectOf } from './footprint.mjs';
+
+const sameRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
+  a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+));
+
+function toNodePatch(target, previous) {
+  if (!target) return null;
+  if (!previous) return target;
+  const clearW = Number.isFinite(previous.w) && !Number.isFinite(target.w);
+  const clearH = Number.isFinite(previous.h) && !Number.isFinite(target.h);
+  if (clearW || clearH) {
+    return { ...target, ...(clearW ? { w: null } : {}), ...(clearH ? { h: null } : {}) };
+  }
+  return target;
+}
+
+function labelForPropertyEntry(entry) {
+  if (!entry) return '画布修改';
+  switch (entry.kind) {
+    case 'addElement': return '新建自由元素';
+    case 'updateElement': return '编辑自由元素';
+    case 'deleteElements': return '删除自由元素';
+    case 'deleteMixed': return '删除选中内容';
+    case 'deleteTopLevel': return '删除选中内容';
+    case 'deleteScenes': return '删除画板';
+    case 'addScene': return '新建画板';
+    case 'addLink': return '新建连线';
+    case 'deleteLinks': return '删除连线';
+    case 'batchUpdate': return '批量修改画板属性';
+    case 'addGroup': return '新建分组';
+    case 'updateGroup': return '修改分组';
+    case 'deleteGroup': return '删除分组';
+    case 'dissolveGroup': return '解散分组';
+    case 'reparentScenes': return '调整画板分组';
+    case 'reorderGroups': return '调整场景排序';
+    case 'renameCategory': return '重命名分类';
+    case 'deleteCategory': return '删除分类';
+    case 'moveSceneToCategory': return '移动场景分类';
+    default:
+      if (entry.defaults) return '修改默认设备属性';
+      if (entry.target?.link) return '修改连线属性';
+      return '修改画板属性';
+  }
+}
+
+function extractEntryAssetSrcs(entry) {
+  if (!entry) return [];
+  const elements = [];
+  if (entry.element) elements.push(entry.element);
+  if (Array.isArray(entry.elements)) {
+    for (const item of entry.elements) elements.push(item?.item ?? item);
+  }
+  if (Array.isArray(entry.groupElements)) {
+    for (const item of entry.groupElements) elements.push(item?.item ?? item);
+  }
+  return [...collectImageAssetSrcs(elements)];
+}
+
+/**
+ * 为多选排列（对齐/分布/等距）构造画板位移 + Section 自动外扩的联合节点变更列表，确保单步原子入栈。
+ */
+export function planArrangedNodesWithSectionExpand({
+  data,
+  model,
+  movingBoards,
+  previousById,
+  positionsById,
+}) {
+  if (!Array.isArray(movingBoards) || !movingBoards.length) return [];
+  const beforeNodes = {};
+  const afterNodes = {};
+  const items = [];
+  for (const board of movingBoards) {
+    const current = model?.boards?.get(board.id);
+    if (!current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
+        current.w !== board.w || current.h !== board.h) {
+      return null;
+    }
+    const targetPos = positionsById instanceof Map ? positionsById.get(board.id) : positionsById?.[board.id];
+    if (!targetPos) continue;
+    const before = previousById instanceof Map ? previousById.get(board.id) : (previousById?.[board.id] ?? null);
+    const after = boardLocalPosition(model, board, targetPos);
+    if (sameBoardPosition(before, after) || sameBoardPosition(board, targetPos)) continue;
+    beforeNodes[board.id] = before;
+    afterNodes[board.id] = after;
+    items.push({ id: board.id, parent: board.parent, before, after });
+  }
+  if (!items.length) return [];
+
+  const expanded = mergeSectionAutoExpand({
+    beforeLayout: data?.layout,
+    afterCanvas: data?.canvas,
+    afterNodes,
+    beforeNodes,
+    devices: data?.devices,
+  });
+  const seen = new Set(items.map(item => item.id));
+  for (const [id, after] of Object.entries(expanded.after ?? {})) {
+    if (seen.has(id)) continue;
+    const before = expanded.before?.[id] ?? null;
+    if (!sameRect(before, after)) {
+      items.push({ id, before, after });
+    }
+  }
+  return items;
+}
+
+/**
+ * 将画板/自由元素/混合节点移动封装为统一历史引擎命令。
+ */
+export function createBoardMoveCommand({ entry, sceneScopeId = null, patchDocument, getModel }) {
+  const label = entry.freeElement
+    ? '移动自由元素'
+    : (entry.kind === 'nodes' || entry.kind === 'batch' ? '批量移动画布对象' : '移动画板');
+
+  const items = entry.kind === 'batch' || entry.kind === 'nodes'
+    ? entry.items
+    : [entry];
+  const focusBoardIds = items.filter(item => !item.freeElement).map(item => item.id).filter(Boolean);
+
+  function validate(snapshot, { redo }) {
+    const data = snapshot?.data;
+    const nodes = data?.layout?.nodes ?? {};
+    const model = getModel?.();
+
+    if (entry.freeElement) {
+      const exists = Boolean((data?.canvas?.elements ?? []).some(el => el?.id === entry.id));
+      const expected = redo ? entry.before : entry.after;
+      if (!exists || !sameRect(rectOf(nodes[entry.id]), expected)) {
+        return { ok: false, conflict: true, label, message: formatConflictMessage(label, '位置或尺寸已变化') };
+      }
+      return { ok: true };
+    }
+
+    if (entry.kind === 'nodes') {
+      const sceneIds = new Set((data?.canvas?.scenes ?? []).map(s => s?.id));
+      const groupIds = new Set((data?.canvas?.groups ?? []).map(g => g?.id));
+      const pageIds = new Set((data?.canvas?.pages ?? []).map(p => p?.id));
+      const elementIds = new Set((data?.canvas?.elements ?? []).map(e => e?.id));
+      for (const item of entry.items) {
+        const exists = sceneIds.has(item.id) || groupIds.has(item.id) || pageIds.has(item.id) || elementIds.has(item.id);
+        const expected = redo ? item.before : item.after;
+        if (!exists || !sameRect(rectOf(nodes[item.id]), expected)) {
+          return { ok: false, conflict: true, label, message: formatConflictMessage(label, '对象布局已变化') };
+        }
+      }
+      return { ok: true };
+    }
+
+    const scenesById = new Map((data?.canvas?.scenes ?? []).map(s => [s?.id, s]));
+    for (const item of items) {
+      const scene = scenesById.get(item.id);
+      const boardParent = model?.boards?.get(item.id)?.parent ?? (scene?.parent ?? null);
+      const node = nodes[item.id];
+      const expected = redo ? item.before : item.after;
+      const target = redo ? item.after : item.before;
+      if (!scene || boardParent !== item.parent || !sameBoardPosition(coordinateOf(node), expected) ||
+          (!target && node && Object.keys(node).length !== 2)) {
+        return { ok: false, conflict: true, label, message: formatConflictMessage(label, '画板位置或归属已变化') };
+      }
+    }
+    return { ok: true };
+  }
+
+  async function apply({ snapshot, redo }) {
+    const nodes = Object.fromEntries(items.map(item => [
+      item.id,
+      redo ? toNodePatch(item.after, item.before) : toNodePatch(item.before, item.after),
+    ]));
+    const baseline = Object.fromEntries(items.map(item => [
+      item.id,
+      redo ? item.before : item.after,
+    ]));
+    const etag = snapshot?.etags?.layout ?? snapshot?.data?.etags?.layout;
+    const res = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
+    if (!res?.ok) {
+      return {
+        ok: false,
+        reason: res?.status === 409 ? 'write' : 'write',
+        result: res,
+        message: '画板移动还原失败，请重试。',
+      };
+    }
+    return { ok: true, result: res };
+  }
+
+  return {
+    domain: 'boardMove',
+    kind: entry.kind ?? 'move',
+    label,
+    sceneScopeId,
+    focusTarget: focusBoardIds.length ? { boardIds: focusBoardIds } : null,
+    entry,
+    validate,
+    undo: ctx => apply({ ...ctx, redo: false }),
+    redo: ctx => apply({ ...ctx, redo: true }),
+  };
+}
+
+/**
+ * 将属性/分组/自由元素/连线等 property-history 条目封装为统一历史引擎命令。
+ */
+export function createPropertyHistoryCommand({
+  entry,
+  sceneScopeId = null,
+  patchDocument,
+  coalesceKey = null,
+  onRestore = null,
+}) {
+  const label = labelForPropertyEntry(entry);
+  const assetSrcs = extractEntryAssetSrcs(entry);
+
+  function merge(prev, next) {
+    if (!prev?.entry || !next?.entry) return null;
+    if (prev.entry.target && next.entry.target && same(prev.entry.target, next.entry.target) && !prev.entry.layout && !next.entry.layout) {
+      const mergedBefore = { ...next.entry.before, ...prev.entry.before };
+      const mergedAfter = { ...prev.entry.after, ...next.entry.after };
+      const mergedEntry = { ...next.entry, before: mergedBefore, after: mergedAfter };
+      return createPropertyHistoryCommand({
+        entry: mergedEntry,
+        sceneScopeId: next.sceneScopeId ?? prev.sceneScopeId,
+        patchDocument,
+        coalesceKey,
+        onRestore,
+      });
+    }
+    return null;
+  }
+
+  return {
+    domain: 'property',
+    kind: entry?.kind ?? 'property',
+    label,
+    sceneScopeId,
+    assetSrcs,
+    coalesceKey,
+    entry,
+    merge,
+    validate(snapshot, { redo }) {
+      const data = snapshot?.data;
+      if (!data) return { ok: false, conflict: true, label, message: formatConflictMessage(label, '画布数据不可用') };
+      const plan = planPropertyRestore(entry, data, redo);
+      if (!plan.ok) {
+        return {
+          ok: false,
+          conflict: true,
+          label,
+          message: formatConflictMessage(label),
+        };
+      }
+      return { ok: true };
+    },
+    async undo({ snapshot, getSnapshot }) {
+      const data = snapshot?.data;
+      const res = await executePropertyRestore({
+        entry,
+        data,
+        patchDocument,
+        redo: false,
+        getLayoutEtag: () => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null,
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          conflict: res.reason === 'stale' || res.reason === 'missing',
+          reason: res.reason,
+          result: res.result,
+          message: res.reason === 'stale' ? formatConflictMessage(label) : (res.result?.diagnostics?.[0]?.message ?? ''),
+        };
+      }
+      onRestore?.(restoredSceneIds(entry, false), entry, false);
+      return { ok: true, result: res };
+    },
+    async redo({ snapshot, getSnapshot }) {
+      const data = snapshot?.data;
+      const res = await executePropertyRestore({
+        entry,
+        data,
+        patchDocument,
+        redo: true,
+        getLayoutEtag: () => getSnapshot?.()?.etags?.layout ?? data?.etags?.layout ?? null,
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          conflict: res.reason === 'stale' || res.reason === 'missing',
+          reason: res.reason,
+          result: res.result,
+          message: res.reason === 'stale' ? formatConflictMessage(label) : (res.result?.diagnostics?.[0]?.message ?? ''),
+        };
+      }
+      onRestore?.(restoredSceneIds(entry, true), entry, true);
+      return { ok: true, result: res };
+    },
+  };
+}

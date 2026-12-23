@@ -258,7 +258,14 @@ export function measureEditorMetrics(node, { fixedWidth = false, elementWidth = 
 }
 
 export function shouldIgnoreEditorBlur(editorEl, event) {
-  return Boolean(event?.relatedTarget && editorEl?.contains?.(event.relatedTarget));
+  const next = event?.relatedTarget;
+  if (!next) return false;
+  if (editorEl?.contains?.(next)) return true;
+  if (typeof next.closest === 'function') {
+    if (next.closest('[data-testid="free-text-toolbar"], .canvas-free-text-toolbar')) return true;
+    if (next.closest('[role="menu"], [role="menuitem"], [popover]')) return true;
+  }
+  return false;
 }
 
 export function dispatchFreeTextKeyDown(event, { onFinish, onFormat, onSpaceShortcut }) {

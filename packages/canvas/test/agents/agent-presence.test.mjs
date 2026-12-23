@@ -382,6 +382,14 @@ test('[业务] Issue #132: 精简为仅整板级光效（无元素互斥）', ()
     shouldShowBoardGlow({ board: boardReady, work: { color: '#435AA8', text: 'Claude · 处理中', agents: [] } }),
     true,
   );
+
+  // 传入 activeGlowBoardIds 时以其为唯一真相源：剔除孤儿 building 与 done 态，仅活跃画板亮流光
+  assert.equal(shouldShowBoardGlow({ board: boardBuilding, work: { text: '构建中' }, activeGlowBoardIds: [] }), false);
+  assert.equal(shouldShowBoardGlow({ board: boardBuilding, work: { text: '构建中' }, activeGlowBoardIds: new Set() }), false);
+  assert.equal(shouldShowBoardGlow({ board: boardBuilding, work: workDone, activeGlowBoardIds: [] }), false);
+  assert.equal(shouldShowBoardGlow({ board: boardBuilding, work: { text: '构建中' }, activeGlowBoardIds: ['board-a'] }), true);
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workSingle, activeGlowBoardIds: new Set(['board-a']) }), true);
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workSingle, activeGlowBoardIds: new Set(['board-other']) }), false);
 });
 
 test('[业务] expandAgentCursorTargets：按 (agentId, targetKey) 展开多目标并兼容旧单目标（#165）', () => {

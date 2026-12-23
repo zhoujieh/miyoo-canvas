@@ -251,6 +251,25 @@ export function buildCanvasApiResponse({
     };
   }
 
+function stripPublicCanvasTransientFields(canvas) {
+  if (!canvas || typeof canvas !== 'object') return canvas ?? null;
+  if (!Array.isArray(canvas.scenes)) return canvas;
+  let mutated = false;
+  const scenes = canvas.scenes.map(scene => {
+    if (!scene || typeof scene !== 'object') return scene;
+    const keys = Object.keys(scene);
+    if (!keys.some(key => key === 'x-agent-status' || key.startsWith('x-agent-'))) return scene;
+    mutated = true;
+    const cleaned = {};
+    for (const key of keys) {
+      if (key === 'x-agent-status' || key.startsWith('x-agent-')) continue;
+      cleaned[key] = scene[key];
+    }
+    return cleaned;
+  });
+  return mutated ? { ...canvas, scenes } : canvas;
+}
+
   const knownDirs = [meta.projectDir, meta.profileDir].filter(Boolean);
   const diagnostics = Array.isArray(data.diagnostics)
     ? data.diagnostics.map(item => ({
@@ -260,7 +279,7 @@ export function buildCanvasApiResponse({
     : [];
 
   return {
-    canvas: data.canvas ?? null,
+    canvas: stripPublicCanvasTransientFields(data.canvas ?? null),
     layout: data.layout ?? null,
     annotations: data.annotations ?? null,
     view: data.view ?? null,

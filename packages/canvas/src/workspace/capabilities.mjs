@@ -88,8 +88,6 @@ const EDIT_SHORTCUT_LABELS = new Set([
   '元素编辑',
   '文本工具',
   '点选元素',
-  '撤销',
-  '重做',
   '删除选中',
   '成组',
   '解散分组',
@@ -98,13 +96,17 @@ const EDIT_SHORTCUT_LABELS = new Set([
   '排序场景',
 ]);
 
+const UNDO_SHORTCUT_LABELS = new Set(['撤销', '重做']);
+
 /**
  * 按能力门控过滤快捷键指南条目，避免在无权限模式下展示已禁用的操作。
  */
 export function filterShortcutGroups(groups, gate) {
   if (!gate) return groups;
+  const canUndoRedo = Boolean(gate.canEditCanvas || gate.canWriteAnnotation || gate.canManageScenarios);
   return groups.map(([group, shortcuts]) => {
     const filtered = shortcuts.filter(item => {
+      if (!canUndoRedo && UNDO_SHORTCUT_LABELS.has(item.label)) return false;
       if (!gate.canEditCanvas && EDIT_SHORTCUT_LABELS.has(item.label)) return false;
       if (!gate.canWriteAnnotation && (item.label === '添加标注' || item.label === '评论换行' || item.label === '仅存修改单' || item.label === '交给 Agent')) return false;
       if (!gate.canCollaborateAgent && (item.label === '交给 Agent' || item.label === '仅存修改单')) return false;

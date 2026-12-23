@@ -76,6 +76,7 @@ const TOOL_ORDER = [
   'miyoo_record_mock',
   'miyoo_get_state',
   'miyoo_upsert_board',
+  'miyoo_plan_boards',
   'miyoo_upsert_link',
   'miyoo_remove',
   'miyoo_set_presence',
@@ -106,8 +107,11 @@ const prompts = [
 ];
 
 const SERVER_INSTRUCTIONS =
-  '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
-  '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
+  '这是 MiYoo Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
+  '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_plan_boards / miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
+  '凡新做或重做页面，先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并按两种标准节奏推进：' +
+  '（1）串行逐页做（干一点放一点）：先调 miyoo_plan_boards({ mode: "sequential", ... }) 一次摆好空画板（x-agent-status: "building"），然后每写完 1 页代码立刻调 miyoo_upsert_board 填入真实 url 与 x-agent-status: "ready" 点亮该页（光标自动接力下一块；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）；' +
+  '（2）并行一起做（先全摆好板再出）：动笔前先调 miyoo_plan_boards({ mode: "parallel", ... }) 一次摆好全部空画板，各自完工各自点亮。' +
   '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。' +
   '在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。';
 
@@ -181,7 +185,7 @@ function renderPrompt(promptName, args = {}) {
         role: 'user',
         content: {
           type: 'text',
-          text: `请先调用 miyoo_guide 核对规则，再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
+          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；多页新做/重做前先调 miyoo_plan_boards 一次摆好 building 空画板，再每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 "ready" 逐页点亮；单页也可直接 miyoo_upsert_board 设 "building" 完成后再转 "ready"）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
         },
       }],
     };
@@ -208,6 +212,9 @@ export function createCanvasTools({
   queueState = null,
 }) {
   const queues = queueState ?? { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+  queues.plannedQueues ??= new Map();
+  queues.activeGeneratingTargets ??= new Map();
+  queues.noAutoRelayBoards ??= new Map();
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = validateServerOrigin(server);
@@ -287,6 +294,9 @@ export function createCanvasTools({
     report,
     requestPreviews,
     loadGuideText,
+    plannedQueues: queues.plannedQueues,
+    activeGeneratingTargets: queues.activeGeneratingTargets,
+    noAutoRelayBoards: queues.noAutoRelayBoards,
   };
 
   return async function call(toolName, args = {}) {
@@ -401,7 +411,7 @@ export function serve({
       const regEntry = regManager.getOrCreate(resolved);
       let queueState = queuesByTarget.get(targetKey);
       if (!queueState) {
-        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve() };
+        queueState = { pendingWrite: Promise.resolve(), pendingPresence: Promise.resolve(), plannedQueues: new Map(), activeGeneratingTargets: new Map(), noAutoRelayBoards: new Map() };
         queuesByTarget.set(targetKey, queueState);
       }
       runner = createCanvasTools({

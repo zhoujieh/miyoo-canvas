@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { SCHEMA_VERSION } from '@miyoo/schema';
+import { profileDirFor, projectIdFor } from '@miyoo/server/project-location';
 import { initProject, isMiyooSourceRepoRoot } from '../src/init-project.mjs';
 import { handleStatusTool } from '../src/tools/status.mjs';
 
@@ -16,7 +18,7 @@ async function createFakeMiyooRepo(dir) {
   const packages = ['packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp'];
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'package.json'), JSON.stringify({
-    name: 'miyoo-ux-canvas',
+    name: 'miyoo-canvas',
     private: true,
     type: 'module',
     workspaces: packages,
@@ -44,8 +46,15 @@ test('[MCP] isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与
 
   const partialMiyoo = path.join(temp, 'partial-miyoo');
   await mkdir(partialMiyoo, { recursive: true });
-  await writeFile(path.join(partialMiyoo, 'package.json'), JSON.stringify({ name: 'miyoo-ux-canvas' }));
+  await writeFile(path.join(partialMiyoo, 'package.json'), JSON.stringify({ name: 'miyoo-canvas' }));
   assert.equal(await isMiyooSourceRepoRoot(partialMiyoo), false);
+
+  const legacyRepo = path.join(temp, 'legacy-miyoo-repo');
+  await createFakeMiyooRepo(legacyRepo);
+  const legacyPkgPath = path.join(legacyRepo, 'package.json');
+  const legacyPkg = JSON.parse(await readFile(legacyPkgPath, 'utf8'));
+  await writeFile(legacyPkgPath, JSON.stringify({ ...legacyPkg, name: 'miyoo-ux-canvas' }, null, 2) + '\n');
+  assert.equal(await isMiyooSourceRepoRoot(legacyRepo), true);
 });
 
 test('[MCP] initProject 与 miyoo_init_project 拒绝把 MiYoo 自身源码仓初始化为画布项目', async t => {
@@ -142,4 +151,59 @@ test('[MCP] initProject 拒绝 MiYoo 伪造仓库及工作树，但允许正常�
   assert.equal(normalRes.projectDir, normalProject);
   const canvasAfter = JSON.parse(await readFile(path.join(normalProject, 'canvas', 'canvas.json'), 'utf8'));
   assert.equal(canvasAfter.title, 'biz-app');
+});
+
+test('[MCP][隔离] initProject：父目录已有画布时在子目录与独立子 Git 仓初始化不吸附且不覆写父 slug（#201）', async t => {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-init-nested-')));
+  const miyooHome = path.join(temp, 'miyoo-home');
+  t.after(async () => rm(temp, { recursive: true, force: true }));
+
+  const parentProject = path.join(temp, 'shop-parent');
+  await mkdir(parentProject, { recursive: true });
+  const parentRes = await initProject({
+    workspaceRoot: parentProject,
+    serverOrigin: 'http://127.0.0.1:49991',
+    miyooHomeDir: miyooHome,
+    args: { startServer: false, slug: 'parent-shop', title: '父项目' },
+  });
+  assert.equal(parentRes.ok, true);
+  assert.equal(parentRes.projectDir, parentProject);
+
+  const parentProfileFile = path.join(profileDirFor(projectIdFor(parentProject), miyooHome), 'profile.json');
+  const readSlug = async file => JSON.parse(await readFile(file, 'utf8')).slug;
+  assert.equal(await readSlug(parentProfileFile), 'parent-shop');
+
+  // 1) 父目录已有 canvas/canvas.json，在独立子 Git 仓内初始化不得向上吸附或改写父 slug
+  const subRepo = path.join(parentProject, 'wsxc_album');
+  await mkdir(subRepo, { recursive: true });
+  await execFileAsync('git', ['init', '-b', 'main'], { cwd: subRepo });
+  const subGitRes = await initProject({
+    workspaceRoot: subRepo,
+    serverOrigin: 'http://127.0.0.1:49991',
+    miyooHomeDir: miyooHome,
+    args: { startServer: false, slug: 'sub-album', title: '子相册' },
+  });
+  assert.equal(subGitRes.ok, true);
+  assert.equal(subGitRes.projectDir, subRepo);
+  assert.equal(await readSlug(parentProfileFile), 'parent-shop');
+  const subGitProfileFile = path.join(profileDirFor(projectIdFor(subRepo), miyooHome), 'profile.json');
+  assert.equal(await readSlug(subGitProfileFile), 'sub-album');
+  const subGitCanvas = JSON.parse(await readFile(path.join(subRepo, 'canvas', 'canvas.json'), 'utf8'));
+  assert.equal(subGitCanvas.schema, SCHEMA_VERSION);
+  assert.equal(subGitCanvas.title, '子相册');
+
+  // 2) 父目录已有 canvas/canvas.json（非 Git），在普通子目录内初始化同样不吸附父项目
+  const subDir = path.join(parentProject, 'sub-app');
+  await mkdir(subDir, { recursive: true });
+  const subDirRes = await initProject({
+    workspaceRoot: subDir,
+    serverOrigin: 'http://127.0.0.1:49991',
+    miyooHomeDir: miyooHome,
+    args: { startServer: false, slug: 'sub-app-slug', title: '子目录项目' },
+  });
+  assert.equal(subDirRes.ok, true);
+  assert.equal(subDirRes.projectDir, subDir);
+  assert.equal(await readSlug(parentProfileFile), 'parent-shop');
+  const subDirProfileFile = path.join(profileDirFor(projectIdFor(subDir), miyooHome), 'profile.json');
+  assert.equal(await readSlug(subDirProfileFile), 'sub-app-slug');
 });

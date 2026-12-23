@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkWorkflow, limits } from './check-workflow.mjs';
 
-const repo = 'zhoujieh/miyoo-ux-canvas';
+const repo = 'zhoujieh/miyoo-canvas';
 const project = 'PVT_kwHOALfIWM4BvaXL';
 const marker = 'miyoo-workflow ';
 const dispatchActions = ['claim', 'auto', 'resume', 'retry', 'review'];
@@ -35,7 +35,7 @@ function lockOwner(common) {
 }
 
 const query = `query($endCursor:String) {
-  repository(owner:"zhoujieh",name:"miyoo-ux-canvas") {
+  repository(owner:"zhoujieh",name:"miyoo-canvas") {
     issues(first:100,states:OPEN,after:$endCursor) {
       pageInfo {hasNextPage endCursor}
       nodes {number body lastEditedAt labels(first:100){nodes{name} pageInfo{hasNextPage}}
@@ -348,7 +348,7 @@ function snapshot({ git, gh, orca }, number) {
     return page.data.repository.issues.nodes;
   });
   requireFact(!pages.at(-1).data.repository.issues.pageInfo.hasNextPage, 'Issue 分页不完整；下一步：重新查询 GitHub 分页数据');
-  const list = orca('worktree', 'list', '--repo', 'name:miyoo-ux-canvas', '--limit', '500');
+  const list = orca('worktree', 'list', '--repo', 'name:miyoo-canvas', '--limit', '500');
   requireFact(!list.truncated && list.totalCount === list.worktrees.length && !list.hostScope.omittedHostIds.length,
     '工作区范围不完整；下一步：检查 Orca 工作区列表是否截断或含离线主机');
   const trees = list.worktrees;

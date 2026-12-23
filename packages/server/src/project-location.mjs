@@ -139,6 +139,41 @@ export function profileDirFor(projectId, overrideHome) {
   return path.join(miyooHome(overrideHome), 'projects', projectId);
 }
 
+const BROAD_SYSTEM_DIRS = new Set([
+  '/tmp',
+  '/private/tmp',
+  '/var',
+  '/private/var',
+  '/Users',
+  '/home',
+  '/Volumes',
+  '/opt',
+  '/etc',
+  '/private/etc',
+  '/usr',
+]);
+
+/** 判断目录是否为系统根、宽泛公共目录或用户家目录及其祖先。 */
+export async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
+  if (typeof dir !== 'string' || !dir.trim()) return true;
+  const dirResolved = path.resolve(dir);
+  const dirReal = await realpath(dirResolved).catch(() => dirResolved);
+  if (dirReal === path.parse(dirReal).root) return true;
+  if (BROAD_SYSTEM_DIRS.has(dirResolved) || BROAD_SYSTEM_DIRS.has(dirReal)) return true;
+
+  if (typeof homeDir === 'string' && homeDir.trim()) {
+    const homeResolved = path.resolve(homeDir);
+    const homeReal = await realpath(homeResolved).catch(() => homeResolved);
+    if (within(dirReal, homeReal) || within(dirResolved, homeResolved)) return true;
+  }
+
+  const tmpResolved = path.resolve(os.tmpdir());
+  const tmpReal = await realpath(tmpResolved).catch(() => tmpResolved);
+  if (within(dirReal, tmpReal) || within(dirResolved, tmpResolved)) return true;
+
+  return false;
+}
+
 async function hasCanvasManifest(dir) {
   try {
     const entry = await lstat(path.join(dir, 'canvas', 'canvas.json'));
@@ -148,54 +183,107 @@ async function hasCanvasManifest(dir) {
   }
 }
 
-export async function resolveProjectLocation(rawProject) {
-  const inputDir = await realpath(path.resolve(rawProject));
+/**
+ * 从 `startDir` 向上逐级查找最近包含 `canvas/canvas.json` 的项目根目录。
+ * 遇到文件系统根目录、`$HOME` 或宽泛系统目录（如 `/Users`、`/tmp`、`/var`）时立即停止，防越界劫持。
+ */
+export async function findNearestCanvasProjectRoot(startDir, { homeDir = os.homedir(), stopAt = null } = {}) {
+  if (typeof startDir !== 'string' || !startDir.trim()) return null;
+  let curr = await realpath(path.resolve(startDir)).catch(() => path.resolve(startDir));
+  const stopReal = typeof stopAt === 'string' && stopAt.trim()
+    ? await realpath(path.resolve(stopAt)).catch(() => path.resolve(stopAt))
+    : null;
+  for (let depth = 0; depth < 64; depth += 1) {
+    if (stopReal && curr === stopReal) return null;
+    if (await isBroadSystemOrHomeDir(curr, homeDir)) return null;
+    if (await hasCanvasManifest(curr)) return curr;
+    const parent = path.dirname(curr);
+    if (!parent || parent === curr) break;
+    curr = parent;
+  }
+  return null;
+}
+
+async function resolveGitRoot(targetDir) {
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['-C', inputDir, 'rev-parse', '--git-common-dir', '--is-bare-repository', '--is-inside-work-tree'],
+      ['-C', targetDir, 'rev-parse', '--git-common-dir', '--is-bare-repository', '--is-inside-work-tree'],
       { timeout: 5000 },
     );
     const lines = stdout.trim().split(/\r?\n/);
     if (lines.length < 3) {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: 'Git 信息不完整，已回退到当前目录' };
+      return { ok: false, notice: 'Git 信息不完整，已回退到当前目录' };
     }
     const [rawCommonDir, isBare, insideWorkTree] = lines;
     if (isBare === 'true' || insideWorkTree !== 'true') {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: '检测到裸仓或非工作树目录，已回退到当前目录' };
+      return { ok: false, notice: '检测到裸仓或非工作树目录，已回退到当前目录' };
     }
     const { stdout: rawToplevelOut } = await execFileAsync(
       'git',
-      ['-C', inputDir, 'rev-parse', '--show-toplevel'],
+      ['-C', targetDir, 'rev-parse', '--show-toplevel'],
       { timeout: 5000 },
     );
     const rawToplevel = rawToplevelOut.trim();
-    const toplevelReal = await realpath(path.resolve(inputDir, rawToplevel));
-    const commonCandidate = path.resolve(inputDir, rawCommonDir);
+    const toplevelReal = await realpath(path.resolve(targetDir, rawToplevel));
+    const commonCandidate = path.resolve(targetDir, rawCommonDir);
     const commonStat = await lstat(commonCandidate).catch(() => null);
     if (!commonStat?.isDirectory() || path.basename(commonCandidate) !== '.git') {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: 'Git common-dir 指向异常，已回退到当前目录' };
+      return { ok: false, notice: 'Git common-dir 指向异常，已回退到当前目录' };
     }
     const commonReal = await realpath(commonCandidate);
     const mainCandidate = path.dirname(commonCandidate);
     const mainReal = await realpath(mainCandidate).catch(() => null);
     const mainGitReal = mainReal ? await realpath(path.join(mainReal, '.git')).catch(() => null) : null;
     if (!mainReal || mainGitReal !== commonReal) {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: 'Git 主检出目录校验异常，已回退到当前目录' };
-    }
-    if (inputDir !== toplevelReal && await hasCanvasManifest(inputDir)) {
-      return { root: inputDir, inputDir, isGit: true, isWorktree: false, notice: null };
+      return { ok: false, notice: 'Git 主检出目录校验异常，已回退到当前目录' };
     }
     return {
-      root: mainReal,
-      inputDir,
-      isGit: true,
+      ok: true,
+      mainReal,
+      toplevelReal,
       isWorktree: mainReal !== toplevelReal,
-      notice: null,
     };
   } catch {
-    return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: '当前目录不是 Git 仓库，已回退到当前目录' };
+    return { ok: false, notice: '当前目录不是 Git 仓库，已回退到当前目录' };
   }
+}
+
+export async function resolveProjectLocation(rawProject, { homeDir = os.homedir(), preferNearestCanvas = true } = {}) {
+  const inputDir = await realpath(path.resolve(rawProject));
+  if (preferNearestCanvas) {
+    const nearestCanvasRoot = await findNearestCanvasProjectRoot(inputDir, { homeDir });
+    if (nearestCanvasRoot) {
+      const gitInfo = await resolveGitRoot(nearestCanvasRoot);
+      if (gitInfo.ok) {
+        if (nearestCanvasRoot !== gitInfo.toplevelReal) {
+          return { root: nearestCanvasRoot, inputDir, isGit: true, isWorktree: false, notice: null };
+        }
+        return {
+          root: gitInfo.mainReal,
+          inputDir,
+          isGit: true,
+          isWorktree: gitInfo.isWorktree,
+          notice: null,
+        };
+      }
+      return { root: nearestCanvasRoot, inputDir, isGit: false, isWorktree: false, notice: null };
+    }
+  }
+  const gitInfo = await resolveGitRoot(inputDir);
+  if (!gitInfo.ok) {
+    return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: gitInfo.notice };
+  }
+  if (inputDir !== gitInfo.toplevelReal && await hasCanvasManifest(inputDir)) {
+    return { root: inputDir, inputDir, isGit: true, isWorktree: false, notice: null };
+  }
+  return {
+    root: gitInfo.mainReal,
+    inputDir,
+    isGit: true,
+    isWorktree: gitInfo.isWorktree,
+    notice: null,
+  };
 }
 
 export async function assertSafeRelativeSubpath(baseDir, rawRelative, { exactName } = {}) {

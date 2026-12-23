@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   checkRemoteLatestVersion,
   compareSemver,
+  formatLegacyPluginMigrationMessage,
   formatStatusBarState,
+  isLegacyPluginKey,
   isNewerVersion,
   normalizeUpdateReceipt,
   parseGithubReleasePayload,
@@ -17,8 +19,10 @@ import {
   parseOrcaPluginList,
   parseOrcaUpdateOutput,
   parseSemver,
+  resolveUpdatePrecheck,
 } from '../packages/plugin/src/update-helper.mjs';
 import { runExec } from '../packages/plugin/src/main.mjs';
+import { isBuiltinExampleProject } from '../packages/server/src/control.mjs';
 
 const runnerScript = fileURLToPath(new URL('../packages/plugin/src/update-runner.mjs', import.meta.url));
 
@@ -37,7 +41,7 @@ test('GitHub Release 与 git ls-remote Tag 解析及静默降级', async () => {
   const release = parseGithubReleasePayload({
     tag_name: 'v0.2.3',
     body: '### 更新内容\n- 状态栏提示',
-    html_url: 'https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/v0.2.3',
+    html_url: 'https://github.com/zhoujieh/miyoo-canvas/releases/tag/v0.2.3',
     published_at: '2026-12-15T00:00:00Z',
   });
   assert.equal(release?.version, '0.2.3');
@@ -146,12 +150,12 @@ test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', ()
     result: {
       plugins: [
         { pluginKey: 'stablyai.theme', isDev: false },
-        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: true, version: '0.2.2' },
+        { pluginKey: 'zhoujieh.miyoo-canvas', isDev: true, version: '0.2.2' },
       ],
     },
   });
   const matched = parseOrcaPluginList(listOut);
-  assert.equal(matched?.pluginKey, 'zhoujieh.miyoo-ux-canvas');
+  assert.equal(matched?.pluginKey, 'zhoujieh.miyoo-canvas');
   assert.equal(matched?.isDev, true);
 
   const okRes = parseOrcaUpdateOutput({
@@ -163,7 +167,7 @@ test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', ()
 
   const approvalRes = parseOrcaUpdateOutput({
     code: 3,
-    pluginKey: 'zhoujieh.miyoo-ux-canvas',
+    pluginKey: 'zhoujieh.miyoo-canvas',
     stdout: JSON.stringify({
       ok: false,
       error: {
@@ -171,7 +175,7 @@ test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', ()
         message: 'Plugin update requires approval',
         data: {
           fingerprint: 'ap1-deadbeef',
-          command: 'orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-deadbeef',
+          command: 'orca plugin update zhoujieh.miyoo-canvas --approve ap1-deadbeef',
           capabilities: ['workspace:read'],
         },
       },
@@ -182,12 +186,12 @@ test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', ()
   assert.equal(approvalRes.approval.fingerprint, 'ap1-deadbeef');
   assert.equal(
     approvalRes.approval.command,
-    'orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-deadbeef',
+    'orca plugin update zhoujieh.miyoo-canvas --approve ap1-deadbeef',
   );
 
   const staleRes = parseOrcaUpdateOutput({
     code: 3,
-    pluginKey: 'zhoujieh.miyoo-ux-canvas',
+    pluginKey: 'zhoujieh.miyoo-canvas',
     stdout: JSON.stringify({
       ok: false,
       error: {
@@ -197,7 +201,7 @@ test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', ()
     }),
   });
   assert.equal(staleRes.status, 'approval_required');
-  assert.equal(staleRes.approval.command, 'orca plugin update zhoujieh.miyoo-ux-canvas --approve sha256-xyz');
+  assert.equal(staleRes.approval.command, 'orca plugin update zhoujieh.miyoo-canvas --approve sha256-xyz');
 });
 
 test('脱离式 update-runner 正确执行并落盘成功与 exit 3 授权回执', async t => {
@@ -217,7 +221,7 @@ test('脱离式 update-runner 正确执行并落盘成功与 exit 3 授权回执
     fakeOrca,
     `#!/bin/sh
 if [ "$MOCK_EXIT" = "3" ]; then
-  echo '{"ok":false,"error":{"code":"approval_required","message":"需要批准","data":{"fingerprint":"ap1-test","command":"orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-test"}}}'
+  echo '{"ok":false,"error":{"code":"approval_required","message":"需要批准","data":{"fingerprint":"ap1-test","command":"orca plugin update zhoujieh.miyoo-canvas --approve ap1-test"}}}'
   exit 3
 fi
 echo '{"ok":true,"result":{"version":"0.2.3"}}'
@@ -229,7 +233,7 @@ exit 0
 
   const run1 = spawn(
     process.execPath,
-    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-ux-canvas', '--receipt', receiptOk, '--from', '0.2.2', '--target', '0.2.3'],
+    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-canvas', '--receipt', receiptOk, '--from', '0.2.2', '--target', '0.2.3'],
     { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, MOCK_EXIT: '0' } },
   );
   const [code1] = await once(run1, 'exit');
@@ -240,7 +244,7 @@ exit 0
 
   const run2 = spawn(
     process.execPath,
-    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-ux-canvas', '--receipt', receiptApproval, '--from', '0.2.2', '--target', '0.2.3'],
+    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-canvas', '--receipt', receiptApproval, '--from', '0.2.2', '--target', '0.2.3'],
     { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, MOCK_EXIT: '3' } },
   );
   const [code2] = await once(run2, 'exit');
@@ -257,8 +261,8 @@ test('长输出 (>5000 字符) 不被截断且双插件并存时优先匹配 ORC
     result: {
       plugins: [
         { pluginKey: 'stablyai.long-plugin', description: padding, isDev: false },
-        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: false, version: '0.2.2' },
-        { pluginKey: 'local.miyoo-ux-canvas', isDev: true, version: '0.2.2' },
+        { pluginKey: 'zhoujieh.miyoo-canvas', isDev: false, version: '0.2.2' },
+        { pluginKey: 'local.miyoo-canvas', isDev: true, version: '0.2.2' },
       ],
     },
   });
@@ -277,12 +281,12 @@ test('长输出 (>5000 字符) 不被截断且双插件并存时优先匹配 ORC
   assert.equal(res.ok, true);
   assert.ok(res.stdout.length > 5000);
 
-  const devMatched = parseOrcaPluginList(res.stdout, { preferredKey: 'local.miyoo-ux-canvas' });
-  assert.equal(devMatched?.pluginKey, 'local.miyoo-ux-canvas');
+  const devMatched = parseOrcaPluginList(res.stdout, { preferredKey: 'local.miyoo-canvas' });
+  assert.equal(devMatched?.pluginKey, 'local.miyoo-canvas');
   assert.equal(devMatched?.isDev, true);
 
   const defaultMatched = parseOrcaPluginList(res.stdout);
-  assert.equal(defaultMatched?.pluginKey, 'zhoujieh.miyoo-ux-canvas');
+  assert.equal(defaultMatched?.pluginKey, 'zhoujieh.miyoo-canvas');
   assert.equal(defaultMatched?.isDev, false);
 });
 
@@ -323,6 +327,118 @@ test('normalizeUpdateReceipt 正确收敛刚重启成功态、过期回执与超
     { currentVersion: '0.2.3', now },
   );
   assert.equal(resolvedApproval, null);
+});
+
+test('旧插件 ID（miyoo-ux-canvas）平滑兼容匹配、迁移指引与脱离式失败提示', async t => {
+  // 1) 新旧并存时优先命中新版 miyoo-canvas
+  const bothList = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: false, version: '0.12.8' },
+        { pluginKey: 'local.miyoo-canvas', isDev: true, version: '0.13.0' },
+      ],
+    },
+  });
+  assert.equal(parseOrcaPluginList(bothList)?.pluginKey, 'local.miyoo-canvas');
+
+  const bothWithDefault = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: false, version: '0.12.8' },
+        { pluginKey: 'zhoujieh.miyoo-canvas', isDev: false, version: '0.13.0' },
+      ],
+    },
+  });
+  assert.equal(parseOrcaPluginList(bothWithDefault)?.pluginKey, 'zhoujieh.miyoo-canvas');
+
+  // 2) 仅装旧版时平滑兜底识别 zhoujieh.miyoo-ux-canvas / local.miyoo-ux-canvas
+  const legacyOnly = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'stablyai.theme', isDev: false },
+        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: false, version: '0.12.8' },
+      ],
+    },
+  });
+  assert.equal(parseOrcaPluginList(legacyOnly)?.pluginKey, 'zhoujieh.miyoo-ux-canvas');
+
+  const legacyLocalOnly = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'local.miyoo-ux-canvas', isDev: true, version: '0.12.8' },
+      ],
+    },
+  });
+  assert.equal(parseOrcaPluginList(legacyLocalOnly)?.pluginKey, 'local.miyoo-ux-canvas');
+
+  // 3) 自定义 pluginId 时不误匹配旧版 miyoo-ux-canvas
+  assert.equal(parseOrcaPluginList(legacyOnly, { pluginId: 'other-plugin' }), null);
+
+  // 4) 旧版 Key 判定与更新前置检查
+  assert.equal(isLegacyPluginKey('zhoujieh.miyoo-ux-canvas'), true);
+  assert.equal(isLegacyPluginKey('local.miyoo-ux-canvas'), true);
+  assert.equal(isLegacyPluginKey('miyoo-ux-canvas'), true);
+  assert.equal(isLegacyPluginKey('zhoujieh.miyoo-canvas'), false);
+  assert.equal(isLegacyPluginKey('local.miyoo-canvas'), false);
+
+  assert.equal(resolveUpdatePrecheck({ pluginKey: 'zhoujieh.miyoo-canvas', isDev: false }), null);
+  assert.equal(resolveUpdatePrecheck({ pluginKey: 'zhoujieh.miyoo-canvas', isDev: true })?.status, 'dev_plugin');
+
+  const renamedReceipt = resolveUpdatePrecheck({
+    pluginKey: 'zhoujieh.miyoo-ux-canvas',
+    isDev: false,
+    fromVersion: '0.12.8',
+    targetVersion: '0.13.0',
+  });
+  assert.equal(renamedReceipt?.status, 'failed');
+  assert.equal(renamedReceipt?.code, 'plugin_renamed');
+  assert.equal(renamedReceipt?.migrationCommand, 'orca plugin install zhoujieh/miyoo-canvas && orca plugin remove zhoujieh.miyoo-ux-canvas');
+  assert.match(renamedReceipt?.message ?? '', /~\/\.miyoo\/projects\//);
+  assert.match(formatLegacyPluginMigrationMessage('local.miyoo-ux-canvas'), /orca plugin remove local\.miyoo-ux-canvas/);
+
+  // 5) 脱离式 update-runner 遇到旧版 Key 更新失败时补充 plugin_renamed 迁移指引
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-update-legacy-'));
+  t.after(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const binDir = path.join(tmp, 'bin');
+  const fakeOrca = path.join(binDir, 'orca');
+  const receiptPath = path.join(tmp, 'receipt-legacy.json');
+  await import('node:fs/promises').then(fs => fs.mkdir(binDir, { recursive: true }));
+  await writeFile(
+    fakeOrca,
+    '#!/bin/sh\necho \'{"ok":false,"error":{"code":"id_mismatch","message":"Plugin ID changed"}}\'\nexit 1\n',
+    'utf8',
+  );
+  await chmod(fakeOrca, 0o755);
+
+  const proc = spawn(
+    process.execPath,
+    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-ux-canvas', '--receipt', receiptPath, '--from', '0.12.8', '--target', '0.13.0'],
+    { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } },
+  );
+  const [exitCode] = await once(proc, 'exit');
+  assert.equal(exitCode, 0);
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.equal(receipt.code, 'plugin_renamed');
+  assert.match(receipt.message, /orca plugin install zhoujieh\/miyoo-canvas/);
+  assert.match(receipt.message, /Plugin ID changed/);
+
+  // 6) server control 仍识别旧版插件目录与旧版 orca-plugin.json 自带示例
+  const legacyPluginDir = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas', 'v1');
+  const legacyExample = path.join(legacyPluginDir, 'examples', 'schema-v0');
+  const legacyCustomRoot = path.join(tmp, 'custom-legacy');
+  const legacyCustomExample = path.join(legacyCustomRoot, 'examples', 'schema-v0');
+  await mkdir(legacyExample, { recursive: true });
+  await mkdir(legacyCustomExample, { recursive: true });
+  await writeFile(path.join(legacyCustomRoot, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }), 'utf8');
+  assert.equal(await isBuiltinExampleProject(legacyExample, { pluginRoot: path.join(tmp, 'new-plugin') }), true);
+  assert.equal(await isBuiltinExampleProject(legacyCustomExample, { pluginRoot: path.join(tmp, 'new-plugin') }), true);
 });
 
 function computeSubpathSignedArea(subpath) {

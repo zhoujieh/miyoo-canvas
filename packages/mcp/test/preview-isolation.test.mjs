@@ -641,7 +641,7 @@ test('[隔离] Issue #53: 插件升级后跳过旧版示例并清理登记表，
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-upgrade-'));
   const miyooHomeReal = path.join(tmp, 'home-real');
   const miyooHomeFallback = path.join(tmp, 'home-fallback');
-  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
+  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-canvas');
   const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
   const newPluginRoot = path.join(pluginsBase, '8fe2029c');
   const oldExample = path.join(oldPluginRoot, 'examples', 'schema-v0');

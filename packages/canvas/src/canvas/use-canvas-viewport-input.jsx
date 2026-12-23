@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
+import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent, openLayer } from '../review/review-tools';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
+import { dispatchCanvasSelectAllKeydown } from './top-level-selection.mjs';
 
 export const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
 
@@ -27,6 +28,7 @@ export function useCanvasViewportInput({
   area,
   bridges,
   canMoveBoards,
+  canUndoRedo = canMoveBoards,
   gesture,
   lastPointer,
   sectionsRef,
@@ -35,7 +37,10 @@ export function useCanvasViewportInput({
   flowLinksRef,
   guidesRef,
   sceneRef,
+  modelRef = null,
   selectedListRef,
+  isFreeTextEditingRef = null,
+  onSelectAllRef = null,
   onDeleteSelectedRef,
   restore,
   pan,
@@ -71,6 +76,22 @@ export function useCanvasViewportInput({
         return;
       }
       if (flowLinksRef.current?.handleKeyDown(event, { active, mode: viewport.dataset.mode, hasGuideSelection: Boolean(guidesRef.current?.selected) })) return;
+      if (dispatchCanvasSelectAllKeydown(event, {
+        active,
+        mode: viewport.dataset.mode,
+        isEditing: editingEvent(event),
+        isFreeTextEditing: Boolean(isFreeTextEditingRef?.current),
+        isComposing: composingEvent(event),
+        hasOpenLayer: Boolean(
+          openLayer()
+          || event.target?.closest?.('[role="menu"], [role="listbox"], [role="dialog"]')
+          || document.getElementById('unified-change-sheet-popover'),
+        ),
+        selectedList: selectedListRef.current,
+        scene: sceneRef.current,
+        model: modelRef?.current ?? null,
+        onSelectAll: nextIds => onSelectAllRef?.current?.(nextIds),
+      })) return;
       if (canMoveBoards && dispatchCanvasDeleteKeydown(event, {
         active,
         mode: viewport.dataset.mode,
@@ -84,7 +105,7 @@ export function useCanvasViewportInput({
       })) return;
       if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
         // 编辑元素时由原有快捷键分发处理，局部控件先接收按键。
-        if (canMoveBoards && (boardDragRef.current?.gestureRef.current?.dragging || (viewport.dataset.mode !== 'edit' &&
+        if (canUndoRedo && (boardDragRef.current?.gestureRef.current?.dragging || (viewport.dataset.mode !== 'edit' &&
             !document.querySelector(':popover-open :is([role="menu"],[role="dialog"],[role="listbox"]), :popover-open:is([role="menu"],[role="dialog"],[role="listbox"])') &&
             restore.current(event.shiftKey)))) event.preventDefault();
         return;
@@ -148,7 +169,7 @@ export function useCanvasViewportInput({
   }, [
     active, area, bridges, canMoveBoards, gesture, lastPointer,
     sectionsRef, boardResizeRef, boardDragRef, flowLinksRef, guidesRef,
-    sceneRef, selectedListRef, onDeleteSelectedRef, restore,
+    sceneRef, modelRef, selectedListRef, isFreeTextEditingRef, onSelectAllRef, onDeleteSelectedRef, restore,
     pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt,
   ]);
 }

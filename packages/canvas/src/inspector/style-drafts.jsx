@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { historyOrder } from '../canvas/canvas-data';
-import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
+import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
+import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
 
@@ -28,8 +29,15 @@ export function useStyleDrafts({
   sheetItems,
   sheetLoaded = false,
   boards,
+  historyEngine = null,
+  sceneScopeId = null,
 }) {
   useBridgeUpdates(bridges);
+  const engineState = useSyncExternalStore(
+    listener => (historyEngine ? historyEngine.subscribe(listener) : () => {}),
+    () => (historyEngine ? historyEngine.getState() : null),
+    () => (historyEngine ? historyEngine.getState() : null),
+  );
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
   const [drafts, setDrafts] = useState(() => new Map());
@@ -309,6 +317,15 @@ export function useStyleDrafts({
         return targetChanges.some(change => nextEl?.changes?.some(entry => entry.prop === change.prop));
       };
       saveHistory({ undo: steps.current.undo.filter(keepStep), redo: steps.current.redo.filter(keepStep) });
+      if (historyEngine) {
+        pruneDeliveredStyleCommands(historyEngine, {
+          isStillPending: (sceneId, route, selector, prop) => {
+            const el = elementDraft(nextDrafts, sceneId, selector, route);
+            if (!el) return false;
+            return prop ? Boolean(el.changes?.some(entry => entry.prop === prop)) : Boolean(el.changes?.length);
+          },
+        });
+      }
 
       for (const pageKey of diff.updatedPages) {
         const [sceneId, route] = JSON.parse(pageKey);
@@ -499,7 +516,23 @@ export function useStyleDrafts({
       }
       const after = elementDraft(saved.current, sceneId, target.selector, page.route);
       if (!sameStylePatch(before, after)) {
-        saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta, order: historyOrder() }));
+        if (historyEngine) {
+          const propsKey = Object.keys(patch).sort().join(',');
+          const coalesceKey = group || (propsKey ? `style:${sceneId}:${page.route || '/'}:${target.selector}:${propsKey}` : null);
+          historyEngine.push(createStyleEditCommand({
+            page,
+            target,
+            before,
+            after,
+            sharedMeta,
+            sceneScopeId,
+            coalesceKey,
+            applyStep: stepArgs => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
+            getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
+          }));
+        } else {
+          saveHistory(recordHistory(steps.current, { page, target, before, after, group, sharedMeta, order: historyOrder() }));
+        }
       }
       await onSyncDraftChange?.({
         page,
@@ -511,125 +544,193 @@ export function useStyleDrafts({
     });
   }
 
+  async function applyDraftState({ page, target, value, sharedMeta }) {
+    const pageKey = stylePageKey(page);
+    const targetFrame = historyFrame(bridges, page, owners.current.get(pageKey), applied.current.get(pageKey));
+    const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
+    let changes = value?.changes ?? [];
+    let nextTarget = target;
+    if (targetFrame) {
+      const existingDraft = activeDraftPage(saved.current, page.sceneId, targetFrame);
+      if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
+        await replay(page.sceneId, targetFrame);
+      }
+      const documentKey = targetFrame.documentKey;
+      const patch = historyPatch(current, value);
+      const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
+        selector: target.selector,
+        patch,
+        route: page.route,
+        ...(sharedMeta ? {
+          ruleSelector: sharedMeta.ruleSelector,
+          fallbackSignature: sharedMeta.fallbackSignature,
+          highlightShared: (value?.changes ?? []).length > 0,
+        } : {}),
+      });
+      if (!result) throw new Error('当前页面找不到元素：' + target.selector);
+      if (sharedMeta) {
+        for (const [bId, bFrame] of bridges.entries()) {
+          if (bId === page.sceneId || !bFrame?.ready) continue;
+          const bBoard = lookupBoard(boards, bId);
+          if ((bBoard?.source?.service ?? null) !== sharedMeta.serviceId) continue;
+          await bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
+            selector: target.selector,
+            patch,
+            route: bFrame.state.route,
+            ruleSelector: sharedMeta.ruleSelector,
+            fallbackSignature: sharedMeta.fallbackSignature,
+            highlightShared: false,
+          }).catch(() => null);
+        }
+      }
+      const valueByProp = new Map((value?.changes ?? []).map(change => [change.prop, change]));
+      changes = (result.changes ?? changes).map(change => {
+        const prev = valueByProp.get(change.prop);
+        const ruleSelector = prev?.ruleSelector ?? sharedMeta?.ruleSelector;
+        const fallbackSignature = prev?.fallbackSignature ?? sharedMeta?.fallbackSignature;
+        return {
+          ...change,
+          ...(ruleSelector ? { ruleSelector } : {}),
+          ...(fallbackSignature ? { fallbackSignature } : {}),
+        };
+      });
+      setSharedCount(changes.length && sharedMeta ? (result.affectedCount ?? 1) : 1);
+      nextTarget = result.element ?? target;
+      applied.current.set(pageKey, documentKey);
+      appliedSig.current.delete(pageKey);
+      if (result.element) updateSelection(documentKey, result.element, targetFrame);
+    }
+    save(replaceDraft(saved.current, page, nextTarget, changes, value?.note ?? current?.note));
+    await onSyncDraftChange?.({
+      page,
+      element: nextTarget,
+      beforeDraft: current,
+      afterDraft: elementDraft(saved.current, page.sceneId, target.selector, page.route),
+      sharedMeta,
+    });
+  }
+
   function restore(redo = false) {
+    if (historyEngine) {
+      void historyEngine.restore(Boolean(redo));
+      return true;
+    }
     if (!jobs.current && !moveHistory(steps.current, redo)) return false;
     void run(async () => {
       const next = moveHistory(steps.current, redo, historyOrder());
       if (!next) return;
       const { page, target, before, after, sharedMeta } = next.action;
-      const value = redo ? after : before;
-      const pageKey = stylePageKey(page);
-      const targetFrame = historyFrame(bridges, page, owners.current.get(pageKey), applied.current.get(pageKey));
-      const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
-      let changes = value?.changes ?? [];
-      let nextTarget = target;
-      if (targetFrame) {
-        const existingDraft = activeDraftPage(saved.current, page.sceneId, targetFrame);
-        if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
-          await replay(page.sceneId, targetFrame);
-        }
-        const documentKey = targetFrame.documentKey;
-        const patch = historyPatch(current, value);
-        const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
-          selector: target.selector,
-          patch,
-          route: page.route,
-          ...(sharedMeta ? {
-            ruleSelector: sharedMeta.ruleSelector,
-            fallbackSignature: sharedMeta.fallbackSignature,
-            highlightShared: (value?.changes ?? []).length > 0,
-          } : {}),
-        });
-        if (!result) throw new Error('当前页面找不到元素：' + target.selector);
-        if (sharedMeta) {
-          for (const [bId, bFrame] of bridges.entries()) {
-            if (bId === page.sceneId || !bFrame?.ready) continue;
-            const bBoard = lookupBoard(boards, bId);
-            if ((bBoard?.source?.service ?? null) !== sharedMeta.serviceId) continue;
-            await bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
-              selector: target.selector,
-              patch,
-              route: bFrame.state.route,
-              ruleSelector: sharedMeta.ruleSelector,
-              fallbackSignature: sharedMeta.fallbackSignature,
-              highlightShared: false,
-            }).catch(() => null);
-          }
-        }
-        const valueByProp = new Map((value?.changes ?? []).map(change => [change.prop, change]));
-        changes = (result.changes ?? changes).map(change => {
-          const prev = valueByProp.get(change.prop);
-          const ruleSelector = prev?.ruleSelector ?? sharedMeta?.ruleSelector;
-          const fallbackSignature = prev?.fallbackSignature ?? sharedMeta?.fallbackSignature;
-          return {
-            ...change,
-            ...(ruleSelector ? { ruleSelector } : {}),
-            ...(fallbackSignature ? { fallbackSignature } : {}),
-          };
-        });
-        setSharedCount(changes.length && sharedMeta ? (result.affectedCount ?? 1) : 1);
-        nextTarget = result.element ?? target;
-        applied.current.set(pageKey, documentKey);
-        appliedSig.current.delete(pageKey);
-        if (result.element) updateSelection(documentKey, result.element, targetFrame);
-      }
-      save(replaceDraft(saved.current, page, nextTarget, changes, current?.note ?? value?.note));
+      await applyDraftState({ page, target, value: redo ? after : before, sharedMeta });
       saveHistory(next.history);
-      await onSyncDraftChange?.({
-        page,
-        element: nextTarget,
-        beforeDraft: current,
-        afterDraft: elementDraft(saved.current, page.sceneId, target.selector, page.route),
-        sharedMeta,
-      });
     });
     return true;
   }
 
-  function clear() {
-    return run(async () => {
-      const pages = [...saved.current.keys()];
-      const results = await Promise.allSettled(pages.map(id => resetBoardStyles(bridges, id)));
-      const remainder = new Map(saved.current);
-      for (const result of results) {
-        if (result.status !== 'fulfilled') continue;
-        remainder.delete(result.value);
-        displayed.current.delete(result.value);
-        for (const page of saved.current.get(result.value).values()) {
-          const pageKey = stylePageKey(page);
-          applied.current.delete(pageKey);
-          appliedSig.current.delete(pageKey);
-          owners.current.delete(pageKey);
-        }
+  async function applyNoteDirect({ page, target, note: value }) {
+    const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
+    if (!current) return { ok: false, conflict: true };
+    save(replaceDraft(saved.current, page, current, current.changes, value));
+    if (onSyncNoteChange) {
+      noteJobs.current += 1;
+      setNoteSyncing(true);
+      const task = notePromise.current.then(() =>
+        Promise.resolve(onSyncNoteChange({ page, element: current, draft: current, note: value }))
+      ).finally(() => {
+        noteJobs.current -= 1;
+        if (!noteJobs.current) setNoteSyncing(false);
+      });
+      notePromise.current = task.catch(() => {});
+      await task.catch(() => {});
+    }
+    return { ok: true };
+  }
+
+  async function clearInternal({ recordHistoryStep = true } = {}) {
+    const snapshots = recordHistoryStep && historyEngine ? collectDraftSnapshots(saved.current) : [];
+    const pages = [...saved.current.keys()];
+    const results = await Promise.allSettled(pages.map(id => resetBoardStyles(bridges, id)));
+    const remainder = new Map(saved.current);
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      remainder.delete(result.value);
+      displayed.current.delete(result.value);
+      for (const page of saved.current.get(result.value).values()) {
+        const pageKey = stylePageKey(page);
+        applied.current.delete(pageKey);
+        appliedSig.current.delete(pageKey);
+        owners.current.delete(pageKey);
       }
-      save(remainder);
-      saveHistory(emptyHistory());
-      await onSyncClearDrafts?.();
-      if (remainder.size) throw new Error('部分页面未能还原，请重试');
-      dismissSelection();
-    });
+    }
+    save(remainder);
+    saveHistory(emptyHistory());
+    await onSyncClearDrafts?.();
+    if (remainder.size) throw new Error('部分页面未能还原，请重试');
+    dismissSelection();
+    if (recordHistoryStep && historyEngine && snapshots.length) {
+      historyEngine.push(createStyleClearCommand({
+        snapshots,
+        sceneScopeId,
+        restoreSnapshots: items => run(async () => {
+          for (const entry of items) {
+            await applyDraftState({ page: entry.page, target: entry.target, value: entry.draft, sharedMeta: null });
+          }
+        }).then(ok => ({ ok })),
+        clearAll: () => run(() => clearInternal({ recordHistoryStep: false })).then(ok => ({ ok })),
+      }));
+    }
+  }
+
+  function clear() {
+    return run(() => clearInternal({ recordHistoryStep: true }));
   }
 
   function note(page, target, value) {
     const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
     if (current) {
-      save(replaceDraft(saved.current, page, current, current.changes, value));
-      if (onSyncNoteChange) {
-        noteJobs.current += 1;
-        setNoteSyncing(true);
-        const task = notePromise.current.then(() =>
-          Promise.resolve(onSyncNoteChange({ page, element: current, draft: current, note: value }))
-        ).finally(() => {
-          noteJobs.current -= 1;
-          if (!noteJobs.current) setNoteSyncing(false);
-        });
-        notePromise.current = task.catch(() => {});
+      const beforeNote = current.note ?? '';
+      if (historyEngine && beforeNote !== (value ?? '')) {
+        historyEngine.push(createStyleNoteCommand({
+          page,
+          target,
+          beforeNote,
+          afterNote: value ?? '',
+          sceneScopeId,
+          coalesceKey: `style-note:${page.sceneId}:${page.route || '/'}:${target.selector}`,
+          applyNote: applyNoteDirect,
+          getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
+        }));
       }
+      void applyNoteDirect({ page, target, note: value });
     }
   }
 
+  function recordDeleteStyleItem(item) {
+    if (!historyEngine || !item || item.kind !== 'style') return;
+    const route = item.route || '/';
+    const pageMap = saved.current.get(item.sceneId);
+    const page = pageMap?.get(route) ?? { sceneId: item.sceneId, route, serviceId: item.serviceId ?? null };
+    const beforeDraft = elementDraft(saved.current, item.sceneId, item.selector, route);
+    if (!beforeDraft) return;
+    const afterChanges = (beforeDraft.changes ?? []).filter(c => c.prop !== item.prop);
+    const afterDraft = afterChanges.length ? { ...beforeDraft, changes: afterChanges } : null;
+    const sharedMeta = (item.ruleSelector || item.fallbackSignature)
+      ? { ruleSelector: item.ruleSelector, fallbackSignature: item.fallbackSignature, serviceId: item.serviceId ?? null }
+      : null;
+    historyEngine.push(createStyleDeleteItemCommand({
+      page,
+      target: beforeDraft,
+      removedProp: item.prop,
+      beforeDraft,
+      afterDraft,
+      sharedMeta,
+      sceneScopeId,
+      applyStep: stepArgs => run(() => applyDraftState(stepArgs)).then(ok => ({ ok })),
+      getCurrentDraft: (sid, sel, rt) => elementDraft(saved.current, sid, sel, rt),
+    }));
+  }
+
   // 刷新验收后只保留仍未发送的草稿，其余页面的预览与记录一并清掉。
-  function pruneDeliveredForScene(sceneId, unsentDrafts = []) {
+  function pruneDeliveredForScene(sceneId, unsentDrafts = [], { preserveDeleteHistory = false } = {}) {
     if (!sceneId) return;
     pendingPrunedReplay.current.delete(sceneId);
     const kept = unsentDraftMatcher(sceneId, unsentDrafts);
@@ -638,6 +739,13 @@ export function useStyleDrafts({
       if (!kept(item.route || '/', item.selector, item.prop)) {
         suppressedForAcceptance.current.set(styleItemDraftKey(item), { status: item.status, revision: item.revision ?? 1 });
       }
+    }
+    if (historyEngine) {
+      pruneDeliveredStyleCommands(historyEngine, {
+        sceneId,
+        preserveDeleteHistory,
+        isStillPending: (_sid, route, selector, prop) => kept(route, selector, prop),
+      });
     }
     if (!saved.current.has(sceneId)) return;
     const result = pruneDeliveredDrafts(saved.current, sceneId, unsentDrafts);
@@ -658,12 +766,17 @@ export function useStyleDrafts({
     saveHistory({ undo: steps.current.undo.filter(keepStep), redo: steps.current.redo.filter(keepStep) });
   }
 
+  const clearDeletedStylePreview = item => clearDeletedStylePreviewOnBridges({ bridges, boards, item });
+
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
     selectParent: () => element?.canSelectParent && frame.request(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
-    handoff, drafts, locate, edit, note, clear, pruneDeliveredForScene, notice, pending, restore,
+    handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice,
+    pending: engineState ? (pending || engineState.pending) : pending,
+    restore,
     flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
-    canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
+    canUndo: engineState ? engineState.canUndo : history.undo.length > 0,
+    canRedo: engineState ? engineState.canRedo : history.redo.length > 0,
     undoOrder: history.undo.at(-1)?.order, redoOrder: history.redo.at(-1)?.undone,
     selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
   };
