@@ -5,7 +5,7 @@ import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-loca
 import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { boolean, enumeration, isSensitiveKey, resolveEffectiveProfileDir, tool } from './common.mjs';
 
-export const FEEDBACK_REPO = 'zhoujieh/miyoo-ux-canvas';
+export const FEEDBACK_REPO = 'zhoujieh/miyoo-canvas';
 export const FEEDBACK_NEW_ISSUE_BASE = `https://github.com/${FEEDBACK_REPO}/issues/new`;
 const MAX_ISSUE_URL_LENGTH = 7200;
 
@@ -21,7 +21,7 @@ const CATEGORY_META = {
 export const feedbackTools = [
   tool(
     'miyoo_report_feedback',
-    '生成脱敏后的 MiYoo ux Canvas 通用问题反馈 Markdown 正文与 GitHub Issue 预填新建链接（指向 zhoujieh/miyoo-ux-canvas，默认进入 Backlog、绝不打 ready 标签，不依赖 gh 登录态且不修改业务仓库）。',
+    '生成脱敏后的 MiYoo Canvas 通用问题反馈 Markdown 正文与 GitHub Issue 预填新建链接（指向 zhoujieh/miyoo-canvas，默认进入 Backlog、绝不打 ready 标签，不依赖 gh 登录态且不修改业务仓库）。',
     {
       category: {
         ...enumeration('bug', 'feature', 'ux', 'docs', 'performance', 'other'),

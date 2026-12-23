@@ -184,7 +184,7 @@ test('runCleanup --dry-run 模式只输出计划删除列表而不执行删除�
   const dryStubs = makeStubs();
   const dryResult = await runCleanup({
     dryRun: true,
-    repo: 'zhoujieh/miyoo-ux-canvas',
+    repo: 'zhoujieh/miyoo-canvas',
     token: 'test-token',
     ...dryStubs,
   });
@@ -205,7 +205,7 @@ test('runCleanup --dry-run 模式只输出计划删除列表而不执行删除�
   const realStubs = makeStubs();
   const realResult = await runCleanup({
     dryRun: false,
-    repo: 'zhoujieh/miyoo-ux-canvas',
+    repo: 'zhoujieh/miyoo-canvas',
     token: 'test-token',
     ...realStubs,
   });

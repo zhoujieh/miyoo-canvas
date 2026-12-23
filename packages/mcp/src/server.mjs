@@ -106,7 +106,7 @@ const prompts = [
 ];
 
 const SERVER_INSTRUCTIONS =
-  '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
+  '这是 MiYoo Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
   '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
   '凡新做或重做页面，动笔写业务代码前必须先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并立即调 miyoo_upsert_board（设 x-agent-status: "building"，无需传 url）建占位画板，待页面代码与路由就绪后再二次调用更新真实 url 与 x-agent-status: "ready"。' +
   '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。' +

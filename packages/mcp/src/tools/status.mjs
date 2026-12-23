@@ -304,7 +304,7 @@ async function getStatus({ project, origin, profile, miyooHomeDir }) {
 }
 
 export const statusTools = [
-  tool('miyoo_guide', '获取 MiYoo ux Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
+  tool('miyoo_guide', '获取 MiYoo Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
   tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需登记到多项目画布服务（不重启其他项目）。幂等且不覆盖已有文件。', {
     title,
     slug: {

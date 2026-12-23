@@ -414,7 +414,8 @@ export async function samePath(a, b) {
   }
 }
 
-const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
+const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-(?:ux-)?canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
+const miyooPluginIds = new Set(['miyoo-canvas', 'miyoo-ux-canvas']);
 const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
 const BUNDLED_STARTER_SUBDIR = 'starter-project';
 
@@ -445,7 +446,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
     if (pluginDir === parentDir) return false;
     try {
       const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
-      return parsed?.id === 'miyoo-ux-canvas';
+      return miyooPluginIds.has(parsed?.id);
     } catch {
       return false;
     }
@@ -459,7 +460,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
   if (await lstat(path.join(pluginDir, '.git')).catch(() => null)) return false;
   try {
     const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
-    return parsed?.id === 'miyoo-ux-canvas';
+    return miyooPluginIds.has(parsed?.id);
   } catch {
     return false;
   }

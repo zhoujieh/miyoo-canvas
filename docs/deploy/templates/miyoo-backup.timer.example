@@ -3,7 +3,7 @@
 # 启用命令：sudo systemctl daemon-reload && sudo systemctl enable --now miyoo-backup.timer
 
 [Unit]
-Description=Daily local backup timer for MiYoo ux Canvas
+Description=Daily local backup timer for MiYoo Canvas
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

@@ -3,7 +3,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
-import { parseOrcaUpdateOutput } from './update-helper.mjs';
+import { formatLegacyPluginMigrationMessage, isLegacyPluginKey, parseOrcaUpdateOutput } from './update-helper.mjs';
 
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 
@@ -62,8 +62,15 @@ export async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = 
     stderr: execResult.stderr,
     pluginKey,
   });
+  const finalParsed = parsed.status === 'failed' && isLegacyPluginKey(pluginKey)
+    ? {
+        ...parsed,
+        code: 'plugin_renamed',
+        message: `${formatLegacyPluginMigrationMessage(pluginKey)}\n原始错误：${parsed.message}`,
+      }
+    : parsed;
   const receipt = {
-    ...parsed,
+    ...finalParsed,
     pluginKey,
     fromVersion,
     targetVersion,
