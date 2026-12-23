@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SCHEMA_VERSION,
+  collectContainerTemplateVars,
+  findMissingContainerTemplateVars,
+  inferClientTypeFromDevice,
+  resolveContainerClientType,
+  validate,
+} from '@miyoo/schema';
+
+test('[业务] container：inferClientTypeFromDevice 按设备预设与几何信息自动推断 ios/android 且排除 PC（#227）', () => {
+  // iOS 机型
+  for (const preset of ['iphone-14', 'iphone-16-pro', 'iphone-se', 'ipad-air-11', 'ipad-mini', 'ipad-pro-13']) {
+    assert.equal(inferClientTypeFromDevice(preset), 'ios', preset);
+  }
+  // Android 机型
+  for (const preset of ['pixel-8', 'galaxy-s24']) {
+    assert.equal(inferClientTypeFromDevice(preset), 'android', preset);
+  }
+  // 通用移动/平板预设在 App 容器下兜底 ios
+  for (const preset of ['phone', 'phone-small', 'phone-compact', 'tablet']) {
+    assert.equal(inferClientTypeFromDevice(preset), 'ios', preset);
+  }
+  // PC / 桌面设备返回 undefined
+  for (const preset of ['desktop', 'desktop-wide', 'pc']) {
+    assert.equal(inferClientTypeFromDevice(preset), undefined, preset);
+  }
+  // deviceGeometry 对象形态
+  assert.equal(inferClientTypeFromDevice({ presetId: 'pixel-8', kind: 'phone', category: 'mobile', isPc: false }), 'android');
+  assert.equal(inferClientTypeFromDevice({ presetId: 'galaxy-s24', kind: 'phone', category: 'mobile', isPc: false }), 'android');
+  assert.equal(inferClientTypeFromDevice({ presetId: 'iphone-14', kind: 'phone', category: 'mobile', isPc: false }), 'ios');
+  assert.equal(inferClientTypeFromDevice({ presetId: 'ipad-air-11', kind: 'tablet', category: 'tablet', isPc: false }), 'ios');
+  assert.equal(inferClientTypeFromDevice({ presetId: null, kind: 'phone', category: 'mobile', isPc: false }), 'ios');
+  assert.equal(inferClientTypeFromDevice({ presetId: null, kind: 'tablet', category: 'tablet', isPc: false }), 'ios');
+  assert.equal(inferClientTypeFromDevice({ presetId: null, kind: 'none', category: 'mobile', isPc: false }), 'ios');
+  assert.equal(inferClientTypeFromDevice({ presetId: 'desktop', kind: 'pc', category: 'pc', isPc: true }), undefined);
+  assert.equal(inferClientTypeFromDevice({ presetId: null, kind: 'pc', category: 'pc', isPc: true }), undefined);
+  assert.equal(inferClientTypeFromDevice(null), undefined);
+});
+
+test('[业务] container：resolveContainerClientType 严格遵守四级优先级并守住浏览器与 PC 边界（#227）', () => {
+  const appContainer = { kind: 'app' };
+  const appWithDefaults = { kind: 'app', defaults: { clientType: 'android' } };
+  const appSummary = { kind: 'app', clientType: 'android' };
+
+  // 1. 画板显式 context.clientType 最高优先级
+  assert.equal(
+    resolveContainerClientType(appWithDefaults, { host: 'app-android', clientType: 'ios' }, 'pixel-8'),
+    'ios',
+  );
+  // 2. 画板 context.host（app-ios / app-android）高于服务默认与机型推断
+  assert.equal(
+    resolveContainerClientType(appWithDefaults, { host: 'app-ios' }, 'pixel-8'),
+    'ios',
+  );
+  assert.equal(
+    resolveContainerClientType({ kind: 'app', defaults: { clientType: 'ios' } }, { host: 'app-android' }, 'iphone-14'),
+    'android',
+  );
+  // 3. 服务默认 container.defaults.clientType（以及画布摘要扁平字段 container.clientType）高于机型推断
+  assert.equal(resolveContainerClientType(appWithDefaults, {}, 'iphone-14'), 'android');
+  assert.equal(resolveContainerClientType(appSummary, {}, 'iphone-14'), 'android');
+  // 4. 服务未填 defaults.clientType 时按画板设备机型自动推断
+  assert.equal(resolveContainerClientType(appContainer, {}, 'iphone-14'), 'ios');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'ipad-air-11'), 'ios');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'pixel-8'), 'android');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'galaxy-s24'), 'android');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'phone'), 'ios');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'phone-compact'), 'ios');
+  assert.equal(resolveContainerClientType(appContainer, {}, 'tablet'), 'ios');
+
+  // 严守边界：浏览器模式（host: browser）、PC 桌面画板、browser 容器与 explicit-app 未声明时不注入
+  assert.equal(resolveContainerClientType(appContainer, { host: 'browser', clientType: 'ios' }, 'iphone-14'), undefined);
+  assert.equal(resolveContainerClientType(appContainer, {}, 'desktop'), undefined);
+  assert.equal(resolveContainerClientType(appContainer, { host: 'app-ios' }, { presetId: 'desktop', isPc: true, kind: 'pc' }), undefined);
+  assert.equal(resolveContainerClientType({ kind: 'browser' }, {}, 'iphone-14'), undefined);
+  assert.equal(resolveContainerClientType({ kind: 'app', match: 'explicit-app' }, {}, 'iphone-14'), undefined);
+});
+
+test('[业务] container：collectContainerTemplateVars 与 findMissingContainerTemplateVars 识别缺省模板变量（#227）', () => {
+  const container = {
+    kind: 'app',
+    query: { client_type: '${clientType}', app_ver: '${version}' },
+    storage: { safe: '{"top":${top},"bottom":${bottom},"left":${left},"right":${right}}' },
+    bridge: {
+      global: 'AppBridge',
+      handlers: {
+        common: {
+          methodPath: 'cmd',
+          methods: {
+            getInfo: { response: { ver: '${version}', os: '${clientType}' } },
+          },
+        },
+      },
+    },
+  };
+  assert.deepEqual([...collectContainerTemplateVars(container)].sort(), ['bottom', 'clientType', 'left', 'right', 'top', 'version']);
+
+  // 无画板且未配 defaults.version 时告警 ${version}，不对内置安全区与自动推断的 clientType 误报
+  assert.deepEqual(findMissingContainerTemplateVars(container, []), [{ name: 'version', missingBoardIds: [] }]);
+
+  // 服务 defaults 提供 version 后不告警
+  assert.deepEqual(
+    findMissingContainerTemplateVars({ ...container, defaults: { version: '2.0.0' } }, [{ id: 'home', context: {}, device: { presetId: 'iphone-14', isPc: false, kind: 'phone' } }]),
+    [],
+  );
+
+  // 所有生效画板显式提供 context.version 后不告警
+  assert.deepEqual(
+    findMissingContainerTemplateVars(container, [
+      { id: 'home', context: { version: '2.0.0' }, device: { presetId: 'iphone-14', isPc: false, kind: 'phone' } },
+      { id: 'detail', context: { version: '2.0.1' }, device: { presetId: 'pixel-8', isPc: false, kind: 'phone' } },
+    ]),
+    [],
+  );
+
+  // 部分画板缺 context.version 时仅列出缺失画板 ID
+  assert.deepEqual(
+    findMissingContainerTemplateVars(container, [
+      { id: 'home', context: { version: '2.0.0' }, device: { presetId: 'iphone-14', isPc: false, kind: 'phone' } },
+      { id: 'detail', context: {}, device: { presetId: 'iphone-14', isPc: false, kind: 'phone' } },
+    ]),
+    [{ name: 'version', missingBoardIds: ['detail'] }],
+  );
+});
+
+test('[业务] validate：App 容器模板缺省变量输出 CONTAINER_TEMPLATE_VAR_MISSING 告警且补齐后消除（#227）', async () => {
+  const baseCanvas = {
+    schema: SCHEMA_VERSION,
+    services: [
+      {
+        id: 'app-web',
+        container: {
+          kind: 'app',
+          query: { client_type: '${clientType}', version: '${version}' },
+        },
+      },
+    ],
+    scenes: [
+      { id: 'home', device: 'iphone-14', source: { kind: 'url', service: 'app-web', path: '/home' } },
+      { id: 'pc-admin', device: 'desktop', source: { kind: 'url', service: 'app-web', path: '/admin' } },
+    ],
+  };
+
+  // 缺省 ${version} 产生 warning（不对 ${clientType} 误报，也不把 desktop 画板算作缺失）
+  const diagsMissing = await validate({ canvas: baseCanvas }, { origin: 'repo' });
+  const missingWarnings = diagsMissing.filter(item => item.code === 'CONTAINER_TEMPLATE_VAR_MISSING');
+  assert.equal(missingWarnings.length, 1);
+  assert.equal(missingWarnings[0].level, 'warning');
+  assert.equal(missingWarnings[0].path, '/canvas.json/services/0/container/defaults');
+  assert.match(missingWarnings[0].message, /\$\{version\}/);
+  assert.match(missingWarnings[0].message, /home/);
+  assert.doesNotMatch(missingWarnings[0].message, /pc-admin/);
+  assert.doesNotMatch(missingWarnings[0].message, /clientType/);
+
+  // 通过本机 profile.json 补齐 defaults.version 后消除告警
+  const profileWithDefaults = {
+    schema: SCHEMA_VERSION,
+    id: 'demo-proj',
+    services: [
+      {
+        id: 'app-web',
+        origin: 'http://127.0.0.1:4101',
+        container: {
+          kind: 'app',
+          defaults: { version: '5.1.0' },
+          query: { client_type: '${clientType}', version: '${version}' },
+        },
+      },
+    ],
+  };
+  const diagsResolved = await validate({ canvas: baseCanvas, profile: profileWithDefaults }, { origin: 'local' });
+  assert.equal(diagsResolved.filter(item => item.code === 'CONTAINER_TEMPLATE_VAR_MISSING').length, 0);
+
+  // 通过 overrides.json 为画板补齐 context.version 后同样消除告警
+  const diagsOverride = await validate({
+    canvas: baseCanvas,
+    overrides: { schema: SCHEMA_VERSION, scenes: { home: { context: { version: '5.2.0' } } } },
+  }, { origin: 'local' });
+  assert.equal(diagsOverride.filter(item => item.code === 'CONTAINER_TEMPLATE_VAR_MISSING').length, 0);
+});

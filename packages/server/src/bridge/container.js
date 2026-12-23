@@ -1,5 +1,6 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { isForbiddenPrototypeKey } from '@miyoo/schema/container';
+import { createLegacyBridgeSync } from './container-legacy.js';
 import { createSafeAreaWaiter } from './safe-area-wait.js';
 
 export function normalizeSafeArea(area) {
@@ -320,7 +321,7 @@ export function installContainerModule(ctx) {
       for (const [key, template] of entries) {
         const value = String(fillTemplate(template));
         if (value === '') continue;
-        if (!refresh && readRawParam(nextSearch, key) === null) {
+        if (readRawParam(nextSearch, key) === null && (!refresh || !seededQueryValues.has(key))) {
           nextSearch = appendRawParam(nextSearch, key, value);
           seededQueryValues.set(key, value); changed = true;
         } else if (refresh && seededQueryValues.has(key) && seededQueryValues.get(key) !== value && readRawParam(nextSearch, key) === seededQueryValues.get(key)) {
@@ -333,6 +334,9 @@ export function installContainerModule(ctx) {
       if (changed) history.replaceState(history.state, '', location.pathname + nextSearch + location.hash);
     } catch { /* 无法改写地址时保持原样。 */ }
   }
+  const syncLegacyBridge = createLegacyBridgeSync({
+    isAppContainer, container, getClientType: () => containerVars.clientType, runNativeAction, traceNative,
+  });
   function installContainer() {
     if (!container) return;
     if (typeof container.userAgentAppend === 'string' && container.userAgentAppend) {
@@ -347,28 +351,7 @@ export function installContainerModule(ctx) {
     seedContainerStorage();
     const config = container.bridge;
     if (!config || typeof config !== 'object') return;
-    const legacy = config.legacy && typeof config.legacy === 'object' ? config.legacy : null;
-    if (legacy) {
-      // 旧通道：iOS 是 window.webkit.messageHandlers.<名>.postMessage({ type, shareData })，安卓是 window.<对象>.<方法>(type, data)。
-      const dispatch = (type, data) => {
-        const key = String(type);
-        const spec = legacy.calls && Object.hasOwn(legacy.calls, key) ? legacy.calls[key] : null;
-        if (spec) { runNativeAction(spec, data); traceNative('legacy', key + (spec.label ? ' ' + spec.label : ''), true); }
-        else traceNative('legacy', key, false);
-      };
-      try {
-        if (containerVars.clientType === 'ios' && legacy.webkitHandler && !isForbiddenPrototypeKey(legacy.webkitHandler)) {
-          const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData) } };
-          Object.defineProperty(window, 'webkit', { configurable: true, value: { ...(window.webkit ?? {}), messageHandlers: handlers } });
-        } else if (
-          containerVars.clientType === 'android' &&
-          legacy.nativeObject && legacy.nativeMethod &&
-          !isForbiddenPrototypeKey(legacy.nativeObject) && !isForbiddenPrototypeKey(legacy.nativeMethod)
-        ) {
-          window[legacy.nativeObject] = { ...(window[legacy.nativeObject] ?? {}), [legacy.nativeMethod]: (type, data) => dispatch(type, data) };
-        }
-      } catch { /* 运行环境不允许时跳过。 */ }
-    }
+    syncLegacyBridge();
     if (typeof config.global !== 'string' || !config.global || isForbiddenPrototypeKey(config.global) || window[config.global]) return;
     const stub = {
       callHandler(name, data, callback) {
@@ -951,7 +934,7 @@ export function installContainerModule(ctx) {
       ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }),
       ...(typeof data.version === 'string' && data.version && { version: data.version }),
     };
-    if (isAppContainer) { syncContainerQuery(true); seedContainerStorage(); }
+    if (isAppContainer) { syncContainerQuery(true); seedContainerStorage(); syncLegacyBridge(); }
     if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     const nextSig = JSON.stringify({ isPc: ctx.isPc, safeArea: ctx.currentSafeArea, deviceSafeArea });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);

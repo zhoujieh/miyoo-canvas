@@ -58,15 +58,21 @@ export {
   isKnownBridgePageType,
 } from './bridge-messages.mjs';
 export {
+  BUILTIN_CONTAINER_TEMPLATE_VARS,
   CONTAINER_MATCH_VALUES,
   FORBIDDEN_PROTOTYPE_KEYS,
   boardDeclaresAppContext,
+  collectContainerTemplateVars,
   containerMatchesContext,
+  diagnoseMissingContainerTemplateVars,
   findContainerPrototypePollution,
+  findMissingContainerTemplateVars,
+  inferClientTypeFromDevice,
   isAppContainerActive,
   isAppHost,
   isForbiddenPrototypeKey,
   mergeProfileServicesWithCanvas,
+  resolveContainerClientType,
 } from './container.mjs';
 export {
   INTERNAL_MIYOO_COOKIE_RE,

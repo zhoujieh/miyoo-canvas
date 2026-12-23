@@ -147,6 +147,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
     canBind,
     isPc,
     context,
+    device: { isPc: geom.isPc, kind: geom.kind, category: geom.category, presetId: geom.presetId },
     // 与画布 isStackActive 同源：页面桥据此在首帧决定是否接管历史状态，不必等宿主异步消息。
     stack: exactBoard.length > 0 && isStackActive(
       { context: context ?? {}, device: { isPc: geom.isPc, kind: geom.kind } },

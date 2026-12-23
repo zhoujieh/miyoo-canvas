@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
-import { devicePresets } from './layout/devices.mjs';
+import { deviceGeometry, devicePresets, resolveBoardDefaults } from './layout/devices.mjs';
 import { iconNameSet } from './layout/icon-names.mjs';
 import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_SENSITIVE_KEY_EXACT, CORE_SENSITIVE_KEY_SUFFIX_RE, CORE_URL_USERINFO_RE } from './redaction.mjs';
 import { FORBIDDEN_IDENTITY_HEADERS, HTTP_HEADER_NAME_PATTERN, IDENTITY_ID_PATTERN, UNSAFE_HEADER_CHARS } from './security-constants.mjs';
-import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
+import { boardDeclaresAppContext, diagnoseMissingContainerTemplateVars, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
 import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
 
@@ -690,6 +690,10 @@ export async function validate(project, {
     }
     for (const id of Object.keys(layout?.nodes ?? {})) layoutRef(id, '/layout.json/nodes/' + pointerPart(id));
     layoutRef(layout?.view?.focus, '/layout.json/view/focus');
+  }
+
+  for (const hit of diagnoseMissingContainerTemplateVars(canvas, profile, overrides, { deviceGeometry, resolveBoardDefaults, applyOverrides })) {
+    warning(hit.path, hit.code, hit.message);
   }
 
   const annotationIds = new Set();
