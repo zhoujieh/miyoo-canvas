@@ -431,7 +431,8 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .device-screen[data-board-theme="dark"] .ui-board-content-cover {
   background: var(--colors-device-dark);
 }
-.ui-board-content-cover:has(> [data-content-state="snapshot"]) {
+.device-screen .ui-board-content-cover:has(> [data-content-state="snapshot"]),
+.device-screen[data-board-theme="dark"] .ui-board-content-cover:has(> [data-content-state="snapshot"]) {
   background: transparent;
 }
 .ui-board-content-cover[data-motion-exit] { transition: opacity var(--motion-base) var(--ease-out); }

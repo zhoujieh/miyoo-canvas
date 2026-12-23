@@ -688,11 +688,11 @@ export function LiveFrame({
   }, [board.theme]);
 
   const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey, () => frameInstance?.documentKey);
-  const transparentBg = useSyncExternalStore(
-    bridges.subscribe,
-    () => Boolean(frameInstance?.state?.transparentBackground),
-    () => Boolean(frameInstance?.state?.transparentBackground),
-  );
+  const getTransparentBg = () => {
+    const frameState = frameInstance?.state;
+    return !frameState || Boolean(frameState.transparentBackground);
+  };
+  const transparentBg = useSyncExternalStore(bridges.subscribe, getTransparentBg, getTransparentBg);
   const activeInteractive = Boolean(interactive && isTop);
   useLayoutEffect(() => {
     const frame = controller.current;

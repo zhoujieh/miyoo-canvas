@@ -136,14 +136,14 @@ test('[业务] DeviceFrame：5 层容器按内容加载态与透明底属性去�
   assert.match(workspaceCss, /\.board-surface:has\(>\s*\.device-screen\[data-board-theme="dark"\]\)\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
   assert.match(workspaceCss, /:is\(\.board-surface,\s*\.device-screen,\s*\.device-content,\s*\.device-stack-layer\):has\([\s\S]*\[data-content-state="snapshot"\][\s\S]*\[data-content-state="poster"\][\s\S]*\.board-live-frame\[data-frame-ready="true"\]:not\(\[data-transparent-bg="true"\]\)[\s\S]*\)\s*\{\s*background:\s*transparent;\s*\}/);
   assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover\s*\{\s*background:\s*var\(--colors-device-dark\);\s*\}/);
-  assert.match(motionCss, /\.ui-board-content-cover:has\(>\s*\[data-content-state="snapshot"\]\)\s*\{\s*background:\s*transparent;\s*\}/);
+  assert.match(motionCss, /\.device-screen\[data-board-theme="dark"\]\s+\.ui-board-content-cover:has\(>\s*\[data-content-state="snapshot"\]\)\s*\{\s*background:\s*transparent;\s*\}/);
 
   const { LiveFrame } = await loadBundledModule('src/board/board-bridge.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   const baseBridges = makeBridges();
-  const readyOpaqueHtml = renderToStaticMarkup(React.createElement(LiveFrame, {
+  const readyBeforeStateHtml = renderToStaticMarkup(React.createElement(LiveFrame, {
     board: makeBoard({ theme: 'dark' }),
     source: makeSource(),
     interactive: true,
@@ -152,8 +152,8 @@ test('[业务] DeviceFrame：5 层容器按内容加载态与透明底属性去�
     hidden: false,
     onStatus: () => {},
   }));
-  assert.match(readyOpaqueHtml, /data-frame-ready="true"/);
-  assert.doesNotMatch(readyOpaqueHtml, /data-transparent-bg="true"/);
+  assert.match(readyBeforeStateHtml, /data-frame-ready="true"/);
+  assert.match(readyBeforeStateHtml, /data-transparent-bg="true"/, '尚未收到桥侧 state 确认背景前默认保留兜底底色');
 
   const hiddenLoadingHtml = renderToStaticMarkup(React.createElement(LiveFrame, {
     board: makeBoard({ theme: 'dark' }),
