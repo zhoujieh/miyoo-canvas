@@ -26,10 +26,31 @@ function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
 }
 
 // src/update-helper.mjs
-var DEFAULT_PLUGIN_KEY = "zhoujieh.miyoo-ux-canvas";
+var GITHUB_REPO = "zhoujieh/miyoo-canvas";
+var GITHUB_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+var GITHUB_REPO_GIT_URL = `https://github.com/${GITHUB_REPO}.git`;
+var PLUGIN_ID = "miyoo-canvas";
+var DEFAULT_PLUGIN_KEY = `zhoujieh.${PLUGIN_ID}`;
+var LEGACY_PLUGIN_ID = "miyoo-ux-canvas";
+var LEGACY_DEFAULT_PLUGIN_KEY = `zhoujieh.${LEGACY_PLUGIN_ID}`;
 var REMOTE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1e3;
 var RECEIPT_RUNNING_TIMEOUT_MS = 3 * 60 * 1e3;
 var RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
+function isLegacyPluginKey(pluginKey) {
+  if (typeof pluginKey !== "string") return false;
+  const trimmed = pluginKey.trim();
+  return trimmed === LEGACY_PLUGIN_ID || trimmed === LEGACY_DEFAULT_PLUGIN_KEY || trimmed.endsWith(`.${LEGACY_PLUGIN_ID}`);
+}
+function legacyMigrationCommand(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === "string" && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  return legacyKey.startsWith("local.") ? `orca plugin remove ${legacyKey}` : `orca plugin install ${GITHUB_REPO} && orca plugin remove ${legacyKey}`;
+}
+function formatLegacyPluginMigrationMessage(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === "string" && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  const cmd = legacyMigrationCommand(legacyKey);
+  const action = legacyKey.startsWith("local.") ? `\u8BF7\u4ECE\u66F4\u540D\u540E\u7684\u672C\u5730\u4ED3\u5E93\u76EE\u5F55\u91CD\u65B0\u5B89\u88C5\u63D2\u4EF6\uFF0C\u5E76\u6267\u884C\uFF1A${cmd}` : `\u8BF7\u6267\u884C\u4EE5\u4E0B\u547D\u4EE4\u5207\u6362\u5230\u65B0\u63D2\u4EF6 ID\uFF1A${cmd}\uFF08\u5982\u9047\u6388\u6743\u63D0\u793A\uFF0C\u786E\u8BA4\u540E\u6309\u63D0\u793A\u8FFD\u52A0 --approve\uFF09`;
+  return `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6 ID\uFF08${legacyKey}\uFF09\uFF0C\u63D2\u4EF6\u5DF2\u66F4\u540D\u4E3A ${PLUGIN_ID}\uFF08\u4ED3\u5E93 ${GITHUB_REPO}\uFF09\uFF0C\u5DF2\u6709 ~/.miyoo/projects/ \u9879\u76EE\u6570\u636E\u4E0D\u53D7\u5F71\u54CD\u3002${action}`;
+}
 function parseOrcaUpdateOutput({ code = 0, stdout = "", stderr = "", pluginKey = DEFAULT_PLUGIN_KEY } = {}) {
   let json = null;
   const trimmedOut = String(stdout ?? "").trim();
@@ -140,8 +161,14 @@ async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, t
     stderr: execResult.stderr,
     pluginKey
   });
-  const receipt = {
+  const finalParsed = parsed.status === "failed" && isLegacyPluginKey(pluginKey) ? {
     ...parsed,
+    code: "plugin_renamed",
+    message: `${formatLegacyPluginMigrationMessage(pluginKey)}
+\u539F\u59CB\u9519\u8BEF\uFF1A${parsed.message}`
+  } : parsed;
+  const receipt = {
+    ...finalParsed,
     pluginKey,
     fromVersion,
     targetVersion,

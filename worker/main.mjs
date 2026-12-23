@@ -43,6 +43,10 @@ var RESERVED_SERVICE_IDS = Object.freeze(/* @__PURE__ */ new Set(["canvas", "www
 var SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 // ../server/src/project-location.mjs
+function within(base, target) {
+  const relative = path.relative(base, target);
+  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
 var execFileAsync = promisify(execFile);
 var projectIdPattern = SERVICE_ID_PATTERN;
 var reservedIds = RESERVED_SERVICE_IDS;
@@ -155,6 +159,35 @@ function profileDirFor(projectId, overrideHome) {
   }
   return path.join(miyooHome(overrideHome), "projects", projectId);
 }
+var BROAD_SYSTEM_DIRS = /* @__PURE__ */ new Set([
+  "/tmp",
+  "/private/tmp",
+  "/var",
+  "/private/var",
+  "/Users",
+  "/home",
+  "/Volumes",
+  "/opt",
+  "/etc",
+  "/private/etc",
+  "/usr"
+]);
+async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
+  if (typeof dir !== "string" || !dir.trim()) return true;
+  const dirResolved = path.resolve(dir);
+  const dirReal = await realpath(dirResolved).catch(() => dirResolved);
+  if (dirReal === path.parse(dirReal).root) return true;
+  if (BROAD_SYSTEM_DIRS.has(dirResolved) || BROAD_SYSTEM_DIRS.has(dirReal)) return true;
+  if (typeof homeDir === "string" && homeDir.trim()) {
+    const homeResolved = path.resolve(homeDir);
+    const homeReal = await realpath(homeResolved).catch(() => homeResolved);
+    if (within(dirReal, homeReal) || within(dirResolved, homeResolved)) return true;
+  }
+  const tmpResolved = path.resolve(os.tmpdir());
+  const tmpReal = await realpath(tmpResolved).catch(() => tmpResolved);
+  if (within(dirReal, tmpReal) || within(dirResolved, tmpResolved)) return true;
+  return false;
+}
 async function hasCanvasManifest(dir) {
   try {
     const entry = await lstat(path.join(dir, "canvas", "canvas.json"));
@@ -163,54 +196,99 @@ async function hasCanvasManifest(dir) {
     return false;
   }
 }
-async function resolveProjectLocation(rawProject) {
-  const inputDir = await realpath(path.resolve(rawProject));
+async function findNearestCanvasProjectRoot(startDir, { homeDir = os.homedir(), stopAt = null } = {}) {
+  if (typeof startDir !== "string" || !startDir.trim()) return null;
+  let curr = await realpath(path.resolve(startDir)).catch(() => path.resolve(startDir));
+  const stopReal = typeof stopAt === "string" && stopAt.trim() ? await realpath(path.resolve(stopAt)).catch(() => path.resolve(stopAt)) : null;
+  for (let depth = 0; depth < 64; depth += 1) {
+    if (stopReal && curr === stopReal) return null;
+    if (await isBroadSystemOrHomeDir(curr, homeDir)) return null;
+    if (await hasCanvasManifest(curr)) return curr;
+    const parent = path.dirname(curr);
+    if (!parent || parent === curr) break;
+    curr = parent;
+  }
+  return null;
+}
+async function resolveGitRoot(targetDir) {
   try {
     const { stdout } = await execFileAsync(
       "git",
-      ["-C", inputDir, "rev-parse", "--git-common-dir", "--is-bare-repository", "--is-inside-work-tree"],
+      ["-C", targetDir, "rev-parse", "--git-common-dir", "--is-bare-repository", "--is-inside-work-tree"],
       { timeout: 5e3 }
     );
     const lines = stdout.trim().split(/\r?\n/);
     if (lines.length < 3) {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "Git \u4FE1\u606F\u4E0D\u5B8C\u6574\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
+      return { ok: false, notice: "Git \u4FE1\u606F\u4E0D\u5B8C\u6574\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
     const [rawCommonDir, isBare, insideWorkTree] = lines;
     if (isBare === "true" || insideWorkTree !== "true") {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "\u68C0\u6D4B\u5230\u88F8\u4ED3\u6216\u975E\u5DE5\u4F5C\u6811\u76EE\u5F55\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
+      return { ok: false, notice: "\u68C0\u6D4B\u5230\u88F8\u4ED3\u6216\u975E\u5DE5\u4F5C\u6811\u76EE\u5F55\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
     const { stdout: rawToplevelOut } = await execFileAsync(
       "git",
-      ["-C", inputDir, "rev-parse", "--show-toplevel"],
+      ["-C", targetDir, "rev-parse", "--show-toplevel"],
       { timeout: 5e3 }
     );
     const rawToplevel = rawToplevelOut.trim();
-    const toplevelReal = await realpath(path.resolve(inputDir, rawToplevel));
-    const commonCandidate = path.resolve(inputDir, rawCommonDir);
+    const toplevelReal = await realpath(path.resolve(targetDir, rawToplevel));
+    const commonCandidate = path.resolve(targetDir, rawCommonDir);
     const commonStat = await lstat(commonCandidate).catch(() => null);
     if (!commonStat?.isDirectory() || path.basename(commonCandidate) !== ".git") {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "Git common-dir \u6307\u5411\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
+      return { ok: false, notice: "Git common-dir \u6307\u5411\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
     const commonReal = await realpath(commonCandidate);
     const mainCandidate = path.dirname(commonCandidate);
     const mainReal = await realpath(mainCandidate).catch(() => null);
     const mainGitReal = mainReal ? await realpath(path.join(mainReal, ".git")).catch(() => null) : null;
     if (!mainReal || mainGitReal !== commonReal) {
-      return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "Git \u4E3B\u68C0\u51FA\u76EE\u5F55\u6821\u9A8C\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
-    }
-    if (inputDir !== toplevelReal && await hasCanvasManifest(inputDir)) {
-      return { root: inputDir, inputDir, isGit: true, isWorktree: false, notice: null };
+      return { ok: false, notice: "Git \u4E3B\u68C0\u51FA\u76EE\u5F55\u6821\u9A8C\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
     return {
-      root: mainReal,
-      inputDir,
-      isGit: true,
-      isWorktree: mainReal !== toplevelReal,
-      notice: null
+      ok: true,
+      mainReal,
+      toplevelReal,
+      isWorktree: mainReal !== toplevelReal
     };
   } catch {
-    return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "\u5F53\u524D\u76EE\u5F55\u4E0D\u662F Git \u4ED3\u5E93\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
+    return { ok: false, notice: "\u5F53\u524D\u76EE\u5F55\u4E0D\u662F Git \u4ED3\u5E93\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
   }
+}
+async function resolveProjectLocation(rawProject, { homeDir = os.homedir(), preferNearestCanvas = true } = {}) {
+  const inputDir = await realpath(path.resolve(rawProject));
+  if (preferNearestCanvas) {
+    const nearestCanvasRoot = await findNearestCanvasProjectRoot(inputDir, { homeDir });
+    if (nearestCanvasRoot) {
+      const gitInfo2 = await resolveGitRoot(nearestCanvasRoot);
+      if (gitInfo2.ok) {
+        if (nearestCanvasRoot !== gitInfo2.toplevelReal) {
+          return { root: nearestCanvasRoot, inputDir, isGit: true, isWorktree: false, notice: null };
+        }
+        return {
+          root: gitInfo2.mainReal,
+          inputDir,
+          isGit: true,
+          isWorktree: gitInfo2.isWorktree,
+          notice: null
+        };
+      }
+      return { root: nearestCanvasRoot, inputDir, isGit: false, isWorktree: false, notice: null };
+    }
+  }
+  const gitInfo = await resolveGitRoot(inputDir);
+  if (!gitInfo.ok) {
+    return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: gitInfo.notice };
+  }
+  if (inputDir !== gitInfo.toplevelReal && await hasCanvasManifest(inputDir)) {
+    return { root: inputDir, inputDir, isGit: true, isWorktree: false, notice: null };
+  }
+  return {
+    root: gitInfo.mainReal,
+    inputDir,
+    isGit: true,
+    isWorktree: gitInfo.isWorktree,
+    notice: null
+  };
 }
 async function hasValidCanvasProject(projectDir) {
   if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return false;
@@ -289,7 +367,7 @@ function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.12.8";
+var RUNTIME_VERSION = "0.13.0";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -625,7 +703,8 @@ async function samePath(a, b) {
     return path3.resolve(a) === path3.resolve(b);
   }
 }
-var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
+var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-(?:ux-)?canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
+var miyooPluginIds = /* @__PURE__ */ new Set(["miyoo-canvas", "miyoo-ux-canvas"]);
 var BUNDLED_EXAMPLE_SUBDIR = "schema-v0";
 var BUNDLED_STARTER_SUBDIR = "starter-project";
 var cachedInstalledPluginRoot;
@@ -654,7 +733,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
     if (pluginDir2 === parentDir) return false;
     try {
       const parsed = JSON.parse(await readFile2(path3.join(pluginDir2, "orca-plugin.json"), "utf8"));
-      return parsed?.id === "miyoo-ux-canvas";
+      return miyooPluginIds.has(parsed?.id);
     } catch {
       return false;
     }
@@ -666,7 +745,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
   if (await lstat2(path3.join(pluginDir, ".git")).catch(() => null)) return false;
   try {
     const parsed = JSON.parse(await readFile2(path3.join(pluginDir, "orca-plugin.json"), "utf8"));
-    return parsed?.id === "miyoo-ux-canvas";
+    return miyooPluginIds.has(parsed?.id);
   } catch {
     return false;
   }
@@ -1256,14 +1335,61 @@ async function ensureProjectServer({
 }
 
 // src/update-helper.mjs
-var GITHUB_RELEASE_URL = "https://api.github.com/repos/zhoujieh/miyoo-ux-canvas/releases/latest";
-var GITHUB_REPO_GIT_URL = "https://github.com/zhoujieh/miyoo-ux-canvas.git";
-var DEFAULT_PLUGIN_KEY = "zhoujieh.miyoo-ux-canvas";
-var PLUGIN_ID = "miyoo-ux-canvas";
+var GITHUB_REPO = "zhoujieh/miyoo-canvas";
+var GITHUB_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+var GITHUB_REPO_GIT_URL = `https://github.com/${GITHUB_REPO}.git`;
+var PLUGIN_ID = "miyoo-canvas";
+var DEFAULT_PLUGIN_KEY = `zhoujieh.${PLUGIN_ID}`;
+var LEGACY_PLUGIN_ID = "miyoo-ux-canvas";
+var LEGACY_DEFAULT_PLUGIN_KEY = `zhoujieh.${LEGACY_PLUGIN_ID}`;
 var REMOTE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1e3;
 var REMOTE_CHECK_TIMEOUT_MS = 8e3;
 var RECEIPT_RUNNING_TIMEOUT_MS = 3 * 60 * 1e3;
 var RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
+function isLegacyPluginKey(pluginKey) {
+  if (typeof pluginKey !== "string") return false;
+  const trimmed = pluginKey.trim();
+  return trimmed === LEGACY_PLUGIN_ID || trimmed === LEGACY_DEFAULT_PLUGIN_KEY || trimmed.endsWith(`.${LEGACY_PLUGIN_ID}`);
+}
+function legacyMigrationCommand(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === "string" && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  return legacyKey.startsWith("local.") ? `orca plugin remove ${legacyKey}` : `orca plugin install ${GITHUB_REPO} && orca plugin remove ${legacyKey}`;
+}
+function formatLegacyPluginMigrationMessage(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === "string" && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  const cmd = legacyMigrationCommand(legacyKey);
+  const action = legacyKey.startsWith("local.") ? `\u8BF7\u4ECE\u66F4\u540D\u540E\u7684\u672C\u5730\u4ED3\u5E93\u76EE\u5F55\u91CD\u65B0\u5B89\u88C5\u63D2\u4EF6\uFF0C\u5E76\u6267\u884C\uFF1A${cmd}` : `\u8BF7\u6267\u884C\u4EE5\u4E0B\u547D\u4EE4\u5207\u6362\u5230\u65B0\u63D2\u4EF6 ID\uFF1A${cmd}\uFF08\u5982\u9047\u6388\u6743\u63D0\u793A\uFF0C\u786E\u8BA4\u540E\u6309\u63D0\u793A\u8FFD\u52A0 --approve\uFF09`;
+  return `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6 ID\uFF08${legacyKey}\uFF09\uFF0C\u63D2\u4EF6\u5DF2\u66F4\u540D\u4E3A ${PLUGIN_ID}\uFF08\u4ED3\u5E93 ${GITHUB_REPO}\uFF09\uFF0C\u5DF2\u6709 ~/.miyoo/projects/ \u9879\u76EE\u6570\u636E\u4E0D\u53D7\u5F71\u54CD\u3002${action}`;
+}
+function buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion = null, targetVersion = null } = {}) {
+  const legacyKey = typeof pluginKey === "string" && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  return {
+    ok: false,
+    status: "failed",
+    code: "plugin_renamed",
+    pluginKey: legacyKey,
+    fromVersion,
+    targetVersion,
+    migrationCommand: legacyMigrationCommand(legacyKey),
+    message: formatLegacyPluginMigrationMessage(legacyKey),
+    finishedAt: Date.now()
+  };
+}
+function resolveUpdatePrecheck({ pluginKey, isDev = false, fromVersion = null, targetVersion = null } = {}) {
+  if (isDev) {
+    return {
+      ok: false,
+      status: "dev_plugin",
+      isDev: true,
+      pluginKey,
+      message: "\u5F53\u524D\u4E3A\u5F00\u53D1\u6001\u63D2\u4EF6\uFF08isDev\uFF09\uFF0C\u8BF7\u76F4\u63A5\u5728\u6E90\u7801\u5DE5\u4F5C\u533A\u62C9\u53D6\u5E76\u6784\u5EFA\uFF0C\u4E0D\u652F\u6301\u4E00\u952E\u81EA\u66F4\u65B0\u3002"
+    };
+  }
+  if (isLegacyPluginKey(pluginKey)) {
+    return buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion, targetVersion });
+  }
+  return null;
+}
 var SEMVER_RE = /^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 function parseSemver(input) {
   if (typeof input !== "string") return null;
@@ -1336,7 +1462,7 @@ function parseGithubReleasePayload(payload) {
     version: parsed.version,
     tag,
     notes: typeof payload.body === "string" ? payload.body.trim() : "",
-    url: typeof payload.html_url === "string" && payload.html_url ? payload.html_url : `https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/${tag}`,
+    url: typeof payload.html_url === "string" && payload.html_url ? payload.html_url : `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`,
     publishedAt: typeof payload.published_at === "string" ? payload.published_at : null,
     source: "github-release"
   };
@@ -1357,7 +1483,7 @@ function parseLsRemoteTags(stdout) {
         version: parsed.version,
         tag,
         notes: "",
-        url: `https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/${tag}`,
+        url: `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`,
         publishedAt: null,
         source: "git-tags"
       };
@@ -1382,7 +1508,7 @@ async function checkRemoteLatestVersion({
       const response = await fetchImpl(releaseUrl, {
         headers: {
           Accept: "application/vnd.github+json",
-          "User-Agent": `miyoo-ux-canvas-orca-plugin/${currentVersion}`
+          "User-Agent": `miyoo-canvas-orca-plugin/${currentVersion}`
         },
         signal
       });
@@ -1479,7 +1605,8 @@ function parseOrcaPluginList(stdout, options = {}) {
   if (typeof stdout !== "string" || !stdout.trim()) return null;
   const {
     preferredKey = null,
-    pluginId = PLUGIN_ID
+    pluginId = PLUGIN_ID,
+    legacyPluginId = pluginId === PLUGIN_ID ? LEGACY_PLUGIN_ID : null
   } = typeof options === "string" ? { pluginId: options } : options ?? {};
   try {
     const parsed = JSON.parse(stdout);
@@ -1492,7 +1619,14 @@ function parseOrcaPluginList(stdout, options = {}) {
     }
     const exact = plugins.find((item) => item?.pluginKey === DEFAULT_PLUGIN_KEY);
     if (exact) return exact;
-    return plugins.find((item) => typeof item?.pluginKey === "string" && item.pluginKey.endsWith(`.${pluginId}`)) ?? null;
+    const byId = plugins.find((item) => typeof item?.pluginKey === "string" && item.pluginKey.endsWith(`.${pluginId}`));
+    if (byId) return byId;
+    if (legacyPluginId) {
+      const legacyExact = plugins.find((item) => item?.pluginKey === LEGACY_DEFAULT_PLUGIN_KEY);
+      if (legacyExact) return legacyExact;
+      return plugins.find((item) => typeof item?.pluginKey === "string" && item.pluginKey.endsWith(`.${legacyPluginId}`)) ?? null;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -2486,17 +2620,15 @@ async function activate(orca) {
       const resolved = await resolvePluginKey();
       const info = resolved.info ?? await resolveInstalledPluginInfo();
       pluginInfoCache = info ?? pluginInfoCache;
-      if (info?.isDev) {
-        return {
-          ok: false,
-          status: "dev_plugin",
-          isDev: true,
-          pluginKey: resolved.pluginKey,
-          message: "\u5F53\u524D\u4E3A\u5F00\u53D1\u6001\u63D2\u4EF6\uFF08isDev\uFF09\uFF0C\u8BF7\u76F4\u63A5\u5728\u6E90\u7801\u5DE5\u4F5C\u533A\u62C9\u53D6\u5E76\u6784\u5EFA\uFF0C\u4E0D\u652F\u6301\u4E00\u952E\u81EA\u66F4\u65B0\u3002"
-        };
-      }
-      updateInFlight = true;
       const targetVersion = typeof input?.targetVersion === "string" && input.targetVersion ? input.targetVersion : remoteState.latestVersion ?? null;
+      const blocked = resolveUpdatePrecheck({
+        pluginKey: resolved.pluginKey,
+        isDev: Boolean(info?.isDev),
+        fromVersion: RUNTIME_VERSION,
+        targetVersion
+      });
+      if (blocked) return blocked;
+      updateInFlight = true;
       const initialReceipt = {
         status: "running",
         pluginKey: resolved.pluginKey,
