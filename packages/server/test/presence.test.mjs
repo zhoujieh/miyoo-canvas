@@ -86,7 +86,7 @@ async function stream(app, t) {
 }
 
 test('[代理] Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t => {
-  const app = await start({ port: 0 });
+  const app = await start({ port: 0, hostAdapter: null });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); });
   const events = await stream(app, t);
   assert.equal((await events()).presence, false);

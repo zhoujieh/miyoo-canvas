@@ -7,6 +7,8 @@ import {
   resolveFirstBoardId,
   resolveInitialSceneId,
   resolveInlineRename,
+  resolveRestoreSceneTarget,
+  resolveSceneEntryById,
   resolveVisibleNavGroups,
 } from '../../src/workspace/scene-navigation-model.mjs';
 import {
@@ -557,4 +559,74 @@ test('#133 resolveAssociatedBoardAgent: 未关联场景绝不盲发给其他场�
   });
   assert.equal(noAgent.associated, false);
   assert.equal(noAgent.reason, 'no_agent');
+});
+
+test('scene-navigation-model: 撤销/重做跨场景切回返回场景对象（含全部场景），同场景不动且不触发定位 (#200)', () => {
+  const entries = [
+    { id: 'flow-a', title: '流程 A' },
+    { id: 'flow-b', title: '流程 B' },
+  ];
+  const model = {
+    boards: new Map([['b1', {}], ['b2', {}]]),
+    groupOf: id => (id === 'b2' ? 'flow-b' : 'flow-a'),
+  };
+
+  assert.deepEqual(resolveSceneEntryById('flow-b', entries), { id: 'flow-b', title: '流程 B' });
+  assert.deepEqual(resolveSceneEntryById(':overview', entries), { id: ':overview', title: '全部场景' });
+  assert.equal(resolveSceneEntryById('missing', entries), null);
+  assert.equal(resolveSceneEntryById(null, entries), null);
+
+  // 同场景撤销/重做（即使带 focusTarget）不切场景
+  assert.equal(resolveRestoreSceneTarget({
+    command: { sceneScopeId: 'flow-a', focusTarget: { boardIds: ['b1'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), null);
+
+  // 跨场景撤销/重做返回目标场景对象 { id, title }
+  assert.deepEqual(resolveRestoreSceneTarget({
+    command: { sceneScopeId: 'flow-b', focusTarget: { boardIds: ['b2'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), { id: 'flow-b', title: '流程 B' });
+
+  // 跨场景切回全部场景 ':overview'
+  assert.deepEqual(resolveRestoreSceneTarget({
+    command: { sceneScopeId: ':overview', focusTarget: { boardIds: ['b2'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), { id: ':overview', title: '全部场景' });
+
+  // 无 sceneScopeId 且目标画板不在当前场景时，按 model.groupOf 回查
+  assert.deepEqual(resolveRestoreSceneTarget({
+    command: { focusTarget: { boardIds: ['b2'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), { id: 'flow-b', title: '流程 B' });
+
+  // 无 sceneScopeId 但目标画板已在当前场景时，不切场景
+  assert.equal(resolveRestoreSceneTarget({
+    command: { focusTarget: { boardIds: ['b1'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), null);
+
+  // sceneScopeId 指向已删除场景时返回 null
+  assert.equal(resolveRestoreSceneTarget({
+    command: { sceneScopeId: 'deleted-scene', focusTarget: { boardIds: ['b1'] } },
+    currentId: 'flow-a',
+    entries,
+    sceneBoards: [{ id: 'b1' }],
+    model,
+  }), null);
 });

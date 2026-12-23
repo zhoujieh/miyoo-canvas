@@ -49,6 +49,40 @@ export function resolveAgentScene(agent, entries = [], model = null) {
   return entries.find(item => item.id === targetId);
 }
 
+/**
+ * 按场景 ID 查找对应的场景对象（兼容总览场景 ':overview'）。
+ */
+export function resolveSceneEntryById(targetSceneId, entries = []) {
+  if (!targetSceneId) return null;
+  if (targetSceneId === ':overview') return { id: ':overview', title: '全部场景' };
+  return (Array.isArray(entries) ? entries : []).find(entry => entry.id === targetSceneId) ?? null;
+}
+
+/**
+ * 解析撤销/重做后需要切回的目标场景对象（仅切换场景，不触发定位或放大）：
+ * - 优先使用命令记录的 sceneScopeId（含 ':overview'）；
+ * - 无 sceneScopeId 且焦点画板不在当前场景时，按 model.groupOf(focusBoardId) 定位所属场景；
+ * - 若已在目标场景或目标场景不存在，返回 null。
+ */
+export function resolveRestoreSceneTarget({
+  command,
+  currentId,
+  entries = [],
+  sceneBoards = [],
+  model = null,
+} = {}) {
+  const focusBoardId = command?.focusTarget?.boardIds?.[0] ?? null;
+  let targetSceneId = command?.sceneScopeId ?? null;
+  if (!targetSceneId && focusBoardId && model?.boards?.has?.(focusBoardId)) {
+    const inCurrentScene = Array.isArray(sceneBoards) && sceneBoards.some(item => item?.id === focusBoardId);
+    if (!inCurrentScene) {
+      targetSceneId = model.groupOf?.(focusBoardId) ?? null;
+    }
+  }
+  if (!targetSceneId || targetSceneId === currentId) return null;
+  return resolveSceneEntryById(targetSceneId, entries);
+}
+
 function axisLocateOffset(start, size, min, max) {
   if (size > max - min - 24) return (min + max - size) / 2 - start;
   return Math.max(min + 12 - start, Math.min(0, max - 12 - start - size));

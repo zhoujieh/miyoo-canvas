@@ -44,7 +44,7 @@ import { ErrorBoundary } from './ui/error-boundary';
 import { MOTION_PRESETS, MotionPanel, Presence } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
-import { computeElementLocatePan } from './workspace/scene-navigation-model.mjs';
+import { computeElementLocatePan, resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
 import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
 import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
@@ -221,7 +221,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeProtocol: data?.runtime?.voiceSummarizeProtocol ?? null, voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null, currentSceneTabId: current.id, mode, showTransientStatus,
     onCommitVoice: payload => reviewBridgeRef.current.commitVoice?.(payload),
     onFallbackToText: snap => reviewBridgeRef.current.fallbackVoiceToText?.(snap),
-    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) chooseScene(snap.sceneTabId); const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
+    onJumpToVoice: snap => { if (snap?.sceneTabId && snap.sceneTabId !== current.id) { const entry = resolveSceneEntryById(snap.sceneTabId, entries); if (entry) chooseScene(entry); } const note = snap?.targetKind === 'reply' && snap.replyNoteId ? reviewBridgeRef.current.stored?.find(item => item.id === snap.replyNoteId) : null; if (note) void reviewBridgeRef.current.open?.(note, false, locateBoard, true); else if (snap?.anchor?.scene) locateBoard(snap.anchor.scene); },
   });
 
   const canvasHistory = useCanvasHistory({
@@ -230,10 +230,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     canWriteAnnotation: capabilities.canWriteAnnotation,
     isPublicReview,
     onAfterRestore: command => {
-      const targetScene = command?.sceneScopeId;
-      if (targetScene && targetScene !== current.id && entries.some(entry => entry.id === targetScene)) chooseScene(targetScene);
-      const focusBoardId = command?.focusTarget?.boardIds?.[0];
-      if (focusBoardId && model.boards.has(focusBoardId)) locateBoard(focusBoardId);
+      const targetScene = resolveRestoreSceneTarget({ command, currentId: current.id, entries, sceneBoards: scene?.boards ?? [], model });
+      if (targetScene) chooseScene(targetScene);
     },
   });
   useEffect(() => {
