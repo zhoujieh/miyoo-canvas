@@ -4,7 +4,9 @@
 
 MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：**分组（group）⊃ 页面（page）⊃ 场景 / 画板（scene / board）**，与项目结构对应如下：
 
-- **分组（group / Section）**：用户按需使用的可选容器，用于将多个画板归类为业务流程或功能模块（`kind` 可为 `flow`、`state`、`free`）。**AI 默认直接建画板（省略 `parent` 落入未分组画布），不要主动替用户套 Section**；仅在用户明确要求分组或归入已有分组时才传入 `parent`（及必要时的 `parentTitle`）。
+- **分组（group）**分为两类角色：
+  - **顶层左侧导航场景（`role: "scene"`，`nav !== false`）**：画布左侧菜单的一级场景入口。放画板前请先调用 `miyoo_get_state` 查看已有顶层场景，**默认按语义自动归入最匹配的顶层场景（含 0 画板空场景 `empty: true`）作为 `parent`**；若无匹配场景或场景列表为空，传入新 `parent` 与 `parentTitle` 自动新建顶层场景再放入画板，不要默认裸丢到未分组画布。
+  - **场景内部子框（`role: "section"`，`kind: "section"` 或嵌套 `parent`）**：用于同一场景内划分多子模块的可选视觉容器。**默认不要主动套内部 Section**，仅在用户明确要求划分内部子框或归入已有子框时才使用。
 - **页面（page）**：可选中间层，对应路由页面或同组内的一组状态变体。
 - **场景 / 画板（scene / board）**：画布上最小展示单元，对应项目中的真实路由页面及其参数、主题、设备或交互状态（如默认态、加载态、空态、异常态）。
 - **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。**AI 仅在同一 Section / 同一场景内建连线，不要跨 Section 建连线**（画布会自动隐藏跨 Section / 跨场景连线，原始数据保留不删除）。
@@ -35,8 +37,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
    - **绝对 URL 无桥直连限制与本机服务接入**：未走代理的绝对 `source.url`（或未登记 `service` / `proxy: false`）处于**无桥直连**模式，无法向页面注入画布桥，因此**不支持元素拾取与属性编辑、修改单元素级标注、Mock 状态切换与 `app-*` 原生容器能力**；跨站外部地址还会受第三方 Cookie 隔离限制（无法携带 `SameSite=Lax` Cookie）。
      - 若需代理接入本机回环开发服务（`http://127.0.0.1:<port>`、`localhost`、`[::1]`），可在 `miyoo_init_project` 时通过 `serviceOrigin` 登记、调用 `miyoo_configure_service`（先预览差异经用户确认后落盘本机 `profile.json` 并热生效），或在画布中按 `V` / 进入元素编辑模式后点击「一键接入代理」由用户显式确认接入（画布不会凭不可信 `canvas.json` 静默反代本机端口）。
    - **代理写请求与同源边界**：经画布反向代理打开的页面默认放行来自该服务代理域的同源写请求（`POST`、`PUT`、`PATCH`、`DELETE` 等直接转发上游，行为与浏览器直开一致），外站跨站写请求仍被拒绝；本机 `profile.json` 中的旧字段 `services[].writes`（`mode` / `allow`）仅保留兼容读取，不再起拦截作用。
-2. **新做页面**：
-   - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
+2. **新做 / 重做页面**：
+   - 动笔写业务代码前，先调用 `miyoo_get_state` 选定最匹配的顶层导航场景（含 0 画板空场景）作 `parent`，并立即调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），设置 `x-agent-status: "building"`（构建中）；
    - 完成页面代码编写与路由接入后，再次调用 `miyoo_upsert_board` 更新为真实地址 `{ "kind": "url", "service": ..., "path": ... }`，并将 `x-agent-status` 更新为 `"ready"`（就绪）。
 
 ## 4. ID 命名规则与输入上限
@@ -142,7 +144,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。
 - 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。
 <!-- /layout -->
-- **按需建分组（不默认创建 Section）**：分组（Section）是用户按需功能。调用 `miyoo_upsert_board` 时若用户未要求分组，**默认省略 `parent` 直接建板落入未分组画布**；仅当用户明确要求分组且指定 `parent` 不存在、同时提供了 `parentTitle`（可选 `parentKind`）时，才会自动创建该父分组再建板。
+- **顶层场景默认归入、内部子框按需创建**：调用 `miyoo_upsert_board` 前先查 `miyoo_get_state`，**默认选择语义最匹配的顶层左侧导航场景（`role: "scene"`，含 0 画板空场景）作为 `parent`**（无匹配时搭配 `parentTitle` 自动新建顶层场景）；仅在用户明确要求划分场景内部视觉子框（`role: "section"`）时才套内部 Section。
 - **按需调整**：若需调整标题、设备（变大时会自动避让邻居并按需外扩显式 Section）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
 - **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` / `after` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；整体重排仅由用户在画布主动触发「自动整理」，**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
 

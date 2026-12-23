@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { read, validate } from '@miyoo/schema';
 import { canvasOriginFor, fetchServerStatus, pidAlive, samePath } from '@miyoo/server/control';
-import { DEFAULT_SERVER_PORT, isValidSlug, lockFilePath, projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
+import { DEFAULT_SERVER_PORT, isBroadSystemOrHomeDir, isValidSlug, lockFilePath, projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
 import { initProject } from '../init-project.mjs';
 import {
   agentId,
@@ -22,41 +22,7 @@ import {
 } from './common.mjs';
 
 export const DEFAULT_DEV_PORT = 47632;
-
-const BROAD_SYSTEM_DIRS = new Set([
-  '/tmp',
-  '/private/tmp',
-  '/var',
-  '/private/var',
-  '/Users',
-  '/home',
-  '/Volumes',
-  '/opt',
-  '/etc',
-  '/private/etc',
-  '/usr',
-]);
-
-/** 判断目录是否为系统根、宽泛公共目录或用户家目录及其祖先。 */
-export async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
-  if (typeof dir !== 'string' || !dir.trim()) return true;
-  const dirResolved = path.resolve(dir);
-  const dirReal = await realpath(dirResolved).catch(() => dirResolved);
-  if (dirReal === path.parse(dirReal).root) return true;
-  if (BROAD_SYSTEM_DIRS.has(dirResolved) || BROAD_SYSTEM_DIRS.has(dirReal)) return true;
-
-  if (typeof homeDir === 'string' && homeDir.trim()) {
-    const homeResolved = path.resolve(homeDir);
-    const homeReal = await realpath(homeResolved).catch(() => homeResolved);
-    if (within(dirReal, homeReal) || within(dirResolved, homeResolved)) return true;
-  }
-
-  const tmpResolved = path.resolve(os.tmpdir());
-  const tmpReal = await realpath(tmpResolved).catch(() => tmpResolved);
-  if (within(dirReal, tmpReal) || within(dirResolved, tmpResolved)) return true;
-
-  return false;
-}
+export { isBroadSystemOrHomeDir };
 
 async function hasProjectBoundary(dir) {
   const checks = await Promise.all([
@@ -380,7 +346,7 @@ export const statusTools = [
     startServer: boolean,
   }),
   tool('miyoo_status', '查询画布服务运行状态、端口、指向项目、主检出归一化提示、诊断信息与画板数量。'),
-  tool('miyoo_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标；支持通过 targets[] 或 boardIds[] 同时上报多个目标，兼容单目标参数。', {
+  tool('miyoo_set_presence', '更新本机画布中的 Agent 协作光标与工作态。在宿主直接对话中修改业务代码（非画布修改单唤醒）或准备在 0 画板空场景新建页面时，动手前应主动调用本工具点亮对应画板（boardId / boardIds[]）或顶层空场景（sceneId），并按需配合 mergeTargets: true 保留同会话其他活跃目标，完成后调用 miyoo_clear_presence 或传 action="done" 收口。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标；支持 targets[] 多目标上报。', {
     agentId,
     name,
     label,

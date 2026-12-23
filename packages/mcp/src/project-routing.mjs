@@ -1,9 +1,9 @@
-import { lstat, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CANVAS_HOSTNAME } from '@miyoo/server/control';
-import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
+import { findNearestCanvasProjectRoot, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { sanitizeDisplayName } from '@miyoo/server/presence';
 import {
   object,
@@ -91,11 +91,6 @@ export function formatClientDisplayName(clientName) {
   return sanitizeDisplayName(clientName, 40);
 }
 
-async function hasCanvasJson(dir) {
-  const entry = await lstat(path.join(dir, 'canvas', 'canvas.json')).catch(() => null);
-  return Boolean(entry?.isFile());
-}
-
 export async function extractCallProject(toolName, rawArgs, { hasExplicitProject, homeDir = os.homedir() }) {
   if (PROJECTLESS_TOOLS.has(toolName) || !object(rawArgs) || !Object.hasOwn(rawArgs, 'project') || rawArgs.project === undefined) {
     return { callProject: null, forwardedArgs: rawArgs };
@@ -158,26 +153,30 @@ export async function selectProjectFromRoots(roots, { homeDir = os.homedir(), us
     }
   }
   if (usable.length === 0) return { project: null, reason: 'broad-only' };
-  if (usable.length === 1) return { project: usable[0], reason: 'single-root' };
-
-  const initialized = [];
-  for (const dir of usable) {
-    if (await hasCanvasJson(dir)) initialized.push(dir);
+  if (usable.length === 1) {
+    const nearest = await findNearestCanvasProjectRoot(usable[0], { homeDir }).catch(() => null);
+    return { project: nearest ?? usable[0], reason: 'single-root' };
   }
-  if (initialized.length === 1) {
-    return { project: initialized[0], reason: 'unique-initialized-root' };
+
+  const initializedRoots = new Set();
+  for (const dir of usable) {
+    const nearest = await findNearestCanvasProjectRoot(dir, { homeDir }).catch(() => null);
+    if (nearest) initializedRoots.add(nearest);
+  }
+  if (initializedRoots.size === 1) {
+    return { project: [...initializedRoots][0], reason: 'unique-initialized-root' };
   }
 
   if (useDynamicTarget && resolveTargetForProject) {
-    const devMatched = [];
+    const devMatched = new Set();
     for (const dir of usable) {
       const resolved = await resolveTargetForProject(dir).catch(() => null);
       if (resolved?.target?.reason === 'dev-preview-lock') {
-        devMatched.push(dir);
+        devMatched.add(resolved.projectRoot ?? resolved.project ?? dir);
       }
     }
-    if (devMatched.length === 1) {
-      return { project: devMatched[0], reason: 'unique-dev-root' };
+    if (devMatched.size === 1) {
+      return { project: [...devMatched][0], reason: 'unique-dev-root' };
     }
   }
 

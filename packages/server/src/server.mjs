@@ -167,7 +167,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
-    expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
+    expectedProjectId: projectId, onRemove: id => (sessionsBridge ? sessionsBridge.handleAgentRemoved(id) : presence.removeIfPresent(id)), onHeartbeat: ({ agentId, sessionId }) => sessionsBridge?.handleAgentHeartbeat?.(agentId, sessionId), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
   });
   const hasActiveAgent = () => (presence.snapshot()?.agents?.length ?? 0) > 0 || (agents.snapshot()?.agents?.length ?? 0) > 0;
   const layoutGuard = isPublicReview
@@ -175,7 +175,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
     : createLayoutGuard({ descDir, profileDir: layoutJournalDir ?? profileDir, extraProfileDirs: extraLayoutJournalDirs, hasActiveAgent, onChange: state => broadcast(layoutExternalEvent(state)) });
   if (!isPublicReview) void layoutGuard.prime();
   sessionsBridge = createProjectAgentSessionsBridge({
-    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence,
+    projectDir, descDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence, layoutGuard,
     hasActiveClients: () => clients.size > 0,
     notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
   });
@@ -338,7 +338,7 @@ export async function start(options = {}) {
     const onDirectSettled = ({ sessionId } = {}) => sessionsBridge?.clearLaunching?.(sessionId);
     await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated, presenceHub, onDirectSettled }).catch(() => {});
     const canvasDoc = descDir && sessionsBridge ? await readOptionalJson(path.join(descDir, 'canvas.json')) : null;
-    if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
+    if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {}); if (sessionsBridge) await sessionsBridge.reconcileOrphanBuilding?.().catch(() => {});
   };
 
   const resolveEffectiveProfileDir = meta => {
