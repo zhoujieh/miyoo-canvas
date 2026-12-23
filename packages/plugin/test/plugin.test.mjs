@@ -395,6 +395,14 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
     quickEntryIdx < connectAiIdx && connectAiIdx < changelogIdx,
     '「连接 AI 到画板」卡片应位于「画布快捷入口」与「版本更新日志」之间',
   );
+
+  const installHeadingIdx = panelSource.indexOf('>安装插件</Text>', connectAiIdx);
+  const connectHeadingIdx = panelSource.indexOf('>连接画布</Text>', connectAiIdx);
+  assert.ok(installHeadingIdx !== -1 && connectHeadingIdx !== -1);
+  assert.ok(
+    installHeadingIdx < connectHeadingIdx,
+    '「安装插件」引导应位于「连接画布」上方',
+  );
 });
 
 test('canvas-open-helper 与 update-runner：execFile 默认传入有效 cwd 并在失效时回退家目录（#213）', async () => {
