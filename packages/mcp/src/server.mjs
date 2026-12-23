@@ -76,6 +76,7 @@ const TOOL_ORDER = [
   'miyoo_record_mock',
   'miyoo_get_state',
   'miyoo_upsert_board',
+  'miyoo_plan_boards',
   'miyoo_upsert_link',
   'miyoo_remove',
   'miyoo_set_presence',
@@ -107,8 +108,10 @@ const prompts = [
 
 const SERVER_INSTRUCTIONS =
   '这是 MiYoo Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
-  '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
-  '凡新做或重做页面，动笔写业务代码前必须先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并立即调 miyoo_upsert_board（设 x-agent-status: "building"，无需传 url）建占位画板，待页面代码与路由就绪后再二次调用更新真实 url 与 x-agent-status: "ready"。' +
+  '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_plan_boards / miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。' +
+  '凡新做或重做页面，先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并按两种标准节奏推进：' +
+  '（1）串行逐页做（干一点放一点）：先调 miyoo_plan_boards({ mode: "sequential", ... }) 一次摆好空画板（x-agent-status: "building"），然后每写完 1 页代码立刻调 miyoo_upsert_board 填入真实 url 与 x-agent-status: "ready" 点亮该页（光标自动接力下一块；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）；' +
+  '（2）并行一起做（先全摆好板再出）：动笔前先调 miyoo_plan_boards({ mode: "parallel", ... }) 一次摆好全部空画板，各自完工各自点亮。' +
   '新增画板优先省略 x/y 或使用 after 语义相对定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。' +
   '在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。';
 
@@ -288,6 +291,8 @@ export function createCanvasTools({
     report,
     requestPreviews,
     loadGuideText,
+    plannedQueues: new Map(),
+    activeGeneratingTargets: new Map(),
   };
 
   return async function call(toolName, args = {}) {

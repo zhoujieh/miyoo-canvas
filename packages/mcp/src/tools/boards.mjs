@@ -1,13 +1,12 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
-import { boardLocalPosition, createSceneModel } from '@miyoo/schema/layout';
 import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
 import { summarizeIdentities } from '@miyoo/server/identities';
 import { loadProjectMocks } from '@miyoo/server/mock-engine';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
-import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
+import { projectIdFor } from '@miyoo/server/project-location';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import {
   computeAutoPosition,
@@ -17,6 +16,17 @@ import {
   resolveBoardSize,
 } from '../layout-helper.mjs';
 import { normalizeContextPatch } from './board-context.mjs';
+import {
+  clearActiveGenerating,
+  computePinnedUnplacedNodes,
+  createPlanBoardsTool,
+  handlePlanBoards,
+  markActiveGenerating,
+  pickNextRelayBoard,
+  pinUnplacedBoardsInLayout,
+  removeBoardsFromPlanState,
+  resolveSafeJournalDir,
+} from './board-plan.mjs';
 import {
   agentId,
   boardId,
@@ -81,19 +91,24 @@ async function getState(file, profileOpt, miyooHomeDir) {
     const gid = resolveBoardGroupId(canvas.data, board.id);
     if (gid) boardCountByGroup.set(gid, (boardCountByGroup.get(gid) ?? 0) + 1);
   }
+  const groupEntries = groups.map(group => {
+    const isSection = group.kind === 'section' || Boolean(group.parent);
+    const isNavScene = !isSection && group.nav !== false;
+    const boardCount = boardCountByGroup.get(group.id) ?? 0;
+    return {
+      ...positionOf(group),
+      kind: group.kind,
+      nav: group.nav ?? !isSection,
+      role: isNavScene ? 'scene' : 'section',
+      ...(isNavScene ? { boardCount, empty: boardCount === 0 } : {}),
+    };
+  });
+  const emptySceneIds = groupEntries.filter(group => group.role === 'scene' && group.empty).map(group => group.id);
+  const workflowHint = emptySceneIds.length
+    ? `新增或重做页面前，先调 miyoo_plan_boards 向空场景（${emptySceneIds.join('、')}）一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页。`
+    : '新增或重做页面前，先调 miyoo_plan_boards 一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页。';
   return {
-    groups: groups.map(group => {
-      const isSection = group.kind === 'section' || Boolean(group.parent);
-      const isNavScene = !isSection && group.nav !== false;
-      const boardCount = boardCountByGroup.get(group.id) ?? 0;
-      return {
-        ...positionOf(group),
-        kind: group.kind,
-        nav: group.nav ?? !isSection,
-        role: isNavScene ? 'scene' : 'section',
-        ...(isNavScene ? { boardCount, empty: boardCount === 0 } : {}),
-      };
-    }),
+    groups: groupEntries,
     pages: pages.map(positionOf),
     boards: scenes.map(board => ({
       ...positionOf(board),
@@ -116,54 +131,9 @@ async function getState(file, profileOpt, miyooHomeDir) {
     })),
     ...(identitySummaries.length ? { identities: identitySummaries } : {}),
     ...(loadedMocks.summaries.length ? { mocks: loadedMocks.summaries } : {}),
-    _workflowHint: '新做或重做页面时：先从 groups（role="scene"，含 empty:true 空场景）选定 parent，立即调用 miyoo_upsert_board(x-agent-status="building") 建占位画板，再写业务代码；完成后再二次调用更新真实 url 与 x-agent-status="ready"。',
+    workflowHint,
+    _workflowHint: workflowHint,
   };
-}
-
-function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds = null) {
-  const scenes = canvas?.scenes ?? [];
-  const nodes = layoutData?.nodes ?? {};
-  const unplacedScenes = scenes.filter(scene => {
-    if (!scene?.id || excludeIds?.has(scene.id)) return false;
-    const existing = Object.hasOwn(nodes, scene.id) ? nodes[scene.id] : null;
-    return !existing || !Number.isFinite(existing.x) || !Number.isFinite(existing.y);
-  });
-  if (!unplacedScenes.length) return null;
-  const model = createSceneModel(canvas, layoutData ?? { nodes: {} }, devices);
-  const pinned = {};
-  for (const scene of unplacedScenes) {
-    const board = model.boards.get(scene.id);
-    if (!board) continue;
-    const local = boardLocalPosition(model, board, board);
-    if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) continue;
-    const prev = Object.hasOwn(nodes, scene.id) && object(nodes[scene.id]) ? nodes[scene.id] : {};
-    pinned[scene.id] = { ...prev, x: Math.round(local.x), y: Math.round(local.y) };
-  }
-  return Object.keys(pinned).length ? pinned : null;
-}
-
-async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDir) {
-  const rawJournalDir = resolveEffectiveProfileDir(projectRoot, profileOpt, miyooHomeDir);
-  try {
-    const { profileDir } = await resolveSafeLocalProfileDir(projectRoot, rawJournalDir);
-    return profileDir;
-  } catch {
-    return null;
-  }
-}
-
-async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalDir, excludeIds = null }) {
-  if (!canvas?.scenes?.length) return false;
-  return retryConflict(async () => {
-    const { data, etag } = await readLayout(layoutFile);
-    const pinned = computePinnedUnplacedNodes(canvas, data, profile?.devices ?? {}, excludeIds);
-    if (!pinned) return false;
-    const nextLayout = { ...data, nodes: { ...(data.nodes ?? {}), ...pinned } };
-    checkDiagnostics(validateDocument('layout', nextLayout));
-    const written = await write(layoutFile, nextLayout, { expectedEtag: etag });
-    if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
-    return true;
-  });
 }
 
 async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
@@ -611,6 +581,33 @@ async function removeTarget(file, args, profileOpt, miyooHomeDir) {
   return { removed: { id, type: removedKind, removedIds: [...removedNodeIds] } };
 }
 
+const deviceSchema = {
+  anyOf: [
+    { type: 'string', minLength: 1, maxLength: 40 },
+    { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
+  ],
+  description: `设备预设名（${devicePresetNames}）或 {w,h,radius?}。`,
+};
+const radiusSchema = {
+  anyOf: [{ type: 'number', minimum: 0, maximum: 512 }, { type: 'null' }],
+  description: '画板圆角（px，传 0 呈现直角；传 null 恢复默认设备圆角）。',
+};
+const contextSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      additionalProperties: true,
+      maxDepth: 5,
+      maxProperties: 16,
+      maxItems: 16,
+      maxBytes: 8192,
+      maxStringLength: 1024,
+    },
+    { type: 'null' },
+  ],
+  description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
+};
+
 export const boardTools = [
   tool('miyoo_get_state', '读取画板项目的分组（明确区分 role="scene" 的顶层左侧导航场景与 role="section" 的子分组）、页面、画板、连线及父节点内的布局坐标。'),
   tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。放画板前请先调用 miyoo_get_state 查看现有左侧导航场景（role="scene"），默认自动选择语义最匹配的已有场景作为 parent；若无匹配场景或场景列表为空，请传入新 parent 与 parentTitle 自动先新建顶层场景（nav: true）再放入该画板，不要默认裸丢到未分组画布。新画板省略 source 时使用占位源；不推荐传绝对坐标 x/y，优先省略坐标由容器自动落位，或传语义相对定位参数 after（紧跟指定画板右侧）。已有画板坐标由用户掌控，同父容器更新时传入位置参数会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
@@ -629,32 +626,9 @@ export const boardTools = [
       maxStringLength: 1024,
       description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。',
     },
-    device: {
-      anyOf: [
-        { type: 'string', minLength: 1, maxLength: 40 },
-        { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
-      ],
-      description: `设备预设名（${devicePresetNames}）或 {w,h,radius?}。`,
-    },
-    radius: {
-      anyOf: [{ type: 'number', minimum: 0, maximum: 512 }, { type: 'null' }],
-      description: '画板圆角（px，传 0 呈现直角；传 null 恢复默认设备圆角）。',
-    },
-    context: {
-      anyOf: [
-        {
-          type: 'object',
-          additionalProperties: true,
-          maxDepth: 5,
-          maxProperties: 16,
-          maxItems: 16,
-          maxBytes: 8192,
-          maxStringLength: 1024,
-        },
-        { type: 'null' },
-      ],
-      description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
-    },
+    device: deviceSchema,
+    radius: radiusSchema,
+    context: contextSchema,
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     identity: { anyOf: [boardId, { type: 'null' }], description: '绑定的场景账号身份 ID（写入 data.identity）；传 null 恢复默认身份；省略则保持原样。' },
     mock: { anyOf: [boardId, { type: 'null' }], description: '挂载的代理层接口模拟方案 ID（对应 canvas/mocks/<id>.json，写入 data.mock）；传 null 卸载；省略则保持原样。' },
@@ -666,6 +640,7 @@ export const boardTools = [
     agentName: name,
     label,
   }, ['boardId']),
+  createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema }),
   tool('miyoo_remove', '删除画板、连线、页面或分组。删除分组必须传 cascade: true 显式确认。', {
     id: boardId,
     targetType: enumeration('board', 'link', 'group', 'page'),
@@ -673,11 +648,14 @@ export const boardTools = [
   }, ['id']),
 ];
 
-/** Dispatch board-related MCP tools (`miyoo_get_state`, `miyoo_upsert_board`, `miyoo_remove`). */
+/** Dispatch board-related MCP tools (`miyoo_get_state`, `miyoo_upsert_board`, `miyoo_plan_boards`, `miyoo_remove`). */
 export async function handleBoardTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_state') {
     await ctx.waitForPendingWrite();
     return getState(await projectFiles(ctx.project), ctx.profile, ctx.miyooHomeDir);
+  }
+  if (toolName === 'miyoo_plan_boards') {
+    return handlePlanBoards(args, ctx);
   }
   let writtenCanvas = null;
   let writtenProjectRoot = null;
@@ -693,6 +671,7 @@ export async function handleBoardTool(toolName, args, ctx) {
     if (toolName === 'miyoo_remove') return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir);
     throw new Error('未知工具：' + toolName);
   });
+
   const resolvedGroupId = toolName === 'miyoo_upsert_board' && writtenCanvas ? resolveBoardGroupId(writtenCanvas, args.boardId) : null;
   if (toolName === 'miyoo_upsert_board' && placedIntoGroup && resolvedGroupId && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
     const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
@@ -704,9 +683,16 @@ export async function handleBoardTool(toolName, args, ctx) {
   }
   const effectiveAgentId = ctx.registeredAgentId ?? (toolName === 'miyoo_upsert_board' ? args.agentId : null);
   const removedIds = toolName === 'miyoo_remove' && Array.isArray(result?.removed?.removedIds) ? result.removed.removedIds.slice(0, 200) : [];
+  if (toolName === 'miyoo_remove' && removedIds.length > 0) {
+    removeBoardsFromPlanState(ctx, removedIds);
+  }
   if (effectiveAgentId && (toolName === 'miyoo_upsert_board' || removedIds.length > 0)) {
     const isBuilding = args['x-agent-status'] === 'building';
     const isReady = args['x-agent-status'] === 'ready' || (!isBuilding && transitionedToReady);
+    if (toolName === 'miyoo_upsert_board') {
+      if (isBuilding) markActiveGenerating(ctx, effectiveAgentId, [args.boardId]);
+      else if (isReady) clearActiveGenerating(ctx, effectiveAgentId, [args.boardId]);
+    }
     const boardTarget = {
       boardId: args.boardId,
       ...(resolvedGroupId ? { sceneId: resolvedGroupId } : {}),
@@ -715,6 +701,21 @@ export async function handleBoardTool(toolName, args, ctx) {
       ...(isBuilding ? { buildingLease: true } : {}),
       ttlMs: isBuilding ? BUILDING_LEASE_TTL_MS : (isReady ? DONE_LINGER_TTL_MS : 30_000),
     };
+    const nextRelay = toolName === 'miyoo_upsert_board' && isReady
+      ? pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, args.boardId, resolvedGroupId)
+      : null;
+    const targets = [boardTarget];
+    if (nextRelay) {
+      markActiveGenerating(ctx, effectiveAgentId, [nextRelay.board.id]);
+      targets.push({
+        boardId: nextRelay.board.id,
+        ...(nextRelay.groupId ? { sceneId: nextRelay.groupId } : {}),
+        ...(args.label !== undefined ? { label: args.label } : {}),
+        action: 'generating',
+        buildingLease: true,
+        ttlMs: BUILDING_LEASE_TTL_MS,
+      });
+    }
     const payload = toolName === 'miyoo_remove'
       ? { action: 'editing', removeBoardIds: removedIds }
       : {
@@ -723,7 +724,7 @@ export async function handleBoardTool(toolName, args, ctx) {
           ...(resolvedGroupId ? { sceneId: resolvedGroupId } : {}),
           action: boardTarget.action,
           ttlMs: boardTarget.ttlMs,
-          ...((isBuilding || isReady) ? { targets: [boardTarget] } : {}),
+          ...((isBuilding || isReady) ? { targets } : {}),
         };
     void ctx.enqueuePresence(() => ctx.report({
       agentId: effectiveAgentId, name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40), mergeTargets: true, ...payload,
