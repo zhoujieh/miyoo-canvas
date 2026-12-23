@@ -136,8 +136,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
     'miyoo_unregister_preview',
     'miyoo_get_changes',
     'miyoo_ack_changes',
-    'miyoo_report_changes',
-    'miyoo_report_feedback',
+    'miyoo_report_changes', 'miyoo_report_feedback', 'miyoo_ask_user',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);

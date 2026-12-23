@@ -6,6 +6,7 @@ import { projectIdFor, within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
+import { applyPromptDraftOperation, buildFrozenSnapshotItem } from './changes-prompt.mjs';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import {
   DEFAULT_UNACKED_TIMEOUT_MS,
@@ -977,64 +978,7 @@ function assertProjectMatches(requestedProjectId, actualProjectId) {
   }
 }
 
-function makeFrozenSnapshotItem(item, hydratedAnnotationsById) {
-  const base = {
-    id: item.id,
-    kind: item.kind,
-    revision: item.revision ?? 1,
-    sceneId: item.sceneId,
-    sceneTitle: item.sceneTitle ?? item.sceneId,
-    route: item.route ?? '/',
-    serviceId: item.serviceId ?? null,
-    selector: item.selector ?? null,
-    elementText: item.elementText ?? null,
-    point: item.point ?? null,
-    anchor: item.anchor ?? null,
-  };
-  if (item.kind === 'style') {
-    return {
-      ...base,
-      prop: item.prop,
-      label: item.label ?? item.prop,
-      before: item.before ?? null,
-      after: item.after ?? null,
-      token: item.token ?? null,
-      note: item.note ?? '',
-      ...(item.scopeMode != null && { scopeMode: item.scopeMode }),
-      ...(item.ruleSelector != null && { ruleSelector: item.ruleSelector }),
-      ...(item.fallbackSignature != null && { fallbackSignature: item.fallbackSignature }),
-      ...(item.affectedCount != null && { affectedCount: item.affectedCount }),
-      ...(item.affectedScenes != null && { affectedScenes: item.affectedScenes }),
-    };
-  }
-  if (item.kind === 'comment') {
-    const note = hydratedAnnotationsById.get(item.annotationId);
-    const rawReplies = Array.isArray(note?.['x-replies']) ? note['x-replies'] : [];
-    const rawAtts = Array.isArray(note?.['x-attachments']) ? note['x-attachments'] : [];
-    return {
-      ...base,
-      annotationId: item.annotationId,
-      text: note?.text ?? '',
-      author: note?.author ?? null,
-      attachments: rawAtts.map(sanitizeAttachmentSummary).filter(Boolean),
-      replyCount: rawReplies.length,
-      replies: rawReplies.map(reply => ({
-        id: reply.id,
-        author: reply.author ?? null,
-        text: reply.text ?? '',
-        createdAt: reply.createdAt ?? null,
-        attachments: (Array.isArray(reply['x-attachments']) ? reply['x-attachments'] : [])
-          .map(sanitizeAttachmentSummary)
-          .filter(Boolean),
-      })),
-    };
-  }
-  return {
-    ...base,
-    note: item.note ?? '',
-    customPayload: isObject(item.customPayload) ? structuredClone(item.customPayload) : null,
-  };
-}
+const makeFrozenSnapshotItem = (item, hydratedAnnotationsById) => buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitizeAttachmentSummary });
 
 /**
  * 在服务启动或需要恢复时收敛上一次进程/服务实例遗留的中间态批次：
@@ -1436,6 +1380,9 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     }
     return { ...doc, items, batches: nextBatches };
   }
+
+  const promptUpdated = applyPromptDraftOperation(doc, body, { projectId, canvas, now, reject, CHANGE_STATUS, sceneIdPattern });
+  if (promptUpdated) return promptUpdated;
 
   reject(422, 'PATCH_INVALID', '不支持的修改单草稿操作');
 }

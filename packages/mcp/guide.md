@@ -55,15 +55,17 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
+  - `options[].id` ≤ 48。
   - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
-  - `title`、`parentTitle`、`boards[].title` ≤ 120。
-  - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash` ≤ 128。
+  - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
+  - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
+  - `options[].description` ≤ 240。
   - `targets[].targetKey`、`targets[].route`、`removeTargetKeys[]` ≤ 256。
   - `project` ≤ 260。
   - `description` ≤ 300。
-  - `note` ≤ 500。
+  - `note`、`question` ≤ 500。
   - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project` ≤ 1024。
@@ -90,6 +92,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 2048、字节数 ≤ 65536。
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
+  - `options` 深度 ≤ 4、项数 ≤ 8、字节数 ≤ 16384。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->
 

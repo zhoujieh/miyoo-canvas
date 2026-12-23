@@ -11,6 +11,7 @@ import {
   normalizeGroupKey,
   pruneOrphanGroupBindings,
   readAgentSessions,
+  summarizeGroupSessions,
   unlinkAgentSession,
   upsertAgentSession,
 } from './agent-sessions.mjs';
@@ -421,6 +422,7 @@ export function createProjectAgentSessionsBridge({
         launchingSessions,
         includeSessionId: false,
       }),
+      groupSessions: summarizeGroupSessions(cachedDoc),
     };
   }
 
@@ -705,6 +707,7 @@ export function createProjectAgentSessionsBridge({
               };
             }
           }
+          const mode = ['replace', 'add', 'switch'].includes(body?.mode) ? body.mode : 'replace';
           try {
             cachedDoc = await bindGroupSession({
               projectDir,
@@ -714,6 +717,7 @@ export function createProjectAgentSessionsBridge({
               sessionId,
               agentId: targetAgentId,
               sessionMeta,
+              mode,
             });
           } catch (error) {
             throw new SessionApiError(422, 'BIND_FAILED', error.message || '绑定场景会话失败');

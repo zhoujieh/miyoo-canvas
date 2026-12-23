@@ -1,0 +1,113 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
+
+export async function readJsonBodyLimited(request, maxBytes = 64 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error('请求体过大'), { status: 413 });
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export async function readOptionalJsonFile(filePath) {
+  try {
+    return JSON.parse(await readFile(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export async function buildProjectsListPayload({ syncRegistry, getVisibleMetas, runtimes }) {
+  await syncRegistry();
+  const visibleMetas = await getVisibleMetas();
+  const list = [];
+  for (const meta of visibleMetas) {
+    const rt = runtimes.get(meta.slug);
+    let boardCount = 0;
+    if (rt) {
+      const data = await rt.load().catch(() => null);
+      boardCount = data?.canvas?.scenes?.length ?? 0;
+    } else {
+      const canvasJson = await readOptionalJsonFile(path.join(meta.projectDir, 'canvas', 'canvas.json'));
+      boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
+    }
+    list.push({
+      slug: meta.slug,
+      projectId: meta.projectId,
+      projectDir: meta.projectDir,
+      profileDir: meta.profileDir,
+      title: meta.title,
+      lastUsedAt: meta.lastUsedAt,
+      loaded: Boolean(rt),
+      boardCount,
+      url: `/${meta.slug}/`,
+    });
+  }
+  return list;
+}
+
+/**
+ * 分发 v0.14.0 新增本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
+ * 保持 `server.mjs` 体积精简且所有高敏感只读/交互接口严格遵守本地同源与公网 403 边界。
+ */
+export async function handleV14ProjectRoute(request, subpath, {
+  origin,
+  meta,
+  rt,
+  profileDir,
+  isPublicReview,
+  readJsonBody,
+  capabilitiesResolver = null,
+}) {
+  if (subpath === '/api/ask-user' || /^\/api\/ask-user\/[^/]+\/answer$/.test(subpath)) {
+    return rt.events.askUser.handleRoute(request, subpath, origin, {
+      isPublicReview,
+      verifyPageToken: rt.verifyPageToken,
+      readJsonBody,
+    });
+  }
+
+  if (subpath === '/api/threads') {
+    if (isPublicReview) {
+      return { status: 403, body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式禁止读取本地对话归档' } };
+    }
+    if (request.method !== 'GET') {
+      return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
+    }
+    const fetchSite = request.headers['sec-fetch-site'];
+    if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+      return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站读取对话归档' } };
+    }
+    const parsed = new URL(request.url, origin);
+    const turnId = parsed.searchParams.get('turnId');
+    if (turnId) {
+      const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
+      if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+      return { status: 200, body: { ok: true, turn } };
+    }
+    const turns = await listThreadTurns({
+      projectDir: meta.projectDir,
+      profileDir,
+      sessionId: parsed.searchParams.get('sessionId'),
+      anchorId: parsed.searchParams.get('anchorId'),
+      itemId: parsed.searchParams.get('itemId'),
+      limit: Number(parsed.searchParams.get('limit')) || 50,
+    });
+    return { status: 200, body: { ok: true, turns } };
+  }
+
+  if (subpath === '/api/agent-capabilities' && typeof capabilitiesResolver === 'function') {
+    return capabilitiesResolver(request, {
+      origin,
+      meta,
+      rt,
+      isPublicReview,
+    });
+  }
+
+  return null;
+}

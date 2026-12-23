@@ -25,6 +25,7 @@ import { changeTools, handleChangeTool } from './tools/changes.mjs';
 import { serviceTools, handleServiceTool } from './tools/services.mjs';
 import { scenarioTools, handleScenarioTool } from './tools/scenarios.mjs';
 import { feedbackTools, handleFeedbackTool } from './tools/feedback.mjs';
+import { askUserTools, handleAskUserTool } from './tools/ask-user.mjs';
 import {
   DEFAULT_DEV_PORT,
   handleStatusTool,
@@ -64,6 +65,7 @@ const toolRegistry = new Map([
   ...serviceTools.map(spec => [spec.name, { spec, handle: handleServiceTool }]),
   ...scenarioTools.map(spec => [spec.name, { spec, handle: handleScenarioTool }]),
   ...feedbackTools.map(spec => [spec.name, { spec, handle: handleFeedbackTool }]),
+  ...askUserTools.map(spec => [spec.name, { spec, handle: handleAskUserTool }]),
 ]);
 
 const TOOL_ORDER = [
@@ -87,6 +89,7 @@ const TOOL_ORDER = [
   'miyoo_ack_changes',
   'miyoo_report_changes',
   'miyoo_report_feedback',
+  'miyoo_ask_user',
 ];
 
 const tools = TOOL_ORDER.map(toolName => withProjectParam(toolRegistry.get(toolName).spec));

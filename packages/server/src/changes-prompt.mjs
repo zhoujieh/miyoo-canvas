@@ -1,0 +1,275 @@
+import { randomUUID } from 'node:crypto';
+import { computeCanonicalAnchorId, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
+
+export const VALID_TARGET_TYPES = new Set(['element', 'board', 'scene', 'project']);
+export const CAPABILITY_ID_RE = /^[a-zA-Z0-9._:@/-]{1,64}$/;
+export const MAX_PROMPT_TEXT_CHARS = 8000;
+
+export function sanitizeCapabilityIds(raw, maxCount = 12) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (
+      !trimmed
+      || trimmed.includes('..')
+      || trimmed.startsWith('.')
+      || trimmed.startsWith('/')
+      || !CAPABILITY_ID_RE.test(trimmed)
+      || seen.has(trimmed)
+    ) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+export function promptItemKey(id = null) {
+  if (typeof id === 'string' && id.trim()) return id.trim();
+  return `prompt:${randomUUID().slice(0, 12)}`;
+}
+
+/**
+ * 为任意条目（comment / style / prompt）补齐统一四维索引（`anchorId / itemId / targetType`）。
+ */
+export function enrichChangeItemFourDimensions(item, fallback = {}) {
+  if (!item || typeof item !== 'object') return item;
+  const rawAnchor = item.anchor && typeof item.anchor === 'object' ? item.anchor : null;
+  const anchor = rawAnchor
+    ? normalizeElementAnchor(rawAnchor, {
+        boardId: item.sceneId ?? fallback.sceneId,
+        serviceId: item.serviceId ?? fallback.serviceId,
+        route: item.route ?? fallback.route,
+        selector: item.selector ?? fallback.selector,
+        tag: item.tag ?? fallback.tag,
+        elementText: item.elementText ?? fallback.elementText,
+        point: item.point ?? fallback.point,
+      })
+    : null;
+  const anchorId = item.anchorId
+    ?? anchor?.anchorId
+    ?? computeCanonicalAnchorId(item, fallback);
+  const targetType = VALID_TARGET_TYPES.has(item.targetType)
+    ? item.targetType
+    : (item.selector || anchor?.element?.selector || item.point ? 'element' : 'board');
+  return {
+    ...item,
+    itemId: item.itemId ?? item.id,
+    anchorId,
+    targetType,
+    ...(anchor ? { anchor } : {}),
+    turnId: item.turnId ?? null,
+    sessionId: item.sessionId ?? null,
+    beforeSnapshotKey: item.beforeSnapshotKey ?? null,
+    agentReplyExcerpt: typeof item.agentReplyExcerpt === 'string' ? item.agentReplyExcerpt : (item.agentSummary ?? ''),
+  };
+}
+
+export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitizeAttachmentSummary } = {}) {
+  const enriched = enrichChangeItemFourDimensions(item);
+  const base = {
+    id: enriched.id,
+    kind: enriched.kind,
+    revision: enriched.revision ?? 1,
+    sceneId: enriched.sceneId,
+    sceneTitle: enriched.sceneTitle ?? enriched.sceneId,
+    route: enriched.route ?? '/',
+    serviceId: enriched.serviceId ?? null,
+    selector: enriched.selector ?? null,
+    elementText: enriched.elementText ?? null,
+    point: enriched.point ?? null,
+    anchor: enriched.anchor ?? null,
+    anchorId: enriched.anchorId ?? null,
+    targetType: enriched.targetType ?? null,
+    ...(Array.isArray(enriched.skills) && enriched.skills.length ? { skills: enriched.skills } : {}),
+    ...(Array.isArray(enriched.preferredMcps) && enriched.preferredMcps.length ? { preferredMcps: enriched.preferredMcps } : {}),
+  };
+  if (item.kind === 'style') {
+    return {
+      ...base,
+      prop: item.prop,
+      label: item.label ?? item.prop,
+      before: item.before ?? null,
+      after: item.after ?? null,
+      token: item.token ?? null,
+      note: item.note ?? '',
+      ...(item.scopeMode != null && { scopeMode: item.scopeMode }),
+      ...(item.ruleSelector != null && { ruleSelector: item.ruleSelector }),
+      ...(item.fallbackSignature != null && { fallbackSignature: item.fallbackSignature }),
+      ...(item.affectedCount != null && { affectedCount: item.affectedCount }),
+      ...(item.affectedScenes != null && { affectedScenes: item.affectedScenes }),
+    };
+  }
+  if (item.kind === 'comment') {
+    const note = hydratedAnnotationsById.get(item.annotationId);
+    const rawReplies = Array.isArray(note?.['x-replies']) ? note['x-replies'] : [];
+    const rawAtts = Array.isArray(note?.['x-attachments']) ? note['x-attachments'] : [];
+    const cleanAtt = sanitizeAttachmentSummary ?? (x => x);
+    return {
+      ...base,
+      annotationId: item.annotationId,
+      text: note?.text ?? '',
+      author: note?.author ?? null,
+      attachments: rawAtts.map(cleanAtt).filter(Boolean),
+      replyCount: rawReplies.length,
+      replies: rawReplies.map(reply => ({
+        id: reply.id,
+        author: reply.author ?? null,
+        text: reply.text ?? '',
+        createdAt: reply.createdAt ?? null,
+        attachments: (Array.isArray(reply['x-attachments']) ? reply['x-attachments'] : [])
+          .map(cleanAtt)
+          .filter(Boolean),
+      })),
+    };
+  }
+  return {
+    ...base,
+    ...(item.text ? { text: item.text } : {}),
+    note: item.note ?? '',
+    customPayload: item.customPayload && typeof item.customPayload === 'object' && !Array.isArray(item.customPayload)
+      ? structuredClone(item.customPayload)
+      : null,
+  };
+}
+
+/**
+ * 在 `changes.json` 统一台账中处理 `kind: 'prompt'` 随行 AI 指令的创建/更新与撤销删除。
+ */
+export function applyPromptDraftOperation(doc, body, {
+  projectId,
+  canvas,
+  now,
+  reject,
+  CHANGE_STATUS,
+  sceneIdPattern,
+}) {
+  const op = body?.op;
+  const items = [...(doc.items ?? [])];
+
+  if (op === 'upsertPrompt') {
+    const sceneId = typeof body.sceneId === 'string' ? body.sceneId.trim() : '';
+    if (!sceneIdPattern.test(sceneId)) {
+      reject(422, 'PATCH_INVALID', '随行指令缺少合法 sceneId');
+    }
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) reject(422, 'PATCH_INVALID', '随行指令内容不能为空');
+    if (text.length > MAX_PROMPT_TEXT_CHARS) {
+      reject(422, 'PATCH_INVALID', `随行指令不能超过 ${MAX_PROMPT_TEXT_CHARS} 字`);
+    }
+
+    const scene = (canvas?.scenes ?? []).find(s => s?.id === sceneId) ?? null;
+    const targetType = VALID_TARGET_TYPES.has(body.targetType)
+      ? body.targetType
+      : (body.anchor || body.selector || body.point ? 'element' : 'board');
+
+    const normalizedAnchor = body.anchor && typeof body.anchor === 'object'
+      ? normalizeElementAnchor(body.anchor, {
+          boardId: sceneId,
+          serviceId: body.serviceId ?? scene?.source?.service ?? null,
+          route: body.route ?? scene?.source?.url ?? null,
+          selector: body.selector ?? null,
+          elementText: body.elementText ?? null,
+          point: body.point ?? null,
+        })
+      : null;
+
+    const id = promptItemKey(body.id);
+    const anchorId = (typeof body.anchorId === 'string' && body.anchorId.trim())
+      ? body.anchorId.trim().slice(0, 128)
+      : (normalizedAnchor?.anchorId ?? computeCanonicalAnchorId({
+          sceneId,
+          route: body.route ?? normalizedAnchor?.topology?.route ?? '/',
+          selector: body.selector ?? normalizedAnchor?.element?.selector ?? null,
+          tag: body.tag ?? normalizedAnchor?.element?.tag ?? null,
+          elementText: body.elementText ?? normalizedAnchor?.element?.text ?? null,
+          point: body.point ?? normalizedAnchor?.element?.point ?? null,
+        }));
+
+    const skills = sanitizeCapabilityIds(body.skills);
+    const preferredMcps = sanitizeCapabilityIds(body.preferredMcps);
+    const beforeSnapshotKey = typeof body.beforeSnapshotKey === 'string' && body.beforeSnapshotKey.trim()
+      ? body.beforeSnapshotKey.trim().slice(0, 256)
+      : null;
+
+    const existingIdx = items.findIndex(item => item.id === id);
+    if (existingIdx >= 0) {
+      const prev = items[existingIdx];
+      if (prev.status === CHANGE_STATUS.NOTIFIED || prev.status === CHANGE_STATUS.ACKED) {
+        reject(409, 'IN_FLIGHT', '执行中的指令不可编辑');
+      }
+      items[existingIdx] = {
+        ...prev,
+        text,
+        note: text,
+        anchor: normalizedAnchor ?? prev.anchor ?? null,
+        anchorId,
+        targetType,
+        skills,
+        preferredMcps,
+        beforeSnapshotKey: beforeSnapshotKey ?? prev.beforeSnapshotKey ?? null,
+        status: CHANGE_STATUS.PENDING,
+        revision: (prev.revision ?? 1) + 1,
+        updatedAt: now,
+      };
+      return { ...doc, items };
+    }
+
+    items.push({
+      id,
+      itemId: id,
+      kind: 'prompt',
+      projectId,
+      sceneId,
+      sceneTitle: (typeof body.sceneTitle === 'string' && body.sceneTitle.trim()) ? body.sceneTitle.trim() : (scene?.title ?? null),
+      route: normalizedAnchor?.topology?.route ?? (typeof body.route === 'string' ? body.route : null),
+      serviceId: body.serviceId ?? normalizedAnchor?.topology?.serviceId ?? scene?.source?.service ?? null,
+      selector: normalizedAnchor?.element?.selector ?? (typeof body.selector === 'string' ? body.selector : null),
+      elementText: normalizedAnchor?.element?.text ?? (typeof body.elementText === 'string' ? body.elementText : null),
+      tag: normalizedAnchor?.element?.tag ?? (typeof body.tag === 'string' ? body.tag : null),
+      point: normalizedAnchor?.element?.point ?? (body.point ?? null),
+      anchor: normalizedAnchor,
+      anchorId,
+      turnId: null,
+      sessionId: typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null,
+      targetType,
+      beforeSnapshotKey,
+      agentReplyExcerpt: '',
+      text,
+      note: text,
+      skills,
+      preferredMcps,
+      status: CHANGE_STATUS.PENDING,
+      revision: 1,
+      deliveredRevision: 0,
+      pendingDeliveredRevision: null,
+      deliveredReplyCount: 0,
+      hasUnverifiedFollowUp: false,
+      activeBatchId: null,
+      handledBy: null,
+      agentSummary: '',
+      createdAt: now,
+      updatedAt: now,
+      verifiedAt: null,
+      verifiedBy: null,
+    });
+    return { ...doc, items };
+  }
+
+  if (op === 'deletePromptDraft') {
+    if (typeof body.id !== 'string' || !body.id) reject(422, 'PATCH_INVALID', '缺少条目 id');
+    const idx = items.findIndex(item => item.id === body.id);
+    if (idx < 0) reject(404, 'ITEM_NOT_FOUND', '待删除指令不存在');
+    const target = items[idx];
+    if (target.kind !== 'prompt' || target.status === CHANGE_STATUS.NOTIFIED || target.status === CHANGE_STATUS.ACKED) {
+      reject(409, 'DRAFT_LOCKED', '仅非执行中的随行指令草稿可删除');
+    }
+    items.splice(idx, 1);
+    return { ...doc, items, selectedItemId: doc.selectedItemId === body.id ? null : doc.selectedItemId };
+  }
+
+  return null;
+}

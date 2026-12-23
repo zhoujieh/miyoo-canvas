@@ -351,7 +351,7 @@ test('[鉴权] S7: autoBindSessionGroup 未真正绑定时不写入幽灵会话�
   });
   assert.equal(second.bound, false);
   const doc = await readAgentSessions({ projectDir, profileDir, projectId });
-  assert.equal(doc.groups['grp-home'], sessOwner);
+  assert.deepEqual(doc.groups['grp-home'], { activeSessionId: sessOwner, sessionIds: [sessOwner] });
   assert.equal(doc.sessions[sessIntrusive], undefined, '未真正绑定时不得写入幽灵会话记录');
 
   // 写入一个未绑定分组且不在 Orca 列表中的历史会话，验证其不会污染第 5 级唯一启发式
@@ -544,7 +544,7 @@ test('[业务] v0.5.0 Orca 离线自动隐藏与删场景/顶替自动清理孤�
     sessionId: sidReplacement,
     sessionMeta: { provider: 'claude', label: 'NewOwner', origin: 'canvas' },
   });
-  assert.equal(replaced.groups['grp-keep'], sidReplacement);
+  assert.deepEqual(replaced.groups['grp-keep'], { activeSessionId: sidReplacement, sessionIds: [sidReplacement] });
   assert.ok(replaced.sessions[sidReplacement]);
   assert.equal(replaced.sessions[sidOnline], undefined, '被顶替且不再绑定其他分组的旧会话应自动清理');
   assert.ok(replaced.sessions[sidUngrouped], '未分组关联会话仍保留');

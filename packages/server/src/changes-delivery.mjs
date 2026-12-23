@@ -12,8 +12,8 @@ import {
   enqueueQueuedDirectDelivery,
   resumePendingDirectWaitsForProject,
 } from './orca-direct.mjs';
+import { applyNotifiedBatchPresenceHelper } from './orca-direct-queue.mjs';
 import { confirmedRetryResult, createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
-import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import {
   computeReminderThrottleState,
   formatWakeupBatchMessage,
@@ -91,41 +91,7 @@ export function createChangesDelivery(deps) {
     }
   }
 
-  function applyNotifiedBatchPresence({ presenceHub, doc, batch, connectedAgents = [], accepted = false }) {
-    const canShowThinking = batch?.status === BATCH_STATUS.NOTIFIED
-      || (accepted && batch?.status === BATCH_STATUS.UNCONFIRMED);
-    if (!presenceHub || !batch || !canShowThinking || !batch.agentId) return;
-    try {
-      const hasAckedBatch = (doc?.batches ?? []).some(
-        b => b.agentId === batch.agentId && b.batchId !== batch.batchId && b.status === BATCH_STATUS.ACKED,
-      );
-      if (hasAckedBatch) return;
-      const live = presenceHub.snapshot?.()?.agents?.find(a => a.agentId === batch.agentId);
-      if (live && live.batchId !== batch.batchId && ['editing', 'generating', 'reviewing'].includes(live.action)) {
-        return;
-      }
-      const liveById = new Map((doc?.items ?? []).map(item => [item.id, item]));
-      const batchItems = (batch.frozenItems ?? []).map(fi => {
-        const item = liveById.get(fi.id);
-        return {
-          ...fi,
-          status: item?.status ?? CHANGE_STATUS.NOTIFIED,
-          legacyResolved: Boolean(item?.legacyResolved),
-        };
-      });
-      const conn = connectedAgents.find(a => a.agentId === batch.agentId);
-      applyBatchPresence(presenceHub, {
-        agentId: batch.agentId,
-        name: conn?.name || batch.agentLabel || batch.agentId,
-        agentType: conn?.agentType ?? undefined,
-        color: conn?.color ?? undefined,
-        batchId: batch.batchId,
-        items: batchItems,
-        action: 'thinking',
-        ttlMs: PRESENCE_MAX_TTL_MS,
-      });
-    } catch {}
-  }
+  const applyNotifiedBatchPresence = opts => applyNotifiedBatchPresenceHelper({ ...opts, BATCH_STATUS, CHANGE_STATUS });
 
   async function executeHostDeliveryAndSettle({
     projectReal,
@@ -308,6 +274,11 @@ export function createChangesDelivery(deps) {
         requireOwner(committed, BATCH_STATUS.SENDING);
       }
 
+      let directCursorBefore = null;
+      if (isDirect && !replayMode && activeRouting.sessionId) {
+        directCursorBefore = await directManager.captureSessionCursor?.({ adapter, sessionId: activeRouting.sessionId, environment: activeRouting.environment ?? null }).catch(() => null);
+      }
+
       // 在账本等待之后提交发送权，提交成功至调用宿主之间不再等待其它 I/O。
       const guardComments = hasComments && !replayMode;
       if (!hostResult) {
@@ -488,6 +459,7 @@ export function createChangesDelivery(deps) {
           sessionId: activeRouting.sessionId,
           requestId: hostResult.requestId,
           environment: activeRouting.environment ?? null,
+          cursorBefore: directCursorBefore,
           adapter,
           onMutated,
           presenceHub,
@@ -921,6 +893,8 @@ export function createChangesDelivery(deps) {
               isReminder: isReminderSend,
               protocolSent: usedProtocolSent,
               connectionMode: isDirect ? 'orca-direct' : 'mcp',
+              skills: body.skills,
+              preferredMcps: body.preferredMcps,
             });
         textHash = hashDeliveryText(messageText);
 

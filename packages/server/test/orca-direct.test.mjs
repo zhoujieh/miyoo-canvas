@@ -245,18 +245,11 @@ test('[业务] #129 orca-direct 状态机：accepted → wait(超时续等) → 
       }
       if (args[1] === 'read') {
         readCalls += 1;
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            result: {
-              entries: [
-                { role: 'assistant', kind: 'tool_call', text: 'tool noise' },
-                { role: 'assistant', kind: 'message', text: '已将 4 个登录页按钮圆角统一更新为 9px-12px。' },
-              ],
-            },
-          }),
-          stderr: '',
-        };
+        const entries = waitCalls < 2 ? [] : [
+          { role: 'assistant', kind: 'tool_call', text: 'tool noise' },
+          { role: 'assistant', kind: 'message', text: '已将 4 个登录页按钮圆角统一更新为 9px-12px。' },
+        ];
+        return { stdout: JSON.stringify({ ok: true, result: { entries } }), stderr: '' };
       }
       return { stdout: '{}', stderr: '' };
     },
@@ -284,7 +277,7 @@ test('[业务] #129 orca-direct 状态机：accepted → wait(超时续等) → 
   // 等待后台 wait(超时续等) -> read -> replied 闭环完成
   await directManager.waitForIdle();
   assert.equal(waitCalls, 2, 'timed_out 后应自动续等，而非静默放弃');
-  assert.equal(readCalls, 1);
+  assert.equal(readCalls, 2, '应仅执行 1 次发前 cursorBefore 采样 + 1 次终态增量切片读取');
   assert.ok(mutatedCount >= 1);
 
   const afterReply = await loadChangeSheet({ projectDir: env.projectDir, profileDir: env.profileDir });

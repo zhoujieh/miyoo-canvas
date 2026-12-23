@@ -43,6 +43,8 @@ import { createPageTokenStore, shouldIssuePageToken } from './snapshot-image.mjs
 import { createSnapshotExternalProxies } from './snapshot-asset.mjs';
 import { createReviewMedia, DEFAULT_MAX_VIDEO_BYTES, DEFAULT_PUBLIC_MAX_VIDEO_BYTES } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
+import { createAskUserHub } from './ask-user.mjs';
+import { buildProjectsListPayload, handleV14ProjectRoute, readJsonBodyLimited as readJsonBody, readOptionalJsonFile as readOptionalJson } from './v14-routes.mjs';
 import { createAgentRegistry } from './agents.mjs';
 import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSessionsEtag } from './agent-sessions-api.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
@@ -162,7 +164,9 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
+  const askUserEvent = state => 'event: ask-user\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
+  const askUser = createAskUserHub({ broadcast: state => broadcast(askUserEvent(state)) });
   let sessionsBridge = null;
   const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
     expectedProjectId: projectId, onRemove: id => (sessionsBridge ? sessionsBridge.handleAgentRemoved(id) : presence.removeIfPresent(id)), onHeartbeat: ({ agentId, sessionId }) => sessionsBridge?.handleAgentHeartbeat?.(agentId, sessionId), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
@@ -239,6 +243,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const timer = setInterval(poll, 400).unref();
   return {
     presence,
+    askUser,
     agents,
     sessionsBridge,
     previews,
@@ -259,6 +264,8 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
         response.write(agentsEvent(sessionsBridge.snapshot()));
         response.write(previewsEvent(previews.snapshot()));
         response.write(layoutExternalEvent(layoutGuard.snapshot()));
+        const pendingAsks = askUser.listPending();
+        if (pendingAsks.length) response.write(askUserEvent({ type: 'snapshot', pending: pendingAsks }));
       }
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
@@ -272,6 +279,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
     close() {
       clearInterval(timer);
       sessionsBridge.close();
+      askUser.close();
       presence.close();
       agents.close();
       previews.close();
@@ -281,25 +289,6 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
 }
 
 const validControlToken = safeEqualText;
-
-async function readJsonBody(request, maxBytes = 64 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > maxBytes) throw Object.assign(new Error('请求体过大'), { status: 413 });
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-
-async function readOptionalJson(filePath) {
-  try {
-    return JSON.parse(await readFile(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
-}
 
 export async function start(options = {}) {
   const network = resolveServerNetworkConfig(options);
@@ -574,34 +563,7 @@ export async function start(options = {}) {
     primaryMeta = projectsBySlug.values().next().value;
   }
 
-  const listProjectsPayload = async () => {
-    await syncRegistry();
-    const visibleMetas = await getVisibleMetas();
-    const list = [];
-    for (const meta of visibleMetas) {
-      const rt = runtimes.get(meta.slug);
-      let boardCount = 0;
-      if (rt) {
-        const data = await rt.load().catch(() => null);
-        boardCount = data?.canvas?.scenes?.length ?? 0;
-      } else {
-        const canvasJson = await readOptionalJson(path.join(meta.projectDir, 'canvas', 'canvas.json'));
-        boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
-      }
-      list.push({
-        slug: meta.slug,
-        projectId: meta.projectId,
-        projectDir: meta.projectDir,
-        profileDir: meta.profileDir,
-        title: meta.title,
-        lastUsedAt: meta.lastUsedAt,
-        loaded: Boolean(rt),
-        boardCount,
-        url: `/${meta.slug}/`,
-      });
-    }
-    return list;
-  };
+  const listProjectsPayload = () => buildProjectsListPayload({ syncRegistry, getVisibleMetas, runtimes });
 
   const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
     const file = path.join(dist, 'index.html');
@@ -784,6 +746,10 @@ export async function start(options = {}) {
       });
       if (result) return json(response, result.status, result.body, result.headers);
     }
+    const v14Result = await handleV14ProjectRoute(request, subpath, {
+      origin, meta, rt, profileDir: resolveEffectiveProfileDir(meta), isPublicReview: network.isPublicReview, readJsonBody,
+    });
+    if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
     const layoutGuardResult = await handleLayoutGuardRoute(request, { subpath, origin, layoutGuard: rt.events.layoutGuard, onRestored: rt.events.notifyChangesUpdated });
     if (layoutGuardResult) return json(response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
