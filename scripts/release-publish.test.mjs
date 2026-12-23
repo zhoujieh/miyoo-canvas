@@ -16,6 +16,7 @@ import {
   runPrepareStage,
   runPublishStage,
   runReleasePublish,
+  validateChangelogSection,
 } from './release-publish.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -192,7 +193,7 @@ test('prepare 阶段：拦截脏源码/缺日志、支持 dry-run、真实提交
     );
 
     // Unexpected dirty business file
-    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n- ok\n', 'utf8');
+    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n### 优化与修复\n\n- **测试发布**：验证流程（#1）。\n', 'utf8');
     writeFileSync(path.join(env.workDir, 'src.js'), 'export const a = 1;\n', 'utf8');
     assert.throws(
       () => runPrepareStage({ version: '1.0.1', rootDir: env.workDir, dryRun: true }),
@@ -246,7 +247,7 @@ test('publish 阶段：拦截非 main/脏区、--from 非快进合并、Tag 幂�
   try {
     // Must be on main
     git(env.workDir, ['checkout', '-b', 'version/v1.0.1']);
-    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n- ok\n', 'utf8');
+    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n### 优化与修复\n\n- **测试发布**：验证流程（#1）。\n', 'utf8');
     runPrepareStage({
       version: '1.0.1',
       rootDir: env.workDir,
@@ -341,7 +342,7 @@ test('all 模式：main 被其他 worktree 占用时 fail-fast 提示两步命�
   try {
     // Occupied main in another worktree
     git(env.workDir, ['worktree', 'add', '-b', 'version/v1.0.1', extraWorktree, 'main']);
-    writeFileSync(path.join(extraWorktree, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n- ok\n', 'utf8');
+    writeFileSync(path.join(extraWorktree, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n### 优化与修复\n\n- **测试发布**：验证流程（#1）。\n', 'utf8');
     assert.throws(
       () => runReleasePublish({ version: '1.0.1', stage: 'all', rootDir: extraWorktree, dryRun: true }),
       err => {
@@ -355,7 +356,7 @@ test('all 模式：main 被其他 worktree 占用时 fail-fast 提示两步命�
 
     // Unoccupied main: prepare -> checkout main -> publish --from
     git(env.workDir, ['checkout', '-b', 'version/v1.0.1']);
-    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n- ok\n', 'utf8');
+    writeFileSync(path.join(env.workDir, 'CHANGELOG.md'), '# Changelog\n\n## v1.0.1\n\n### 优化与修复\n\n- **测试发布**：验证流程（#1）。\n', 'utf8');
     const allRes = runReleasePublish({
       version: '1.0.1',
       stage: 'all',
@@ -371,6 +372,35 @@ test('all 模式：main 被其他 worktree 占用时 fail-fast 提示两步命�
   } finally {
     env.cleanup();
   }
+});
+
+test('validateChangelogSection 校验分组、8 条上限与单条 35 字正文上限，并兼容仓库当前 v0.12.8', () => {
+  const realChangelog = readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  assert.deepEqual(validateChangelogSection(realChangelog, '0.12.8'), []);
+
+  const missingGroup = '## v1.2.3\n\n- **标题**：没有分组\n';
+  assert.ok(validateChangelogSection(missingGroup, '1.2.3').some(e => e.includes('### 新增功能')));
+
+  const tooMany = [
+    '## v1.2.3',
+    '### 优化与修复',
+    ...Array.from({ length: 9 }, (_, i) => `- **项${i + 1}**：简洁描述（#${i + 1}）。`),
+  ].join('\n');
+  assert.ok(validateChangelogSection(tooMany, '1.2.3').some(e => e.includes('总条目数超出上限：9 条')));
+
+  const tooLong = [
+    '## v1.2.3',
+    '### 新增功能',
+    `- **长项**：${'字'.repeat(36)}（#99）。`,
+  ].join('\n');
+  assert.ok(validateChangelogSection(tooLong, '1.2.3').some(e => e.includes('超过 35 字上限（36 字）')));
+
+  const ok = [
+    '## v1.2.3',
+    '### 新增功能',
+    `- **刚好**：${'字'.repeat(35)}（#99）。`,
+  ].join('\n');
+  assert.deepEqual(validateChangelogSection(ok, '1.2.3'), []);
 });
 
 test('CLI --help 正常退出并输出用法', () => {

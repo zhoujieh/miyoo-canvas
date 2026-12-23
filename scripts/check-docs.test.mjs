@@ -201,3 +201,29 @@ test('check-docs：补扫 .ts/.tsx 中的未登记 MIYOO_* 环境变量并拒绝
   assert.ok(bad.some(e => e.includes('panel.tsx -> MIYOO_TS_UNREGISTERED')));
   assert.ok(bad.some(e => e.includes('docs/plan/方案v5.md')));
 });
+
+test('check-docs：拦截 AGENTS.md 超 120 行或超 6000 字符，并放行 engineering 模块目录', async () => {
+  const overLines = Array.from({ length: 121 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+  const badLines = await withTempDocsRepo({
+    'AGENTS.md': overLines,
+  }, dir => docGovernanceViolations(dir));
+  assert.ok(badLines.some(e => e.includes('AGENTS.md 超过 120 行上限（121 行）')));
+
+  const overChars = '规'.repeat(6001) + '\n';
+  const badChars = await withTempDocsRepo({
+    'AGENTS.md': overChars,
+  }, dir => docGovernanceViolations(dir));
+  assert.ok(badChars.some(e => e.includes('AGENTS.md 超过 6000 字符上限（6002 字符）')));
+
+  const exactly120 = Array.from({ length: 120 }, (_, i) => `r${i + 1}`).join('\n') + '\n';
+  const ok = await withTempDocsRepo({
+    'AGENTS.md': exactly120,
+    'docs/conventions/engineering/testing.md': '# testing\n',
+  }, dir => docGovernanceViolations(dir));
+  assert.deepEqual(ok, []);
+
+  const okChars = await withTempDocsRepo({
+    'AGENTS.md': '规'.repeat(6000),
+  }, dir => docGovernanceViolations(dir));
+  assert.deepEqual(okChars, []);
+});

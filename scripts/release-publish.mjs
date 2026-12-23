@@ -31,10 +31,64 @@ function safeRealpath(targetPath) {
   }
 }
 
+export const MAX_CHANGELOG_ITEMS = 8;
+export const MAX_CHANGELOG_ITEM_CHARS = 35;
+
 export function hasChangelogVersion(changelogText, version) {
   if (typeof changelogText !== 'string' || !isValidSemver(version)) return false;
   const headingPattern = new RegExp(`^##\\s+(?:\\[?v?${escapeRegExp(version)}\\]?)(?:\\s|$)`, 'm');
   return headingPattern.test(changelogText);
+}
+
+/**
+ * Extract the markdown body for a specific release version heading in CHANGELOG.md.
+ */
+export function extractChangelogSection(changelogText, version) {
+  if (typeof changelogText !== 'string' || !isValidSemver(version)) return null;
+  const headingPattern = new RegExp(`^##\\s+(?:\\[?v?${escapeRegExp(version)}\\]?)(?:[ \\t][^\\r\\n]*)?\\r?\\n`, 'm');
+  const match = headingPattern.exec(changelogText);
+  if (!match) return null;
+  const rest = changelogText.slice(match.index + match[0].length);
+  const nextHeading = /^##\s+/m.exec(rest);
+  return nextHeading ? rest.slice(0, nextHeading.index) : rest;
+}
+
+/**
+ * Validate release changelog conciseness before bumping/publishing:
+ * - Must contain `### 新增功能` or `### 优化与修复`
+ * - Total bullet items <= 8 (and >= 1)
+ * - Each item body (stripping bullet, `**短标题**：`, trailing `（#n）`/`(#n)`, and trailing punctuation) <= 35 chars
+ */
+export function validateChangelogSection(changelogText, version) {
+  const section = extractChangelogSection(changelogText, version);
+  if (section === null) {
+    return [`CHANGELOG.md 缺少目标版本标题（v${version}）`];
+  }
+  const errors = [];
+  if (!/^###\s+(?:新增功能|优化与修复)\s*$/m.test(section)) {
+    errors.push(`CHANGELOG.md v${version} 必须包含 "### 新增功能" 或 "### 优化与修复" 分组`);
+  }
+  const bullets = section.split(/\r?\n/).filter(line => /^\s*-\s+\S/.test(line));
+  if (bullets.length === 0) {
+    errors.push(`CHANGELOG.md v${version} 缺少变更条目（至少 1 条）`);
+  } else if (bullets.length > MAX_CHANGELOG_ITEMS) {
+    errors.push(`CHANGELOG.md v${version} 总条目数超出上限：${bullets.length} 条（上限 ${MAX_CHANGELOG_ITEMS} 条），请合并零碎微调`);
+  }
+  for (const rawBullet of bullets) {
+    const withoutBullet = rawBullet.replace(/^\s*-\s+/, '');
+    const withoutRefs = withoutBullet
+      .replace(/[（(]\s*#\d+(?:[、,，\s]+#\d+)*\s*[）)]/g, '')
+      .replace(/[。；，、：:\s]+$/g, '');
+    const bodyOnly = withoutRefs
+      .replace(/^\*\*[^*]+\*\*[：:]\s*/, '')
+      .replace(/\*\*/g, '')
+      .trim();
+    const bodyLen = [...bodyOnly].length;
+    if (bodyLen > MAX_CHANGELOG_ITEM_CHARS) {
+      errors.push(`CHANGELOG.md v${version} 单条正文超过 ${MAX_CHANGELOG_ITEM_CHARS} 字上限（${bodyLen} 字）：${bodyOnly}`);
+    }
+  }
+  return errors;
 }
 
 export function parsePorcelainStatusZ(output) {
@@ -165,6 +219,10 @@ export function runPrepareStage({
   const changelogText = readFileSync(changelogPath, 'utf8');
   if (!hasChangelogVersion(changelogText, version)) {
     throw new Error(`CHANGELOG.md 缺少目标版本标题（期望匹配 ^##\\s+(?:\\[?v?${version}\\]?)(?:\\s|$)）`);
+  }
+  const changelogErrors = validateChangelogSection(changelogText, version);
+  if (changelogErrors.length > 0) {
+    throw new Error(`CHANGELOG.md 精简门禁未通过：\n${changelogErrors.join('\n')}`);
   }
 
   const currentBranch = runGit(resolvedRoot, ['branch', '--show-current']).trim();

@@ -5,7 +5,7 @@ import { countLines, IGNORED_SYSTEM_FILES, sha256File, walkFiles as walkFilesBas
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'deploy', 'local']);
-const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
+const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp', 'engineering']);
 const allowedRoleRootFiles = {
   plan: new Set(),
   conventions: new Set(),
@@ -13,6 +13,8 @@ const allowedRoleRootFiles = {
   results: new Set(),
 };
 const MAX_ARCHITECTURE_LINES = 200;
+const MAX_AGENTS_LINES = 120;
+const MAX_AGENTS_CHARS = 6000;
 const REPO_PATH_PREFIX_RE = /^(?:packages|scripts|examples|docs)\/[A-Za-z0-9._\-\/\u4e00-\u9fff]+$/;
 const IGNORED_REPO_PATH_PREFIXES = ['docs/local/', 'docs/tasks/', 'docs/results/'];
 const forbiddenHome = '/' + 'Users' + '/';
@@ -70,8 +72,23 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
   const errors = [];
 
   const root = path.join(rootDir, 'AGENTS.md');
-  if (!lstatSync(root, { throwIfNoEntry: false })?.isFile()) errors.push('指针目标 AGENTS.md 缺失或不是普通文件');
-  else if (!readFileSync(root, 'utf8').trim()) errors.push('AGENTS.md 为空');
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isFile()) {
+    errors.push('指针目标 AGENTS.md 缺失或不是普通文件');
+  } else {
+    const agentsText = readFileSync(root, 'utf8');
+    if (!agentsText.trim()) {
+      errors.push('AGENTS.md 为空');
+    } else {
+      const agentsLines = countLines(agentsText);
+      const agentsChars = [...agentsText].length;
+      if (agentsLines > MAX_AGENTS_LINES) {
+        errors.push(`AGENTS.md 超过 ${MAX_AGENTS_LINES} 行上限（${agentsLines} 行），请将低频细则下沉至 docs/conventions/engineering/`);
+      }
+      if (agentsChars > MAX_AGENTS_CHARS) {
+        errors.push(`AGENTS.md 超过 ${MAX_AGENTS_CHARS} 字符上限（${agentsChars} 字符），请将低频细则下沉至 docs/conventions/engineering/`);
+      }
+    }
+  }
 
   const claudePath = path.join(rootDir, 'CLAUDE.md');
   const geminiPath = path.join(rootDir, 'GEMINI.md');
