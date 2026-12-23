@@ -1044,7 +1044,17 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 }
 .canvas-free-text-body > :first-child { margin-top: 0; }
 .canvas-free-text-body > :last-child { margin-bottom: 0; }
-.canvas-free-text-body p { margin: 0 0 0.5em; }
+.canvas-free-text-body p {
+  margin: 0 0 0.5em;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.canvas-free-text-body small {
+  font-size: 0.85em;
+  line-height: inherit;
+  color: inherit;
+}
 .canvas-free-text-body :is(h1, h2, h3, h4, h5, h6) {
   margin: 0.65em 0 0.35em;
   font-weight: 600;
@@ -1091,11 +1101,14 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   background: color-mix(in srgb, var(--colors-text) 8%, transparent);
   font-family: var(--typography-mono-family);
   font-size: 0.9em;
+  line-height: inherit;
 }
 .canvas-free-text-body pre {
   margin: 0.45em 0 0.55em;
   padding: 0.55em 0.75em;
   background: color-mix(in srgb, var(--colors-text) 6%, transparent);
+  font-size: 0.88em;
+  line-height: 1.45;
   white-space: pre;
   overflow-x: auto;
 }
@@ -1103,7 +1116,8 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   padding: 0;
   background: transparent;
   font-family: var(--typography-mono-family);
-  font-size: 0.88em;
+  font-size: 1em;
+  line-height: inherit;
 }
 .canvas-free-text-body table {
   margin: 0.45em 0 0.55em;

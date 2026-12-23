@@ -133,6 +133,15 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
   assert.equal(groupProps.includes('kindOptions'), false);
 });
 
+test('[业务] workspace.css：自由文本段落与行内代码继承外层字号而不被主题 :where(p) 锁死 14px（#200）', () => {
+  const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
+  const css = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
+  assert.match(css, /\.canvas-free-text-body p\s*\{[^}]*font-size:\s*inherit;[^}]*line-height:\s*inherit;[^}]*color:\s*inherit;/s);
+  assert.match(css, /\.canvas-free-text-body small\s*\{[^}]*font-size:\s*0\.85em;[^}]*line-height:\s*inherit;/s);
+  assert.match(css, /\.canvas-free-text-body pre\s*\{[^}]*font-size:\s*0\.88em;/s);
+  assert.match(css, /\.canvas-free-text-body pre code\s*\{[^}]*font-size:\s*1em;/s);
+});
+
 test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const plugin = JSON.parse(readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8'));
