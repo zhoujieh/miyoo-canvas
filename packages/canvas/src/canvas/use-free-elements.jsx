@@ -266,6 +266,14 @@ export function useFreeElements({
     onSelect?.(id, true);
   }, [adapter, area, onSelect, scene.id]);
 
+  const refocusCanvasIfNeeded = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const activeEl = document.activeElement;
+    if (!activeEl || activeEl === document.body || activeEl.matches?.('[data-testid="free-text-editor"]') || activeEl.closest?.('[data-testid="free-text-editor"]')) {
+      latestRef.current.area?.current?.focus?.({ preventScroll: true });
+    }
+  }, []);
+
   const onCommitElementText = useCallback(async (id, nextText) => {
     setEditingElementId(null);
     const draft = latestRef.current.draftElement;
@@ -274,6 +282,7 @@ export function useFreeElements({
       latestRef.current.onMode?.('preview');
       if (!nextText.trim()) {
         latestRef.current.onSelect?.(null, true);
+        refocusCanvasIfNeeded();
         return;
       }
       const { text, truncated } = clampFreeText(nextText);
@@ -287,6 +296,7 @@ export function useFreeElements({
       }, { x: draft.x, y: draft.y, h });
       if (outcome?.ok) {
         latestRef.current.onSelect?.(id, true);
+        refocusCanvasIfNeeded();
         if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
       } else if (outcome) latestRef.current.history?.report(outcome);
       return;
@@ -296,10 +306,14 @@ export function useFreeElements({
     if (!existing) return;
     if (!nextText.trim()) {
       const outcome = await latestRef.current.history?.deleteElements([id]);
-      if (outcome?.ok) latestRef.current.onSelect?.(null, true);
-      else if (outcome) latestRef.current.history?.report(outcome);
+      if (outcome?.ok) {
+        latestRef.current.onSelect?.(null, true);
+        refocusCanvasIfNeeded();
+      } else if (outcome) latestRef.current.history?.report(outcome);
       return;
     }
+    latestRef.current.onSelect?.(id, true);
+    refocusCanvasIfNeeded();
     const { text, truncated } = clampFreeText(nextText);
     const fontSize = existing.fontSize ?? 16;
     const nextH = isFixedWidthText(existing)
@@ -312,7 +326,7 @@ export function useFreeElements({
       if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
       else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
     }
-  }, []);
+  }, [refocusCanvasIfNeeded]);
 
   // 字号调整：新建草稿直接改草稿；已落盘文本走属性历史 updateElement（高度按新字号重算，撤销重做一致）。
   // 连续点击合并为「最后一次目标值」串行应用，避免被「正在保存另一项修改」吞掉。
@@ -379,8 +393,13 @@ export function useFreeElements({
       setDraftElement(null);
       latestRef.current.onMode?.('preview');
       latestRef.current.onSelect?.(null, true);
+      refocusCanvasIfNeeded();
+      return;
     }
-  }, []);
+    const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+    if (existing) latestRef.current.onSelect?.(id, true);
+    refocusCanvasIfNeeded();
+  }, [refocusCanvasIfNeeded]);
 
   function startElementDrag(event, element) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;

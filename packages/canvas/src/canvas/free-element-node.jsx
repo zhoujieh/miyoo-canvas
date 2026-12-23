@@ -202,6 +202,34 @@ export function shouldIgnoreEditorBlur(editorEl, event) {
   return Boolean(event?.relatedTarget && editorEl?.contains?.(event.relatedTarget));
 }
 
+export function dispatchFreeTextKeyDown(event, { onFinish, onFormat, onSpaceShortcut }) {
+  if (isComposingKey(event)) return false;
+  if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+    event.preventDefault();
+    event.stopPropagation();
+    // 按 Esc 保存当前输入内容（仅空白草稿由 onCommitElementText 清理），不清空已输入文字。
+    onFinish?.(false);
+    return true;
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+    const lower = event.key.toLowerCase();
+    if (lower === 'b' || lower === 'i') {
+      event.preventDefault();
+      event.stopPropagation();
+      onFormat?.(lower === 'b' ? 'bold' : 'italic');
+      return true;
+    }
+  }
+  if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (onSpaceShortcut?.()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+  }
+  return false;
+}
+
 export const FreeElementNode = memo(function FreeElementNode({
   id,
   data: element,
@@ -247,6 +275,10 @@ export const FreeElementNode = memo(function FreeElementNode({
     node.focus();
     placeCaretAtEnd(node);
     syncEditorMetrics();
+    return () => {
+      // 退出编辑态时清空手动注入的 DOM 子节点，配合 key 隔离双重防止残留重复内容。
+      while (node.firstChild) node.removeChild(node.firstChild);
+    };
   }, [editing, element.id, element.kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -318,6 +350,7 @@ export const FreeElementNode = memo(function FreeElementNode({
       {element.kind === 'text' ? (
         editing ? (
           <div
+            key="editor"
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
@@ -350,38 +383,20 @@ export const FreeElementNode = memo(function FreeElementNode({
               }
             }}
             onKeyDown={event => {
-              if (isComposingKey(event)) return;
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                finish(true);
-                return;
-              }
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                event.stopPropagation();
-                finish(false);
-                return;
-              }
-              if ((event.metaKey || event.ctrlKey) && !event.altKey) {
-                const lower = event.key.toLowerCase();
-                if (lower === 'b' || lower === 'i') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  document.execCommand?.(lower === 'b' ? 'bold' : 'italic');
+              dispatchFreeTextKeyDown(event, {
+                onFinish: finish,
+                onFormat: command => {
+                  document.execCommand?.(command);
                   dirtyRef.current = true;
                   syncEditorMetrics();
-                  return;
-                }
-              }
-              if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-                if (tryApplySpaceShortcut(editorRef.current)) {
-                  event.preventDefault();
-                  event.stopPropagation();
+                },
+                onSpaceShortcut: () => {
+                  if (!tryApplySpaceShortcut(editorRef.current)) return false;
                   dirtyRef.current = true;
                   syncEditorMetrics();
-                }
-              }
+                  return true;
+                },
+              });
             }}
             onBlur={event => {
               if (shouldIgnoreEditorBlur(editorRef.current, event)) return;
@@ -389,7 +404,7 @@ export const FreeElementNode = memo(function FreeElementNode({
             }}
           />
         ) : (
-          <div className="canvas-free-text-body">{renderedMarkdown}</div>
+          <div key="display" className="canvas-free-text-body">{renderedMarkdown}</div>
         )
       ) : (
         <img

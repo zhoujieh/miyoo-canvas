@@ -17,7 +17,8 @@ import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mj
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
-const { FreeElementNode, insertMarkdownAtCaret, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+const { FreeElementNode, dispatchFreeTextKeyDown, insertMarkdownAtCaret, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+const { useFreeElements } = await loadBundledModule('src/canvas/use-free-elements.jsx', { shimReactDom: true, jsx: 'automatic' });
 
 test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
   const md = [
@@ -354,4 +355,74 @@ test('[业务] FreeElementNode：缩放态测宽不受 transform scale 影响，
   assert.equal(insertMarkdownAtCaret(outsideEditor, '**重点**', 'plain', docStub, winOutside), true);
   assert.equal(htmlToMarkdown(outsideEditor), '**重点**');
   assert.equal(addedOutside?._state?.startAfter?.tagName, 'STRONG');
+});
+
+test('[业务] FreeElementNode & useFreeElements：按 Esc 保存并保持选中且交回画布焦点，展示/编辑态 key 隔离防重复渲染（#221）', async t => {
+  const prevDoc = globalThis.document;
+  const activeEditor = { matches: sel => sel.includes('free-text-editor'), closest: () => null };
+  globalThis.document = { activeElement: activeEditor };
+  t.after(() => { globalThis.document = prevDoc; });
+
+  // 1. 按 Esc 调用 onFinish(false) 保存而非清空；IME 组词期间不误触发
+  const finishArgs = [];
+  let prevented = false;
+  let stopped = false;
+  const escHandled = dispatchFreeTextKeyDown({
+    key: 'Escape',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    nativeEvent: { isComposing: false },
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+  }, { onFinish: cancelled => finishArgs.push(cancelled) });
+  assert.equal(escHandled, true);
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.deepEqual(finishArgs, [false], '按 Esc 必须走保存分支而非取消清空');
+
+  assert.equal(dispatchFreeTextKeyDown({
+    key: 'Escape',
+    nativeEvent: { isComposing: true },
+    preventDefault: () => assert.fail('IME 组词期间不应拦截 Esc'),
+    stopPropagation: () => {},
+  }, { onFinish: () => assert.fail('IME 组词期间不应触发保存') }), false);
+
+  // 2. useFreeElements 退出编辑态（提交修改 / 未改动取消）均保持选中该文本并交回画布焦点
+  const selectCalls = [];
+  const updateCalls = [];
+  let focusCalls = 0;
+  const el = { id: 'txt-keep', kind: 'text', text: '原有内容', x: 10, y: 20, w: 120, h: 32, fixedWidth: false };
+  let free;
+  renderToStaticMarkup(React.createElement(() => {
+    free = useFreeElements({
+      active: true,
+      scene: { id: ':overview', boards: [], elements: [el] },
+      mode: 'preview',
+      area: { current: { focus: () => { focusCalls += 1; } } },
+      adapter: { getCamera: () => ({ x: 0, y: 0, s: 1 }) },
+      lastPointer: { current: null },
+      history: {
+        updateElement: async (...args) => { updateCalls.push(args); return { ok: true }; },
+        deleteElements: async () => ({ ok: true }),
+      },
+      onSelect: (...args) => selectCalls.push(args),
+    });
+    return null;
+  }));
+
+  await free.flowProps.onCommitElementText('txt-keep', '修改后的内容');
+  assert.equal(updateCalls.length, 1);
+  assert.deepEqual(selectCalls[0], ['txt-keep', true]);
+  assert.equal(focusCalls, 1);
+
+  free.flowProps.onCancelElementEdit('txt-keep');
+  assert.deepEqual(selectCalls[1], ['txt-keep', true]);
+  assert.equal(focusCalls, 2);
+
+  // 3. 展示态渲染单份内容无重复（真实 DOM 节点隔离由 key="editor" / key="display" 与 cleanup 保证）
+  const displayHtml = renderToStaticMarkup(React.createElement(FreeElementNode, {
+    id: el.id, data: { ...el, text: '# 标题' }, selected: true, editing: false,
+  }));
+  assert.equal((displayHtml.match(/<h1>标题<\/h1>/g) ?? []).length, 1);
 });
