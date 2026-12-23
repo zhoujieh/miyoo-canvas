@@ -378,7 +378,7 @@ function serializeContainer(container) {
     const curr = blocks[idx];
     if (curr.kind === 'blank') out += prev.kind === 'blank' ? '\n' : '\n\n';
     else if (prev.kind === 'blank') out += `\n${curr.text}`;
-    else if (prev.kind === 'div' && curr.kind === 'div') out += `\n${curr.text}`;
+    else if ((prev.kind === 'div' || prev.kind === 'inline') && curr.kind === 'div') out += `\n${curr.text}`;
     else out += `\n\n${curr.text}`;
   }
   return out.replace(/\r\n?/g, '\n');

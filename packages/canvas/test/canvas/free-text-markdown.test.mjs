@@ -17,13 +17,25 @@ import {
   applyPendingTextPatch,
   commitFreeTextDraft,
   extractClipboardPayload,
+  isDraftPersisted,
   mergePaintedScene,
+  resolveEffectiveSelection,
+  shouldBlurEditorOnCanvasPointerDown,
   shouldClearPendingTextPatch,
 } from '../../src/canvas/free-elements-model.mjs';
+import { executeAddElement, executeUpdateElement } from '../../src/canvas/property-history.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
-const { FreeElementNode, dispatchFreeTextKeyDown, insertMarkdownAtCaret, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+const {
+  FreeElementNode,
+  dispatchFreeTextKeyDown,
+  ensureEmptyEditorParagraph,
+  insertMarkdownAtCaret,
+  measureEditorMetrics,
+  measureEditorNaturalWidth,
+  shouldIgnoreEditorBlur,
+} = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
 const { useFreeElements } = await loadBundledModule('src/canvas/use-free-elements.jsx', { shimReactDom: true, jsx: 'automatic' });
 
 test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
@@ -516,4 +528,173 @@ test('[业务] 自由文本乐观提交：mergePaintedScene 去重、草稿提�
   assert.equal(shouldClearPendingTextPatch(patch, oldScene.elements), false);
   assert.equal(shouldClearPendingTextPatch(patch, [{ id: 'txt-old', text: '新内容', h: 48 }]), true);
   assert.equal(shouldClearPendingTextPatch({ ...patch, settled: true }, oldScene.elements), true);
+});
+
+test('[持久化] property-history：自由文本双写合并为单次刷新，避免 canvas 先落盘暴露未落位 (0,0) 闪烁（#221）', async () => {
+  const calls = [];
+  let deferredDepth = 0;
+  let deferredRuns = 0;
+  const patchDocument = async (name, body, _etag, options) => {
+    calls.push({ name, op: body?.op, deferRefresh: Boolean(options?.deferRefresh), insideDeferred: deferredDepth > 0 });
+    return { ok: true, etag: `${name}-2` };
+  };
+  patchDocument.withDeferredRefresh = async fn => {
+    deferredRuns += 1;
+    deferredDepth += 1;
+    try { return await fn(); } finally { deferredDepth -= 1; }
+  };
+
+  const added = await executeAddElement({
+    data: { canvas: { elements: [] }, layout: { nodes: {} }, etags: { canvas: 'c-1', layout: 'l-1' } },
+    patchDocument,
+    element: { id: 'txt-1', kind: 'text', text: '首条文本' },
+    rect: { x: 240, y: 180, h: 32 },
+    order: 1,
+  });
+  assert.equal(added.ok, true);
+  assert.equal(deferredRuns, 1);
+  assert.deepEqual(calls, [
+    { name: 'canvas', op: 'addElement', deferRefresh: true, insideDeferred: true },
+    { name: 'layout', op: undefined, deferRefresh: false, insideDeferred: true },
+  ]);
+
+  calls.length = 0;
+  const updated = await executeUpdateElement({
+    data: {
+      canvas: { elements: [{ id: 'txt-1', kind: 'text', text: '旧' }] },
+      layout: { nodes: { 'txt-1': { x: 240, y: 180, h: 32 } } },
+      etags: { canvas: 'c-2', layout: 'l-2' },
+    },
+    patchDocument,
+    id: 'txt-1',
+    changes: { text: '新两行\n\n内容' },
+    layoutPatch: { h: 64 },
+    order: 2,
+  });
+  assert.equal(updated.ok, true);
+  assert.equal(deferredRuns, 2);
+  assert.deepEqual(calls, [
+    { name: 'canvas', op: 'updateElement', deferRefresh: true, insideDeferred: true },
+    { name: 'layout', op: undefined, deferRefresh: false, insideDeferred: true },
+  ]);
+});
+
+test('[业务] 自由文本首次退出与失焦无闪烁：未落位草稿守卫、乐观选中连续性与画布空白失焦拦截（#221）', async () => {
+  const draft = { id: 'txt-1', kind: 'text', text: '首次输入', x: 320, y: 240, w: 84, h: 32 };
+  const unplaced = { id: 'txt-1', kind: 'text', text: '首次输入', placed: undefined, x: 0, y: 0, w: 200, h: 36 };
+  const placed = { id: 'txt-1', kind: 'text', text: '首次输入', placed: { x: 320, y: 240, h: 32 }, x: 320, y: 240, w: 84, h: 32 };
+
+  // 1. SSE 或中间刷新到达未落位元素（placed: undefined, x:0, y:0）时，必须保留草稿坐标与尺寸
+  assert.equal(isDraftPersisted([unplaced], 'txt-1'), false);
+  assert.equal(isDraftPersisted([placed], 'txt-1'), true);
+  const guarded = mergePaintedScene({ boards: [], elements: [unplaced] }, null, draft, null);
+  assert.equal(guarded.elements.length, 1);
+  assert.deepEqual({ x: guarded.elements[0].x, y: guarded.elements[0].y, w: guarded.elements[0].w }, { x: 320, y: 240, w: 84 });
+
+  // 2. 草稿尚未进入 model.elements（selectedList 暂空）时补齐乐观选中，避免选框/工具条晚一拍闪现
+  assert.deepEqual(resolveEffectiveSelection({ selectedList: [], draftId: 'txt-1', draftSelected: true }), ['txt-1']);
+  assert.deepEqual(resolveEffectiveSelection({ selectedList: [], draftId: 'txt-1', draftSelected: false }), []);
+  assert.deepEqual(resolveEffectiveSelection({ selectedList: ['board-a'], draftId: 'txt-1', draftSelected: true }), ['board-a']);
+  assert.deepEqual(resolveEffectiveSelection({ selectedList: ['txt-1'], marqueeSelection: ['board-a'] }), ['board-a']);
+
+  // 3. 无论 text 模式还是 preview 双击编辑，点画布空白处拦截 beginPan 触发失焦提交，避免按下选中松手清选闪烁
+  const makeTarget = matches => ({ closest: sel => (matches.some(token => sel.includes(token)) ? {} : null) });
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: 'txt-1', mode: 'preview', target: makeTarget([]) }), true);
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: 'txt-1', mode: 'text', target: makeTarget([]) }), true);
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: 'txt-1', mode: 'preview', target: makeTarget(['[data-board]']) }), false);
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: 'txt-1', mode: 'preview', target: makeTarget(['[data-canvas-controls]']) }), false);
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: 'txt-1', mode: 'preview', space: true, target: makeTarget([]) }), false);
+  assert.equal(shouldBlurEditorOnCanvasPointerDown({ editingElementId: null, mode: 'preview', target: makeTarget([]) }), false);
+
+  // 4. commitFreeTextDraft 仅在持久化且已落位时才清除草稿与 draftSelected
+  let curDraft = { ...draft, text: '' };
+  let curSelected = true;
+  await commitFreeTextDraft({
+    draft: curDraft,
+    nextText: '首次输入',
+    measureLayout: () => ({ w: 84, h: 32 }),
+    setDraftElement: u => { curDraft = typeof u === 'function' ? u(curDraft) : u; },
+    setDraftSelected: v => { curSelected = v; },
+    history: { addElement: async () => ({ ok: true }) },
+    getElements: () => [unplaced],
+  });
+  assert.equal(curDraft?.x, 320, '未落位前不得提前清除草稿');
+  assert.equal(curSelected, true);
+});
+
+test('[业务] 自由文本输入同构与测宽防抖：空编辑器初始化 <p><br></p>、同步目标宽测高与亚像素折行修正（#221）', () => {
+  const makeNode = (tagName = 'DIV', nodeValue = '') => ({
+    nodeType: tagName === '#text' ? 3 : 1,
+    tagName,
+    nodeValue,
+    parentNode: null,
+    childNodes: [],
+    attrs: {},
+    style: {},
+    get firstChild() { return this.childNodes[0] ?? null; },
+    get lastChild() { return this.childNodes.at(-1) ?? null; },
+    appendChild(child) {
+      if (child?.nodeType === 11) {
+        const list = [...child.childNodes];
+        child.childNodes = [];
+        for (const item of list) this.appendChild(item);
+        return child;
+      }
+      if (child?.parentNode) {
+        const idx = child.parentNode.childNodes.indexOf(child);
+        if (idx >= 0) child.parentNode.childNodes.splice(idx, 1);
+      }
+      if (child) child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      if (child) child.parentNode = null;
+      return child;
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k] ?? ''; },
+    contains() { return false; },
+  });
+  const docStub = {
+    createElement: tag => makeNode(tag.toUpperCase()),
+    createTextNode: text => makeNode('#text', text),
+    createDocumentFragment: () => Object.assign(makeNode('#frag'), { nodeType: 11 }),
+    createRange: () => ({ setStartAfter() {}, collapse() {} }),
+  };
+  const winStub = { getSelection: () => ({ rangeCount: 0, removeAllRanges() {}, addRange() {} }) };
+
+  // 1. 空编辑器初始化为 <p><br></p> 且空态序列化回 ''；在其中粘贴块级内容直接替换空 <p> 无嵌套
+  const editor = makeNode('DIV');
+  const p = ensureEmptyEditorParagraph(editor, docStub);
+  assert.equal(p?.tagName, 'P');
+  assert.equal(p?.firstChild?.tagName, 'BR');
+  assert.equal(htmlToMarkdown(editor), '');
+  assert.equal(insertMarkdownAtCaret(editor, '# 标题\n\n正文', 'plain', docStub, winStub), true);
+  assert.deepEqual(editor.childNodes.map(n => n.tagName), ['H1', 'P']);
+  assert.equal(htmlToMarkdown(editor), '# 标题\n\n正文');
+
+  // 2. 裸文本 + div 换行保持单换行不跳出额外段距
+  assert.equal(htmlToMarkdown('第一行<div>第二行</div>'), '第一行\n第二行');
+
+  // 3. measureEditorMetrics：按目标宽度同步测高，并在 scrollWidth 亚像素舍入引发非预期折行时补 1px（不调 getBoundingClientRect）
+  let rectCalled = false;
+  const subpixelNode = {
+    style: { width: '48px', height: '32px' },
+    get scrollWidth() { return this.style.width === 'max-content' ? 100 : Number.parseInt(this.style.width, 10) || 48; },
+    get offsetWidth() { return this.scrollWidth; },
+    get scrollHeight() {
+      if (this.style.width === 'max-content') return 32;
+      const w = Number.parseInt(this.style.width, 10) || 48;
+      // 模拟真实内容宽 100.3px：48px 下折成 3 行，100px 下折成 2 行，101px 下恢复单行 32px
+      return w >= 101 ? 32 : w >= 100 ? 55 : 78;
+    },
+    getBoundingClientRect: () => { rectCalled = true; return { width: 200 }; },
+  };
+  const metrics = measureEditorMetrics(subpixelNode, { fixedWidth: false, elementWidth: 48, fontSize: 16 });
+  assert.deepEqual(metrics, { w: 101, h: 32 });
+  assert.equal(rectCalled, false);
+  assert.deepEqual(subpixelNode.style, { width: '48px', height: '32px' });
 });

@@ -153,6 +153,22 @@ function tryApplySpaceShortcut(editor) {
   return true;
 }
 
+export function ensureEmptyEditorParagraph(editor, doc = typeof document !== 'undefined' ? document : null) {
+  if (!editor || !doc || editor.childNodes.length > 0) return null;
+  const p = doc.createElement('p');
+  p.appendChild(doc.createElement('br'));
+  editor.appendChild(p);
+  return p;
+}
+
+function isOnlyEmptyParagraph(editor) {
+  if (!editor || editor.childNodes.length !== 1) return false;
+  const only = editor.firstChild;
+  if (only?.nodeType !== 1 || only.tagName !== 'P') return false;
+  const kids = [...(only.childNodes ?? [])].filter(kid => !(kid.nodeType === 3 && !kid.nodeValue));
+  return kids.length === 0 || (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'BR');
+}
+
 export function insertMarkdownAtCaret(editor, text, source, doc = typeof document !== 'undefined' ? document : null, win = typeof window !== 'undefined' ? window : null) {
   if (!win || !doc || !editor) return false;
   const frag = createMarkdownFragment(text, doc);
@@ -160,23 +176,36 @@ export function insertMarkdownAtCaret(editor, text, source, doc = typeof documen
 
   // 若仅为单段落无块级结构，解包为行内节点插入光标处，避免打断当前句子。
   let insertNode = frag;
+  let unwrappedInline = false;
   if (source !== 'html' || frag.childNodes.length === 1) {
     if (frag.childNodes.length === 1 && frag.firstChild?.tagName === 'P') {
       const inlineFrag = doc.createDocumentFragment();
       while (frag.firstChild.firstChild) inlineFrag.appendChild(frag.firstChild.firstChild);
       insertNode = inlineFrag;
+      unwrappedInline = true;
     }
   }
 
   const lastInserted = insertNode.lastChild;
   const selection = win.getSelection?.();
-  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-  if (range && editor.contains(range.startContainer)) {
-    range.deleteContents();
-    range.insertNode(insertNode);
+  if (isOnlyEmptyParagraph(editor)) {
+    const emptyPara = editor.firstChild;
+    if (unwrappedInline) {
+      while (emptyPara.firstChild) emptyPara.removeChild(emptyPara.firstChild);
+      emptyPara.appendChild(insertNode);
+    } else {
+      editor.removeChild(emptyPara);
+      editor.appendChild(insertNode);
+    }
   } else {
-    // 新建空文本立刻粘贴时若 selection 无有效 range 或不在 editor 内，兜底追加到末尾并放置光标。
-    editor.appendChild(insertNode);
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (range && editor.contains(range.startContainer)) {
+      range.deleteContents();
+      range.insertNode(insertNode);
+    } else {
+      // 新建空文本立刻粘贴时若 selection 无有效 range 或不在 editor 内，兜底追加到末尾并放置光标。
+      editor.appendChild(insertNode);
+    }
   }
   if (selection && lastInserted) {
     const after = doc.createRange();
@@ -196,6 +225,36 @@ export function measureEditorNaturalWidth(node) {
   const naturalW = node.scrollWidth || node.offsetWidth || 0;
   node.style.width = prevWidth;
   return naturalW;
+}
+
+export function measureEditorMetrics(node, { fixedWidth = false, elementWidth = 0, fontSize = 16 } = {}) {
+  if (!node) return null;
+  const prevWidth = node.style.width;
+  const prevHeight = node.style.height;
+  const minH = oneLineTextHeight(fontSize);
+  let naturalW = 0;
+  let naturalH = minH;
+  let nextW = elementWidth;
+  if (!fixedWidth) {
+    node.style.width = 'max-content';
+    node.style.height = 'auto';
+    naturalW = node.scrollWidth || node.offsetWidth || 0;
+    naturalH = computeAutoTextHeight(node.scrollHeight, { minH });
+    nextW = renderedTextWidth(naturalW, DEFAULT_FREE_TEXT_WIDTH);
+  }
+  // 按目标渲染宽度同步测高，消除容器仍停留在旧宽度（如初始 48px）时折行测出虚高再弹回的抖动。
+  node.style.width = `${nextW}px`;
+  node.style.height = 'auto';
+  let nextH = computeAutoTextHeight(node.scrollHeight, { minH });
+  // 自动宽未触顶时若因 scrollWidth 亚像素舍入少 0.x px 导致非预期折行，补 1px 对齐展示态 Math.ceil 测宽。
+  if (!fixedWidth && nextW < DEFAULT_FREE_TEXT_WIDTH && nextH > naturalH) {
+    nextW = Math.min(DEFAULT_FREE_TEXT_WIDTH, nextW + 1);
+    node.style.width = `${nextW}px`;
+    nextH = computeAutoTextHeight(node.scrollHeight, { minH });
+  }
+  node.style.width = prevWidth;
+  node.style.height = prevHeight;
+  return { w: nextW, h: nextH };
 }
 
 export function shouldIgnoreEditorBlur(editorEl, event) {
@@ -252,17 +311,14 @@ export const FreeElementNode = memo(function FreeElementNode({
   const syncEditorMetrics = useCallback(() => {
     const node = editorRef.current;
     if (!node || element.kind !== 'text') return;
-    if (isFixedWidthText(element)) {
-      setEditorWidth(prev => (prev === element.w ? prev : element.w));
-    } else {
-      const nextW = renderedTextWidth(measureEditorNaturalWidth(node), DEFAULT_FREE_TEXT_WIDTH);
-      setEditorWidth(prev => (prev === nextW ? prev : nextW));
-    }
-    const prevHeight = node.style.height;
-    node.style.height = 'auto';
-    const nextH = computeAutoTextHeight(node.scrollHeight, { minH: oneLineTextHeight(fontSize) });
-    node.style.height = prevHeight;
-    setEditorHeight(prev => (prev === nextH ? prev : nextH));
+    const metrics = measureEditorMetrics(node, {
+      fixedWidth: isFixedWidthText(element),
+      elementWidth: element.w,
+      fontSize,
+    });
+    if (!metrics) return;
+    setEditorWidth(prev => (prev === metrics.w ? prev : metrics.w));
+    setEditorHeight(prev => (prev === metrics.h ? prev : metrics.h));
   }, [element, fontSize]);
 
   useLayoutEffect(() => {
@@ -272,14 +328,21 @@ export const FreeElementNode = memo(function FreeElementNode({
     committedRef.current = false;
     dirtyRef.current = false;
     populateEditorDom(node, element.text ?? '', document);
+    const emptyPara = ensureEmptyEditorParagraph(node, document);
     node.focus();
-    placeCaretAtEnd(node);
+    if (emptyPara) placeCaretInside(emptyPara, true);
+    else placeCaretAtEnd(node);
     syncEditorMetrics();
     return () => {
       // 退出编辑态时清空手动注入的 DOM 子节点，配合 key 隔离双重防止残留重复内容。
       while (node.firstChild) node.removeChild(node.firstChild);
     };
   }, [editing, element.id, element.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    if (!editing || element.kind !== 'text') return;
+    syncEditorMetrics();
+  }, [editing, element.kind, fontSize, element.w, element.fixedWidth, syncEditorMetrics]);
 
   useEffect(() => {
     if (!editing || element.kind !== 'text') return;
@@ -323,7 +386,7 @@ export const FreeElementNode = memo(function FreeElementNode({
       style={{
         width: editing && element.kind === 'text' ? editorWidth : element.w,
         ...(editing && element.kind === 'text'
-          ? { height: editorHeight, minHeight: element.h }
+          ? { height: editorHeight, minHeight: oneLineTextHeight(fontSize) }
           : { minHeight: element.h, height: element.kind === 'text' ? 'auto' : element.h }),
         ...(element.kind === 'text' ? { fontSize: `${fontSize}px` } : {}),
         ...(element.color ? { color: element.color } : {}),
@@ -361,6 +424,9 @@ export const FreeElementNode = memo(function FreeElementNode({
             aria-label="编辑画布文本"
             onInput={() => {
               dirtyRef.current = true;
+              syncEditorMetrics();
+            }}
+            onCompositionEnd={() => {
               syncEditorMetrics();
             }}
             onChange={event => {

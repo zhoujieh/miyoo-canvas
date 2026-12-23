@@ -11,7 +11,7 @@ import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../boa
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
 import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
-import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
+import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
 import { useSections } from './use-sections';
@@ -326,12 +326,19 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const selectedFrame = live.get(primarySelected) === 'live' ? bridges.get(primarySelected) : null;
   const selectedDocument = selectedFrame?.documentKey;
 
+  const freeRef = useRef(null);
   const select = useCallback((id, user = true, options) => {
     behavior.current = 'free';
     if (user) flowLinksRef.current?.clearLinkSelection();
+    const draftId = freeRef.current?.draftElement?.id;
+    if (draftId) {
+      const keepsDraft = Array.isArray(id) ? id.includes(draftId) : id === draftId;
+      if (!keepsDraft) freeRef.current?.clearDraftSelection?.();
+    }
     onSelect(id, user, options);
   }, [onSelect]);
   const free = useFreeElements({ active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
+  freeRef.current = free;
   const sections = useSections({ active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
@@ -541,11 +548,13 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         marqueeHits,
         suppressBoardClick,
         onCommit: nextSelection => {
+          freeRef.current?.clearDraftSelection?.();
           review.leave();
           guides.setSelected(null);
           onSelect(nextSelection, true);
         },
         onClear: () => {
+          freeRef.current?.clearDraftSelection?.();
           review.leave();
           onSelect(null);
           guides.setSelected(null);
@@ -555,6 +564,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       return;
     }
     if (previous.blank && !previous.moved) {
+      freeRef.current?.clearDraftSelection?.();
       review.leave();
       onSelect(null);
       guides.setSelected(null);
@@ -570,15 +580,26 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   const paintedScene = useMemo(() => sections.applyPreview(mergePaintedScene(free.geometryScene, preview, free.draftElement, elementPreview)), [sections, free.geometryScene, preview, free.draftElement, elementPreview]);
 
-  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
-    () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
-    [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
+  const activeSelectedList = useMemo(
+    () => resolveEffectiveSelection({
+      selectedList,
+      draftId: free.draftElement?.id,
+      draftSelected: free.draftSelected,
+    }),
+    [selectedList, free.draftElement?.id, free.draftSelected],
   );
-  const effectiveSelected = marquee
-    ? marquee.selection
-    : sections.drawPreview
-      ? sections.drawPreview.capturedIds
-      : selectedList;
+  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
+    () => resolveTextToolbar({ active, selectedList: activeSelectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
+    [active, activeSelectedList, paintedScene.elements, free.draftElement, free.editingElementId],
+  );
+  const effectiveSelected = useMemo(
+    () => resolveEffectiveSelection({
+      selectedList: activeSelectedList,
+      marqueeSelection: marquee?.selection ?? null,
+      sectionDrawIds: sections.drawPreview?.capturedIds ?? null,
+    }),
+    [activeSelectedList, marquee, sections.drawPreview],
+  );
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}

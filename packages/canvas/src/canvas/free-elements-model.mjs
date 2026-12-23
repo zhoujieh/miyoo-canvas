@@ -468,12 +468,27 @@ export function extractClipboardPayload(clipboardData) {
 }
 
 /**
+ * 判断新建草稿对应的持久化元素是否已完整同步并落位（避免 canvas 已写入但 layout 尚未落位时回退 (0,0) 闪烁）。
+ */
+export function isDraftPersisted(elements, draftId) {
+  if (!draftId || !Array.isArray(elements)) return false;
+  const persisted = elements.find(el => el?.id === draftId);
+  if (!persisted) return false;
+  return !Object.hasOwn(persisted, 'placed') || Boolean(persisted.placed);
+}
+
+/**
  * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象（支持多选自由元素及画板 + 自由元素混选的 positionsById 同步预览）。
  */
 export function mergePaintedScene(scene, preview, draftElement, elementPreview) {
   const rawElements = scene.elements ?? [];
-  const shouldAppendDraft = Boolean(draftElement && !rawElements.some(el => el?.id === draftElement.id));
-  const baseElements = shouldAppendDraft ? [...rawElements, draftElement] : rawElements;
+  const draftPending = Boolean(draftElement && !isDraftPersisted(rawElements, draftElement.id));
+  const hasRawDraftId = draftPending && rawElements.some(el => el?.id === draftElement.id);
+  const baseElements = !draftPending
+    ? rawElements
+    : hasRawDraftId
+      ? rawElements.map(el => (el?.id === draftElement.id ? draftElement : el))
+      : [...rawElements, draftElement];
   const previewPos = preview?.positionsById;
   const elPreviewPos = elementPreview?.positionsById;
   const hasElementUpdate = Boolean(
@@ -554,6 +569,7 @@ export async function commitFreeTextDraft({
   nextText,
   measureLayout,
   setDraftElement,
+  setDraftSelected,
   onMode,
   onSelect,
   refocus,
@@ -564,6 +580,7 @@ export async function commitFreeTextDraft({
   onMode?.('preview');
   if (!nextText.trim()) {
     setDraftElement?.(null);
+    setDraftSelected?.(false);
     onSelect?.(null, true);
     refocus?.();
     return { ok: true, empty: true };
@@ -572,6 +589,7 @@ export async function commitFreeTextDraft({
   const { w: renderW, h } = measureLayout(text, draft.fontSize ?? 16);
   const id = draft.id;
   setDraftElement?.(old => (old?.id === id ? { ...old, text, w: renderW, h } : old));
+  setDraftSelected?.(true);
   onSelect?.(id, true);
   refocus?.();
   try {
@@ -584,16 +602,19 @@ export async function commitFreeTextDraft({
     }, { x: draft.x, y: draft.y, h });
     if (outcome?.ok) {
       if (truncated) onTruncated?.();
-      if ((getElements?.() ?? []).some(el => el?.id === id)) {
+      if (isDraftPersisted(getElements?.(), id)) {
         setDraftElement?.(old => (old?.id === id ? null : old));
+        setDraftSelected?.(false);
       }
     } else {
       setDraftElement?.(old => (old?.id === id ? null : old));
+      setDraftSelected?.(false);
       if (outcome) history?.report?.(outcome);
     }
     return outcome ?? null;
   } catch (error) {
     setDraftElement?.(old => (old?.id === id ? null : old));
+    setDraftSelected?.(false);
     throw error;
   }
 }
@@ -713,6 +734,44 @@ export function computeFreeElementMovePosition(element, origin, point, peers, zo
   const { position, spacing } = snapBoardDrag(grid, element, peers, zoom, snap, { lockedAxis });
   const alignment = snap ? boardAlignment({ ...element, ...position }, peers, zoom, { markers: true }) : null;
   return { position, alignment, spacing: snap ? spacing : [], lockedAxis };
+}
+
+/**
+ * 计算画布当前有效选中列表：在新建草稿尚未落盘进 model.elements 前补齐乐观选中，消除首次退出编辑时选框/工具条晚一拍闪现。
+ */
+export function resolveEffectiveSelection({
+  selectedList = [],
+  draftId = null,
+  draftSelected = false,
+  marqueeSelection = null,
+  sectionDrawIds = null,
+} = {}) {
+  if (marqueeSelection) return marqueeSelection;
+  if (sectionDrawIds) return sectionDrawIds;
+  if (draftId && draftSelected && selectedList.length === 0) {
+    return [draftId];
+  }
+  return selectedList;
+}
+
+const previewEditingOutsideIgnoreSelector = '[data-canvas-controls], [data-element], [data-board], [data-section], button, a, input, textarea, select, [contenteditable]';
+const textModeEditingOutsideIgnoreSelector = '[data-canvas-controls], [data-element], textarea';
+
+/**
+ * 判断文本编辑态下点击画布空白区域是否应直接触发失焦提交并拦截画布手势，避免按下选中、松手清空的选框闪烁。
+ */
+export function shouldBlurEditorOnCanvasPointerDown({
+  canEditCanvas = true,
+  space = false,
+  isPrimary = true,
+  button = 0,
+  editingElementId = null,
+  mode = 'preview',
+  target = null,
+} = {}) {
+  if (!canEditCanvas || space || !isPrimary || button !== 0 || !editingElementId) return false;
+  const selector = mode === 'text' ? textModeEditingOutsideIgnoreSelector : previewEditingOutsideIgnoreSelector;
+  return !target?.closest?.(selector);
 }
 
 /**

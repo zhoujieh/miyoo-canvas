@@ -5,6 +5,15 @@
 const DEFAULT_MAX_LAYOUT_RETRIES = 2;
 const DEFAULT_MAX_ROLLBACK_RETRIES = 1;
 
+/**
+ * 在两步写盘（canvas + layout）期间暂缓中间刷新，待全部写入完成后合并为单次刷新，避免暴露未落位的半提交态。
+ */
+export function withDeferredDualWrite(patchDocument, hasDualWrite, fn) {
+  return hasDualWrite && typeof patchDocument?.withDeferredRefresh === 'function'
+    ? patchDocument.withDeferredRefresh(fn)
+    : fn();
+}
+
 export async function resolveLatestEtag({
   getEtag = null,
   patchDocument = null,

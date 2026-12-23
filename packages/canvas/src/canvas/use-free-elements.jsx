@@ -18,6 +18,7 @@ import {
   hasLaidOutWorkspace,
   initialImageSize,
   initialTextSize,
+  isDraftPersisted,
   isFixedWidthText,
   isUntouchedAutoWidth,
   MAX_FREE_TEXT_LENGTH,
@@ -29,6 +30,7 @@ import {
   resizeTextWidth,
   resolveGroupDragMembers,
   resolvePasteWorldPoint,
+  shouldBlurEditorOnCanvasPointerDown,
   shouldClearPendingTextPatch,
   shouldStopElementGestureOnMove,
   withMeasuredScene,
@@ -156,6 +158,7 @@ export function useFreeElements({
   const scene = useMeasuredTextScene(rawScene);
   const [editingElementId, setEditingElementId] = useState(null);
   const [draftElement, setDraftElement] = useState(null);
+  const [draftSelected, setDraftSelected] = useState(false);
   const [pendingTextPatch, setPendingTextPatch] = useState(null);
   const [pasteNotice, setPasteNotice] = useState('');
   const gestureRef = useRef(null);
@@ -164,11 +167,14 @@ export function useFreeElements({
   const latestRef = useRef({});
   latestRef.current = { active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
 
-  // 已落盘的草稿或已有文本覆盖同步到位后自动清除乐观过渡态，避免提前消失或闪回旧内容。
+  const clearDraftSelection = useCallback(() => setDraftSelected(false), []);
+
+  // 已落盘且已落位的草稿或已有文本覆盖同步到位后自动清除乐观过渡态，避免提前消失、跳回 (0,0) 或闪回旧内容。
   useEffect(() => {
     if (!draftElement || editingElementId === draftElement.id) return;
-    if ((rawScene?.elements ?? []).some(el => el?.id === draftElement.id)) {
+    if (isDraftPersisted(rawScene?.elements, draftElement.id)) {
       setDraftElement(old => (old?.id === draftElement.id ? null : old));
+      setDraftSelected(false);
     }
   }, [draftElement, editingElementId, rawScene?.elements]);
 
@@ -285,6 +291,7 @@ export function useFreeElements({
       h: oneLineTextHeight(),
     };
     setDraftElement(draft);
+    setDraftSelected(true);
     setEditingElementId(id);
     onSelect?.(id, true);
   }, [adapter, area, onSelect, scene.id]);
@@ -306,6 +313,7 @@ export function useFreeElements({
         nextText,
         measureLayout: (value, fontSize) => measureTextLayout(value, DEFAULT_FREE_TEXT_WIDTH, fontSize, latestRef.current.area?.current),
         setDraftElement,
+        setDraftSelected,
         onMode: latestRef.current.onMode,
         onSelect: latestRef.current.onSelect,
         refocus: refocusCanvasIfNeeded,
@@ -424,6 +432,7 @@ export function useFreeElements({
     setEditingElementId(null);
     if (latestRef.current.draftElement?.id === id) {
       setDraftElement(null);
+      setDraftSelected(false);
       latestRef.current.onMode?.('preview');
       latestRef.current.onSelect?.(null, true);
       refocusCanvasIfNeeded();
@@ -695,15 +704,24 @@ export function useFreeElements({
 
   function handlePointerDown(event, space) {
     if (!canEditCanvas) return false;
+    // 正在编辑文本时点画布空白区域直接失焦提交并保持选中，不启动画布框选/清选，避免按下闪选框、松手又清选。
+    if (shouldBlurEditorOnCanvasPointerDown({
+      canEditCanvas,
+      space,
+      isPrimary: event.isPrimary,
+      button: event.button,
+      editingElementId,
+      mode,
+      target: event.target,
+    })) {
+      event.preventDefault();
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (activeEl?.closest?.('[data-testid="free-text-editor"]')) activeEl.blur();
+      return true;
+    }
     if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
         !event.target.closest('[data-canvas-controls], [data-element], textarea')) {
       event.preventDefault();
-      // 正在编辑时点空白只负责提交当前文本（失焦触发），不另起新草稿，避免丢字。
-      if (editingElementId) {
-        const active = typeof document !== 'undefined' ? document.activeElement : null;
-        if (active?.matches?.('[data-testid="free-text-editor"]')) active.blur();
-        return true;
-      }
       startTextAtClientPoint(event.clientX, event.clientY);
       return true;
     }
@@ -719,6 +737,8 @@ export function useFreeElements({
     geometryScene: displayScene,
     editingElementId,
     draftElement,
+    draftSelected,
+    clearDraftSelection,
     pasteNotice,
     setFontSize,
     resetTextAutoWidth,

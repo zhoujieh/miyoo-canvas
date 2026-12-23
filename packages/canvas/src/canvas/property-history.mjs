@@ -1,5 +1,5 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
-import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps } from './dual-write.mjs';
+import { commitLayoutOrRollback, commitLayoutWithRetry, runExtraCanvasSteps, withDeferredDualWrite } from './dual-write.mjs';
 import { isSectionHistoryEntry, mergeSectionAutoExpand, planSectionRestore, restoredSectionIds } from './section-history.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
 import { executeAddLink, executeAddScene, planAddLinkRestore, planAddSceneRestore } from '../flow/expand-board-model.mjs';
@@ -531,31 +531,20 @@ export async function executeBatchDelete({ data, patchDocument, ids, order, getL
  * 创建自由元素并写入画布与布局坐标，生成可撤销记录。
  */
 export async function executeAddElement({ data, patchDocument, element, rect, order, getLayoutEtag = null }) {
-  const beforeElements = data.canvas?.elements ?? [];
-  const index = beforeElements.length;
-  const result = await patchDocument('canvas', { op: 'addElement', element }, data.etags?.canvas);
-  if (!result?.ok) return { ok: false, result };
-  const layoutPatch = { [element.id]: rect };
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    layoutPatch,
-    { [element.id]: null },
-    data.etags?.layout,
-    patchDocument,
-    '自由元素已创建，但保存位置尺寸失败。',
-    getLayoutEtag,
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'addElement',
-      element,
-      index,
-      layout: layoutDiff ?? { before: { [element.id]: null }, after: layoutPatch },
-      order,
-    },
-  };
+  const index = (data.canvas?.elements ?? []).length;
+  const hasLayout = Boolean(rect);
+  return withDeferredDualWrite(patchDocument, hasLayout, async () => {
+    const result = await patchDocument('canvas', { op: 'addElement', element }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
+    if (!result?.ok) return { ok: false, result };
+    const layoutPatch = { [element.id]: rect };
+    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+      layoutPatch, { [element.id]: null }, data.etags?.layout, patchDocument, '自由元素已创建，但保存位置尺寸失败。', getLayoutEtag,
+    );
+    return {
+      ok: true, result, layoutWarning,
+      entry: { kind: 'addElement', element, index, layout: layoutDiff ?? { before: { [element.id]: null }, after: layoutPatch }, order },
+    };
+  });
 }
 
 /**
@@ -586,31 +575,27 @@ export async function executeUpdateElement({ data, patchDocument, id, changes = 
   const hasLayoutChange = Object.keys(nextLayout).length > 0;
   if (!hasCanvasChange && !hasLayoutChange) return { ok: true, entry: null };
 
-  let result = { ok: true };
-  if (hasCanvasChange) {
-    result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas);
-    if (!result?.ok) return { ok: false, result };
-  }
-  let layoutDiff = null;
-  let layoutWarning = null;
-  if (hasLayoutChange) {
-    const committed = await commitLayoutPatch(
-      { [id]: nextLayout },
-      { [id]: prevLayout },
-      data.etags?.layout,
-      patchDocument,
-      '元素内容已更新，但同步布局尺寸失败。',
-      getLayoutEtag,
-    );
-    layoutDiff = committed.layoutDiff;
-    layoutWarning = committed.layoutWarning;
-  }
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: { kind: 'updateElement', id, before, after, ...(layoutDiff ? { layout: layoutDiff } : {}), order },
-  };
+  const hasDualWrite = hasCanvasChange && hasLayoutChange;
+  return withDeferredDualWrite(patchDocument, hasDualWrite, async () => {
+    let result = { ok: true };
+    if (hasCanvasChange) {
+      result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas, hasDualWrite ? { deferRefresh: true } : undefined);
+      if (!result?.ok) return { ok: false, result };
+    }
+    let layoutDiff = null;
+    let layoutWarning = null;
+    if (hasLayoutChange) {
+      const committed = await commitLayoutPatch(
+        { [id]: nextLayout }, { [id]: prevLayout }, data.etags?.layout, patchDocument, '元素内容已更新，但同步布局尺寸失败。', getLayoutEtag,
+      );
+      layoutDiff = committed.layoutDiff;
+      layoutWarning = committed.layoutWarning;
+    }
+    return {
+      ok: true, result, layoutWarning,
+      entry: { kind: 'updateElement', id, before, after, ...(layoutDiff ? { layout: layoutDiff } : {}), order },
+    };
+  });
 }
 
 /**
@@ -638,27 +623,15 @@ export async function executeDeleteElements({ data, patchDocument, ids, order, g
       afterNodes[item.id] = null;
     }
   }
-  const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map(e => e.item.id) }, data.etags?.canvas);
-  if (!result?.ok) return { ok: false, result };
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    afterNodes,
-    beforeNodes,
-    data.etags?.layout,
-    patchDocument,
-    '元素已删除，但清理布局坐标失败。',
-    getLayoutEtag,
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'deleteElements',
-      elements,
-      layout: layoutDiff,
-      order,
-    },
-  };
+  const hasLayout = Object.keys(afterNodes).length > 0;
+  return withDeferredDualWrite(patchDocument, hasLayout, async () => {
+    const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map(e => e.item.id) }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
+    if (!result?.ok) return { ok: false, result };
+    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+      afterNodes, beforeNodes, data.etags?.layout, patchDocument, '元素已删除，但清理布局坐标失败。', getLayoutEtag,
+    );
+    return { ok: true, result, layoutWarning, entry: { kind: 'deleteElements', elements, layout: layoutDiff, order } };
+  });
 }
 
 /**
@@ -711,43 +684,27 @@ export async function executeDeleteMixed({ data, patchDocument, sceneIds, elemen
     }
   }
 
-  let result;
-  try {
-    result = await patchDocument('canvas', {
-      op: 'deleteMixed',
-      sceneIds: scenes.map(entry => entry.item.id),
-      elementIds: elements.map(entry => entry.item.id),
-    }, data.etags?.canvas);
-  } catch {
-    return {
-      ok: false,
-      result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除选中内容，请检查画板服务连接。' }] },
-    };
-  }
-  if (!result?.ok) return { ok: false, result };
-
-  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
-    afterNodes,
-    beforeNodes,
-    layoutEtag,
-    patchDocument,
-    '选中内容已删除，但清理布局坐标失败。',
-    getLayoutEtag,
-  );
-  return {
-    ok: true,
-    result,
-    layoutWarning,
-    entry: {
-      kind: 'deleteMixed',
-      scenes,
-      links,
-      variants,
-      elements,
-      layout: layoutDiff,
-      order,
-    },
-  };
+  const hasLayout = Object.keys(afterNodes).length > 0;
+  return withDeferredDualWrite(patchDocument, hasLayout, async () => {
+    let result;
+    try {
+      result = await patchDocument('canvas', {
+        op: 'deleteMixed',
+        sceneIds: scenes.map(entry => entry.item.id),
+        elementIds: elements.map(entry => entry.item.id),
+      }, data.etags?.canvas, hasLayout ? { deferRefresh: true } : undefined);
+    } catch {
+      return {
+        ok: false,
+        result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除选中内容，请检查画板服务连接。' }] },
+      };
+    }
+    if (!result?.ok) return { ok: false, result };
+    const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+      afterNodes, beforeNodes, layoutEtag, patchDocument, '选中内容已删除，但清理布局坐标失败。', getLayoutEtag,
+    );
+    return { ok: true, result, layoutWarning, entry: { kind: 'deleteMixed', scenes, links, variants, elements, layout: layoutDiff, order } };
+  });
 }
 
 /**
@@ -796,5 +753,5 @@ export async function executePropertyRestore({ entry, data, patchDocument, redo 
     }
     return { ok: true };
   };
-  return hasDualWrite && typeof patchDocument?.withDeferredRefresh === 'function' ? patchDocument.withDeferredRefresh(run) : run();
+  return withDeferredDualWrite(patchDocument, hasDualWrite, run);
 }
