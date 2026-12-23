@@ -129,6 +129,9 @@ export function installNestedModule(ctx) {
         if (bridgeURL && !doc.documentElement.hasAttribute('data-miyoo-bridge') && !doc.querySelector('script[data-miyoo-canvas-origin]')) {
           const script = doc.createElement('script');
           script.dataset.miyooCanvasOrigin = window.origin;
+          if (ctx.isPc) script.dataset.miyooPc = 'true';
+          else script.dataset.miyooSafeArea = '{"top":0,"right":0,"bottom":0,"left":0}';
+          if (!ctx.rewriteEnabled) script.dataset.miyooSafeAreaRewrite = 'false';
           script.src = bridgeURL;
           doc.head.append(script);
         }

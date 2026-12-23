@@ -303,6 +303,36 @@ export function installContainerModule(ctx) {
     }
     return action === 'none';
   }
+  const seededQueryValues = new Map();
+  function readRawParam(search, name) {
+    const found = (search ? search.slice(1).split('&') : []).find(part => paramName(part) === name);
+    if (!found) return null;
+    const eq = found.indexOf('=');
+    const raw = eq >= 0 ? found.slice(eq + 1) : '';
+    try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch { return raw; }
+  }
+  function syncContainerQuery(refresh = false) {
+    if (!isAppContainer) return;
+    try {
+      let nextSearch = location.search || '', changed = false;
+      const entries = Object.entries(container.query && typeof container.query === 'object' ? container.query : {});
+      if (fullscreenParam) entries.push([fullscreenParam, fullscreenValue]);
+      for (const [key, template] of entries) {
+        const value = String(fillTemplate(template));
+        if (value === '') continue;
+        if (!refresh && readRawParam(nextSearch, key) === null) {
+          nextSearch = appendRawParam(nextSearch, key, value);
+          seededQueryValues.set(key, value); changed = true;
+        } else if (refresh && seededQueryValues.has(key) && seededQueryValues.get(key) !== value && readRawParam(nextSearch, key) === seededQueryValues.get(key)) {
+          const parts = (nextSearch ? nextSearch.slice(1).split('&') : []).map(part =>
+            (paramName(part) === key ? encodeURIComponent(key) + '=' + encodeURIComponent(value) : part));
+          nextSearch = parts.length ? '?' + parts.join('&') : '';
+          seededQueryValues.set(key, value); changed = true;
+        }
+      }
+      if (changed) history.replaceState(history.state, '', location.pathname + nextSearch + location.hash);
+    } catch { /* 无法改写地址时保持原样。 */ }
+  }
   function installContainer() {
     if (!container) return;
     if (typeof container.userAgentAppend === 'string' && container.userAgentAppend) {
@@ -313,23 +343,7 @@ export function installContainerModule(ctx) {
       } catch { /* 运行环境不允许覆盖时跳过。 */ }
     }
     if (container.kind !== 'app') return;
-    try {
-      const hasRawParam = (search, name) => search.slice(1).split('&').some(part => paramName(part) === name);
-      let nextSearch = location.search || '';
-      let changed = false;
-      for (const [key, template] of Object.entries(container.query && typeof container.query === 'object' ? container.query : {})) {
-        const value = fillTemplate(template);
-        if (value !== '' && !hasRawParam(nextSearch, key)) {
-          nextSearch = appendRawParam(nextSearch, key, value);
-          changed = true;
-        }
-      }
-      if (fullscreenParam && !hasRawParam(nextSearch, fullscreenParam)) {
-        nextSearch = appendRawParam(nextSearch, fullscreenParam, fullscreenValue);
-        changed = true;
-      }
-      if (changed) history.replaceState(history.state, '', location.pathname + nextSearch + location.hash);
-    } catch { /* 无法改写地址时保持原样。 */ }
+    syncContainerQuery(false);
     seedContainerStorage();
     const config = container.bridge;
     if (!config || typeof config !== 'object') return;
@@ -937,7 +951,7 @@ export function installContainerModule(ctx) {
       ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }),
       ...(typeof data.version === 'string' && data.version && { version: data.version }),
     };
-    if (isAppContainer) seedContainerStorage();
+    if (isAppContainer) { syncContainerQuery(true); seedContainerStorage(); }
     if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     const nextSig = JSON.stringify({ isPc: ctx.isPc, safeArea: ctx.currentSafeArea, deviceSafeArea });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
