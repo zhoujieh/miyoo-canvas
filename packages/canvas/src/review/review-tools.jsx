@@ -41,6 +41,45 @@ export const SHORTCUT_GROUPS = [
 ];
 
 const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
+const nonTextInputTypes = new Set(['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image', 'color', 'hidden']);
+
+function isTextInputNode(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.isContentEditable === true) return true;
+  if (typeof node.isContentEditable !== 'boolean' && node.matches?.('[contenteditable]:not([contenteditable="false"])')) return true;
+  const tag = String(node.tagName ?? node.localName ?? '').toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = String(node.type ?? node.getAttribute?.('type') ?? 'text').toLowerCase();
+    return !nonTextInputTypes.has(type);
+  }
+  const role = String(node.getAttribute?.('role') ?? node.role ?? '').toLowerCase();
+  if (role === 'textbox' || role === 'searchbox' || role === 'spinbutton') return true;
+  if (role === 'combobox') {
+    return String(node.getAttribute?.('aria-expanded') ?? node['aria-expanded'] ?? '') === 'true';
+  }
+  return false;
+}
+
+export function isTextInputEvent(event) {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+  if (path?.length) {
+    const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+    if (primary) {
+      if (isTextInputNode(primary)) return true;
+      if (primary.isContentEditable === false) return path.some(node => node !== primary && isTextInputNode(node));
+      return path.some(isTextInputNode);
+    }
+  }
+  const target = (typeof window !== 'undefined' && event.target === window) || (typeof document !== 'undefined' && event.target === document)
+    ? document.activeElement
+    : event.target;
+  for (let cur = target; cur; cur = cur.parentElement) {
+    if (isTextInputNode(cur)) return true;
+    if (cur.isContentEditable === false && cur !== target) break;
+  }
+  return false;
+}
 
 export function editingEvent(event) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
@@ -85,12 +124,12 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
     canEditCanvas = true, canWriteAnnotation = true,
   } = actions;
   const key = event.key.toLowerCase();
-  const editable = editingEvent(event);
-  if (key === 'tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !editable && !hasModalDialog()) {
+  if (key === 'tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !isTextInputEvent(event) && !hasModalDialog()) {
     togglePanels();
     event.preventDefault();
     return true;
   }
+  const editable = editingEvent(event);
   if (hasOpenLayer()) return false;
   let handled = true;
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {

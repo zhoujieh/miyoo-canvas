@@ -242,25 +242,34 @@ export function installSelectionModule(ctx) {
   const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
   const isZoomWheel = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
   const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
-  function isEditableNode(node) {
+  const nonTextInputTypes = new Set(['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image', 'color', 'hidden']);
+  const isTextInputNode = node => {
     if (!node || typeof node !== 'object') return false;
-    if (typeof node.isContentEditable === 'boolean') {
-      if (node.isContentEditable) return true;
-      return Boolean(node.matches?.(editableSelector));
-    }
-    return Boolean(node.matches?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
-  }
+    if (node.isContentEditable === true) return true;
+    const tag = String(node.tagName ?? node.localName ?? '').toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') return !nonTextInputTypes.has(String(node.type ?? node.getAttribute?.('type') ?? 'text').toLowerCase());
+    const role = String(node.getAttribute?.('role') ?? node.role ?? '').toLowerCase();
+    if (role === 'textbox' || role === 'searchbox' || role === 'spinbutton') return true;
+    if (role === 'combobox') return String(node.getAttribute?.('aria-expanded') ?? node['aria-expanded'] ?? '') === 'true';
+    return typeof node.isContentEditable !== 'boolean' && Boolean(node.matches?.('[contenteditable]:not([contenteditable="false"])'));
+  };
+  const isEditableNode = node => Boolean(node && typeof node === 'object' && (node.isContentEditable === true ||
+    node.matches?.(typeof node.isContentEditable === 'boolean' ? editableSelector : editableSelector + ',[contenteditable]:not([contenteditable="false"])')));
+  const isTextInputEvent = event => {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+    if (path?.length) return path.some(isTextInputNode);
+    const target = event.target === window || event.target === document ? document.activeElement : event.target;
+    for (let cur = target; cur; cur = cur.parentElement) if (isTextInputNode(cur)) return true;
+    return false;
+  };
   function isEditableEvent(event) {
     const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
-    if (path?.length) {
-      const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
-      if (primary) {
-        if (typeof primary.isContentEditable === 'boolean') {
-          if (primary.isContentEditable) return true;
-          return path.some(node => node && Boolean(node.matches?.(editableSelector))) || Boolean(primary.closest?.(editableSelector));
-        }
-        return path.some(isEditableNode) || Boolean(primary.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
-      }
+    const primary = path?.find(n => n && (typeof n.matches === 'function' || typeof n.closest === 'function' || typeof n.isContentEditable === 'boolean'));
+    if (primary) {
+      if (primary.isContentEditable === true) return true;
+      const sel = typeof primary.isContentEditable === 'boolean' ? editableSelector : editableSelector + ',[contenteditable]:not([contenteditable="false"])';
+      return path.some(n => n && (typeof primary.isContentEditable === 'boolean' ? Boolean(n.matches?.(editableSelector)) : isEditableNode(n))) || Boolean(primary.closest?.(sel));
     }
     const target = event.target === window || event.target === document ? document.activeElement : event.target;
     return isEditableNode(target) || Boolean(target?.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
@@ -737,14 +746,14 @@ export function installSelectionModule(ctx) {
       return;
     }
     const picking = ctx.canvasTool !== 'preview', key = event.key.toLowerCase();
-    const input = isEditableEvent(event);
-    if (input && key !== 'escape') return;
     if (event.isTrusted && !event.repeat && key === 'tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
-        !document.querySelector('dialog[open]')) {
+        !isTextInputEvent(event) && !document.querySelector('dialog[open]')) {
       block(event);
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'toggle-panels' });
       return;
     }
+    const input = isEditableEvent(event);
+    if (input && key !== 'escape') return;
     if (ctx.canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
       const zoom = key === '0' ? 'zoom-fit' : key === '-' || key === '−' ? 'zoom-out'
         : key === '+' || key === '=' ? 'zoom-in' : '';

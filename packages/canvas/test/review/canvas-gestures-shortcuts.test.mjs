@@ -299,21 +299,30 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
   const button = makeNode({ tag: 'button', isContentEditable: false });
   const link = makeNode({ tag: 'a', isContentEditable: false });
   const board = makeNode({ tag: 'div', isContentEditable: false, matchesList: ['[tabindex]:not([tabindex="-1"])'] });
-  const input = makeNode({ tag: 'input', isContentEditable: false });
+  const checkbox = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'checkbox' });
+  const radio = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'radio' });
+  const select = makeNode({ tag: 'select', isContentEditable: false });
+  const closedCombo = Object.assign(makeNode({ tag: 'button', role: 'combobox', isContentEditable: false }), {
+    getAttribute: name => (name === 'role' ? 'combobox' : name === 'aria-expanded' ? 'false' : null),
+  });
+  const expandedCombo = Object.assign(makeNode({ tag: 'button', role: 'combobox', isContentEditable: false }), {
+    getAttribute: name => (name === 'role' ? 'combobox' : name === 'aria-expanded' ? 'true' : null),
+  });
+  const input = Object.assign(makeNode({ tag: 'input', isContentEditable: false }), { type: 'text' });
   const textarea = makeNode({ tag: 'textarea', isContentEditable: false });
 
-  for (const target of [button, link, board]) {
+  for (const target of [button, link, board, checkbox, radio, select, closedCombo]) {
     const ev = makeKeyEvent('Tab', { target, path: [target] });
     assert.equal(dispatchReviewKeydown(ev, actions, () => true, () => false), true);
     assert.equal(ev.defaultPrevented, true);
   }
-  assert.equal(toggled, 3, '按钮、链接、画板聚焦及非模态浮层展开时纯 Tab 均应切换面板');
+  assert.equal(toggled, 7, '按钮、链接、画板、开关、单选、select、闭合 combobox 按纯 Tab 均应切换面板');
 
   const shiftTab = makeKeyEvent('Tab', { target: button, path: [button], shiftKey: true });
   assert.equal(dispatchReviewKeydown(shiftTab, actions, () => false, () => false), false);
   assert.equal(shiftTab.defaultPrevented, false);
 
-  for (const target of [input, textarea]) {
+  for (const target of [input, textarea, expandedCombo]) {
     const ev = makeKeyEvent('Tab', { target, path: [target] });
     assert.equal(dispatchReviewKeydown(ev, actions, () => false, () => false), false);
     assert.equal(ev.defaultPrevented, false);
@@ -323,7 +332,7 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
   assert.equal(dispatchReviewKeydown(modalTab, actions, () => true, () => true), false);
   assert.equal(modalTab.defaultPrevented, false);
 
-  assert.equal(toggled, 3);
+  assert.equal(toggled, 7);
   const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '收放面板');
   assert.ok(panelToggleRow);
   assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);

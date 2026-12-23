@@ -259,12 +259,19 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     };
     installSelectionModule(ctx);
 
-    const makeEv = (key, { editable = false, shiftKey = false, isComposing = false } = {}) => {
+    const makeEv = (key, { tag = 'DIV', type = '', role = '', expanded = '', shiftKey = false, isComposing = false } = {}) => {
       let prevented = false;
       const target = {
+        tagName: tag,
+        localName: tag.toLowerCase(),
+        type,
         isContentEditable: false,
-        matches: sel => editable && sel.includes('input'),
-        closest: sel => (editable && sel.includes('input') ? target : null),
+        getAttribute: name => (name === 'type' ? type : name === 'role' ? role : name === 'aria-expanded' ? expanded : null),
+        matches: sel => sel.split(',').some(p => {
+          const c = p.trim();
+          return c === tag.toLowerCase() || (role && c === `[role="${role}"]`);
+        }),
+        closest: sel => (target.matches(sel) ? target : null),
       };
       return {
         key,
@@ -282,14 +289,28 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
       };
     };
 
-    const plainTab = makeEv('Tab');
-    for (const fn of keyListeners) fn(plainTab);
-    assert.equal(plainTab.defaultPrevented, true);
-    assert.deepEqual(signals, [{ type: 'shortcut', payload: { key: 'toggle-panels' } }]);
+    for (const opts of [
+      { tag: 'DIV' },
+      { tag: 'INPUT', type: 'checkbox' },
+      { tag: 'INPUT', type: 'radio' },
+      { tag: 'SELECT' },
+      { tag: 'BUTTON', role: 'combobox', expanded: 'false' },
+    ]) {
+      const ev = makeEv('Tab', opts);
+      for (const fn of keyListeners) fn(ev);
+      assert.equal(ev.defaultPrevented, true, JSON.stringify(opts));
+    }
+    assert.equal(signals.filter(s => s.type === 'shortcut' && s.payload?.key === 'toggle-panels').length, 5);
 
-    const inputTab = makeEv('Tab', { editable: true });
-    for (const fn of keyListeners) fn(inputTab);
-    assert.equal(inputTab.defaultPrevented, false);
+    for (const opts of [
+      { tag: 'INPUT', type: 'text' },
+      { tag: 'TEXTAREA' },
+      { tag: 'BUTTON', role: 'combobox', expanded: 'true' },
+    ]) {
+      const ev = makeEv('Tab', opts);
+      for (const fn of keyListeners) fn(ev);
+      assert.equal(ev.defaultPrevented, false, JSON.stringify(opts));
+    }
 
     const shiftTab = makeEv('Tab', { shiftKey: true });
     for (const fn of keyListeners) fn(shiftTab);
@@ -304,7 +325,7 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     for (const fn of keyListeners) fn(dialogTab);
     assert.equal(dialogTab.defaultPrevented, false);
 
-    assert.equal(signals.length, 1);
+    assert.equal(signals.length, 5);
   } finally {
     globalThis.window = savedWindow;
     globalThis.document = savedDoc;
