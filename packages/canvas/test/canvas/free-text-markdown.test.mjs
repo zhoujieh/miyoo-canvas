@@ -17,7 +17,7 @@ import { extractClipboardPayload } from '../../src/canvas/free-elements-model.mj
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const { editingEvent, isTextInputEvent, dispatchReviewKeydown, dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx');
-const { FreeElementNode } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
+const { FreeElementNode, measureEditorNaturalWidth, shouldIgnoreEditorBlur } = await loadBundledModule('src/canvas/free-element-node.jsx', { shimReactDom: true, jsx: 'automatic' });
 
 test('[业务] free-text-markdown：GFM 全量语法解析、安全 HTML 与 React 节点树同构渲染（#221）', () => {
   const md = [
@@ -159,9 +159,9 @@ test('[业务] free-text-markdown：剪贴板决策保真飞书富文本与编�
   assert.equal(richRes.source, 'html');
   assert.equal(richRes.text, '## 方案概览\n\n**关键点** 和 [链接](https://example.com)\n\n- 第一条');
 
-  // 2. VS Code 等编辑器复制的 Markdown 源码（text/html 仅含彩色 span / div / pre）→ 保留 text/plain Markdown 源码
+  // 2. VS Code 等编辑器复制的 Markdown 源码（text/html 仅含彩色 span / div / pre，含 font-weight:bold 高亮）→ 保留 text/plain Markdown 源码
   const vscodePlain = '# 标题\n\n- **重点**\n- [链接](https://example.com)';
-  const vscodeHtml = '<div style="color:#d4d4d4"><div><span style="color:#569cd6"># 标题</span></div><br><div><span style="color:#ce9178">- **重点**</span></div></div>';
+  const vscodeHtml = '<div style="color:#d4d4d4"><div><span style="color:#569cd6;font-weight:bold"># 标题</span></div><br><div><span style="color:#ce9178">- **重点**</span></div></div>';
   assert.equal(hasMarkdownSyntax(vscodePlain), true);
   assert.equal(looksLikeRichHtml(vscodeHtml, vscodePlain), false);
   const codeRes = resolveClipboardText(makeClipboard({ 'text/html': vscodeHtml, 'text/plain': vscodePlain }));
@@ -231,4 +231,51 @@ test('[业务] FreeElementNode & 快捷键：双击无感 contentEditable 编辑
     dismissExpanded: () => false, dismissInspector: () => false, restore: () => false,
   }, () => false), false);
   assert.equal(mode, 'preview');
+});
+
+test('[业务] FreeElementNode：缩放态测宽不受 transform scale 影响，内部复选框聚焦不误触发失焦提交（#221）', () => {
+  // 1. 缩放态（祖先 transform: scale(2) 时 getBoundingClientRect().width 为 400）：测宽仅读 scrollWidth/offsetWidth
+  let rectCalled = false;
+  const scaledNode = {
+    style: { width: '120px' },
+    scrollWidth: 200,
+    offsetWidth: 180,
+    getBoundingClientRect: () => { rectCalled = true; return { width: 400 }; },
+  };
+  assert.equal(measureEditorNaturalWidth(scaledNode), 200);
+  assert.equal(rectCalled, false, '不得用受 transform: scale 影响的 getBoundingClientRect 测宽');
+  assert.equal(scaledNode.style.width, '120px', '测宽后必须恢复原内联 width');
+
+  const fallbackOffsetNode = {
+    style: { width: '' },
+    scrollWidth: 0,
+    offsetWidth: 150,
+    getBoundingClientRect: () => { rectCalled = true; return { width: 300 }; },
+  };
+  assert.equal(measureEditorNaturalWidth(fallbackOffsetNode), 150);
+  assert.equal(rectCalled, false);
+
+  // 2. 点击编辑器内部任务列表 checkbox 时 relatedTarget 在 editor 内：不触发失焦退出，后续勾选状态可正常序列化保存
+  const checkbox = {
+    nodeType: 1,
+    tagName: 'INPUT',
+    checked: true,
+    getAttribute: name => (name === 'type' ? 'checkbox' : ''),
+  };
+  const taskLi = {
+    nodeType: 1,
+    tagName: 'LI',
+    getAttribute: name => (name === 'data-task' ? 'true' : name === 'data-checked' ? 'true' : ''),
+    childNodes: [checkbox, { nodeType: 3, nodeValue: '待办项' }],
+  };
+  const editor = {
+    nodeType: 1,
+    tagName: 'DIV',
+    contains: target => target === checkbox,
+    childNodes: [{ nodeType: 1, tagName: 'UL', getAttribute: () => '', childNodes: [taskLi] }],
+  };
+  assert.equal(shouldIgnoreEditorBlur(editor, { relatedTarget: checkbox }), true);
+  assert.equal(shouldIgnoreEditorBlur(editor, { relatedTarget: { tagName: 'BODY' } }), false);
+  assert.equal(shouldIgnoreEditorBlur(editor, { relatedTarget: null }), false);
+  assert.equal(htmlToMarkdown(editor), '- [x] 待办项');
 });

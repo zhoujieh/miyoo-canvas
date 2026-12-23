@@ -186,6 +186,20 @@ function insertMarkdownAtCaret(editor, text, source) {
   return true;
 }
 
+export function measureEditorNaturalWidth(node) {
+  if (!node) return 0;
+  const prevWidth = node.style.width;
+  node.style.width = 'max-content';
+  // 使用不受祖先 transform: scale(zoom) 影响的未缩放布局尺寸测宽，避免非 100% 缩放倍率错乱。
+  const naturalW = node.scrollWidth || node.offsetWidth || 0;
+  node.style.width = prevWidth;
+  return naturalW;
+}
+
+export function shouldIgnoreEditorBlur(editorEl, event) {
+  return Boolean(event?.relatedTarget && editorEl?.contains?.(event.relatedTarget));
+}
+
 export const FreeElementNode = memo(function FreeElementNode({
   id,
   data: element,
@@ -211,11 +225,7 @@ export const FreeElementNode = memo(function FreeElementNode({
     if (isFixedWidthText(element)) {
       setEditorWidth(prev => (prev === element.w ? prev : element.w));
     } else {
-      const prevWidth = node.style.width;
-      node.style.width = 'max-content';
-      const naturalW = node.getBoundingClientRect().width || node.scrollWidth;
-      node.style.width = prevWidth;
-      const nextW = renderedTextWidth(naturalW, DEFAULT_FREE_TEXT_WIDTH);
+      const nextW = renderedTextWidth(measureEditorNaturalWidth(node), DEFAULT_FREE_TEXT_WIDTH);
       setEditorWidth(prev => (prev === nextW ? prev : nextW));
     }
     const prevHeight = node.style.height;
@@ -342,7 +352,7 @@ export const FreeElementNode = memo(function FreeElementNode({
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
-                finish(false);
+                finish(true);
                 return;
               }
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -371,7 +381,10 @@ export const FreeElementNode = memo(function FreeElementNode({
                 }
               }
             }}
-            onBlur={() => finish(false)}
+            onBlur={event => {
+              if (shouldIgnoreEditorBlur(editorRef.current, event)) return;
+              finish(false);
+            }}
           />
         ) : (
           <div className="canvas-free-text-body">{renderedMarkdown}</div>

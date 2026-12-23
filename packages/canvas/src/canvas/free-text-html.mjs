@@ -81,7 +81,7 @@ export function looksLikeRichHtml(html, plainText = '') {
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|head|title|meta|link)\b[\s\S]*?(?:<\/\1>|\/?>)/gi, '');
   if (hasMarkdownSyntax(plainText)) {
-    return STRONG_SEMANTIC_TAGS.test(cleaned) || INLINE_STYLE_RICH.test(cleaned);
+    return STRONG_SEMANTIC_TAGS.test(cleaned);
   }
   return RICH_SEMANTIC_TAGS.test(cleaned) || INLINE_STYLE_RICH.test(cleaned);
 }
