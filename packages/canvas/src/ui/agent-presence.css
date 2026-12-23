@@ -1222,14 +1222,13 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   border-radius: var(--rounded-full);
   background: var(--colors-text-tertiary);
   transform: translate(-50%, -50%);
-  opacity: 0.7;
+  opacity: 0.26;
   transition: opacity var(--motion-fast) var(--ease-out),
     background-color var(--motion-fast) var(--ease-out),
     transform var(--motion-fast) var(--ease-out);
 }
 .effort-elastic-tick[data-active="true"] {
-  background: var(--colors-on-primary, var(--colors-surface));
-  opacity: 0.85;
+  opacity: 0;
 }
 .effort-elastic-tick[data-selected="true"] {
   opacity: 0;
@@ -1294,6 +1293,14 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   gap: 6px;
   flex: none;
   margin-inline-start: auto;
+}
+.agent-picker-submit-btn.ui-icon-button {
+  inline-size: 28px;
+  block-size: 28px;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  border-radius: var(--rounded-full);
 }
 .agent-picker-sessions {
   display: flex;

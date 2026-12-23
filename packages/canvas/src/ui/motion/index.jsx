@@ -196,6 +196,48 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
   </div>;
 }
 
+/**
+ * 使用 motion 原生 animate 平滑过渡输入条（如回复框）单行/多行形变与圆角变化。
+ */
+export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule' } = {}) {
+  const prevMultiline = useRef(isMultiline);
+  const prevHeight = useRef(0);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const nextHeight = node.offsetHeight;
+    const wasMultiline = prevMultiline.current;
+    const lastHeight = prevHeight.current;
+    prevMultiline.current = isMultiline;
+    prevHeight.current = nextHeight;
+    if (!lastHeight || (wasMultiline === isMultiline && lastHeight === nextHeight)) return;
+    const targetRadius = isMultiline ? expandedRadius : token(node, collapsedToken);
+    if (reducedMotion()) {
+      node.style.height = '';
+      node.style.borderRadius = targetRadius;
+      return;
+    }
+    const fromRadius = getComputedStyle(node).borderTopLeftRadius;
+    const fromHeight = `${lastHeight}px`;
+    const toHeight = `${nextHeight}px`;
+    const animation = play(node, {
+      height: [fromHeight, toHeight],
+      borderRadius: [fromRadius, targetRadius],
+    }, 'base');
+    animation.then(() => {
+      if (ref.current === node) {
+        node.style.height = '';
+        node.style.borderRadius = '';
+      }
+    });
+    return () => {
+      animation.stop();
+      node.style.height = '';
+      node.style.borderRadius = '';
+    };
+  }, [ref, isMultiline, expandedRadius, collapsedToken]);
+}
+
 // 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，
 // 受 max-height 钳制并在任意高度变化时使用项目 Motion 令牌自然减速过渡。
 export function useAnimatedPanelHeight(panelRef, partRefs) {

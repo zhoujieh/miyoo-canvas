@@ -1049,7 +1049,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   border-radius: var(--rounded-capsule);
 }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar)[data-multiline="true"] {
-  border-radius: var(--rounded-lg);
+  border-radius: 16px;
 }
 :is(.canvas-inline-stage, .change-sheet-popover) .annotation-edit-form {
   border-radius: var(--rounded-md);

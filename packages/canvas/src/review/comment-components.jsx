@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
+import { useSurfaceShapeMotion } from '../ui/motion';
 import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { AgentSendPicker } from '../agents/agent-send-picker';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
@@ -164,6 +165,7 @@ export function CommentComposerBar({
   const trimmed = rawValue.trim();
   const hasNewline = rawValue.includes('\n');
   const isMultiline = rawValue.length > 0 && (hasNewline || wrappedMultiline);
+  useSurfaceShapeMotion(internalFormRef, { isMultiline });
   const busy = pending || disabled;
   const canSubmit = canSubmitOverride !== undefined
     ? Boolean(canSubmitOverride) && !busy

@@ -227,14 +227,16 @@ export function EffortElasticSlider({
           <div className="effort-elastic-points">
             <div className="effort-elastic-ticks" aria-hidden="true">
               {options.map((option, idx) => (
-                <span
-                  key={option.value}
-                  className="effort-elastic-tick"
-                  data-effort-tick={option.value}
-                  data-active={idx <= activeIndex ? 'true' : undefined}
-                  data-selected={idx === activeIndex ? 'true' : undefined}
-                  style={{ left: `${computeEffortSliderPercent(idx, count)}%` }}
-                />
+                idx > 0 && idx < count - 1 ? (
+                  <span
+                    key={option.value}
+                    className="effort-elastic-tick"
+                    data-effort-tick={option.value}
+                    data-active={idx <= activeIndex ? 'true' : undefined}
+                    data-selected={idx === activeIndex ? 'true' : undefined}
+                    style={{ left: `${computeEffortSliderPercent(idx, count)}%` }}
+                  />
+                ) : null
               ))}
             </div>
             <motion.span

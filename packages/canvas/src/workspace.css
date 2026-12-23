@@ -84,6 +84,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 .canvas-group-title[data-kind="group"] { top: calc(-1 * var(--spacing-sm)); }
 .canvas-plane[data-density="overview"] .canvas-group-title[data-kind="page"] { display: none; }
 .canvas-plane[data-board-titles-hidden] .board-heading,
+.canvas-plane[data-board-titles-hidden] .board-title-actions,
 .canvas-plane[data-board-titles-hidden] .react-flow__edges,
 .canvas-plane[data-board-titles-hidden] .flow-link-leads { display: none; }
 .canvas-plane:focus-visible { outline: none; }
