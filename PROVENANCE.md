@@ -295,6 +295,7 @@
 - `packages/canvas/src/canvas/section-node.jsx`
 - `packages/canvas/src/canvas/section-scope-freeze.mjs`
 - `packages/canvas/src/canvas/shared-utils.mjs`
+- `packages/canvas/src/canvas/top-level-selection.mjs`
 - `packages/canvas/src/canvas/use-board-resize.jsx`
 - `packages/canvas/src/canvas/use-free-elements.jsx`
 - `packages/canvas/src/canvas/use-sections.jsx`
@@ -340,6 +341,7 @@
 - `packages/canvas/src/history/guide-commands.mjs`
 - `packages/canvas/src/history/history-engine.mjs`
 - `packages/canvas/src/history/style-commands.mjs`
+- `packages/canvas/src/history/top-level-delete.mjs`
 - `packages/canvas/src/history/use-canvas-history.jsx`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。

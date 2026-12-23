@@ -14,6 +14,7 @@ export const SHORTCUT_GROUPS = [
     { keys: ['?'], label: '快捷键一览' },
   ]],
   ['编辑与撤销', [
+    { keys: [['⌘', 'A'], ['⌃', 'A']], label: '全选', hint: '分组内画板先全选本组，再按升级为全选顶层对象' },
     { keys: ['V'], label: '元素编辑', hint: '进入或退出元素属性编辑模式' },
     { keys: ['T'], label: '文本工具', hint: '进入或退出自由文本工具' },
     { keys: [['⌘', '点击'], ['⌃', '点击']], label: '点选元素', hint: '进入属性编辑并直接点选画板内元素' },
@@ -108,7 +109,7 @@ export function composingEvent(event) {
   return event.isComposing || event.keyCode === 229;
 }
 
-function openLayer() {
+export function openLayer() {
   const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
   return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role + ', [data-agent-picker-popover]:not([data-motion-exit])');
 }

@@ -36,6 +36,7 @@ import {
   withMeasuredScene,
 } from './free-elements-model.mjs';
 import { populateEditorDom } from './free-text-markdown.mjs';
+import { buildTopLevelMoveItems, computeTopLevelDragPosition, resolveTopLevelDragMembers } from './top-level-selection.mjs';
 
 function openLayerPresent() {
   if (typeof document === 'undefined') return false;
@@ -139,6 +140,7 @@ function useMeasuredTextScene(scene) {
 
 export function useFreeElements({
   active,
+  data = null,
   scene: rawScene,
   model,
   mode,
@@ -165,7 +167,7 @@ export function useFreeElements({
   const frameRef = useRef(0);
 
   const latestRef = useRef({});
-  latestRef.current = { active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
+  latestRef.current = { active, data, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
 
   const clearDraftSelection = useCallback(() => setDraftSelected(false), []);
 
@@ -446,18 +448,15 @@ export function useFreeElements({
   function startElementDrag(event, element) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;
     const allElements = scene.elements ?? [];
-    const group = resolveGroupDragMembers({
-      selectedList,
-      selectedSet,
-      triggerId: element.id,
-      boards: scene.boards ?? [],
-      elements: allElements,
-    });
-    const peers = group
-      ? [...(scene.boards ?? []), ...allElements].filter(item => !group.movingIds.has(item.id))
-      : [...(scene.boards ?? []), ...allElements.filter(item => item.id !== element.id)];
+    const mixed = resolveTopLevelDragMembers({ selectedList, selectedSet, triggerId: element.id, model, scene, boards: scene.boards ?? [], elements: allElements });
+    const group = mixed?.hasSections ? mixed : resolveGroupDragMembers({ selectedList, selectedSet, triggerId: element.id, boards: scene.boards ?? [], elements: allElements });
+    const peers = group?.hasSections
+      ? group.peers
+      : group
+        ? [...(scene.boards ?? []), ...allElements].filter(item => !group.movingIds.has(item.id))
+        : [...(scene.boards ?? []), ...allElements.filter(item => item.id !== element.id)];
     const beforeById = group
-      ? Object.fromEntries(group.items.map(item => [item.id, boardMoves?.rect?.(item.id) ?? null]))
+      ? Object.fromEntries((group.hasSections ? group.extraItems : group.items).map(item => [item.id, boardMoves?.rect?.(item.id) ?? null]))
       : null;
     gestureRef.current = {
       kind: 'move',
@@ -522,6 +521,9 @@ export function useFreeElements({
       if (g.kind === 'resize') {
         const next = resizeGeometry(g, delta);
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
+      } else if (g.group?.hasSections) {
+        const res = computeTopLevelDragPosition({ items: g.group.items, sections: g.group.sections, originFrames: g.group.originFrames, extraItems: g.group.extraItems, primary: g.element, origin: g.origin, point: g.point, peers: g.peers, zoom: g.zoom, snap: g.snap, shift: g.shift });
+        onElementPreview?.({ ids: g.group.movingIds, positionsById: res.positionsById, moving: true, hasBoards: g.group.hasBoards, hasElements: true, hasSections: true, sectionIds: res.sectionIds, sectionPreview: res.sectionPreview, alignment: res.alignment, spacing: res.spacing });
       } else if (g.group) {
         const { positionsById, alignment, spacing } = computeGroupDragPosition({
           items: g.group.items,
@@ -638,6 +640,15 @@ export function useFreeElements({
       } else {
         onSelect?.(g.element.id, true);
       }
+    }
+    if (g.group?.hasSections) {
+      const { delta: moveDelta } = computeTopLevelDragPosition({ items: g.group.items, sections: g.group.sections, originFrames: g.group.originFrames, primary: g.element, origin: g.origin, point: { x: event.clientX, y: event.clientY }, peers: g.peers, zoom: g.zoom, snap: !event.altKey, shift: Boolean(event.shiftKey) });
+      if (moveDelta.x === 0 && moveDelta.y === 0) { onElementPreview?.(null); return true; }
+      const items = buildTopLevelMoveItems({ sections: g.group.sections, originFrames: g.group.originFrames, boards: g.group.boards, elements: g.group.elements, delta: moveDelta, beforeById: g.beforeById, model: latestRef.current.model, existingNodes: latestRef.current.data?.layout?.nodes ?? {} });
+      const saving = boardMoves?.moveNodes(items, g.etag);
+      onElementPreview?.(null);
+      await saving;
+      return true;
     }
     if (g.group) {
       const { delta: moveDelta } = computeGroupDragPosition({

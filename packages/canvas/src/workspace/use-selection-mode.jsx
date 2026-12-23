@@ -82,7 +82,7 @@ export function useSelectionMode({
   }, [selectedBoardIds, model.boards, board, sectionItem]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    const restorable = ['deleteScenes', 'deleteMixed', 'addScene', 'addGroup', 'deleteGroup', 'deleteCategory', 'dissolveGroup', 'reparentScenes'];
+    const restorable = ['deleteScenes', 'deleteMixed', 'deleteTopLevel', 'addScene', 'addGroup', 'deleteGroup', 'deleteCategory', 'dissolveGroup', 'reparentScenes'];
     if (!restorable.includes(entry?.kind)) return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);
@@ -262,6 +262,12 @@ export function useSelectionMode({
     const boardIds = selectedList.filter(id => model.boards.has(id));
     if (sectionIds.length === 1 && !boardIds.length && !elementIds.length) {
       const result = await history.deleteGroup(sectionIds[0]);
+      if (result?.ok) handleSelectBoard(null, true);
+      else if (result) history.report(result);
+      return;
+    }
+    if (sectionIds.length >= 1) {
+      const result = await history.deleteTopLevel(sectionIds, boardIds, elementIds);
       if (result?.ok) handleSelectBoard(null, true);
       else if (result) history.report(result);
       return;

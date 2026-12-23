@@ -10,9 +10,14 @@ import {
   executeUpdateElement,
   planElementHistoryRestore,
 } from '../history/element-history.mjs';
+import {
+  executeDeleteTopLevel,
+  planDeleteTopLevelRestore,
+  restoredTopLevelIds,
+} from '../history/top-level-delete.mjs';
 import { sameJson as same } from './shared-utils.mjs';
 
-export { executeAddElement, executeAddLink, executeAddScene, executeDeleteElements, executeDeleteLinks, executeDeleteMixed, executeUpdateElement };
+export { executeAddElement, executeAddLink, executeAddScene, executeDeleteElements, executeDeleteLinks, executeDeleteMixed, executeDeleteTopLevel, executeUpdateElement };
 
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -55,6 +60,7 @@ function contextRestoreDiff(nextContext, currentContext) {
 export function restoredSceneIds(entry, redo = false) {
   if (!entry) return [];
   if (isSectionHistoryEntry(entry)) return restoredSectionIds(entry, redo);
+  if (entry.kind === 'deleteTopLevel') return restoredTopLevelIds(entry, redo);
   if (entry.kind === 'batchUpdate') return (entry.items ?? []).map(item => item.id).filter(Boolean);
   if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
     return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
@@ -73,6 +79,7 @@ function defaultsHolderOf(canvas, defaultsGroup) {
 export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
   if (isSectionHistoryEntry(entry)) return planSectionRestore(entry, data, redo);
+  if (entry.kind === 'deleteTopLevel') return planDeleteTopLevelRestore(entry, data, redo);
   if (entry.kind === 'deleteLinks') return planDeleteLinksRestore(entry, data, redo);
   const elementPlan = planElementHistoryRestore(entry, data, redo);
   if (elementPlan) return elementPlan;

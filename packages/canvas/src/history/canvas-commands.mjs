@@ -27,6 +27,7 @@ function labelForPropertyEntry(entry) {
     case 'updateElement': return '编辑自由元素';
     case 'deleteElements': return '删除自由元素';
     case 'deleteMixed': return '删除选中内容';
+    case 'deleteTopLevel': return '删除选中内容';
     case 'deleteScenes': return '删除画板';
     case 'addScene': return '新建画板';
     case 'addLink': return '新建连线';
@@ -54,6 +55,9 @@ function extractEntryAssetSrcs(entry) {
   if (entry.element) elements.push(entry.element);
   if (Array.isArray(entry.elements)) {
     for (const item of entry.elements) elements.push(item?.item ?? item);
+  }
+  if (Array.isArray(entry.groupElements)) {
+    for (const item of entry.groupElements) elements.push(item?.item ?? item);
   }
   return [...collectImageAssetSrcs(elements)];
 }

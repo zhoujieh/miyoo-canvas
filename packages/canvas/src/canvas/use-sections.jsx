@@ -36,6 +36,12 @@ import {
   sectionContentBounds,
   sectionParentOrigin,
 } from './section-model.mjs';
+import {
+  applyExtraPositionsPreview,
+  buildTopLevelMoveItems,
+  computeTopLevelDragPosition,
+  resolveTopLevelDragMembers,
+} from './top-level-selection.mjs';
 
 const SECTION_DRAW_MIN_DRAG = 4;
 
@@ -79,25 +85,9 @@ function candidateSectionsForBoard(model, ownerSceneId) {
  * 同场景跨组拖入/拖出高亮与归属更新、显式 Section 自动外扩，以及 `⌘G` 成组、`⌘⇧G` 解散和 `⇧S` 绘制分组快捷键。
  */
 export function useSections({
-  active,
-  data,
-  model,
-  scene,
-  mode,
-  onMode,
-  area,
-  camera,
-  adapter,
-  canMoveBoards,
-  selectedList,
-  boardPreview,
-  boardMoves,
-  propertyHistory,
-  suppressBoardClick,
-  onSelect,
-  onInspectSection,
-  onStopCamera,
-  onSectionGuides,
+  active, data, model, scene, elements = null, mode, onMode, area, camera, adapter,
+  canMoveBoards, selectedList, boardPreview, boardMoves, propertyHistory,
+  suppressBoardClick, onSelect, onInspectSection, onStopCamera, onSectionGuides,
 }) {
   const [sectionPreview, setSectionPreview] = useState(null);
   const [drawPreview, setDrawPreview] = useState(null);
@@ -106,7 +96,7 @@ export function useSections({
   const noticeTimerRef = useRef(0);
   const stateRef = useRef(null);
   stateRef.current = {
-    active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards,
+    active, data, model, scene, elements, mode, onMode, area, camera, adapter, canMoveBoards,
     selectedList, boardMoves, propertyHistory, suppressBoardClick, onSelect,
     onInspectSection, onStopCamera, onSectionGuides,
   };
@@ -161,6 +151,12 @@ export function useSections({
       );
       return { frame: nextFrame, framesById: null, delta: { x: 0, y: 0 }, alignment: null, spacing: [] };
     }
+    if (drag.mixed) {
+      return computeTopLevelDragPosition({
+        items: drag.mixed.items, sections: drag.sections, originFrames: drag.originFrames, extraItems: drag.mixed.extraItems,
+        primary: drag.section, origin: drag.origin, point: drag.point, peers: drag.peers, zoom: drag.zoom, snap: drag.snap, shift: drag.shift,
+      });
+    }
     return computeSectionMoveDrag(drag);
   }, []);
 
@@ -201,12 +197,15 @@ export function useSections({
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      const { frame, framesById, delta, alignment, spacing } = computeDragResult(drag);
+      const { frame, framesById, extraPositionsById, delta, alignment, spacing } = computeDragResult(drag);
       setSectionPreview({
         id: drag.section.id,
         ids: drag.sectionIds,
         frame,
         framesById,
+        extraPositionsById: extraPositionsById ?? null,
+        extraMovingIds: drag.mixed?.extraMovingIds ?? null,
+        hasBoards: Boolean(drag.mixed?.hasBoards),
         delta,
         moving: drag.kind === 'move',
         resizing: drag.kind === 'resize',
@@ -254,15 +253,20 @@ export function useSections({
 
     const boards = collectSectionBoards(current.model, id);
     const point = { x: event.clientX, y: event.clientY };
+    const mixed = !resizeHandle ? resolveTopLevelDragMembers({
+      selectedList: current.selectedList, triggerId: id, model: current.model, scene: current.scene,
+      boards: current.scene?.boards ?? [], elements: current.elements ?? current.scene?.elements ?? [],
+    }) : null;
+    const hasMixed = Boolean(mixed?.hasMixedTopLevel);
     const selectedSections = !resizeHandle && current.selectedList?.includes(id)
       ? current.selectedList.map(sid => current.model?.sections?.get(sid)).filter(sec => sec?.frame)
       : [];
-    const dragSections = selectedSections.length > 1 ? selectedSections : [section];
-    const sectionIds = new Set(dragSections.map(sec => sec.id));
-    const originFrames = new Map(dragSections.map(sec => [sec.id, { ...sec.frame }]));
-    const groupFrame = dragSections.length > 1
-      ? groupBounds(dragSections.map(sec => ({ id: sec.id, ...sec.frame })))
-      : { ...section.frame };
+    const dragSections = hasMixed ? mixed.sections : (selectedSections.length > 1 ? selectedSections : [section]);
+    const sectionIds = hasMixed ? mixed.sectionIds : new Set(dragSections.map(sec => sec.id));
+    const originFrames = hasMixed ? mixed.originFrames : new Map(dragSections.map(sec => [sec.id, { ...sec.frame }]));
+    const groupFrame = hasMixed
+      ? mixed.groupFrame
+      : (dragSections.length > 1 ? groupBounds(dragSections.map(sec => ({ id: sec.id, ...sec.frame }))) : { ...section.frame });
     const drag = {
       kind: resizeHandle ? 'resize' : 'move',
       handle: resizeHandle?.dataset?.sectionResizeHandle ?? null,
@@ -273,8 +277,9 @@ export function useSections({
       originFrame: { ...section.frame },
       originFrames,
       groupFrame,
+      ...(hasMixed ? { mixed, beforeById: Object.fromEntries(mixed.extraItems.map(item => [item.id, current.boardMoves.rect?.(item.id) ?? null])) } : {}),
       minBounds: resizeHandle ? sectionContentBounds(boards, { includeHeading: false }) : null,
-      peers: resizeHandle ? [] : collectSectionSnapPeers(current.model, current.scene, sectionIds),
+      peers: resizeHandle ? [] : (hasMixed ? mixed.peers : collectSectionSnapPeers(current.model, current.scene, sectionIds)),
       origin: point,
       point,
       snap: !event.altKey,
@@ -444,6 +449,14 @@ export function useSections({
     if (sameRect(drag.originFrame, nextFrame)) return;
 
     const existingNodes = current.data?.layout?.nodes ?? {};
+    if (drag.kind === 'move' && drag.mixed) {
+      const items = buildTopLevelMoveItems({
+        sections: drag.sections, originFrames: drag.originFrames, boards: drag.mixed.boards,
+        elements: drag.mixed.elements, delta, beforeById: drag.beforeById, model: current.model, existingNodes,
+      });
+      if (items.length) await current.boardMoves.moveNodes(items, drag.etag);
+      return;
+    }
     if (drag.kind === 'move' && drag.sections?.length > 1) {
       const items = planMultiSectionMove({
         sections: drag.sections,
@@ -640,7 +653,7 @@ export function useSections({
 
   // 拖动过程中实时计算画板悬停的同场景目标 Section 高亮。
   const dropTargetId = useMemo(() => {
-    if (!boardPreview?.moving || boardPreview?.hasElements || !model?.sections?.size) return null;
+    if (!boardPreview?.moving || boardPreview?.hasElements || boardPreview?.hasSections || !model?.sections?.size) return null;
     if (scene.id !== overviewId && !isSceneContainer(model, scene.id)) return null;
     const leadId = boardPreview.id ?? (boardPreview.ids ? [...boardPreview.ids][0] : null);
     if (!leadId) return null;
@@ -654,9 +667,11 @@ export function useSections({
     return hit && hit.id !== curSection ? hit.id : null;
   }, [boardPreview, scene.id, model]);
 
-  const applyPreview = useCallback(baseScene => {
+  const applyPreview = useCallback((baseScene, extraSectionPreview = null) => {
     let next = baseScene;
     if (sectionPreview) next = mergeSectionPreview(next, sectionPreview, model);
+    if (extraSectionPreview) next = mergeSectionPreview(next, extraSectionPreview, model);
+    if (sectionPreview?.extraPositionsById) next = applyExtraPositionsPreview(next, sectionPreview.extraPositionsById);
     if (dropTargetId) next = mergeSectionPreview(next, { dropTargetId }, model);
     return next;
   }, [sectionPreview, dropTargetId, model]);
@@ -737,6 +752,10 @@ export function useSections({
     movingSectionId: sectionPreview?.moving
       ? (sectionPreview.ids?.size > 1 ? sectionPreview.ids : sectionPreview.id)
       : null,
+    movingIds: sectionPreview?.moving
+      ? new Set([...(sectionPreview.ids ?? []), ...(sectionPreview.extraMovingIds ?? [])])
+      : null,
+    hasMovingBoards: Boolean(sectionPreview?.moving && sectionPreview?.hasBoards),
     drawPreview,
     notice,
     isActive: Boolean(sectionPreview?.moving || sectionPreview?.resizing || drawPreview),
