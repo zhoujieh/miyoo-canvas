@@ -223,8 +223,15 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       const index = canvas.scenes.findIndex(board => board.id === id);
       const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
       const board = { ...baseBoard, ...effectiveFields };
-      if (baseBoard['x-agent-status'] === 'building' && effectiveFields['x-agent-status'] === undefined && effectiveFields.source?.kind === 'url') {
+      if ((baseBoard['x-agent-status'] === 'building' || baseBoard['x-agent-status'] === 'interrupted') && effectiveFields['x-agent-status'] === undefined && effectiveFields.source?.kind === 'url') {
         board['x-agent-status'] = 'ready';
+      }
+      if (board['x-agent-status'] === 'ready' || effectiveFields.source?.kind === 'url') {
+        delete board['x-agent-interrupted'];
+        delete board['x-agent-owner'];
+      } else if (board['x-agent-status'] === 'building') {
+        delete board['x-agent-interrupted'];
+        if (args.agentId && !board['x-agent-owner']) board['x-agent-owner'] = args.agentId;
       }
       if (fields.radius === null) delete board.radius;
       if (contextPatch !== undefined) {

@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createOrcaTitleResolvers, readAgentSessionsEtag } from './agent-sessions-view.mjs';
+export { createOrcaTitleResolvers, readAgentSessionsEtag };
 import {
   AGENT_SESSIONS_FILENAME,
   bindGroupSession,
@@ -77,31 +78,6 @@ async function readJsonBody(request) {
   }
 }
 
-export function createOrcaTitleResolvers(hostAdapter) {
-  const resolveSessionTitle = async ({ sessionId }) => {
-    if (!sessionId || typeof hostAdapter?.inspectSession !== 'function') return null;
-    if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
-    const inspected = await hostAdapter.inspectSession({ sessionId });
-    if (!inspected || inspected.ok === false) return null;
-    return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
-  };
-  const resolveSessionTitles = typeof hostAdapter?.listSessionTitles === 'function'
-    ? async ({ force = false } = {}) => (hostAdapter.name && hostAdapter.name !== 'orca' ? null : ((await hostAdapter.listSessionTitles({ force }))?.titles ?? null))
-    : null;
-  return { resolveSessionTitle, resolveSessionTitles };
-}
-
-export async function readAgentSessionsEtag(profileDir) {
-  if (!profileDir) return null;
-  const file = path.join(profileDir, AGENT_SESSIONS_FILENAME);
-  try {
-    if ((await lstat(file)).isFile()) {
-      return createHash('sha256').update(await readFile(file)).digest('hex');
-    }
-  } catch { /* 文件尚未创建或短暂不可读 */ }
-  return null;
-}
-
 /**
  * 为单个项目维护合并后的 Agent 视图（MCP 实时在线 + agent-sessions.json 已登记），
  * 并管理按需获取的 Orca 候选会话缓存（仅用户点击「关联已有会话…」时拉取，不暴露原始 sessionId）。
@@ -136,6 +112,7 @@ export function createProjectAgentSessionsBridge({
   const launchingSessions = new Map();
   const launchingTimers = new Map();
   const observedSessionByAgentId = new Map();
+  const pendingEndedAgentIds = new Set();
 
   async function readCanvasSnapshot() {
     if (!effectiveDescDir) return null;
@@ -146,12 +123,29 @@ export function createProjectAgentSessionsBridge({
     }
   }
 
-  async function reconcileOrphanBuilding() {
-    if (!effectiveDescDir) return { cleanedBoardIds: [] };
-    return reconcileOrphanBuildingBoards({ descDir: effectiveDescDir, presenceHub, layoutGuard }).catch(() => ({ cleanedBoardIds: [] }));
+  async function reconcileOrphanBuilding(extraEndedAgentIds = null) {
+    if (!effectiveDescDir) return { cleanedBoardIds: [], interruptedBoardIds: [] };
+    const ended = new Set(pendingEndedAgentIds);
+    pendingEndedAgentIds.clear();
+    if (Array.isArray(extraEndedAgentIds) || extraEndedAgentIds instanceof Set) {
+      for (const id of extraEndedAgentIds) {
+        if (typeof id === 'string' && id.trim()) ended.add(id.trim());
+      }
+    }
+    return reconcileOrphanBuildingBoards({
+      descDir: effectiveDescDir,
+      presenceHub,
+      layoutGuard,
+      endedAgentIds: ended.size > 0 ? ended : null,
+    }).catch(() => ({ cleanedBoardIds: [], interruptedBoardIds: [] }));
   }
 
-  function scheduleOrphanReconcile() {
+  function scheduleOrphanReconcile(endedAgentIds = null) {
+    if (Array.isArray(endedAgentIds) || endedAgentIds instanceof Set) {
+      for (const id of endedAgentIds) {
+        if (typeof id === 'string' && id.trim()) pendingEndedAgentIds.add(id.trim());
+      }
+    }
     if (closed || !effectiveDescDir) return;
     if (orphanReconcileDelayMs <= 0) {
       void reconcileOrphanBuilding();
@@ -235,6 +229,7 @@ export function createProjectAgentSessionsBridge({
 
     let settled = 0;
     let needsOrphanReconcile = false;
+    const endedAgentIds = new Set();
 
     for (const live of livePresence) {
       if (!live?.agentId) continue;
@@ -256,6 +251,7 @@ export function createProjectAgentSessionsBridge({
         if (presenceHub.removeIfPresent?.(live.agentId)) {
           settled += 1;
           needsOrphanReconcile = true;
+          endedAgentIds.add(live.agentId);
         }
         if (!nextInfo) observedSessionByAgentId.delete(live.agentId);
         continue;
@@ -297,9 +293,10 @@ export function createProjectAgentSessionsBridge({
         });
         settled += 1;
         needsOrphanReconcile = true;
+        endedAgentIds.add(live.agentId);
       } catch {}
     }
-    if (needsOrphanReconcile) scheduleOrphanReconcile();
+    if (needsOrphanReconcile) scheduleOrphanReconcile(endedAgentIds);
     return settled;
   }
 
@@ -321,7 +318,7 @@ export function createProjectAgentSessionsBridge({
       return false;
     }
     const removed = Boolean(presenceHub?.removeIfPresent?.(agentId));
-    scheduleOrphanReconcile();
+    scheduleOrphanReconcile([agentId]);
     return removed;
   }
 

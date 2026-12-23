@@ -185,12 +185,12 @@ test('[业务] presence：多 building 占位板并存局部结算、双通道�
 
   // 通道 A 续期：20 分钟内续期成功，超过 20 分钟硬上限拒绝续期
   const now = Date.now();
-  const renewed = hub.touchBuildingLeases(aid, { ttlMs: 45_000, maxLeaseAgeMs: BUILDING_LEASE_MAX_AGE_MS, now: now + 30_000 });
+  const renewed = hub.touchBuildingLeases(aid, { ttlMs: BUILDING_LEASE_TTL_MS, maxLeaseAgeMs: BUILDING_LEASE_MAX_AGE_MS, now: now + 30_000 });
   assert.equal(renewed, true);
-  assert.ok(hub.get(aid).targets.find(x => x.boardId === 'b2').expiresAt >= now + 75_000 - 50);
+  assert.ok(hub.get(aid).targets.find(x => x.boardId === 'b2').expiresAt >= now + BUILDING_LEASE_TTL_MS + 30_000 - 50);
 
   const expiredCeiling = hub.touchBuildingLeases(aid, {
-    ttlMs: 45_000,
+    ttlMs: BUILDING_LEASE_TTL_MS,
     maxLeaseAgeMs: BUILDING_LEASE_MAX_AGE_MS,
     now: now + BUILDING_LEASE_MAX_AGE_MS + 1000,
   });

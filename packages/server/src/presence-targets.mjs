@@ -1,6 +1,6 @@
 export const PRESENCE_MAX_TTL_MS = 600_000;
 export const ANNOUNCE_WRITE_TTL_MS = 30_000;
-export const BUILDING_LEASE_TTL_MS = 45_000;
+export const BUILDING_LEASE_TTL_MS = 180_000;
 export const BUILDING_LEASE_MAX_AGE_MS = 20 * 60_000;
 export const DONE_LINGER_TTL_MS = 2_500;
 export const PRESENCE_MAX_TARGETS = 20;

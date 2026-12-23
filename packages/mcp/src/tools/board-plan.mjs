@@ -363,7 +363,7 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
   }
 }
 
-export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsWritten = null) {
+export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsWritten = null, ownerAgentId = null) {
   const { parent, parentTitle, parentKind, mode = 'sequential', boards: items } = args;
   validatePlanItems(items);
 
@@ -462,7 +462,9 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
             ...(parentChanged ? { parent: targetParent } : {}),
             source: existingScene.source ?? { kind: 'placeholder' },
             'x-agent-status': 'building',
+            ...(ownerAgentId ? { 'x-agent-owner': ownerAgentId } : {}),
           };
+          delete updated['x-agent-interrupted'];
           if (item.title !== undefined) updated.title = item.title;
           if (item.device !== undefined) updated.device = item.device;
           if (item.radius === null) delete updated.radius;
@@ -522,6 +524,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           ...(item.radius !== undefined && item.radius !== null ? { radius: item.radius } : {}),
           ...(item.theme !== undefined ? { theme: item.theme } : {}),
           'x-agent-status': 'building',
+          ...(ownerAgentId ? { 'x-agent-owner': ownerAgentId } : {}),
         };
         if (item.context !== undefined) {
           const mergedContext = normalizeContextPatch(undefined, item.context);
@@ -636,13 +639,14 @@ export async function handlePlanBoards(args, ctx) {
   let writtenCanvas = null;
   let writtenProjectRoot = null;
   let planMeta = null;
+  const effectiveAgentId = ctx.registeredAgentId ?? args.agentId ?? null;
   const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     return planBoards(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
       writtenCanvas = canvasDoc;
       writtenProjectRoot = rootDir;
       planMeta = meta;
-    });
+    }, effectiveAgentId);
   });
 
   const groupIds = planMeta?.placedGroupIds ?? [];
@@ -664,7 +668,6 @@ export async function handlePlanBoards(args, ctx) {
     }
   }
 
-  const effectiveAgentId = ctx.registeredAgentId ?? args.agentId ?? null;
   const buildingIds = planMeta?.buildingBoardIds ?? [];
   if (effectiveAgentId && buildingIds.length > 0 && writtenCanvas) {
     const displayName = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40);
