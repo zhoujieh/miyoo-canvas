@@ -146,6 +146,9 @@ export function createOrcaDirectManager({
     onFenced = null,
     turnId: explicitTurnId = null,
     cursorBefore = null,
+    sceneGroupId = null,
+    agentId: explicitAgentId = null,
+    itemId: explicitItemId = null,
     hasActiveSseClients = null,
     onObserverUpdate = null,
     onSessionReplaced = null,
@@ -175,7 +178,19 @@ export function createOrcaDirectManager({
           );
           if (obs?.ok && typeof onObserverUpdate === 'function') {
             const delta = sliceIncrementalMessages(extractSessionMessages(obs.raw ?? obs), cursorBefore);
-            onObserverUpdate({ turnId, batchId, sessionId, delta });
+            const text = extractTurnReplyExcerpt(delta, 2000);
+            onObserverUpdate({
+              sceneGroupId,
+              agentId: explicitAgentId,
+              turnId,
+              batchId,
+              itemId: explicitItemId,
+              sessionId,
+              text,
+              status: 'streaming',
+              updatedAt: new Date().toISOString(),
+              delta,
+            });
           }
         } catch { /* ignore observer transient errors */ }
         scheduleObserver();
@@ -359,6 +374,20 @@ export function createOrcaDirectManager({
           agentId: settledAgentId,
           doc: saved?.data ?? settledDoc,
         });
+        try {
+          onObserverUpdate?.({
+            sceneGroupId,
+            agentId: settledAgentId ?? explicitAgentId,
+            turnId,
+            batchId,
+            itemId: batchItemIds[0] ?? explicitItemId,
+            sessionId,
+            text: summaryText,
+            status: 'done',
+            updatedAt: settleNow,
+            delta: deltaMessages,
+          });
+        } catch {}
         try {
           onDirectSettled?.({ sessionId, agentId: settledAgentId, state: 'replied', turnId });
         } catch {}

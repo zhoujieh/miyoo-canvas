@@ -929,11 +929,18 @@ export function installContainerModule(ctx) {
     applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), nextIsPc);
     if (!ctx.isPc && rewriteEnabled) document.querySelectorAll?.('style, [style]')?.forEach?.(rewriteDomCssNode);
     ctx.applyNavigationSafeAreaUpdate?.(data);
-    containerVars = {
-      ...containerVars,
-      ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }),
-      ...(typeof data.version === 'string' && data.version && { version: data.version }),
-    };
+    if (nextIsPc) {
+      const nextVars = { ...containerVars };
+      delete nextVars.clientType;
+      if (typeof data.version === 'string' && data.version) nextVars.version = data.version;
+      containerVars = nextVars;
+    } else {
+      containerVars = {
+        ...containerVars,
+        ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }),
+        ...(typeof data.version === 'string' && data.version && { version: data.version }),
+      };
+    }
     if (isAppContainer) { syncContainerQuery(true); seedContainerStorage(); syncLegacyBridge(); }
     if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     const nextSig = JSON.stringify({ isPc: ctx.isPc, safeArea: ctx.currentSafeArea, deviceSafeArea });

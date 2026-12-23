@@ -184,10 +184,13 @@ export function createAskUserHub({
         return { status: 200, body: { ok: true, pending: listPending() } };
       }
       if (request.method === 'POST') {
-        // 仅允许本地回环 MCP/Agent 调用（禁止跨站浏览器的非同源请求）
+        // 仅允许本地回环 MCP/Agent 或同源请求（拒绝跨站浏览器与异源 Origin）
         const fetchSite = request.headers['sec-fetch-site'];
         if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
           return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站发起拍板请求' } };
+        }
+        if (request.headers.origin !== undefined && request.headers.origin !== origin) {
+          return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
         }
         const body = await readJsonBody(request, 32 * 1024);
         const result = await ask(body ?? {});

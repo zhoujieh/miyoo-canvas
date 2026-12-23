@@ -1,9 +1,52 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
+import { expectedOrcaAgentId } from './host-wakeup.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
 
 const defaultCapabilitiesService = createAgentCapabilitiesService();
+
+function isSameOriginUrl(headerValue, origin) {
+  if (!headerValue) return true;
+  try {
+    return new URL(headerValue).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function assertLocalSameOriginAndPageToken(request, origin, verifyPageToken) {
+  const fetchSite = request.headers?.['sec-fetch-site'];
+  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站读取对话归档' } };
+  }
+  if (request.headers?.origin && request.headers.origin !== origin) {
+    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
+  }
+  if (!isSameOriginUrl(request.headers?.referer, origin)) {
+    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Referer 来源不匹配' } };
+  }
+  const pageToken = request.headers?.['x-miyoo-page-token'];
+  if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
+    return { status: 403, body: { code: 'PAGE_TOKEN_INVALID', message: '可信画布页面令牌缺失或无效' } };
+  }
+  return null;
+}
+
+function resolveMappedSessionIdsForAgent(rt, agentId) {
+  if (!agentId) return [];
+  const doc = rt?.events?.sessionsBridge?.getSessionDoc?.() ?? null;
+  const out = new Set();
+  for (const [sid, entry] of Object.entries(doc?.sessions ?? {})) {
+    if (!entry) continue;
+    if (entry.agentId === agentId || expectedOrcaAgentId(sid) === agentId) {
+      out.add(sid);
+    }
+  }
+  const live = rt?.events?.agents?.getRoutingCandidate?.(agentId) ?? null;
+  if (live?.sessionId) out.add(live.sessionId);
+  return [...out];
+}
 
 export async function readJsonBodyLimited(request, maxBytes = 64 * 1024) {
   const chunks = [];
@@ -81,21 +124,26 @@ export async function handleV14ProjectRoute(request, subpath, {
     if (request.method !== 'GET') {
       return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
     }
-    const fetchSite = request.headers['sec-fetch-site'];
-    if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-      return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站读取对话归档' } };
-    }
+    const authError = assertLocalSameOriginAndPageToken(request, origin, rt?.verifyPageToken);
+    if (authError) return authError;
     const parsed = new URL(request.url, origin);
+    const agentId = parsed.searchParams.get('agentId')?.trim() || null;
+    const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
     const turnId = parsed.searchParams.get('turnId');
     if (turnId) {
       const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
       if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+      if (agentId && turn.agentId !== agentId && !(turn.sessionId && mappedSessionIds.includes(turn.sessionId))) {
+        return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+      }
       return { status: 200, body: { ok: true, turn } };
     }
     const turns = await listThreadTurns({
       projectDir: meta.projectDir,
       profileDir,
       sessionId: parsed.searchParams.get('sessionId'),
+      agentId,
+      sessionIds: mappedSessionIds,
       anchorId: parsed.searchParams.get('anchorId'),
       itemId: parsed.searchParams.get('itemId'),
       limit: Number(parsed.searchParams.get('limit')) || 50,

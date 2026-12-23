@@ -174,6 +174,109 @@ export async function resumePendingDirectWaitsForProject({
   return { resumedBatchIds };
 }
 
+export async function trySilentResumeDirectTarget({
+  adapter,
+  projectReal,
+  profileDir,
+  projectId,
+  routing,
+  messageText,
+  frozenItems = [],
+  onSessionReplaced = null,
+}) {
+  if (!adapter || typeof adapter.launchSession !== 'function' || !routing?.sessionId) {
+    return { ok: false, reason: 'launch_unavailable' };
+  }
+  const sessDoc = await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(() => null);
+  const oldSession = sessDoc?.sessions?.[routing.sessionId] ?? { sessionId: routing.sessionId, provider: 'claude' };
+  const recentTurns = await listThreadTurns({ projectDir: projectReal, profileDir, sessionId: routing.sessionId, limit: 3 }).catch(() => []);
+  const resumed = await silentResumeOrcaSession({
+    adapter,
+    projectDir: projectReal,
+    profileDir,
+    projectId,
+    oldSession,
+    recentTurns,
+    pendingItems: frozenItems,
+    promptText: messageText,
+    environment: routing.environment ?? null,
+    onSessionReplaced,
+  });
+  if (!resumed.ok) return resumed;
+  return {
+    ok: true,
+    sessionId: resumed.sessionId,
+    requestId: resumed.requestId || `resume_${randomUUID().slice(0, 8)}`,
+    routing: {
+      ...routing,
+      sessionId: resumed.sessionId,
+      targetAddress: resumed.sessionId,
+      agentId: resumed.agentId || routing.agentId,
+    },
+  };
+}
+
+export async function sendWithDirectSilentResume({
+  adapter,
+  directManager,
+  projectReal,
+  profileDir,
+  projectId,
+  batchId,
+  routing,
+  messageText,
+  retryRequestId,
+  frozenItems = [],
+  isDirect = false,
+  replayMode = false,
+  allowSilentResume = true,
+  preflightOfflineResume = false,
+  sanitizeError,
+}) {
+  const attemptResume = async fallbackResult => {
+    const prevSid = routing.sessionId;
+    const resumed = await trySilentResumeDirectTarget({
+      adapter, projectReal, profileDir, projectId, routing, messageText, frozenItems,
+    });
+    if (!resumed.ok) {
+      return {
+        routing,
+        result: fallbackResult ?? {
+          ok: false, definiteNotSent: true, unconfirmed: false,
+          reason: resumed.reason || 'offline', message: resumed.message || '后台续跑会话启动失败',
+        },
+      };
+    }
+    const nextRouting = resumed.routing;
+    if (prevSid && prevSid !== nextRouting.sessionId) {
+      directManager?.releaseReservation?.(prevSid, batchId);
+      directManager?.reserveSession?.(nextRouting.sessionId, batchId);
+    }
+    return { routing: nextRouting, result: { ok: true, requestId: resumed.requestId, accepted: true } };
+  };
+
+  if (preflightOfflineResume) return attemptResume(null);
+  let result;
+  try {
+    result = await adapter.sendToTarget(routing, { text: messageText, retryRequestId });
+  } catch (err) {
+    result = {
+      ok: false, definiteNotSent: false, unconfirmed: true, requestId: null,
+      reason: 'send_exception', message: sanitizeError(err?.message, '宿主投递调用异常中断，无法确认是否已发送'),
+    };
+  }
+  if (!result || typeof result !== 'object') {
+    result = {
+      ok: false, definiteNotSent: false, unconfirmed: true, requestId: null,
+      reason: 'empty_host_result', message: '发送后暂未收到有效回执，无法确认是否已送达',
+    };
+  }
+  if (!result.ok && allowSilentResume && isDirect && !replayMode && isRecoverableSessionOfflineError(result) && typeof adapter.launchSession === 'function') {
+    return attemptResume(result);
+  }
+  return { routing, result };
+}
+
 export function enqueueQueuedDirectDelivery({
   directManager,
   projectReal,
@@ -200,6 +303,8 @@ export function enqueueQueuedDirectDelivery({
   onFenced = null,
   onSessionReplaced = null,
   hasActiveSseClients = null,
+  onObserverUpdate = null,
+  sceneGroupId = null,
 }) {
   return directManager.enqueueSessionTask({
     sessionId: routing.sessionId,
@@ -210,7 +315,7 @@ export function enqueueQueuedDirectDelivery({
       const curBatch = curDoc?.data?.batches?.find(b => b.batchId === batchId);
       if (!curBatch || curBatch.status !== 'notified' || curBatch.hasHostReceipt) return;
 
-      const cursorBefore = await directManager.captureSessionCursor?.({
+      let effectiveCursorBefore = await directManager.captureSessionCursor?.({
         adapter,
         sessionId: routing.sessionId,
         environment: routing.environment ?? null,
@@ -225,25 +330,21 @@ export function enqueueQueuedDirectDelivery({
         sendRes = { ok: false, definiteNotSent: true, reason: 'send_exception', message: error?.message || '直发排队发送失败' };
       }
 
-      if (!sendRes?.ok && isRecoverableSessionOfflineError(sendRes) && typeof adapter.launchSession === 'function') {
-        const sessDoc = await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(() => null);
-        const oldSession = sessDoc?.sessions?.[activeRouting.sessionId] ?? { sessionId: activeRouting.sessionId, provider: 'claude' };
-        const recentTurns = await listThreadTurns({ projectDir: projectReal, profileDir, sessionId: activeRouting.sessionId, limit: 3 }).catch(() => []);
-        const resumed = await silentResumeOrcaSession({
+      if (!sendRes?.ok && isRecoverableSessionOfflineError(sendRes)) {
+        const resumed = await trySilentResumeDirectTarget({
           adapter,
-          projectDir: projectReal,
+          projectReal,
           profileDir,
           projectId,
-          oldSession,
-          recentTurns,
-          pendingItems: curBatch.frozenItems ?? [],
-          promptText: messageText,
-          environment: activeRouting.environment ?? null,
+          routing: activeRouting,
+          messageText,
+          frozenItems: curBatch.frozenItems ?? [],
           onSessionReplaced,
         });
         if (resumed.ok) {
-          activeRouting = { ...activeRouting, sessionId: resumed.sessionId, targetAddress: resumed.sessionId, agentId: resumed.agentId || activeRouting.agentId };
-          sendRes = { ok: true, requestId: resumed.requestId || `resume_${randomUUID().slice(0, 8)}` };
+          if (resumed.routing?.sessionId !== activeRouting?.sessionId) effectiveCursorBefore = null;
+          activeRouting = resumed.routing;
+          sendRes = { ok: true, requestId: resumed.requestId };
         }
       }
 
@@ -288,8 +389,12 @@ export function enqueueQueuedDirectDelivery({
           sessionId: activeRouting.sessionId,
           requestId: sendRes.requestId,
           environment: activeRouting.environment ?? null,
-          cursorBefore,
+          cursorBefore: effectiveCursorBefore,
           hasActiveSseClients,
+          onObserverUpdate,
+          sceneGroupId: sceneGroupId ?? activeRouting.groupId ?? null,
+          agentId: activeRouting.agentId ?? null,
+          itemId: curBatch.frozenItems?.[0]?.id ?? null,
           adapter,
           onMutated,
           presenceHub,

@@ -55,7 +55,7 @@ import { buildScenarioProxyContext, createMainCookieMirror } from './proxy-scena
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { assertValidPublicSessionSecret, buildCloudProfile, loadCloudConfig, resolveEffectiveMaxMediaBytes } from './cloud-config.mjs';
-import { buildCanvasApiResponse, createDisabledLayoutGuard } from './public-review-guard.mjs';
+import { buildCanvasApiResponse, createDisabledLayoutGuard, sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 import { enforcePublicProjectAccess, enforcePublicRootAccess } from './public-auth.mjs';
 import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgrade.mjs';
 import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -165,6 +165,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
   const askUserEvent = state => 'event: ask-user\ndata: ' + JSON.stringify(state) + '\n\n';
+  const threadStreamEvent = state => 'event: thread-stream\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   const askUser = createAskUserHub({ broadcast: state => broadcast(askUserEvent(state)) });
   let sessionsBridge = null;
@@ -250,6 +251,11 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
     layoutGuard,
     oversizedServices: () => [...oversized],
     notifyChangesUpdated: () => { void poll(); },
+    emitThreadStream(payload) {
+      if (!payload || typeof payload !== 'object' || isPublicReview) return;
+      const { sessionId: _omit, ...pub } = payload;
+      broadcast(threadStreamEvent(pub));
+    },
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
       oversized.add(serviceId);
@@ -721,6 +727,9 @@ export async function start(options = {}) {
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
         onDirectSettled: ({ sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
+        hasActiveSseClients: () => rt.events.clientCount() > 0,
+        onObserverUpdate: rt.events.emitThreadStream,
+        media: rt.media,
         connectedAgents,
         presenceHub: rt.events.presence,
       });
@@ -779,7 +788,10 @@ export async function start(options = {}) {
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();
       }
-      return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
+      const responseBody = network.isPublicReview && body
+        ? sanitizePublicEditResponseBody(body, { knownDirs: [meta.projectDir, resolveEffectiveProfileDir(meta)].filter(Boolean) })
+        : body;
+      return json(response, status, responseBody, status === 413 ? { Connection: 'close' } : undefined);
     }
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();

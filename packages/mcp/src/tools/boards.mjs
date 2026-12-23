@@ -140,7 +140,7 @@ async function getState(file, profileOpt, miyooHomeDir) {
   };
 }
 
-async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
+async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null, ownerAgentId = null) {
   const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, identity, mock, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const hasAfter = after !== undefined;
@@ -231,7 +231,8 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         delete board['x-agent-owner'];
       } else if (board['x-agent-status'] === 'building') {
         delete board['x-agent-interrupted'];
-        if (args.agentId && !board['x-agent-owner']) board['x-agent-owner'] = args.agentId;
+        const effectiveOwner = ownerAgentId ?? args.agentId ?? null;
+        if (effectiveOwner && !board['x-agent-owner']) board['x-agent-owner'] = effectiveOwner;
       }
       if (fields.radius === null) delete board.radius;
       if (contextPatch !== undefined) {
@@ -679,9 +680,10 @@ export async function handleBoardTool(toolName, args, ctx) {
   const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
     if (toolName === 'miyoo_upsert_board') {
+      const effectiveOwner = ctx.registeredAgentId ?? args.agentId ?? null;
       return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
         writtenCanvas = canvasDoc; writtenProjectRoot = rootDir; placedIntoGroup = Boolean(meta?.placedIntoGroup); transitionedToReady = Boolean(meta?.transitionedToReady);
-      });
+      }, effectiveOwner);
     }
     if (toolName === 'miyoo_remove') {
       return removeTarget(file, args, ctx.profile, ctx.miyooHomeDir, canvasDoc => {

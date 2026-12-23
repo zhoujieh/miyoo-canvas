@@ -12,7 +12,9 @@ import {
   enqueueQueuedDirectDelivery,
   resumePendingDirectWaitsForProject,
 } from './orca-direct.mjs';
-import { applyNotifiedBatchPresenceHelper } from './orca-direct-queue.mjs';
+import { applyNotifiedBatchPresenceHelper, sendWithDirectSilentResume } from './orca-direct-queue.mjs';
+import { resolveCropPathsForItems } from './changes-prompt.mjs';
+import { isRecoverableSessionOfflineError } from './thread-store.mjs';
 import { confirmedRetryResult, createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
 import {
   computeReminderThrottleState,
@@ -118,6 +120,10 @@ export function createChangesDelivery(deps) {
     presenceHub = null,
     onMutated = null,
     onDirectSettled = null,
+    hasActiveSseClients = null,
+    onObserverUpdate = null,
+    media = null,
+    allowSilentResume = true,
     directManager = defaultOrcaDirectManager,
     protocolSent = false,
     projectName = null,
@@ -127,20 +133,24 @@ export function createChangesDelivery(deps) {
     now = null,
   }) {
     let hostResult = null;
+    let preflightOfflineResume = false;
     let activeRouting = routing;
     let activeMessageText = messageText;
     let activeTextHash = textHash;
     const adapter = resolveHostAdapter(hostAdapter);
+    const isTargetLaunching = () => Boolean(activeRouting?.sessionId && connectedAgents.some(a => a?.sessionId === activeRouting.sessionId && a?.launching === true));
+    const silentResumeAllowed = () => Boolean(allowSilentResume !== false && !isTargetLaunching());
+    const canSilentResume = res => Boolean(
+      silentResumeAllowed() && activeRouting.connectionMode === 'orca-direct' && !replayMode
+      && isRecoverableSessionOfflineError(res) && typeof adapter.launchSession === 'function',
+    );
     try {
       let resolvedPreflight = null;
       if (runPreflight && precomputedPreflight) {
         resolvedPreflight = precomputedPreflight;
         if (!precomputedPreflight.ok) {
-          hostResult = {
-            ...precomputedPreflight,
-            definiteNotSent: precomputedPreflight.definiteNotSent !== false,
-            unconfirmed: false,
-          };
+          if (canSilentResume(precomputedPreflight)) preflightOfflineResume = true;
+          else hostResult = { ...precomputedPreflight, definiteNotSent: precomputedPreflight.definiteNotSent !== false, unconfirmed: false };
         }
       } else if (runPreflight && adapter.canInspectTarget) {
         let preflight;
@@ -157,16 +167,14 @@ export function createChangesDelivery(deps) {
         }
         resolvedPreflight = preflight;
         if (preflight && !preflight.ok) {
-          hostResult = {
-            ...preflight,
-            definiteNotSent: preflight.definiteNotSent !== false,
-            unconfirmed: false,
-          };
+          if (canSilentResume(preflight)) preflightOfflineResume = true;
+          else hostResult = { ...preflight, definiteNotSent: preflight.definiteNotSent !== false, unconfirmed: false };
         }
       }
       if (!replayMode && resolvedPreflight?.ok && (resolvedPreflight.hasMiyooMcp === false || resolvedPreflight.connectionMode === 'orca-direct') && activeRouting.connectionMode !== 'orca-direct') {
         activeRouting = { ...activeRouting, connectionMode: 'orca-direct' };
         if (Array.isArray(frozenItems)) {
+          const cropPathById = await resolveCropPathsForItems(frozenItems, { media });
           activeMessageText = formatWakeupBatchMessage({
             projectName,
             frozenItems,
@@ -174,6 +182,7 @@ export function createChangesDelivery(deps) {
             isReminder,
             protocolSent,
             connectionMode: 'orca-direct',
+            cropPathById,
           });
           activeTextHash = hashDeliveryText(activeMessageText);
         }
@@ -183,33 +192,14 @@ export function createChangesDelivery(deps) {
       const sendingNow = new Date().toISOString();
       let delivery;
       async function sendToHost() {
-        let result;
-        try {
-          result = await adapter.sendToTarget(activeRouting, {
-            text: activeMessageText,
-            retryRequestId,
-          });
-        } catch (err) {
-          result = {
-            ok: false,
-            definiteNotSent: false,
-            unconfirmed: true,
-            requestId: null,
-            reason: 'send_exception',
-            message: sanitizeOrcaErrorMessage(err?.message, '宿主投递调用异常中断，无法确认是否已发送'),
-          };
-        }
-        if (!result || typeof result !== 'object') {
-          result = {
-            ok: false,
-            definiteNotSent: false,
-            unconfirmed: true,
-            requestId: null,
-            reason: 'empty_host_result',
-            message: '发送后暂未收到有效回执，无法确认是否已送达',
-          };
-        }
-        return result;
+        const outcome = await sendWithDirectSilentResume({
+          adapter, directManager, projectReal, profileDir, projectId, batchId, routing: activeRouting,
+          messageText: activeMessageText, retryRequestId, frozenItems: frozenItems ?? [],
+          isDirect, replayMode, allowSilentResume: silentResumeAllowed(), preflightOfflineResume, sanitizeError: sanitizeOrcaErrorMessage,
+        });
+        activeRouting = outcome.routing;
+        if (activeRouting?.sessionId !== routing?.sessionId) directCursorBefore = null;
+        return outcome.result;
       }
 
       function requireOwner(batch, phase) {
@@ -382,6 +372,7 @@ export function createChangesDelivery(deps) {
                 status: BATCH_STATUS.NOTIFIED,
                 deliveryState: 'notified',
                 textHash: activeTextHash,
+                agentId: activeRouting.agentId ?? batch.agentId,
                 dispatchOptions: { ...(batch.dispatchOptions ?? {}), dispatchMode: isDirect ? 'orca-direct' : 'mcp' },
                 hasHostReceipt: true,
                 lastReminderAt: settleNow,
@@ -460,6 +451,11 @@ export function createChangesDelivery(deps) {
           requestId: hostResult.requestId,
           environment: activeRouting.environment ?? null,
           cursorBefore: directCursorBefore,
+          sceneGroupId: activeRouting.groupId ?? null,
+          agentId: activeRouting.agentId ?? null,
+          itemId: frozenItems?.[0]?.id ?? null,
+          hasActiveSseClients,
+          onObserverUpdate,
           adapter,
           onMutated,
           presenceHub,
@@ -497,7 +493,10 @@ export function createChangesDelivery(deps) {
         summary: summarizeView(hydratedItems, finalSaved.data.batches),
       };
     } finally {
-      directManager.releaseReservation?.(activeRouting?.sessionId, batchId);
+      directManager.releaseReservation?.(routing?.sessionId, batchId);
+      if (activeRouting?.sessionId && activeRouting.sessionId !== routing?.sessionId) {
+        directManager.releaseReservation?.(activeRouting.sessionId, batchId);
+      }
       activeInFlightDeliveries.delete(batchId);
     }
   }
@@ -524,6 +523,10 @@ export function createChangesDelivery(deps) {
     presenceHub = null,
     onMutated = null,
     onDirectSettled = null,
+    hasActiveSseClients = null,
+    onObserverUpdate = null,
+    media = null,
+    allowSilentResume = true,
     directManager = defaultOrcaDirectManager,
     _skipSplitCheck = false,
   } = {}) {
@@ -620,6 +623,9 @@ export function createChangesDelivery(deps) {
                 presenceHub,
                 onMutated,
                 onDirectSettled,
+                hasActiveSseClients,
+                onObserverUpdate,
+                media,
                 directManager,
                 _skipSplitCheck: true,
               });
@@ -884,6 +890,7 @@ export function createChangesDelivery(deps) {
         const reminderItems = isReminderSend
           ? [...pendingNotifiedBatches.flatMap(b => b.frozenItems ?? []), ...frozenItems]
           : frozenItems;
+        const cropPathById = (queueOnly && !directQueued) ? null : await resolveCropPathsForItems(reminderItems, { media });
         messageText = (queueOnly && !directQueued)
           ? ''
           : formatWakeupBatchMessage({
@@ -895,6 +902,7 @@ export function createChangesDelivery(deps) {
               connectionMode: isDirect ? 'orca-direct' : 'mcp',
               skills: body.skills,
               preferredMcps: body.preferredMcps,
+              cropPathById,
             });
         textHash = hashDeliveryText(messageText);
 
@@ -1012,6 +1020,9 @@ export function createChangesDelivery(deps) {
           onMutated,
           presenceHub,
           onDirectSettled,
+          hasActiveSseClients,
+          onObserverUpdate,
+          sceneGroupId: routing.groupId ?? null,
           retryAtomicChanges,
           readOptionalDoc,
           syncCommentResolutions,
@@ -1104,6 +1115,10 @@ export function createChangesDelivery(deps) {
       presenceHub,
       onMutated,
       onDirectSettled,
+      hasActiveSseClients,
+      onObserverUpdate,
+      media,
+      allowSilentResume,
       directManager,
       protocolSent: usedProtocolSent,
       projectName: profile?.name ?? null,

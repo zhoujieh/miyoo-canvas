@@ -12,6 +12,7 @@ import {
   DEFAULT_MAX_ANNOTATION_BYTES,
   DEFAULT_MAX_ANNOTATION_ITEMS,
 } from './edits-annotations.mjs';
+import { sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
@@ -152,7 +153,7 @@ function applySceneChanges(target, rawChanges, at) {
   requireObject(rawChanges, sceneFields, at);
   // 自定义设备尺寸的局部修改保留该设备对象里的扩展字段。
   const changes = { ...rawChanges };
-  if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready'].includes(changes['x-agent-status'])) {
+  if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready', 'interrupted'].includes(changes['x-agent-status'])) {
     reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
   }
   validateDeviceChange(changes.device, at + '/device');
@@ -720,6 +721,10 @@ export async function editDocument(
         deletedNote,
       };
     }
+    const knownPublicDirs = [projectDir, profileDir].filter(Boolean);
+    const finalize = res => (publicActor && res?.body
+      ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
+      : res);
     const saved = await (name === 'annotations' ? media.transaction(save) : save());
     if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
       const removal = await markAnnotationRemovedInChanges({
@@ -736,21 +741,25 @@ export async function editDocument(
       }).catch(() => ({ changed: false }));
       if (restored.changed) saved.changesMutated = true;
     }
-    return saved;
+    return finalize(saved);
   } catch (error) {
+    const knownPublicDirs = [projectDir, profileDir].filter(Boolean);
+    const finalizeErr = res => (publicActor && res?.body
+      ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
+      : res);
     if (error instanceof EditError) {
       const { status, code, diagnostics } = error;
-      return { status, body: { ...(code && { code }), diagnostics } };
+      return finalizeErr({ status, body: { ...(code && { code }), diagnostics } });
     }
     if (error.code === 'ETAG_CONFLICT') {
       await safeTarget(descDir, name);
       const current = await latest(file);
-      return { status: 409, body: { code: 'ETAG_CONFLICT', ...current, etag: current.etag ?? error.currentEtag } };
+      return finalizeErr({ status: 409, body: { code: 'ETAG_CONFLICT', ...current, etag: current.etag ?? error.currentEtag } });
     }
     if (error instanceof StoreError && error.code !== 'LOCK_TIMEOUT') {
-      return { status: 422, body: { diagnostics: [{
+      return finalizeErr({ status: 422, body: { diagnostics: [{
         level: 'error', path: '/' + name + '.json', code: error.code, message: error.message,
-      }] } };
+      }] } });
     }
     throw error;
   }

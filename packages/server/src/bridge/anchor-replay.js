@@ -238,6 +238,9 @@ export function installReplayWriteGuard(win = window) {
   const origOpen = typeof win.open === 'function' ? win.open : null;
   const origXhrOpen = win.XMLHttpRequest?.prototype?.open ?? null;
   const origSendBeacon = typeof win.navigator?.sendBeacon === 'function' ? win.navigator.sendBeacon : null;
+  const formProto = win.HTMLFormElement?.prototype ?? null;
+  const origFormSubmit = typeof formProto?.submit === 'function' ? formProto.submit : null;
+  const origFormRequestSubmit = typeof formProto?.requestSubmit === 'function' ? formProto.requestSubmit : null;
 
   const isAllowedUrl = rawUrl => {
     try {
@@ -247,6 +250,27 @@ export function installReplayWriteGuard(win = window) {
       return false;
     }
   };
+
+  const submitEventGuard = event => {
+    blockedCalls.push({ api: 'form.submit-event', target: event?.target?.tagName || 'FORM' });
+    if (typeof event?.preventDefault === 'function') event.preventDefault();
+    if (typeof event?.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+  };
+  win.addEventListener?.('submit', submitEventGuard, true);
+  win.document?.addEventListener?.('submit', submitEventGuard, true);
+
+  if (origFormSubmit) {
+    formProto.submit = function guardedFormSubmit() {
+      blockedCalls.push({ api: 'HTMLFormElement.submit', action: String(this?.action ?? '') });
+      throw new Error('回放禁写护栏已拦截原生表单 submit');
+    };
+  }
+  if (origFormRequestSubmit) {
+    formProto.requestSubmit = function guardedFormRequestSubmit() {
+      blockedCalls.push({ api: 'HTMLFormElement.requestSubmit', action: String(this?.action ?? '') });
+      throw new Error('回放禁写护栏已拦截原生表单 requestSubmit');
+    };
+  }
 
   if (origFetch) {
     win.fetch = function guardedFetch(input, init) {
@@ -299,6 +323,10 @@ export function installReplayWriteGuard(win = window) {
       if (origSendBeacon && win.navigator) {
         try { win.navigator.sendBeacon = origSendBeacon; } catch { /* ignore */ }
       }
+      win.removeEventListener?.('submit', submitEventGuard, true);
+      win.document?.removeEventListener?.('submit', submitEventGuard, true);
+      if (origFormSubmit && formProto) formProto.submit = origFormSubmit;
+      if (origFormRequestSubmit && formProto) formProto.requestSubmit = origFormRequestSubmit;
     },
   };
 }
@@ -469,11 +497,24 @@ export function installAnchorReplayModule(ctx) {
           },
           frames: anchor.topology.frames.slice(1),
         };
-        return await ctx.nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+        const nestedRes = await ctx.nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
           anchor: childAnchor,
           request,
           trustDomain: effectiveTrust,
         });
+        if (!nestedRes?.navigating) return nestedRes;
+        for (let i = 0; i < 20; i += 1) {
+          await wait(100);
+          if (ctx.restoring !== request) return { aborted: true };
+          if (record.synced && (await ctx.nestedRequest(record, BRIDGE_COMMANDS.GET_STATE)).route === childAnchor.topology.route) {
+            return await ctx.nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+              anchor: childAnchor,
+              request,
+              trustDomain: effectiveTrust,
+            });
+          }
+        }
+        throw new Error('请先打开对应的组件页面');
       }
 
       // 物理安全防线：public 信任域严禁自动 .click() 回放 trail

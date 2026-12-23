@@ -177,7 +177,7 @@
             "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 128 }, { "type": "null" }]
           },
           "targetType": {
-            "anyOf": [{ "type": "string", "enum": ["element", "board", "scene", "project"] }, { "type": "null" }]
+            "anyOf": [{ "type": "string", "enum": ["element", "board", "section", "scene", "project"] }, { "type": "null" }]
           },
           "beforeSnapshotKey": {
             "anyOf": [{ "type": "string", "maxLength": 256 }, { "type": "null" }]

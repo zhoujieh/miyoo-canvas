@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { forcePublicAnnotationTrust, patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { DELETED_ANNOTATIONS_KEY, DELETED_REPLIES_KEY } from '../packages/server/src/edits-annotations.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation } from '../packages/server/src/project-location.mjs';
 import { MEDIA_MIME_SPECS, normalizeMediaMime } from '../packages/server/src/review-media.mjs';
@@ -295,7 +295,7 @@ export function mergeAnnotations(localDocInput, remoteDocInput) {
     if (unionTombstones.annotations.has(remoteItem.id)) continue;
     const existing = localById.get(remoteItem.id);
     if (!existing) {
-      const cloned = structuredClone(remoteItem);
+      const cloned = forcePublicAnnotationTrust(structuredClone(remoteItem));
       if (Array.isArray(cloned['x-replies'])) {
         cloned['x-replies'] = cloned['x-replies'].filter(
           reply => !(reply && typeof reply.id === 'string' && unionTombstones.replies.has(`${remoteItem.id}\0${reply.id}`)),

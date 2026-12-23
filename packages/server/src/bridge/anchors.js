@@ -107,7 +107,12 @@ export function installAnchorsModule(ctx) {
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
   ctx.trail = [];
   ctx.lastRoute = ctx.cleanURL();
-  const unsafe = el => el.closest?.('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
+  const unsafe = el => Boolean(
+    el?.closest?.('form')
+    || el?.hasAttribute?.('form')
+    || String(el?.type ?? '').toLowerCase() === 'submit'
+    || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el)),
+  );
   document.addEventListener('click', e => {
     if (ctx.mode || ctx.restoring || ctx.probingNavigation || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
     const el = e.target.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || e.target;
@@ -164,7 +169,7 @@ export function installAnchorsModule(ctx) {
     }, 180);
   }, true);
 
-  function context(el, x, y, { includeSourceHint = true } = {}) {
+  function context(el, x, y, { includeSourceHint = true, captureCrop = true } = {}) {
     const r = el.getBoundingClientRect();
     const open = overlays();
     const relX = r.width > 0 ? Math.min(1, Math.max(0, (x - r.left) / r.width)) : 0.5;
@@ -175,7 +180,7 @@ export function installAnchorsModule(ctx) {
     const nthOfType = siblings.length > 0 ? siblings.indexOf(el) + 1 : null;
     const sourceHint = includeSourceHint ? extractFrameworkSourceHint(el, { budgetMs: 0.5 }) : null;
     const cleanRoute = sanitizeAnchorRoute(ctx.cleanURL());
-    return normalizeElementAnchor({
+    const anchor = normalizeElementAnchor({
       version: 2,
       topology: {
         boardId: ctx.boardId || null,
@@ -215,6 +220,12 @@ export function installAnchorsModule(ctx) {
       x: relX,
       y: relY,
     });
+    if (captureCrop && ctx.binding && typeof ctx.scheduleAsyncCropCapture === 'function') {
+      ctx.scheduleAsyncCropCapture(el, crop => {
+        ctx.signal?.(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: anchor.anchorId, crop });
+      });
+    }
+    return anchor;
   }
 
   function scheduleDisclosure(callback, delay) {
@@ -224,70 +235,15 @@ export function installAnchorsModule(ctx) {
     }, delay);
   }
 
-  const wait = ctx.wait;
   async function focus(note, request) {
-    ctx.restoring = request;
-    try {
-      if (ctx.cleanURL() !== note.anchor.route) return navigateAnchor(note.anchor.route);
-      if (note.anchor.frames?.length) return await focusNested(note, request);
-      if (note.anchor.overlay && !visible(resolve(note.anchor.overlay))) {
-        for (const action of note.anchor.trail || []) {
-          if (ctx.restoring !== request) return;
-          let opener;
-          for (let i = 0; i < 30; i++) { opener = resolve(action.target); if (visible(opener)) break; await wait(100); }
-          if (!visible(opener) || unsafe(opener)) throw Error('无法恢复弹窗入口，请先打开对应弹窗');
-          if (action.overlay && visible(resolve(action.overlay))) continue;
-          opener.click();
-          await wait(250);
-        }
-      }
-      let el;
-      for (let i = 0; i < 60; i++) {
-        if (ctx.restoring !== request) return;
-        el = resolve(note.anchor.target);
-        if (visible(el) && (!note.anchor.overlay || visible(resolve(note.anchor.overlay)))) break;
-        await wait(100);
-      }
-      if (!visible(el) || note.anchor.overlay && !visible(resolve(note.anchor.overlay))) throw Error('目标模块尚未加载，请打开对应页面后重试');
-      for (const s of [...(note.anchor.scroll?.containers || [])].reverse()) {
-        const c = resolve(s.target);
-        if (c) c.scrollTo({ top: s.top, left: s.left, behavior: 'instant' });
-      }
-      window.scrollTo({ top: note.anchor.scroll?.window.y || 0, left: note.anchor.scroll?.window.x || 0, behavior: 'instant' });
-      await wait(100);
-      if (!point(el, note.anchor)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      await wait(160);
-      if (ctx.restoring !== request) return;
-      if (!point(el, note.anchor)) throw Error('目标被遮挡，请关闭遮挡层后重试');
-      return { located: true };
-    } catch (error) {
-      if (ctx.restoring === request) throw error;
-    } finally {
-      if (ctx.restoring === request) ctx.restoring = 0;
-    }
-  }
-  async function focusNested(note, request) {
-    const frame = ctx.find(note.anchor.frames[0].selector), record = ctx.nestedFrames.get(frame);
-    if (!record || !visible(frame)) throw Error('请先打开对应的组件页面');
-    frame.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-    const child = {
-      ...note,
-      anchor: {
-        ...note.anchor,
-        route: note.anchor.frames[0].route,
-        frames: note.anchor.frames.slice(1),
-      },
-    };
-    const result = await ctx.nestedRequest(record, BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: child, request });
-    if (!result?.navigating) return result;
-    for (let i = 0; i < 20; i++) {
-      await wait(100);
-      if (ctx.restoring !== request) return;
-      if (record.synced && (await ctx.nestedRequest(record, BRIDGE_COMMANDS.GET_STATE)).route === child.anchor.route) {
-        return await ctx.nestedRequest(record, BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: child, request });
-      }
-    }
-    throw Error('请先打开对应的组件页面');
+    const rawAnchor = note?.anchor ?? note?.['x-anchor'] ?? null;
+    const isPublic = note?.['x-trust-domain'] === 'public' || rawAnchor?.['x-trust-domain'] === 'public';
+    return ctx.restoreAnchorV2({
+      anchor: rawAnchor,
+      note,
+      request: request ?? Date.now(),
+      trustDomain: isPublic ? 'public' : 'local',
+    });
   }
 
   function attachAnchorDirtyObservers() {

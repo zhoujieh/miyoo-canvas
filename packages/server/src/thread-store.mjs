@@ -228,6 +228,8 @@ export async function listThreadTurns({
   projectDir,
   profileDir,
   sessionId = null,
+  agentId = null,
+  sessionIds = null,
   anchorId = null,
   itemId = null,
   limit = 50,
@@ -237,6 +239,14 @@ export async function listThreadTurns({
   if (!dir) return [];
   const entries = await readdir(dir, { withFileTypes: true }).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
   const normSid = sessionId ? (normalizeOrcaSessionId(sessionId) ?? sessionId) : null;
+  const cleanAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+  const allowedSessionIds = new Set();
+  if (Array.isArray(sessionIds) || sessionIds instanceof Set) {
+    for (const rawSid of sessionIds) {
+      const normalized = normalizeOrcaSessionId(rawSid) ?? (typeof rawSid === 'string' && rawSid.trim() ? rawSid.trim() : null);
+      if (normalized) allowedSessionIds.add(normalized);
+    }
+  }
   const turns = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
@@ -244,6 +254,13 @@ export async function listThreadTurns({
     const data = await readThreadTurn({ projectDir, profileDir, turnId });
     if (!data) continue;
     if (normSid && data.sessionId !== normSid) continue;
+    if (cleanAgentId) {
+      const matchesAgent = data.agentId === cleanAgentId;
+      const matchesMappedSession = Boolean(data.sessionId && allowedSessionIds.has(data.sessionId));
+      if (!matchesAgent && !matchesMappedSession) continue;
+    } else if (allowedSessionIds.size > 0 && (!data.sessionId || !allowedSessionIds.has(data.sessionId))) {
+      continue;
+    }
     if (anchorId && !(Array.isArray(data.anchorIds) && data.anchorIds.includes(anchorId))) continue;
     if (itemId && !(Array.isArray(data.itemIds) && data.itemIds.includes(itemId))) continue;
     turns.push(data);

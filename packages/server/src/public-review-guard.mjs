@@ -157,6 +157,34 @@ function scrubHostPaths(text, knownDirs = []) {
   return out.replace(ABSOLUTE_PATH_RE, '<redacted>');
 }
 
+/**
+ * 公网评审模式编辑/冲突响应脱敏：递归剥离 `body.data` 中的 `sourceHint`/堆栈/本机目录，
+ * 并对 `body.diagnostics` 与错误消息应用宿主机路径与凭据脱敏。
+ */
+export function sanitizePublicEditResponseBody(body, { knownDirs = [] } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const next = { ...body };
+  if (next.data !== undefined && next.data !== null) {
+    next.data = stripPublicAnchorFields(next.data, { knownDirs });
+  }
+  if (Array.isArray(next.diagnostics)) {
+    next.diagnostics = next.diagnostics.map(item => (
+      item && typeof item === 'object'
+        ? {
+            ...item,
+            ...(typeof item.message === 'string'
+              ? { message: redactHeadersAndSecrets(scrubHostPaths(item.message, knownDirs)) }
+              : {}),
+          }
+        : item
+    ));
+  }
+  if (typeof next.message === 'string') {
+    next.message = redactHeadersAndSecrets(scrubHostPaths(next.message, knownDirs));
+  }
+  return next;
+}
+
 function deriveViewerScope(session) {
   const visitorKey = typeof session?.visitorKey === 'string' ? session.visitorKey.trim() : '';
   if (!visitorKey) return null;

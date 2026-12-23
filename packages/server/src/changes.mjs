@@ -2415,6 +2415,9 @@ export async function handleChangesRequest(request, {
   requirePageToken = false,
   onMutated,
   onDirectSettled = null,
+  hasActiveSseClients = null,
+  onObserverUpdate = null,
+  media = null,
   connectedAgents = [],
   presenceHub = null,
   directManager = defaultOrcaDirectManager,
@@ -2444,7 +2447,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, directManager });
+      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, media, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }
@@ -2452,7 +2455,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/retry' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, directManager });
+      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, media, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }

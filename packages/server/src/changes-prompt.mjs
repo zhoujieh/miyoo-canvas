@@ -1,7 +1,44 @@
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import { computeCanonicalAnchorId, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
 
-export const VALID_TARGET_TYPES = new Set(['element', 'board', 'scene', 'project']);
+export const VALID_TARGET_TYPES = new Set(['element', 'board', 'section', 'scene', 'project']);
+
+function sanitizeLocalCropPath(fullPath) {
+  if (typeof fullPath !== 'string' || !fullPath) return null;
+  const home = os.homedir();
+  if (home && fullPath.startsWith(home + path.sep)) {
+    return `~/${fullPath.slice(home.length + 1).replace(/\\/g, '/')}`;
+  }
+  const idx = fullPath.lastIndexOf(`${path.sep}review-media${path.sep}`);
+  if (idx >= 0) {
+    return `~/.miyoo/${fullPath.slice(idx + 1).replace(/\\/g, '/')}`;
+  }
+  return fullPath;
+}
+
+/**
+ * 批量解析修改单/指令项引用的落点裁剪小图 `cropRef.id` 为脱敏本机路径映射，供唤醒信封注入。
+ */
+export async function resolveCropPathsForItems(items = [], { media = null } = {}) {
+  if (!media || typeof media.resolveCropPath !== 'function' || !Array.isArray(items) || !items.length) {
+    return null;
+  }
+  const cropIds = new Set();
+  for (const item of items) {
+    const id = item?.anchor?.cropRef?.id ?? item?.['x-anchor']?.cropRef?.id ?? null;
+    if (typeof id === 'string' && id.trim()) cropIds.add(id.trim());
+  }
+  if (!cropIds.size) return null;
+  const out = new Map();
+  await Promise.all([...cropIds].map(async id => {
+    const resolved = await media.resolveCropPath(id).catch(() => null);
+    const display = sanitizeLocalCropPath(resolved);
+    if (display) out.set(id, display);
+  }));
+  return out.size ? out : null;
+}
 export const CAPABILITY_ID_RE = /^[a-zA-Z0-9._:@/-]{1,64}$/;
 export const MAX_PROMPT_TEXT_CHARS = 8000;
 

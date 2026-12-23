@@ -23,6 +23,7 @@ export const BRIDGE_PAGE_TYPES = Object.freeze({
   NATIVE_CALLS: 'nativeCalls',
   STATUS_BAR_APPEARANCE: 'statusBarAppearance',
   ANCHOR_POINTS: 'anchor-points',
+  ANCHOR_CROP: 'anchor-crop',
   COMMENT_POINTER: 'comment-pointer',
   CANVAS_ZOOM: 'canvas-zoom',
   INSPECT_SELECT: 'inspect-select',
@@ -210,6 +211,13 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       sender: 'bridge',
       envelopeAuth: true,
       fields: ['points'],
+      nestedForwarding: true,
+    },
+    [BRIDGE_PAGE_TYPES.ANCHOR_CROP]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: true,
+      fields: ['anchorId', 'crop'],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.COMMENT_POINTER]: {

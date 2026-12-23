@@ -37,7 +37,7 @@ export function installNestedModule(ctx) {
       const timer = setTimeout(() => {
         record.pending.delete(id);
         reject(new Error('组件页面桥响应超时'));
-      }, cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 14000 : 1500);
+      }, cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2 ? 14000 : 1500);
       record.pending.set(id, { resolve, reject, timer });
       nestedPost(record, cmd, payload, id);
     });
@@ -283,6 +283,8 @@ export function installNestedModule(ctx) {
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS) {
       record.points = data.points;
       ctx.scheduleAnchors();
+    } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_CROP) {
+      ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: data.anchorId, crop: data.crop });
     } else if (data.type === BRIDGE_PAGE_TYPES.SHORTCUT) {
       ctx.signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: data.key, redo: data.redo });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {

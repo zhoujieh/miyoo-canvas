@@ -494,22 +494,31 @@ export function createReviewMedia({
     return removedIds;
   }
 
+  async function readAllLiveMediaRefs() {
+    const refs = new Map();
+    for (const fileName of ['annotations.json', 'changes.json']) {
+      const handle = await openRegular(path.join(descDir, fileName));
+      if (!handle) continue;
+      try {
+        const data = JSON.parse(await handle.readFile('utf8'));
+        for (const [k, v] of mediaReferences(data)) refs.set(k, v);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      } finally {
+        await handle.close();
+      }
+    }
+    return refs;
+  }
+
   async function referencedFile(id) {
     const dir = await directory();
-    const annotations = await openRegular(path.join(descDir, 'annotations.json'));
-    if (!annotations) return;
-    try {
-      let data;
-      try { data = JSON.parse(await annotations.readFile('utf8')); }
-      catch (error) { if (error instanceof SyntaxError) return; throw error; }
-      const spec = mediaReferences(data).get(id.toLowerCase());
-      if (!spec) return;
-      const handle = await openRegular(path.join(dir, mediaPath(id, spec.ext)));
-      if (!handle) return;
-      return { handle, mime: spec.mime };
-    } finally {
-      await annotations.close();
-    }
+    const refs = await readAllLiveMediaRefs();
+    const spec = refs.get(id.toLowerCase());
+    if (!spec) return;
+    const handle = await openRegular(path.join(dir, mediaPath(id, spec.ext)));
+    if (!handle) return;
+    return { handle, mime: spec.mime };
   }
 
   async function handle(request, response, origin, { verifyPageToken = null, requirePageToken = false } = {}) {

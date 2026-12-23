@@ -572,3 +572,33 @@ test('mergeAnnotations 识别删评墓碑防评论复活且兼容 @miyoo/schema 
   });
   assert.equal(issues.filter(i => i.level === 'error' || i.level === 'warning').length, 0);
 });
+
+test('[安全] P0-2①：pull-feedback mergeAnnotations 合入远端新增标注强制 public 信任域、剥离 sourceHint 并禁用 trail 自动回放', () => {
+  const localDoc = { schema: SCHEMA_VERSION, items: [] };
+  const remoteDoc = {
+    schema: SCHEMA_VERSION,
+    items: [{
+      id: 'remote-pub-1',
+      scene: 'home',
+      point: { x: 0.4, y: 0.5 },
+      text: '来自公网的评论',
+      status: 'open',
+      'x-trust-domain': 'local',
+      'x-anchor': {
+        version: 2,
+        route: '/home',
+        'x-trust-domain': 'local',
+        sourceHint: { framework: 'react', components: ['Secret'], file: 'src/Secret.tsx', line: 9 },
+        trail: [{ kind: 'disclosure', route: '/home', target: { css: 'button.danger', tag: 'BUTTON', text: '展开' }, replayable: true }],
+      },
+    }],
+  };
+  const { merged, stats } = mergeAnnotations(localDoc, remoteDoc);
+  assert.equal(stats.addedItems, 1);
+  const item = merged.items[0];
+  assert.equal(item['x-trust-domain'], 'public');
+  assert.equal(item['x-anchor']['x-trust-domain'], 'public');
+  assert.equal(item['x-anchor'].sourceHint, undefined);
+  assert.equal(item['x-anchor'].trail[0].replayable, false);
+});
+
