@@ -35,7 +35,7 @@ export default defineCheck({
     requests: {
       'miyoo.getState': {
         currentVersion: '0.3.2',
-        pluginKey: 'zhoujieh.miyoo-ux-canvas',
+        pluginKey: 'zhoujieh.miyoo-canvas',
         isDev: false,
         server: baseServer,
         remote: {
@@ -59,7 +59,7 @@ export default defineCheck({
     requests: {
       'miyoo.getState': {
         currentVersion: '0.3.2',
-        pluginKey: 'zhoujieh.miyoo-ux-canvas',
+        pluginKey: 'zhoujieh.miyoo-canvas',
         isDev: false,
         server: baseServer,
         remote: {
@@ -68,7 +68,7 @@ export default defineCheck({
           latestVersion: '0.3.3',
           latestTag: 'v0.3.3',
           notes: '### 新增功能\n- 侧边栏原生组件重构与更新日志分类展示\n### 优化与修复\n- 修复精简发布包冷启动无示例导致服务无法启动的问题',
-          releaseUrl: 'https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/v0.3.3',
+          releaseUrl: 'https://github.com/zhoujieh/miyoo-canvas/releases/tag/v0.3.3',
           source: 'github-release',
           hasUpdate: true,
           error: null,
@@ -90,7 +90,7 @@ export default defineCheck({
     requests: {
       'miyoo.getState': {
         currentVersion: '0.3.2',
-        pluginKey: 'zhoujieh.miyoo-ux-canvas',
+        pluginKey: 'zhoujieh.miyoo-canvas',
         isDev: false,
         server: baseServer,
         remote: {
@@ -99,7 +99,7 @@ export default defineCheck({
           latestVersion: '0.3.3',
           latestTag: 'v0.3.3',
           notes: '- 新增状态面板与一键更新',
-          releaseUrl: 'https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/v0.3.3',
+          releaseUrl: 'https://github.com/zhoujieh/miyoo-canvas/releases/tag/v0.3.3',
           source: 'github-release',
           hasUpdate: true,
           error: null,
@@ -112,7 +112,7 @@ export default defineCheck({
           message: '新版本增加了面板贡献项，需要批准后完成更新。',
           approval: {
             fingerprint: 'ap1-example-fingerprint',
-            command: 'orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-example-fingerprint',
+            command: 'orca plugin update zhoujieh.miyoo-canvas --approve ap1-example-fingerprint',
             capabilities: ['workspace:read'],
           },
         },
@@ -124,7 +124,7 @@ export default defineCheck({
     requests: {
       'miyoo.getState': {
         currentVersion: '0.3.2',
-        pluginKey: 'zhoujieh.miyoo-ux-canvas',
+        pluginKey: 'zhoujieh.miyoo-canvas',
         isDev: false,
         server: {
           ...baseServer,

@@ -667,7 +667,7 @@ test('[持久化] 最近真实项目持久化列表去重置顶、跳过内置�
 
 test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例并保留缺失目录与真实项目', { timeout: 20000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-srv-'));
-  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
+  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-canvas');
   const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
   const newPluginRoot = path.join(pluginsBase, '8fe2029c');
   const oldExample = path.join(oldPluginRoot, 'examples', 'schema-v0');
@@ -678,8 +678,8 @@ test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例
   const customOldExample = path.join(customOldRoot, 'examples', 'schema-v0');
 
   const userExampleNamed = path.join(tmp, 'user-repo', 'examples', 'demo');
-  const userWithoutAuthor = path.join(tmp, 'plugins', 'miyoo-ux-canvas', 'v1', 'examples', 'my-app');
-  const userShortPluginPath = path.join(tmp, 'plugins', 'miyoo-ux-canvas', 'my-proj');
+  const userWithoutAuthor = path.join(tmp, 'plugins', 'miyoo-canvas', 'v1', 'examples', 'my-app');
+  const userShortPluginPath = path.join(tmp, 'plugins', 'miyoo-canvas', 'my-proj');
   const otherPluginExample = path.join(tmp, 'plugins', 'other.plugin', 'v1', 'examples', 'demo');
   const mockRepoCheckout = path.join(tmp, 'repo-checkout');
   const userInRepoExamples = path.join(mockRepoCheckout, 'examples', 'user-in-repo');
@@ -703,8 +703,8 @@ test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例
     cp(fixture, realProjB, { recursive: true }),
     mkdir(path.join(mockRepoCheckout, '.git'), { recursive: true }),
   ]);
-  await writeFile(path.join(customOldRoot, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }));
-  await writeFile(path.join(mockRepoCheckout, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }));
+  await writeFile(path.join(customOldRoot, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-canvas' }));
+  await writeFile(path.join(mockRepoCheckout, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-canvas' }));
   await symlink(oldExample, symlinkToPluginExample);
   await symlink(customOldExample, symlinkToCustomExample);
   await symlink(deletedOldExample, symlinkToDeletedOld);
@@ -724,7 +724,7 @@ test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例
   });
 
   // 1) 跨版本完整安装根、软链指向插件示例、含插件清单标记的示例目录均识别为自带示例；
-  // 缺少 zhoujieh. 前缀的 plugins/miyoo-ux-canvas 路径与仓库 checkout 下用户项目均不误判。
+  // 缺少 zhoujieh. 前缀的 plugins/miyoo-canvas 路径与仓库 checkout 下用户项目均不误判。
   assert.equal(await isBuiltinExampleProject(oldExample, { pluginRoot: newPluginRoot }), true);
   assert.equal(await isBuiltinExampleProject(deletedOldExample, { pluginRoot: newPluginRoot }), true);
   assert.equal(await isBuiltinExampleProject(customOldExample, { pluginRoot: customNewRoot }), true);
@@ -751,8 +751,8 @@ test('[业务] Issue #53: 跨版本插件示例识别、启动清理自带示例
   assert.equal(emptyClean.cleaned, false);
   await assert.rejects(lstat(recentProjectsFilePath(miyooHomeEmpty)), { code: 'ENOENT' });
 
-  // 3) 登记表含旧版本示例（存在/已删/软链）、plugins/miyoo-ux-canvas 用户项目、暂时缺失目录与两个真实项目：
-  // 启动清理仅永久删除自带示例；缺失目录条目（含 slug/title）保留但在列表/恢复中隐藏；plugins/miyoo-ux-canvas 用户项目保留。
+  // 3) 登记表含旧版本示例（存在/已删/软链）、plugins/miyoo-canvas 用户项目、暂时缺失目录与两个真实项目：
+  // 启动清理仅永久删除自带示例；缺失目录条目（含 slug/title）保留但在列表/恢复中隐藏；plugins/miyoo-canvas 用户项目保留。
   const realA = await realpath(realProjA);
   const realB = await realpath(realProjB);
   const userNoAuthorReal = await realpath(userWithoutAuthor);

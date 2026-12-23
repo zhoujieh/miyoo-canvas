@@ -39,6 +39,7 @@ import {
   normalizeUpdateReceipt,
   parseOrcaPluginList,
   REMOTE_CHECK_INTERVAL_MS,
+  resolveUpdatePrecheck,
 } from './update-helper.mjs';
 import { categorizeReleaseNotes, loadPluginChangelog } from './changelog-helper.mjs';
 import { ensureServerForOpen, extractCliError, openSystemUrl, runExec } from './canvas-open-helper.mjs';
@@ -837,20 +838,18 @@ export default async function activate(orca) {
       const resolved = await resolvePluginKey();
       const info = resolved.info ?? await resolveInstalledPluginInfo();
       pluginInfoCache = info ?? pluginInfoCache;
-      if (info?.isDev) {
-        return {
-          ok: false,
-          status: 'dev_plugin',
-          isDev: true,
-          pluginKey: resolved.pluginKey,
-          message: '当前为开发态插件（isDev），请直接在源码工作区拉取并构建，不支持一键自更新。',
-        };
-      }
-
-      updateInFlight = true;
       const targetVersion = typeof input?.targetVersion === 'string' && input.targetVersion
         ? input.targetVersion
         : (remoteState.latestVersion ?? null);
+      const blocked = resolveUpdatePrecheck({
+        pluginKey: resolved.pluginKey,
+        isDev: Boolean(info?.isDev),
+        fromVersion: RUNTIME_VERSION,
+        targetVersion,
+      });
+      if (blocked) return blocked;
+
+      updateInFlight = true;
       const initialReceipt = {
         status: 'running',
         pluginKey: resolved.pluginKey,

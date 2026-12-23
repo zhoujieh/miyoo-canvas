@@ -1,4 +1,4 @@
-# MiYoo ux Canvas
+# MiYoo Canvas
 
 本文件是仓库面向开发者与编码 Agent 的核心工程与协作规范（上限 `≤ 120 行` 且 `≤ 6,000 字符`，由 `scripts/check-docs.mjs` 硬控）。
 

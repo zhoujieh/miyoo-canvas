@@ -2,7 +2,7 @@
 # 说明：替换 <YOUR_SERVER_USER> 与实际路径后执行 systemctl daemon-reload && systemctl enable --now miyoo-server
 
 [Unit]
-Description=MiYoo ux Canvas (public-review mode)
+Description=MiYoo Canvas (public-review mode)
 After=network.target
 
 [Service]

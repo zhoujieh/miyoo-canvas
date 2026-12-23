@@ -51,7 +51,7 @@ async function withTempRepoCopy(run, { includeDist = true } = {}) {
 
 test('transformReleaseManifest 将 worker 与 panel 入口收敛到 Orca 发布布局', () => {
   const source = {
-    id: 'miyoo-ux-canvas',
+    id: 'miyoo-canvas',
     version: '0.3.0',
     license: 'Apache-2.0',
     icon: 'assets/icon-512.png',
@@ -75,7 +75,7 @@ test('buildReleaseTree 生成严格精简发布目录、覆盖 runtime-manifest 
 
     const first = buildReleaseTree({ rootDir: repoRoot, outDir });
     assert.equal(first.ok, true);
-    assert.equal(first.pluginId, 'miyoo-ux-canvas');
+    assert.equal(first.pluginId, 'miyoo-canvas');
     assert.ok(first.fileCount >= 30);
     assert.ok(first.totalBytes > 0);
 

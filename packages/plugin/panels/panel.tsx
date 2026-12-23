@@ -101,7 +101,7 @@ export const CONNECT_AI_PROMPT =
   '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
 
 export const INSTALL_PLUGIN_PROMPT =
-  '请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
+  '请帮我安装 MiYoo Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
 
 let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -289,7 +289,7 @@ export default function MiyooStatusPanel() {
           <Row gap="sm" align="center">
             <Image src="assets/icon-512.png" alt="MiYoo" size="xs" fit="contain" rounded />
             <Stack gap="none">
-              <Heading level={2}>MiYoo ux Canvas</Heading>
+              <Heading level={2}>MiYoo Canvas</Heading>
               {state.isDev && (
                 <Text size="xs" muted>开发模式 (isDev)</Text>
               )}

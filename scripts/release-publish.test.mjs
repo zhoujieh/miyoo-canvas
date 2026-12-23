@@ -47,7 +47,7 @@ function createVersionFixture(rootDir, version = '1.0.0') {
     ['packages/server/package.json', { name: '@miyoo/server', version, dependencies: { '@miyoo/schema': version } }],
     ['packages/mcp/package.json', { name: '@miyoo/mcp', version, dependencies: { '@miyoo/schema': version } }],
     ['packages/plugin/package.json', { name: '@miyoo/plugin', version, dependencies: { '@miyoo/server': version } }],
-    ['orca-plugin.json', { id: 'miyoo-ux-canvas', version }],
+    ['orca-plugin.json', { id: 'miyoo-canvas', version }],
   ];
   for (const [rel, data] of pkgFiles) {
     writeJson(path.join(rootDir, rel), data);

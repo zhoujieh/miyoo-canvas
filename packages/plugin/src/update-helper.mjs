@@ -1,11 +1,69 @@
-export const GITHUB_RELEASE_URL = 'https://api.github.com/repos/zhoujieh/miyoo-ux-canvas/releases/latest';
-export const GITHUB_REPO_GIT_URL = 'https://github.com/zhoujieh/miyoo-ux-canvas.git';
-export const DEFAULT_PLUGIN_KEY = 'zhoujieh.miyoo-ux-canvas';
-export const PLUGIN_ID = 'miyoo-ux-canvas';
+export const GITHUB_REPO = 'zhoujieh/miyoo-canvas';
+export const GITHUB_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+export const GITHUB_REPO_GIT_URL = `https://github.com/${GITHUB_REPO}.git`;
+export const PLUGIN_ID = 'miyoo-canvas';
+export const DEFAULT_PLUGIN_KEY = `zhoujieh.${PLUGIN_ID}`;
+export const LEGACY_PLUGIN_ID = 'miyoo-ux-canvas';
+export const LEGACY_DEFAULT_PLUGIN_KEY = `zhoujieh.${LEGACY_PLUGIN_ID}`;
 export const REMOTE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 export const REMOTE_CHECK_TIMEOUT_MS = 8000;
 export const RECEIPT_RUNNING_TIMEOUT_MS = 3 * 60 * 1000;
 export const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function isLegacyPluginKey(pluginKey) {
+  if (typeof pluginKey !== 'string') return false;
+  const trimmed = pluginKey.trim();
+  return trimmed === LEGACY_PLUGIN_ID
+    || trimmed === LEGACY_DEFAULT_PLUGIN_KEY
+    || trimmed.endsWith(`.${LEGACY_PLUGIN_ID}`);
+}
+
+function legacyMigrationCommand(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  return legacyKey.startsWith('local.')
+    ? `orca plugin remove ${legacyKey}`
+    : `orca plugin install ${GITHUB_REPO} && orca plugin remove ${legacyKey}`;
+}
+
+export function formatLegacyPluginMigrationMessage(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
+  const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  const cmd = legacyMigrationCommand(legacyKey);
+  const action = legacyKey.startsWith('local.')
+    ? `请从更名后的本地仓库目录重新安装插件，并执行：${cmd}`
+    : `请执行以下命令切换到新插件 ID：${cmd}（如遇授权提示，确认后按提示追加 --approve）`;
+  return `检测到旧版插件 ID（${legacyKey}），插件已更名为 ${PLUGIN_ID}（仓库 ${GITHUB_REPO}），已有 ~/.miyoo/projects/ 项目数据不受影响。${action}`;
+}
+
+export function buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion = null, targetVersion = null } = {}) {
+  const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
+  return {
+    ok: false,
+    status: 'failed',
+    code: 'plugin_renamed',
+    pluginKey: legacyKey,
+    fromVersion,
+    targetVersion,
+    migrationCommand: legacyMigrationCommand(legacyKey),
+    message: formatLegacyPluginMigrationMessage(legacyKey),
+    finishedAt: Date.now(),
+  };
+}
+
+export function resolveUpdatePrecheck({ pluginKey, isDev = false, fromVersion = null, targetVersion = null } = {}) {
+  if (isDev) {
+    return {
+      ok: false,
+      status: 'dev_plugin',
+      isDev: true,
+      pluginKey,
+      message: '当前为开发态插件（isDev），请直接在源码工作区拉取并构建，不支持一键自更新。',
+    };
+  }
+  if (isLegacyPluginKey(pluginKey)) {
+    return buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion, targetVersion });
+  }
+  return null;
+}
 
 const SEMVER_RE = /^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 
@@ -102,7 +160,7 @@ export function parseGithubReleasePayload(payload) {
     notes: typeof payload.body === 'string' ? payload.body.trim() : '',
     url: typeof payload.html_url === 'string' && payload.html_url
       ? payload.html_url
-      : `https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/${tag}`,
+      : `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`,
     publishedAt: typeof payload.published_at === 'string' ? payload.published_at : null,
     source: 'github-release',
   };
@@ -127,7 +185,7 @@ export function parseLsRemoteTags(stdout) {
         version: parsed.version,
         tag,
         notes: '',
-        url: `https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/${tag}`,
+        url: `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`,
         publishedAt: null,
         source: 'git-tags',
       };
@@ -157,7 +215,7 @@ export async function checkRemoteLatestVersion({
       const response = await fetchImpl(releaseUrl, {
         headers: {
           Accept: 'application/vnd.github+json',
-          'User-Agent': `miyoo-ux-canvas-orca-plugin/${currentVersion}`,
+          'User-Agent': `miyoo-canvas-orca-plugin/${currentVersion}`,
         },
         signal,
       });
@@ -261,13 +319,15 @@ export function formatStatusBarState({
 }
 
 /**
- * 从 `orca plugin list --json` 输出中提取目标插件条目；优先匹配 `preferredKey`。
+ * 从 `orca plugin list --json` 输出中提取目标插件条目；优先匹配 `preferredKey`，
+ * 其次匹配新版 `miyoo-canvas`，未命中时兼容识别旧版 `miyoo-ux-canvas`。
  */
 export function parseOrcaPluginList(stdout, options = {}) {
   if (typeof stdout !== 'string' || !stdout.trim()) return null;
   const {
     preferredKey = null,
     pluginId = PLUGIN_ID,
+    legacyPluginId = pluginId === PLUGIN_ID ? LEGACY_PLUGIN_ID : null,
   } = typeof options === 'string' ? { pluginId: options } : (options ?? {});
   try {
     const parsed = JSON.parse(stdout);
@@ -280,7 +340,14 @@ export function parseOrcaPluginList(stdout, options = {}) {
     }
     const exact = plugins.find(item => item?.pluginKey === DEFAULT_PLUGIN_KEY);
     if (exact) return exact;
-    return plugins.find(item => typeof item?.pluginKey === 'string' && item.pluginKey.endsWith(`.${pluginId}`)) ?? null;
+    const byId = plugins.find(item => typeof item?.pluginKey === 'string' && item.pluginKey.endsWith(`.${pluginId}`));
+    if (byId) return byId;
+    if (legacyPluginId) {
+      const legacyExact = plugins.find(item => item?.pluginKey === LEGACY_DEFAULT_PLUGIN_KEY);
+      if (legacyExact) return legacyExact;
+      return plugins.find(item => typeof item?.pluginKey === 'string' && item.pluginKey.endsWith(`.${legacyPluginId}`)) ?? null;
+    }
+    return null;
   } catch {
     return null;
   }

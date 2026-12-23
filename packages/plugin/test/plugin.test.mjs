@@ -222,7 +222,7 @@ test('isBuiltinExampleProject 识别仓库与精简发布包内的 assets/starte
   try {
     const releaseStarter = path.join(tmp, 'assets', 'starter-project');
     await mkdir(path.join(releaseStarter, 'canvas'), { recursive: true });
-    await writeFile(path.join(tmp, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }), 'utf8');
+    await writeFile(path.join(tmp, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-canvas' }), 'utf8');
     await writeFile(path.join(releaseStarter, 'canvas', 'canvas.json'), '{"schema":"miyoo/0"}', 'utf8');
     assert.equal(await isBuiltinExampleProject(releaseStarter), true);
   } finally {
@@ -377,7 +377,7 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
   const expectedConnectPrompt =
     '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
   const expectedInstallPrompt =
-    '请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
+    '请帮我安装 MiYoo Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
 
   assert.ok(panelSource.includes(expectedConnectPrompt), 'panel.tsx 应包含连接画布提示词');
   assert.ok(panelSource.includes(expectedInstallPrompt), 'panel.tsx 应包含通用安装插件提示词');
@@ -428,20 +428,20 @@ test('canvas-open-helper 与 update-runner：execFile 默认传入有效 cwd 并
     assert.equal(execCalls.at(-1)?.cwd, validDir);
 
     await runDetachedUpdate({
-      pluginKey: 'miyoo-ux-canvas',
+      pluginKey: 'miyoo-canvas',
       execFileImpl: mockExecFile,
     });
     assert.equal(execCalls.at(-1)?.cwd, homedir());
 
     await runDetachedUpdate({
-      pluginKey: 'miyoo-ux-canvas',
+      pluginKey: 'miyoo-canvas',
       cwd: missingDir,
       execFileImpl: mockExecFile,
     });
     assert.equal(execCalls.at(-1)?.cwd, homedir());
 
     await runDetachedUpdate({
-      pluginKey: 'miyoo-ux-canvas',
+      pluginKey: 'miyoo-canvas',
       cwd: validDir,
       execFileImpl: mockExecFile,
     });
@@ -483,7 +483,7 @@ test('miyoo.runUpdate：Bun AOT 宿主（orca-runtime）走系统 node 启动 up
       }),
       baseEnv: { PATH: fakeBinDir, ELECTRON_RUN_AS_NODE: '1' },
       runnerScript: path.join(tmp, 'update-runner.mjs'),
-      pluginKey: 'miyoo-ux-canvas',
+      pluginKey: 'miyoo-canvas',
       receiptPath: path.join(tmp, 'receipt.json'),
       fromVersion: '0.12.7',
       targetVersion: '0.12.8',
@@ -495,7 +495,7 @@ test('miyoo.runUpdate：Bun AOT 宿主（orca-runtime）走系统 node 启动 up
     assert.equal(launch.spawnOpts.cwd, homedir());
     assert.deepEqual(launch.args, [
       path.join(tmp, 'update-runner.mjs'),
-      '--plugin-key', 'miyoo-ux-canvas',
+      '--plugin-key', 'miyoo-canvas',
       '--receipt', path.join(tmp, 'receipt.json'),
       '--from', '0.12.7',
       '--target', '0.12.8',

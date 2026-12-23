@@ -169,7 +169,7 @@ function defaultPinnedHttpsRequest({ url, pinnedAddress, pinnedFamily, signal, t
     const req = https.request(url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'MiYoo-ux-Canvas/browser-stt',
+        'User-Agent': 'MiYoo-Canvas/browser-stt',
         Accept: '*/*',
       },
       // DNS Pinning：强制连接到已校验公网 IP，并保持 SNI 为原始 hostname

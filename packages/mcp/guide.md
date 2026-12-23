@@ -1,8 +1,8 @@
-# MiYoo ux Canvas MCP 使用说明书
+# MiYoo Canvas MCP 使用说明书
 
 ## 1. 画布是什么与层级对应
 
-MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：**分组（group）⊃ 页面（page）⊃ 场景 / 画板（scene / board）**，与项目结构对应如下：
+MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**分组（group）⊃ 页面（page）⊃ 场景 / 画板（scene / board）**，与项目结构对应如下：
 
 - **分组（group）**分为两类角色：
   - **顶层左侧导航场景（`role: "scene"`，`nav !== false`）**：画布左侧菜单的一级场景入口。放画板前请先调用 `miyoo_get_state` 查看已有顶层场景，**默认按语义自动归入最匹配的顶层场景（含 0 画板空场景 `empty: true`）作为 `parent`**；若无匹配场景或场景列表为空，传入新 `parent` 与 `parentTitle` 自动新建顶层场景再放入画板，不要默认裸丢到未分组画布。
@@ -28,7 +28,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - 调用 `miyoo_upsert_mock` 在 `canvas/mocks/<mockId>.json` 创建/更新代理层模拟方案（支持 `replace` 整包替换、`patch` 深层字段覆盖、`fault` 慢网/断网/HTTP 与业务错误码），可同时挂载到画板；
   - 调用 `miyoo_record_mock` 脱敏录制真实接口返回为底稿（自动剥离 `Cookie`、`Set-Cookie`、`Authorization`、`Token`、`password` 等敏感头与字段）；
   - 调用 `miyoo_upsert_board` 可通过 `identity` 与 `mock` 参数为单块画板绑定或解绑场景身份与模拟方案（绑定后自动启用画板级代理子域隔离）。
-- **提交问题反馈**：调用 `miyoo_report_feedback` 填写问题类型（`category`）、标题（`title`）、触发步骤（`steps`）、预期表现（`expected`）与实际表现（`actual`），自动采集本机画布运行态诊断并严格脱敏（移除账号密码、Cookie、Authorization、Token、本机绝对路径与内网域名），生成标准 Markdown 反馈正文与指向 `zhoujieh/miyoo-ux-canvas` 的 GitHub Issue 预填新建链接（默认导向 Backlog，绝不自动打 `ready` 标签，不依赖本机 `gh` 登录态，也不修改业务项目代码）。
+- **提交问题反馈**：调用 `miyoo_report_feedback` 填写问题类型（`category`）、标题（`title`）、触发步骤（`steps`）、预期表现（`expected`）与实际表现（`actual`），自动采集本机画布运行态诊断并严格脱敏（移除账号密码、Cookie、Authorization、Token、本机绝对路径与内网域名），生成标准 Markdown 反馈正文与指向 `zhoujieh/miyoo-canvas` 的 GitHub Issue 预填新建链接（默认导向 Backlog，绝不自动打 `ready` 标签，不依赖本机 `gh` 登录态，也不修改业务项目代码）。
 
 ## 3. 两种内容来源的标准做法
 

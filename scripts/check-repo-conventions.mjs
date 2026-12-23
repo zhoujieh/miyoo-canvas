@@ -143,7 +143,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   const versionJsPath = path.join(rootDir, 'packages/server/src/version.mjs');
   if (existsSync(pluginPath)) {
     const plugin = readJson(pluginPath);
-    if (plugin.id !== 'miyoo-ux-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-ux-canvas，实际为 ${plugin.id}`);
+    if (plugin.id !== 'miyoo-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-canvas，实际为 ${plugin.id}`);
     if (plugin.execution !== 'trusted-worker') errors.push(`orca-plugin.json execution 必须为 trusted-worker`);
     if (typeof plugin.version === 'string' && plugin.version) {
       versionEntries.push({ label: 'orca-plugin.json version', version: plugin.version });

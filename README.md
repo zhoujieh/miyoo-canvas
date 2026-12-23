@@ -1,4 +1,4 @@
-# MiYoo ux Canvas
+# MiYoo Canvas
 
 面向 AI Coding 的通用设计展示画布：在本地查看页面画板、点选改样式、就地留评论并直发 Agent 修改。
 
@@ -9,7 +9,7 @@
 ### 1. 装：复制下方提示词发给任意 Orca Agent
 
 ```text
-请帮我安装 MiYoo ux Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-ux-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。
+请帮我安装 MiYoo Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。
 ```
 
 ### 2. 说：新开会话，对 Agent 说第一句话
@@ -26,7 +26,7 @@
 
 ---
 
-- 任务追踪与协作看板：以 [GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 及仓库关联看板为准。
+- 任务追踪与协作看板：以 [GitHub Issues](https://github.com/zhoujieh/miyoo-canvas/issues) 及仓库关联看板为准。
 - 版本变更记录：见 [`CHANGELOG.md`](CHANGELOG.md)（未发布条目见 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)）。
 - 协作与流程约定：见 [`AGENTS.md`](AGENTS.md)。
 
@@ -72,10 +72,10 @@ npm run preview
 - **UI 与交互约定**：[`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)（画板容器、面板克制、修改单、头像、动效标准与令牌参考）
 - **MCP 使用说明书**：[`packages/mcp/guide.md`](packages/mcp/guide.md)（Agent 建板、连线、多预览与修改单回执规范）
 - **协作与流程**：[`AGENTS.md`](AGENTS.md)（工程红线、测试门禁、分支提交与 Orca 协作入口）
-- **任务与看板**：[GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 与仓库关联的 GitHub Projects 看板
+- **任务与看板**：[GitHub Issues](https://github.com/zhoujieh/miyoo-canvas/issues) 与仓库关联的 GitHub Projects 看板
 - **版本记录**：[`CHANGELOG.md`](CHANGELOG.md)（发版时更新）与 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)
 - **来源登记**：[`PROVENANCE.md`](PROVENANCE.md)
-- **历史归档**：`docs/tasks/` 与 `docs/results/` 仅本地忽略留存，正式任务与评审统一见 [GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues)
+- **历史归档**：`docs/tasks/` 与 `docs/results/` 仅本地忽略留存，正式任务与评审统一见 [GitHub Issues](https://github.com/zhoujieh/miyoo-canvas/issues)
 
 ### 文档与规范检查
 

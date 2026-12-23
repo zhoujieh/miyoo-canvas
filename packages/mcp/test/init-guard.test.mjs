@@ -16,7 +16,7 @@ async function createFakeMiyooRepo(dir) {
   const packages = ['packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp'];
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'package.json'), JSON.stringify({
-    name: 'miyoo-ux-canvas',
+    name: 'miyoo-canvas',
     private: true,
     type: 'module',
     workspaces: packages,
@@ -44,8 +44,15 @@ test('[MCP] isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与
 
   const partialMiyoo = path.join(temp, 'partial-miyoo');
   await mkdir(partialMiyoo, { recursive: true });
-  await writeFile(path.join(partialMiyoo, 'package.json'), JSON.stringify({ name: 'miyoo-ux-canvas' }));
+  await writeFile(path.join(partialMiyoo, 'package.json'), JSON.stringify({ name: 'miyoo-canvas' }));
   assert.equal(await isMiyooSourceRepoRoot(partialMiyoo), false);
+
+  const legacyRepo = path.join(temp, 'legacy-miyoo-repo');
+  await createFakeMiyooRepo(legacyRepo);
+  const legacyPkgPath = path.join(legacyRepo, 'package.json');
+  const legacyPkg = JSON.parse(await readFile(legacyPkgPath, 'utf8'));
+  await writeFile(legacyPkgPath, JSON.stringify({ ...legacyPkg, name: 'miyoo-ux-canvas' }, null, 2) + '\n');
+  assert.equal(await isMiyooSourceRepoRoot(legacyRepo), true);
 });
 
 test('[MCP] initProject 与 miyoo_init_project 拒绝把 MiYoo 自身源码仓初始化为画布项目', async t => {

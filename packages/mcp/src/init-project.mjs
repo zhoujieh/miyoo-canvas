@@ -118,6 +118,8 @@ const workspacePackages = [
   'packages/mcp',
 ];
 
+const repoPackageNames = new Set(['miyoo-canvas', 'miyoo-ux-canvas']);
+
 /**
  * 判断目标目录是否为 MiYoo 自身源码仓库根目录（通过包名与工作区结构判定，不写死任何本机路径）。
  */
@@ -132,7 +134,7 @@ export async function isMiyooSourceRepoRoot(dir) {
   } catch {
     return false;
   }
-  if (pkg?.name !== 'miyoo-ux-canvas') return false;
+  if (!repoPackageNames.has(pkg?.name)) return false;
   if (!Array.isArray(pkg.workspaces)) return false;
   for (const ws of workspacePackages) {
     if (!pkg.workspaces.includes(ws)) return false;
