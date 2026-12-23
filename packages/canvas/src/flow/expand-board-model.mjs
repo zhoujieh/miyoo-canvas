@@ -288,8 +288,32 @@ export function buildExpandedLink({
   };
 }
 
+const isPlainObject = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const isComputedDevice = d => isPlainObject(d) && ('isPc' in d || 'defaultOrientation' in d || 'isCustomSize' in d);
+function pickSchemaDevice(raw) {
+  if (typeof raw === 'string' && raw.trim()) return raw;
+  if (!isPlainObject(raw)) return undefined;
+  if (isComputedDevice(raw)) {
+    if (typeof raw.presetId === 'string' && raw.presetId.trim()) return raw.presetId;
+    if (!raw.isCustomSize) return undefined;
+  }
+  if (!(Number.isFinite(raw.w) && raw.w > 0 && Number.isFinite(raw.h) && raw.h > 0)) return undefined;
+  return { w: raw.w, h: raw.h, ...(Number.isFinite(raw.radius) && raw.radius >= 0 ? { radius: raw.radius } : {}) };
+}
+function mergeContext(rawCtx, boardCtx) {
+  if (!isPlainObject(rawCtx) && !isPlainObject(boardCtx)) return undefined;
+  if (!isPlainObject(rawCtx)) return structuredClone(boardCtx);
+  if (!isPlainObject(boardCtx)) return structuredClone(rawCtx);
+  const merged = { ...structuredClone(rawCtx), ...structuredClone(boardCtx) };
+  if (isPlainObject(rawCtx.safeArea) && isPlainObject(boardCtx.safeArea)) {
+    merged.safeArea = { ...structuredClone(rawCtx.safeArea), ...structuredClone(boardCtx.safeArea) };
+  }
+  return merged;
+}
+
 export function buildExpandedSceneAndLink({
   rawSourceScene,
+  viewSourceScene = null,
   sourceBoard,
   targetPath,
   targetUrl,
@@ -329,12 +353,38 @@ export function buildExpandedSceneAndLink({
     title: deriveExpandedBoardTitle({ elementText: element?.text, targetPath: normalized.cleanPath }),
     source,
   };
-  if (rawSourceScene?.parent) scene.parent = rawSourceScene.parent;
-  else if (sourceBoard.parent) scene.parent = sourceBoard.parent;
-  if (rawSourceScene?.device !== undefined) scene.device = structuredClone(rawSourceScene.device);
-  if (rawSourceScene?.radius !== undefined) scene.radius = rawSourceScene.radius;
-  if (rawSourceScene?.theme !== undefined) scene.theme = rawSourceScene.theme;
-  if (rawSourceScene?.context !== undefined) scene.context = structuredClone(rawSourceScene.context);
+  const hasViewScene = isPlainObject(viewSourceScene);
+  const parent = rawSourceScene?.parent || viewSourceScene?.parent || sourceBoard.parent;
+  if (parent) scene.parent = parent;
+
+  const inheritedDevice = hasViewScene && viewSourceScene.device !== undefined
+    ? structuredClone(viewSourceScene.device)
+    : rawSourceScene?.device !== undefined
+      ? structuredClone(rawSourceScene.device)
+      : (!hasViewScene ? pickSchemaDevice(sourceBoard?.device) : undefined);
+  if (inheritedDevice !== undefined) scene.device = inheritedDevice;
+
+  const inheritedRadius = hasViewScene && viewSourceScene.radius !== undefined
+    ? viewSourceScene.radius
+    : rawSourceScene?.radius !== undefined
+      ? rawSourceScene.radius
+      : (!hasViewScene && Number.isFinite(sourceBoard?.radius) && sourceBoard.radius >= 0 ? sourceBoard.radius : undefined);
+  if (inheritedRadius !== undefined) scene.radius = inheritedRadius;
+
+  const inheritedTheme = hasViewScene && viewSourceScene.theme !== undefined
+    ? viewSourceScene.theme
+    : rawSourceScene?.theme !== undefined
+      ? rawSourceScene.theme
+      : (!hasViewScene && typeof sourceBoard?.theme === 'string' && sourceBoard.theme ? sourceBoard.theme : undefined);
+  if (inheritedTheme !== undefined) scene.theme = inheritedTheme;
+
+  if (hasViewScene) {
+    const viewContext = viewSourceScene.context !== undefined ? viewSourceScene.context : rawSourceScene?.context;
+    if (viewContext !== undefined) scene.context = structuredClone(viewContext);
+  } else {
+    const mergedContext = mergeContext(rawSourceScene?.context, sourceBoard?.context);
+    if (mergedContext !== undefined) scene.context = mergedContext;
+  }
 
   const link = buildExpandedLink({
     fromId: sourceBoard.id,
@@ -420,6 +470,7 @@ export async function runExpandSelectedElement({
   const sceneEdges = targetScene?.edges ?? [];
 
   const rawSourceScene = (latestData?.canvas?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
+  const viewSourceScene = (latestData?.view?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
   const effectiveSource = resolveExpandableSource(sourceBoard, rawSourceScene);
   const serviceId = effectiveSource?.service ?? null;
   const themeParam = resolveServiceThemeParam(latestData?.runtime?.services, serviceId);
@@ -465,6 +516,7 @@ export async function runExpandSelectedElement({
   // 2. 不存在时在当前画板右侧空位新建同尺寸画板并原子建立锚点连线。
   const built = buildExpandedSceneAndLink({
     rawSourceScene,
+    viewSourceScene,
     sourceBoard,
     targetPath: probe.path,
     targetUrl: probe.url,
