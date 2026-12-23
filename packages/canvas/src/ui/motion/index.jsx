@@ -199,20 +199,21 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
 /**
  * 使用 motion 原生 animate 平滑过渡输入条（如回复框）单行/多行形变与圆角变化。
  */
-export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule' } = {}) {
+export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius = '16px', collapsedToken = 'rounded-capsule', enabled = true } = {}) {
   const prevMultiline = useRef(isMultiline);
   const prevHeight = useRef(0);
   const animating = useRef(false);
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    if (!enabled || !node || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
       if (!animating.current && node.offsetHeight > 0) prevHeight.current = node.offsetHeight;
     });
     observer.observe(node, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, enabled]);
   useLayoutEffect(() => {
+    if (!enabled) return undefined;
     const node = ref.current;
     if (!node) return undefined;
     const nextHeight = node.offsetHeight;
@@ -250,7 +251,7 @@ export function useSurfaceShapeMotion(ref, { isMultiline = false, expandedRadius
       node.style.height = '';
       node.style.borderRadius = '';
     };
-  }, [ref, isMultiline, expandedRadius, collapsedToken]);
+  }, [ref, isMultiline, expandedRadius, collapsedToken, enabled]);
 }
 
 // 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，

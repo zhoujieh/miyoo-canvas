@@ -150,6 +150,7 @@ export function CommentComposerBar({
   testId,
   error = '',
   onMultilineChange = null,
+  animateShape = true,
 }) {
   const internalFormRef = useRef(null);
   const setMergedFormRef = node => {
@@ -165,7 +166,7 @@ export function CommentComposerBar({
   const trimmed = rawValue.trim();
   const hasNewline = rawValue.includes('\n');
   const isMultiline = rawValue.length > 0 && (hasNewline || wrappedMultiline);
-  useSurfaceShapeMotion(internalFormRef, { isMultiline });
+  useSurfaceShapeMotion(internalFormRef, { isMultiline, enabled: animateShape });
   const busy = pending || disabled;
   const canSubmit = canSubmitOverride !== undefined
     ? Boolean(canSubmitOverride) && !busy
@@ -232,6 +233,7 @@ export function CommentComposerBar({
           label={label}
           placeholder={resolvedPlaceholder}
           value={value}
+          multiline={isMultiline}
           hasAutoFocus={hasAutoFocus}
           isReadOnly={busy}
           onChange={next => onChange?.(next)}
