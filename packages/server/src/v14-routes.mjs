@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
+
+const defaultCapabilitiesService = createAgentCapabilitiesService();
 
 export async function readJsonBodyLimited(request, maxBytes = 64 * 1024) {
   const chunks = [];
@@ -100,8 +103,11 @@ export async function handleV14ProjectRoute(request, subpath, {
     return { status: 200, body: { ok: true, turns } };
   }
 
-  if (subpath === '/api/agent-capabilities' && typeof capabilitiesResolver === 'function') {
-    return capabilitiesResolver(request, {
+  if (subpath === '/api/agent-capabilities') {
+    const resolver = typeof capabilitiesResolver === 'function'
+      ? capabilitiesResolver
+      : (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
+    return resolver(request, {
       origin,
       meta,
       rt,

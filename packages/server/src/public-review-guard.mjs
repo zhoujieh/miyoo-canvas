@@ -124,6 +124,12 @@ export function checkPublicProjectRoute(method, subpath) {
   if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
     return { allowed: false, status: 403 };
   }
+  if (subpath === '/api/agent-capabilities' || subpath.startsWith('/api/agent-capabilities/')) {
+    return { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/ask-user' || subpath.startsWith('/api/ask-user/') || subpath === '/api/threads') {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
