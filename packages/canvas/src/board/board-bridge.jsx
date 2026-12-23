@@ -687,7 +687,12 @@ export function LiveFrame({
     controller.current?.applyTheme(board.theme);
   }, [board.theme]);
 
-  const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey);
+  const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey, () => frameInstance?.documentKey);
+  const transparentBg = useSyncExternalStore(
+    bridges.subscribe,
+    () => Boolean(frameInstance?.state?.transparentBackground),
+    () => Boolean(frameInstance?.state?.transparentBackground),
+  );
   const activeInteractive = Boolean(interactive && isTop);
   useLayoutEffect(() => {
     const frame = controller.current;
@@ -728,7 +733,9 @@ export function LiveFrame({
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
-    tabIndex={activeInteractive && !hidden ? 0 : -1} data-interactive={activeInteractive} />;
+    tabIndex={activeInteractive && !hidden ? 0 : -1} data-interactive={activeInteractive}
+    data-frame-ready={hidden ? undefined : 'true'}
+    data-transparent-bg={transparentBg ? 'true' : undefined} />;
 }
 
 const linkAnchorStatuses = new Set(['resolved', 'not-found', 'hidden', 'offscreen']);

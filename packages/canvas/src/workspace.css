@@ -246,6 +246,15 @@ html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--
 .device-duo-icons img { width: 16px; height: auto; }
 .device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content,
 .device-screen[data-board-theme="dark"] .device-stack-layer, .device-screen[data-board-theme="dark"] .device-tabbar { background: var(--colors-device-dark); }
+.board-surface:has(> .device-screen[data-board-theme="dark"]) { background: var(--colors-device-dark); }
+/* 快照/海报已展示或实时页面已就绪（且非透明底）时去除兜底底色，消除非整数缩放下的亚像素白边（#215） */
+:is(.board-surface, .device-screen, .device-content, .device-stack-layer):has(
+  .ui-board-content-cover:not([data-motion-exit]) > [data-content-state="snapshot"],
+  [data-content-state="poster"],
+  .board-live-frame[data-frame-ready="true"]:not([data-transparent-bg="true"])
+) {
+  background: transparent;
+}
 .device-screen[data-board-theme="dark"] :is(.device-status, .device-duo-status, .pending-board, .pending-board .astryx-text) { color: var(--colors-device-light); }
 .device-screen[data-board-theme="dark"] :is(.device-status-end, .device-duo-icons) img { filter: brightness(0) invert(1); }
 .device-screen[data-board-theme="dark"] .device-home::before { background: var(--colors-device-light); }

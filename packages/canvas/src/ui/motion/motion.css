@@ -428,6 +428,12 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   pointer-events: none;
   transition-property: opacity;
 }
+.device-screen[data-board-theme="dark"] .ui-board-content-cover {
+  background: var(--colors-device-dark);
+}
+.ui-board-content-cover:has(> [data-content-state="snapshot"]) {
+  background: transparent;
+}
 .ui-board-content-cover[data-motion-exit] { transition: opacity var(--motion-base) var(--ease-out); }
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-content-cover {
   transition: none;
