@@ -264,6 +264,9 @@
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`
+- `packages/canvas/src/agents/use-companion-workspace.jsx`
+- `packages/canvas/src/review/unified-avatar-pin-model.mjs`
+- `packages/canvas/src/review/unified-avatar-pins.jsx`
 - `packages/canvas/src/ui/companion-entry.css`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`

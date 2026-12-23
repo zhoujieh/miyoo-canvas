@@ -3,6 +3,7 @@ import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
 import { createDebouncedSceneRefresher, createDoneItemTracker } from '../inspector/use-change-sheet';
+import { clearDoneStyleRulesOnBridges } from '../review/unified-avatar-pins';
 import { waitForFrame } from '../review/canvas-review';
 import {
   addBoardIdToSet,
@@ -164,6 +165,8 @@ export function useBoardRefresh({
       items: changeSheet.state.items,
     });
     if (!newlyDoneItems.length) return;
+    // 条目进入 done 时立即向内桥撤除其 APPLY_STYLES 临时草稿规则，确保 100% 看到真代码编译效果
+    clearDoneStyleRulesOnBridges({ bridges, boards: allBoardsRef.current, items: newlyDoneItems });
     const { refreshBoardIds, invalidateSnapshotBoardIds } = collectAutoRefreshTargets({
       newlyDoneItems,
       sceneBoards: sceneBoardsRef.current,

@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import {
+  PIN_LIFECYCLES,
+  PIN_PLACEMENTS,
+  buildAnchorRestoreHint,
+  derivePinLifecycle,
+  deriveUnifiedAvatarPins,
+  resolvePinInteractionPlan,
+} from '../../src/review/unified-avatar-pin-model.mjs';
+
+test('[业务] unified-avatar-pin-model：三类来源按 anchorId 聚合成 1 枚头像钉，支持画板/分组落位与公网隔离', () => {
+  const sharedAnchorId = 'anc_checkout_btn_01';
+  const changeItems = [
+    {
+      id: 'comment:a-1',
+      kind: 'comment',
+      annotationId: 'a-1',
+      sceneId: 'b-checkout',
+      route: '/checkout',
+      selector: '#buy',
+      anchorId: sharedAnchorId,
+      targetType: 'element',
+      status: 'done',
+      turnId: 'turn_1',
+      updatedAt: '2026-12-23T10:00:00.000Z',
+    },
+    {
+      id: 'style:1',
+      kind: 'style',
+      sceneId: 'b-checkout',
+      route: '/checkout',
+      selector: '#buy',
+      prop: 'borderRadius',
+      before: '4px',
+      after: '12px',
+      anchorId: sharedAnchorId,
+      targetType: 'element',
+      status: 'done',
+      turnId: 'turn_2',
+      updatedAt: '2026-12-23T10:01:00.000Z',
+    },
+    {
+      id: 'prompt:p-1',
+      kind: 'prompt',
+      sceneId: 'b-checkout',
+      route: '/checkout',
+      selector: '#buy',
+      text: '顺便加大一点内边距',
+      anchorId: sharedAnchorId,
+      targetType: 'element',
+      status: 'notified',
+      turnId: 'turn_3',
+      updatedAt: '2026-12-23T10:02:00.000Z',
+    },
+    {
+      id: 'prompt:board-1',
+      kind: 'prompt',
+      sceneId: 'b-home',
+      text: '整体换浅色卡片风格',
+      targetType: 'board',
+      status: 'done',
+      turnId: 'turn_board',
+    },
+    {
+      id: 'prompt:sec-1',
+      kind: 'prompt',
+      sceneId: 'sec-pay',
+      text: '统一本组页头间距',
+      targetType: 'section',
+      status: 'pending',
+    },
+    {
+      id: 'prompt:verified-1',
+      kind: 'prompt',
+      sceneId: 'b-done',
+      text: '已验收消失项',
+      targetType: 'board',
+      status: 'verified',
+    },
+  ];
+
+  const pins = deriveUnifiedAvatarPins({
+    changeItems,
+    annotations: [{ id: 'a-1', scene: 'b-checkout', text: '按钮偏小', author: '杰哥' }],
+    sectionIds: new Set(['sec-pay']),
+    activeAgents: [{ agentId: 'orca-claude', itemId: 'prompt:p-1', action: 'editing', color: '#435AA8' }],
+  });
+
+  // verified 项自动消失，共 3 枚钉（元素聚合 1 枚 + 画板 1 枚 + 分组 1 枚）
+  assert.equal(pins.length, 3);
+
+  const elPin = pins.find(p => p.anchorId === sharedAnchorId);
+  assert.ok(elPin);
+  assert.equal(elPin.placement, PIN_PLACEMENTS.ELEMENT);
+  assert.equal(elPin.unverifiedCount, 3);
+  assert.equal(elPin.lifecycle, PIN_LIFECYCLES.WORKING);
+  assert.equal(elPin.turnId, 'turn_3');
+  assert.equal(elPin.hasStyleDone, true);
+  assert.equal(elPin.doneStyleItems.length, 1);
+  assert.equal(elPin.agentColor, '#435AA8');
+
+  const boardPin = pins.find(p => p.sceneId === 'b-home');
+  assert.equal(boardPin.placement, PIN_PLACEMENTS.BOARD);
+  assert.equal(boardPin.lifecycle, PIN_LIFECYCLES.AWAITING_VERIFY);
+
+  const secPin = pins.find(p => p.sceneId === 'sec-pay');
+  assert.equal(secPin.placement, PIN_PLACEMENTS.SECTION);
+  assert.equal(secPin.lifecycle, PIN_LIFECYCLES.DRAFT);
+
+  // 公网评审模式不派生本地 AI 头像钉
+  const publicPins = deriveUnifiedAvatarPins({ changeItems, isPublicReview: true });
+  assert.deepEqual(publicPins, []);
+
+  // 全部通过后生命周期转为 verified
+  assert.equal(derivePinLifecycle([{ id: 'x', kind: 'prompt', status: 'verified' }]), PIN_LIFECYCLES.VERIFIED);
+});
+
+test('[业务] unified-avatar-pin-model：Hover 与 Click 严分 4 步时序（Hover 绝不触发 RESTORE_ANCHOR_V2）', () => {
+  const doneStyle = {
+    id: 'style:1',
+    kind: 'style',
+    status: 'done',
+    sceneId: 'b-detail',
+    route: '/detail/12',
+    selector: '.modal-confirm',
+    prop: 'backgroundColor',
+    before: '#eee',
+    after: '#18181b',
+  };
+  const pin = {
+    id: 'pin:element:anc_modal',
+    anchorId: 'anc_modal',
+    placement: PIN_PLACEMENTS.ELEMENT,
+    sceneId: 'b-detail',
+    route: '/detail/12',
+    selector: '.modal-confirm',
+    turnId: 'turn_modal_1',
+    doneStyleItems: [doneStyle],
+    anchor: {
+      version: 2,
+      anchorId: 'anc_modal',
+      topology: { boardId: 'b-detail', route: '/detail/12' },
+      trail: [{ action: 'click', target: { css: '#open-modal', text: '查看规格' }, replayable: true }],
+      cropRef: { dataUrl: 'data:image/png;base64,AAA' },
+      'x-trust-domain': 'local',
+    },
+  };
+
+  // Hover：展开会话卡 + 滚到 turn_modal_1 + 撤除 done 临时样式，但绝不触发 RESTORE_ANCHOR_V2
+  const hoverPlan = resolvePinInteractionPlan({
+    eventType: 'hover',
+    pin,
+    currentRoute: '/home',
+    anchorVisible: false,
+  });
+  assert.equal(hoverPlan.openSessionCard, true);
+  assert.equal(hoverPlan.scrollToTurnId, 'turn_modal_1');
+  assert.equal(hoverPlan.clearStyleItems.length, 1);
+  assert.equal(hoverPlan.shouldRestoreAnchor, false);
+
+  // 显式 Click 且当前页面未命中锚点：触发 RESTORE_ANCHOR_V2 自动还原二级页/弹窗现场
+  const clickPlan = resolvePinInteractionPlan({
+    eventType: 'click',
+    pin,
+    currentRoute: '/home',
+    anchorVisible: false,
+  });
+  assert.equal(clickPlan.openSessionCard, true);
+  assert.equal(clickPlan.shouldRestoreAnchor, true);
+
+  // 公网信任域即使显式 Click 也绝不自动重放 trail，而是给出清晰路径提示 + 落点小图
+  const publicClickPlan = resolvePinInteractionPlan({
+    eventType: 'click',
+    pin: { ...pin, anchor: { ...pin.anchor, 'x-trust-domain': 'public' } },
+    currentRoute: '/home',
+    anchorVisible: false,
+  });
+  assert.equal(publicClickPlan.shouldRestoreAnchor, false);
+  assert.ok(publicClickPlan.fallbackHint);
+  assert.match(publicClickPlan.fallbackHint.message, /\/detail\/12/);
+  assert.match(publicClickPlan.fallbackHint.message, /查看规格/);
+  assert.equal(publicClickPlan.fallbackHint.cropUrl, 'data:image/png;base64,AAA');
+
+  const hint = buildAnchorRestoreHint(pin.anchor);
+  assert.equal(hint.route, '/detail/12');
+});
+
+test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改前回放/松手恢复及头像钉渲染', async () => {
+  const {
+    UnifiedAvatarPinStage,
+    applyHoldCompareStyle,
+    clearDoneStyleRulesOnBridges,
+  } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const sentCommands = [];
+  const fakeFrame = {
+    ready: true,
+    state: { route: '/checkout' },
+    request: async (cmd, payload) => {
+      sentCommands.push({ cmd, payload });
+      return { ok: true };
+    },
+  };
+  const fakeBridges = {
+    get: id => (id === 'b-checkout' ? fakeFrame : null),
+    getStack: () => null,
+    entries: () => [['b-checkout', fakeFrame]],
+  };
+  const styleItem = {
+    id: 'style:1',
+    kind: 'style',
+    status: 'done',
+    sceneId: 'b-checkout',
+    route: '/checkout',
+    selector: '#buy',
+    prop: 'borderRadius',
+    before: '4px',
+    after: '12px',
+  };
+
+  // 查看 done 态钉时立即发送 APPLY_STYLES { [prop]: null } 撤除临时草稿规则
+  const clearedCount = clearDoneStyleRulesOnBridges({ bridges: fakeBridges, boards: new Map(), items: [styleItem] });
+  assert.equal(clearedCount, 1);
+  assert.equal(sentCommands[0].cmd, BRIDGE_COMMANDS.APPLY_STYLES);
+  assert.deepEqual(sentCommands[0].payload.patch, { borderRadius: null });
+
+  // 按住对比改前：按下回放 before，松手撤除恢复真代码
+  applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: true });
+  assert.deepEqual(sentCommands[1].payload.patch, { borderRadius: '4px' });
+  applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: false });
+  assert.deepEqual(sentCommands[2].payload.patch, { borderRadius: null });
+
+  // 渲染统一头像钉（working 态呼吸光环 + 聚合角标数字；awaiting_verify 态停止呼吸常驻勾）
+  const html = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+    pins: [
+      {
+        id: 'pin:1',
+        anchorId: 'anc_1',
+        placement: PIN_PLACEMENTS.ELEMENT,
+        lifecycle: PIN_LIFECYCLES.WORKING,
+        unverifiedCount: 3,
+        kinds: ['comment', 'style', 'prompt'],
+        x: 240,
+        y: 300,
+      },
+      {
+        id: 'pin:2',
+        anchorId: 'anc_2',
+        placement: PIN_PLACEMENTS.BOARD,
+        lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY,
+        unverifiedCount: 1,
+        kinds: ['prompt'],
+        x: 600,
+        y: 120,
+      },
+    ],
+  }));
+  assert.match(html, /data-pin-lifecycle="working"/);
+  assert.match(html, /class="unified-avatar-pin-ring"/);
+  assert.match(html, /data-pin-count="3"/);
+  assert.match(html, /data-pin-lifecycle="awaiting_verify"/);
+});

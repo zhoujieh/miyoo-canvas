@@ -1,0 +1,295 @@
+import { computeCanonicalAnchorId } from '@miyoo/schema/element-anchor';
+
+/**
+ * 统一「头像钉」派生、聚合与 4 步交互时序纯函数模型（单一事实源）：
+ * - 将 `comment`（按 C 评论）、`style`（按 V 调样式）、`prompt`（随行 AI 指令）统一派生为同款头像钉；
+ * - 元素级按 `anchorId`（ElementAnchorV2 规范化键）聚合成 1 枚头像钉，角标示未验条数；
+ * - 画板级落画板外壳右上角标题旁（不遮 iframe）；分组级落 Section 标题胶囊右侧；
+ * - 生命周期：`draft` → `working`（排队/干活中带呼吸光环）→ `awaiting_verify`（改完待验常驻提醒）→ `verified`（消失，历史留在场景会话）；
+ * - 严格区分 Hover vs Click：Hover 绝不触发页面跳路由或弹窗回放；仅显式点击触发 `RESTORE_ANCHOR_V2`。
+ */
+
+export const PIN_LIFECYCLES = Object.freeze({
+  DRAFT: 'draft',
+  WORKING: 'working',
+  AWAITING_VERIFY: 'awaiting_verify',
+  VERIFIED: 'verified',
+});
+
+export const PIN_PLACEMENTS = Object.freeze({
+  ELEMENT: 'element',
+  BOARD: 'board',
+  SECTION: 'section',
+});
+
+const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
+const IN_FLIGHT_ITEM_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
+const DONE_ITEM_STATUSES = new Set(['done', 'replied']);
+
+function isVisiblePinItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.removedFromSource || item.legacyResolved) return false;
+  if (item.status === 'verified') return false;
+  return item.kind === 'comment' || item.kind === 'style' || item.kind === 'prompt';
+}
+
+export function resolvePinPlacement(item, sectionIds = null) {
+  if (!item) return PIN_PLACEMENTS.BOARD;
+  if (item.targetType === 'section' || (sectionIds && item.sceneId && sectionIds.has(item.sceneId))) {
+    return PIN_PLACEMENTS.SECTION;
+  }
+  const hasElementTarget = Boolean(
+    item.targetType === 'element'
+    || item.selector
+    || item.point
+    || item.anchor?.element?.selector
+    || item.anchor?.element?.point
+    || item.anchor?.target?.css,
+  );
+  if (hasElementTarget) return PIN_PLACEMENTS.ELEMENT;
+  return PIN_PLACEMENTS.BOARD;
+}
+
+export function resolvePinAnchorKey(item, placement = null) {
+  const effectivePlacement = placement ?? resolvePinPlacement(item);
+  if (effectivePlacement === PIN_PLACEMENTS.SECTION) {
+    return `section:${item?.sceneId || 'unknown'}`;
+  }
+  if (effectivePlacement === PIN_PLACEMENTS.BOARD) {
+    return `board:${item?.sceneId || 'unknown'}`;
+  }
+  if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
+    return item.anchorId.trim();
+  }
+  if (typeof item?.anchor?.anchorId === 'string' && item.anchor.anchorId.trim()) {
+    return item.anchor.anchorId.trim();
+  }
+  return computeCanonicalAnchorId({
+    sceneId: item?.sceneId ?? null,
+    route: item?.route ?? item?.anchor?.topology?.route ?? '/',
+    selector: item?.selector ?? item?.anchor?.element?.selector ?? null,
+    tag: item?.tag ?? item?.anchor?.element?.tag ?? null,
+    elementText: item?.elementText ?? item?.anchor?.element?.text ?? null,
+    point: item?.point ?? item?.anchor?.element?.point ?? null,
+  });
+}
+
+function findActiveAgentForItems(items, activeAgents = []) {
+  if (!Array.isArray(activeAgents) || !activeAgents.length) return null;
+  const itemIds = new Set(items.map(i => i?.id).filter(Boolean));
+  const anchorIds = new Set(items.map(i => i?.anchorId || i?.anchor?.anchorId).filter(Boolean));
+  const sceneIds = new Set(items.map(i => i?.sceneId).filter(Boolean));
+
+  for (const agent of activeAgents) {
+    if (!agent || !ACTIVE_AGENT_ACTIONS.has(agent.action)) continue;
+    if (agent.itemId && itemIds.has(agent.itemId)) return agent;
+    if (agent.anchorId && anchorIds.has(agent.anchorId)) return agent;
+    if (Array.isArray(agent.targets)) {
+      for (const target of agent.targets) {
+        if (!target || !ACTIVE_AGENT_ACTIONS.has(target.action)) continue;
+        if ((target.itemId && itemIds.has(target.itemId)) || (target.anchorId && anchorIds.has(target.anchorId))) {
+          return agent;
+        }
+      }
+    }
+    if (!agent.itemId && agent.boardId && sceneIds.has(agent.boardId)) {
+      const hasInFlightOnBoard = items.some(i => i.sceneId === agent.boardId && IN_FLIGHT_ITEM_STATUSES.has(i.status));
+      if (hasInFlightOnBoard) return agent;
+    }
+  }
+  return null;
+}
+
+/**
+ * 推导聚合头像钉的视觉生命周期状态：
+ * - `working`: 排队/干活中（pending+activeBatchId / notified / acked / 活跃 Agent 正在操作）→ 呼吸光环；
+ * - `awaiting_verify`: 改完待验（done / replied）→ 停止呼吸、常驻原地提醒「看哪里」；
+ * - `draft`: 仅未发送草稿；
+ * - `verified`: 全部已验收 → 播放收起微动效后从画布消失。
+ */
+export function derivePinLifecycle(items = [], activeAgents = []) {
+  const active = (Array.isArray(items) ? items : []).filter(isVisiblePinItem);
+  if (!active.length) return PIN_LIFECYCLES.VERIFIED;
+
+  const hasInFlight = active.some(item => (
+    IN_FLIGHT_ITEM_STATUSES.has(item.status)
+    || item.unifiedState === 'queued'
+    || item.unifiedState === 'processing'
+    || (item.status === 'pending' && Boolean(item.activeBatchId))
+  ));
+  if (hasInFlight || Boolean(findActiveAgentForItems(active, activeAgents))) {
+    return PIN_LIFECYCLES.WORKING;
+  }
+
+  const hasDone = active.some(item => (
+    DONE_ITEM_STATUSES.has(item.status)
+    || item.unifiedState === 'awaiting_verify'
+  ));
+  if (hasDone) return PIN_LIFECYCLES.AWAITING_VERIFY;
+
+  return PIN_LIFECYCLES.DRAFT;
+}
+
+function pickRichestAnchor(items, annotationsById) {
+  let best = null;
+  for (const item of items) {
+    const candidate = item.anchor ?? (item.annotationId ? annotationsById?.get(item.annotationId)?.['x-anchor'] : null) ?? null;
+    if (!candidate) continue;
+    if (!best) { best = candidate; continue; }
+    if ((candidate.version ?? 0) > (best.version ?? 0)) { best = candidate; continue; }
+    if (!best.cropRef && candidate.cropRef) { best = candidate; continue; }
+    if ((candidate.trail?.length ?? 0) > (best.trail?.length ?? 0)) { best = candidate; }
+  }
+  return best;
+}
+
+/**
+ * 从修改单条目 + 评论标注派生统一头像钉列表（公网评审模式返回空数组，保留原有访客评论展示）。
+ */
+export function deriveUnifiedAvatarPins({
+  changeItems = [],
+  annotations = [],
+  sectionIds = null,
+  activeAgents = [],
+  isPublicReview = false,
+} = {}) {
+  if (isPublicReview) return [];
+
+  const sectionSet = sectionIds instanceof Set ? sectionIds : (Array.isArray(sectionIds) ? new Set(sectionIds) : null);
+  const annotationsById = new Map();
+  for (const note of annotations ?? []) {
+    if (note?.id) annotationsById.set(note.id, note);
+  }
+
+  const groups = new Map();
+  for (const rawItem of changeItems ?? []) {
+    if (!isVisiblePinItem(rawItem)) continue;
+    const note = rawItem.kind === 'comment' && rawItem.annotationId ? annotationsById.get(rawItem.annotationId) : null;
+    const enriched = note
+      ? {
+          ...rawItem,
+          sceneId: rawItem.sceneId ?? note.scene ?? null,
+          route: rawItem.route ?? note.route ?? note['x-anchor']?.route ?? null,
+          point: rawItem.point ?? note.point ?? null,
+          anchor: rawItem.anchor ?? note['x-anchor'] ?? null,
+          text: rawItem.text ?? note.text ?? '',
+          author: rawItem.author ?? note.author ?? null,
+          authorAvatar: note['x-author-avatar'] ?? null,
+        }
+      : rawItem;
+
+    const placement = resolvePinPlacement(enriched, sectionSet);
+    const anchorKey = resolvePinAnchorKey(enriched, placement);
+    const groupKey = `${placement}:${anchorKey}`;
+    const list = groups.get(groupKey) ?? [];
+    list.push(enriched);
+    groups.set(groupKey, list);
+  }
+
+  const pins = [];
+  for (const [groupKey, items] of groups.entries()) {
+    const sorted = [...items].sort((a, b) => String(a.updatedAt ?? a.createdAt ?? '').localeCompare(String(b.updatedAt ?? b.createdAt ?? '')));
+    const latest = sorted.at(-1);
+    const placement = resolvePinPlacement(latest, sectionSet);
+    const anchorId = resolvePinAnchorKey(latest, placement);
+    const lifecycle = derivePinLifecycle(sorted, activeAgents);
+    if (lifecycle === PIN_LIFECYCLES.VERIFIED) continue;
+
+    const workingAgent = findActiveAgentForItems(sorted, activeAgents);
+    const turnId = [...sorted].reverse().find(i => typeof i.turnId === 'string' && i.turnId)?.turnId ?? null;
+    const sessionId = [...sorted].reverse().find(i => typeof i.sessionId === 'string' && i.sessionId)?.sessionId ?? null;
+    const anchor = pickRichestAnchor(sorted, annotationsById);
+    const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
+
+    pins.push({
+      id: `pin:${groupKey}`,
+      anchorId,
+      placement,
+      sceneId: latest.sceneId ?? anchor?.topology?.boardId ?? null,
+      route: latest.route ?? anchor?.topology?.route ?? null,
+      selector: latest.selector ?? anchor?.element?.selector ?? null,
+      point: latest.point ?? anchor?.element?.point ?? null,
+      anchor,
+      items: sorted,
+      unverifiedCount: sorted.length,
+      lifecycle,
+      turnId,
+      sessionId,
+      agentId: workingAgent?.agentId ?? latest.handledBy ?? null,
+      agentColor: workingAgent?.color ?? null,
+      author: latest.author ?? null,
+      authorAvatar: latest.authorAvatar ?? null,
+      doneStyleItems,
+      hasStyleDone: doneStyleItems.length > 0,
+      kinds: [...new Set(sorted.map(i => i.kind))],
+      annotationIds: sorted.map(i => i.annotationId).filter(Boolean),
+    });
+  }
+
+  return pins;
+}
+
+/**
+ * 构建非自动重放场景下的清晰路径提示（含路由、操作路径与落点小图）。
+ */
+export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
+  const route = anchor?.topology?.route ?? anchor?.route ?? fallbackRoute ?? null;
+  const trailLabels = (anchor?.trail ?? [])
+    .map(step => step?.target?.text || step?.target?.ariaLabel || step?.overlay?.text || step?.action)
+    .filter(Boolean);
+  const parts = [];
+  if (route) parts.push(`页面 ${route}`);
+  if (trailLabels.length) parts.push(`路径：${trailLabels.join(' → ')}`);
+  const message = parts.length
+    ? `请打开对应现场查看（${parts.join('，')}）`
+    : '目标元素当前未在可见画面中，请打开对应页面或弹窗后查看';
+  return {
+    message,
+    route,
+    trailLabels,
+    cropUrl: anchor?.cropRef?.dataUrl ?? null,
+  };
+}
+
+/**
+ * 计算点击 / Hover 头像钉的 4 步精确时序计划：
+ * ① Hover/点击均展开阶段 ③ 场景会话卡并滚动高亮到 `turnId`；
+ * ② 若包含 `done` 态样式条目，立即撤除其 `APPLY_STYLES` 临时草稿规则以展示 100% 真代码效果；
+ * ③ 会话卡内提供「按住对比改前」；
+ * ④ Hover 严禁触发路由跳转或弹窗重放；仅显式点击且元素未命中时触发 `RESTORE_ANCHOR_V2`。
+ */
+export function resolvePinInteractionPlan({
+  eventType = 'hover',
+  pin,
+  isPublicReview = false,
+  currentRoute = null,
+  anchorVisible = true,
+} = {}) {
+  if (!pin) {
+    return {
+      openSessionCard: false,
+      scrollToTurnId: null,
+      clearStyleItems: [],
+      shouldRestoreAnchor: false,
+      fallbackHint: null,
+    };
+  }
+
+  const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
+  const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
+  const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
+  const isExplicitClick = eventType === 'click';
+  const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
+  const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
+  const canAutoRestore = Boolean(isExplicitClick && !trustPublic && needsRestore && (pin.anchor || pin.selector));
+
+  return {
+    openSessionCard: true,
+    scrollToTurnId: pin.turnId ?? null,
+    clearStyleItems,
+    shouldRestoreAnchor: canAutoRestore,
+    fallbackHint: (isExplicitClick && needsRestore && (trustPublic || (!hasReplayableTrail && !pin.anchor)))
+      ? buildAnchorRestoreHint(pin.anchor, pin.route)
+      : null,
+  };
+}

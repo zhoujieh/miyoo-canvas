@@ -637,8 +637,6 @@ export function useCanvasReview({
   };
 }
 
-const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
-
 export function CanvasAnnotations({
   scene,
   review,
@@ -686,17 +684,6 @@ export function CanvasAnnotations({
     [suppressedBoardIds],
   );
   const activeNote = isAdding ? null : review.note;
-  const activeBoardBusy = Boolean(
-    activeNote && (
-      suppressedBoards?.has(activeNote.scene)
-      || agents.some(agent => agent?.boardId === activeNote.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
-    ),
-  );
-  useEffect(() => {
-    if (activeNote && activeBoardBusy) {
-      review.closeActive();
-    }
-  }, [activeNote?.id, activeBoardBusy]);
   const displayed = activeNote ?? itemsById.get(review.pinHighlight);
   const activeBoard = displayed ? scene.boards.find(entry => entry.id === displayed.scene) : null;
   const activeState = activeBoard ? bridges.get(activeBoard.id)?.state : null;

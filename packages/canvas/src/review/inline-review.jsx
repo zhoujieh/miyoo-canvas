@@ -642,20 +642,14 @@ export function InlineReviewOverlay({
   const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;
   const previewNote = !activeNote && !draft && !isVoiceExpanded && !isVoiceOptimistic && preview && showPassivePins ? itemsById?.get(preview.id) : null;
   const viewing = activeNote ?? previewNote;
-  const isViewingBusy = Boolean(
-    viewing && (
-      suppressedBoards?.has(viewing.scene)
-      || (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
-    ),
-  );
   const surfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
 
   useLayoutEffect(() => {
-    if (activeNote || draft || !visible || !showPassivePins || isViewingBusy || (preview && !itemsById?.has(preview.id))) {
+    if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
       setPreview(null);
     }
     return cancelLeave;
-  }, [activeNote?.id, draft?.id, visible, showPassivePins, isViewingBusy, preview?.id, itemsById]);
+  }, [activeNote?.id, draft?.id, visible, showPassivePins, preview?.id, itemsById]);
   useEscapeDismiss({
     active: Boolean(preview),
     layout: true,
@@ -668,7 +662,7 @@ export function InlineReviewOverlay({
   });
 
   const [height, setHeight] = useState(0);
-  const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || (viewing && !isViewingBusy)));
+  const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || viewing));
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
     const width = isVoiceExpanded ? VOICE_COMPOSER_WIDTH : isAdding ? COMPOSER_WIDTH : CARD_WIDTH;

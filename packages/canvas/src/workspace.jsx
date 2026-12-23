@@ -15,6 +15,7 @@ import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
+import { useCompanionWorkspace } from './agents/use-companion-workspace';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
 import { VoiceRecordingBeacon } from './ui/voice-pill';
@@ -470,31 +471,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const agentLaunch = useAgentLaunch({ connected, enabled: capabilities.canCollaborateAgent, storage: storage(), onNotify: showTransientStatus });
 
   const {
-    activeSelectedTargetAgentId,
-    selectedBoardTargetAgentId,
-    pendingTargetPick,
-    setPendingTargetPick,
-    hasWakeableAgent,
-    targetResolution,
-    commentTargetAgent,
-    commentNeedsAgentPick,
-    inspectorTargetAgent,
-    inspectorNeedsAgentPick,
-    changeSheetAgents,
-    dispatchTargetItems,
-    handleDirectDispatchElement,
-    handleDirectLaunchElement,
-    handleLaunchedSession,
-    handleNotifyAgent,
-    handleSelectTargetAgent,
+    activeSelectedTargetAgentId, selectedBoardTargetAgentId, pendingTargetPick, setPendingTargetPick,
+    hasWakeableAgent, targetResolution, commentTargetAgent, commentNeedsAgentPick, inspectorTargetAgent,
+    changeSheetAgents, dispatchTargetItems, handleLaunchedSession, handleNotifyAgent, handleSelectTargetAgent,
   } = useAgentSelection({
-    mergedAgents,
-    changeSheet,
-    review,
-    styles,
-    tabs,
-    model,
-    entries,
+    mergedAgents, changeSheet, review, styles, tabs, model, entries,
     selected, board, currentGroupId: current.id, currentGroupTitle: current.title,
     canCreateSession: capabilities.canCollaborateAgent && agentLaunch.available,
     showTransientStatus, clearBrowserStatus,
@@ -577,8 +558,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const statusToast = browserStatus || directPromptToast;
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
+  const companion = useCompanionWorkspace({
+    canvasActive, overlays, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview,
+    current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
+    activeAgents: workspaceActivity.effectiveAgents, targetAgent: inspectorTargetAgent ?? commentTargetAgent,
+    agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
+    editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
+    dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, showTransientStatus,
+  });
 
-  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} changeItems={changeSheet.state.items} mergedAgents={mergedAgents} inspectorTargetAgent={inspectorTargetAgent} inspectorNeedsAgentPick={inspectorNeedsAgentPick} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={capabilities.canCollaborateAgent ? handleDirectDispatchElement : undefined} onDirectLaunch={capabilities.canCollaborateAgent ? (args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })) : undefined} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
+  const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
   const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : undefined} />;
   const emptyGuide = <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} hasConnectedAgent={capabilities.canCollaborateAgent && mergedAgents.length > 0} onCreateScene={sceneActions.createScene} onNotify={showTransientStatus} onOpenAgent={() => document.querySelector('[data-testid="agent-toolbar-trigger"]')?.click()} />;
   const scenePanelContent = <>
@@ -630,6 +619,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onRefreshAll={refreshData}
             onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
             expandingElement={expandBoard.expanding}
+            onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} historyEngine={canvasHistory.engine} historyNotice={canvasHistory.notice} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
@@ -677,6 +667,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={capabilities.canCollaborateAgent && rightDockOpen} registry={slots} />
       <CompanionFloatSlot registry={slots} />
+      {companion.overlay}
       {!drawerLayout && <DesktopScenePanel expanded={desktopScenesOpen} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
         resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length === 0}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
