@@ -1,7 +1,53 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+function isReadableDir(dirPath) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) return false;
+  try {
+    if (!statSync(dirPath).isDirectory()) return false;
+    accessSync(dirPath, constants.R_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 解析可用的子进程 cwd：优先使用调用方传入且存在可读的目录，否则回退 fallbackDir（默认 homedir()）。
+ */
+export function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
+  if (isReadableDir(preferredDir)) return preferredDir;
+  if (isReadableDir(fallbackDir)) return fallbackDir;
+  const home = homedir();
+  if (isReadableDir(home)) return home;
+  return undefined;
+}
+
+/**
+ * 校验当前进程 cwd 是否有效；失效时自动切换至 fallbackDir（默认 homedir()），兜底异常不阻断启动。
+ */
+export function ensureSafeProcessCwd(
+  fallbackDir = homedir(),
+  { getCwd = () => process.cwd(), chdir = dir => process.chdir(dir) } = {},
+) {
+  try {
+    const current = getCwd();
+    if (isReadableDir(current)) return { changed: false, cwd: current };
+  } catch {
+    // 当前工作目录已被清理或不可访问，继续尝试回退到安全目录。
+  }
+  const target = resolveSafeCwd(fallbackDir, homedir());
+  if (!target) return { changed: false, cwd: null };
+  try {
+    chdir(target);
+    return { changed: true, cwd: target };
+  } catch {
+    return { changed: false, cwd: null };
+  }
+}
 
 /**
  * 常量时间字符串比对：任一参数非字符串或长度不一致时返回 `false`。

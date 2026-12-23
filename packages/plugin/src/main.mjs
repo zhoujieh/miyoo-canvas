@@ -29,6 +29,7 @@ import {
   samePath,
 } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '@miyoo/server/project-location';
+import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
 import {
   checkRemoteLatestVersion,
@@ -871,10 +872,12 @@ export default async function activate(orca) {
         if (targetVersion) {
           args.push('--target', targetVersion);
         }
+        const safeCwd = resolveSafeCwd();
         const child = spawn(process.execPath, args, {
           detached: true,
           stdio: 'ignore',
           env: { ...process.env },
+          ...(safeCwd ? { cwd: safeCwd } : {}),
         });
         child.unref();
 

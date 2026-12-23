@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { isMainEntry, safeEqualText } from './runtime-utils.mjs';
+import { ensureSafeProcessCwd, isMainEntry, safeEqualText } from './runtime-utils.mjs';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1141,6 +1141,7 @@ export async function start(options = {}) {
 }
 
 async function main() {
+  ensureSafeProcessCwd();
   const dist = resolveCanvasDist();
   await readFile(path.join(dist, 'index.html'));
   const { values } = parseArgs({
