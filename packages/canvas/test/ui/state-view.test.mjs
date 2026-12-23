@@ -155,13 +155,12 @@ test('[业务] StateView 与 EmptyScenesGuide 直接向原生 EmptyState actions
   const egHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, {
     canEditCanvas: true, onCreateScene: () => {},
   }));
-  assert.ok(egHtml.includes('用 AI 创建') && egHtml.includes('手动新建场景'));
-  assert.ok(egHtml.includes('empty-scenes-ai-btn') && egHtml.includes('empty-scenes-manual-btn'));
-  assert.ok(egHtml.indexOf('empty-scenes-manual-btn') < egHtml.indexOf('empty-scenes-ai-btn'), '手动新建场景应排在用 AI 创建上方');
+  assert.ok(egHtml.includes('手动新建场景') && egHtml.includes('empty-scenes-manual-btn'));
+  assert.equal(egHtml.includes('empty-scenes-ai-btn'), false, '旧复制提示词 AI 按钮应已移除');
 
   const roHtml = renderToStaticMarkup(React.createElement(EmptyScenesGuide, { canEditCanvas: false }));
   assert.equal(roHtml.includes('手动新建场景'), false);
-  assert.equal(roHtml.includes('用 AI 创建'), false);
+  assert.equal(roHtml.includes('empty-scenes-ai-btn'), false);
 });
 
 test('[业务] ScenePanelHeader 通过 renderTrigger 正确渲染右上角 + 新建入口（#160）', async () => {

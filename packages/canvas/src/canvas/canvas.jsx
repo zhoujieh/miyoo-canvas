@@ -704,7 +704,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && (Boolean(review.voice?.isActive) || (mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))))}
-      overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
+      overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} hideDraftComposer={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
       agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}

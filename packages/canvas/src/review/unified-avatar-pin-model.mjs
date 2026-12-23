@@ -253,9 +253,22 @@ export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
 }
 
 /**
+ * 生成待发样式聚合头像气泡的极简摘要（如「已调 圆角、背景色 等 2 项」）。
+ */
+export function buildStylePinSummary(pin) {
+  const styleItems = (pin?.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+  if (!styleItems.length) return null;
+  const labels = [...new Set(styleItems.map(item => item.label || item.prop).filter(Boolean))];
+  if (!labels.length) return `已调 ${styleItems.length} 项样式`;
+  if (labels.length === 1) return `已调 ${labels[0]}`;
+  if (labels.length === 2) return `已调 ${labels[0]}、${labels[1]}`;
+  return `已调 ${labels[0]}、${labels[1]} 等 ${labels.length} 项`;
+}
+
+/**
  * 计算点击 / Hover 头像钉的 4 步精确时序计划：
- * ① Hover/点击均展开阶段 ③ 场景会话卡并滚动高亮到 `turnId`；
- * ② 若包含 `done` 态样式条目，立即撤除其 `APPLY_STYLES` 临时草稿规则以展示 100% 真代码效果；
+ * ① 待发样式草稿钉（draft）：有本地 Agent 权限时 Hover 原地以三态形变展开极简输入框并带出属性摘要，回车直发；无权限仅展示摘要；
+ * ② 干活中/待验钉：Hover/点击展开阶段 ③ 场景会话卡并滚动高亮到 `turnId`，撤除 `done` 态 `APPLY_STYLES` 临时草稿规则；
  * ③ 会话卡内提供「按住对比改前」；
  * ④ Hover 严禁触发路由跳转或弹窗重放；仅显式点击且元素未命中时触发 `RESTORE_ANCHOR_V2`。
  */
@@ -263,12 +276,16 @@ export function resolvePinInteractionPlan({
   eventType = 'hover',
   pin,
   isPublicReview = false,
+  canCollaborateAgent = !isPublicReview,
   currentRoute = null,
   anchorVisible = true,
 } = {}) {
   if (!pin) {
     return {
       openSessionCard: false,
+      targetPhase: null,
+      styleSummary: null,
+      pendingStyleItemIds: [],
       scrollToTurnId: null,
       clearStyleItems: [],
       shouldRestoreAnchor: false,
@@ -277,6 +294,11 @@ export function resolvePinInteractionPlan({
   }
 
   const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
+  const pendingStyleItems = (pin.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+  const isDraftStylePin = pin.lifecycle === PIN_LIFECYCLES.DRAFT && pendingStyleItems.length > 0;
+  const styleSummary = isDraftStylePin ? buildStylePinSummary(pin) : null;
+  const pendingStyleItemIds = isDraftStylePin ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
+
   const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
   const isExplicitClick = eventType === 'click';
@@ -284,8 +306,15 @@ export function resolvePinInteractionPlan({
   const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
   const canAutoRestore = Boolean(isExplicitClick && !trustPublic && needsRestore && (pin.anchor || pin.selector));
 
+  const targetPhase = isDraftStylePin
+    ? (canCollaborateAgent ? 'composer' : 'summary')
+    : 'session-card';
+
   return {
-    openSessionCard: true,
+    openSessionCard: targetPhase === 'session-card',
+    targetPhase,
+    styleSummary,
+    pendingStyleItemIds,
     scrollToTurnId: pin.turnId ?? null,
     clearStyleItems,
     shouldRestoreAnchor: canAutoRestore,

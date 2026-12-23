@@ -89,14 +89,15 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
   }
 
   if (pin.placement === PIN_PLACEMENTS.BOARD) {
-    const heading = area.querySelector(`[data-board="${esc}"] .board-heading`)
-      ?? area.querySelector(`[data-board="${esc}"] .board-surface`);
-    const rect = heading?.getBoundingClientRect();
+    // 画板级头像钉落在画板底部角落外侧：绝不遮挡 iframe，也彻底避开右上角 `(i)` / `←` 外置操作栏
+    const surface = area.querySelector(`[data-board="${esc}"] .board-surface`)
+      ?? area.querySelector(`[data-board="${esc}"] .device-content`);
+    const rect = surface?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    return { x: Math.round(rect.right - 16), y: Math.round(rect.top + 14), anchorVisible: true };
+    return { x: Math.round(rect.right - 18), y: Math.round(rect.bottom + 14), anchorVisible: true };
   }
 
-  // 元素级：优先使用 ElementAnchorV2 实时锚点投影（覆盖 style / prompt / comment），其次使用归一化 point，未命中再退化至画板右上角外壳
+  // 元素级：优先使用 ElementAnchorV2 实时锚点投影（覆盖 style / prompt / comment），其次使用归一化 point，未命中再退化至画板底部角落外侧
   const content = area.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`)
     ?? area.querySelector(`[data-board="${esc}"] .device-content`);
   const rect = content?.getBoundingClientRect();
@@ -124,8 +125,8 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
     return { x: Math.round(x), y: Math.round(y), anchorVisible: true };
   }
 
-  // 页面未命中该锚点（例如位于二级页或未打开弹窗）：落画板右上角外壳处提醒，点击触发 RESTORE_ANCHOR_V2
-  return { x: Math.round(rect.right - 16), y: Math.round(rect.top - 14), anchorVisible: false };
+  // 页面未命中该锚点（例如位于二级页或未打开弹窗）：落画板底部角落外侧提醒，避开右上角 `(i)`/`←`，点击触发 RESTORE_ANCHOR_V2
+  return { x: Math.round(rect.right - 18), y: Math.round(rect.bottom + 14), anchorVisible: false };
 }
 
 /**

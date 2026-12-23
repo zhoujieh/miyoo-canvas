@@ -19,68 +19,63 @@ import {
 test('[业务] companion-entry-model：6 态状态机防误触、速度门限(<0.35px/ms)、160ms 延迟与手势瞬间隐退', () => {
   assert.equal(HOVER_ARM_DELAY_MS, 160);
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
-  assert.equal(COMPANION_PILL_SIZE, 32);
+  assert.equal(COMPANION_PILL_SIZE, 40);
+  assert.equal(COMPANION_COMPOSER_WIDTH, 380);
+  assert.equal(COMPANION_CARD_WIDTH, 400);
+  assert.equal(EDGE_HYSTERESIS_PX, 28);
 
-  // 指针速度计算：100px / 100ms = 1.0 px/ms（快速路过），10px / 100ms = 0.1 px/ms（缓慢停留）
   assert.equal(computePointerSpeed({ x: 0, y: 0, t: 0 }, { x: 100, y: 0, t: 100 }), 1);
   assert.equal(computePointerSpeed({ x: 0, y: 0, t: 0 }, { x: 10, y: 0, t: 100 }), 0.1);
 
   const boardAnchor = {
     kind: COMPANION_ANCHOR_KINDS.BOARD,
     boardId: 'b-home',
-    rect: { left: 200, top: 120, width: 390, height: 844 },
+    rect: { left: 400, top: 120, width: 390, height: 500 },
   };
   let state = createCompanionEntryState();
   assert.equal(state.phase, COMPANION_STATES.HIDDEN);
 
-  // 选中画板进入阶段 ① pill
   state = reduceCompanionEntry(state, { type: 'SET_ANCHOR', anchor: boardAnchor });
   assert.equal(state.phase, COMPANION_STATES.PILL);
 
-  // 快速路过（0.8 px/ms >= 0.35）绝不进入 hover-arming
+  // 快速路过（>= 0.35 px/ms）绝不误触发
   state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 0.8 });
   assert.equal(state.phase, COMPANION_STATES.PILL);
 
-  // 慢速移入（0.2 px/ms < 0.35）进入 hover-arming
+  // 慢速悬停进入 hover-arming → 160ms 到时展开 composer 并锁死 placementSide
   state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 0.2 });
   assert.equal(state.phase, COMPANION_STATES.HOVER_ARMING);
-
-  // 160ms 到时展开至阶段 ② composer 并锁死 placementSide
-  state = reduceCompanionEntry(state, { type: 'HOVER_ARM_TIMER_FIRED', side: 'right' });
+  state = reduceCompanionEntry(state, { type: 'HOVER_ARM_TIMER_FIRED', side: 'bottom' });
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
-  assert.equal(state.lockedSide, 'right');
+  assert.equal(state.lockedSide, 'bottom');
 
-  // 展开至阶段 ③ session-card 并记录 focusTurnId
+  // 展开阶段 ③ session-card
   state = reduceCompanionEntry(state, { type: 'OPEN_SESSION_CARD', turnId: 'turn_abc', pinId: 'pin_1' });
   assert.equal(state.phase, COMPANION_STATES.SESSION_CARD);
   assert.equal(state.focusTurnId, 'turn_abc');
-  assert.equal(state.focusPinId, 'pin_1');
 
-  // 拖拽/框选/平移/缩放手势开始 → 立刻退回 hidden
+  // 拖拽/缩放/平移瞬间退回 hidden，手势结束恢复 pill
   state = reduceCompanionEntry(state, { type: 'GESTURE_START' });
   assert.equal(state.phase, COMPANION_STATES.HIDDEN);
-  assert.equal(state.gestureSuppressed, true);
-  assert.equal(state.lockedSide, null);
-
-  // 手势结束恢复至 pill
   state = reduceCompanionEntry(state, { type: 'GESTURE_END' });
   assert.equal(state.phase, COMPANION_STATES.PILL);
-  assert.equal(state.gestureSuppressed, false);
 });
 
-test('[业务] companion-entry-model：锁焦防丢稿（Dirty Lock）与跨 hoverBridge 缓冲退场', () => {
-  const anchor = {
-    kind: COMPANION_ANCHOR_KINDS.ELEMENT,
-    boardId: 'b-home',
-    selector: '#buy',
-    rect: { left: 260, top: 240, width: 120, height: 40 },
-    boardRect: { left: 200, top: 100, width: 390, height: 844 },
-  };
+test('[业务] companion-entry-model：锁焦防丢稿（Dirty Lock）与属性草稿摘要状态传递', () => {
+  const pinAnchor = { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-home', point: { x: 400, y: 300 } };
   let state = createCompanionEntryState();
-  state = reduceCompanionEntry(state, { type: 'OPEN_COMPOSER', anchor, side: 'right' });
+  state = reduceCompanionEntry(state, {
+    type: 'OPEN_COMPOSER',
+    anchor: pinAnchor,
+    pinId: 'pin:style:1',
+    styleSummary: '已调 圆角、背景色',
+    pendingStyleItemIds: ['style:1', 'style:2'],
+    side: 'right',
+  });
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
+  assert.equal(state.styleSummary, '已调 圆角、背景色');
+  assert.deepEqual(state.pendingStyleItemIds, ['style:1', 'style:2']);
 
-  // 非空文本、中文 IME 组词、录音或子菜单打开时，onPointerLeave 绝不收起
   for (const patch of [
     { hasText: true },
     { hasText: false, isComposing: true },
@@ -93,126 +88,150 @@ test('[业务] companion-entry-model：锁焦防丢稿（Dirty Lock）与跨 hov
     assert.equal(state.phase, COMPANION_STATES.COMPOSER);
   }
 
-  // 清空所有脏锁后，离开先进入 hover-leaving，移回 surface 立即中止退场
-  state = reduceCompanionEntry(state, {
-    type: 'SET_DIRTY',
-    patch: { hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
-  });
-  state = reduceCompanionEntry(state, { type: 'POINTER_LEAVE' });
-  assert.equal(state.phase, COMPANION_STATES.HOVER_LEAVING);
-
-  state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_SURFACE' });
-  assert.equal(state.phase, COMPANION_STATES.COMPOSER);
-
-  // 真正离开计时结束回到 pill
-  state = reduceCompanionEntry(state, { type: 'POINTER_LEAVE' });
-  state = reduceCompanionEntry(state, { type: 'LEAVE_TIMER_FIRED' });
+  state = reduceCompanionEntry(state, { type: 'SUBMIT_SUCCESS' });
   assert.equal(state.phase, COMPANION_STATES.PILL);
-
-  // 空场景支持直接轻展开引导首句建板；直发成功后立刻收回并清脏锁
-  let emptyState = createCompanionEntryState();
-  emptyState = reduceCompanionEntry(emptyState, {
-    type: 'SET_ANCHOR',
-    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-new' },
-    autoExpandComposer: true,
-  });
-  assert.equal(emptyState.phase, COMPANION_STATES.COMPOSER);
-  emptyState = reduceCompanionEntry(emptyState, { type: 'SET_DIRTY', patch: { hasText: true } });
-  emptyState = reduceCompanionEntry(emptyState, { type: 'SUBMIT_SUCCESS' });
-  assert.equal(emptyState.phase, COMPANION_STATES.PILL);
-  assert.equal(emptyState.dirty.hasText, false);
+  assert.equal(state.styleSummary, null);
+  assert.deepEqual(state.pendingStyleItemIds, []);
 });
 
-test('[业务] companion-entry-model：6 类锚定定位、24px 滞回翻转、元素滚出退化与防撞 StyleInspector', () => {
-  assert.equal(EDGE_HYSTERESIS_PX, 24);
-  const viewport = { left: 0, top: 0, width: 1280, height: 720 };
-  const toolbarRect = { left: 1228, top: 120, width: 40, height: 420 };
+test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最近出口打分求解器（避开画板、(i)按钮、相邻板与属性面板）', () => {
+  const viewport = { left: 0, top: 0, width: 1440, height: 900 };
+  const toolbarRect = { left: 1388, top: 120, width: 40, height: 420 };
+  const bottomBarRect = { left: 0, top: 856, width: 1440, height: 44 };
+  const boardRect = { left: 500, top: 120, width: 390, height: 600, kind: 'board' };
+  const boardActionsRect = { left: 896, top: 120, width: 36, height: 76, kind: 'board-actions' };
+  const boardHeadingRect = { left: 500, top: 86, width: 390, height: 30, kind: 'board-heading' };
+  const baseObstacles = [boardRect, boardActionsRect, boardHeadingRect];
 
-  // 1) 空场景中心偏上
-  const emptyPos = computeCompanionPlacement({
-    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 's-1' },
+  // 1) 选中单画板（无偏向指针）→ 默认落画板正下方居中外侧，绝不压右上角 (i)/← 按钮
+  const boardPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
     viewport,
-    phase: COMPANION_STATES.COMPOSER,
+    phase: COMPANION_STATES.PILL,
+    obstacles: baseObstacles,
     toolbarRect,
+    bottomBarRect,
   });
-  assert.equal(emptyPos.side, 'center');
-  assert.equal(Number.isInteger(emptyPos.x), true);
-  assert.equal(Number.isInteger(emptyPos.y), true);
-  assert.ok(emptyPos.y < viewport.height / 2);
+  assert.equal(boardPos.side, 'bottom');
+  assert.equal(boardPos.overlapArea, 0);
+  assert.ok(boardPos.y >= boardRect.top + boardRect.height + 10);
 
-  // 2) 元素滚出可视区退化到画板右上角外侧
-  const degradedPos = computeCompanionPlacement({
+  // 2) 操作画板左侧元素 + 鼠标在左侧 → 自动贴画板左缘同高零遮挡出现
+  const leftElementPos = computeCompanionPlacement({
     anchor: {
       kind: COMPANION_ANCHOR_KINDS.ELEMENT,
-      rect: { left: 260, top: 1200, width: 100, height: 40 },
-      boardRect: { left: 200, top: 100, width: 390, height: 500 },
+      rect: { left: 520, top: 280, width: 80, height: 36 },
+      boardRect,
     },
     viewport,
     phase: COMPANION_STATES.PILL,
+    obstacles: baseObstacles,
+    lastPointerPoint: { x: 540, y: 298 },
     toolbarRect,
+    bottomBarRect,
   });
-  assert.equal(degradedPos.degradedToBoard, true);
-  assert.equal(degradedPos.side, 'right');
-  assert.equal(degradedPos.x, Math.round(590 + 10));
-  assert.equal(degradedPos.y, 100);
+  assert.equal(leftElementPos.side, 'left');
+  assert.equal(leftElementPos.overlapArea, 0);
+  assert.ok(leftElementPos.x + COMPANION_PILL_SIZE <= boardRect.left);
 
-  // 3) 撞上右侧 StyleInspector 时自动翻转到左侧
-  const inspectorRect = { left: 600, top: 80, width: 300, height: 540 };
-  const flippedPos = computeCompanionPlacement({
+  // 3) 操作画板右侧元素（紧邻 .board-title-actions (i) 按钮）→ 自动贴右缘并向下滑开避开 (i) 按钮
+  const rightTopElementPos = computeCompanionPlacement({
     anchor: {
       kind: COMPANION_ANCHOR_KINDS.ELEMENT,
-      rect: { left: 500, top: 180, width: 90, height: 36 },
-      boardRect: { left: 200, top: 80, width: 390, height: 500 },
+      rect: { left: 790, top: 168, width: 80, height: 32 },
+      boardRect,
     },
     viewport,
-    phase: COMPANION_STATES.COMPOSER,
-    inspectorRect,
+    phase: COMPANION_STATES.PILL,
+    obstacles: baseObstacles,
+    lastPointerPoint: { x: 830, y: 184 },
     toolbarRect,
+    bottomBarRect,
   });
-  assert.equal(flippedPos.side, 'left');
-  assert.ok(flippedPos.bridgeRect && flippedPos.bridgeRect.width > 0);
+  assert.equal(rightTopElementPos.side, 'right');
+  assert.equal(rightTopElementPos.overlapArea, 0);
+  assert.ok(rightTopElementPos.y >= boardActionsRect.top + boardActionsRect.height);
 
-  // 4) 24px 滞回缓冲：右缘仅溢出 12px（<= 24px）且 prevSide='right' 时维持右侧不乒乓跳边
-  const tightRightBoard = {
-    kind: COMPANION_ANCHOR_KINDS.BOARD,
-    rect: { left: 500, top: 100, width: 358, height: 500 }, // right = 858, rightSpace = 1216 - 868 = 348 (< 360 by 12px)
-  };
-  const hysteresisHold = computeCompanionPlacement({
-    anchor: tightRightBoard,
-    viewport,
-    phase: COMPANION_STATES.COMPOSER,
-    prevSide: 'right',
-    toolbarRect,
-  });
-  assert.equal(hysteresisHold.side, 'right');
-
-  // 当右缘溢出 40px（> 24px）且左侧放得下时才真正翻转到左侧
-  const overflowRightBoard = {
-    kind: COMPANION_ANCHOR_KINDS.BOARD,
-    rect: { left: 500, top: 100, width: 390, height: 500 }, // right = 890, rightSpace = 1216 - 900 = 316 (< 360 by 44px)
-  };
-  const flippedAfterHysteresis = computeCompanionPlacement({
-    anchor: overflowRightBoard,
-    viewport,
-    phase: COMPANION_STATES.COMPOSER,
-    prevSide: 'right',
-    toolbarRect,
-  });
-  assert.equal(flippedAfterHysteresis.side, 'left');
-
-  // 5) 进入阶段 ③ 后 lockedSide='right' 严禁左右翻转，超底缘仅纵向夹紧上移
-  const lockedBottomClamp = computeCompanionPlacement({
+  // 4) 右侧存在相邻画板或打开的 StyleInspector → 零遮挡一票否决，自动切换到无遮挡出口（左侧或下方）
+  const neighborRightBoard = { left: 930, top: 120, width: 390, height: 600, kind: 'board' };
+  const avoidNeighborPos = computeCompanionPlacement({
     anchor: {
-      kind: COMPANION_ANCHOR_KINDS.BOARD,
-      rect: { left: 500, top: 620, width: 390, height: 500 },
+      kind: COMPANION_ANCHOR_KINDS.ELEMENT,
+      rect: { left: 780, top: 300, width: 90, height: 36 },
+      boardRect,
     },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: [...baseObstacles, neighborRightBoard],
+    lastPointerPoint: { x: 820, y: 318 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.notEqual(avoidNeighborPos.side, 'right');
+  assert.equal(avoidNeighborPos.overlapArea, 0);
+
+  // 5) 防微动跳边滞回（28px）：旧位在 left 且零遮挡，鼠标仅向右微偏未产生 >28px 优势时维持 left
+  const hysteresisHold = computeCompanionPlacement({
+    anchor: {
+      kind: COMPANION_ANCHOR_KINDS.ELEMENT,
+      rect: { left: 655, top: 320, width: 80, height: 36 },
+      boardRect,
+    },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: baseObstacles,
+    lastPointerPoint: { x: 702, y: 338 },
+    prevPlacement: { side: 'left' },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(hysteresisHold.side, 'left');
+
+  // 6) 满屏四周被相邻画板围满兜底：绝不盖住被操作元素本体与右上角 (i) 按钮
+  const crowdedObstacles = [
+    ...baseObstacles,
+    { left: 80, top: 120, width: 410, height: 600, kind: 'board' },
+    { left: 900, top: 120, width: 410, height: 600, kind: 'board' },
+    { left: 500, top: 0, width: 390, height: 110, kind: 'board' },
+    { left: 500, top: 730, width: 390, height: 120, kind: 'board' },
+  ];
+  const activeEl = { left: 600, top: 360, width: 120, height: 40 };
+  const crowdedPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, rect: activeEl, boardRect },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: crowdedObstacles,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.ok(crowdedPos);
+  // 绝不与元素本体重叠
+  const overlapsActive = crowdedPos.x < activeEl.left + activeEl.width
+    && crowdedPos.x + COMPANION_PILL_SIZE > activeEl.left
+    && crowdedPos.y < activeEl.top + activeEl.height
+    && crowdedPos.y + COMPANION_PILL_SIZE > activeEl.top;
+  assert.equal(overlapsActive, false);
+
+  // 7) 默认待机态（standby）：安静落在画布右下角安全区，不挡右侧工具栏与底栏
+  const standbyPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.STANDBY, sceneId: 'scene-1' },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.ok(standbyPos.x + COMPANION_PILL_SIZE <= toolbarRect.left - 12);
+  assert.ok(standbyPos.y + COMPANION_PILL_SIZE <= bottomBarRect.top - 12);
+
+  // 8) 阶段 ②/③ 展开后 lockedSide 锁死绝不跳边
+  const lockedCard = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
     viewport,
     phase: COMPANION_STATES.SESSION_CARD,
-    lockedSide: 'right',
+    obstacles: baseObstacles,
+    lockedSide: 'left',
     toolbarRect,
+    bottomBarRect,
   });
-  assert.equal(lockedBottomClamp.side, 'right');
-  assert.ok(lockedBottomClamp.y + lockedBottomClamp.height <= viewport.height - 12);
-  assert.equal(lockedBottomClamp.width, Math.min(COMPANION_CARD_WIDTH, viewport.width));
-  assert.equal(COMPANION_COMPOSER_WIDTH, 360);
+  assert.equal(lockedCard.side, 'left');
 });

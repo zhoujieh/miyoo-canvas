@@ -1,19 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Popover, Text } from '../ui/controls';
+import { IconButton, Popover, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AgentPickerPanel } from './agent-picker-popover';
-import { AgentTargetIcon } from './agent-status-pill';
 import { useCompanionStreamStore } from './companion-stream-store.mjs';
 
 const EMPTY = Object.freeze([]);
 
 /**
- * 随行 AI 输入框（阶段 ②）内嵌能力选择器：
- * - Agent / 模型 / 推理等级与本场景热会话切换（复用 AgentPickerPanel + EffortElasticSlider）；
- * - 本机已装 Skill 多选与已配 MCP 勾选（消费预热缓存 GET /api/agent-capabilities）；
- * - 公网评审模式自动隐藏且不触发任何能力探测请求。
+ * 随行极简输入框（阶段 ②）左侧唯一 `+` 聚合菜单：
+ * 将 Agent/模型、推理等级（EffortElasticSlider）、本场景热会话切换/新建、
+ * 本机已装 Skill、已配 MCP、以及「仅保存为待办评论 / 查看会话」统一收进这 1 个 `+` 号浮层，
+ * 彻底告别输入框下方零散药丸工具条。
  */
-export function CompanionCapabilitiesPicker({
+export function CompanionPlusMenu({
   canCollaborateAgent = true,
   agents = EMPTY,
   targetAgent = null,
@@ -23,13 +22,18 @@ export function CompanionCapabilitiesPicker({
   storage = null,
   selectedSkills = EMPTY,
   selectedMcps = EMPTY,
+  isCommentDraft = false,
+  canSaveCommentOnly = false,
+  onSaveCommentOnly = null,
+  onExpandSession = null,
   onToggleSkill = null,
   onToggleMcp = null,
   onSelectSession = null,
   onConfirmLaunch = null,
   onSubmenuOpenChange = null,
 }) {
-  const [openMenu, setOpenMenu] = useState(null); // 'agent' | 'skill' | 'mcp' | null
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState('agent'); // 'agent' | 'skill' | 'mcp'
   const [agentView, setAgentView] = useState('sessions');
   const capabilities = useCompanionStreamStore(state => state.capabilities);
 
@@ -44,141 +48,190 @@ export function CompanionCapabilitiesPicker({
 
   if (!canCollaborateAgent) return null;
 
-  const setMenu = next => {
-    setOpenMenu(next);
-    onSubmenuOpenChange?.(Boolean(next));
+  const handleOpenChange = nextOpen => {
+    setOpen(nextOpen);
+    onSubmenuOpenChange?.(nextOpen);
   };
 
-  const agentLabel = targetAgent?.displayName || targetAgent?.name || targetAgent?.brandLabel || '选择会话';
+  const badgeCount = selectedSkills.length + selectedMcps.length;
 
-  return (
-    <div className="companion-composer-tools" data-testid="companion-capabilities-picker">
-      <Popover
-        isOpen={openMenu === 'agent'}
-        onOpenChange={open => setMenu(open ? 'agent' : null)}
-        placement="top start"
-        trigger={
+  const menuContent = (
+    <div className="companion-plus-menu" data-testid="companion-plus-menu">
+        <div className="companion-plus-tabs" role="tablist" aria-label="AI 能力配置">
           <button
             type="button"
-            className="companion-cap-btn"
-            data-testid="companion-agent-picker-trigger"
-            data-active={Boolean(targetAgent) || undefined}
-            aria-label="选择 Agent、模型与会话"
+            role="tab"
+            className="companion-plus-tab"
+            aria-selected={tab === 'agent'}
+            data-testid="companion-plus-tab-agent"
+            onClick={() => setTab('agent')}
           >
-            <AgentTargetIcon agent={targetAgent} size={13} fallback={<Glyph name="Cpu" size={13} />} />
-            <span>{agentLabel}</span>
-            <Glyph name="ChevronDown" size={12} />
+            <Glyph name="Cpu" size={13} />
+            <span>模型/会话</span>
           </button>
-        }
-      >
-        <AgentPickerPanel
-          view={agentView}
-          onViewChange={setAgentView}
-          launchState={launchState}
-          agents={sceneSessions.length ? sceneSessions : agents}
-          selectedAgentId={targetAgent?.agentId ?? null}
-          currentGroupId={currentGroupId}
-          currentGroupTitle={currentGroupTitle}
-          storage={storage}
-          confirmLabel="新建并设为当前"
-          onSelectSession={agent => {
-            onSelectSession?.(agent);
-            setMenu(null);
-          }}
-          onConfirmLaunch={onConfirmLaunch ? async cfg => {
-            const res = await onConfirmLaunch(cfg);
-            if (res?.ok) setMenu(null);
-            return res;
-          } : null}
-          onClose={() => setMenu(null)}
-        />
-      </Popover>
+          <button
+            type="button"
+            role="tab"
+            className="companion-plus-tab"
+            aria-selected={tab === 'skill'}
+            data-testid="companion-plus-tab-skill"
+            onClick={() => setTab('skill')}
+          >
+            <Glyph name="Zap" size={13} />
+            <span>Skill{selectedSkills.length ? ` (${selectedSkills.length})` : ''}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="companion-plus-tab"
+            aria-selected={tab === 'mcp'}
+            data-testid="companion-plus-tab-mcp"
+            onClick={() => setTab('mcp')}
+          >
+            <Glyph name="Package" size={13} />
+            <span>MCP{selectedMcps.length ? ` (${selectedMcps.length})` : ''}</span>
+          </button>
+        </div>
 
-      {skills.length > 0 && (
-        <Popover
-          isOpen={openMenu === 'skill'}
-          onOpenChange={open => setMenu(open ? 'skill' : null)}
-          placement="top start"
-          trigger={
-            <button
-              type="button"
-              className="companion-cap-btn"
-              data-testid="companion-skill-picker-trigger"
-              data-active={selectedSkills.length > 0 || undefined}
-              aria-label="选择本机已装 Skill"
-            >
-              <Glyph name="Zap" size={12} />
-              <span>{selectedSkills.length ? `Skill ${selectedSkills.length}` : 'Skill'}</span>
-            </button>
-          }
-        >
-          <div className="companion-cap-popover" data-testid="companion-skill-menu">
-            {skills.map(skill => {
-              const active = selectedSkills.includes(skill.id);
-              return (
-                <button
-                  key={skill.id}
-                  type="button"
-                  className="companion-cap-item"
-                  data-selected={active || undefined}
-                  data-skill-id={skill.id}
-                  onClick={() => onToggleSkill?.(skill.id)}
-                >
-                  <Glyph name={active ? 'Check' : 'Zap'} size={13} />
-                  <span className="companion-cap-item-meta">
-                    <Text size="sm" weight="semibold">{skill.name || skill.id}</Text>
-                    {skill.description && <span className="companion-cap-item-desc">{skill.description}</span>}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Popover>
-      )}
+        <div className="companion-plus-panel">
+          {tab === 'agent' && (
+            <AgentPickerPanel
+              view={agentView}
+              onViewChange={setAgentView}
+              launchState={launchState}
+              agents={sceneSessions.length ? sceneSessions : agents}
+              selectedAgentId={targetAgent?.agentId ?? null}
+              currentGroupId={currentGroupId}
+              currentGroupTitle={currentGroupTitle}
+              storage={storage}
+              confirmLabel="新建并设为当前"
+              onSelectSession={agent => {
+                onSelectSession?.(agent);
+                handleOpenChange(false);
+              }}
+              onConfirmLaunch={onConfirmLaunch ? async cfg => {
+                const res = await onConfirmLaunch(cfg);
+                if (res?.ok) handleOpenChange(false);
+                return res;
+              } : null}
+              onClose={() => handleOpenChange(false)}
+            />
+          )}
 
-      {mcps.length > 0 && (
-        <Popover
-          isOpen={openMenu === 'mcp'}
-          onOpenChange={open => setMenu(open ? 'mcp' : null)}
-          placement="top start"
-          trigger={
-            <button
-              type="button"
-              className="companion-cap-btn"
-              data-testid="companion-mcp-picker-trigger"
-              data-active={selectedMcps.length > 0 || undefined}
-              aria-label="勾选已配 MCP 服务"
-            >
-              <Glyph name="Package" size={12} />
-              <span>{selectedMcps.length ? `MCP ${selectedMcps.length}` : 'MCP'}</span>
-            </button>
-          }
-        >
-          <div className="companion-cap-popover" data-testid="companion-mcp-menu">
-            {mcps.map(mcp => {
-              const active = selectedMcps.includes(mcp.id);
-              return (
-                <button
-                  key={mcp.id}
-                  type="button"
-                  className="companion-cap-item"
-                  data-selected={active || undefined}
-                  data-mcp-id={mcp.id}
-                  onClick={() => onToggleMcp?.(mcp.id)}
-                >
-                  <Glyph name={active ? 'Check' : 'Package'} size={13} />
-                  <span className="companion-cap-item-meta">
-                    <Text size="sm" weight="semibold">{mcp.id}</Text>
-                    <span className="companion-cap-item-desc">
-                      {[mcp.scope, mcp.transport].filter(Boolean).join(' · ')}
+          {tab === 'skill' && (
+            <div className="companion-cap-list" data-testid="companion-skill-menu">
+              {skills.length > 0 ? skills.map(skill => {
+                const active = selectedSkills.includes(skill.id);
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    className="companion-cap-item"
+                    data-selected={active || undefined}
+                    data-skill-id={skill.id}
+                    onClick={() => onToggleSkill?.(skill.id)}
+                  >
+                    <Glyph name={active ? 'Check' : 'Zap'} size={13} />
+                    <span className="companion-cap-item-meta">
+                      <Text size="sm" weight="semibold">{skill.name || skill.id}</Text>
+                      {skill.description && <span className="companion-cap-item-desc">{skill.description}</span>}
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Popover>
-      )}
-    </div>
+                  </button>
+                );
+              }) : (
+                <Text type="caption" color="secondary" className="companion-cap-empty">未检测到本机已装 Skill</Text>
+              )}
+            </div>
+          )}
+
+          {tab === 'mcp' && (
+            <div className="companion-cap-list" data-testid="companion-mcp-menu">
+              {mcps.length > 0 ? mcps.map(mcp => {
+                const active = selectedMcps.includes(mcp.id);
+                return (
+                  <button
+                    key={mcp.id}
+                    type="button"
+                    className="companion-cap-item"
+                    data-selected={active || undefined}
+                    data-mcp-id={mcp.id}
+                    onClick={() => onToggleMcp?.(mcp.id)}
+                  >
+                    <Glyph name={active ? 'Check' : 'Package'} size={13} />
+                    <span className="companion-cap-item-meta">
+                      <Text size="sm" weight="semibold">{mcp.id}</Text>
+                      <span className="companion-cap-item-desc">
+                        {[mcp.scope, mcp.transport].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                  </button>
+                );
+              }) : (
+                <Text type="caption" color="secondary" className="companion-cap-empty">未检测到已配 MCP 服务</Text>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="companion-plus-footer">
+          {isCommentDraft && onSaveCommentOnly && (
+            <button
+              type="button"
+              className="companion-plus-action"
+              data-testid="companion-save-comment-only"
+              disabled={!canSaveCommentOnly}
+              onClick={() => {
+                handleOpenChange(false);
+                onSaveCommentOnly();
+              }}
+            >
+              <Glyph name="MessageSquarePlus" size={14} />
+              <span>仅保存为待办评论</span>
+            </button>
+          )}
+          {onExpandSession && (
+            <button
+              type="button"
+              className="companion-plus-action"
+              data-testid="companion-expand-session"
+              onClick={() => {
+                handleOpenChange(false);
+                onExpandSession();
+              }}
+            >
+              <Glyph name="MessagesSquare" size={14} />
+              <span>展开本场景完整会话</span>
+            </button>
+          )}
+        </div>
+      </div>
+  );
+
+  return (
+    <Popover
+      isOpen={open}
+      onOpenChange={handleOpenChange}
+      placement="above"
+      alignment="start"
+      padding={0}
+      label="模型、Skill、MCP 与会话选项"
+      content={menuContent}
+    >
+      <span className="companion-plus-trigger-wrap">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="companion-plus-btn"
+          label="模型、Skill、MCP 与会话选项"
+          tooltip="模型、Skill、MCP 与会话"
+          data-testid="companion-plus-trigger"
+          aria-expanded={open}
+          icon={<Glyph name="Plus" size={16} />}
+        />
+        {badgeCount > 0 && <span className="companion-plus-dot" aria-hidden="true" />}
+      </span>
+    </Popover>
   );
 }
+
+export const CompanionCapabilitiesPicker = CompanionPlusMenu;

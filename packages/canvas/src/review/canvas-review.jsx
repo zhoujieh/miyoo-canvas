@@ -658,6 +658,7 @@ export function CanvasAnnotations({
   visible,
   overlays = true,
   hidePassivePins = false,
+  hideDraftComposer = false,
   suppressedBoardIds = null,
   mode = 'preview',
   hasWakeableAgent = true,
@@ -731,6 +732,7 @@ export function CanvasAnnotations({
       onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       onMarkHandled={onMarkHandled}
       showPassivePins={overlays && !hidePassivePins}
+      hideDraftComposer={hideDraftComposer}
       suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}

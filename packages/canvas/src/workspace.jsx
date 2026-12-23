@@ -14,7 +14,6 @@ import { deriveWorkspaceAgentActivity } from './agents/agent-activity-selector.m
 import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
-import { AgentToolbarEntry } from './agents/agent-toolbar-entry';
 import { resolveChangeItemLocateAction, useCompanionWorkspace } from './agents/use-companion-workspace';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
@@ -410,11 +409,15 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       if (!note) return missing();
       const result = await review.open(note, true, locateBoard);
       if (!result?.ok || !result.located) missing();
+      else if (capabilities.canCollaborateAgent) companion.focusChangeItem?.(item);
       return;
     }
     review.leave();
     locateBoard(item.sceneId);
-    if (item.kind !== 'style') return;
+    if (item.kind !== 'style') {
+      if (capabilities.canCollaborateAgent) companion.focusChangeItem?.(item);
+      return;
+    }
     const targetFrame = await waitForFrame(bridges, item.sceneId);
     if (request !== locating.current) return;
     if (!targetFrame?.ready) return missing();
@@ -572,7 +575,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
   const companion = useCompanionWorkspace({
-    canvasActive, overlays, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview,
+    canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
     activeAgents: workspaceActivity.effectiveAgents, targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
@@ -583,7 +586,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
   const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : undefined} onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : undefined} />;
-  const emptyGuide = <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} hasConnectedAgent={capabilities.canCollaborateAgent && mergedAgents.length > 0} onCreateScene={sceneActions.createScene} onNotify={showTransientStatus} onOpenAgent={() => document.querySelector('[data-testid="agent-toolbar-trigger"]')?.click()} />;
+  const emptyGuide = <EmptyScenesGuide canEditCanvas={capabilities.canEditCanvas} onCreateScene={sceneActions.createScene} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
@@ -639,20 +642,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}
             canWriteAnnotation={capabilities.canWriteAnnotation} canCollaborateAgent={capabilities.canCollaborateAgent} canManageScenarios={capabilities.canManageScenarios}
             cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}
-            agentTrigger={capabilities.canCollaborateAgent ? <AgentToolbarEntry
-              connected={connected}
-              agents={mergedAgents}
-              recentAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
-              hasActiveDelivery={hasActiveDelivery}
-              launchState={agentLaunch}
-              groups={entries}
-              currentGroupId={current.id}
-              currentGroupTitle={current.title}
-              sessionActions={sessionActions}
-              storage={storage()}
-              onSelectSession={agent => handleSelectTargetAgent(agent, selected)}
-              onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
-            /> : null}
             changeSheetTrigger={showChangeSheetEntry ? <ChangeSheetToolbarButton
               count={backlogItems.length}
               open={canvasActive && changeSheet.open}

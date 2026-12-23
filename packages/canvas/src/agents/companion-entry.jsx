@@ -1,24 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { IconButton, MiYooProvider, canvasTheme } from '../ui/controls';
-import { Glyph } from '../ui/icons';
 import {
-  AnimatePresence,
-  ExpandingSurface,
+  ChatComposer,
+  ChatComposerDrawer,
+  ChatComposerInput,
+  ChatSendButton,
+  IconButton,
+  MiYooProvider,
+  Text,
+  canvasTheme,
+} from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { MiyooAvatar } from '../ui/miyoo-avatar';
+import { VoicePill } from '../ui/voice-pill';
+import {
   MOTION_DURATION,
   MOTION_EASE,
   motion,
+  useMotionValue,
   useReducedMotion,
+  useSpring,
 } from '../ui/motion';
+import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { themeStore } from '../workspace/theme.mjs';
-import { AgentTargetIcon } from './agent-status-pill';
-import { SceneWorkingRing } from './scene-working-ring';
-import { CompanionCapabilitiesPicker } from './companion-capabilities-picker';
+import { AgentAuroraGlow } from './agent-aurora-glow';
+import { CompanionPlusMenu } from './companion-capabilities-picker';
 import { CompanionSessionCard } from './companion-session-card';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
+  COMPANION_ANCHOR_KINDS,
   COMPANION_CARD_WIDTH,
   COMPANION_COMPOSER_WIDTH,
+  COMPANION_PILL_SIZE,
   COMPANION_STATES,
   HOVER_ARM_DELAY_MS,
   HOVER_LEAVE_DELAY_MS,
@@ -28,6 +41,8 @@ import {
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
+const POS_SPRING = { stiffness: 380, damping: 32, mass: 0.7 };
+const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 
 function readViewportRect() {
   if (typeof window === 'undefined') return { left: 0, top: 0, width: 1280, height: 720 };
@@ -43,14 +58,42 @@ function readElementRect(selector) {
 }
 
 /**
- * 随行 AI 入口主体（支持直接 SSR 渲染测试，默认由 CompanionEntryPortal 挂载至 document.body）。
- * 严格使用屏幕像素级 `translate3d(Math.round(x)px, Math.round(y)px, 0)` 与 `ui/motion` 三段 60fps 零重排形变。
+ * 采集画布当前全部禁区障碍矩形（全部可见画板主体、右上角 `(i)`/`←` 外置操作栏、标题热区）。
+ */
+function collectLiveObstacles() {
+  if (typeof document === 'undefined') return EMPTY;
+  const list = [];
+  for (const el of document.querySelectorAll('[data-board] .board-surface')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board' });
+  }
+  for (const el of document.querySelectorAll('.board-title-actions')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions' });
+  }
+  for (const el of document.querySelectorAll('.board-heading')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-heading' });
+  }
+  for (const el of document.querySelectorAll('.section-title-actions')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'section-actions' });
+  }
+  return list;
+}
+
+/**
+ * 随行 MiYoo AI 入口单表面三态连续形变体：
+ * - 外层 Portal 使用 Motion `useSpring` 弹簧平滑跟随轨迹（无瞬移）；
+ * - 内层采用唯一一张 `<motion.div>` 液态玻璃表面在 40×40 MiYoo IP 入口 ⇄ 380px 原生 `ChatComposer` ⇄ 400px 原生 `ChatLayout` 会话卡之间连续形变；
+ * - 完整复用 `@astryxdesign/core/Chat` 组件族（`ChatComposer` + `ChatComposerInput` + `ChatComposerDrawer` + `ChatSendButton`），语音复用 `VoicePill`。
  */
 export function CompanionEntrySurface({
   state,
   dispatch,
   sceneId,
   sceneTitle = '',
+  connected = true,
   canCollaborateAgent = true,
   agents = EMPTY,
   targetAgent = null,
@@ -62,17 +105,23 @@ export function CompanionEntrySurface({
   voice = null,
   promptVoiceResult = null,
   restoreNotice = null,
+  lastPointerPoint = null,
+  obstacles = null,
   viewportRect = null,
   inspectorRect = null,
   toolbarRect = null,
+  leftPanelRect = null,
+  bottomBarRect = null,
   onSelectSession = null,
   onConfirmLaunch = null,
   onSubmitPrompt = null,
+  onSaveCommentOnly = null,
   onSendFollowUp = null,
   onHoldCompareStart = null,
   onHoldCompareEnd = null,
   onRestoreAnchor = null,
   onVerifyItem = null,
+  onDismissCommentDraft = null,
   store = companionStreamStore,
 }) {
   const reduced = Boolean(useReducedMotion());
@@ -82,11 +131,12 @@ export function CompanionEntrySurface({
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
-  const [measuredHeight, setMeasuredHeight] = useState(0);
 
   const armTimerRef = useRef(null);
   const leaveTimerRef = useRef(null);
   const pointerSampleRef = useRef(null);
+  const prevPlacementRef = useRef(null);
+  const hadVisiblePosRef = useRef(false);
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
   const pendingAskCount = useMemo(
@@ -108,20 +158,6 @@ export function CompanionEntrySurface({
     setText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
   }, [promptVoiceResult]);
 
-  const handleTogglePromptVoice = useCallback(target => {
-    if (!voice) return;
-    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
-      void voice.stopAndSummarize?.();
-      return;
-    }
-    void voice.startCaptureSession?.({
-      id: `companion:${target}:${Date.now()}`,
-      targetKind: 'prompt',
-      sceneTabId: sceneId,
-      draftText: target === 'composer' ? text : '',
-    });
-  }, [voice, sceneId, text]);
-
   useEffect(() => {
     dispatch({
       type: 'SET_DIRTY',
@@ -142,7 +178,7 @@ export function CompanionEntrySurface({
       dispatch({
         type: 'HOVER_ARM_TIMER_FIRED',
         targetPhase: pendingAskCount > 0 ? COMPANION_STATES.SESSION_CARD : COMPANION_STATES.COMPOSER,
-        side: state.placementSide ?? 'right',
+        side: state.placementSide ?? 'bottom',
       });
     }, HOVER_ARM_DELAY_MS);
     return () => clearTimeout(armTimerRef.current);
@@ -161,22 +197,33 @@ export function CompanionEntrySurface({
     ? (state.returnPhase || COMPANION_STATES.COMPOSER)
     : state.phase;
 
-  const placement = useMemo(() => computeCompanionPlacement({
-    anchor: state.anchor,
-    viewport: viewportRect ?? readViewportRect(),
-    phase: effectivePhase,
-    surfaceHeight: measuredHeight || undefined,
-    inspectorRect: inspectorRect ?? readElementRect('#canvas-inspector'),
-    toolbarRect: toolbarRect ?? readElementRect('.canvas-toolbar'),
-    prevSide: state.placementSide,
-    lockedSide: state.lockedSide,
-  }), [
+  const placement = useMemo(() => {
+    const resolved = computeCompanionPlacement({
+      anchor: state.anchor,
+      viewport: viewportRect ?? readViewportRect(),
+      phase: effectivePhase,
+      obstacles: obstacles ?? collectLiveObstacles(),
+      lastPointerPoint,
+      inspectorRect: inspectorRect ?? readElementRect('#canvas-inspector'),
+      toolbarRect: toolbarRect ?? readElementRect('.canvas-controls'),
+      leftPanelRect: leftPanelRect ?? readElementRect('.desktop-panel--left'),
+      bottomBarRect: bottomBarRect ?? readElementRect('.workspace-status-bar'),
+      prevSide: state.placementSide,
+      prevPlacement: prevPlacementRef.current,
+      lockedSide: state.lockedSide,
+    });
+    if (resolved) prevPlacementRef.current = resolved;
+    return resolved;
+  }, [
     state.anchor,
     viewportRect,
     effectivePhase,
-    measuredHeight,
+    obstacles,
+    lastPointerPoint,
     inspectorRect,
     toolbarRect,
+    leftPanelRect,
+    bottomBarRect,
     state.placementSide,
     state.lockedSide,
   ]);
@@ -186,6 +233,28 @@ export function CompanionEntrySurface({
       dispatch({ type: 'SYNC_PLACEMENT_SIDE', side: placement.side });
     }
   }, [placement?.side, dispatch]);
+
+  const rawX = useMotionValue(placement?.x ?? 0);
+  const rawY = useMotionValue(placement?.y ?? 0);
+  const springX = useSpring(rawX, POS_SPRING);
+  const springY = useSpring(rawY, POS_SPRING);
+
+  useEffect(() => {
+    if (!placement || state.phase === COMPANION_STATES.HIDDEN) {
+      hadVisiblePosRef.current = false;
+      return;
+    }
+    if (!hadVisiblePosRef.current || reduced) {
+      rawX.jump(placement.x);
+      rawY.jump(placement.y);
+      springX.jump(placement.x);
+      springY.jump(placement.y);
+      hadVisiblePosRef.current = true;
+    } else {
+      rawX.set(placement.x);
+      rawY.set(placement.y);
+    }
+  }, [placement?.x, placement?.y, state.phase, reduced, rawX, rawY, springX, springY]);
 
   const handleToggleSkill = useCallback(skillId => {
     setSelectedSkills(prev => (prev.includes(skillId) ? prev.filter(id => id !== skillId) : [...prev, skillId]));
@@ -199,17 +268,36 @@ export function CompanionEntrySurface({
     dispatch({ type: 'SET_DIRTY', patch });
   }, [dispatch]);
 
-  const handleSubmit = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || submitting || !onSubmitPrompt) return;
+  const handleTogglePromptVoice = useCallback(target => {
+    if (!voice) return;
+    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
+      void voice.stopAndSummarize?.();
+      return;
+    }
+    void voice.startCaptureSession?.({
+      id: `companion:${target}:${Date.now()}`,
+      targetKind: 'prompt',
+      sceneTabId: sceneId,
+      draftText: target === 'composer' ? text : '',
+    });
+  }, [voice, sceneId, text]);
+
+  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+  const hasPendingStylesToSend = Array.isArray(state.pendingStyleItemIds) && state.pendingStyleItemIds.length > 0;
+  const canSubmitComposer = !submitting && (Boolean(text.trim()) || hasPendingStylesToSend);
+
+  const handleSubmit = async (submittedValue = text) => {
+    const resolvedText = String(submittedValue ?? text ?? '').trim();
+    if (submitting || (!resolvedText && !hasPendingStylesToSend) || !onSubmitPrompt) return;
     setSubmitting(true);
     try {
       const ok = await onSubmitPrompt({
-        text: trimmed,
+        text: resolvedText,
         skills: selectedSkills,
         preferredMcps: selectedMcps,
         targetAgentId: targetAgent?.agentId ?? null,
         anchor: state.anchor,
+        pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
       });
       if (ok !== false) {
         setText('');
@@ -220,13 +308,35 @@ export function CompanionEntrySurface({
     }
   };
 
+  const handleSaveComment = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || submitting || !onSaveCommentOnly) return;
+    setSubmitting(true);
+    try {
+      const ok = await onSaveCommentOnly(trimmed);
+      if (ok !== false) {
+        setText('');
+        dispatch({ type: 'SUBMIT_SUCCESS' });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDismiss = () => {
+    if (isCommentDraft) onDismissCommentDraft?.();
+    dispatch({ type: 'DISMISS' });
+  };
+
   if (!canCollaborateAgent || state.phase === COMPANION_STATES.HIDDEN || !placement) {
     return null;
   }
 
   const isPill = effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING;
   const isCard = effectivePhase === COMPANION_STATES.SESSION_CARD;
-  const surfaceWidth = isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
+  const targetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
+  const targetRadius = isPill ? 9999 : isCard ? 16 : 18;
+  const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
 
   const handlePillPointerMove = event => {
     const next = { x: event.clientX, y: event.clientY, t: event.timeStamp || Date.now() };
@@ -244,23 +354,77 @@ export function CompanionEntrySurface({
     dispatch({ type: 'POINTER_ENTER_PILL', speedPxPerMs: speed });
   };
 
-  const handleSurfaceEnter = () => {
-    dispatch({ type: 'POINTER_ENTER_SURFACE' });
-  };
+  const handleSurfaceEnter = () => dispatch({ type: 'POINTER_ENTER_SURFACE' });
+  const handleSurfaceLeave = () => dispatch({ type: 'POINTER_LEAVE' });
 
-  const handleSurfaceLeave = () => {
-    dispatch({ type: 'POINTER_LEAVE' });
-  };
+  const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const hasDrawer = Boolean(state.styleSummary || hasActiveTags);
+  const morphTransition = reduced ? { duration: MOTION_DURATION.reduced } : MORPH_SPRING;
+  const contentFadeTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out };
+
+  const composerPlaceholder = state.styleSummary
+    ? '补充说明，或直接回车发给 AI…'
+    : isCommentDraft
+      ? '写下修改意见，回车直发给 AI…'
+      : (state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
+        ? '描述要生成的页面，回车立即建板…'
+        : '告诉 AI 怎么改，回车直发…';
+
+  const composerDrawer = hasDrawer ? (
+    <ChatComposerDrawer
+      count={(state.styleSummary ? 1 : 0) + selectedSkills.length + selectedMcps.length}
+      label={state.styleSummary || '已选能力'}
+    >
+      <div className="companion-drawer-content">
+        {state.styleSummary && (
+          <div className="companion-style-summary-bar" data-testid="companion-style-summary">
+            <Glyph name="SlidersHorizontal" size={12} />
+            <span>{state.styleSummary}</span>
+            <Text type="caption" color="tertiary">回车直发</Text>
+          </div>
+        )}
+        {hasActiveTags && (
+          <div className="companion-active-chips" data-testid="companion-active-chips">
+            {selectedSkills.map(id => (
+              <button
+                key={`s:${id}`}
+                type="button"
+                className="companion-active-chip"
+                onClick={() => handleToggleSkill(id)}
+                aria-label={`移除 Skill ${id}`}
+              >
+                <span>{id}</span>
+                <Glyph name="X" size={11} />
+              </button>
+            ))}
+            {selectedMcps.map(id => (
+              <button
+                key={`m:${id}`}
+                type="button"
+                className="companion-active-chip"
+                onClick={() => handleToggleMcp(id)}
+                aria-label={`移除 MCP ${id}`}
+              >
+                <span>MCP: {id}</span>
+                <Glyph name="X" size={11} />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </ChatComposerDrawer>
+  ) : undefined;
 
   return (
-    <div
+    <motion.div
       className="companion-entry-portal"
       data-testid="companion-entry-portal"
       data-companion-phase={state.phase}
+      data-companion-stage={stageName}
       data-companion-side={placement.side}
-      style={{
-        transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)`,
-      }}
+      style={typeof window === 'undefined'
+        ? { transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)` }
+        : { x: springX, y: springY }}
     >
       {placement.bridgeRect && !isPill && (
         <div
@@ -277,186 +441,215 @@ export function CompanionEntrySurface({
         />
       )}
 
-      <AnimatePresence mode="wait" initial={false}>
-        {isPill ? (
-          <motion.div
-            key="pill"
-            className="companion-pill-shell"
-            initial={reduced ? { opacity: 1 } : { opacity: 1, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
-            transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out }}
+      {/* 唯一单表面连续物理形变容器（40×40 MiYoo IP 入口 ⇄ 380px 原生 ChatComposer ⇄ 400px 原生 ChatLayout 会话卡） */}
+      <motion.div
+        className="companion-morph-surface"
+        data-testid="companion-morph-surface"
+        data-stage={stageName}
+        data-has-ask={pendingAskCount > 0 || undefined}
+        style={{ transformOrigin: placement.growOrigin || 'center top' }}
+        initial={false}
+        animate={{
+          width: targetWidth,
+          borderRadius: targetRadius,
+        }}
+        transition={morphTransition}
+        onPointerEnter={isPill ? undefined : handleSurfaceEnter}
+        onPointerLeave={handleSurfaceLeave}
+      >
+        {isPill && (
+          <motion.button
+            type="button"
+            className="companion-pill-btn"
+            data-testid="companion-entry-pill"
+            data-has-ask={pendingAskCount > 0 || undefined}
+            aria-label="MiYoo 随行 AI 入口"
+            initial={false}
+            animate={{ opacity: 1 }}
+            transition={contentFadeTransition}
+            onPointerEnter={handlePillPointerEnter}
+            onPointerMove={handlePillPointerMove}
+            onClick={() => {
+              if (pendingAskCount > 0) {
+                dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
+              } else {
+                dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
+              }
+            }}
           >
-            <button
-              type="button"
-              className="companion-pill-btn"
-              data-testid="companion-entry-pill"
-              data-has-ask={pendingAskCount > 0 || undefined}
-              aria-label="随行 AI 入口"
-              onPointerEnter={handlePillPointerEnter}
-              onPointerMove={handlePillPointerMove}
-              onPointerLeave={handleSurfaceLeave}
-              onClick={() => {
-                if (pendingAskCount > 0) {
-                  dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
-                } else {
-                  dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
-                }
-              }}
-            >
-              {isSceneWorking ? (
-                <SceneWorkingRing size={16} color={targetAgent?.color} />
-              ) : (
-                <AgentTargetIcon agent={targetAgent} size={15} fallback={<Glyph name="Sparkles" size={15} />} />
-              )}
-              {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
-            </button>
-          </motion.div>
-        ) : (
+            {isSceneWorking && (
+              <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
+                <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} roundness={1} />
+              </span>
+            )}
+            <MiyooAvatar size={22} breathing={connected} label="MiYoo AI" />
+            {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
+          </motion.button>
+        )}
+
+        {!isPill && !isCard && (
           <motion.div
-            key="surface"
-            className="companion-surface-shell"
-            initial={reduced ? { opacity: 1 } : { opacity: 1, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
-            transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }}
-            onPointerEnter={handleSurfaceEnter}
-            onPointerLeave={handleSurfaceLeave}
+            className="companion-composer"
+            data-testid="companion-entry-composer"
+            initial={reduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={contentFadeTransition}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
           >
-            <ExpandingSurface width={surfaceWidth} capsule={false} onMeasure={setMeasuredHeight}>
-              {isCard ? (
-                <CompanionSessionCard
-                  sceneId={sceneId}
-                  sceneTitle={sceneTitle}
-                  focusTurnId={state.focusTurnId}
-                  focusItems={focusItems}
-                  changeItems={changeItems}
-                  agents={agents}
-                  activeSession={targetAgent}
-                  launchState={launchState}
-                  storage={storage}
+            <ChatComposer
+              density="compact"
+              elevation="none"
+              value={text}
+              onChange={setText}
+              placeholder={composerPlaceholder}
+              isDisabled={submitting}
+              onSubmit={val => { void handleSubmit(val); }}
+              drawer={composerDrawer}
+              footerActions={
+                <CompanionPlusMenu
                   canCollaborateAgent={canCollaborateAgent}
-                  voiceVisible={Boolean(voice?.availability?.visible)}
-                  voicePhase={promptVoicePhase}
-                  voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
-                  promptVoiceResult={promptVoiceResult}
-                  onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null}
+                  agents={agents}
+                  targetAgent={targetAgent}
+                  launchState={launchState}
+                  currentGroupId={sceneId}
+                  currentGroupTitle={sceneTitle}
+                  storage={storage}
+                  selectedSkills={selectedSkills}
+                  selectedMcps={selectedMcps}
+                  isCommentDraft={isCommentDraft}
+                  canSaveCommentOnly={Boolean(text.trim()) && !submitting}
+                  onSaveCommentOnly={() => { void handleSaveComment(); }}
+                  onExpandSession={() => dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side })}
+                  onToggleSkill={handleToggleSkill}
+                  onToggleMcp={handleToggleMcp}
                   onSelectSession={onSelectSession}
-                  onCreateSession={onConfirmLaunch}
-                  onSendFollowUp={onSendFollowUp}
-                  onHoldCompareStart={onHoldCompareStart}
-                  onHoldCompareEnd={onHoldCompareEnd}
-                  onRestoreAnchor={onRestoreAnchor}
-                  restoreNotice={restoreNotice}
-                  onVerifyItem={onVerifyItem}
-                  onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })}
-                  onClose={() => dispatch({ type: 'DISMISS' })}
-                  onDirtyChange={handleCardDirtyChange}
-                  store={store}
+                  onConfirmLaunch={onConfirmLaunch}
+                  onSubmenuOpenChange={setSubmenuOpen}
                 />
-              ) : (
-                <div className="companion-composer" data-testid="companion-entry-composer">
-                  {(promptVoicePhase === 'recording' || promptVoicePhase === 'summarizing') && (
-                    <div className="companion-voice-status" data-testid="companion-voice-status" data-voice-phase={promptVoicePhase} role="status">
-                      <span className="companion-voice-dot" aria-hidden="true" />
-                      <span>
-                        {promptVoicePhase === 'recording'
-                          ? `正在录音 ${Math.max(1, Math.round((voice?.state?.elapsedMs ?? 0) / 1000))}s，再次点击麦克风结束`
-                          : '正在转写语音…'}
-                      </span>
-                    </div>
-                  )}
-                  <div className="companion-composer-input-row">
-                    <textarea
-                      className="companion-composer-textarea"
-                      data-testid="companion-composer-input"
-                      rows={2}
-                      aria-label="告诉 AI 想要调整什么"
-                      placeholder={
-                        state.anchor?.kind === 'empty-scene' || state.anchor?.kind === 'scene-created'
-                          ? '描述这个场景要生成的页面，回车立即建板…'
-                          : '告诉 AI 怎么改，回车立即执行…'
+              }
+              input={
+                promptVoicePhase === 'recording' ? (
+                  <VoicePill
+                    className="companion-voice-pill"
+                    testId="companion-voice-pill"
+                    elapsedMs={voice?.state?.elapsedMs ?? 0}
+                    levels={voice?.levels}
+                    warned={Boolean(voice?.state?.warned)}
+                    confirmCancel={Boolean(voice?.state?.confirmCancel)}
+                    onStop={() => { void voice?.stopAndSummarize?.(); }}
+                    onCancel={() => voice?.requestCancel?.()}
+                    onConfirmCancel={() => voice?.confirmCancel?.()}
+                    onKeepRecording={() => voice?.keepRecording?.()}
+                    onCollapse={() => { void voice?.stopAndSummarize?.(); }}
+                  />
+                ) : promptVoicePhase === 'summarizing' ? (
+                  <Text type="caption" color="secondary" className="companion-voice-summarizing" data-testid="companion-voice-summarizing">
+                    正在转写语音…
+                  </Text>
+                ) : (
+                  <ChatComposerInput
+                    value={text}
+                    onChange={setText}
+                    placeholder={composerPlaceholder}
+                    label="告诉 MiYoo AI 想要做什么"
+                    maxRows={6}
+                    hasHistory={false}
+                    pasteAsToken={false}
+                    isDisabled={submitting}
+                    onSubmit={val => { void handleSubmit(val); }}
+                    onKeyDown={event => {
+                      if (isImeComposingKeyEvent(event)) return;
+                      if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+                        event.preventDefault();
+                        handleDismiss();
+                        return;
                       }
-                      value={text}
-                      disabled={submitting}
-                      onCompositionStart={() => setComposing(true)}
-                      onCompositionEnd={() => setComposing(false)}
-                      onChange={event => setText(event.target.value)}
-                      onKeyDown={event => {
-                        if (event.nativeEvent?.isComposing || composing || event.keyCode === 229) return;
-                        if (event.key === 'Escape') {
-                          event.preventDefault();
-                          dispatch({ type: 'DISMISS' });
-                          return;
-                        }
-                        if (event.key === 'Enter' && !event.shiftKey) {
-                          event.preventDefault();
-                          void handleSubmit();
-                        }
-                      }}
-                    />
-                    {voice?.availability?.visible && (
-                      <IconButton
-                        size="sm"
-                        variant={promptVoicePhase === 'recording' ? 'secondary' : 'ghost'}
-                        label={promptVoicePhase === 'recording' ? '停止语音输入' : '语音输入指令'}
-                        tooltip={promptVoicePhase === 'recording' ? '停止录音并填入文本' : '中文语音输入'}
-                        data-testid="companion-voice-trigger"
-                        aria-pressed={promptVoicePhase === 'recording'}
-                        icon={<Glyph name={promptVoicePhase === 'recording' ? 'Square' : 'Mic'} size={14} />}
-                        onClick={() => handleTogglePromptVoice('composer')}
-                      />
-                    )}
-                    <IconButton
-                      size="sm"
-                      variant="primary"
-                      label="立即发送给 AI"
-                      data-testid="companion-composer-send"
-                      icon={<Glyph name="ArrowUp" size={14} />}
-                      isLoading={submitting}
-                      isDisabled={!text.trim() || submitting}
-                      onClick={() => { void handleSubmit(); }}
-                    />
-                  </div>
-                  <div className="companion-composer-toolbar">
-                    <CompanionCapabilitiesPicker
-                      canCollaborateAgent={canCollaborateAgent}
-                      agents={agents}
-                      targetAgent={targetAgent}
-                      launchState={launchState}
-                      currentGroupId={sceneId}
-                      currentGroupTitle={sceneTitle}
-                      storage={storage}
-                      selectedSkills={selectedSkills}
-                      selectedMcps={selectedMcps}
-                      onToggleSkill={handleToggleSkill}
-                      onToggleMcp={handleToggleMcp}
-                      onSelectSession={onSelectSession}
-                      onConfirmLaunch={onConfirmLaunch}
-                      onSubmenuOpenChange={setSubmenuOpen}
-                    />
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      label="查看本场景会话"
-                      tooltip="展开完整会话卡"
-                      data-testid="companion-expand-session"
-                      icon={<Glyph name="MessagesSquare" size={14} />}
-                      onClick={() => dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side })}
-                    />
-                  </div>
-                </div>
-              )}
-            </ExpandingSurface>
+                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && isCommentDraft && onSaveCommentOnly) {
+                        event.preventDefault();
+                        void handleSaveComment();
+                        return;
+                      }
+                      if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !text.trim() && hasPendingStylesToSend) {
+                        event.preventDefault();
+                        void handleSubmit('');
+                      }
+                    }}
+                  />
+                )
+              }
+              sendActions={
+                voice?.availability?.visible && promptVoicePhase !== 'recording' ? (
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    label="中文语音输入"
+                    tooltip="语音输入"
+                    data-testid="companion-voice-trigger"
+                    icon={<Glyph name="Mic" size={15} />}
+                    isDisabled={submitting || promptVoicePhase === 'summarizing'}
+                    onClick={() => handleTogglePromptVoice('composer')}
+                  />
+                ) : null
+              }
+              sendButton={
+                <ChatSendButton
+                  size="sm"
+                  data-testid="companion-composer-send"
+                  isDisabled={!canSubmitComposer}
+                  onSend={() => { void handleSubmit(text); }}
+                />
+              }
+            />
           </motion.div>
         )}
-      </AnimatePresence>
-    </div>
+
+        {isCard && (
+          <motion.div
+            initial={reduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={contentFadeTransition}
+          >
+            <CompanionSessionCard
+              sceneId={sceneId}
+              sceneTitle={sceneTitle}
+              focusTurnId={state.focusTurnId}
+              focusItems={focusItems}
+              changeItems={changeItems}
+              styleSummary={state.styleSummary}
+              agents={agents}
+              activeSession={targetAgent}
+              launchState={launchState}
+              storage={storage}
+              canCollaborateAgent={canCollaborateAgent}
+              voice={voice}
+              voiceVisible={Boolean(voice?.availability?.visible)}
+              voicePhase={promptVoicePhase}
+              voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
+              promptVoiceResult={promptVoiceResult}
+              onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null}
+              onSelectSession={onSelectSession}
+              onCreateSession={onConfirmLaunch}
+              onSendFollowUp={onSendFollowUp}
+              onHoldCompareStart={onHoldCompareStart}
+              onHoldCompareEnd={onHoldCompareEnd}
+              onRestoreAnchor={onRestoreAnchor}
+              restoreNotice={restoreNotice}
+              onVerifyItem={onVerifyItem}
+              onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })}
+              onClose={handleDismiss}
+              onDirtyChange={handleCardDirtyChange}
+              store={store}
+            />
+          </motion.div>
+        )}
+      </motion.div>
+    </motion.div>
   );
 }
 
 /**
- * 通过 `document.body` Portal 挂载随行 AI 入口（绝不挂在画布缩放层内部）。
+ * 通过 `document.body` Portal 挂载随行 MiYoo AI 入口（绝不挂在画布缩放层内部）。
  */
 export function CompanionEntryPortal(props) {
   const themeSnapshot = useSyncExternalStore(

@@ -305,10 +305,75 @@ test('[业务] P1-4③：随行输入框语音支持 targetKind=prompt（不强�
       stopAndSummarize: () => {},
     },
   }));
-  assert.match(recordingHtml, /data-testid="companion-voice-status"/);
-  assert.match(recordingHtml, /data-voice-phase="recording"/);
-  assert.match(recordingHtml, /aria-label="停止语音输入"/);
-  assert.match(recordingHtml, /aria-pressed="true"/);
+  assert.match(recordingHtml, /data-testid="companion-voice-pill"/);
+  assert.match(recordingHtml, /aria-label="正在录音"/);
+});
+
+test('[业务] 属性改完落聚合头像气泡 Hover 展开直发摘要 + 评论按权限切换三态/纯评论 + 工具栏去重保留修改单', async () => {
+  const { buildStylePinSummary, resolvePinInteractionPlan, PIN_LIFECYCLES, PIN_PLACEMENTS } = await import('../../src/review/unified-avatar-pin-model.mjs');
+  const draftStylePin = {
+    id: 'pin:element:anc_btn',
+    anchorId: 'anc_btn',
+    placement: PIN_PLACEMENTS.ELEMENT,
+    sceneId: 'b-1',
+    lifecycle: PIN_LIFECYCLES.DRAFT,
+    items: [
+      { id: 'style:1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角' },
+      { id: 'style:2', kind: 'style', status: 'pending', prop: 'backgroundColor', label: '背景色' },
+    ],
+    doneStyleItems: [],
+  };
+  assert.equal(buildStylePinSummary(draftStylePin), '已调 圆角、背景色');
+
+  // 有本地 Agent 权限 Hover 属性草稿气泡 → 展开阶段 ② 极简输入框带出属性摘要直发
+  const localHover = resolvePinInteractionPlan({ eventType: 'hover', pin: draftStylePin, canCollaborateAgent: true });
+  assert.equal(localHover.targetPhase, 'composer');
+  assert.equal(localHover.styleSummary, '已调 圆角、背景色');
+  assert.deepEqual(localHover.pendingStyleItemIds, ['style:1', 'style:2']);
+
+  // 无本地 Agent 权限 Hover → 仅展示属性摘要，不弹 AI 对话
+  const noAgentHover = resolvePinInteractionPlan({ eventType: 'hover', pin: draftStylePin, canCollaborateAgent: false });
+  assert.equal(noAgentHover.targetPhase, 'summary');
+  assert.equal(noAgentHover.openSessionCard, false);
+
+  // 评论按权限切换：本地模式隐藏旧评论框（升级走三态输入框），公网模式恢复默认纯评论框
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const draftProps = {
+    visible: true,
+    draft: { type: 'add', id: 'a-draft', text: '', anchor: { scene: 'b-1', point: { x: 0.5, y: 0.5 } } },
+    draftPoint: { x: 300, y: 240 },
+    itemsById: new Map(),
+    bounds: { left: 0, top: 0, right: 1280, bottom: 720 },
+    authorProfile: { name: '杰哥' },
+  };
+  const upgradedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    ...draftProps,
+    hideDraftComposer: true,
+  }));
+  assert.doesNotMatch(upgradedHtml, /data-testid="inline-comment-composer"/);
+
+  const publicPureCommentHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    ...draftProps,
+    hideDraftComposer: false,
+  }));
+  assert.match(publicPureCommentHtml, /data-testid="inline-comment-composer"/);
+
+  // 右侧工具栏去重：不传 agentTrigger 时仅在修改单有内容时显示 ChangeSheetToolbarButton
+  const { CanvasToolbar } = await loadBundledModule('src/canvas/canvas-toolbar.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { ChangeSheetToolbarButton } = await loadBundledModule('src/inspector/unified-change-sheet.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const toolbarWithSheet = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+    onZoomCommand: () => {},
+    mode: 'preview',
+    onMode: () => {},
+    overlays: true,
+    onToggleOverlays: () => {},
+    changeSheetTrigger: React.createElement(ChangeSheetToolbarButton, { count: 2, open: false }),
+  }));
+  assert.doesNotMatch(toolbarWithSheet, /data-testid="agent-toolbar-trigger"/);
+  assert.match(toolbarWithSheet, /data-testid="change-sheet-trigger"/);
 });
 
 test('[业务] P1-5：board-bridge 为 RESTORE_ANCHOR_V2 配置 16000ms 长超时并透传 ANCHOR_CROP', async () => {

@@ -32,7 +32,19 @@ export { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 export { Switch } from '@astryxdesign/core/Switch';
 export { Markdown } from '@astryxdesign/core/Markdown';
-export { ChatMessage, ChatMessageBubble, ChatMessageList } from '@astryxdesign/core/Chat';
+export {
+  ChatComposer,
+  ChatComposerDrawer,
+  ChatComposerInput,
+  ChatLayout,
+  ChatLayoutScrollButton,
+  ChatMessage,
+  ChatMessageBubble,
+  ChatMessageList,
+  ChatMessageMetadata,
+  ChatSendButton,
+  ChatToolCalls,
+} from '@astryxdesign/core/Chat';
 export { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 export { Table } from '@astryxdesign/core/Table';
 export { Collapsible } from '@astryxdesign/core/Collapsible';

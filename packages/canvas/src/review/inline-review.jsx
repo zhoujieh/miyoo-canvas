@@ -536,6 +536,7 @@ export function InlineReviewOverlay({
   visible = true,
   onHoverChange, rowHighlight,
   showPassivePins = true,
+  hideDraftComposer = false,
   suppressedBoardIds = null,
   commentMode = false,
   hasWakeableAgent = true,
@@ -636,7 +637,7 @@ export function InlineReviewOverlay({
   const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
   const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
-  const isAdding = !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
+  const isAdding = !hideDraftComposer && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
   const isComposeSurface = isAdding || isVoiceExpanded;
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
   const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;

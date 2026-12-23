@@ -117,18 +117,55 @@ export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
   return { kind: 'missing' };
 }
 
+function measureCommentDraftPoint(draft, bridges) {
+  if (!draft?.anchor?.scene || typeof document === 'undefined') return null;
+  const esc = CSS.escape(draft.anchor.scene);
+  const content = document.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`)
+    ?? document.querySelector(`[data-board="${esc}"] .device-content`);
+  const rect = content?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const anchored = bridges?.get?.(draft.anchor.scene)?.anchorPoints?.[draft.id];
+  if (anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0) {
+    return {
+      x: Math.round(rect.left + (anchored.x / anchored.width) * rect.width),
+      y: Math.round(rect.top + (anchored.y / anchored.height) * rect.height),
+    };
+  }
+  const pt = draft.anchor.point ?? { x: 0.5, y: 0.5 };
+  return {
+    x: Math.round(rect.left + Math.max(0, Math.min(1, pt.x)) * rect.width),
+    y: Math.round(rect.top + Math.max(0, Math.min(1, pt.y)) * rect.height),
+  };
+}
+
 function measureDomAnchor({
   currentSceneId,
   sceneBoards = [],
   selectedBoardIds = [],
   selectedSection = null,
   styles = null,
+  review = null,
   bridges = null,
   recentlyCreatedSceneId = null,
+  canCollaborateAgent = true,
 }) {
   if (typeof document === 'undefined') return null;
 
-  // 1) 选中页面内元素 / V 编辑属性：完整透传 ElementAnchorV2 与归一化 point
+  // 0) 本地协作模式下按 C 新建评论草稿：直接原地升级展开同一套三态极简输入框
+  if (canCollaborateAgent && review?.draft?.type === 'add') {
+    const pt = measureCommentDraftPoint(review.draft, bridges);
+    if (pt) {
+      return {
+        kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+        sceneId: currentSceneId,
+        boardId: review.draft.anchor?.scene ?? null,
+        draftId: review.draft.id,
+        point: pt,
+      };
+    }
+  }
+
+  // 1) 选中页面内元素 / V 编辑属性：完整透传 ElementAnchorV2、归一化 point 与所属画板矩形
   if (styles?.element && styles.selectedPage?.sceneId) {
     const boardId = styles.selectedPage.sceneId;
     const esc = CSS.escape(boardId);
@@ -215,15 +252,20 @@ function measureDomAnchor({
     };
   }
 
-  return null;
+  // 5) 未选中任何对象时：安静停留在画布右下安全待机位，随时划过聊整个场景
+  return {
+    kind: COMPANION_ANCHOR_KINDS.STANDBY,
+    sceneId: currentSceneId,
+  };
 }
 
 /**
- * 工作区随行 AI 入口 + 统一头像钉原地闭环 + 中断骨架续跑 + 异步落点小图上传编排 Hook。
+ * 工作区随行 MiYoo AI 入口 + 统一头像钉原地闭环 + 评论权限升级 + 属性落气泡编排 Hook。
  */
 export function useCompanionWorkspace({
   canvasActive = true,
   overlays = true,
+  connected = true,
   canCollaborateAgent = true,
   isPublicReview = false,
   current,
@@ -255,11 +297,24 @@ export function useCompanionWorkspace({
   const [restoreNotice, setRestoreNotice] = useState(null);
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
   const [promptVoiceResult, setPromptVoiceResult] = useState(null);
+  const [lastPointerPoint, setLastPointerPoint] = useState(null);
   const prevEditingSceneRef = useRef(editingSceneId);
   const voiceNonceRef = useRef(0);
   const uploadedCropsRef = useRef(new Set());
 
-  // 解析当前场景实际绑定的会话（避免未绑定空场景跨场景拉取其他并行会话历史）
+  // 记录用户最近一次在画布/属性面板上的操作鼠标坐标，供「鼠标最后落点 + 四向最近出口」求解器打分
+  useEffect(() => {
+    if (!canCollaborateAgent || typeof window === 'undefined') return undefined;
+    const recordPointer = event => {
+      if (event.target?.closest?.('[data-testid="companion-entry-portal"]')) return;
+      if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+        setLastPointerPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) });
+      }
+    };
+    window.addEventListener('pointerdown', recordPointer, { capture: true, passive: true });
+    return () => window.removeEventListener('pointerdown', recordPointer, { capture: true });
+  }, [canCollaborateAgent]);
+
   const sceneBoundAgent = useMemo(() => {
     const sid = current?.id;
     if (targetAgent?.agentId) {
@@ -271,13 +326,11 @@ export function useCompanionWorkspace({
     return mergedAgents.find(a => Array.isArray(a?.groupIds) && a.groupIds.includes(sid)) ?? null;
   }, [current?.id, targetAgent, mergedAgents, selectedBoardIds.length]);
 
-  // 预热本机能力清单缓存（公网评审模式严格不发起探测）
   useEffect(() => {
     if (!canCollaborateAgent || isPublicReview) return;
     void companionStreamStore.prewarmCapabilities({ isPublicReview: false });
   }, [canCollaborateAgent, isPublicReview]);
 
-  // 监听桥端异步发送的 BRIDGE_PAGE_TYPES.ANCHOR_CROP，上传至 /api/annotations/media 并写回 cropRef
   useEffect(() => {
     if (!bridges || isPublicReview) return undefined;
     return subscribeAllBridgeInspections(bridges, (_boardId, _frame, message) => {
@@ -298,7 +351,6 @@ export function useCompanionWorkspace({
     });
   }, [bridges, isPublicReview, changeSheet]);
 
-  // 监听新建场景重命名失焦：自动标记并允许空场景轻展开首句输入
   useEffect(() => {
     const prev = prevEditingSceneRef.current;
     prevEditingSceneRef.current = editingSceneId;
@@ -307,7 +359,6 @@ export function useCompanionWorkspace({
     }
   }, [editingSceneId, current?.id]);
 
-  // 派生统一头像钉（元素/画板/分组单一事实源）
   const sectionIds = useMemo(() => {
     const ids = new Set();
     for (const sec of model?.sections?.values?.() ?? []) {
@@ -324,7 +375,6 @@ export function useCompanionWorkspace({
     isPublicReview,
   }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, isPublicReview]);
 
-  // 监听画布拖拽/框选/空格平移/滚轮缩放手势：手势期间立刻隐退为 hidden
   useEffect(() => {
     if (!canCollaborateAgent || !canvasActive || typeof document === 'undefined') return undefined;
     let wheelTimer = null;
@@ -356,10 +406,9 @@ export function useCompanionWorkspace({
     };
   }, [canCollaborateAgent, canvasActive]);
 
-  // 实时跟踪 6 类触发锚点（仅在非 pin 固定会话卡时同步）
   useEffect(() => {
     if (!canCollaborateAgent || !canvasActive || isPublicReview) return undefined;
-    if (state.focusPinId && state.phase === COMPANION_STATES.SESSION_CARD) return undefined;
+    if (state.focusPinId && (state.phase === COMPANION_STATES.SESSION_CARD || state.phase === COMPANION_STATES.COMPOSER)) return undefined;
     const syncAnchor = () => {
       const anchor = measureDomAnchor({
         currentSceneId: current?.id,
@@ -367,16 +416,19 @@ export function useCompanionWorkspace({
         selectedBoardIds,
         selectedSection,
         styles,
+        review,
         bridges,
         recentlyCreatedSceneId,
+        canCollaborateAgent,
       });
       const autoExpand = Boolean(
-        anchor
-        && (anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
-        && recentlyCreatedSceneId === current?.id,
+        anchor && (
+          anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
+          || ((anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) && recentlyCreatedSceneId === current?.id)
+        ),
       );
       dispatch({ type: 'SET_ANCHOR', anchor, autoExpandComposer: autoExpand });
-      if (autoExpand) setRecentlyCreatedSceneId(null);
+      if (autoExpand && recentlyCreatedSceneId === current?.id) setRecentlyCreatedSceneId(null);
     };
     syncAnchor();
     const raf = requestAnimationFrame(syncAnchor);
@@ -392,12 +444,13 @@ export function useCompanionWorkspace({
     styles?.element?.selector,
     styles?.anchorRect?.x,
     styles?.anchorRect?.y,
+    review?.draft?.id,
+    review?.draft?.type,
     recentlyCreatedSceneId,
     state.focusPinId,
     state.phase,
   ]);
 
-  // 打开会话卡时按当前场景绑定的 agentId + PageToken 拉取 /api/threads 归档，防止跨场景串台
   useEffect(() => {
     if (isPublicReview || !canCollaborateAgent) return;
     if (state.phase !== COMPANION_STATES.SESSION_CARD) return;
@@ -439,7 +492,6 @@ export function useCompanionWorkspace({
     }
   }, [bridges, locateBoard, isPublicReview]);
 
-  // 头像钉 4 步精确时序交互（Hover vs Click 严分）
   const handlePinInteraction = useCallback((eventType, pin, screenPoint, anchorVisible) => {
     if (!pin) return;
     const currentRoute = pin.sceneId ? (bridges?.get?.(pin.sceneId)?.state?.route ?? null) : null;
@@ -447,24 +499,45 @@ export function useCompanionWorkspace({
       eventType,
       pin,
       isPublicReview,
+      canCollaborateAgent,
       currentRoute,
       anchorVisible,
     });
-    if (!plan.openSessionCard) return;
 
     if (plan.clearStyleItems.length > 0) {
       clearDoneStyleRulesOnBridges({ bridges, boards: model?.boards, items: plan.clearStyleItems });
     }
 
+    const pinAnchor = {
+      kind: COMPANION_ANCHOR_KINDS.PIN,
+      sceneId: current?.id,
+      boardId: pin.sceneId,
+      route: pin.route ?? null,
+      selector: pin.selector ?? null,
+      anchor: pin.anchor ?? null,
+      anchorId: pin.anchorId ?? null,
+      point: screenPoint,
+    };
+
+    // 待发属性草稿头像气泡：Hover/点击直接走三态形变展开极简输入框，上方紧凑带出本次已改属性摘要，回车直发
+    if (plan.targetPhase === 'composer') {
+      setRestoreNotice(null);
+      dispatch({
+        type: 'OPEN_COMPOSER',
+        anchor: pinAnchor,
+        pinId: pin.id,
+        styleSummary: plan.styleSummary,
+        pendingStyleItemIds: plan.pendingStyleItemIds,
+      });
+      return;
+    }
+
+    if (!plan.openSessionCard) return;
+
     setRestoreNotice(plan.fallbackHint);
     dispatch({
       type: 'OPEN_SESSION_CARD',
-      anchor: {
-        kind: COMPANION_ANCHOR_KINDS.PIN,
-        sceneId: current?.id,
-        boardId: pin.sceneId,
-        point: screenPoint,
-      },
+      anchor: pinAnchor,
       turnId: plan.scrollToTurnId,
       pinId: pin.id,
     });
@@ -479,7 +552,20 @@ export function useCompanionWorkspace({
     if (plan.shouldRestoreAnchor) {
       void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
     }
-  }, [bridges, model?.boards, isPublicReview, current?.id, sceneBoundAgent?.agentId, executeRestoreAnchor]);
+  }, [bridges, model?.boards, isPublicReview, canCollaborateAgent, current?.id, sceneBoundAgent?.agentId, executeRestoreAnchor]);
+
+  // 点击修改单中的任意条目时，顺带聚焦对应头像气泡并展开对应三态卡片
+  const focusChangeItem = useCallback(item => {
+    if (!canCollaborateAgent || !item) return;
+    const pin = unifiedPins.find(p => p.items?.some(entry => entry.id === item.id));
+    if (!pin) return;
+    const esc = pin.sceneId ? CSS.escape(pin.sceneId) : null;
+    const boardRect = esc ? document.querySelector(`[data-board="${esc}"] .board-surface`)?.getBoundingClientRect() : null;
+    const pt = boardRect
+      ? { x: Math.round(boardRect.right - 18), y: Math.round(boardRect.bottom + 14) }
+      : { x: 640, y: 360 };
+    handlePinInteraction('click', pin, pt, false);
+  }, [canCollaborateAgent, unifiedPins, handlePinInteraction]);
 
   const handleHoldCompareStart = useCallback(item => {
     if (!item) return;
@@ -503,18 +589,29 @@ export function useCompanionWorkspace({
     setActiveCompare(null);
   }, [activeCompare, bridges, model?.boards]);
 
-  // 随行输入框提交（完整透传 ElementAnchorV2 + point + cropRef，合并元素未发样式后直发并收回）
   const handleSubmitPrompt = useCallback(async ({
-    text,
+    text = '',
     skills = [],
     preferredMcps = [],
     targetAgentId = null,
     anchor = null,
+    pendingStyleItemIds = [],
   }) => {
-    if (!canCollaborateAgent || !text?.trim()) return false;
+    if (!canCollaborateAgent) return false;
+    const trimmed = String(text ?? '').trim();
+
+    // 1) 按 C 评论草稿直发：直接走 review.submitDirect，落同款头像气泡
+    if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && review?.submitDirect) {
+      if (!trimmed) return false;
+      const res = await review.submitDirect(trimmed, {
+        targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
+      });
+      return Boolean(res?.ok !== false);
+    }
+
     const boardId = anchor?.boardId ?? selectedBoardIds[0] ?? null;
     const isSectionTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.SECTION;
-    const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT;
+    const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT || anchor?.kind === COMPANION_ANCHOR_KINDS.PIN;
     const targetType = isElementTarget
       ? 'element'
       : isSectionTarget
@@ -523,8 +620,8 @@ export function useCompanionWorkspace({
           ? 'board'
           : 'scene';
 
-    const itemIds = [];
-    if (isElementTarget && boardId && anchor?.selector) {
+    const itemIds = [...(Array.isArray(pendingStyleItemIds) ? pendingStyleItemIds.filter(Boolean) : [])];
+    if (isElementTarget && boardId && anchor?.selector && !itemIds.length) {
       await styles?.flush?.();
       const latestItems = changeSheet?.getLatestItems?.() ?? [];
       itemIds.push(...selectElementDeliverableItemIds({
@@ -535,6 +632,19 @@ export function useCompanionWorkspace({
       }));
     }
 
+    // 2) 属性草稿气泡纯回车直发（无附加文字）：直接把待发属性条目发给 AI，从修改单待办自动消退
+    if (!trimmed && itemIds.length > 0) {
+      const ok = await dispatchTargetItems?.({
+        itemIds,
+        boardId,
+        refreshFirst: false,
+        targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
+      });
+      return Boolean(ok);
+    }
+
+    if (!trimmed) return false;
+
     let fullAnchor = anchor?.anchor ?? null;
     const anchorId = anchor?.anchorId ?? fullAnchor?.anchorId ?? null;
     const cachedCrop = anchorId ? companionStreamStore.getAnchorCrop(anchorId) : null;
@@ -543,7 +653,7 @@ export function useCompanionWorkspace({
     }
 
     const created = await changeSheet?.upsertPrompt?.({
-      text: text.trim(),
+      text: trimmed,
       sceneId: isSectionTarget ? anchor.sectionId : (boardId ?? current?.id ?? null),
       sceneTitle: boardId ? (model?.boards?.get?.(boardId)?.title ?? null) : (current?.title ?? null),
       route: anchor?.route ?? null,
@@ -574,6 +684,7 @@ export function useCompanionWorkspace({
     return Boolean(ok);
   }, [
     canCollaborateAgent,
+    review,
     selectedBoardIds,
     styles,
     changeSheet,
@@ -586,7 +697,11 @@ export function useCompanionWorkspace({
     showTransientStatus,
   ]);
 
-  // 随行输入框中文语音转写/提炼结果直接回填到随行输入框
+  const handleSaveCommentOnly = useCallback(async text => {
+    if (!review?.submit || !text?.trim()) return false;
+    return Boolean(await review.submit(text.trim()));
+  }, [review]);
+
   const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
     const text = String(summary || transcript || '').trim();
     if (!text) return false;
@@ -596,7 +711,6 @@ export function useCompanionWorkspace({
     return true;
   }, []);
 
-  // 僵尸 building 中断恢复：一键「继续生成」唤醒本场景热会话补完
   const handleResumeInterruptedBoard = useCallback(async targetBoard => {
     if (!canCollaborateAgent || !targetBoard?.id) return false;
     const ok = await handleSubmitPrompt({
@@ -629,6 +743,7 @@ export function useCompanionWorkspace({
         dispatch={dispatch}
         sceneId={current?.id}
         sceneTitle={current?.title}
+        connected={connected}
         canCollaborateAgent={canCollaborateAgent}
         agents={mergedAgents}
         targetAgent={sceneBoundAgent ?? targetAgent}
@@ -640,6 +755,7 @@ export function useCompanionWorkspace({
         voice={voice}
         promptVoiceResult={promptVoiceResult}
         restoreNotice={restoreNotice}
+        lastPointerPoint={lastPointerPoint}
         onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
         onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
           const res = await agentLaunch.launchSession({
@@ -651,6 +767,8 @@ export function useCompanionWorkspace({
           return res;
         } : null}
         onSubmitPrompt={handleSubmitPrompt}
+        onSaveCommentOnly={handleSaveCommentOnly}
+        onDismissCommentDraft={() => review?.dismissExpanded?.()}
         onSendFollowUp={text => handleSubmitPrompt({ text, anchor: state.anchor })}
         onHoldCompareStart={handleHoldCompareStart}
         onHoldCompareEnd={handleHoldCompareEnd}
@@ -664,6 +782,7 @@ export function useCompanionWorkspace({
   return {
     overlay,
     unifiedPins,
+    focusChangeItem,
     handleResumeInterruptedBoard,
     handlePromptVoiceResult,
   };
