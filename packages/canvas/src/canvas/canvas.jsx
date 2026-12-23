@@ -331,14 +331,14 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     if (user) flowLinksRef.current?.clearLinkSelection();
     onSelect(id, user, options);
   }, [onSelect]);
-  const free = useFreeElements({ active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
+  const free = useFreeElements({ active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect: select, onElementPreview: setElementPreview, canEditCanvas: Boolean(canMoveBoards) });
   const sections = useSections({ active, data, model, scene, mode, onMode, area, camera, adapter, canMoveBoards, selectedList, boardPreview: preview, boardMoves, propertyHistory, suppressBoardClick, onSelect: select, onInspectSection: onInspectBoard, onStopCamera: stopCamera, onSectionGuides: setSectionGuides });
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const boardResize = useBoardResize({ active, data, model, scene, mode, area, camera, canMoveBoards, propertyHistory, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardResizeRef = useRef(boardResize);
   boardResizeRef.current = boardResize;
-  const boardDrag = useBoardDrag({ active, scene, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
+  const boardDrag = useBoardDrag({ active, model, scene, elements: free.geometryScene.elements, area, camera, behavior, canMoveBoards, selectedList, selectedSet, boardMoves, sections, suppressBoardClick, onPreview: setPreview, onStopCamera: stopCamera });
   const boardDragRef = useRef(boardDrag);
   boardDragRef.current = boardDrag;
   const { gestureRef: boardGesture, startBoardDrag, startBoardSwap, moveBoardDrag, stopBoardDrag, dropBoard } = boardDrag;
@@ -582,7 +582,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
-      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || elementPreview?.hasBoards || undefined}
       data-board-swapping={preview?.swapping || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
@@ -627,7 +627,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : undefined} movingSectionId={sections.movingSectionId}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.activeId ?? preview.ids ?? preview.id) : (elementPreview?.moving ? elementPreview.ids : undefined)} movingSectionId={sections.movingSectionId}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFitSection={canMoveBoards ? sections.fitSectionToContent : undefined} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} identities={runtime?.identities} mocks={runtime?.mocks}
           flowLinks={flowLinks}
           {...free.flowProps}

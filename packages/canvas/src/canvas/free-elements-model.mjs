@@ -1,4 +1,5 @@
-import { boardAlignment, boardDragPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
+import { boardAlignment, boardDragPosition, boardLocalPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
+import { snapGroupDrag } from './board-selection.mjs';
 
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
@@ -462,24 +463,38 @@ export function extractClipboardPayload(clipboardData) {
 }
 
 /**
- * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象。
+ * 合并板面拖动预览与自由元素草稿/预览到渲染场景对象（支持多选自由元素及画板 + 自由元素混选的 positionsById 同步预览）。
  */
 export function mergePaintedScene(scene, preview, draftElement, elementPreview) {
   const baseElements = draftElement ? [...(scene.elements ?? []), draftElement] : (scene.elements ?? []);
-  const elements = elementPreview
-    ? baseElements.map(el => (el.id === elementPreview.id
-        ? { ...el, x: elementPreview.x, y: elementPreview.y, w: elementPreview.w, h: elementPreview.h }
-        : el))
+  const previewPos = preview?.positionsById;
+  const elPreviewPos = elementPreview?.positionsById;
+  const hasElementUpdate = Boolean(
+    elementPreview?.id ||
+    elPreviewPos ||
+    (previewPos && baseElements.some(el => previewPos[el.id])),
+  );
+  const elements = hasElementUpdate
+    ? baseElements.map(el => {
+        if (elementPreview?.id === el.id) {
+          return { ...el, x: elementPreview.x, y: elementPreview.y, w: elementPreview.w, h: elementPreview.h };
+        }
+        const nextPos = elPreviewPos?.[el.id] ?? previewPos?.[el.id];
+        return nextPos ? { ...el, ...nextPos } : el;
+      })
     : baseElements;
-  if (!preview && elements === scene.elements) return scene;
+  const hasBoardUpdate = Boolean(
+    preview || (elPreviewPos && scene.boards.some(board => elPreviewPos[board.id])),
+  );
+  if (!hasBoardUpdate && elements === scene.elements) return scene;
   return {
     ...scene,
     elements,
-    ...(preview && {
+    ...(hasBoardUpdate && {
       boards: scene.boards.map(board => {
-        const batchPos = preview.positionsById?.[board.id];
+        const batchPos = previewPos?.[board.id] ?? elPreviewPos?.[board.id];
         if (batchPos) return { ...board, ...batchPos };
-        if (board.id === preview.id) {
+        if (preview && board.id === preview.id) {
           const nextW = Number.isFinite(preview.position?.w) ? preview.position.w : board.w;
           const nextH = Number.isFinite(preview.position?.h) ? preview.position.h : board.h;
           const nextDevice = board.device && (nextW !== board.w || nextH !== board.h)
@@ -491,6 +506,108 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
       }),
     }),
   };
+}
+
+/**
+ * 解析多选拖动成员（支持多选自由元素，以及画板 + 自由元素混选）：
+ * 仅当起拖节点在当前多选内且命中 >= 2 个画板/自由元素时返回成组信息，否则返回 null（回退单节点拖动）。
+ */
+export function resolveGroupDragMembers({
+  selectedList = [],
+  selectedSet = null,
+  triggerId,
+  boards = [],
+  elements = [],
+} = {}) {
+  if (!triggerId || !Array.isArray(selectedList) || selectedList.length < 2) return null;
+  const inSelection = selectedSet ? selectedSet.has(triggerId) : selectedList.includes(triggerId);
+  if (!inSelection) return null;
+  const boardById = new Map(boards.map(item => [item.id, item]));
+  const elementById = new Map(elements.map(item => [item.id, item]));
+  const pickedBoards = [];
+  const pickedElements = [];
+  const seen = new Set();
+  for (const id of selectedList) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const board = boardById.get(id);
+    if (board) { pickedBoards.push(board); continue; }
+    const element = elementById.get(id);
+    if (element) pickedElements.push(element);
+  }
+  const items = [...pickedBoards, ...pickedElements];
+  if (items.length < 2) return null;
+  return {
+    boards: pickedBoards,
+    elements: pickedElements,
+    items,
+    movingIds: new Set(items.map(item => item.id)),
+    hasBoards: pickedBoards.length > 0,
+    hasElements: pickedElements.length > 0,
+  };
+}
+
+/**
+ * 计算多选自由元素或混选组的刚体平移位移、各节点实时位置、外包围盒对齐线与间距提示。
+ */
+export function computeGroupDragPosition({
+  items = [],
+  primary,
+  origin,
+  point,
+  peers = [],
+  zoom = 1,
+  snap = true,
+  shift = false,
+} = {}) {
+  const { dx, dy, axis: lockedAxis } = constrainDragDelta({
+    dx: point.x - origin.x,
+    dy: point.y - origin.y,
+    lockAxis: Boolean(shift),
+  });
+  const result = snapGroupDrag(items, primary, { x: dx, y: dy }, peers, zoom, snap, { lockedAxis });
+  return { ...result, lockedAxis };
+}
+
+/**
+ * 构建 moveNodes 所需的原子移动条目（画板按本地坐标落盘、保留既有 w/h；自由元素保持自动/固定宽度语义）。
+ */
+export function buildGroupMoveItems({
+  boards = [],
+  elements = [],
+  delta,
+  beforeById = {},
+  model = null,
+} = {}) {
+  if (!delta || (delta.x === 0 && delta.y === 0)) return [];
+  const items = [];
+  for (const board of boards) {
+    const before = beforeById?.[board.id] ?? null;
+    const targetWorld = { x: board.x + delta.x, y: board.y + delta.y };
+    const localPos = model ? boardLocalPosition(model, board, targetWorld) : targetWorld;
+    const after = {
+      x: localPos.x,
+      y: localPos.y,
+      ...(Number.isFinite(before?.w) ? { w: before.w } : {}),
+      ...(Number.isFinite(before?.h) ? { h: before.h } : {}),
+    };
+    items.push({ id: board.id, before, after });
+  }
+  for (const element of elements) {
+    const isAutoText = element.kind === 'text' && !isFixedWidthText(element);
+    const fallbackBefore = isAutoText
+      ? { x: element.x, y: element.y, h: element.h }
+      : { x: element.x, y: element.y, w: element.w, h: element.h };
+    const before = beforeById?.[element.id] ?? fallbackBefore;
+    const after = {
+      x: element.x + delta.x,
+      y: element.y + delta.y,
+      ...(Number.isFinite(before.w) ? { w: before.w } : {}),
+      ...(Number.isFinite(before.h) ? { h: before.h } : {}),
+    };
+    items.push({ id: element.id, before, after });
+  }
+  return items;
 }
 
 /**

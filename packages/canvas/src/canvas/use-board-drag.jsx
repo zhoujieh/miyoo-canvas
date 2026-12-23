@@ -9,6 +9,7 @@ import {
   reorderSwapIds,
   resolveSwapTargetIndex,
 } from './board-swap.mjs';
+import { buildGroupMoveItems, resolveGroupDragMembers } from './free-elements-model.mjs';
 
 /**
  * 计算单画板或成组画板拖动中的实时位置、对齐线与间距提示（支持 Shift 轴向锁定防吸偏）。
@@ -20,6 +21,9 @@ export function computeBoardDragPosition(drag) {
     lockAxis: Boolean(drag.shift),
   });
   const delta = { x: dx, y: dy };
+  if (drag.items?.length) {
+    return snapGroupDrag(drag.items, drag.board, delta, drag.peers, drag.zoom, drag.snap, { lockedAxis });
+  }
   if (drag.boards) {
     return snapGroupDrag(drag.boards, drag.board, delta, drag.peers, drag.zoom, drag.snap, { lockedAxis });
   }
@@ -194,7 +198,9 @@ export function createBoardSwapController({
  */
 export function useBoardDrag({
   active,
+  model,
   scene,
+  elements,
   area,
   camera,
   behavior,
@@ -210,7 +216,7 @@ export function useBoardDrag({
   const gestureRef = useRef(null);
   const stateRef = useRef(null);
   stateRef.current = {
-    scene, area, camera, behavior, canMoveBoards, selectedList, selectedSet,
+    model, scene, elements, area, camera, behavior, canMoveBoards, selectedList, selectedSet,
     boardMoves, sections, suppressBoardClick, onPreview, onStopCamera,
   };
 
@@ -273,6 +279,7 @@ export function useBoardDrag({
           ids: drag.movingIds,
           positionsById,
           moving: true,
+          ...(drag.hasElements ? { hasElements: true } : {}),
           alignment: drag.snap ? alignment : null,
           spacing: drag.snap ? spacing : null,
         });
@@ -374,29 +381,39 @@ export function useBoardDrag({
     const board = current.scene.boards.find(item => item.id === id);
     if (!board) return;
     const point = { x: event.clientX, y: event.clientY };
-    const multiBoards = current.selectedSet.has(id) && current.selectedList.length >= 2
-      ? current.selectedList.map(itemId => current.scene.boards.find(item => item.id === itemId)).filter(Boolean)
-      : [];
-    const drag = multiBoards.length >= 2
-      ? (() => {
-          const movingIds = new Set(multiBoards.map(item => item.id));
-          return {
-            id: event.pointerId,
-            board,
-            boards: multiBoards,
-            movingIds,
-            beforeMap: Object.fromEntries(multiBoards.map(item => [item.id, current.boardMoves.position(item.id)])),
-            origin: point,
-            point,
-            snap: !event.altKey,
-            shift: Boolean(event.shiftKey),
-            touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
-            etag: current.boardMoves.etag,
-            peers: current.scene.boards.filter(item => !movingIds.has(item.id)),
-            viewport: current.area.current,
-            target: event.target,
-          };
-        })()
+    const allElements = current.elements ?? current.scene.elements ?? [];
+    const group = resolveGroupDragMembers({
+      selectedList: current.selectedList,
+      selectedSet: current.selectedSet,
+      triggerId: id,
+      boards: current.scene.boards,
+      elements: allElements,
+    });
+    const drag = group
+      ? {
+          id: event.pointerId,
+          board,
+          boards: group.boards,
+          elements: group.elements,
+          items: group.items,
+          movingIds: group.movingIds,
+          hasElements: group.hasElements,
+          beforeMap: Object.fromEntries(group.boards.map(item => [item.id, current.boardMoves.position(item.id)])),
+          beforeById: group.hasElements
+            ? Object.fromEntries(group.items.map(item => [item.id, current.boardMoves.rect?.(item.id) ?? null]))
+            : null,
+          origin: point,
+          point,
+          snap: !event.altKey,
+          shift: Boolean(event.shiftKey),
+          touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
+          etag: current.boardMoves.etag,
+          peers: group.hasElements
+            ? [...current.scene.boards, ...allElements].filter(item => !group.movingIds.has(item.id))
+            : current.scene.boards.filter(item => !group.movingIds.has(item.id)),
+          viewport: current.area.current,
+          target: event.target,
+        }
       : {
           id: event.pointerId,
           board,
@@ -462,6 +479,28 @@ export function useBoardDrag({
     }
     drag.snap = !event.altKey;
     drag.shift = Boolean(event.shiftKey);
+    if (drag.hasElements) {
+      const { delta: desiredDelta } = computeBoardDragPosition(drag);
+      if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }
+      const items = buildGroupMoveItems({
+        boards: drag.boards,
+        elements: drag.elements,
+        delta: desiredDelta,
+        beforeById: drag.beforeById,
+        model: current.model,
+      });
+      if (!items.length) { current.onPreview(null); return; }
+      const positionsById = Object.fromEntries(drag.items.map(item => [
+        item.id,
+        { x: item.x + desiredDelta.x, y: item.y + desiredDelta.y },
+      ]));
+      const locked = { ids: drag.movingIds, positionsById, moving: false, hasElements: true, alignment: null, spacing: null };
+      current.onPreview(locked);
+      const saving = current.boardMoves.moveNodes(items, drag.etag);
+      current.onPreview(prev => (prev === locked ? null : prev));
+      await saving;
+      return;
+    }
     if (drag.boards) {
       const { delta: desiredDelta } = computeBoardDragPosition(drag);
       if (desiredDelta.x === 0 && desiredDelta.y === 0) { current.onPreview(null); return; }

@@ -3,11 +3,13 @@ import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 import {
+  buildGroupMoveItems,
   canHandleCanvasPaste,
   clampFontSize,
   clampFreeText,
   computeAutoTextHeight,
   computeFreeElementMovePosition,
+  computeGroupDragPosition,
   createFreeElementId,
   DEFAULT_FREE_TEXT_WIDTH,
   extractClipboardPayload,
@@ -17,13 +19,13 @@ import {
   isFixedWidthText,
   isUntouchedAutoWidth,
   MAX_FREE_TEXT_LENGTH,
-  MIN_FREE_TEXT_HEIGHT,
   measureFreeTextNatural,
   MIN_FREE_TEXT_WIDTH,
   oneLineTextHeight,
   renderedTextWidth,
   resizeFreeElement,
   resizeTextWidth,
+  resolveGroupDragMembers,
   resolvePasteWorldPoint,
   shouldStopElementGestureOnMove,
   withMeasuredScene,
@@ -128,6 +130,7 @@ function useMeasuredTextScene(scene) {
 export function useFreeElements({
   active,
   scene: rawScene,
+  model,
   mode,
   onMode,
   area,
@@ -135,6 +138,9 @@ export function useFreeElements({
   lastPointer,
   history,
   boardMoves,
+  selectedList = [],
+  selectedSet = null,
+  suppressBoardClick = null,
   onSelect,
   onElementPreview,
   canEditCanvas = true,
@@ -147,7 +153,7 @@ export function useFreeElements({
   const frameRef = useRef(0);
 
   const latestRef = useRef({});
-  latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement, canEditCanvas };
+  latestRef.current = { active, scene, model, mode, onMode, area, adapter, lastPointer, history, boardMoves, selectedList, selectedSet, suppressBoardClick, onSelect, draftElement, canEditCanvas };
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
@@ -373,14 +379,26 @@ export function useFreeElements({
 
   function startElementDrag(event, element) {
     if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;
-    const peers = [
-      ...(scene.boards ?? []),
-      ...(scene.elements ?? []).filter(item => item.id !== element.id),
-    ];
+    const allElements = scene.elements ?? [];
+    const group = resolveGroupDragMembers({
+      selectedList,
+      selectedSet,
+      triggerId: element.id,
+      boards: scene.boards ?? [],
+      elements: allElements,
+    });
+    const peers = group
+      ? [...(scene.boards ?? []), ...allElements].filter(item => !group.movingIds.has(item.id))
+      : [...(scene.boards ?? []), ...allElements.filter(item => item.id !== element.id)];
+    const beforeById = group
+      ? Object.fromEntries(group.items.map(item => [item.id, boardMoves?.rect?.(item.id) ?? null]))
+      : null;
     gestureRef.current = {
       kind: 'move',
       pointerId: event.pointerId,
       element,
+      group,
+      beforeById,
       peers,
       origin: { x: event.clientX, y: event.clientY },
       point: { x: event.clientX, y: event.clientY },
@@ -438,6 +456,26 @@ export function useFreeElements({
       if (g.kind === 'resize') {
         const next = resizeGeometry(g, delta);
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
+      } else if (g.group) {
+        const { positionsById, alignment, spacing } = computeGroupDragPosition({
+          items: g.group.items,
+          primary: g.element,
+          origin: g.origin,
+          point: g.point,
+          peers: g.peers,
+          zoom: g.zoom,
+          snap: g.snap,
+          shift: g.shift,
+        });
+        onElementPreview?.({
+          ids: g.group.movingIds,
+          positionsById,
+          moving: true,
+          hasBoards: g.group.hasBoards,
+          hasElements: true,
+          alignment,
+          spacing,
+        });
       } else {
         const { position, alignment, spacing } = computeFreeElementMovePosition(
           g.element, g.origin, g.point, g.peers, g.zoom, { snap: g.snap, shift: g.shift },
@@ -496,7 +534,11 @@ export function useFreeElements({
       if (Math.hypot(g.point.x - g.origin.x, g.point.y - g.origin.y) < 4) return true;
       g.dragging = true;
       area.current?.setPointerCapture?.(event.pointerId);
-      onSelect?.(g.element.id, true);
+      if (g.group) {
+        if (suppressBoardClick) suppressBoardClick.current = true;
+      } else {
+        onSelect?.(g.element.id, true);
+      }
     }
     scheduleElementPreview(g);
     return true;
@@ -524,7 +566,40 @@ export function useFreeElements({
       Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) >= 4;
     stopElementGesture({ keepPreview: g.dragging || lateMove });
     if (!g.dragging && !lateMove) return true;
-    if (lateMove) onSelect?.(g.element.id, true);
+    if (lateMove) {
+      if (g.group) {
+        if (suppressBoardClick) suppressBoardClick.current = true;
+      } else {
+        onSelect?.(g.element.id, true);
+      }
+    }
+    if (g.group) {
+      const { delta: moveDelta } = computeGroupDragPosition({
+        items: g.group.items,
+        primary: g.element,
+        origin: g.origin,
+        point: { x: event.clientX, y: event.clientY },
+        peers: g.peers,
+        zoom: g.zoom,
+        snap: !event.altKey,
+        shift: Boolean(event.shiftKey),
+      });
+      if (moveDelta.x === 0 && moveDelta.y === 0) {
+        onElementPreview?.(null);
+        return true;
+      }
+      const items = buildGroupMoveItems({
+        boards: g.group.boards,
+        elements: g.group.elements,
+        delta: moveDelta,
+        beforeById: g.beforeById,
+        model: latestRef.current.model,
+      });
+      const saving = boardMoves?.moveNodes(items, g.etag);
+      onElementPreview?.(null);
+      await saving;
+      return true;
+    }
     const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
     const isAutoText = g.element.kind === 'text' && !isFixedWidthText(g.element);
     const beforeRect = isAutoText
