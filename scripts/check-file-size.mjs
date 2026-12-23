@@ -13,11 +13,9 @@ export const DEFAULT_TOLERANCE = 30;
 const SOURCE_EXTS = new Set(['.js', '.mjs', '.jsx', '.ts', '.tsx']);
 const SKIP_DIRS = new Set([
   '.artifacts',
-  '.demo',
   '.git',
   '.miyoo-local',
   'dist',
-  'examples',
   'node_modules',
   'test',
 ]);

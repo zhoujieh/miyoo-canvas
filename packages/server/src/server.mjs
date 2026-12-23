@@ -72,8 +72,6 @@ function firstReadable(candidates, relFile, fallbackIndex = 0) {
 }
 const defaultProject = firstReadable([
   fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
-  fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
-  fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
 ], path.join('canvas', 'canvas.json'), 0);
 const resolveCanvasDist = () => firstReadable([
   process.env.MIYOO_CANVAS_DIST,

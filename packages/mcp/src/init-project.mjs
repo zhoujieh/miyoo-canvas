@@ -165,7 +165,7 @@ export async function initProject({
   const mainRoot = location.root;
   if (await isMiyooSourceRepoRoot(mainRoot) || await isMiyooSourceRepoRoot(targetBase)) {
     throw new Error(
-      '拒绝将 MiYoo 自身源码仓库根目录初始化为画布项目；请切换到业务项目目录，或使用 npm run demo / --project .demo/project 运行演示项目。',
+      '拒绝将 MiYoo 自身源码仓库根目录初始化为画布项目；请切换到业务项目目录，或使用 npm run preview -- --project <本地项目目录> 挂载项目。',
     );
   }
   const projectId = projectIdFor(mainRoot);

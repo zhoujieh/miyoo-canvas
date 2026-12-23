@@ -44,8 +44,6 @@ function resolveRepoExampleDirs() {
     fileURLToPath(new URL('../../../assets/starter-project/', import.meta.url)),
     fileURLToPath(new URL('../../assets/starter-project/', import.meta.url)),
     fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
-    fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
-    fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
   ];
   const existing = candidates.filter(dir => {
     try {

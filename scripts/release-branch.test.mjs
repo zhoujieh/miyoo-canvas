@@ -32,7 +32,6 @@ async function withTempRepoCopy(run, { includeDist = true } = {}) {
       'assets',
       'packages',
       'scripts',
-      'examples',
     ]) {
       await cp(path.join(repoRoot, item), path.join(dir, item), {
         recursive: true,

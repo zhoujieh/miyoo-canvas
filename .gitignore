@@ -3,7 +3,6 @@ node_modules/
 *.log
 .artifacts/
 .miyoo-local/
-.demo/
 /canvas/
 packages/*/dist/
 

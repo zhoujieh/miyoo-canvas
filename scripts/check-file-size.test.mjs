@@ -143,14 +143,13 @@ test('基线内文件变小后要求下调，update 模式自动下调并移出�
   );
 });
 
-test('排除目录（packages/canvas/audit/、dist/、test/、examples/、node_modules/）与 *.test.* 不触发报错', async () => {
+test('排除目录（packages/canvas/audit/、dist/、test/、node_modules/）与 *.test.* 不触发报错', async () => {
   const errors = await withTempRepo(
     {
       [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 30, files: {} },
       'packages/canvas/audit/huge-audit.mjs': makeLines(1500),
       'packages/canvas/dist/bundle.js': makeLines(2000),
       'packages/server/test/huge.mjs': makeLines(1200),
-      'examples/huge-demo/app.jsx': makeLines(1000),
       'node_modules/some-pkg/index.js': makeLines(3000),
       'scripts/huge.test.mjs': makeLines(1200),
       'packages/plugin/src/small.mjs': makeLines(50),

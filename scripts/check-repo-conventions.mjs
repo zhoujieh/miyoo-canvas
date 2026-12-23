@@ -11,7 +11,7 @@ const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
 const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
-const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/', 'packages/*/dist/'];
+const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '/docs/local/', 'packages/*/dist/'];
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
@@ -238,7 +238,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  const scanRoots = ['packages', 'scripts', 'examples']
+  const scanRoots = ['packages', 'scripts']
     .filter(d => existsSync(path.join(rootDir, d)))
     .flatMap(d => walkFiles(path.join(rootDir, d)).map(rel => `${d}/${rel}`));
   for (const rootFile of ['package.json', 'orca-plugin.json']) {
