@@ -412,4 +412,18 @@ test('[业务] orca-workspace：resolveOrcaWorktree 与 createOrcaCliOps 默认�
 
   await cli.runWaitExec(['agent', 'wait', 'req-1'], { cwd: missingDir });
   assert.equal(recordedOpts.at(-1)?.cwd, homedir());
+
+  // 即使极端环境下 resolveSafeCwd 不可用（返回 undefined），也应剔除调用方传入的失效 cwd
+  const origHome = process.env.HOME;
+  const origUserProfile = process.env.USERPROFILE;
+  process.env.HOME = missingDir;
+  process.env.USERPROFILE = missingDir;
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME;
+    else process.env.HOME = origHome;
+    if (origUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = origUserProfile;
+  });
+  await cli.runExec(['agent', 'list', '--json'], { cwd: missingDir });
+  assert.equal('cwd' in (recordedOpts.at(-1) ?? {}), false);
 });

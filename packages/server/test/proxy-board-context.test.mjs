@@ -96,3 +96,47 @@ test('[代理] proxy-board-context：多画板路径冲突时仅在安全区一�
   assert.equal(mixed.boardId, '');
   assert.deepEqual(mixed.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
 });
+
+test('[代理] proxy-board-context：跨域 Referer 不误命中桌面板，多命中不被 Referer 抢占，长斜杠路径线性时间完成（#207）', () => {
+  const data = {
+    canvas: {
+      scenes: [
+        { id: 'desktop-root', device: 'desktop', source: { kind: 'url', service: 'shop-web', path: '/' } },
+        { id: 'mobile-a', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/m/detail' } },
+        { id: 'mobile-b', device: 'ipad-air-11', source: { kind: 'url', service: 'shop-web', path: '/m/detail' } },
+      ],
+    },
+  };
+
+  // 1) 跨域 Referer（如画布宿主 http://127.0.0.1:47632/）不得误命中 / 桌面板
+  const crossOriginRef = resolveProxyBoardContext(
+    data,
+    service,
+    null,
+    '/unknown-mobile-route',
+    'http://127.0.0.1:47632/',
+  );
+  assert.equal(crossOriginRef.isPc, false);
+  assert.equal(crossOriginRef.ambiguous, true);
+  assert.deepEqual(crossOriginRef.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+
+  // 2) reqMatches.length > 1 时不得被单命中的同源 refMatches 抢占
+  const multiReqWithRef = resolveProxyBoardContext(
+    data,
+    service,
+    null,
+    '/m/detail',
+    'http://shop.miyoo.localhost:47631/',
+  );
+  assert.equal(multiReqWithRef.ambiguous, true);
+  assert.equal(multiReqWithRef.isPc, false);
+  assert.deepEqual(multiReqWithRef.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+
+  // 3) 超长尾斜杠路径应线性时间完成且正确归一化
+  const longSlashes = '/m/detail' + '/'.repeat(50000);
+  const start = performance.now();
+  const res = resolveProxyBoardContext(data, service, null, longSlashes);
+  const elapsedMs = performance.now() - start;
+  assert.equal(res.ambiguous, true);
+  assert.ok(elapsedMs < 1000, `长斜杠路径耗时异常：${elapsedMs.toFixed(1)}ms`);
+});

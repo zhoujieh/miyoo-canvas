@@ -21,6 +21,7 @@ import {
   cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
+  findSystemNode,
   isBuiltinExampleProject,
   pidAlive,
   readRecentProjects,
@@ -862,23 +863,13 @@ export default async function activate(orca) {
       await notifyPanelState();
 
       try {
-        const runnerScript = path.join(HERE, 'update-runner.mjs');
-        const args = [
-          runnerScript,
-          '--plugin-key', resolved.pluginKey,
-          '--receipt', receiptPath,
-          '--from', RUNTIME_VERSION,
-        ];
-        if (targetVersion) {
-          args.push('--target', targetVersion);
-        }
-        const safeCwd = resolveSafeCwd();
-        const child = spawn(process.execPath, args, {
-          detached: true,
-          stdio: 'ignore',
-          env: { ...process.env },
-          ...(safeCwd ? { cwd: safeCwd } : {}),
+        const launch = buildUpdateRunnerLaunch({
+          pluginKey: resolved.pluginKey,
+          receiptPath,
+          fromVersion: RUNTIME_VERSION,
+          targetVersion,
         });
+        const child = spawn(launch.cmd, launch.args, launch.spawnOpts);
         child.unref();
 
         // 等待脱离进程落盘结果（如遇自更新重启 Worker，旧进程会退出而脱离进程继续完成并写入回执）
@@ -903,6 +894,41 @@ export default async function activate(orca) {
       }
     });
   }
+}
+
+export function buildUpdateRunnerLaunch({
+  findNode = findSystemNode,
+  baseEnv = process.env,
+  runnerScript = path.join(HERE, 'update-runner.mjs'),
+  pluginKey,
+  receiptPath,
+  fromVersion = RUNTIME_VERSION,
+  targetVersion = null,
+  preferredCwd,
+} = {}) {
+  const node = findNode();
+  const env = { ...baseEnv, ...node.env };
+  if (!node.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
+  const args = [
+    runnerScript,
+    '--plugin-key', pluginKey,
+    '--receipt', receiptPath,
+    '--from', fromVersion,
+  ];
+  if (targetVersion) {
+    args.push('--target', targetVersion);
+  }
+  const safeCwd = resolveSafeCwd(preferredCwd);
+  return {
+    cmd: node.cmd,
+    args,
+    spawnOpts: {
+      detached: true,
+      stdio: 'ignore',
+      env,
+      ...(safeCwd ? { cwd: safeCwd } : {}),
+    },
+  };
 }
 
 export async function deactivate() {

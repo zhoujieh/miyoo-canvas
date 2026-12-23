@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
 
 export function runExec(cmd, args, opts = {}) {
-  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile, ...execOpts } = opts;
-  const safeCwd = resolveSafeCwd(execOpts.cwd);
+  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile, cwd: rawCwd, ...execOpts } = opts;
+  const safeCwd = resolveSafeCwd(rawCwd);
   const finalOpts = { timeout: 15000, maxBuffer, ...execOpts, ...(safeCwd ? { cwd: safeCwd } : {}) };
   const sliceOutput = (text) => (maxOutputBytes === null || maxOutputBytes === Infinity
     ? String(text)

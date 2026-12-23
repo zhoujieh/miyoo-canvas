@@ -629,8 +629,9 @@ export function createOrcaCliOps({
   const listCache = createOrcaListCache({ ttlMs: listCacheTtlMs, nowFn });
 
   const withSafeCwd = (options = {}) => {
+    const { cwd: _ignored, ...rest } = options;
     const cwd = resolveSafeCwd(options.cwd);
-    return cwd ? { ...options, cwd } : options;
+    return cwd ? { ...rest, cwd } : rest;
   };
   const runExec = (args, options = {}) => limiter.run(
     () => execFileImpl(orcaBin, args, withSafeCwd(options)),
