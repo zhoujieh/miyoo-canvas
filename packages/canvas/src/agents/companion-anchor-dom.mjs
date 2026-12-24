@@ -1,13 +1,29 @@
 import { COMPANION_ANCHOR_KINDS } from './companion-entry-model.mjs';
 import { createEventDrivenPinScheduler } from '../review/unified-avatar-pins';
 
+function escapeAttr(value) {
+  const str = String(value ?? '');
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(str) : str.replace(/"/g, '\\"');
+}
+
+function toPlainRect(rect) {
+  if (!rect || typeof rect !== 'object') return null;
+  const left = Number(rect.left ?? rect.x);
+  const top = Number(rect.top ?? rect.y);
+  const width = Number(rect.width ?? rect.w ?? (Number(rect.right) - left));
+  const height = Number(rect.height ?? rect.h ?? (Number(rect.bottom) - top));
+  if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null;
+  return { left, top, right: left + width, bottom: top + height, width, height };
+}
+
 function unionRects(rects) {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
   let bottom = -Infinity;
-  for (const r of rects) {
-    if (!r || r.width <= 0 || r.height <= 0) continue;
+  for (const raw of rects) {
+    const r = toPlainRect(raw);
+    if (!r) continue;
     left = Math.min(left, r.left);
     top = Math.min(top, r.top);
     right = Math.max(right, r.right);
@@ -122,6 +138,7 @@ export function companionAnchorSignature(anchor) {
     anchor.elementOutOfView ? '1' : '0',
     fmtRect(anchor.rect),
     fmtRect(anchor.boardRect),
+    fmtRect(anchor.titleRect),
     fmtRect(anchor.sceneNavItemRect),
     fmtPt(anchor.point),
   ].join('|');
@@ -261,20 +278,20 @@ export function measureDomAnchor({
     const esc = CSS.escape(boardId);
     const boardNode = document.querySelector(`[data-board="${esc}"] .board-surface`)
       ?? document.querySelector(`[data-board="${esc}"] .device-content`);
-    const boardRect = boardNode?.getBoundingClientRect() ?? null;
+    const boardRect = toPlainRect(boardNode?.getBoundingClientRect?.());
     const contentNode = document.querySelector(`[data-board="${esc}"] .device-content`);
-    const contentRect = contentNode?.getBoundingClientRect() ?? boardRect;
+    const contentRect = toPlainRect(contentNode?.getBoundingClientRect?.()) ?? boardRect;
     const viewport = bridges?.get?.(boardId)?.state?.viewport;
     let elementRect = null;
     if (contentRect && styles.anchorRect && viewport?.w > 0 && viewport?.h > 0) {
       const sx = contentRect.width / viewport.w;
       const sy = contentRect.height / viewport.h;
-      elementRect = {
+      elementRect = toPlainRect({
         left: contentRect.left + styles.anchorRect.x * sx,
         top: contentRect.top + styles.anchorRect.y * sy,
         width: styles.anchorRect.w * sx,
         height: styles.anchorRect.h * sy,
-      };
+      });
     }
     const elementAnchor = styles.element.anchor ?? null;
     const anchorId = styles.element.anchorId ?? elementAnchor?.anchorId ?? null;
@@ -299,17 +316,23 @@ export function measureDomAnchor({
     };
   }
 
-  // 4) 选中分组 Section
+  // 4) 选中分组 Section：采集整个分组容器 `[data-section="${esc}"]` 的完整外框，严禁只采顶部标题胶囊
   if (selectedSection) {
-    const esc = CSS.escape(selectedSection);
-    const capsule = document.querySelector(`[data-section="${esc}"] .section-title-capsule`);
-    const rect = capsule?.getBoundingClientRect() ?? null;
-    if (rect && rect.width > 0) {
+    const esc = escapeAttr(selectedSection);
+    const sectionEl = document.querySelector(`[data-section="${esc}"]`);
+    const surfaceEl = sectionEl?.querySelector?.('[data-section-surface], .section-surface') ?? null;
+    const rect = toPlainRect(sectionEl?.getBoundingClientRect?.()) ?? toPlainRect(surfaceEl?.getBoundingClientRect?.());
+    if (rect) {
+      const titleRect = toPlainRect(
+        sectionEl?.querySelector?.('.section-title-capsule')?.getBoundingClientRect?.()
+        ?? document.querySelector(`[data-section="${esc}"] .section-title-capsule`)?.getBoundingClientRect?.(),
+      );
       return {
         kind: COMPANION_ANCHOR_KINDS.SECTION,
         sceneId: currentSceneId,
         sectionId: selectedSection,
         rect,
+        ...(titleRect ? { titleRect } : {}),
       };
     }
   }
@@ -317,7 +340,7 @@ export function measureDomAnchor({
   // 4) 选中单块或多块画板
   if (selectedBoardIds.length > 0) {
     const rects = selectedBoardIds.map(id => {
-      const esc = CSS.escape(id);
+      const esc = escapeAttr(id);
       return document.querySelector(`[data-board="${esc}"] .board-surface`)?.getBoundingClientRect() ?? null;
     });
     const merged = unionRects(rects);
@@ -472,35 +495,36 @@ export function collectCompanionLiveObstacles(anchor = null, doc = typeof docume
   if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
   if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
   const list = [];
-  for (const el of doc.querySelectorAll('[data-board] .board-surface')) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
+  for (const el of doc.querySelectorAll?.('[data-board] .board-surface') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (!r) continue;
     const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
     const isActive = Boolean(boardId && activeBoardIds.has(boardId));
-    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
+    list.push({ ...r, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
   }
-  for (const el of doc.querySelectorAll('.board-title-actions')) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
+  for (const el of doc.querySelectorAll?.('.board-title-actions') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (!r) continue;
     const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
     if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions', boardId });
+    list.push({ ...r, kind: 'board-actions', boardId });
   }
-  for (const el of doc.querySelectorAll('.board-heading')) {
-    const r = el.getBoundingClientRect();
-    const row = el.querySelector('.board-title-row')?.getBoundingClientRect() ?? null;
-    const left = row && row.width > 0 ? Math.min(r.left, row.left) : r.left;
-    const top = row && row.height > 0 ? Math.min(r.top, row.top) : r.top;
-    const right = row && row.width > 0 ? Math.max(r.right, row.right) : r.right;
-    const bottom = row && row.height > 0 ? Math.max(r.bottom, row.bottom) : r.bottom;
-    if (right <= left || bottom <= top) continue;
+  for (const el of doc.querySelectorAll?.('.board-heading') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    const row = toPlainRect(el.querySelector?.('.board-title-row')?.getBoundingClientRect?.());
+    const merged = row ? unionRects([r, row]) : r;
+    if (!merged) continue;
     const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
     if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading', boardId });
+    list.push({ ...merged, kind: 'board-heading', boardId });
   }
-  for (const el of doc.querySelectorAll('.section-title-actions')) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'section-actions' });
+  for (const el of doc.querySelectorAll?.('.section-title-capsule') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (r) list.push({ ...r, kind: 'section-actions' });
+  }
+  for (const el of doc.querySelectorAll?.('.section-title-actions') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (r) list.push({ ...r, kind: 'section-actions' });
   }
   return list;
 }
