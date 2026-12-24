@@ -1,6 +1,6 @@
 /**
- * 随行 MiYoo AI 入口 6 态防误触状态机与指针/锁焦规则（纯函数、零 DOM 依赖）。
- * 空间避障定位求解器与就地方向入场动效位于 `./companion-placement-model.mjs` 并经此统一重导出。
+ * 随行 MiYoo AI 入口 6 态防误触状态机、指针/锁焦规则与原位弹簧入场动效（纯函数、零 DOM 依赖）。
+ * 空间避障定位求解器位于 `./companion-placement-model.mjs` 并经此统一重导出。
  *
  * 6 态流转：
  *   hidden → pill（阶段 ① 40×40 MiYoo 品牌 IP 圆形入口）
@@ -24,26 +24,82 @@ export {
   COMPANION_CARD_WIDTH,
   COMPANION_COMPOSER_HEIGHT,
   COMPANION_COMPOSER_WIDTH,
-  COMPANION_ENTRY_DURATION_S,
-  COMPANION_ENTRY_EASE_OUT,
-  COMPANION_ENTRY_JUMP_THRESHOLD_PX,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
   EDGE_HYSTERESIS_PX,
   ELEMENT_FALLBACK_GAP_PX,
-  ENTRY_MAX_TRAVEL_PX,
   TOP_HEADING_EXTRA_GAP_PX,
   VIEWPORT_PADDING_PX,
-  computeCompanionEntryOrigin,
   computeCompanionPlacement,
-  resolveCompanionEntryMotion,
-  shouldReplayCompanionEntry,
 } from './companion-placement-model.mjs';
 
 export const HOVER_ARM_DELAY_MS = 160;
 export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
 export const PIN_HOVER_SUPPRESS_RADIUS_PX = 48;
+export const COMPANION_ENTRY_JUMP_THRESHOLD_PX = 36;
+export const COMPANION_ENTRY_EASE_OUT = Object.freeze([0.2, 0.8, 0.2, 1]);
+export const COMPANION_ENTRY_SPRING = Object.freeze({
+  type: 'spring',
+  stiffness: 460,
+  damping: 28,
+  mass: 0.7,
+});
+
+const PILL_STAGES = new Set([COMPANION_STATES.PILL, COMPANION_STATES.HOVER_ARMING]);
+
+/**
+ * 计算随行 AI 入口基于当前落点方向的就地轻快弹簧入退场动效参数（6px 原位方向轻入场，严禁跨屏滑移）。
+ * 减敏模式（reduced）降级为 60ms 极速淡入。
+ */
+export function resolveCompanionEntryMotion({ side = 'center', reduced = false } = {}) {
+  if (reduced) {
+    const instant = { opacity: 0, scale: 1, x: 0, y: 0 };
+    return {
+      initial: instant,
+      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { ...instant },
+      transition: { duration: 0.06, ease: COMPANION_ENTRY_EASE_OUT },
+    };
+  }
+  let initial;
+  if (side === 'right') initial = { opacity: 0, scale: 0.94, x: -6, y: 0 };
+  else if (side === 'left') initial = { opacity: 0, scale: 0.94, x: 6, y: 0 };
+  else if (side === 'bottom') initial = { opacity: 0, scale: 0.94, x: 0, y: -6 };
+  else if (side === 'top') initial = { opacity: 0, scale: 0.94, x: 0, y: 6 };
+  else initial = { opacity: 0, scale: 0.92, x: 0, y: 0 };
+  return {
+    initial,
+    animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+    exit: { ...initial },
+    transition: { ...COMPANION_ENTRY_SPRING },
+  };
+}
+
+/**
+ * 判断随行入口是否需要递增 entryNonce 重播原位方向入场：
+ * - 目标切换（targetKey 变化）→ 重播原位弹簧入场；
+ * - 同目标在 PILL / HOVER_ARMING / COMPOSER / SESSION_CARD / HOVER_LEAVING 之间原地展开或收缩
+ *   （含 side=left 展开时 x 变化 280px）→ 一律返回 false，绝不卸载重建导致闪烁残影；
+ * - 同目标处于 pill 阶段且坐标跳变超过 threshold（默认 36px）→ 重播原位方向入场。
+ */
+export function shouldReplayCompanionEntry({
+  prev = null,
+  next = null,
+  reduced = false,
+  isPinSurfaceShared = false,
+  isCommentDraft = false,
+  threshold = COMPANION_ENTRY_JUMP_THRESHOLD_PX,
+} = {}) {
+  if (reduced || isPinSurfaceShared || !prev?.visible || !next?.visible) return false;
+  if (prev.targetKey !== next.targetKey) return true;
+  if (prev.stage !== next.stage || prev.phase !== next.phase) return false;
+  if (isCommentDraft) return false;
+  const activeStage = next.stage ?? next.phase ?? COMPANION_STATES.PILL;
+  if (!PILL_STAGES.has(activeStage)) return false;
+  const dist = Math.hypot((Number(next.x) || 0) - (Number(prev.x) || 0), (Number(next.y) || 0) - (Number(prev.y) || 0));
+  return dist > threshold;
+}
 
 /**
  * 判断本地协作提交前是否必须弹出选择会话/模型面板（未关联可用 Agent 且存在可唤醒会话或支持新建会话）。
