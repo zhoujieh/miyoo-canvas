@@ -268,7 +268,7 @@ test('[业务] pointAtLength 与 projectPointOntoRoute 精确贴合直线与圆�
   }
 });
 
-test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
+test('[业务] placeEdgeLabel 优先在靠近入口画板的安全直线段落位，多出线错开不重叠，自定义 labelPosition 精确贴线', () => {
   const target = board('b', 800, 0);
   const [r1, r2] = routeAllEdges([first, target], [
     { id: 'e1', from: 'a', to: 'b', label: '去结算' },
@@ -281,8 +281,11 @@ test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段�
   const p1 = placeEdgeLabel(r1.route, size, obstacles, occupied);
   assert.ok(p1.rest, '第一条标签应成功落位');
   occupied.push(p1.rest.box);
-  // 水平直连线段上应落在中段附近，远离两端画板边缘
-  assert.ok(p1.rest.t >= 0.35 && p1.rest.t <= 0.65, `水平直连标签应落在直线中段: t=${p1.rest.t}`);
+  // 水平直连线段上应靠近入口画板且与画板外框留出清晰间距
+  const distToStart = Math.hypot(p1.rest.center.x - r1.route.start.x, p1.rest.center.y - r1.route.start.y);
+  const distToEnd = Math.hypot(p1.rest.center.x - r1.route.end.x, p1.rest.center.y - r1.route.end.y);
+  assert.ok(distToStart < distToEnd, `默认标签应优先靠近入口画板: start=${distToStart}, end=${distToEnd}`);
+  assert.ok(p1.rest.box.left >= first.x + first.w + 14, `标签与入口画板外框需留出安全间距: left=${p1.rest.box.left}`);
 
   const p2 = placeEdgeLabel(r2.route, size, obstacles, occupied);
   assert.ok(p2.rest, '第二条标签应成功落位');
@@ -290,7 +293,7 @@ test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段�
     p1.rest.box.top < p2.rest.box.bottom && p1.rest.box.bottom > p2.rest.box.top;
   assert.equal(boxOverlap, false, '同画板多条出线标签不得重叠');
 
-  // 含短引出段 + 长中间直线段的折线：应避开拐角，落位在长直线段中段
+  // 含短引出段 + 长中间直线段的折线：首段放不下时顺延到下一段安全直线靠近起点侧，绝不压拐角
   const zRoute = buildRoundedOrthogonal([
     { x: 0, y: 0 },
     { x: 48, y: 0 },
@@ -299,7 +302,8 @@ test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段�
   ], 24);
   const pZ = placeEdgeLabel(zRoute, size, [], []);
   assert.ok(pZ.rest, 'Z 形折线标签应成功落位');
-  assert.ok(Math.abs(pZ.rest.center.x - 48) < 1, `Z 形短引出段应优先落位到长竖直线段: x=${pZ.rest.center.x}`);
+  assert.ok(Math.abs(pZ.rest.center.x - 48) < 1, `Z 形短引出段应顺延到下一安全竖直线段: x=${pZ.rest.center.x}`);
+  assert.ok(pZ.rest.center.y < 180, `应落在该安全直线段靠近起点一侧: y=${pZ.rest.center.y}`);
   for (const { corner, radius } of zRoute.corners) {
     assert.ok(
       Math.hypot(pZ.rest.center.x - corner.x, pZ.rest.center.y - corner.y) > radius + size.height / 2,
@@ -307,13 +311,14 @@ test('[业务] placeEdgeLabel 优先落位在远离拐角的长直线段中段�
     );
   }
 
-  // 跨板走廊拱桥折线：应落位在顶部/底部长水平走廊中段，远离左右两个拐角
+  // 跨板走廊拱桥折线：首段短引出放不下，顺延到水平走廊靠近入口画板一侧且远离左右拐角
   const a = board('a', 0, 0, 200, 300);
   const mid = board('mid', 320, 0, 200, 300);
   const c = board('c', 640, 0, 200, 300);
   const [corridorEdge] = routeAllEdges([a, mid, c], [{ id: 'e-ac', from: 'a', to: 'c', label: '跨板去 C' }]);
   const pCorridor = placeEdgeLabel(corridorEdge.route, size, [a, mid, c].map(b => boardBounds(b, 4)), []);
   assert.ok(pCorridor.rest, '跨板走廊标签应成功落位');
+  assert.ok(pCorridor.rest.center.x < mid.x + mid.w / 2, `跨板走廊标签应靠近入口画板 a 一侧: x=${pCorridor.rest.center.x}`);
   for (const { corner, radius } of corridorEdge.route.corners) {
     assert.ok(
       Math.hypot(pCorridor.rest.center.x - corner.x, pCorridor.rest.center.y - corner.y) > radius + size.collisionWidth / 2,
@@ -525,4 +530,115 @@ test('[业务] 相邻平行直连边界（#156）：中间有障碍画板或错�
   assert.equal(staggered.route.mode, 'default');
   assert.equal(staggered.route.corners.length, 2);
   assertOrthogonalPolyline(staggered.route.polyline);
+});
+
+test('[业务] 回归 #130P：L/Z/U 折线优先靠近入口画板避拐角，首段不足时顺延次近安全段，极短线兜底落位', () => {
+  const size = { width: 80, collisionWidth: 80, height: 22, allowOffset: true };
+  const assertNoCornerOverlap = (fit, route, label) => {
+    for (const { corner, radius } of route.corners) {
+      const overlapsCorner = fit.box.left < corner.x + radius &&
+        fit.box.right > corner.x - radius &&
+        fit.box.top < corner.y + radius &&
+        fit.box.bottom > corner.y - radius;
+      assert.equal(overlapsCorner, false, `${label} 不得压在拐角圆弧 (${corner.x},${corner.y}, r=${radius})`);
+    }
+  };
+
+  // 1. L 型折线：首段直线够长（260px，虽短于次段 400px），必须留在首段靠近入口画板且远离拐角
+  const entryL = board('entry-l', -140, -90, 140, 180);
+  const lLongFirst = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 260, y: 0 },
+    { x: 260, y: 400 },
+  ], 24);
+  const fitL = placeEdgeLabel(lLongFirst, size, [boardBounds(entryL, 4)], []);
+  assert.ok(fitL.rest);
+  assert.ok(Math.abs(fitL.rest.center.y) < 1, `L 型首段够长应留在首段水平线: y=${fitL.rest.center.y}`);
+  assert.ok(fitL.rest.center.x < 130, `L 型文案应靠近入口画板: x=${fitL.rest.center.x}`);
+  assert.ok(fitL.rest.box.left >= 14, `L 型文案应与入口画板外框留出清晰间距: left=${fitL.rest.box.left}`);
+  assertNoCornerOverlap(fitL.rest, lLongFirst, 'L 型首段');
+
+  // 2. Z 型折线：首段直线够长（240px，虽短于中段 420px 与末段 280px），必须留在首段靠近入口画板
+  const zLongFirst = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 240, y: 0 },
+    { x: 240, y: 420 },
+    { x: 520, y: 420 },
+  ], 24);
+  const fitZ = placeEdgeLabel(zLongFirst, size, [boardBounds(entryL, 4)], []);
+  assert.ok(fitZ.rest);
+  assert.ok(Math.abs(fitZ.rest.center.y) < 1, `Z 型首段够长应留在首段水平线: y=${fitZ.rest.center.y}`);
+  assert.ok(fitZ.rest.center.x < 120, `Z 型文案应靠近入口画板: x=${fitZ.rest.center.x}`);
+  assert.ok(fitZ.rest.box.left >= 14, `Z 型文案应与入口画板外框留出清晰间距: left=${fitZ.rest.box.left}`);
+  assertNoCornerOverlap(fitZ.rest, zLongFirst, 'Z 型首段');
+
+  // 3. U 型折线：首段竖直直线够长（220px，虽短于中段水平 560px），必须留在首段靠近入口画板
+  const entryU = board('entry-u', 0, 0, 200, 300);
+  const uLongFirst = buildRoundedOrthogonal([
+    { x: 100, y: 300 },
+    { x: 100, y: 520 },
+    { x: 660, y: 520 },
+    { x: 660, y: 300 },
+  ], 24);
+  const fitU = placeEdgeLabel(uLongFirst, size, [boardBounds(entryU, 4)], []);
+  assert.ok(fitU.rest);
+  assert.ok(Math.abs(fitU.rest.center.x - 100) < 1, `U 型首段够长应留在首段竖直线: x=${fitU.rest.center.x}`);
+  assert.ok(fitU.rest.center.y < 380, `U 型文案应靠近入口画板底部: y=${fitU.rest.center.y}`);
+  assert.ok(fitU.rest.box.top >= 314, `U 型文案应与入口画板外框留出清晰间距: top=${fitU.rest.box.top}`);
+  assertNoCornerOverlap(fitU.rest, uLongFirst, 'U 型首段');
+
+  // 4. L 型首段太短放不下：顺延到次段竖直直线靠近起点一侧，绝不压拐角
+  const lShortFirst = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 60, y: 0 },
+    { x: 60, y: 320 },
+  ], 24);
+  const fitLShort = placeEdgeLabel(lShortFirst, size, [], []);
+  assert.ok(fitLShort.rest);
+  assert.ok(Math.abs(fitLShort.rest.center.x - 60) < 1, `L 型首段过短应顺延到次段: x=${fitLShort.rest.center.x}`);
+  assert.ok(fitLShort.rest.center.y > 24 + size.height / 2 && fitLShort.rest.center.y < 160);
+  assertNoCornerOverlap(fitLShort.rest, lShortFirst, 'L 型顺延次段');
+
+  // 5. Z 型前两段均过短：顺延到第三段安全直线靠近起点一侧，绝不压拐角
+  const zTwoShort = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 48, y: 0 },
+    { x: 48, y: 60 },
+    { x: 320, y: 60 },
+  ], 24);
+  const fitZTwoShort = placeEdgeLabel(zTwoShort, size, [], []);
+  assert.ok(fitZTwoShort.rest);
+  assert.ok(Math.abs(fitZTwoShort.rest.center.y - 60) < 1, `前两段均过短应顺延到第三段: y=${fitZTwoShort.rest.center.y}`);
+  assert.ok(fitZTwoShort.rest.box.left > 48 + 24, `顺延段左侧须远离第二个拐角圆弧: left=${fitZTwoShort.rest.box.left}`);
+  assert.ok(fitZTwoShort.rest.center.x < 190, `顺延段内应优先靠近起点侧: x=${fitZTwoShort.rest.center.x}`);
+  assertNoCornerOverlap(fitZTwoShort.rest, zTwoShort, 'Z 型顺延第三段');
+
+  // 6. 首段长度够但被障碍物占满：顺延到下一段最近安全直线段
+  const blockerOnFirst = { left: 0, right: 240, top: -40, bottom: 40 };
+  const fitBlockedFirst = placeEdgeLabel(lLongFirst, size, [blockerOnFirst], []);
+  assert.ok(fitBlockedFirst.rest);
+  assert.ok(Math.abs(fitBlockedFirst.rest.center.x - 260) < 1, `首段被阻挡应顺延到次段: x=${fitBlockedFirst.rest.center.x}`);
+  assertNoCornerOverlap(fitBlockedFirst.rest, lLongFirst, '首段受阻顺延');
+
+  // 7. 整条线极短确实放不下时：fallback 兜底仍能产出合理落位
+  const tinyStraight = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 50, y: 0 },
+  ], 24);
+  const fitTinyStraight = placeEdgeLabel(tinyStraight, size, [], []);
+  assert.ok(fitTinyStraight.rest, '极短直线兜底应产出有效落位');
+  assert.ok(fitTinyStraight.rest.center.x >= 0 && fitTinyStraight.rest.center.x <= 50);
+  assert.ok(fitTinyStraight.rest.t >= 0 && fitTinyStraight.rest.t <= 1);
+
+  const tinyZ = buildRoundedOrthogonal([
+    { x: 0, y: 0 },
+    { x: 36, y: 0 },
+    { x: 36, y: 44 },
+    { x: 72, y: 44 },
+  ], 12);
+  const fitTinyZ = placeEdgeLabel(tinyZ, size, [], []);
+  assert.ok(fitTinyZ.rest, '极短折线全段放不下时兜底仍应产出合理落位');
+  assert.ok(fitTinyZ.rest.t >= 0 && fitTinyZ.rest.t <= 1);
+  assert.ok(fitTinyZ.rest.center.x >= 0 && fitTinyZ.rest.center.x <= 72);
+  assert.ok(fitTinyZ.rest.center.y >= 0 && fitTinyZ.rest.center.y <= 44);
 });
