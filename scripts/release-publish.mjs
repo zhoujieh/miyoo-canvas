@@ -168,7 +168,15 @@ function readPackageVersion(rootDir) {
   return pkg.version;
 }
 
-function checkLocalTagState(rootDir, version, runGit) {
+function resolveLocalBranchCommit(rootDir, branchName, runGit) {
+  try {
+    return runGit(rootDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branchName}^{commit}`]).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function checkLocalTagState(rootDir, version, runGit, targetCommit = null) {
   const tagName = `v${version}`;
   let tagCommit = null;
   try {
@@ -177,10 +185,10 @@ function checkLocalTagState(rootDir, version, runGit) {
     tagCommit = null;
   }
   if (!tagCommit) {
-    return { tagName, exists: false, matchesHead: false, tagCommit: null };
+    return { tagName, exists: false, matchesTarget: false, tagCommit: null, targetCommit };
   }
-  const headCommit = runGit(rootDir, ['rev-parse', 'HEAD']).trim();
-  return { tagName, exists: true, matchesHead: tagCommit === headCommit, tagCommit };
+  const matchesTarget = targetCommit ? tagCommit === targetCommit : false;
+  return { tagName, exists: true, matchesTarget, tagCommit, targetCommit };
 }
 
 function getPrepareGateCommands() {
@@ -334,8 +342,9 @@ export function runPublishStage({
     }
   }
 
-  const tagState = checkLocalTagState(resolvedRoot, version, runGit);
-  if (tagState.exists && !tagState.matchesHead) {
+  const releaseHeadCommit = resolveLocalBranchCommit(resolvedRoot, releaseBranch, runGit);
+  const tagState = checkLocalTagState(resolvedRoot, version, runGit, releaseHeadCommit);
+  if (tagState.exists && releaseHeadCommit && !tagState.matchesTarget) {
     throw new Error(`本地 Tag ${tagState.tagName} 已存在且指向其他提交 (${tagState.tagCommit.slice(0, 7)})`);
   }
 
@@ -351,7 +360,7 @@ export function runPublishStage({
     `verify package.json version === ${version}`,
     'npm run build',
     `buildReleaseBranch(${releaseBranch})`,
-    `git tag ${tagState.tagName} (idempotent if HEAD matches)`,
+    `git tag ${tagState.tagName} <${releaseBranch}-commit> (idempotent if ${releaseBranch} commit matches)`,
     ...(push ? [`git push origin main ${tagState.tagName} ${releaseBranch}`] : []),
   ];
 
@@ -365,7 +374,7 @@ export function runPublishStage({
       dryRun: true,
       push,
       tagName: tagState.tagName,
-      tagReused: tagState.exists && tagState.matchesHead,
+      tagReused: tagState.exists && tagState.matchesTarget,
       plan,
     };
   }
@@ -393,15 +402,15 @@ export function runPublishStage({
   runCommand(resolvedRoot, 'npm', ['run', 'build'], { quiet });
   const branchResult = buildBranch({ rootDir: resolvedRoot, branch: releaseBranch, checkDist: true });
 
-  const postTagState = checkLocalTagState(resolvedRoot, version, runGit);
+  const postTagState = checkLocalTagState(resolvedRoot, version, runGit, branchResult.commitSha);
   let tagReused = false;
   if (postTagState.exists) {
-    if (!postTagState.matchesHead) {
+    if (!postTagState.matchesTarget) {
       throw new Error(`本地 Tag ${postTagState.tagName} 已存在且指向其他提交 (${postTagState.tagCommit.slice(0, 7)})`);
     }
     tagReused = true;
   } else {
-    runGit(resolvedRoot, ['tag', postTagState.tagName]);
+    runGit(resolvedRoot, ['tag', postTagState.tagName, branchResult.commitSha]);
   }
 
   if (push) {

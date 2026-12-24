@@ -106,9 +106,21 @@ function createIsolatedGitEnv() {
 }
 
 function makeFakeReleaseBranch({ rootDir, branch }) {
-  const commitSha = git(rootDir, ['rev-parse', 'HEAD']).trim();
+  const version = readJson(path.join(rootDir, 'package.json')).version;
+  const message = `release: ${version}`;
+  let existing = null;
+  try {
+    existing = git(rootDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).trim() || null;
+  } catch {
+    existing = null;
+  }
+  if (existing && git(rootDir, ['log', '-1', '--format=%s', existing]).trim() === message) {
+    return { ok: true, branch, commitSha: existing, version };
+  }
+  const tree = git(rootDir, ['rev-parse', 'HEAD^{tree}']).trim();
+  const commitSha = git(rootDir, ['commit-tree', tree, '-m', message]).trim();
   git(rootDir, ['update-ref', `refs/heads/${branch}`, commitSha]);
-  return { ok: true, branch, commitSha, version: readJson(path.join(rootDir, 'package.json')).version };
+  return { ok: true, branch, commitSha, version };
 }
 
 test('parseCliArgs 解析全部支持的参数并校验非法输入', () => {
@@ -289,12 +301,14 @@ test('publish 阶段：拦截非 main/脏区、--from 非快进合并、Tag 幂�
     assert.equal(pubRes.tagName, 'v1.0.1');
     assert.equal(pubRes.tagReused, false);
     assert.equal(git(env.workDir, ['log', '-1', '--format=%s']).trim(), 'Merge version/v1.0.1: release v1.0.1');
+    assert.notEqual(pubRes.releaseCommitSha, pubRes.commitSha);
     assert.equal(git(env.remoteDir, ['rev-parse', 'refs/heads/main']).trim(), pubRes.commitSha);
-    assert.equal(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.1']).trim(), pubRes.commitSha);
+    assert.equal(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.1']).trim(), pubRes.releaseCommitSha);
+    assert.notEqual(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.1']).trim(), pubRes.commitSha);
     assert.equal(git(env.remoteDir, ['rev-parse', 'refs/heads/release']).trim(), pubRes.releaseCommitSha);
     assert.ok(formatSummary(pubRes).split('\n').length <= 10);
 
-    // Idempotent tag reuse
+    // Idempotent tag reuse when pointing to the same release commit
     const pubAgain = runPublishStage({
       version: '1.0.1',
       rootDir: env.workDir,
@@ -304,6 +318,19 @@ test('publish 阶段：拦截非 main/脏区、--from 非快进合并、Tag 幂�
     });
     assert.equal(pubAgain.tagReused, true);
 
+    // Tag pointing to main HEAD fails
+    git(env.workDir, ['tag', '-f', 'v1.0.1', pubRes.commitSha]);
+    assert.throws(
+      () => runPublishStage({
+        version: '1.0.1',
+        rootDir: env.workDir,
+        push: false,
+        runCommand: () => {},
+        buildBranch: makeFakeReleaseBranch,
+      }),
+      /指向其他提交/,
+    );
+
     // Tag pointing to different commit fails
     const initialCommit = git(env.workDir, ['rev-list', '--max-parents=0', 'HEAD']).trim();
     git(env.workDir, ['tag', '-f', 'v1.0.1', initialCommit]);
@@ -311,7 +338,7 @@ test('publish 阶段：拦截非 main/脏区、--from 非快进合并、Tag 幂�
       () => runPublishStage({ version: '1.0.1', rootDir: env.workDir, push: false, runCommand: () => {} }),
       /指向其他提交/,
     );
-    git(env.workDir, ['tag', '-f', 'v1.0.1', pubRes.commitSha]);
+    git(env.workDir, ['tag', '-f', 'v1.0.1', pubRes.releaseCommitSha]);
 
     // Merge conflict aborts cleanly
     git(env.workDir, ['checkout', '-b', 'conflict-branch', initialCommit]);
@@ -367,6 +394,9 @@ test('all 模式：main 被其他 worktree 占用时 fail-fast 提示两步命�
     assert.equal(allRes.branch, 'main');
     assert.equal(allRes.from, 'version/v1.0.1');
     assert.equal(allRes.publish.tagName, 'v1.0.1');
+    assert.notEqual(allRes.publish.releaseCommitSha, allRes.publish.commitSha);
+    assert.equal(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.1']).trim(), allRes.publish.releaseCommitSha);
+    assert.notEqual(git(env.remoteDir, ['rev-parse', 'refs/tags/v1.0.1']).trim(), allRes.publish.commitSha);
     assert.equal(readJson(path.join(env.workDir, 'package.json')).version, '1.0.1');
     assert.ok(formatSummary(allRes).split('\n').length <= 10);
   } finally {
