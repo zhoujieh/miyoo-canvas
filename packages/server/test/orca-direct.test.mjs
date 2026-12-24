@@ -675,7 +675,7 @@ test('[业务] S6: 服务关闭中止在途 wait 子进程，重启后从投递�
         return { stdout: JSON.stringify({ ok: true, result: { state: 'done', outcome: 'success' } }), stderr: '' };
       }
       if (args[1] === 'read') {
-        return { stdout: JSON.stringify({ ok: true, result: { entries: [{ role: 'assistant', text: '重启后恢复结算成功' }] } }), stderr: '' };
+        return { stdout: JSON.stringify({ ok: true, result: { entries: waitRound >= 2 ? [{ id: 'old-1', role: 'assistant', text: '旧消息' }, { id: 'new-1', role: 'assistant', text: '重启后恢复结算成功' }] : [{ id: 'old-1', role: 'assistant', text: '旧消息' }] } }), stderr: '' };
       }
       return { stdout: '{}', stderr: '' };
     },

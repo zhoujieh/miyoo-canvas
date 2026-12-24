@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
+import { askUserTools, handleAskUserTool } from '../src/tools/ask-user.mjs';
 import { handleBoardTool } from '../src/tools/boards.mjs';
 
 test('[MCP] P2-2③：miyoo_upsert_board 写 building 态时使用 ctx.registeredAgentId ?? args.agentId 写入 x-agent-owner', async t => {
@@ -44,3 +45,32 @@ test('[MCP] P2-2③：miyoo_upsert_board 写 building 态时使用 ctx.registere
   assert.equal(board['x-agent-status'], 'building');
   assert.equal(board['x-agent-owner'], 'orca-registered-owner');
 });
+
+test('[MCP] #229 P0-3：miyoo_ask_user Schema 与处理器支持可选 itemId 与 sceneId 透传', async () => {
+  const schemaProps = askUserTools[0].inputSchema.properties;
+  assert.ok(schemaProps.itemId, 'miyoo_ask_user Schema 必须包含可选 itemId');
+  assert.ok(schemaProps.sceneId, 'miyoo_ask_user Schema 必须包含可选 sceneId');
+
+  let captured = null;
+  const result = await handleAskUserTool('miyoo_ask_user', {
+    question: '请选择方案',
+    options: [{ id: 'a', label: '方案 A' }],
+    boardId: 'order_list',
+    sceneId: 'orders',
+    itemId: 'prompt:abc123',
+    anchorId: 'anc_1234567890abcdef',
+    turnId: 'turn_123',
+  }, {
+    registeredAgentId: 'agent-mcp-1',
+    async requestPreviews(pathname, options) {
+      captured = { pathname, options };
+      return { ok: true, status: 'answered', selectedIds: ['a'] };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(captured.pathname, '/api/ask-user');
+  assert.equal(captured.options.body.itemId, 'prompt:abc123');
+  assert.equal(captured.options.body.sceneId, 'orders');
+  assert.equal(captured.options.body.agentId, 'agent-mcp-1');
+});
+

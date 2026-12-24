@@ -191,14 +191,26 @@ test('[安全] P0-2② + P1-4② + P1-5：FOCUS_ANCHOR 收敛禁点与写护栏�
     el.parentElement ??= body; el.isConnected ??= true; el.classList ??= []; el.closest ??= () => null;
     el.getAttribute ??= () => null; el.hasAttribute ??= () => false; el.getClientRects ??= () => [1];
     el.scrollIntoView ??= () => {}; el.scrollTo ??= () => {}; el.matches ??= () => false; el.contains ??= o => o === el;
+    el.cloneNode ??= () => ({ tagName: el.tagName, textContent: el.textContent, style: { setProperty() {} }, setAttribute() {}, children: [] });
   }
 
+  let drawnSvgSrc = '';
   const fakeCanvas = {
     width: 0,
     height: 0,
-    getContext: () => ({ fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', fillRect() {}, strokeRect() {}, fillText() {} }),
+    getContext: () => ({ clearRect() {}, drawImage(img) { drawnSvgSrc = String(img?.src ?? ''); } }),
     toDataURL: () => 'data:image/webp;base64,' + Buffer.from('RIFF1234WEBPVP8 0123456789').toString('base64'),
   };
+  class FakeXMLSerializer {
+    serializeToString(node) { return `<div class="cloned">${node?.textContent ?? ''}</div>`; }
+  }
+  class FakeImage {
+    set src(val) {
+      this._src = val;
+      if (typeof this.onload === 'function') this.onload();
+    }
+    get src() { return this._src; }
+  }
 
   const documentObj = {
     documentElement: { hasAttribute: () => false, setAttribute() {}, removeAttribute() {}, append() {}, style: { length: 0, item: () => '', getPropertyValue: () => '' }, scrollWidth: 390, scrollHeight: 844 },
@@ -227,7 +239,8 @@ test('[安全] P0-2② + P1-4② + P1-5：FOCUS_ANCHOR 收敛禁点与写护栏�
 
   const sandbox = {
     window: windowObj, document: documentObj, location, history: windowObj.history,
-    HTMLFormElement: FakeHTMLFormElement, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
+    HTMLFormElement: FakeHTMLFormElement, Image: FakeImage, XMLSerializer: FakeXMLSerializer,
+    innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
     MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     setTimeout: (fn, ms) => { timeoutDelays.push(ms); return setTimeout(fn, Math.min(ms, 20)); },
@@ -257,6 +270,7 @@ test('[安全] P0-2② + P1-4② + P1-5：FOCUS_ANCHOR 收敛禁点与写护栏�
   assert.equal(cropMsg.anchorId, capRes.result.anchorId);
   assert.equal(cropMsg.crop.mime, 'image/webp');
   assert.match(cropMsg.crop.dataUrl, /^data:image\/webp;base64,/);
+  assert.match(decodeURIComponent(drawnSvgSrc), /<foreignObject\b/, '裁剪小图应走真实 SVG foreignObject 光栅化');
 
   // 2) P0-2②: 旧命令 focusAnchor 遇到 public 标注绝不执行 trail .click()
   const pubFocus = await req('focusAnchor', {
@@ -431,10 +445,15 @@ test('[业务] P1-1 + P1-4①② + P2-1：首笔直发离线静默续跑、SSE �
     },
     async launchSession(opts) {
       capturedLaunch = opts;
-      return { ok: true, sessionId: newSid, agentId: 'orca-resumed', requestId: 'req-resumed-primary' };
+      return { ok: true, sessionId: newSid, agentId: 'orca-resumed' };
     },
-    async sendToTarget() {
-      throw new Error('不应向离线旧会话继续发 sendToTarget');
+    async sendToTarget(routing, payload) {
+      if (routing.sessionId === deadSid) {
+        throw new Error('不应向离线旧会话继续发 sendToTarget');
+      }
+      assert.equal(routing.sessionId, newSid, '静默续跑后应向新 sessionId 发 sendToTarget');
+      capturedLaunch = { ...capturedLaunch, sentPrompt: payload?.text ?? '' };
+      return { ok: true, requestId: 'req-resumed-primary', accepted: true };
     },
     async waitForRequest({ requestId }) {
       assert.equal(requestId, 'req-resumed-primary');
@@ -460,7 +479,8 @@ test('[业务] P1-1 + P1-4①② + P2-1：首笔直发离线静默续跑、SSE �
   assert.equal(notifyRes.ok, true);
   assert.ok(capturedLaunch, '首笔直发离线应触发 silentResumeOrcaSession');
   assert.equal(capturedLaunch.focus, false);
-  assert.match(capturedLaunch.prompt, /落点小图:~\/\.miyoo\/review-media\//, '唤醒信封应注入脱敏落点小图路径');
+  assert.equal(capturedLaunch.prompt, undefined, '两步式静默续跑 launchSession 仅建空会话不传 prompt');
+  assert.match(capturedLaunch.sentPrompt, /落点小图:~\/\.miyoo\/review-media\//, '唤醒信封应注入脱敏落点小图路径');
 
   await directManager.waitForIdle();
   const sessDoc = await readAgentSessions({ projectDir, profileDir, projectId });

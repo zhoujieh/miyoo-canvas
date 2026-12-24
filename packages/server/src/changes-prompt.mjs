@@ -1,9 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { computeCanonicalAnchorId, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
+import { computeCanonicalAnchorId, normalizeElementAnchor, normalizeWorldPoint } from '@miyoo/schema/element-anchor';
 
 export const VALID_TARGET_TYPES = new Set(['element', 'board', 'section', 'scene', 'project']);
+
+function isUnitPoint(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+}
+
+function splitNormalizedAndWorldPoint(rawPoint, rawWorldPoint) {
+  const explicitWorld = normalizeWorldPoint(rawWorldPoint);
+  if (explicitWorld) {
+    return {
+      point: isUnitPoint(rawPoint)
+        ? { x: Math.round(Number(rawPoint.x) * 10000) / 10000, y: Math.round(Number(rawPoint.y) * 10000) / 10000 }
+        : null,
+      worldPoint: explicitWorld,
+    };
+  }
+  if (rawPoint && typeof rawPoint === 'object' && Number.isFinite(Number(rawPoint.x)) && Number.isFinite(Number(rawPoint.y))) {
+    if (rawPoint.space === 'world') {
+      const wp = normalizeWorldPoint(rawPoint);
+      return {
+        point: { x: wp.x, y: wp.y, space: 'world' },
+        worldPoint: wp,
+      };
+    }
+    if (isUnitPoint(rawPoint)) {
+      return {
+        point: { x: Math.round(Number(rawPoint.x) * 10000) / 10000, y: Math.round(Number(rawPoint.y) * 10000) / 10000 },
+        worldPoint: null,
+      };
+    }
+    return { point: null, worldPoint: normalizeWorldPoint(rawPoint) };
+  }
+  return { point: null, worldPoint: null };
+}
 
 function sanitizeLocalCropPath(fullPath) {
   if (typeof fullPath !== 'string' || !fullPath) return null;
@@ -75,6 +111,10 @@ export function promptItemKey(id = null) {
 export function enrichChangeItemFourDimensions(item, fallback = {}) {
   if (!item || typeof item !== 'object') return item;
   const rawAnchor = item.anchor && typeof item.anchor === 'object' ? item.anchor : null;
+  const { point: safePoint, worldPoint: safeWorldPoint } = splitNormalizedAndWorldPoint(
+    item.point ?? fallback.point,
+    item.worldPoint ?? item.anchor?.worldPoint ?? item.anchor?.element?.worldPoint ?? fallback.worldPoint,
+  );
   const anchor = rawAnchor
     ? normalizeElementAnchor(rawAnchor, {
         boardId: item.sceneId ?? fallback.sceneId,
@@ -83,20 +123,23 @@ export function enrichChangeItemFourDimensions(item, fallback = {}) {
         selector: item.selector ?? fallback.selector,
         tag: item.tag ?? fallback.tag,
         elementText: item.elementText ?? fallback.elementText,
-        point: item.point ?? fallback.point,
+        point: safePoint,
+        worldPoint: safeWorldPoint,
       })
     : null;
+  const resolvedWorldPoint = safeWorldPoint ?? anchor?.worldPoint ?? anchor?.element?.worldPoint ?? null;
   const anchorId = item.anchorId
     ?? anchor?.anchorId
-    ?? computeCanonicalAnchorId(item, fallback);
+    ?? computeCanonicalAnchorId({ ...item, ...(resolvedWorldPoint ? { worldPoint: resolvedWorldPoint } : {}) }, fallback);
   const targetType = VALID_TARGET_TYPES.has(item.targetType)
     ? item.targetType
-    : (item.selector || anchor?.element?.selector || item.point ? 'element' : 'board');
+    : (item.selector || anchor?.element?.selector || safePoint ? 'element' : (resolvedWorldPoint ? 'scene' : 'board'));
   return {
     ...item,
     itemId: item.itemId ?? item.id,
     anchorId,
     targetType,
+    ...(resolvedWorldPoint ? { worldPoint: resolvedWorldPoint } : {}),
     ...(anchor ? { anchor } : {}),
     turnId: item.turnId ?? null,
     sessionId: item.sessionId ?? null,
@@ -118,6 +161,7 @@ export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitiz
     selector: enriched.selector ?? null,
     elementText: enriched.elementText ?? null,
     point: enriched.point ?? null,
+    ...(enriched.worldPoint ? { worldPoint: enriched.worldPoint } : {}),
     anchor: enriched.anchor ?? null,
     anchorId: enriched.anchorId ?? null,
     targetType: enriched.targetType ?? null,
@@ -189,7 +233,8 @@ export function applyPromptDraftOperation(doc, body, {
 
   if (op === 'upsertPrompt') {
     const sceneId = typeof body.sceneId === 'string' ? body.sceneId.trim() : '';
-    if (!sceneIdPattern.test(sceneId)) {
+    const isOverview = sceneId === ':overview';
+    if (!isOverview && !sceneIdPattern.test(sceneId)) {
       reject(422, 'PATCH_INVALID', '随行指令缺少合法 sceneId');
     }
     const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -198,10 +243,20 @@ export function applyPromptDraftOperation(doc, body, {
       reject(422, 'PATCH_INVALID', `随行指令不能超过 ${MAX_PROMPT_TEXT_CHARS} 字`);
     }
 
-    const scene = (canvas?.scenes ?? []).find(s => s?.id === sceneId) ?? null;
+    const scene = (canvas?.scenes ?? []).find(s => s?.id === sceneId)
+      ?? (canvas?.groups ?? []).find(g => g?.id === sceneId)
+      ?? null;
+    const { point: normalizedUnitPoint, worldPoint: normalizedWorldPoint } = splitNormalizedAndWorldPoint(
+      body.point,
+      body.worldPoint ?? body.anchor?.worldPoint ?? body.anchor?.element?.worldPoint,
+    );
     const targetType = VALID_TARGET_TYPES.has(body.targetType)
       ? body.targetType
-      : (body.anchor || body.selector || body.point ? 'element' : 'board');
+      : (isOverview
+          ? 'project'
+          : (body.anchor || body.selector || normalizedUnitPoint
+              ? 'element'
+              : (normalizedWorldPoint ? 'scene' : 'board')));
 
     const normalizedAnchor = body.anchor && typeof body.anchor === 'object'
       ? normalizeElementAnchor(body.anchor, {
@@ -210,9 +265,13 @@ export function applyPromptDraftOperation(doc, body, {
           route: body.route ?? scene?.source?.url ?? null,
           selector: body.selector ?? null,
           elementText: body.elementText ?? null,
-          point: body.point ?? null,
+          point: normalizedUnitPoint,
+          worldPoint: normalizedWorldPoint,
         })
       : null;
+
+    const resolvedPoint = normalizedAnchor?.element?.point ?? normalizedUnitPoint ?? null;
+    const resolvedWorldPoint = normalizedWorldPoint ?? normalizedAnchor?.worldPoint ?? normalizedAnchor?.element?.worldPoint ?? null;
 
     const id = promptItemKey(body.id);
     const anchorId = (typeof body.anchorId === 'string' && body.anchorId.trim())
@@ -223,7 +282,8 @@ export function applyPromptDraftOperation(doc, body, {
           selector: body.selector ?? normalizedAnchor?.element?.selector ?? null,
           tag: body.tag ?? normalizedAnchor?.element?.tag ?? null,
           elementText: body.elementText ?? normalizedAnchor?.element?.text ?? null,
-          point: body.point ?? normalizedAnchor?.element?.point ?? null,
+          point: resolvedPoint,
+          worldPoint: resolvedWorldPoint,
         }));
 
     const skills = sanitizeCapabilityIds(body.skills);
@@ -242,6 +302,8 @@ export function applyPromptDraftOperation(doc, body, {
         ...prev,
         text,
         note: text,
+        point: resolvedPoint ?? prev.point ?? null,
+        ...(resolvedWorldPoint ? { worldPoint: resolvedWorldPoint } : {}),
         anchor: normalizedAnchor ?? prev.anchor ?? null,
         anchorId,
         targetType,
@@ -267,7 +329,8 @@ export function applyPromptDraftOperation(doc, body, {
       selector: normalizedAnchor?.element?.selector ?? (typeof body.selector === 'string' ? body.selector : null),
       elementText: normalizedAnchor?.element?.text ?? (typeof body.elementText === 'string' ? body.elementText : null),
       tag: normalizedAnchor?.element?.tag ?? (typeof body.tag === 'string' ? body.tag : null),
-      point: normalizedAnchor?.element?.point ?? (body.point ?? null),
+      point: resolvedPoint,
+      ...(resolvedWorldPoint ? { worldPoint: resolvedWorldPoint } : {}),
       anchor: normalizedAnchor,
       anchorId,
       turnId: null,
@@ -340,6 +403,39 @@ export function applyPromptDraftOperation(doc, body, {
   }
 
   return null;
+}
+
+/**
+ * 将异步回传的 `cropRef` 同步补写到 `annotations.json` 中匹配 `anchorId` 的标注条目，
+ * 避免裁剪小图晚于或早于 `changes.json` 入单而永久丢失 `cropRef`。
+ */
+export function attachCropRefToAnnotations(annotationsDoc, { anchorId, cropRef } = {}) {
+  if (!annotationsDoc || !Array.isArray(annotationsDoc.items) || !anchorId || !cropRef?.id) {
+    return { changed: false, doc: annotationsDoc };
+  }
+  let changed = false;
+  const nextItems = annotationsDoc.items.map(note => {
+    if (!note || typeof note !== 'object') return note;
+    const noteAnchorId = note['x-anchor']?.anchorId ?? note.anchorId ?? null;
+    if (noteAnchorId !== anchorId) return note;
+    const baseAnchor = note['x-anchor'] && typeof note['x-anchor'] === 'object'
+      ? note['x-anchor']
+      : {
+          version: 2,
+          anchorId,
+          topology: { boardId: note.scene ?? null, route: note.route ?? '/' },
+          element: { point: note.point ?? null },
+        };
+    const normalized = normalizeElementAnchor({ ...baseAnchor, cropRef }, {
+      boardId: note.scene ?? null,
+      route: note.route ?? '/',
+      point: note.point ?? null,
+      trustDomain: note['x-trust-domain'] === 'public' ? 'public' : 'local',
+    });
+    changed = true;
+    return { ...note, 'x-anchor': normalized };
+  });
+  return changed ? { changed: true, doc: { ...annotationsDoc, items: nextItems } } : { changed: false, doc: annotationsDoc };
 }
 
 /**

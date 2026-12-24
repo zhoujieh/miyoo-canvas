@@ -157,3 +157,35 @@ test('[安全] 公网脱敏剥离 sourceHint/堆栈/本机路径，公网信任�
   assert.equal(outbound.items[0]['x-anchor']._debugStack, undefined);
   assert.equal(outbound.items[0].detail.includes(fakeHostPrefix), false);
 });
+
+test('[业务] #229 P1-1：ElementAnchorV2 支持独立 worldPoint 不做 [0,1] clamp，并向后兼容旧超界 point', () => {
+  const modern = normalizeElementAnchor({
+    version: 2,
+    topology: { boardId: ':overview', route: '/' },
+    worldPoint: { x: -480.25, y: 1240.5 },
+  });
+  assert.deepEqual(modern.worldPoint, { x: -480.25, y: 1240.5 });
+  assert.deepEqual(modern.element.worldPoint, { x: -480.25, y: 1240.5 });
+  assert.equal(modern.element.point, null);
+
+  const legacy = normalizeElementAnchor({
+    version: 2,
+    topology: { boardId: 'orders', route: '/' },
+    point: { x: 640, y: 320 },
+  });
+  assert.deepEqual(legacy.worldPoint, { x: 640, y: 320 });
+  assert.equal(legacy.element.point, null);
+
+  const unit = normalizeElementAnchor({
+    version: 2,
+    topology: { boardId: 'orders', route: '/' },
+    point: { x: 0.25, y: 0.75 },
+  });
+  assert.deepEqual(unit.element.point, { x: 0.25, y: 0.75 });
+  assert.equal(unit.worldPoint, undefined);
+
+  const idA = computeCanonicalAnchorId({ sceneId: ':overview', worldPoint: { x: 100, y: 200 } });
+  const idB = computeCanonicalAnchorId({ sceneId: ':overview', worldPoint: { x: 500, y: 800 } });
+  assert.notEqual(idA, idB, '不同自由画布 worldPoint 应生成不同 anchorId');
+});
+

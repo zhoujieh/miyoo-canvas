@@ -291,6 +291,27 @@ function normalizePoint(raw) {
   };
 }
 
+function isNormalizedUnitPoint(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+}
+
+/**
+ * 归一化自由画布世界像素坐标（严禁 clamp 到 `[0, 1]`）。
+ */
+export function normalizeWorldPoint(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return {
+    x: Math.round(x * 100) / 100,
+    y: Math.round(y * 100) / 100,
+  };
+}
+
 function normalizeLocator(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const css = typeof raw.css === 'string' && raw.css.trim()
@@ -442,7 +463,7 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
     ?? '',
   );
 
-  // 优先 testId，否则使用净化选择器 + tag；若无选择器（仅坐标锚点），回退到归一化坐标
+  // 优先 testId，否则使用净化选择器 + tag；若无选择器（仅坐标锚点），优先自由画布世界坐标，再回退归一化坐标
   let elementKey;
   if (testId) {
     elementKey = `testid:${testId}`;
@@ -451,12 +472,25 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
   } else if (tag || text) {
     elementKey = `txt:${tag}:${text}`;
   } else {
-    const pt = normalizePoint(
-      nestedAnchor.element?.point
+    const rawPt = nestedAnchor.element?.point
       ?? (Number.isFinite(nestedAnchor.x) && Number.isFinite(nestedAnchor.y) ? { x: nestedAnchor.x, y: nestedAnchor.y } : null)
-      ?? src.point,
+      ?? src.point;
+    const explicitWorldPt = normalizeWorldPoint(
+      nestedAnchor.worldPoint
+      ?? nestedAnchor.element?.worldPoint
+      ?? src.worldPoint
+      ?? fallbackContext.worldPoint,
     );
-    elementKey = pt ? `pt:${Math.round(pt.x * 100)}:${Math.round(pt.y * 100)}` : 'board';
+    const legacyWorldPt = !explicitWorldPt && rawPt && !isNormalizedUnitPoint(rawPt)
+      ? normalizeWorldPoint(rawPt)
+      : null;
+    const wp = explicitWorldPt ?? legacyWorldPt;
+    if (wp) {
+      elementKey = `wp:${Math.round(wp.x)}:${Math.round(wp.y)}`;
+    } else {
+      const pt = normalizePoint(rawPt);
+      elementKey = pt ? `pt:${Math.round(pt.x * 100)}:${Math.round(pt.y * 100)}` : 'board';
+    }
   }
 
   const canonical = JSON.stringify([boardId, route, framesKey, elementKey]);
@@ -523,12 +557,21 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
   const role = typeof input.element?.role === 'string'
     ? input.element.role.trim().slice(0, 48) || null
     : null;
-  const point = normalizePoint(
-    input.element?.point
+  const rawPointCandidate = input.element?.point
     ?? (Number.isFinite(input.x) && Number.isFinite(input.y) ? { x: input.x, y: input.y } : null)
     ?? input.point
-    ?? fallbackContext.point,
+    ?? fallbackContext.point;
+  const explicitWorldPoint = normalizeWorldPoint(
+    input.worldPoint
+    ?? input.element?.worldPoint
+    ?? fallbackContext.worldPoint,
   );
+  // 向后兼容旧数据：若未提供独立 worldPoint 且旧 point 超出 [0,1]，按世界坐标读取而不 clamp 污染
+  const legacyWorldPoint = !explicitWorldPoint && rawPointCandidate && !isNormalizedUnitPoint(rawPointCandidate)
+    ? normalizeWorldPoint(rawPointCandidate)
+    : null;
+  const worldPoint = explicitWorldPoint ?? legacyWorldPoint;
+  const point = legacyWorldPoint ? null : normalizePoint(rawPointCandidate);
   const bbox = input.element?.bbox && typeof input.element.bbox === 'object'
     && Number.isFinite(input.element.bbox.w) && Number.isFinite(input.element.bbox.h)
     ? {
@@ -597,8 +640,10 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
       utilityHints: classified.utilityHints,
       ...(Number.isInteger(input.element?.nthOfType) && input.element.nthOfType > 0 ? { nthOfType: input.element.nthOfType } : {}),
       point,
+      ...(worldPoint ? { worldPoint } : {}),
       ...(bbox ? { bbox } : {}),
     },
+    ...(worldPoint ? { worldPoint } : {}),
     sourceHint,
     cropRef,
     // v1 兼容字段

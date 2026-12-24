@@ -15,6 +15,7 @@ import {
   computeMessageCursor,
   extractSessionMessages,
   extractTurnReplyExcerpt,
+  hasCursorAnchorMatch,
   saveThreadTurn,
   sliceIncrementalMessages,
 } from './thread-store.mjs';
@@ -24,7 +25,22 @@ export { aggregateSplitNotifyResults, enqueueQueuedDirectDelivery };
 export const ORCA_DIRECT_WAIT_TIMEOUT_SEC = 600;
 export const ORCA_DIRECT_MAX_WAIT_ROUNDS = 12;
 export const ORCA_DIRECT_MAX_CONCURRENT_WAITS = 3;
+export const ORCA_DIRECT_INITIAL_READ_LIMIT = 40;
+export const ORCA_DIRECT_OBSERVER_READ_LIMIT = 30;
+export const ORCA_DIRECT_EXPANDED_READ_LIMIT = 160;
 export const READ_OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
+
+function estimateTurnTokens({ promptText = '', deltaMessages = [], summaryText = '' } = {}) {
+  const promptChars = typeof promptText === 'string' ? promptText.length : 0;
+  let deltaChars = 0;
+  if (Array.isArray(deltaMessages) && deltaMessages.length > 0) {
+    for (const msg of deltaMessages) {
+      if (typeof msg?.text === 'string') deltaChars += msg.text.length;
+    }
+  }
+  const replyChars = deltaChars > 0 ? deltaChars : (typeof summaryText === 'string' ? summaryText.length : 0);
+  return Math.max(1, Math.ceil((promptChars + replyChars) / 3));
+}
 
 function buildDirectFailureMessage(state, rawMessage = null) {
   if (state === 'refused') {
@@ -70,11 +86,52 @@ export function createOrcaDirectManager({
   });
   let closed = false;
 
+  async function readIncrementalSessionMessages({
+    adapter,
+    sessionId,
+    initialLimit = ORCA_DIRECT_INITIAL_READ_LIMIT,
+    cursorBefore = null,
+    environment = null,
+    signal = null,
+  } = {}) {
+    if (!adapter || typeof adapter.readSession !== 'function' || !sessionId) {
+      return { ok: false, readRes: null, allMessages: [], deltaMessages: [], cursorAfter: null };
+    }
+    let readRes = await readObserverLimiter.run(
+      () => adapter.readSession({ sessionId, limit: initialLimit, environment, signal }),
+      { signal },
+    );
+    if (!readRes?.ok) {
+      return { ok: false, readRes, allMessages: [], deltaMessages: [], cursorAfter: null };
+    }
+    let allMessages = extractSessionMessages(readRes.raw ?? readRes);
+    if (
+      cursorBefore
+      && !hasCursorAnchorMatch(allMessages, cursorBefore)
+      && allMessages.length >= initialLimit
+      && ORCA_DIRECT_EXPANDED_READ_LIMIT > initialLimit
+    ) {
+      const expanded = await readObserverLimiter.run(
+        () => adapter.readSession({ sessionId, limit: ORCA_DIRECT_EXPANDED_READ_LIMIT, environment, signal }),
+        { signal },
+      ).catch(() => null);
+      if (expanded?.ok) {
+        readRes = expanded;
+        allMessages = extractSessionMessages(expanded.raw ?? expanded);
+      }
+    }
+    const cursorAfter = allMessages.length ? computeMessageCursor(allMessages) : null;
+    const deltaMessages = cursorBefore
+      ? sliceIncrementalMessages(allMessages, cursorBefore)
+      : allMessages;
+    return { ok: true, readRes, allMessages, deltaMessages, cursorAfter };
+  }
+
   async function captureSessionCursor({ adapter, sessionId, environment = null, signal = null } = {}) {
     if (!adapter || typeof adapter.readSession !== 'function' || !sessionId) return null;
     try {
       const readRes = await readObserverLimiter.run(
-        () => adapter.readSession({ sessionId, limit: 40, environment, signal }),
+        () => adapter.readSession({ sessionId, limit: ORCA_DIRECT_INITIAL_READ_LIMIT, environment, signal }),
         { signal },
       );
       if (!readRes?.ok) return null;
@@ -172,12 +229,16 @@ export function createOrcaDirectManager({
         observerTimer = null;
         if (observerStopped || closed || signal?.aborted || !hasActiveSseClients()) return;
         try {
-          const obs = await readObserverLimiter.run(
-            () => adapter.readSession({ sessionId, limit: 30, environment, signal }),
-            { signal },
-          );
-          if (obs?.ok && typeof onObserverUpdate === 'function') {
-            const delta = sliceIncrementalMessages(extractSessionMessages(obs.raw ?? obs), cursorBefore);
+          const obs = await readIncrementalSessionMessages({
+            adapter,
+            sessionId,
+            initialLimit: ORCA_DIRECT_OBSERVER_READ_LIMIT,
+            cursorBefore,
+            environment,
+            signal,
+          });
+          if (obs.ok && typeof onObserverUpdate === 'function') {
+            const delta = obs.deltaMessages;
             const text = extractTurnReplyExcerpt(delta, 2000);
             onObserverUpdate({
               sceneGroupId,
@@ -245,18 +306,19 @@ export function createOrcaDirectManager({
       let cursorAfter = null;
       if (typeof adapter.readSession === 'function') {
         try {
-          const readRes = await readObserverLimiter.run(
-            () => adapter.readSession({ sessionId, limit: 40, environment, signal }),
-            { signal },
-          );
-          if (readRes?.ok) {
-            const allMessages = extractSessionMessages(readRes.raw ?? readRes);
-            cursorAfter = allMessages.length ? computeMessageCursor(allMessages) : null;
-            deltaMessages = cursorBefore
-              ? sliceIncrementalMessages(allMessages, cursorBefore)
-              : allMessages;
+          const inc = await readIncrementalSessionMessages({
+            adapter,
+            sessionId,
+            initialLimit: ORCA_DIRECT_INITIAL_READ_LIMIT,
+            cursorBefore,
+            environment,
+            signal,
+          });
+          if (inc.ok) {
+            cursorAfter = inc.cursorAfter;
+            deltaMessages = inc.deltaMessages;
             const slicedExcerpt = extractTurnReplyExcerpt(deltaMessages, 400);
-            replySummary = slicedExcerpt || (typeof readRes.reply === 'string' && (!cursorBefore || !allMessages.length) ? readRes.reply.trim() : '');
+            replySummary = slicedExcerpt || (typeof inc.readRes?.reply === 'string' && (!cursorBefore || !inc.allMessages.length) ? inc.readRes.reply.trim() : '');
           }
         } catch (error) {
           if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return null;
@@ -351,15 +413,19 @@ export function createOrcaDirectManager({
             source: 'cursor-slice',
           },
         }).catch(() => {});
+        const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
         await recordSessionTurn({
           projectDir: projectReal,
           profileDir,
           projectId,
           sessionId,
-          addedTokens: Math.ceil(summaryText.length / 3),
+          addedTokens: estimateTurnTokens({
+            promptText: existingReceipt?.messageText ?? '',
+            deltaMessages,
+            summaryText,
+          }),
           now: settleNow,
         }).catch(() => {});
-        const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
         if (existingReceipt) {
           await saveDeliveryReceipt({
             projectDir: projectReal,

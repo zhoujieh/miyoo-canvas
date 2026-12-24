@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { readAgentSessions } from './agent-sessions.mjs';
 import { applyBatchPresence, deriveBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import {
@@ -119,6 +118,9 @@ export async function resumePendingDirectWaitsForProject({
   onMutated = null,
   presenceHub = null,
   onDirectSettled = null,
+  hasActiveSseClients = null,
+  onObserverUpdate = null,
+  onSessionReplaced = null,
   readOptionalDoc,
   readAllDeliveryReceipts,
   retryAtomicChanges,
@@ -154,9 +156,17 @@ export async function resumePendingDirectWaitsForProject({
       changesFile,
       annotationsFile,
       batchId: batch.batchId,
+      turnId: receipt.turnId ?? batch.turnId ?? null,
       sessionId,
       requestId,
       environment: receipt.environment ?? batch.dispatchOptions?.environment ?? null,
+      cursorBefore: receipt.cursorBefore ?? null,
+      sceneGroupId: receipt.sceneGroupId ?? null,
+      agentId: receipt.agentId ?? batch.agentId ?? null,
+      itemId: receipt.itemId ?? batch.frozenItems?.[0]?.id ?? null,
+      hasActiveSseClients,
+      onObserverUpdate,
+      onSessionReplaced,
       adapter,
       onMutated,
       presenceHub,
@@ -196,6 +206,7 @@ export async function trySilentResumeDirectTarget({
     profileDir,
     projectId,
     oldSession,
+    routing,
     recentTurns,
     pendingItems: frozenItems,
     promptText: messageText,
@@ -203,11 +214,20 @@ export async function trySilentResumeDirectTarget({
     onSessionReplaced,
   });
   if (!resumed.ok) return resumed;
+  if (!resumed.requestId) {
+    return {
+      ok: false,
+      reason: 'missing_request_id',
+      message: '后台续跑新会话未返回有效 requestId',
+      sessionId: resumed.sessionId,
+      agentId: resumed.agentId ?? null,
+    };
+  }
   return {
     ok: true,
     sessionId: resumed.sessionId,
-    requestId: resumed.requestId || `resume_${randomUUID().slice(0, 8)}`,
-    routing: {
+    requestId: resumed.requestId,
+    routing: resumed.routing ?? {
       ...routing,
       sessionId: resumed.sessionId,
       targetAddress: resumed.sessionId,
@@ -231,12 +251,13 @@ export async function sendWithDirectSilentResume({
   replayMode = false,
   allowSilentResume = true,
   preflightOfflineResume = false,
+  onSessionReplaced = null,
   sanitizeError,
 }) {
   const attemptResume = async fallbackResult => {
     const prevSid = routing.sessionId;
     const resumed = await trySilentResumeDirectTarget({
-      adapter, projectReal, profileDir, projectId, routing, messageText, frozenItems,
+      adapter, projectReal, profileDir, projectId, routing, messageText, frozenItems, onSessionReplaced,
     });
     if (!resumed.ok) {
       return {
@@ -367,10 +388,15 @@ export function enqueueQueuedDirectDelivery({
           projectId,
           receipt: {
             batchId,
+            turnId: curBatch.turnId ?? null,
             caller,
             ...adapter.buildReceiptTarget(activeRouting),
             requestId: sendRes.requestId,
             state: 'notified',
+            cursorBefore: effectiveCursorBefore,
+            sceneGroupId: sceneGroupId ?? activeRouting.groupId ?? null,
+            agentId: activeRouting.agentId ?? null,
+            itemId: curBatch.frozenItems?.[0]?.id ?? null,
             payloadHash,
             textHash,
             messageText,
@@ -386,12 +412,14 @@ export function enqueueQueuedDirectDelivery({
           changesFile,
           annotationsFile,
           batchId,
+          turnId: curBatch.turnId ?? null,
           sessionId: activeRouting.sessionId,
           requestId: sendRes.requestId,
           environment: activeRouting.environment ?? null,
           cursorBefore: effectiveCursorBefore,
           hasActiveSseClients,
           onObserverUpdate,
+          onSessionReplaced,
           sceneGroupId: sceneGroupId ?? activeRouting.groupId ?? null,
           agentId: activeRouting.agentId ?? null,
           itemId: curBatch.frozenItems?.[0]?.id ?? null,

@@ -11,6 +11,72 @@ import {
 
 const SAFE_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const WRITE_GUARD_ALLOW_PATH_RE = /^\/(?:__miyoo\/|api\/frame-context\b)/;
+const READ_ONLY_POST_PATH_RE = /\/(?:graphql|search|query|list|find|fetch|lookup)(?:\/|$)/i;
+const GRAPHQL_MUTATION_RE = /\bmutation\b/i;
+const CROP_CONTEXT_PADDING = 24;
+const CROP_STYLE_PROPS = [
+  'display', 'position', 'box-sizing', 'width', 'height', 'margin', 'padding',
+  'background', 'background-color', 'background-image', 'color', 'font', 'font-family',
+  'font-size', 'font-weight', 'line-height', 'text-align', 'letter-spacing',
+  'border', 'border-radius', 'box-shadow', 'opacity', 'overflow',
+  'flex-direction', 'align-items', 'justify-content', 'gap', 'grid-template-columns',
+];
+
+function isSafeReadOnlyPost(rawUrl, init, win) {
+  try {
+    const parsed = new URL(String(rawUrl ?? ''), win?.location?.href || 'http://localhost/');
+    if (!READ_ONLY_POST_PATH_RE.test(parsed.pathname)) return false;
+    if (/\/graphql(?:\/|$)/i.test(parsed.pathname)) {
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      if (GRAPHQL_MUTATION_RE.test(bodyStr)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeQueryAll(selector, root = document) {
+  if (!selector || !root || typeof root.querySelectorAll !== 'function') return [];
+  try {
+    return [...root.querySelectorAll(selector)];
+  } catch {
+    return [];
+  }
+}
+
+function getNormalizedNodeText(node) {
+  return (node?.getAttribute?.('aria-label') || node?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+}
+
+function dispatchSyntheticClick(target) {
+  if (!target) return;
+  const initDown = { button: 0, buttons: 1, bubbles: true, cancelable: true, composed: true };
+  const initUp = { button: 0, buttons: 0, bubbles: true, cancelable: true, composed: true };
+  try {
+    if (typeof PointerEvent === 'function' && typeof target.dispatchEvent === 'function') {
+      target.dispatchEvent(new PointerEvent('pointerdown', initDown));
+    }
+  } catch { /* ignore unsupported PointerEvent */ }
+  try {
+    if (typeof MouseEvent === 'function' && typeof target.dispatchEvent === 'function') {
+      target.dispatchEvent(new MouseEvent('mousedown', initDown));
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof PointerEvent === 'function' && typeof target.dispatchEvent === 'function') {
+      target.dispatchEvent(new PointerEvent('pointerup', initUp));
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof MouseEvent === 'function' && typeof target.dispatchEvent === 'function') {
+      target.dispatchEvent(new MouseEvent('mouseup', initUp));
+    }
+  } catch { /* ignore */ }
+  if (typeof target.click === 'function') {
+    target.click();
+  }
+}
 
 function cssEscape(value) {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -234,13 +300,9 @@ export function extractFrameworkSourceHint(element, { budgetMs = 0.5 } = {}) {
  */
 export function installReplayWriteGuard(win = window) {
   const blockedCalls = [];
-  const origFetch = typeof win.fetch === 'function' ? win.fetch : null;
-  const origOpen = typeof win.open === 'function' ? win.open : null;
-  const origXhrOpen = win.XMLHttpRequest?.prototype?.open ?? null;
-  const origSendBeacon = typeof win.navigator?.sendBeacon === 'function' ? win.navigator.sendBeacon : null;
-  const formProto = win.HTMLFormElement?.prototype ?? null;
-  const origFormSubmit = typeof formProto?.submit === 'function' ? formProto.submit : null;
-  const origFormRequestSubmit = typeof formProto?.requestSubmit === 'function' ? formProto.requestSubmit : null;
+  if (!win || typeof win !== 'object') {
+    return { blockedCalls, release() {} };
+  }
 
   const isAllowedUrl = rawUrl => {
     try {
@@ -251,127 +313,219 @@ export function installReplayWriteGuard(win = window) {
     }
   };
 
-  const submitEventGuard = event => {
-    blockedCalls.push({ api: 'form.submit-event', target: event?.target?.tagName || 'FORM' });
-    if (typeof event?.preventDefault === 'function') event.preventDefault();
-    if (typeof event?.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
-  };
-  win.addEventListener?.('submit', submitEventGuard, true);
-  win.document?.addEventListener?.('submit', submitEventGuard, true);
+  let state = win.__miyooWriteGuardState;
+  if (!state) {
+    const formProto = win.HTMLFormElement?.prototype ?? null;
+    state = {
+      refCount: 0,
+      listeners: new Set(),
+      origFetch: typeof win.fetch === 'function' ? win.fetch : null,
+      origXhrOpen: typeof win.XMLHttpRequest?.prototype?.open === 'function' ? win.XMLHttpRequest.prototype.open : null,
+      origOpen: typeof win.open === 'function' ? win.open : null,
+      origSendBeacon: typeof win.navigator?.sendBeacon === 'function' ? win.navigator.sendBeacon : null,
+      formProto,
+      origFormSubmit: typeof formProto?.submit === 'function' ? formProto.submit : null,
+      origFormRequestSubmit: typeof formProto?.requestSubmit === 'function' ? formProto.requestSubmit : null,
+      submitEventGuard: null,
+    };
+    const recordBlock = entry => {
+      for (const sink of state.listeners) sink.push(entry);
+    };
+    state.submitEventGuard = event => {
+      recordBlock({ api: 'form.submit-event', target: event?.target?.tagName || 'FORM' });
+      if (typeof event?.preventDefault === 'function') event.preventDefault();
+      if (typeof event?.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+    };
+    win.addEventListener?.('submit', state.submitEventGuard, true);
+    win.document?.addEventListener?.('submit', state.submitEventGuard, true);
 
-  if (origFormSubmit) {
-    formProto.submit = function guardedFormSubmit() {
-      blockedCalls.push({ api: 'HTMLFormElement.submit', action: String(this?.action ?? '') });
-      throw new Error('回放禁写护栏已拦截原生表单 submit');
-    };
-  }
-  if (origFormRequestSubmit) {
-    formProto.requestSubmit = function guardedFormRequestSubmit() {
-      blockedCalls.push({ api: 'HTMLFormElement.requestSubmit', action: String(this?.action ?? '') });
-      throw new Error('回放禁写护栏已拦截原生表单 requestSubmit');
-    };
-  }
-
-  if (origFetch) {
-    win.fetch = function guardedFetch(input, init) {
-      const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
-      const url = typeof input === 'string' ? input : (input?.url ?? '');
-      if (!SAFE_READ_METHODS.has(method) && !isAllowedUrl(url)) {
-        blockedCalls.push({ api: 'fetch', method, url });
-        return Promise.reject(new Error(`回放禁写护栏已拦截 ${method} 请求`));
-      }
-      return origFetch.apply(this, arguments);
-    };
-  }
-  if (origXhrOpen) {
-    win.XMLHttpRequest.prototype.open = function guardedXhrOpen(method, url) {
-      const upper = String(method ?? 'GET').toUpperCase();
-      if (!SAFE_READ_METHODS.has(upper) && !isAllowedUrl(url)) {
-        blockedCalls.push({ api: 'xhr', method: upper, url: String(url ?? '') });
-        throw new Error(`回放禁写护栏已拦截 XHR ${upper} 请求`);
-      }
-      return origXhrOpen.apply(this, arguments);
-    };
-  }
-  if (origOpen) {
-    win.open = function guardedWindowOpen(url) {
-      blockedCalls.push({ api: 'window.open', url: String(url ?? '') });
-      return null;
-    };
-  }
-  if (origSendBeacon && win.navigator) {
-    try {
-      win.navigator.sendBeacon = function guardedSendBeacon(url) {
-        if (!isAllowedUrl(url)) {
-          blockedCalls.push({ api: 'sendBeacon', url: String(url ?? '') });
-          return false;
-        }
-        return origSendBeacon.apply(this, arguments);
+    if (state.origFormSubmit && formProto) {
+      formProto.submit = function guardedFormSubmit() {
+        recordBlock({ api: 'HTMLFormElement.submit', action: String(this?.action ?? '') });
+        throw new Error('回放禁写护栏已拦截原生表单 submit');
       };
-    } catch { /* navigator.sendBeacon 可能只读 */ }
+    }
+    if (state.origFormRequestSubmit && formProto) {
+      formProto.requestSubmit = function guardedFormRequestSubmit() {
+        recordBlock({ api: 'HTMLFormElement.requestSubmit', action: String(this?.action ?? '') });
+        throw new Error('回放禁写护栏已拦截原生表单 requestSubmit');
+      };
+    }
+    if (state.origFetch) {
+      win.fetch = function guardedFetch(input, init) {
+        const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
+        const url = typeof input === 'string' ? input : (input?.url ?? '');
+        const allowedPost = method === 'POST' && isSafeReadOnlyPost(url, init, win);
+        if (!SAFE_READ_METHODS.has(method) && !allowedPost && !isAllowedUrl(url)) {
+          recordBlock({ api: 'fetch', method, url });
+          return Promise.reject(new Error(`回放禁写护栏已拦截 ${method} 请求`));
+        }
+        return state.origFetch.apply(this, arguments);
+      };
+    }
+    if (state.origXhrOpen) {
+      win.XMLHttpRequest.prototype.open = function guardedXhrOpen(method, url) {
+        const upper = String(method ?? 'GET').toUpperCase();
+        const allowedPost = upper === 'POST' && isSafeReadOnlyPost(url, null, win);
+        if (!SAFE_READ_METHODS.has(upper) && !allowedPost && !isAllowedUrl(url)) {
+          recordBlock({ api: 'xhr', method: upper, url: String(url ?? '') });
+          throw new Error(`回放禁写护栏已拦截 XHR ${upper} 请求`);
+        }
+        return state.origXhrOpen.apply(this, arguments);
+      };
+    }
+    if (state.origOpen) {
+      win.open = function guardedWindowOpen(url) {
+        recordBlock({ api: 'window.open', url: String(url ?? '') });
+        return null;
+      };
+    }
+    if (state.origSendBeacon && win.navigator) {
+      try {
+        win.navigator.sendBeacon = function guardedSendBeacon(url) {
+          if (!isAllowedUrl(url)) {
+            recordBlock({ api: 'sendBeacon', url: String(url ?? '') });
+            return false;
+          }
+          return state.origSendBeacon.apply(this, arguments);
+        };
+      } catch { /* navigator.sendBeacon 可能只读 */ }
+    }
+    win.__miyooWriteGuardState = state;
   }
+
+  state.refCount += 1;
+  state.listeners.add(blockedCalls);
 
   let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    state.listeners.delete(blockedCalls);
+    state.refCount = Math.max(0, state.refCount - 1);
+    if (state.refCount > 0) return;
+    if (state.origFetch) win.fetch = state.origFetch;
+    if (state.origXhrOpen && win.XMLHttpRequest?.prototype) win.XMLHttpRequest.prototype.open = state.origXhrOpen;
+    if (state.origOpen) win.open = state.origOpen;
+    if (state.origSendBeacon && win.navigator) {
+      try { win.navigator.sendBeacon = state.origSendBeacon; } catch { /* ignore */ }
+    }
+    win.removeEventListener?.('submit', state.submitEventGuard, true);
+    win.document?.removeEventListener?.('submit', state.submitEventGuard, true);
+    if (state.origFormSubmit && state.formProto) state.formProto.submit = state.origFormSubmit;
+    if (state.origFormRequestSubmit && state.formProto) state.formProto.requestSubmit = state.origFormRequestSubmit;
+    if (win.__miyooWriteGuardState === state) delete win.__miyooWriteGuardState;
+  };
+
+  // 安全兜底：防止异常中断导致全局原型长期滞留
+  const safetyTimer = typeof setTimeout === 'function' ? setTimeout(release, 15_000) : null;
+  safetyTimer?.unref?.();
+
   return {
     blockedCalls,
     release() {
-      if (released) return;
-      released = true;
-      if (origFetch) win.fetch = origFetch;
-      if (origXhrOpen && win.XMLHttpRequest?.prototype) win.XMLHttpRequest.prototype.open = origXhrOpen;
-      if (origOpen) win.open = origOpen;
-      if (origSendBeacon && win.navigator) {
-        try { win.navigator.sendBeacon = origSendBeacon; } catch { /* ignore */ }
-      }
-      win.removeEventListener?.('submit', submitEventGuard, true);
-      win.document?.removeEventListener?.('submit', submitEventGuard, true);
-      if (origFormSubmit && formProto) formProto.submit = origFormSubmit;
-      if (origFormRequestSubmit && formProto) formProto.requestSubmit = origFormRequestSubmit;
+      if (safetyTimer) clearTimeout(safetyTimer);
+      release();
     },
   };
 }
 
+function inlineNodeVisualStyles(origNode, cloneNode, depth = 0) {
+  if (!origNode || !cloneNode || depth > 5) return;
+  if (typeof getComputedStyle === 'function' && cloneNode.style?.setProperty) {
+    try {
+      const cs = getComputedStyle(origNode);
+      for (const prop of CROP_STYLE_PROPS) {
+        const val = cs.getPropertyValue?.(prop);
+        if (val) cloneNode.style.setProperty(prop, val);
+      }
+    } catch { /* ignore */ }
+  }
+  const origChildren = origNode.children;
+  const cloneChildren = cloneNode.children;
+  if (origChildren && cloneChildren) {
+    const count = Math.min(origChildren.length, cloneChildren.length, 40);
+    for (let i = 0; i < count; i += 1) {
+      inlineNodeVisualStyles(origChildren[i], cloneChildren[i], depth + 1);
+    }
+  }
+}
+
 /**
  * 异步局部裁剪小图（<= 16 KiB WebP），脱离点击主线程热路径执行。
+ * 复用 DOM 克隆 + 计算样式内联构造真实 SVG `foreignObject` 光栅化裁剪（外扩 24px 上下文边距）；
+ * 跨域污染或非图形环境直接静默跳过，严禁回退绘制纯色假图。
  */
 export function scheduleAsyncCropCapture(el, onReady) {
   if (typeof onReady !== 'function' || !el?.getBoundingClientRect) return;
   const run = () => {
     try {
       if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+      if (typeof el.cloneNode !== 'function') return;
+      const ImageCtor = typeof Image === 'function' ? Image : (typeof window !== 'undefined' ? window.Image : null);
+      const SerializerCtor = typeof XMLSerializer === 'function' ? XMLSerializer : (typeof window !== 'undefined' ? window.XMLSerializer : null);
+      if (typeof ImageCtor !== 'function' || typeof SerializerCtor !== 'function') return;
+
       const rect = el.getBoundingClientRect();
       if (!(rect.width > 0 && rect.height > 0)) return;
-      const w = Math.min(240, Math.max(32, Math.round(rect.width)));
-      const h = Math.min(180, Math.max(24, Math.round(rect.height)));
+      const pad = CROP_CONTEXT_PADDING;
+      const w = Math.min(360, Math.max(32, Math.round(rect.width + pad * 2)));
+      const h = Math.min(260, Math.max(24, Math.round(rect.height + pad * 2)));
+
+      const clone = el.cloneNode(true);
+      if (!clone) return;
+      inlineNodeVisualStyles(el, clone, 0);
+      if (clone.style?.setProperty) {
+        clone.style.setProperty('margin', '0');
+        clone.style.setProperty('box-sizing', 'border-box');
+      }
+      if (typeof clone.setAttribute === 'function') {
+        clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+      }
+
+      const xhtml = new SerializerCtor().serializeToString(clone);
+      if (!xhtml) return;
+      const bg = (() => {
+        try {
+          const parentBg = el.parentElement ? getComputedStyle(el.parentElement).backgroundColor : '';
+          return parentBg && parentBg !== 'rgba(0, 0, 0, 0)' && parentBg !== 'transparent' ? parentBg : '#ffffff';
+        } catch {
+          return '#ffffff';
+        }
+      })();
+
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">`
+        + `<foreignObject x="0" y="0" width="${w}" height="${h}">`
+        + `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${w}px;height:${h}px;padding:${pad}px;box-sizing:border-box;overflow:hidden;background:${bg};">${xhtml}</div>`
+        + '</foreignObject></svg>';
+
       const canvas = document.createElement('canvas');
       if (!canvas?.getContext) return;
       canvas.width = w;
       canvas.height = h;
       const g = canvas.getContext('2d');
-      if (!g) return;
-      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
-      g.fillStyle = cs?.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : '#ffffff';
-      g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#6366f1';
-      g.lineWidth = 2;
-      g.strokeRect(1, 1, w - 2, h - 2);
-      const label = (el.getAttribute?.('aria-label') || el.textContent || el.tagName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-      if (label && typeof g.fillText === 'function') {
-        g.fillStyle = cs?.color || '#111827';
-        g.font = '12px system-ui, sans-serif';
-        g.fillText(label, 8, Math.min(h - 8, 22), w - 16);
-      }
-      if (typeof canvas.toDataURL === 'function') {
-        const dataUrl = canvas.toDataURL('image/webp', 0.72);
-        if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/webp;base64,')) {
-          const b64 = dataUrl.slice('data:image/webp;base64,'.length);
-          const bytes = Math.floor((b64.length * 3) / 4);
-          if (bytes > 0 && bytes <= MAX_CROP_BYTES) {
-            onReady({ mime: 'image/webp', width: w, height: h, bytes, dataUrl });
+      if (!g || typeof g.drawImage !== 'function' || typeof canvas.toDataURL !== 'function') return;
+
+      const img = new ImageCtor();
+      img.onload = () => {
+        try {
+          g.clearRect?.(0, 0, w, h);
+          g.drawImage(img, 0, 0, w, h);
+          for (const quality of [0.72, 0.5]) {
+            const dataUrl = canvas.toDataURL('image/webp', quality);
+            if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/webp;base64,')) return;
+            const b64 = dataUrl.slice('data:image/webp;base64,'.length);
+            const bytes = Math.floor((b64.length * 3) / 4);
+            if (bytes > 0 && bytes <= MAX_CROP_BYTES) {
+              onReady({ mime: 'image/webp', width: w, height: h, bytes, dataUrl });
+              return;
+            }
           }
-        }
-      }
-    } catch { /* 跨域污点或非图形环境安全降级 */ }
+        } catch { /* 跨域污点 SecurityError 静默跳过 */ }
+      };
+      img.onerror = () => { /* 加载失败直接跳过 */ };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch { /* 跨域污点或非图形环境安全降级，绝不画假图 */ }
   };
   if (typeof requestIdleCallback === 'function') {
     requestIdleCallback(run, { timeout: 300 });
@@ -415,37 +569,86 @@ export function installAnchorReplayModule(ctx) {
   function resolveByFingerprint(anchor) {
     const elem = anchor.element ?? {};
     const target = anchor.target ?? {};
+    const expectedTag = elem.tag || target.tag ? String(elem.tag || target.tag).toUpperCase() : null;
+    const labelText = (elem.ariaLabel || elem.text || target.text || '').trim().replace(/\s+/g, ' ');
+    const pickBest = nodes => {
+      if (!nodes.length) return null;
+      const tagFiltered = expectedTag
+        ? nodes.filter(node => !node?.tagName || node.tagName.toUpperCase() === expectedTag)
+        : nodes;
+      const pool = tagFiltered.length ? tagFiltered : nodes;
+      if (pool.length === 1) return pool[0];
+      if (labelText) {
+        const exact = pool.filter(node => getNormalizedNodeText(node) === labelText);
+        if (exact.length === 1) return exact[0];
+        const includes = pool.filter(node => {
+          const t = getNormalizedNodeText(node);
+          return t && (t.includes(labelText) || labelText.includes(t));
+        });
+        if (includes.length === 1) return includes[0];
+      }
+      return null;
+    };
+
     if (elem.testId) {
-      try {
-        const byTestId = document.querySelector(`[data-testid="${cssEscape(elem.testId)}"]`);
-        if (byTestId) return byTestId;
-      } catch { /* invalid selector */ }
+      const hits = safeQueryAll(`[data-testid="${cssEscape(elem.testId)}"]`);
+      const matched = pickBest(hits);
+      if (matched) return matched;
     }
     const candidates = [elem.selector, target.css, elem.fallbackSelector].filter(s => typeof s === 'string' && s.trim());
     for (const sel of candidates) {
-      try {
-        const el = document.querySelector(sel);
-        if (el && (!elem.tag || el.tagName === elem.tag.toUpperCase())) return el;
-      } catch { /* invalid selector */ }
+      const hits = safeQueryAll(sel);
+      if (hits.length === 1) {
+        const el = hits[0];
+        if (!expectedTag || !el.tagName || el.tagName.toUpperCase() === expectedTag) return el;
+      } else if (hits.length > 1) {
+        const matched = pickBest(hits);
+        if (matched) return matched;
+      } else {
+        try {
+          const single = document.querySelector?.(sel);
+          if (single && (!expectedTag || !single.tagName || single.tagName.toUpperCase() === expectedTag)) return single;
+        } catch { /* Shadow DOM or invalid selector fallback */ }
+      }
     }
-    const labelText = (elem.ariaLabel || elem.text || target.text || '').trim();
-    if (labelText && (elem.tag || target.tag)) {
-      const tag = String(elem.tag || target.tag).toUpperCase();
-      const all = [...document.getElementsByTagName(tag)];
-      const matched = all.filter(node => {
-        const nodeText = (node.getAttribute?.('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
-        return nodeText === labelText;
-      });
+    if (labelText && expectedTag && typeof document.getElementsByTagName === 'function') {
+      const all = [...document.getElementsByTagName(expectedTag)];
+      const matched = all.filter(node => getNormalizedNodeText(node) === labelText);
       if (matched.length === 1) return matched[0];
     }
-    if (Array.isArray(elem.semanticClasses) && elem.semanticClasses.length && (elem.tag || target.tag)) {
-      const clsSel = `${String(elem.tag || target.tag).toLowerCase()}${elem.semanticClasses.map(c => '.' + cssEscape(c)).join('')}`;
-      try {
-        const list = document.querySelectorAll(clsSel);
-        if (list.length === 1) return list[0];
-      } catch { /* ignore */ }
+    if (Array.isArray(elem.semanticClasses) && elem.semanticClasses.length && expectedTag) {
+      const clsSel = `${expectedTag.toLowerCase()}${elem.semanticClasses.map(c => '.' + cssEscape(c)).join('')}`;
+      const hits = safeQueryAll(clsSel);
+      const matched = pickBest(hits);
+      if (matched) return matched;
     }
     return null;
+  }
+
+  function resolveSafeNavigationUrl(targetRoute) {
+    if (typeof targetRoute !== 'string' || !targetRoute.startsWith('/') || targetRoute.startsWith('//')) {
+      return { skip: true, href: null };
+    }
+    const hasRedacted = targetRoute.includes('[REDACTED]') || /%5BREDACTED%5D/i.test(targetRoute);
+    let url;
+    try {
+      url = new URL(targetRoute, location.href);
+    } catch {
+      return { skip: true, href: null };
+    }
+    if (url.origin !== location.origin) return { skip: true, href: null };
+
+    if (hasRedacted) {
+      // 同路径保留当前会话参数，严禁跳往含 [REDACTED] 字面量的 URL
+      if (url.pathname === location.pathname) {
+        return { skip: true, href: null };
+      }
+      for (const [k, v] of [...url.searchParams.entries()]) {
+        if (String(v).includes('[REDACTED]')) url.searchParams.delete(k);
+      }
+      if (url.hash && url.hash.includes('[REDACTED]')) url.hash = '';
+    }
+    return { skip: false, href: url.href, relative: url.pathname + url.search + url.hash };
   }
 
   async function restoreAnchorV2({ anchor: rawAnchor, note = null, request = Date.now(), trustDomain = null } = {}) {
@@ -469,11 +672,22 @@ export function installAnchorReplayModule(ctx) {
     try {
       const currentRoute = sanitizeAnchorRoute(cleanURL());
       if (anchor.topology.route && anchor.topology.route !== currentRoute) {
-        const targetRoute = anchor.topology.route;
-        if (targetRoute.startsWith('/') && !targetRoute.startsWith('//')) {
-          const url = new URL(targetRoute, location.href);
-          if (url.origin === location.origin) {
-            setTimeout(() => location.assign(url.href), 0);
+        const nav = resolveSafeNavigationUrl(anchor.topology.route);
+        if (!nav.skip && nav.href) {
+          let softNavigated = false;
+          if (typeof history?.pushState === 'function' && typeof window.dispatchEvent === 'function') {
+            try {
+              history.pushState(null, '', nav.relative);
+              const evt = typeof PopStateEvent === 'function'
+                ? new PopStateEvent('popstate')
+                : new Event('popstate');
+              window.dispatchEvent(evt);
+              await wait(120);
+              softNavigated = Boolean(resolveByFingerprint(anchor));
+            } catch { /* fallback to hard navigation */ }
+          }
+          if (!softNavigated) {
+            setTimeout(() => location.assign(nav.href), 0);
             return { navigating: true, anchorId: anchor.anchorId, blockedWrites: guard.blockedCalls.length };
           }
         }
@@ -535,7 +749,7 @@ export function installAnchorReplayModule(ctx) {
           if (!opener || (ctx.visible && !ctx.visible(opener)) || ctx.isUnsafeReplayTarget?.(opener)) {
             continue;
           }
-          opener.click();
+          dispatchSyntheticClick(opener);
           replayedSteps += 1;
           await wait(160);
         }

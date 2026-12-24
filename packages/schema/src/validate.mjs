@@ -717,7 +717,7 @@ export async function validate(project, {
       if (entry.projectId !== changes.projectId) {
         error(at + '/projectId', 'PROJECT_ID_MISMATCH', '条目所属项目与修改单不一致');
       }
-      if (canvas && ids.get(entry.sceneId) !== 'scenes') {
+      if (canvas && entry.sceneId !== ':overview' && ids.get(entry.sceneId) !== 'scenes' && ids.get(entry.sceneId) !== 'groups') {
         warning(at + '/sceneId', 'CHANGE_SCENE_MISSING', '变更引用的画板不存在');
       }
       if (annotations && entry.kind === 'comment' && entry.annotationId && !annotationIds.has(entry.annotationId)) {
