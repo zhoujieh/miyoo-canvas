@@ -55,6 +55,56 @@ function measureCommentDraftPoint(draft, bridges) {
 }
 
 /**
+ * 采集左侧场景菜单中当前场景行的可见 DOM 矩形（优先按 data-scene-order-id 命中，回退 aria-current="true"），
+ * 并校验在 `#desktop-scenes` 可见范围内。
+ */
+export function measureSceneNavItemRect(sceneId, doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return null;
+  const panel = doc.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
+    ?? doc.querySelector?.('.desktop-panel--left:not([inert]):not([hidden])')
+    ?? null;
+  if (!panel || panel.inert || panel.hidden || panel.hasAttribute?.('inert') || panel.hasAttribute?.('hidden')) {
+    return null;
+  }
+  const panelRect = panel.getBoundingClientRect?.();
+  if (!panelRect || !(panelRect.width > 0) || !(panelRect.height > 0)) return null;
+  const pLeft = Number(panelRect.left) || 0;
+  const pTop = Number(panelRect.top) || 0;
+  const pRight = Number.isFinite(panelRect.right) ? panelRect.right : (pLeft + panelRect.width);
+  const pBottom = Number.isFinite(panelRect.bottom) ? panelRect.bottom : (pTop + panelRect.height);
+  if (pRight <= 0) return null;
+
+  const esc = sceneId
+    ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(String(sceneId)) : String(sceneId).replace(/"/g, '\\"'))
+    : '';
+  const queryTarget = typeof panel.querySelector === 'function' ? panel : doc;
+  const itemNode = (esc
+    ? (queryTarget.querySelector?.(`[data-scene-order-id="${esc}"]`)
+      ?? (queryTarget !== doc ? doc.querySelector?.(`#desktop-scenes [data-scene-order-id="${esc}"]`) : null))
+    : null)
+    ?? queryTarget.querySelector?.('.scene-nav-item[aria-current="true"]')
+    ?? (queryTarget !== doc ? doc.querySelector?.('#desktop-scenes .scene-nav-item[aria-current="true"]') : null);
+  const rect = itemNode?.getBoundingClientRect?.();
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+
+  const left = Number(rect.left) || 0;
+  const top = Number(rect.top) || 0;
+  const right = Number.isFinite(rect.right) ? rect.right : (left + rect.width);
+  const bottom = Number.isFinite(rect.bottom) ? rect.bottom : (top + rect.height);
+  if (Math.min(bottom, pBottom) <= Math.max(top, pTop) || Math.min(right, pRight) <= Math.max(left, pLeft)) {
+    return null;
+  }
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    right: Math.round(right),
+    bottom: Math.round(bottom),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  };
+}
+
+/**
  * 生成锚点几何签名，避免坐标未变化时重复派发 SET_ANCHOR。
  */
 export function companionAnchorSignature(anchor) {
@@ -72,6 +122,7 @@ export function companionAnchorSignature(anchor) {
     anchor.elementOutOfView ? '1' : '0',
     fmtRect(anchor.rect),
     fmtRect(anchor.boardRect),
+    fmtRect(anchor.sceneNavItemRect),
     fmtPt(anchor.point),
   ].join('|');
 }
@@ -283,11 +334,13 @@ export function measureDomAnchor({
 
   // 5) 0 画板空场景或刚新建场景失焦
   if (currentSceneId && !String(currentSceneId).startsWith(':') && sceneBoards.length === 0) {
+    const sceneNavItemRect = measureSceneNavItemRect(currentSceneId);
     return {
       kind: recentlyCreatedSceneId === currentSceneId
         ? COMPANION_ANCHOR_KINDS.SCENE_CREATED
         : COMPANION_ANCHOR_KINDS.EMPTY_SCENE,
       sceneId: currentSceneId,
+      ...(sceneNavItemRect ? { sceneNavItemRect } : {}),
     };
   }
 
@@ -349,6 +402,7 @@ export function observeCompanionPlaneLayout({
     }
   };
 
+  const leftPanelEl = typeof document !== 'undefined' ? document.querySelector?.('#desktop-scenes') : null;
   if (MutationObserverCtor) {
     mutObserver = new MutationObserverCtor(() => {
       attachFlowViewport();
@@ -363,6 +417,12 @@ export function observeCompanionPlaneLayout({
       attributes: true,
       attributeFilter: ['style', 'data-board-moving', 'data-marquee', 'data-space-pan', 'data-camera-moving'],
     });
+    if (leftPanelEl && leftPanelEl !== plane) {
+      mutObserver.observe(leftPanelEl, {
+        attributes: true,
+        attributeFilter: ['inert', 'hidden', 'style'],
+      });
+    }
     attachFlowViewport();
   }
 
@@ -370,6 +430,9 @@ export function observeCompanionPlaneLayout({
   if (ResizeObserverCtor) {
     resizeObserver = new ResizeObserverCtor(scheduleLayoutRemeasure);
     resizeObserver.observe(plane);
+    if (leftPanelEl && leftPanelEl !== plane) {
+      resizeObserver.observe(leftPanelEl);
+    }
   }
 
   const onWheel = () => {

@@ -8,6 +8,9 @@ import {
   COMPANION_CARD_WIDTH,
   COMPANION_COMPOSER_HEIGHT,
   COMPANION_COMPOSER_WIDTH,
+  COMPANION_ENTRY_DURATION_S,
+  COMPANION_ENTRY_EASE_OUT,
+  COMPANION_ENTRY_JUMP_THRESHOLD_PX,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
   EDGE_HYSTERESIS_PX,
@@ -24,8 +27,10 @@ import {
   isCompanionDirtyLocked,
   isCompanionPointerInside,
   reduceCompanionEntry,
+  resolveCompanionEntryMotion,
   shouldPromptAgentPickOnSubmit,
   shouldRecordCompanionPointerEvent,
+  shouldReplayCompanionEntry,
 } from '../../src/agents/companion-entry-model.mjs';
 
 test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover-arming（160ms 必展开、划过 leave 取消）与手势隐退', () => {
@@ -545,4 +550,211 @@ test('[业务] companion-entry-model：选中元素近距落位（6000px 长画�
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: { agentId: 'a1' }, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: true } }), false);
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a2', canWake: false }], launchState: { available: false } }), false);
   assert.equal(PIN_HOVER_SUPPRESS_RADIUS_PX, 48);
+});
+
+test('[业务] companion-entry-model：空场景左侧菜单停靠与画布内就近四向停靠 → 不落画布正中', () => {
+  const viewport = { left: 0, top: 0, width: 1280, height: 760 };
+  const leftPanelRect = { left: 12, top: 48, width: 220, height: 640 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360 };
+  const bottomBarRect = { left: 0, top: 716, width: 1280, height: 44 };
+  const sceneNavItemRect = { left: 20, top: 196, width: 204, height: 32 };
+
+  // 1) 点击左侧场景菜单进入空场景：停靠 leftPanel.right + gap，Y 轴对齐当前场景行垂直中心
+  const leftDockPill = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-empty', sceneNavItemRect },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    leftPanelRect,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: { x: 110, y: 212 },
+  });
+  assert.equal(leftDockPill.side, 'right');
+  assert.equal(leftDockPill.growOrigin, 'left center');
+  assert.equal(leftDockPill.x, leftPanelRect.left + leftPanelRect.width + ANCHOR_GAP_PX);
+  assert.equal(leftDockPill.y, Math.round(sceneNavItemRect.top + sceneNavItemRect.height / 2 - COMPANION_PILL_SIZE / 2));
+
+  // 2) 新建场景自动展开 Composer：同样停靠在左侧菜单右缘并向右生长，Y 对齐场景行
+  const createdComposer = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.SCENE_CREATED, sceneId: 'scene-new', sceneNavItemRect },
+    viewport,
+    phase: COMPANION_STATES.COMPOSER,
+    leftPanelRect,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: null,
+  });
+  assert.equal(createdComposer.side, 'right');
+  assert.equal(createdComposer.growOrigin, 'left center');
+  assert.equal(createdComposer.x, leftPanelRect.left + leftPanelRect.width + ANCHOR_GAP_PX);
+  assert.equal(createdComposer.y, Math.round(sceneNavItemRect.top + sceneNavItemRect.height / 2 - COMPANION_COMPOSER_HEIGHT / 2));
+
+  // 3) 左侧菜单内点击但无 sceneNavItemRect（如条目滚出视口）：回退对齐 lastPointerPoint.y
+  const leftDockPointerY = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-scroll' },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    leftPanelRect,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: { x: 160, y: 420 },
+  });
+  assert.equal(leftDockPointerY.side, 'right');
+  assert.equal(leftDockPointerY.x, leftPanelRect.left + leftPanelRect.width + ANCHOR_GAP_PX);
+  assert.equal(leftDockPointerY.y, 420 - COMPANION_PILL_SIZE / 2);
+
+  // 4) 鼠标明确点击在画布内部空白区：就近停靠在鼠标落点旁，自动按剩余空间选右/左/下/上
+  const canvasClickLeftHalf = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-empty', sceneNavItemRect },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    leftPanelRect,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: { x: 520, y: 460 },
+  });
+  assert.equal(canvasClickLeftHalf.side, 'right');
+  assert.equal(canvasClickLeftHalf.x, 520 + ANCHOR_GAP_PX);
+  assert.equal(canvasClickLeftHalf.y, 460 - COMPANION_PILL_SIZE / 2);
+
+  // 靠近右侧工具栏点击：自动翻到鼠标左侧展开，绝不遮挡工具栏也不甩回页面正中
+  const canvasClickNearRight = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-empty', sceneNavItemRect },
+    viewport,
+    phase: COMPANION_STATES.COMPOSER,
+    leftPanelRect,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: { x: 1120, y: 380 },
+  });
+  assert.equal(canvasClickNearRight.side, 'left');
+  assert.equal(canvasClickNearRight.growOrigin, 'right center');
+  assert.equal(canvasClickNearRight.x, 1120 - ANCHOR_GAP_PX - COMPANION_COMPOSER_WIDTH);
+  assert.ok(canvasClickNearRight.x + canvasClickNearRight.width <= toolbarRect.left - 12);
+
+  // 窄视口左右均不足以容纳 320px：按上下剩余空间选 bottom 或 top
+  const narrowVp = { left: 0, top: 0, width: 420, height: 600 };
+  const narrowBottom = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-narrow' },
+    viewport: narrowVp,
+    phase: COMPANION_STATES.COMPOSER,
+    lastPointerPoint: { x: 210, y: 180 },
+  });
+  assert.equal(narrowBottom.side, 'bottom');
+  assert.equal(narrowBottom.y, 180 + ANCHOR_GAP_PX);
+
+  const narrowTop = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-narrow' },
+    viewport: narrowVp,
+    phase: COMPANION_STATES.COMPOSER,
+    lastPointerPoint: { x: 210, y: 560 },
+  });
+  assert.equal(narrowTop.side, 'top');
+  assert.equal(narrowTop.y, 560 - ANCHOR_GAP_PX - COMPANION_COMPOSER_HEIGHT);
+
+  // 5) 既无左侧菜单停靠依据又无有效画布落点：才走安全区居中偏上兜底
+  const centerFallback = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'scene-bare' },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    toolbarRect,
+    bottomBarRect,
+    lastPointerPoint: null,
+  });
+  assert.equal(centerFallback.side, 'center');
+  assert.equal(centerFallback.growOrigin, 'center center');
+});
+
+test('[业务] companion-entry-model：resolveCompanionEntryMotion 四向/居中/减敏与重播判定', () => {
+  const rightMotion = resolveCompanionEntryMotion({ side: 'right', reduced: false });
+  assert.deepEqual(rightMotion.initial, { opacity: 0, scale: 0.94, x: -6, y: 0 });
+  assert.deepEqual(rightMotion.animate, { opacity: 1, scale: 1, x: 0, y: 0 });
+  assert.deepEqual(rightMotion.exit, { opacity: 0, scale: 0.94, x: -6, y: 0 });
+  assert.equal(rightMotion.transition.duration, COMPANION_ENTRY_DURATION_S);
+  assert.deepEqual(rightMotion.transition.ease, COMPANION_ENTRY_EASE_OUT);
+
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'left', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 6, y: 0 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'bottom', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 0, y: -6 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'top', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 0, y: 6 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'center', reduced: false }).initial, { opacity: 0, scale: 0.92, x: 0, y: 0 });
+
+  const reducedMotion = resolveCompanionEntryMotion({ side: 'right', reduced: true });
+  assert.deepEqual(reducedMotion.initial, { opacity: 0, scale: 1, x: 0, y: 0 });
+  assert.deepEqual(reducedMotion.animate, { opacity: 1, scale: 1, x: 0, y: 0 });
+  assert.deepEqual(reducedMotion.exit, { opacity: 0, scale: 1, x: 0, y: 0 });
+  assert.equal(reducedMotion.transition.duration, 0.06);
+
+  // 同目标展开/收缩（pill ↔ composer）即便坐标移动超过 36px 也绝不重播 entryNonce
+  assert.equal(COMPANION_ENTRY_JUMP_THRESHOLD_PX, 36);
+  assert.equal(shouldReplayCompanionEntry({
+    prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 348, y: 200 },
+    next: { visible: true, targetKey: 'board:b1', stage: 'composer', x: 68, y: 200 },
+  }), false);
+  // 同阶段坐标跳变超过 36px 或切换目标 → 重播原位方向入场
+  assert.equal(shouldReplayCompanionEntry({
+    prev: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 244, y: 200 },
+    next: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 620, y: 340 },
+  }), true);
+  assert.equal(shouldReplayCompanionEntry({
+    prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 },
+    next: { visible: true, targetKey: 'board:b2', stage: 'pill', x: 244, y: 200 },
+  }), true);
+  assert.equal(shouldReplayCompanionEntry({
+    prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 },
+    next: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 260, y: 210 },
+  }), false);
+});
+
+test('[业务] companion-entry-model：元素悬停展开严格锁边不跳侧且新建场景不继承旧边位', () => {
+  const viewport = { left: 0, top: 0, width: 1280, height: 760 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360 };
+  const bottomBarRect = { left: 0, top: 716, width: 1280, height: 44 };
+  const narrowLeftBoard = { left: 92, top: 80, width: 760, height: 600, kind: 'active-board', boardId: 'b-wide' };
+  const inspectorRect = { left: 860, top: 60, width: 360, height: 650 };
+  const elAnchor = {
+    kind: COMPANION_ANCHOR_KINDS.ELEMENT,
+    boardId: 'b-wide',
+    rect: { left: 140, top: 320, width: 120, height: 36 },
+    boardRect: narrowLeftBoard,
+  };
+
+  const pillPos = computeCompanionPlacement({
+    anchor: elAnchor,
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: [narrowLeftBoard],
+    inspectorRect,
+    lastPointerPoint: { x: 180, y: 338 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(pillPos.side, 'left');
+
+  // hover 展开为 320px composer 时严格保持 lockedSide='left'，绝不瞬间跳去 top，且不压住右侧检查器
+  const expandedPos = computeCompanionPlacement({
+    anchor: elAnchor,
+    viewport,
+    phase: COMPANION_STATES.COMPOSER,
+    obstacles: [narrowLeftBoard],
+    inspectorRect,
+    lastPointerPoint: { x: 180, y: 338 },
+    lockedSide: pillPos.side,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(expandedPos.side, 'left');
+  assert.ok(expandedPos.x + expandedPos.width <= inspectorRect.left - 12);
+
+  // 新建场景自动展开不继承前一个画板的 placementSide='bottom' 作为 lockedSide
+  const prevBoardState = createCompanionEntryState({
+    phase: COMPANION_STATES.HIDDEN,
+    placementSide: 'bottom',
+  });
+  const createdState = reduceCompanionEntry(prevBoardState, {
+    type: 'SET_ANCHOR',
+    anchor: { kind: COMPANION_ANCHOR_KINDS.SCENE_CREATED, sceneId: 'scene-new' },
+    autoExpandComposer: true,
+  });
+  assert.equal(createdState.phase, COMPANION_STATES.COMPOSER);
+  assert.equal(createdState.lockedSide, null);
 });

@@ -172,7 +172,6 @@ export function useCompanionWorkspace({
   }, [canCollaborateAgent]);
 
   useEffect(() => {
-    setLastPointerPoint(null);
     hoveredPinIdRef.current = null;
     suppressedPinPointRef.current = null;
     setPinHoverSuppressed(false);

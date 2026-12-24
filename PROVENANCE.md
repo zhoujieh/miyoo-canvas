@@ -260,6 +260,7 @@
 - `packages/canvas/src/agents/empty-scene-agent-banner.jsx`
 - `packages/canvas/src/agents/companion-anchor-dom.mjs`
 - `packages/canvas/src/agents/companion-entry-model.mjs`
+- `packages/canvas/src/agents/companion-placement-model.mjs`
 - `packages/canvas/src/agents/companion-stream-store.mjs`
 - `packages/canvas/src/agents/companion-capsule.jsx`
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`

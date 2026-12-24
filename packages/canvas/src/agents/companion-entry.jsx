@@ -7,9 +7,7 @@ import {
   MOTION_DURATION,
   MOTION_EASE,
   motion,
-  useMotionValue,
   useReducedMotion,
-  useSpring,
 } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { themeStore } from '../workspace/theme.mjs';
@@ -35,12 +33,13 @@ import {
   HOVER_LEAVE_DELAY_MS,
   computeCompanionPlacement,
   isCompanionPointerInside,
+  resolveCompanionEntryMotion,
   shouldPromptAgentPickOnSubmit,
+  shouldReplayCompanionEntry,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
-const POS_SPRING = { stiffness: 380, damping: 32, mass: 0.7 };
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 const PIN_LAYOUT_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 };
 
@@ -181,7 +180,6 @@ export function CompanionEntrySurface({
   const [capsuleSlashOpen, setCapsuleSlashOpen] = useState(false);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
-  const [entryNonce, setEntryNonce] = useState(0);
 
   // 会话卡追问框 `/` 斜杠命令状态
   const [cardSlashText, setCardSlashText] = useState('');
@@ -197,10 +195,8 @@ export function CompanionEntrySurface({
   const placementSideRef = useRef(state.placementSide ?? 'bottom');
   placementSideRef.current = state.placementSide ?? 'bottom';
   const prevPlacementRef = useRef(null);
-  const pinnedSideRef = useRef({ key: '', side: null, layoutVersion: -1 });
+  const pinnedSideRef = useRef({ key: '', side: null, layoutVersion: -1, pointerKey: '' });
   const prevDraftIdRef = useRef('');
-  const hadVisiblePosRef = useRef(false);
-  const prevTargetKeyRef = useRef('');
   const pendingSubmitRef = useRef(null);
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
@@ -325,14 +321,20 @@ export function CompanionEntrySurface({
     ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}`
     : '';
 
+  const isHoverOrExpanded = state.phase === COMPANION_STATES.HOVER_ARMING || !isPill;
+  const pointerKey = lastPointerPoint ? `${lastPointerPoint.x},${lastPointerPoint.y}` : '';
+
   const placement = useMemo(() => {
     if (!state.anchor) {
-      pinnedSideRef.current = { key: '', side: null, layoutVersion };
+      pinnedSideRef.current = { key: '', side: null, layoutVersion, pointerKey: '' };
       prevPlacementRef.current = null;
       return null;
     }
-    if (pinnedSideRef.current.key !== anchorTargetKey || pinnedSideRef.current.layoutVersion !== layoutVersion) {
-      pinnedSideRef.current = { key: anchorTargetKey, side: null, layoutVersion };
+    if (
+      pinnedSideRef.current.key !== anchorTargetKey
+      || (!isHoverOrExpanded && (pinnedSideRef.current.layoutVersion !== layoutVersion || pinnedSideRef.current.pointerKey !== pointerKey))
+    ) {
+      pinnedSideRef.current = { key: anchorTargetKey, side: null, layoutVersion, pointerKey };
     }
     const effectiveLockedSide = state.lockedSide ?? pinnedSideRef.current.side;
     const chromeRects = readCompanionChromeRects();
@@ -353,7 +355,7 @@ export function CompanionEntrySurface({
     if (resolved) {
       prevPlacementRef.current = resolved;
       if (!pinnedSideRef.current.side && resolved.side && resolved.side !== 'center') {
-        pinnedSideRef.current = { key: anchorTargetKey, side: resolved.side, layoutVersion };
+        pinnedSideRef.current = { key: anchorTargetKey, side: resolved.side, layoutVersion, pointerKey };
       }
     }
     return resolved;
@@ -362,7 +364,9 @@ export function CompanionEntrySurface({
     anchorTargetKey,
     viewportRect,
     placementPhase,
+    isHoverOrExpanded,
     layoutVersion,
+    pointerKey,
     obstacles,
     lastPointerPoint,
     inspectorRect,
@@ -372,6 +376,10 @@ export function CompanionEntrySurface({
     state.placementSide,
     state.lockedSide,
   ]);
+
+  if (placement?.side) {
+    placementSideRef.current = placement.side;
+  }
 
   useEffect(() => {
     if (placement?.side) {
@@ -387,28 +395,60 @@ export function CompanionEntrySurface({
     && (isCard || isComposer),
   );
 
-  const rawX = useMotionValue(placement?.x ?? 0);
-  const rawY = useMotionValue(placement?.y ?? 0);
-  const springX = useSpring(rawX, POS_SPRING);
-  const springY = useSpring(rawY, POS_SPRING);
+  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement);
+  const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
+  const roundedX = Math.round(placement?.x ?? 0);
+  const roundedY = Math.round(placement?.y ?? 0);
 
-  useEffect(() => {
-    if (!placement || state.phase === COMPANION_STATES.HIDDEN) {
-      hadVisiblePosRef.current = false; prevTargetKeyRef.current = ''; return;
+  // 目标切换或同阶段坐标跳变超过 36px 时同步递增 entryNonce 原位重播方向入场，严禁跨屏滑移；
+  // 同目标 pill ↔ composer ↔ session-card 展开/收缩不重播，保持平滑就地变形。
+  const [entryTrack, setEntryTrack] = useState(() => ({
+    nonce: 0,
+    visible: isVisible,
+    targetKey: isVisible ? anchorTargetKey : '',
+    stage: isVisible ? stageName : '',
+    x: roundedX,
+    y: roundedY,
+  }));
+
+  if (!isVisible) {
+    if (entryTrack.visible) {
+      setEntryTrack({
+        nonce: entryTrack.nonce,
+        visible: false,
+        targetKey: '',
+        stage: '',
+        x: 0,
+        y: 0,
+      });
     }
-    const targetChanged = Boolean(prevTargetKeyRef.current && prevTargetKeyRef.current !== anchorTargetKey);
-    const isFreshAppearance = !hadVisiblePosRef.current || targetChanged;
-    prevTargetKeyRef.current = anchorTargetKey; hadVisiblePosRef.current = true;
-    // 评论打点（拉镜头零拖尾）、头像钉共享布局形变、减敏模式、新出现或切到新目标：一律原地直接 jump，彻底移除 28px 弹簧滑入
-    if (reduced || isCommentDraft || isPinSurfaceShared || isFreshAppearance) {
-      rawX.jump(placement.x); rawY.jump(placement.y); springX.jump(placement.x); springY.jump(placement.y);
-      if (targetChanged && !reduced && !isPinSurfaceShared) {
-        setEntryNonce(n => n + 1);
-      }
-      return;
-    }
-    rawX.set(placement.x); rawY.set(placement.y);
-  }, [placement?.x, placement?.y, anchorTargetKey, state.phase, reduced, isCommentDraft, isPinSurfaceShared, rawX, rawY, springX, springY]);
+  } else if (
+    !entryTrack.visible
+    || entryTrack.targetKey !== anchorTargetKey
+    || entryTrack.stage !== stageName
+    || entryTrack.x !== roundedX
+    || entryTrack.y !== roundedY
+  ) {
+    const nextSnapshot = {
+      visible: true,
+      targetKey: anchorTargetKey,
+      stage: stageName,
+      x: roundedX,
+      y: roundedY,
+    };
+    const replay = shouldReplayCompanionEntry({
+      prev: entryTrack,
+      next: nextSnapshot,
+      reduced,
+      isPinSurfaceShared,
+      isCommentDraft,
+    });
+    setEntryTrack({
+      ...nextSnapshot,
+      nonce: replay ? entryTrack.nonce + 1 : entryTrack.nonce,
+    });
+  }
+  const entryNonce = entryTrack.nonce;
 
   const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
   const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
@@ -540,10 +580,8 @@ export function CompanionEntrySurface({
     return null;
   }
 
-  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement);
   const targetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
   const targetRadius = isPill ? 20 : isCard ? 16 : (capsuleMultiline ? 16 : 22);
-  const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
 
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({
     pendingAskCount,
@@ -581,14 +619,12 @@ export function CompanionEntrySurface({
     }
   };
 
+  const entryMotion = resolveCompanionEntryMotion({ side: placement?.side, reduced });
   const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
-  const portalStyle = typeof window === 'undefined'
-    ? { transform: `translate3d(${Math.round(placement?.x ?? 0)}px, ${Math.round(placement?.y ?? 0)}px, 0)` }
-    : isPinSurfaceShared
-      ? { left: `${Math.round(placement?.x ?? 0)}px`, top: `${Math.round(placement?.y ?? 0)}px` }
-      : isCommentDraft
-        ? { x: Math.round(placement?.x ?? 0), y: Math.round(placement?.y ?? 0) }
-        : { x: springX, y: springY };
+  const portalStyle = {
+    left: `${roundedX}px`,
+    top: `${roundedY}px`,
+  };
 
   return (
     <AnimatePresence>
@@ -601,10 +637,10 @@ export function CompanionEntrySurface({
           data-companion-phase={state.phase}
           data-companion-stage={stageName}
           data-companion-side={placement.side}
-          initial={reduced || isPinSurfaceShared ? false : { opacity: 0, scale: 0.92 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={reduced || isPinSurfaceShared ? undefined : { opacity: 0, scale: 0.92 }}
-          transition={contentFadeTransition}
+          initial={isPinSurfaceShared ? false : entryMotion.initial}
+          animate={isPinSurfaceShared ? { opacity: 1, scale: 1, x: 0, y: 0 } : entryMotion.animate}
+          exit={isPinSurfaceShared ? undefined : entryMotion.exit}
+          transition={isPinSurfaceShared ? contentFadeTransition : entryMotion.transition}
           style={portalStyle}
         >
           {placement.bridgeRect && !isPill && (
