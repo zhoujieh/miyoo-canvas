@@ -92,7 +92,14 @@ function collectLiveObstacles() {
   }
   for (const el of document.querySelectorAll('.board-heading')) {
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-heading' });
+    const row = el.querySelector('.board-title-row')?.getBoundingClientRect() ?? null;
+    const left = row && row.width > 0 ? Math.min(r.left, row.left) : r.left;
+    const top = row && row.height > 0 ? Math.min(r.top, row.top) : r.top;
+    const right = row && row.width > 0 ? Math.max(r.right, row.right) : r.right;
+    const bottom = row && row.height > 0 ? Math.max(r.bottom, row.bottom) : r.bottom;
+    if (right > left && bottom > top) {
+      list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading' });
+    }
   }
   for (const el of document.querySelectorAll('.section-title-actions')) {
     const r = el.getBoundingClientRect();
@@ -155,6 +162,7 @@ export function CompanionEntrySurface({
   const armTimerRef = useRef(null);
   const leaveTimerRef = useRef(null);
   const portalRef = useRef(null);
+  const submenuOpenRef = useRef(false);
   const placementSideRef = useRef(state.placementSide ?? 'bottom');
   placementSideRef.current = state.placementSide ?? 'bottom';
   const prevPlacementRef = useRef(null);
@@ -179,6 +187,13 @@ export function CompanionEntrySurface({
     if (!incoming) return;
     setText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
   }, [promptVoiceResult]);
+
+  useEffect(() => {
+    if (state.phase === COMPANION_STATES.PILL || state.phase === COMPANION_STATES.HIDDEN) {
+      submenuOpenRef.current = false;
+      setSubmenuOpen(false);
+    }
+  }, [state.phase]);
 
   useEffect(() => {
     dispatch({
@@ -292,7 +307,17 @@ export function CompanionEntrySurface({
     setSelectedMcps(prev => (prev.includes(mcpId) ? prev.filter(id => id !== mcpId) : [...prev, mcpId]));
   }, []);
 
+  const handleSubmenuOpenChange = useCallback(nextOpen => {
+    const isOpen = Boolean(nextOpen);
+    submenuOpenRef.current = isOpen;
+    setSubmenuOpen(isOpen);
+    dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: isOpen } });
+  }, [dispatch]);
+
   const handleCardDirtyChange = useCallback(patch => {
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) {
+      submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
+    }
     dispatch({ type: 'SET_DIRTY', patch });
   }, [dispatch]);
 
@@ -378,6 +403,7 @@ export function CompanionEntrySurface({
 
   const handleSurfaceEnter = () => dispatch({ type: 'POINTER_ENTER_SURFACE' });
   const handleSurfaceLeave = event => {
+    if (submenuOpenRef.current || submenuOpen) return;
     if (isCompanionPointerInside(event?.relatedTarget, portalRef.current)) return;
     dispatch({ type: 'POINTER_LEAVE' });
   };
@@ -551,7 +577,7 @@ export function CompanionEntrySurface({
                   onToggleMcp={handleToggleMcp}
                   onSelectSession={onSelectSession}
                   onConfirmLaunch={onConfirmLaunch}
-                  onSubmenuOpenChange={setSubmenuOpen}
+                  onSubmenuOpenChange={handleSubmenuOpenChange}
                 />
               }
               input={

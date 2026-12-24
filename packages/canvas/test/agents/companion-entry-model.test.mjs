@@ -4,12 +4,14 @@ import {
   ANCHOR_GAP_PX,
   COMPANION_ANCHOR_KINDS,
   COMPANION_CARD_WIDTH,
+  COMPANION_COMPOSER_HEIGHT,
   COMPANION_COMPOSER_WIDTH,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
   EDGE_HYSTERESIS_PX,
   HOVER_ARM_DELAY_MS,
   POINTER_SPEED_THRESHOLD,
+  TOP_HEADING_EXTRA_GAP_PX,
   computeCompanionPlacement,
   computePointerSpeed,
   createCompanionEntryState,
@@ -320,9 +322,62 @@ test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill
   assert.ok(expandedComposer.x >= 12);
   assert.ok(expandedComposer.x + expandedComposer.width <= toolbarRect.left - 12);
 
-  // 3) 跨入 hoverBridge / plus-menu 不误触发 leave，真正离开到外部画布才触发
+  // 3) 跨入 hoverBridge / plus-menu / 外层 popover 容器均不误触发 leave，真正离开到外部画布才触发
   const bridgeTarget = { closest: sel => (sel.includes('companion-hover-bridge') ? {} : null) };
+  const popoverSurfaceTarget = { closest: sel => (sel.includes('companion-plus-popover') ? {} : null) };
+  const outerPopoverHost = { closest: () => null, querySelector: sel => (sel.includes('companion-plus-menu') ? {} : null) };
   assert.equal(isCompanionPointerInside(bridgeTarget, null), true);
   assert.equal(isCompanionPointerInside(menuTarget, null), true);
+  assert.equal(isCompanionPointerInside(popoverSurfaceTarget, null), true);
+  assert.equal(isCompanionPointerInside(outerPopoverHost, null), true);
   assert.equal(isCompanionPointerInside(canvasTarget, null), false);
+
+  // 4) 处于 hover-leaving 缓冲期间打开子菜单（SET_DIRTY hasOpenSubmenu: true）立即拉回 composer，绝不缩回 pill
+  let leavingState = createCompanionEntryState({
+    phase: COMPANION_STATES.HOVER_LEAVING,
+    returnPhase: COMPANION_STATES.COMPOSER,
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
+  });
+  leavingState = reduceCompanionEntry(leavingState, { type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } });
+  assert.equal(leavingState.phase, COMPANION_STATES.COMPOSER);
+
+  // 5) 在画板上方展开时避开画板标题文字（board-heading）并额外预留 10px 呼吸净空，下缘绝不蹭字
+  const topBoardRect = { left: 420, top: 200, width: 390, height: 480, kind: 'board' };
+  const topHeadingRect = { left: 420, top: 164, width: 390, height: 36, kind: 'board-heading' };
+  const topObstacles = [
+    topBoardRect,
+    topHeadingRect,
+    { left: 10, top: 200, width: 400, height: 480, kind: 'board' },
+    { left: 820, top: 200, width: 400, height: 480, kind: 'board' },
+    { left: 420, top: 690, width: 390, height: 120, kind: 'board' },
+  ];
+  const topPill = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: topBoardRect },
+    viewport: { left: 0, top: 0, width: 1280, height: 820 },
+    phase: COMPANION_STATES.PILL,
+    obstacles: topObstacles,
+    toolbarRect,
+    bottomBarRect: { left: 0, top: 776, width: 1280, height: 44 },
+  });
+  assert.equal(topPill.side, 'top');
+  assert.ok(
+    topHeadingRect.top - (topPill.y + COMPANION_PILL_SIZE) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX,
+    `expected >= ${ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX}px above heading, got ${topHeadingRect.top - (topPill.y + COMPANION_PILL_SIZE)}`,
+  );
+
+  const topComposer = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: topBoardRect },
+    viewport: { left: 0, top: 0, width: 1280, height: 820 },
+    phase: COMPANION_STATES.COMPOSER,
+    obstacles: topObstacles,
+    lockedSide: 'top',
+    toolbarRect,
+    bottomBarRect: { left: 0, top: 776, width: 1280, height: 44 },
+  });
+  assert.equal(topComposer.side, 'top');
+  assert.equal(topComposer.height, COMPANION_COMPOSER_HEIGHT);
+  assert.ok(
+    topHeadingRect.top - (topComposer.y + topComposer.height) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX,
+    `expected composer bottom >= ${ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX}px above heading, got ${topHeadingRect.top - (topComposer.y + topComposer.height)}`,
+  );
 });

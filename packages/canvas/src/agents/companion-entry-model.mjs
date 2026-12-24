@@ -32,7 +32,7 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
 
 export const COMPANION_PILL_SIZE = 40;
 export const COMPANION_COMPOSER_WIDTH = 380;
-export const COMPANION_COMPOSER_HEIGHT = 56;
+export const COMPANION_COMPOSER_HEIGHT = 76;
 export const COMPANION_CARD_WIDTH = 400;
 export const COMPANION_CARD_HEIGHT = 460;
 export const HOVER_ARM_DELAY_MS = 160;
@@ -40,6 +40,7 @@ export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
 export const EDGE_HYSTERESIS_PX = 28;
 export const ANCHOR_GAP_PX = 12;
+export const TOP_HEADING_EXTRA_GAP_PX = 10;
 export const VIEWPORT_PADDING_PX = 12;
 
 function clamp(value, min, max) {
@@ -95,35 +96,29 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu, .companion-plus-popover';
+const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu, .companion-plus-popover';
+const POPOVER_INNER_SELECTOR = '[data-testid="companion-plus-menu"], .companion-plus-menu, .companion-plus-popover';
+
 /**
- * 仅在用户主动操作落点（pointerdown / click）且目标不在随行 AI 入口自身或其子菜单内时，
- * 才允许更新 `lastPointerPoint`；严禁普通 `pointermove` / `mousemove` 悬停移动改写落点导致圆球逃跑。
+ * 仅在用户主动操作落点（pointerdown / click）且目标不在随行 AI 入口或其子菜单内时更新 `lastPointerPoint`。
  */
 export function shouldRecordCompanionPointerEvent(event) {
   if (!event || typeof event !== 'object') return false;
   const type = String(event.type ?? '').toLowerCase();
   if (type !== 'pointerdown' && type !== 'click') return false;
-  const target = event.target;
-  if (target && typeof target.closest === 'function') {
-    if (target.closest('[data-testid="companion-entry-portal"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu')) {
-      return false;
-    }
-  }
+  if (event.target?.closest?.(PORTAL_IGNORE_SELECTOR)) return false;
   return Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
 }
 
 /**
- * 判断指针是否仍在随行 AI 入口本体、hoverBridge 或弹出子菜单内，防止内部跨区域触发误收起。
+ * 判断指针是否仍在随行 AI 入口本体、hoverBridge 或 Portal 弹出的 `+` 子菜单内，防止内部跨区域触发误收起。
  */
 export function isCompanionPointerInside(target, portalEl = null) {
   if (!target || typeof target !== 'object') return false;
   if (portalEl?.contains?.(target)) return true;
-  if (typeof target.closest === 'function') {
-    return Boolean(target.closest(
-      '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu',
-    ));
-  }
-  return false;
+  if (target.closest?.(PORTAL_INSIDE_SELECTOR)) return true;
+  return Boolean(target.querySelector?.(POPOVER_INNER_SELECTOR));
 }
 
 /**
@@ -131,19 +126,11 @@ export function isCompanionPointerInside(target, portalEl = null) {
  */
 export function isCompanionDirtyLocked(dirty = null) {
   if (!dirty || typeof dirty !== 'object') return false;
-  return Boolean(
-    dirty.hasText
-    || dirty.isComposing
-    || dirty.isRecording
-    || dirty.hasOpenSubmenu
-    || dirty.hasPendingAskUser,
-  );
+  return Boolean(dirty.hasText || dirty.isComposing || dirty.isRecording || dirty.hasOpenSubmenu || dirty.hasPendingAskUser);
 }
 
 export function isExpandedCompanionPhase(phase) {
-  return phase === COMPANION_STATES.COMPOSER
-    || phase === COMPANION_STATES.SESSION_CARD
-    || phase === COMPANION_STATES.HOVER_LEAVING;
+  return phase === COMPANION_STATES.COMPOSER || phase === COMPANION_STATES.SESSION_CARD || phase === COMPANION_STATES.HOVER_LEAVING;
 }
 
 export function createCompanionEntryState(overrides = {}) {
@@ -178,9 +165,13 @@ export function reduceCompanionEntry(state, event) {
   switch (event.type) {
     case 'SET_DIRTY': {
       const nextDirty = { ...state.dirty, ...(event.patch ?? {}) };
+      const dirtyLocked = isCompanionDirtyLocked(nextDirty);
+      const recoverFromLeaving = state.phase === COMPANION_STATES.HOVER_LEAVING && dirtyLocked;
       const unchanged = Object.keys(nextDirty).every(k => nextDirty[k] === state.dirty[k]);
-      if (unchanged) return state;
-      return { ...state, dirty: nextDirty };
+      if (unchanged && !recoverFromLeaving) return state;
+      return recoverFromLeaving
+        ? { ...state, dirty: nextDirty, phase: state.returnPhase || COMPANION_STATES.COMPOSER }
+        : { ...state, dirty: nextDirty };
     }
 
     case 'GESTURE_START': {
@@ -448,19 +439,24 @@ function buildBoxForSide({ side, pillX, pillY, width, height, safe }) {
   };
 }
 
-function clearBoardActionObstacles(pillX, pillY, side, actionObstacles, gap) {
+function clearBoardActionObstacles(pillX, pillY, side, actionObstacles, gap, hostRect = null) {
   let x = pillX;
   let y = pillY;
+  const topClearance = gap + TOP_HEADING_EXTRA_GAP_PX;
   const pillBox = () => ({ left: x, top: y, right: x + COMPANION_PILL_SIZE, bottom: y + COMPANION_PILL_SIZE });
   for (const obs of actionObstacles) {
-    if (rectOverlapArea(pillBox(), obs) <= 0) continue;
-    if (side === 'right' || side === 'left') {
-      // 撞上右上角 `(i)`/`←` 时沿该边顺滑下移避开
-      y = Math.max(y, obs.bottom + gap);
-    } else if (side === 'top') {
-      // 撞上顶部标题或 `(i)` 时上移避开
-      y = Math.min(y, obs.top - COMPANION_PILL_SIZE - gap);
+    if (side === 'top') {
+      const spanLeft = hostRect ? Math.min(x, hostRect.left) : x;
+      const spanRight = hostRect ? Math.max(x + COMPANION_PILL_SIZE, hostRect.right) : (x + COMPANION_PILL_SIZE);
+      if (Math.min(spanRight, obs.right) - Math.max(spanLeft, obs.left) > 0
+        && (y + COMPANION_PILL_SIZE) > (obs.top - topClearance)
+        && y < (obs.bottom + gap)) {
+        y = Math.min(y, obs.top - COMPANION_PILL_SIZE - topClearance);
+      }
+      continue;
     }
+    if (rectOverlapArea(pillBox(), obs) <= 0) continue;
+    if (side === 'right' || side === 'left') y = Math.max(y, obs.bottom + gap);
   }
   return { x, y };
 }
@@ -639,7 +635,7 @@ export function computeCompanionPlacement({
   // 阶段 ①（40×40 pill）严格按 pill 自身尺寸判零遮挡，确保紧贴目标画板外缘 12px 不被 380px 预测框挤偏；
   // 阶段 ②/③ 展开时再由 buildBoxForSide 向安全视口内夹紧展开。
   const scored = rawCandidates.map(cand => {
-    const cleared = clearBoardActionObstacles(cand.pillX, cand.pillY, cand.side, actionObstacles, gap);
+    const cleared = clearBoardActionObstacles(cand.pillX, cand.pillY, cand.side, actionObstacles, gap, hostRect);
     const pillLeft = clamp(cleared.x, safe.left, safe.right - COMPANION_PILL_SIZE);
     const pillTop = clamp(cleared.y, safe.top, safe.bottom - COMPANION_PILL_SIZE);
     const pillBox = {

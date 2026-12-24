@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { IconButton, Popover, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AgentPickerPanel } from './agent-picker-popover';
@@ -33,6 +33,7 @@ export function CompanionPlusMenu({
   onSubmenuOpenChange = null,
 }) {
   const [open, setOpen] = useState(false);
+  const openAtPointerDownRef = useRef(false);
   const [tab, setTab] = useState('agent'); // 'agent' | 'skill' | 'mcp'
   const [agentView, setAgentView] = useState('sessions');
   const capabilities = useCompanionStreamStore(state => state.capabilities);
@@ -56,7 +57,12 @@ export function CompanionPlusMenu({
   const badgeCount = selectedSkills.length + selectedMcps.length;
 
   const menuContent = (
-    <div className="companion-plus-menu" data-testid="companion-plus-menu">
+    <div
+      className="companion-plus-menu"
+      data-testid="companion-plus-menu"
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()}
+    >
         <div className="companion-plus-tabs" role="tablist" aria-label="AI 能力配置">
           <button
             type="button"
@@ -213,23 +219,42 @@ export function CompanionPlusMenu({
       onOpenChange={handleOpenChange}
       placement="above"
       alignment="start"
+      width={304}
       padding={0}
+      className="companion-plus-popover"
+      hasLightDismiss
+      hasEscapeDismiss
       label="模型、Skill、MCP 与会话选项"
       content={menuContent}
     >
-      <span className="companion-plus-trigger-wrap">
-        <IconButton
-          size="sm"
-          variant="ghost"
-          className="companion-plus-btn"
-          label="模型、Skill、MCP 与会话选项"
-          tooltip="模型、Skill、MCP 与会话"
-          data-testid="companion-plus-trigger"
-          aria-expanded={open}
-          icon={<Glyph name="Plus" size={16} />}
-        />
-        {badgeCount > 0 && <span className="companion-plus-dot" aria-hidden="true" />}
-      </span>
+      {triggerProps => (
+        <span className="companion-plus-trigger-wrap">
+          <IconButton
+            {...triggerProps}
+            size="sm"
+            variant="ghost"
+            className="companion-plus-btn"
+            label="模型、Skill、MCP 与会话选项"
+            data-testid="companion-plus-trigger"
+            aria-expanded={open}
+            icon={<Glyph name="Plus" size={16} />}
+            onPointerDown={event => {
+              event.stopPropagation();
+              openAtPointerDownRef.current = open;
+            }}
+            onClick={event => {
+              event.stopPropagation();
+              const wasOpenOnPress = openAtPointerDownRef.current;
+              openAtPointerDownRef.current = false;
+              if (!wasOpenOnPress && !open) {
+                handleOpenChange(true);
+              }
+              triggerProps.onClick?.(event);
+            }}
+          />
+          {badgeCount > 0 && <span className="companion-plus-dot" aria-hidden="true" />}
+        </span>
+      )}
     </Popover>
   );
 }

@@ -32,6 +32,13 @@
   block-size: 40px;
 }
 
+.companion-morph-surface[data-stage="composer"] {
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .companion-morph-surface[data-has-ask="true"][data-stage="pill"] {
   border-color: var(--colors-warning);
 }
@@ -75,11 +82,12 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 极简 1 行输入框（左 + ｜ 中多行输入 ｜ 右语音 + 发送） */
+/* 阶段 ② 极简输入框：去除外层重复边框与 2px padding，只保留原生 ChatComposer 唯一 1 层精细边框与统一圆角 */
 .companion-composer {
   display: flex;
   flex-direction: column;
-  padding: 2px;
+  padding: 0;
+  --_chat-composer-radius: 18px;
 }
 
 .companion-drawer-content {

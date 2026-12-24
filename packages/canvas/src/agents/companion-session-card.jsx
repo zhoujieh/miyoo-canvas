@@ -286,10 +286,16 @@ export function CompanionSessionCard({
         <div className="companion-session-title-group">
           <Popover
             isOpen={sessionMenuOpen}
-            onOpenChange={setSessionMenuOpen}
+            onOpenChange={nextOpen => {
+              const flag = Boolean(nextOpen);
+              setSessionMenuOpen(flag);
+              onDirtyChange?.({ hasOpenSubmenu: flag });
+            }}
             placement="below"
             alignment="start"
+            width={304}
             padding={0}
+            className="companion-plus-popover"
             label="切换本场景会话"
             content={
               <AgentPickerPanel

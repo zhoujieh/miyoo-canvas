@@ -7,6 +7,7 @@ import {
   COMPANION_ANCHOR_KINDS,
   COMPANION_STATES,
   createCompanionEntryState,
+  reduceCompanionEntry,
 } from '../../src/agents/companion-entry-model.mjs';
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
 
@@ -240,4 +241,141 @@ test('[业务] companion-entry：.workspace-statusbar 正确识别为底栏避�
   assert.equal(remeasures.length, 3);
 
   dispose();
+});
+
+function findElementInTree(node, predicate) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = findElementInTree(child, predicate);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (predicate(node)) return node;
+  if (node.props) {
+    for (const key of ['children', 'footerActions', 'input', 'sendActions', 'sendButton', 'drawer', 'content']) {
+      if (node.props[key] !== undefined) {
+        const hit = findElementInTree(node.props[key], predicate);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
+test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirty Lock 保持 composer 展开且能力菜单完整可见', async () => {
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { CompanionPlusMenu } = await loadBundledModule('src/agents/companion-capabilities-picker.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const store = createCompanionStreamStore();
+
+  const anchor = {
+    kind: COMPANION_ANCHOR_KINDS.BOARD,
+    boardId: 'b-1',
+    rect: { left: 400, top: 180, width: 390, height: 500 },
+  };
+  let state = createCompanionEntryState({
+    phase: COMPANION_STATES.COMPOSER,
+    anchor,
+    lockedSide: 'top',
+  });
+  const dispatched = [];
+  const dispatch = action => {
+    dispatched.push(action);
+    state = reduceCompanionEntry(state, action);
+  };
+
+  // 1) 在真实渲染中抓取 CompanionEntrySurface 的 surface onPointerLeave 与 CompanionPlusMenu 回调
+  let capturedSurface = null;
+  let capturedPlusMenu = null;
+  function SurfaceProbe() {
+    const tree = CompanionEntrySurface({
+      state,
+      dispatch,
+      sceneId: 'scene-1',
+      sceneTitle: '动态浏览页',
+      agents: [{ agentId: 'orca-claude', name: 'Claude', groupIds: ['scene-1'] }],
+      targetAgent: { agentId: 'orca-claude', name: 'Claude', groupIds: ['scene-1'] },
+      viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
+      store,
+    });
+    capturedSurface = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-morph-surface');
+    capturedPlusMenu = findElementInTree(tree, el => typeof el?.type === 'function' && el.type.name === 'CompanionPlusMenu');
+    return tree;
+  }
+  const initialHtml = renderToStaticMarkup(React.createElement(SurfaceProbe));
+  assert.match(initialHtml, /data-testid="companion-entry-composer"/);
+  assert.match(initialHtml, /data-testid="companion-plus-trigger"/);
+  assert.ok(capturedSurface?.props?.onPointerLeave);
+  assert.ok(capturedPlusMenu?.props?.onSubmenuOpenChange);
+
+  // 2) 抓取 CompanionPlusMenu 的 Popover 与 + 按钮事件处理器并模拟真实点击流程
+  let capturedPopover = null;
+  let capturedTriggerBtn = null;
+  let popoverToggleCount = 0;
+  function PlusMenuProbe() {
+    const popoverEl = CompanionPlusMenu({
+      ...capturedPlusMenu.props,
+      onSubmenuOpenChange: nextOpen => capturedPlusMenu.props.onSubmenuOpenChange(nextOpen),
+    });
+    capturedPopover = popoverEl;
+    const triggerNode = typeof popoverEl?.props?.children === 'function'
+      ? popoverEl.props.children({
+        onClick: () => { popoverToggleCount += 1; },
+        'aria-haspopup': 'dialog',
+        'aria-expanded': false,
+      })
+      : popoverEl?.props?.children;
+    capturedTriggerBtn = findElementInTree(triggerNode, el => el?.props?.['data-testid'] === 'companion-plus-trigger');
+    return popoverEl;
+  }
+  renderToStaticMarkup(React.createElement(PlusMenuProbe));
+  assert.ok(capturedTriggerBtn?.props?.onPointerDown);
+  assert.ok(capturedTriggerBtn?.props?.onClick);
+  assert.equal(capturedPopover.props.hasLightDismiss, true);
+  assert.equal(capturedPopover.props.hasEscapeDismiss, true);
+
+  let pointerDownStopped = false;
+  let clickStopped = false;
+  capturedTriggerBtn.props.onPointerDown({ stopPropagation: () => { pointerDownStopped = true; } });
+  capturedTriggerBtn.props.onClick({ stopPropagation: () => { clickStopped = true; } });
+
+  assert.equal(pointerDownStopped, true);
+  assert.equal(clickStopped, true);
+  assert.equal(popoverToggleCount, 1);
+  // 点击同一同步帧内即已锁定 Dirty Lock（hasOpenSubmenu: true），不依赖异步 useEffect
+  assert.equal(state.dirty.hasOpenSubmenu, true);
+  assert.equal(state.phase, COMPANION_STATES.COMPOSER);
+
+  // 即使紧接着触发 surface onPointerLeave（含移入外层 Popover 或移到外部画布），也绝不收起 composer
+  capturedSurface.props.onPointerLeave({
+    relatedTarget: { closest: () => null, querySelector: () => null },
+  });
+  assert.equal(state.phase, COMPANION_STATES.COMPOSER);
+  assert.equal(dispatched.some(a => a.type === 'POINTER_LEAVE'), false);
+
+  // 验证 composer 仍保持展开态，且 + 菜单包含 Agent/模型、Skill、MCP 与展开会话完整项
+  const afterClickComposerHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+    state,
+    dispatch,
+    sceneId: 'scene-1',
+    sceneTitle: '动态浏览页',
+    viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
+    store,
+  }));
+  assert.match(afterClickComposerHtml, /data-testid="companion-morph-surface"[^>]*data-stage="composer"/);
+  assert.match(afterClickComposerHtml, /data-testid="companion-entry-composer"/);
+
+  const menuHtml = renderToStaticMarkup(capturedPopover.props.content);
+  assert.match(menuHtml, /data-testid="companion-plus-menu"/);
+  assert.match(menuHtml, /data-testid="companion-plus-tab-agent"/);
+  assert.match(menuHtml, /data-testid="companion-plus-tab-skill"/);
+  assert.match(menuHtml, /data-testid="companion-plus-tab-mcp"/);
+  assert.match(menuHtml, /data-testid="companion-expand-session"/);
 });
