@@ -261,7 +261,7 @@
 - `packages/canvas/src/agents/companion-anchor-dom.mjs`
 - `packages/canvas/src/agents/companion-entry-model.mjs`
 - `packages/canvas/src/agents/companion-stream-store.mjs`
-- `packages/canvas/src/agents/companion-capabilities-picker.jsx`
+- `packages/canvas/src/agents/companion-capsule.jsx`
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`

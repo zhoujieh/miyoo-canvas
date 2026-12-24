@@ -4,7 +4,7 @@ import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { waitForFrame } from '../review/canvas-review';
 import { resolveCropRefUrl, uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
 import { CompanionEntryPortal } from './companion-entry';
-import { companionStreamStore } from './companion-stream-store.mjs';
+import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   COMPANION_ANCHOR_KINDS,
   COMPANION_STATES,
@@ -138,8 +138,10 @@ export function useCompanionWorkspace({
   const [restoreNotice, setRestoreNotice] = useState(null);
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
   const [promptVoiceResult, setPromptVoiceResult] = useState(null);
+  const [freeCanvasDraft, setFreeCanvasDraft] = useState(null);
   const [lastPointerPoint, setLastPointerPoint] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
+  const askUserQueue = useCompanionStreamStore(s => s.askUserQueue, companionStreamStore);
   const prevEditingSceneRef = useRef(editingSceneId);
   const voiceNonceRef = useRef(0);
   const uploadedCropsRef = useRef(new Set());
@@ -148,18 +150,6 @@ export function useCompanionWorkspace({
   const lastAnchorSigRef = useRef('');
   const autoExpandedKeyRef = useRef('');
   const syncInputsRef = useRef(null);
-  syncInputsRef.current = {
-    currentSceneId: current?.id ?? null,
-    sceneBoards: scene?.boards ?? [],
-    selectedBoardIds,
-    selectedSection,
-    styles,
-    review,
-    bridges,
-    recentlyCreatedSceneId,
-    canCollaborateAgent,
-    mode,
-  };
   const syncAnchorRef = useRef(null);
 
   // 仅在用户主动操作落点（pointerdown）更新 lastPointerPoint，严禁普通 pointermove 改写导致鼠标去 hover 入口时圆球逃跑
@@ -234,8 +224,54 @@ export function useCompanionWorkspace({
     annotations: review?.stored ?? [],
     sectionIds,
     activeAgents,
+    askUserQueue,
+    currentSceneId: current?.id ?? null,
     isPublicReview,
-  }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, isPublicReview]);
+  }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, askUserQueue, current?.id, isPublicReview]);
+
+  const hasActiveElementPin = useMemo(() => {
+    const boardId = styles?.selectedPage?.sceneId;
+    const selector = styles?.element?.selector;
+    if (!boardId || !selector) return false;
+    const anchorId = styles?.element?.anchorId ?? styles?.element?.anchor?.anchorId ?? null;
+    return unifiedPins.some(pin => (
+      pin.sceneId === boardId
+      && ((anchorId && pin.anchorId === anchorId) || (pin.selector && pin.selector === selector))
+    ));
+  }, [styles?.selectedPage?.sceneId, styles?.element?.selector, styles?.element?.anchorId, styles?.element?.anchor?.anchorId, unifiedPins]);
+
+  syncInputsRef.current = {
+    currentSceneId: current?.id ?? null,
+    sceneBoards: scene?.boards ?? [],
+    selectedBoardIds,
+    selectedSection,
+    styles,
+    review,
+    freeCanvasDraft,
+    hasActiveElementPin,
+    bridges,
+    recentlyCreatedSceneId,
+    canCollaborateAgent,
+    mode,
+  };
+
+  useEffect(() => {
+    if (mode !== 'comment' || review?.draft?.type === 'add') {
+      setFreeCanvasDraft(prev => (prev ? null : prev));
+    }
+  }, [mode, review?.draft?.type, current?.id]);
+
+  const openFreeCanvasChat = useCallback(({ worldPoint = null, clientPoint = null } = {}) => {
+    if (!canCollaborateAgent || isPublicReview) return;
+    if (!worldPoint && !clientPoint) return;
+    review?.leave?.();
+    setFreeCanvasDraft({
+      id: `free-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sceneId: current?.id ?? null,
+      worldPoint: worldPoint ? { x: Math.round(worldPoint.x), y: Math.round(worldPoint.y) } : null,
+      clientPoint: clientPoint ? { x: Math.round(clientPoint.x), y: Math.round(clientPoint.y) } : null,
+    });
+  }, [canCollaborateAgent, isPublicReview, review, current?.id]);
 
   // 彻底稳定化的锚点同步回调（零外部对象依赖，仅在签名真正变化时派发一次，根治 React #185 死循环）
   const syncAnchor = useCallback(() => {
@@ -302,6 +338,7 @@ export function useCompanionWorkspace({
   const draftScene = review?.draft?.anchor?.scene ?? '';
   const draftPointX = review?.draft?.anchor?.point?.x ?? null;
   const draftPointY = review?.draft?.anchor?.point?.y ?? null;
+  const freeDraftId = freeCanvasDraft?.id ?? '';
 
   useEffect(() => {
     if (!canCollaborateAgent || !canvasActive || isPublicReview) {
@@ -327,11 +364,13 @@ export function useCompanionWorkspace({
     styleSelector,
     styleAnchorX,
     styleAnchorY,
+    hasActiveElementPin,
     draftId,
     draftType,
     draftScene,
     draftPointX,
     draftPointY,
+    freeDraftId,
     recentlyCreatedSceneId,
     state.focusPinId,
   ]);
@@ -485,11 +524,51 @@ export function useCompanionWorkspace({
     if (!canCollaborateAgent) return false;
     const trimmed = String(text ?? '').trim();
 
-    // 1) 按 C 评论草稿直发：直接走 review.submitDirect，落同款头像气泡并清理草稿签名
+    // 1a) 按 C 画布空白处/画板外任意位置开聊：直接写入本场景世界坐标气泡并直发本场景热会话
+    if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && anchor.freeCanvas) {
+      if (!trimmed) return false;
+      const rawSceneId = anchor.sceneId ?? current?.id ?? null;
+      const resolvedSceneId = (rawSceneId && !String(rawSceneId).startsWith(':'))
+        ? rawSceneId
+        : (scene?.boards?.[0]?.id ?? 'overview');
+      const worldPt = anchor.worldPoint && Number.isFinite(anchor.worldPoint.x) && Number.isFinite(anchor.worldPoint.y)
+        ? { x: Math.round(anchor.worldPoint.x), y: Math.round(anchor.worldPoint.y), space: 'world' }
+        : null;
+      const created = await changeSheet?.upsertPrompt?.({
+        text: trimmed,
+        sceneId: resolvedSceneId,
+        sceneTitle: current?.title ?? null,
+        point: worldPt,
+        targetType: 'scene',
+        skills,
+        preferredMcps,
+        sessionId: sceneBoundAgent?.sessionId ?? targetAgent?.sessionId ?? null,
+      });
+      if (!created?.id) {
+        showTransientStatus?.('指令保存失败，请重试');
+        return false;
+      }
+      const ok = await dispatchTargetItems?.({
+        itemIds: [created.id],
+        boardId: null,
+        refreshFirst: false,
+        targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
+      });
+      if (ok !== false) {
+        setFreeCanvasDraft(null);
+        lastAnchorSigRef.current = '';
+        autoExpandedKeyRef.current = '';
+      }
+      return Boolean(ok);
+    }
+
+    // 1b) 按 C 画板内元素落点直发：唯一提交动作——直发本场景热会话，落同款统一气泡并清理草稿签名
     if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && review?.submitDirect) {
       if (!trimmed) return false;
       const res = await review.submitDirect(trimmed, {
         targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
+        skills,
+        preferredMcps,
       });
       if (res?.ok !== false) {
         lastAnchorSigRef.current = '';
@@ -579,22 +658,13 @@ export function useCompanionWorkspace({
     changeSheet,
     current?.id,
     current?.title,
+    scene?.boards,
     model?.boards,
     sceneBoundAgent,
     targetAgent,
     dispatchTargetItems,
     showTransientStatus,
   ]);
-
-  const handleSaveCommentOnly = useCallback(async text => {
-    if (!review?.submit || !text?.trim()) return false;
-    const ok = Boolean(await review.submit(text.trim()));
-    if (ok) {
-      lastAnchorSigRef.current = '';
-      autoExpandedKeyRef.current = '';
-    }
-    return ok;
-  }, [review]);
 
   const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
     const text = String(summary || transcript || '').trim();
@@ -662,13 +732,18 @@ export function useCompanionWorkspace({
           return res;
         } : null}
         onSubmitPrompt={handleSubmitPrompt}
-        onSaveCommentOnly={handleSaveCommentOnly}
         onDismissCommentDraft={() => {
+          setFreeCanvasDraft(null);
           lastAnchorSigRef.current = '';
           autoExpandedKeyRef.current = '';
           review?.dismissExpanded?.();
         }}
-        onSendFollowUp={text => handleSubmitPrompt({ text, anchor: state.anchor })}
+        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({
+          text,
+          skills: opts?.skills ?? [],
+          preferredMcps: opts?.preferredMcps ?? [],
+          anchor: state.anchor,
+        })}
         onHoldCompareStart={handleHoldCompareStart}
         onHoldCompareEnd={handleHoldCompareEnd}
         onRestoreAnchor={item => { void executeRestoreAnchor(item); }}
@@ -681,6 +756,7 @@ export function useCompanionWorkspace({
   return {
     overlay,
     unifiedPins,
+    openFreeCanvasChat,
     focusChangeItem,
     handleResumeInterruptedBoard,
     handlePromptVoiceResult,

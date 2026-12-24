@@ -2,15 +2,16 @@ import React, { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from 'react-dom';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { MiYooProvider, Text, canvasTheme } from '../ui/controls';
-import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MotionList } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
+import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
+import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview, lookupBoard, mountedFrames } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
 import { PIN_SIZE, resolveDensePinLayouts } from './review-geometry.mjs';
-import { PIN_LIFECYCLES, PIN_PLACEMENTS } from './unified-avatar-pin-model.mjs';
+import { PIN_LIFECYCLES, PIN_PLACEMENTS, derivePinVisualState } from './unified-avatar-pin-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
@@ -79,7 +80,15 @@ export function applyHoldCompareStyle({ bridges, boards, item, active }) {
 }
 
 function projectUnifiedPinToScreen(pin, area, bridges) {
-  if (!pin || !area || !pin.sceneId) return null;
+  if (!pin || !area) return null;
+
+  if (pin.placement === PIN_PLACEMENTS.CANVAS) {
+    const pt = projectWorldPointToScreen(pin.point, area);
+    if (!pt) return null;
+    return { x: pt.x, y: pt.y, anchorVisible: true };
+  }
+
+  if (!pin.sceneId) return null;
   const esc = CSS.escape(pin.sceneId);
 
   if (pin.placement === PIN_PLACEMENTS.SECTION) {
@@ -229,11 +238,19 @@ export function UnifiedAvatarPinStage({
           if (!pin) return null;
           const isWorking = pin.lifecycle === PIN_LIFECYCLES.WORKING;
           const isAwaiting = pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY;
+          const visual = derivePinVisualState(pin);
           const identity = resolveAuthorIdentity(
             { author: pin.author ?? authorProfile?.name, 'x-author-avatar': pin.authorAvatar },
             authorProfile,
           );
           const screenPoint = { x: Math.round(layout.displayX), y: Math.round(layout.displayY) };
+          const statusLabel = visual.status === 'needs-you'
+            ? '等你拍板'
+            : isWorking
+              ? 'AI 处理中'
+              : isAwaiting
+                ? '待验收'
+                : '草稿';
           return (
             <button
               key={layout.key}
@@ -244,8 +261,10 @@ export function UnifiedAvatarPinStage({
               data-anchor-id={pin.anchorId}
               data-pin-placement={pin.placement}
               data-pin-lifecycle={pin.lifecycle}
+              data-pin-visual={visual.mode}
+              data-avatar-status={visual.status || undefined}
               data-pin-count={pin.unverifiedCount}
-              aria-label={`${pin.unverifiedCount} 条待处理修改（${isWorking ? 'AI 处理中' : isAwaiting ? '待验收' : '草稿'}）`}
+              aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
               style={{
                 transform: `translate3d(${Math.round(layout.displayX - PIN_SIZE / 2)}px, ${Math.round(layout.displayY - PIN_SIZE / 2)}px, 0)`,
                 ...(pin.agentColor ? { '--agent-color': pin.agentColor } : null),
@@ -256,13 +275,23 @@ export function UnifiedAvatarPinStage({
                 onClickPin?.(pin, screenPoint, entry.anchorVisible);
               }}
             >
-              {isWorking && <span className="unified-avatar-pin-ring" aria-hidden="true" />}
-              {pin.kinds?.includes('comment') ? (
-                <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
-              ) : pin.kinds?.includes('style') ? (
-                <Glyph name="SlidersHorizontal" size={14} />
+              {visual.status === 'working' && (
+                <>
+                  <span className="unified-avatar-pin-ring" aria-hidden="true" />
+                  <span className="unified-avatar-pin-aurora" aria-hidden="true">
+                    <AgentAuroraGlow active variant="toolbar" width={PIN_SIZE + 4} height={PIN_SIZE + 4} roundness={1} />
+                  </span>
+                </>
+              )}
+              {visual.mode === 'avatar-ip' ? (
+                <MiyooAvatar
+                  size={20}
+                  status={visual.status}
+                  breathing={visual.status !== 'done'}
+                  label="MiYoo AI"
+                />
               ) : (
-                <MiyooAvatar size={18} breathing={false} label="MiYoo AI" />
+                <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
               )}
               {(pin.unverifiedCount > 1 || isAwaiting) && (
                 <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">

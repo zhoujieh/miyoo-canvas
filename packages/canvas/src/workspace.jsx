@@ -637,6 +637,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
             expandingElement={expandBoard.expanding}
             onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null}
+            onFreeCanvasChat={capabilities.canCollaborateAgent && !isPublicReview ? companion.openFreeCanvasChat : null}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} historyEngine={canvasHistory.engine} historyNotice={canvasHistory.notice} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={capabilities.canEditCanvas}

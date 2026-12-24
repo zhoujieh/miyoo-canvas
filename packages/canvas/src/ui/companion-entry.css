@@ -14,7 +14,7 @@
   background: transparent;
 }
 
-/* 唯一液态玻璃单表面容器：40×40 圆形 IP 入口 ⇄ 380px 极简输入框 ⇄ 400px 完整会话卡 */
+/* 唯一液态玻璃单表面容器：40×40 圆形 IP 入口 ⇄ 380px 单行极简胶囊 ⇄ 420px 完整会话卡 */
 .companion-morph-surface {
   position: relative;
   pointer-events: auto;
@@ -30,13 +30,6 @@
 
 .companion-morph-surface[data-stage="pill"] {
   block-size: 40px;
-}
-
-.companion-morph-surface[data-stage="composer"] {
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .companion-morph-surface[data-has-ask="true"][data-stage="pill"] {
@@ -82,24 +75,28 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 极简输入框：去除外层重复边框与 2px padding，只保留原生 ChatComposer 唯一 1 层精细边框与统一圆角 */
-.companion-composer {
+/* 阶段 ② 单行极简胶囊：初始高度 ~44px，多行输入自然撑高 */
+.companion-capsule {
+  position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0;
-  --_chat-composer-radius: 18px;
-}
-
-.companion-drawer-content {
-  display: flex;
-  flex-direction: column;
+  padding: var(--spacing-xs) var(--spacing-sm);
   gap: var(--spacing-xs);
 }
 
-.companion-session-layout-host {
-  flex: 1 1 auto;
-  min-block-size: 0;
-  overflow-y: auto;
+.companion-slash-slot {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  margin-block-end: var(--spacing-xs);
+  z-index: 4;
+}
+
+.companion-capsule-context {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  padding-inline: var(--spacing-xxs);
 }
 
 .companion-style-summary-bar {
@@ -126,7 +123,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--spacing-xs);
-  padding-inline: var(--spacing-xs);
 }
 
 .companion-active-chip {
@@ -148,26 +144,49 @@
   background: var(--fill-hover);
 }
 
-.companion-composer-row {
+.companion-capsule-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--spacing-xs);
-  min-block-size: 36px;
+  min-block-size: 32px;
 }
 
-.companion-composer-field {
+.companion-capsule[data-multiline="true"] .companion-capsule-row {
+  align-items: flex-end;
+}
+
+.companion-capsule-field {
   flex: 1 1 auto;
   min-inline-size: 0;
   display: flex;
   align-items: center;
 }
 
-.companion-composer-actions {
+.companion-capsule-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 24px;
+  max-block-size: 140px;
+  margin: 0;
+  padding: 2px var(--spacing-xxs);
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  line-height: 20px;
+}
+
+.companion-capsule-input::placeholder {
+  color: var(--colors-text-tertiary);
+}
+
+.companion-capsule-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xxs);
   flex: none;
-  padding-block-end: 2px;
 }
 
 .companion-voice-pill {
@@ -175,58 +194,32 @@
 }
 
 .companion-voice-summarizing {
-  padding: 6px var(--spacing-xs);
+  padding: 2px var(--spacing-xs);
 }
 
-/* 左侧 + 号聚合浮层菜单 */
-.companion-plus-trigger-wrap {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  padding-block-end: 2px;
-}
-
-.companion-plus-dot {
-  position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 2px;
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: var(--rounded-full);
-  background: var(--colors-primary);
-  pointer-events: none;
-}
-
-.companion-plus-menu {
+/* 左侧复用 AgentPickerPanel 的紧凑浮层底部快捷切入 */
+.companion-agent-popover-body {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  min-inline-size: 268px;
-  max-inline-size: 320px;
-  padding: var(--spacing-xs);
-  border-radius: var(--rounded-lg);
   background: var(--colors-surface);
   color: var(--colors-text);
+  border-radius: var(--rounded-lg);
 }
 
-.companion-plus-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--spacing-xxs);
-  padding: 2px;
-  border-radius: var(--rounded-md);
-  background: var(--fill-control);
+.companion-agent-popover-footer {
+  padding: var(--spacing-xs);
+  border-block-start: 1px solid var(--edge-weak);
 }
 
-.companion-plus-tab {
-  display: inline-flex;
+.companion-agent-expand-btn {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--spacing-xxs);
-  block-size: 26px;
-  padding: 0 var(--spacing-xs);
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  min-block-size: 28px;
+  padding: 4px var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-md);
   background: transparent;
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
@@ -234,244 +227,9 @@
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
-.companion-plus-tab[aria-selected="true"] {
-  background: var(--colors-surface);
-  color: var(--colors-text);
-  font-weight: 600;
-}
-
-.companion-plus-panel {
-  max-block-size: 260px;
-  overflow-y: auto;
-}
-
-.companion-cap-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-}
-
-.companion-cap-empty {
-  padding: var(--spacing-sm);
-  text-align: center;
-}
-
-.companion-cap-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text);
-  text-align: start;
-  cursor: pointer;
-  inline-size: 100%;
-  font: var(--typography-body-sm);
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.companion-cap-item:hover {
+.companion-agent-expand-btn:hover {
   background: var(--fill-hover);
-}
-
-.companion-cap-item[data-selected="true"] {
-  background: var(--fill-selected);
-}
-
-.companion-cap-item-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-  min-inline-size: 0;
-  flex: 1 1 auto;
-}
-
-.companion-cap-item-desc {
-  color: var(--colors-text-tertiary);
-  font: var(--typography-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.companion-plus-footer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-  padding-block-start: var(--spacing-xs);
-  border-block-start: 1px solid var(--edge-weak);
-}
-
-.companion-plus-action {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  inline-size: 100%;
-  min-block-size: 30px;
-  padding: 4px var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
   color: var(--colors-text);
-  font: var(--typography-body-sm);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.companion-plus-action:hover:not(:disabled) {
-  background: var(--fill-hover);
-}
-
-.companion-plus-action:disabled {
-  opacity: 0.48;
-  cursor: default;
-}
-
-/* 阶段 ③ 完整会话卡 */
-.companion-session-card {
-  display: flex;
-  flex-direction: column;
-  max-block-size: min(520px, calc(100dvh - 48px));
-  overflow: hidden;
-  border-radius: inherit;
-}
-
-.companion-session-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-block-end: 1px solid var(--edge-weak);
-  min-block-size: 40px;
-}
-
-.companion-session-title-group {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  flex: 1 1 auto;
-}
-
-.companion-session-select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  max-inline-size: 210px;
-  padding: var(--spacing-xxs) var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text);
-  font: var(--typography-body-sm);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.companion-session-select:hover {
-  background: var(--fill-hover);
-}
-
-.companion-session-select-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.companion-long-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-md);
-  background: var(--fill-control);
-  border-block-end: 1px solid var(--edge-weak);
-  font: var(--typography-caption);
-  color: var(--colors-text-secondary);
-}
-
-.companion-session-body {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: var(--spacing-sm) var(--spacing-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-
-.companion-turn-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs);
-  border-radius: var(--rounded-md);
-  border: 1px solid transparent;
-  transition: background-color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
-}
-
-.companion-turn-block[data-highlighted="true"] {
-  background: var(--fill-selected);
-  border-color: var(--colors-border-strong);
-}
-
-.companion-change-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding-block-start: var(--spacing-xxs);
-}
-
-.companion-change-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--rounded-md);
-  background: var(--fill-control);
-  font: var(--typography-body-sm);
-}
-
-.companion-change-row-label {
-  min-inline-size: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.companion-change-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xxs);
-  flex: none;
-}
-
-.companion-restore-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--rounded-md);
-  background: var(--fill-control);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
-}
-
-.companion-restore-crop {
-  inline-size: 48px;
-  block-size: 36px;
-  object-fit: cover;
-  border-radius: var(--rounded-sm);
-  border: 1px solid var(--edge-weak);
-  flex: none;
 }
 
 /* Ask-User 拍板卡片 */
@@ -523,11 +281,6 @@
   gap: var(--spacing-xs);
 }
 
-.companion-session-footer {
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-block-start: 1px solid var(--edge-weak);
-}
-
 /* 统一头像钉 */
 .unified-pin-layer {
   position: fixed;
@@ -562,6 +315,11 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-color, var(--colors-review)) 28%, transparent), var(--elevation-float);
 }
 
+.unified-avatar-pin[data-avatar-status="needs-you"] {
+  border-color: var(--colors-warning);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-warning) 34%, transparent), var(--elevation-float);
+}
+
 .unified-avatar-pin[data-pin-lifecycle="awaiting_verify"] {
   border-color: var(--colors-success);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-success) 32%, transparent), var(--elevation-float);
@@ -574,6 +332,13 @@
   border: 2px solid var(--agent-color, var(--colors-review));
   pointer-events: none;
   animation: unified-pin-breathe 1.8s ease-in-out infinite;
+}
+
+.unified-avatar-pin-aurora {
+  position: absolute;
+  inset: -3px;
+  border-radius: var(--rounded-full);
+  pointer-events: none;
 }
 
 .unified-avatar-pin-badge {
@@ -631,11 +396,8 @@
 
 /* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
 html[data-input-modality="keyboard"] .companion-pill-btn:focus-visible,
-html[data-input-modality="keyboard"] .companion-plus-tab:focus-visible,
-html[data-input-modality="keyboard"] .companion-cap-item:focus-visible,
-html[data-input-modality="keyboard"] .companion-plus-action:focus-visible,
 html[data-input-modality="keyboard"] .companion-active-chip:focus-visible,
-html[data-input-modality="keyboard"] .companion-session-select:focus-visible,
+html[data-input-modality="keyboard"] .companion-agent-expand-btn:focus-visible,
 html[data-input-modality="keyboard"] .companion-ask-option:focus-visible,
 html[data-input-modality="keyboard"] .unified-avatar-pin:focus-visible {
   outline: 2px solid var(--focus-ring);

@@ -238,7 +238,7 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
   applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: false });
   assert.deepEqual(sentCommands[2].payload.patch, { borderRadius: null });
 
-  // 渲染统一头像钉（working 态呼吸光环 + 聚合角标数字；awaiting_verify 态停止呼吸常驻勾）
+  // 渲染统一头像钉：有 AI 状态反馈（working / awaiting_verify / needs-you）显示带真实 status 的 MiyooAvatar；静默草稿态自然切为用户头像 ReviewAvatar
   const html = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
     pins: [
       {
@@ -261,10 +261,67 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
         x: 600,
         y: 120,
       },
+      {
+        id: 'pin:3',
+        anchorId: 'anc_3',
+        placement: PIN_PLACEMENTS.CANVAS,
+        lifecycle: PIN_LIFECYCLES.DRAFT,
+        unverifiedCount: 1,
+        kinds: ['prompt'],
+        author: '小美',
+        x: 720,
+        y: 260,
+      },
+      {
+        id: 'pin:4',
+        anchorId: 'anc_4',
+        placement: PIN_PLACEMENTS.ELEMENT,
+        lifecycle: PIN_LIFECYCLES.WORKING,
+        hasPendingAsk: true,
+        unverifiedCount: 1,
+        kinds: ['prompt'],
+        x: 320,
+        y: 180,
+      },
     ],
   }));
   assert.match(html, /data-pin-lifecycle="working"/);
+  assert.match(html, /data-pin-visual="avatar-ip"[^>]*data-avatar-status="working"/);
   assert.match(html, /class="unified-avatar-pin-ring"/);
   assert.match(html, /data-pin-count="3"/);
   assert.match(html, /data-pin-lifecycle="awaiting_verify"/);
+  assert.match(html, /data-pin-visual="avatar-ip"[^>]*data-avatar-status="done"/);
+  assert.match(html, /data-pin-placement="canvas"/);
+  assert.match(html, /data-pin-visual="user-avatar"/);
+  assert.match(html, /data-avatar-status="needs-you"/);
+});
+
+test('[业务] unified-avatar-pin-model：画布空白处世界坐标气泡（CANVAS）按场景过滤，并支持待拍板 needs-you 状态推导', () => {
+  const pins = deriveUnifiedAvatarPins({
+    changeItems: [
+      {
+        id: 'prompt:canvas-1',
+        kind: 'prompt',
+        sceneId: 'scene-a',
+        targetType: 'scene',
+        point: { x: 420, y: 260, space: 'world' },
+        status: 'notified',
+        turnId: 'turn_ask_1',
+      },
+      {
+        id: 'prompt:canvas-other',
+        kind: 'prompt',
+        sceneId: 'scene-b',
+        targetType: 'scene',
+        point: { x: 100, y: 120, space: 'world' },
+        status: 'done',
+      },
+    ],
+    askUserQueue: [{ askId: 'ask_1', turnId: 'turn_ask_1', status: 'pending' }],
+    currentSceneId: 'scene-a',
+  });
+  assert.equal(pins.length, 1);
+  assert.equal(pins[0].placement, PIN_PLACEMENTS.CANVAS);
+  assert.equal(pins[0].hasPendingAsk, true);
+  assert.deepEqual(pins[0].point, { x: 420, y: 260, space: 'world' });
 });

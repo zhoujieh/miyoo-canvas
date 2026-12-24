@@ -41,7 +41,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp, agents = noAgents, connectedAgents = noAgents, derivedAgents = null, activeGlowBoardIds = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -590,6 +590,14 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       return;
     }
     if (previous.blank && !previous.moved) {
+      if (mode === 'comment' && canCollaborateAgent && !isPublicReview && !previous.space && onFreeCanvasChat) {
+        const worldPoint = sections.clientToWorld(event.clientX, event.clientY);
+        onFreeCanvasChat({
+          worldPoint,
+          clientPoint: { x: event.clientX, y: event.clientY },
+        });
+        return;
+      }
       freeRef.current?.clearDraftSelection?.();
       review.leave();
       onSelect(null);
@@ -637,7 +645,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
-          if (event.target.closest?.('.board-hit-target') && !event.buttons &&
+          const canFreeChatPointer = Boolean(canCollaborateAgent && !isPublicReview && onFreeCanvasChat && !event.target.closest?.('[data-canvas-controls]'));
+          if ((event.target.closest?.('.board-hit-target') || canFreeChatPointer) && !event.buttons &&
               event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
             setPointer({ x: event.clientX, y: event.clientY });
           } else setPointer(null);

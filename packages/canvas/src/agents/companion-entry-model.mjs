@@ -31,8 +31,8 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
 
 export const COMPANION_PILL_SIZE = 40;
 export const COMPANION_COMPOSER_WIDTH = 380;
-export const COMPANION_COMPOSER_HEIGHT = 76;
-export const COMPANION_CARD_WIDTH = 400;
+export const COMPANION_COMPOSER_HEIGHT = 48;
+export const COMPANION_CARD_WIDTH = 420;
 export const COMPANION_CARD_HEIGHT = 460;
 export const HOVER_ARM_DELAY_MS = 160;
 export const HOVER_LEAVE_DELAY_MS = 180;
@@ -95,9 +95,9 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu, .companion-plus-popover';
-const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu, .companion-plus-popover';
-const POPOVER_INNER_SELECTOR = '[data-testid="companion-plus-menu"], .companion-plus-menu, .companion-plus-popover';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
+const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
+const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
 /**
  * 仅在用户主动操作落点（pointerdown / click）且目标不在随行 AI 入口或其子菜单内时更新 `lastPointerPoint`。

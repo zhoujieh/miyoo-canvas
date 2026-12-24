@@ -49,7 +49,7 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   };
   const viewportRect = { left: 0, top: 0, width: 1280, height: 720 };
 
-  // 阶段 ① pill：使用 MiyooAvatar 品牌 IP 形象（无 Sparkles），干活时外圈套 AgentAuroraGlow，挂在唯一单表面容器内
+  // 阶段 ① pill：使用 MiyooAvatar 品牌 IP 形象并传真实 status（有待拍板优先 needs-you，干活时外圈套 AgentAuroraGlow）
   const pillHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
     state: createCompanionEntryState({ phase: COMPANION_STATES.PILL, anchor }),
     dispatch: () => {},
@@ -61,11 +61,12 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   assert.match(pillHtml, /data-testid="companion-morph-surface"[^>]*data-stage="pill"/);
   assert.match(pillHtml, /data-testid="companion-entry-pill"/);
   assert.match(pillHtml, /data-miyoo-avatar=""/);
+  assert.match(pillHtml, /data-status="needs-you"/);
   assert.match(pillHtml, /data-testid="companion-pill-aurora"/);
   assert.match(pillHtml, /data-has-ask="true"/);
   assert.doesNotMatch(pillHtml, /data-glyph="Sparkles"/);
 
-  // 阶段 ② composer：单一表面切为 stage="composer"，内嵌原生 ChatComposer + 唯一左侧 + 菜单 + ChatComposerDrawer 属性摘要 + ChatSendButton（无下方零散药丸条）
+  // 阶段 ② composer：单一表面切为 stage="composer"，单行极简胶囊 + 左侧复用 AgentPickerPanel 按钮 + 属性摘要 + 语音 + 发送（无二选一分叉与多余三栏 Tab）
   const composerHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
     state: createCompanionEntryState({
       phase: COMPANION_STATES.COMPOSER,
@@ -83,12 +84,13 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   }));
   assert.match(composerHtml, /data-testid="companion-morph-surface"[^>]*data-stage="composer"/);
   assert.match(composerHtml, /data-testid="companion-entry-composer"/);
-  assert.match(composerHtml, /data-testid="companion-plus-trigger"/);
+  assert.match(composerHtml, /data-testid="companion-agent-trigger"/);
+  assert.match(composerHtml, /data-testid="companion-capsule-input"/);
   assert.match(composerHtml, /data-testid="companion-style-summary"/);
   assert.match(composerHtml, /data-testid="companion-voice-trigger"/);
   assert.match(composerHtml, /data-testid="companion-composer-send"/);
   assert.match(composerHtml, /data-testid="companion-hover-bridge"/);
-  assert.doesNotMatch(composerHtml, /companion-agent-picker-trigger|companion-skill-picker-trigger|companion-mcp-picker-trigger/);
+  assert.doesNotMatch(composerHtml, /companion-plus-trigger|companion-save-comment-only|companion-agent-picker-trigger|companion-skill-picker-trigger|companion-mcp-picker-trigger/);
 
   // 阶段 ③ session-card：完整复用原生 ChatLayout + ChatMessageList + ChatToolCalls + ChatMessageMetadata + Markdown + ask-user
   const cardHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
@@ -264,17 +266,21 @@ function findElementInTree(node, predicate) {
   return null;
 }
 
-test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirty Lock 保持 composer 展开且能力菜单完整可见', async () => {
-  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+test('[业务] companion-entry：点击左侧模型/会话选择器阻止冒泡、同步锁定 Dirty Lock 保持单行胶囊展开且复用 AgentPickerPanel', async () => {
+  const { CompanionEntrySurface, resolveCompanionPillAvatarStatus } = await loadBundledModule('src/agents/companion-entry.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const { CompanionPlusMenu } = await loadBundledModule('src/agents/companion-capabilities-picker.jsx', {
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const store = createCompanionStreamStore();
+  assert.equal(resolveCompanionPillAvatarStatus({ pendingAskCount: 1, isSceneWorking: true }), 'needs-you');
+  assert.equal(resolveCompanionPillAvatarStatus({ pendingAskCount: 0, isSceneWorking: true }), 'working');
+  assert.equal(resolveCompanionPillAvatarStatus({ pendingAskCount: 0, isSceneWorking: false, isHovering: true }), 'hover');
+  assert.equal(resolveCompanionPillAvatarStatus({ pendingAskCount: 0, isSceneWorking: false, isHovering: false }), 'idle');
 
+  const store = createCompanionStreamStore();
   const anchor = {
     kind: COMPANION_ANCHOR_KINDS.BOARD,
     boardId: 'b-1',
@@ -291,9 +297,8 @@ test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirt
     state = reduceCompanionEntry(state, action);
   };
 
-  // 1) 在真实渲染中抓取 CompanionEntrySurface 的 surface onPointerLeave 与 CompanionPlusMenu 回调
   let capturedSurface = null;
-  let capturedPlusMenu = null;
+  let capturedCapsule = null;
   function SurfaceProbe() {
     const tree = CompanionEntrySurface({
       state,
@@ -306,36 +311,34 @@ test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirt
       store,
     });
     capturedSurface = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-morph-surface');
-    capturedPlusMenu = findElementInTree(tree, el => typeof el?.type === 'function' && el.type.name === 'CompanionPlusMenu');
+    capturedCapsule = findElementInTree(tree, el => typeof el?.type === 'function' && el.type.name === 'CompanionCapsule');
     return tree;
   }
   const initialHtml = renderToStaticMarkup(React.createElement(SurfaceProbe));
   assert.match(initialHtml, /data-testid="companion-entry-composer"/);
-  assert.match(initialHtml, /data-testid="companion-plus-trigger"/);
+  assert.match(initialHtml, /data-testid="companion-agent-trigger"/);
   assert.ok(capturedSurface?.props?.onPointerLeave);
-  assert.ok(capturedPlusMenu?.props?.onSubmenuOpenChange);
+  assert.ok(capturedCapsule?.props?.onAgentPickerOpenChange);
 
-  // 2) 抓取 CompanionPlusMenu 的 Popover 与 + 按钮事件处理器并模拟真实点击流程
   let capturedPopover = null;
   let capturedTriggerBtn = null;
   let popoverToggleCount = 0;
-  function PlusMenuProbe() {
-    const popoverEl = CompanionPlusMenu({
-      ...capturedPlusMenu.props,
-      onSubmenuOpenChange: nextOpen => capturedPlusMenu.props.onSubmenuOpenChange(nextOpen),
+  function CapsuleProbe() {
+    const capsuleTree = CompanionCapsule({
+      ...capturedCapsule.props,
     });
-    capturedPopover = popoverEl;
-    const triggerNode = typeof popoverEl?.props?.children === 'function'
-      ? popoverEl.props.children({
+    capturedPopover = findElementInTree(capsuleTree, el => el?.props?.className === 'companion-agent-popover');
+    if (typeof capturedPopover?.props?.children === 'function') {
+      const triggerNode = capturedPopover.props.children({
         onClick: () => { popoverToggleCount += 1; },
         'aria-haspopup': 'dialog',
         'aria-expanded': false,
-      })
-      : popoverEl?.props?.children;
-    capturedTriggerBtn = findElementInTree(triggerNode, el => el?.props?.['data-testid'] === 'companion-plus-trigger');
-    return popoverEl;
+      });
+      capturedTriggerBtn = findElementInTree(triggerNode, el => el?.props?.['data-testid'] === 'companion-agent-trigger');
+    }
+    return capsuleTree;
   }
-  renderToStaticMarkup(React.createElement(PlusMenuProbe));
+  renderToStaticMarkup(React.createElement(CapsuleProbe));
   assert.ok(capturedTriggerBtn?.props?.onPointerDown);
   assert.ok(capturedTriggerBtn?.props?.onClick);
   assert.equal(capturedPopover.props.hasLightDismiss, true);
@@ -349,35 +352,20 @@ test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirt
   assert.equal(pointerDownStopped, true);
   assert.equal(clickStopped, true);
   assert.equal(popoverToggleCount, 1);
-  // 点击同一同步帧内即已锁定 Dirty Lock（hasOpenSubmenu: true），不依赖异步 useEffect
   assert.equal(state.dirty.hasOpenSubmenu, true);
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
 
-  // 即使紧接着触发 surface onPointerLeave（含移入外层 Popover 或移到外部画布），也绝不收起 composer
+  // 即使紧接着触发 surface onPointerLeave，也绝不收起 composer
   capturedSurface.props.onPointerLeave({
     relatedTarget: { closest: () => null, querySelector: () => null },
   });
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
   assert.equal(dispatched.some(a => a.type === 'POINTER_LEAVE'), false);
 
-  // 验证 composer 仍保持展开态，且 + 菜单包含 Agent/模型、Skill、MCP 与展开会话完整项
-  const afterClickComposerHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
-    state,
-    dispatch,
-    sceneId: 'scene-1',
-    sceneTitle: '动态浏览页',
-    viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
-    store,
-  }));
-  assert.match(afterClickComposerHtml, /data-testid="companion-morph-surface"[^>]*data-stage="composer"/);
-  assert.match(afterClickComposerHtml, /data-testid="companion-entry-composer"/);
-
   const menuHtml = renderToStaticMarkup(capturedPopover.props.content);
-  assert.match(menuHtml, /data-testid="companion-plus-menu"/);
-  assert.match(menuHtml, /data-testid="companion-plus-tab-agent"/);
-  assert.match(menuHtml, /data-testid="companion-plus-tab-skill"/);
-  assert.match(menuHtml, /data-testid="companion-plus-tab-mcp"/);
+  assert.match(menuHtml, /data-testid="companion-agent-popover"/);
   assert.match(menuHtml, /data-testid="companion-expand-session"/);
+  assert.doesNotMatch(menuHtml, /companion-save-comment-only/);
 });
 
 test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空白隐藏无待机位、按 V 选元素即现入口且改属性落气泡、评论按权限分流', async () => {
@@ -564,7 +552,41 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
       store: createCompanionStreamStore(),
     }));
     assert.match(localCompanionHtml, /data-testid="companion-entry-composer"/);
-    assert.match(localCompanionHtml, /data-testid="companion-plus-trigger"/);
+    assert.match(localCompanionHtml, /data-testid="companion-agent-trigger"/);
+    assert.match(localCompanionHtml, /data-testid="companion-capsule-input"/);
+    assert.doesNotMatch(localCompanionHtml, /companion-save-comment-only/);
+
+    // 5) 按 C 点击画布空白处/画板外：生成 freeCanvas=true 的 COMMENT_DRAFT 并自动展开单行胶囊；选中元素已有属性气泡时随行圆球让位
+    const freeCanvasAnchor = measureDomAnchor({
+      currentSceneId: 'scene-auth',
+      sceneBoards: [{ id: 'board-login' }],
+      freeCanvasDraft: {
+        id: 'free-1',
+        sceneId: 'scene-auth',
+        worldPoint: { x: 240, y: 180 },
+        clientPoint: { x: 520, y: 310 },
+      },
+      canCollaborateAgent: true,
+      mode: 'comment',
+    });
+    assert.equal(freeCanvasAnchor?.kind, COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
+    assert.equal(freeCanvasAnchor?.freeCanvas, true);
+    assert.equal(freeCanvasAnchor?.draftId, 'free-1');
+
+    const yieldedElementAnchor = measureDomAnchor({
+      currentSceneId: 'scene-auth',
+      sceneBoards: [{ id: 'board-login' }],
+      selectedBoardIds: ['board-login'],
+      styles: {
+        element: { selector: '#login-btn', tag: 'button', text: '登录' },
+        selectedPage: { sceneId: 'board-login', route: '/login' },
+        anchorRect: { x: 80, y: 200, w: 160, h: 44 },
+      },
+      hasActiveElementPin: true,
+      canCollaborateAgent: true,
+      mode: 'edit',
+    });
+    assert.equal(yieldedElementAnchor, null);
 
     const localInlineHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
       visible: true,
@@ -604,27 +626,46 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
     assert.match(publicInlineHtml, /data-testid="inline-comment-composer"/);
     assert.match(publicInlineHtml, /data-annotation-pin-id="a-1"/);
 
-    // 5) 统一头像钉无作者头像回退态渲染 MiyooAvatar 而非 Sparkles 星芒图标
+    // 6) 统一气泡 IP/头像状态切换：working 态渲染带真实 status 的 MiyooAvatar（无星芒），静默 draft 常态自然切换为用户头像 ReviewAvatar
     const { UnifiedAvatarPinStage } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
-    const promptPinHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+    const workingPinHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
       pins: [{
         id: 'pin:board:b-1',
         anchorId: 'board:b-1',
         placement: 'board',
         sceneId: 'b-1',
+        lifecycle: 'working',
+        unverifiedCount: 1,
+        kinds: ['prompt'],
+        x: 680,
+        y: 660,
+        items: [{ id: 'prompt:1', kind: 'prompt', status: 'notified' }],
+      }],
+    }));
+    assert.match(workingPinHtml, /data-miyoo-avatar=""/);
+    assert.match(workingPinHtml, /data-status="working"/);
+    assert.doesNotMatch(workingPinHtml, /data-glyph="Sparkles"/);
+
+    const idlePinHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+      pins: [{
+        id: 'pin:board:b-2',
+        anchorId: 'board:b-2',
+        placement: 'board',
+        sceneId: 'b-2',
         lifecycle: 'draft',
         unverifiedCount: 1,
         kinds: ['prompt'],
         x: 680,
         y: 660,
-        items: [{ id: 'prompt:1', kind: 'prompt', status: 'pending' }],
+        items: [{ id: 'prompt:2', kind: 'prompt', status: 'pending' }],
       }],
     }));
-    assert.match(promptPinHtml, /data-miyoo-avatar=""/);
-    assert.doesNotMatch(promptPinHtml, /data-glyph="Sparkles"/);
+    assert.match(idlePinHtml, /data-pin-visual="user-avatar"/);
+    assert.doesNotMatch(idlePinHtml, /data-miyoo-avatar=""/);
+    assert.doesNotMatch(idlePinHtml, /data-glyph="Sparkles"/);
   } finally {
     globalThis.document = prevDoc;
     globalThis.CSS = prevCss;

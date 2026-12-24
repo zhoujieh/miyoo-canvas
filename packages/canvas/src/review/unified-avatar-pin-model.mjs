@@ -21,7 +21,27 @@ export const PIN_PLACEMENTS = Object.freeze({
   ELEMENT: 'element',
   BOARD: 'board',
   SECTION: 'section',
+  CANVAS: 'canvas',
 });
+
+/**
+ * 推导画布统一气泡的视觉呈现形态（IP 图标动态质感 vs 用户头像自然切换）：
+ * - 有 AI 状态反馈时（`needs-you` 等你拍板 / `working` 正在干活 / `done` 刚完工待验）：显示带真实 `status` 的 `MiyooAvatar`；
+ * - 其他静默/已落点常态（草稿、普通静默落点）：自然切换为用户头像 `ReviewAvatar`。
+ */
+export function derivePinVisualState(pin, { hasPendingAsk = false } = {}) {
+  if (!pin) return { mode: 'user-avatar', status: null };
+  if (hasPendingAsk || pin.hasPendingAsk) {
+    return { mode: 'avatar-ip', status: 'needs-you' };
+  }
+  if (pin.lifecycle === PIN_LIFECYCLES.WORKING) {
+    return { mode: 'avatar-ip', status: 'working' };
+  }
+  if (pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY) {
+    return { mode: 'avatar-ip', status: 'done' };
+  }
+  return { mode: 'user-avatar', status: null };
+}
 
 const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
 const IN_FLIGHT_ITEM_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
@@ -39,6 +59,15 @@ export function resolvePinPlacement(item, sectionIds = null) {
   if (item.targetType === 'section' || (sectionIds && item.sceneId && sectionIds.has(item.sceneId))) {
     return PIN_PLACEMENTS.SECTION;
   }
+  const hasWorldPoint = Boolean(
+    item.targetType === 'scene'
+    && item.point
+    && Number.isFinite(item.point.x)
+    && Number.isFinite(item.point.y),
+  );
+  if (hasWorldPoint) {
+    return PIN_PLACEMENTS.CANVAS;
+  }
   const hasElementTarget = Boolean(
     item.targetType === 'element'
     || item.selector
@@ -55,6 +84,14 @@ export function resolvePinAnchorKey(item, placement = null) {
   const effectivePlacement = placement ?? resolvePinPlacement(item);
   if (effectivePlacement === PIN_PLACEMENTS.SECTION) {
     return `section:${item?.sceneId || 'unknown'}`;
+  }
+  if (effectivePlacement === PIN_PLACEMENTS.CANVAS) {
+    if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
+      return `canvas:${item.anchorId.trim()}`;
+    }
+    const px = Number.isFinite(item?.point?.x) ? Math.round(item.point.x) : 0;
+    const py = Number.isFinite(item?.point?.y) ? Math.round(item.point.y) : 0;
+    return `canvas:${item?.sceneId || 'unknown'}:${px},${py}:${item?.id || ''}`;
   }
   if (effectivePlacement === PIN_PLACEMENTS.BOARD) {
     return `board:${item?.sceneId || 'unknown'}`;
@@ -152,9 +189,19 @@ export function deriveUnifiedAvatarPins({
   annotations = [],
   sectionIds = null,
   activeAgents = [],
+  askUserQueue = [],
+  currentSceneId = null,
   isPublicReview = false,
 } = {}) {
   if (isPublicReview) return [];
+
+  const pendingAskTurnIds = new Set();
+  const pendingAskItemIds = new Set();
+  for (const ask of askUserQueue ?? []) {
+    if (!ask || ask.status !== 'pending') continue;
+    if (ask.turnId) pendingAskTurnIds.add(ask.turnId);
+    if (ask.itemId) pendingAskItemIds.add(ask.itemId);
+  }
 
   const sectionSet = sectionIds instanceof Set ? sectionIds : (Array.isArray(sectionIds) ? new Set(sectionIds) : null);
   const annotationsById = new Map();
@@ -201,12 +248,20 @@ export function deriveUnifiedAvatarPins({
     const sessionId = [...sorted].reverse().find(i => typeof i.sessionId === 'string' && i.sessionId)?.sessionId ?? null;
     const anchor = pickRichestAnchor(sorted, annotationsById);
     const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
+    const resolvedSceneId = latest.sceneId ?? anchor?.topology?.boardId ?? null;
+    if (placement === PIN_PLACEMENTS.CANVAS && currentSceneId && resolvedSceneId && resolvedSceneId !== currentSceneId) {
+      continue;
+    }
+    const hasPendingAsk = Boolean(
+      (turnId && pendingAskTurnIds.has(turnId))
+      || sorted.some(item => (item.turnId && pendingAskTurnIds.has(item.turnId)) || (item.id && pendingAskItemIds.has(item.id))),
+    );
 
     pins.push({
       id: `pin:${groupKey}`,
       anchorId,
       placement,
-      sceneId: latest.sceneId ?? anchor?.topology?.boardId ?? null,
+      sceneId: resolvedSceneId,
       route: latest.route ?? anchor?.topology?.route ?? null,
       selector: latest.selector ?? anchor?.element?.selector ?? null,
       point: latest.point ?? anchor?.element?.point ?? null,
@@ -214,6 +269,7 @@ export function deriveUnifiedAvatarPins({
       items: sorted,
       unverifiedCount: sorted.length,
       lifecycle,
+      hasPendingAsk,
       turnId,
       sessionId,
       agentId: workingAgent?.agentId ?? latest.handledBy ?? null,

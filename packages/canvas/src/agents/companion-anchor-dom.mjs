@@ -17,6 +17,22 @@ function unionRects(rects) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
+/**
+ * 将画布世界坐标 `(worldX, worldY)` 通过 `.canvas-plane` 的实时相机 CSS 变量投影到屏幕坐标。
+ */
+export function projectWorldPointToScreen(worldPoint, plane = typeof document !== 'undefined' ? document.querySelector('.canvas-plane') : null) {
+  if (!worldPoint || !plane || !Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.y)) return null;
+  const rect = plane.getBoundingClientRect?.();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const camX = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-x')) || 0;
+  const camY = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-y')) || 0;
+  const zoom = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-zoom')) || 1;
+  return {
+    x: Math.round(rect.left + camX + worldPoint.x * zoom),
+    y: Math.round(rect.top + camY + worldPoint.y * zoom),
+  };
+}
+
 function measureCommentDraftPoint(draft, bridges) {
   if (!draft?.anchor?.scene || typeof document === 'undefined') return null;
   const esc = CSS.escape(draft.anchor.scene);
@@ -117,6 +133,8 @@ export function measureDomAnchor({
   selectedSection = null,
   styles = null,
   review = null,
+  freeCanvasDraft = null,
+  hasActiveElementPin = false,
   bridges = null,
   recentlyCreatedSceneId = null,
   canCollaborateAgent = true,
@@ -124,12 +142,30 @@ export function measureDomAnchor({
 }) {
   if (typeof document === 'undefined') return null;
 
-  // 1) 本地协作模式下按 C 评论打点：就在点击落点原地展开三态输入框
+  // 1a) 本地协作模式下按 C 点击画布空白处/画板外任意位置：就在点击的画布坐标原地展开单行极简胶囊
+  if (canCollaborateAgent && freeCanvasDraft?.id) {
+    const plane = document.querySelector('.canvas-plane');
+    const pt = projectWorldPointToScreen(freeCanvasDraft.worldPoint, plane) ?? freeCanvasDraft.clientPoint ?? null;
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      return {
+        kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+        freeCanvas: true,
+        sceneId: freeCanvasDraft.sceneId ?? currentSceneId,
+        boardId: null,
+        draftId: freeCanvasDraft.id,
+        worldPoint: freeCanvasDraft.worldPoint ?? null,
+        point: pt,
+      };
+    }
+  }
+
+  // 1b) 本地协作模式下按 C 在画板内打点：就在点击落点原地展开单行极简胶囊
   if (canCollaborateAgent && review?.draft?.type === 'add') {
     const pt = measureCommentDraftPoint(review.draft, bridges);
     if (pt) {
       return {
         kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+        freeCanvas: false,
         sceneId: currentSceneId,
         boardId: review.draft.anchor?.scene ?? null,
         draftId: review.draft.id,
@@ -143,8 +179,11 @@ export function measureDomAnchor({
     return null;
   }
 
-  // 3) 按 V 选中页面内元素：选中元素本身即在鼠标/元素附近出现入口（改完属性同时落聚合头像气泡）
+  // 3) 按 V 选中页面内元素：若该元素已改属性并在原地落气泡，则随行圆球让位绝不重叠打架
   if (styles?.element && styles.selectedPage?.sceneId) {
+    if (hasActiveElementPin) {
+      return null;
+    }
     const boardId = styles.selectedPage.sceneId;
     const esc = CSS.escape(boardId);
     const boardNode = document.querySelector(`[data-board="${esc}"] .board-surface`)

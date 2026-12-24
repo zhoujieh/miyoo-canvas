@@ -114,6 +114,10 @@ export function CompanionSessionCard({
   onCollapseToComposer = null,
   onClose = null,
   onDirtyChange = null,
+  selectedSkills = EMPTY,
+  selectedMcps = EMPTY,
+  onRemoveSkill = null,
+  onRemoveMcp = null,
   slashMenu = null,
   renderSlashMenu = null,
   onInputKeyDown = null,
@@ -220,16 +224,45 @@ export function CompanionSessionCard({
     })
     : null);
 
-  const followUpDrawer = (styleSummary || fallbackFocusItems.length > 0) ? (
+  const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const followUpDrawer = (styleSummary || fallbackFocusItems.length > 0 || hasSelectedCaps) ? (
     <ChatComposerDrawer
-      count={fallbackFocusItems.length || 1}
-      label={styleSummary || `${fallbackFocusItems.length} 项关联改动`}
+      count={(styleSummary ? 1 : 0) + fallbackFocusItems.length + selectedSkills.length + selectedMcps.length}
+      label={styleSummary || (hasSelectedCaps ? '已选工具' : `${fallbackFocusItems.length} 项关联改动`)}
     >
       <div className="csc-drawer-content">
         {styleSummary && (
           <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
             <Glyph name="SlidersHorizontal" size={12} />
             <span>{styleSummary}</span>
+          </div>
+        )}
+        {hasSelectedCaps && (
+          <div className="companion-active-chips" data-testid="companion-card-active-chips">
+            {selectedSkills.map(id => (
+              <button
+                key={`s:${id}`}
+                type="button"
+                className="companion-active-chip"
+                onClick={() => onRemoveSkill?.(id)}
+                aria-label={`移除 Skill ${id}`}
+              >
+                <span>/{id}</span>
+                <Glyph name="X" size={11} />
+              </button>
+            ))}
+            {selectedMcps.map(id => (
+              <button
+                key={`m:${id}`}
+                type="button"
+                className="companion-active-chip"
+                onClick={() => onRemoveMcp?.(id)}
+                aria-label={`移除 MCP ${id}`}
+              >
+                <span>MCP: {id}</span>
+                <Glyph name="X" size={11} />
+              </button>
+            ))}
           </div>
         )}
       </div>

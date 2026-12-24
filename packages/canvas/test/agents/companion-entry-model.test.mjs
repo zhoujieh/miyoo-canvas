@@ -26,7 +26,7 @@ test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
   assert.equal(COMPANION_PILL_SIZE, 40);
   assert.equal(COMPANION_COMPOSER_WIDTH, 380);
-  assert.equal(COMPANION_CARD_WIDTH, 400);
+  assert.equal(COMPANION_CARD_WIDTH, 420);
   assert.equal(EDGE_HYSTERESIS_PX, 28);
 
   assert.equal(computePointerSpeed({ x: 0, y: 0, t: 0 }, { x: 100, y: 0, t: 100 }), 1);
@@ -293,13 +293,15 @@ test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill
   // 1) 普通 pointermove / mousemove 严禁改写 lastPointerPoint，仅画布/属性面板上的主动 pointerdown / click 可更新
   const canvasTarget = { closest: () => null };
   const portalTarget = { closest: sel => (sel.includes('companion-entry-portal') ? {} : null) };
-  const menuTarget = { closest: sel => (sel.includes('companion-plus-menu') ? {} : null) };
+  const menuTarget = { closest: sel => (sel.includes('companion-agent-popover') ? {} : null) };
+  const slashTarget = { closest: sel => (sel.includes('slash-command-menu') ? {} : null) };
 
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointermove', clientX: 572, clientY: 41, target: canvasTarget }), false);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'mousemove', clientX: 572, clientY: 41, target: canvasTarget }), false);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerenter', clientX: 268, clientY: 12, target: canvasTarget }), false);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerdown', clientX: 268, clientY: 12, target: portalTarget }), false);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'click', clientX: 268, clientY: 12, target: menuTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'click', clientX: 268, clientY: 12, target: slashTarget }), false);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerdown', clientX: 460, clientY: 320, target: canvasTarget }), true);
   assert.equal(shouldRecordCompanionPointerEvent({ type: 'click', clientX: 460, clientY: 320, target: canvasTarget }), true);
 
@@ -368,8 +370,8 @@ test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill
 
   // 3) 跨入 hoverBridge / plus-menu / 外层 popover 容器均不误触发 leave，真正离开到外部画布才触发
   const bridgeTarget = { closest: sel => (sel.includes('companion-hover-bridge') ? {} : null) };
-  const popoverSurfaceTarget = { closest: sel => (sel.includes('companion-plus-popover') ? {} : null) };
-  const outerPopoverHost = { closest: () => null, querySelector: sel => (sel.includes('companion-plus-menu') ? {} : null) };
+  const popoverSurfaceTarget = { closest: sel => (sel.includes('companion-agent-popover') ? {} : null) };
+  const outerPopoverHost = { closest: () => null, querySelector: sel => (sel.includes('companion-agent-popover') ? {} : null) };
   assert.equal(isCompanionPointerInside(bridgeTarget, null), true);
   assert.equal(isCompanionPointerInside(menuTarget, null), true);
   assert.equal(isCompanionPointerInside(popoverSurfaceTarget, null), true);
