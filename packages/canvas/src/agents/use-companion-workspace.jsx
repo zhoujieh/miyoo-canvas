@@ -10,7 +10,13 @@ import {
   COMPANION_STATES,
   createCompanionEntryState,
   reduceCompanionEntry,
+  shouldRecordCompanionPointerEvent,
 } from './companion-entry-model.mjs';
+import {
+  companionAnchorSignature,
+  measureDomAnchor,
+  observeCompanionPlaneLayout,
+} from './companion-anchor-dom.mjs';
 import {
   HoldCompareOverlay,
   UnifiedAvatarPinsPortal,
@@ -23,31 +29,6 @@ import {
   resolvePinInteractionPlan,
 } from '../review/unified-avatar-pin-model.mjs';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
-
-function unionRects(rects) {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const r of rects) {
-    if (!r || r.width <= 0 || r.height <= 0) continue;
-    left = Math.min(left, r.left);
-    top = Math.min(top, r.top);
-    right = Math.max(right, r.right);
-    bottom = Math.max(bottom, r.bottom);
-  }
-  if (!Number.isFinite(left)) return null;
-  return { left, top, right, bottom, width: right - left, height: bottom - top };
-}
-
-function normalizeElementPoint(rect, viewport) {
-  if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
-  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
-  return {
-    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / viewport.w)),
-    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / viewport.h)),
-  };
-}
 
 /**
  * 跨路由点击现场还原闭环：
@@ -117,148 +98,6 @@ export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
   return { kind: 'missing' };
 }
 
-function measureCommentDraftPoint(draft, bridges) {
-  if (!draft?.anchor?.scene || typeof document === 'undefined') return null;
-  const esc = CSS.escape(draft.anchor.scene);
-  const content = document.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`)
-    ?? document.querySelector(`[data-board="${esc}"] .device-content`);
-  const rect = content?.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-  const anchored = bridges?.get?.(draft.anchor.scene)?.anchorPoints?.[draft.id];
-  if (anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0) {
-    return {
-      x: Math.round(rect.left + (anchored.x / anchored.width) * rect.width),
-      y: Math.round(rect.top + (anchored.y / anchored.height) * rect.height),
-    };
-  }
-  const pt = draft.anchor.point ?? { x: 0.5, y: 0.5 };
-  return {
-    x: Math.round(rect.left + Math.max(0, Math.min(1, pt.x)) * rect.width),
-    y: Math.round(rect.top + Math.max(0, Math.min(1, pt.y)) * rect.height),
-  };
-}
-
-function measureDomAnchor({
-  currentSceneId,
-  sceneBoards = [],
-  selectedBoardIds = [],
-  selectedSection = null,
-  styles = null,
-  review = null,
-  bridges = null,
-  recentlyCreatedSceneId = null,
-  canCollaborateAgent = true,
-}) {
-  if (typeof document === 'undefined') return null;
-
-  // 0) 本地协作模式下按 C 新建评论草稿：直接原地升级展开同一套三态极简输入框
-  if (canCollaborateAgent && review?.draft?.type === 'add') {
-    const pt = measureCommentDraftPoint(review.draft, bridges);
-    if (pt) {
-      return {
-        kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
-        sceneId: currentSceneId,
-        boardId: review.draft.anchor?.scene ?? null,
-        draftId: review.draft.id,
-        point: pt,
-      };
-    }
-  }
-
-  // 1) 选中页面内元素 / V 编辑属性：完整透传 ElementAnchorV2、归一化 point 与所属画板矩形
-  if (styles?.element && styles.selectedPage?.sceneId) {
-    const boardId = styles.selectedPage.sceneId;
-    const esc = CSS.escape(boardId);
-    const boardNode = document.querySelector(`[data-board="${esc}"] .board-surface`)
-      ?? document.querySelector(`[data-board="${esc}"] .device-content`);
-    const boardRect = boardNode?.getBoundingClientRect() ?? null;
-    const contentNode = document.querySelector(`[data-board="${esc}"] .device-content`);
-    const contentRect = contentNode?.getBoundingClientRect() ?? boardRect;
-    const viewport = bridges?.get?.(boardId)?.state?.viewport;
-    let elementRect = null;
-    if (contentRect && styles.anchorRect && viewport?.w > 0 && viewport?.h > 0) {
-      const sx = contentRect.width / viewport.w;
-      const sy = contentRect.height / viewport.h;
-      elementRect = {
-        left: contentRect.left + styles.anchorRect.x * sx,
-        top: contentRect.top + styles.anchorRect.y * sy,
-        width: styles.anchorRect.w * sx,
-        height: styles.anchorRect.h * sy,
-      };
-    }
-    const elementAnchor = styles.element.anchor ?? null;
-    const anchorId = styles.element.anchorId ?? elementAnchor?.anchorId ?? null;
-    const normalizedPoint = elementAnchor?.element?.point
-      ?? normalizeElementPoint(styles.anchorRect ?? styles.element.rect, viewport ?? styles.selectedPage.device);
-
-    return {
-      kind: COMPANION_ANCHOR_KINDS.ELEMENT,
-      sceneId: currentSceneId,
-      boardId,
-      route: styles.selectedPage.route ?? '/',
-      serviceId: styles.selectedPage.serviceId ?? null,
-      selector: styles.element.selector,
-      elementText: styles.element.text ?? null,
-      tag: styles.element.tag ?? null,
-      anchor: elementAnchor,
-      anchorId,
-      point: normalizedPoint,
-      rect: elementRect,
-      boardRect,
-      elementOutOfView: !elementRect,
-    };
-  }
-
-  // 2) 选中分组 Section
-  if (selectedSection) {
-    const esc = CSS.escape(selectedSection);
-    const capsule = document.querySelector(`[data-section="${esc}"] .section-title-capsule`);
-    const rect = capsule?.getBoundingClientRect() ?? null;
-    if (rect && rect.width > 0) {
-      return {
-        kind: COMPANION_ANCHOR_KINDS.SECTION,
-        sceneId: currentSceneId,
-        sectionId: selectedSection,
-        rect,
-      };
-    }
-  }
-
-  // 3) 选中单块或多块画板
-  if (selectedBoardIds.length > 0) {
-    const rects = selectedBoardIds.map(id => {
-      const esc = CSS.escape(id);
-      return document.querySelector(`[data-board="${esc}"] .board-surface`)?.getBoundingClientRect() ?? null;
-    });
-    const merged = unionRects(rects);
-    if (merged) {
-      return {
-        kind: selectedBoardIds.length > 1 ? COMPANION_ANCHOR_KINDS.BOARDS : COMPANION_ANCHOR_KINDS.BOARD,
-        sceneId: currentSceneId,
-        boardId: selectedBoardIds[0],
-        boardIds: selectedBoardIds,
-        rect: merged,
-      };
-    }
-  }
-
-  // 4) 0 画板空场景或刚新建场景失焦
-  if (currentSceneId && !String(currentSceneId).startsWith(':') && sceneBoards.length === 0) {
-    return {
-      kind: recentlyCreatedSceneId === currentSceneId
-        ? COMPANION_ANCHOR_KINDS.SCENE_CREATED
-        : COMPANION_ANCHOR_KINDS.EMPTY_SCENE,
-      sceneId: currentSceneId,
-    };
-  }
-
-  // 5) 未选中任何对象时：安静停留在画布右下安全待机位，随时划过聊整个场景
-  return {
-    kind: COMPANION_ANCHOR_KINDS.STANDBY,
-    sceneId: currentSceneId,
-  };
-}
-
 /**
  * 工作区随行 MiYoo AI 入口 + 统一头像钉原地闭环 + 评论权限升级 + 属性落气泡编排 Hook。
  */
@@ -298,22 +137,29 @@ export function useCompanionWorkspace({
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
   const [promptVoiceResult, setPromptVoiceResult] = useState(null);
   const [lastPointerPoint, setLastPointerPoint] = useState(null);
+  const [layoutVersion, setLayoutVersion] = useState(0);
   const prevEditingSceneRef = useRef(editingSceneId);
   const voiceNonceRef = useRef(0);
   const uploadedCropsRef = useRef(new Set());
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const lastAnchorSigRef = useRef('');
+  const syncAnchorRef = useRef(null);
 
-  // 记录用户最近一次在画布/属性面板上的操作鼠标坐标，供「鼠标最后落点 + 四向最近出口」求解器打分
+  // 仅在用户主动操作落点（pointerdown）更新 lastPointerPoint，严禁普通 pointermove 改写导致鼠标去 hover 入口时圆球逃跑
   useEffect(() => {
     if (!canCollaborateAgent || typeof window === 'undefined') return undefined;
     const recordPointer = event => {
-      if (event.target?.closest?.('[data-testid="companion-entry-portal"]')) return;
-      if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
-        setLastPointerPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) });
-      }
+      if (!shouldRecordCompanionPointerEvent(event)) return;
+      setLastPointerPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) });
     };
     window.addEventListener('pointerdown', recordPointer, { capture: true, passive: true });
     return () => window.removeEventListener('pointerdown', recordPointer, { capture: true });
   }, [canCollaborateAgent]);
+
+  useEffect(() => {
+    setLastPointerPoint(null);
+  }, [current?.id]);
 
   const sceneBoundAgent = useMemo(() => {
     const sid = current?.id;
@@ -375,61 +221,65 @@ export function useCompanionWorkspace({
     isPublicReview,
   }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, isPublicReview]);
 
+  const syncAnchor = useCallback(() => {
+    const curState = stateRef.current;
+    if (curState.focusPinId && (curState.phase === COMPANION_STATES.SESSION_CARD || curState.phase === COMPANION_STATES.COMPOSER)) return;
+    const anchor = measureDomAnchor({
+      currentSceneId: current?.id,
+      sceneBoards: scene?.boards ?? [],
+      selectedBoardIds,
+      selectedSection,
+      styles,
+      review,
+      bridges,
+      recentlyCreatedSceneId,
+      canCollaborateAgent,
+    });
+    const autoExpand = Boolean(
+      anchor && (
+        anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
+        || ((anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) && recentlyCreatedSceneId === current?.id)
+      ),
+    );
+    const nextSig = companionAnchorSignature(anchor);
+    if (nextSig !== lastAnchorSigRef.current || autoExpand) {
+      lastAnchorSigRef.current = nextSig;
+      dispatch({ type: 'SET_ANCHOR', anchor, autoExpandComposer: autoExpand });
+      if (autoExpand && recentlyCreatedSceneId === current?.id) setRecentlyCreatedSceneId(null);
+    }
+  }, [
+    current?.id,
+    scene?.boards,
+    selectedBoardIds,
+    selectedSection,
+    styles,
+    review,
+    bridges,
+    recentlyCreatedSceneId,
+    canCollaborateAgent,
+  ]);
+  syncAnchorRef.current = syncAnchor;
+
+  // 监听相机变换（含首屏 fitView）、ResizeObserver、画板移动结束与滚轮缩放，用单帧 rAF 重测 anchor.rect 消除初始坐标滞后
   useEffect(() => {
-    if (!canCollaborateAgent || !canvasActive || typeof document === 'undefined') return undefined;
-    let wheelTimer = null;
+    if (!canCollaborateAgent || !canvasActive || isPublicReview || typeof document === 'undefined') return undefined;
     const plane = document.querySelector('.canvas-plane');
     if (!plane) return undefined;
-
-    const checkPlaneGesture = () => {
-      const busy = plane.hasAttribute('data-board-moving')
-        || plane.hasAttribute('data-marquee')
-        || plane.hasAttribute('data-space-pan')
-        || plane.hasAttribute('data-camera-moving');
-      dispatch({ type: busy ? 'GESTURE_START' : 'GESTURE_END' });
-    };
-    const observer = new MutationObserver(checkPlaneGesture);
-    observer.observe(plane, {
-      attributes: true,
-      attributeFilter: ['data-board-moving', 'data-marquee', 'data-space-pan', 'data-camera-moving'],
+    return observeCompanionPlaneLayout({
+      plane,
+      bridges,
+      onGestureChange: busy => dispatch({ type: busy ? 'GESTURE_START' : 'GESTURE_END' }),
+      onRemeasure: ({ bumpLayout }) => {
+        syncAnchorRef.current?.();
+        if (bumpLayout && stateRef.current.phase !== COMPANION_STATES.HOVER_ARMING) {
+          setLayoutVersion(v => v + 1);
+        }
+      },
     });
-    const onWheel = () => {
-      dispatch({ type: 'GESTURE_START' });
-      clearTimeout(wheelTimer);
-      wheelTimer = setTimeout(() => dispatch({ type: 'GESTURE_END' }), 180);
-    };
-    plane.addEventListener('wheel', onWheel, { passive: true });
-    return () => {
-      observer.disconnect();
-      plane.removeEventListener('wheel', onWheel);
-      clearTimeout(wheelTimer);
-    };
-  }, [canCollaborateAgent, canvasActive]);
+  }, [canCollaborateAgent, canvasActive, isPublicReview, bridges]);
 
   useEffect(() => {
     if (!canCollaborateAgent || !canvasActive || isPublicReview) return undefined;
-    if (state.focusPinId && (state.phase === COMPANION_STATES.SESSION_CARD || state.phase === COMPANION_STATES.COMPOSER)) return undefined;
-    const syncAnchor = () => {
-      const anchor = measureDomAnchor({
-        currentSceneId: current?.id,
-        sceneBoards: scene?.boards ?? [],
-        selectedBoardIds,
-        selectedSection,
-        styles,
-        review,
-        bridges,
-        recentlyCreatedSceneId,
-        canCollaborateAgent,
-      });
-      const autoExpand = Boolean(
-        anchor && (
-          anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
-          || ((anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) && recentlyCreatedSceneId === current?.id)
-        ),
-      );
-      dispatch({ type: 'SET_ANCHOR', anchor, autoExpandComposer: autoExpand });
-      if (autoExpand && recentlyCreatedSceneId === current?.id) setRecentlyCreatedSceneId(null);
-    };
     syncAnchor();
     const raf = requestAnimationFrame(syncAnchor);
     return () => cancelAnimationFrame(raf);
@@ -448,7 +298,7 @@ export function useCompanionWorkspace({
     review?.draft?.type,
     recentlyCreatedSceneId,
     state.focusPinId,
-    state.phase,
+    syncAnchor,
   ]);
 
   useEffect(() => {
@@ -756,6 +606,7 @@ export function useCompanionWorkspace({
         promptVoiceResult={promptVoiceResult}
         restoreNotice={restoreNotice}
         lastPointerPoint={lastPointerPoint}
+        layoutVersion={layoutVersion}
         onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
         onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
           const res = await agentLaunch.launchSession({

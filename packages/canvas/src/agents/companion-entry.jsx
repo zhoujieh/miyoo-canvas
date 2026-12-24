@@ -36,7 +36,7 @@ import {
   HOVER_ARM_DELAY_MS,
   HOVER_LEAVE_DELAY_MS,
   computeCompanionPlacement,
-  computePointerSpeed,
+  isCompanionPointerInside,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
@@ -44,17 +44,36 @@ const EMPTY = Object.freeze([]);
 const POS_SPRING = { stiffness: 380, damping: 32, mass: 0.7 };
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 
+export const COMPANION_CHROME_SELECTORS = Object.freeze({
+  inspector: '#canvas-inspector:not([inert]):not([hidden])',
+  toolbar: '.canvas-controls',
+  leftPanel: '.desktop-panel--left:not([inert]):not([hidden])',
+  bottomBar: '.workspace-statusbar',
+});
+
 function readViewportRect() {
   if (typeof window === 'undefined') return { left: 0, top: 0, width: 1280, height: 720 };
   return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
-function readElementRect(selector) {
-  if (typeof document === 'undefined') return null;
-  const node = document.querySelector(selector);
+function readElementRect(selector, doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return null;
+  const node = doc.querySelector(selector);
   if (!node) return null;
   const rect = node.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0 ? rect : null;
+}
+
+/**
+ * 采集工作区四周固定工具栏与状态栏的避障矩形（底栏对应真实 DOM 类名 `.workspace-statusbar`）。
+ */
+export function readCompanionChromeRects(doc = typeof document !== 'undefined' ? document : null) {
+  return {
+    inspectorRect: readElementRect(COMPANION_CHROME_SELECTORS.inspector, doc),
+    toolbarRect: readElementRect(COMPANION_CHROME_SELECTORS.toolbar, doc),
+    leftPanelRect: readElementRect(COMPANION_CHROME_SELECTORS.leftPanel, doc),
+    bottomBarRect: readElementRect(COMPANION_CHROME_SELECTORS.bottomBar, doc),
+  };
 }
 
 /**
@@ -106,6 +125,7 @@ export function CompanionEntrySurface({
   promptVoiceResult = null,
   restoreNotice = null,
   lastPointerPoint = null,
+  layoutVersion = 0,
   obstacles = null,
   viewportRect = null,
   inspectorRect = null,
@@ -134,7 +154,9 @@ export function CompanionEntrySurface({
 
   const armTimerRef = useRef(null);
   const leaveTimerRef = useRef(null);
-  const pointerSampleRef = useRef(null);
+  const portalRef = useRef(null);
+  const placementSideRef = useRef(state.placementSide ?? 'bottom');
+  placementSideRef.current = state.placementSide ?? 'bottom';
   const prevPlacementRef = useRef(null);
   const hadVisiblePosRef = useRef(false);
 
@@ -178,11 +200,11 @@ export function CompanionEntrySurface({
       dispatch({
         type: 'HOVER_ARM_TIMER_FIRED',
         targetPhase: pendingAskCount > 0 ? COMPANION_STATES.SESSION_CARD : COMPANION_STATES.COMPOSER,
-        side: state.placementSide ?? 'bottom',
+        side: placementSideRef.current ?? 'bottom',
       });
     }, HOVER_ARM_DELAY_MS);
     return () => clearTimeout(armTimerRef.current);
-  }, [state.phase, state.placementSide, pendingAskCount, dispatch]);
+  }, [state.phase, pendingAskCount, dispatch]);
 
   useEffect(() => {
     clearTimeout(leaveTimerRef.current);
@@ -196,18 +218,23 @@ export function CompanionEntrySurface({
   const effectivePhase = state.phase === COMPANION_STATES.HOVER_LEAVING
     ? (state.returnPhase || COMPANION_STATES.COMPOSER)
     : state.phase;
+  // pill 与 hover-arming 共享同一 pill 定位阶段，鼠标移入蓄力期间绝不触发重算移动
+  const placementPhase = (effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING)
+    ? COMPANION_STATES.PILL
+    : effectivePhase;
 
   const placement = useMemo(() => {
+    const chromeRects = readCompanionChromeRects();
     const resolved = computeCompanionPlacement({
       anchor: state.anchor,
       viewport: viewportRect ?? readViewportRect(),
-      phase: effectivePhase,
+      phase: placementPhase,
       obstacles: obstacles ?? collectLiveObstacles(),
       lastPointerPoint,
-      inspectorRect: inspectorRect ?? readElementRect('#canvas-inspector'),
-      toolbarRect: toolbarRect ?? readElementRect('.canvas-controls'),
-      leftPanelRect: leftPanelRect ?? readElementRect('.desktop-panel--left'),
-      bottomBarRect: bottomBarRect ?? readElementRect('.workspace-status-bar'),
+      inspectorRect: inspectorRect ?? chromeRects.inspectorRect,
+      toolbarRect: toolbarRect ?? chromeRects.toolbarRect,
+      leftPanelRect: leftPanelRect ?? chromeRects.leftPanelRect,
+      bottomBarRect: bottomBarRect ?? chromeRects.bottomBarRect,
       prevSide: state.placementSide,
       prevPlacement: prevPlacementRef.current,
       lockedSide: state.lockedSide,
@@ -217,7 +244,8 @@ export function CompanionEntrySurface({
   }, [
     state.anchor,
     viewportRect,
-    effectivePhase,
+    placementPhase,
+    layoutVersion,
     obstacles,
     lastPointerPoint,
     inspectorRect,
@@ -338,24 +366,21 @@ export function CompanionEntrySurface({
   const targetRadius = isPill ? 9999 : isCard ? 16 : 18;
   const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
 
-  const handlePillPointerMove = event => {
-    const next = { x: event.clientX, y: event.clientY, t: event.timeStamp || Date.now() };
-    const speed = computePointerSpeed(pointerSampleRef.current, next);
-    pointerSampleRef.current = next;
+  const handlePillPointerMove = () => {
     if (state.phase === COMPANION_STATES.PILL) {
-      dispatch({ type: 'POINTER_ENTER_PILL', speedPxPerMs: speed });
+      dispatch({ type: 'POINTER_ENTER_PILL' });
     }
   };
 
-  const handlePillPointerEnter = event => {
-    const next = { x: event.clientX, y: event.clientY, t: event.timeStamp || Date.now() };
-    const speed = computePointerSpeed(pointerSampleRef.current, next);
-    pointerSampleRef.current = next;
-    dispatch({ type: 'POINTER_ENTER_PILL', speedPxPerMs: speed });
+  const handlePillPointerEnter = () => {
+    dispatch({ type: 'POINTER_ENTER_PILL' });
   };
 
   const handleSurfaceEnter = () => dispatch({ type: 'POINTER_ENTER_SURFACE' });
-  const handleSurfaceLeave = () => dispatch({ type: 'POINTER_LEAVE' });
+  const handleSurfaceLeave = event => {
+    if (isCompanionPointerInside(event?.relatedTarget, portalRef.current)) return;
+    dispatch({ type: 'POINTER_LEAVE' });
+  };
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
   const hasDrawer = Boolean(state.styleSummary || hasActiveTags);
@@ -417,6 +442,7 @@ export function CompanionEntrySurface({
 
   return (
     <motion.div
+      ref={portalRef}
       className="companion-entry-portal"
       data-testid="companion-entry-portal"
       data-companion-phase={state.phase}

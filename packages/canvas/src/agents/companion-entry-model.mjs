@@ -3,7 +3,7 @@
  *
  * 6 态流转：
  *   hidden → pill（阶段 ① 40×40 MiYoo 品牌 IP 圆形入口）
- *          → hover-arming（160ms 悬停蓄力 + 速度门限 < 0.35 px/ms）
+ *          → hover-arming（无条件进入 160ms 悬停蓄力；快速划过触发 leave 自动取消，停留满 160ms 必展开）
  *          → composer（阶段 ② 单行极简输入框：左 + ｜ 中多行输入 ｜ 右语音 + 发送）
  *          → session-card（阶段 ③ 完整会话卡）
  *          ↔ hover-leaving（跨 hoverBridge 缓冲退场，Dirty Lock 期间绝不收起）
@@ -93,6 +93,37 @@ export function computePointerSpeed(prevSample, nextSample) {
   const dist = Math.hypot(Number(nextSample.x) - Number(prevSample.x), Number(nextSample.y) - Number(prevSample.y));
   if (!Number.isFinite(dist)) return 0;
   return dist / dt;
+}
+
+/**
+ * 仅在用户主动操作落点（pointerdown / click）且目标不在随行 AI 入口自身或其子菜单内时，
+ * 才允许更新 `lastPointerPoint`；严禁普通 `pointermove` / `mousemove` 悬停移动改写落点导致圆球逃跑。
+ */
+export function shouldRecordCompanionPointerEvent(event) {
+  if (!event || typeof event !== 'object') return false;
+  const type = String(event.type ?? '').toLowerCase();
+  if (type !== 'pointerdown' && type !== 'click') return false;
+  const target = event.target;
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('[data-testid="companion-entry-portal"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu')) {
+      return false;
+    }
+  }
+  return Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
+}
+
+/**
+ * 判断指针是否仍在随行 AI 入口本体、hoverBridge 或弹出子菜单内，防止内部跨区域触发误收起。
+ */
+export function isCompanionPointerInside(target, portalEl = null) {
+  if (!target || typeof target !== 'object') return false;
+  if (portalEl?.contains?.(target)) return true;
+  if (typeof target.closest === 'function') {
+    return Boolean(target.closest(
+      '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-plus-menu"], .companion-entry-portal, .companion-plus-menu',
+    ));
+  }
+  return false;
 }
 
 /**
@@ -227,10 +258,7 @@ export function reduceCompanionEntry(state, event) {
         return { ...state, phase: state.returnPhase || COMPANION_STATES.COMPOSER };
       }
       if (state.phase !== COMPANION_STATES.PILL) return state;
-      const speed = Number(event.speedPxPerMs ?? 0);
-      if (Number.isFinite(speed) && speed >= POINTER_SPEED_THRESHOLD) {
-        return state;
-      }
+      // 无论进入速度多快，只要进入 pill 立即启动 160ms 蓄力：快划在 160ms 内移出会自动取消，停住满 160ms 必定展开
       return {
         ...state,
         phase: COMPANION_STATES.HOVER_ARMING,
@@ -493,8 +521,6 @@ export function computeCompanionPlacement({
     availW,
   );
   const height = surfaceHeight ?? (isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
-  const predictedComposerW = Math.min(COMPANION_COMPOSER_WIDTH, availW);
-  const predictedComposerH = COMPANION_COMPOSER_HEIGHT;
 
   // 1) 未选中对象（默认待机态）：画布右下角安全待机位（不挡缩放栏、状态栏与右侧工具栏）
   if (anchor.kind === COMPANION_ANCHOR_KINDS.STANDBY) {
@@ -609,7 +635,9 @@ export function computeCompanionPlacement({
     { side: 'top', pillX: alignX, pillY: hostRect.top - gap - COMPANION_PILL_SIZE, bias: 6 },
   ];
 
-  // 逐一为 4 个候选出口计算避开 `(i)` 后的位置、重叠面积与鼠标距离得分
+  // 逐一为 4 个候选出口计算避开 `(i)` 后的位置、重叠面积与鼠标距离得分：
+  // 阶段 ①（40×40 pill）严格按 pill 自身尺寸判零遮挡，确保紧贴目标画板外缘 12px 不被 380px 预测框挤偏；
+  // 阶段 ②/③ 展开时再由 buildBoxForSide 向安全视口内夹紧展开。
   const scored = rawCandidates.map(cand => {
     const cleared = clearBoardActionObstacles(cand.pillX, cand.pillY, cand.side, actionObstacles, gap);
     const pillLeft = clamp(cleared.x, safe.left, safe.right - COMPANION_PILL_SIZE);
@@ -620,44 +648,63 @@ export function computeCompanionPlacement({
       right: pillLeft + COMPANION_PILL_SIZE,
       bottom: pillTop + COMPANION_PILL_SIZE,
     };
-    const predictedBox = buildBoxForSide({
+    const expandedBox = isPill ? null : buildBoxForSide({
       side: cand.side,
       pillX: pillLeft,
       pillY: pillTop,
-      width: isPill ? predictedComposerW : width,
-      height: isPill ? predictedComposerH : height,
+      width,
+      height,
       safe,
     });
 
     let pillOverlap = 0;
+    let pillActionOverlap = 0;
     let surfaceOverlap = 0;
-    let actionOverlap = 0;
+    let surfaceActionOverlap = 0;
     for (const obs of allObstacles) {
       const po = rectOverlapArea(pillBox, obs);
-      const so = rectOverlapArea(predictedBox, obs);
       pillOverlap += po;
-      surfaceOverlap += so;
-      if (obs.kind === 'board-actions' || obs.kind === 'board-heading' || obs.kind === 'section-actions') {
-        actionOverlap += po + so;
+      const isActionObs = obs.kind === 'board-actions' || obs.kind === 'board-heading' || obs.kind === 'section-actions';
+      if (isActionObs) pillActionOverlap += po;
+      if (expandedBox) {
+        const so = rectOverlapArea(expandedBox, obs);
+        surfaceOverlap += so;
+        if (isActionObs) surfaceActionOverlap += so;
       }
     }
-    const elementSelfOverlap = elementRect ? (rectOverlapArea(pillBox, elementRect) + rectOverlapArea(predictedBox, elementRect)) : 0;
+    const pillElementSelfOverlap = elementRect ? rectOverlapArea(pillBox, elementRect) : 0;
+    const surfaceElementSelfOverlap = (expandedBox && elementRect) ? rectOverlapArea(expandedBox, elementRect) : 0;
     const rawPillOverflow = viewportOverflowArea(
       { left: cleared.x, top: cleared.y, right: cleared.x + COMPANION_PILL_SIZE, bottom: cleared.y + COMPANION_PILL_SIZE },
       safe,
     );
-    const rawSurfaceOverflow = viewportOverflowArea(
-      { left: predictedBox.rawLeft, top: predictedBox.rawTop, right: predictedBox.rawLeft + predictedBox.width, bottom: predictedBox.rawTop + predictedBox.height },
-      safe,
-    );
+    const rawSurfaceOverflow = expandedBox
+      ? viewportOverflowArea(
+        { left: expandedBox.rawLeft, top: expandedBox.rawTop, right: expandedBox.rawLeft + expandedBox.width, bottom: expandedBox.rawTop + expandedBox.height },
+        safe,
+      )
+      : 0;
+    const clampDrift = Math.hypot(pillLeft - cleared.x, pillTop - cleared.y);
 
-    const totalOverlap = pillOverlap + surfaceOverlap + actionOverlap + elementSelfOverlap;
-    const overlapPenalty = pillOverlap * 5000
-      + actionOverlap * 8000
-      + elementSelfOverlap * 9000
-      + surfaceOverlap * 1000
-      + rawPillOverflow * 3000
-      + rawSurfaceOverflow * 400;
+    const totalOverlap = isPill
+      ? (pillOverlap + pillActionOverlap + pillElementSelfOverlap)
+      : (surfaceOverlap + surfaceActionOverlap + surfaceElementSelfOverlap);
+    const overlapPenalty = isPill
+      ? (
+        pillOverlap * 5000
+        + pillActionOverlap * 8000
+        + pillElementSelfOverlap * 9000
+        + rawPillOverflow * 3000
+        + clampDrift * 2000
+      )
+      : (
+        pillOverlap * 5000
+        + (pillActionOverlap + surfaceActionOverlap) * 8000
+        + (pillElementSelfOverlap + surfaceElementSelfOverlap) * 9000
+        + surfaceOverlap * 1000
+        + rawPillOverflow * 3000
+        + rawSurfaceOverflow * 400
+      );
 
     const candCenter = { x: pillLeft + COMPANION_PILL_SIZE / 2, y: pillTop + COMPANION_PILL_SIZE / 2 };
     const pointerDist = (lastPointerPoint && Number.isFinite(lastPointerPoint.x) && Number.isFinite(lastPointerPoint.y))

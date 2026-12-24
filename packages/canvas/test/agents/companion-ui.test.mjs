@@ -143,3 +143,101 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   }));
   assert.equal(publicHtml, '');
 });
+
+test('[业务] companion-entry：.workspace-statusbar 正确识别为底栏避障且相机 fitView/ResizeObserver 单帧 rAF 重测坐标', async () => {
+  const { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { observeCompanionPlaneLayout } = await loadBundledModule('src/agents/companion-anchor-dom.mjs', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) 验证真实底栏类名 `.workspace-statusbar` 被正确读取，而非拼错的 `.workspace-status-bar`
+  assert.equal(COMPANION_CHROME_SELECTORS.bottomBar, '.workspace-statusbar');
+  const statusbarRect = { left: 0, top: 676, width: 1280, height: 44, right: 1280, bottom: 720 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360, right: 1268, bottom: 480 };
+  const queriedSelectors = [];
+  const mockDoc = {
+    querySelector(sel) {
+      queriedSelectors.push(sel);
+      if (sel === '.workspace-statusbar') return { getBoundingClientRect: () => statusbarRect };
+      if (sel === '.canvas-controls') return { getBoundingClientRect: () => toolbarRect };
+      return null;
+    },
+  };
+  const chromeRects = readCompanionChromeRects(mockDoc);
+  assert.deepEqual(chromeRects.bottomBarRect, statusbarRect);
+  assert.deepEqual(chromeRects.toolbarRect, toolbarRect);
+  assert.equal(queriedSelectors.includes('.workspace-status-bar'), false);
+  assert.equal(queriedSelectors.includes('.workspace-statusbar'), true);
+
+  // 2) 验证首屏 fitView 相机 style 变化、ResizeObserver 与画板移动结束均触发单帧 rAF 重测（无 60fps 空转）
+  const attrs = new Set();
+  const mutCallbacks = [];
+  const resizeCallbacks = [];
+  const observedTargets = [];
+  const flowViewport = { id: 'rf-viewport' };
+  const plane = {
+    hasAttribute: name => attrs.has(name),
+    querySelector: sel => (sel === '.react-flow__viewport' ? flowViewport : null),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  class FakeMutationObserver {
+    constructor(cb) { mutCallbacks.push(cb); }
+    observe(target) { observedTargets.push(target); }
+    disconnect() {}
+  }
+  class FakeResizeObserver {
+    constructor(cb) { resizeCallbacks.push(cb); }
+    observe() {}
+    disconnect() {}
+  }
+  const frames = [];
+  const gestureEvents = [];
+  const remeasures = [];
+  const dispose = observeCompanionPlaneLayout({
+    plane,
+    win: { addEventListener: () => {}, removeEventListener: () => {} },
+    onGestureChange: busy => gestureEvents.push(busy),
+    onRemeasure: info => remeasures.push(info),
+    MutationObserverCtor: FakeMutationObserver,
+    ResizeObserverCtor: FakeResizeObserver,
+    scheduleFrame: cb => { frames.push(cb); return frames.length; },
+    cancelFrame: () => {},
+  });
+
+  assert.equal(observedTargets.includes(plane), true);
+  assert.equal(observedTargets.includes(flowViewport), true);
+
+  // 模拟首屏 fitView 连续写入相机 CSS 变量与 viewport transform → 合并为 1 帧 rAF 重测
+  mutCallbacks[0]();
+  mutCallbacks[0]();
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(remeasures.length, 1);
+  assert.equal(remeasures[0].bumpLayout, true);
+
+  // 模拟画板拖拽开始 → 抑制重测并派发 GESTURE_START；拖拽结束 → 派发 GESTURE_END 并触发单帧 rAF 重测
+  attrs.add('data-board-moving');
+  mutCallbacks[0]();
+  assert.deepEqual(gestureEvents, [true]);
+  assert.equal(frames.length, 0);
+
+  attrs.delete('data-board-moving');
+  mutCallbacks[0]();
+  assert.deepEqual(gestureEvents, [true, false]);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(remeasures.length, 2);
+
+  // 模拟 ResizeObserver 触发 → 调度单帧 rAF 重测
+  resizeCallbacks[0]();
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(remeasures.length, 3);
+
+  dispose();
+});

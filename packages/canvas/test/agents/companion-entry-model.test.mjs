@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ANCHOR_GAP_PX,
   COMPANION_ANCHOR_KINDS,
   COMPANION_CARD_WIDTH,
   COMPANION_COMPOSER_WIDTH,
@@ -13,10 +14,12 @@ import {
   computePointerSpeed,
   createCompanionEntryState,
   isCompanionDirtyLocked,
+  isCompanionPointerInside,
   reduceCompanionEntry,
+  shouldRecordCompanionPointerEvent,
 } from '../../src/agents/companion-entry-model.mjs';
 
-test('[业务] companion-entry-model：6 态状态机防误触、速度门限(<0.35px/ms)、160ms 延迟与手势瞬间隐退', () => {
+test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover-arming（160ms 必展开、划过 leave 取消）与手势隐退', () => {
   assert.equal(HOVER_ARM_DELAY_MS, 160);
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
   assert.equal(COMPANION_PILL_SIZE, 40);
@@ -38,12 +41,16 @@ test('[业务] companion-entry-model：6 态状态机防误触、速度门限(<0
   state = reduceCompanionEntry(state, { type: 'SET_ANCHOR', anchor: boardAnchor });
   assert.equal(state.phase, COMPANION_STATES.PILL);
 
-  // 快速路过（>= 0.35 px/ms）绝不误触发
-  state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 0.8 });
+  // 快速移入 pill（即使速度远高于旧 0.35 门限）也必须立即进入 hover-arming，绝不丢弃事件
+  state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 1.8 });
+  assert.equal(state.phase, COMPANION_STATES.HOVER_ARMING);
+
+  // 若用户只是快速划过，160ms 内触发 POINTER_LEAVE 自动取消回到 pill（天然防误触）
+  state = reduceCompanionEntry(state, { type: 'POINTER_LEAVE' });
   assert.equal(state.phase, COMPANION_STATES.PILL);
 
-  // 慢速悬停进入 hover-arming → 160ms 到时展开 composer 并锁死 placementSide
-  state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 0.2 });
+  // 快移进入 pill 后停住满 160ms，100% 展开为极简输入框 composer 并锁死 placementSide
+  state = reduceCompanionEntry(state, { type: 'POINTER_ENTER_PILL', speedPxPerMs: 2.4 });
   assert.equal(state.phase, COMPANION_STATES.HOVER_ARMING);
   state = reduceCompanionEntry(state, { type: 'HOVER_ARM_TIMER_FIRED', side: 'bottom' });
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
@@ -234,4 +241,88 @@ test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最�
     bottomBarRect,
   });
   assert.equal(lockedCard.side, 'left');
+});
+
+test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill 不逃跑）、内部移动不误触发 leave、左右紧邻画板时 pill 紧贴 12px 且展开安全夹紧', () => {
+  // 1) 普通 pointermove / mousemove 严禁改写 lastPointerPoint，仅画布/属性面板上的主动 pointerdown / click 可更新
+  const canvasTarget = { closest: () => null };
+  const portalTarget = { closest: sel => (sel.includes('companion-entry-portal') ? {} : null) };
+  const menuTarget = { closest: sel => (sel.includes('companion-plus-menu') ? {} : null) };
+
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointermove', clientX: 572, clientY: 41, target: canvasTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'mousemove', clientX: 572, clientY: 41, target: canvasTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerenter', clientX: 268, clientY: 12, target: canvasTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerdown', clientX: 268, clientY: 12, target: portalTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'click', clientX: 268, clientY: 12, target: menuTarget }), false);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'pointerdown', clientX: 460, clientY: 320, target: canvasTarget }), true);
+  assert.equal(shouldRecordCompanionPointerEvent({ type: 'click', clientX: 460, clientY: 320, target: canvasTarget }), true);
+
+  // 模拟：用户点选画板后，鼠标朝 pill 移动（普通 pointermove），lastPointerPoint 保持不变 → pill 坐标纹丝不动
+  const viewport = { left: 0, top: 0, width: 1280, height: 720 };
+  const bottomBarRect = { left: 0, top: 676, width: 1280, height: 44 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360 };
+  const boardRect = { left: 80, top: 120, width: 320, height: 520, kind: 'board' };
+  const neighborRightBoard = { left: 420, top: 120, width: 320, height: 520, kind: 'board' };
+  const obstacles = [
+    boardRect,
+    neighborRightBoard,
+    { left: 80, top: 86, width: 320, height: 30, kind: 'board-heading' },
+  ];
+
+  let recordedPointer = null;
+  const dispatchPointer = ev => {
+    if (shouldRecordCompanionPointerEvent(ev)) recordedPointer = { x: ev.clientX, y: ev.clientY };
+  };
+  dispatchPointer({ type: 'pointerdown', clientX: 140, clientY: 360, target: canvasTarget });
+  const beforeHoverMove = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles,
+    lastPointerPoint: recordedPointer,
+    toolbarRect,
+    bottomBarRect,
+  });
+
+  // 鼠标移向 pill 产生大量普通 pointermove：recordedPointer 不变，pill 位置纹丝不动
+  dispatchPointer({ type: 'pointermove', clientX: 380, clientY: 100, target: canvasTarget });
+  dispatchPointer({ type: 'pointermove', clientX: 572, clientY: 41, target: canvasTarget });
+  const afterHoverMove = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
+    viewport,
+    phase: COMPANION_STATES.HOVER_ARMING,
+    obstacles,
+    lastPointerPoint: recordedPointer,
+    prevPlacement: beforeHoverMove,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.deepEqual({ x: afterHoverMove.x, y: afterHoverMove.y, side: afterHoverMove.side }, { x: beforeHoverMove.x, y: beforeHoverMove.y, side: beforeHoverMove.side });
+
+  // 2) 左右候选不被 380px 预测框挤偏：单块画板右侧紧邻其他画板、左侧紧邻屏幕边（left=80），pill 本身紧贴左外缘 12px
+  assert.equal(beforeHoverMove.side, 'left');
+  assert.equal(beforeHoverMove.overlapArea, 0);
+  assert.equal(boardRect.left - (beforeHoverMove.x + COMPANION_PILL_SIZE), ANCHOR_GAP_PX);
+
+  // 展开阶段 ②（380px composer）按 lockedSide='left' 由 buildBoxForSide 向安全视口内夹紧展开
+  const expandedComposer = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect },
+    viewport,
+    phase: COMPANION_STATES.COMPOSER,
+    obstacles,
+    lastPointerPoint: recordedPointer,
+    lockedSide: beforeHoverMove.side,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(expandedComposer.side, 'left');
+  assert.equal(expandedComposer.width, COMPANION_COMPOSER_WIDTH);
+  assert.ok(expandedComposer.x >= 12);
+  assert.ok(expandedComposer.x + expandedComposer.width <= toolbarRect.left - 12);
+
+  // 3) 跨入 hoverBridge / plus-menu 不误触发 leave，真正离开到外部画布才触发
+  const bridgeTarget = { closest: sel => (sel.includes('companion-hover-bridge') ? {} : null) };
+  assert.equal(isCompanionPointerInside(bridgeTarget, null), true);
+  assert.equal(isCompanionPointerInside(menuTarget, null), true);
+  assert.equal(isCompanionPointerInside(canvasTarget, null), false);
 });
