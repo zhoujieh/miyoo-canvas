@@ -407,3 +407,95 @@ test('[业务] unified-avatar-pin-model：画布空白处世界坐标气泡（CA
   assert.equal(pins[0].hasPendingAsk, true);
   assert.deepEqual(pins[0].point, { x: 420, y: 260, space: 'world' });
 });
+
+test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐标不被抑制、场景级需求（point=null）兜底投影不吞钉', async () => {
+  const { projectUnifiedPinToScreen } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) 画板内按 C 评论直发后：即使修改单同步尚未到达，本地 open 标注仍立即生成元素级头像钉；在画板非活跃工作态正常显示
+  const instantCommentPins = deriveUnifiedAvatarPins({
+    changeItems: [],
+    annotations: [{
+      id: 'note-instant-1',
+      scene: 'b-home',
+      route: '/home',
+      point: { x: 0.42, y: 0.35 },
+      text: '把标题字号调大一点',
+      author: '杰哥',
+      status: 'open',
+      createdAt: '2026-12-24T10:00:00.000Z',
+    }],
+    suppressedBoardIds: new Set(),
+    activeAgents: [],
+  });
+  assert.equal(instantCommentPins.length, 1);
+  assert.equal(instantCommentPins[0].placement, PIN_PLACEMENTS.ELEMENT);
+  assert.equal(instantCommentPins[0].sceneId, 'b-home');
+  assert.deepEqual(instantCommentPins[0].point, { x: 0.42, y: 0.35 });
+
+  // 已在修改单中 verified 的评论不会因本地 annotations 残留而复活
+  const verifiedNoResurrect = deriveUnifiedAvatarPins({
+    changeItems: [{ id: 'comment:note-verified', kind: 'comment', annotationId: 'note-verified', sceneId: 'b-home', status: 'verified' }],
+    annotations: [{ id: 'note-verified', scene: 'b-home', point: { x: 0.5, y: 0.5 }, status: 'open' }],
+  });
+  assert.equal(verifiedNoResurrect.length, 0);
+
+  // 2) 空白画布按 C 评论直发（{ x, y, space: 'world' }）立即生成 CANVAS 钉，且不被 suppressedBoardIds 误杀
+  const canvasCommentPins = deriveUnifiedAvatarPins({
+    changeItems: [{
+      id: 'prompt:free-c-1',
+      kind: 'prompt',
+      sceneId: 'scene-2',
+      targetType: 'scene',
+      point: { x: 640, y: 380, space: 'world' },
+      status: 'notified',
+    }],
+    suppressedBoardIds: new Set(['scene-2']),
+    currentSceneId: 'scene-2',
+  });
+  assert.equal(canvasCommentPins.length, 1);
+  assert.equal(canvasCommentPins[0].placement, PIN_PLACEMENTS.CANVAS);
+  assert.deepEqual(canvasCommentPins[0].worldPoint, { x: 640, y: 380 });
+
+  // 3) 场景级需求（targetType: 'scene', point: null）：派生出当前场景钉，且 projectUnifiedPinToScreen 在查不到 [data-board] 时兜底投影到左侧场景项旁
+  const scenePromptPins = deriveUnifiedAvatarPins({
+    changeItems: [
+      { id: 'prompt:scene-req-1', kind: 'prompt', sceneId: 'scene-2', targetType: 'scene', point: null, status: 'notified', text: '新建结算页' },
+      { id: 'prompt:scene-other', kind: 'prompt', sceneId: 'scene-1', targetType: 'scene', point: null, status: 'notified', text: '其他场景需求' },
+    ],
+    suppressedBoardIds: new Set(['scene-2']),
+    currentSceneId: 'scene-2',
+  });
+  assert.equal(scenePromptPins.length, 1);
+  assert.equal(scenePromptPins[0].sceneId, 'scene-2');
+  assert.equal(scenePromptPins[0].targetType, 'scene');
+
+  const fakeArea = {
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ left: 220, top: 48, width: 1060, height: 672 }),
+  };
+  const fakeNavPanel = {
+    inert: false,
+    hidden: false,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 220, bottom: 720, width: 220, height: 720 }),
+    querySelector: sel => (sel.includes('scene-2')
+      ? { getBoundingClientRect: () => ({ left: 12, top: 200, right: 208, bottom: 236, width: 196, height: 36 }) }
+      : null),
+  };
+  const fakeDoc = {
+    querySelector: sel => (sel.includes('#desktop-scenes') ? fakeNavPanel : null),
+  };
+  const projectedByNav = projectUnifiedPinToScreen(scenePromptPins[0], fakeArea, null, fakeDoc);
+  assert.ok(projectedByNav, '场景级需求有左侧场景菜单时必能投影');
+  assert.equal(projectedByNav.x, 242);
+  assert.equal(projectedByNav.y, 218);
+
+  // 左侧菜单折叠时，兜底投影到当前场景可见画板或安全画布区域，绝不 return null 吞掉
+  const projectedFallback = projectUnifiedPinToScreen(scenePromptPins[0], fakeArea, null, { querySelector: () => null });
+  assert.ok(projectedFallback, '左侧菜单隐藏时场景级需求仍须兜底投影可见');
+  assert.equal(projectedFallback.x, 252);
+  assert.equal(projectedFallback.y, 120);
+});

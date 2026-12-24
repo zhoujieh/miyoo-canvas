@@ -198,6 +198,8 @@
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`
 - `packages/canvas/src/ui/miyoo-avatar.jsx`
+- `packages/canvas/src/ui/miyoo-status-ring.css`
+- `packages/canvas/src/ui/miyoo-status-ring.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
 - `packages/canvas/src/ui/motion/spring-world.mjs`
@@ -263,7 +265,6 @@
 - `packages/canvas/src/agents/companion-placement-model.mjs`
 - `packages/canvas/src/agents/companion-stream-store.mjs`
 - `packages/canvas/src/agents/companion-capsule.jsx`
-- `packages/canvas/src/agents/companion-context-reticle.jsx`
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`

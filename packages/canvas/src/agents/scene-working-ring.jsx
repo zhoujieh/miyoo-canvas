@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, reducedMotion } from '../ui/motion';
+import { MiyooStatusRing } from '../ui/miyoo-status-ring';
+import { reducedMotion } from '../ui/motion';
 import '../ui/branched-menu.css';
 
 export const SCENE_RING_OFF_DELAY_MS = 500;
-const RING_SPIN_TRANSITION = { duration: 0.9, ease: 'linear', repeat: Infinity };
 
 /**
- * 紧凑 16×16 场景工作态圆环指示器（底环低透明 + 旋转弧线，随单/多 Agent 活跃色着墨）。
- * 遵循 ui/motion 与减敏规范：prefers-reduced-motion: reduce 下禁用无限旋转，降级为静态高亮环。
+ * 紧凑 16×16 场景工作态圆环指示器（复用全站统一 MiyooStatusRing mini 工作态光环，与 AI 悬浮球保持同一视觉语言）。
+ * 遵循减敏规范：prefers-reduced-motion: reduce 下禁用无限旋转，降级为静态高光环。
  */
 export function SceneWorkingRing({
   size = 16,
@@ -18,41 +18,18 @@ export function SceneWorkingRing({
   const reduced = Boolean(reducedMotion());
   const mergedClass = ['scene-working-ring', className].filter(Boolean).join(' ');
   const style = color ? { '--scene-ring-color': color } : undefined;
-  const decorative = !label;
 
   return (
-    <motion.svg
+    <MiyooStatusRing
+      variant="mini"
+      status="working"
+      size={size}
+      reduced={reduced}
       className={mergedClass}
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
+      label={label}
       style={style}
-      role={decorative ? undefined : 'status'}
-      aria-label={decorative ? undefined : label}
-      aria-hidden={decorative ? 'true' : undefined}
       data-scene-working-ring="true"
-      data-reduced-motion={reduced ? 'true' : undefined}
-      animate={reduced ? undefined : { rotate: 360 }}
-      transition={reduced ? undefined : RING_SPIN_TRANSITION}
-    >
-      <circle
-        className="scene-working-ring-track"
-        cx="8"
-        cy="8"
-        r="6"
-        strokeWidth="1.75"
-      />
-      <circle
-        className="scene-working-ring-arc"
-        cx="8"
-        cy="8"
-        r="6"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeDasharray={reduced ? undefined : '12 26'}
-      />
-    </motion.svg>
+    />
   );
 }
 

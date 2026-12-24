@@ -9,15 +9,15 @@ import { companionStreamStore, useCompanionStreamStore } from './companion-strea
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_STATES, PIN_HOVER_SUPPRESS_RADIUS_PX,
   buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
-  reduceCompanionEntry, resolveRestoreTrustDomain, shouldRecordCompanionPointerEvent,
+  reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain, shouldRecordCompanionPointerEvent,
 } from './companion-entry-model.mjs';
 import {
   companionAnchorSignature, companionLayoutSnapshotSignature, isPointNearUnifiedPin,
-  measureCompanionLayoutSnapshot, measureDomAnchor, observeCompanionPlaneLayout,
+  measureCompanionLayoutSnapshot, measureDomAnchor, measureSceneNavItemRect, observeCompanionPlaneLayout,
   projectWorldPointToScreen, shouldSyncCompanionAnchor,
 } from './companion-anchor-dom.mjs';
 import { UnifiedAvatarPinsPortal, clearDoneStyleRulesOnBridges, undoPendingStyleItems } from '../review/unified-avatar-pins';
-export { buildFreeCanvasPromptPayload, ensureAnchorCropAttached, resolveRestoreTrustDomain, undoPendingStyleItems };
+export { buildFreeCanvasPromptPayload, ensureAnchorCropAttached, resolveChangeItemLocateAction, resolveRestoreTrustDomain, undoPendingStyleItems };
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins, resolvePinInteractionPlan } from '../review/unified-avatar-pin-model.mjs';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 
@@ -67,29 +67,6 @@ export async function restoreAnchorWithCrossRouteReplay({
 }
 
 /**
- * 解析修改单条目的定位目标类型（画板 / 分组 Section / 场景 Scene / 缺失），
- * 避免分组或空场景指令因仅查 `model.boards` 被误标 `missingTarget`。
- */
-export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
-  if (!item?.sceneId) return { kind: 'missing' };
-  const id = item.sceneId;
-  if (model?.boards?.has?.(id)) {
-    return { kind: 'board', boardId: id };
-  }
-  if (item.targetType === 'section' || model?.sections?.has?.(id)) {
-    const section = model?.sections?.get?.(id) ?? null;
-    const parentSceneId = section?.parent ?? model?.groupOf?.(id) ?? null;
-    const sceneEntry = parentSceneId ? entries.find(e => e?.id === parentSceneId) ?? null : null;
-    return { kind: 'section', sectionId: id, sceneEntry };
-  }
-  const sceneEntry = entries.find(e => e?.id === id) ?? null;
-  if (item.targetType === 'scene' || sceneEntry) {
-    return sceneEntry ? { kind: 'scene', sceneEntry } : { kind: 'missing' };
-  }
-  return { kind: 'missing' };
-}
-
-/**
  * 工作区随行 MiYoo AI 入口 + 统一头像钉原地闭环 + 评论权限升级 + 属性落气泡编排 Hook。
  */
 export function useCompanionWorkspace({
@@ -97,12 +74,13 @@ export function useCompanionWorkspace({
   mode = 'preview', current, scene, model, bridges, styles, review, changeSheet, mergedAgents = [],
   activeAgents = [], suppressedBoardIds = null, targetAgent = null, agentLaunch = null, storage = null,
   voice = null, selectedBoardIds = [], selectedSection = null, editingSceneId = null, isSceneWorking = false,
-  dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard,
-  cameraControlRef = null, showTransientStatus,
+  settledSceneIds = null, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
+  locateBoard, cameraControlRef = null, showTransientStatus,
 }) {
   const [state, dispatch] = useReducer(reduceCompanionEntry, undefined, createCompanionEntryState);
   const [restoreNotice, setRestoreNotice] = useState(null);
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
+  const [sceneEntryVisible, setSceneEntryVisible] = useState(false);
   const [promptVoiceResult, setPromptVoiceResult] = useState(null);
   const [lastPointerPoint, setLastPointerPoint] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
@@ -110,6 +88,8 @@ export function useCompanionWorkspace({
   const [pinHoverSuppressed, setPinHoverSuppressed] = useState(false);
   const askUserQueue = useCompanionStreamStore(s => s.askUserQueue, companionStreamStore);
   const prevEditingSceneRef = useRef(editingSceneId);
+  const prevSceneIdRef = useRef(current?.id ?? null);
+  const prevWorkingRef = useRef({ sceneId: current?.id ?? null, working: isSceneWorking });
   const voiceNonceRef = useRef(0);
   const uploadedCropsRef = useRef(new Set());
   const stateRef = useRef(state);
@@ -227,12 +207,45 @@ export function useCompanionWorkspace({
   }, [bridges, isPublicReview, changeSheet]);
 
   useEffect(() => {
-    const prev = prevEditingSceneRef.current;
+    const sid = current?.id ?? null;
+    const isRealScene = Boolean(sid && !String(sid).startsWith(':'));
+    const prevEditing = prevEditingSceneRef.current;
     prevEditingSceneRef.current = editingSceneId;
-    if (prev && !editingSceneId && prev === current?.id) {
-      setRecentlyCreatedSceneId(prev);
+    if (prevEditing && !editingSceneId && prevEditing === sid && isRealScene) {
+      setRecentlyCreatedSceneId(prevEditing);
+      setSceneEntryVisible(true);
     }
-  }, [editingSceneId, current?.id]);
+    if (prevSceneIdRef.current !== sid) {
+      prevSceneIdRef.current = sid;
+      setSceneEntryVisible(isRealScene);
+    }
+    const prevWork = prevWorkingRef.current;
+    prevWorkingRef.current = { sceneId: sid, working: isSceneWorking };
+    const settledNow = Boolean(isRealScene && (
+      (prevWork.sceneId === sid && prevWork.working && !isSceneWorking)
+      || (Array.isArray(settledSceneIds) && settledSceneIds.includes(sid))
+    ));
+    if (settledNow) setSceneEntryVisible(true);
+  }, [editingSceneId, current?.id, isSceneWorking, settledSceneIds]);
+
+  const activateSceneEntry = useCallback(sceneId => {
+    const sid = sceneId ?? current?.id ?? null;
+    if (!sid || String(sid).startsWith(':')) return;
+    setPinHoverSuppressed(false);
+    lastAnchorSigRef.current = '';
+    setSceneEntryVisible(true);
+  }, [current?.id]);
+
+  const dismissSceneEntry = useCallback(() => {
+    const curAnchor = stateRef.current?.anchor;
+    const isSceneAnchor = curAnchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || curAnchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED;
+    if (!sceneEntryVisible && !isSceneAnchor) return false;
+    setSceneEntryVisible(false);
+    setRecentlyCreatedSceneId(null);
+    lastAnchorSigRef.current = '';
+    if (isSceneAnchor) dispatch({ type: 'DISMISS', hideCompletely: true });
+    return true;
+  }, [sceneEntryVisible]);
 
   const sectionIds = useMemo(() => {
     const ids = new Set();
@@ -243,14 +256,8 @@ export function useCompanionWorkspace({
   }, [model]);
 
   const unifiedPins = useMemo(() => deriveUnifiedAvatarPins({
-    changeItems: changeSheet?.state?.items ?? [],
-    annotations: review?.stored ?? [],
-    sectionIds,
-    activeAgents,
-    suppressedBoardIds,
-    askUserQueue,
-    currentSceneId: current?.id ?? null,
-    isPublicReview,
+    changeItems: changeSheet?.state?.items ?? [], annotations: review?.stored ?? [], sectionIds,
+    activeAgents, suppressedBoardIds, askUserQueue, currentSceneId: current?.id ?? null, isPublicReview,
   }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, suppressedBoardIds, askUserQueue, current?.id, isPublicReview]);
 
   const hasActiveElementPin = useMemo(() => {
@@ -265,19 +272,9 @@ export function useCompanionWorkspace({
   }, [styles?.selectedPage?.sceneId, styles?.element?.selector, styles?.element?.anchorId, styles?.element?.anchor?.anchorId, unifiedPins]);
 
   syncInputsRef.current = {
-    currentSceneId: current?.id ?? null,
-    sceneBoards: scene?.boards ?? [],
-    selectedBoardIds,
-    selectedSection,
-    styles,
-    review,
-    freeCanvasDraft,
-    hasActiveElementPin,
-    suppressForPinHover: pinHoverSuppressed,
-    bridges,
-    recentlyCreatedSceneId,
-    canCollaborateAgent,
-    mode,
+    currentSceneId: current?.id ?? null, sceneBoards: scene?.boards ?? [], selectedBoardIds, selectedSection,
+    styles, review, freeCanvasDraft, hasActiveElementPin, suppressForPinHover: pinHoverSuppressed,
+    bridges, recentlyCreatedSceneId, sceneEntryVisible, canCollaborateAgent, mode,
   };
 
   useEffect(() => {
@@ -434,7 +431,7 @@ export function useCompanionWorkspace({
     canCollaborateAgent, canvasActive, isPublicReview, mode, current?.id, sceneBoardCount,
     selectedBoardsKey, selectedSection, styleSelector, styleAnchorX, styleAnchorY,
     hasActiveElementPin, draftId, draftType, draftScene, draftPointX, draftPointY,
-    freeDraftId, recentlyCreatedSceneId, pinHoverSuppressed, state.focusPinId,
+    freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, pinHoverSuppressed, state.focusPinId,
   ]);
 
   useEffect(() => {
@@ -562,9 +559,12 @@ export function useCompanionWorkspace({
     if (!pin) return;
     const esc = pin.sceneId ? CSS.escape(pin.sceneId) : null;
     const boardRect = esc ? document.querySelector(`[data-board="${esc}"] .board-surface`)?.getBoundingClientRect() : null;
+    const navRect = !boardRect && pin.sceneId ? measureSceneNavItemRect(pin.sceneId) : null;
     const pt = boardRect
       ? { x: Math.round(boardRect.right - 18), y: Math.round(boardRect.bottom + 14) }
-      : { x: 640, y: 360 };
+      : navRect
+        ? { x: Math.round(navRect.right + 22), y: Math.round(navRect.top + navRect.height / 2) }
+        : { x: 640, y: 360 };
     handlePinInteraction('click', pin, pt, false);
   }, [canCollaborateAgent, unifiedPins, handlePinInteraction]);
 
@@ -775,6 +775,7 @@ export function useCompanionWorkspace({
           return res;
         } : null}
         onSubmitPrompt={handleSubmitPrompt}
+        onDismissSceneEntry={dismissSceneEntry}
         onDismissCommentDraft={draftText => {
           clearTimeout(freeDraftLeaveTimerRef.current);
           lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
@@ -790,5 +791,5 @@ export function useCompanionWorkspace({
     </CompanionOverlayPortal>
   ) : null;
 
-  return { overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult };
+  return { overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry };
 }

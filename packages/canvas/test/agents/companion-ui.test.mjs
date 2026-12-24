@@ -49,7 +49,7 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   };
   const viewportRect = { left: 0, top: 0, width: 1280, height: 720 };
 
-  // 阶段 ① pill：使用 MiyooAvatar 品牌 IP 形象并传真实 status（有待拍板优先 needs-you，干活时外圈套 AgentAuroraGlow）
+  // 阶段 ① pill：使用 MiyooAvatar 品牌 IP 形象并传真实 status（有待拍板优先 needs-you，统一 MiyooStatusRing 驱动光效，无第二套 aurora 叠层）
   const pillHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
     state: createCompanionEntryState({ phase: COMPANION_STATES.PILL, anchor }),
     dispatch: () => {},
@@ -63,7 +63,8 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   assert.match(pillHtml, /data-testid="companion-entry-pill"/);
   assert.match(pillHtml, /data-miyoo-avatar=""/);
   assert.match(pillHtml, /data-status="needs-you"/);
-  assert.match(pillHtml, /data-testid="companion-pill-aurora"/);
+  assert.match(pillHtml, /data-miyoo-status-ring="true"[^>]*data-status="needs-you"[^>]*data-variant="pill"/);
+  assert.doesNotMatch(pillHtml, /data-testid="companion-pill-aurora"/);
   assert.match(pillHtml, /data-has-ask="true"/);
   assert.doesNotMatch(pillHtml, /data-glyph="Sparkles"/);
 

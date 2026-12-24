@@ -455,8 +455,11 @@ export function buildFreeCanvasPromptPayload({
   const resolvedSceneId = typeof rawSceneId === 'string' && rawSceneId.trim()
     ? rawSceneId.trim()
     : ':overview';
-  const worldPoint = anchor?.worldPoint && Number.isFinite(anchor.worldPoint.x) && Number.isFinite(anchor.worldPoint.y)
-    ? { x: Math.round(anchor.worldPoint.x), y: Math.round(anchor.worldPoint.y) }
+  const rawWorld = (anchor?.worldPoint && Number.isFinite(anchor.worldPoint.x) && Number.isFinite(anchor.worldPoint.y))
+    ? anchor.worldPoint
+    : (anchor?.point?.space === 'world' && Number.isFinite(anchor.point.x) && Number.isFinite(anchor.point.y) ? anchor.point : null);
+  const worldPoint = rawWorld
+    ? { x: Math.round(rawWorld.x), y: Math.round(rawWorld.y) }
     : null;
   return {
     text: String(text ?? '').trim(),
@@ -485,4 +488,25 @@ export function ensureAnchorCropAttached({
   if (!cachedCrop) return false;
   void attachAnchorCrop({ anchorId: resolvedAnchorId, cropRef: cachedCrop });
   return true;
+}
+
+/**
+ * 解析修改单条目的定位目标类型（画板 / 分组 Section / 场景 Scene / 缺失），
+ * 避免分组或空场景指令因仅查 `model.boards` 被误标 `missingTarget`。
+ */
+export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
+  if (!item?.sceneId) return { kind: 'missing' };
+  const id = item.sceneId;
+  if (model?.boards?.has?.(id)) return { kind: 'board', boardId: id };
+  if (item.targetType === 'section' || model?.sections?.has?.(id)) {
+    const section = model?.sections?.get?.(id) ?? null;
+    const parentSceneId = section?.parent ?? model?.groupOf?.(id) ?? null;
+    const sceneEntry = parentSceneId ? entries.find(e => e?.id === parentSceneId) ?? null : null;
+    return { kind: 'section', sectionId: id, sceneEntry };
+  }
+  const sceneEntry = entries.find(e => e?.id === id) ?? null;
+  if (item.targetType === 'scene' || sceneEntry) {
+    return sceneEntry ? { kind: 'scene', sceneEntry } : { kind: 'missing' };
+  }
+  return { kind: 'missing' };
 }
