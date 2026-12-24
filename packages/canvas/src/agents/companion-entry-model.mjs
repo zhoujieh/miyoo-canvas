@@ -19,7 +19,6 @@ export const COMPANION_STATES = Object.freeze({
 });
 
 export const COMPANION_ANCHOR_KINDS = Object.freeze({
-  STANDBY: 'standby',
   SCENE_CREATED: 'scene-created',
   EMPTY_SCENE: 'empty-scene',
   BOARD: 'board',
@@ -197,7 +196,13 @@ export function reduceCompanionEntry(state, event) {
     case 'SET_ANCHOR': {
       const anchor = event.anchor ?? null;
       if (!anchor) {
-        if (isCompanionDirtyLocked(state.dirty) && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) {
+        const isComment = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+        if (!event.forceClear && !isComment && isCompanionDirtyLocked(state.dirty)
+          && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) {
+          return state;
+        }
+        if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.lockedSide
+          && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.pendingStyleItemIds.length) {
           return state;
         }
         return {
@@ -209,6 +214,7 @@ export function reduceCompanionEntry(state, event) {
           focusPinId: null,
           styleSummary: null,
           pendingStyleItemIds: [],
+          dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
 
@@ -229,15 +235,15 @@ export function reduceCompanionEntry(state, event) {
           ...state,
           anchor,
           phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL,
-          lockedSide: autoExpandComposer ? (event.side ?? state.placementSide ?? 'bottom') : null,
+          lockedSide: autoExpandComposer ? (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? null : (event.side ?? state.placementSide ?? 'bottom')) : null,
         };
       }
-      if (autoExpandComposer && state.phase === COMPANION_STATES.PILL) {
+      if (autoExpandComposer) {
         return {
           ...state,
           anchor,
           phase: COMPANION_STATES.COMPOSER,
-          lockedSide: event.side ?? state.placementSide ?? 'bottom',
+          lockedSide: anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? null : (event.side ?? state.placementSide ?? 'bottom'),
         };
       }
       return { ...state, anchor };
@@ -348,32 +354,34 @@ export function reduceCompanionEntry(state, event) {
     }
 
     case 'SUBMIT_SUCCESS': {
+      const hideAfter = Boolean(event.hideAfterSubmit || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || !state.anchor);
       return {
         ...state,
-        phase: state.anchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN,
+        phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
+        anchor: hideAfter ? null : state.anchor,
         lockedSide: null,
         focusPinId: null,
         styleSummary: null,
         pendingStyleItemIds: [],
-        dirty: {
-          ...state.dirty,
-          hasText: false,
-          isComposing: false,
-          isRecording: false,
-          hasOpenSubmenu: false,
-        },
+        dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 
     case 'DISMISS': {
+      const hideCompletely = Boolean(event.hideCompletely || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
+      if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) {
+        return state;
+      }
       return {
         ...state,
-        phase: event.hideCompletely || !state.anchor ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
+        phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
+        anchor: hideCompletely ? null : state.anchor,
         lockedSide: null,
         focusTurnId: null,
         focusPinId: null,
         styleSummary: null,
         pendingStyleItemIds: [],
+        dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 
@@ -390,11 +398,28 @@ export function reduceCompanionEntry(state, event) {
 /**
  * 汇总全量禁区矩形（可见画板主体、右上角 `(i)`/`←` 外置操作栏、标题热区、工具栏、属性面板、侧栏、底栏）。
  */
+function rectMatches(a, b) {
+  if (!a || !b) return false;
+  return Math.abs(a.left - b.left) <= 2 && Math.abs(a.top - b.top) <= 2
+    && Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2;
+}
+
+function isHardObstacle(obs, activeBoardIds, hostRect, boardRect) {
+  if (!obs) return false;
+  if (obs.kind === 'neighbor-board') return false;
+  if (obs.kind === 'active-board') return true;
+  if (obs.kind === 'board') {
+    if (obs.boardId && activeBoardIds.size > 0) return activeBoardIds.has(obs.boardId);
+    return rectMatches(obs, hostRect) || rectMatches(obs, boardRect);
+  }
+  return true;
+}
+
 function buildObstacleList({ obstacles = [], inspectorRect = null, toolbarRect = null, leftPanelRect = null, bottomBarRect = null }) {
   const list = [];
   for (const raw of obstacles ?? []) {
     const r = normalizeRect(raw);
-    if (r && r.width > 0 && r.height > 0) list.push(r);
+    if (r && r.width > 0 && r.height > 0) list.push(raw.boardId ? { ...r, boardId: raw.boardId } : r);
   }
   for (const [raw, kind] of [
     [inspectorRect, 'inspector'],
@@ -518,26 +543,27 @@ export function computeCompanionPlacement({
   );
   const height = surfaceHeight ?? (isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
 
-  // 1) 未选中对象（默认待机态）：画布右下角安全待机位（不挡缩放栏、状态栏与右侧工具栏）
-  if (anchor.kind === COMPANION_ANCHOR_KINDS.STANDBY) {
-    const standbyRight = safe.right - 8;
-    const standbyBottom = safe.bottom - 12;
-    const x = Math.round(clamp(standbyRight - width, safe.left, safe.right - width));
-    const y = Math.round(clamp(standbyBottom - height, safe.top, safe.bottom - height));
+  // 1) 按 C 评论打点：就在鼠标点击的精准落点原地直接展开（优先右侧，空间不足翻至左侧，不跳离画板）
+  if (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && anchor.point && Number.isFinite(anchor.point.x) && Number.isFinite(anchor.point.y)) {
+    const fitsRight = (anchor.point.x + gap + width) <= safe.right;
+    const side = (lockedSide === 'left' || lockedSide === 'right') ? lockedSide : (fitsRight ? 'right' : 'left');
+    const rawX = side === 'right' ? (anchor.point.x + gap) : (anchor.point.x - gap - width);
+    const x = Math.round(clamp(rawX, safe.left, safe.right - width));
+    const y = Math.round(clamp(anchor.point.y - 24, safe.top, safe.bottom - height));
     return {
       x,
       y,
       width: Math.round(width),
       height: Math.round(height),
-      side: 'bottom',
-      growOrigin: 'bottom right',
+      side,
+      growOrigin: side === 'left' ? 'right top' : 'left top',
       degradedToBoard: false,
       overlapArea: 0,
       bridgeRect: null,
     };
   }
 
-  // 2) 0 画板空场景 / 新建场景失焦：画布全空无障碍，取鼠标最后落点附近或画布中心偏上
+  // 2) 0 画板空场景 / 新建场景失焦：画布正中偏上出现
   if (anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) {
     const hasPointer = Boolean(
       lastPointerPoint
@@ -610,19 +636,28 @@ export function computeCompanionPlacement({
 
   if (!hostRect) return null;
 
+  const hasPointer = Boolean(lastPointerPoint && Number.isFinite(lastPointerPoint.x) && Number.isFinite(lastPointerPoint.y));
   const alignY = elementRect && !degradedToBoard
     ? clamp(elementRect.top + elementRect.height / 2 - COMPANION_PILL_SIZE / 2, hostRect.top + 8, Math.max(hostRect.top + 8, hostRect.bottom - COMPANION_PILL_SIZE))
     : (anchor.kind === COMPANION_ANCHOR_KINDS.SECTION
       ? hostRect.top + Math.max(0, (hostRect.height - COMPANION_PILL_SIZE) / 2)
-      : hostRect.top + hostRect.height / 2 - COMPANION_PILL_SIZE / 2);
+      : (hasPointer
+        ? clamp(lastPointerPoint.y - COMPANION_PILL_SIZE / 2, hostRect.top + 8, Math.max(hostRect.top + 8, hostRect.bottom - COMPANION_PILL_SIZE))
+        : hostRect.top + hostRect.height / 2 - COMPANION_PILL_SIZE / 2));
 
   const alignX = elementRect && !degradedToBoard
     ? clamp(elementRect.left + elementRect.width / 2 - COMPANION_PILL_SIZE / 2, hostRect.left, Math.max(hostRect.left, hostRect.right - COMPANION_PILL_SIZE))
-    : hostRect.left + hostRect.width / 2 - COMPANION_PILL_SIZE / 2;
+    : (hasPointer
+      ? clamp(lastPointerPoint.x - COMPANION_PILL_SIZE / 2, hostRect.left, Math.max(hostRect.left, hostRect.right - COMPANION_PILL_SIZE))
+      : hostRect.left + hostRect.width / 2 - COMPANION_PILL_SIZE / 2);
 
   const isBoardKind = anchor.kind === COMPANION_ANCHOR_KINDS.BOARD || anchor.kind === COMPANION_ANCHOR_KINDS.BOARDS;
   const isSectionKind = anchor.kind === COMPANION_ANCHOR_KINDS.SECTION;
   const isPinOrComment = anchor.kind === COMPANION_ANCHOR_KINDS.PIN || anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+
+  const activeBoardIds = new Set();
+  if (anchor.boardId) activeBoardIds.add(anchor.boardId);
+  if (Array.isArray(anchor.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
 
   const rawCandidates = [
     { side: 'bottom', pillX: alignX, pillY: hostRect.bottom + gap, bias: isBoardKind ? -12 : 0 },
@@ -631,40 +666,30 @@ export function computeCompanionPlacement({
     { side: 'top', pillX: alignX, pillY: hostRect.top - gap - COMPANION_PILL_SIZE, bias: 6 },
   ];
 
-  // 逐一为 4 个候选出口计算避开 `(i)` 后的位置、重叠面积与鼠标距离得分：
-  // 阶段 ①（40×40 pill）严格按 pill 自身尺寸判零遮挡，确保紧贴目标画板外缘 12px 不被 380px 预测框挤偏；
-  // 阶段 ②/③ 展开时再由 buildBoxForSide 向安全视口内夹紧展开。
+  // 核心打分原则：唯一强禁区=当前操作目标内容/(i)按钮/固定面板/视口边界；允许必要时遮挡非目标相邻画板（仅作轻量平局微调），始终离鼠标最近
   const scored = rawCandidates.map(cand => {
     const cleared = clearBoardActionObstacles(cand.pillX, cand.pillY, cand.side, actionObstacles, gap, hostRect);
     const pillLeft = clamp(cleared.x, safe.left, safe.right - COMPANION_PILL_SIZE);
     const pillTop = clamp(cleared.y, safe.top, safe.bottom - COMPANION_PILL_SIZE);
-    const pillBox = {
-      left: pillLeft,
-      top: pillTop,
-      right: pillLeft + COMPANION_PILL_SIZE,
-      bottom: pillTop + COMPANION_PILL_SIZE,
-    };
-    const expandedBox = isPill ? null : buildBoxForSide({
-      side: cand.side,
-      pillX: pillLeft,
-      pillY: pillTop,
-      width,
-      height,
-      safe,
-    });
+    const pillBox = { left: pillLeft, top: pillTop, right: pillLeft + COMPANION_PILL_SIZE, bottom: pillTop + COMPANION_PILL_SIZE };
+    const expandedBox = isPill ? null : buildBoxForSide({ side: cand.side, pillX: pillLeft, pillY: pillTop, width, height, safe });
 
-    let pillOverlap = 0;
+    let hardPillOverlap = 0;
+    let softNeighborOverlap = 0;
     let pillActionOverlap = 0;
-    let surfaceOverlap = 0;
+    let hardSurfaceOverlap = 0;
     let surfaceActionOverlap = 0;
     for (const obs of allObstacles) {
       const po = rectOverlapArea(pillBox, obs);
-      pillOverlap += po;
       const isActionObs = obs.kind === 'board-actions' || obs.kind === 'board-heading' || obs.kind === 'section-actions';
+      const hard = isHardObstacle(obs, activeBoardIds, hostRect, boardRect);
+      if (hard) hardPillOverlap += po;
+      else softNeighborOverlap += po;
       if (isActionObs) pillActionOverlap += po;
       if (expandedBox) {
         const so = rectOverlapArea(expandedBox, obs);
-        surfaceOverlap += so;
+        if (hard) hardSurfaceOverlap += so;
+        else softNeighborOverlap += so * 0.25;
         if (isActionObs) surfaceActionOverlap += so;
       }
     }
@@ -675,56 +700,27 @@ export function computeCompanionPlacement({
       safe,
     );
     const rawSurfaceOverflow = expandedBox
-      ? viewportOverflowArea(
-        { left: expandedBox.rawLeft, top: expandedBox.rawTop, right: expandedBox.rawLeft + expandedBox.width, bottom: expandedBox.rawTop + expandedBox.height },
-        safe,
-      )
+      ? viewportOverflowArea({ left: expandedBox.rawLeft, top: expandedBox.rawTop, right: expandedBox.rawLeft + expandedBox.width, bottom: expandedBox.rawTop + expandedBox.height }, safe)
       : 0;
     const clampDrift = Math.hypot(pillLeft - cleared.x, pillTop - cleared.y);
+    const softNeighborPenalty = Math.min(32, softNeighborOverlap * 0.02);
 
     const totalOverlap = isPill
-      ? (pillOverlap + pillActionOverlap + pillElementSelfOverlap)
-      : (surfaceOverlap + surfaceActionOverlap + surfaceElementSelfOverlap);
-    const overlapPenalty = isPill
-      ? (
-        pillOverlap * 5000
-        + pillActionOverlap * 8000
-        + pillElementSelfOverlap * 9000
-        + rawPillOverflow * 3000
-        + clampDrift * 2000
-      )
-      : (
-        pillOverlap * 5000
-        + (pillActionOverlap + surfaceActionOverlap) * 8000
-        + (pillElementSelfOverlap + surfaceElementSelfOverlap) * 9000
-        + surfaceOverlap * 1000
-        + rawPillOverflow * 3000
-        + rawSurfaceOverflow * 400
-      );
+      ? (hardPillOverlap + pillActionOverlap + pillElementSelfOverlap)
+      : (hardSurfaceOverlap + surfaceActionOverlap + surfaceElementSelfOverlap);
+    const hardPenalty = isPill
+      ? (hardPillOverlap * 5000 + pillActionOverlap * 8000 + pillElementSelfOverlap * 9000 + rawPillOverflow * 3000 + clampDrift * 2000)
+      : (hardPillOverlap * 5000 + (pillActionOverlap + surfaceActionOverlap) * 8000 + (pillElementSelfOverlap + surfaceElementSelfOverlap) * 9000 + hardSurfaceOverlap * 1000 + rawPillOverflow * 3000 + rawSurfaceOverflow * 400);
+    const overlapPenalty = hardPenalty + softNeighborPenalty;
 
     const candCenter = { x: pillLeft + COMPANION_PILL_SIZE / 2, y: pillTop + COMPANION_PILL_SIZE / 2 };
-    const pointerDist = (lastPointerPoint && Number.isFinite(lastPointerPoint.x) && Number.isFinite(lastPointerPoint.y))
-      ? Math.hypot(candCenter.x - lastPointerPoint.x, candCenter.y - lastPointerPoint.y)
-      : null;
-    const targetDist = targetCenter
-      ? Math.hypot(candCenter.x - targetCenter.x, candCenter.y - targetCenter.y)
-      : 0;
-    // 画板/多画板无偏向指针时，默认优先正下方居中外侧（避开高宽比差异导致误偏左右）
+    const pointerDist = hasPointer ? Math.hypot(candCenter.x - lastPointerPoint.x, candCenter.y - lastPointerPoint.y) : null;
+    const targetDist = targetCenter ? Math.hypot(candCenter.x - targetCenter.x, candCenter.y - targetCenter.y) : 0;
     const distScore = pointerDist !== null
       ? (isBoardKind ? pointerDist : (pointerDist * 0.72 + targetDist * 0.28))
-      : (isBoardKind
-        ? (cand.side === 'bottom' ? 0 : cand.side === 'top' ? 40 : cand.side === 'left' ? 60 : 80)
-        : targetDist);
+      : (isBoardKind ? (cand.side === 'bottom' ? 0 : cand.side === 'top' ? 40 : cand.side === 'left' ? 60 : 80) : targetDist);
 
-    return {
-      side: cand.side,
-      pillX: pillLeft,
-      pillY: pillTop,
-      totalOverlap,
-      overlapPenalty,
-      distScore,
-      score: overlapPenalty + distScore + cand.bias,
-    };
+    return { side: cand.side, pillX: pillLeft, pillY: pillTop, totalOverlap, overlapPenalty, hardPenalty, distScore, score: overlapPenalty + distScore + cand.bias };
   });
 
   const effectivePrevSide = prevPlacement?.side ?? prevSide ?? null;

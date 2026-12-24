@@ -14,6 +14,7 @@ import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoicePill } from '../ui/voice-pill';
 import {
+  AnimatePresence,
   MOTION_DURATION,
   MOTION_EASE,
   motion,
@@ -77,18 +78,28 @@ export function readCompanionChromeRects(doc = typeof document !== 'undefined' ?
 }
 
 /**
- * 采集画布当前全部禁区障碍矩形（全部可见画板主体、右上角 `(i)`/`←` 外置操作栏、标题热区）。
+ * 采集画布当前禁区障碍矩形：区分当前操作画板（硬禁区）与非目标相邻画板（仅作轻量平局微调），
+ * 并采集当前画板的 `(i)`/`←` 外置操作栏与标题热区。
  */
-function collectLiveObstacles() {
+function collectLiveObstacles(anchor = null) {
   if (typeof document === 'undefined') return EMPTY;
+  const activeBoardIds = new Set();
+  if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
+  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
   const list = [];
   for (const el of document.querySelectorAll('[data-board] .board-surface')) {
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board' });
+    if (r.width <= 0 || r.height <= 0) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    const isActive = Boolean(boardId && activeBoardIds.has(boardId));
+    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
   }
   for (const el of document.querySelectorAll('.board-title-actions')) {
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions' });
+    if (r.width <= 0 || r.height <= 0) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions', boardId });
   }
   for (const el of document.querySelectorAll('.board-heading')) {
     const r = el.getBoundingClientRect();
@@ -97,9 +108,10 @@ function collectLiveObstacles() {
     const top = row && row.height > 0 ? Math.min(r.top, row.top) : r.top;
     const right = row && row.width > 0 ? Math.max(r.right, row.right) : r.right;
     const bottom = row && row.height > 0 ? Math.max(r.bottom, row.bottom) : r.bottom;
-    if (right > left && bottom > top) {
-      list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading' });
-    }
+    if (right <= left || bottom <= top) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading', boardId });
   }
   for (const el of document.querySelectorAll('.section-title-actions')) {
     const r = el.getBoundingClientRect();
@@ -166,6 +178,8 @@ export function CompanionEntrySurface({
   const placementSideRef = useRef(state.placementSide ?? 'bottom');
   placementSideRef.current = state.placementSide ?? 'bottom';
   const prevPlacementRef = useRef(null);
+  const pinnedSideRef = useRef({ key: '', side: null, layoutVersion: -1 });
+  const prevDraftIdRef = useRef('');
   const hadVisiblePosRef = useRef(false);
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
@@ -188,25 +202,40 @@ export function CompanionEntrySurface({
     setText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
   }, [promptVoiceResult]);
 
+  const activeDraftId = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? (state.anchor.draftId ?? '') : '';
   useEffect(() => {
     if (state.phase === COMPANION_STATES.PILL || state.phase === COMPANION_STATES.HIDDEN) {
-      submenuOpenRef.current = false;
-      setSubmenuOpen(false);
+      if (submenuOpenRef.current) {
+        submenuOpenRef.current = false;
+        setSubmenuOpen(false);
+      }
+      if (state.phase === COMPANION_STATES.HIDDEN) {
+        setText(prev => (prev ? '' : prev));
+      }
     }
   }, [state.phase]);
 
   useEffect(() => {
+    if (prevDraftIdRef.current !== activeDraftId) {
+      prevDraftIdRef.current = activeDraftId;
+      setText(prev => (prev ? '' : prev));
+    }
+  }, [activeDraftId]);
+
+  const hasText = Boolean(text.trim());
+  const hasPendingAsk = pendingAskCount > 0;
+  useEffect(() => {
     dispatch({
       type: 'SET_DIRTY',
       patch: {
-        hasText: Boolean(text.trim()),
+        hasText,
         isComposing: composing,
         isRecording: isVoiceRecording,
         hasOpenSubmenu: submenuOpen,
-        hasPendingAskUser: pendingAskCount > 0,
+        hasPendingAskUser: hasPendingAsk,
       },
     });
-  }, [text, composing, isVoiceRecording, submenuOpen, pendingAskCount, dispatch]);
+  }, [hasText, composing, isVoiceRecording, submenuOpen, hasPendingAsk, dispatch]);
 
   useEffect(() => {
     clearTimeout(armTimerRef.current);
@@ -238,13 +267,27 @@ export function CompanionEntrySurface({
     ? COMPANION_STATES.PILL
     : effectivePhase;
 
+  const anchorTargetKey = state.anchor
+    ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}`
+    : '';
+
   const placement = useMemo(() => {
+    if (!state.anchor) {
+      pinnedSideRef.current = { key: '', side: null, layoutVersion };
+      prevPlacementRef.current = null;
+      return null;
+    }
+    // 锚定后位置稳如泰山：同一目标在未换选、未缩放平移期间锁住已选出的冠军贴边，绝不无故跳边
+    if (pinnedSideRef.current.key !== anchorTargetKey || pinnedSideRef.current.layoutVersion !== layoutVersion) {
+      pinnedSideRef.current = { key: anchorTargetKey, side: null, layoutVersion };
+    }
+    const effectiveLockedSide = state.lockedSide ?? pinnedSideRef.current.side;
     const chromeRects = readCompanionChromeRects();
     const resolved = computeCompanionPlacement({
       anchor: state.anchor,
       viewport: viewportRect ?? readViewportRect(),
       phase: placementPhase,
-      obstacles: obstacles ?? collectLiveObstacles(),
+      obstacles: obstacles ?? collectLiveObstacles(state.anchor),
       lastPointerPoint,
       inspectorRect: inspectorRect ?? chromeRects.inspectorRect,
       toolbarRect: toolbarRect ?? chromeRects.toolbarRect,
@@ -252,12 +295,18 @@ export function CompanionEntrySurface({
       bottomBarRect: bottomBarRect ?? chromeRects.bottomBarRect,
       prevSide: state.placementSide,
       prevPlacement: prevPlacementRef.current,
-      lockedSide: state.lockedSide,
+      lockedSide: effectiveLockedSide,
     });
-    if (resolved) prevPlacementRef.current = resolved;
+    if (resolved) {
+      prevPlacementRef.current = resolved;
+      if (!pinnedSideRef.current.side && resolved.side && resolved.side !== 'center') {
+        pinnedSideRef.current = { key: anchorTargetKey, side: resolved.side, layoutVersion };
+      }
+    }
     return resolved;
   }, [
     state.anchor,
+    anchorTargetKey,
     viewportRect,
     placementPhase,
     layoutVersion,
@@ -378,13 +427,15 @@ export function CompanionEntrySurface({
 
   const handleDismiss = () => {
     if (isCommentDraft) onDismissCommentDraft?.();
-    dispatch({ type: 'DISMISS' });
+    setText('');
+    dispatch({ type: 'DISMISS', hideCompletely: isCommentDraft });
   };
 
-  if (!canCollaborateAgent || state.phase === COMPANION_STATES.HIDDEN || !placement) {
+  if (!canCollaborateAgent) {
     return null;
   }
 
+  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement);
   const isPill = effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING;
   const isCard = effectivePhase === COMPANION_STATES.SESSION_CARD;
   const targetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
@@ -467,17 +518,24 @@ export function CompanionEntrySurface({
   ) : undefined;
 
   return (
-    <motion.div
-      ref={portalRef}
-      className="companion-entry-portal"
-      data-testid="companion-entry-portal"
-      data-companion-phase={state.phase}
-      data-companion-stage={stageName}
-      data-companion-side={placement.side}
-      style={typeof window === 'undefined'
-        ? { transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)` }
-        : { x: springX, y: springY }}
-    >
+    <AnimatePresence>
+      {isVisible && (
+        <motion.div
+          key="companion-portal"
+          ref={portalRef}
+          className="companion-entry-portal"
+          data-testid="companion-entry-portal"
+          data-companion-phase={state.phase}
+          data-companion-stage={stageName}
+          data-companion-side={placement.side}
+          initial={reduced ? false : { opacity: 0, scale: 0.92 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={reduced ? undefined : { opacity: 0, scale: 0.92 }}
+          transition={contentFadeTransition}
+          style={typeof window === 'undefined'
+            ? { transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)` }
+            : { x: springX, y: springY }}
+        >
       {placement.bridgeRect && !isPill && (
         <div
           className="companion-hover-bridge"
@@ -696,7 +754,9 @@ export function CompanionEntrySurface({
           </motion.div>
         )}
       </motion.div>
-    </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

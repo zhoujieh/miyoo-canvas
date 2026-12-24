@@ -575,7 +575,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
   const companion = useCompanionWorkspace({
-    canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview,
+    canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview, mode,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
     activeAgents: workspaceActivity.effectiveAgents, targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,

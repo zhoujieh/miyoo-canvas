@@ -86,12 +86,10 @@ export function useCanvasReview({
   const noteMissing = Boolean(active && (!rawNote || !boards.has(rawNote.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !noteResolvedOrVerified && !repliesOf(note).some(reply => reply.id === draft.replyId));
 
-  // 等回执和本地数据都到齐，再一次提交正文，避免先卸载输入条造成空帧。
+  const useUnifiedCompanion = Boolean(capabilities.canCollaborateAgent && capabilities.serverMode !== 'public-review');
   if (savedId && stored.some(item => item.id === savedId)) {
-    setDraft(null);
-    setReplying(false);
-    setActive(savedId);
-    setSavedId(null);
+    setDraft(null); setReplying(false); setSavedId(null);
+    if (!useUnifiedCompanion) setActive(savedId);
   }
 
   useEffect(() => {
@@ -464,8 +462,8 @@ export function useCanvasReview({
     return update(body, adding ? data.etags.annotations : draft.etag, {
       replay,
       saved() {
-        if (adding) setSavedId(id);
-        else setDraft(null);
+        if (adding && !useUnifiedCompanion) setSavedId(id);
+        else { setDraft(null); setActive(null); setSavedId(null); }
       },
     });
   }

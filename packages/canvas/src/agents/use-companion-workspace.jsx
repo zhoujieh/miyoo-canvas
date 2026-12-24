@@ -16,6 +16,7 @@ import {
   companionAnchorSignature,
   measureDomAnchor,
   observeCompanionPlaneLayout,
+  shouldSyncCompanionAnchor,
 } from './companion-anchor-dom.mjs';
 import {
   HoldCompareOverlay,
@@ -107,6 +108,7 @@ export function useCompanionWorkspace({
   connected = true,
   canCollaborateAgent = true,
   isPublicReview = false,
+  mode = 'preview',
   current,
   scene,
   model,
@@ -144,6 +146,20 @@ export function useCompanionWorkspace({
   const stateRef = useRef(state);
   stateRef.current = state;
   const lastAnchorSigRef = useRef('');
+  const autoExpandedKeyRef = useRef('');
+  const syncInputsRef = useRef(null);
+  syncInputsRef.current = {
+    currentSceneId: current?.id ?? null,
+    sceneBoards: scene?.boards ?? [],
+    selectedBoardIds,
+    selectedSection,
+    styles,
+    review,
+    bridges,
+    recentlyCreatedSceneId,
+    canCollaborateAgent,
+    mode,
+  };
   const syncAnchorRef = useRef(null);
 
   // 仅在用户主动操作落点（pointerdown）更新 lastPointerPoint，严禁普通 pointermove 改写导致鼠标去 hover 入口时圆球逃跑
@@ -221,43 +237,41 @@ export function useCompanionWorkspace({
     isPublicReview,
   }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, isPublicReview]);
 
+  // 彻底稳定化的锚点同步回调（零外部对象依赖，仅在签名真正变化时派发一次，根治 React #185 死循环）
   const syncAnchor = useCallback(() => {
     const curState = stateRef.current;
-    if (curState.focusPinId && (curState.phase === COMPANION_STATES.SESSION_CARD || curState.phase === COMPANION_STATES.COMPOSER)) return;
-    const anchor = measureDomAnchor({
-      currentSceneId: current?.id,
-      sceneBoards: scene?.boards ?? [],
-      selectedBoardIds,
-      selectedSection,
-      styles,
-      review,
-      bridges,
-      recentlyCreatedSceneId,
-      canCollaborateAgent,
-    });
-    const autoExpand = Boolean(
-      anchor && (
-        anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
-        || ((anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) && recentlyCreatedSceneId === current?.id)
-      ),
-    );
-    const nextSig = companionAnchorSignature(anchor);
-    if (nextSig !== lastAnchorSigRef.current || autoExpand) {
-      lastAnchorSigRef.current = nextSig;
-      dispatch({ type: 'SET_ANCHOR', anchor, autoExpandComposer: autoExpand });
-      if (autoExpand && recentlyCreatedSceneId === current?.id) setRecentlyCreatedSceneId(null);
+    if (curState.focusPinId && (
+      curState.phase === COMPANION_STATES.SESSION_CARD
+      || curState.phase === COMPANION_STATES.COMPOSER
+      || curState.phase === COMPANION_STATES.HOVER_LEAVING
+    )) {
+      return;
     }
-  }, [
-    current?.id,
-    scene?.boards,
-    selectedBoardIds,
-    selectedSection,
-    styles,
-    review,
-    bridges,
-    recentlyCreatedSceneId,
-    canCollaborateAgent,
-  ]);
+    const inputs = syncInputsRef.current;
+    if (!inputs) return;
+    const anchor = measureDomAnchor(inputs);
+    const nextSig = companionAnchorSignature(anchor);
+    const decision = shouldSyncCompanionAnchor({
+      nextSig,
+      lastSig: lastAnchorSigRef.current,
+      anchor,
+      recentlyCreatedSceneId: inputs.recentlyCreatedSceneId,
+      currentSceneId: inputs.currentSceneId,
+      lastAutoExpandedKey: autoExpandedKeyRef.current,
+    });
+    if (!decision.shouldDispatch) return;
+    lastAnchorSigRef.current = nextSig;
+    autoExpandedKeyRef.current = decision.nextAutoExpandedKey;
+    dispatch({
+      type: 'SET_ANCHOR',
+      anchor,
+      autoExpandComposer: decision.autoExpandComposer,
+      forceClear: !anchor && curState.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+    });
+    if (decision.autoExpandComposer && inputs.recentlyCreatedSceneId === inputs.currentSceneId) {
+      setRecentlyCreatedSceneId(null);
+    }
+  }, []);
   syncAnchorRef.current = syncAnchor;
 
   // 监听相机变换（含首屏 fitView）、ResizeObserver、画板移动结束与滚轮缩放，用单帧 rAF 重测 anchor.rect 消除初始坐标滞后
@@ -278,27 +292,48 @@ export function useCompanionWorkspace({
     });
   }, [canCollaborateAgent, canvasActive, isPublicReview, bridges]);
 
+  const selectedBoardsKey = Array.isArray(selectedBoardIds) ? selectedBoardIds.join(',') : '';
+  const sceneBoardCount = scene?.boards?.length ?? 0;
+  const styleSelector = styles?.element?.selector ?? '';
+  const styleAnchorX = styles?.anchorRect?.x ?? null;
+  const styleAnchorY = styles?.anchorRect?.y ?? null;
+  const draftId = review?.draft?.id ?? '';
+  const draftType = review?.draft?.type ?? '';
+  const draftScene = review?.draft?.anchor?.scene ?? '';
+  const draftPointX = review?.draft?.anchor?.point?.x ?? null;
+  const draftPointY = review?.draft?.anchor?.point?.y ?? null;
+
   useEffect(() => {
-    if (!canCollaborateAgent || !canvasActive || isPublicReview) return undefined;
-    syncAnchor();
-    const raf = requestAnimationFrame(syncAnchor);
+    if (!canCollaborateAgent || !canvasActive || isPublicReview) {
+      if (lastAnchorSigRef.current !== '' || stateRef.current.anchor !== null) {
+        lastAnchorSigRef.current = '';
+        autoExpandedKeyRef.current = '';
+        dispatch({ type: 'SET_ANCHOR', anchor: null, forceClear: true });
+      }
+      return undefined;
+    }
+    syncAnchorRef.current?.();
+    const raf = requestAnimationFrame(() => syncAnchorRef.current?.());
     return () => cancelAnimationFrame(raf);
   }, [
     canCollaborateAgent,
     canvasActive,
     isPublicReview,
+    mode,
     current?.id,
-    scene?.boards?.length,
-    selectedBoardIds.join(','),
+    sceneBoardCount,
+    selectedBoardsKey,
     selectedSection,
-    styles?.element?.selector,
-    styles?.anchorRect?.x,
-    styles?.anchorRect?.y,
-    review?.draft?.id,
-    review?.draft?.type,
+    styleSelector,
+    styleAnchorX,
+    styleAnchorY,
+    draftId,
+    draftType,
+    draftScene,
+    draftPointX,
+    draftPointY,
     recentlyCreatedSceneId,
     state.focusPinId,
-    syncAnchor,
   ]);
 
   useEffect(() => {
@@ -450,12 +485,16 @@ export function useCompanionWorkspace({
     if (!canCollaborateAgent) return false;
     const trimmed = String(text ?? '').trim();
 
-    // 1) 按 C 评论草稿直发：直接走 review.submitDirect，落同款头像气泡
+    // 1) 按 C 评论草稿直发：直接走 review.submitDirect，落同款头像气泡并清理草稿签名
     if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && review?.submitDirect) {
       if (!trimmed) return false;
       const res = await review.submitDirect(trimmed, {
         targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
       });
+      if (res?.ok !== false) {
+        lastAnchorSigRef.current = '';
+        autoExpandedKeyRef.current = '';
+      }
       return Boolean(res?.ok !== false);
     }
 
@@ -549,7 +588,12 @@ export function useCompanionWorkspace({
 
   const handleSaveCommentOnly = useCallback(async text => {
     if (!review?.submit || !text?.trim()) return false;
-    return Boolean(await review.submit(text.trim()));
+    const ok = Boolean(await review.submit(text.trim()));
+    if (ok) {
+      lastAnchorSigRef.current = '';
+      autoExpandedKeyRef.current = '';
+    }
+    return ok;
   }, [review]);
 
   const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
@@ -577,7 +621,7 @@ export function useCompanionWorkspace({
     return pin?.items ?? [];
   }, [state.focusPinId, unifiedPins]);
 
-  const overlay = canCollaborateAgent ? (
+  const overlay = (canCollaborateAgent && !isPublicReview) ? (
     <>
       <UnifiedAvatarPinsPortal
         visible={canvasActive && overlays}
@@ -619,7 +663,11 @@ export function useCompanionWorkspace({
         } : null}
         onSubmitPrompt={handleSubmitPrompt}
         onSaveCommentOnly={handleSaveCommentOnly}
-        onDismissCommentDraft={() => review?.dismissExpanded?.()}
+        onDismissCommentDraft={() => {
+          lastAnchorSigRef.current = '';
+          autoExpandedKeyRef.current = '';
+          review?.dismissExpanded?.();
+        }}
         onSendFollowUp={text => handleSubmitPrompt({ text, anchor: state.anchor })}
         onHoldCompareStart={handleHoldCompareStart}
         onHoldCompareEnd={handleHoldCompareEnd}

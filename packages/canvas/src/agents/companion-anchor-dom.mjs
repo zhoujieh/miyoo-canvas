@@ -17,15 +17,6 @@ function unionRects(rects) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
-function normalizeElementPoint(rect, viewport) {
-  if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
-  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
-  return {
-    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / viewport.w)),
-    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / viewport.h)),
-  };
-}
-
 function measureCommentDraftPoint(draft, bridges) {
   if (!draft?.anchor?.scene || typeof document === 'undefined') return null;
   const esc = CSS.escape(draft.anchor.scene);
@@ -70,7 +61,54 @@ export function companionAnchorSignature(anchor) {
 }
 
 /**
- * 从当前 DOM 测量随行 AI 入口的目标锚点（按优先级：评论草稿 > 选中元素 > 分组 > 画板 > 空场景 > 待机位）。
+ * 判断是否需要派发 SET_ANCHOR（仅在签名真正变化时派发，严禁因 autoExpand 恒为 true 反复派发导致 React #185）。
+ */
+export function shouldSyncCompanionAnchor({
+  nextSig = '',
+  lastSig = '',
+  anchor = null,
+  recentlyCreatedSceneId = null,
+  currentSceneId = null,
+  lastAutoExpandedKey = '',
+}) {
+  if (nextSig === lastSig) {
+    return { shouldDispatch: false, autoExpandComposer: false, nextAutoExpandedKey: lastAutoExpandedKey };
+  }
+  let expandKey = '';
+  if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && anchor.draftId) {
+    expandKey = `comment:${anchor.draftId}`;
+  } else if (
+    (anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
+    && recentlyCreatedSceneId
+    && recentlyCreatedSceneId === currentSceneId
+  ) {
+    expandKey = `scene:${currentSceneId}`;
+  }
+  const autoExpandComposer = Boolean(expandKey && expandKey !== lastAutoExpandedKey);
+  return {
+    shouldDispatch: true,
+    autoExpandComposer,
+    nextAutoExpandedKey: expandKey,
+  };
+}
+
+function normalizeElementPoint(rect, viewport) {
+  if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
+  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
+  return {
+    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / viewport.w)),
+    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / viewport.h)),
+  };
+}
+
+/**
+ * 从当前 DOM 测量随行 AI 入口的目标锚点（统一规则：选择了内容就出现入口，空白/手势时隐藏，无右下角待机位）：
+ * ① 按 C 评论打点（COMMENT_DRAFT）；
+ * ② 按 V 选中页面内元素（ELEMENT：选中即在元素/鼠标附近出现；改完属性继续在元素原地落聚合头像气泡）；
+ * ③ 选中分组（SECTION）；
+ * ④ 选中单块/多块画板（BOARD / BOARDS）；
+ * ⑤ 新建场景失焦或 0 画板空场景（SCENE_CREATED / EMPTY_SCENE）；
+ * 其余情况（点击空白取消选中、按 C 等待落点）返回 null 优雅隐藏。
  */
 export function measureDomAnchor({
   currentSceneId,
@@ -82,9 +120,11 @@ export function measureDomAnchor({
   bridges = null,
   recentlyCreatedSceneId = null,
   canCollaborateAgent = true,
+  mode = 'preview',
 }) {
   if (typeof document === 'undefined') return null;
 
+  // 1) 本地协作模式下按 C 评论打点：就在点击落点原地展开三态输入框
   if (canCollaborateAgent && review?.draft?.type === 'add') {
     const pt = measureCommentDraftPoint(review.draft, bridges);
     if (pt) {
@@ -98,6 +138,12 @@ export function measureDomAnchor({
     }
   }
 
+  // 2) 按 C 处于评论模式但尚未落点 → 等待点击落点时隐藏
+  if (mode === 'comment') {
+    return null;
+  }
+
+  // 3) 按 V 选中页面内元素：选中元素本身即在鼠标/元素附近出现入口（改完属性同时落聚合头像气泡）
   if (styles?.element && styles.selectedPage?.sceneId) {
     const boardId = styles.selectedPage.sceneId;
     const esc = CSS.escape(boardId);
@@ -141,6 +187,7 @@ export function measureDomAnchor({
     };
   }
 
+  // 4) 选中分组 Section
   if (selectedSection) {
     const esc = CSS.escape(selectedSection);
     const capsule = document.querySelector(`[data-section="${esc}"] .section-title-capsule`);
@@ -155,6 +202,7 @@ export function measureDomAnchor({
     }
   }
 
+  // 4) 选中单块或多块画板
   if (selectedBoardIds.length > 0) {
     const rects = selectedBoardIds.map(id => {
       const esc = CSS.escape(id);
@@ -172,6 +220,7 @@ export function measureDomAnchor({
     }
   }
 
+  // 5) 0 画板空场景或刚新建场景失焦
   if (currentSceneId && !String(currentSceneId).startsWith(':') && sceneBoards.length === 0) {
     return {
       kind: recentlyCreatedSceneId === currentSceneId
@@ -181,10 +230,8 @@ export function measureDomAnchor({
     };
   }
 
-  return {
-    kind: COMPANION_ANCHOR_KINDS.STANDBY,
-    sceneId: currentSceneId,
-  };
+  // 6) 无明确目标（点空白/纯浏览）→ 返回 null 优雅隐藏，绝不落右下角待机位
+  return null;
 }
 
 /**

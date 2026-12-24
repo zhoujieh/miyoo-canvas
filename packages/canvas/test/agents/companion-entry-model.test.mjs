@@ -161,11 +161,13 @@ test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最�
   assert.equal(rightTopElementPos.overlapArea, 0);
   assert.ok(rightTopElementPos.y >= boardActionsRect.top + boardActionsRect.height);
 
-  // 4) 右侧存在相邻画板或打开的 StyleInspector → 零遮挡一票否决，自动切换到无遮挡出口（左侧或下方）
-  const neighborRightBoard = { left: 930, top: 120, width: 390, height: 600, kind: 'board' };
-  const avoidNeighborPos = computeCompanionPlacement({
+  // 4) 落点打分核心原则：允许必要时遮挡非当前操作的相邻画板（绝不为了避开无关画板把入口甩到离鼠标很远），
+  //    但右侧打开 StyleInspector（硬禁区）时零遮挡一票否决，立即切到无遮挡出口
+  const neighborRightBoard = { left: 930, top: 120, width: 390, height: 600, kind: 'neighbor-board', boardId: 'b-other' };
+  const stayNearMouseOverNeighbor = computeCompanionPlacement({
     anchor: {
       kind: COMPANION_ANCHOR_KINDS.ELEMENT,
+      boardId: 'b-active',
       rect: { left: 780, top: 300, width: 90, height: 36 },
       boardRect,
     },
@@ -176,8 +178,27 @@ test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最�
     toolbarRect,
     bottomBarRect,
   });
-  assert.notEqual(avoidNeighborPos.side, 'right');
-  assert.equal(avoidNeighborPos.overlapArea, 0);
+  assert.equal(stayNearMouseOverNeighbor.side, 'right');
+  assert.equal(stayNearMouseOverNeighbor.overlapArea, 0);
+
+  const openInspectorRect = { left: 900, top: 60, width: 320, height: 780 };
+  const avoidInspectorPos = computeCompanionPlacement({
+    anchor: {
+      kind: COMPANION_ANCHOR_KINDS.ELEMENT,
+      boardId: 'b-active',
+      rect: { left: 780, top: 300, width: 90, height: 36 },
+      boardRect,
+    },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: baseObstacles,
+    inspectorRect: openInspectorRect,
+    lastPointerPoint: { x: 820, y: 318 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.notEqual(avoidInspectorPos.side, 'right');
+  assert.equal(avoidInspectorPos.overlapArea, 0);
 
   // 5) 防微动跳边滞回（28px）：旧位在 left 且零遮挡，鼠标仅向右微偏未产生 >28px 优势时维持 left
   const hysteresisHold = computeCompanionPlacement({
@@ -221,16 +242,27 @@ test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最�
     && crowdedPos.y + COMPANION_PILL_SIZE > activeEl.top;
   assert.equal(overlapsActive, false);
 
-  // 7) 默认待机态（standby）：安静落在画布右下角安全区，不挡右侧工具栏与底栏
-  const standbyPos = computeCompanionPlacement({
-    anchor: { kind: COMPANION_ANCHOR_KINDS.STANDBY, sceneId: 'scene-1' },
+  // 7) 彻底删除 STANDBY（无右下角待机位）：anchor 为 null 时优雅退回 hidden；评论草稿原地精准落点展开不跳离画板
+  assert.equal('STANDBY' in COMPANION_ANCHOR_KINDS, false);
+  assert.equal(computeCompanionPlacement({ anchor: null, viewport, toolbarRect, bottomBarRect }), null);
+  const hiddenAfterClear = reduceCompanionEntry(
+    createCompanionEntryState({ phase: COMPANION_STATES.PILL, anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: boardRect } }),
+    { type: 'SET_ANCHOR', anchor: null },
+  );
+  assert.equal(hiddenAfterClear.phase, COMPANION_STATES.HIDDEN);
+  assert.equal(hiddenAfterClear.anchor, null);
+
+  const commentDraftPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-1', boardId: 'b-1', point: { x: 640, y: 360 } },
     viewport,
-    phase: COMPANION_STATES.PILL,
+    phase: COMPANION_STATES.COMPOSER,
+    obstacles: baseObstacles,
     toolbarRect,
     bottomBarRect,
   });
-  assert.ok(standbyPos.x + COMPANION_PILL_SIZE <= toolbarRect.left - 12);
-  assert.ok(standbyPos.y + COMPANION_PILL_SIZE <= bottomBarRect.top - 12);
+  assert.equal(commentDraftPos.side, 'right');
+  assert.equal(commentDraftPos.x, 640 + ANCHOR_GAP_PX);
+  assert.equal(commentDraftPos.y, 360 - 24);
 
   // 8) 阶段 ②/③ 展开后 lockedSide 锁死绝不跳边
   const lockedCard = computeCompanionPlacement({
@@ -342,20 +374,15 @@ test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill
   assert.equal(leavingState.phase, COMPANION_STATES.COMPOSER);
 
   // 5) 在画板上方展开时避开画板标题文字（board-heading）并额外预留 10px 呼吸净空，下缘绝不蹭字
-  const topBoardRect = { left: 420, top: 200, width: 390, height: 480, kind: 'board' };
+  const topBoardRect = { left: 420, top: 200, width: 390, height: 480, kind: 'active-board' };
   const topHeadingRect = { left: 420, top: 164, width: 390, height: 36, kind: 'board-heading' };
-  const topObstacles = [
-    topBoardRect,
-    topHeadingRect,
-    { left: 10, top: 200, width: 400, height: 480, kind: 'board' },
-    { left: 820, top: 200, width: 400, height: 480, kind: 'board' },
-    { left: 420, top: 690, width: 390, height: 120, kind: 'board' },
-  ];
+  const topObstacles = [topBoardRect, topHeadingRect];
   const topPill = computeCompanionPlacement({
     anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: topBoardRect },
     viewport: { left: 0, top: 0, width: 1280, height: 820 },
     phase: COMPANION_STATES.PILL,
     obstacles: topObstacles,
+    lastPointerPoint: { x: 615, y: 205 },
     toolbarRect,
     bottomBarRect: { left: 0, top: 776, width: 1280, height: 44 },
   });

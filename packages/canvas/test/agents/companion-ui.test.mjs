@@ -379,3 +379,232 @@ test('[业务] companion-entry：点击 + 按钮阻止冒泡、同步锁定 Dirt
   assert.match(menuHtml, /data-testid="companion-plus-tab-mcp"/);
   assert.match(menuHtml, /data-testid="companion-expand-session"/);
 });
+
+test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空白隐藏无待机位、按 V 选元素即现入口且改属性落气泡、评论按权限分流', async () => {
+  const {
+    companionAnchorSignature,
+    measureDomAnchor,
+    shouldSyncCompanionAnchor,
+  } = await loadBundledModule('src/agents/companion-anchor-dom.mjs', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { deriveUnifiedAvatarPins, resolvePinInteractionPlan } = await loadBundledModule('src/review/unified-avatar-pin-model.mjs', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const prevDoc = globalThis.document;
+  const prevCss = globalThis.CSS;
+  try {
+    const boardSurfaceRect = { left: 320, top: 140, right: 710, bottom: 700, width: 390, height: 560 };
+    const deviceContentRect = { left: 320, top: 140, right: 710, bottom: 700, width: 390, height: 560 };
+    globalThis.CSS = { escape: s => String(s) };
+    globalThis.document = {
+      querySelectorAll: () => [],
+      querySelector(sel) {
+        if (sel.includes('.device-content') || sel.includes('.device-layer-body')) {
+          return { getBoundingClientRect: () => deviceContentRect };
+        }
+        if (sel.includes('.board-surface')) {
+          return { getBoundingClientRect: () => boardSurfaceRect };
+        }
+        return null;
+      },
+    };
+
+    // 1) 按 C 落点产生 review.draft={ type: 'add' }，连续 80 次重渲染（每次重建 review/styles 新对象引用）：
+    //    SET_ANCHOR 仅派发 1 次，绝不死循环触发 React #185
+    let state = createCompanionEntryState();
+    let lastSig = '';
+    let lastAutoExpandedKey = '';
+    let dispatchCount = 0;
+
+    for (let renderIdx = 0; renderIdx < 80; renderIdx += 1) {
+      const freshReview = {
+        draft: { type: 'add', id: 'draft-login-1', text: '', anchor: { scene: 'board-login', point: { x: 0.4, y: 0.5 } } },
+      };
+      const freshStyles = { element: null, selectedPage: null };
+      const anchor = measureDomAnchor({
+        currentSceneId: 'scene-auth',
+        sceneBoards: [{ id: 'board-login' }],
+        selectedBoardIds: ['board-login'],
+        styles: freshStyles,
+        review: freshReview,
+        canCollaborateAgent: true,
+        mode: 'comment',
+      });
+      assert.equal(anchor?.kind, COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
+      const nextSig = companionAnchorSignature(anchor);
+      const decision = shouldSyncCompanionAnchor({
+        nextSig,
+        lastSig,
+        anchor,
+        currentSceneId: 'scene-auth',
+        lastAutoExpandedKey,
+      });
+      if (decision.shouldDispatch) {
+        dispatchCount += 1;
+        lastSig = nextSig;
+        lastAutoExpandedKey = decision.nextAutoExpandedKey;
+        state = reduceCompanionEntry(state, {
+          type: 'SET_ANCHOR',
+          anchor,
+          autoExpandComposer: decision.autoExpandComposer,
+        });
+      }
+    }
+    assert.equal(dispatchCount, 1);
+    assert.equal(state.phase, COMPANION_STATES.COMPOSER);
+    assert.equal(state.anchor?.kind, COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
+
+    // 2) 无选中对象 / 点击空白画布：measureDomAnchor 返回 null，phase 优雅隐藏（绝不退回右下角 STANDBY）
+    const blankAnchor = measureDomAnchor({
+      currentSceneId: 'scene-auth',
+      sceneBoards: [{ id: 'board-login' }],
+      selectedBoardIds: [],
+      selectedSection: null,
+      styles: null,
+      review: { draft: null },
+      canCollaborateAgent: true,
+      mode: 'preview',
+    });
+    assert.equal(blankAnchor, null);
+    state = reduceCompanionEntry(state, { type: 'SET_ANCHOR', anchor: blankAnchor, forceClear: true });
+    assert.equal(state.phase, COMPANION_STATES.HIDDEN);
+    const hiddenHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+      state,
+      dispatch: () => {},
+      sceneId: 'scene-auth',
+      viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
+      store: createCompanionStreamStore(),
+    }));
+    assert.equal(hiddenHtml, '');
+
+    // 3) 按 V 选中页面内元素本身即出现 ELEMENT 入口（无需等待改属性）；一旦修改属性同时在元素原地落统一头像气泡，Hover 展开带摘要的阶段 ② 输入框
+    const editElementAnchor = measureDomAnchor({
+      currentSceneId: 'scene-auth',
+      sceneBoards: [{ id: 'board-login' }],
+      selectedBoardIds: ['board-login'],
+      styles: {
+        element: { selector: '#login-btn', tag: 'button', text: '登录' },
+        selectedPage: { sceneId: 'board-login', route: '/login' },
+        anchorRect: { x: 80, y: 200, w: 160, h: 44 },
+      },
+      bridges: { get: () => ({ state: { viewport: { w: 390, h: 560 } } }) },
+      review: { draft: null },
+      canCollaborateAgent: true,
+      mode: 'edit',
+    });
+    assert.equal(editElementAnchor?.kind, COMPANION_ANCHOR_KINDS.ELEMENT);
+    assert.equal(editElementAnchor?.selector, '#login-btn');
+    assert.equal(editElementAnchor?.boardId, 'board-login');
+
+    // 手势（拖拽/平移/缩放）开始立即隐藏，结束若仍选中则恢复 pill
+    let gestureState = reduceCompanionEntry(createCompanionEntryState(), { type: 'SET_ANCHOR', anchor: editElementAnchor });
+    assert.equal(gestureState.phase, COMPANION_STATES.PILL);
+    gestureState = reduceCompanionEntry(gestureState, { type: 'GESTURE_START' });
+    assert.equal(gestureState.phase, COMPANION_STATES.HIDDEN);
+    gestureState = reduceCompanionEntry(gestureState, { type: 'GESTURE_END' });
+    assert.equal(gestureState.phase, COMPANION_STATES.PILL);
+
+    const pinsAfterStyleEdit = deriveUnifiedAvatarPins({
+      changeItems: [{
+        id: 'style:1',
+        kind: 'style',
+        status: 'pending',
+        sceneId: 'board-login',
+        route: '/login',
+        selector: '#login-btn',
+        prop: 'borderRadius',
+        label: '圆角',
+        before: '4px',
+        after: '12px',
+        anchorId: 'anc-btn-1',
+      }],
+      annotations: [],
+      isPublicReview: false,
+    });
+    assert.equal(pinsAfterStyleEdit.length, 1);
+    const hoverStylePin = resolvePinInteractionPlan({
+      eventType: 'hover',
+      pin: pinsAfterStyleEdit[0],
+      isPublicReview: false,
+      canCollaborateAgent: true,
+    });
+    assert.equal(hoverStylePin.targetPhase, 'composer');
+    assert.match(hoverStylePin.styleSummary, /圆角/);
+    assert.deepEqual(hoverStylePin.pendingStyleItemIds, ['style:1']);
+
+    // 4) 按 C 评论权限分流：有权限走统一三态浮窗（InlineReviewOverlay 隐藏旧框/旧钉），公网无权限回退默认纯评论框与纯评论钉
+    const commentState = createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: {
+        kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+        sceneId: 'scene-auth',
+        boardId: 'board-login',
+        draftId: 'draft-login-1',
+        point: { x: 476, y: 420 },
+      },
+    });
+    const localCompanionHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+      state: commentState,
+      dispatch: () => {},
+      sceneId: 'scene-auth',
+      canCollaborateAgent: true,
+      viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
+      store: createCompanionStreamStore(),
+    }));
+    assert.match(localCompanionHtml, /data-testid="companion-entry-composer"/);
+    assert.match(localCompanionHtml, /data-testid="companion-plus-trigger"/);
+
+    const localInlineHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+      visible: true,
+      showPassivePins: false,
+      hideDraftComposer: true,
+      pins: [{ id: 'a-1', scene: 'board-login', x: 420, y: 360 }],
+      draft: { type: 'add', id: 'draft-login-1', text: '', anchor: { scene: 'board-login', point: { x: 0.4, y: 0.5 } } },
+      draftPoint: { x: 476, y: 420 },
+      itemsById: new Map([['a-1', { id: 'a-1', scene: 'board-login', text: '旧评论', author: '杰哥', createdAt: 1 }]]),
+      bounds: { left: 0, top: 0, right: 1280, bottom: 720 },
+      authorProfile: { name: '杰哥' },
+    }));
+    assert.doesNotMatch(localInlineHtml, /data-testid="inline-comment-composer"/);
+    assert.doesNotMatch(localInlineHtml, /data-annotation-pin-id="a-1"/);
+
+    const publicCompanionHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+      state: commentState,
+      dispatch: () => {},
+      sceneId: 'scene-auth',
+      canCollaborateAgent: false,
+      viewportRect: { left: 0, top: 0, width: 1280, height: 720 },
+      store: createCompanionStreamStore(),
+    }));
+    assert.equal(publicCompanionHtml, '');
+
+    const publicInlineHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+      visible: true,
+      showPassivePins: true,
+      hideDraftComposer: false,
+      pins: [{ id: 'a-1', scene: 'board-login', x: 420, y: 360 }],
+      draft: { type: 'add', id: 'draft-login-1', text: '', anchor: { scene: 'board-login', point: { x: 0.4, y: 0.5 } } },
+      draftPoint: { x: 476, y: 420 },
+      itemsById: new Map([['a-1', { id: 'a-1', scene: 'board-login', text: '旧评论', author: '访客', createdAt: 1 }]]),
+      bounds: { left: 0, top: 0, right: 1280, bottom: 720 },
+      authorProfile: { name: '访客' },
+    }));
+    assert.match(publicInlineHtml, /data-testid="inline-comment-composer"/);
+    assert.match(publicInlineHtml, /data-annotation-pin-id="a-1"/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.CSS = prevCss;
+  }
+});
