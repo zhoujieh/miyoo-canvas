@@ -1,35 +1,42 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MiyooStatusRing } from '../ui/miyoo-status-ring';
+import { SceneWorkingArcSvg } from '../ui/icons';
 import { reducedMotion } from '../ui/motion';
 import '../ui/branched-menu.css';
 
 export const SCENE_RING_OFF_DELAY_MS = 500;
 
 /**
- * 紧凑 16×16 场景工作态圆环指示器（复用全站统一 MiyooStatusRing mini 工作态光环，与 AI 悬浮球保持同一视觉语言）。
- * 遵循减敏规范：prefers-reduced-motion: reduce 下禁用无限旋转，降级为静态高光环。
+ * 紧凑 14×14 纯 SVG 纤细渐隐弧 Spinner（底轨圆 + 270° 线性渐变渐隐弧，纯 GPU 匀速旋转 1.1s）。
+ * 遵循减敏规范：prefers-reduced-motion: reduce 下隐藏旋转弧，降级为居中 6px 静态柔和光点。
  */
 export function SceneWorkingRing({
-  size = 16,
+  size = 14,
   color = null,
   className = '',
   label = null,
 }) {
   const reduced = Boolean(reducedMotion());
+  const decorative = !label;
+  const resolvedSize = Number.isFinite(Number(size)) && Number(size) > 0 ? Number(size) : 14;
   const mergedClass = ['scene-working-ring', className].filter(Boolean).join(' ');
-  const style = color ? { '--scene-ring-color': color } : undefined;
+  const style = {
+    '--scene-ring-size': `${resolvedSize}px`,
+    ...(color ? { '--scene-ring-color': color } : null),
+  };
 
   return (
-    <MiyooStatusRing
-      variant="mini"
-      status="working"
-      size={size}
-      reduced={reduced}
+    <span
       className={mergedClass}
-      label={label}
       style={style}
+      role={decorative ? undefined : 'status'}
+      aria-label={decorative ? undefined : label}
+      aria-hidden={decorative ? 'true' : undefined}
       data-scene-working-ring="true"
-    />
+      data-reduced-motion={reduced ? 'true' : undefined}
+    >
+      {!reduced && <SceneWorkingArcSvg size={resolvedSize} />}
+      <span className="scene-working-ring-dot" aria-hidden="true" />
+    </span>
   );
 }
 

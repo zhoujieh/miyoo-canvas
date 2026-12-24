@@ -9,7 +9,7 @@ import {
   computeCompanionPlacement,
 } from '../../src/agents/companion-placement-model.mjs';
 
-test('[业务] #130O：MiyooStatusRing 全 7 态 × 3 变体、异常值兜底与减敏属性', async () => {
+test('[业务] #130S：MiyooStatusRing 全 7 态 × 3 变体（pill/expanded/pin）、异常值兜底与减敏属性', async () => {
   const {
     MiyooStatusRing,
     STATUS_RING_STATUSES,
@@ -22,16 +22,16 @@ test('[业务] #130O：MiyooStatusRing 全 7 态 × 3 变体、异常值兜底�
   });
 
   assert.deepEqual(STATUS_RING_STATUSES, ['idle', 'hover', 'working', 'needs-you', 'done', 'error', 'offline']);
-  assert.deepEqual(STATUS_RING_VARIANTS, ['pill', 'expanded', 'mini']);
+  assert.deepEqual(STATUS_RING_VARIANTS, ['pill', 'expanded', 'pin']);
   assert.equal(normalizeStatusRingStatus('unknown'), 'idle');
   assert.equal(normalizeStatusRingVariant('unknown'), 'pill');
+  assert.equal(normalizeStatusRingVariant('mini'), 'pill');
 
   for (const status of STATUS_RING_STATUSES) {
     for (const variant of STATUS_RING_VARIANTS) {
       const html = renderToStaticMarkup(React.createElement(MiyooStatusRing, {
         status,
         variant,
-        size: variant === 'mini' ? 16 : null,
         reduced: false,
       }));
       assert.match(html, new RegExp(`data-miyoo-status-ring="true"[^>]*data-status="${status}"[^>]*data-variant="${variant}"`));
@@ -41,15 +41,14 @@ test('[业务] #130O：MiyooStatusRing 全 7 态 × 3 变体、异常值兜底�
 
   const reducedHtml = renderToStaticMarkup(React.createElement(MiyooStatusRing, {
     status: 'working',
-    variant: 'mini',
-    size: 16,
+    variant: 'pin',
     reduced: true,
     label: '场景生成中',
   }));
   assert.match(reducedHtml, /data-reduced-motion="true"/);
+  assert.match(reducedHtml, /data-variant="pin"/);
   assert.match(reducedHtml, /role="status"/);
   assert.match(reducedHtml, /aria-label="场景生成中"/);
-  assert.match(reducedHtml, /--miyoo-ring-size:16px/);
 });
 
 test('[业务] #130O：有板场景级 AI 入口在左侧场景菜单右缘唤出，点击空白隐藏后可再次唤出', async () => {

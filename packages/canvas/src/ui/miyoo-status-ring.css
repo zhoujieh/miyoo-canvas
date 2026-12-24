@@ -1,4 +1,4 @@
-/* 全站统一 MiYoo 光效环：@property 驱动 conic-gradient 零卡帧渐变，全量复用 tokens.css 语义变量，双主题对称 + 减敏 */
+/* 全站统一 MiYoo 丝绸光效环：@property 角度驱动 4 段式 conic-gradient，零闪烁、零 filter 动画，全量复用 tokens.css 语义变量 */
 
 @property --miyoo-ring-angle {
   syntax: '<angle>';
@@ -8,38 +8,37 @@
 
 .miyoo-status-ring {
   --miyoo-ring-thickness: 1.5px;
-  --miyoo-ring-opacity: 0.94;
+  --miyoo-ring-opacity: 0.90;
   box-sizing: border-box;
   pointer-events: none;
   opacity: var(--miyoo-ring-opacity);
   padding: var(--miyoo-ring-thickness);
   background: conic-gradient(
     from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 0deg,
-    color-mix(in srgb, var(--colors-review) 90%, var(--colors-white)) 105deg,
-    color-mix(in srgb, var(--colors-inspect) 42%, var(--colors-surface)) 200deg,
-    color-mix(in srgb, var(--colors-review) 74%, var(--colors-inspect)) 290deg,
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 360deg
+    var(--colors-inspect) 0deg,
+    var(--colors-review) 95deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-inspect)) 185deg,
+    color-mix(in srgb, var(--colors-inspect) 35%, var(--colors-surface)) 275deg,
+    var(--colors-inspect) 360deg
   );
-  animation: miyoo-ring-spin 5.5s linear infinite;
+  animation: miyoo-ring-spin 6.5s linear infinite;
   -webkit-mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   mask-composite: exclude;
   transition:
     opacity var(--motion-base) var(--ease-out),
-    padding var(--motion-base) var(--ease-out),
-    filter var(--motion-fast) var(--ease-out);
+    padding var(--motion-base) var(--ease-out);
 }
 
-/* 尺寸形态：pill（1.5px 悬浮球环）| expanded（1px 弱化常驻细边）| mini（16px 菜单 Loading 小环） */
+/* 尺寸形态：pill（1.5px 悬浮球环）| expanded（1px 弱化常驻细边）| pin（1.5px 头像气泡外环） */
 .miyoo-status-ring[data-variant="pill"] {
   position: absolute;
   inset: 0;
   z-index: 3;
   border-radius: inherit;
   --miyoo-ring-thickness: 1.5px;
-  --miyoo-ring-opacity: 0.94;
+  --miyoo-ring-opacity: 0.90;
 }
 
 .miyoo-status-ring[data-variant="expanded"] {
@@ -48,191 +47,194 @@
   z-index: 3;
   border-radius: inherit;
   --miyoo-ring-thickness: 1px;
-  --miyoo-ring-opacity: 0.48;
-  filter: none;
+  --miyoo-ring-opacity: 0.34;
 }
 
 :root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"] {
-  --miyoo-ring-opacity: 0.56;
+  --miyoo-ring-opacity: 0.42;
 }
 
-.miyoo-status-ring[data-variant="mini"] {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  inline-size: var(--miyoo-ring-size, 16px);
-  block-size: var(--miyoo-ring-size, 16px);
+.miyoo-status-ring[data-variant="pin"] {
+  position: absolute;
+  inset: -2px;
+  z-index: 3;
   border-radius: var(--rounded-full);
-  --miyoo-ring-thickness: 2px;
-  --miyoo-ring-opacity: 0.96;
+  --miyoo-ring-thickness: 1.5px;
+  --miyoo-ring-opacity: 0.90;
 }
 
-/* 1) idle：柔和品牌紫蓝微光慢旋（5.5s） */
-:root[data-theme="dark"] .miyoo-status-ring[data-status="idle"],
-:root[data-theme="dark"] .miyoo-status-ring[data-status="hover"] {
-  background: conic-gradient(
-    from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)) 0deg,
-    color-mix(in srgb, var(--colors-review) 94%, var(--colors-white)) 105deg,
-    color-mix(in srgb, var(--colors-inspect) 46%, transparent) 200deg,
-    color-mix(in srgb, var(--colors-review) 82%, var(--colors-inspect)) 290deg,
-    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)) 360deg
-  );
+/* 1) idle：品牌紫蓝极光匀速慢流（6.5s） */
+.miyoo-status-ring[data-status="idle"] {
+  animation: miyoo-ring-spin 6.5s linear infinite;
 }
 
-/* 2) hover：品牌微光略提亮 */
-.miyoo-status-ring[data-variant="pill"][data-status="hover"] {
+/* 2) hover：同紫蓝极光提亮增速（4.5s，零 filter） */
+.miyoo-status-ring[data-status="hover"] {
+  animation: miyoo-ring-spin 4.5s linear infinite;
+}
+
+.miyoo-status-ring[data-variant="pill"][data-status="hover"],
+.miyoo-status-ring[data-variant="pin"][data-status="hover"] {
   --miyoo-ring-opacity: 1;
-  filter: brightness(1.14) saturate(1.18);
 }
 
 .miyoo-status-ring[data-variant="expanded"][data-status="hover"] {
-  --miyoo-ring-opacity: 0.62;
+  --miyoo-ring-opacity: 0.56;
 }
 
-/* 3) working：紫 → 青 → 蓝流光加速（1.8s）+ 轻微亮度呼吸 */
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="hover"] {
+  --miyoo-ring-opacity: 0.64;
+}
+
+/* 3) working：加粗一档，紫 → 蓝 → 蓝绿 → 柔白光点匀速流转（2.0s） */
 .miyoo-status-ring[data-status="working"] {
   background: conic-gradient(
     from var(--miyoo-ring-angle),
     var(--colors-inspect) 0deg,
-    color-mix(in srgb, var(--colors-review) 62%, var(--colors-success)) 115deg,
-    var(--colors-review) 225deg,
-    color-mix(in srgb, var(--colors-inspect) 82%, var(--colors-review)) 310deg,
+    var(--colors-review) 95deg,
+    color-mix(in srgb, var(--colors-review) 68%, var(--colors-success)) 190deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-inspect)) 280deg,
     var(--colors-inspect) 360deg
   );
-  animation:
-    miyoo-ring-spin 1.8s linear infinite,
-    miyoo-ring-breathe 1.8s ease-in-out infinite;
+  animation: miyoo-ring-spin 2.0s linear infinite;
 }
 
-:root[data-theme="dark"] .miyoo-status-ring[data-status="working"] {
-  background: conic-gradient(
-    from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 0deg,
-    color-mix(in srgb, var(--colors-review) 60%, var(--colors-success)) 115deg,
-    color-mix(in srgb, var(--colors-review) 94%, var(--colors-white)) 225deg,
-    color-mix(in srgb, var(--colors-inspect) 86%, var(--colors-review)) 310deg,
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 360deg
-  );
-}
-
-.miyoo-status-ring[data-variant="pill"][data-status="working"],
-.miyoo-status-ring[data-variant="mini"][data-status="working"] {
+.miyoo-status-ring[data-variant="pill"][data-status="working"] {
+  --miyoo-ring-thickness: 2px;
   --miyoo-ring-opacity: 1;
 }
 
 .miyoo-status-ring[data-variant="expanded"][data-status="working"] {
-  --miyoo-ring-opacity: 0.78;
+  --miyoo-ring-thickness: 1.5px;
+  --miyoo-ring-opacity: 0.82;
 }
 
-/* 4) needs-you：琥珀暖橙轻呼吸 */
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="working"] {
+  --miyoo-ring-opacity: 0.88;
+}
+
+.miyoo-status-ring[data-variant="pin"][data-status="working"] {
+  --miyoo-ring-thickness: 2px;
+  --miyoo-ring-opacity: 0.96;
+}
+
+/* 4) needs-you：加粗一档，暖琥珀金 4 段丝绸极光（3.8s） */
 .miyoo-status-ring[data-status="needs-you"] {
   background: conic-gradient(
     from var(--miyoo-ring-angle),
     var(--colors-warning) 0deg,
-    color-mix(in srgb, var(--colors-warning) 72%, var(--colors-white)) 120deg,
-    color-mix(in srgb, var(--colors-warning) 44%, var(--colors-surface)) 220deg,
+    color-mix(in srgb, var(--colors-warning) 70%, var(--colors-white)) 95deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-warning)) 185deg,
+    color-mix(in srgb, var(--colors-warning) 35%, var(--colors-surface)) 275deg,
     var(--colors-warning) 360deg
   );
-  animation:
-    miyoo-ring-spin 3.6s linear infinite,
-    miyoo-ring-breathe 2s ease-in-out infinite;
-}
-
-:root[data-theme="dark"] .miyoo-status-ring[data-status="needs-you"] {
-  background: conic-gradient(
-    from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-warning) 94%, var(--colors-white)) 0deg,
-    var(--colors-warning) 130deg,
-    color-mix(in srgb, var(--colors-warning) 42%, transparent) 230deg,
-    color-mix(in srgb, var(--colors-warning) 94%, var(--colors-white)) 360deg
-  );
+  animation: miyoo-ring-spin 3.8s linear infinite;
 }
 
 .miyoo-status-ring[data-variant="pill"][data-status="needs-you"] {
+  --miyoo-ring-thickness: 2px;
   --miyoo-ring-opacity: 1;
 }
 
 .miyoo-status-ring[data-variant="expanded"][data-status="needs-you"] {
-  --miyoo-ring-opacity: 0.78;
+  --miyoo-ring-thickness: 1.5px;
+  --miyoo-ring-opacity: 0.85;
 }
 
-/* 5) done：清透翠绿柔和微光 */
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="needs-you"] {
+  --miyoo-ring-opacity: 0.90;
+}
+
+.miyoo-status-ring[data-variant="pin"][data-status="needs-you"] {
+  --miyoo-ring-thickness: 2px;
+  --miyoo-ring-opacity: 0.98;
+}
+
+/* 5) done：清透翡翠绿 4 段丝绸极光（8s） */
 .miyoo-status-ring[data-status="done"] {
   background: conic-gradient(
     from var(--miyoo-ring-angle),
     var(--colors-success) 0deg,
-    color-mix(in srgb, var(--colors-success) 76%, var(--colors-white)) 130deg,
-    color-mix(in srgb, var(--colors-success) 48%, var(--colors-surface)) 240deg,
+    color-mix(in srgb, var(--colors-success) 65%, var(--colors-review)) 95deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-success)) 185deg,
+    color-mix(in srgb, var(--colors-success) 35%, var(--colors-surface)) 275deg,
     var(--colors-success) 360deg
   );
-  animation: miyoo-ring-spin 5.5s linear infinite;
+  animation: miyoo-ring-spin 8s linear infinite;
 }
 
-:root[data-theme="dark"] .miyoo-status-ring[data-status="done"] {
-  background: conic-gradient(
-    from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-success) 94%, var(--colors-white)) 0deg,
-    var(--colors-success) 130deg,
-    color-mix(in srgb, var(--colors-success) 46%, transparent) 240deg,
-    color-mix(in srgb, var(--colors-success) 94%, var(--colors-white)) 360deg
-  );
+.miyoo-status-ring[data-variant="pill"][data-status="done"],
+.miyoo-status-ring[data-variant="pin"][data-status="done"] {
+  --miyoo-ring-opacity: 0.88;
 }
 
 .miyoo-status-ring[data-variant="expanded"][data-status="done"] {
-  --miyoo-ring-opacity: 0.68;
+  --miyoo-ring-opacity: 0.55;
 }
 
-/* 6) error：柔和红色提示环 */
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="done"] {
+  --miyoo-ring-opacity: 0.62;
+}
+
+/* 6) error：全档 1.5px，克制珊瑚红 4 段丝绸极光（静止） */
 .miyoo-status-ring[data-status="error"] {
+  --miyoo-ring-thickness: 1.5px;
   background: conic-gradient(
     from var(--miyoo-ring-angle),
     var(--colors-danger) 0deg,
-    color-mix(in srgb, var(--colors-danger) 74%, var(--colors-white)) 140deg,
-    color-mix(in srgb, var(--colors-danger) 56%, var(--colors-surface)) 240deg,
+    color-mix(in srgb, var(--colors-danger) 65%, var(--colors-warning)) 95deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-danger)) 185deg,
+    color-mix(in srgb, var(--colors-danger) 35%, var(--colors-surface)) 275deg,
     var(--colors-danger) 360deg
   );
   animation: none;
 }
 
-:root[data-theme="dark"] .miyoo-status-ring[data-status="error"] {
-  background: conic-gradient(
-    from var(--miyoo-ring-angle),
-    color-mix(in srgb, var(--colors-danger) 94%, var(--colors-white)) 0deg,
-    var(--colors-danger) 150deg,
-    color-mix(in srgb, var(--colors-danger) 56%, transparent) 250deg,
-    color-mix(in srgb, var(--colors-danger) 94%, var(--colors-white)) 360deg
-  );
+.miyoo-status-ring[data-variant="pill"][data-status="error"],
+.miyoo-status-ring[data-variant="pin"][data-status="error"] {
+  --miyoo-ring-thickness: 1.5px;
+  --miyoo-ring-opacity: 0.95;
 }
 
 .miyoo-status-ring[data-variant="expanded"][data-status="error"] {
+  --miyoo-ring-thickness: 1.5px;
   --miyoo-ring-opacity: 0.78;
 }
 
-/* 7) offline：低饱和静止细灰环 */
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="error"] {
+  --miyoo-ring-opacity: 0.84;
+}
+
+/* 7) offline：全档 1px，中性细环（静止） */
 .miyoo-status-ring[data-status="offline"] {
+  --miyoo-ring-thickness: 1px;
+  --miyoo-ring-opacity: 0.45;
   background: conic-gradient(
     from var(--miyoo-ring-angle),
     var(--colors-border-strong) 0deg,
-    var(--colors-text-disabled) 180deg,
+    var(--colors-text-disabled) 95deg,
+    color-mix(in srgb, var(--colors-white) 75%, var(--colors-border-strong)) 185deg,
+    color-mix(in srgb, var(--colors-border-strong) 35%, var(--colors-surface)) 275deg,
     var(--colors-border-strong) 360deg
   );
   animation: none;
-  --miyoo-ring-opacity: 0.68;
 }
 
-.miyoo-status-ring[data-variant="expanded"][data-status="offline"] {
-  --miyoo-ring-opacity: 0.42;
+.miyoo-status-ring[data-variant="pill"][data-status="offline"],
+.miyoo-status-ring[data-variant="expanded"][data-status="offline"],
+.miyoo-status-ring[data-variant="pin"][data-status="offline"] {
+  --miyoo-ring-thickness: 1px;
+  --miyoo-ring-opacity: 0.45;
+}
+
+:root[data-theme="dark"] .miyoo-status-ring[data-status="offline"],
+:root[data-theme="dark"] .miyoo-status-ring[data-variant="expanded"][data-status="offline"] {
+  --miyoo-ring-opacity: 0.36;
 }
 
 @keyframes miyoo-ring-spin {
   from { --miyoo-ring-angle: 0deg; }
   to { --miyoo-ring-angle: 360deg; }
-}
-
-@keyframes miyoo-ring-breathe {
-  0%, 100% { filter: brightness(1) saturate(1.04); }
-  50% { filter: brightness(1.16) saturate(1.16); }
 }
 
 .miyoo-status-ring[data-reduced-motion="true"] {

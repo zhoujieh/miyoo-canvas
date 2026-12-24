@@ -282,7 +282,10 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expand
   }));
   assert.match(html, /data-pin-lifecycle="working"/);
   assert.match(html, /data-pin-visual="avatar-ip"[^>]*data-avatar-status="working"/);
-  assert.match(html, /class="unified-avatar-pin-ring"/);
+  assert.match(html, /data-miyoo-status-ring="true"[^>]*data-status="working"[^>]*data-variant="pin"/);
+  assert.match(html, /data-miyoo-status-ring="true"[^>]*data-status="needs-you"[^>]*data-variant="pin"/);
+  assert.doesNotMatch(html, /unified-avatar-pin-ring/);
+  assert.doesNotMatch(html, /unified-avatar-pin-aurora/);
   assert.match(html, /data-pin-count="3"/);
   assert.match(html, /data-pin-lifecycle="awaiting_verify"[^>]*data-pin-visual="avatar"/);
   assert.doesNotMatch(html, /data-avatar-status="done"/);
@@ -300,7 +303,7 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expand
     ],
   }));
   assert.match(handedOffHtml, /data-pin-id="pin:1"/);
-  assert.match(handedOffHtml, /border-radius:28px/);
+  assert.match(handedOffHtml, /border-radius:34px/);
   assert.doesNotMatch(handedOffHtml, /data-pin-id="pin:2"/);
   assert.doesNotMatch(handedOffHtml, /data-motion-presence="pin"/);
 

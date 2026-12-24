@@ -91,11 +91,14 @@ export function SceneDragOverlayRow({ scene, selected = false, width, workingAct
       data-scene-working={isWorking ? 'true' : undefined} aria-hidden="true"
       style={Number.isFinite(width) && width > 0 ? { inlineSize: `${width}px` } : undefined}>
       <span className="bm-item-icon-slot">
-        {isWorking
-          ? <SceneWorkingRing size={16} color={workingActivity.primaryColor} />
-          : <Glyph name={glyphName} size={15} />}
+        <Glyph name={glyphName} size={15} />
       </span>
       <span className="bm-item-label ui-list-text">{scene.title}</span>
+      {isWorking && (
+        <span className="bm-item-status" aria-hidden="true">
+          <SceneWorkingRing size={14} color={workingActivity.primaryColor} />
+        </span>
+      )}
     </div>
   );
 }
@@ -189,9 +192,7 @@ export function SceneEntry({
 
   const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
   const isWorking = Boolean(workingActivity?.active);
-  const iconNode = isWorking
-    ? <SceneWorkingRing size={16} color={workingActivity.primaryColor} />
-    : <Glyph name={glyphName} size={15} />;
+  const iconNode = <Glyph name={glyphName} size={15} />;
   const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
   const handleHoverOrFocus = () => {
     measureOverflow();
@@ -238,6 +239,11 @@ export function SceneEntry({
         ) : iconNode}
       </span>
       {wrappedLabel}
+      {isWorking && (
+        <span className="bm-item-status" aria-hidden="true">
+          <SceneWorkingRing size={14} color={workingActivity.primaryColor} />
+        </span>
+      )}
     </motion.div>
   );
   return menuItems.length > 0
@@ -263,9 +269,6 @@ export function SceneBranchSection({
   const hasCollapsedWorking = Boolean(!expanded && categoryActivity?.active);
   const metrics = useMemo(() => computeBranchMetrics({ count: items.length, rowHeight }), [items.length, rowHeight]);
   const [catPending, setCatPending] = useState(null);
-  const [headHovered, setHeadHovered] = useState(false);
-  const [headFocused, setHeadFocused] = useState(false);
-  const showCategoryRing = Boolean(hasCollapsedWorking && !headHovered && !headFocused);
   const displayTitle = catPending && catPending.base === title ? catPending.value : title;
   const [catDraft, setCatDraft] = useState(displayTitle);
   const catInputRef = useRef(null);
@@ -318,12 +321,14 @@ export function SceneBranchSection({
     requestAnimationFrame(() => itemEl?.focus?.());
   }
 
-  const chevronContent = showCategoryRing
-    ? <SceneWorkingRing size={16} color={categoryActivity.primaryColor} />
-    : <Glyph name="ChevronDown" size={16} />;
+  const chevronContent = <Glyph name="ChevronDown" size={16} />;
+  const workingDot = hasCollapsedWorking
+    ? <span className="bm-section-working-dot" aria-hidden="true" />
+    : null;
   const headContent = editingCategory ? (
     <div ref={headRef} className="bm-section-head" data-category-editing="true">
       <InlineTitleInput inputRef={catInputRef} value={catDraft} ariaLabel="重命名分组" testId={`category-rename-input-${groupId}`} onChange={setCatDraft} onFinish={finishCategory} />
+      {workingDot}
       <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
     </div>
   ) : (
@@ -331,13 +336,10 @@ export function SceneBranchSection({
       aria-label={hasCollapsedWorking ? `${displayTitle}（${categoryActivity.tooltipText}）` : undefined}
       title={hasCollapsedWorking ? categoryActivity.tooltipText : undefined}
       aria-keyshortcuts={canSortCategories ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      onPointerEnter={() => setHeadHovered(true)}
-      onPointerLeave={() => setHeadHovered(false)}
-      onFocus={() => setHeadFocused(true)}
-      onBlur={() => setHeadFocused(false)}
       onClick={onToggle} onKeyDown={onCategoryKeyDown}
       onDoubleClick={onRenameCategory ? event => { event.stopPropagation(); onStartCategoryEdit?.(groupId); } : undefined}>
       <span className="bm-section-title">{displayTitle}</span>
+      {workingDot}
       <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
     </button>
   );

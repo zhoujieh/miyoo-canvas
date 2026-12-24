@@ -304,8 +304,8 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });
 
-test('[业务] Issue #132: PulsingBorder 严格对齐官方默认参数、透明底与无 WebGL 优雅降级', () => {
-  assert.deepEqual(DEFAULT_AURORA_COLORS, ['#0dc1fd', '#d915ef', '#ff3f2ecc']);
+test('[业务] Issue #132 / #130S: PulsingBorder 品牌紫蓝系收敛、透明底与无 WebGL 优雅降级', () => {
+  assert.deepEqual(DEFAULT_AURORA_COLORS, ['#9533ec', '#009bff', '#b684ff']);
   assert.deepEqual(DEFAULT_RAINBOW_STOPS, DEFAULT_AURORA_COLORS);
   assert.equal(supportsWebGL2(), false);
 
@@ -325,7 +325,7 @@ test('[业务] Issue #132: PulsingBorder 严格对齐官方默认参数、透明
   assert.match(boardFallbackHtml, /--aurora-scale:0\.6/);
 
   const defaultPreset = resolvePulsingBorderPreset();
-  assert.deepEqual(defaultPreset.colors, ['#0dc1fd', '#d915ef', '#ff3f2ecc']);
+  assert.deepEqual(defaultPreset.colors, ['#9533ec', '#009bff', '#b684ff']);
   assert.equal(defaultPreset.colorBack, 'rgba(0,0,0,0)');
   assert.equal(defaultPreset.aspectRatio, 'auto');
   assert.equal(defaultPreset.roundness, OFFICIAL_PULSING_BORDER_DEFAULTS.roundness);

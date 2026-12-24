@@ -42,13 +42,13 @@ export function CommentPointerAvatar({ visible, point, authorProfile }) {
     data-testid="comment-pointer-avatar"
     style={{ translate: `${point.x}px ${point.y}px` }}>
     <div ref={shellRef} className="canvas-comment-pointer-shell">
-      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={24} />
+      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={PIN_SIZE - 4} />
     </div>
   </div>;
 }
 
 /**
- * 圆形头像标记层（约 28px，无蓝色水滴，密集气泡自动避让，悬停可预览）。
+ * 圆形头像标记层（约 34px，亮白光学隔离描边，密集气泡自动避让，悬停可预览）。
  * 已由用户人工确认 verified 的条目收起；旧 status==='resolved' 除非显式 verified 否则仍可独立保留/不擅自等同验收。
  */
 export function InlinePinLayer({
