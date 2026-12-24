@@ -15,7 +15,6 @@ import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
 import { resolveChangeItemLocateAction, useCompanionWorkspace } from './agents/use-companion-workspace';
-import { companionStreamStore } from './agents/companion-stream-store.mjs';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
 import { VoiceRecordingBeacon } from './ui/voice-pill';
@@ -329,10 +328,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   useEffect(() => {
     document.title = title;
   }, [title]);
-
-  useEffect(() => () => {
-    companionStreamStore.reset();
-  }, [data.scope]);
 
   bindNavigationActions({
     closeNavigationDrawers: () => {

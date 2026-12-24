@@ -8,11 +8,10 @@ import {
   sanitizeAnchorRoute,
   sanitizeSourceHint,
 } from '@miyoo/schema/element-anchor';
+import { installReplayWriteGuard } from './replay-write-guard.js';
 
-const SAFE_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const WRITE_GUARD_ALLOW_PATH_RE = /^\/(?:__miyoo\/|api\/frame-context\b)/;
-const READ_ONLY_POST_PATH_RE = /\/(?:graphql|search|query|list|find|fetch|lookup)(?:\/|$)/i;
-const GRAPHQL_MUTATION_RE = /\bmutation\b/i;
+export { installReplayWriteGuard };
+
 const CROP_CONTEXT_PADDING = 24;
 const CROP_STYLE_PROPS = [
   'display', 'position', 'box-sizing', 'width', 'height', 'margin', 'padding',
@@ -21,20 +20,6 @@ const CROP_STYLE_PROPS = [
   'border', 'border-radius', 'box-shadow', 'opacity', 'overflow',
   'flex-direction', 'align-items', 'justify-content', 'gap', 'grid-template-columns',
 ];
-
-function isSafeReadOnlyPost(rawUrl, init, win) {
-  try {
-    const parsed = new URL(String(rawUrl ?? ''), win?.location?.href || 'http://localhost/');
-    if (!READ_ONLY_POST_PATH_RE.test(parsed.pathname)) return false;
-    if (/\/graphql(?:\/|$)/i.test(parsed.pathname)) {
-      const bodyStr = typeof init?.body === 'string' ? init.body : '';
-      if (GRAPHQL_MUTATION_RE.test(bodyStr)) return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function safeQueryAll(selector, root = document) {
   if (!selector || !root || typeof root.querySelectorAll !== 'function') return [];
@@ -293,141 +278,6 @@ export function extractFrameworkSourceHint(element, { budgetMs = 0.5 } = {}) {
   } catch { /* 忽略宿主框架内部属性读取异常 */ }
 
   return null;
-}
-
-/**
- * 回放期临时禁写护栏：拦截非白名单 `POST/PUT/PATCH/DELETE` 与 `window.open`，确保 `finally` 无条件卸载。
- */
-export function installReplayWriteGuard(win = window) {
-  const blockedCalls = [];
-  if (!win || typeof win !== 'object') {
-    return { blockedCalls, release() {} };
-  }
-
-  const isAllowedUrl = rawUrl => {
-    try {
-      const parsed = new URL(String(rawUrl ?? ''), win.location?.href || 'http://localhost/');
-      return WRITE_GUARD_ALLOW_PATH_RE.test(parsed.pathname);
-    } catch {
-      return false;
-    }
-  };
-
-  let state = win.__miyooWriteGuardState;
-  if (!state) {
-    const formProto = win.HTMLFormElement?.prototype ?? null;
-    state = {
-      refCount: 0,
-      listeners: new Set(),
-      origFetch: typeof win.fetch === 'function' ? win.fetch : null,
-      origXhrOpen: typeof win.XMLHttpRequest?.prototype?.open === 'function' ? win.XMLHttpRequest.prototype.open : null,
-      origOpen: typeof win.open === 'function' ? win.open : null,
-      origSendBeacon: typeof win.navigator?.sendBeacon === 'function' ? win.navigator.sendBeacon : null,
-      formProto,
-      origFormSubmit: typeof formProto?.submit === 'function' ? formProto.submit : null,
-      origFormRequestSubmit: typeof formProto?.requestSubmit === 'function' ? formProto.requestSubmit : null,
-      submitEventGuard: null,
-    };
-    const recordBlock = entry => {
-      for (const sink of state.listeners) sink.push(entry);
-    };
-    state.submitEventGuard = event => {
-      recordBlock({ api: 'form.submit-event', target: event?.target?.tagName || 'FORM' });
-      if (typeof event?.preventDefault === 'function') event.preventDefault();
-      if (typeof event?.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
-    };
-    win.addEventListener?.('submit', state.submitEventGuard, true);
-    win.document?.addEventListener?.('submit', state.submitEventGuard, true);
-
-    if (state.origFormSubmit && formProto) {
-      formProto.submit = function guardedFormSubmit() {
-        recordBlock({ api: 'HTMLFormElement.submit', action: String(this?.action ?? '') });
-        throw new Error('回放禁写护栏已拦截原生表单 submit');
-      };
-    }
-    if (state.origFormRequestSubmit && formProto) {
-      formProto.requestSubmit = function guardedFormRequestSubmit() {
-        recordBlock({ api: 'HTMLFormElement.requestSubmit', action: String(this?.action ?? '') });
-        throw new Error('回放禁写护栏已拦截原生表单 requestSubmit');
-      };
-    }
-    if (state.origFetch) {
-      win.fetch = function guardedFetch(input, init) {
-        const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
-        const url = typeof input === 'string' ? input : (input?.url ?? '');
-        const allowedPost = method === 'POST' && isSafeReadOnlyPost(url, init, win);
-        if (!SAFE_READ_METHODS.has(method) && !allowedPost && !isAllowedUrl(url)) {
-          recordBlock({ api: 'fetch', method, url });
-          return Promise.reject(new Error(`回放禁写护栏已拦截 ${method} 请求`));
-        }
-        return state.origFetch.apply(this, arguments);
-      };
-    }
-    if (state.origXhrOpen) {
-      win.XMLHttpRequest.prototype.open = function guardedXhrOpen(method, url) {
-        const upper = String(method ?? 'GET').toUpperCase();
-        const allowedPost = upper === 'POST' && isSafeReadOnlyPost(url, null, win);
-        if (!SAFE_READ_METHODS.has(upper) && !allowedPost && !isAllowedUrl(url)) {
-          recordBlock({ api: 'xhr', method: upper, url: String(url ?? '') });
-          throw new Error(`回放禁写护栏已拦截 XHR ${upper} 请求`);
-        }
-        return state.origXhrOpen.apply(this, arguments);
-      };
-    }
-    if (state.origOpen) {
-      win.open = function guardedWindowOpen(url) {
-        recordBlock({ api: 'window.open', url: String(url ?? '') });
-        return null;
-      };
-    }
-    if (state.origSendBeacon && win.navigator) {
-      try {
-        win.navigator.sendBeacon = function guardedSendBeacon(url) {
-          if (!isAllowedUrl(url)) {
-            recordBlock({ api: 'sendBeacon', url: String(url ?? '') });
-            return false;
-          }
-          return state.origSendBeacon.apply(this, arguments);
-        };
-      } catch { /* navigator.sendBeacon 可能只读 */ }
-    }
-    win.__miyooWriteGuardState = state;
-  }
-
-  state.refCount += 1;
-  state.listeners.add(blockedCalls);
-
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    state.listeners.delete(blockedCalls);
-    state.refCount = Math.max(0, state.refCount - 1);
-    if (state.refCount > 0) return;
-    if (state.origFetch) win.fetch = state.origFetch;
-    if (state.origXhrOpen && win.XMLHttpRequest?.prototype) win.XMLHttpRequest.prototype.open = state.origXhrOpen;
-    if (state.origOpen) win.open = state.origOpen;
-    if (state.origSendBeacon && win.navigator) {
-      try { win.navigator.sendBeacon = state.origSendBeacon; } catch { /* ignore */ }
-    }
-    win.removeEventListener?.('submit', state.submitEventGuard, true);
-    win.document?.removeEventListener?.('submit', state.submitEventGuard, true);
-    if (state.origFormSubmit && state.formProto) state.formProto.submit = state.origFormSubmit;
-    if (state.origFormRequestSubmit && state.formProto) state.formProto.requestSubmit = state.origFormRequestSubmit;
-    if (win.__miyooWriteGuardState === state) delete win.__miyooWriteGuardState;
-  };
-
-  // 安全兜底：防止异常中断导致全局原型长期滞留
-  const safetyTimer = typeof setTimeout === 'function' ? setTimeout(release, 15_000) : null;
-  safetyTimer?.unref?.();
-
-  return {
-    blockedCalls,
-    release() {
-      if (safetyTimer) clearTimeout(safetyTimer);
-      release();
-    },
-  };
 }
 
 function inlineNodeVisualStyles(origNode, cloneNode, depth = 0) {

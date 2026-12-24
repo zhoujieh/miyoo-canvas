@@ -455,3 +455,155 @@ test('[业务] #229 P1-3 & P2-2：resolveRestoreTrustDomain 纵深读取条目�
   assert.equal(skipped, false);
   assert.equal(attached.length, 1);
 });
+
+test('[业务] #229 返修 P1：deriveUnifiedAvatarPins 补读 ask.sceneId 且 pin.anchorId 仅存裸锚点 ID', () => {
+  // 1) ask 仅携带 sceneId（自由画布 :overview 或分组 orders）→ 正确点亮 needs-you
+  const pins = deriveUnifiedAvatarPins({
+    changeItems: [
+      { id: 'p-free', kind: 'prompt', sceneId: ':overview', anchorId: 'anc_free_1', targetType: 'scene', worldPoint: { x: 100, y: 200 }, status: 'notified' },
+      { id: 'p-board', kind: 'prompt', sceneId: 'order_list', status: 'notified' },
+      { id: 'p-sec', kind: 'prompt', sceneId: 'sec_orders', targetType: 'section', status: 'notified' },
+    ],
+    sectionIds: new Set(['sec_orders']),
+    askUserQueue: [
+      { askId: 'ask-overview', status: 'pending', sceneId: ':overview' },
+      { askId: 'ask-sec', status: 'pending', sceneId: 'sec_orders' },
+    ],
+    currentSceneId: 'orders',
+  });
+
+  const freePin = pins.find(p => p.placement === PIN_PLACEMENTS.CANVAS);
+  const boardPin = pins.find(p => p.placement === PIN_PLACEMENTS.BOARD);
+  const secPin = pins.find(p => p.placement === PIN_PLACEMENTS.SECTION);
+  assert.equal(freePin?.hasPendingAsk, true, '自由画布钉必须通过 ask.sceneId 点亮 needs-you');
+  assert.equal(secPin?.hasPendingAsk, true, '分组钉必须通过 ask.sceneId 点亮 needs-you');
+  assert.equal(freePin?.anchorId, 'anc_free_1', '自由画布钉 pin.anchorId 必须为裸锚点 ID，不得带 canvas: 前缀');
+  assert.equal(boardPin?.anchorId, null, '无显式 anchorId 的画板钉 pin.anchorId 应为 null，不得带 board: 前缀');
+  assert.equal(secPin?.anchorId, null, '无显式 anchorId 的分组钉 pin.anchorId 应为 null，不得带 section: 前缀');
+
+  // 2) ask.sceneId 匹配 currentSceneId
+  const pinsByCurrent = deriveUnifiedAvatarPins({
+    changeItems: [{ id: 'p-b2', kind: 'prompt', sceneId: 'order_detail', status: 'notified' }],
+    askUserQueue: [{ askId: 'ask-cur', status: 'pending', sceneId: 'orders' }],
+    currentSceneId: 'orders',
+  });
+  assert.equal(pinsByCurrent[0]?.hasPendingAsk, true, 'ask.sceneId 匹配 currentSceneId 时应点亮 needs-you');
+});
+
+test('[业务] #229 返修 P2：useCanvasData 在建立新 EventSource 前同步 reset，不误清新抵达的 ask-user 快照，且 failed 终态清理 streamingByTurn', async () => {
+  const effects = [];
+  const stateRef = { slots: [], idx: 0 };
+  const fakeReact = {
+    useState(init) {
+      const i = stateRef.idx++;
+      if (!(i in stateRef.slots)) stateRef.slots[i] = typeof init === 'function' ? init() : init;
+      return [stateRef.slots[i], v => { stateRef.slots[i] = typeof v === 'function' ? v(stateRef.slots[i]) : v; }];
+    },
+    useRef(init) {
+      const i = stateRef.idx++;
+      if (!(i in stateRef.slots)) stateRef.slots[i] = { current: init };
+      return stateRef.slots[i];
+    },
+    useMemo: fn => fn(),
+    useCallback: fn => fn,
+    useEffect(fn) { effects.push(fn); },
+  };
+  const built = await buildAndStop({
+    entryPoints: ['src/canvas/canvas-data.jsx'],
+    absWorkingDir: canvasRoot,
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [
+      {
+        name: 'fake-react-canvas-data',
+        setup(build) {
+          build.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'fake-react-cd' }));
+          build.onLoad({ filter: /.*/, namespace: 'fake-react-cd' }, () => ({
+            contents: `
+              export const useState = (...a) => globalThis.__FAKE_REACT_CD__.useState(...a);
+              export const useRef = (...a) => globalThis.__FAKE_REACT_CD__.useRef(...a);
+              export const useMemo = (...a) => globalThis.__FAKE_REACT_CD__.useMemo(...a);
+              export const useCallback = (...a) => globalThis.__FAKE_REACT_CD__.useCallback(...a);
+              export const useEffect = (...a) => globalThis.__FAKE_REACT_CD__.useEffect(...a);
+              export const useSyncExternalStore = (_s, get) => get();
+              export default globalThis.__FAKE_REACT_CD__;
+            `,
+            loader: 'js',
+          }));
+          build.onResolve({ filter: /companion-stream-store\.mjs$/ }, () => ({ path: 'store', namespace: 'fake-store-cd' }));
+          build.onLoad({ filter: /.*/, namespace: 'fake-store-cd' }, () => ({
+            contents: 'export const companionStreamStore = globalThis.__TEST_COMPANION_STORE__;',
+            loader: 'js',
+          }));
+        },
+      },
+      createNodeBundlePlugin({ shimReactDom: true }),
+    ],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`;
+  const orderLog = [];
+  const origEventSource = globalThis.EventSource;
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+  let lastEs = null;
+  globalThis.__FAKE_REACT_CD__ = fakeReact;
+  globalThis.window = { location: { pathname: '/proj-b/', origin: 'http://127.0.0.1:47631', href: 'http://127.0.0.1:47631/proj-b/' } };
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ scope: 'proj-b', etags: {} }) });
+  globalThis.EventSource = class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      lastEs = this;
+      orderLog.push('new-eventsource');
+    }
+    addEventListener(type, fn) { this.listeners.set(type, fn); }
+    close() {}
+  };
+  try {
+    const testStore = createCompanionStreamStore();
+    globalThis.__TEST_COMPANION_STORE__ = testStore;
+    const mod = await import(modUrl);
+    // 预置旧项目的拍板快照，再监听 reset 调用顺序
+    testStore.applyAskUserEvent({ type: 'snapshot', pending: [{ askId: 'old-ask', question: '旧项目' }] });
+    const origReset = testStore.reset;
+    testStore.reset = () => {
+      orderLog.push('store-reset');
+      return origReset();
+    };
+    mod.useCanvasData();
+    const cleanups = effects.map(fn => fn()).filter(Boolean);
+    assert.ok(orderLog.indexOf('store-reset') >= 0, '必须调用 companionStreamStore.reset()');
+    assert.ok(orderLog.indexOf('store-reset') < orderLog.indexOf('new-eventsource'), 'reset 必须发生在建立新 EventSource 之前');
+    assert.equal(testStore.getSnapshot().askUserQueue.length, 0, '旧项目拍板应在建连前清空');
+
+    // 模拟新项目 SSE 立即推来 ask-user snapshot（早于 /api/canvas 返回）
+    lastEs.listeners.get('ask-user')?.({ data: JSON.stringify({ type: 'snapshot', pending: [{ askId: 'new-ask', question: '新项目拍板' }] }) });
+    assert.deepEqual(testStore.getSnapshot().askUserQueue.map(a => a.askId), ['new-ask']);
+    for (const fn of cleanups) fn();
+  } finally {
+    delete globalThis.__FAKE_REACT_CD__;
+    delete globalThis.__TEST_COMPANION_STORE__;
+    globalThis.EventSource = origEventSource;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
+
+  // failed 终态事件必须收敛 turnsByScene 并清理 streamingByTurn
+  const scheduled = [];
+  const store = createCompanionStreamStore({
+    scheduleFrame: cb => { scheduled.push(cb); return scheduled.length; },
+    cancelFrame: () => {},
+  });
+  store.applyThreadStreamEvent({ turnId: 't_fail', sceneGroupId: 'orders', text: '生成中…', status: 'streaming' });
+  while (scheduled.length) scheduled.shift()();
+  assert.ok(store.getSnapshot().streamingByTurn.t_fail);
+
+  store.applyThreadStreamEvent({ turnId: 't_fail', sceneGroupId: 'orders', text: '发送失败已回滚', status: 'failed' });
+  while (scheduled.length) scheduled.shift()();
+  assert.equal(store.getSnapshot().streamingByTurn.t_fail, undefined, 'failed 终态必须清理 streamingByTurn');
+  assert.equal(store.getSnapshot().turnsByScene.orders?.[0]?.status, 'failed');
+});

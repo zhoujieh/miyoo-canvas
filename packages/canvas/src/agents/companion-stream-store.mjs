@@ -199,10 +199,11 @@ export function createCompanionStreamStore({
     if (!turnId) return;
     const text = typeof event.text === 'string' ? event.text : '';
     const status = typeof event.status === 'string' && event.status.trim() ? event.status.trim() : 'streaming';
+    const isTerminal = status === 'done' || status === 'failed' || status === 'error' || status === 'cancelled';
     const progress = typeof event.progress === 'string'
       ? event.progress
       : (status === 'streaming' ? '正在生成回复…' : '');
-    if (status !== 'done') {
+    if (!isTerminal) {
       pushStreamDelta(turnId, { replaceText: text, progress, status });
     }
 
@@ -228,7 +229,7 @@ export function createCompanionStreamStore({
         updatedAt: event.updatedAt ?? new Date().toISOString(),
       }], { merge: true });
     }
-    if (status === 'done') {
+    if (isTerminal) {
       clearStreamTurn(turnId);
     }
   }

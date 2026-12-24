@@ -14,7 +14,7 @@ import {
 } from './orca-direct.mjs';
 import { applyNotifiedBatchPresenceHelper, sendWithDirectSilentResume } from './orca-direct-queue.mjs';
 import { resolveCropPathsForItems } from './changes-prompt.mjs';
-import { allocateBatchTurnId, isRecoverableSessionOfflineError, persistInitialRunningTurn } from './thread-store.mjs';
+import { allocateBatchTurnId, isRecoverableSessionOfflineError, persistInitialRunningTurn, settleFailedTurnAndNotify } from './thread-store.mjs';
 import { confirmedRetryResult, createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
 import {
   computeReminderThrottleState,
@@ -426,6 +426,15 @@ export function createChangesDelivery(deps) {
       const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries, hostAdapter });
 
       const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.REPLIED, BATCH_STATUS.DONE].includes(finalBatch.status);
+      if (!isDelivered && finalBatch?.status === BATCH_STATUS.DELIVERY_FAILED) {
+        await settleFailedTurnAndNotify({
+          projectDir: projectReal, profileDir, projectId, turnId: finalBatch.turnId ?? effectiveTurnId, batchId,
+          sessionId: activeRouting.sessionId ?? null, agentId: activeRouting.agentId ?? finalBatch.agentId ?? null,
+          sceneGroupId: activeRouting.groupId ?? receiptMeta.sceneGroupId ?? null,
+          itemId: frozenItems?.[0]?.id ?? receiptMeta.itemId ?? null,
+          errorMessage: finalBatch.errorMessage ?? '通知未能发出，原修改单已保留', updatedAt: settleNow, onObserverUpdate,
+        });
+      }
       const hostAccepted = Boolean(
         hostResult?.ok
         || hostResult?.accepted === true
@@ -447,33 +456,14 @@ export function createChangesDelivery(deps) {
       }
       if (isDirect && hostResult?.ok && hostResult.requestId && adapter.canWaitForRequest) {
         directManager.startBatchWait({
-          projectReal,
-          profileDir,
-          projectId,
-          changesFile,
-          annotationsFile,
-          batchId,
-          turnId: finalBatch?.turnId ?? effectiveTurnId,
-          sessionId: activeRouting.sessionId,
-          requestId: hostResult.requestId,
-          environment: activeRouting.environment ?? null,
-          cursorBefore: directCursorBefore,
-          sceneGroupId: activeRouting.groupId ?? null,
-          agentId: activeRouting.agentId ?? null,
-          itemId: frozenItems?.[0]?.id ?? null,
-          hasActiveSseClients,
-          onObserverUpdate,
-          onSessionReplaced,
-          adapter,
-          onMutated,
-          presenceHub,
-          onDirectSettled,
-          retryAtomicChanges,
-          readOptionalDoc,
-          syncCommentResolutions,
-          restoreItemFromNotSentBatch,
-          readDeliveryReceipt,
-          saveDeliveryReceipt,
+          projectReal, profileDir, projectId, changesFile, annotationsFile, batchId,
+          turnId: finalBatch?.turnId ?? effectiveTurnId, sessionId: activeRouting.sessionId,
+          requestId: hostResult.requestId, environment: activeRouting.environment ?? null,
+          cursorBefore: directCursorBefore, sceneGroupId: activeRouting.groupId ?? null,
+          agentId: activeRouting.agentId ?? null, itemId: frozenItems?.[0]?.id ?? null,
+          hasActiveSseClients, onObserverUpdate, onSessionReplaced, adapter, onMutated,
+          presenceHub, onDirectSettled, retryAtomicChanges, readOptionalDoc, syncCommentResolutions,
+          restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
           onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId }).catch(() => {}),
         });
       }

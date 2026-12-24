@@ -470,6 +470,9 @@ export function createOrcaDirectManager({
     let rolledBack = false;
     let failedAgentId = null;
     let failedDoc = null;
+    let failedTurnId = turnId;
+    let failedItemIds = [];
+    let failedAnchorIds = [];
 
     if (reason === 'fenced') {
       await onFenced?.();
@@ -482,6 +485,9 @@ export function createOrcaDirectManager({
         rolledBack = false;
         failedAgentId = null;
         failedDoc = null;
+        failedTurnId = turnId;
+        failedItemIds = [];
+        failedAnchorIds = [];
         const source = await readOptionalDoc(annotationsFile).catch(() => null);
         const synced = syncCommentResolutions(current, source?.data, settleNow);
         const batch = (synced.batches ?? []).find(b => b.batchId === batchId);
@@ -489,6 +495,9 @@ export function createOrcaDirectManager({
 
         rolledBack = true;
         failedAgentId = batch.agentId ?? null;
+        failedTurnId = batch.turnId ?? turnId;
+        failedItemIds = (batch.frozenItems ?? []).map(fi => fi?.id).filter(Boolean);
+        failedAnchorIds = (batch.frozenItems ?? []).map(fi => fi?.anchorId).filter(Boolean);
         const nextItems = (synced.items ?? []).map(item => (
           item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, settleNow) : item
         ));
@@ -508,6 +517,23 @@ export function createOrcaDirectManager({
     }).catch(() => null);
 
     if (rolledBack) {
+      if (failedTurnId) {
+        await saveThreadTurn({
+          projectDir: projectReal,
+          profileDir,
+          projectId,
+          turn: {
+            turnId: failedTurnId,
+            batchId,
+            sessionId,
+            agentId: failedAgentId ?? explicitAgentId,
+            itemIds: failedItemIds,
+            anchorIds: failedAnchorIds,
+            status: 'failed',
+            replyExcerpt: errorMessage,
+          },
+        }).catch(() => {});
+      }
       const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
       if (existingReceipt) {
         await saveDeliveryReceipt({
@@ -523,6 +549,21 @@ export function createOrcaDirectManager({
         agentId: failedAgentId,
         doc: saved?.data ?? failedDoc,
       });
+      if (failedTurnId) {
+        try {
+          onObserverUpdate?.({
+            sceneGroupId,
+            agentId: failedAgentId ?? explicitAgentId,
+            turnId: failedTurnId,
+            batchId,
+            itemId: failedItemIds[0] ?? explicitItemId,
+            sessionId,
+            text: errorMessage,
+            status: 'failed',
+            updatedAt: settleNow,
+          });
+        } catch {}
+      }
       try {
         onDirectSettled?.({ sessionId, agentId: failedAgentId, state: 'delivery_failed' });
       } catch {}

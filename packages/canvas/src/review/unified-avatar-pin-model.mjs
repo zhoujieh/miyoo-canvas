@@ -116,6 +116,27 @@ export function resolvePinAnchorKey(item, placement = null) {
   });
 }
 
+function resolveBareAnchorId(item, placement = null) {
+  if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
+    return item.anchorId.trim();
+  }
+  if (typeof item?.anchor?.anchorId === 'string' && item.anchor.anchorId.trim()) {
+    return item.anchor.anchorId.trim();
+  }
+  const effectivePlacement = placement ?? resolvePinPlacement(item);
+  if (effectivePlacement === PIN_PLACEMENTS.ELEMENT) {
+    return computeCanonicalAnchorId({
+      sceneId: item?.sceneId ?? null,
+      route: item?.route ?? item?.anchor?.topology?.route ?? '/',
+      selector: item?.selector ?? item?.anchor?.element?.selector ?? null,
+      tag: item?.tag ?? item?.anchor?.element?.tag ?? null,
+      elementText: item?.elementText ?? item?.anchor?.element?.text ?? null,
+      point: item?.point ?? item?.anchor?.element?.point ?? null,
+    });
+  }
+  return null;
+}
+
 function findActiveAgentForItems(items, activeAgents = []) {
   if (!Array.isArray(activeAgents) || !activeAgents.length) return null;
   const itemIds = new Set(items.map(i => i?.id).filter(Boolean));
@@ -223,6 +244,7 @@ export function deriveUnifiedAvatarPins({
   const pendingAskItemIds = new Set();
   const pendingAskAnchorIds = new Set();
   const pendingAskBoardIds = new Set();
+  const pendingAskSceneIds = new Set();
   const pendingAskAgentIds = new Set();
   for (const ask of askUserQueue ?? []) {
     if (!ask || ask.status !== 'pending') continue;
@@ -230,6 +252,7 @@ export function deriveUnifiedAvatarPins({
     if (ask.itemId) pendingAskItemIds.add(ask.itemId);
     if (ask.anchorId) pendingAskAnchorIds.add(ask.anchorId);
     if (ask.boardId) pendingAskBoardIds.add(ask.boardId);
+    if (ask.sceneId) pendingAskSceneIds.add(ask.sceneId);
     if (ask.agentId) pendingAskAgentIds.add(ask.agentId);
   }
 
@@ -269,7 +292,7 @@ export function deriveUnifiedAvatarPins({
     const sorted = [...items].sort((a, b) => String(a.updatedAt ?? a.createdAt ?? '').localeCompare(String(b.updatedAt ?? b.createdAt ?? '')));
     const latest = sorted.at(-1);
     const placement = resolvePinPlacement(latest, sectionSet);
-    const anchorId = resolvePinAnchorKey(latest, placement);
+    const anchorId = resolveBareAnchorId(latest, placement);
     const lifecycle = derivePinLifecycle(sorted, activeAgents);
     if (lifecycle === PIN_LIFECYCLES.VERIFIED) continue;
 
@@ -287,13 +310,15 @@ export function deriveUnifiedAvatarPins({
     const hasPendingAsk = Boolean(
       (turnId && pendingAskTurnIds.has(turnId))
       || (anchorId && pendingAskAnchorIds.has(anchorId))
-      || (resolvedSceneId && pendingAskBoardIds.has(resolvedSceneId))
+      || (resolvedSceneId && (pendingAskBoardIds.has(resolvedSceneId) || pendingAskSceneIds.has(resolvedSceneId)))
+      || (currentSceneId && pendingAskSceneIds.has(currentSceneId))
       || (resolvedAgentId && pendingAskAgentIds.has(resolvedAgentId))
       || sorted.some(item => (
         (item.turnId && pendingAskTurnIds.has(item.turnId))
         || (item.id && pendingAskItemIds.has(item.id))
         || (item.anchorId && pendingAskAnchorIds.has(item.anchorId))
         || (item.anchor?.anchorId && pendingAskAnchorIds.has(item.anchor.anchorId))
+        || (item.sceneId && pendingAskSceneIds.has(item.sceneId))
         || (item.handledBy && pendingAskAgentIds.has(item.handledBy))
         || (item.agentId && pendingAskAgentIds.has(item.agentId))
       )),

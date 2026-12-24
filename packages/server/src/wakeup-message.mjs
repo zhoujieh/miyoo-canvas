@@ -389,6 +389,10 @@ export function resolveItemRouting({
 } = {}) {
   const adapter = resolveHostAdapter(hostAdapter);
   const customResolver = hasCustomBatchResolver(hostAdapter);
+  const resolvedGroupId = item?.sceneId === ':overview'
+    ? ':overview'
+    : (item?.sceneId ? resolveBoardGroupId(canvas, item.sceneId) : null);
+  const withGroupId = result => (result?.ok ? { ...result, groupId: result.groupId ?? resolvedGroupId } : result);
 
   // 1) 用户显式指定的 Agent（支持 MCP 与 orca-direct 双模，不再对 hasMiyooMcp===false 拒发）
   if (targetAgentId) {
@@ -399,15 +403,15 @@ export function resolveItemRouting({
       const direct = connected.connectionMode === 'orca-direct'
         || connected.hasMiyooMcp === false
         || connected.mcpCapable === false;
-      return { ...target, connectionMode: direct ? 'orca-direct' : 'mcp' };
+      return withGroupId({ ...target, connectionMode: direct ? 'orca-direct' : 'mcp' });
     }
     const persisted = findSessionByAgentId(agentSessions, targetAgentId);
     if (persisted) {
-      return resolveSessionRecordTarget(persisted, { connectedAgents });
+      return withGroupId(resolveSessionRecordTarget(persisted, { connectedAgents }));
     }
     const bound = adapter.resolveBatchBinding({ profile, projectId, items: item ? [item] : [], serviceId });
     if (bound.ok && bound.agentId === targetAgentId) {
-      return resolveConnectionModeForTarget(bound, { connectedAgents, agentSessions });
+      return withGroupId(resolveConnectionModeForTarget(bound, { connectedAgents, agentSessions }));
     }
     return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
   }
@@ -417,7 +421,7 @@ export function resolveItemRouting({
     const customExplicit = adapter.resolveBatchBinding({
       profile, projectId, items: item ? [item] : [], serviceId: null, includeDefault: false,
     });
-    if (customExplicit.ok) return resolveConnectionModeForTarget(customExplicit, { connectedAgents, agentSessions });
+    if (customExplicit.ok) return withGroupId(resolveConnectionModeForTarget(customExplicit, { connectedAgents, agentSessions }));
     if (isProfileHardError(customExplicit)) return customExplicit;
   } else {
     const sceneBound = resolveAuthoritativeBinding({
@@ -427,17 +431,17 @@ export function resolveItemRouting({
       serviceId: null,
       includeDefault: false,
     });
-    if (sceneBound.ok) return resolveConnectionModeForTarget(sceneBound, { connectedAgents, agentSessions });
+    if (sceneBound.ok) return withGroupId(resolveConnectionModeForTarget(sceneBound, { connectedAgents, agentSessions }));
     if (isProfileHardError(sceneBound)) return sceneBound;
   }
 
   // 3) agent-sessions.json 分组绑定（groups[groupId]，无分组画板走 groupId: null 项目默认）
   if (agentSessions && item?.sceneId) {
-    const groupId = resolveBoardGroupId(canvas, item.sceneId);
-    const boundSessionId = getGroupSessionId(agentSessions, groupId);
+    const lookupGroupId = resolvedGroupId === ':overview' ? null : resolvedGroupId;
+    const boundSessionId = getGroupSessionId(agentSessions, lookupGroupId);
     if (boundSessionId && agentSessions.sessions?.[boundSessionId]) {
       const resolved = resolveSessionRecordTarget(agentSessions.sessions[boundSessionId], { connectedAgents });
-      if (resolved?.ok) return { ...resolved, groupId };
+      if (resolved?.ok) return withGroupId({ ...resolved, groupId: resolvedGroupId });
     }
   }
 
@@ -447,7 +451,7 @@ export function resolveItemRouting({
     const serviceBound = customResolver
       ? adapter.resolveBatchBinding({ profile, projectId, items: item ? [item] : [], serviceId: effectiveServiceId, includeDefault: false })
       : resolveAuthoritativeBinding({ profile, projectId, sceneId: null, serviceId: effectiveServiceId, includeDefault: false });
-    if (serviceBound.ok) return resolveConnectionModeForTarget(serviceBound, { connectedAgents, agentSessions });
+    if (serviceBound.ok) return withGroupId(resolveConnectionModeForTarget(serviceBound, { connectedAgents, agentSessions }));
     if (isProfileHardError(serviceBound)) return serviceBound;
   }
 
@@ -455,13 +459,13 @@ export function resolveItemRouting({
   //    仅纳入实时 MCP 会话，或已绑定分组 / 仍在 Orca 列表中存在的直发会话，防止未绑定幽灵记录污染唯一启发式）
   const wakeable = connectedAgents.filter(agent => isEligibleHeuristicAgent(agent, adapter));
   const heuristic = resolveItemHeuristic(item, { wakeable, boardOwners, adapter, connectedAgents, agentSessions });
-  if (heuristic) return heuristic;
+  if (heuristic) return withGroupId(heuristic);
 
   // 6) profile.json 默认绑定（defaultAgent）
   const defaultBound = customResolver
     ? adapter.resolveBatchBinding({ profile, projectId, items: item ? [item] : [], serviceId, includeDefault: true })
     : resolveAuthoritativeBinding({ profile, projectId, sceneId: null, serviceId: null, includeDefault: true });
-  if (defaultBound.ok) return resolveConnectionModeForTarget(defaultBound, { connectedAgents, agentSessions });
+  if (defaultBound.ok) return withGroupId(resolveConnectionModeForTarget(defaultBound, { connectedAgents, agentSessions }));
   if (isProfileHardError(defaultBound)) return defaultBound;
 
   if (wakeable.length > 1) {

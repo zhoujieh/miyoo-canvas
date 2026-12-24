@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { withFileLock } from '@miyoo/schema';
 import { replaceSessionInRegistry } from './agent-sessions.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { within } from './project-location.mjs';
@@ -45,6 +46,53 @@ export async function persistInitialRunningTurn({ projectDir, profileDir, projec
       createdAt: batch.frozenAt ?? now,
     },
   }).catch(() => null);
+}
+
+export async function settleFailedTurnAndNotify({
+  projectDir,
+  profileDir,
+  projectId,
+  turnId,
+  batchId,
+  sessionId = null,
+  agentId = null,
+  sceneGroupId = null,
+  itemIds = null,
+  anchorIds = null,
+  itemId = null,
+  errorMessage = '通知未能发出，原修改单已保留',
+  updatedAt = new Date().toISOString(),
+  onObserverUpdate = null,
+}) {
+  if (!turnId) return;
+  await saveThreadTurn({
+    projectDir,
+    profileDir,
+    projectId,
+    turn: {
+      turnId,
+      batchId,
+      sessionId,
+      agentId,
+      ...(Array.isArray(itemIds) ? { itemIds } : {}),
+      ...(Array.isArray(anchorIds) ? { anchorIds } : {}),
+      status: 'failed',
+      replyExcerpt: errorMessage,
+    },
+  }).catch(() => {});
+  try {
+    onObserverUpdate?.({
+      sceneGroupId,
+      agentId,
+      turnId,
+      batchId,
+      itemId: itemId ?? (Array.isArray(itemIds) ? itemIds[0] : null) ?? null,
+      sessionId,
+      text: errorMessage,
+      status: 'failed',
+      updatedAt,
+    });
+  } catch {}
 }
 
 const RECOVERABLE_OFFLINE_REASONS = new Set([
@@ -297,8 +345,9 @@ async function rebuildThreadIndex(dir) {
 
 const indexWriteChains = new Map();
 function runSerializedIndexUpdate(dir, task) {
+  const indexFile = path.join(dir, THREADS_INDEX_FILENAME);
   const prev = indexWriteChains.get(dir) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(task);
+  const next = prev.catch(() => {}).then(() => withFileLock(indexFile, task));
   const tracked = next.finally(() => {
     if (indexWriteChains.get(dir) === tracked) indexWriteChains.delete(dir);
   });
@@ -429,7 +478,9 @@ export async function listThreadTurns({
 
   let indexEntries = await readThreadIndexFile(dir);
   if (!indexEntries) {
-    indexEntries = await rebuildThreadIndex(dir);
+    indexEntries = await runSerializedIndexUpdate(dir, async () => (
+      (await readThreadIndexFile(dir)) ?? rebuildThreadIndex(dir)
+    )).catch(() => rebuildThreadIndex(dir));
   }
 
   const matchedMeta = [];

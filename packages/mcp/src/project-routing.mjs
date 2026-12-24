@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CANVAS_HOSTNAME } from '@miyoo/server/control';
+import { CANVAS_HOSTNAME, readServerLock } from '@miyoo/server/control';
 import { findNearestCanvasProjectRoot, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { sanitizeDisplayName } from '@miyoo/server/presence';
 import {
@@ -85,6 +85,20 @@ export function validateServerOrigin(server) {
     throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
   }
   return origin;
+}
+
+export async function resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken, baseHeaders }) {
+  if (leaseToken && !baseHeaders?.['X-Miyoo-Agent-Token']) {
+    return { ...(baseHeaders ?? {}), 'X-Miyoo-Agent-Token': leaseToken };
+  }
+  if (!leaseToken && !baseHeaders?.['X-Miyoo-Agent-Token'] && !baseHeaders?.['X-Miyoo-Control-Token']) {
+    const port = Number(origin.port || (origin.protocol === 'https:' ? 443 : 80));
+    const lock = Number.isInteger(port) && port > 0 ? await readServerLock(port, miyooHomeDir).catch(() => null) : null;
+    if (typeof lock?.token === 'string' && lock.token) {
+      return { ...(baseHeaders ?? {}), 'X-Miyoo-Control-Token': lock.token };
+    }
+  }
+  return baseHeaders;
 }
 
 export function formatClientDisplayName(clientName) {

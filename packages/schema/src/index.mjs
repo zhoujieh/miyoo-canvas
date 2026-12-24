@@ -10,7 +10,7 @@ export {
   validate,
   validateDocument,
 } from './validate.mjs';
-export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
+export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
 export {
   BOARD_SUBDOMAIN_PREFIX,
   FLAT_SERVICE_SUBDOMAIN_PREFIX,

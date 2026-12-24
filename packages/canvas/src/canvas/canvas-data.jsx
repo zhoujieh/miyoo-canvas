@@ -3,7 +3,7 @@ import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectSlugFromLocation, projectUrl } from './project-path.mjs';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
@@ -362,8 +362,12 @@ export function useCanvasData() {
     return request;
   }, []);
 
+  const scopeSlug = projectSlugFromLocation() ?? '';
+
   useEffect(() => {
     const controller = new AbortController();
+    // 切换项目或重建 SSE 前同步清空上一项目的流式与拍板缓存，避免卸载旧 Workspace 时误清刚抵达的新快照
+    companionStreamStore.reset();
     if (authRequired) return () => controller.abort();
     const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
@@ -399,7 +403,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

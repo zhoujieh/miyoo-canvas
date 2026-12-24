@@ -143,6 +143,10 @@ async function withLock(file, update) {
   }
 }
 
+export async function withFileLock(file, fn) {
+  return withLock(file, () => fn());
+}
+
 async function currentBytes(file) {
   try {
     return await readFile(file);

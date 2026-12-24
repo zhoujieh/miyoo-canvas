@@ -42,6 +42,7 @@ import {
   formatClientDisplayName,
   parseFileUriToDir,
   PROJECTLESS_TOOLS,
+  resolvePreviewAuthHeaders,
   selectProjectFromRoots,
   targetKeyOf,
   validateServerOrigin,
@@ -271,8 +272,7 @@ export function createCanvasTools({
   }
   async function requestPreviews(pathname, options = {}, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch(() => false);
-    const leaseToken = getLeaseToken?.() ?? null;
-    const headers = leaseToken && !options?.headers?.['X-Miyoo-Agent-Token'] ? { ...(options?.headers ?? {}), 'X-Miyoo-Agent-Token': leaseToken } : options?.headers;
+    const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken: getLeaseToken?.() ?? null, baseHeaders: options?.headers });
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
     const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
