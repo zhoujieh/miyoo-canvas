@@ -28,23 +28,144 @@ export const markPaths = {
 };
 
 const avatarSpring = { type: 'spring', stiffness: 260, damping: 24, mass: 0.85 };
+const doneEase = [0.2, 0.8, 0.2, 1];
+
+export const AVATAR_STATUSES = Object.freeze([
+  'idle',
+  'hover',
+  'working',
+  'needs-you',
+  'done',
+]);
+
+const AVATAR_STATUS_SET = new Set(AVATAR_STATUSES);
+
+function normalizeAvatarStatus(status) {
+  return typeof status === 'string' && AVATAR_STATUS_SET.has(status) ? status : 'idle';
+}
+
+/**
+ * 解析不同工作状态下的 MiYoo 形象动效参数（纯函数，便于单测验证与减敏降级）。
+ */
+export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, reduced = false } = {}) {
+  const normalizedStatus = normalizeAvatarStatus(status);
+  const isStatic = Boolean(reduced);
+  const shouldBreathe = Boolean(breathing && !isStatic);
+
+  if (isStatic) {
+    return {
+      status: normalizedStatus,
+      isStatic: true,
+      shouldBreathe: false,
+      rootHover: undefined,
+      rootTap: undefined,
+      rootTransition: { duration: 0 },
+      bodyAnimate: { y: 0, scale: 1, rotate: 0 },
+      bodyTransition: { duration: 0 },
+      eyeAnimate: { scaleY: 1, scaleX: 1, opacity: 1 },
+      eyeTransition: { duration: 0 },
+      slashAnimate: { opacity: 1, y: 0, scale: 1 },
+      slashTransition: { duration: 0 },
+      glowAnimate: null,
+      glowTransition: { duration: 0 },
+    };
+  }
+
+  const base = {
+    status: normalizedStatus,
+    isStatic: false,
+    shouldBreathe,
+    rootHover: { scale: 1.08, rotate: -2 },
+    rootTap: { scale: 0.96 },
+    rootTransition: avatarSpring,
+    glowAnimate: null,
+    glowTransition: { duration: 0 },
+  };
+
+  switch (normalizedStatus) {
+    case 'hover':
+      return {
+        ...base,
+        bodyAnimate: { y: -3, scale: 1.08, rotate: -3 },
+        bodyTransition: avatarSpring,
+        eyeAnimate: { scaleY: 1.12, scaleX: 1.08, opacity: 1 },
+        eyeTransition: { duration: 0.18, ease: 'easeOut' },
+        slashAnimate: { opacity: 1, y: -3, scale: 1.06 },
+        slashTransition: avatarSpring,
+      };
+    case 'working':
+      return {
+        ...base,
+        bodyAnimate: { y: [0, -7, 0], scale: [1, 1.03, 1], rotate: [-1.5, 1.5, -1.5] },
+        bodyTransition: { duration: 1.15, repeat: Infinity, ease: 'easeInOut' },
+        eyeAnimate: { scaleY: [1, 0.82, 1], scaleX: 1.04, opacity: 1 },
+        eyeTransition: { duration: 1.15, repeat: Infinity, ease: 'easeInOut' },
+        slashAnimate: { opacity: [0.55, 1, 0.55], y: [0, -4, 0], scale: [0.92, 1.14, 0.92] },
+        slashTransition: { duration: 0.95, repeat: Infinity, ease: 'easeInOut' },
+        glowAnimate: { opacity: [0.05, 0.18, 0.05], scale: [0.92, 1.08, 0.92] },
+        glowTransition: { duration: 1.4, repeat: Infinity, ease: 'easeInOut' },
+      };
+    case 'needs-you':
+      return {
+        ...base,
+        bodyAnimate: { y: [0, -6, 0, -3, 0], scale: [1, 1.03, 1, 1.01, 1], rotate: [0, -3.5, 0, 2, 0] },
+        bodyTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
+        eyeAnimate: { scaleY: [1, 1.12, 1, 1], scaleX: 1, opacity: 1 },
+        eyeTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
+        slashAnimate: { opacity: [0.7, 1, 0.7], y: [0, -3.5, 0], scale: [0.96, 1.1, 0.96] },
+        slashTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
+      };
+    case 'done':
+      return {
+        ...base,
+        bodyAnimate: { y: [0, -10, 2, 0], scale: [1, 1.08, 0.98, 1], rotate: [0, -2, 1, 0] },
+        bodyTransition: { duration: 0.58, times: [0, 0.35, 0.72, 1], ease: doneEase },
+        eyeAnimate: { scaleY: [1, 1.15, 0.85, 1], scaleX: [1, 1.05, 1.08, 1], opacity: 1 },
+        eyeTransition: { duration: 0.58, times: [0, 0.35, 0.72, 1], ease: doneEase },
+        slashAnimate: { opacity: [0.8, 1, 1], y: [0, -6, 0], scale: [1, 1.16, 1] },
+        slashTransition: { duration: 0.58, ease: doneEase },
+      };
+    case 'idle':
+    default:
+      if (!shouldBreathe) {
+        return {
+          ...base,
+          bodyAnimate: { y: 0, scale: 1, rotate: 0 },
+          bodyTransition: { duration: 0 },
+          eyeAnimate: { scaleY: 1, scaleX: 1, opacity: 1 },
+          eyeTransition: { duration: 0 },
+          slashAnimate: { opacity: 1, y: 0, scale: 1 },
+          slashTransition: { duration: 0 },
+        };
+      }
+      return {
+        ...base,
+        bodyAnimate: { y: [0, -5, 0], scale: [1, 1.015, 1], rotate: 0 },
+        bodyTransition: { duration: 3.2, repeat: Infinity, ease: 'easeInOut' },
+        eyeAnimate: { scaleY: [1, 1, 0.12, 1, 1], scaleX: 1, opacity: 1 },
+        eyeTransition: { duration: 4.8, repeat: Infinity, times: [0, 0.88, 0.92, 0.96, 1], ease: 'easeInOut', repeatDelay: 0.6 },
+        slashAnimate: { opacity: [0.85, 1, 0.85], y: [0, -2.5, 0], scale: 1 },
+        slashTransition: { duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.25 },
+      };
+  }
+}
 
 /**
  * 轻量 MiYoo 胶囊形象（复用 miyoo-design 官方定稿路径与 Neutral Plum 灰阶）：
  * - 去掉地面投影椭圆，裁紧 viewBox 为正方形居中显示；
  * - 未传入 theme 时通过 CSS 变量自动跟随 :root[data-theme="dark"]；
- * - 经 ./motion 统一出口驱动温和待机呼吸与悬停微响应，遵守 useReducedMotion。
+ * - 经 ./motion 统一出口驱动状态动效（idle/hover/working/needs-you/done），遵守 useReducedMotion。
  */
 export function MiyooAvatar({
   size = 24,
   theme = null,
   breathing = true,
+  status = 'idle',
   className = '',
   label = 'MiYoo',
 }) {
   const prefersReduced = Boolean(useReducedMotion());
-  const isStatic = prefersReduced;
-  const shouldBreathe = Boolean(breathing && !isStatic);
+  const stateMotion = resolveMiyooAvatarMotion(status, { breathing, reduced: prefersReduced });
   const palette = theme && grayscaleTokens[theme] ? grayscaleTokens[theme] : null;
   const bodyFill = palette ? palette.g5 : 'var(--miyoo-avatar-g5, #3D3342)';
   const holeFill = palette ? palette.hole : 'var(--miyoo-avatar-hole, #FAF8F5)';
@@ -61,19 +182,28 @@ export function MiyooAvatar({
       role="img"
       aria-label={label}
       data-miyoo-avatar=""
-      data-breathing={shouldBreathe ? 'true' : 'false'}
-      whileHover={isStatic ? undefined : { scale: 1.08, rotate: -2 }}
-      whileTap={isStatic ? undefined : { scale: 0.96 }}
-      transition={isStatic ? { duration: 0 } : avatarSpring}
+      data-breathing={stateMotion.shouldBreathe ? 'true' : 'false'}
+      data-status={stateMotion.status}
+      whileHover={stateMotion.rootHover}
+      whileTap={stateMotion.rootTap}
+      transition={stateMotion.rootTransition}
     >
+      {stateMotion.glowAnimate && (
+        <motion.circle
+          cx={113}
+          cy={142}
+          r={106}
+          fill={slashFill}
+          data-miyoo-avatar-glow=""
+          style={{ transformOrigin: '113px 142px' }}
+          animate={stateMotion.glowAnimate}
+          transition={stateMotion.glowTransition}
+        />
+      )}
       <motion.g
         style={{ transformOrigin: '113px 145px' }}
-        animate={shouldBreathe ? { y: [0, -5, 0], scale: [1, 1.015, 1] } : { y: 0, scale: 1 }}
-        transition={
-          shouldBreathe
-            ? { duration: 3.2, repeat: Infinity, ease: 'easeInOut' }
-            : { duration: 0 }
-        }
+        animate={stateMotion.bodyAnimate}
+        transition={stateMotion.bodyTransition}
       >
         <path d={markPaths.viewportLeft} fill={holeFill} />
         <path d={markPaths.viewportRight} fill={holeFill} />
@@ -83,18 +213,32 @@ export function MiyooAvatar({
           d={markPaths.capsuleCompound}
           fill={bodyFill}
         />
-        <ellipse cx={83} cy={153} rx={10} ry={10} fill={eyeFill} />
-        <ellipse cx={165} cy={126} rx={9.5} ry={9.5} fill={eyeFill} />
+        <motion.ellipse
+          cx={83}
+          cy={153}
+          rx={10}
+          ry={10}
+          fill={eyeFill}
+          style={{ transformOrigin: '83px 153px' }}
+          animate={stateMotion.eyeAnimate}
+          transition={stateMotion.eyeTransition}
+        />
+        <motion.ellipse
+          cx={165}
+          cy={126}
+          rx={9.5}
+          ry={9.5}
+          fill={eyeFill}
+          style={{ transformOrigin: '165px 126px' }}
+          animate={stateMotion.eyeAnimate}
+          transition={stateMotion.eyeTransition}
+        />
         <motion.path
           d={markPaths.toneSlash}
           fill={slashFill}
           style={{ transformOrigin: '171px 31px' }}
-          animate={shouldBreathe ? { opacity: [0.85, 1, 0.85], y: [0, -2.5, 0] } : { opacity: 1, y: 0 }}
-          transition={
-            shouldBreathe
-              ? { duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.25 }
-              : { duration: 0 }
-          }
+          animate={stateMotion.slashAnimate}
+          transition={stateMotion.slashTransition}
         />
       </motion.g>
     </motion.svg>

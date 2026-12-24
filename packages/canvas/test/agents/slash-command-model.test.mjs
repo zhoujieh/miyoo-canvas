@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import test, { describe } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import {
+  applySlashSelection,
+  filterSlashItems,
+  handleSlashKeyDown,
+  parseSlashTrigger,
+  SLASH_ITEM_KINDS,
+} from '../../src/agents/slash-command-model.mjs';
+
+const sampleSkills = [
+  { id: 'design-review', name: '设计走查', description: '检查排版、对比度与间距' },
+  { id: 'code-audit', name: '代码审查', description: '排查边界缺陷与性能问题' },
+  { id: 'miyoo-guide', name: 'MiYoo 指南', description: '画布操作说明' },
+];
+
+const sampleMcps = [
+  { id: 'figma-mcp', scope: 'user', transport: 'stdio', description: '读取 Figma 设计稿' },
+  { id: 'canvas-mcp', scope: 'project', transport: 'http' },
+];
+
+describe('slash-command-model & SlashCommandMenu（#130）', () => {
+  test('[业务] parseSlashTrigger：准确识别行首或空白后的 /<query>，忽略 URL 与词中斜杠', () => {
+    assert.deepEqual(parseSlashTrigger('/', 1), { active: true, query: '', start: 0, end: 1 });
+    assert.deepEqual(parseSlashTrigger('/des', 4), { active: true, query: 'des', start: 0, end: 4 });
+    assert.deepEqual(parseSlashTrigger('帮我 /fi', 6), { active: true, query: 'fi', start: 3, end: 6 });
+    assert.deepEqual(parseSlashTrigger('第一行\n/审查', 7), { active: true, query: '审查', start: 4, end: 7 });
+    assert.deepEqual(parseSlashTrigger('先看 /fig 再继续', 7), { active: true, query: 'fig', start: 3, end: 7 });
+
+    assert.equal(parseSlashTrigger('', 0), null);
+    assert.equal(parseSlashTrigger('hello', 5), null);
+    assert.equal(parseSlashTrigger('https://example.com/a', 21), null);
+    assert.equal(parseSlashTrigger('a/b', 3), null);
+    assert.equal(parseSlashTrigger('/des done', 9), null);
+  });
+
+  test('[业务] filterSlashItems：统一归一化、支持中英文模糊过滤、去重并遵守上限', () => {
+    const all = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '' });
+    assert.equal(all.length, 5);
+    assert.equal(all[0].typeLabel, 'Skill');
+    assert.equal(all[3].typeLabel, 'MCP');
+    assert.equal(all[4].description, 'project · http');
+
+    const byZh = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '走查' });
+    assert.deepEqual(byZh.map(item => item.id), ['design-review']);
+
+    const bySubseq = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: 'drev' });
+    assert.equal(bySubseq[0]?.id, 'design-review');
+
+    const byMcp = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: 'figma' });
+    assert.deepEqual(byMcp.map(item => item.id), ['figma-mcp']);
+    assert.equal(byMcp[0].kind, SLASH_ITEM_KINDS.MCP);
+
+    const deduped = filterSlashItems({
+      skills: [{ id: 'dup', name: 'A' }, { id: 'dup', name: 'B' }, { id: '  ' }],
+      mcps: [{ id: 'dup', scope: 'user' }],
+      query: '',
+    });
+    assert.equal(deduped.length, 2);
+
+    const limited = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '', limit: 2 });
+    assert.equal(limited.length, 2);
+  });
+
+  test('[业务] applySlashSelection：精准移除 /<query> 触发词并清理多余空格与光标位置', () => {
+    const t1 = parseSlashTrigger('/fig', 4);
+    assert.deepEqual(applySlashSelection('/fig', t1), { nextText: '', nextCaret: 0 });
+
+    const t2 = parseSlashTrigger('帮我 /fig 看看', 7);
+    assert.deepEqual(applySlashSelection('帮我 /fig 看看', t2), { nextText: '帮我 看看', nextCaret: 3 });
+
+    const t3 = parseSlashTrigger('第一行\n/des  第二行', 8);
+    assert.deepEqual(applySlashSelection('第一行\n/des  第二行', t3), { nextText: '第一行\n第二行', nextCaret: 4 });
+
+    assert.deepEqual(applySlashSelection('普通文本', null), { nextText: '普通文本', nextCaret: 4 });
+  });
+
+  test('[业务] handleSlashKeyDown：支持 ArrowUp/ArrowDown/Enter/Tab/Escape 并忽略输入法组合态', () => {
+    const items = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '' });
+    const calls = [];
+    const makeEvent = (key, extra = {}) => {
+      let prevented = false;
+      return {
+        key,
+        ...extra,
+        preventDefault: () => { prevented = true; },
+        wasPrevented: () => prevented,
+      };
+    };
+
+    const down = makeEvent('ArrowDown');
+    assert.equal(handleSlashKeyDown(down, {
+      items,
+      activeIndex: items.length - 1,
+      onMove: idx => calls.push(['move', idx]),
+    }), true);
+    assert.equal(down.wasPrevented(), true);
+    assert.deepEqual(calls.at(-1), ['move', 0]);
+
+    const up = makeEvent('ArrowUp');
+    assert.equal(handleSlashKeyDown(up, {
+      items,
+      activeIndex: 0,
+      onMove: idx => calls.push(['move', idx]),
+    }), true);
+    assert.equal(up.wasPrevented(), true);
+    assert.deepEqual(calls.at(-1), ['move', items.length - 1]);
+
+    const enter = makeEvent('Enter');
+    assert.equal(handleSlashKeyDown(enter, {
+      items,
+      activeIndex: 1,
+      onSelect: item => calls.push(['select', item.id]),
+    }), true);
+    assert.deepEqual(calls.at(-1), ['select', items[1].id]);
+
+    const tab = makeEvent('Tab');
+    assert.equal(handleSlashKeyDown(tab, {
+      items,
+      activeIndex: 0,
+      onSelect: item => calls.push(['select', item.id]),
+    }), true);
+    assert.deepEqual(calls.at(-1), ['select', items[0].id]);
+
+    const esc = makeEvent('Escape');
+    assert.equal(handleSlashKeyDown(esc, {
+      items,
+      activeIndex: 0,
+      onClose: () => calls.push(['close']),
+    }), true);
+    assert.deepEqual(calls.at(-1), ['close']);
+
+    const composing = makeEvent('Enter', { isComposing: true });
+    assert.equal(handleSlashKeyDown(composing, { items, activeIndex: 0 }), false);
+
+    const other = makeEvent('a');
+    assert.equal(handleSlashKeyDown(other, { items, activeIndex: 0 }), false);
+  });
+
+  test('[业务] SlashCommandMenu：渲染 Skill/MCP 分组、选中态、激活项与空状态', async () => {
+    const { SlashCommandMenu } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const items = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '' });
+    const html = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items,
+      activeIndex: 1,
+      selectedIds: ['design-review'],
+      placement: 'bottom',
+    }));
+
+    assert.match(html, /data-testid="slash-command-menu"/);
+    assert.match(html, /data-placement="bottom"/);
+    assert.match(html, /role="listbox"/);
+    assert.match(html, /aria-label="Skill"/);
+    assert.match(html, /aria-label="MCP"/);
+    assert.match(html, /data-active="true"[^>]*data-slash-item-id="code-audit"/);
+    assert.match(html, /data-selected="true"[^>]*data-slash-item-id="design-review"/);
+    assert.match(html, /data-glyph="Check"/);
+    assert.match(html, /data-glyph="Package"/);
+
+    const emptyHtml = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items: [],
+      query: 'notfound',
+    }));
+    assert.match(emptyHtml, /data-testid="slash-command-empty"/);
+    assert.match(emptyHtml, /\/notfound/);
+  });
+});
