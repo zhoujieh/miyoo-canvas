@@ -186,10 +186,11 @@ export function reduceCompanionEntry(state, event) {
     case 'GESTURE_END': {
       if (!state.gestureSuppressed) return state;
       const hasAnchor = Boolean(state.anchor);
+      const restoreComposer = hasAnchor && state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
       return {
         ...state,
         gestureSuppressed: false,
-        phase: hasAnchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN,
+        phase: restoreComposer ? COMPANION_STATES.COMPOSER : (hasAnchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN),
       };
     }
 

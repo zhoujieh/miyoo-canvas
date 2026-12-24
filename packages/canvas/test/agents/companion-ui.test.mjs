@@ -603,6 +603,28 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
     }));
     assert.match(publicInlineHtml, /data-testid="inline-comment-composer"/);
     assert.match(publicInlineHtml, /data-annotation-pin-id="a-1"/);
+
+    // 5) 统一头像钉无作者头像回退态渲染 MiyooAvatar 而非 Sparkles 星芒图标
+    const { UnifiedAvatarPinStage } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const promptPinHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+      pins: [{
+        id: 'pin:board:b-1',
+        anchorId: 'board:b-1',
+        placement: 'board',
+        sceneId: 'b-1',
+        lifecycle: 'draft',
+        unverifiedCount: 1,
+        kinds: ['prompt'],
+        x: 680,
+        y: 660,
+        items: [{ id: 'prompt:1', kind: 'prompt', status: 'pending' }],
+      }],
+    }));
+    assert.match(promptPinHtml, /data-miyoo-avatar=""/);
+    assert.doesNotMatch(promptPinHtml, /data-glyph="Sparkles"/);
   } finally {
     globalThis.document = prevDoc;
     globalThis.CSS = prevCss;

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { MiYooProvider, Text, canvasTheme } from '../ui/controls';
 import { Glyph } from '../ui/icons';
+import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MotionList } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
 import { clearDeletedStylePreview, lookupBoard, mountedFrames } from '../inspector/draft-playback.mjs';
@@ -258,8 +259,10 @@ export function UnifiedAvatarPinStage({
               {isWorking && <span className="unified-avatar-pin-ring" aria-hidden="true" />}
               {pin.kinds?.includes('comment') ? (
                 <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
+              ) : pin.kinds?.includes('style') ? (
+                <Glyph name="SlidersHorizontal" size={14} />
               ) : (
-                <Glyph name={pin.kinds?.includes('style') ? 'SlidersHorizontal' : 'Sparkles'} size={14} />
+                <MiyooAvatar size={18} breathing={false} label="MiYoo AI" />
               )}
               {(pin.unverifiedCount > 1 || isAwaiting) && (
                 <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">

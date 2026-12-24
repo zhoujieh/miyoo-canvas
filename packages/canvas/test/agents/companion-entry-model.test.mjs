@@ -68,6 +68,18 @@ test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover
   assert.equal(state.phase, COMPANION_STATES.HIDDEN);
   state = reduceCompanionEntry(state, { type: 'GESTURE_END' });
   assert.equal(state.phase, COMPANION_STATES.PILL);
+
+  // 按 C 评论落点触发轻微自动居中平移（GESTURE_START -> GESTURE_END）后直接恢复 composer，不打回 pill
+  let commentState = reduceCompanionEntry(createCompanionEntryState(), {
+    type: 'SET_ANCHOR',
+    anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-pan-1', boardId: 'b-home', point: { x: 460, y: 300 } },
+    autoExpandComposer: true,
+  });
+  assert.equal(commentState.phase, COMPANION_STATES.COMPOSER);
+  commentState = reduceCompanionEntry(commentState, { type: 'GESTURE_START' });
+  assert.equal(commentState.phase, COMPANION_STATES.HIDDEN);
+  commentState = reduceCompanionEntry(commentState, { type: 'GESTURE_END' });
+  assert.equal(commentState.phase, COMPANION_STATES.COMPOSER);
 });
 
 test('[业务] companion-entry-model：锁焦防丢稿（Dirty Lock）与属性草稿摘要状态传递', () => {
