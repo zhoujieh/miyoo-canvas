@@ -1,11 +1,38 @@
 /* 随行 MiYoo AI 单表面三态连续形变与统一头像钉样式（仅使用 tokens.css 语义变量，双主题对称 + 键盘专属焦点环） */
 
+/* 统一 fixed 共享布局浮层根（承载统一头像钉与随行 Chat 同一 Portal / LayoutGroup / layoutRoot） */
+.companion-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
 .companion-entry-portal {
   position: fixed;
   inset: 0 auto auto 0;
   z-index: 60;
   pointer-events: none;
   will-change: transform;
+}
+
+.companion-overlay-root > .companion-entry-portal {
+  position: absolute;
+  z-index: 2;
+}
+
+.companion-entry-portal--shared {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  will-change: auto;
+}
+
+.companion-overlay-root > .companion-entry-portal--shared {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
 }
 
 .companion-hover-bridge {
@@ -20,6 +47,24 @@
   pointer-events: auto;
   overflow: visible;
   will-change: width, border-radius;
+}
+
+/* 头像钉 ⇄ Chat 共享 layoutId 容器：释放 transform 交由 Motion FLIP 全权驱动，形变期裁切溢出防文字拉伸 */
+.companion-morph-surface[data-shared-layout="true"] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform: none;
+  overflow: hidden;
+  will-change: transform;
+}
+
+.companion-morph-surface[data-shared-layout="true"][data-stage="composer"][data-shared-settled="true"] {
+  overflow: visible;
+}
+
+.companion-shared-content {
+  inline-size: 100%;
+  transform-origin: top left;
 }
 
 .companion-morph-surface[data-stage="pill"] {
@@ -317,16 +362,23 @@
   pointer-events: none;
 }
 
+.companion-overlay-root > .unified-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
 .unified-avatar-pin {
-  position: fixed;
+  position: absolute;
   inset: 0 auto auto 0;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   inline-size: 28px;
   block-size: 28px;
-  padding: 0;
-  border: 1.5px solid var(--colors-surface);
+  padding: 2px;
+  border: 0;
   border-radius: var(--rounded-full);
   background: var(--colors-surface);
   color: var(--colors-text);
@@ -334,8 +386,19 @@
   cursor: pointer;
   pointer-events: auto;
   will-change: transform;
-  transition: box-shadow var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.unified-avatar-pin-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.unified-avatar-pin[data-pin-collapsing="true"] {
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .unified-avatar-pin[data-pin-lifecycle="working"] {

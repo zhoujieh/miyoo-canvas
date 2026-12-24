@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import { MotionList, motion, useReducedMotion } from '../ui/motion';
+import { MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutOverlayRoot, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
@@ -167,6 +167,24 @@ export function UnifiedAvatarPinStage({
   onResumeFreeDraft = null,
 }) {
   const reduced = Boolean(useReducedMotion());
+  const prevExpandedRef = useRef(expandedPinId);
+  const [collapsingPinId, setCollapsingPinId] = useState(null);
+  const justCollapsedId = (!reduced && prevExpandedRef.current && prevExpandedRef.current !== expandedPinId)
+    ? prevExpandedRef.current
+    : null;
+  const activeCollapsingPinId = justCollapsedId ?? collapsingPinId;
+
+  useLayoutEffect(() => {
+    const prev = prevExpandedRef.current;
+    prevExpandedRef.current = expandedPinId;
+    if (reduced || !prev || prev === expandedPinId) return undefined;
+    setCollapsingPinId(prev);
+    const timer = setTimeout(() => {
+      setCollapsingPinId(cur => (cur === prev ? null : cur));
+    }, 420);
+    return () => clearTimeout(timer);
+  }, [expandedPinId, reduced]);
+
   const positioned = useMemo(() => {
     const list = [];
     for (const pin of pins ?? EMPTY) {
@@ -202,70 +220,85 @@ export function UnifiedAvatarPinStage({
     return list;
   }, [parkedFreeDrafts, projectedPoints]);
 
-  if (!visibleLayouts.length && !resolvedFreeDraftPt && !resolvedParkedFree.length) return null;
+  if (!layouts.length && !resolvedFreeDraftPt && !resolvedParkedFree.length) return null;
 
   return (
     <div className="unified-pin-layer" data-testid="unified-avatar-pin-layer" aria-label="统一协作头像钉">
-      <MotionList
-        items={visibleLayouts}
-        itemKey={layout => layout.lead?.pin?.id ?? layout.key}
-        canExit={key => key !== expandedPinId}
-        motion="pin"
-        renderItem={layout => {
-          const entry = layout.lead;
-          const pin = entry?.pin;
-          if (!pin) return null;
-          const isWorking = pin.lifecycle === PIN_LIFECYCLES.WORKING;
-          const isAwaiting = pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY;
-          const visual = derivePinVisualState(pin);
-          const identity = resolveAuthorIdentity(
-            { author: pin.author ?? authorProfile?.name, 'x-author-avatar': pin.authorAvatar },
-            authorProfile,
-          );
-          const screenPoint = { x: Math.round(layout.displayX), y: Math.round(layout.displayY) };
-          const statusLabel = visual.status === 'needs-you'
-            ? '等你拍板'
-            : isWorking
-              ? 'AI 处理中'
-              : isAwaiting
-                ? '待验收'
-                : '草稿';
-          return (
-            <motion.button
-              key={pin.id}
-              type="button"
-              layoutId={reduced ? undefined : `miyoo-pin-surface-${pin.id}`}
-              transition={reduced ? { duration: 0.06 } : { layout: { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 } }}
-              className="unified-avatar-pin"
-              data-testid="unified-avatar-pin"
-              data-pin-id={pin.id}
-              data-anchor-id={pin.anchorId}
-              data-pin-placement={pin.placement}
-              data-pin-lifecycle={pin.lifecycle}
-              data-pin-visual={visual.mode}
-              data-avatar-status={visual.status || undefined}
-              data-pin-count={pin.unverifiedCount}
-              aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
-              style={{
-                left: `${Math.round(layout.displayX - PIN_SIZE / 2)}px`,
-                top: `${Math.round(layout.displayY - PIN_SIZE / 2)}px`,
-                ...(pin.agentColor ? { '--agent-color': pin.agentColor } : null),
-              }}
-              onPointerEnter={() => onHoverPin?.(pin, screenPoint, entry.anchorVisible)}
-              onPointerLeave={() => onLeavePin?.(pin, screenPoint)}
-              onClick={event => {
-                event.stopPropagation();
-                onClickPin?.(pin, screenPoint, entry.anchorVisible);
-              }}
+      {visibleLayouts.map(layout => {
+        const entry = layout.lead;
+        const pin = entry?.pin;
+        if (!pin) return null;
+        const isWorking = pin.lifecycle === PIN_LIFECYCLES.WORKING;
+        const isAwaiting = pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY;
+        const isCollapsing = activeCollapsingPinId === pin.id;
+        const visual = derivePinVisualState(pin);
+        const identity = resolveAuthorIdentity(
+          { author: pin.author ?? authorProfile?.name, 'x-author-avatar': pin.authorAvatar },
+          authorProfile,
+        );
+        const screenPoint = { x: Math.round(layout.displayX), y: Math.round(layout.displayY) };
+        const statusLabel = visual.status === 'needs-you'
+          ? '等你拍板'
+          : isWorking
+            ? 'AI 处理中'
+            : isAwaiting
+              ? '待验收'
+              : '草稿';
+        return (
+          <SharedLayoutSurface
+            key={pin.id}
+            as="button"
+            type="button"
+            layoutId={`miyoo-pin-surface-${pin.id}`}
+            radius={PIN_SIZE}
+            reduced={reduced}
+            transition={reduced ? { duration: 0.06 } : { layout: SHARED_LAYOUT_SPRING }}
+            className="unified-avatar-pin"
+            data-testid="unified-avatar-pin"
+            data-pin-id={pin.id}
+            data-anchor-id={pin.anchorId}
+            data-pin-placement={pin.placement}
+            data-pin-lifecycle={pin.lifecycle}
+            data-pin-visual={visual.mode}
+            data-avatar-status={visual.status || undefined}
+            data-pin-count={pin.unverifiedCount}
+            data-pin-collapsing={isCollapsing ? 'true' : undefined}
+            aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
+            style={{
+              left: `${Math.round(layout.displayX - PIN_SIZE / 2)}px`,
+              top: `${Math.round(layout.displayY - PIN_SIZE / 2)}px`,
+              ...(pin.agentColor ? { '--agent-color': pin.agentColor } : null),
+            }}
+            onLayoutAnimationComplete={isCollapsing ? () => setCollapsingPinId(cur => (cur === pin.id ? null : cur)) : undefined}
+            onPointerEnter={() => {
+              if (activeCollapsingPinId === pin.id) return;
+              onHoverPin?.(pin, screenPoint, entry.anchorVisible);
+            }}
+            onPointerLeave={() => onLeavePin?.(pin, screenPoint)}
+            onClick={event => {
+              event.stopPropagation();
+              setCollapsingPinId(null);
+              onClickPin?.(pin, screenPoint, entry.anchorVisible);
+            }}
+          >
+            {!isCollapsing && visual.status === 'working' && (
+              <>
+                <span className="unified-avatar-pin-ring" aria-hidden="true" />
+                <span className="unified-avatar-pin-aurora" aria-hidden="true">
+                  <AgentAuroraGlow active variant="toolbar" width={PIN_SIZE + 4} height={PIN_SIZE + 4} roundness={1} />
+                </span>
+              </>
+            )}
+            <motion.span
+              className="unified-avatar-pin-avatar"
+              layout={reduced ? undefined : 'position'}
+              layoutAnchor={reduced ? undefined : { x: 0.5, y: 0.5 }}
+              initial={isCollapsing && !reduced ? { opacity: 0 } : false}
+              animate={{ opacity: 1 }}
+              transition={reduced
+                ? { duration: 0.06 }
+                : { opacity: { delay: isCollapsing ? 0.08 : 0, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING }}
             >
-              {visual.status === 'working' && (
-                <>
-                  <span className="unified-avatar-pin-ring" aria-hidden="true" />
-                  <span className="unified-avatar-pin-aurora" aria-hidden="true">
-                    <AgentAuroraGlow active variant="toolbar" width={PIN_SIZE + 4} height={PIN_SIZE + 4} roundness={1} />
-                  </span>
-                </>
-              )}
               {visual.mode === 'avatar-ip' ? (
                 <MiyooAvatar
                   size={20}
@@ -276,15 +309,15 @@ export function UnifiedAvatarPinStage({
               ) : (
                 <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
               )}
-              {pin.unverifiedCount > 1 && (
-                <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">
-                  {pin.unverifiedCount}
-                </span>
-              )}
-            </motion.button>
-          );
-        }}
-      />
+            </motion.span>
+            {!isCollapsing && pin.unverifiedCount > 1 && (
+              <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">
+                {pin.unverifiedCount}
+              </span>
+            )}
+          </SharedLayoutSurface>
+        );
+      })}
       {freeCanvasDraft && resolvedFreeDraftPt && (
         <span
           className="canvas-screen-pin canvas-screen-pin-avatar"
@@ -324,6 +357,7 @@ export function UnifiedAvatarPinStage({
  */
 export function UnifiedAvatarPinsPortal({
   visible = true,
+  portal = true,
   area = null,
   bridges = null,
   pins = EMPTY,
@@ -438,22 +472,49 @@ export function UnifiedAvatarPinsPortal({
 
   if (!visible || !hasAnyPins || typeof document === 'undefined') return null;
 
+  const stage = (
+    <UnifiedAvatarPinStage
+      pins={filteredPins}
+      projectedPoints={projected.points}
+      activePinId={activePinId}
+      expandedPinId={expandedPinId}
+      authorProfile={authorProfile}
+      zoom={projected.zoom}
+      onHoverPin={onHoverPin}
+      onLeavePin={onLeavePin}
+      onClickPin={onClickPin}
+      freeCanvasDraft={freeCanvasDraft}
+      parkedFreeDrafts={parkedFreeDrafts}
+      onResumeFreeDraft={onResumeFreeDraft}
+    />
+  );
+
+  if (!portal) return stage;
+
   return createPortal(
     <MiYooProvider theme={canvasTheme} mode={themeMode}>
-      <UnifiedAvatarPinStage
-        pins={filteredPins}
-        projectedPoints={projected.points}
-        activePinId={activePinId}
-        expandedPinId={expandedPinId}
-        authorProfile={authorProfile}
-        zoom={projected.zoom}
-        onHoverPin={onHoverPin}
-        onLeavePin={onLeavePin}
-        onClickPin={onClickPin}
-        freeCanvasDraft={freeCanvasDraft}
-        parkedFreeDrafts={parkedFreeDrafts}
-        onResumeFreeDraft={onResumeFreeDraft}
-      />
+      {stage}
+    </MiYooProvider>,
+    document.body,
+  );
+}
+
+/**
+ * 统一挂载至单一 `document.body` Portal + 单一 `LayoutGroup` + `layoutRoot` 的协作浮层容器。
+ */
+export function CompanionOverlayPortal({ id = 'miyoo-avatar-chat', children }) {
+  const themeSnapshot = useSyncExternalStore(
+    themeStore ? themeStore.subscribe : () => () => {},
+    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
+    () => ({ mode: 'light' }),
+  );
+  const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <MiYooProvider theme={canvasTheme} mode={themeMode}>
+      <SharedLayoutOverlayRoot id={id} className="companion-overlay-root">
+        {children}
+      </SharedLayoutOverlayRoot>
     </MiYooProvider>,
     document.body,
   );

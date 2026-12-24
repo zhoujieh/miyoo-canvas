@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { LayoutGroup } from '../ui/motion';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { waitForFrame } from '../review/canvas-review';
 import { markerCameraShift } from '../review/review-geometry.mjs';
 import { uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
-import { CompanionEntryPortal } from './companion-entry';
+import { CompanionEntryPortal, CompanionOverlayPortal } from './companion-entry';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   COMPANION_ANCHOR_KINDS,
@@ -159,6 +158,8 @@ export function useCompanionWorkspace({
   const syncAnchorRef = useRef(null);
   const hoveredPinIdRef = useRef(null);
   const suppressedPinPointRef = useRef(null);
+  const pinCollapseCooldownRef = useRef(0);
+  const prevFocusPinIdRef = useRef(null);
 
   // 仅在用户主动操作落点（pointerdown）更新 lastPointerPoint，严禁普通 pointermove 改写导致鼠标去 hover 入口时圆球逃跑
   useEffect(() => {
@@ -178,11 +179,21 @@ export function useCompanionWorkspace({
     setPinHoverSuppressed(false);
   }, [current?.id]);
 
-  // 仅在刚操作/悬停过头像钉期间监听指针离开 48px 范围，避免在头像钉旁冒出随行 AI 圆球
+  // 仅在刚操作/悬停过头像钉期间监听指针离开 48px 范围，避免在头像钉旁或收缩期冒出多余随行 AI 圆球
+  useEffect(() => {
+    const prev = prevFocusPinIdRef.current;
+    prevFocusPinIdRef.current = state.focusPinId;
+    if (prev && !state.focusPinId) {
+      hoveredPinIdRef.current = null;
+      pinCollapseCooldownRef.current = performance.now() + 450;
+      setPinHoverSuppressed(true);
+    }
+  }, [state.focusPinId]);
+
   useEffect(() => {
     if (!pinHoverSuppressed || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const onPointerMove = event => {
-      if (hoveredPinIdRef.current) return;
+      if (hoveredPinIdRef.current || stateRef.current.focusPinId || performance.now() < pinCollapseCooldownRef.current) return;
       const pt = { x: event.clientX, y: event.clientY };
       if (event.target?.closest?.('[data-testid="unified-avatar-pin"], .unified-avatar-pin')) return;
       const pinPoints = [];
@@ -342,6 +353,7 @@ export function useCompanionWorkspace({
   // 彻底稳定化的锚点同步回调（零外部对象依赖，仅在签名真正变化时派发一次，根治 React #185 死循环）
   const syncAnchor = useCallback(() => {
     const curState = stateRef.current;
+    if (performance.now() < pinCollapseCooldownRef.current) return;
     if (curState.focusPinId && (
       curState.phase === COMPANION_STATES.SESSION_CARD
       || curState.phase === COMPANION_STATES.COMPOSER
@@ -735,8 +747,9 @@ export function useCompanionWorkspace({
   ) ? state.focusPinId : null;
 
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
-    <LayoutGroup id="miyoo-avatar-chat">
+    <CompanionOverlayPortal id="miyoo-avatar-chat">
       <UnifiedAvatarPinsPortal
+        portal={false}
         visible={canvasActive && overlays} bridges={bridges} pins={unifiedPins} suppressedBoardIds={suppressedBoardIds}
         activePinId={state.focusPinId} expandedPinId={expandedPinId} authorProfile={review?.authorProfile}
         onHoverPin={(pin, pt, visible) => handlePinInteraction('hover', pin, pt, visible)}
@@ -745,6 +758,7 @@ export function useCompanionWorkspace({
         freeCanvasDraft={freeCanvasDraft} parkedFreeDrafts={visibleParkedFreeDrafts} onResumeFreeDraft={resumeFreeCanvasDraft}
       />
       <CompanionEntryPortal
+        portal={false}
         state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title}
         connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents}
         targetAgent={sceneBoundAgent ?? targetAgent} isSceneWorking={isSceneWorking} launchState={agentLaunch}
@@ -770,7 +784,7 @@ export function useCompanionWorkspace({
         onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
         onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
       />
-    </LayoutGroup>
+    </CompanionOverlayPortal>
   ) : null;
 
   return { overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult };

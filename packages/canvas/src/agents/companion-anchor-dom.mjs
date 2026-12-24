@@ -399,3 +399,45 @@ export function observeCompanionPlaneLayout({
     clearTimeout(wheelTimer);
   };
 }
+
+/**
+ * 采集画布当前可见画板、操作按钮与标题栏禁区矩形，供随行定位求解器避障。
+ */
+export function collectCompanionLiveObstacles(anchor = null, doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return [];
+  const activeBoardIds = new Set();
+  if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
+  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
+  const list = [];
+  for (const el of doc.querySelectorAll('[data-board] .board-surface')) {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    const isActive = Boolean(boardId && activeBoardIds.has(boardId));
+    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
+  }
+  for (const el of doc.querySelectorAll('.board-title-actions')) {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions', boardId });
+  }
+  for (const el of doc.querySelectorAll('.board-heading')) {
+    const r = el.getBoundingClientRect();
+    const row = el.querySelector('.board-title-row')?.getBoundingClientRect() ?? null;
+    const left = row && row.width > 0 ? Math.min(r.left, row.left) : r.left;
+    const top = row && row.height > 0 ? Math.min(r.top, row.top) : r.top;
+    const right = row && row.width > 0 ? Math.max(r.right, row.right) : r.right;
+    const bottom = row && row.height > 0 ? Math.max(r.bottom, row.bottom) : r.bottom;
+    if (right <= left || bottom <= top) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading', boardId });
+  }
+  for (const el of doc.querySelectorAll('.section-title-actions')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'section-actions' });
+  }
+  return list;
+}

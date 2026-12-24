@@ -291,7 +291,7 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expand
   assert.match(html, /data-pin-visual="avatar"/);
   assert.match(html, /data-avatar-status="needs-you"/);
 
-  // 展开某颗头像钉（expandedPinId）时不在钉层重复渲染它，将共享容器无缝交给 Chat 表面
+  // 展开某颗头像钉（expandedPinId）时不在钉层重复渲染它，将共享容器无缝交给 Chat 表面，且不再套 data-motion-presence 干扰 FLIP
   const handedOffHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
     expandedPinId: 'pin:2',
     pins: [
@@ -300,7 +300,19 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expand
     ],
   }));
   assert.match(handedOffHtml, /data-pin-id="pin:1"/);
+  assert.match(handedOffHtml, /border-radius:28px/);
   assert.doesNotMatch(handedOffHtml, /data-pin-id="pin:2"/);
+  assert.doesNotMatch(handedOffHtml, /data-motion-presence="pin"/);
+
+  // 仅剩唯一头像钉展开时保持 .unified-pin-layer 容器挂载，收缩时平滑交棒回原位
+  const singleExpandedHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+    expandedPinId: 'pin:only',
+    pins: [
+      { id: 'pin:only', anchorId: 'anc_only', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], x: 500, y: 180 },
+    ],
+  }));
+  assert.match(singleExpandedHtml, /data-testid="unified-avatar-pin-layer"/);
+  assert.doesNotMatch(singleExpandedHtml, /data-pin-id="pin:only"/);
 });
 
 test('[业务] unified-avatar-pin-model：画板干活态（suppressedBoardIds）或活跃 Agent 操作中直接隐藏气泡，干完活保持原样用户头像', () => {

@@ -6,13 +6,17 @@ import {
   AnimatePresence,
   MOTION_DURATION,
   MOTION_EASE,
+  SHARED_LAYOUT_SPRING,
+  SharedLayoutSurface,
   motion,
   useMotionValue,
   useReducedMotion,
   useSpring,
 } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
+import { CompanionOverlayPortal } from '../review/unified-avatar-pins';
 import { themeStore } from '../workspace/theme.mjs';
+import { collectCompanionLiveObstacles } from './companion-anchor-dom.mjs';
 import { AgentAuroraGlow } from './agent-aurora-glow';
 import { CompanionCapsule } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
@@ -42,7 +46,6 @@ import '../ui/companion-entry.css';
 const EMPTY = Object.freeze([]);
 const POS_SPRING = { stiffness: 380, damping: 32, mass: 0.7 };
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
-const PIN_LAYOUT_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 };
 
 export const COMPANION_CHROME_SELECTORS = Object.freeze({
   inspector: '#canvas-inspector:not([inert]):not([hidden])',
@@ -74,45 +77,6 @@ export function readCompanionChromeRects(doc = typeof document !== 'undefined' ?
     leftPanelRect: readElementRect(COMPANION_CHROME_SELECTORS.leftPanel, doc),
     bottomBarRect: readElementRect(COMPANION_CHROME_SELECTORS.bottomBar, doc),
   };
-}
-
-function collectLiveObstacles(anchor = null) {
-  if (typeof document === 'undefined') return EMPTY;
-  const activeBoardIds = new Set();
-  if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
-  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
-  const list = [];
-  for (const el of document.querySelectorAll('[data-board] .board-surface')) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    const isActive = Boolean(boardId && activeBoardIds.has(boardId));
-    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
-  }
-  for (const el of document.querySelectorAll('.board-title-actions')) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'board-actions', boardId });
-  }
-  for (const el of document.querySelectorAll('.board-heading')) {
-    const r = el.getBoundingClientRect();
-    const row = el.querySelector('.board-title-row')?.getBoundingClientRect() ?? null;
-    const left = row && row.width > 0 ? Math.min(r.left, row.left) : r.left;
-    const top = row && row.height > 0 ? Math.min(r.top, row.top) : r.top;
-    const right = row && row.width > 0 ? Math.max(r.right, row.right) : r.right;
-    const bottom = row && row.height > 0 ? Math.max(r.bottom, row.bottom) : r.bottom;
-    if (right <= left || bottom <= top) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ left, top, right, bottom, width: right - left, height: bottom - top, kind: 'board-heading', boardId });
-  }
-  for (const el of document.querySelectorAll('.section-title-actions')) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) list.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, kind: 'section-actions' });
-  }
-  return list;
 }
 
 /**
@@ -182,6 +146,7 @@ export function CompanionEntrySurface({
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [entryNonce, setEntryNonce] = useState(0);
+  const [sharedSettled, setSharedSettled] = useState(false);
 
   // 会话卡追问框 `/` 斜杠命令状态
   const [cardSlashText, setCardSlashText] = useState('');
@@ -340,7 +305,7 @@ export function CompanionEntrySurface({
       anchor: state.anchor,
       viewport: viewportRect ?? readViewportRect(),
       phase: placementPhase,
-      obstacles: obstacles ?? collectLiveObstacles(state.anchor),
+      obstacles: obstacles ?? collectCompanionLiveObstacles(state.anchor),
       lastPointerPoint,
       inspectorRect: inspectorRect ?? chromeRects.inspectorRect,
       toolbarRect: toolbarRect ?? chromeRects.toolbarRect,
@@ -381,11 +346,25 @@ export function CompanionEntrySurface({
 
   const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
   const isPinSurfaceShared = Boolean(
-    !reduced
-    && state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
+    state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
     && state.focusPinId
     && (isCard || isComposer),
   );
+  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
+
+  useEffect(() => {
+    if (!sharedPinLayoutId) {
+      setSharedSettled(false);
+      return undefined;
+    }
+    if (reduced) {
+      setSharedSettled(true);
+      return undefined;
+    }
+    setSharedSettled(false);
+    const timer = setTimeout(() => setSharedSettled(true), 380);
+    return () => clearTimeout(timer);
+  }, [sharedPinLayoutId, reduced]);
 
   const rawX = useMotionValue(placement?.x ?? 0);
   const rawY = useMotionValue(placement?.y ?? 0);
@@ -581,29 +560,173 @@ export function CompanionEntrySurface({
     }
   };
 
-  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
+  const sharedContentTransition = reduced
+    ? { duration: MOTION_DURATION.reduced }
+    : { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING };
+
+  const surfaceBody = (
+    <>
+      {isPill && (
+        <motion.button
+          type="button"
+          className="companion-pill-btn"
+          data-testid="companion-entry-pill"
+          data-has-ask={pendingAskCount > 0 || undefined}
+          aria-label="MiYoo 随行 AI 入口"
+          initial={false}
+          animate={{ opacity: 1 }}
+          transition={contentFadeTransition}
+          onPointerEnter={() => { setPillHovered(true); dispatch({ type: 'POINTER_ENTER_PILL' }); }}
+          onPointerMove={() => { if (state.phase === COMPANION_STATES.PILL) dispatch({ type: 'POINTER_ENTER_PILL' }); }}
+          onPointerLeave={() => setPillHovered(false)}
+          onClick={() => {
+            if (pendingAskCount > 0) dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
+            else dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
+          }}
+        >
+          {isSceneWorking && (
+            <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
+              <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} borderRadius={COMPANION_PILL_SIZE / 2} roundness={1} thickness={0.14} scale={0.72} />
+            </span>
+          )}
+          <MiyooAvatar size={22} status={pillAvatarStatus} breathing={connected} label="MiYoo AI" />
+          {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
+        </motion.button>
+      )}
+
+      {isComposer && (
+        <CompanionCapsule
+          text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
+          submitting={submitting} canSubmit={canSubmitComposer} styleSummary={state.styleSummary}
+          selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
+          skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
+          launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
+          voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
+          reduced={reduced} sharedLayout={isPinSurfaceShared}
+          agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
+          onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
+          onSlashOpenChange={setCapsuleSlashOpen} onMultilineChange={setCapsuleMultiline} onComposingChange={setComposing}
+          onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
+          onExpandSession={() => dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side })}
+          onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
+          onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
+        />
+      )}
+
+      {isCard && (
+        <motion.div
+          className="companion-shared-content"
+          layout={isPinSurfaceShared && !reduced ? 'position' : undefined}
+          initial={reduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={isPinSurfaceShared ? sharedContentTransition : contentFadeTransition}
+        >
+          <CompanionSessionCard
+            sceneId={sceneId} sceneTitle={sceneTitle} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
+            styleSummary={state.styleSummary} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
+            canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
+            voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
+            onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
+            onSendFollowUp={onSendFollowUp ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps }) : null}
+            onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
+            onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
+            selectedSkills={selectedSkills} selectedMcps={selectedMcps} onRemoveSkill={handleToggleSkill} onRemoveMcp={handleToggleMcp}
+            onInputKeyDown={handleCardInputKeyDown}
+            inputCaretChange={(caret, value) => { setCardSlashText(value); setCardSlashCaret(caret); setCardSlashDismissedSig(''); }}
+            renderSlashMenu={({ value, setValue }) => {
+              cardSlashSetterRef.current = setValue;
+              if (value !== cardSlashText && !cardSlashOpen) {
+                const probe = parseSlashTrigger(value, value.length);
+                if (probe && `${probe.start}:${probe.query}` !== cardSlashDismissedSig) {
+                  const liveItems = filterSlashItems({ skills, mcps, query: probe.query });
+                  return <SlashCommandMenu items={liveItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={probe.query} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item, probe, value, setValue)} onClose={() => setCardSlashDismissedSig(`${probe.start}:${probe.query}`)} />;
+                }
+              }
+              if (!cardSlashOpen) return null;
+              return <SlashCommandMenu items={cardSlashItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={cardSlashTrigger?.query ?? ''} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item)} onClose={() => setCardSlashDismissedSig(cardSlashSig)} />;
+            }}
+            store={store}
+          />
+        </motion.div>
+      )}
+    </>
+  );
+
+  // 头像钉 ⇄ Chat 共享容器通道：不经 AnimatePresence 滞留，直接与原位头像钉在同一 LayoutGroup 下 1:1 交棒
+  if (isVisible && isPinSurfaceShared) {
+    const px = Math.round(placement.x);
+    const py = Math.round(placement.y);
+    return (
+      <div
+        ref={portalRef}
+        className="companion-entry-portal companion-entry-portal--shared"
+        data-testid="companion-entry-portal"
+        data-companion-phase={state.phase}
+        data-companion-stage={stageName}
+        data-companion-side={placement.side}
+      >
+        {placement.bridgeRect && (
+          <div
+            className="companion-hover-bridge"
+            data-testid="companion-hover-bridge"
+            onPointerEnter={handleSurfaceEnter}
+            onPointerLeave={handleSurfaceLeave}
+            style={{
+              left: `${px + placement.bridgeRect.left}px`,
+              top: `${py + placement.bridgeRect.top}px`,
+              width: `${placement.bridgeRect.width}px`,
+              height: `${placement.bridgeRect.height}px`,
+            }}
+          />
+        )}
+        <SharedLayoutSurface
+          key={`shared-${state.focusPinId}`}
+          layoutId={sharedPinLayoutId}
+          radius={targetRadius}
+          reduced={reduced}
+          className="companion-morph-surface ui-glass"
+          data-testid="companion-morph-surface"
+          data-shared-layout="true"
+          data-shared-settled={sharedSettled ? 'true' : undefined}
+          data-stage={stageName}
+          data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
+          data-has-ask={pendingAskCount > 0 || undefined}
+          style={{
+            left: `${px}px`,
+            top: `${py}px`,
+            width: `${targetWidth}px`,
+            transformOrigin: placement.growOrigin || 'center top',
+          }}
+          onLayoutAnimationComplete={() => setSharedSettled(true)}
+          onPointerEnter={handleSurfaceEnter}
+          onPointerLeave={handleSurfaceLeave}
+        >
+          {surfaceBody}
+        </SharedLayoutSurface>
+      </div>
+    );
+  }
+
   const portalStyle = typeof window === 'undefined'
     ? { transform: `translate3d(${Math.round(placement?.x ?? 0)}px, ${Math.round(placement?.y ?? 0)}px, 0)` }
-    : isPinSurfaceShared
-      ? { left: `${Math.round(placement?.x ?? 0)}px`, top: `${Math.round(placement?.y ?? 0)}px` }
-      : isCommentDraft
-        ? { x: Math.round(placement?.x ?? 0), y: Math.round(placement?.y ?? 0) }
-        : { x: springX, y: springY };
+    : isCommentDraft
+      ? { x: Math.round(placement?.x ?? 0), y: Math.round(placement?.y ?? 0) }
+      : { x: springX, y: springY };
 
   return (
     <AnimatePresence>
       {isVisible && (
         <motion.div
-          key={isPinSurfaceShared ? `companion-pin-${state.focusPinId}` : `companion-portal-${entryNonce}`}
+          key={`companion-portal-${entryNonce}`}
           ref={portalRef}
           className="companion-entry-portal"
           data-testid="companion-entry-portal"
           data-companion-phase={state.phase}
           data-companion-stage={stageName}
           data-companion-side={placement.side}
-          initial={reduced || isPinSurfaceShared ? false : { opacity: 0, scale: 0.92 }}
+          initial={reduced ? false : { opacity: 0, scale: 0.92 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={reduced || isPinSurfaceShared ? undefined : { opacity: 0, scale: 0.92 }}
+          exit={reduced ? undefined : { opacity: 0, scale: 0.92 }}
           transition={contentFadeTransition}
           style={portalStyle}
         >
@@ -623,7 +746,6 @@ export function CompanionEntrySurface({
           )}
 
           <motion.div
-            layoutId={sharedPinLayoutId}
             className="companion-morph-surface ui-glass"
             data-testid="companion-morph-surface"
             data-stage={stageName}
@@ -632,87 +754,11 @@ export function CompanionEntrySurface({
             style={{ transformOrigin: placement.growOrigin || 'center top' }}
             initial={false}
             animate={{ width: targetWidth, borderRadius: targetRadius }}
-            transition={isPinSurfaceShared ? { layout: PIN_LAYOUT_SPRING, default: morphTransition } : morphTransition}
+            transition={morphTransition}
             onPointerEnter={isPill ? undefined : handleSurfaceEnter}
             onPointerLeave={handleSurfaceLeave}
           >
-            {isPill && (
-              <motion.button
-                type="button"
-                className="companion-pill-btn"
-                data-testid="companion-entry-pill"
-                data-has-ask={pendingAskCount > 0 || undefined}
-                aria-label="MiYoo 随行 AI 入口"
-                initial={false}
-                animate={{ opacity: 1 }}
-                transition={contentFadeTransition}
-                onPointerEnter={() => { setPillHovered(true); dispatch({ type: 'POINTER_ENTER_PILL' }); }}
-                onPointerMove={() => { if (state.phase === COMPANION_STATES.PILL) dispatch({ type: 'POINTER_ENTER_PILL' }); }}
-                onPointerLeave={() => setPillHovered(false)}
-                onClick={() => {
-                  if (pendingAskCount > 0) dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
-                  else dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
-                }}
-              >
-                {isSceneWorking && (
-                  <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
-                    <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} borderRadius={COMPANION_PILL_SIZE / 2} roundness={1} thickness={0.14} scale={0.72} />
-                  </span>
-                )}
-                <MiyooAvatar size={22} status={pillAvatarStatus} breathing={connected} label="MiYoo AI" />
-                {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
-              </motion.button>
-            )}
-
-            {isComposer && (
-              <CompanionCapsule
-                text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
-                submitting={submitting} canSubmit={canSubmitComposer} styleSummary={state.styleSummary}
-                selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
-                skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
-                launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
-                voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
-                reduced={reduced} sharedLayout={isPinSurfaceShared}
-                agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
-                onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
-                onSlashOpenChange={setCapsuleSlashOpen} onMultilineChange={setCapsuleMultiline} onComposingChange={setComposing}
-                onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
-                onExpandSession={() => dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side })}
-                onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
-                onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
-              />
-            )}
-
-            {isCard && (
-              <motion.div layout={isPinSurfaceShared ? 'position' : undefined} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={contentFadeTransition}>
-                <CompanionSessionCard
-                  sceneId={sceneId} sceneTitle={sceneTitle} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
-                  styleSummary={state.styleSummary} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
-                  canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
-                  voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
-                  onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
-                  onSendFollowUp={onSendFollowUp ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps }) : null}
-                  onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
-                  onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
-                  selectedSkills={selectedSkills} selectedMcps={selectedMcps} onRemoveSkill={handleToggleSkill} onRemoveMcp={handleToggleMcp}
-                  onInputKeyDown={handleCardInputKeyDown}
-                  inputCaretChange={(caret, value) => { setCardSlashText(value); setCardSlashCaret(caret); setCardSlashDismissedSig(''); }}
-                  renderSlashMenu={({ value, setValue }) => {
-                    cardSlashSetterRef.current = setValue;
-                    if (value !== cardSlashText && !cardSlashOpen) {
-                      const probe = parseSlashTrigger(value, value.length);
-                      if (probe && `${probe.start}:${probe.query}` !== cardSlashDismissedSig) {
-                        const liveItems = filterSlashItems({ skills, mcps, query: probe.query });
-                        return <SlashCommandMenu items={liveItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={probe.query} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item, probe, value, setValue)} onClose={() => setCardSlashDismissedSig(`${probe.start}:${probe.query}`)} />;
-                      }
-                    }
-                    if (!cardSlashOpen) return null;
-                    return <SlashCommandMenu items={cardSlashItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={cardSlashTrigger?.query ?? ''} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item)} onClose={() => setCardSlashDismissedSig(cardSlashSig)} />;
-                  }}
-                  store={store}
-                />
-              </motion.div>
-            )}
+            {surfaceBody}
           </motion.div>
         </motion.div>
       )}
@@ -720,10 +766,12 @@ export function CompanionEntrySurface({
   );
 }
 
+export { CompanionOverlayPortal };
+
 /**
  * 通过 `document.body` Portal 挂载随行 MiYoo AI 入口（绝不挂在画布缩放层内部）。
  */
-export function CompanionEntryPortal(props) {
+export function CompanionEntryPortal({ portal = true, ...props }) {
   const themeSnapshot = useSyncExternalStore(
     themeStore ? themeStore.subscribe : () => () => {},
     themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
@@ -731,6 +779,7 @@ export function CompanionEntryPortal(props) {
   );
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
   if (typeof document === 'undefined' || !props.canCollaborateAgent) return null;
+  if (!portal) return <CompanionEntrySurface {...props} />;
   return createPortal(
     <MiYooProvider theme={canvasTheme} mode={themeMode}>
       <CompanionEntrySurface {...props} />

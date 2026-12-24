@@ -735,7 +735,28 @@ export function computeCompanionPlacement({
   const growOrigin = winner.side === 'left' ? 'right top' : winner.side === 'right' ? 'left top' : winner.side === 'top' ? 'center bottom' : 'center top';
   let bridgeRect = null;
   if (!isPill) {
-    if (winner.side === 'right') bridgeRect = { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
+    if (anchor.kind === COMPANION_ANCHOR_KINDS.PIN && anchor.point && Number.isFinite(anchor.point.x) && Number.isFinite(anchor.point.y)) {
+      const pr = 22;
+      const pinL = anchor.point.x - pr - finalBox.left;
+      const pinR = anchor.point.x + pr - finalBox.left;
+      const pinT = anchor.point.y - pr - finalBox.top;
+      const pinB = anchor.point.y + pr - finalBox.top;
+      if (winner.side === 'right') {
+        const l = Math.min(pinL, -(gap + 6));
+        const t = Math.min(0, pinT);
+        bridgeRect = { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(gap + 8, 4 - l)), height: Math.round(Math.max(Math.min(height, 64), pinB) - t) };
+      } else if (winner.side === 'left') {
+        const t = Math.min(0, pinT);
+        bridgeRect = { left: Math.round(width - 4), top: Math.round(t), width: Math.round(Math.max(gap + 8, pinR - (width - 4))), height: Math.round(Math.max(Math.min(height, 64), pinB) - t) };
+      } else if (winner.side === 'bottom') {
+        const l = Math.min(0, pinL);
+        const t = Math.min(pinT, -(gap + 6));
+        bridgeRect = { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, 4 - t)) };
+      } else if (winner.side === 'top') {
+        const l = Math.min(0, pinL);
+        bridgeRect = { left: Math.round(l), top: Math.round(height - 4), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, pinB - (height - 4))) };
+      }
+    } else if (winner.side === 'right') bridgeRect = { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
     else if (winner.side === 'left') bridgeRect = { left: Math.round(width) - 2, top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
     else if (winner.side === 'bottom') bridgeRect = { left: 0, top: -(gap + 6), width: Math.round(width), height: gap + 8 };
     else if (winner.side === 'top') bridgeRect = { left: 0, top: Math.round(height) - 2, width: Math.round(width), height: gap + 8 };

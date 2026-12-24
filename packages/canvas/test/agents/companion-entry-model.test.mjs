@@ -545,4 +545,22 @@ test('[业务] companion-entry-model：选中元素近距落位（6000px 长画�
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: { agentId: 'a1' }, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: true } }), false);
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a2', canWake: false }], launchState: { available: false } }), false);
   assert.equal(PIN_HOVER_SUPPRESS_RADIUS_PX, 48);
+
+  // 5) 头像钉展开 Chat 时 hover bridge 必须覆盖头像钉原位坐标，防止容器形变滑出期间误触发 pointerleave
+  const pinPt = { x: 420, y: 260 };
+  const pinCard = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, point: pinPt },
+    viewport,
+    phase: COMPANION_STATES.SESSION_CARD,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.ok(pinCard?.bridgeRect);
+  const absBridge = {
+    left: pinCard.x + pinCard.bridgeRect.left,
+    top: pinCard.y + pinCard.bridgeRect.top,
+    right: pinCard.x + pinCard.bridgeRect.left + pinCard.bridgeRect.width,
+    bottom: pinCard.y + pinCard.bridgeRect.top + pinCard.bridgeRect.height,
+  };
+  assert.ok(pinPt.x >= absBridge.left && pinPt.x <= absBridge.right && pinPt.y >= absBridge.top && pinPt.y <= absBridge.bottom);
 });

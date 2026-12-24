@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ChatSendButton, IconButton, Popover, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
-import { MOTION_DURATION, MOTION_EASE, motion } from '../ui/motion';
+import { MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
@@ -218,7 +218,11 @@ export function CompanionCapsule({
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
   const hasContextBar = Boolean(styleSummary || hasActiveTags);
-  const contentFadeTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out };
+  const contentFadeTransition = reduced
+    ? { duration: MOTION_DURATION.reduced }
+    : sharedLayout
+      ? { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING }
+      : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
   const agentButtonTooltip = targetAgent
     ? `当前会话：${targetAgent.displayName || targetAgent.name || targetAgent.brandLabel || 'AI'}`
     : '选择会话与模型';
