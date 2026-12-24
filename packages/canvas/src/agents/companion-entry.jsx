@@ -31,18 +31,18 @@ import {
   COMPANION_COMPOSER_WIDTH,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
-  ENTRY_MAX_TRAVEL_PX,
   HOVER_ARM_DELAY_MS,
   HOVER_LEAVE_DELAY_MS,
-  computeCompanionEntryOrigin,
   computeCompanionPlacement,
   isCompanionPointerInside,
+  shouldPromptAgentPickOnSubmit,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
 const POS_SPRING = { stiffness: 380, damping: 32, mass: 0.7 };
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
+const PIN_LAYOUT_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 };
 
 export const COMPANION_CHROME_SELECTORS = Object.freeze({
   inspector: '#canvas-inspector:not([inert]):not([hidden])',
@@ -162,8 +162,6 @@ export function CompanionEntrySurface({
   onConfirmLaunch = null,
   onSubmitPrompt = null,
   onSendFollowUp = null,
-  onHoldCompareStart = null,
-  onHoldCompareEnd = null,
   onRestoreAnchor = null,
   onVerifyItem = null,
   initialDraftText = '',
@@ -179,9 +177,11 @@ export function CompanionEntrySurface({
   const [selectedMcps, setSelectedMcps] = useState([]);
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [agentPickerView, setAgentPickerView] = useState('sessions');
   const [capsuleSlashOpen, setCapsuleSlashOpen] = useState(false);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
+  const [entryNonce, setEntryNonce] = useState(0);
 
   // 会话卡追问框 `/` 斜杠命令状态
   const [cardSlashText, setCardSlashText] = useState('');
@@ -201,8 +201,7 @@ export function CompanionEntrySurface({
   const prevDraftIdRef = useRef('');
   const hadVisiblePosRef = useRef(false);
   const prevTargetKeyRef = useRef('');
-  const lastPointerRef = useRef(lastPointerPoint);
-  lastPointerRef.current = lastPointerPoint;
+  const pendingSubmitRef = useRef(null);
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
   const capabilities = useCompanionStreamStore(s => s.capabilities, store);
@@ -380,12 +379,18 @@ export function CompanionEntrySurface({
     }
   }, [placement?.side, dispatch]);
 
+  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+  const isPinSurfaceShared = Boolean(
+    !reduced
+    && state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
+    && state.focusPinId
+    && (isCard || isComposer),
+  );
+
   const rawX = useMotionValue(placement?.x ?? 0);
   const rawY = useMotionValue(placement?.y ?? 0);
   const springX = useSpring(rawX, POS_SPRING);
   const springY = useSpring(rawY, POS_SPRING);
-  const rawEntryOpacity = useMotionValue(1);
-  const entryOpacity = useSpring(rawEntryOpacity, { stiffness: 460, damping: 36, mass: 0.6 });
 
   useEffect(() => {
     if (!placement || state.phase === COMPANION_STATES.HIDDEN) {
@@ -394,23 +399,16 @@ export function CompanionEntrySurface({
     const targetChanged = Boolean(prevTargetKeyRef.current && prevTargetKeyRef.current !== anchorTargetKey);
     const isFreshAppearance = !hadVisiblePosRef.current || targetChanged;
     prevTargetKeyRef.current = anchorTargetKey; hadVisiblePosRef.current = true;
-    if (reduced) {
+    // 评论打点（拉镜头零拖尾）、头像钉共享布局形变、减敏模式、新出现或切到新目标：一律原地直接 jump，彻底移除 28px 弹簧滑入
+    if (reduced || isCommentDraft || isPinSurfaceShared || isFreshAppearance) {
       rawX.jump(placement.x); rawY.jump(placement.y); springX.jump(placement.x); springY.jump(placement.y);
-      rawEntryOpacity.jump(1); entryOpacity.jump(1); return;
+      if (targetChanged && !reduced && !isPinSurfaceShared) {
+        setEntryNonce(n => n + 1);
+      }
+      return;
     }
-    if (isFreshAppearance) {
-      const origin = computeCompanionEntryOrigin({
-        targetX: placement.x, targetY: placement.y, targetWidth: placement.width, targetHeight: placement.height,
-        pointerPoint: lastPointerRef.current, maxDistance: ENTRY_MAX_TRAVEL_PX,
-      });
-      rawX.jump(origin.x); rawY.jump(origin.y); springX.jump(origin.x); springY.jump(origin.y);
-      rawX.set(placement.x); rawY.set(placement.y);
-      if (targetChanged) { rawEntryOpacity.jump(0); entryOpacity.jump(0); rawEntryOpacity.set(1); }
-      else { rawEntryOpacity.jump(1); entryOpacity.jump(1); }
-    } else {
-      rawX.set(placement.x); rawY.set(placement.y);
-    }
-  }, [placement?.x, placement?.y, placement?.width, placement?.height, anchorTargetKey, state.phase, reduced, rawX, rawY, springX, springY, rawEntryOpacity, entryOpacity]);
+    rawX.set(placement.x); rawY.set(placement.y);
+  }, [placement?.x, placement?.y, anchorTargetKey, state.phase, reduced, isCommentDraft, isPinSurfaceShared, rawX, rawY, springX, springY]);
 
   const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
   const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
@@ -429,6 +427,7 @@ export function CompanionEntrySurface({
   }, [handleAddCapabilityItem, cardSlashTrigger, cardSlashText]);
   const handleAgentPickerOpenChange = useCallback(nextOpen => {
     const isOpen = Boolean(nextOpen);
+    if (!isOpen) pendingSubmitRef.current = null;
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: isOpen } });
   }, [dispatch]);
@@ -442,20 +441,28 @@ export function CompanionEntrySurface({
     void voice.startCaptureSession?.({ id: `companion:${target}:${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId, draftText: target === 'composer' ? text : '' });
   }, [voice, sceneId, text]);
 
-  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
   const hasPendingStylesToSend = Array.isArray(state.pendingStyleItemIds) && state.pendingStyleItemIds.length > 0;
   const canSubmitComposer = !submitting && (Boolean(text.trim()) || hasPendingStylesToSend);
 
-  const handleSubmit = async (submittedValue = text) => {
+  const handleSubmit = async (submittedValue = text, options = null) => {
     const resolvedText = String(submittedValue ?? text ?? '').trim();
     if (submitting || (!resolvedText && !hasPendingStylesToSend) || !onSubmitPrompt) return;
+    const overrideAgentId = options?.targetAgentId ?? null;
+    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : targetAgent;
+    if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+      pendingSubmitRef.current = resolvedText;
+      const hasWakeable = Array.isArray(agents) && agents.some(agent => Boolean(agent?.canWake));
+      setAgentPickerView(hasWakeable ? 'sessions' : 'create');
+      handleAgentPickerOpenChange(true);
+      return;
+    }
     setSubmitting(true);
     try {
       const ok = await onSubmitPrompt({
         text: resolvedText,
         skills: selectedSkills,
         preferredMcps: selectedMcps,
-        targetAgentId: targetAgent?.agentId ?? null,
+        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null,
         anchor: state.anchor,
         pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
       });
@@ -467,6 +474,28 @@ export function CompanionEntrySurface({
       setSubmitting(false);
     }
   };
+
+  const handleCapsuleSelectSession = agent => {
+    onSelectSession?.(agent);
+    const pendingText = pendingSubmitRef.current;
+    pendingSubmitRef.current = null;
+    if (pendingText !== null) {
+      void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
+    }
+  };
+
+  const handleCapsuleConfirmLaunch = onConfirmLaunch
+    ? async cfg => {
+      const pendingText = pendingSubmitRef.current;
+      const res = await onConfirmLaunch(cfg);
+      if (res?.ok && pendingText !== null) {
+        pendingSubmitRef.current = null;
+        const launchedAgentId = res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null;
+        void handleSubmit(pendingText, { targetAgentId: launchedAgentId });
+      }
+      return res;
+    }
+    : null;
 
   const handleChangeComposerText = useCallback(nextValue => {
     setText(nextValue);
@@ -552,24 +581,31 @@ export function CompanionEntrySurface({
     }
   };
 
+  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
+  const portalStyle = typeof window === 'undefined'
+    ? { transform: `translate3d(${Math.round(placement?.x ?? 0)}px, ${Math.round(placement?.y ?? 0)}px, 0)` }
+    : isPinSurfaceShared
+      ? { left: `${Math.round(placement?.x ?? 0)}px`, top: `${Math.round(placement?.y ?? 0)}px` }
+      : isCommentDraft
+        ? { x: Math.round(placement?.x ?? 0), y: Math.round(placement?.y ?? 0) }
+        : { x: springX, y: springY };
+
   return (
     <AnimatePresence>
       {isVisible && (
         <motion.div
-          key="companion-portal"
+          key={isPinSurfaceShared ? `companion-pin-${state.focusPinId}` : `companion-portal-${entryNonce}`}
           ref={portalRef}
           className="companion-entry-portal"
           data-testid="companion-entry-portal"
           data-companion-phase={state.phase}
           data-companion-stage={stageName}
           data-companion-side={placement.side}
-          initial={reduced ? false : { opacity: 0, scale: 0.92 }}
+          initial={reduced || isPinSurfaceShared ? false : { opacity: 0, scale: 0.92 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={reduced ? undefined : { opacity: 0, scale: 0.92 }}
+          exit={reduced || isPinSurfaceShared ? undefined : { opacity: 0, scale: 0.92 }}
           transition={contentFadeTransition}
-          style={typeof window === 'undefined'
-            ? { transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)` }
-            : { x: springX, y: springY, opacity: entryOpacity }}
+          style={portalStyle}
         >
           {placement.bridgeRect && !isPill && (
             <div
@@ -587,7 +623,8 @@ export function CompanionEntrySurface({
           )}
 
           <motion.div
-            className="companion-morph-surface"
+            layoutId={sharedPinLayoutId}
+            className="companion-morph-surface ui-glass"
             data-testid="companion-morph-surface"
             data-stage={stageName}
             data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
@@ -595,7 +632,7 @@ export function CompanionEntrySurface({
             style={{ transformOrigin: placement.growOrigin || 'center top' }}
             initial={false}
             animate={{ width: targetWidth, borderRadius: targetRadius }}
-            transition={morphTransition}
+            transition={isPinSurfaceShared ? { layout: PIN_LAYOUT_SPRING, default: morphTransition } : morphTransition}
             onPointerEnter={isPill ? undefined : handleSurfaceEnter}
             onPointerLeave={handleSurfaceLeave}
           >
@@ -619,7 +656,7 @@ export function CompanionEntrySurface({
               >
                 {isSceneWorking && (
                   <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
-                    <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} roundness={1} />
+                    <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} borderRadius={COMPANION_PILL_SIZE / 2} roundness={1} thickness={0.14} scale={0.72} />
                   </span>
                 )}
                 <MiyooAvatar size={22} status={pillAvatarStatus} breathing={connected} label="MiYoo AI" />
@@ -629,125 +666,48 @@ export function CompanionEntrySurface({
 
             {isComposer && (
               <CompanionCapsule
-                text={text}
-                onChangeText={handleChangeComposerText}
-                placeholder={composerPlaceholder}
-                submitting={submitting}
-                canSubmit={canSubmitComposer}
-                styleSummary={state.styleSummary}
-                selectedSkills={selectedSkills}
-                selectedMcps={selectedMcps}
-                selectedSlashIds={selectedSlashIds}
-                skills={skills}
-                mcps={mcps}
-                agents={agents}
-                sceneSessions={sceneSessions}
-                targetAgent={targetAgent}
-                launchState={launchState}
-                sceneId={sceneId}
-                sceneTitle={sceneTitle}
-                storage={storage}
-                voice={voice}
-                promptVoicePhase={promptVoicePhase}
-                activeDraftId={activeDraftId}
-                reduced={reduced}
-                agentPickerOpen={agentPickerOpen}
-                onAgentPickerOpenChange={handleAgentPickerOpenChange}
-                onSlashOpenChange={setCapsuleSlashOpen}
-                onMultilineChange={setCapsuleMultiline}
-                onComposingChange={setComposing}
-                onSelectSession={onSelectSession}
-                onConfirmLaunch={onConfirmLaunch}
+                text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
+                submitting={submitting} canSubmit={canSubmitComposer} styleSummary={state.styleSummary}
+                selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
+                skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
+                launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
+                voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
+                reduced={reduced} sharedLayout={isPinSurfaceShared}
+                agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
+                onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
+                onSlashOpenChange={setCapsuleSlashOpen} onMultilineChange={setCapsuleMultiline} onComposingChange={setComposing}
+                onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
                 onExpandSession={() => dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side })}
-                onToggleSkill={handleToggleSkill}
-                onToggleMcp={handleToggleMcp}
-                onSelectSlashItem={handleAddCapabilityItem}
-                onToggleVoice={() => handleTogglePromptVoice('composer')}
-                onSubmit={val => { void handleSubmit(val); }}
-                onDismiss={handleDismiss}
+                onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
+                onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
               />
             )}
 
             {isCard && (
-              <motion.div
-                initial={reduced ? false : { opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={contentFadeTransition}
-              >
+              <motion.div layout={isPinSurfaceShared ? 'position' : undefined} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={contentFadeTransition}>
                 <CompanionSessionCard
-                  sceneId={sceneId}
-                  sceneTitle={sceneTitle}
-                  focusTurnId={state.focusTurnId}
-                  focusItems={focusItems}
-                  changeItems={changeItems}
-                  styleSummary={state.styleSummary}
-                  agents={agents}
-                  activeSession={targetAgent}
-                  launchState={launchState}
-                  storage={storage}
-                  canCollaborateAgent={canCollaborateAgent}
-                  voice={voice}
-                  voiceVisible={Boolean(voice?.availability?.visible)}
-                  voicePhase={promptVoicePhase}
-                  voiceElapsedMs={voice?.state?.elapsedMs ?? 0}
-                  promptVoiceResult={promptVoiceResult}
-                  onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null}
-                  onSelectSession={onSelectSession}
-                  onCreateSession={onConfirmLaunch}
-                  onSendFollowUp={onSendFollowUp
-                    ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps })
-                    : null}
-                  onHoldCompareStart={onHoldCompareStart}
-                  onHoldCompareEnd={onHoldCompareEnd}
-                  onRestoreAnchor={onRestoreAnchor}
-                  restoreNotice={restoreNotice}
-                  onVerifyItem={onVerifyItem}
-                  onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })}
-                  onClose={handleDismiss}
-                  onDirtyChange={handleCardDirtyChange}
-                  selectedSkills={selectedSkills}
-                  selectedMcps={selectedMcps}
-                  onRemoveSkill={handleToggleSkill}
-                  onRemoveMcp={handleToggleMcp}
+                  sceneId={sceneId} sceneTitle={sceneTitle} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
+                  styleSummary={state.styleSummary} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
+                  canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
+                  voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
+                  onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
+                  onSendFollowUp={onSendFollowUp ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps }) : null}
+                  onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
+                  onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
+                  selectedSkills={selectedSkills} selectedMcps={selectedMcps} onRemoveSkill={handleToggleSkill} onRemoveMcp={handleToggleMcp}
                   onInputKeyDown={handleCardInputKeyDown}
-                  inputCaretChange={(caret, value) => {
-                    setCardSlashText(value);
-                    setCardSlashCaret(caret);
-                    setCardSlashDismissedSig('');
-                  }}
+                  inputCaretChange={(caret, value) => { setCardSlashText(value); setCardSlashCaret(caret); setCardSlashDismissedSig(''); }}
                   renderSlashMenu={({ value, setValue }) => {
                     cardSlashSetterRef.current = setValue;
                     if (value !== cardSlashText && !cardSlashOpen) {
                       const probe = parseSlashTrigger(value, value.length);
                       if (probe && `${probe.start}:${probe.query}` !== cardSlashDismissedSig) {
                         const liveItems = filterSlashItems({ skills, mcps, query: probe.query });
-                        return (
-                          <SlashCommandMenu
-                            items={liveItems}
-                            activeIndex={cardSlashIndex}
-                            selectedIds={selectedSlashIds}
-                            query={probe.query}
-                            placement="top"
-                            onHoverIndex={setCardSlashIndex}
-                            onSelect={item => handleSelectCardSlashItem(item, probe, value, setValue)}
-                            onClose={() => setCardSlashDismissedSig(`${probe.start}:${probe.query}`)}
-                          />
-                        );
+                        return <SlashCommandMenu items={liveItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={probe.query} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item, probe, value, setValue)} onClose={() => setCardSlashDismissedSig(`${probe.start}:${probe.query}`)} />;
                       }
                     }
                     if (!cardSlashOpen) return null;
-                    return (
-                      <SlashCommandMenu
-                        items={cardSlashItems}
-                        activeIndex={cardSlashIndex}
-                        selectedIds={selectedSlashIds}
-                        query={cardSlashTrigger?.query ?? ''}
-                        placement="top"
-                        onHoverIndex={setCardSlashIndex}
-                        onSelect={item => handleSelectCardSlashItem(item)}
-                        onClose={() => setCardSlashDismissedSig(cardSlashSig)}
-                      />
-                    );
+                    return <SlashCommandMenu items={cardSlashItems} activeIndex={cardSlashIndex} selectedIds={selectedSlashIds} query={cardSlashTrigger?.query ?? ''} placement="top" onHoverIndex={setCardSlashIndex} onSelect={item => handleSelectCardSlashItem(item)} onClose={() => setCardSlashDismissedSig(cardSlashSig)} />;
                   }}
                   store={store}
                 />

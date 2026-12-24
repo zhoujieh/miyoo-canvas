@@ -126,6 +126,22 @@ function normalizeElementPoint(rect, viewport) {
  * ⑤ 新建场景失焦或 0 画板空场景（SCENE_CREATED / EMPTY_SCENE）；
  * 其余情况（点击空白取消选中、按 C 等待落点）返回 null 优雅隐藏。
  */
+/**
+ * 判断给定屏幕坐标是否位于任意统一头像钉中心 `radius` 像素范围内（用于抑制头像钉附近冒出随行 AI 圆球）。
+ */
+export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  if (!Array.isArray(pinPoints) || !pinPoints.length) return false;
+  for (const pin of pinPoints) {
+    if (!pin) continue;
+    const cx = Number.isFinite(pin.x) ? pin.x : (Number.isFinite(pin.left) && Number.isFinite(pin.width) ? pin.left + pin.width / 2 : NaN);
+    const cy = Number.isFinite(pin.y) ? pin.y : (Number.isFinite(pin.top) && Number.isFinite(pin.height) ? pin.top + pin.height / 2 : NaN);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+    if (Math.hypot(point.x - cx, point.y - cy) <= radius) return true;
+  }
+  return false;
+}
+
 export function measureDomAnchor({
   currentSceneId,
   sceneBoards = [],
@@ -135,6 +151,7 @@ export function measureDomAnchor({
   review = null,
   freeCanvasDraft = null,
   hasActiveElementPin = false,
+  suppressForPinHover = false,
   bridges = null,
   recentlyCreatedSceneId = null,
   canCollaborateAgent = true,
@@ -174,7 +191,12 @@ export function measureDomAnchor({
     }
   }
 
-  // 2) 按 C 处于评论模式但尚未落点 → 等待点击落点时隐藏
+  // 2) Hover / 点击统一头像钉或指针仍停留在头像钉附近 48px 内时，随行入口严格保持抑制隐藏
+  if (suppressForPinHover) {
+    return null;
+  }
+
+  // 2b) 按 C 处于评论模式但尚未落点 → 等待点击落点时隐藏
   if (mode === 'comment') {
     return null;
   }

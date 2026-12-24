@@ -81,7 +81,10 @@ export function CompanionCapsule({
   promptVoicePhase = 'idle',
   activeDraftId = '',
   reduced = false,
+  sharedLayout = false,
   agentPickerOpen = false,
+  agentPickerView: agentPickerViewProp = null,
+  onAgentPickerViewChange = null,
   onAgentPickerOpenChange = null,
   onSlashOpenChange = null,
   onMultilineChange = null,
@@ -96,7 +99,12 @@ export function CompanionCapsule({
   onSubmit = null,
   onDismiss = null,
 }) {
-  const [agentPickerView, setAgentPickerView] = useState('sessions');
+  const [internalPickerView, setInternalPickerView] = useState('sessions');
+  const agentPickerView = agentPickerViewProp ?? internalPickerView;
+  const setAgentPickerView = nextView => {
+    setInternalPickerView(nextView);
+    onAgentPickerViewChange?.(nextView);
+  };
   const [caret, setCaret] = useState(0);
   const [dismissedSig, setDismissedSig] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -218,6 +226,7 @@ export function CompanionCapsule({
   return (
     <motion.div
       ref={capsuleRef}
+      layout={sharedLayout ? 'position' : undefined}
       className="companion-capsule"
       data-testid="companion-entry-composer"
       data-multiline={multiline ? 'true' : undefined}

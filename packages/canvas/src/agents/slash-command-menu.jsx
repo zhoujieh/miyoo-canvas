@@ -68,7 +68,7 @@ export function SlashCommandMenu({
 
   return (
     <motion.div
-      className={['slash-command-menu', className].filter(Boolean).join(' ')}
+      className={['slash-command-menu', 'ui-glass', className].filter(Boolean).join(' ')}
       data-testid="slash-command-menu"
       data-placement={normalizedPlacement}
       role="listbox"

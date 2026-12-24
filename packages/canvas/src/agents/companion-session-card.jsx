@@ -20,7 +20,6 @@ import {
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
-import { resolveCropRefUrl } from '../review/anchor-crop-uploader.mjs';
 import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
@@ -35,13 +34,6 @@ function itemSummaryText(item) {
     return `${item.label || item.prop}: ${item.before ?? '—'} → ${item.after ?? '—'}`;
   }
   return item.text || item.note || item.elementText || item.selector || item.id;
-}
-
-function canCompareItem(item, cropsByAnchorId = null) {
-  if (!item) return false;
-  if (item.kind === 'style') return item.before !== undefined && item.before !== null;
-  const cropRef = item.anchor?.cropRef ?? (item.anchorId ? cropsByAnchorId?.[item.anchorId] : null);
-  return Boolean(resolveCropRefUrl(cropRef) || item.beforeSnapshotKey);
 }
 
 function extractToolCalls(turn, stream) {
@@ -106,8 +98,6 @@ export function CompanionSessionCard({
   onSelectSession = null,
   onCreateSession = null,
   onSendFollowUp = null,
-  onHoldCompareStart = null,
-  onHoldCompareEnd = null,
   onRestoreAnchor = null,
   restoreNotice = null,
   onVerifyItem = null,
@@ -135,7 +125,6 @@ export function CompanionSessionCard({
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
   const streamingByTurn = useCompanionStreamStore(state => state.streamingByTurn, store);
   const askQueue = useCompanionStreamStore(state => state.askUserQueue, store);
-  const cropsByAnchorId = useCompanionStreamStore(state => state.cropsByAnchorId, store);
 
   const lastVoiceNonceRef = useRef(0);
   useEffect(() => {
@@ -519,9 +508,6 @@ export function CompanionSessionCard({
                             <ChangeItemActionRow
                               key={item.id}
                               item={item}
-                              cropsByAnchorId={cropsByAnchorId}
-                              onHoldCompareStart={onHoldCompareStart}
-                              onHoldCompareEnd={onHoldCompareEnd}
                               onRestoreAnchor={onRestoreAnchor}
                               onVerifyItem={onVerifyItem}
                             />
@@ -542,9 +528,6 @@ export function CompanionSessionCard({
                       <ChangeItemActionRow
                         key={item.id}
                         item={item}
-                        cropsByAnchorId={cropsByAnchorId}
-                        onHoldCompareStart={onHoldCompareStart}
-                        onHoldCompareEnd={onHoldCompareEnd}
                         onRestoreAnchor={onRestoreAnchor}
                         onVerifyItem={onVerifyItem}
                       />
@@ -573,30 +556,14 @@ export function CompanionSessionCard({
   );
 }
 
-function ChangeItemActionRow({ item, cropsByAnchorId = null, onHoldCompareStart, onHoldCompareEnd, onRestoreAnchor, onVerifyItem }) {
+function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
   const isDone = item.status === 'done' || item.status === 'replied';
-  const showCompare = canCompareItem(item, cropsByAnchorId) && typeof onHoldCompareStart === 'function';
   return (
     <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
       <span className="csc-change-label" title={itemSummaryText(item)}>
         {itemSummaryText(item)}
       </span>
       <span className="csc-change-actions">
-        {showCompare && (
-          <Button
-            size="sm"
-            variant="ghost"
-            label="按住对比改前"
-            data-testid="companion-hold-compare"
-            onPointerDown={event => {
-              event.preventDefault();
-              onHoldCompareStart(item);
-            }}
-            onPointerUp={() => onHoldCompareEnd?.(item)}
-            onPointerLeave={() => onHoldCompareEnd?.(item)}
-            onPointerCancel={() => onHoldCompareEnd?.(item)}
-          />
-        )}
         {onRestoreAnchor && (item.anchor || item.selector) && (
           <IconButton
             size="sm"

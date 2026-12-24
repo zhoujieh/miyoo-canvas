@@ -84,8 +84,6 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
     onToggleVoice: () => {},
     onCreateSession: async () => ({ ok: true }),
     onSendFollowUp: () => {},
-    onHoldCompareStart: () => {},
-    onHoldCompareEnd: () => {},
     onRestoreAnchor: () => {},
     onVerifyItem: () => {},
     onClose: () => {},
@@ -104,7 +102,7 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
   assert.match(html, /edit_css/);
   assert.match(html, /data-testid="companion-long-conversation-hint"/);
   assert.match(html, /data-testid="companion-card-context-drawer"/);
-  assert.match(html, /data-testid="companion-hold-compare"/);
+  assert.doesNotMatch(html, /data-testid="companion-hold-compare"/);
   assert.match(html, /data-testid="companion-restore-anchor"/);
   assert.match(html, /data-testid="companion-verify-item"/);
   assert.match(html, /data-testid="companion-restore-hint"/);

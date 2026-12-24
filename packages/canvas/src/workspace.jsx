@@ -581,7 +581,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
-    dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, showTransientStatus,
+    dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, cameraControlRef, showTransientStatus,
   });
   companionVoiceRef.current = companion.handlePromptVoiceResult;
 

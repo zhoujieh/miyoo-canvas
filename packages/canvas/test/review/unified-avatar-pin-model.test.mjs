@@ -190,10 +190,9 @@ test('[业务] unified-avatar-pin-model：Hover 与 Click 严分 4 步时序（H
   assert.equal(hint.route, '/detail/12');
 });
 
-test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改前回放/松手恢复及头像钉渲染', async () => {
+test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expandedPinId 交出共享容器及头像钉渲染', async () => {
   const {
     UnifiedAvatarPinStage,
-    applyHoldCompareStyle,
     clearDoneStyleRulesOnBridges,
   } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
     shimReactDom: true,
@@ -231,12 +230,6 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
   assert.equal(clearedCount, 1);
   assert.equal(sentCommands[0].cmd, BRIDGE_COMMANDS.APPLY_STYLES);
   assert.deepEqual(sentCommands[0].payload.patch, { borderRadius: null });
-
-  // 按住对比改前：按下回放 before，松手撤除恢复真代码
-  applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: true });
-  assert.deepEqual(sentCommands[1].payload.patch, { borderRadius: '4px' });
-  applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: false });
-  assert.deepEqual(sentCommands[2].payload.patch, { borderRadius: null });
 
   // 渲染统一头像钉：干完活（awaiting_verify）与常态草稿按原样显示圆形用户头像（mode='avatar'，不切 IP 图标、无冗余 ✓ 角标）；
   // 仅等你拍板（needs-you）或无画板承接的场景级画布气泡干活中才显示动态 MiyooAvatar
@@ -297,6 +290,17 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
   assert.match(html, /data-pin-placement="canvas"/);
   assert.match(html, /data-pin-visual="avatar"/);
   assert.match(html, /data-avatar-status="needs-you"/);
+
+  // 展开某颗头像钉（expandedPinId）时不在钉层重复渲染它，将共享容器无缝交给 Chat 表面
+  const handedOffHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+    expandedPinId: 'pin:2',
+    pins: [
+      { id: 'pin:1', anchorId: 'anc_1', placement: PIN_PLACEMENTS.CANVAS, lifecycle: PIN_LIFECYCLES.DRAFT, unverifiedCount: 1, kinds: ['prompt'], x: 240, y: 300 },
+      { id: 'pin:2', anchorId: 'anc_2', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], x: 600, y: 120 },
+    ],
+  }));
+  assert.match(handedOffHtml, /data-pin-id="pin:1"/);
+  assert.doesNotMatch(handedOffHtml, /data-pin-id="pin:2"/);
 });
 
 test('[业务] unified-avatar-pin-model：画板干活态（suppressedBoardIds）或活跃 Agent 操作中直接隐藏气泡，干完活保持原样用户头像', () => {

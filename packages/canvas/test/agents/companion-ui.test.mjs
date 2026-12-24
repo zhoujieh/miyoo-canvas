@@ -58,6 +58,7 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
     viewportRect,
     store,
   }));
+  assert.match(pillHtml, /class="companion-morph-surface ui-glass"/);
   assert.match(pillHtml, /data-testid="companion-morph-surface"[^>]*data-stage="pill"/);
   assert.match(pillHtml, /data-testid="companion-entry-pill"/);
   assert.match(pillHtml, /data-miyoo-avatar=""/);
@@ -116,8 +117,6 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
       selector: '#buy',
     }],
     viewportRect,
-    onHoldCompareStart: () => {},
-    onHoldCompareEnd: () => {},
     onRestoreAnchor: () => {},
     onVerifyItem: () => {},
     onSendFollowUp: () => {},
@@ -129,7 +128,7 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   assert.match(cardHtml, /data-highlighted="true"/);
   assert.match(cardHtml, /edit_style/);
   assert.match(cardHtml, /data-testid="companion-long-conversation-hint"/);
-  assert.match(cardHtml, /data-testid="companion-hold-compare"/);
+  assert.doesNotMatch(cardHtml, /data-testid="companion-hold-compare"/);
   assert.match(cardHtml, /data-testid="companion-restore-anchor"/);
   assert.match(cardHtml, /data-testid="companion-verify-item"/);
   assert.match(cardHtml, /data-testid="companion-ask-user-card"/);

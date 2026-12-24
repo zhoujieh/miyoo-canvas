@@ -1,13 +1,13 @@
 import React, { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { MiYooProvider, Text, canvasTheme } from '../ui/controls';
+import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import { MotionList } from '../ui/motion';
+import { MotionList, motion, useReducedMotion } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
-import { clearDeletedStylePreview, lookupBoard, mountedFrames } from '../inspector/draft-playback.mjs';
+import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
 import { PIN_SIZE, resolveDensePinLayouts } from './review-geometry.mjs';
@@ -28,55 +28,6 @@ export function clearDoneStyleRulesOnBridges({ bridges, boards, items = [] }) {
     cleared += 1;
   }
   return cleared;
-}
-
-/**
- * 「按住对比改前」样式瞬时回放：
- * - active=true（onPointerDown）：临时向内桥写入 `before` 样式值；
- * - active=false（onPointerUp/Leave/Cancel）：立即发送 `null` 撤除临时规则恢复真代码渲染。
- */
-export function applyHoldCompareStyle({ bridges, boards, item, active }) {
-  if (!bridges || !item || item.kind !== 'style' || !item.sceneId || !item.selector || !item.prop) return false;
-  if (!active) {
-    clearDeletedStylePreview({ bridges, boards, item });
-    return true;
-  }
-  const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
-    && Boolean(item.ruleSelector || item.fallbackSignature);
-  const sharedPayload = isShared ? {
-    ...(item.ruleSelector ? { ruleSelector: item.ruleSelector } : {}),
-    ...(item.fallbackSignature ? { fallbackSignature: item.fallbackSignature } : {}),
-  } : {};
-  const targetRoute = item.route || '/';
-  let sent = false;
-  for (const frame of mountedFrames(bridges, item.sceneId)) {
-    if ((frame.state?.route || '/') !== targetRoute) continue;
-    frame.request?.(BRIDGE_COMMANDS.APPLY_STYLES, {
-      selector: item.selector,
-      route: frame.state?.route ?? item.route,
-      patch: { [item.prop]: item.before ?? null },
-      ...sharedPayload,
-      highlightShared: false,
-    }).catch(() => {});
-    sent = true;
-  }
-  if (isShared) {
-    const originBoard = lookupBoard(boards, item.sceneId);
-    const serviceId = item.serviceId ?? originBoard?.source?.service ?? null;
-    for (const [bId, bFrame] of bridges.entries()) {
-      if (bId === item.sceneId || !bFrame?.ready) continue;
-      const bBoard = lookupBoard(boards, bId);
-      if ((bBoard?.source?.service ?? null) !== serviceId) continue;
-      bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
-        selector: item.selector,
-        route: bFrame.state.route,
-        patch: { [item.prop]: item.before ?? null },
-        ...sharedPayload,
-        highlightShared: false,
-      }).catch(() => {});
-    }
-  }
-  return sent;
 }
 
 function projectUnifiedPinToScreen(pin, area, bridges) {
@@ -204,15 +155,18 @@ export function UnifiedAvatarPinStage({
   pins = EMPTY,
   projectedPoints = null,
   activePinId = null,
+  expandedPinId = null,
   authorProfile = null,
   zoom = 1,
   onHoverPin = null,
+  onLeavePin = null,
   onClickPin = null,
   freeCanvasDraft = null,
   freeDraftPoint = null,
   parkedFreeDrafts = EMPTY,
   onResumeFreeDraft = null,
 }) {
+  const reduced = Boolean(useReducedMotion());
   const positioned = useMemo(() => {
     const list = [];
     for (const pin of pins ?? EMPTY) {
@@ -226,6 +180,10 @@ export function UnifiedAvatarPinStage({
   const layouts = useMemo(
     () => resolveDensePinLayouts(positioned, { pinSize: PIN_SIZE, zoom, activeId: activePinId }),
     [positioned, zoom, activePinId],
+  );
+  const visibleLayouts = useMemo(
+    () => (expandedPinId ? layouts.filter(layout => layout.lead?.pin?.id !== expandedPinId) : layouts),
+    [layouts, expandedPinId],
   );
 
   const currentIdentity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
@@ -244,13 +202,14 @@ export function UnifiedAvatarPinStage({
     return list;
   }, [parkedFreeDrafts, projectedPoints]);
 
-  if (!layouts.length && !resolvedFreeDraftPt && !resolvedParkedFree.length) return null;
+  if (!visibleLayouts.length && !resolvedFreeDraftPt && !resolvedParkedFree.length) return null;
 
   return (
     <div className="unified-pin-layer" data-testid="unified-avatar-pin-layer" aria-label="统一协作头像钉">
       <MotionList
-        items={layouts}
-        itemKey={layout => layout.key}
+        items={visibleLayouts}
+        itemKey={layout => layout.lead?.pin?.id ?? layout.key}
+        canExit={key => key !== expandedPinId}
         motion="pin"
         renderItem={layout => {
           const entry = layout.lead;
@@ -272,9 +231,11 @@ export function UnifiedAvatarPinStage({
                 ? '待验收'
                 : '草稿';
           return (
-            <button
-              key={layout.key}
+            <motion.button
+              key={pin.id}
               type="button"
+              layoutId={reduced ? undefined : `miyoo-pin-surface-${pin.id}`}
+              transition={reduced ? { duration: 0.06 } : { layout: { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 } }}
               className="unified-avatar-pin"
               data-testid="unified-avatar-pin"
               data-pin-id={pin.id}
@@ -286,10 +247,12 @@ export function UnifiedAvatarPinStage({
               data-pin-count={pin.unverifiedCount}
               aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
               style={{
-                transform: `translate3d(${Math.round(layout.displayX - PIN_SIZE / 2)}px, ${Math.round(layout.displayY - PIN_SIZE / 2)}px, 0)`,
+                left: `${Math.round(layout.displayX - PIN_SIZE / 2)}px`,
+                top: `${Math.round(layout.displayY - PIN_SIZE / 2)}px`,
                 ...(pin.agentColor ? { '--agent-color': pin.agentColor } : null),
               }}
               onPointerEnter={() => onHoverPin?.(pin, screenPoint, entry.anchorVisible)}
+              onPointerLeave={() => onLeavePin?.(pin, screenPoint)}
               onClick={event => {
                 event.stopPropagation();
                 onClickPin?.(pin, screenPoint, entry.anchorVisible);
@@ -318,7 +281,7 @@ export function UnifiedAvatarPinStage({
                   {pin.unverifiedCount}
                 </span>
               )}
-            </button>
+            </motion.button>
           );
         }}
       />
@@ -366,8 +329,10 @@ export function UnifiedAvatarPinsPortal({
   pins = EMPTY,
   suppressedBoardIds = null,
   activePinId = null,
+  expandedPinId = null,
   authorProfile = null,
   onHoverPin = null,
+  onLeavePin = null,
   onClickPin = null,
   freeCanvasDraft = null,
   parkedFreeDrafts = EMPTY,
@@ -479,29 +444,17 @@ export function UnifiedAvatarPinsPortal({
         pins={filteredPins}
         projectedPoints={projected.points}
         activePinId={activePinId}
+        expandedPinId={expandedPinId}
         authorProfile={authorProfile}
         zoom={projected.zoom}
         onHoverPin={onHoverPin}
+        onLeavePin={onLeavePin}
         onClickPin={onClickPin}
         freeCanvasDraft={freeCanvasDraft}
         parkedFreeDrafts={parkedFreeDrafts}
         onResumeFreeDraft={onResumeFreeDraft}
       />
     </MiYooProvider>,
-    document.body,
-  );
-}
-
-/**
- * 评论/指令条目「按住对比改前」落点小图浮层（松手即退）。
- */
-export function HoldCompareOverlay({ activeCompare = null }) {
-  if (!activeCompare || !activeCompare.imageUrl || typeof document === 'undefined') return null;
-  return createPortal(
-    <div className="unified-pin-compare-overlay" data-testid="unified-hold-compare-overlay" role="status">
-      <Text type="caption" weight="semibold">改前对比（松手恢复真页面）</Text>
-      <img className="unified-pin-compare-img" src={activeCompare.imageUrl} alt="改前快照对比" />
-    </div>,
     document.body,
   );
 }

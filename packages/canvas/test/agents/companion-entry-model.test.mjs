@@ -11,8 +11,10 @@ import {
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
   EDGE_HYSTERESIS_PX,
+  ELEMENT_FALLBACK_GAP_PX,
   ENTRY_MAX_TRAVEL_PX,
   HOVER_ARM_DELAY_MS,
+  PIN_HOVER_SUPPRESS_RADIUS_PX,
   POINTER_SPEED_THRESHOLD,
   TOP_HEADING_EXTRA_GAP_PX,
   computeCompanionEntryOrigin,
@@ -22,6 +24,7 @@ import {
   isCompanionDirtyLocked,
   isCompanionPointerInside,
   reduceCompanionEntry,
+  shouldPromptAgentPickOnSubmit,
   shouldRecordCompanionPointerEvent,
 } from '../../src/agents/companion-entry-model.mjs';
 
@@ -113,10 +116,33 @@ test('[业务] companion-entry-model：锁焦防丢稿（Dirty Lock）与属性�
     assert.equal(state.phase, COMPANION_STATES.COMPOSER);
   }
 
+  // PIN 锚点在 SUBMIT_SUCCESS / DISMISS / LEAVE_TIMER_FIRED 时一律直接退回 HIDDEN，绝不退回 PILL 冒出圆球
   state = reduceCompanionEntry(state, { type: 'SUBMIT_SUCCESS' });
-  assert.equal(state.phase, COMPANION_STATES.PILL);
+  assert.equal(state.phase, COMPANION_STATES.HIDDEN);
+  assert.equal(state.anchor, null);
   assert.equal(state.styleSummary, null);
   assert.deepEqual(state.pendingStyleItemIds, []);
+
+  let pinCard = reduceCompanionEntry(createCompanionEntryState(), {
+    type: 'OPEN_SESSION_CARD',
+    anchor: pinAnchor,
+    pinId: 'pin:card:1',
+    side: 'right',
+  });
+  pinCard = reduceCompanionEntry(pinCard, { type: 'POINTER_LEAVE' });
+  assert.equal(pinCard.phase, COMPANION_STATES.HOVER_LEAVING);
+  pinCard = reduceCompanionEntry(pinCard, { type: 'LEAVE_TIMER_FIRED' });
+  assert.equal(pinCard.phase, COMPANION_STATES.HIDDEN);
+  assert.equal(pinCard.anchor, null);
+
+  let pinDismissed = reduceCompanionEntry(createCompanionEntryState(), {
+    type: 'OPEN_SESSION_CARD',
+    anchor: pinAnchor,
+    pinId: 'pin:card:2',
+  });
+  pinDismissed = reduceCompanionEntry(pinDismissed, { type: 'DISMISS' });
+  assert.equal(pinDismissed.phase, COMPANION_STATES.HIDDEN);
+  assert.equal(pinDismissed.anchor, null);
 });
 
 test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最近出口打分求解器（避开画板、(i)按钮、相邻板与属性面板）', () => {
@@ -454,4 +480,69 @@ test('[业务] companion-entry-model：普通 pointermove 不改写落点（pill
     topHeadingRect.top - (topComposer.y + topComposer.height) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX,
     `expected composer bottom >= ${ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX}px above heading, got ${topHeadingRect.top - (topComposer.y + topComposer.height)}`,
   );
+});
+
+test('[业务] companion-entry-model：选中元素近距落位（6000px 长画板绝不跳顶部、左右不可容纳时紧贴元素上下 10px）与 needsAgentPick 判断', () => {
+  const viewport = { left: 0, top: 0, width: 1280, height: 760 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360 };
+  const bottomBarRect = { left: 0, top: 716, width: 1280, height: 44 };
+
+  // 1) 6000px 长画板（顶部在视口上方 -1800px，底部在 4200px），元素位于视口中部 y=360：
+  //    必须在元素实时 Y 高度紧贴画板左/右外缘，绝不甩到画板顶部或底部
+  const tallBoardRect = { left: 320, top: -1800, width: 520, height: 6000, kind: 'active-board', boardId: 'b-tall' };
+  const midElementRect = { left: 360, top: 350, width: 140, height: 40 };
+  const tallPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, boardId: 'b-tall', rect: midElementRect, boardRect: tallBoardRect },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: [tallBoardRect],
+    lastPointerPoint: { x: 400, y: 370 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(tallPos.side, 'left');
+  assert.equal(tallPos.x, tallBoardRect.left - ANCHOR_GAP_PX - COMPANION_PILL_SIZE);
+  assert.ok(Math.abs((tallPos.y + COMPANION_PILL_SIZE / 2) - (midElementRect.top + midElementRect.height / 2)) <= 2);
+
+  // 2) 左侧仅剩 80px 空白（容纳 40px 圆球但容不下 320px 胶囊）且右侧有检查器：PILL 态按 40×40 判断，不误判拒掉左侧
+  const narrowLeftBoard = { left: 92, top: 80, width: 760, height: 600, kind: 'active-board', boardId: 'b-wide' };
+  const inspectorRect = { left: 860, top: 60, width: 360, height: 650 };
+  const leftEdgeFit = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, boardId: 'b-wide', rect: { left: 140, top: 320, width: 120, height: 36 }, boardRect: narrowLeftBoard },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: [narrowLeftBoard],
+    inspectorRect,
+    lastPointerPoint: { x: 180, y: 338 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(leftEdgeFit.side, 'left');
+  assert.equal(leftEdgeFit.x, narrowLeftBoard.left - ANCHOR_GAP_PX - COMPANION_PILL_SIZE);
+
+  // 3) 画板放大铺满视口左右外缘都无法容纳 40×40 圆球：直接紧贴所选 elementRect 上方或下方 10px 落位
+  const fullWidthBoard = { left: -60, top: -400, width: 1400, height: 4000, kind: 'active-board', boardId: 'b-full' };
+  const targetEl = { left: 480, top: 340, width: 160, height: 44 };
+  const nearElPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, boardId: 'b-full', rect: targetEl, boardRect: fullWidthBoard },
+    viewport,
+    phase: COMPANION_STATES.PILL,
+    obstacles: [fullWidthBoard],
+    lastPointerPoint: { x: 560, y: 360 },
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.ok(nearElPos.side === 'top' || nearElPos.side === 'bottom');
+  if (nearElPos.side === 'top') {
+    assert.equal(targetEl.top - (nearElPos.y + COMPANION_PILL_SIZE), ELEMENT_FALLBACK_GAP_PX);
+  } else {
+    assert.equal(nearElPos.y - (targetEl.top + targetEl.height), ELEMENT_FALLBACK_GAP_PX);
+  }
+
+  // 4) needsAgentPick：未关联 Agent 且存在可唤醒会话或可新建会话时必须拦截弹面板；已关联或均不可用时不弹
+  assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: false } }), true);
+  assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [], launchState: { available: true } }), true);
+  assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: { agentId: 'a1' }, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: true } }), false);
+  assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a2', canWake: false }], launchState: { available: false } }), false);
+  assert.equal(PIN_HOVER_SUPPRESS_RADIUS_PX, 48);
 });

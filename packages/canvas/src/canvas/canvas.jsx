@@ -466,11 +466,11 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   useEffect(() => {
     if (!cameraControlRef) return;
-    cameraControlRef.current = { pan };
+    cameraControlRef.current = { pan, positionMarker };
     return () => {
       if (cameraControlRef.current?.pan === pan) cameraControlRef.current = null;
     };
-  }, [cameraControlRef, pan]);
+  }, [cameraControlRef, pan, positionMarker]);
 
   onSelectAllRef.current = nextIds => applySelectAll({
     nextIds,

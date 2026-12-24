@@ -6,13 +6,7 @@
   flex-direction: column;
   inline-size: min(320px, 100%);
   max-block-size: 280px;
-  border: 1px solid var(--edge-weak);
   border-radius: var(--rounded-lg);
-  background: var(--glass-surface, var(--colors-surface));
-  color: var(--colors-text);
-  box-shadow: var(--elevation-float);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   overflow: hidden;
   z-index: 70;
 }

@@ -42,8 +42,20 @@ export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
 export const EDGE_HYSTERESIS_PX = 28;
 export const ANCHOR_GAP_PX = 12;
+export const ELEMENT_FALLBACK_GAP_PX = 10;
 export const TOP_HEADING_EXTRA_GAP_PX = 10;
 export const VIEWPORT_PADDING_PX = 12;
+export const PIN_HOVER_SUPPRESS_RADIUS_PX = 48;
+
+/**
+ * 判断本地协作提交前是否必须弹出选择会话/模型面板（未关联可用 Agent 且存在可唤醒会话或支持新建会话）。
+ */
+export function shouldPromptAgentPickOnSubmit({ targetAgent = null, agents = [], launchState = null } = {}) {
+  if (targetAgent?.agentId) return false;
+  const hasWakeableAgent = Array.isArray(agents) && agents.some(agent => Boolean(agent?.canWake));
+  const canCreateSession = Boolean(launchState?.available);
+  return hasWakeableAgent || canCreateSession;
+}
 
 function clamp(value, min, max) {
   if (max < min) return min;
@@ -98,7 +110,7 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
 const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
@@ -188,13 +200,12 @@ export function reduceCompanionEntry(state, event) {
 
     case 'GESTURE_END': {
       if (!state.gestureSuppressed) return state;
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
+        return { ...state, gestureSuppressed: false, phase: COMPANION_STATES.HIDDEN, anchor: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [] };
+      }
       const hasAnchor = Boolean(state.anchor);
       const restoreComposer = hasAnchor && state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
-      return {
-        ...state,
-        gestureSuppressed: false,
-        phase: restoreComposer ? COMPANION_STATES.COMPOSER : (hasAnchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN),
-      };
+      return { ...state, gestureSuppressed: false, phase: restoreComposer ? COMPANION_STATES.COMPOSER : (hasAnchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN) };
     }
 
     case 'SET_ANCHOR': {
@@ -202,54 +213,24 @@ export function reduceCompanionEntry(state, event) {
       if (!anchor) {
         const isComment = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
         if (!event.forceClear && !isComment && isCompanionDirtyLocked(state.dirty)
-          && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) {
-          return state;
-        }
+          && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) return state;
         if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.lockedSide
-          && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.pendingStyleItemIds.length) {
-          return state;
-        }
+          && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.pendingStyleItemIds.length) return state;
         return {
-          ...state,
-          phase: COMPANION_STATES.HIDDEN,
-          anchor: null,
-          lockedSide: null,
-          focusTurnId: null,
-          focusPinId: null,
-          styleSummary: null,
-          pendingStyleItemIds: [],
+          ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, lockedSide: null,
+          focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
           dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
-
-      if (state.gestureSuppressed) {
-        return { ...state, anchor };
-      }
-
-      const autoExpandComposer = Boolean(
-        event.autoExpandComposer
-        && (
-          anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE
-          || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED
-          || anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
-        ),
-      );
+      if (state.gestureSuppressed) return { ...state, anchor };
+      const autoExpandComposer = Boolean(event.autoExpandComposer && (
+        anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED || anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
+      ));
+      const nextLockedSide = anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? null : (event.side ?? state.placementSide ?? 'bottom');
       if (state.phase === COMPANION_STATES.HIDDEN) {
-        return {
-          ...state,
-          anchor,
-          phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL,
-          lockedSide: autoExpandComposer ? (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? null : (event.side ?? state.placementSide ?? 'bottom')) : null,
-        };
+        return { ...state, anchor, phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL, lockedSide: autoExpandComposer ? nextLockedSide : null };
       }
-      if (autoExpandComposer) {
-        return {
-          ...state,
-          anchor,
-          phase: COMPANION_STATES.COMPOSER,
-          lockedSide: anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? null : (event.side ?? state.placementSide ?? 'bottom'),
-        };
-      }
+      if (autoExpandComposer) return { ...state, anchor, phase: COMPANION_STATES.COMPOSER, lockedSide: nextLockedSide };
       return { ...state, anchor };
     }
 
@@ -311,17 +292,11 @@ export function reduceCompanionEntry(state, event) {
 
     case 'LEAVE_TIMER_FIRED': {
       if (state.phase !== COMPANION_STATES.HOVER_LEAVING) return state;
-      if (isCompanionDirtyLocked(state.dirty)) {
-        return { ...state, phase: state.returnPhase || COMPANION_STATES.COMPOSER };
-      }
+      if (isCompanionDirtyLocked(state.dirty)) return { ...state, phase: state.returnPhase || COMPANION_STATES.COMPOSER };
+      const hideAfterLeave = !state.anchor || state.anchor.kind === COMPANION_ANCHOR_KINDS.PIN;
       return {
-        ...state,
-        phase: state.anchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN,
-        lockedSide: null,
-        focusTurnId: null,
-        focusPinId: null,
-        styleSummary: null,
-        pendingStyleItemIds: [],
+        ...state, phase: hideAfterLeave ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
+        anchor: hideAfterLeave ? null : state.anchor, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
       };
     }
 
@@ -330,16 +305,11 @@ export function reduceCompanionEntry(state, event) {
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
       return {
-        ...state,
-        anchor,
-        phase: COMPANION_STATES.COMPOSER,
-        returnPhase: COMPANION_STATES.COMPOSER,
+        ...state, anchor, phase: COMPANION_STATES.COMPOSER, returnPhase: COMPANION_STATES.COMPOSER,
         lockedSide: event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom',
         focusPinId: event.pinId !== undefined ? event.pinId : state.focusPinId,
         styleSummary: event.styleSummary !== undefined ? event.styleSummary : state.styleSummary,
-        pendingStyleItemIds: Array.isArray(event.pendingStyleItemIds)
-          ? event.pendingStyleItemIds
-          : (event.pinId === null ? [] : state.pendingStyleItemIds),
+        pendingStyleItemIds: Array.isArray(event.pendingStyleItemIds) ? event.pendingStyleItemIds : (event.pinId === null ? [] : state.pendingStyleItemIds),
       };
     }
 
@@ -348,46 +318,29 @@ export function reduceCompanionEntry(state, event) {
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
       return {
-        ...state,
-        anchor,
-        phase: COMPANION_STATES.SESSION_CARD,
-        returnPhase: COMPANION_STATES.SESSION_CARD,
+        ...state, anchor, phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
         lockedSide: event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom',
         focusTurnId: event.turnId ?? state.focusTurnId ?? null,
         focusPinId: event.pinId ?? state.focusPinId ?? null,
-        styleSummary: null,
-        pendingStyleItemIds: [],
+        styleSummary: null, pendingStyleItemIds: [],
       };
     }
 
     case 'SUBMIT_SUCCESS': {
-      const hideAfter = Boolean(event.hideAfterSubmit || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || !state.anchor);
+      const hideAfter = Boolean(event.hideAfterSubmit || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN);
       return {
-        ...state,
-        phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
-        anchor: hideAfter ? null : state.anchor,
-        lockedSide: null,
-        focusPinId: null,
-        styleSummary: null,
-        pendingStyleItemIds: [],
+        ...state, phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideAfter ? null : state.anchor,
+        lockedSide: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 
     case 'DISMISS': {
-      const hideCompletely = Boolean(event.hideCompletely || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
-      if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) {
-        return state;
-      }
+      const hideCompletely = Boolean(event.hideCompletely || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN);
+      if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) return state;
       return {
-        ...state,
-        phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
-        anchor: hideCompletely ? null : state.anchor,
-        lockedSide: null,
-        focusTurnId: null,
-        focusPinId: null,
-        styleSummary: null,
-        pendingStyleItemIds: [],
+        ...state, phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideCompletely ? null : state.anchor,
+        lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
@@ -645,16 +598,18 @@ export function computeCompanionPlacement({
   if (!hostRect) return null;
 
   const hasPointer = Boolean(lastPointerPoint && Number.isFinite(lastPointerPoint.x) && Number.isFinite(lastPointerPoint.y));
-  const alignY = elementRect && !degradedToBoard
-    ? clamp(elementRect.top + elementRect.height / 2 - COMPANION_PILL_SIZE / 2, hostRect.top + 8, Math.max(hostRect.top + 8, hostRect.bottom - COMPANION_PILL_SIZE))
+  const isVisibleElement = anchor.kind === COMPANION_ANCHOR_KINDS.ELEMENT && Boolean(elementRect) && !degradedToBoard;
+
+  const alignY = isVisibleElement
+    ? clamp(elementRect.top + elementRect.height / 2 - COMPANION_PILL_SIZE / 2, safe.top, safe.bottom - COMPANION_PILL_SIZE)
     : (anchor.kind === COMPANION_ANCHOR_KINDS.SECTION
       ? hostRect.top + Math.max(0, (hostRect.height - COMPANION_PILL_SIZE) / 2)
       : (hasPointer
         ? clamp(lastPointerPoint.y - COMPANION_PILL_SIZE / 2, hostRect.top + 8, Math.max(hostRect.top + 8, hostRect.bottom - COMPANION_PILL_SIZE))
         : hostRect.top + hostRect.height / 2 - COMPANION_PILL_SIZE / 2));
 
-  const alignX = elementRect && !degradedToBoard
-    ? clamp(elementRect.left + elementRect.width / 2 - COMPANION_PILL_SIZE / 2, hostRect.left, Math.max(hostRect.left, hostRect.right - COMPANION_PILL_SIZE))
+  const alignX = isVisibleElement
+    ? clamp(elementRect.left + elementRect.width / 2 - COMPANION_PILL_SIZE / 2, safe.left, safe.right - COMPANION_PILL_SIZE)
     : (hasPointer
       ? clamp(lastPointerPoint.x - COMPANION_PILL_SIZE / 2, hostRect.left, Math.max(hostRect.left, hostRect.right - COMPANION_PILL_SIZE))
       : hostRect.left + hostRect.width / 2 - COMPANION_PILL_SIZE / 2);
@@ -667,15 +622,7 @@ export function computeCompanionPlacement({
   if (anchor.boardId) activeBoardIds.add(anchor.boardId);
   if (Array.isArray(anchor.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
 
-  const rawCandidates = [
-    { side: 'bottom', pillX: alignX, pillY: hostRect.bottom + gap, bias: isBoardKind ? -12 : 0 },
-    { side: 'right', pillX: hostRect.right + gap, pillY: alignY, bias: (isSectionKind || isPinOrComment) ? -10 : 0 },
-    { side: 'left', pillX: hostRect.left - gap - COMPANION_PILL_SIZE, pillY: alignY, bias: 0 },
-    { side: 'top', pillX: alignX, pillY: hostRect.top - gap - COMPANION_PILL_SIZE, bias: 6 },
-  ];
-
-  // 核心打分原则：唯一强禁区=当前操作目标内容/(i)按钮/固定面板/视口边界；允许必要时遮挡非目标相邻画板（仅作轻量平局微调），始终离鼠标最近
-  const scored = rawCandidates.map(cand => {
+  const scoreCandidate = (cand, { ignoreActiveBoard = false } = {}) => {
     const cleared = clearBoardActionObstacles(cand.pillX, cand.pillY, cand.side, actionObstacles, gap, hostRect);
     const pillLeft = clamp(cleared.x, safe.left, safe.right - COMPANION_PILL_SIZE);
     const pillTop = clamp(cleared.y, safe.top, safe.bottom - COMPANION_PILL_SIZE);
@@ -688,6 +635,9 @@ export function computeCompanionPlacement({
     let hardSurfaceOverlap = 0;
     let surfaceActionOverlap = 0;
     for (const obs of allObstacles) {
+      if (ignoreActiveBoard && (obs.kind === 'active-board' || (obs.kind === 'board' && isHardObstacle(obs, activeBoardIds, hostRect, boardRect)))) {
+        continue;
+      }
       const po = rectOverlapArea(pillBox, obs);
       const isActionObs = obs.kind === 'board-actions' || obs.kind === 'board-heading' || obs.kind === 'section-actions';
       const hard = isHardObstacle(obs, activeBoardIds, hostRect, boardRect);
@@ -729,7 +679,38 @@ export function computeCompanionPlacement({
       : (isBoardKind ? (cand.side === 'bottom' ? 0 : cand.side === 'top' ? 40 : cand.side === 'left' ? 60 : 80) : targetDist);
 
     return { side: cand.side, pillX: pillLeft, pillY: pillTop, totalOverlap, overlapPenalty, hardPenalty, distScore, score: overlapPenalty + distScore + cand.bias };
-  });
+  };
+
+  let scored;
+  if (isVisibleElement) {
+    // 选中可见元素：严禁按 6000px 长画板顶部/底部甩远；优先在元素实时 Y 高度紧贴画板左/右外缘（PILL 态仅按 40×40 判断），
+    // 若左右外缘均无法容纳则直接紧贴所选 elementRect 上方或下方 10px 落位，确保永远就在手边
+    const edgeHost = boardRect ?? elementRect;
+    const sideCandidates = [
+      { side: 'right', pillX: edgeHost.right + gap, pillY: alignY, bias: 0 },
+      { side: 'left', pillX: edgeHost.left - gap - COMPANION_PILL_SIZE, pillY: alignY, bias: 0 },
+    ].map(cand => scoreCandidate(cand));
+
+    const hasCleanSide = sideCandidates.some(item => item.hardPenalty === 0);
+    const needsElementFallback = !hasCleanSide || lockedSide === 'top' || lockedSide === 'bottom';
+    if (needsElementFallback) {
+      const elementNearCandidates = [
+        { side: 'top', pillX: alignX, pillY: elementRect.top - ELEMENT_FALLBACK_GAP_PX - COMPANION_PILL_SIZE, bias: 0 },
+        { side: 'bottom', pillX: alignX, pillY: elementRect.bottom + ELEMENT_FALLBACK_GAP_PX, bias: 2 },
+      ].map(cand => scoreCandidate(cand, { ignoreActiveBoard: true }));
+      scored = hasCleanSide ? [...sideCandidates, ...elementNearCandidates] : elementNearCandidates;
+    } else {
+      scored = sideCandidates;
+    }
+  } else {
+    const rawCandidates = [
+      { side: 'bottom', pillX: alignX, pillY: hostRect.bottom + gap, bias: isBoardKind ? -12 : 0 },
+      { side: 'right', pillX: hostRect.right + gap, pillY: alignY, bias: (isSectionKind || isPinOrComment) ? -10 : 0 },
+      { side: 'left', pillX: hostRect.left - gap - COMPANION_PILL_SIZE, pillY: alignY, bias: 0 },
+      { side: 'top', pillX: alignX, pillY: hostRect.top - gap - COMPANION_PILL_SIZE, bias: 6 },
+    ];
+    scored = rawCandidates.map(cand => scoreCandidate(cand));
+  }
 
   const effectivePrevSide = prevPlacement?.side ?? prevSide ?? null;
   let winner = null;
