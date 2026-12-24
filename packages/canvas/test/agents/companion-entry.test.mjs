@@ -303,7 +303,7 @@ test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、�
   const composerBox = measureRightEdge(COMPANION_STATES.COMPOSER);
   const cardBox = measureRightEdge(COMPANION_STATES.SESSION_CARD);
   assert.equal(pillBox.width, 44);
-  assert.equal(composerBox.width, 320);
+  assert.equal(composerBox.width, 368);
   assert.equal(cardBox.width, 420);
   assert.equal(composerBox.rightEdge, pillBox.rightEdge);
   assert.equal(cardBox.rightEdge, pillBox.rightEdge);
@@ -537,4 +537,148 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
   assert.equal(resolveCompanionContextReticle({
     state: createCompanionEntryState({ phase: COMPANION_STATES.HOVER_LEAVING, anchor: boardAnchor }),
   }), null);
+});
+
+test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极光细边、IP⇄+ 形变、多行防震荡滞回与精简 + 弹窗', async () => {
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const {
+    CAPSULE_EXPANDED_WIDTH,
+    CAPSULE_SINGLE_ROW_HEIGHT,
+    CompanionCapsule,
+    estimateCapsuleTextWidthPx,
+    resolveCapsuleMultilineState,
+    resolveLeadingIconMorph,
+  } = await loadBundledModule('src/agents/companion-capsule.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) 宽度 368px + 48px 单行高度 + 极光细边在 pill / composer / session-card / shared-layout 四态持续保留
+  assert.equal(CAPSULE_EXPANDED_WIDTH, 368);
+  assert.equal(CAPSULE_SINGLE_ROW_HEIGHT, 48);
+
+  const viewportRect = { left: 0, top: 0, width: 1280, height: 760 };
+  const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-home', rect: { left: 320, top: 140, width: 390, height: 480 } };
+  const store = createCompanionStreamStore();
+
+  let capturedSurface = null;
+  function SurfaceProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    capturedSurface = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-morph-surface');
+    return tree;
+  }
+
+  const composerHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: boardAnchor, lockedSide: 'right' }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.equal(capturedSurface.props.animate.width, 368);
+  assert.equal(capturedSurface.props.animate.borderRadius, 24);
+  assert.match(composerHtml, /data-testid="companion-pill-brand-ring"/, '展开为胶囊后持续保留极光边框');
+  assert.match(composerHtml, /data-testid="companion-trigger-plus"/, '左侧触发器默认为干净 + 号');
+  assert.match(composerHtml, /data-glyph="Plus"/);
+
+  const cardHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({ phase: COMPANION_STATES.SESSION_CARD, anchor: boardAnchor, lockedSide: 'right' }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.match(cardHtml, /data-testid="companion-pill-brand-ring"/, '展开为会话卡后持续保留极光边框');
+
+  const sharedHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-home', point: { x: 460, y: 300 } },
+      focusPinId: 'pin-shared-1',
+    }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.match(sharedHtml, /data-testid="companion-pill-brand-ring"/, '共享布局展开态同样保留极光边框');
+
+  // 2) IP ⇄ + 双向形变规则与减敏降级
+  assert.deepEqual(resolveLeadingIconMorph({ fromStage: 'pill', toStage: 'composer', reduced: false }), {
+    active: true,
+    direction: 'pill-to-plus',
+  });
+  assert.deepEqual(resolveLeadingIconMorph({ fromStage: 'composer', toStage: 'pill', reduced: false }), {
+    active: true,
+    direction: 'plus-to-pill',
+  });
+  assert.deepEqual(resolveLeadingIconMorph({ fromStage: 'hidden', toStage: 'pill', reduced: false }), {
+    active: false,
+    direction: null,
+  });
+  assert.deepEqual(resolveLeadingIconMorph({ fromStage: 'pill', toStage: 'composer', reduced: true }), {
+    active: false,
+    direction: null,
+  });
+
+  const morphHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    morphFromPill: true,
+    morphSeq: 1,
+    reduced: false,
+  }));
+  assert.match(morphHtml, /data-testid="companion-morph-ghost-avatar"/);
+  assert.match(morphHtml, /data-testid="companion-trigger-plus"/);
+
+  const reducedMorphHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    morphFromPill: true,
+    morphSeq: 1,
+    reduced: true,
+  }));
+  assert.doesNotMatch(reducedMorphHtml, /data-testid="companion-morph-ghost-avatar"/);
+
+  // 3) 单行 ⇄ 多行防震荡滞回：进入多行变宽后绝不在临界字数反跳单行，删至显著低于阈值或清空才平稳回归
+  assert.equal(resolveCapsuleMultilineState({ prevMultiline: true, text: '', measuredMulti: false, singleLineWidth: 224 }), false);
+  assert.equal(resolveCapsuleMultilineState({ prevMultiline: false, text: 'a\nb', measuredMulti: false, singleLineWidth: 224 }), true);
+  assert.equal(resolveCapsuleMultilineState({ prevMultiline: false, text: '刚好折行文本', measuredMulti: true, singleLineWidth: 224 }), true);
+  assert.equal(
+    resolveCapsuleMultilineState({ prevMultiline: true, text: '刚好折行进入多行的文本', measuredMulti: false, singleLineWidth: 224, textWidth: 218 }),
+    true,
+    '变宽后刚进入多行的临界文本保持 multiline 绝不震荡回弹',
+  );
+  assert.equal(
+    resolveCapsuleMultilineState({ prevMultiline: true, text: '删去少量字符仍靠近阈值', measuredMulti: false, singleLineWidth: 224, textWidth: 196 }),
+    true,
+    '滞回死区内继续保持 multiline',
+  );
+  assert.equal(
+    resolveCapsuleMultilineState({ prevMultiline: true, text: '短句', measuredMulti: false, singleLineWidth: 224, textWidth: 140 }),
+    false,
+    '明显低于单行回退阈值后平稳回到单行',
+  );
+  assert.ok(estimateCapsuleTextWidthPx('中文宽度估算', 16) > estimateCapsuleTextWidthPx('abcdef', 16));
+
+  // 4) + 弹窗去掉底部「展开本场景完整会话」，保留会话列表与新建入口
+  let capturedPopover = null;
+  function PopoverProbe(props) {
+    const tree = CompanionCapsule(props);
+    capturedPopover = findElementInTree(tree, el => el?.props?.className === 'companion-agent-popover');
+    return tree;
+  }
+  renderToStaticMarkup(React.createElement(PopoverProbe, {
+    text: '',
+    agents: [{ agentId: 'claude-1', name: 'Claude', groupIds: ['scene-1'] }],
+    sceneSessions: [{ agentId: 'claude-1', name: 'Claude', groupIds: ['scene-1'] }],
+    launchState: { available: true, agents: [{ id: 'claude', name: 'Claude', installed: true }] },
+    onExpandSession: () => {},
+  }));
+  assert.ok(capturedPopover, 'expected companion-agent-popover');
+  const popoverHtml = renderToStaticMarkup(capturedPopover.props.content);
+  assert.match(popoverHtml, /data-testid="agent-session-list"/);
+  assert.match(popoverHtml, /data-testid="agent-create-session-trigger"/);
+  assert.doesNotMatch(popoverHtml, /companion-expand-session|companion-agent-popover-footer|展开本场景完整会话/);
 });

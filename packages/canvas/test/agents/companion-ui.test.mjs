@@ -363,7 +363,7 @@ test('[业务] companion-entry：点击左侧模型/会话选择器阻止冒泡�
 
   const menuHtml = renderToStaticMarkup(capturedPopover.props.content);
   assert.match(menuHtml, /data-testid="companion-agent-popover"/);
-  assert.match(menuHtml, /data-testid="companion-expand-session"/);
+  assert.doesNotMatch(menuHtml, /data-testid="companion-expand-session"/);
   assert.doesNotMatch(menuHtml, /companion-save-comment-only/);
 });
 

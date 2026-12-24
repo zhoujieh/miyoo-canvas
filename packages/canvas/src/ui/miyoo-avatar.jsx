@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from './motion';
 
 export const grayscaleTokens = {
@@ -27,31 +27,57 @@ export const markPaths = {
   toneSlash: "M155.1205,54.72475 C154.4355,54.161 151.93425,51.812 149.5625,49.505 C146.0225,46.06175 145.25,45.186 145.25,44.61625 C145.25,44.044 146.42075,42.7365 151.93675,37.14875 C164.2605,24.66475 169.049,19.9235 180.75275,8.6175 C188.36475,1.26425 189.224,0.5 189.88125,0.5 C190.23125,0.5 190.823,0.6955 191.19625,0.9345 C191.5695,1.1735 192.8875,2.33275 194.125,3.51075 C195.3625,4.6885 197.10425,6.32125 197.9955,7.13875 C198.887,7.95625 200.20525,9.2095 200.925,9.92375 C201.64475,10.63825 202.308,11.51875 202.39875,11.8805 C202.4965,12.26975 202.42325,12.80325 202.2195,13.1865 C202.03,13.54275 197.825,17.9385 192.875,22.95475 C187.925,27.971 181.5125,34.402 178.625,37.24575 C175.7375,40.0895 172.08125,43.5875 170.5,45.01925 C168.91875,46.45075 165.9595,49.25 163.924,51.24 C161.88825,53.22975 159.9195,55.05775 159.549,55.30225 C159.12975,55.57875 158.401,55.74725 157.6205,55.74825 C156.5195,55.74975 156.21325,55.6245 155.1205,54.72475 Z",
 };
 
-const avatarSpring = { type: 'spring', stiffness: 260, damping: 24, mass: 0.85 };
-const dragTiltSpring = { type: 'spring', stiffness: 420, damping: 24, mass: 0.6 };
-const lookSpringConfig = { stiffness: 320, damping: 24, mass: 0.55 };
-const eyeMorphTransition = { type: 'spring', stiffness: 380, damping: 26, mass: 0.65 };
+const rootSpring = { type: 'spring', stiffness: 320, damping: 22, mass: 0.72 };
+const hoverBodySpring = { type: 'spring', stiffness: 360, damping: 18, mass: 0.7 };
+const hoverAntennaSpring = { type: 'spring', stiffness: 300, damping: 14, mass: 0.72 };
+const dragTiltSpring = { type: 'spring', stiffness: 420, damping: 22, mass: 0.58 };
+const dragAntennaSpring = { type: 'spring', stiffness: 210, damping: 14, mass: 0.85 };
+const eyeMorphTransition = { type: 'spring', stiffness: 400, damping: 24, mass: 0.6 };
 const doneEase = [0.2, 0.8, 0.2, 1];
 
-export const AVATAR_LOOK_RADIUS_PX = 160;
-const AVATAR_EYE_LOOK_RANGE_SVG = 14;
-const AVATAR_FACE_LOOK_X_SVG = 6.5;
-const AVATAR_FACE_LOOK_Y_SVG = 5.5;
-const AVATAR_FACE_LOOK_ROTATE_DEG = 3.5;
+// 3 层独立惯性弹簧：瞳孔跟手最快 → 脸部重心居中 → 天线晚半拍反向惯性轻摆
+export const AVATAR_LOOK_SPRINGS = Object.freeze({
+  eye: Object.freeze({ stiffness: 360, damping: 24, mass: 0.45 }),
+  face: Object.freeze({ stiffness: 240, damping: 23, mass: 0.72 }),
+  antenna: Object.freeze({ stiffness: 135, damping: 12, mass: 1.05 }),
+});
+
+export const AVATAR_LOOK_RADIUS_PX = 180;
+const AVATAR_EYE_LOOK_X_SVG = 19;
+const AVATAR_EYE_LOOK_Y_SVG = 18;
+const AVATAR_CATCHLIGHT_PARALLAX_X = 2.6;
+const AVATAR_CATCHLIGHT_PARALLAX_Y = 2.2;
+const AVATAR_FACE_LOOK_X_SVG = 10.5;
+const AVATAR_FACE_LOOK_Y_SVG = 8.5;
+const AVATAR_FACE_LOOK_ROTATE_DEG = 4.5;
+const AVATAR_ANTENNA_LAG_X_SVG = -7.5;
+const AVATAR_ANTENNA_LAG_Y_SVG = -4;
+const AVATAR_ANTENNA_LAG_ROTATE_DEG = -12.5;
 
 /**
- * 统一 4 段闭合三次贝塞尔眼部路径（同命令结构、同顶点绕向，供 Motion 原生丝滑插值变形）：
- * - round：待机/工作/等你拍板 标准圆瞳
- * - crescent：悬停/蓄力 弯月笑眼
+ * 统一 4 段闭合三次贝塞尔眼部路径（同命令结构、同顺时针顶点绕向，供 Motion 原生丝滑路径插值变形，杜绝生硬 scaleY 压扁）：
+ * - round：待机/工作/等你拍板 丰润亮瞳
+ * - blink：自然柔弧闭眼睑（微翘睫弧，绝非生硬扁片）
+ * - crescent：悬停/蓄力 饱满弯月开心笑眼弧线
  * - excited：拖动中 专注兴奋大眼
- * - happy：完工态 ^ ^ 开心笑眼
+ * - happy：完工态 灵动 ^ ^ 开心笑眼
  */
 export const AVATAR_EYE_PATHS = Object.freeze({
-  round: 'M 0 -10 C 5.52 -10 10 -5.52 10 0 C 10 5.52 5.52 10 0 10 C -5.52 10 -10 5.52 -10 0 C -10 -5.52 -5.52 -10 0 -10 Z',
-  crescent: 'M 0 -9.5 C 7 -9.5 13 -3.2 13.5 3.5 C 11 5.2 6 -1.5 0 -1.5 C -6 -1.5 -11 5.2 -13.5 3.5 C -13 -3.2 -7 -9.5 0 -9.5 Z',
-  excited: 'M 0 -12 C 6.35 -12 11.5 -6.63 11.5 0 C 11.5 6.63 6.35 12 0 12 C -6.35 12 -11.5 6.63 -11.5 0 C -11.5 -6.63 -6.35 -12 0 -12 Z',
-  happy: 'M 0 -11 C 5 -11 11 -1 14 5.5 C 11 7 5.2 -2.2 0 -2.2 C -5.2 -2.2 -11 7 -14 5.5 C -11 -1 -5 -11 0 -11 Z',
+  round: 'M 0 -12.5 C 6.9 -12.5 12.5 -6.9 12.5 0 C 12.5 6.9 6.9 12.5 0 12.5 C -6.9 12.5 -12.5 6.9 -12.5 0 C -12.5 -6.9 -6.9 -12.5 0 -12.5 Z',
+  blink: 'M 0 2.5 C 7 2.5 14 1.2 16 -0.5 C 14 4.2 7 6.2 0 6.2 C -7 6.2 -14 4.2 -16 -0.5 C -14 1.2 -7 2.5 0 2.5 Z',
+  crescent: 'M 0 -13 C 10.5 -13 18.5 -5 19.5 5.5 C 16.5 9.2 9.5 -4.2 0 -4.2 C -9.5 -4.2 -16.5 9.2 -19.5 5.5 C -18.5 -5 -10.5 -13 0 -13 Z',
+  excited: 'M 0 -15.5 C 8 -15.5 14.5 -8.56 14.5 0 C 14.5 8.56 8 15.5 0 15.5 C -8 15.5 -14.5 8.56 -14.5 0 C -14.5 -8.56 -8 -15.5 0 -15.5 Z',
+  happy: 'M 0 -15 C 6.5 -15 15 -2.5 19.5 7 C 15.5 10.2 7.2 -4.8 0 -4.8 C -7.2 -4.8 -15.5 10.2 -19.5 7 C -15 -2.5 -6.5 -15 0 -15 Z',
 });
+
+const IDLE_BLINK_SEQUENCE = Object.freeze([
+  { waitMs: 2600, blinks: 1 },
+  { waitMs: 3600, blinks: 2 },
+  { waitMs: 3100, blinks: 1 },
+]);
+const BLINK_CLOSE_MS = 115;
+const BLINK_GAP_MS = 135;
+const blinkMorphTransition = { duration: 0.11, ease: [0.4, 0, 0.2, 1] };
 
 export const AVATAR_STATUSES = Object.freeze([
   'idle',
@@ -77,7 +103,7 @@ function resolveStaticEyeShape(status) {
 
 /**
  * 计算鼠标相对悬浮球中心的归一化视线追随向量（[-1, 1]）：
- * - 超出 `radius`（默认 160px）或减敏模式下返回 `{ x: 0, y: 0, active: false }`，视线平滑回中。
+ * - 默认感知半径 180px，超出半径或减敏模式下返回 `{ x: 0, y: 0, active: false }`，视线与天线平滑回中。
  */
 export function computeAvatarLookOffset({
   pointer = null,
@@ -99,7 +125,7 @@ export function computeAvatarLookOffset({
   const dist = Math.hypot(dx, dy);
   if (dist > maxR) return { x: 0, y: 0, active: false };
   if (dist < 0.5) return { x: 0, y: 0, active: true };
-  const ramp = Math.min(maxR, 72);
+  const ramp = Math.min(maxR, 76);
   const mag = Math.min(1, dist / ramp);
   const nx = Math.max(-1, Math.min(1, (dx / dist) * mag));
   const ny = Math.max(-1, Math.min(1, (dy / dist) * mag));
@@ -110,31 +136,44 @@ export function computeAvatarLookOffset({
   };
 }
 
+export const computeMiyooLookOffset = computeAvatarLookOffset;
+
 /**
- * 解析不同工作状态下的 MiYoo 形象动效参数（纯函数，便于单测验证与减敏降级）。
+ * 解析不同工作状态下的 MiYoo 形象 6 态分层动效参数（纯函数，含体积守恒果冻呼吸、路径变形眨眼/笑眼与次级天线动效）。
  */
 export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, reduced = false, dragTilt = 0 } = {}) {
   const normalizedStatus = normalizeAvatarStatus(status);
   const isStatic = Boolean(reduced);
   const shouldBreathe = Boolean(breathing && !isStatic);
   const eyeShape = resolveStaticEyeShape(normalizedStatus);
+  const isOpenEye = eyeShape === 'round' || eyeShape === 'excited';
 
   if (isStatic) {
     return {
       status: normalizedStatus,
       eyeShape,
+      showCatchlight: isOpenEye,
       showSparkle: false,
       isStatic: true,
       shouldBreathe: false,
       rootHover: undefined,
       rootTap: undefined,
       rootTransition: { duration: 0 },
-      bodyAnimate: { y: 0, scale: 1, rotate: 0 },
+      bodyAnimate: { y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
       bodyTransition: { duration: 0 },
-      eyeAnimate: { scaleY: 1, scaleX: 1, x: 0, opacity: 1 },
+      eyePathAnimate: AVATAR_EYE_PATHS[eyeShape] ?? AVATAR_EYE_PATHS.round,
+      eyePathTransition: { duration: 0 },
+      blinkSchedule: null,
+      eyeAnimate: { x: 0, y: 0, opacity: 1 },
       eyeTransition: { duration: 0 },
-      slashAnimate: { opacity: 1, y: 0, rotate: 0, scale: 1 },
+      idleGlanceAnimate: null,
+      idleGlanceTransition: { duration: 0 },
+      catchlightAnimate: { opacity: isOpenEye ? 1 : 0, scale: isOpenEye ? 1 : 0 },
+      catchlightTransition: { duration: 0 },
+      slashAnimate: { opacity: 1, x: 0, y: 0, rotate: 0, scaleX: 1, scaleY: 1 },
       slashTransition: { duration: 0 },
+      antennaTipAnimate: null,
+      antennaTipTransition: { duration: 0 },
       glowAnimate: null,
       glowTransition: { duration: 0 },
     };
@@ -143,12 +182,22 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
   const base = {
     status: normalizedStatus,
     eyeShape,
+    showCatchlight: isOpenEye,
     showSparkle: false,
     isStatic: false,
     shouldBreathe,
     rootHover: { scale: 1.08, rotate: -2 },
-    rootTap: { scale: 0.96 },
-    rootTransition: avatarSpring,
+    rootTap: { scale: 0.94 },
+    rootTransition: rootSpring,
+    eyePathAnimate: AVATAR_EYE_PATHS[eyeShape] ?? AVATAR_EYE_PATHS.round,
+    eyePathTransition: eyeMorphTransition,
+    blinkSchedule: null,
+    idleGlanceAnimate: null,
+    idleGlanceTransition: { duration: 0 },
+    catchlightAnimate: { opacity: isOpenEye ? 1 : 0, scale: isOpenEye ? 1 : 0 },
+    catchlightTransition: eyeMorphTransition,
+    antennaTipAnimate: null,
+    antennaTipTransition: { duration: 0 },
     glowAnimate: null,
     glowTransition: { duration: 0 },
   };
@@ -158,96 +207,194 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
       return {
         ...base,
         eyeShape: 'crescent',
-        bodyAnimate: { y: -4, scale: 1.08, rotate: -3 },
-        bodyTransition: avatarSpring,
-        eyeAnimate: { scaleY: 1.08, scaleX: 1.08, x: 0, opacity: 1 },
+        showCatchlight: false,
+        eyePathAnimate: AVATAR_EYE_PATHS.crescent,
+        bodyAnimate: { y: -6, scaleX: 1.045, scaleY: 1.065, rotate: -3.5 },
+        bodyTransition: hoverBodySpring,
+        eyeAnimate: { x: 0, y: -1.5, opacity: 1 },
         eyeTransition: eyeMorphTransition,
-        slashAnimate: { opacity: 1, y: -4, rotate: 4, scale: 1.08 },
-        slashTransition: avatarSpring,
+        catchlightAnimate: { opacity: 0, scale: 0 },
+        slashAnimate: { opacity: 1, x: 1.5, y: -7.5, rotate: 11, scaleX: 1.08, scaleY: 1.12 },
+        slashTransition: hoverAntennaSpring,
       };
+
     case 'dragging': {
       const clampedTilt = Math.max(-18, Math.min(18, Number(dragTilt) || 0));
+      const stretch = Math.round(Math.min(0.11, Math.abs(clampedTilt) * 0.006) * 1000) / 1000;
+      const squash = Math.round((1 - stretch * 0.68) * 1000) / 1000;
       return {
         ...base,
         eyeShape: 'excited',
+        showCatchlight: true,
         showSparkle: true,
         rootHover: undefined,
         rootTap: undefined,
-        bodyAnimate: { y: -2, scale: 1.06, rotate: clampedTilt },
+        eyePathAnimate: AVATAR_EYE_PATHS.excited,
+        bodyAnimate: { y: -2, scaleX: Math.round((1 + stretch) * 1000) / 1000, scaleY: squash, rotate: clampedTilt },
         bodyTransition: dragTiltSpring,
-        eyeAnimate: { scaleY: 1.08, scaleX: 1.06, x: 0, opacity: 1 },
-        eyeTransition: eyeMorphTransition,
-        slashAnimate: { opacity: 1, y: -3, rotate: Math.round(clampedTilt * -0.45 * 10) / 10, scale: 1.1 },
-        slashTransition: dragTiltSpring,
+        eyeAnimate: { x: Math.round(clampedTilt * 0.28 * 10) / 10, y: -1, opacity: 1 },
+        eyeTransition: dragTiltSpring,
+        catchlightAnimate: { opacity: 1, scale: 1.16 },
+        slashAnimate: {
+          opacity: 1,
+          x: Math.round(clampedTilt * -0.42 * 10) / 10,
+          y: -4.5,
+          rotate: Math.round(clampedTilt * -0.78 * 10) / 10,
+          scaleX: 1.06,
+          scaleY: 1.12,
+        },
+        slashTransition: dragAntennaSpring,
       };
     }
+
     case 'working':
       return {
         ...base,
         eyeShape: 'round',
-        bodyAnimate: { y: [0, -7, 0], scale: [1, 1.03, 1], rotate: [-1.5, 1.5, -1.5] },
-        bodyTransition: { duration: 1.15, repeat: Infinity, ease: 'easeInOut' },
-        eyeAnimate: { scaleY: [1, 0.84, 1], scaleX: 1.04, x: [-9, 9, -9], opacity: 1 },
-        eyeTransition: { duration: 1.15, repeat: Infinity, ease: 'easeInOut' },
-        slashAnimate: { opacity: [0.45, 1, 0.45], y: [0, -4.5, 0], rotate: [-4, 6, -4], scale: [0.9, 1.18, 0.9] },
+        showCatchlight: true,
+        eyePathAnimate: AVATAR_EYE_PATHS.round,
+        bodyAnimate: {
+          y: [0, -6.5, 1, -3.5, 0],
+          scaleX: [1, 0.972, 1.03, 0.988, 1],
+          scaleY: [1, 1.034, 0.972, 1.016, 1],
+          rotate: [-2.2, 2.4, -1.2, 1.8, -2.2],
+        },
+        bodyTransition: { duration: 1.25, repeat: Infinity, ease: 'easeInOut' },
+        eyeAnimate: { x: [-11, 11, 6, -11], y: [-2, -2, 2.5, -2], opacity: 1 },
+        eyeTransition: { duration: 1.55, repeat: Infinity, ease: 'easeInOut' },
+        catchlightAnimate: { opacity: [0.88, 1, 0.88], scale: [0.96, 1.12, 0.96] },
+        catchlightTransition: { duration: 1.1, repeat: Infinity, ease: 'easeInOut' },
+        slashAnimate: {
+          opacity: [0.68, 1, 0.68],
+          x: [-2, 3, -2],
+          y: [0, -5.5, 0],
+          rotate: [-5, 8.5, -5],
+          scaleX: [0.95, 1.12, 0.95],
+          scaleY: [0.95, 1.14, 0.95],
+        },
         slashTransition: { duration: 0.95, repeat: Infinity, ease: 'easeInOut' },
-        glowAnimate: { opacity: [0.06, 0.2, 0.06], scale: [0.92, 1.08, 0.92] },
+        antennaTipAnimate: { opacity: [0.22, 1, 0.22], scale: [0.65, 1.55, 0.65] },
+        antennaTipTransition: { duration: 0.95, repeat: Infinity, ease: 'easeInOut' },
+        glowAnimate: { opacity: [0.06, 0.22, 0.06], scale: [0.92, 1.08, 0.92] },
         glowTransition: { duration: 1.4, repeat: Infinity, ease: 'easeInOut' },
       };
+
     case 'needs-you':
       return {
         ...base,
         eyeShape: 'round',
-        bodyAnimate: { y: [0, -6, 0, -3, 0], scale: [1, 1.03, 1, 1.01, 1], rotate: [0, -5, 0, 3, 0] },
-        bodyTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
-        eyeAnimate: { scaleY: [1, 1.14, 1, 1], scaleX: 1.02, x: 0, opacity: 1 },
-        eyeTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
-        slashAnimate: { opacity: [0.7, 1, 0.7], y: [0, -3.5, 0], rotate: [0, -5, 0], scale: [0.96, 1.12, 0.96] },
-        slashTransition: { duration: 1.9, repeat: Infinity, repeatDelay: 0.7, ease: 'easeInOut' },
+        showCatchlight: true,
+        showSparkle: true,
+        eyePathAnimate: AVATAR_EYE_PATHS.round,
+        bodyAnimate: {
+          y: [0, -6.5, -4, -2, 0],
+          scaleX: [1, 0.975, 1.022, 1.01, 1],
+          scaleY: [1, 1.03, 0.982, 0.992, 1],
+          rotate: [0, -9, -7, 5, 0],
+        },
+        bodyTransition: { duration: 1.85, repeat: Infinity, repeatDelay: 0.65, ease: 'easeInOut' },
+        eyeAnimate: { x: [0, -2.5, -2.5, 2, 0], y: [0, -2, -2, 0, 0], opacity: 1 },
+        eyeTransition: { duration: 1.85, repeat: Infinity, repeatDelay: 0.65, ease: 'easeInOut' },
+        catchlightAnimate: { opacity: [0.85, 1, 0.42, 1, 0.85], scale: [1, 1.48, 0.72, 1.38, 1] },
+        catchlightTransition: { duration: 1.3, repeat: Infinity, ease: 'easeInOut' },
+        slashAnimate: {
+          opacity: [0.75, 1, 0.88, 0.75],
+          x: [0, -2.5, 1.5, 0],
+          y: [0, -5, -2, 0],
+          rotate: [0, -10, 6, 0],
+          scaleX: [0.96, 1.1, 1.02, 0.96],
+          scaleY: [0.96, 1.12, 1.02, 0.96],
+        },
+        slashTransition: { duration: 1.85, repeat: Infinity, repeatDelay: 0.65, ease: 'easeInOut' },
       };
+
     case 'done':
       return {
         ...base,
         eyeShape: 'happy',
-        bodyAnimate: { y: [0, -11, 2, 0], scale: [1, 1.09, 0.97, 1], rotate: [0, -3, 2, 0] },
-        bodyTransition: { duration: 0.58, times: [0, 0.35, 0.72, 1], ease: doneEase },
-        eyeAnimate: { scaleY: [1, 1.14, 0.92, 1], scaleX: [1, 1.06, 1.08, 1], x: 0, opacity: 1 },
-        eyeTransition: { duration: 0.58, times: [0, 0.35, 0.72, 1], ease: doneEase },
-        slashAnimate: { opacity: [0.8, 1, 1], y: [0, -6, 0], rotate: [0, 8, 0], scale: [1, 1.18, 1] },
-        slashTransition: { duration: 0.58, ease: doneEase },
+        showCatchlight: false,
+        eyePathAnimate: AVATAR_EYE_PATHS.happy,
+        bodyAnimate: {
+          y: [0, 3.5, -12, 2.5, 0],
+          scaleX: [1, 1.09, 0.93, 1.07, 1],
+          scaleY: [1, 0.91, 1.1, 0.94, 1],
+          rotate: [0, -2, -4, 3, 0],
+        },
+        bodyTransition: { duration: 0.68, times: [0, 0.16, 0.46, 0.76, 1], ease: doneEase },
+        eyeAnimate: { x: 0, y: [0, 1.5, -3.5, 1, 0], opacity: 1 },
+        eyeTransition: { duration: 0.68, times: [0, 0.16, 0.46, 0.76, 1], ease: doneEase },
+        catchlightAnimate: { opacity: 0, scale: 0 },
+        slashAnimate: {
+          opacity: [0.85, 1, 1, 1, 1],
+          x: [0, -1, 3, -1, 0],
+          y: [0, 1.5, -6, 1, 0],
+          rotate: [0, -4, 14, -6, 0],
+          scaleX: [1, 1.04, 1.15, 0.98, 1],
+          scaleY: [1, 0.96, 1.18, 0.98, 1],
+        },
+        slashTransition: { duration: 0.68, times: [0, 0.16, 0.46, 0.76, 1], ease: doneEase },
       };
+
     case 'idle':
     default:
       if (!shouldBreathe) {
         return {
           ...base,
           eyeShape: 'round',
-          bodyAnimate: { y: 0, scale: 1, rotate: 0 },
+          showCatchlight: true,
+          eyePathAnimate: AVATAR_EYE_PATHS.round,
+          bodyAnimate: { y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
           bodyTransition: { duration: 0 },
-          eyeAnimate: { scaleY: 1, scaleX: 1, x: 0, opacity: 1 },
+          eyeAnimate: { x: 0, y: 0, opacity: 1 },
           eyeTransition: { duration: 0 },
-          slashAnimate: { opacity: 1, y: 0, rotate: 0, scale: 1 },
+          catchlightAnimate: { opacity: 1, scale: 1 },
+          catchlightTransition: { duration: 0 },
+          slashAnimate: { opacity: 1, x: 0, y: 0, rotate: 0, scaleX: 1, scaleY: 1 },
           slashTransition: { duration: 0 },
         };
       }
       return {
         ...base,
         eyeShape: 'round',
-        bodyAnimate: { y: [0, -5, 0], scale: [1, 1.015, 1], rotate: 0 },
-        bodyTransition: { duration: 3.2, repeat: Infinity, ease: 'easeInOut' },
-        eyeAnimate: { scaleY: [1, 1, 0.12, 1, 1], scaleX: 1, x: 0, opacity: 1 },
-        eyeTransition: { duration: 4.8, repeat: Infinity, times: [0, 0.88, 0.92, 0.96, 1], ease: 'easeInOut', repeatDelay: 0.6 },
-        slashAnimate: { opacity: [0.85, 1, 0.85], y: [0, -2.5, 0], rotate: [-3, 3, -3], scale: 1 },
-        slashTransition: { duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.25 },
+        showCatchlight: true,
+        // 体积守恒微果冻呼吸（scaleX × scaleY ≈ 1）
+        bodyAnimate: {
+          y: [0, -5.5, 1.2, 0],
+          scaleX: [1, 1.028, 0.986, 1],
+          scaleY: [1, 0.974, 1.016, 1],
+          rotate: [0, -0.8, 0.6, 0],
+        },
+        bodyTransition: { duration: 3.6, repeat: Infinity, ease: 'easeInOut' },
+        // 自然不规则单+双眨眼（由单值 SVG 路径连续弹簧变形驱动，hover⇄idle 零跳帧且绝不压扁圆点）
+        eyePathAnimate: AVATAR_EYE_PATHS.round,
+        eyePathTransition: eyeMorphTransition,
+        blinkSchedule: IDLE_BLINK_SEQUENCE,
+        eyeAnimate: { x: 0, y: 0, opacity: 1 },
+        eyeTransition: { duration: 0.2, ease: doneEase },
+        // 偶尔轻量左右微张望（无鼠标追随时生效）
+        idleGlanceAnimate: { x: [0, 0, -6.5, -6.5, 0, 0, 7, 7, 0], y: [0, 0, -1.2, -1.2, 0, 0, 0.8, 0.8, 0] },
+        idleGlanceTransition: { duration: 8.8, times: [0, 0.22, 0.28, 0.38, 0.44, 0.68, 0.74, 0.84, 0.92], repeat: Infinity, ease: 'easeInOut' },
+        catchlightAnimate: { opacity: 1, scale: 1 },
+        catchlightTransition: eyeMorphTransition,
+        slashAnimate: {
+          opacity: [0.88, 1, 0.92, 0.88],
+          x: [-1, 1.5, -0.5, -1],
+          y: [0, -3.5, 1, 0],
+          rotate: [-3.5, 4.5, -2, -3.5],
+          scaleX: [1, 1.03, 0.99, 1],
+          scaleY: [1, 1.03, 0.99, 1],
+        },
+        slashTransition: { duration: 3.6, repeat: Infinity, ease: 'easeInOut', delay: 0.28 },
       };
   }
 }
 
 /**
- * 轻量 MiYoo 胶囊形象（复用 miyoo-design 官方定稿路径与 Neutral Plum 灰阶）：
- * - 去掉地面投影椭圆，裁紧 viewBox 为正方形居中显示；
- * - 未传入 theme 时通过 CSS 变量自动跟随 :root[data-theme="dark"]；
- * - 经 ./motion 统一出口驱动 6 态 SVG 表情变形（idle/hover/dragging/working/needs-you/done）与视线追随，严格遵守 useReducedMotion。
+ * MiYoo 品牌 IP 活人感分级动效形象（保留圆润胶囊脸 + 双眼 + 斜杠天线品牌辨识度）：
+ * - 5 层独立运动部件（环境光晕 / 胶囊脸重心 / 左眼瞳孔+高光 / 右眼瞳孔+高光 / 滞后惯性斜杠天线）；
+ * - 180px 视线追随：瞳孔+高光微移（±3.5px）、脸部微倾、斜杠天线晚半拍反向惯性轻摆；
+ * - 6 态全 SVG 贝塞尔路径变形（idle 体积守恒果冻呼吸+不规则双眨眼+微张望 / hover 弯月笑眼 / dragging 果冻拉伸+松手 Q 弹回正 / working 扫视+天线顶端脉冲 / needs-you 歪头+高光闪烁 / done ^ ^ 笑眼轻跳）；
+ * - 严格遵守 prefers-reduced-motion 静态降级。
  */
 export function MiyooAvatar({
   size = 24,
@@ -260,6 +407,10 @@ export function MiyooAvatar({
   className = '',
   label = 'MiYoo',
 }) {
+  const uid = useId();
+  const leftClipId = `${uid}-eye-l`;
+  const rightClipId = `${uid}-eye-r`;
+
   const prefersReduced = Boolean(useReducedMotion());
   const stateMotion = resolveMiyooAvatarMotion(status, { breathing, reduced: prefersReduced, dragTilt });
   const palette = theme && grayscaleTokens[theme] ? grayscaleTokens[theme] : null;
@@ -267,6 +418,7 @@ export function MiyooAvatar({
   const holeFill = palette ? palette.hole : 'var(--miyoo-avatar-hole, #FAF8F5)';
   const eyeFill = bodyFill;
   const slashFill = bodyFill;
+  const energyFill = 'var(--colors-inspect, #9533EC)';
 
   const canTrackLook = !prefersReduced && stateMotion.status !== 'working' && stateMotion.status !== 'done';
   const rawLookX = canTrackLook && Number.isFinite(lookOffset?.x) ? Math.max(-1, Math.min(1, lookOffset.x)) : 0;
@@ -275,13 +427,30 @@ export function MiyooAvatar({
 
   const lookXValue = useMotionValue(0);
   const lookYValue = useMotionValue(0);
-  const smoothLookX = useSpring(lookXValue, lookSpringConfig);
-  const smoothLookY = useSpring(lookYValue, lookSpringConfig);
-  const pupilX = useTransform(smoothLookX, v => v * AVATAR_EYE_LOOK_RANGE_SVG);
-  const pupilY = useTransform(smoothLookY, v => v * AVATAR_EYE_LOOK_RANGE_SVG);
-  const faceLeanX = useTransform(smoothLookX, v => v * AVATAR_FACE_LOOK_X_SVG);
-  const faceLeanY = useTransform(smoothLookY, v => v * AVATAR_FACE_LOOK_Y_SVG);
-  const faceLeanRotate = useTransform(smoothLookX, v => v * AVATAR_FACE_LOOK_ROTATE_DEG);
+
+  // 1) 瞳孔与高光跟手弹簧（最快）
+  const smoothEyeX = useSpring(lookXValue, AVATAR_LOOK_SPRINGS.eye);
+  const smoothEyeY = useSpring(lookYValue, AVATAR_LOOK_SPRINGS.eye);
+  const leftPupilX = useTransform(smoothEyeX, v => v * AVATAR_EYE_LOOK_X_SVG);
+  const leftPupilY = useTransform(smoothEyeY, v => v * AVATAR_EYE_LOOK_Y_SVG);
+  const rightPupilX = useTransform(smoothEyeX, v => v * AVATAR_EYE_LOOK_X_SVG * 0.94);
+  const rightPupilY = useTransform(smoothEyeY, v => v * AVATAR_EYE_LOOK_Y_SVG * 0.94);
+  const catchlightX = useTransform(smoothEyeX, v => v * AVATAR_CATCHLIGHT_PARALLAX_X);
+  const catchlightY = useTransform(smoothEyeY, v => v * AVATAR_CATCHLIGHT_PARALLAX_Y);
+
+  // 2) 脸部重心弹簧（中速）
+  const smoothFaceX = useSpring(lookXValue, AVATAR_LOOK_SPRINGS.face);
+  const smoothFaceY = useSpring(lookYValue, AVATAR_LOOK_SPRINGS.face);
+  const faceLeanX = useTransform(smoothFaceX, v => v * AVATAR_FACE_LOOK_X_SVG);
+  const faceLeanY = useTransform(smoothFaceY, v => v * AVATAR_FACE_LOOK_Y_SVG);
+  const faceLeanRotate = useTransform(smoothFaceX, v => v * AVATAR_FACE_LOOK_ROTATE_DEG);
+
+  // 3) 斜杠天线次级惯性弹簧（晚半拍反向轻摆）
+  const smoothAntennaX = useSpring(lookXValue, AVATAR_LOOK_SPRINGS.antenna);
+  const smoothAntennaY = useSpring(lookYValue, AVATAR_LOOK_SPRINGS.antenna);
+  const antennaLagX = useTransform(smoothAntennaX, v => v * AVATAR_ANTENNA_LAG_X_SVG);
+  const antennaLagY = useTransform([smoothAntennaX, smoothAntennaY], ([lx, ly]) => ly * AVATAR_ANTENNA_LAG_Y_SVG - Math.abs(lx) * 3.5);
+  const antennaLagRotate = useTransform(smoothAntennaX, v => v * AVATAR_ANTENNA_LAG_ROTATE_DEG);
 
   useEffect(() => {
     if (prefersReduced) {
@@ -293,6 +462,42 @@ export function MiyooAvatar({
     lookYValue.set(rawLookY);
   }, [rawLookX, rawLookY, prefersReduced, lookXValue, lookYValue]);
 
+  const [idleBlinking, setIdleBlinking] = useState(false);
+  useEffect(() => {
+    const schedule = stateMotion.blinkSchedule;
+    if (prefersReduced || !schedule || !schedule.length) {
+      setIdleBlinking(false);
+      return undefined;
+    }
+    let cancelled = false;
+    let stepIdx = 0;
+    let timerId = null;
+    const runBlinkCycle = remaining => {
+      if (cancelled) return;
+      setIdleBlinking(true);
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        setIdleBlinking(false);
+        if (remaining > 1) {
+          timerId = setTimeout(() => runBlinkCycle(remaining - 1), BLINK_GAP_MS);
+        } else {
+          scheduleNext();
+        }
+      }, BLINK_CLOSE_MS);
+    };
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const step = schedule[stepIdx % schedule.length];
+      stepIdx += 1;
+      timerId = setTimeout(() => runBlinkCycle(step.blinks), step.waitMs);
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [prefersReduced, stateMotion.blinkSchedule]);
+
   const [settlingBlink, setSettlingBlink] = useState(false);
   const lastBlinkNonceRef = useRef(settleBlinkNonce);
   useEffect(() => {
@@ -302,15 +507,96 @@ export function MiyooAvatar({
     }
     lastBlinkNonceRef.current = settleBlinkNonce;
     setSettlingBlink(true);
-    const timer = setTimeout(() => setSettlingBlink(false), 280);
+    const timer = setTimeout(() => setSettlingBlink(false), 380);
     return () => clearTimeout(timer);
   }, [settleBlinkNonce, prefersReduced]);
 
-  const eyePath = AVATAR_EYE_PATHS[stateMotion.eyeShape] ?? AVATAR_EYE_PATHS.round;
-  const eyeMotionAnimate = prefersReduced ? stateMotion.eyeAnimate : { d: eyePath, ...stateMotion.eyeAnimate };
+  const baseEyePath = AVATAR_EYE_PATHS[stateMotion.eyeShape] ?? AVATAR_EYE_PATHS.round;
+  const isBlinkingNow = Boolean(!prefersReduced && (idleBlinking || settlingBlink));
+  const activeEyePathAnimate = settlingBlink && !prefersReduced
+    ? [baseEyePath, AVATAR_EYE_PATHS.blink, baseEyePath]
+    : idleBlinking && !prefersReduced
+      ? AVATAR_EYE_PATHS.blink
+      : stateMotion.eyePathAnimate;
+  const activeEyePathTransition = settlingBlink && !prefersReduced
+    ? { duration: 0.24, times: [0, 0.45, 1], ease: 'easeInOut' }
+    : idleBlinking && !prefersReduced
+      ? blinkMorphTransition
+      : stateMotion.eyePathTransition;
+
+  const eyeMotionAnimate = prefersReduced
+    ? stateMotion.eyeAnimate
+    : { d: activeEyePathAnimate, ...stateMotion.eyeAnimate };
   const eyeMotionTransition = prefersReduced
     ? { duration: 0 }
-    : { ...stateMotion.eyeTransition, d: eyeMorphTransition };
+    : { ...stateMotion.eyeTransition, d: activeEyePathTransition };
+
+  const activeCatchlightAnimate = settlingBlink && !prefersReduced
+    ? { opacity: [1, 0, 1], scale: [1, 0.15, 1] }
+    : isBlinkingNow
+      ? { opacity: 0, scale: 0.15 }
+      : stateMotion.catchlightAnimate;
+  const activeCatchlightTransition = settlingBlink && !prefersReduced
+    ? { duration: 0.24, times: [0, 0.45, 1], ease: 'easeInOut' }
+    : isBlinkingNow
+      ? blinkMorphTransition
+      : stateMotion.catchlightTransition;
+
+  const useIdleGlance = Boolean(!prefersReduced && !hasLook && stateMotion.idleGlanceAnimate);
+
+  const renderEyeUnit = (side, tx, ty, eyeScale, clipId, px, py) => (
+    <g clipPath={`url(#${clipId})`} data-miyoo-layer={`eye-${side}`}>
+      <g transform={eyeScale ? `translate(${tx}, ${ty}) scale(${eyeScale})` : `translate(${tx}, ${ty})`}>
+        <motion.g
+          style={prefersReduced ? { transformOrigin: '0px 0px' } : { transformOrigin: '0px 0px', x: px, y: py }}
+        >
+          <motion.g
+            style={{ transformOrigin: '0px 0px' }}
+            animate={useIdleGlance ? stateMotion.idleGlanceAnimate : { x: 0, y: 0 }}
+            transition={useIdleGlance ? stateMotion.idleGlanceTransition : { duration: 0.18, ease: doneEase }}
+          >
+            <motion.path
+              d={baseEyePath}
+              fill={eyeFill}
+              data-miyoo-eye={side}
+              style={{ transformOrigin: '0px 0px' }}
+              animate={eyeMotionAnimate}
+              transition={eyeMotionTransition}
+            />
+            {stateMotion.showCatchlight && (
+              <motion.g
+                style={prefersReduced ? { transformOrigin: '-4.2px -4.6px' } : { transformOrigin: '-4.2px -4.6px', x: catchlightX, y: catchlightY }}
+              >
+                <motion.g
+                  style={{ transformOrigin: '-4.2px -4.6px' }}
+                  animate={activeCatchlightAnimate}
+                  transition={activeCatchlightTransition}
+                >
+                  <circle
+                    cx={-4.2}
+                    cy={-4.6}
+                    r={3.6}
+                    fill={holeFill}
+                    data-miyoo-eye-catchlight={side}
+                  />
+                  {stateMotion.showSparkle && (
+                    <circle
+                      cx={4.2}
+                      cy={4.2}
+                      r={1.7}
+                      fill={holeFill}
+                      opacity={0.78}
+                      data-miyoo-eye-sparkle={side}
+                    />
+                  )}
+                </motion.g>
+              </motion.g>
+            )}
+          </motion.g>
+        </motion.g>
+      </g>
+    </g>
+  );
 
   return (
     <motion.svg
@@ -319,6 +605,7 @@ export function MiyooAvatar({
       height={size}
       viewBox="-8 -10 243 243"
       className={['miyoo-avatar', className].filter(Boolean).join(' ')}
+      style={{ overflow: 'visible' }}
       role="img"
       aria-label={label}
       data-miyoo-avatar=""
@@ -330,6 +617,15 @@ export function MiyooAvatar({
       whileTap={stateMotion.rootTap}
       transition={stateMotion.rootTransition}
     >
+      <defs>
+        <clipPath id={leftClipId}>
+          <path d={markPaths.viewportLeft} />
+        </clipPath>
+        <clipPath id={rightClipId}>
+          <path d={markPaths.viewportRight} />
+        </clipPath>
+      </defs>
+
       {stateMotion.glowAnimate && (
         <motion.circle
           cx={113}
@@ -342,69 +638,73 @@ export function MiyooAvatar({
           transition={stateMotion.glowTransition}
         />
       )}
+
+      {/* 脸部重心追随层（纯 MotionValue 弹簧，不与 animate 抢通道） */}
       <motion.g
+        data-miyoo-layer="face"
         style={prefersReduced ? { transformOrigin: '113px 145px' } : { transformOrigin: '113px 145px', x: faceLeanX, y: faceLeanY, rotate: faceLeanRotate }}
-        animate={settlingBlink ? { scaleX: [1, 1.07, 0.96, 1], scaleY: [1, 0.92, 1.05, 1] } : { scaleX: 1, scaleY: 1 }}
-        transition={settlingBlink ? { duration: 0.28, ease: doneEase } : { duration: 0.14 }}
       >
+        {/* 松手 Q 弹果冻回正层 */}
         <motion.g
           style={{ transformOrigin: '113px 145px' }}
-          animate={stateMotion.bodyAnimate}
-          transition={stateMotion.bodyTransition}
+          animate={settlingBlink && !prefersReduced
+            ? { scaleX: [1, 1.14, 0.91, 1.04, 1], scaleY: [1, 0.87, 1.1, 0.96, 1], y: [0, 7, -4.5, 1.5, 0] }
+            : { scaleX: 1, scaleY: 1, y: 0 }}
+          transition={settlingBlink && !prefersReduced
+            ? { duration: 0.36, times: [0, 0.25, 0.55, 0.8, 1], ease: doneEase }
+            : { duration: 0.14 }}
         >
-          <path d={markPaths.viewportLeft} fill={holeFill} />
-          <path d={markPaths.viewportRight} fill={holeFill} />
-          <path
-            fillRule="evenodd"
-            clipRule="evenodd"
-            d={markPaths.capsuleCompound}
-            fill={bodyFill}
-          />
-          <g transform="translate(83, 153)">
+          <motion.g
+            style={{ transformOrigin: '113px 145px' }}
+            animate={stateMotion.bodyAnimate}
+            transition={stateMotion.bodyTransition}
+          >
+            <path d={markPaths.viewportLeft} fill={holeFill} />
+            <path d={markPaths.viewportRight} fill={holeFill} />
+            <path
+              fillRule="evenodd"
+              clipRule="evenodd"
+              d={markPaths.capsuleCompound}
+              fill={bodyFill}
+            />
+
+            {renderEyeUnit('left', 82, 154, null, leftClipId, leftPupilX, leftPupilY)}
+            {renderEyeUnit('right', 164, 127, 0.95, rightClipId, rightPupilX, rightPupilY)}
+
+            {/* 斜杠天线独立次级运动层：外层晚半拍反向惯性弹簧，内层状态/回弹动效与顶端能量高光脉冲 */}
             <motion.g
-              style={prefersReduced ? { transformOrigin: '0px 0px' } : { transformOrigin: '0px 0px', x: pupilX, y: pupilY }}
-              animate={settlingBlink ? { scaleY: [1, 0.1, 1] } : { scaleY: 1 }}
-              transition={settlingBlink ? { duration: 0.22, ease: 'easeInOut' } : { duration: 0.12 }}
+              data-miyoo-layer="antenna"
+              style={prefersReduced
+                ? { transformOrigin: '158px 54px' }
+                : { transformOrigin: '158px 54px', x: antennaLagX, y: antennaLagY, rotate: antennaLagRotate }}
             >
-              <motion.path
-                d={eyePath}
-                fill={eyeFill}
-                data-miyoo-eye="left"
-                style={{ transformOrigin: '0px 0px' }}
-                animate={eyeMotionAnimate}
-                transition={eyeMotionTransition}
-              />
-              {stateMotion.showSparkle && (
-                <circle cx={-3.5} cy={-4} r={2.8} fill={holeFill} data-miyoo-eye-sparkle="left" />
-              )}
+              <motion.g
+                style={{ transformOrigin: '158px 54px' }}
+                animate={settlingBlink && !prefersReduced ? { rotate: [0, -10, 6, -2, 0] } : { rotate: 0 }}
+                transition={settlingBlink && !prefersReduced ? { duration: 0.36, ease: doneEase } : { duration: 0.14 }}
+              >
+                <motion.g
+                  style={{ transformOrigin: '158px 54px' }}
+                  animate={stateMotion.slashAnimate}
+                  transition={stateMotion.slashTransition}
+                >
+                  <path d={markPaths.toneSlash} fill={slashFill} />
+                  {stateMotion.antennaTipAnimate && (
+                    <motion.circle
+                      cx={196}
+                      cy={8}
+                      r={8.5}
+                      fill={energyFill}
+                      data-miyoo-antenna-pulse=""
+                      style={{ transformOrigin: '196px 8px' }}
+                      animate={stateMotion.antennaTipAnimate}
+                      transition={stateMotion.antennaTipTransition}
+                    />
+                  )}
+                </motion.g>
+              </motion.g>
             </motion.g>
-          </g>
-          <g transform="translate(165, 126) scale(0.95)">
-            <motion.g
-              style={prefersReduced ? { transformOrigin: '0px 0px' } : { transformOrigin: '0px 0px', x: pupilX, y: pupilY }}
-              animate={settlingBlink ? { scaleY: [1, 0.1, 1] } : { scaleY: 1 }}
-              transition={settlingBlink ? { duration: 0.22, ease: 'easeInOut' } : { duration: 0.12 }}
-            >
-              <motion.path
-                d={eyePath}
-                fill={eyeFill}
-                data-miyoo-eye="right"
-                style={{ transformOrigin: '0px 0px' }}
-                animate={eyeMotionAnimate}
-                transition={eyeMotionTransition}
-              />
-              {stateMotion.showSparkle && (
-                <circle cx={-3.5} cy={-4} r={2.8} fill={holeFill} data-miyoo-eye-sparkle="right" />
-              )}
-            </motion.g>
-          </g>
-          <motion.path
-            d={markPaths.toneSlash}
-            fill={slashFill}
-            style={{ transformOrigin: '171px 31px' }}
-            animate={stateMotion.slashAnimate}
-            transition={stateMotion.slashTransition}
-          />
+          </motion.g>
         </motion.g>
       </motion.g>
     </motion.svg>
