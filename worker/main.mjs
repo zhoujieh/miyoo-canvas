@@ -367,7 +367,7 @@ function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.13.0";
+var RUNTIME_VERSION = "0.13.1";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
