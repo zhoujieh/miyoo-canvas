@@ -110,6 +110,7 @@ async function loadMockedSceneModule(entry) {
             export const ContextMenu = props => ({ type: 'ContextMenu', props });
             export const Tooltip = props => ({ type: 'Tooltip', props });
             export const BranchedTreeSvg = () => null;
+            export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
             export const LayoutGroup = ({ children }) => children;
             export const motion = { div: 'div', section: 'section', svg: 'svg' };
             export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -191,21 +192,26 @@ const workingShare = {
   latestUpdatedAt: 100,
 };
 
-test('[业务] SceneWorkingRing：16×16 渲染活跃色圆环，减敏模式下关闭无限旋转弧线（#220）', async () => {
+test('[业务] SceneWorkingRing：复用统一 MiyooStatusRing（mini + working），减敏模式下关闭旋转（#220 / #130O）', async () => {
   const { SceneWorkingRing } = await loadBundledModule('src/agents/scene-working-ring.jsx', { jsx: 'automatic' });
 
   const normalHtml = withMockedWindow({ reducedMotion: false }, () =>
     renderToStaticMarkup(React.createElement(SceneWorkingRing, { size: 16, color: '#435AA8' })));
   assert.match(normalHtml, /data-scene-working-ring="true"/);
-  assert.match(normalHtml, /width="16" height="16"/);
+  assert.match(normalHtml, /data-miyoo-status-ring="true"/);
+  assert.match(normalHtml, /data-variant="mini"/);
+  assert.match(normalHtml, /data-status="working"/);
+  assert.match(normalHtml, /--miyoo-ring-size:16px/);
   assert.match(normalHtml, /--scene-ring-color:#435AA8/);
-  assert.match(normalHtml, /stroke-dasharray="12 26"/);
+  assert.doesNotMatch(normalHtml, /data-reduced-motion="true"/);
 
   const reducedHtml = withMockedWindow({ reducedMotion: true }, () =>
     renderToStaticMarkup(React.createElement(SceneWorkingRing, { size: 16, color: '#147E72' })));
   assert.match(reducedHtml, /data-scene-working-ring="true"/);
+  assert.match(reducedHtml, /data-miyoo-status-ring="true"/);
+  assert.match(reducedHtml, /data-variant="mini"/);
+  assert.match(reducedHtml, /data-status="working"/);
   assert.match(reducedHtml, /data-reduced-motion="true"/);
-  assert.doesNotMatch(reducedHtml, /stroke-dasharray/);
 });
 
 test('[业务] SceneIconPicker：工作态默认显示圆环，悬停/聚焦/展开时切回原图标且保持挂载（#220）', async () => {

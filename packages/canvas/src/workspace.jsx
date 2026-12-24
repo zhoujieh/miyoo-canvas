@@ -321,7 +321,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     canWriteAnnotation: capabilities.canWriteAnnotation,
     canManageScenarios: capabilities.canManageScenarios,
     dismissInspector: escapeInspector,
-    dismissExpanded: () => clearSelectedChangeItem() || voice.handleEscape() || styles.dismissSelection() || review.dismissExpanded(),
+    dismissExpanded: () => clearSelectedChangeItem() || voice.handleEscape() || styles.dismissSelection() || review.dismissExpanded() || companionRef.current?.dismissSceneEntry?.(),
     restore: restoreCanvas,
   });
 
@@ -448,7 +448,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
-  const { refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
+  const { refreshingBoardIds, refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
   const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, reviewerEntryOpen, onStatus: showTransientStatus });
 
   function clearAnnotationHighlights(annotationId) {
@@ -564,7 +564,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     selectedList,
     onClearSelection: () => handleSelectBoard(null, true),
   });
-  const scenes = <Scenes scope={data.scope} current={current} onSwitch={chooseScene} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
+  const companionRef = useRef(null);
+  const handleSwitchSceneNav = target => { chooseScene(target); if (target?.id && !String(target.id).startsWith(':')) companionRef.current?.activateSceneEntry?.(target.id); };
+  const scenes = <Scenes scope={data.scope} current={current} onSwitch={handleSwitchSceneNav} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -574,15 +576,18 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const statusToast = browserStatus || directPromptToast;
 
   const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
+  const companionSuppressedBoardIds = useMemo(() => new Set([...refreshingBoardIds, ...workspaceActivity.activeGlowBoardIds]), [refreshingBoardIds, workspaceActivity.activeGlowBoardIds]);
   const companion = useCompanionWorkspace({
     canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview, mode,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
-    activeAgents: workspaceActivity.effectiveAgents, suppressedBoardIds: suppressedAnnotationBoardIds,
+    activeAgents: workspaceActivity.effectiveAgents, suppressedBoardIds: companionSuppressedBoardIds,
     targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
+    settledSceneIds: workspaceActivity.settledSceneIds,
     dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, cameraControlRef, showTransientStatus,
   });
+  companionRef.current = companion;
   companionVoiceRef.current = companion.handlePromptVoiceResult;
 
   const inspector = <WorkspaceInspector mode={mode} showingBoard={showingBoard} styles={styles} fileError={fileError} history={history} boardMoves={boardMoves} data={data} model={model} bridges={bridges} selected={selected} selectedBoardIds={selectedBoardIds} selectedSection={selectedSection} board={board} sectionItem={sectionItem} titleFocusRequest={titleFocusRequest} expandBoard={expandBoard} canEditCanvas={capabilities.canEditCanvas} canManageScenarios={capabilities.canManageScenarios} />;
@@ -616,7 +621,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         <Canvas data={data} model={model} onChooseScene={chooseScene} scene={scene} agents={agents} connectedAgents={connectedAgents} derivedAgents={workspaceActivity.effectiveAgents} activeGlowBoardIds={workspaceActivity.activeGlowBoardIds}
             changeItems={changeSheet.state.items} changeBatches={workspaceActivity.effectiveChangeBatches} selected={selectedList}
             inspectedBoardId={inspectorOpen && showingBoard ? (selectedList.length >= 2 ? selectedList : (selected ?? selectedSection)) : null}
-            onSelect={handleSelectBoard}
+            onSelect={(next, user, opts) => { if (!next && user !== false) companionRef.current?.dismissSceneEntry?.(); handleSelectBoard(next, user, opts); }}
             onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
             onDeleteSelected={handleDeleteSelectedBoards}
             onInspectBoard={capabilities.canEditCanvas || capabilities.canManageScenarios ? inspectBoard : undefined} title={current.title}

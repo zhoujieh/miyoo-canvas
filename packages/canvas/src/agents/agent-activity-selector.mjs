@@ -66,6 +66,34 @@ function isUnfinishedChangeItem(item) {
   );
 }
 
+function isActiveTaskChangeItem(item) {
+  if (!item || item.removedFromSource || item.legacyResolved) return false;
+  return item.status === 'notified'
+    || item.status === 'acked'
+    || item.status === 'queued'
+    || item.status === 'processing'
+    || (item.status === 'pending' && Boolean(item.activeBatchId));
+}
+
+function stripConnectedLocatorFields(conn) {
+  if (!conn || typeof conn !== 'object') return {};
+  const {
+    boardId: _boardId,
+    sceneId: _sceneId,
+    currentSceneId: _currentSceneId,
+    targets: _targets,
+    itemId: _itemId,
+    batchId: _batchId,
+    selector: _selector,
+    anchor: _anchor,
+    route: _route,
+    x: _x,
+    y: _y,
+    ...rest
+  } = conn;
+  return rest;
+}
+
 /**
  * 结合实时 Presence、已连接 Agent 身份与修改单批次状态，推导画布上应展示的协作光标列表。
  * 对活跃的 orca-direct 直发批次（已收到宿主回执且尚未结算），自动补齐对应工作态光标定位。
@@ -103,9 +131,12 @@ export function deriveAgentCursors({
           };
         })
       : undefined;
+    const connMeta = stripConnectedLocatorFields(conn);
+    const hasRawTarget = Boolean(raw.boardId || raw.sceneId || raw.currentSceneId || (Array.isArray(raw.targets) && raw.targets.length > 0));
     const entry = {
-      ...conn,
+      ...connMeta,
       ...raw,
+      ...(!hasRawTarget && conn?.currentSceneId ? { currentSceneId: conn.currentSceneId } : {}),
       agentType: raw.agentType ?? conn?.agentType ?? null,
       clientInfo: raw.clientInfo ?? conn?.clientInfo ?? null,
       name: raw.name || conn?.name || raw.agentId,
@@ -139,23 +170,30 @@ export function deriveAgentCursors({
 
   for (const [agentId, batch] of activeDirectByAgent) {
     const conn = connectedById.get(agentId);
+    const connMeta = stripConnectedLocatorFields(conn);
     const frozenItems = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
     const hydratedBatchItems = frozenItems.map(fi => (fi?.id ? (itemsById.get(fi.id) ?? fi) : fi)).filter(Boolean);
     const unfinishedItems = hydratedBatchItems.filter(isUnfinishedChangeItem);
     const targetItem = unfinishedItems[0] ?? hydratedBatchItems[0] ?? null;
-    const boardId = targetItem?.boardId ?? targetItem?.sceneId ?? (Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined);
-    if (!boardId) continue;
+    const targetIsSceneOnly = Boolean(targetItem?.targetType === 'scene' && !targetItem?.boardId);
+    const boardId = targetIsSceneOnly
+      ? undefined
+      : (targetItem?.boardId ?? targetItem?.sceneId ?? (Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined));
+    const sceneId = targetItem?.sceneId ?? (!boardId && Array.isArray(batch.sceneIds) ? batch.sceneIds[0] : undefined);
+    if (!boardId && !sceneId) continue;
     const action = batch.status === 'acked' ? 'editing' : 'thinking';
     const anchor = resolveChangeAnchor(targetItem);
     const selector = resolveChangeSelector(targetItem);
     const targets = unfinishedItems.length > 0
       ? unfinishedItems.slice(0, 20).map(item => {
-          const tBoardId = item.boardId ?? item.sceneId ?? boardId;
+          const itemIsSceneOnly = Boolean(item.targetType === 'scene' && !item.boardId);
+          const tBoardId = itemIsSceneOnly ? undefined : (item.boardId ?? item.sceneId ?? boardId);
+          const tSceneId = item.sceneId ?? (!tBoardId ? sceneId : undefined);
           const tAnchor = resolveChangeAnchor(item);
           const tSelector = resolveChangeSelector(item);
           const t = {
-            boardId: tBoardId,
-            ...(item.sceneId ? { sceneId: item.sceneId } : {}),
+            ...(tBoardId ? { boardId: tBoardId } : {}),
+            ...(tSceneId ? { sceneId: tSceneId } : {}),
             ...(item.id ? { itemId: item.id } : {}),
             ...(tSelector ? { selector: tSelector } : {}),
             ...(tAnchor ? { anchor: tAnchor } : {}),
@@ -166,14 +204,14 @@ export function deriveAgentCursors({
         })
       : undefined;
     list.push({
-      ...conn,
+      ...connMeta,
       agentId,
       agentType: conn?.agentType ?? null,
       clientInfo: conn?.clientInfo ?? null,
       name: conn?.name || batch.agentLabel || agentId,
       color: conn?.color,
-      boardId,
-      ...(targetItem?.sceneId ? { sceneId: targetItem.sceneId } : {}),
+      ...(boardId ? { boardId } : {}),
+      ...(sceneId ? { sceneId } : {}),
       ...(targetItem?.id ? { itemId: targetItem.id } : {}),
       batchId: batch.batchId,
       ...(selector ? { selector } : {}),
@@ -191,17 +229,26 @@ export function deriveAgentCursors({
     if (seenAgentIds.has(conn.agentId)) continue;
     if (activeDirectByAgent.has(conn.agentId)) continue;
     if (conn.orcaState !== 'working') continue;
-    if (!conn.lastBoardId) continue;
+    const explicitSceneId = typeof conn.currentSceneId === 'string' && conn.currentSceneId.trim()
+      ? conn.currentSceneId.trim()
+      : null;
+    if (!explicitSceneId && !conn.lastBoardId) continue;
+    const connMeta = stripConnectedLocatorFields(conn);
+    const matchedBoardId = explicitSceneId
+      ? (conn.lastBoardId && conn.lastSceneId === explicitSceneId ? conn.lastBoardId : null)
+      : conn.lastBoardId;
+    const resolvedSceneId = explicitSceneId ?? conn.lastSceneId ?? null;
     seenAgentIds.add(conn.agentId);
     list.push({
-      ...conn,
+      ...connMeta,
       agentId: conn.agentId,
       agentType: conn.agentType ?? null,
       clientInfo: conn.clientInfo ?? null,
       name: conn.name || conn.sessionTitle || conn.agentId,
       color: conn.color,
-      boardId: conn.lastBoardId,
-      ...(conn.lastSceneId ? { sceneId: conn.lastSceneId } : {}),
+      ...(matchedBoardId ? { boardId: matchedBoardId } : {}),
+      ...(resolvedSceneId ? { sceneId: resolvedSceneId } : {}),
+      ...(explicitSceneId ? { currentSceneId: explicitSceneId } : {}),
       action: 'editing',
       fromChangeSheet: false,
       connectionMode: conn.connectionMode ?? null,
@@ -300,25 +347,175 @@ function collectNavEntries(model, navGroupsOverride, navEntriesOverride) {
   return { groups, entries };
 }
 
-function expandTargetEntries(agent) {
-  if (Array.isArray(agent.targets) && agent.targets.length > 0) {
-    return agent.targets.filter(Boolean).map(target => ({
-      boardId: target.boardId ?? null,
-      sceneId: target.sceneId ?? null,
-      boardTitle: target.boardTitle ?? null,
-      action: target.action ?? agent.action,
-      label: target.label !== undefined ? target.label : agent.label,
-      updatedAt: Number.isFinite(target.updatedAt) ? target.updatedAt : (Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0),
-    }));
+function collectAuthoritativeAgentTargets({
+  agent,
+  changeItems = noAgents,
+  changeBatches = noAgents,
+  itemsById = null,
+  model = null,
+  navEntryIdSet = null,
+}) {
+  const sceneIds = new Set();
+  const targets = [];
+  const seenKeys = new Set();
+  const pushTarget = ({ boardId = null, sceneId = null, itemId = null, boardTitle = null }) => {
+    const groupId = resolveTargetSceneGroupId({ boardId, sceneId }, model, navEntryIdSet);
+    if (!groupId) return;
+    sceneIds.add(groupId);
+    const key = `${groupId}:${boardId ?? ''}:${itemId ?? ''}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    targets.push({
+      boardId: boardId ?? null,
+      sceneId: groupId,
+      itemId: itemId ?? null,
+      boardTitle: boardTitle ?? null,
+      action: agent.action,
+      label: agent.label,
+      updatedAt: Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0,
+    });
+  };
+
+  for (const batch of changeBatches ?? noAgents) {
+    if (!batch || !['notified', 'acked'].includes(batch.status)) continue;
+    const matchesBatch = batch.agentId === agent.agentId || (agent.batchId && batch.batchId === agent.batchId);
+    if (!matchesBatch) continue;
+    const frozen = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
+    const hydrated = frozen.map(fi => (fi?.id ? (itemsById?.get(fi.id) ?? fi) : fi)).filter(Boolean);
+    const activeItems = hydrated.filter(isUnfinishedChangeItem);
+    if (activeItems.length > 0) {
+      for (const item of activeItems) {
+        const isSceneOnly = item.targetType === 'scene' && !item.boardId;
+        pushTarget({
+          boardId: isSceneOnly ? null : (item.boardId ?? item.sceneId ?? null),
+          sceneId: item.sceneId ?? null,
+          itemId: item.id ?? null,
+        });
+      }
+      continue;
+    }
+    for (const rawId of batch.sceneIds ?? []) {
+      if (!rawId) continue;
+      const isBoard = Boolean(model?.boards?.has?.(rawId));
+      pushTarget({ boardId: isBoard ? rawId : null, sceneId: rawId });
+    }
   }
-  return [{
-    boardId: agent.boardId ?? null,
-    sceneId: agent.sceneId ?? null,
-    boardTitle: agent.boardTitle ?? null,
-    action: agent.action,
-    label: agent.label,
-    updatedAt: Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0,
-  }];
+
+  for (const item of changeItems ?? noAgents) {
+    if (!isActiveTaskChangeItem(item)) continue;
+    const matchesItem = item.handledBy === agent.agentId
+      || item.agentId === agent.agentId
+      || (agent.itemId && item.id === agent.itemId);
+    if (!matchesItem) continue;
+    const isSceneOnly = item.targetType === 'scene' && !item.boardId;
+    pushTarget({
+      boardId: isSceneOnly ? null : (item.boardId ?? item.sceneId ?? null),
+      sceneId: item.sceneId ?? null,
+      itemId: item.id ?? null,
+    });
+  }
+
+  return { sceneIds, targets };
+}
+
+function expandTargetEntries(agent, {
+  changeItems = noAgents,
+  changeBatches = noAgents,
+  itemsById = null,
+  model = null,
+  navEntryIdSet = null,
+} = {}) {
+  const updatedAt = Number.isFinite(agent.updatedAt) ? agent.updatedAt : 0;
+  const rawTargets = (Array.isArray(agent.targets) && agent.targets.length > 0)
+    ? agent.targets.filter(Boolean).map(target => ({
+        boardId: target.boardId ?? null,
+        sceneId: target.currentSceneId ?? target.sceneId ?? null,
+        itemId: target.itemId ?? null,
+        boardTitle: target.boardTitle ?? null,
+        action: target.action ?? agent.action,
+        label: target.label !== undefined ? target.label : agent.label,
+        updatedAt: Number.isFinite(target.updatedAt) ? target.updatedAt : updatedAt,
+      }))
+    : [{
+        boardId: agent.boardId ?? null,
+        sceneId: agent.boardId ? (agent.sceneId ?? null) : (agent.currentSceneId ?? agent.sceneId ?? null),
+        itemId: agent.itemId ?? null,
+        boardTitle: agent.boardTitle ?? null,
+        action: agent.action,
+        label: agent.label,
+        updatedAt,
+      }];
+
+  const authoritative = collectAuthoritativeAgentTargets({
+    agent,
+    changeItems,
+    changeBatches,
+    itemsById,
+    model,
+    navEntryIdSet,
+  });
+  const explicitCurrentSceneId = (typeof agent.currentSceneId === 'string' && agent.currentSceneId.trim())
+    ? resolveTargetSceneGroupId({ sceneId: agent.currentSceneId.trim() }, model, navEntryIdSet)
+    : null;
+
+  // 零 MCP 推断（orca-inferred）严禁将历史关联的 agent.groupIds 全量广播到其他空场景/新场景
+  if (agent.source === 'orca-inferred') {
+    if (authoritative.sceneIds.size > 0) {
+      const matched = rawTargets.filter(target => {
+        const gid = resolveTargetSceneGroupId(target, model, navEntryIdSet);
+        return Boolean(gid && authoritative.sceneIds.has(gid));
+      });
+      return matched.length > 0 ? matched : authoritative.targets;
+    }
+    if (explicitCurrentSceneId) {
+      const matched = rawTargets.filter(target => resolveTargetSceneGroupId(target, model, navEntryIdSet) === explicitCurrentSceneId);
+      return matched.length > 0 ? matched : [{
+        boardId: null,
+        sceneId: explicitCurrentSceneId,
+        itemId: null,
+        boardTitle: null,
+        action: agent.action,
+        label: agent.label,
+        updatedAt,
+      }];
+    }
+    const concreteBoardTargets = rawTargets.filter(target => Boolean(
+      target.boardId && resolveTargetSceneGroupId({ boardId: target.boardId }, model, navEntryIdSet),
+    ));
+    if (concreteBoardTargets.length > 0) {
+      return concreteBoardTargets;
+    }
+    const distinctSceneIds = new Set(
+      rawTargets.map(target => resolveTargetSceneGroupId(target, model, navEntryIdSet)).filter(Boolean),
+    );
+    if (distinctSceneIds.size > 1) {
+      return [];
+    }
+    return rawTargets;
+  }
+
+  if (rawTargets.length === 1 && !rawTargets[0].boardId && !rawTargets[0].sceneId && authoritative.targets.length > 0) {
+    return authoritative.targets;
+  }
+
+  if (rawTargets.length > 1) {
+    if (authoritative.sceneIds.size > 0) {
+      const filtered = rawTargets.filter(target => {
+        if (target.boardId || target.itemId) return true;
+        const gid = resolveTargetSceneGroupId(target, model, navEntryIdSet);
+        return Boolean(gid && authoritative.sceneIds.has(gid));
+      });
+      if (filtered.length > 0) return filtered;
+    } else if (explicitCurrentSceneId) {
+      const filtered = rawTargets.filter(target => {
+        if (target.boardId || target.itemId) return true;
+        return resolveTargetSceneGroupId(target, model, navEntryIdSet) === explicitCurrentSceneId;
+      });
+      if (filtered.length > 0) return filtered;
+    }
+  }
+
+  return rawTargets;
 }
 
 function isEmptySceneGroup(model, groupId) {
@@ -362,6 +559,7 @@ export function deriveWorkspaceAgentActivity({
   const workingByScene = new Map();
   const doneScenes = new Set();
   const buildingBoardsByScene = new Map();
+  const itemsById = new Map((changeItems ?? noAgents).filter(item => item?.id).map(item => [item.id, item]));
   let orderSeq = 0;
 
   for (const agent of effectiveAgents) {
@@ -371,7 +569,13 @@ export function deriveWorkspaceAgentActivity({
     const brandLabel = agent.brandLabel ?? resolveAgentBrand(agent).label;
     const displayName = agent.displayName || brandLabel || agent.name || agent.agentId;
 
-    for (const target of expandTargetEntries(agent)) {
+    for (const target of expandTargetEntries(agent, {
+      changeItems,
+      changeBatches: effectiveChangeBatches,
+      itemsById,
+      model,
+      navEntryIdSet,
+    })) {
       const action = target.action;
       const groupId = resolveTargetSceneGroupId(target, model, navEntryIdSet);
 
@@ -381,7 +585,7 @@ export function deriveWorkspaceAgentActivity({
       }
       if (!isWorkingAction(action)) continue;
 
-      if (target.boardId) glowBoardIds.add(target.boardId);
+      if (target.boardId && (!model?.boards || model.boards.has(target.boardId))) glowBoardIds.add(target.boardId);
       if (!groupId) continue;
 
       const boardTitle = resolveBoardTitle(target.boardId, target, model);

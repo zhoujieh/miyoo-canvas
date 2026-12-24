@@ -286,3 +286,97 @@ test('[业务] scene-working-ring：点亮零延迟、熄灭 500ms 微防抖、d
   assert.deepEqual(snapshot, {});
   assert.equal(hub.pendingCount(), 0);
 });
+
+test('[业务] agent-activity-selector（#130O）：同一 Agent 绑定 2 个新场景时严禁跨场景串台 Loading', () => {
+  const model = createMockModel({
+    navigation: [{
+      id: 'cat-new',
+      title: '新需求',
+      items: [
+        { id: 'scene-new-1', title: '新场景 1' },
+        { id: 'scene-new-2', title: '新场景 2' },
+      ],
+    }],
+    boards: [{ id: 'b-s2-1', title: '场景2首页' }],
+    groupMap: { 'b-s2-1': 'scene-new-2' },
+    sceneBoards: { 'scene-new-1': [], 'scene-new-2': [{ id: 'b-s2-1' }] },
+  });
+
+  // 场景 A：orca-inferred 把 Agent 历史关联的 2 个 groupIds 全量展开为 targets，但活跃修改单仅指向 scene-new-2
+  const byActiveItem = deriveWorkspaceAgentActivity({
+    model,
+    connectedAgents: [{ agentId: 'a-shared', name: 'Claude', groupIds: ['scene-new-1', 'scene-new-2'] }],
+    presenceAgents: [{
+      agentId: 'a-shared',
+      name: 'Claude',
+      source: 'orca-inferred',
+      action: 'thinking',
+      targets: [
+        { sceneId: 'scene-new-1', action: 'thinking', updatedAt: 10 },
+        { sceneId: 'scene-new-2', action: 'thinking', updatedAt: 10 },
+      ],
+    }],
+    changeItems: [{
+      id: 'prompt:s2',
+      kind: 'prompt',
+      sceneId: 'scene-new-2',
+      targetType: 'scene',
+      status: 'notified',
+      handledBy: 'a-shared',
+    }],
+  });
+  assert.equal(byActiveItem.sceneActivityById['scene-new-2']?.active, true);
+  assert.equal(byActiveItem.sceneActivityById['scene-new-1'], undefined, '仅场景 2 有活跃任务时，场景 1 必须为 undefined');
+
+  // 场景 B：orca-inferred 同时展开 2 个场景，但其中仅场景 2 有明确目标画板 b-s2-1
+  const byConcreteBoard = deriveWorkspaceAgentActivity({
+    model,
+    presenceAgents: [{
+      agentId: 'a-shared',
+      name: 'Claude',
+      source: 'orca-inferred',
+      action: 'editing',
+      targets: [
+        { sceneId: 'scene-new-1', action: 'thinking', updatedAt: 10 },
+        { boardId: 'b-s2-1', sceneId: 'scene-new-2', action: 'editing', updatedAt: 20 },
+      ],
+    }],
+  });
+  assert.equal(byConcreteBoard.sceneActivityById['scene-new-2']?.active, true);
+  assert.equal(byConcreteBoard.sceneActivityById['scene-new-1'], undefined, '具体画板归属场景 2 时不得顺带点亮场景 1');
+
+  // 场景 C：orca-inferred 显式上报 currentSceneId 为 scene-new-2，屏蔽其他历史 groupIds
+  const byCurrentScene = deriveWorkspaceAgentActivity({
+    model,
+    presenceAgents: [{
+      agentId: 'a-shared',
+      name: 'Claude',
+      source: 'orca-inferred',
+      currentSceneId: 'scene-new-2',
+      action: 'thinking',
+      targets: [
+        { sceneId: 'scene-new-1', action: 'thinking', updatedAt: 10 },
+        { sceneId: 'scene-new-2', action: 'thinking', updatedAt: 10 },
+      ],
+    }],
+  });
+  assert.equal(byCurrentScene.sceneActivityById['scene-new-2']?.active, true);
+  assert.equal(byCurrentScene.sceneActivityById['scene-new-1'], undefined);
+
+  // 场景 D：无任何具体画板/活跃单/currentSceneId 的多空场景推断广播，严禁同时点亮多个无主空场景
+  const ambiguousBroadcast = deriveWorkspaceAgentActivity({
+    model,
+    presenceAgents: [{
+      agentId: 'a-shared',
+      name: 'Claude',
+      source: 'orca-inferred',
+      action: 'thinking',
+      targets: [
+        { sceneId: 'scene-new-1', action: 'thinking', updatedAt: 10 },
+        { sceneId: 'scene-new-2', action: 'thinking', updatedAt: 10 },
+      ],
+    }],
+  });
+  assert.equal(ambiguousBroadcast.sceneActivityById['scene-new-1'], undefined);
+  assert.equal(ambiguousBroadcast.sceneActivityById['scene-new-2'], undefined);
+});

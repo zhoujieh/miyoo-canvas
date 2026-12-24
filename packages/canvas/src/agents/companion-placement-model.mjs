@@ -304,12 +304,23 @@ function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPoi
     && lastPointerPoint.x >= safe.left && lastPointerPoint.x <= safe.right
     && lastPointerPoint.y >= safe.top && lastPointerPoint.y <= safe.bottom;
 
-  if (hasVisibleLeftPanel && (isPointerNearLeftPanel || !isPointerInCanvas)) {
+  if (hasVisibleLeftPanel && (anchor.preferSceneNavDock || isPointerNearLeftPanel || !isPointerInCanvas)) {
     const anchorCenterY = hasVisibleSceneNavItem
       ? (sceneNavItem.top + sceneNavItem.height / 2)
       : (hasPointer ? lastPointerPoint.y : (safe.top + (safe.bottom - safe.top) * 0.36));
     return makePlacement({
       x: clamp(leftPanel.right + gap, safe.left, safe.right - width),
+      y: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height),
+      width, height, side: 'right', growOrigin: 'left center',
+    });
+  }
+
+  if (anchor.preferSceneNavDock) {
+    const anchorCenterY = hasVisibleSceneNavItem
+      ? (sceneNavItem.top + sceneNavItem.height / 2)
+      : (safe.top + Math.min(120, (safe.bottom - safe.top) * 0.25));
+    return makePlacement({
+      x: clamp(safe.left, safe.left, safe.right - width),
       y: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height),
       width, height, side: 'right', growOrigin: 'left center',
     });

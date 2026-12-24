@@ -136,6 +136,7 @@ export function companionAnchorSignature(anchor) {
     anchor.selector ?? '',
     anchor.draftId ?? '',
     anchor.elementOutOfView ? '1' : '0',
+    anchor.preferSceneNavDock ? '1' : '0',
     fmtRect(anchor.rect),
     fmtRect(anchor.boardRect),
     fmtRect(anchor.titleRect),
@@ -222,6 +223,7 @@ export function measureDomAnchor({
   suppressForPinHover = false,
   bridges = null,
   recentlyCreatedSceneId = null,
+  sceneEntryVisible = false,
   canCollaborateAgent = true,
   mode = 'preview',
 }) {
@@ -355,14 +357,16 @@ export function measureDomAnchor({
     }
   }
 
-  // 5) 0 画板空场景或刚新建场景失焦
-  if (currentSceneId && !String(currentSceneId).startsWith(':') && sceneBoards.length === 0) {
+  // 5) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口（即使场景已有画板也可在左侧菜单右缘唤出）
+  if (currentSceneId && !String(currentSceneId).startsWith(':') && (sceneBoards.length === 0 || sceneEntryVisible)) {
     const sceneNavItemRect = measureSceneNavItemRect(currentSceneId);
+    const hasBoards = sceneBoards.length > 0;
     return {
       kind: recentlyCreatedSceneId === currentSceneId
         ? COMPANION_ANCHOR_KINDS.SCENE_CREATED
         : COMPANION_ANCHOR_KINDS.EMPTY_SCENE,
       sceneId: currentSceneId,
+      ...(hasBoards ? { preferSceneNavDock: true } : {}),
       ...(sceneNavItemRect ? { sceneNavItemRect } : {}),
     };
   }

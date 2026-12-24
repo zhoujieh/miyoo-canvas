@@ -398,16 +398,8 @@ test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、�
   assert.deepEqual(hoveredPins, [worldPin.id]);
 });
 
-test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原生自由拖动 + 方案 A 四角取景框显隐与对齐', async () => {
-  const { CompanionEntrySurface, resolveCompanionPillAvatarStatus } = await loadBundledModule('src/agents/companion-entry.jsx', {
-    shimReactDom: true,
-    jsx: 'automatic',
-  });
-  const {
-    RETICLE_OUTSET_PX,
-    RETICLE_SPRING,
-    resolveCompanionContextReticle,
-  } = await loadBundledModule('src/agents/companion-context-reticle.jsx', {
+test('[业务] companion-entry（#130J / #130O）：44×44 品牌微光球 + Motion 原生自由拖动 + 统一 MiyooStatusRing（无四角取景框）', async () => {
+  const { CompanionEntrySurface, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus } = await loadBundledModule('src/agents/companion-entry.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -427,11 +419,18 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
   assert.deepEqual(PILL_DRAG_TRANSITION, { bounceStiffness: 420, bounceDamping: 28, power: 0.25, timeConstant: 180 });
   assert.equal(resolveCompanionPillAvatarStatus({ isDragging: true, isHovering: true }), 'dragging');
   assert.equal(resolveCompanionPillAvatarStatus({ isHovering: true }), 'hover');
+  assert.equal(resolveCompanionRingStatus({ connected: false }), 'offline');
+  assert.equal(resolveCompanionRingStatus({ hasError: true }), 'error');
+  assert.equal(resolveCompanionRingStatus({ pendingAskCount: 1, isSceneWorking: true }), 'needs-you');
+  assert.equal(resolveCompanionRingStatus({ isSceneWorking: true }), 'working');
+  assert.equal(resolveCompanionRingStatus({ isHovering: true }), 'hover');
+  assert.equal(resolveCompanionRingStatus({ isDone: true }), 'done');
+  assert.equal(resolveCompanionRingStatus({}), 'idle');
   assert.equal(computePillDragTilt(1200), 18);
   assert.equal(computePillDragTilt(-1200), -18);
   assert.equal(computePillDragTilt(0), 0);
 
-  // 2) 44×44 品牌微光球 + 28px MiYoo IP + Motion 原生 drag props（PILL 可拖，COMPOSER/COMMENT_DRAFT 禁拖）
+  // 2) 44×44 品牌微光球 + 28px MiYoo IP + 统一 MiyooStatusRing + Motion 原生 drag props（PILL 可拖，COMPOSER/COMMENT_DRAFT 禁拖）
   const viewportRect = { left: 0, top: 0, width: 1280, height: 760 };
   const boardRect = { left: 320, top: 140, width: 390, height: 480 };
   const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-home', rect: boardRect };
@@ -459,10 +458,12 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
   assert.deepEqual(capturedSurface.props.dragTransition, PILL_DRAG_TRANSITION);
   assert.ok(capturedSurface.props.dragConstraints && capturedSurface.props.dragConstraints.left <= 0 && capturedSurface.props.dragConstraints.right >= 0);
   assert.match(pillHtml, /data-testid="companion-pill-brand-ring"/);
+  assert.match(pillHtml, /data-miyoo-status-ring="true"[^>]*data-status="idle"[^>]*data-variant="pill"/);
   assert.match(pillHtml, /data-miyoo-avatar=""[^>]*width="28"[^>]*height="28"|width="28"[^>]*height="28"[^>]*data-miyoo-avatar=""/);
-  assert.doesNotMatch(pillHtml, /data-testid="companion-context-reticle"/, 'PILL 态不常驻四角取景框');
+  assert.doesNotMatch(pillHtml, /data-testid="companion-context-reticle"/, '彻底移除四角框选特效');
+  assert.doesNotMatch(pillHtml, /data-testid="companion-pill-aurora"/, '彻底移除悬浮球第二层叠加光效');
 
-  // 3) 方案 A：HOVER_ARMING / COMPOSER / SESSION_CARD 渲染 4 个 L 型取景角标并精确外扩 4px 对齐目标外框
+  // 3) HOVER_ARMING 态：环切换为 hover 提亮态，绝不渲染四角框选特效
   capturedSurface = null;
   const armHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
     state: createCompanionEntryState({ phase: COMPANION_STATES.HOVER_ARMING, anchor: boardAnchor }),
@@ -471,15 +472,10 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
     viewportRect,
     store,
   }));
-  assert.match(armHtml, /data-testid="companion-context-reticle"/, 'HOVER_ARMING 态应渲染四角取景框');
-  assert.match(armHtml, new RegExp(`data-target-kind="${COMPANION_ANCHOR_KINDS.BOARD}"`));
-  assert.match(armHtml, new RegExp(`left:${boardRect.left - RETICLE_OUTSET_PX}px;top:${boardRect.top - RETICLE_OUTSET_PX}px;width:${boardRect.width + RETICLE_OUTSET_PX * 2}px;height:${boardRect.height + RETICLE_OUTSET_PX * 2}px`));
-  assert.match(armHtml, /data-corner="tl"/);
-  assert.match(armHtml, /data-corner="tr"/);
-  assert.match(armHtml, /data-corner="bl"/);
-  assert.match(armHtml, /data-corner="br"/);
+  assert.doesNotMatch(armHtml, /data-testid="companion-context-reticle"/, 'HOVER_ARMING 态绝不渲染四角取景框');
+  assert.match(armHtml, /data-miyoo-status-ring="true"[^>]*data-status="hover"[^>]*data-variant="pill"/);
 
-  // COMPOSER 态禁拖且保持四角取景框对齐
+  // COMPOSER 态禁拖、环切为 expanded 1px 弱化常驻细边，且绝不渲染四角取景框
   capturedSurface = null;
   const composerHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
     state: createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: boardAnchor, lockedSide: 'right' }),
@@ -489,9 +485,10 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
     store,
   }));
   assert.equal(capturedSurface.props.drag, false);
-  assert.match(composerHtml, /data-testid="companion-context-reticle"/, 'COMPOSER 态应保持四角取景框');
+  assert.match(composerHtml, /data-miyoo-status-ring="true"[^>]*data-variant="expanded"/);
+  assert.doesNotMatch(composerHtml, /data-testid="companion-context-reticle"/, 'COMPOSER 态绝不渲染四角取景框');
 
-  // COMMENT_DRAFT / EMPTY_SCENE 严禁渲染四角取景框且 COMMENT_DRAFT 禁拖
+  // COMMENT_DRAFT 禁拖且绝不渲染四角取景框
   capturedSurface = null;
   const commentHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
     state: createCompanionEntryState({
@@ -505,38 +502,6 @@ test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原�
   }));
   assert.equal(capturedSurface.props.drag, false);
   assert.doesNotMatch(commentHtml, /data-testid="companion-context-reticle"/, 'COMMENT_DRAFT 严禁渲染四角取景框');
-
-  // 4) 纯函数验证 ELEMENT / SECTION / EMPTY_SCENE / reduced 与弹簧参数
-  const elRect = { left: 420, top: 260, width: 160, height: 48 };
-  const elReticle = resolveCompanionContextReticle({
-    state: createCompanionEntryState({
-      phase: COMPANION_STATES.COMPOSER,
-      anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, boardId: 'b-home', selector: '.hero-btn', rect: elRect, boardRect },
-    }),
-    pillCenter: { x: 744, y: 284 },
-  });
-  assert.ok(elReticle);
-  assert.deepEqual(elReticle.rect, { left: 416, top: 256, width: 168, height: 56, right: 584, bottom: 312 });
-  assert.equal(elReticle.corners.length, 4);
-  assert.deepEqual(elReticle.corners[0].transition, RETICLE_SPRING);
-  assert.equal(RETICLE_SPRING.stiffness, 420);
-  assert.equal(RETICLE_SPRING.damping, 30);
-
-  const reducedReticle = resolveCompanionContextReticle({
-    state: createCompanionEntryState({ phase: COMPANION_STATES.SESSION_CARD, anchor: { kind: COMPANION_ANCHOR_KINDS.SECTION, sectionId: 'sec-1', rect: boardRect } }),
-    pillCenter: { x: 744, y: 284 },
-    reduced: true,
-  });
-  assert.ok(reducedReticle);
-  assert.equal(reducedReticle.corners[0].fromX, 0);
-  assert.equal(reducedReticle.corners[0].fromY, 0);
-
-  assert.equal(resolveCompanionContextReticle({
-    state: createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'empty' } }),
-  }), null);
-  assert.equal(resolveCompanionContextReticle({
-    state: createCompanionEntryState({ phase: COMPANION_STATES.HOVER_LEAVING, anchor: boardAnchor }),
-  }), null);
 });
 
 test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极光细边、IP⇄+ 形变、多行防震荡滞回与精简 + 弹窗', async () => {

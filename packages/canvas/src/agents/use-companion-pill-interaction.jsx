@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useMotionValue } from '../ui/motion';
 import { AVATAR_LOOK_RADIUS_PX, MiyooAvatar, computeAvatarLookOffset } from '../ui/miyoo-avatar';
-import { AgentAuroraGlow } from './agent-aurora-glow';
 import { COMPANION_PILL_SIZE, shouldReplayCompanionEntry } from './companion-entry-model.mjs';
 
 export const PILL_DRAG_THRESHOLD_PX = 4;
@@ -22,6 +21,25 @@ export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneW
   if (pendingAskCount > 0) return 'needs-you';
   if (isSceneWorking) return 'working';
   if (isHovering) return 'hover';
+  return 'idle';
+}
+
+/** 推导随行入口统一光效环（MiyooStatusRing）的受控状态。 */
+export function resolveCompanionRingStatus({
+  connected = true,
+  pendingAskCount = 0,
+  isSceneWorking = false,
+  isHovering = false,
+  isDragging = false,
+  hasError = false,
+  isDone = false,
+} = {}) {
+  if (!connected) return 'offline';
+  if (hasError) return 'error';
+  if (pendingAskCount > 0) return 'needs-you';
+  if (isSceneWorking) return 'working';
+  if (isDragging || isHovering) return 'hover';
+  if (isDone) return 'done';
   return 'idle';
 }
 
@@ -63,9 +81,9 @@ export function useCompanionEntryNonce({
   return entryTrack.nonce;
 }
 
-/** 阶段 ① 44×44 品牌微光悬浮球内层按钮（含工作态 Shader 光晕与 28px MiYoo IP 表情/视线互动）。 */
+/** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP 表情/视线互动）。 */
 export function CompanionPillButton({
-  pendingAskCount, isSceneWorking, connected, pillAvatarStatus,
+  pendingAskCount, connected, pillAvatarStatus,
   lookOffset, dragTilt, settleBlinkNonce, contentFadeTransition,
   onPointerEnter, onPointerMove, onPointerLeave, onClick,
 }) {
@@ -84,20 +102,6 @@ export function CompanionPillButton({
       onPointerLeave={onPointerLeave}
       onClick={onClick}
     >
-      {isSceneWorking && (
-        <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
-          <AgentAuroraGlow
-            active
-            variant="toolbar"
-            width={COMPANION_PILL_SIZE}
-            height={COMPANION_PILL_SIZE}
-            borderRadius={COMPANION_PILL_SIZE / 2}
-            roundness={1}
-            thickness={0.14}
-            scale={0.72}
-          />
-        </span>
-      )}
       <MiyooAvatar
         size={28}
         status={pillAvatarStatus}

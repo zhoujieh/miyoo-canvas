@@ -6,7 +6,7 @@ import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutOverlayRoot, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
-import { projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
+import { measureSceneNavItemRect, projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
@@ -65,7 +65,7 @@ export async function undoPendingStyleItems({ itemIds = [], pinId = null, change
   return { ok: targets.length === 0 || removedIds.size > 0, removedCount: removedIds.size };
 }
 
-function projectUnifiedPinToScreen(pin, area, bridges) {
+export function projectUnifiedPinToScreen(pin, area, bridges, doc = typeof document !== 'undefined' ? document : null) {
   if (!pin || !area) return null;
 
   if (pin.placement === PIN_PLACEMENTS.CANVAS) {
@@ -75,7 +75,9 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
   }
 
   if (!pin.sceneId) return null;
-  const esc = CSS.escape(pin.sceneId);
+  const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(pin.sceneId)
+    : String(pin.sceneId).replace(/"/g, '\\"');
 
   if (pin.placement === PIN_PLACEMENTS.SECTION) {
     const titleCapsule = area.querySelector(`[data-section="${esc}"] .section-title-capsule`);
@@ -89,8 +91,39 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
     const surface = area.querySelector(`[data-board="${esc}"] .board-surface`)
       ?? area.querySelector(`[data-board="${esc}"] .device-content`);
     const rect = surface?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    return { x: Math.round(rect.right - 18), y: Math.round(rect.bottom + 14), anchorVisible: true };
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { x: Math.round(rect.right - 18), y: Math.round(rect.bottom + 14), anchorVisible: true };
+    }
+    // 场景级需求（targetType: 'scene', point: null）兜底投影：优先贴左侧场景菜单当前项外侧，其次回退当前场景画板/画布左上安全区，绝不因查不到 [data-board] 吞掉
+    const isSceneLevel = pin.targetType === 'scene'
+      || Boolean(pin.items?.some(item => item?.targetType === 'scene'));
+    if (!isSceneLevel) return null;
+    const navRect = measureSceneNavItemRect(pin.sceneId, doc);
+    if (navRect) {
+      const panel = doc?.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
+        ?? doc?.querySelector?.('.desktop-panel--left:not([inert]):not([hidden])')
+        ?? null;
+      const panelRect = panel?.getBoundingClientRect?.();
+      const anchorRight = (panelRect && panelRect.width > 0 && Number.isFinite(panelRect.right))
+        ? Math.max(panelRect.right, navRect.right)
+        : navRect.right;
+      return {
+        x: Math.round(anchorRight + 22),
+        y: Math.round(navRect.top + navRect.height / 2),
+        anchorVisible: true,
+      };
+    }
+    const fallbackSurface = area.querySelector('[data-board] .board-surface')
+      ?? area.querySelector('[data-board] .device-content');
+    const fallbackRect = fallbackSurface?.getBoundingClientRect?.();
+    if (fallbackRect && fallbackRect.width > 0 && fallbackRect.height > 0) {
+      return { x: Math.round(fallbackRect.right - 18), y: Math.round(fallbackRect.bottom + 14), anchorVisible: true };
+    }
+    const areaRect = area.getBoundingClientRect?.();
+    if (areaRect && areaRect.width > 0 && areaRect.height > 0) {
+      return { x: Math.round(areaRect.left + 32), y: Math.round(areaRect.top + 72), anchorVisible: true };
+    }
+    return null;
   }
 
   // 元素级：优先使用 ElementAnchorV2 实时锚点投影（覆盖 style / prompt / comment），其次使用归一化 point，未命中再退化至画板底部角落外侧
@@ -441,7 +474,13 @@ export function UnifiedAvatarPinsPortal({
   );
   const filteredPins = useMemo(() => {
     if (!suppressedBoards?.size) return pins;
-    return (pins ?? EMPTY).filter(pin => pin.hasPendingAsk || !pin.sceneId || !suppressedBoards.has(pin.sceneId));
+    return (pins ?? EMPTY).filter(pin => (
+      pin.hasPendingAsk
+      || pin.placement === PIN_PLACEMENTS.CANVAS
+      || pin.targetType === 'scene'
+      || !pin.sceneId
+      || !suppressedBoards.has(pin.sceneId)
+    ));
   }, [pins, suppressedBoards]);
 
   const hasAnyPins = Boolean(filteredPins.length || freeCanvasDraft?.id || (parkedFreeDrafts?.length ?? 0) > 0);
@@ -499,6 +538,7 @@ export function UnifiedAvatarPinsPortal({
 
     const unsubBridge = bridges?.subscribe?.(scheduler.schedule);
     const plane = area?.current ?? document.querySelector('.canvas-plane');
+    const leftPanelEl = document.querySelector('#desktop-scenes');
     let mutObserver = null;
     if (plane && typeof MutationObserver === 'function') {
       mutObserver = new MutationObserver(scheduler.schedule);
@@ -506,11 +546,20 @@ export function UnifiedAvatarPinsPortal({
         attributes: true,
         attributeFilter: ['style', 'data-camera-moving', 'data-board-moving'],
       });
+      if (leftPanelEl && leftPanelEl !== plane) {
+        mutObserver.observe(leftPanelEl, {
+          attributes: true,
+          attributeFilter: ['inert', 'hidden', 'style'],
+        });
+      }
     }
     let resizeObserver = null;
     if (plane && typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver(scheduler.schedule);
       resizeObserver.observe(plane);
+      if (leftPanelEl && leftPanelEl !== plane) {
+        resizeObserver.observe(leftPanelEl);
+      }
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', scheduler.schedule, { passive: true });

@@ -54,8 +54,12 @@ function isVisiblePinItem(item) {
 
 export function resolveItemWorldPoint(item) {
   if (!item || typeof item !== 'object') return null;
-  if (item.worldPoint && Number.isFinite(item.worldPoint.x) && Number.isFinite(item.worldPoint.y)) {
-    return { x: item.worldPoint.x, y: item.worldPoint.y };
+  const wp = item.worldPoint ?? item.anchor?.worldPoint ?? item.anchor?.element?.worldPoint ?? null;
+  if (wp && Number.isFinite(wp.x) && Number.isFinite(wp.y)) {
+    return { x: wp.x, y: wp.y };
+  }
+  if (item.point && item.point.space === 'world' && Number.isFinite(item.point.x) && Number.isFinite(item.point.y)) {
+    return { x: item.point.x, y: item.point.y };
   }
   if (item.targetType === 'scene' && item.point && Number.isFinite(item.point.x) && Number.isFinite(item.point.y)) {
     return { x: item.point.x, y: item.point.y };
@@ -263,7 +267,9 @@ export function deriveUnifiedAvatarPins({
   }
 
   const groups = new Map();
+  const seenAnnotationIds = new Set();
   for (const rawItem of changeItems ?? []) {
+    if (rawItem?.annotationId) seenAnnotationIds.add(rawItem.annotationId);
     if (!isVisiblePinItem(rawItem)) continue;
     const note = rawItem.kind === 'comment' && rawItem.annotationId ? annotationsById.get(rawItem.annotationId) : null;
     const enriched = note
@@ -287,6 +293,35 @@ export function deriveUnifiedAvatarPins({
     groups.set(groupKey, list);
   }
 
+  // 兜底合成尚未同步入修改单的本地 open 评论标注，确保画板内按 C 直发后头像钉零延迟显现
+  for (const note of annotations ?? []) {
+    if (!note?.id || note.status === 'resolved' || seenAnnotationIds.has(note.id)) continue;
+    const synthetic = {
+      id: `comment:${note.id}`,
+      kind: 'comment',
+      annotationId: note.id,
+      sceneId: note.scene ?? null,
+      route: note.route ?? note['x-anchor']?.route ?? null,
+      point: note.point ?? null,
+      anchor: note['x-anchor'] ?? null,
+      anchorId: note['x-anchor']?.anchorId ?? null,
+      selector: note['x-anchor']?.element?.selector ?? null,
+      targetType: (note.point || note['x-anchor']) ? 'element' : 'board',
+      text: note.text ?? '',
+      author: note.author ?? null,
+      authorAvatar: note['x-author-avatar'] ?? null,
+      status: 'pending',
+      createdAt: note.createdAt ?? null,
+      updatedAt: note.updatedAt ?? note.createdAt ?? null,
+    };
+    const placement = resolvePinPlacement(synthetic, sectionSet);
+    const anchorKey = resolvePinAnchorKey(synthetic, placement);
+    const groupKey = `${placement}:${anchorKey}`;
+    const list = groups.get(groupKey) ?? [];
+    list.push(synthetic);
+    groups.set(groupKey, list);
+  }
+
   const pins = [];
   for (const [groupKey, items] of groups.entries()) {
     const sorted = [...items].sort((a, b) => String(a.updatedAt ?? a.createdAt ?? '').localeCompare(String(b.updatedAt ?? b.createdAt ?? '')));
@@ -303,7 +338,8 @@ export function deriveUnifiedAvatarPins({
     const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
     const resolvedSceneId = latest.sceneId ?? anchor?.topology?.boardId ?? null;
     const isOverviewCanvas = !resolvedSceneId || String(resolvedSceneId).startsWith(':') || resolvedSceneId === 'overview';
-    if (placement === PIN_PLACEMENTS.CANVAS && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId) {
+    const isSceneTarget = Boolean(latest.targetType === 'scene' && placement !== PIN_PLACEMENTS.CANVAS);
+    if ((placement === PIN_PLACEMENTS.CANVAS || isSceneTarget) && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId) {
       continue;
     }
     const resolvedAgentId = workingAgent?.agentId ?? latest.handledBy ?? latest.agentId ?? null;
@@ -324,8 +360,9 @@ export function deriveUnifiedAvatarPins({
       )),
     );
     const canvasWorldPoint = placement === PIN_PLACEMENTS.CANVAS ? resolveItemWorldPoint(latest) : null;
-    // 画板在干活/刷新抑制集合中，或条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡，把画面留给画板干活态与光标
-    if (!hasPendingAsk) {
+    const isBoardScoped = placement !== PIN_PLACEMENTS.CANVAS && !isSceneTarget;
+    // 画板在干活/刷新抑制集合中，或板内条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡；画布/场景级气泡常驻可见
+    if (!hasPendingAsk && isBoardScoped) {
       if (resolvedSceneId && suppressedBoards?.has(resolvedSceneId)) {
         continue;
       }
@@ -342,6 +379,7 @@ export function deriveUnifiedAvatarPins({
       id: `pin:${groupKey}`,
       anchorId,
       placement,
+      targetType: latest.targetType ?? null,
       sceneId: resolvedSceneId,
       route: latest.route ?? anchor?.topology?.route ?? null,
       selector: latest.selector ?? anchor?.element?.selector ?? null,

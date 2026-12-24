@@ -416,21 +416,9 @@ html[data-input-modality="keyboard"] .bm-item:focus-visible {
   cursor: col-resize;
 }
 
-/* 左侧场景菜单 AI 实时工作态小圆环（16×16 原位替换，零撑宽） */
+/* 左侧场景菜单 AI 实时工作态小圆环（复用 MiyooStatusRing mini，16×16 原位替换，零撑宽） */
 .scene-working-ring {
-  display: block;
   flex: none;
-  overflow: visible;
-  color: var(--scene-ring-color, var(--colors-primary));
-  transform-origin: 50% 50%;
-}
-.scene-working-ring-track {
-  stroke: var(--scene-ring-color, var(--colors-text-tertiary));
-  opacity: 0.2;
-}
-.scene-working-ring-arc {
-  stroke: var(--scene-ring-color, var(--colors-primary));
-  opacity: 0.95;
 }
 .bm-section[data-has-working="true"] .bm-chevron {
   color: var(--colors-text-secondary);
@@ -511,9 +499,5 @@ html[data-input-modality="keyboard"] .bm-item:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .scene-working-ring {
     animation: none !important;
-    transform: none !important;
-  }
-  .scene-working-ring-arc {
-    opacity: 0.85;
   }
 }
