@@ -1,5 +1,5 @@
 import {
-  arrowPathOf, buildLabelDistanceCandidates, buildRoundedOrthogonal, clampValue, offset,
+  arrowPathOf, boxNearCorner, buildLabelDistanceCandidates, buildRoundedOrthogonal, clampValue, offset,
   point, pointAtLength, projectPointOntoRoute, roundCoord, sampleRoutePoints, sideNormals, simplifyOrthogonal,
 } from './edge-geometry.mjs';
 import {
@@ -743,7 +743,8 @@ export function horizontalChords(route, length = 18) {
 /**
  * 计算连线文字标签位置：
  * - 若传入自定义 labelPosition（0..1），严格贴合对应沿线弧长比例；
- * - 否则优先在足够长且远离拐角圆弧与端点的直线段中段落位，并避开画板与已占标签。
+ * - 否则优先在离入口画板（起点）最近且可完整容纳标签的安全直线段靠近起点一侧落位，
+ *   绝不压画板与拐角圆弧；仅当全部安全直线段放不下或受阻时才退回 fallback 兜底。
  */
 export function placeEdgeLabel(route, { width, collisionWidth = width, height, allowOffset = true }, obstacles, occupied, options = {}) {
   const boxAt = ({ x, y }) => ({
@@ -766,13 +767,14 @@ export function placeEdgeLabel(route, { width, collisionWidth = width, height, a
   const offsets = allowOffset ? [0, -stepY, stepY, -2 * stepY, 2 * stepY] : [0];
   let active = null;
 
-  for (const distList of [preferred, fallback]) {
+  for (const [isPreferred, distList] of [[true, preferred], [false, fallback]]) {
     if (!distList.length) continue;
     for (const shift of offsets) {
       for (const dist of distList) {
         const base = pointAtLength(route, dist);
         const center = point(base.x, base.y + shift);
         const box = boxAt(center);
+        if (isPreferred && shift !== 0 && boxNearCorner(box, route.corners)) continue;
         if (obstacles.some(obstacle => overlaps(box, obstacle))) continue;
         const fit = { center, box, t: total > 0 ? clampValue(dist / total, 0, 1) : 0.5 };
         if (!occupied.some(other => overlaps(box, other))) return { rest: fit, active: fit };
