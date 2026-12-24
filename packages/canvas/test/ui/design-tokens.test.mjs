@@ -101,7 +101,7 @@ const pairedThemeTokens = [
   '--fill-hover', '--fill-selected', '--fill-control', '--fill-thumb',
   '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
   '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
-  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup',
+  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',
 ];
 
 function relativeLuminance(hex) {

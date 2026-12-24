@@ -611,18 +611,26 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: 34px;
+  block-size: 34px;
   padding: 2px;
   border: 0;
   border-radius: var(--rounded-full);
-  background: var(--colors-surface);
+  background: var(--colors-cursor-outline);
   color: var(--colors-text);
-  box-shadow: var(--elevation-float);
+  box-shadow: var(--pin-elevation);
   cursor: pointer;
   pointer-events: auto;
   will-change: transform;
-  transition: box-shadow var(--motion-fast) var(--ease-out);
+  transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.unified-avatar-pin:hover:not([data-dragging="true"]):not([data-pin-collapsing="true"]) {
+  transform: scale(1.06);
+}
+
+.unified-avatar-pin[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
 }
 
 .unified-avatar-pin-avatar {
@@ -637,53 +645,25 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   overflow: hidden;
 }
 
-.unified-avatar-pin[data-pin-lifecycle="working"] {
-  border-color: var(--agent-color, var(--colors-review));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-color, var(--colors-review)) 28%, transparent), var(--elevation-float);
-}
-
-.unified-avatar-pin[data-avatar-status="needs-you"] {
-  border-color: var(--colors-warning);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-warning) 34%, transparent), var(--elevation-float);
-}
-
-.unified-avatar-pin-ring {
-  position: absolute;
-  inset: -4px;
-  border-radius: var(--rounded-full);
-  border: 2px solid var(--agent-color, var(--colors-review));
-  pointer-events: none;
-  animation: unified-pin-breathe 1.8s ease-in-out infinite;
-}
-
-.unified-avatar-pin-aurora {
-  position: absolute;
-  inset: -3px;
-  border-radius: var(--rounded-full);
-  pointer-events: none;
-}
-
 .unified-avatar-pin-badge {
   position: absolute;
+  z-index: 4;
   inset-block-start: -4px;
   inset-inline-end: -4px;
-  min-inline-size: 16px;
-  block-size: 16px;
-  padding: 0 var(--spacing-xxs);
+  min-inline-size: 18px;
+  block-size: 18px;
+  padding: 0 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--rounded-full);
   background: var(--colors-primary);
   color: var(--colors-on-primary);
+  box-shadow: 0 0 0 1.5px var(--colors-cursor-outline);
   font: var(--typography-caption);
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes unified-pin-breathe {
-  0%, 100% { opacity: 0.72; transform: scale(1); }
-  50% { opacity: 0.22; transform: scale(1.18); }
 }
 
 /* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
@@ -693,5 +673,7 @@ html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .unified-avatar-pin-ring { animation: none; opacity: 0.6; }
+  .unified-avatar-pin:hover:not([data-dragging="true"]):not([data-pin-collapsing="true"]) {
+    transform: none;
+  }
 }

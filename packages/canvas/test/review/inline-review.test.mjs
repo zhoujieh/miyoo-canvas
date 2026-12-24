@@ -389,11 +389,11 @@ test('标记镜头居中范围，保留右展空间，纵向越界直接回中�
   assert.deepEqual(shift(700, 450), { dx: 0, dy: 0 });
   assert.deepEqual(shift(400, 330), { dx: 0, dy: 0 });
   assert.deepEqual(shift(399, 329), { dx: 301, dy: 121 });
-  assert.deepEqual(shift(848, 570), { dx: 0, dy: 0 });
-  assert.deepEqual(shift(849, 571), { dx: -149, dy: -121 });
+  assert.deepEqual(shift(845, 570), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(846, 571), { dx: -146, dy: -121 });
   assert.deepEqual(shift(1190, 450), { dx: -490, dy: 0 });
   const narrow = { ...bounds, left: 0, right: 310 };
-  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
+  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 25 - 180);
 });
 
 test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 仅保存）及画布图钉干净头像、验证同步隐藏与编辑胶囊样式', async () => {

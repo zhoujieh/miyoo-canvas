@@ -3,9 +3,9 @@ import { createPortal } from 'react-dom';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
+import { MiyooStatusRing } from '../ui/miyoo-status-ring';
 import { MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutOverlayRoot, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
 import { themeStore } from '../workspace/theme.mjs';
-import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { measureSceneNavItemRect, projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
@@ -334,6 +334,7 @@ export function UnifiedAvatarPinStage({
             data-pin-visual={visual.mode}
             data-avatar-status={visual.status || undefined}
             data-pin-count={pin.unverifiedCount}
+            data-selected={activePinId === pin.id ? 'true' : undefined}
             data-pin-collapsing={isCollapsing ? 'true' : undefined}
             aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
             style={{
@@ -353,13 +354,8 @@ export function UnifiedAvatarPinStage({
               onClickPin?.(pin, screenPoint, entry.anchorVisible);
             }}
           >
-            {!isCollapsing && visual.status === 'working' && (
-              <>
-                <span className="unified-avatar-pin-ring" aria-hidden="true" />
-                <span className="unified-avatar-pin-aurora" aria-hidden="true">
-                  <AgentAuroraGlow active variant="toolbar" width={PIN_SIZE + 4} height={PIN_SIZE + 4} roundness={1} />
-                </span>
-              </>
+            {!isCollapsing && visual.status && (
+              <MiyooStatusRing variant="pin" status={visual.status} reduced={reduced} />
             )}
             <motion.span
               className="unified-avatar-pin-avatar"
@@ -373,13 +369,13 @@ export function UnifiedAvatarPinStage({
             >
               {visual.mode === 'avatar-ip' ? (
                 <MiyooAvatar
-                  size={20}
+                  size={26}
                   status={visual.status}
                   breathing={visual.status !== 'done'}
                   label="MiYoo AI"
                 />
               ) : (
-                <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
+                <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
               )}
             </motion.span>
             {!isCollapsing && pin.unverifiedCount > 1 && (

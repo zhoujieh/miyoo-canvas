@@ -15,7 +15,7 @@ export const STATUS_RING_STATUSES = Object.freeze([
 export const STATUS_RING_VARIANTS = Object.freeze([
   'pill',
   'expanded',
-  'mini',
+  'pin',
 ]);
 
 const STATUS_SET = new Set(STATUS_RING_STATUSES);
@@ -31,8 +31,8 @@ export function normalizeStatusRingVariant(variant) {
 
 /**
  * 全站统一唯一光效环组件 `MiyooStatusRing`：
- * 基于 `@property` 角度驱动的 `conic-gradient` 渐变光环语言，通过 `status` 与 `variant` 统一驱动
- * 悬浮球、展开容器细边与左侧场景菜单 Loading 小环，严禁在不同入口叠加第二套光效。
+ * 基于 `@property` 角度驱动的 4 段式丝绸 `conic-gradient` 渐变光环语言，通过粗细、4 段语义色彩与匀速流转区分状态，
+ * 统一驱动悬浮球（pill）、展开容器细边（expanded）与统一头像气泡外环（pin），严禁叠加第二套光效或闪烁动画。
  */
 export function MiyooStatusRing({
   status = 'idle',

@@ -3,9 +3,9 @@ import { PulsingBorder } from '@paper-design/shaders-react';
 import '../ui/agent-presence.css';
 
 export const DEFAULT_AURORA_COLORS = [
-  '#0dc1fd',
-  '#d915ef',
-  '#ff3f2ecc',
+  '#9533ec',
+  '#009bff',
+  '#b684ff',
 ];
 
 export const DEFAULT_RAINBOW_STOPS = DEFAULT_AURORA_COLORS;

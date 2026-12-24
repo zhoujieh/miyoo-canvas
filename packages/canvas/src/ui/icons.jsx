@@ -628,3 +628,43 @@ export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
     </div>
   );
 }
+
+/** 14×14 纤细渐隐弧 Spinner SVG 原语（底轨圆 + 270° 线性渐变渐隐弧，供 SceneWorkingRing 复用）。 */
+export function SceneWorkingArcSvg({ size = 14 }) {
+  const gradientId = useId();
+  return (
+    <svg
+      className="scene-working-ring-svg"
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="0" />
+          <stop offset="55%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="1" />
+        </linearGradient>
+      </defs>
+      <circle
+        className="scene-working-ring-track"
+        cx="7"
+        cy="7"
+        r="5.5"
+        stroke="var(--edge-weak)"
+        strokeWidth="1.5"
+        fill="none"
+      />
+      <path
+        className="scene-working-ring-arc"
+        d="M 7 12.5 A 5.5 5.5 0 1 1 12.5 7"
+        stroke={`url(#${gradientId})`}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
