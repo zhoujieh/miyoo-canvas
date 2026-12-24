@@ -52,8 +52,8 @@ test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover
   assert.equal(HOVER_ARM_DELAY_MS, 160);
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
   assert.equal(COMPANION_PILL_SIZE, 44);
-  assert.equal(COMPANION_COMPOSER_WIDTH, 320);
-  assert.equal(COMPANION_COMPOSER_HEIGHT, 42);
+  assert.equal(COMPANION_COMPOSER_WIDTH, 368);
+  assert.equal(COMPANION_COMPOSER_HEIGHT, 48);
   assert.equal(COMPANION_CARD_WIDTH, 420);
   assert.equal(EDGE_HYSTERESIS_PX, 28);
   assert.equal(computePointerSpeed({ x: 0, y: 0, t: 0 }, { x: 100, y: 0, t: 100 }), 1);
@@ -360,7 +360,7 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
   assert.ok(crowdedPos.side === 'top' || crowdedPos.side === 'bottom');
   assert.equal(overlapsRect(crowdedPos, activeEl), false);
 
-  // 6) 无 STANDBY 待机位；COMMENT_DRAFT 使用 42px 单行视觉高度严格居中对齐 anchor.point.y - 21
+  // 6) 无 STANDBY 待机位；COMMENT_DRAFT 使用 48px 单行视觉高度严格居中对齐 anchor.point.y - 24
   assert.equal('STANDBY' in COMPANION_ANCHOR_KINDS, false);
   assert.equal(computeCompanionPlacement({ anchor: null, viewport, toolbarRect, bottomBarRect }), null);
   const commentDraftPos = computeCompanionPlacement({
@@ -368,9 +368,9 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
     viewport, phase: COMPANION_STATES.COMPOSER, obstacles: baseObstacles, toolbarRect, bottomBarRect,
   });
   assert.equal(commentDraftPos.side, 'right');
-  assert.equal(commentDraftPos.height, 42);
+  assert.equal(commentDraftPos.height, 48);
   assert.equal(commentDraftPos.x, 640 + COMMENT_PIN_SIZE / 2 + COMMENT_PIN_GAP_PX);
-  assert.equal(commentDraftPos.y, 360 - 21);
+  assert.equal(commentDraftPos.y, 360 - 24);
 
   const nearRightDraft = computeCompanionPlacement({
     anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-2', boardId: 'b-1', point: { x: 1260, y: 360 } },
@@ -378,7 +378,7 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
   });
   assert.equal(nearRightDraft.side, 'left');
   assert.equal(nearRightDraft.x, 1260 - COMMENT_PIN_SIZE / 2 - COMMENT_PIN_GAP_PX - COMPANION_COMPOSER_WIDTH);
-  assert.equal(nearRightDraft.y, 360 - 21);
+  assert.equal(nearRightDraft.y, 360 - 24);
 
   // 7) 展开阶段 lockedSide 锁死绝不跳边
   const lockedCard = computeCompanionPlacement({
@@ -714,4 +714,67 @@ test('[业务] companion-placement（#130J）：安全视口拖拽边界约束�
   const clamped = computeDraggedCompanionPlacement({ draggedPos: { x: -100, y: 9999 }, safe, phase: COMPANION_STATES.PILL });
   assert.equal(clamped.x, safe.left);
   assert.equal(clamped.y, safe.bottom - COMPANION_PILL_SIZE);
+});
+
+test('[业务] companion-placement（#130L）：容器选中态行为落点优先空白区落位，碰壁再走四向正交外缘避让', () => {
+  const viewport = { left: 0, top: 0, width: 1440, height: 900 };
+  const leftPanelRect = { left: 16, top: 72, width: 240, height: 760 };
+  const toolbarRect = { left: 1388, top: 120, width: 40, height: 420 };
+  const bottomBarRect = { left: 0, top: 856, width: 1440, height: 44 };
+  const boardRect = { left: 280, top: 160, width: 320, height: 520, kind: 'active-board', boardId: 'b-left' };
+  const boardActionsRect = { left: 606, top: 160, width: 36, height: 76, kind: 'board-actions', boardId: 'b-left' };
+  const boardHeadingRect = { left: 280, top: 124, width: 320, height: 32, kind: 'board-heading', boardId: 'b-left' };
+  const obstacles = [boardRect, boardActionsRect, boardHeadingRect];
+  const allAvoid = [...obstacles, leftPanelRect, toolbarRect, bottomBarRect];
+  const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-left', rect: boardRect };
+  const place = (anchor, point, extra = {}) => computeCompanionPlacement({
+    anchor, viewport, phase: COMPANION_STATES.PILL, obstacles, lastPointerPoint: point, leftPanelRect, toolbarRect, bottomBarRect, ...extra,
+  });
+
+  // 1) 右侧大空白区零遮挡 → 直接停在落点附近（绝不拽回画板右缘 612），原位展开 368×48 保持 lockedSide
+  const blankRightPill = place(boardAnchor, { x: 820, y: 420 });
+  assert.equal(blankRightPill.side, 'right');
+  assert.equal(blankRightPill.x, 820 + ANCHOR_GAP_PX);
+  assert.equal(blankRightPill.y, 420 - COMPANION_PILL_SIZE / 2);
+  assertZeroOverlap(blankRightPill, allAvoid, 'board blank-right pill');
+
+  const blankRightComposer = place(boardAnchor, { x: 820, y: 420 }, { phase: COMPANION_STATES.COMPOSER, lockedSide: blankRightPill.side });
+  assert.deepEqual({ side: blankRightComposer.side, x: blankRightComposer.x, y: blankRightComposer.y, w: blankRightComposer.width, h: blankRightComposer.height },
+    { side: 'right', x: blankRightPill.x, y: blankRightPill.y, w: 368, h: 48 });
+  assertZeroOverlap(blankRightComposer, allAvoid, 'board blank-right composer');
+
+  // 2) 靠右工具栏空白区自动选 left；窄竖条按上下空间选 bottom / top
+  const blankLeftPill = place(boardAnchor, { x: 1260, y: 420 });
+  assert.equal(blankLeftPill.side, 'left');
+  assert.equal(blankLeftPill.x, 1260 - ANCHOR_GAP_PX - COMPANION_PILL_SIZE);
+  assertZeroOverlap(blankLeftPill, allAvoid, 'board near-right blank');
+
+  const narrowVp = { left: 0, top: 0, width: 420, height: 820 };
+  const smallBoard = { left: 20, top: 360, width: 120, height: 100, kind: 'active-board', boardId: 'b-sm' };
+  const smallAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-sm', rect: smallBoard };
+  assert.equal(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 120 } }).side, 'bottom');
+  assert.equal(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 740 } }).side, 'top');
+
+  // 3) SECTION / BOARDS 外部空白落点同样就近停驻
+  const sectionRect = { left: 280, top: 180, width: 420, height: 480 };
+  const sectionBlank = place({ kind: COMPANION_ANCHOR_KINDS.SECTION, sectionId: 'sec-1', rect: sectionRect }, { x: 960, y: 380 }, { obstacles: [boardRect] });
+  assert.ok(Math.abs(sectionBlank.x - 960) <= ANCHOR_GAP_PX + COMPANION_PILL_SIZE);
+  assertZeroOverlap(sectionBlank, [sectionRect, boardRect, leftPanelRect, toolbarRect, bottomBarRect], 'section blank');
+  const boardsBlank = place({ kind: COMPANION_ANCHOR_KINDS.BOARDS, boardId: 'b-left', boardIds: ['b-left', 'b-2'], rect: sectionRect }, { x: 920, y: 360 }, { obstacles: [boardRect] });
+  assert.ok(Math.abs(boardsBlank.x - 920) <= ANCHOR_GAP_PX + COMPANION_PILL_SIZE);
+  assertZeroOverlap(boardsBlank, [sectionRect, boardRect, leftPanelRect, toolbarRect, bottomBarRect], 'boards blank');
+
+  // 4) 碰壁回退（画板内 / 操作栏 / 左栏 / 狭缝）→ 退回四向正交外缘零重叠
+  const hitBoard = place(boardAnchor, { x: 560, y: 420 });
+  assert.equal(hitBoard.side, 'right');
+  assert.equal(hitBoard.x, boardRect.left + boardRect.width + ANCHOR_GAP_PX);
+  assertZeroOverlap(hitBoard, allAvoid, 'hit board');
+  assertZeroOverlap(place(boardAnchor, { x: 620, y: 190 }), allAvoid, 'hit actions');
+  const hitLeft = place(boardAnchor, { x: 120, y: 300 });
+  assert.ok(hitLeft.x >= leftPanelRect.left + leftPanelRect.width + 12);
+  assertZeroOverlap(hitLeft, allAvoid, 'hit left panel');
+  const tightNeighbor = { left: 632, top: 160, width: 320, height: 520, kind: 'neighbor-board', boardId: 'b-right' };
+  const hitGap = place(boardAnchor, { x: 616, y: 420 }, { obstacles: [...obstacles, tightNeighbor] });
+  assert.equal(hitGap.side, 'bottom');
+  assertZeroOverlap(hitGap, [...allAvoid, tightNeighbor], 'narrow gap');
 });

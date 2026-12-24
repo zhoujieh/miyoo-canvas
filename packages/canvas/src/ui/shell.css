@@ -1200,6 +1200,15 @@ html[data-input-modality="keyboard"] .global-settings-drawer .review-portrait-op
   background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
   border-radius: var(--rounded-sm);
 }
+.canvas-zoom-box {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--canvas-highlight);
+  background: color-mix(in srgb, var(--canvas-highlight) 12%, transparent);
+  border-radius: var(--rounded-sm);
+}
 .ui-board-align-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

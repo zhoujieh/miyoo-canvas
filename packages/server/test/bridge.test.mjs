@@ -1853,7 +1853,7 @@ test('bridge #49: 空格抓手最高优先级、跨 iframe blur/hidden 恢复与
   assert.equal(zoomSignal.deltaY, -100);
 });
 
-test('[业务] bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认常态且编辑区不拦截空格/V/Backspace', async () => {
+test('[业务] bridge #49/#130L: 页面输入框焦点保护，非输入态单键 Z 透传缩放、V 返回默认常态且编辑区不拦截空格/V/C/Z/Backspace', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });
   await b.request('canvas-metrics', {
@@ -1861,29 +1861,29 @@ test('[业务] bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返
     metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
   });
 
-  // 1. 非编辑焦点下：单键 Z 不再转发 shortcut；V / C 正常转发
+  // 1. 非编辑焦点下：单键 Z（含松开 z-up）转发缩放快捷键，Cmd+Z 不误转单键 z，V 正常转发
   const zEv = b.emitWindow('keydown', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
-  assert.equal(zEv.defaultPrevented, false);
-  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 0);
-
-  const vEv = b.emitWindow('keydown', { key: 'v', code: 'KeyV', target: b.elements.normalBtn });
-  assert.equal(vEv.defaultPrevented, true);
+  assert.equal(zEv.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'z');
+  b.emitWindow('keyup', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'z-up');
+  assert.equal(b.emitWindow('keydown', { key: 'z', code: 'KeyZ', metaKey: true, target: b.elements.normalBtn }).defaultPrevented, false);
+  assert.equal(b.emitWindow('keydown', { key: 'v', code: 'KeyV', target: b.elements.normalBtn }).defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'v');
 
-  // 2. 在 edit 模式下将焦点放到各类输入框时，空格/V/Backspace 全部放行给输入框
+  // 2. 在 edit 模式下将焦点放到各类输入框时，空格/V/C/Z/Backspace 全部放行给输入框
+  const shortcutCountBeforeInputs = b.signals.filter(m => m.type === 'shortcut').length;
   await b.request('setCanvasTool', { tool: 'edit' });
   for (const el of [b.elements.textInput, b.elements.textArea, b.elements.selectEl, b.elements.editableDiv, b.elements.roleTextbox]) {
-    for (const [key, code] of [[' ', 'Space'], ['v', 'KeyV'], ['c', 'KeyC'], ['Backspace', 'Backspace']]) {
-      const ev = b.emitWindow('keydown', { key, code, target: el });
-      assert.equal(ev.defaultPrevented, false, `${el.id} 中的 ${key} 不得被拦截`);
+    for (const [key, code] of [[' ', 'Space'], ['v', 'KeyV'], ['c', 'KeyC'], ['z', 'KeyZ'], ['Backspace', 'Backspace']]) {
+      assert.equal(b.emitWindow('keydown', { key, code, target: el }).defaultPrevented, false, `${el.id} 中的 ${key} 不得被拦截`);
     }
   }
   assert.equal(b.signals.filter(m => m.type === 'space').length, 0);
-  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 1);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, shortcutCountBeforeInputs);
 
   // 3. contenteditable="false" 非编辑孤岛中，快捷键仍然正常生效
-  const ceFalseSpace = b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.elements.ceFalseChild });
-  assert.equal(ceFalseSpace.defaultPrevented, true);
+  assert.equal(b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.elements.ceFalseChild }).defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'space').at(-1).active, true);
 });
 

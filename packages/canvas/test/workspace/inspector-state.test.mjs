@@ -8,10 +8,11 @@ import {
   closeInspectorState,
   initialInspectorState,
   inspectBoardInspectorState,
+  readInspectorPinned,
   selectBoardInspectorState,
   togglePinInspectorState,
 } from '../../src/workspace/inspector-state.mjs';
-import { buildAndStop, canvasRoot, createNodeBundlePlugin } from '../helpers/esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, createNodeBundlePlugin, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 test('默认未固定时：选中画板不自动打开，点击入口打开，再点/切选/点空白/点关闭均收起', () => {
   let state = initialInspectorState({ pinned: false, hasBoard: true });
@@ -195,4 +196,46 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   const selectionSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-selection-mode.jsx'), 'utf8');
   assert.match(selectionSource, /if \(next === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);/);
   assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
+});
+
+test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具栏间距，且样式检查器标题固定为「直接修改样式」', async () => {
+  // 1) 未手动取消固定时默认固定右侧，仅显式存储 'false' 时取消固定
+  const store = new Map();
+  const storage = { getItem: k => (store.has(k) ? store.get(k) : null) };
+  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned'), true);
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
+  store.set('miyoo-inspector-pinned', 'true');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), true);
+  store.set('miyoo-inspector-pinned', 'false');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned'), false);
+  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned'), true);
+
+  const togglesSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-panel-toggles.jsx'), 'utf8');
+  assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
+
+  // 2) 右侧固定属性面板顶边与右侧均相对工具栏加大留白（--spacing-lg）
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*--right-panel-top:\s*calc\(var\(--workspace-panel-start\)\s*\+\s*var\(--spacing-lg\)\)/);
+  assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*right:\s*calc\(var\(--workspace-gutter\)\s*\+\s*var\(--spacing-lg\)\s*\+\s*var\(--workspace-toolbar-width\)/);
+
+  // 3) StyleInspector 标题固定显示「直接修改样式」，不再拼接选中元素长文本
+  const { StyleInspector, STYLE_INSPECTOR_TITLE } = await loadBundledModule('src/inspector/style-inspector.jsx');
+  assert.equal(STYLE_INSPECTOR_TITLE, '直接修改样式');
+  const longText = '微信一键登录 手机号登录 邮箱登录 忘记密码 注册新账号';
+  const html = renderToStaticMarkup(React.createElement(StyleInspector, {
+    styles: {
+      frame: { documentKey: 'login::/' },
+      element: { selector: '.auth-box', tag: 'div', text: longText, label: longText, styles: {}, expandable: false },
+      selectedPage: { sceneId: 'login', route: '/' },
+      refreshed: false,
+      sharedCount: 1,
+      drafts: new Map(),
+      edit: () => {},
+      restore: () => {},
+      reapply: () => {},
+    },
+  }));
+  assert.ok(html.includes('直接修改样式'));
+  assert.equal(html.includes(longText), false);
+  assert.ok(html.includes('div · .auth-box'));
 });

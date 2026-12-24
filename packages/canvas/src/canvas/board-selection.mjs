@@ -513,7 +513,7 @@ export function resolveBoardInteractive({
   mode = 'preview',
 } = {}) {
   if (!active || !singlePressed) return false;
-  if (mode === 'section') return false;
+  if (mode === 'section' || mode === 'zoom') return false;
   if (bridgedComment) return true;
   if (mode === 'comment') return false;
   const singleDirect = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');

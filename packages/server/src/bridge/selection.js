@@ -741,6 +741,13 @@ export function installSelectionModule(ctx) {
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'undo-style' });
       return;
     }
+    const zoomKey = !input && !event.repeat && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      (key === 'z' || (event.altKey && event.code === 'KeyZ'));
+    if (event.isTrusted && zoomKey) {
+      block(event);
+      sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'z' });
+      return;
+    }
     const escapeAllowed = key === 'escape' && (picking || !document.querySelector('dialog[open]'));
     if (event.isTrusted && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
       (escapeAllowed || (!input && (key === 'v' || key === 'c')))) {

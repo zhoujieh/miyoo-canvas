@@ -280,6 +280,9 @@ export function installMessagingModule(ctx) {
   }, true);
   window.addEventListener('keyup', event => {
     if (ctx.isSpaceKey(event)) releaseSpace('keyup');
+    if (ctx.canvas && ctx.canvasInteractive && (String(event.key ?? '').toLowerCase() === 'z' || event.code === 'KeyZ')) {
+      signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'z-up' });
+    }
     if (ctx.canvasTool === 'preview' && (!ctx.hasPickModifier(event) || event.key === 'Meta' || event.key === 'Control')) {
       ctx.modifierPickPress = false;
       ctx.setCanvasPick(false);

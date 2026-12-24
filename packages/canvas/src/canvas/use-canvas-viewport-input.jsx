@@ -50,6 +50,7 @@ export function useCanvasViewportInput({
   setSpacePan,
   stopCamera,
   zoomAt,
+  zoomToolRef = null,
 }) {
   useEffect(() => {
     if (!active) return;
@@ -61,10 +62,11 @@ export function useCanvasViewportInput({
     window.addEventListener('keydown', event => {
       if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
         document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
-      if (event.key === 'Escape' && gesture.current?.kind === 'marquee') {
+      if (event.key === 'Escape' && (gesture.current?.kind === 'marquee' || gesture.current?.kind === 'zoom')) {
         const current = gesture.current;
         gesture.current = null;
-        setMarquee(null);
+        if (current.kind === 'marquee') setMarquee(null);
+        else zoomToolRef?.current?.cancelBox?.();
         if (viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
         event.preventDefault();
         return;
@@ -115,6 +117,7 @@ export function useCanvasViewportInput({
         event.preventDefault();
         runZoomCommand(command);
       }
+      if (zoomToolRef?.current?.handleKeyDown?.(event)) return;
       if ((event.key === 'Meta' || event.key === 'Control') && !event.altKey && (event.metaKey || event.ctrlKey) &&
           viewport.dataset.mode === 'preview' && !viewport.hasAttribute('data-space-pan')) {
         setHostPick(true);
@@ -129,9 +132,10 @@ export function useCanvasViewportInput({
     window.addEventListener('keyup', event => {
       if (isSpaceKey(event)) releaseSpace();
       if (event.key === 'Meta' || event.key === 'Control') releaseModPick();
+      zoomToolRef?.current?.handleKeyUp?.(event);
     }, options);
-    window.addEventListener('blur', () => { releaseSpace(); releaseModPick(); }, options);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseSpace(); releaseModPick(); } }, options);
+    window.addEventListener('blur', () => { releaseSpace(); releaseModPick(); zoomToolRef?.current?.handleBlur?.(); }, options);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseSpace(); releaseModPick(); zoomToolRef?.current?.handleBlur?.(); } }, options);
     viewport.addEventListener('pointermove', event => {
       lastPointer.current = { x: event.clientX, y: event.clientY };
     }, options);
@@ -170,6 +174,6 @@ export function useCanvasViewportInput({
     active, area, bridges, canMoveBoards, gesture, lastPointer,
     sectionsRef, boardResizeRef, boardDragRef, flowLinksRef, guidesRef,
     sceneRef, modelRef, selectedListRef, isFreeTextEditingRef, onSelectAllRef, onDeleteSelectedRef, restore,
-    pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt,
+    pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt, zoomToolRef,
   ]);
 }

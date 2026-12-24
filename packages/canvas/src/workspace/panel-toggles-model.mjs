@@ -105,7 +105,7 @@ export function dispatchBridgeShortcut(key, redo, {
   if (key === 'escape' && dismissExpanded?.()) return true;
   if (key === 'escape') return escapeInspector();
   if (key === 'v') {
-    changeMode(mode === 'edit' ? 'preview' : 'edit');
+    changeMode(mode === 'edit' || mode === 'zoom' ? 'preview' : 'edit');
     return true;
   }
   if (key === 'c') {

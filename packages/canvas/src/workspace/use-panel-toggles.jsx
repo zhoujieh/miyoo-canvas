@@ -8,6 +8,7 @@ import {
   closeInspectorState,
   initialInspectorState,
   inspectBoardInspectorState,
+  readInspectorPinned,
   togglePinInspectorState,
 } from './inspector-state.mjs';
 import {
@@ -65,9 +66,7 @@ export function usePanelToggles({
   const [helpOpen, setHelpOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
   const [titleFocusRequest, setTitleFocusRequest] = useState(null);
-  const [inspectorPinned, setInspectorPinned] = useState(() => {
-    try { return storage?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
-  });
+  const [inspectorPinned, setInspectorPinned] = useState(() => readInspectorPinned(storage, inspectorPinKey));
   const [inspectorOpen, setInspectorOpen] = useState(() => (
     resumeEdit ? true : initialInspectorState({ pinned: inspectorPinned, hasBoard: hasInitialBoard }).open
   ));

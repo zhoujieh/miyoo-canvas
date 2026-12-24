@@ -11,6 +11,7 @@ import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../boa
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
 import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
+import { useCanvasZoomTool } from './use-canvas-zoom-tool';
 import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { useBoardResize } from './use-board-resize';
@@ -48,6 +49,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
   const primarySelected = selectedList.length === 1 ? selectedList[0] : null;
   const [marquee, setMarquee] = useState(null);
+  const zoomToolRef = useRef(null);
   const selectedListRef = useRef(selectedList);
   selectedListRef.current = selectedList;
   const sceneRef = useRef(scene);
@@ -95,7 +97,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     if (activeSpace) {
       setPointer(null);
       setMarquee(null);
-      if (gesture.current?.kind === 'marquee') {
+      zoomToolRef.current?.cancelBox();
+      if (gesture.current?.kind === 'marquee' || gesture.current?.kind === 'zoom') {
         const prevId = gesture.current.id;
         gesture.current = null;
         if (viewport?.hasPointerCapture(prevId)) viewport.releasePointerCapture(prevId);
@@ -250,7 +253,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     prevSceneIdRef.current = scene.id;
     if (switched) {
       stopCamera(); setSpacePan(false);
-      setMarquee(null); setPreview(null); setElementPreview(null); setSectionGuides(null); setPointer(null);
+      setMarquee(null); zoomToolRef.current?.resetForScene(); setPreview(null); setElementPreview(null); setSectionGuides(null); setPointer(null);
       gesture.current = null;
       if (boardGesture.current) { clearTimeout(boardGesture.current.timer); cancelAnimationFrame(boardGesture.current.frame); boardGesture.current = null; area.current?.removeAttribute('data-board-press'); }
     }
@@ -381,7 +384,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       const viewport = area.current;
       if (!current || !viewport || !sceneRef.current.boards.some(board => board.id === boardId)) return;
       if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) current.runZoomCommand(message.key);
-      else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && message.key === 'escape' &&
+      else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && (message.key === 'z' || message.key === 'z-up')) {
+        if (message.key === 'z') { viewport.focus?.({ preventScroll: true }); zoomToolRef.current?.handleBridgeKeyDown(); }
+        else zoomToolRef.current?.handleBridgeKeyUp();
+      } else if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && message.key === 'escape' &&
           shouldDeselectOnBridgeEscape({ mode: current.mode, inspectedBoardId: current.inspectedBoardId, hasOpenDialog: Boolean(document.querySelector('dialog[open]')), selectedCount: selectedListRef.current.length })) {
         current.select(null, true); viewport.focus?.({ preventScroll: true });
       } else if (message.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
@@ -483,13 +489,19 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     select,
   });
 
+  const zoomTool = useCanvasZoomTool({
+    active, mode, onMode, area, adapter, behavior, clusterZoom, gesture,
+    isFreeTextEditingRef, suppressBoardClick, setHostPick, stopCamera,
+  });
+  zoomToolRef.current = zoomTool;
+
   useCanvasViewportInput({
     active, area, bridges, canMoveBoards,
     canUndoRedo: Boolean(canMoveBoards || canWriteAnnotation || canManageScenarios),
     gesture, lastPointer,
     sectionsRef, boardResizeRef, boardDragRef, flowLinksRef, guidesRef,
     sceneRef, modelRef, selectedListRef, isFreeTextEditingRef, onSelectAllRef, onDeleteSelectedRef, restore,
-    pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt,
+    pan, runZoomCommand, setHostPick, setMarquee, setSpacePan, stopCamera, zoomAt, zoomToolRef,
   });
 
   function marqueeHits(start, end) {
@@ -512,6 +524,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     suppressBoardClick.current = false;
     if (mode === 'comment') setPointer(null);
     const space = area.current.hasAttribute('data-space-pan');
+    if (zoomTool.handlePointerDown(event, space)) return;
     if (free.handlePointerDown(event, space)) return;
     if (boardResize.handlePointerDown(event, space)) return;
     if (sections.handlePointerDown(event, space)) return;
@@ -543,6 +556,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     event.currentTarget.focus({ preventScroll: true });
   }
   function movePan(event) {
+    if (zoomTool.handlePointerMove(event)) return;
     const previous = gesture.current;
     if (!previous || previous.id !== event.pointerId) return;
     if (previous.kind === 'marquee') {
@@ -565,6 +579,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     const previous = gesture.current;
     if (previous?.id !== event.pointerId) return;
     gesture.current = null;
+    if (previous.kind === 'zoom') {
+      zoomTool.handlePointerEnd(previous, event, options);
+      return;
+    }
     if (previous.kind === 'marquee') {
       setMarquee(null);
       finishMarqueeGesture({
@@ -640,6 +658,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
+      data-zoom-out={mode === 'zoom' && zoomTool.zoomOutMod ? '' : undefined}
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
       data-marquee={Boolean(marquee) || undefined}
@@ -661,7 +680,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       onPointerCancel={event => {
         free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture();
         if (boardGesture.current?.id === event.pointerId) stopBoardDrag();
-        if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
+        if (gesture.current?.id === event.pointerId) { const kind = gesture.current.kind; gesture.current = null; setMarquee(null); if (kind === 'zoom') zoomToolRef.current?.cancelBox(); }
       }}
       onClickCapture={event => {
         if (!event.detail || !suppressBoardClick.current) return;
@@ -678,7 +697,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (event.target === area.current) {
           const board = boardGesture.current;
           // 鼠标仍按着时捕获被意外释放：重新捕获继续手势。
-          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || shouldRecaptureMarquee(gesture.current, event.pointerId, event.buttons) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
+          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || (gesture.current?.kind === 'zoom' && gesture.current.id === event.pointerId) || shouldRecaptureMarquee(gesture.current, event.pointerId, event.buttons) || free.recapture(event.pointerId) || boardResize.isRecapturable(event.pointerId) || sections.isRecapturable(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
@@ -686,7 +705,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
           if (event.buttons === 0) { void free.endElementGesture(event); void boardResize.handlePointerUp(event); void sections.handlePointerUp(event, { lostCapture: true }); void dropBoard(event); endPan(event, { lostCapture: true }); } else { free.stopElementGesture(); boardResize.stopGesture(); sections.stopGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
-        if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
+        if (gesture.current?.id === event.pointerId) { const kind = gesture.current.kind; gesture.current = null; setMarquee(null); if (kind === 'zoom') zoomToolRef.current?.cancelBox(); }
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} data={data} runtime={runtime} propertyHistory={propertyHistory} canManageScenarios={canManageScenarios} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={canMoveBoards ? onExpandElement : null} expandingElement={expandingElement} selectedBoardIds={[...selectedBoardIds]} selectedBoardCount={selectedBoardIds.size} onCreateGroup={canMoveBoards ? (opts => { void sections.createGroup(opts?.clientX != null ? { boardIds: [], worldPoint: sections.clientToWorld(opts.clientX, opts.clientY) } : { boardIds: opts?.boardIds ?? null }); }) : null} onAutoArrange={canMoveBoards ? (scope => { void sections.autoArrange(scope); }) : null} onDeleteBoards={canMoveBoards ? (ids => { void onDeleteSelected?.(ids); }) : null} onInspectSection={canMoveBoards ? onInspectBoard : null} onDissolveSection={canMoveBoards ? (id => { void sections.dissolveGroup(id); }) : null} onDeleteSection={canMoveBoards ? (id => { void sections.deleteGroup(id); }) : null}>
         <div className="canvas-grid" aria-hidden="true" />
@@ -699,6 +718,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
+      {zoomTool.zoomBox && <div className="canvas-zoom-box" data-testid="canvas-zoom-box"
+        style={{ left: zoomTool.zoomBox.left, top: zoomTool.zoomBox.top, width: zoomTool.zoomBox.width, height: zoomTool.zoomBox.height }} aria-hidden="true" />}
       {sections.drawPreview && <div className="canvas-section-draw-preview" data-testid="section-draw-preview"
         style={{ left: sections.drawPreview.box.left, top: sections.drawPreview.box.top, width: sections.drawPreview.box.width, height: sections.drawPreview.box.height }} aria-hidden="true" />}
       {canMoveBoards && toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}

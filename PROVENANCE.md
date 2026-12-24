@@ -351,6 +351,8 @@
 - `packages/canvas/src/ui/use-overlay-dismiss.jsx`
 - `packages/canvas/src/canvas/use-board-drag.jsx`
 - `packages/canvas/src/canvas/use-canvas-viewport-input.jsx`
+- `packages/canvas/src/canvas/canvas-zoom-tool.mjs`
+- `packages/canvas/src/canvas/use-canvas-zoom-tool.jsx`
 - `packages/canvas/src/inspector/change-sheet-delivery.mjs`
 - `packages/canvas/src/inspector/change-sheet-mutations.mjs`
 - `packages/canvas/src/inspector/change-sheet-projection.mjs`

@@ -43,7 +43,7 @@ export function createCapabilityGate(runtime = null) {
   const canDeleteAnnotation = entry => canEditAnnotation(entry);
 
   function canChangeMode(targetMode) {
-    if (targetMode === 'preview') return true;
+    if (targetMode === 'preview' || targetMode === 'zoom') return true;
     if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section') return canEditCanvas;
     if (targetMode === 'comment') return canWriteAnnotation;
     return false;

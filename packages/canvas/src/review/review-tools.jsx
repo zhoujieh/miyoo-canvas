@@ -9,6 +9,7 @@ export const SHORTCUT_GROUPS = [
     { keys: ['⌘', '0'], label: '显示全部' },
     { keys: [['⌘', '+'], ['⌘', '=']], label: '放大画布' },
     { keys: ['⌘', '−'], label: '缩小画布' },
+    { keys: ['Z'], label: '框选放大', hint: '按住或轻按 Z 框选区域放大，单击放大、按住 ⌥ 单击缩小' },
     { keys: ['␣'], label: '平移画布', hint: '按住空格并拖动以平移画布' },
     { keys: ['⎋'], label: '关闭浮层', hint: '逐层关闭弹窗、元素点选、评论与检查器' },
     { keys: ['?'], label: '快捷键一览' },
@@ -150,8 +151,9 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   else if (key === '?') openHelp();
   else if (event.shiftKey) return false;
   else if (key === 'v') {
-    if (!canEditCanvas) return false;
-    changeMode(mode === 'edit' ? 'preview' : 'edit');
+    if (mode === 'zoom') changeMode('preview');
+    else if (!canEditCanvas) return false;
+    else changeMode(mode === 'edit' ? 'preview' : 'edit');
   } else if (key === 't') {
     if (!canEditCanvas) return false;
     changeMode(mode === 'text' ? 'preview' : 'text');

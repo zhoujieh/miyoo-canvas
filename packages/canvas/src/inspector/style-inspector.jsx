@@ -358,6 +358,8 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
+export const STYLE_INSPECTOR_TITLE = '直接修改样式';
+
 export function StyleInspector({
   styles,
   notice,
@@ -366,10 +368,9 @@ export function StyleInspector({
 }) {
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
-  const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   const canExpand = Boolean(element.expandable && onExpandElement);
 
-  return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
+  return <InspectorPanel title={STYLE_INSPECTOR_TITLE} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
     (styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">

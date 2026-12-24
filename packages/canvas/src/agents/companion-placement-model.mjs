@@ -3,11 +3,13 @@
  *
  * 4 条第一性原理几何规则：
  * 1) 安全视口 `safe`：扣除可见左侧场景面板、右侧属性面板、工具栏、底栏与视口内边距；
- * 2) 特例 1 — `COMMENT_DRAFT`：以单行实际视觉高度（42px）与头像钉中心垂直居中对齐（y = point.y - 21），右侧优先、放不下翻左侧；
+ * 2) 特例 1 — `COMMENT_DRAFT`：以单行实际视觉高度（48px）与头像钉中心垂直居中对齐（y = point.y - 24），右侧优先、放不下翻左侧；
  * 3) 特例 2 — `EMPTY_SCENE` / `SCENE_CREATED`：指针在左栏或未点画布内部且左栏可见时停靠左栏右缘（对齐场景行中心），点画布空白区就近落位；
- * 4) 统一核心（`SECTION` / `BOARD` / `BOARDS` / `ELEMENT` / `PIN`）：沿不可遮挡容器 `hostRect` 四条外缘正交投影 `focusPoint`，
- *    按「第 1 级硬避障零重叠（全量画板含 Section 内部画板、容器自身、操作按钮、标题栏、固定面板、视口溢出均为 0）
- *    → 第 2 级欧氏距离最优（距 `focusPoint` 最近）→ 第 3 级展开锁边（`lockedSide`）」严格分级求解。
+ * 4) 统一核心（`SECTION` / `BOARD` / `BOARDS` / `ELEMENT` / `PIN`）：
+ *    - 容器选中态（`BOARD` / `BOARDS` / `SECTION`）遵循「行为落点优先，碰壁才避让」：若有效 `lastPointerPoint` 在安全视口空白区且
+ *      微偏移 12px 落位与全部硬障碍零重叠，则直接停在鼠标行为落点附近并按四周剩余空间选最宽松展开方向；
+ *    - 若落点压在画板、元素、操作栏或侧栏内部（碰壁），则退回沿不可遮挡容器 `hostRect` 四条外缘正交投影 `focusPoint`，
+ *      按「第 1 级硬避障零重叠 → 第 2 级欧氏距离最优 → 第 3 级展开锁边（`lockedSide`）」严格分级求解。
  */
 
 export const COMPANION_STATES = Object.freeze({
@@ -31,8 +33,8 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
 });
 
 export const COMPANION_PILL_SIZE = 44;
-export const COMPANION_COMPOSER_WIDTH = 320;
-export const COMPANION_COMPOSER_HEIGHT = 42;
+export const COMPANION_COMPOSER_WIDTH = 368;
+export const COMPANION_COMPOSER_HEIGHT = 48;
 export const COMPANION_CARD_WIDTH = 420;
 export const COMPANION_CARD_HEIGHT = 460;
 export const COMMENT_PIN_SIZE = 28;
@@ -44,6 +46,12 @@ export const TOP_HEADING_EXTRA_GAP_PX = 10;
 export const VIEWPORT_PADDING_PX = 12;
 
 const VALID_SIDES = new Set(['left', 'right', 'top', 'bottom']);
+const POINTER_FIRST_ANCHOR_KINDS = new Set([
+  COMPANION_ANCHOR_KINDS.BOARD,
+  COMPANION_ANCHOR_KINDS.BOARDS,
+  COMPANION_ANCHOR_KINDS.SECTION,
+]);
+const POINTER_SIDE_ORDER = ['right', 'left', 'bottom', 'top'];
 const LEFT_DOCK_THRESHOLD_PX = 32;
 const ACTION_KINDS = new Set(['board-actions', 'board-heading', 'section-actions']);
 const CHROME_KINDS = new Set(['inspector', 'toolbar', 'left-panel', 'bottom-bar']);
@@ -423,8 +431,147 @@ function compareLevel1(a, b) {
   return 0;
 }
 
+function pointInsideRect(pt, rect) {
+  return Boolean(pt && rect && pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom);
+}
+
+function boxHardOverlap(box, hostRect, allObstacles) {
+  let total = 0;
+  let hostMatched = false;
+  for (const obs of allObstacles) {
+    const area = rectOverlapArea(box, obs);
+    if (area <= 0) continue;
+    if (isSameRect(obs, hostRect)) hostMatched = true;
+    total += area;
+  }
+  if (hostRect && !hostMatched) total += rectOverlapArea(box, hostRect);
+  return total;
+}
+
+function computeDirectionalFreeSpan(side, pillX, pillY, expandBox, hostRect, allObstacles, safe) {
+  const blockers = hostRect ? [hostRect, ...allObstacles] : allObstacles;
+  if (side === 'right') {
+    let limit = safe.right;
+    for (const obs of blockers) {
+      if (obs.bottom > expandBox.top && obs.top < expandBox.bottom && obs.left >= pillX) {
+        limit = Math.min(limit, obs.left);
+      }
+    }
+    return Math.max(0, limit - pillX);
+  }
+  if (side === 'left') {
+    const anchorRight = pillX + COMPANION_PILL_SIZE;
+    let limit = safe.left;
+    for (const obs of blockers) {
+      if (obs.bottom > expandBox.top && obs.top < expandBox.bottom && obs.right <= anchorRight) {
+        limit = Math.max(limit, obs.right);
+      }
+    }
+    return Math.max(0, anchorRight - limit);
+  }
+  if (side === 'bottom') {
+    let limit = safe.bottom;
+    for (const obs of blockers) {
+      if (obs.right > expandBox.left && obs.left < expandBox.right && obs.top >= pillY) {
+        limit = Math.min(limit, obs.top);
+      }
+    }
+    return Math.max(0, limit - pillY);
+  }
+  const anchorBottom = pillY + COMPANION_PILL_SIZE;
+  let limit = safe.top;
+  for (const obs of blockers) {
+    if (obs.right > expandBox.left && obs.left < expandBox.right && obs.bottom <= anchorBottom) {
+      limit = Math.max(limit, obs.bottom);
+    }
+  }
+  return Math.max(0, anchorBottom - limit);
+}
+
 /**
- * 统一「四向正交最近零遮挡出口」定位求解器。
+ * 容器选中态（BOARD / BOARDS / SECTION）行为落点优先定位：
+ * - 有效 lastPointerPoint 落在安全视口空白区且微偏移 gap 的落位与全部硬障碍零重叠 → 直接停在鼠标行为落点附近并按四周剩余空间选最宽松展开方向；
+ * - 落点压在画板、元素、操作栏、标题栏或侧栏内部（碰壁），或四向微偏移均碰壁/溢出 → 返回 null 退回四向正交外缘避让算法。
+ */
+function tryPlaceAtPointer({
+  anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, gap,
+}) {
+  if (!POINTER_FIRST_ANCHOR_KINDS.has(anchor.kind) || !isFinitePoint(lastPointerPoint)) return null;
+  const { x: px, y: py } = lastPointerPoint;
+  if (px < safe.left || px > safe.right || py < safe.top || py > safe.bottom) return null;
+  if (pointInsideRect(lastPointerPoint, hostRect) || allObstacles.some(obs => pointInsideRect(lastPointerPoint, obs))) {
+    return null;
+  }
+
+  const expandW = isPill ? Math.min(COMPANION_COMPOSER_WIDTH, availW) : width;
+  const expandH = isPill ? COMPANION_COMPOSER_HEIGHT : height;
+  const rawCandidates = [
+    { side: 'right', pillX: px + gap, pillY: py - COMPANION_PILL_SIZE / 2 },
+    { side: 'left', pillX: px - gap - COMPANION_PILL_SIZE, pillY: py - COMPANION_PILL_SIZE / 2 },
+    { side: 'bottom', pillX: px - COMPANION_PILL_SIZE / 2, pillY: py + gap },
+    { side: 'top', pillX: px - COMPANION_PILL_SIZE / 2, pillY: py - gap - COMPANION_PILL_SIZE },
+  ];
+
+  const cleanPills = rawCandidates.map(cand => {
+    const rawPill = {
+      left: cand.pillX,
+      top: cand.pillY,
+      right: cand.pillX + COMPANION_PILL_SIZE,
+      bottom: cand.pillY + COMPANION_PILL_SIZE,
+    };
+    const pillHard = boxHardOverlap(rawPill, hostRect, allObstacles) + viewportOverflowArea(rawPill, safe);
+    const expandBox = buildBoxForSide({ side: cand.side, pillX: cand.pillX, pillY: cand.pillY, width: expandW, height: expandH, safe });
+    const rawExpand = {
+      left: expandBox.rawLeft,
+      top: expandBox.rawTop,
+      right: expandBox.rawLeft + expandBox.width,
+      bottom: expandBox.rawTop + expandBox.height,
+    };
+    const expandHard = boxHardOverlap(expandBox, hostRect, allObstacles) + viewportOverflowArea(rawExpand, safe);
+    const freeSpan = computeDirectionalFreeSpan(cand.side, cand.pillX, cand.pillY, expandBox, hostRect, allObstacles, safe);
+    return {
+      ...cand,
+      pillClean: pillHard === 0,
+      expandClean: expandHard === 0,
+      expandHard,
+      freeSpan,
+    };
+  }).filter(item => item.pillClean);
+
+  if (!cleanPills.length) return null;
+
+  let winner;
+  if (lockedSide && VALID_SIDES.has(lockedSide)) {
+    winner = cleanPills.find(item => item.side === lockedSide) ?? null;
+    if (!winner) return null;
+  } else {
+    cleanPills.sort((a, b) => {
+      if (a.expandClean !== b.expandClean) return a.expandClean ? -1 : 1;
+      if (!a.expandClean && Math.abs(a.expandHard - b.expandHard) > 1) return a.expandHard - b.expandHard;
+      if (Math.abs(a.freeSpan - b.freeSpan) > 1) return b.freeSpan - a.freeSpan;
+      return POINTER_SIDE_ORDER.indexOf(a.side) - POINTER_SIDE_ORDER.indexOf(b.side);
+    });
+    winner = cleanPills[0];
+  }
+
+  const finalBox = isPill
+    ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE }
+    : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe });
+  return makePlacement({
+    x: finalBox.left,
+    y: finalBox.top,
+    width,
+    height,
+    side: winner.side,
+    growOrigin: GROW_ORIGIN_BY_SIDE[winner.side] ?? 'center top',
+    degradedToBoard: false,
+    overlapArea: isPill ? 0 : boxHardOverlap(finalBox, hostRect, allObstacles),
+    bridgeRect: isPill ? null : buildHoverBridgeRect({ anchor, side: winner.side, finalBox, width, height, gap }),
+  });
+}
+
+/**
+ * 统一「行为落点优先，碰壁才避让（四向正交最近零遮挡出口）」定位求解器。
  */
 export function computeCompanionPlacement({
   anchor,
@@ -456,7 +603,7 @@ export function computeCompanionPlacement({
   const width = Math.min(Math.max(COMPANION_PILL_SIZE, surfaceWidth ?? (isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH)), availW);
   const height = surfaceHeight ?? (isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
 
-  // 特例 1：按 C 评论打点（42px 单行视觉高度与头像钉中心 y - 21 垂直居中对齐）
+  // 特例 1：按 C 评论打点（48px 单行视觉高度与头像钉中心 y - 24 垂直居中对齐）
   if (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && isFinitePoint(anchor.point)) {
     const draftW = Math.min(Math.max(COMPANION_PILL_SIZE, surfaceWidth ?? (isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH)), availW);
     const draftH = surfaceHeight ?? (isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
@@ -474,6 +621,10 @@ export function computeCompanionPlacement({
   const isVisibleElement = anchor.kind === COMPANION_ANCHOR_KINDS.ELEMENT && Boolean(elementRect) && !degradedToBoard;
 
   const allObstacles = buildObstacleList({ anchor, obstacles, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect });
+  const pointerPlacement = tryPlaceAtPointer({
+    anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, gap,
+  });
+  if (pointerPlacement) return pointerPlacement;
   const actionObstacles = allObstacles.filter(obs => ACTION_KINDS.has(obs.kind));
   const activeBoardIds = new Set([...(anchor.boardId ? [anchor.boardId] : []), ...(Array.isArray(anchor.boardIds) ? anchor.boardIds.filter(Boolean) : [])]);
 

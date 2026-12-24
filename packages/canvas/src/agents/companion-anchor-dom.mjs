@@ -264,8 +264,8 @@ export function measureDomAnchor({
     return null;
   }
 
-  // 2b) 按 C 处于评论模式但尚未落点 → 等待点击落点时隐藏
-  if (mode === 'comment') {
+  // 2b) 按 C 处于评论模式尚未落点或处于 Z 框选放大模式时隐藏
+  if (mode === 'comment' || mode === 'zoom') {
     return null;
   }
 
