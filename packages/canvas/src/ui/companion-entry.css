@@ -92,6 +92,13 @@
   z-index: 4;
 }
 
+.companion-slash-slot[data-placement="bottom"] {
+  inset-block-end: auto;
+  inset-block-start: 100%;
+  margin-block-end: 0;
+  margin-block-start: var(--spacing-xs);
+}
+
 .companion-capsule-context {
   display: flex;
   flex-direction: column;

@@ -18,6 +18,17 @@ import {
 const EMPTY = Object.freeze([]);
 export const CAPSULE_SINGLE_LINE_HEIGHT = 24;
 export const CAPSULE_MAX_HEIGHT = 140;
+export const SLASH_MENU_TOP_FLIP_THRESHOLD = 240;
+
+/**
+ * 决定 `/` 斜杠命令菜单的弹出方向：胶囊靠近视口顶部（top < 240px）时自动翻转向下展开，避免被顶边裁切。
+ */
+export function resolveSlashMenuPlacement(rect, threshold = SLASH_MENU_TOP_FLIP_THRESHOLD) {
+  if (rect && Number.isFinite(rect.top) && rect.top < threshold) {
+    return 'bottom';
+  }
+  return 'top';
+}
 
 /**
  * 测量单行极简胶囊 textarea 高度：
@@ -90,7 +101,9 @@ export function CompanionCapsule({
   const [dismissedSig, setDismissedSig] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [multiline, setMultiline] = useState(false);
+  const [slashPlacement, setSlashPlacement] = useState('top');
 
+  const capsuleRef = useRef(null);
   const inputRef = useRef(null);
   const openAtDownRef = useRef(false);
 
@@ -142,6 +155,12 @@ export function CompanionCapsule({
     onSlashOpenChange?.(slashOpen);
     return () => onSlashOpenChange?.(false);
   }, [slashOpen, onSlashOpenChange]);
+
+  useLayoutEffect(() => {
+    if (!slashOpen) return;
+    const nextPlacement = resolveSlashMenuPlacement(capsuleRef.current?.getBoundingClientRect?.());
+    setSlashPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
+  }, [slashOpen, slashSig]);
 
   const handleChooseSlashItem = item => {
     if (!item) return;
@@ -198,6 +217,7 @@ export function CompanionCapsule({
 
   return (
     <motion.div
+      ref={capsuleRef}
       className="companion-capsule"
       data-testid="companion-entry-composer"
       data-multiline={multiline ? 'true' : undefined}
@@ -208,13 +228,17 @@ export function CompanionCapsule({
       onCompositionEnd={() => onComposingChange?.(false)}
     >
       {slashOpen && (
-        <div className="companion-slash-slot" data-testid="companion-composer-slash-slot">
+        <div
+          className="companion-slash-slot"
+          data-testid="companion-composer-slash-slot"
+          data-placement={slashPlacement}
+        >
           <SlashCommandMenu
             items={slashItems}
             activeIndex={activeIndex}
             selectedIds={selectedSlashIds}
             query={slashTrigger?.query ?? ''}
-            placement="top"
+            placement={slashPlacement}
             onHoverIndex={setActiveIndex}
             onSelect={handleChooseSlashItem}
             onClose={() => setDismissedSig(slashSig)}

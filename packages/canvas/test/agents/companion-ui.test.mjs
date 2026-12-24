@@ -676,10 +676,18 @@ test('[业务] companion-capsule：40px 展开首帧空输入绝不误撑高，�
   const {
     CAPSULE_SINGLE_LINE_HEIGHT,
     measureCapsuleTextareaHeight,
+    resolveSlashMenuPlacement,
   } = await loadBundledModule('src/agents/companion-capsule.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+
+  // 靠近视口顶部（top < 240）时自动翻转向下展开，避免被顶边裁切
+  assert.equal(resolveSlashMenuPlacement({ top: 120 }), 'bottom');
+  assert.equal(resolveSlashMenuPlacement({ top: 239 }), 'bottom');
+  assert.equal(resolveSlashMenuPlacement({ top: 240 }), 'top');
+  assert.equal(resolveSlashMenuPlacement({ top: 420 }), 'top');
+  assert.equal(resolveSlashMenuPlacement(null), 'top');
 
   // 模拟从 40px 圆形入口展开首帧：若读取 scrollHeight 会误报 140px
   let scrollHeightReads = 0;
