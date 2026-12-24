@@ -69,7 +69,7 @@ function projectUnifiedPinToScreen(pin, area, bridges) {
   if (!pin || !area) return null;
 
   if (pin.placement === PIN_PLACEMENTS.CANVAS) {
-    const pt = projectWorldPointToScreen(pin.point, area);
+    const pt = projectWorldPointToScreen(pin.worldPoint ?? pin.point, area);
     if (!pt) return null;
     return { x: pt.x, y: pt.y, anchorVisible: true };
   }

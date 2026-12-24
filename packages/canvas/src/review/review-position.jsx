@@ -14,7 +14,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
   latest.current = { scene, review, bridges, voiceState };
   // 同一标记由草稿转正文时保留投影和锚点订阅。
   const voiceTargetId = voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' ? voiceState.id : null;
-  const targetId = voiceTargetId ?? (review.draft?.type === 'add' ? review.draft.id : review.active);
+  const targetId = voiceTargetId ?? ((review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas') ? review.draft.id : review.active);
   useLayoutEffect(() => {
     if (!visible) {
       setProjection(null);
@@ -46,8 +46,10 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
       }
       for (const item of review.items) include(item);
       if (review.note && !review.items.some(item => item.id === review.note.id)) include(review.note);
-      for (const draft of review.parked) include(draft.anchor, draft.id);
-      if (review.draft?.type === 'add') include(review.draft.anchor, review.draft.id);
+      for (const draft of review.parked) {
+        if (draft?.targetKind !== 'free-canvas') include(draft.anchor, draft.id);
+      }
+      if (review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas') include(review.draft.anchor, review.draft.id);
       if (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor) {
         include(voiceState.anchor, voiceState.id);
       }
@@ -97,10 +99,11 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
         if (screen) pins.push({ ...screen, id: item.id });
       }
       for (const draft of review.parked) {
+        if (draft?.targetKind === 'free-canvas') continue;
         const screen = point(draft.anchor, false, draft.id);
         if (screen) parked.push({ ...screen, id: draft.id });
       }
-      const adding = review.draft?.type === 'add';
+      const adding = review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas';
       const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id, adding);
       const voicePoint = (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor)
         ? point(voiceState.anchor, true, voiceState.id, true)

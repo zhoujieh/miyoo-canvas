@@ -379,6 +379,7 @@ export function observeCompanionPlaneLayout({
   plane,
   win = typeof window !== 'undefined' ? window : null,
   bridges = null,
+  getAnchor = null,
   onGestureChange,
   onRemeasure,
   MutationObserverCtor = typeof MutationObserver === 'function' ? MutationObserver : null,
@@ -405,7 +406,9 @@ export function observeCompanionPlaneLayout({
       if (isPlaneBusy()) return;
       const bumpLayout = layoutDirty;
       layoutDirty = false;
-      onRemeasure?.({ bumpLayout });
+      const snapshot = measureCompanionLayoutSnapshot(typeof getAnchor === 'function' ? getAnchor() : null);
+      snapshot.cameraMoving = Boolean(plane.hasAttribute?.('data-camera-moving'));
+      onRemeasure?.({ bumpLayout, snapshot });
     },
     scheduleFrame || cancelFrame ? { scheduleFrame, cancelFrame } : undefined,
   );
@@ -559,4 +562,32 @@ export function readCompanionChromeRects(doc = typeof document !== 'undefined' ?
     leftPanelRect: readChromeElementRect(COMPANION_CHROME_SELECTORS.leftPanel, doc),
     bottomBarRect: readChromeElementRect(COMPANION_CHROME_SELECTORS.bottomBar, doc),
   };
+}
+
+/**
+ * 在单帧 `rAF` 调度器内一次性采集视口、四周工具栏与画布实时禁区，供 Render 期纯只读消费（零强制 Reflow）。
+ */
+export function measureCompanionLayoutSnapshot(anchor = null, doc = typeof document !== 'undefined' ? document : null) {
+  const plane = doc?.querySelector?.('.canvas-plane') ?? null;
+  return {
+    viewportRect: readCompanionViewportRect(),
+    chromeRects: readCompanionChromeRects(doc),
+    liveObstacles: collectCompanionLiveObstacles(anchor, doc),
+    cameraMoving: Boolean(plane?.hasAttribute?.('data-camera-moving')),
+  };
+}
+
+export function companionLayoutSnapshotSignature(snapshot) {
+  if (!snapshot) return '';
+  const fmt = r => (r ? `${Math.round(r.left ?? 0)},${Math.round(r.top ?? 0)},${Math.round(r.width ?? 0)},${Math.round(r.height ?? 0)}` : '');
+  const chrome = snapshot.chromeRects ?? {};
+  return JSON.stringify([
+    fmt(snapshot.viewportRect),
+    fmt(chrome.inspectorRect),
+    fmt(chrome.toolbarRect),
+    fmt(chrome.leftPanelRect),
+    fmt(chrome.bottomBarRect),
+    snapshot.cameraMoving ? 1 : 0,
+    (snapshot.liveObstacles ?? []).map(o => `${o.kind}:${o.boardId ?? ''}:${fmt(o)}`),
+  ]);
 }

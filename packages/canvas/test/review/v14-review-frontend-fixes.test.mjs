@@ -82,9 +82,9 @@ test('[业务] P1-2 & P1-4①：loadSceneThreads 携带 PageToken + agentId，�
   assert.equal(scheduled.length, 1);
   scheduled[0]();
   const snap = store.getSnapshot();
-  assert.equal(snap.streamingByTurn.turn_live_1.text, '已完成按钮圆角改为 12px');
-  assert.equal(snap.streamingByTurn.turn_live_1.status, 'done');
-  assert.ok(snap.turnsByScene['scene-a'].some(t => t.turnId === 'turn_live_1' && t.replyExcerpt === '已完成按钮圆角改为 12px'));
+  // #229 P1-2：收到 status='done' 并合入 turnsByScene 后立即清理 streamingByTurn
+  assert.equal(snap.streamingByTurn.turn_live_1, undefined);
+  assert.ok(snap.turnsByScene['scene-a'].some(t => t.turnId === 'turn_live_1' && t.status === 'replied' && t.replyExcerpt === '已完成按钮圆角改为 12px'));
 });
 
 test('[业务] P1-3④：UnifiedAvatarPinsPortal 事件驱动单帧脏测量，画面静止时零永动 rAF', async () => {

@@ -6,7 +6,7 @@ import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, Sh
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { CompanionOverlayPortal } from '../review/unified-avatar-pins';
 import { themeStore } from '../workspace/theme.mjs';
-import { COMPANION_CHROME_SELECTORS, collectCompanionLiveObstacles, readCompanionChromeRects, readCompanionViewportRect } from './companion-anchor-dom.mjs';
+import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companion-anchor-dom.mjs';
 import {
   CAPSULE_EXPANDED_WIDTH,
   CAPSULE_SINGLE_ROW_HEIGHT,
@@ -17,7 +17,7 @@ import { CompanionContextReticle } from './companion-context-reticle';
 import { CompanionSessionCard } from './companion-session-card';
 import { SlashCommandMenu, handleSlashKeyDown } from './slash-command-menu';
 import { SLASH_ITEM_KINDS, applySlashSelection, clampActiveIndex, filterSlashItems, parseSlashTrigger } from './slash-command-model.mjs';
-import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   CompanionPillButton, PILL_DRAG_ELASTIC, PILL_DRAG_TRANSITION,
   resolveCompanionPillAvatarStatus, useCompanionEntryNonce, useCompanionPillInteraction,
@@ -31,6 +31,7 @@ import {
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
+const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0.65 };
 
@@ -41,10 +42,10 @@ export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects, resolveCompanionP
  * 44×44 MiYoo IP 微光球 ⇄ 368px 舒展胶囊 (`CompanionCapsule`) ⇄ 420px 会话卡 (`CompanionSessionCard`)。
  */
 export function CompanionEntrySurface({
-  state, dispatch, sceneId, sceneTitle = '', connected = true, canCollaborateAgent = true,
+  state, dispatch, sceneId, sceneTitle = '', sceneBoardIds = EMPTY, connected = true, canCollaborateAgent = true,
   agents = EMPTY, targetAgent = null, isSceneWorking = false, launchState = null, storage = null,
   changeItems = EMPTY, focusItems = EMPTY, voice = null, promptVoiceResult = null, restoreNotice = null,
-  lastPointerPoint = null, layoutVersion = 0, obstacles = null, viewportRect = null, inspectorRect = null,
+  lastPointerPoint = null, layoutVersion = 0, layoutSnapshot = null, obstacles = null, viewportRect = null, inspectorRect = null,
   toolbarRect = null, leftPanelRect = null, bottomBarRect = null, onSelectSession = null, onConfirmLaunch = null,
   onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null,
@@ -85,11 +86,12 @@ export function CompanionEntrySurface({
   const pendingSubmitRef = useRef(null);
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
+  const sceneTurns = useCompanionStreamStore(s => s.turnsByScene[sceneId] ?? EMPTY, store);
   const capabilities = useCompanionStreamStore(s => s.capabilities, store);
-  const pendingAskCount = useMemo(
-    () => askQueue.filter(ask => ask?.status === 'pending').length,
-    [askQueue],
-  );
+  const sceneTurnIds = useMemo(() => new Set(sceneTurns.map(t => t?.turnId).filter(Boolean)), [sceneTurns]);
+  const pendingAskCount = useMemo(() => askQueue.filter(ask => ask?.status === 'pending' && isAskVisibleForScene(ask, {
+    sceneId, sceneBoardIds, agentId: targetAgent?.agentId ?? null, focusTurnId: state.focusTurnId ?? null, sceneTurnIds,
+  })).length, [askQueue, sceneId, sceneBoardIds, targetAgent?.agentId, state.focusTurnId, sceneTurnIds]);
   const skills = capabilities?.skills ?? EMPTY;
   const mcps = capabilities?.mcps ?? EMPTY;
 
@@ -211,7 +213,7 @@ export function CompanionEntrySurface({
   const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
   const isCameraMoving = Boolean(
     state.gestureSuppressed
-    || (isCommentDraft && typeof document !== 'undefined' && document.querySelector?.('.canvas-plane')?.hasAttribute?.('data-camera-moving')),
+    || (isCommentDraft && layoutSnapshot?.cameraMoving),
   );
   const isPinSurfaceShared = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (isCard || isComposer));
   const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
@@ -231,12 +233,12 @@ export function CompanionEntrySurface({
   const activeDraggedPos = (!isCommentDraft && !isPinSurfaceShared) ? pillInteraction.activeDraggedPos : null;
 
   const { placement, safeViewport } = useMemo(() => {
-    const chromeRects = readCompanionChromeRects();
-    const vp = viewportRect ?? readCompanionViewportRect();
-    const resolvedInspector = inspectorRect ?? chromeRects.inspectorRect;
-    const resolvedToolbar = toolbarRect ?? chromeRects.toolbarRect;
-    const resolvedLeft = leftPanelRect ?? chromeRects.leftPanelRect;
-    const resolvedBottom = bottomBarRect ?? chromeRects.bottomBarRect;
+    const chromeRects = layoutSnapshot?.chromeRects ?? {};
+    const vp = viewportRect ?? layoutSnapshot?.viewportRect ?? DEFAULT_VIEWPORT_RECT;
+    const resolvedInspector = inspectorRect ?? chromeRects.inspectorRect ?? null;
+    const resolvedToolbar = toolbarRect ?? chromeRects.toolbarRect ?? null;
+    const resolvedLeft = leftPanelRect ?? chromeRects.leftPanelRect ?? null;
+    const resolvedBottom = bottomBarRect ?? chromeRects.bottomBarRect ?? null;
     const safe = computeCompanionSafeViewport({
       viewport: vp, inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar,
       leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
@@ -266,7 +268,7 @@ export function CompanionEntrySurface({
     const effectiveLockedSide = state.lockedSide ?? pinnedSideRef.current.side;
     const resolved = computeCompanionPlacement({
       anchor: state.anchor, viewport: vp, phase: placementPhase, ...composerSurfaceSize,
-      obstacles: obstacles ?? collectCompanionLiveObstacles(state.anchor), lastPointerPoint,
+      obstacles: obstacles ?? layoutSnapshot?.liveObstacles ?? EMPTY, lastPointerPoint,
       inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar, leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
       prevSide: state.placementSide, prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide,
     });
@@ -278,7 +280,7 @@ export function CompanionEntrySurface({
     }
     return { placement: resolved, safeViewport: safe };
   }, [
-    state.anchor, anchorTargetKey, activeDraggedPos, viewportRect, placementPhase, isHoverOrExpanded,
+    state.anchor, anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, isHoverOrExpanded,
     layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
     leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide, state.styleSummary, state.styleDiffs,
   ]);
@@ -602,7 +604,7 @@ export function CompanionEntrySurface({
           transition={isPinSurfaceShared ? sharedContentTransition : contentFadeTransition}
         >
           <CompanionSessionCard
-            sceneId={sceneId} sceneTitle={sceneTitle} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
+            sceneId={sceneId} sceneTitle={sceneTitle} sceneBoardIds={sceneBoardIds} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
             styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} onUndoPendingStyles={handleUndoStyles} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
