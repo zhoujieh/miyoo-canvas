@@ -26,6 +26,7 @@ import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, reducedMotion } from '../ui/motion';
 import { SCENE_FIT_CEILING, applySceneSwitchCamera, defaultCamera, fitSceneCamera, resolveSceneMountCamera, runSceneEntryTransition, titleGeometry } from './camera-session.mjs';
+import { canvasCameraStore } from './canvas-camera-store.mjs';
 import { applySelectAll } from './top-level-selection.mjs';
 import { finishMarqueeGesture, marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld, shouldDeselectOnBridgeEscape, shouldRecaptureMarquee } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
@@ -42,7 +43,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   statusControls, history, propertyHistory = history, styleHistory, historyEngine = null, historyNotice = '', onHelp, agents = noAgents, connectedAgents = noAgents, derivedAgents = null, activeGlowBoardIds = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, cameraStore = canvasCameraStore, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -136,9 +137,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   useLayoutEffect(() => {
     if (!active) {
       stopCamera();
+      cameraStore.setMoving(false);
       setSpacePan(false);
     }
-  }, [active, stopCamera, setSpacePan]);
+  }, [active, stopCamera, cameraStore, setSpacePan]);
   const [saved] = useState(() => cameraSession.view(scene.id));
   const [destination] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
@@ -154,8 +156,23 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     enteringScene, destination, scene, boardFocus, reduced: reducedMotion(), clamp: clampZoom,
   }));
   const behavior = useRef((!enteringScene && destination !== defaultCamera) || enteringScene ? 'free' : 'fit');
-  const [zoom, setZoom] = useState(initialCamera.s);
+  const [zoomTier, setZoomTier] = useState(() => ({
+    density: canvasDensity(initialCamera.s),
+    hideTitles: shouldHideBoardTitles(initialCamera.s),
+  }));
+  const zoomTierRef = useRef(zoomTier);
+  zoomTierRef.current = zoomTier;
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
+  useLayoutEffect(() => {
+    const plane = area.current;
+    if (!plane) return undefined;
+    cameraStore.bindPlane(plane);
+    cameraStore.update(camera.current, { plane, moving: false });
+    return () => {
+      cameraStore.setMoving(false);
+      cameraStore.unbindPlane(plane);
+    };
+  }, [cameraStore]);
   const sources = useMemo(() => buildAllBoardSources({ model, scene, runtime, previews }), [model, scene, runtime, previews]);
   const sceneBoardIds = useMemo(() => new Set(scene.boards.map(board => board.id)), [scene.boards]);
   const policy = runtime?.policy.liveBudget;
@@ -223,14 +240,19 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     style.setProperty('--board-outline-idle', 1 / viewport.zoom + 'px');
     style.setProperty('--grid-x', (viewport.x % 18 + 18) % 18 + 'px');
     style.setProperty('--grid-y', (viewport.y % 18 + 18) % 18 + 'px');
-    style.setProperty('--miyoo-camera-x', viewport.x + 'px');
-    style.setProperty('--miyoo-camera-y', viewport.y + 'px');
-    style.setProperty('--miyoo-camera-zoom', viewport.zoom);
-    setZoom(viewport.zoom);
+    const nextDensity = canvasDensity(viewport.zoom);
+    const nextHideTitles = shouldHideBoardTitles(viewport.zoom);
+    if (area.current.dataset.density !== nextDensity) area.current.dataset.density = nextDensity;
+    area.current.toggleAttribute('data-board-titles-hidden', nextHideTitles);
+    if (zoomTierRef.current.density !== nextDensity || zoomTierRef.current.hideTitles !== nextHideTitles) {
+      const nextTier = { density: nextDensity, hideTitles: nextHideTitles };
+      zoomTierRef.current = nextTier;
+      setZoomTier(nextTier);
+    }
     updateLiveRef.current?.();
     guidePaint.current?.();
     if (!sceneEntering.current) cameraSession.update(sceneRef.current.id, viewport);
-  });
+  }, { planeRef: area, cameraStore });
   const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment ?? sectionGuides?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing ?? sectionGuides?.spacing, historyEngine });
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
@@ -660,7 +682,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-zoom-out={mode === 'zoom' && zoomTool.zoomOutMod ? '' : undefined}
       data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
-      data-density={canvasDensity(zoom)} data-board-titles-hidden={shouldHideBoardTitles(zoom) || undefined}
+      data-density={zoomTier.density} data-board-titles-hidden={zoomTier.hideTitles || undefined}
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || elementPreview?.hasBoards || sections.hasMovingBoards || undefined}
       data-board-swapping={preview?.swapping || undefined}
@@ -737,7 +759,15 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         overlays={overlays} onToggleOverlays={onToggleOverlays} agentTrigger={agentTrigger} changeSheetTrigger={changeSheetTrigger} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
-      visible={active && (Boolean(review.voice?.isActive) || (mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))))}
+      visible={Boolean(active && (
+        Boolean(review.voice?.isActive)
+        || Boolean(review.active)
+        || Boolean(review.remove)
+        || Boolean(review.draft && review.draft.targetKind !== 'free-canvas')
+        || Boolean(overlays && Array.isArray(review.parked) && review.parked.some(entry => entry?.targetKind !== 'free-canvas'))
+        || mode === 'comment'
+        || (!(canCollaborateAgent && !isPublicReview) && mode !== 'edit' && overlays)
+      ))}
       overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} hideDraftComposer={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
       agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
@@ -746,6 +776,6 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       onMarkHandled={onMarkHandled}
       onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
-      zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
+      cameraStore={cameraStore} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;
 }

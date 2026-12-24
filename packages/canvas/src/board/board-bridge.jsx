@@ -15,6 +15,7 @@ import {
 import { createContainerHandshakeGuard, createIframeReloader, shouldExpectAppContainer } from './container-handshake.mjs';
 import { emitBoardAuthRequired } from '../workspace/service-login-model.mjs';
 import { markPointerModality } from '../workspace/preferences.mjs';
+import { createBoardAnchorCache, createFrameAnchorController } from '../canvas/canvas-anchor-store.mjs';
 
 export const PageRecovery = createContext(null);
 
@@ -71,6 +72,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
       for (const listener of listeners) listener();
     };
     const snapshotCtrl = createBoardSnapshotController({ isPublicReviewRef, changed });
+    const anchorCache = createBoardAnchorCache();
     const clearExitTimer = id => {
       const timer = exitTimers.get(id);
       if (timer) {
@@ -218,6 +220,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
         if (stacks.delete(id)) changed();
       },
       ...snapshotCtrl,
+      ...anchorCache,
       get isPublicReview() { return Boolean(isPublicReviewRef.current); },
       changed,
     };
@@ -319,7 +322,8 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
   let canGoBack = false;
   let state;
   let appliedTheme;
-  let anchorPoints = {}, linkAnchors = {};
+  let linkAnchors = {};
+  const anchorCtrl = createFrameAnchorController({ onRecord: options?.onAnchorPoints });
   let statusAppearance = null;
   let shellSnapshot = defaultShellSnapshot;
   let nativeList = [];
@@ -352,7 +356,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     canGoBack = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
-    anchorPoints = {};
+    anchorCtrl.reset();
     linkAnchors = {};
     updateShell(null);
     setSpace(false);
@@ -491,8 +495,10 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         return;
       }
       if (resume && data.state.url !== resume.href) resume = null;
+      const prevRoute = state?.route;
       failed = false;
       state = data.state;
+      if (prevRoute && prevRoute !== state.route) anchorCtrl.onRouteChange(state.route);
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
       changed();
@@ -504,9 +510,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS && data.points && typeof data.points === 'object') {
-      const prevSig = JSON.stringify(anchorPoints);
-      anchorPoints = data.points;
-      if (JSON.stringify(anchorPoints) !== prevSig) changed();
+      if (anchorCtrl.applyIncoming(data.points, state?.route ?? null)) changed();
     } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && state && iframe.isConnected &&
         iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
       let point = null;
@@ -569,7 +573,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
   if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
   const api = {
     get state() { return state; },
-    get anchorPoints() { return anchorPoints; },
+    get anchorPoints() { return anchorCtrl.anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
     get settled() { return Boolean(state) || failed || (loaded && (!source.bridgeOrigin || !hasLoader)); },
@@ -594,7 +598,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     },
     request(cmd, payload, timeoutMs) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
-      return sendRequest(cmd, payload, timeoutMs);
+      return sendRequest(cmd, cmd === BRIDGE_COMMANDS.SYNC_ANCHORS ? anchorCtrl.prepareSyncPayload(payload) : payload, timeoutMs);
     },
     applyTheme(theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;
@@ -667,7 +671,7 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
-      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id) },
+      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id), onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route) },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);

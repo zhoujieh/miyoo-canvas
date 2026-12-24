@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import { Button, HStack, IconButton } from '../ui/controls';
 import { HistoryActions } from '../board/board-properties';
@@ -72,12 +72,23 @@ export function StatusBar({ connected, hasAgents = false, registry, controlsRef,
   </footer>;
 }
 
-export function CanvasStatusActions({ history, styleHistory, zoom, onZoom, onZoomCommand, onHelp }) {
+const noopSubscribe = () => () => {};
+
+function CanvasZoomControl({ zoom = 1, cameraStore = null, onZoom, onZoomCommand }) {
+  const percent = useSyncExternalStore(
+    cameraStore ? cameraStore.subscribe : noopSubscribe,
+    () => Math.round((cameraStore ? cameraStore.getSnapshot().zoom : zoom) * 100),
+    () => Math.round((cameraStore ? cameraStore.getSnapshot().zoom : zoom) * 100),
+  );
+  return <ZoomMenu percent={percent} onZoom={onZoom} onZoomCommand={onZoomCommand} />;
+}
+
+export function CanvasStatusActions({ history, styleHistory, zoom = 1, cameraStore = null, onZoom, onZoomCommand, onHelp }) {
   return <>
     <div className="workspace-pill workspace-history">
       <HistoryActions history={history} subject={history === styleHistory ? '样式修改' : '属性修改'} />
     </div>
-    <ZoomMenu percent={Math.round(zoom * 100)} onZoom={onZoom} onZoomCommand={onZoomCommand} />
+    <CanvasZoomControl zoom={zoom} cameraStore={cameraStore} onZoom={onZoom} onZoomCommand={onZoomCommand} />
     <ShortcutTooltip label="快捷键一览" shortcut="?">
       <IconButton className="workspace-pill" size="sm" variant="ghost" label="打开快捷键一览"
         aria-keyshortcuts="?" icon={<Glyph name="CircleHelp" />} onClick={onHelp} />

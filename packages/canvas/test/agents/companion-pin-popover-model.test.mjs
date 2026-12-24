@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  PIN_POPOVER_BRIDGE_SPAN_PX,
+  PIN_POPOVER_CARD_WIDTH,
+  PIN_POPOVER_COMPOSER_WIDTH,
+  PIN_POPOVER_GAP_PX,
+  PIN_POPOVER_MAX_HEIGHT_PX,
+  PIN_POPOVER_MIN_HEIGHT_PX,
+  buildPinPopoverStyle,
+  computePinPopoverPlacement,
+} from '../../src/agents/companion-pin-popover-model.mjs';
+
+const VIEWPORT = { left: 0, top: 0, width: 1280, height: 800 };
+const SAFE = { left: 260, top: 60, right: 1268, bottom: 752 };
+
+test('[业务] companion-pin-popover-model：side=top 时 style.bottom 焊死 8px 且豁免画板/标题障碍', () => {
+  const pinScreenPoint = { x: 640, y: 520 };
+  const pinSize = 28; // r = 14
+  const placement = computePinPopoverPlacement({
+    pinScreenPoint,
+    pinSize,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: PIN_POPOVER_CARD_WIDTH,
+    gap: PIN_POPOVER_GAP_PX,
+  });
+
+  // H_top = (520 - 14 - 8) - 60 = 438 >= 320 -> 确定选 top
+  assert.equal(placement.side, 'top');
+  assert.equal(placement.anchorEdge, 'bottom');
+  assert.equal(placement.top, null);
+  assert.equal(placement.bottom, Math.round(VIEWPORT.height - (520 - 14 - 8)));
+  assert.equal(placement.maxHeight, Math.min(PIN_POPOVER_MAX_HEIGHT_PX, Math.max(PIN_POPOVER_MIN_HEIGHT_PX, 438)));
+
+  // 验证卡片底边与气泡顶边实测距离恒为精确 8px（与卡片渲染高度 240/360/520 无关）
+  const cardBottomY = VIEWPORT.height - placement.bottom;
+  const pinTopY = pinScreenPoint.y - pinSize / 2;
+  assert.equal(pinTopY - cardBottomY, 8);
+
+  // buildPinPopoverStyle 直接输出 bottom 锚边、top: 'auto' 与 --companion-max-h
+  const style = buildPinPopoverStyle(placement);
+  assert.equal(style.top, 'auto');
+  assert.equal(style.bottom, `${placement.bottom}px`);
+  assert.equal(style['--companion-max-h'], `${placement.maxHeight}px`);
+  assert.equal(style.transformOrigin, '210px 100%');
+});
+
+test('[业务] companion-pin-popover-model：顶部空间不足自动翻 bottom 并以 style.top 焊死 8px', () => {
+  // 气泡靠近顶部：H_top = (220 - 14 - 8) - 60 = 138 < 320，H_bottom = 752 - (220 + 14 + 8) = 510 >= 320
+  const pinScreenPoint = { x: 640, y: 220 };
+  const cardPlacement = computePinPopoverPlacement({
+    pinScreenPoint,
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+  });
+  assert.equal(cardPlacement.side, 'bottom');
+  assert.equal(cardPlacement.anchorEdge, 'top');
+  assert.equal(cardPlacement.top, Math.round(220 + 14 + 8));
+  assert.equal(cardPlacement.bottom, null);
+  assert.equal(cardPlacement.maxHeight, 510);
+  assert.equal(cardPlacement.top - (pinScreenPoint.y + 14), 8);
+  assert.equal(cardPlacement.transformOrigin, '210px 0%');
+
+  const style = buildPinPopoverStyle(cardPlacement);
+  assert.equal(style.top, `${cardPlacement.top}px`);
+  assert.equal(style.bottom, 'auto');
+
+  // 同一点对极简胶囊 COMPOSER（H_comfort = 88px），H_top = 138 >= 88 -> 优先贴上方
+  const composerPlacement = computePinPopoverPlacement({
+    pinScreenPoint,
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'composer',
+  });
+  assert.equal(composerPlacement.side, 'top');
+  assert.equal(composerPlacement.width, PIN_POPOVER_COMPOSER_WIDTH);
+  assert.equal(composerPlacement.maxHeight, PIN_POPOVER_MIN_HEIGHT_PX);
+
+  // lockedSide 锁边在净高 >= 220 时稳定保持不翻转，不足 220 时自动解除翻转
+  const lockedHold = computePinPopoverPlacement({
+    pinScreenPoint: { x: 640, y: 340 }, // H_top = 258 >= 220, H_bottom = 390 >= 320
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    lockedSide: 'top',
+  });
+  assert.equal(lockedHold.side, 'top');
+
+  const lockedRelease = computePinPopoverPlacement({
+    pinScreenPoint: { x: 640, y: 220 }, // H_top = 138 < 220
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    lockedSide: 'top',
+  });
+  assert.equal(lockedRelease.side, 'bottom');
+});
+
+test('[业务] companion-pin-popover-model：极端扁平视口回退 right/left 侧贴并钳位安全视口', () => {
+  const flatViewport = { left: 0, top: 0, width: 1280, height: 340 };
+  const flatSafe = { left: 20, top: 20, right: 1260, bottom: 320 };
+
+  // 居中气泡：H_top = 128 < 220、H_bottom = 128 < 220 → 回退 right 侧贴
+  const rightFallback = computePinPopoverPlacement({
+    pinScreenPoint: { x: 500, y: 170 },
+    pinSize: 28,
+    viewport: flatViewport,
+    safe: flatSafe,
+    phase: 'session-card',
+    width: 420,
+  });
+  assert.equal(rightFallback.side, 'right');
+  assert.equal(rightFallback.anchorEdge, 'top');
+  assert.equal(rightFallback.left, 500 + 14 + 8);
+  assert.equal(rightFallback.bottom, null);
+  assert.ok(rightFallback.top >= flatSafe.top);
+  assert.ok(rightFallback.top + rightFallback.maxHeight <= flatSafe.bottom);
+  assert.match(rightFallback.transformOrigin, /^0% \d+px$/);
+  assert.equal(rightFallback.hoverBridge.width, 16);
+  assert.equal(rightFallback.hoverBridge.height, PIN_POPOVER_BRIDGE_SPAN_PX);
+
+  // 靠右侧气泡：右侧放不下 420 → 自动回退 left 侧贴
+  const leftFallback = computePinPopoverPlacement({
+    pinScreenPoint: { x: 1120, y: 170 },
+    pinSize: 28,
+    viewport: flatViewport,
+    safe: flatSafe,
+    phase: 'session-card',
+    width: 420,
+  });
+  assert.equal(leftFallback.side, 'left');
+  assert.equal(leftFallback.left + leftFallback.width, 1120 - 14 - 8);
+  assert.match(leftFallback.transformOrigin, /^100% \d+px$/);
+  assert.equal(leftFallback.hoverBridge.width, 16);
+  assert.equal(leftFallback.hoverBridge.height, PIN_POPOVER_BRIDGE_SPAN_PX);
+});
+
+test('[业务] companion-pin-popover-model：水平钳位、动态 transformOrigin 与 64×16px 紧凑 hoverBridge', () => {
+  // 紧贴左安全边界：卡片 left 被钳在 safe.left=260，originX 下限钳位 20px
+  const nearLeft = computePinPopoverPlacement({
+    pinScreenPoint: { x: 270, y: 520 },
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: 420,
+  });
+  assert.equal(nearLeft.side, 'top');
+  assert.equal(nearLeft.left, 260);
+  assert.equal(nearLeft.originX, 20);
+  assert.equal(nearLeft.transformOrigin, '20px 100%');
+
+  // 紧贴右安全边界：卡片 right 被钳在 safe.right=1268，originX 上限钳位 width - 20 = 400px
+  const nearRight = computePinPopoverPlacement({
+    pinScreenPoint: { x: 1260, y: 520 },
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: 420,
+  });
+  assert.equal(nearRight.left, 1268 - 420);
+  assert.equal(nearRight.originX, 400);
+  assert.equal(nearRight.transformOrigin, '400px 100%');
+
+  // 验证 top 与 bottom 两种方向的 hoverBridge 均为紧凑 64×16px，上下各重叠 4px 桥接气泡与卡片
+  const centeredTop = computePinPopoverPlacement({
+    pinScreenPoint: { x: 700, y: 520 },
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+  });
+  assert.equal(centeredTop.hoverBridge.width, 64);
+  assert.equal(centeredTop.hoverBridge.height, 16);
+  assert.equal(centeredTop.hoverBridge.left, 700 - 32);
+  assert.equal(centeredTop.hoverBridge.top, (520 - 14 - 8) - 4);
+  assert.equal(centeredTop.hoverBridge.bottom, (520 - 14) + 4);
+
+  const centeredBottom = computePinPopoverPlacement({
+    pinScreenPoint: { x: 700, y: 200 },
+    pinSize: 28,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+  });
+  assert.equal(centeredBottom.hoverBridge.width, 64);
+  assert.equal(centeredBottom.hoverBridge.height, 16);
+  assert.equal(centeredBottom.hoverBridge.left, 700 - 32);
+  assert.equal(centeredBottom.hoverBridge.top, (200 + 14) - 4);
+  assert.equal(centeredBottom.hoverBridge.bottom, (200 + 14 + 8) + 4);
+
+  // 非法输入安全返回 null
+  assert.equal(computePinPopoverPlacement({ pinScreenPoint: null, viewport: VIEWPORT, safe: SAFE }), null);
+  assert.equal(buildPinPopoverStyle(null), null);
+});

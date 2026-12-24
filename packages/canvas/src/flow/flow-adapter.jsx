@@ -18,28 +18,39 @@ import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
 import { resolveBoardInteractive } from '../canvas/board-selection.mjs';
+import { syncPlaneCameraVars } from '../canvas/canvas-camera-store.mjs';
 import { PARKED_BOARD_POSITION, resolveBoardNodeDisplay } from '../board/live-pool.mjs';
 export const minimumZoom = 0.02;
 export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
 const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
 
-export function useFlowAdapter(initialCamera, onViewportChange) {
+export function useFlowAdapter(initialCamera, onViewportChange, options = {}) {
   const camera = useRef(initialCamera);
   const instance = useRef(null);
   const viewportStore = useRef(null);
   const frame = useRef(0);
+  const pendingMoving = useRef(undefined);
   const callback = useRef(onViewportChange);
+  const optionsRef = useRef(options);
   useLayoutEffect(() => { callback.current = onViewportChange; }, [onViewportChange]);
+  useLayoutEffect(() => { optionsRef.current = options; }, [options]);
   useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   return useMemo(() => {
-    function paint() {
+    function paint(overrideMoving) {
       frame.current = 0;
+      const moving = overrideMoving !== undefined ? overrideMoving : pendingMoving.current;
+      pendingMoving.current = undefined;
       const viewport = viewportOf(camera.current);
+      const plane = optionsRef.current?.planeRef?.current ?? null;
+      const cameraStore = optionsRef.current?.cameraStore ?? null;
       if (instance.current) void instance.current.setViewport(viewport);
       else viewportStore.current?.setState({ transform: [viewport.x, viewport.y, viewport.zoom] });
-      callback.current(viewport);
+      // 同帧同步写入 .canvas-plane CSS 变量与 .react-flow__viewport transform，消除跨帧滞后。
+      syncPlaneCameraVars(plane, viewport);
+      cameraStore?.update(viewport, { plane, moving, syncDom: false });
+      callback.current?.(viewport);
     }
     return {
       initialViewport: viewportOf(initialCamera),
@@ -48,16 +59,20 @@ export function useFlowAdapter(initialCamera, onViewportChange) {
       },
       init(flow) {
         instance.current = flow;
-        paint();
+        paint(false);
       },
       getCamera: () => camera.current,
-      setCamera(next, options) {
+      setCamera(next, setOptions) {
         camera.current = { ...next, s: clampZoom(next.s) };
-        if (options?.immediate) {
+        const moving = typeof setOptions?.moving === 'boolean'
+          ? setOptions.moving
+          : (setOptions?.immediate ? false : undefined);
+        pendingMoving.current = moving;
+        if (setOptions?.immediate) {
           cancelAnimationFrame(frame.current);
-          paint();
+          paint(moving);
         } else if (!frame.current) {
-          frame.current = requestAnimationFrame(paint);
+          frame.current = requestAnimationFrame(() => paint());
         }
         return camera.current;
       },

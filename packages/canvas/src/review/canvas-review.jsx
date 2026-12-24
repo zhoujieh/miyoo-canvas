@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
-import { contentSize, useReviewProjection } from './review-position';
+import { contentSize, shouldRunReviewProjection, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
 import { createFreeCanvasDraft, filterVisibleReviewItems, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs';
 export { filterVisibleReviewItems, waitForFrame };
@@ -683,7 +683,15 @@ export function CanvasAnnotations({
   onMarkVerified, onCompleteComment, onMarkHandled, onZoomCluster, onPositionMarker, voice: voiceProp = null,
 }) {
   const voice = voiceProp ?? review.voice ?? null;
-  const projection = useReviewProjection({ scene, review, bridges, area, visible, voiceState: voice?.state ?? null });
+  const projectionActive = shouldRunReviewProjection({
+    visible,
+    hidePassivePins,
+    hideDraftComposer,
+    overlays,
+    review,
+    voiceState: voice?.state ?? null,
+  });
+  const projection = useReviewProjection({ scene, review, bridges, area, visible: projectionActive, voiceState: voice?.state ?? null });
   const itemsById = useMemo(
     () => new Map(review.items.map(item => [item.id, item])),
     [review.items],
