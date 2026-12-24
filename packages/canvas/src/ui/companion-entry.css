@@ -16,6 +16,15 @@
   will-change: transform;
 }
 
+.companion-entry-portal[data-companion-side="left"] {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.companion-entry-portal[data-companion-side="left"] > .companion-morph-surface {
+  flex: none;
+}
+
 .companion-overlay-root > .companion-entry-portal {
   position: absolute;
   z-index: 2;
@@ -47,6 +56,10 @@
   pointer-events: auto;
   overflow: visible;
   will-change: width, border-radius;
+}
+
+.companion-morph-surface[data-morphing="true"] {
+  overflow: hidden;
 }
 
 /* 头像钉 ⇄ Chat 共享 layoutId 容器：释放 transform 交由 Motion FLIP 全权驱动，形变期裁切溢出防文字拉伸 */
@@ -141,13 +154,17 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 单行极简胶囊：初始高度 ~44px，多行输入自然撑高 */
+/* 阶段 ② 单行极简胶囊：单行 ~42px 紧凑一排，多行自动切换为上方全宽输入 + 底部独立操作栏 */
 .companion-capsule {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 5px 10px;
   gap: var(--spacing-xs);
+}
+
+.companion-capsule[data-multiline="true"] {
+  padding: var(--spacing-sm) 10px 6px;
 }
 
 .companion-slash-slot {
@@ -217,20 +234,37 @@
   background: var(--fill-hover);
 }
 
-.companion-capsule-row {
-  display: flex;
+.companion-capsule-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "leading field actions";
   align-items: center;
-  gap: var(--spacing-xs);
+  column-gap: var(--spacing-xs);
+  row-gap: 0;
   min-block-size: 32px;
 }
 
-.companion-capsule[data-multiline="true"] .companion-capsule-row {
-  align-items: flex-end;
+.companion-capsule[data-multiline="true"] .companion-capsule-body {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "field field field"
+    "leading . actions";
+  align-items: center;
+  row-gap: var(--spacing-xs);
+}
+
+.companion-capsule-leading {
+  grid-area: leading;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  flex: none;
 }
 
 .companion-capsule-field {
-  flex: 1 1 auto;
+  grid-area: field;
   min-inline-size: 0;
+  inline-size: 100%;
   display: flex;
   align-items: center;
 }
@@ -241,14 +275,16 @@
   min-block-size: 24px;
   max-block-size: 140px;
   margin: 0;
-  padding: 2px var(--spacing-xxs);
+  padding: 1px var(--spacing-xxs);
   border: 0;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--colors-text);
-  font: var(--typography-body-sm);
-  line-height: 20px;
+  font-family: var(--typography-family);
+  font-size: calc(14px * var(--ui-font-scale, 1));
+  font-weight: 400;
+  line-height: 22px;
 }
 
 .companion-capsule-input::placeholder {
@@ -256,9 +292,11 @@
 }
 
 .companion-capsule-actions {
+  grid-area: actions;
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xxs);
+  justify-self: end;
+  gap: var(--spacing-sm);
   flex: none;
 }
 

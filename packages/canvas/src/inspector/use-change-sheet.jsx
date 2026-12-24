@@ -366,7 +366,6 @@ export function useChangeSheet({
       ...(targetType ? { targetType } : {}),
       ...(Array.isArray(skills) && skills.length ? { skills } : {}),
       ...(Array.isArray(preferredMcps) && preferredMcps.length ? { preferredMcps } : {}),
-      ...(sessionId ? { sessionId } : {}),
       ...(beforeSnapshotKey ? { beforeSnapshotKey } : {}),
     }));
     if (!updated) return null;

@@ -208,3 +208,192 @@ test('[业务] companion-anchor-dom：采集可见场景行 sceneNavItemRect 并
     globalThis.CSS = prevCss;
   }
 });
+
+test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、到位后从头像侧弹簧展开，且左侧展开右缘恒定无闪烁残影', async () => {
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { UnifiedAvatarPinStage } = await loadBundledModule('src/review/unified-avatar-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const store = createCompanionStreamStore();
+  const viewportRect = { left: 0, top: 0, width: 1280, height: 760 };
+
+  let capturedPortal = null;
+  function PortalProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    capturedPortal = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-entry-portal');
+    return tree;
+  }
+
+  // 1) 按 C 落点触发拉镜头期间（gestureSuppressed=true）：直接瞬隐返回空，杜绝半透明拖影
+  const commentAnchor = {
+    kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
+    freeCanvas: true,
+    sceneId: 'scene-1',
+    draftId: 'free-draft-1',
+    point: { x: 420, y: 360 },
+  };
+  const movingHtml = renderToStaticMarkup(React.createElement(PortalProbe, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: commentAnchor,
+      gestureSuppressed: true,
+    }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.equal(movingHtml, '');
+  assert.equal(capturedPortal, null);
+
+  // 2) 镜头到位后（gestureSuppressed=false）：首帧 opacity=1 弹簧展开，transformOrigin 指向头像钉侧
+  capturedPortal = null;
+  renderToStaticMarkup(React.createElement(PortalProbe, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: commentAnchor,
+      gestureSuppressed: false,
+    }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.ok(capturedPortal, 'expected comment draft portal after camera settles');
+  assert.equal(capturedPortal.props.initial.opacity, 1);
+  assert.ok(capturedPortal.props.initial.scale < 1);
+  assert.equal(capturedPortal.props.transition.type, 'spring');
+  assert.equal(capturedPortal.props.style.transformOrigin, 'left center');
+
+  // 3) 左侧停靠（side=left）从 PILL → COMPOSER → SESSION_CARD 原地展开：右缘（left + width）严格恒定
+  const boardAnchor = {
+    kind: COMPANION_ANCHOR_KINDS.BOARD,
+    boardId: 'b-right',
+    rect: { left: 820, top: 140, width: 390, height: 500 },
+  };
+  const measureRightEdge = phase => {
+    capturedPortal = null;
+    renderToStaticMarkup(React.createElement(PortalProbe, {
+      state: createCompanionEntryState({
+        phase,
+        anchor: boardAnchor,
+        lockedSide: phase === COMPANION_STATES.PILL ? null : 'left',
+      }),
+      dispatch: () => {},
+      sceneId: 'scene-1',
+      viewportRect,
+      lastPointerPoint: { x: 825, y: 260 },
+      store,
+    }));
+    assert.ok(capturedPortal);
+    assert.equal(capturedPortal.props['data-companion-side'], 'left');
+    const left = parseInt(capturedPortal.props.style.left, 10);
+    const width = parseInt(capturedPortal.props.style.width, 10);
+    return { left, width, rightEdge: left + width };
+  };
+  const pillBox = measureRightEdge(COMPANION_STATES.PILL);
+  const composerBox = measureRightEdge(COMPANION_STATES.COMPOSER);
+  const cardBox = measureRightEdge(COMPANION_STATES.SESSION_CARD);
+  assert.equal(pillBox.width, 40);
+  assert.equal(composerBox.width, 320);
+  assert.equal(cardBox.width, 420);
+  assert.equal(composerBox.rightEdge, pillBox.rightEdge);
+  assert.equal(cardBox.rightEdge, pillBox.rightEdge);
+
+  // 4) 单行态 vs 多行双栏态结构 + 发送按钮点击回调
+  const submitted = [];
+  let sendBtnNode = null;
+  function CapsuleProbe(props) {
+    const tree = CompanionCapsule(props);
+    sendBtnNode = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-composer-send');
+    return tree;
+  }
+  const singleHtml = renderToStaticMarkup(React.createElement(CapsuleProbe, {
+    text: '单行文本',
+    canSubmit: true,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+    onSubmit: val => submitted.push(val),
+  }));
+  assert.match(singleHtml, /data-testid="companion-capsule-body"[^>]*data-layout="single"/);
+  assert.doesNotMatch(singleHtml, /data-multiline="true"/);
+  assert.ok(sendBtnNode, 'expected companion-composer-send button');
+  assert.equal(sendBtnNode.props.isDisabled, false);
+  sendBtnNode.props.onSend();
+  assert.deepEqual(submitted, ['单行文本']);
+
+  const multiHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '第一行内容\n第二行内容',
+    canSubmit: true,
+    voice: { availability: { visible: true }, state: { phase: 'idle' } },
+  }));
+  assert.match(multiHtml, /data-testid="companion-entry-composer"[^>]*data-multiline="true"/);
+  assert.match(multiHtml, /data-testid="companion-capsule-body"[^>]*data-layout="multiline"/);
+  assert.match(multiHtml, /class="companion-capsule-leading"/);
+  assert.match(multiHtml, /class="companion-capsule-field"/);
+  assert.match(multiHtml, /class="companion-capsule-actions"/);
+
+  // 5) 空白画布停泊头像钉与草稿钉补齐 onPointerEnter / onPointerLeave / onClick，且世界坐标统一头像钉支持 hover
+  const hovered = [];
+  const left = [];
+  const resumed = [];
+  const locked = [];
+  const hoveredPins = [];
+  let parkedNode = null;
+  let draftNode = null;
+  let canvasPinNode = null;
+  const parkedEntry = { id: 'free-park-1', sceneId: 'scene-1', x: 520, y: 310, text: '未发草稿' };
+  const activeDraft = { id: 'free-active-1', sceneId: 'scene-1', text: '预览草稿', hoverPreview: true };
+  const worldPin = {
+    id: 'pin:canvas:scene-1:400,260:prompt:1',
+    anchorId: 'canvas:scene-1:400,260:prompt:1',
+    placement: 'canvas',
+    sceneId: 'scene-1',
+    point: { x: 400, y: 260, space: 'world' },
+    x: 640,
+    y: 380,
+    lifecycle: 'awaiting_verify',
+    unverifiedCount: 1,
+    items: [{ id: 'prompt:1', kind: 'prompt', status: 'done', text: '新建列表页' }],
+  };
+  function PinProbe(props) {
+    const tree = UnifiedAvatarPinStage(props);
+    parkedNode = findElementInTree(tree, el => el?.props?.['data-testid'] === 'free-canvas-parked-pin');
+    draftNode = findElementInTree(tree, el => el?.props?.['data-testid'] === 'free-canvas-draft-pin');
+    canvasPinNode = findElementInTree(tree, el => el?.props?.['data-testid'] === 'unified-avatar-pin');
+    return tree;
+  }
+  renderToStaticMarkup(React.createElement(PinProbe, {
+    pins: [worldPin],
+    freeCanvasDraft: activeDraft,
+    freeDraftPoint: { x: 560, y: 320 },
+    parkedFreeDrafts: [parkedEntry],
+    onHoverFreeDraft: entry => hovered.push(entry.id),
+    onLeaveFreeDraft: entry => left.push(entry.id),
+    onResumeFreeDraft: entry => resumed.push(entry.id),
+    onLockFreeDraft: entry => locked.push(entry.id),
+    onHoverPin: pin => hoveredPins.push(pin.id),
+  }));
+  assert.ok(parkedNode, 'expected free-canvas-parked-pin');
+  assert.equal(typeof parkedNode.props.onPointerEnter, 'function');
+  assert.equal(typeof parkedNode.props.onPointerLeave, 'function');
+  parkedNode.props.onPointerEnter();
+  parkedNode.props.onPointerLeave();
+  parkedNode.props.onClick({ stopPropagation() {} });
+  assert.deepEqual(hovered, ['free-park-1']);
+  assert.deepEqual(left, ['free-park-1']);
+  assert.deepEqual(resumed, ['free-park-1']);
+  assert.ok(draftNode, 'expected free-canvas-draft-pin');
+  draftNode.props.onClick({ stopPropagation() {} });
+  assert.deepEqual(locked, ['free-active-1']);
+  assert.ok(canvasPinNode, 'expected world-space unified-avatar-pin');
+  canvasPinNode.props.onPointerEnter();
+  assert.deepEqual(hoveredPins, [worldPin.id]);
+});

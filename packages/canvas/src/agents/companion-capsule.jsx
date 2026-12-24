@@ -80,6 +80,7 @@ export function CompanionCapsule({
   voice = null,
   promptVoicePhase = 'idle',
   activeDraftId = '',
+  autoFocus = true,
   reduced = false,
   sharedLayout = false,
   agentPickerOpen = false,
@@ -108,27 +109,44 @@ export function CompanionCapsule({
   const [caret, setCaret] = useState(0);
   const [dismissedSig, setDismissedSig] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [multiline, setMultiline] = useState(false);
+  const [multiline, setMultiline] = useState(() => typeof text === 'string' && text.includes('\n'));
   const [slashPlacement, setSlashPlacement] = useState('top');
 
   const capsuleRef = useRef(null);
   const inputRef = useRef(null);
   const openAtDownRef = useRef(false);
+  const wrapThresholdLenRef = useRef(0);
 
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el || promptVoicePhase === 'recording') return;
+    if (!el || !autoFocus || promptVoicePhase === 'recording') return;
     if (document.activeElement !== el) {
       el.focus?.({ preventScroll: true });
     }
-  }, [activeDraftId, promptVoicePhase]);
+  }, [activeDraftId, autoFocus, promptVoicePhase]);
 
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return undefined;
     const syncHeight = () => {
-      const { multiline: nextMulti } = measureCapsuleTextareaHeight(el, text);
+      const { multiline: measuredMulti } = measureCapsuleTextareaHeight(el, text);
+      const hasNewline = typeof text === 'string' && text.includes('\n');
       setMultiline(prev => {
+        let nextMulti = measuredMulti;
+        if (!text) {
+          wrapThresholdLenRef.current = 0;
+          nextMulti = false;
+        } else if (hasNewline) {
+          wrapThresholdLenRef.current = 0;
+          nextMulti = true;
+        } else if (!prev && measuredMulti) {
+          wrapThresholdLenRef.current = text.length;
+          nextMulti = true;
+        } else if (prev && !measuredMulti && wrapThresholdLenRef.current > 0 && text.length >= Math.max(1, wrapThresholdLenRef.current - 3)) {
+          nextMulti = true;
+        } else if (!measuredMulti) {
+          wrapThresholdLenRef.current = 0;
+        }
         if (prev === nextMulti) return prev;
         onMultilineChange?.(nextMulti);
         return nextMulti;
@@ -227,10 +245,15 @@ export function CompanionCapsule({
     ? `当前会话：${targetAgent.displayName || targetAgent.name || targetAgent.brandLabel || 'AI'}`
     : '选择会话与模型';
 
+  const layoutSpring = reduced
+    ? { duration: MOTION_DURATION.reduced }
+    : { layout: SHARED_LAYOUT_SPRING };
+  const layoutMode = reduced ? undefined : 'position';
+
   return (
     <motion.div
       ref={capsuleRef}
-      layout={sharedLayout ? 'position' : undefined}
+      layout={sharedLayout && !reduced ? 'position' : undefined}
       className="companion-capsule"
       data-testid="companion-entry-composer"
       data-multiline={multiline ? 'true' : undefined}
@@ -299,7 +322,16 @@ export function CompanionCapsule({
         </div>
       )}
 
-      <div className="companion-capsule-row">
+      <div
+        className="companion-capsule-body"
+        data-testid="companion-capsule-body"
+        data-layout={multiline ? 'multiline' : 'single'}
+      >
+        <motion.div
+          layout={layoutMode}
+          transition={layoutSpring}
+          className="companion-capsule-leading"
+        >
         <Popover
           isOpen={agentPickerOpen}
           onOpenChange={nextOpen => onAgentPickerOpenChange?.(nextOpen)}
@@ -385,8 +417,13 @@ export function CompanionCapsule({
             />
           )}
         </Popover>
+        </motion.div>
 
-        <div className="companion-capsule-field">
+        <motion.div
+          layout={layoutMode}
+          transition={layoutSpring}
+          className="companion-capsule-field"
+        >
           {promptVoicePhase === 'recording' ? (
             <VoicePill
               className="companion-voice-pill"
@@ -430,9 +467,14 @@ export function CompanionCapsule({
               onKeyDown={handleKeyDown}
             />
           )}
-        </div>
+        </motion.div>
 
-        <div className="companion-capsule-actions">
+        <motion.div
+          layout={layoutMode}
+          transition={layoutSpring}
+          className="companion-capsule-actions"
+          data-testid="companion-capsule-actions"
+        >
           {voice?.availability?.visible && promptVoicePhase !== 'recording' && (
             <IconButton
               size="sm"
@@ -451,7 +493,7 @@ export function CompanionCapsule({
             isDisabled={!canSubmit}
             onSend={() => { onSubmit?.(text); }}
           />
-        </div>
+        </motion.div>
       </div>
     </motion.div>
   );

@@ -2,54 +2,45 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import {
-  AnimatePresence,
-  MOTION_DURATION,
-  MOTION_EASE,
-  SHARED_LAYOUT_SPRING,
-  SharedLayoutSurface,
-  motion,
-  useReducedMotion,
-} from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { CompanionOverlayPortal } from '../review/unified-avatar-pins';
 import { themeStore } from '../workspace/theme.mjs';
-import {
-  COMPANION_CHROME_SELECTORS,
-  collectCompanionLiveObstacles,
-  readCompanionChromeRects,
-  readCompanionViewportRect,
-} from './companion-anchor-dom.mjs';
+import { COMPANION_CHROME_SELECTORS, collectCompanionLiveObstacles, readCompanionChromeRects, readCompanionViewportRect } from './companion-anchor-dom.mjs';
 import { AgentAuroraGlow } from './agent-aurora-glow';
 import { CompanionCapsule } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
 import { SlashCommandMenu, handleSlashKeyDown } from './slash-command-menu';
-import {
-  SLASH_ITEM_KINDS,
-  applySlashSelection,
-  clampActiveIndex,
-  filterSlashItems,
-  parseSlashTrigger,
-} from './slash-command-model.mjs';
+import { SLASH_ITEM_KINDS, applySlashSelection, clampActiveIndex, filterSlashItems, parseSlashTrigger } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
-  COMPANION_ANCHOR_KINDS,
-  COMPANION_CARD_WIDTH,
-  COMPANION_COMPOSER_WIDTH,
-  COMPANION_PILL_SIZE,
-  COMPANION_STATES,
-  HOVER_ARM_DELAY_MS,
-  HOVER_LEAVE_DELAY_MS,
-  computeCompanionPlacement,
-  isCompanionPointerInside,
-  resolveCompanionEntryMotion,
-  shouldPromptAgentPickOnSubmit,
-  shouldReplayCompanionEntry,
+  COMPANION_ANCHOR_KINDS, COMPANION_CARD_WIDTH, COMPANION_COMPOSER_WIDTH, COMPANION_PILL_SIZE,
+  COMPANION_STATES, HOVER_ARM_DELAY_MS, HOVER_LEAVE_DELAY_MS, computeCompanionPlacement,
+  isCompanionPointerInside, resolveCompanionEntryMotion, shouldPromptAgentPickOnSubmit, shouldReplayCompanionEntry,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
+const COMMENT_DRAFT_SPRING = { type: 'spring', stiffness: 460, damping: 32, mass: 0.72 };
+
+function resolveCommentDraftMotion({ side = 'right', reduced = false } = {}) {
+  if (reduced) {
+    return {
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
+      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { opacity: 0, transition: { duration: MOTION_DURATION.reduced } },
+      transition: { duration: MOTION_DURATION.reduced },
+    };
+  }
+  const offset = side === 'left' ? { x: 8, y: 0 } : side === 'top' ? { x: 0, y: 8 } : side === 'bottom' ? { x: 0, y: -8 } : { x: -8, y: 0 };
+  return {
+    initial: { opacity: 1, scale: 0.88, ...offset },
+    animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+    exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: MOTION_EASE.in } },
+    transition: COMMENT_DRAFT_SPRING,
+  };
+}
 
 export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects };
 
@@ -66,39 +57,14 @@ export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneW
  * 40×40 MiYoo IP 圆球 ⇄ 380px 单行极简胶囊 (`CompanionCapsule`) ⇄ 420px 完整会话卡 (`CompanionSessionCard`)。
  */
 export function CompanionEntrySurface({
-  state,
-  dispatch,
-  sceneId,
-  sceneTitle = '',
-  connected = true,
-  canCollaborateAgent = true,
-  agents = EMPTY,
-  targetAgent = null,
-  isSceneWorking = false,
-  launchState = null,
-  storage = null,
-  changeItems = EMPTY,
-  focusItems = EMPTY,
-  voice = null,
-  promptVoiceResult = null,
-  restoreNotice = null,
-  lastPointerPoint = null,
-  layoutVersion = 0,
-  obstacles = null,
-  viewportRect = null,
-  inspectorRect = null,
-  toolbarRect = null,
-  leftPanelRect = null,
-  bottomBarRect = null,
-  onSelectSession = null,
-  onConfirmLaunch = null,
-  onSubmitPrompt = null,
-  onSendFollowUp = null,
-  onRestoreAnchor = null,
-  onVerifyItem = null,
-  initialDraftText = '',
-  onChangeDraftText = null,
-  onDismissCommentDraft = null,
+  state, dispatch, sceneId, sceneTitle = '', connected = true, canCollaborateAgent = true,
+  agents = EMPTY, targetAgent = null, isSceneWorking = false, launchState = null, storage = null,
+  changeItems = EMPTY, focusItems = EMPTY, voice = null, promptVoiceResult = null, restoreNotice = null,
+  lastPointerPoint = null, layoutVersion = 0, obstacles = null, viewportRect = null, inspectorRect = null,
+  toolbarRect = null, leftPanelRect = null, bottomBarRect = null, onSelectSession = null, onConfirmLaunch = null,
+  onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null,
+  initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null,
+  isHoverPreviewDraft = false, onEnterFreeDraft = null, onLeaveFreeDraft = null, onLockFreeDraft = null,
   store = companionStreamStore,
 }) {
   const reduced = Boolean(useReducedMotion());
@@ -114,6 +80,7 @@ export function CompanionEntrySurface({
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [sharedSettled, setSharedSettled] = useState(false);
+  const [morphing, setMorphing] = useState(false);
 
   // 会话卡追问框 `/` 斜杠命令状态
   const [cardSlashText, setCardSlashText] = useState('');
@@ -305,6 +272,10 @@ export function CompanionEntrySurface({
   }, [placement?.side, dispatch]);
 
   const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+  const isCameraMoving = Boolean(
+    state.gestureSuppressed
+    || (isCommentDraft && typeof document !== 'undefined' && document.querySelector?.('.canvas-plane')?.hasAttribute?.('data-camera-moving')),
+  );
   const isPinSurfaceShared = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (isCard || isComposer));
   const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
 
@@ -316,19 +287,36 @@ export function CompanionEntrySurface({
     return () => clearTimeout(timer);
   }, [sharedPinLayoutId, reduced]);
 
-  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement);
+  const rawTargetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
+  const targetWidth = placement?.width ? Math.min(rawTargetWidth, Math.round(placement.width)) : rawTargetWidth;
+  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement && !(isCommentDraft && isCameraMoving));
   const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
   const roundedX = Math.round(placement?.x ?? 0);
   const roundedY = Math.round(placement?.y ?? 0);
+  const anchorX = placement?.side === 'left' ? (roundedX + targetWidth) : roundedX;
+
+  const prevMorphWidthRef = useRef(targetWidth);
+  useEffect(() => {
+    if (reduced || !isVisible || isPinSurfaceShared) {
+      prevMorphWidthRef.current = targetWidth;
+      setMorphing(false);
+      return undefined;
+    }
+    if (prevMorphWidthRef.current === targetWidth) return undefined;
+    prevMorphWidthRef.current = targetWidth;
+    setMorphing(true);
+    const timer = setTimeout(() => setMorphing(false), 420);
+    return () => clearTimeout(timer);
+  }, [targetWidth, reduced, isVisible, isPinSurfaceShared]);
 
   // 目标切换或同阶段坐标跳变超过 36px 时同步递增 entryNonce 原位重播方向入场，严禁跨屏滑移；
-  // 同目标 pill ↔ composer ↔ session-card 展开/收缩不重播，保持平滑就地变形。
+  // 同目标 pill ↔ composer ↔ session-card 原地展开/收缩绝不递增 entryNonce，保持单 portal 平滑变形。
   const [entryTrack, setEntryTrack] = useState(() => ({
     nonce: 0,
     visible: isVisible,
     targetKey: isVisible ? anchorTargetKey : '',
     stage: isVisible ? stageName : '',
-    x: roundedX,
+    x: anchorX,
     y: roundedY,
   }));
 
@@ -347,17 +335,18 @@ export function CompanionEntrySurface({
     !entryTrack.visible
     || entryTrack.targetKey !== anchorTargetKey
     || entryTrack.stage !== stageName
-    || entryTrack.x !== roundedX
+    || entryTrack.x !== anchorX
     || entryTrack.y !== roundedY
   ) {
     const nextSnapshot = {
       visible: true,
       targetKey: anchorTargetKey,
       stage: stageName,
-      x: roundedX,
+      x: anchorX,
       y: roundedY,
     };
-    const replay = shouldReplayCompanionEntry({
+    const isSameTargetStageMorph = entryTrack.visible && entryTrack.targetKey === anchorTargetKey && entryTrack.stage !== stageName;
+    const replay = isSameTargetStageMorph ? false : shouldReplayCompanionEntry({
       prev: entryTrack,
       next: nextSnapshot,
       reduced,
@@ -431,6 +420,8 @@ export function CompanionEntrySurface({
         setText('');
         dispatch({ type: 'SUBMIT_SUCCESS' });
       }
+    } catch {
+      // 错误提示由上层 onSubmitPrompt 统一展示，此处兜底避免未捕获异常
     } finally {
       setSubmitting(false);
     }
@@ -460,8 +451,9 @@ export function CompanionEntrySurface({
 
   const handleChangeComposerText = useCallback(nextValue => {
     setText(nextValue);
+    if (isHoverPreviewDraft) onLockFreeDraft?.();
     if (isCommentDraft) onChangeDraftText?.(nextValue);
-  }, [isCommentDraft, onChangeDraftText]);
+  }, [isCommentDraft, isHoverPreviewDraft, onChangeDraftText, onLockFreeDraft]);
 
   const handleDismiss = useCallback(() => {
     if (isCommentDraft) onDismissCommentDraft?.(text);
@@ -501,7 +493,6 @@ export function CompanionEntrySurface({
     return null;
   }
 
-  const targetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
   const targetRadius = isPill ? 20 : isCard ? 16 : (capsuleMultiline ? 16 : 22);
 
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({
@@ -510,10 +501,17 @@ export function CompanionEntrySurface({
     isHovering: state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered,
   });
 
-  const handleSurfaceEnter = () => dispatch({ type: 'POINTER_ENTER_SURFACE' });
+  const handleSurfaceEnter = () => {
+    if (isHoverPreviewDraft) onEnterFreeDraft?.();
+    dispatch({ type: 'POINTER_ENTER_SURFACE' });
+  };
   const handleSurfaceLeave = event => {
     if (submenuOpenRef.current || anySubmenuOpen) return;
     if (isCompanionPointerInside(event?.relatedTarget, portalRef.current)) return;
+    if (isHoverPreviewDraft) {
+      if (!event?.relatedTarget?.closest?.('[data-draft-pin]')) onLeaveFreeDraft?.();
+      return;
+    }
     dispatch({ type: 'POINTER_LEAVE' });
   };
 
@@ -582,7 +580,7 @@ export function CompanionEntrySurface({
           skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
-          reduced={reduced} sharedLayout={isPinSurfaceShared}
+          autoFocus={!isHoverPreviewDraft} reduced={reduced} sharedLayout={isPinSurfaceShared}
           agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
           onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
           onSlashOpenChange={setCapsuleSlashOpen} onMultilineChange={setCapsuleMultiline} onComposingChange={setComposing}
@@ -687,10 +685,19 @@ export function CompanionEntrySurface({
     );
   }
 
-  const entryMotion = resolveCompanionEntryMotion({ side: placement?.side, reduced });
+  // 按 C 落点触发拉镜头期间直接瞬隐（零半透明拖影），镜头停稳后由原位弹簧展开
+  if (isCommentDraft && isCameraMoving) {
+    return null;
+  }
+
+  const entryMotion = isCommentDraft
+    ? resolveCommentDraftMotion({ side: placement?.side, reduced })
+    : resolveCompanionEntryMotion({ side: placement?.side, reduced });
   const portalStyle = {
     left: `${roundedX}px`,
     top: `${roundedY}px`,
+    ...(placement?.side === 'left' ? { width: `${targetWidth}px` } : null),
+    ...(isCommentDraft ? { transformOrigin: placement?.growOrigin || (placement?.side === 'left' ? 'right center' : 'left center') } : null),
   };
 
   return (
@@ -729,12 +736,15 @@ export function CompanionEntrySurface({
             className="companion-morph-surface ui-glass"
             data-testid="companion-morph-surface"
             data-stage={stageName}
+            data-morphing={morphing ? 'true' : undefined}
             data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
             data-has-ask={pendingAskCount > 0 || undefined}
             style={{ transformOrigin: placement.growOrigin || 'center top' }}
             initial={false}
             animate={{ width: targetWidth, borderRadius: targetRadius }}
             transition={morphTransition}
+            onAnimationComplete={() => setMorphing(false)}
+            onPointerDown={isHoverPreviewDraft ? () => onLockFreeDraft?.() : undefined}
             onPointerEnter={isPill ? undefined : handleSurfaceEnter}
             onPointerLeave={handleSurfaceLeave}
           >

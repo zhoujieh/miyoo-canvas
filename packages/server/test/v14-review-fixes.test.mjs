@@ -378,6 +378,28 @@ test('[业务] P1-1 + P1-4①② + P2-1：首笔直发离线静默续跑、SSE �
   const schemaDiags = validateDocument('changes', draft.data);
   assert.equal(schemaDiags.filter(d => d.level === 'error').length, 0);
 
+  // #130I: 空白画布世界坐标 prompt（space: 'world'，支持负坐标与超 [0,1] 坐标）通过 changes schema 校验并持久化
+  const freeCanvasDraft = await mutateChangeSheetDrafts({
+    projectDir,
+    profileDir,
+    expectedEtag: draft.etag,
+    body: {
+      op: 'upsertPrompt',
+      id: 'free_canvas_prompt_1',
+      projectId,
+      sceneId: 'orders',
+      sceneTitle: '订单中心',
+      targetType: 'scene',
+      point: { x: -710, y: 592, space: 'world' },
+      text: '在空白画布新建订单统计页',
+    },
+  });
+  const savedFreePrompt = freeCanvasDraft.data.items.find(item => item.id === 'free_canvas_prompt_1');
+  assert.ok(savedFreePrompt);
+  assert.deepEqual(savedFreePrompt.point, { x: -710, y: 592, space: 'world' });
+  const freeSchemaDiags = validateDocument('changes', freeCanvasDraft.data);
+  assert.equal(freeSchemaDiags.filter(d => d.level === 'error').length, 0);
+
   // P1-1: 首笔直发遇到 inspectTarget offline 时后台静默续跑（不传 --focus），并验证唤醒信封含 cropRef 脱敏路径与流式观察事件
   const deadSid = 'orca_session_id:aaaa1111-1111-4111-8111-111111111111';
   const newSid = 'orca_session_id:bbbb2222-2222-4222-8222-222222222222';

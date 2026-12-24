@@ -165,6 +165,10 @@ export function UnifiedAvatarPinStage({
   freeDraftPoint = null,
   parkedFreeDrafts = EMPTY,
   onResumeFreeDraft = null,
+  onHoverFreeDraft = null,
+  onEnterFreeDraft = null,
+  onLeaveFreeDraft = null,
+  onLockFreeDraft = null,
 }) {
   const reduced = Boolean(useReducedMotion());
   const prevExpandedRef = useRef(expandedPinId);
@@ -321,13 +325,26 @@ export function UnifiedAvatarPinStage({
       {freeCanvasDraft && resolvedFreeDraftPt && (
         <span
           className="canvas-screen-pin canvas-screen-pin-avatar"
-          role="img"
+          role="button"
+          tabIndex={0}
           key={freeCanvasDraft.id}
           data-draft-pin=""
           aria-label="当前落点"
           data-testid="free-canvas-draft-pin"
           data-selected="true"
+          data-hover-preview={freeCanvasDraft.hoverPreview ? 'true' : undefined}
           style={{ translate: `${resolvedFreeDraftPt.x}px ${resolvedFreeDraftPt.y}px` }}
+          onPointerEnter={() => onEnterFreeDraft?.(freeCanvasDraft)}
+          onPointerLeave={() => onLeaveFreeDraft?.(freeCanvasDraft)}
+          onPointerDown={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            onLockFreeDraft?.(freeCanvasDraft);
+          }}
+          onClick={event => {
+            event.stopPropagation();
+            onLockFreeDraft?.(freeCanvasDraft);
+          }}
         >
           <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
         </span>
@@ -340,6 +357,13 @@ export function UnifiedAvatarPinStage({
           aria-label="恢复未发送评论"
           data-testid="free-canvas-parked-pin"
           style={{ left: `${x}px`, top: `${y}px` }}
+          onPointerEnter={() => onHoverFreeDraft?.(entry)}
+          onPointerLeave={() => onLeaveFreeDraft?.(entry)}
+          onPointerDown={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            onResumeFreeDraft?.(entry);
+          }}
           onClick={event => {
             event.stopPropagation();
             onResumeFreeDraft?.(entry);
@@ -371,6 +395,10 @@ export function UnifiedAvatarPinsPortal({
   freeCanvasDraft = null,
   parkedFreeDrafts = EMPTY,
   onResumeFreeDraft = null,
+  onHoverFreeDraft = null,
+  onEnterFreeDraft = null,
+  onLeaveFreeDraft = null,
+  onLockFreeDraft = null,
 }) {
   const suppressedBoards = useMemo(
     () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
@@ -486,6 +514,10 @@ export function UnifiedAvatarPinsPortal({
       freeCanvasDraft={freeCanvasDraft}
       parkedFreeDrafts={parkedFreeDrafts}
       onResumeFreeDraft={onResumeFreeDraft}
+      onHoverFreeDraft={onHoverFreeDraft}
+      onEnterFreeDraft={onEnterFreeDraft}
+      onLeaveFreeDraft={onLeaveFreeDraft}
+      onLockFreeDraft={onLockFreeDraft}
     />
   );
 

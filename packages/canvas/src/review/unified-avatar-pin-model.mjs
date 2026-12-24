@@ -266,7 +266,7 @@ export function deriveUnifiedAvatarPins({
     const anchor = pickRichestAnchor(sorted, annotationsById);
     const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
     const resolvedSceneId = latest.sceneId ?? anchor?.topology?.boardId ?? null;
-    if (placement === PIN_PLACEMENTS.CANVAS && currentSceneId && resolvedSceneId && resolvedSceneId !== currentSceneId) {
+    if (placement === PIN_PLACEMENTS.CANVAS && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId && resolvedSceneId !== currentSceneId) {
       continue;
     }
     const hasPendingAsk = Boolean(

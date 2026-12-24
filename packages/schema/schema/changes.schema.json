@@ -158,6 +158,16 @@
                   "x": { "type": "number", "minimum": 0, "maximum": 1 },
                   "y": { "type": "number", "minimum": 0, "maximum": 1 }
                 }
+              },
+              {
+                "type": "object",
+                "required": ["x", "y", "space"],
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" },
+                  "space": { "type": "string", "enum": ["world"] }
+                },
+                "additionalProperties": false
               }
             ]
           },
