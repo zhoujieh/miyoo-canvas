@@ -21,6 +21,9 @@ import {
   POINTER_SPEED_THRESHOLD,
   TOP_HEADING_EXTRA_GAP_PX,
   computeCompanionPlacement,
+  computeCompanionSafeViewport,
+  computeDraggedCompanionPlacement,
+  computePillDragConstraints,
   computePointerSpeed,
   createCompanionEntryState,
   isCompanionDirtyLocked,
@@ -48,7 +51,7 @@ function assertZeroOverlap(pos, rects, label = '') {
 test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover-arming、手势隐退与锁焦防丢稿', () => {
   assert.equal(HOVER_ARM_DELAY_MS, 160);
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
-  assert.equal(COMPANION_PILL_SIZE, 40);
+  assert.equal(COMPANION_PILL_SIZE, 44);
   assert.equal(COMPANION_COMPOSER_WIDTH, 320);
   assert.equal(COMPANION_COMPOSER_HEIGHT, 42);
   assert.equal(COMPANION_CARD_WIDTH, 420);
@@ -663,4 +666,52 @@ test('[业务] companion-entry-model：弹簧入场动效（非跨屏）与同�
     prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 },
     next: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 260, y: 210 },
   }), false);
+});
+
+test('[业务] companion-placement（#130J）：安全视口拖拽边界约束与释放停驻位置自然向外展开', () => {
+  const viewport = { left: 0, top: 0, width: 1280, height: 760 };
+  const leftPanelRect = { left: 12, top: 48, width: 220, height: 640 };
+  const toolbarRect = { left: 1228, top: 120, width: 40, height: 360 };
+  const bottomBarRect = { left: 0, top: 716, width: 1280, height: 44 };
+  const safe = computeCompanionSafeViewport({ viewport, leftPanelRect, toolbarRect, bottomBarRect });
+  assert.equal(safe.left, 244);
+  assert.equal(safe.right, 1216);
+  assert.equal(safe.top, 12);
+  assert.equal(safe.bottom, 704);
+
+  // 拖拽约束严格限制在安全视口内，严禁拖出屏幕外
+  const constraints = computePillDragConstraints({ pillX: 500, pillY: 300, safe });
+  assert.equal(500 + constraints.left, safe.left);
+  assert.equal(500 + constraints.right + COMPANION_PILL_SIZE, safe.right);
+  assert.equal(300 + constraints.top, safe.top);
+  assert.equal(300 + constraints.bottom + COMPANION_PILL_SIZE, safe.bottom);
+
+  // 释放停驻在左侧区：悬停/点击展开胶囊自然向右展开
+  const leftRest = computeDraggedCompanionPlacement({ draggedPos: { x: 280, y: 260 }, safe, phase: COMPANION_STATES.PILL });
+  assert.equal(leftRest.x, 280);
+  assert.equal(leftRest.y, 260);
+  assert.equal(leftRest.width, COMPANION_PILL_SIZE);
+  assert.equal(leftRest.side, 'right');
+
+  const expandRight = computeDraggedCompanionPlacement({ draggedPos: { x: 280, y: 260 }, safe, phase: COMPANION_STATES.COMPOSER });
+  assert.equal(expandRight.side, 'right');
+  assert.equal(expandRight.x, 280);
+  assert.equal(expandRight.width, COMPANION_COMPOSER_WIDTH);
+
+  // 释放停驻靠近右缘：展开胶囊自然向左展开且右缘对齐悬浮球右缘
+  const rightDragPos = { x: 1120, y: 260 };
+  const expandLeft = computeDraggedCompanionPlacement({ draggedPos: rightDragPos, safe, phase: COMPANION_STATES.COMPOSER });
+  assert.equal(expandLeft.side, 'left');
+  assert.equal(expandLeft.x + expandLeft.width, rightDragPos.x + COMPANION_PILL_SIZE);
+
+  // 释放停驻靠近底缘：展开会话卡自然向上展开，不出安全底边
+  const bottomDragPos = { x: 400, y: 650 };
+  const expandUpCard = computeDraggedCompanionPlacement({ draggedPos: bottomDragPos, safe, phase: COMPANION_STATES.SESSION_CARD });
+  assert.ok(expandUpCard.growOrigin.endsWith('bottom'));
+  assert.ok(expandUpCard.y >= safe.top && expandUpCard.y + expandUpCard.height <= safe.bottom);
+
+  // 越界坐标自动钳位回安全视口内
+  const clamped = computeDraggedCompanionPlacement({ draggedPos: { x: -100, y: 9999 }, safe, phase: COMPANION_STATES.PILL });
+  assert.equal(clamped.x, safe.left);
+  assert.equal(clamped.y, safe.bottom - COMPANION_PILL_SIZE);
 });

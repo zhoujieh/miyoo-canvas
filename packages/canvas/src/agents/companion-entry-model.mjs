@@ -3,7 +3,7 @@
  * 空间避障定位求解器位于 `./companion-placement-model.mjs` 并经此统一重导出。
  *
  * 6 态流转：
- *   hidden → pill（阶段 ① 40×40 MiYoo 品牌 IP 圆形入口）
+ *   hidden → pill（阶段 ① 44×44 MiYoo 品牌 IP 圆形入口）
  *          → hover-arming（无条件进入 160ms 悬停蓄力；快速划过触发 leave 自动取消，停留满 160ms 必展开）
  *          → composer（阶段 ② 单行极简输入框：左 + ｜ 中多行输入 ｜ 右语音 + 发送）
  *          → session-card（阶段 ③ 完整会话卡）
@@ -31,6 +31,9 @@ export {
   TOP_HEADING_EXTRA_GAP_PX,
   VIEWPORT_PADDING_PX,
   computeCompanionPlacement,
+  computeCompanionSafeViewport,
+  computeDraggedCompanionPlacement,
+  computePillDragConstraints,
 } from './companion-placement-model.mjs';
 
 export const HOVER_ARM_DELAY_MS = 160;
@@ -45,6 +48,31 @@ export const COMPANION_ENTRY_SPRING = Object.freeze({
   damping: 28,
   mass: 0.7,
 });
+export const COMMENT_DRAFT_SPRING = Object.freeze({
+  type: 'spring',
+  stiffness: 460,
+  damping: 32,
+  mass: 0.72,
+});
+
+/** 按 C 评论打点胶囊原位微弹入退场（毛玻璃首帧 opacity: 1 直出）。 */
+export function resolveCommentDraftMotion({ side = 'right', reduced = false } = {}) {
+  if (reduced) {
+    return {
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
+      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { opacity: 0, transition: { duration: 0.06 } },
+      transition: { duration: 0.06 },
+    };
+  }
+  const offset = side === 'left' ? { x: 8, y: 0 } : side === 'top' ? { x: 0, y: 8 } : side === 'bottom' ? { x: 0, y: -8 } : { x: -8, y: 0 };
+  return {
+    initial: { opacity: 1, scale: 0.88, ...offset },
+    animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+    exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] } },
+    transition: COMMENT_DRAFT_SPRING,
+  };
+}
 
 const PILL_STAGES = new Set([COMPANION_STATES.PILL, COMPANION_STATES.HOVER_ARMING]);
 

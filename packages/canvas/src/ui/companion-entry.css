@@ -50,7 +50,7 @@
   background: transparent;
 }
 
-/* 唯一液态玻璃单表面容器：40×40 圆形 IP 入口 ⇄ 320px 单行极简胶囊 ⇄ 420px 完整会话卡（毛玻璃与描边统一复用全局 .ui-glass） */
+/* 唯一液态玻璃单表面容器：44×44 品牌微光球 ⇄ 320px 极简胶囊 ⇄ 420px 完整会话卡（毛玻璃与描边统一复用全局 .ui-glass） */
 .companion-morph-surface {
   position: relative;
   pointer-events: auto;
@@ -80,33 +80,156 @@
   transform-origin: top left;
 }
 
+/* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时极光环自然淡出回归 .ui-glass */
 .companion-morph-surface[data-stage="pill"] {
-  block-size: 40px;
+  block-size: 44px;
+  background: radial-gradient(
+    circle at 30% 24%,
+    color-mix(in srgb, var(--colors-white) 96%, var(--colors-inspect) 4%) 0%,
+    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-review) 8%) 68%,
+    color-mix(in srgb, var(--colors-surface) 86%, var(--colors-inspect) 14%) 100%
+  );
+  box-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 86%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 6px 18px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 2px 8px color-mix(in srgb, var(--colors-review) 14%, transparent),
+    0 2px 6px var(--glass-shadow-popup);
+  transition: box-shadow var(--motion-base) var(--ease-out), background var(--motion-base) var(--ease-out);
+}
+
+:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"] {
+  background: radial-gradient(
+    circle at 32% 24%,
+    color-mix(in srgb, var(--colors-inspect) 24%, var(--colors-surface)) 0%,
+    color-mix(in srgb, var(--colors-review) 14%, var(--colors-surface)) 58%,
+    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-black)) 100%
+  );
+  box-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 16%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 0 22px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 4px 16px color-mix(in srgb, var(--colors-review) 24%, transparent),
+    0 6px 18px color-mix(in srgb, var(--colors-black) 48%, transparent);
+}
+
+.companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
+.companion-morph-surface[data-stage="pill"][data-dragging="true"] {
+  box-shadow:
+    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 92%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 8px 24px color-mix(in srgb, var(--colors-inspect) 28%, transparent),
+    0 3px 12px color-mix(in srgb, var(--colors-review) 22%, transparent),
+    0 3px 8px var(--glass-shadow-popup);
+}
+
+:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
+:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"][data-dragging="true"] {
+  box-shadow:
+    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 24%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 52%, transparent),
+    0 0 28px color-mix(in srgb, var(--colors-inspect) 48%, transparent),
+    0 4px 20px color-mix(in srgb, var(--colors-review) 34%, transparent),
+    0 8px 24px color-mix(in srgb, var(--colors-black) 56%, transparent);
+}
+
+.companion-morph-surface[data-stage="pill"][data-draggable="true"] {
+  touch-action: none;
+  cursor: grab;
+}
+
+.companion-morph-surface[data-stage="pill"][data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .companion-morph-surface[data-has-ask="true"][data-stage="pill"] {
-  box-shadow: 0 0 0 1.5px var(--colors-warning), var(--elevation-float);
+  box-shadow: 0 0 0 1.5px var(--colors-warning), 0 0 18px color-mix(in srgb, var(--colors-warning) 32%, transparent), var(--elevation-float);
+}
+
+/* 1.5px 流动品牌极光微环：仅悬浮球态常亮，悬停/拖动提亮，展开为输入框/会话卡时自然淡出 */
+.companion-pill-brand-ring {
+  position: absolute;
+  inset: -1.5px;
+  z-index: 1;
+  padding: 1.5px;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  transition: opacity var(--motion-base) var(--ease-out), filter var(--motion-fast) var(--ease-out);
+}
+
+.companion-morph-surface[data-stage="pill"] > .companion-pill-brand-ring {
+  opacity: 0.92;
+}
+
+.companion-morph-surface[data-stage="pill"][data-pill-hovered="true"] > .companion-pill-brand-ring,
+.companion-morph-surface[data-stage="pill"][data-dragging="true"] > .companion-pill-brand-ring {
+  opacity: 1;
+  filter: brightness(1.14) saturate(1.18);
+}
+
+.companion-pill-brand-ring::before {
+  content: '';
+  position: absolute;
+  inset: -55%;
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)),
+    color-mix(in srgb, var(--colors-review) 90%, var(--colors-white)),
+    color-mix(in srgb, var(--colors-inspect) 38%, var(--colors-surface)),
+    color-mix(in srgb, var(--colors-review) 72%, var(--colors-inspect)),
+    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white))
+  );
+  animation: companion-aurora-spin 5.5s linear infinite;
+}
+
+:root[data-theme="dark"] .companion-pill-brand-ring::before {
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)),
+    color-mix(in srgb, var(--colors-review) 94%, var(--colors-white)),
+    color-mix(in srgb, var(--colors-inspect) 48%, transparent),
+    color-mix(in srgb, var(--colors-review) 82%, var(--colors-inspect)),
+    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white))
+  );
 }
 
 .companion-pill-btn {
   position: relative;
+  z-index: 2;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 40px;
-  block-size: 40px;
+  inline-size: 44px;
+  block-size: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--rounded-full);
   background: transparent;
   color: var(--colors-text);
-  cursor: pointer;
+  cursor: inherit;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 
+.companion-pill-btn > .miyoo-avatar {
+  position: relative;
+  z-index: 2;
+}
+
 .companion-pill-btn:hover {
-  background: var(--fill-hover);
+  background: color-mix(in srgb, var(--colors-inspect) 6%, transparent);
+}
+
+:root[data-theme="dark"] .companion-pill-btn:hover {
+  background: color-mix(in srgb, var(--colors-white) 6%, transparent);
 }
 
 .companion-pill-aurora {
@@ -483,6 +606,49 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 方案 A：AI 上下文四角取景框（仅在 HOVER_ARMING / COMPOSER / SESSION_CARD 吸附扣住目标外框，绝不常驻、绝不干扰原生光标） */
+.companion-context-reticle {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 58;
+  pointer-events: none;
+}
+
+.companion-overlay-root > .companion-context-reticle {
+  z-index: 1;
+}
+
+.companion-reticle-corner {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--colors-inspect) 38%, transparent));
+}
+
+.companion-reticle-corner path {
+  fill: none;
+  stroke: var(--colors-inspect);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-theme="dark"] .companion-reticle-corner {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--colors-inspect) 55%, transparent));
+}
+
+:root[data-theme="dark"] .companion-reticle-corner path {
+  stroke: color-mix(in srgb, var(--colors-inspect) 88%, var(--colors-review));
+}
+
+@keyframes companion-aurora-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes unified-pin-breathe {
   0%, 100% {
     opacity: 0.72;
@@ -505,6 +671,9 @@ html[data-input-modality="keyboard"] .unified-avatar-pin:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .companion-pill-brand-ring::before {
+    animation: none;
+  }
   .unified-avatar-pin-ring {
     animation: none;
     opacity: 0.6;

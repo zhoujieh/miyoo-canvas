@@ -302,7 +302,7 @@ test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、�
   const pillBox = measureRightEdge(COMPANION_STATES.PILL);
   const composerBox = measureRightEdge(COMPANION_STATES.COMPOSER);
   const cardBox = measureRightEdge(COMPANION_STATES.SESSION_CARD);
-  assert.equal(pillBox.width, 40);
+  assert.equal(pillBox.width, 44);
   assert.equal(composerBox.width, 320);
   assert.equal(cardBox.width, 420);
   assert.equal(composerBox.rightEdge, pillBox.rightEdge);
@@ -396,4 +396,145 @@ test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、�
   assert.ok(canvasPinNode, 'expected world-space unified-avatar-pin');
   canvasPinNode.props.onPointerEnter();
   assert.deepEqual(hoveredPins, [worldPin.id]);
+});
+
+test('[业务] companion-entry（#130J）：44×44 品牌微光球 + Motion 原生自由拖动 + 方案 A 四角取景框显隐与对齐', async () => {
+  const { CompanionEntrySurface, resolveCompanionPillAvatarStatus } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const {
+    RETICLE_OUTSET_PX,
+    RETICLE_SPRING,
+    resolveCompanionContextReticle,
+  } = await loadBundledModule('src/agents/companion-context-reticle.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const {
+    PILL_DRAG_ELASTIC,
+    PILL_DRAG_THRESHOLD_PX,
+    PILL_DRAG_TRANSITION,
+    computePillDragTilt,
+  } = await loadBundledModule('src/agents/use-companion-pill-interaction.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) 状态推导与拖拽倾角
+  assert.equal(PILL_DRAG_THRESHOLD_PX, 4);
+  assert.equal(PILL_DRAG_ELASTIC, 0.14);
+  assert.deepEqual(PILL_DRAG_TRANSITION, { bounceStiffness: 420, bounceDamping: 28, power: 0.25, timeConstant: 180 });
+  assert.equal(resolveCompanionPillAvatarStatus({ isDragging: true, isHovering: true }), 'dragging');
+  assert.equal(resolveCompanionPillAvatarStatus({ isHovering: true }), 'hover');
+  assert.equal(computePillDragTilt(1200), 18);
+  assert.equal(computePillDragTilt(-1200), -18);
+  assert.equal(computePillDragTilt(0), 0);
+
+  // 2) 44×44 品牌微光球 + 28px MiYoo IP + Motion 原生 drag props（PILL 可拖，COMPOSER/COMMENT_DRAFT 禁拖）
+  const viewportRect = { left: 0, top: 0, width: 1280, height: 760 };
+  const boardRect = { left: 320, top: 140, width: 390, height: 480 };
+  const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-home', rect: boardRect };
+  const store = createCompanionStreamStore();
+
+  let capturedSurface = null;
+  function SurfaceProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    capturedSurface = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-morph-surface');
+    return tree;
+  }
+
+  const pillHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({ phase: COMPANION_STATES.PILL, anchor: boardAnchor }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.ok(capturedSurface, 'expected companion-morph-surface');
+  assert.equal(capturedSurface.props.animate.width, 44);
+  assert.equal(capturedSurface.props.animate.borderRadius, 22);
+  assert.equal(capturedSurface.props.drag, true);
+  assert.equal(capturedSurface.props.dragElastic, 0.14);
+  assert.deepEqual(capturedSurface.props.dragTransition, PILL_DRAG_TRANSITION);
+  assert.ok(capturedSurface.props.dragConstraints && capturedSurface.props.dragConstraints.left <= 0 && capturedSurface.props.dragConstraints.right >= 0);
+  assert.match(pillHtml, /data-testid="companion-pill-brand-ring"/);
+  assert.match(pillHtml, /data-miyoo-avatar=""[^>]*width="28"[^>]*height="28"|width="28"[^>]*height="28"[^>]*data-miyoo-avatar=""/);
+  assert.doesNotMatch(pillHtml, /data-testid="companion-context-reticle"/, 'PILL 态不常驻四角取景框');
+
+  // 3) 方案 A：HOVER_ARMING / COMPOSER / SESSION_CARD 渲染 4 个 L 型取景角标并精确外扩 4px 对齐目标外框
+  capturedSurface = null;
+  const armHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({ phase: COMPANION_STATES.HOVER_ARMING, anchor: boardAnchor }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.match(armHtml, /data-testid="companion-context-reticle"/, 'HOVER_ARMING 态应渲染四角取景框');
+  assert.match(armHtml, new RegExp(`data-target-kind="${COMPANION_ANCHOR_KINDS.BOARD}"`));
+  assert.match(armHtml, new RegExp(`left:${boardRect.left - RETICLE_OUTSET_PX}px;top:${boardRect.top - RETICLE_OUTSET_PX}px;width:${boardRect.width + RETICLE_OUTSET_PX * 2}px;height:${boardRect.height + RETICLE_OUTSET_PX * 2}px`));
+  assert.match(armHtml, /data-corner="tl"/);
+  assert.match(armHtml, /data-corner="tr"/);
+  assert.match(armHtml, /data-corner="bl"/);
+  assert.match(armHtml, /data-corner="br"/);
+
+  // COMPOSER 态禁拖且保持四角取景框对齐
+  capturedSurface = null;
+  const composerHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: boardAnchor, lockedSide: 'right' }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.equal(capturedSurface.props.drag, false);
+  assert.match(composerHtml, /data-testid="companion-context-reticle"/, 'COMPOSER 态应保持四角取景框');
+
+  // COMMENT_DRAFT / EMPTY_SCENE 严禁渲染四角取景框且 COMMENT_DRAFT 禁拖
+  capturedSurface = null;
+  const commentHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-1', boardId: 'b-home', point: { x: 460, y: 300 } },
+    }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.equal(capturedSurface.props.drag, false);
+  assert.doesNotMatch(commentHtml, /data-testid="companion-context-reticle"/, 'COMMENT_DRAFT 严禁渲染四角取景框');
+
+  // 4) 纯函数验证 ELEMENT / SECTION / EMPTY_SCENE / reduced 与弹簧参数
+  const elRect = { left: 420, top: 260, width: 160, height: 48 };
+  const elReticle = resolveCompanionContextReticle({
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.ELEMENT, boardId: 'b-home', selector: '.hero-btn', rect: elRect, boardRect },
+    }),
+    pillCenter: { x: 744, y: 284 },
+  });
+  assert.ok(elReticle);
+  assert.deepEqual(elReticle.rect, { left: 416, top: 256, width: 168, height: 56, right: 584, bottom: 312 });
+  assert.equal(elReticle.corners.length, 4);
+  assert.deepEqual(elReticle.corners[0].transition, RETICLE_SPRING);
+  assert.equal(RETICLE_SPRING.stiffness, 420);
+  assert.equal(RETICLE_SPRING.damping, 30);
+
+  const reducedReticle = resolveCompanionContextReticle({
+    state: createCompanionEntryState({ phase: COMPANION_STATES.SESSION_CARD, anchor: { kind: COMPANION_ANCHOR_KINDS.SECTION, sectionId: 'sec-1', rect: boardRect } }),
+    pillCenter: { x: 744, y: 284 },
+    reduced: true,
+  });
+  assert.ok(reducedReticle);
+  assert.equal(reducedReticle.corners[0].fromX, 0);
+  assert.equal(reducedReticle.corners[0].fromY, 0);
+
+  assert.equal(resolveCompanionContextReticle({
+    state: createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: 'empty' } }),
+  }), null);
+  assert.equal(resolveCompanionContextReticle({
+    state: createCompanionEntryState({ phase: COMPANION_STATES.HOVER_LEAVING, anchor: boardAnchor }),
+  }), null);
 });

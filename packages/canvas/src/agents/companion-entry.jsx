@@ -1,60 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
-import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { CompanionOverlayPortal } from '../review/unified-avatar-pins';
 import { themeStore } from '../workspace/theme.mjs';
 import { COMPANION_CHROME_SELECTORS, collectCompanionLiveObstacles, readCompanionChromeRects, readCompanionViewportRect } from './companion-anchor-dom.mjs';
-import { AgentAuroraGlow } from './agent-aurora-glow';
 import { CompanionCapsule } from './companion-capsule';
+import { CompanionContextReticle } from './companion-context-reticle';
 import { CompanionSessionCard } from './companion-session-card';
 import { SlashCommandMenu, handleSlashKeyDown } from './slash-command-menu';
 import { SLASH_ITEM_KINDS, applySlashSelection, clampActiveIndex, filterSlashItems, parseSlashTrigger } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
+  CompanionPillButton, PILL_DRAG_ELASTIC, PILL_DRAG_TRANSITION,
+  resolveCompanionPillAvatarStatus, useCompanionEntryNonce, useCompanionPillInteraction,
+} from './use-companion-pill-interaction';
+import {
   COMPANION_ANCHOR_KINDS, COMPANION_CARD_WIDTH, COMPANION_COMPOSER_WIDTH, COMPANION_PILL_SIZE,
   COMPANION_STATES, HOVER_ARM_DELAY_MS, HOVER_LEAVE_DELAY_MS, computeCompanionPlacement,
-  isCompanionPointerInside, resolveCompanionEntryMotion, shouldPromptAgentPickOnSubmit, shouldReplayCompanionEntry,
+  computeCompanionSafeViewport, computeDraggedCompanionPlacement, computePillDragConstraints,
+  isCompanionPointerInside, resolveCommentDraftMotion, resolveCompanionEntryMotion, shouldPromptAgentPickOnSubmit,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
-const COMMENT_DRAFT_SPRING = { type: 'spring', stiffness: 460, damping: 32, mass: 0.72 };
 
-function resolveCommentDraftMotion({ side = 'right', reduced = false } = {}) {
-  if (reduced) {
-    return {
-      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
-      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-      exit: { opacity: 0, transition: { duration: MOTION_DURATION.reduced } },
-      transition: { duration: MOTION_DURATION.reduced },
-    };
-  }
-  const offset = side === 'left' ? { x: 8, y: 0 } : side === 'top' ? { x: 0, y: 8 } : side === 'bottom' ? { x: 0, y: -8 } : { x: -8, y: 0 };
-  return {
-    initial: { opacity: 1, scale: 0.88, ...offset },
-    animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-    exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: MOTION_EASE.in } },
-    transition: COMMENT_DRAFT_SPRING,
-  };
-}
-
-export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects };
-
-/** 推导随行入口阶段 ① 圆球的 MiYoo IP 实时状态。 */
-export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneWorking = false, isHovering = false } = {}) {
-  if (pendingAskCount > 0) return 'needs-you';
-  if (isSceneWorking) return 'working';
-  if (isHovering) return 'hover';
-  return 'idle';
-}
+export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects, resolveCompanionPillAvatarStatus };
 
 /**
  * 随行 MiYoo AI 入口单表面三态连续形变体：
- * 40×40 MiYoo IP 圆球 ⇄ 380px 单行极简胶囊 (`CompanionCapsule`) ⇄ 420px 完整会话卡 (`CompanionSessionCard`)。
+ * 44×44 MiYoo IP 微光球 ⇄ 320px 极简胶囊 (`CompanionCapsule`) ⇄ 420px 会话卡 (`CompanionSessionCard`)。
  */
 export function CompanionEntrySurface({
   state, dispatch, sceneId, sceneTitle = '', connected = true, canCollaborateAgent = true,
@@ -224,12 +201,48 @@ export function CompanionEntrySurface({
 
   const isHoverOrExpanded = state.phase === COMPANION_STATES.HOVER_ARMING || !isPill;
   const pointerKey = lastPointerPoint ? `${lastPointerPoint.x},${lastPointerPoint.y}` : '';
+  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+  const isCameraMoving = Boolean(
+    state.gestureSuppressed
+    || (isCommentDraft && typeof document !== 'undefined' && document.querySelector?.('.canvas-plane')?.hasAttribute?.('data-camera-moving')),
+  );
+  const isPinSurfaceShared = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (isCard || isComposer));
+  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
+  const canPossiblyShow = Boolean(state.phase !== COMPANION_STATES.HIDDEN && state.anchor && !(isCommentDraft && isCameraMoving));
+  const canDragPill = Boolean(isPill && canPossiblyShow && !isCommentDraft && !isPinSurfaceShared);
 
-  const placement = useMemo(() => {
+  const handleDragThresholdCrossed = useCallback(() => {
+    clearTimeout(armTimerRef.current);
+    setPillHovered(false);
+    dispatch({ type: 'POINTER_LEAVE' });
+  }, [dispatch]);
+
+  const pillInteraction = useCompanionPillInteraction({
+    isPill, isVisible: canPossiblyShow, canDragPill, anchorTargetKey, reduced,
+    onDragThresholdCrossed: handleDragThresholdCrossed,
+  });
+  const activeDraggedPos = (!isCommentDraft && !isPinSurfaceShared) ? pillInteraction.activeDraggedPos : null;
+
+  const { placement, safeViewport } = useMemo(() => {
+    const chromeRects = readCompanionChromeRects();
+    const vp = viewportRect ?? readCompanionViewportRect();
+    const resolvedInspector = inspectorRect ?? chromeRects.inspectorRect;
+    const resolvedToolbar = toolbarRect ?? chromeRects.toolbarRect;
+    const resolvedLeft = leftPanelRect ?? chromeRects.leftPanelRect;
+    const resolvedBottom = bottomBarRect ?? chromeRects.bottomBarRect;
+    const safe = computeCompanionSafeViewport({
+      viewport: vp, inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar,
+      leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
+    });
     if (!state.anchor) {
       pinnedSideRef.current = { key: '', side: null, layoutVersion, pointerKey: '' };
       prevPlacementRef.current = null;
-      return null;
+      return { placement: null, safeViewport: safe };
+    }
+    if (activeDraggedPos) {
+      const draggedResolved = computeDraggedCompanionPlacement({ draggedPos: activeDraggedPos, safe, phase: placementPhase });
+      if (draggedResolved) prevPlacementRef.current = draggedResolved;
+      return { placement: draggedResolved, safeViewport: safe };
     }
     if (
       pinnedSideRef.current.key !== anchorTargetKey
@@ -238,20 +251,11 @@ export function CompanionEntrySurface({
       pinnedSideRef.current = { key: anchorTargetKey, side: null, layoutVersion, pointerKey };
     }
     const effectiveLockedSide = state.lockedSide ?? pinnedSideRef.current.side;
-    const chromeRects = readCompanionChromeRects();
     const resolved = computeCompanionPlacement({
-      anchor: state.anchor,
-      viewport: viewportRect ?? readCompanionViewportRect(),
-      phase: placementPhase,
-      obstacles: obstacles ?? collectCompanionLiveObstacles(state.anchor),
-      lastPointerPoint,
-      inspectorRect: inspectorRect ?? chromeRects.inspectorRect,
-      toolbarRect: toolbarRect ?? chromeRects.toolbarRect,
-      leftPanelRect: leftPanelRect ?? chromeRects.leftPanelRect,
-      bottomBarRect: bottomBarRect ?? chromeRects.bottomBarRect,
-      prevSide: state.placementSide,
-      prevPlacement: prevPlacementRef.current,
-      lockedSide: effectiveLockedSide,
+      anchor: state.anchor, viewport: vp, phase: placementPhase,
+      obstacles: obstacles ?? collectCompanionLiveObstacles(state.anchor), lastPointerPoint,
+      inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar, leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
+      prevSide: state.placementSide, prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide,
     });
     if (resolved) {
       prevPlacementRef.current = resolved;
@@ -259,9 +263,9 @@ export function CompanionEntrySurface({
         pinnedSideRef.current = { key: anchorTargetKey, side: resolved.side, layoutVersion, pointerKey };
       }
     }
-    return resolved;
+    return { placement: resolved, safeViewport: safe };
   }, [
-    state.anchor, anchorTargetKey, viewportRect, placementPhase, isHoverOrExpanded,
+    state.anchor, anchorTargetKey, activeDraggedPos, viewportRect, placementPhase, isHoverOrExpanded,
     layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
     leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide,
   ]);
@@ -270,14 +274,6 @@ export function CompanionEntrySurface({
   useEffect(() => {
     if (placement?.side) dispatch({ type: 'SYNC_PLACEMENT_SIDE', side: placement.side });
   }, [placement?.side, dispatch]);
-
-  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
-  const isCameraMoving = Boolean(
-    state.gestureSuppressed
-    || (isCommentDraft && typeof document !== 'undefined' && document.querySelector?.('.canvas-plane')?.hasAttribute?.('data-camera-moving')),
-  );
-  const isPinSurfaceShared = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (isCard || isComposer));
-  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
 
   useEffect(() => {
     if (!sharedPinLayoutId) { setSharedSettled(false); return undefined; }
@@ -289,11 +285,19 @@ export function CompanionEntrySurface({
 
   const rawTargetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH;
   const targetWidth = placement?.width ? Math.min(rawTargetWidth, Math.round(placement.width)) : rawTargetWidth;
-  const isVisible = Boolean(state.phase !== COMPANION_STATES.HIDDEN && placement && !(isCommentDraft && isCameraMoving));
+  const isVisible = Boolean(canPossiblyShow && placement);
   const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
   const roundedX = Math.round(placement?.x ?? 0);
   const roundedY = Math.round(placement?.y ?? 0);
   const anchorX = placement?.side === 'left' ? (roundedX + targetWidth) : roundedX;
+
+  pillInteraction.syncGeometry({ baseX: roundedX, baseY: roundedY, safeViewport });
+  const dragConstraints = canDragPill ? computePillDragConstraints({ pillX: roundedX, pillY: roundedY, safe: safeViewport }) : undefined;
+  const lastPillCenterRef = useRef(null);
+  if (isPill && isVisible) {
+    lastPillCenterRef.current = { x: roundedX + COMPANION_PILL_SIZE / 2, y: roundedY + COMPANION_PILL_SIZE / 2 };
+  }
+  const pillCenter = (isPill && isVisible) ? lastPillCenterRef.current : lastPillCenterRef.current;
 
   const prevMorphWidthRef = useRef(targetWidth);
   useEffect(() => {
@@ -309,56 +313,10 @@ export function CompanionEntrySurface({
     return () => clearTimeout(timer);
   }, [targetWidth, reduced, isVisible, isPinSurfaceShared]);
 
-  // 目标切换或同阶段坐标跳变超过 36px 时同步递增 entryNonce 原位重播方向入场，严禁跨屏滑移；
-  // 同目标 pill ↔ composer ↔ session-card 原地展开/收缩绝不递增 entryNonce，保持单 portal 平滑变形。
-  const [entryTrack, setEntryTrack] = useState(() => ({
-    nonce: 0,
-    visible: isVisible,
-    targetKey: isVisible ? anchorTargetKey : '',
-    stage: isVisible ? stageName : '',
-    x: anchorX,
-    y: roundedY,
-  }));
-
-  if (!isVisible) {
-    if (entryTrack.visible) {
-      setEntryTrack({
-        nonce: entryTrack.nonce,
-        visible: false,
-        targetKey: '',
-        stage: '',
-        x: 0,
-        y: 0,
-      });
-    }
-  } else if (
-    !entryTrack.visible
-    || entryTrack.targetKey !== anchorTargetKey
-    || entryTrack.stage !== stageName
-    || entryTrack.x !== anchorX
-    || entryTrack.y !== roundedY
-  ) {
-    const nextSnapshot = {
-      visible: true,
-      targetKey: anchorTargetKey,
-      stage: stageName,
-      x: anchorX,
-      y: roundedY,
-    };
-    const isSameTargetStageMorph = entryTrack.visible && entryTrack.targetKey === anchorTargetKey && entryTrack.stage !== stageName;
-    const replay = isSameTargetStageMorph ? false : shouldReplayCompanionEntry({
-      prev: entryTrack,
-      next: nextSnapshot,
-      reduced,
-      isPinSurfaceShared,
-      isCommentDraft,
-    });
-    setEntryTrack({
-      ...nextSnapshot,
-      nonce: replay ? entryTrack.nonce + 1 : entryTrack.nonce,
-    });
-  }
-  const entryNonce = entryTrack.nonce;
+  const entryNonce = useCompanionEntryNonce({
+    isVisible, anchorTargetKey, stageName, anchorX, roundedY,
+    reduced, isPinSurfaceShared, isCommentDraft, isDraggedOnCurrentTarget: Boolean(activeDraggedPos),
+  });
 
   const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
   const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
@@ -493,20 +451,23 @@ export function CompanionEntrySurface({
     return null;
   }
 
-  const targetRadius = isPill ? 20 : isCard ? 16 : (capsuleMultiline ? 16 : 22);
+  const targetRadius = isPill ? (COMPANION_PILL_SIZE / 2) : isCard ? 16 : (capsuleMultiline ? 16 : 22);
 
+  const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered));
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({
     pendingAskCount,
     isSceneWorking,
-    isHovering: state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered,
+    isHovering: isPillVisualHover,
+    isDragging: pillInteraction.isDragging,
   });
 
   const handleSurfaceEnter = () => {
+    if (pillInteraction.isDragging) return;
     if (isHoverPreviewDraft) onEnterFreeDraft?.();
     dispatch({ type: 'POINTER_ENTER_SURFACE' });
   };
   const handleSurfaceLeave = event => {
-    if (submenuOpenRef.current || anySubmenuOpen) return;
+    if (pillInteraction.isDragging || submenuOpenRef.current || anySubmenuOpen) return;
     if (isCompanionPointerInside(event?.relatedTarget, portalRef.current)) return;
     if (isHoverPreviewDraft) {
       if (!event?.relatedTarget?.closest?.('[data-draft-pin]')) onLeaveFreeDraft?.();
@@ -545,31 +506,24 @@ export function CompanionEntrySurface({
   const surfaceBody = (
     <>
       {isPill && (
-        <motion.button
-          type="button"
-          className="companion-pill-btn"
-          data-testid="companion-entry-pill"
-          data-has-ask={pendingAskCount > 0 || undefined}
-          aria-label="MiYoo 随行 AI 入口"
-          initial={false}
-          animate={{ opacity: 1 }}
-          transition={contentFadeTransition}
-          onPointerEnter={() => { setPillHovered(true); dispatch({ type: 'POINTER_ENTER_PILL' }); }}
-          onPointerMove={() => { if (state.phase === COMPANION_STATES.PILL) dispatch({ type: 'POINTER_ENTER_PILL' }); }}
+        <CompanionPillButton
+          pendingAskCount={pendingAskCount}
+          isSceneWorking={isSceneWorking}
+          connected={connected}
+          pillAvatarStatus={pillAvatarStatus}
+          lookOffset={pillInteraction.lookOffset}
+          dragTilt={pillInteraction.dragTilt}
+          settleBlinkNonce={pillInteraction.settleBlinkNonce}
+          contentFadeTransition={contentFadeTransition}
+          onPointerEnter={() => { if (!pillInteraction.isDragging) { setPillHovered(true); dispatch({ type: 'POINTER_ENTER_PILL' }); } }}
+          onPointerMove={() => { if (!pillInteraction.isDragging && state.phase === COMPANION_STATES.PILL) dispatch({ type: 'POINTER_ENTER_PILL' }); }}
           onPointerLeave={() => setPillHovered(false)}
           onClick={() => {
+            if (pillInteraction.consumeSuppressedClick()) return;
             if (pendingAskCount > 0) dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
             else dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
           }}
-        >
-          {isSceneWorking && (
-            <span className="companion-pill-aurora" data-testid="companion-pill-aurora" aria-hidden="true">
-              <AgentAuroraGlow active variant="toolbar" width={COMPANION_PILL_SIZE} height={COMPANION_PILL_SIZE} borderRadius={COMPANION_PILL_SIZE / 2} roundness={1} thickness={0.14} scale={0.72} />
-            </span>
-          )}
-          <MiyooAvatar size={22} status={pillAvatarStatus} breathing={connected} label="MiYoo AI" />
-          {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
-        </motion.button>
+        />
       )}
 
       {isComposer && (
@@ -701,58 +655,77 @@ export function CompanionEntrySurface({
   };
 
   return (
-    <AnimatePresence>
-      {isVisible && (
-        <motion.div
-          key={`companion-portal-${entryNonce}`}
-          ref={portalRef}
-          className="companion-entry-portal"
-          data-testid="companion-entry-portal"
-          data-companion-phase={state.phase}
-          data-companion-stage={stageName}
-          data-companion-side={placement.side}
-          initial={entryMotion.initial}
-          animate={entryMotion.animate}
-          exit={entryMotion.exit}
-          transition={entryMotion.transition}
-          style={portalStyle}
-        >
-          {placement.bridgeRect && !isPill && (
-            <div
-              className="companion-hover-bridge"
-              data-testid="companion-hover-bridge"
-              onPointerEnter={handleSurfaceEnter}
-              onPointerLeave={handleSurfaceLeave}
-              style={{
-                left: `${placement.bridgeRect.left}px`,
-                top: `${placement.bridgeRect.top}px`,
-                width: `${placement.bridgeRect.width}px`,
-                height: `${placement.bridgeRect.height}px`,
-              }}
-            />
-          )}
-
+    <>
+      <CompanionContextReticle state={state} pillCenter={pillCenter} reduced={reduced} />
+      <AnimatePresence>
+        {isVisible && (
           <motion.div
-            className="companion-morph-surface ui-glass"
-            data-testid="companion-morph-surface"
-            data-stage={stageName}
-            data-morphing={morphing ? 'true' : undefined}
-            data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
-            data-has-ask={pendingAskCount > 0 || undefined}
-            style={{ transformOrigin: placement.growOrigin || 'center top' }}
-            initial={false}
-            animate={{ width: targetWidth, borderRadius: targetRadius }}
-            transition={morphTransition}
-            onAnimationComplete={() => setMorphing(false)}
-            onPointerDown={isHoverPreviewDraft ? () => onLockFreeDraft?.() : undefined}
-            onPointerEnter={isPill ? undefined : handleSurfaceEnter}
-            onPointerLeave={handleSurfaceLeave}
+            key={`companion-portal-${entryNonce}`}
+            ref={portalRef}
+            className="companion-entry-portal"
+            data-testid="companion-entry-portal"
+            data-companion-phase={state.phase}
+            data-companion-stage={stageName}
+            data-companion-side={placement.side}
+            initial={entryMotion.initial}
+            animate={entryMotion.animate}
+            exit={entryMotion.exit}
+            transition={entryMotion.transition}
+            style={portalStyle}
           >
-            {surfaceBody}
+            {placement.bridgeRect && !isPill && (
+              <div
+                className="companion-hover-bridge"
+                data-testid="companion-hover-bridge"
+                onPointerEnter={handleSurfaceEnter}
+                onPointerLeave={handleSurfaceLeave}
+                style={{
+                  left: `${placement.bridgeRect.left}px`,
+                  top: `${placement.bridgeRect.top}px`,
+                  width: `${placement.bridgeRect.width}px`,
+                  height: `${placement.bridgeRect.height}px`,
+                }}
+              />
+            )}
+
+            <motion.div
+              className="companion-morph-surface ui-glass"
+              data-testid="companion-morph-surface"
+              data-stage={stageName}
+              data-morphing={morphing ? 'true' : undefined}
+              data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
+              data-has-ask={pendingAskCount > 0 || undefined}
+              data-pill-hovered={isPillVisualHover ? 'true' : undefined}
+              data-dragging={pillInteraction.isDragging ? 'true' : undefined}
+              data-draggable={canDragPill ? 'true' : undefined}
+              drag={canDragPill}
+              dragMomentum={canDragPill && !reduced}
+              dragElastic={PILL_DRAG_ELASTIC}
+              dragConstraints={dragConstraints}
+              dragTransition={PILL_DRAG_TRANSITION}
+              onDragStart={canDragPill ? pillInteraction.dragHandlers.onDragStart : undefined}
+              onDrag={canDragPill ? pillInteraction.dragHandlers.onDrag : undefined}
+              onDragEnd={canDragPill ? pillInteraction.dragHandlers.onDragEnd : undefined}
+              onDragTransitionEnd={canDragPill ? pillInteraction.dragHandlers.onDragTransitionEnd : undefined}
+              style={{
+                transformOrigin: placement.growOrigin || 'center top',
+                ...(canDragPill ? { x: pillInteraction.dragX, y: pillInteraction.dragY } : null),
+              }}
+              initial={false}
+              animate={{ width: targetWidth, borderRadius: targetRadius }}
+              transition={morphTransition}
+              onAnimationComplete={() => setMorphing(false)}
+              onPointerDown={isHoverPreviewDraft ? () => onLockFreeDraft?.() : undefined}
+              onPointerEnter={isPill ? undefined : handleSurfaceEnter}
+              onPointerLeave={handleSurfaceLeave}
+            >
+              <span className="companion-pill-brand-ring" data-testid="companion-pill-brand-ring" aria-hidden="true" />
+              {surfaceBody}
+            </motion.div>
           </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 

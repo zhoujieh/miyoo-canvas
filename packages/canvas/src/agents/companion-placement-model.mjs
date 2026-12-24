@@ -30,7 +30,7 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
   COMMENT_DRAFT: 'comment-draft',
 });
 
-export const COMPANION_PILL_SIZE = 40;
+export const COMPANION_PILL_SIZE = 44;
 export const COMPANION_COMPOSER_WIDTH = 320;
 export const COMPANION_COMPOSER_HEIGHT = 42;
 export const COMPANION_CARD_WIDTH = 420;
@@ -132,6 +132,92 @@ function computeSafeViewport({ viewport, inspectorRect, toolbarRect, leftPanelRe
     safe.bottom = vp.bottom - padding;
   }
   return { safe, leftPanel, hasVisibleLeftPanel };
+}
+
+/**
+ * 导出当前安全视口边界 `safe`（扣除左右面板、工具栏、底栏与视口内边距），供悬浮球自由拖拽约束与释放停驻复用。
+ */
+export function computeCompanionSafeViewport({
+  viewport = null,
+  inspectorRect = null,
+  toolbarRect = null,
+  leftPanelRect = null,
+  bottomBarRect = null,
+  padding = VIEWPORT_PADDING_PX,
+} = {}) {
+  return computeSafeViewport({ viewport, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect, padding }).safe;
+}
+
+/**
+ * 计算悬浮球相对当前落点 `(pillX, pillY)` 在安全视口 `safe` 内的 Motion `dragConstraints` 偏移边界。
+ */
+export function computePillDragConstraints({ pillX = 0, pillY = 0, safe = null } = {}) {
+  if (!safe) return { left: 0, right: 0, top: 0, bottom: 0 };
+  const maxX = Math.max(safe.left, safe.right - COMPANION_PILL_SIZE);
+  const maxY = Math.max(safe.top, safe.bottom - COMPANION_PILL_SIZE);
+  return {
+    left: Math.round(Math.min(0, safe.left - pillX)),
+    right: Math.round(Math.max(0, maxX - pillX)),
+    top: Math.round(Math.min(0, safe.top - pillY)),
+    bottom: Math.round(Math.max(0, maxY - pillY)),
+  };
+}
+
+/**
+ * 用户自由拖动悬浮球并释放停驻后的定位求解器：
+ * - PILL 态停驻在安全视口钳位后的释放坐标；
+ * - 悬停/点击展开胶囊或会话卡时，从释放位置按四周剩余空间自然向外展开（右侧空间够向右，右侧不足向左，下方不足向上）。
+ */
+export function computeDraggedCompanionPlacement({
+  draggedPos = null,
+  safe = null,
+  phase = COMPANION_STATES.PILL,
+  surfaceWidth = null,
+  surfaceHeight = null,
+} = {}) {
+  if (!draggedPos || !Number.isFinite(draggedPos.x) || !Number.isFinite(draggedPos.y) || !safe) return null;
+  const pillX = clamp(draggedPos.x, safe.left, safe.right - COMPANION_PILL_SIZE);
+  const pillY = clamp(draggedPos.y, safe.top, safe.bottom - COMPANION_PILL_SIZE);
+  const isPill = phase === COMPANION_STATES.PILL || phase === COMPANION_STATES.HOVER_ARMING;
+  const isCard = phase === COMPANION_STATES.SESSION_CARD;
+  const availW = Math.max(COMPANION_PILL_SIZE, safe.right - safe.left);
+  const expandWidth = Math.min(
+    Math.max(COMPANION_PILL_SIZE, surfaceWidth ?? (isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH)),
+    availW,
+  );
+  const expandHeight = surfaceHeight ?? (isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
+  const spaceRight = safe.right - pillX;
+  const spaceLeft = (pillX + COMPANION_PILL_SIZE) - safe.left;
+  const side = spaceRight >= expandWidth
+    ? 'right'
+    : spaceLeft >= expandWidth
+      ? 'left'
+      : (spaceRight >= spaceLeft ? 'right' : 'left');
+
+  if (isPill) {
+    return makePlacement({
+      x: pillX,
+      y: pillY,
+      width: COMPANION_PILL_SIZE,
+      height: COMPANION_PILL_SIZE,
+      side,
+      growOrigin: side === 'left' ? 'right top' : 'left top',
+    });
+  }
+
+  const spaceBottom = safe.bottom - pillY;
+  const spaceTop = (pillY + COMPANION_PILL_SIZE) - safe.top;
+  const expandUp = spaceBottom < expandHeight && spaceTop > spaceBottom;
+  const rawLeft = side === 'left' ? (pillX + COMPANION_PILL_SIZE - expandWidth) : pillX;
+  const rawTop = expandUp ? (pillY + COMPANION_PILL_SIZE - expandHeight) : pillY;
+  return makePlacement({
+    x: clamp(rawLeft, safe.left, safe.right - expandWidth),
+    y: clamp(rawTop, safe.top, safe.bottom - expandHeight),
+    width: expandWidth,
+    height: expandHeight,
+    side,
+    growOrigin: `${side === 'left' ? 'right' : 'left'} ${expandUp ? 'bottom' : 'top'}`,
+  });
 }
 
 function buildObstacleList({ anchor, obstacles = [], inspectorRect, toolbarRect, leftPanelRect, bottomBarRect }) {

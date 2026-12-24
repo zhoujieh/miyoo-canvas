@@ -91,4 +91,80 @@ describe('MiyooAvatar 状态动效与减敏降级（#130）', () => {
       assert.equal(reduced.glowAnimate, null);
     }
   });
+
+  test('[业务] MiyooAvatar（#130J）：160px 视线追随、6 态 SVG 表情变形（含 dragging 倾斜与弯月/^ ^ 笑眼）及减敏降级', async () => {
+    const {
+      MiyooAvatar,
+      AVATAR_STATUSES,
+      AVATAR_LOOK_RADIUS_PX,
+      AVATAR_EYE_PATHS,
+      computeAvatarLookOffset,
+      resolveMiyooAvatarMotion,
+    } = await loadBundledModule('src/ui/miyoo-avatar.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    assert.equal(AVATAR_LOOK_RADIUS_PX, 160);
+    assert.ok(AVATAR_STATUSES.includes('dragging'));
+
+    // 4 种眼部路径全部共用 4 段闭合三次贝塞尔结构，保障 Motion 原生丝滑变形
+    for (const key of ['round', 'crescent', 'excited', 'happy']) {
+      const d = AVATAR_EYE_PATHS[key];
+      assert.equal(typeof d, 'string');
+      assert.equal((d.match(/C /g) || []).length, 4, `${key} 路径应含 4 段三次贝塞尔`);
+      assert.ok(d.startsWith('M ') && d.endsWith(' Z'));
+    }
+
+    // 视线追随：160px 内归一化指向鼠标，超出 160px 或 reduced=true 平滑回中
+    const center = { x: 400, y: 300 };
+    const rightLook = computeAvatarLookOffset({ pointer: { x: 480, y: 300 }, center });
+    assert.equal(rightLook.active, true);
+    assert.equal(rightLook.x, 1);
+    assert.equal(rightLook.y, 0);
+
+    const nearLook = computeAvatarLookOffset({ pointer: { x: 436, y: 300 }, center });
+    assert.equal(nearLook.active, true);
+    assert.ok(nearLook.x > 0 && nearLook.x < 1);
+
+    const farLook = computeAvatarLookOffset({ pointer: { x: 600, y: 300 }, center });
+    assert.deepEqual(farLook, { x: 0, y: 0, active: false });
+
+    const reducedLook = computeAvatarLookOffset({ pointer: { x: 440, y: 310 }, center, reduced: true });
+    assert.deepEqual(reducedLook, { x: 0, y: 0, active: false });
+
+    // 各状态 SVG 表情映射与 dragging 速度倾角钳位
+    assert.equal(resolveMiyooAvatarMotion('idle').eyeShape, 'round');
+    assert.equal(resolveMiyooAvatarMotion('hover').eyeShape, 'crescent');
+    assert.equal(resolveMiyooAvatarMotion('done').eyeShape, 'happy');
+    const working = resolveMiyooAvatarMotion('working');
+    assert.ok(Array.isArray(working.eyeAnimate.x), 'working 态双眼左右扫视');
+
+    const dragging = resolveMiyooAvatarMotion('dragging', { dragTilt: 42 });
+    assert.equal(dragging.eyeShape, 'excited');
+    assert.equal(dragging.showSparkle, true);
+    assert.equal(dragging.bodyAnimate.rotate, 18, 'dragging 倾角上限钳位 18deg');
+    assert.equal(resolveMiyooAvatarMotion('dragging', { dragTilt: -42 }).bodyAnimate.rotate, -18);
+
+    // 渲染标记校验
+    const dragHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, {
+      size: 28,
+      status: 'dragging',
+      dragTilt: 10,
+      lookOffset: { x: 0.6, y: -0.3 },
+    }));
+    assert.match(dragHtml, /width="28"/);
+    assert.match(dragHtml, /data-status="dragging"/);
+    assert.match(dragHtml, /data-eye-expression="excited"/);
+    assert.match(dragHtml, /data-look-active="true"/);
+    assert.match(dragHtml, /data-miyoo-eye-sparkle="left"/);
+    assert.match(dragHtml, /data-miyoo-eye-sparkle="right"/);
+
+    const hoverHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, { size: 28, status: 'hover' }));
+    assert.match(hoverHtml, /data-eye-expression="crescent"/);
+    assert.doesNotMatch(hoverHtml, /data-miyoo-eye-sparkle/);
+
+    const doneHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, { size: 28, status: 'done' }));
+    assert.match(doneHtml, /data-eye-expression="happy"/);
+  });
 });

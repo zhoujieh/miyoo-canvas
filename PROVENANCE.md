@@ -263,9 +263,11 @@
 - `packages/canvas/src/agents/companion-placement-model.mjs`
 - `packages/canvas/src/agents/companion-stream-store.mjs`
 - `packages/canvas/src/agents/companion-capsule.jsx`
+- `packages/canvas/src/agents/companion-context-reticle.jsx`
 - `packages/canvas/src/agents/companion-ask-user-card.jsx`
 - `packages/canvas/src/agents/companion-session-card.jsx`
 - `packages/canvas/src/agents/companion-entry.jsx`
+- `packages/canvas/src/agents/use-companion-pill-interaction.jsx`
 - `packages/canvas/src/agents/use-companion-workspace.jsx`
 - `packages/canvas/src/agents/slash-command-model.mjs`
 - `packages/canvas/src/agents/slash-command-menu.jsx`
