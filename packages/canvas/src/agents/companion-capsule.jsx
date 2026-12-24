@@ -422,7 +422,7 @@ export function CompanionCapsule({
         animate={{ opacity: 1, scale: 1, rotate: 0 }}
         transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
       >
-        <Glyph name="Plus" size={16} />
+        <Glyph name="Plus" size={18} strokeWidth={1.75} />
       </motion.span>
     </span>
   );
@@ -601,9 +601,9 @@ export function CompanionCapsule({
                 {triggerProps => (
                   <IconButton
                     {...triggerProps}
-                    size="sm"
+                    size="md"
                     variant="ghost"
-                    className="companion-agent-trigger"
+                    className="companion-agent-trigger companion-capsule-icon-btn"
                     label="选择会话与模型"
                     tooltip={agentButtonTooltip}
                     data-testid="companion-agent-trigger"
@@ -688,18 +688,19 @@ export function CompanionCapsule({
             >
               {voice?.availability?.visible && promptVoicePhase !== 'recording' && (
                 <IconButton
-                  size="sm"
+                  size="md"
                   variant="ghost"
+                  className="companion-capsule-icon-btn"
                   label="中文语音输入"
                   tooltip="语音输入"
                   data-testid="companion-voice-trigger"
-                  icon={<Glyph name="Mic" size={15} />}
+                  icon={<Glyph name="Mic" size={18} strokeWidth={1.75} />}
                   isDisabled={submitting || promptVoicePhase === 'summarizing'}
                   onClick={onToggleVoice}
                 />
               )}
               <ChatSendButton
-                size="sm"
+                size="md"
                 data-testid="companion-composer-send"
                 isDisabled={!canSubmit}
                 onSend={() => { onSubmit?.(text); }}

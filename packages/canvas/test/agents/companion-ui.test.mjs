@@ -87,9 +87,12 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   assert.match(composerHtml, /data-testid="companion-morph-surface"[^>]*data-stage="composer"/);
   assert.match(composerHtml, /data-testid="companion-entry-composer"/);
   assert.match(composerHtml, /data-testid="companion-agent-trigger"/);
+  assert.match(composerHtml, /class="[^"]*companion-agent-trigger companion-capsule-icon-btn[^"]*"[^>]*data-testid="companion-agent-trigger"/);
+  assert.match(composerHtml, /data-glyph="Plus"[^>]*data-glyph-size="18"/);
   assert.match(composerHtml, /data-testid="companion-capsule-input"/);
   assert.match(composerHtml, /data-testid="companion-style-summary"/);
-  assert.match(composerHtml, /data-testid="companion-voice-trigger"/);
+  assert.match(composerHtml, /class="[^"]*companion-capsule-icon-btn[^"]*"[^>]*data-testid="companion-voice-trigger"/);
+  assert.match(composerHtml, /data-glyph="Mic"[^>]*data-glyph-size="18"/);
   assert.match(composerHtml, /data-testid="companion-composer-send"/);
   assert.match(composerHtml, /data-testid="companion-hover-bridge"/);
   assert.doesNotMatch(composerHtml, /companion-plus-trigger|companion-save-comment-only|companion-agent-picker-trigger|companion-skill-picker-trigger|companion-mcp-picker-trigger/);

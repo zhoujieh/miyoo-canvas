@@ -231,12 +231,12 @@
 .companion-capsule-inner {
   display: flex;
   flex-direction: column;
-  padding: 8px 12px;
+  padding: var(--spacing-sm);
   gap: var(--spacing-xs);
 }
 
 .companion-capsule[data-multiline="true"] .companion-capsule-inner {
-  padding: 12px 14px 10px;
+  padding: var(--spacing-md);
 }
 
 .companion-slash-slot {
@@ -258,7 +258,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xxs);
-  padding-inline: var(--spacing-xxs);
+  padding-inline: var(--spacing-xs);
 }
 
 .companion-style-summary-bar {
@@ -400,8 +400,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 18px;
-  block-size: 18px;
+  flex: none;
+  inline-size: 20px;
+  min-inline-size: 20px;
+  block-size: 20px;
+  min-block-size: 20px;
 }
 
 .companion-trigger-morph-layer {
@@ -410,6 +413,51 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* 左侧 + 与右侧语音共享 32×32px 极简透明圆形按钮样式（严格复用语义 Token，双主题对称） */
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button,
+.companion-capsule-icon-btn {
+  inline-size: 32px;
+  min-inline-size: 32px;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  color: var(--colors-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--rounded-full);
+}
+
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
+.companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
+.companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
+.companion-capsule-icon-btn[aria-expanded="true"] {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+
+.companion-capsule-icon-btn [data-glyph-size="18"] {
+  inline-size: 18px;
+  block-size: 18px;
+  min-inline-size: 18px;
+  min-block-size: 18px;
+}
+
+.companion-capsule-icon-btn svg[data-glyph-size="18"],
+.companion-capsule-icon-btn [data-glyph-size="18"] > svg {
+  stroke-width: 1.75;
+}
+
+html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .companion-capsule-field {
@@ -438,6 +486,10 @@
   line-height: 24px;
 }
 
+.companion-capsule[data-multiline="true"] .companion-capsule-input {
+  padding: 0 var(--spacing-xs);
+}
+
 .companion-capsule-input::placeholder {
   color: var(--colors-text-tertiary);
 }
@@ -447,7 +499,7 @@
   display: inline-flex;
   align-items: center;
   justify-self: end;
-  gap: var(--spacing-sm);
+  gap: var(--spacing-xs);
   flex: none;
 }
 
