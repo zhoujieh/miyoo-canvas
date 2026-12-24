@@ -1,5 +1,11 @@
 /* 随行 MiYoo AI 单表面三态连续形变与统一头像钉样式（仅使用 tokens.css 语义变量，双主题对称 + 键盘专属焦点环） */
 
+@property --companion-ring-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
 /* 统一 fixed 共享布局浮层根（承载统一头像钉与随行 Chat 同一 Portal / LayoutGroup / layoutRoot） */
 .companion-overlay-root {
   position: fixed;
@@ -50,7 +56,7 @@
   background: transparent;
 }
 
-/* 唯一液态玻璃单表面容器：44×44 品牌微光球 ⇄ 320px 极简胶囊 ⇄ 420px 完整会话卡（毛玻璃与描边统一复用全局 .ui-glass） */
+/* 唯一液态玻璃单表面容器：44×44 品牌微光球 ⇄ 368px 舒展胶囊 ⇄ 420px 完整会话卡（毛玻璃与描边统一复用全局 .ui-glass） */
 .companion-morph-surface {
   position: relative;
   pointer-events: auto;
@@ -80,7 +86,7 @@
   transform-origin: top left;
 }
 
-/* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时极光环自然淡出回归 .ui-glass */
+/* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时保留 1px 柔和极光细边 */
 .companion-morph-surface[data-stage="pill"] {
   block-size: 44px;
   background: radial-gradient(
@@ -146,25 +152,46 @@
   box-shadow: 0 0 0 1.5px var(--colors-warning), 0 0 18px color-mix(in srgb, var(--colors-warning) 32%, transparent), var(--elevation-float);
 }
 
-/* 1.5px 流动品牌极光微环：仅悬浮球态常亮，悬停/拖动提亮，展开为输入框/会话卡时自然淡出 */
+/* 流动品牌极光环：以 @property --companion-ring-angle 驱动 conic-gradient 零卡帧无畸变循环；悬浮球 1.5px 高饱和，展开为胶囊/会话卡收细至 1px 柔和常驻 */
 .companion-pill-brand-ring {
   position: absolute;
-  inset: -1.5px;
-  z-index: 1;
+  inset: 0;
+  z-index: 3;
+  box-sizing: border-box;
   padding: 1.5px;
   border-radius: inherit;
-  overflow: hidden;
   pointer-events: none;
   opacity: 0;
+  background: conic-gradient(
+    from var(--companion-ring-angle),
+    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 0deg,
+    color-mix(in srgb, var(--colors-review) 90%, var(--colors-white)) 105deg,
+    color-mix(in srgb, var(--colors-inspect) 42%, var(--colors-surface)) 200deg,
+    color-mix(in srgb, var(--colors-review) 74%, var(--colors-inspect)) 290deg,
+    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)) 360deg
+  );
+  animation: companion-aurora-angle 5.5s linear infinite;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
-  transition: opacity var(--motion-base) var(--ease-out), filter var(--motion-fast) var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out), padding var(--motion-base) var(--ease-out), filter var(--motion-fast) var(--ease-out);
+}
+
+:root[data-theme="dark"] .companion-pill-brand-ring {
+  background: conic-gradient(
+    from var(--companion-ring-angle),
+    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)) 0deg,
+    color-mix(in srgb, var(--colors-review) 94%, var(--colors-white)) 105deg,
+    color-mix(in srgb, var(--colors-inspect) 46%, transparent) 200deg,
+    color-mix(in srgb, var(--colors-review) 82%, var(--colors-inspect)) 290deg,
+    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)) 360deg
+  );
 }
 
 .companion-morph-surface[data-stage="pill"] > .companion-pill-brand-ring {
-  opacity: 0.92;
+  padding: 1.5px;
+  opacity: 0.94;
 }
 
 .companion-morph-surface[data-stage="pill"][data-pill-hovered="true"] > .companion-pill-brand-ring,
@@ -173,30 +200,34 @@
   filter: brightness(1.14) saturate(1.18);
 }
 
-.companion-pill-brand-ring::before {
-  content: '';
-  position: absolute;
-  inset: -55%;
-  background: conic-gradient(
-    from 0deg,
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white)),
-    color-mix(in srgb, var(--colors-review) 90%, var(--colors-white)),
-    color-mix(in srgb, var(--colors-inspect) 38%, var(--colors-surface)),
-    color-mix(in srgb, var(--colors-review) 72%, var(--colors-inspect)),
-    color-mix(in srgb, var(--colors-inspect) 92%, var(--colors-white))
-  );
-  animation: companion-aurora-spin 5.5s linear infinite;
+.companion-morph-surface:is([data-stage="composer"], [data-stage="session-card"]) > .companion-pill-brand-ring {
+  padding: 1px;
+  opacity: 0.48;
+  filter: none;
 }
 
-:root[data-theme="dark"] .companion-pill-brand-ring::before {
-  background: conic-gradient(
-    from 0deg,
-    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white)),
-    color-mix(in srgb, var(--colors-review) 94%, var(--colors-white)),
-    color-mix(in srgb, var(--colors-inspect) 48%, transparent),
-    color-mix(in srgb, var(--colors-review) 82%, var(--colors-inspect)),
-    color-mix(in srgb, var(--colors-inspect) 96%, var(--colors-white))
-  );
+:root[data-theme="dark"] .companion-morph-surface:is([data-stage="composer"], [data-stage="session-card"]) > .companion-pill-brand-ring {
+  opacity: 0.56;
+}
+
+.companion-pill-morph-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.companion-morph-ghost-icon {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--colors-text);
+  pointer-events: none;
 }
 
 .companion-pill-btn {
@@ -277,17 +308,33 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 单行极简胶囊：单行 ~42px 紧凑一排，多行自动切换为上方全宽输入 + 底部独立操作栏 */
+/* 阶段 ② 极简胶囊：368px 舒展宽度 + 16px/24px 舒适字号，单行 ~48px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
 .companion-capsule {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 5px 10px;
+  inline-size: 100%;
+}
+
+.companion-capsule-frame {
+  position: relative;
+  inline-size: 100%;
+  border-radius: inherit;
+}
+
+.companion-capsule-frame[data-height-animating="true"] {
+  overflow: hidden;
+}
+
+.companion-capsule-inner {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
   gap: var(--spacing-xs);
 }
 
-.companion-capsule[data-multiline="true"] {
-  padding: var(--spacing-sm) 10px 6px;
+.companion-capsule[data-multiline="true"] .companion-capsule-inner {
+  padding: 12px 14px 10px;
 }
 
 .companion-slash-slot {
@@ -362,7 +409,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "leading field actions";
   align-items: center;
-  column-gap: var(--spacing-xs);
+  column-gap: var(--spacing-sm);
   row-gap: 0;
   min-block-size: 32px;
 }
@@ -373,7 +420,7 @@
     "field field field"
     "leading . actions";
   align-items: center;
-  row-gap: var(--spacing-xs);
+  row-gap: var(--spacing-sm);
 }
 
 .companion-capsule-leading {
@@ -382,6 +429,23 @@
   align-items: center;
   justify-self: start;
   flex: none;
+}
+
+.companion-trigger-morph-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.companion-trigger-morph-layer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .companion-capsule-field {
@@ -398,16 +462,16 @@
   min-block-size: 24px;
   max-block-size: 140px;
   margin: 0;
-  padding: 1px var(--spacing-xxs);
+  padding: 0 var(--spacing-xxs);
   border: 0;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--colors-text);
   font-family: var(--typography-family);
-  font-size: calc(14px * var(--ui-font-scale, 1));
+  font-size: calc(16px * var(--ui-font-scale, 1));
   font-weight: 400;
-  line-height: 22px;
+  line-height: 24px;
 }
 
 .companion-capsule-input::placeholder {
@@ -431,39 +495,34 @@
   padding: 2px var(--spacing-xs);
 }
 
-/* 左侧复用 AgentPickerPanel 的紧凑浮层底部快捷切入（外层 Popover 已自带全局 .ui-glass） */
+/* 左侧 + 弹窗复用 AgentPickerPanel：内部视图与列表项 100% 撑满 Popover 容器，左右对称无右侧留空 */
 .companion-agent-popover-body {
   display: flex;
   flex-direction: column;
+  inline-size: 100%;
   background: transparent;
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
 }
 
-.companion-agent-popover-footer {
-  padding: var(--spacing-xs);
-  border-block-start: 1px solid var(--edge-weak);
+.companion-agent-popover-body .agent-picker-viewport,
+.companion-agent-popover-body .agent-picker-view,
+.companion-agent-popover-body .agent-picker-sessions,
+.companion-agent-popover-body .agent-picker-create,
+.companion-agent-popover-body .agent-picker-link {
+  box-sizing: border-box;
+  inline-size: 100% !important;
+  width: 100% !important;
+  min-inline-size: 0;
+  max-inline-size: none;
 }
 
-.companion-agent-expand-btn {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
+.companion-agent-popover-body .agent-picker-session-rows,
+.companion-agent-popover-body .agent-picker-session-entry,
+.companion-agent-popover-body .agent-picker-session-row-wrap,
+.companion-agent-popover-body .agent-picker-footer-action {
   inline-size: 100%;
-  min-block-size: 28px;
-  padding: 4px var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
-}
-
-.companion-agent-expand-btn:hover {
-  background: var(--fill-hover);
-  color: var(--colors-text);
+  max-inline-size: none;
 }
 
 /* Ask-User 拍板卡片 */
@@ -643,9 +702,12 @@
   stroke: color-mix(in srgb, var(--colors-inspect) 88%, var(--colors-review));
 }
 
-@keyframes companion-aurora-spin {
+@keyframes companion-aurora-angle {
+  from {
+    --companion-ring-angle: 0deg;
+  }
   to {
-    transform: rotate(360deg);
+    --companion-ring-angle: 360deg;
   }
 }
 
@@ -663,7 +725,6 @@
 /* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
 html[data-input-modality="keyboard"] .companion-pill-btn:focus-visible,
 html[data-input-modality="keyboard"] .companion-active-chip:focus-visible,
-html[data-input-modality="keyboard"] .companion-agent-expand-btn:focus-visible,
 html[data-input-modality="keyboard"] .companion-ask-option:focus-visible,
 html[data-input-modality="keyboard"] .unified-avatar-pin:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -671,7 +732,7 @@ html[data-input-modality="keyboard"] .unified-avatar-pin:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-pill-brand-ring::before {
+  .companion-pill-brand-ring {
     animation: none;
   }
   .unified-avatar-pin-ring {
