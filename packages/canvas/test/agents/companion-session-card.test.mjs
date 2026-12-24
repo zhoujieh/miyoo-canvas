@@ -29,7 +29,10 @@ test('[业务] companion-session-card：Astryx ChatLayout 三段式单滚动层�
   assert.match(emptyHtml, /本场景热会话已就绪/);
   assert.match(emptyHtml, /aria-label="切回极简输入"/);
   assert.match(emptyHtml, /aria-label="收起会话"/);
+  assert.match(emptyHtml, /csc-composer-shell/);
   assert.match(emptyHtml, /data-testid="companion-followup-send"/);
+  assert.doesNotMatch(emptyHtml, /csc-context-strip/);
+  assert.doesNotMatch(emptyHtml, /astryx-chat-composer/);
   assert.doesNotMatch(emptyHtml, /companion-session-layout-host/);
   assert.doesNotMatch(emptyHtml, /companion-session-body/);
   assert.doesNotMatch(emptyHtml, /companion-long-conversation-hint/);
@@ -101,7 +104,10 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
   assert.match(html, /data-highlighted="true"/);
   assert.match(html, /edit_css/);
   assert.match(html, /data-testid="companion-long-conversation-hint"/);
+  assert.match(html, /csc-context-strip/);
   assert.match(html, /data-testid="companion-card-context-drawer"/);
+  assert.match(html, /csc-composer-shell/);
+  assert.doesNotMatch(html, /astryx-chat-composer/);
   assert.doesNotMatch(html, /data-testid="companion-hold-compare"/);
   assert.match(html, /data-testid="companion-restore-anchor"/);
   assert.match(html, /data-testid="companion-verify-item"/);

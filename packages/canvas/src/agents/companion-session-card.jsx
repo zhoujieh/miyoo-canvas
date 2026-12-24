@@ -1,9 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  ChatComposer,
-  ChatComposerDrawer,
-  ChatComposerInput,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
@@ -19,6 +16,7 @@ import {
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
+import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
@@ -27,6 +25,9 @@ import { companionStreamStore, useCompanionStreamStore } from './companion-strea
 import '../ui/companion-session-card.css';
 
 const EMPTY = Object.freeze([]);
+const COMPOSER_MIN_HEIGHT = 28;
+const COMPOSER_MAX_HEIGHT = 124;
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function itemSummaryText(item) {
   if (!item) return '';
@@ -59,21 +60,9 @@ function extractToolCalls(turn, stream) {
   return calls;
 }
 
-function readCaretOffset(container) {
-  if (!container || typeof window === 'undefined' || typeof window.getSelection !== 'function') return null;
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
-  const range = sel.getRangeAt(0);
-  if (!container.contains(range.endContainer)) return null;
-  const prefix = range.cloneRange();
-  prefix.selectNodeContents(container);
-  prefix.setEnd(range.endContainer, range.endOffset);
-  return prefix.toString().length;
-}
-
 /**
  * 随行 AI 阶段 ③ 完整会话卡（严格对齐 `@astryxdesign/core/Chat` 官方组件规范）：
- * - 三段式干净布局：极简紧凑顶栏 + `ChatLayout` 唯一滚动主体（托管自动滚动、底部毛玻璃停靠层与回到底部按钮）+ 原生 `ChatComposer`；
+ * - 三段式干净布局：极简紧凑顶栏 + `ChatLayout` 唯一滚动主体（托管自动滚动、底部毛玻璃停靠层与回到底部按钮）+ 无框内嵌输入壳；
  * - 仅内部订阅 `companionStreamStore`，避免顶层 Workspace 高频重渲染；
  * - 预留可选扩展 props：`slashMenu` / `renderSlashMenu`、`onInputKeyDown`、`inputCaretChange`（供 Wave 2 挂入 `/` 斜杠命令菜单）。
  */
@@ -120,6 +109,7 @@ export function CompanionSessionCard({
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
   const layoutRef = useRef(null);
+  const inputRef = useRef(null);
 
   // 仅卡片内部订阅流式 Store，隔离高频流式刷新
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
@@ -184,13 +174,30 @@ export function CompanionSessionCard({
     [turns, streamingByTurn],
   );
 
+  useIsomorphicLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (!followUpText) {
+      el.style.height = '';
+      el.style.overflowY = 'hidden';
+      return;
+    }
+    el.style.height = '0px';
+    const nextHeight = Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden';
+  }, [followUpText]);
+
   const handleSend = async (submittedValue = followUpText) => {
     const trimmed = String(submittedValue ?? followUpText ?? '').trim();
     if (!trimmed || sending || !onSendFollowUp) return;
     setSending(true);
     try {
       const ok = await onSendFollowUp(trimmed);
-      if (ok !== false) setFollowUpText('');
+      if (ok !== false) {
+        setFollowUpText('');
+        inputCaretChange?.(0, '');
+      }
     } finally {
       setSending(false);
     }
@@ -198,9 +205,21 @@ export function CompanionSessionCard({
 
   const emitCaretChange = useCallback(event => {
     if (typeof inputCaretChange !== 'function') return;
-    const offset = readCaretOffset(event?.currentTarget);
-    if (offset !== null) inputCaretChange(offset, followUpText);
+    const el = event?.currentTarget;
+    const value = el?.value ?? followUpText;
+    const offset = Number.isFinite(el?.selectionStart) ? el.selectionStart : value.length;
+    inputCaretChange(offset, value);
   }, [inputCaretChange, followUpText]);
+
+  const handleInputKeyDown = event => {
+    if (isImeComposingKeyEvent(event)) return;
+    onInputKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      void handleSend(followUpText);
+    }
+  };
 
   const sessionLabel = activeSession?.displayName || activeSession?.name || activeSession?.sessionTitle || sceneTitle || '场景会话';
 
@@ -214,49 +233,8 @@ export function CompanionSessionCard({
     : null);
 
   const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const followUpDrawer = (styleSummary || fallbackFocusItems.length > 0 || hasSelectedCaps) ? (
-    <ChatComposerDrawer
-      count={(styleSummary ? 1 : 0) + fallbackFocusItems.length + selectedSkills.length + selectedMcps.length}
-      label={styleSummary || (hasSelectedCaps ? '已选工具' : `${fallbackFocusItems.length} 项关联改动`)}
-    >
-      <div className="csc-drawer-content">
-        {styleSummary && (
-          <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
-            <Glyph name="SlidersHorizontal" size={12} />
-            <span>{styleSummary}</span>
-          </div>
-        )}
-        {hasSelectedCaps && (
-          <div className="companion-active-chips" data-testid="companion-card-active-chips">
-            {selectedSkills.map(id => (
-              <button
-                key={`s:${id}`}
-                type="button"
-                className="companion-active-chip"
-                onClick={() => onRemoveSkill?.(id)}
-                aria-label={`移除 Skill ${id}`}
-              >
-                <span>/{id}</span>
-                <Glyph name="X" size={11} />
-              </button>
-            ))}
-            {selectedMcps.map(id => (
-              <button
-                key={`m:${id}`}
-                type="button"
-                className="companion-active-chip"
-                onClick={() => onRemoveMcp?.(id)}
-                aria-label={`移除 MCP ${id}`}
-              >
-                <span>MCP: {id}</span>
-                <Glyph name="X" size={11} />
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </ChatComposerDrawer>
-  ) : undefined;
+  const contextSummaryText = styleSummary || (fallbackFocusItems.length > 0 ? `${fallbackFocusItems.length} 项关联改动` : null);
+  const showContextStrip = Boolean(contextSummaryText || hasSelectedCaps);
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
@@ -269,17 +247,53 @@ export function CompanionSessionCard({
           {resolvedSlashMenu}
         </div>
       )}
-      <ChatComposer
-        density="compact"
-        elevation="none"
-        value={followUpText}
-        onChange={setFollowUpText}
-        placeholder="继续追问或补充要求，回车直发…"
-        isDisabled={sending}
-        onSubmit={val => { void handleSend(val); }}
-        drawer={followUpDrawer}
-        input={
-          voicePhase === 'recording' ? (
+      {showContextStrip && (
+        <div className="csc-context-strip">
+          {contextSummaryText && (
+            <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
+              <Glyph name={styleSummary ? 'SlidersHorizontal' : 'Layers'} size={12} />
+              <span>{contextSummaryText}</span>
+            </div>
+          )}
+          {hasSelectedCaps && (
+            <div className="companion-active-chips" data-testid="companion-card-active-chips">
+              {selectedSkills.map(id => (
+                <button
+                  key={`s:${id}`}
+                  type="button"
+                  className="companion-active-chip"
+                  onClick={() => onRemoveSkill?.(id)}
+                  aria-label={`移除 Skill ${id}`}
+                >
+                  <span>/{id}</span>
+                  <Glyph name="X" size={11} />
+                </button>
+              ))}
+              {selectedMcps.map(id => (
+                <button
+                  key={`m:${id}`}
+                  type="button"
+                  className="companion-active-chip"
+                  onClick={() => onRemoveMcp?.(id)}
+                  aria-label={`移除 MCP ${id}`}
+                >
+                  <span>MCP: {id}</span>
+                  <Glyph name="X" size={11} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div
+        className="csc-composer-shell"
+        onClick={event => {
+          if (event.target?.closest?.('button, a, textarea, [role="button"]')) return;
+          inputRef.current?.focus?.();
+        }}
+      >
+        <div className="csc-composer-field">
+          {voicePhase === 'recording' ? (
             <VoicePill
               className="csc-voice-pill"
               testId="companion-followup-voice-pill"
@@ -296,25 +310,32 @@ export function CompanionSessionCard({
           ) : voicePhase === 'summarizing' ? (
             <Text type="caption" color="secondary" className="csc-voice-summarizing">正在转写语音…</Text>
           ) : (
-            <ChatComposerInput
+            <textarea
+              ref={inputRef}
+              className="csc-composer-input"
+              rows={1}
               value={followUpText}
-              onChange={setFollowUpText}
               placeholder="继续追问或补充要求，回车直发…"
-              label="继续追问"
-              maxRows={5}
-              hasHistory={false}
-              pasteAsToken={false}
-              isDisabled={sending}
-              onSubmit={val => { void handleSend(val); }}
-              onKeyDown={onInputKeyDown || undefined}
+              aria-label="继续追问"
+              disabled={sending}
+              onChange={event => {
+                const nextValue = event.target.value;
+                setFollowUpText(nextValue);
+                if (typeof inputCaretChange === 'function') {
+                  const nextCaret = event.target.selectionStart ?? nextValue.length;
+                  inputCaretChange(nextCaret, nextValue);
+                }
+              }}
+              onKeyDown={handleInputKeyDown}
               onKeyUp={inputCaretChange ? emitCaretChange : undefined}
               onClick={inputCaretChange ? emitCaretChange : undefined}
               onFocus={inputCaretChange ? emitCaretChange : undefined}
+              onSelect={inputCaretChange ? emitCaretChange : undefined}
             />
-          )
-        }
-        sendActions={
-          voiceVisible && onToggleVoice && voicePhase !== 'recording' ? (
+          )}
+        </div>
+        <div className="csc-composer-actions">
+          {voiceVisible && onToggleVoice && voicePhase !== 'recording' ? (
             <IconButton
               size="sm"
               variant="ghost"
@@ -325,17 +346,15 @@ export function CompanionSessionCard({
               isDisabled={sending || voicePhase === 'summarizing'}
               onClick={onToggleVoice}
             />
-          ) : null
-        }
-        sendButton={
+          ) : null}
           <ChatSendButton
             size="sm"
             data-testid="companion-followup-send"
             isDisabled={!followUpText.trim() || sending}
             onSend={() => { void handleSend(followUpText); }}
           />
-        }
-      />
+        </div>
+      </div>
     </div>
   ) : null;
 

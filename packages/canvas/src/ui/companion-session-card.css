@@ -14,7 +14,7 @@
   color: var(--colors-text);
 }
 
-/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起） */
+/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起；无硬分割线，靠留白与字重区分） */
 .csc-header {
   flex: none;
   display: flex;
@@ -22,8 +22,7 @@
   justify-content: space-between;
   gap: var(--spacing-sm);
   min-block-size: 40px;
-  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
-  border-block-end: 1px solid var(--edge-weak);
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
 }
 
 .csc-header-lead {
@@ -69,7 +68,7 @@
   white-space: nowrap;
 }
 
-/* 长对话温和提示条：单行轻噪 */
+/* 长对话温和提示条：单行轻噪，无硬分割线 */
 .csc-long-hint {
   flex: none;
   display: flex;
@@ -79,7 +78,6 @@
   min-block-size: 28px;
   padding: var(--spacing-xxs) var(--spacing-sm) var(--spacing-xxs) var(--spacing-md);
   background: var(--fill-hover);
-  border-block-end: 1px solid var(--edge-weak);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
@@ -102,21 +100,18 @@
   padding: var(--spacing-lg) var(--spacing-md);
 }
 
-/* 消息轮次块：对齐 ChatMessageList compact 内边距与间距 */
+/* 消息轮次块：对齐 ChatMessageList compact 内边距与间距，仅以底色区分高亮定位 */
 .csc-turn {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
   border-radius: var(--rounded-md);
-  border: 1px solid transparent;
-  transition: background-color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .csc-turn[data-highlighted="true"] {
   background: var(--fill-selected);
-  border-color: var(--colors-border-strong);
 }
 
 /* 辅助区（无消息时的改动项、回到现场提示、待拍板卡），与 ChatMessageList 同宽对齐且零独立滚动 */
@@ -131,7 +126,7 @@
   padding-block-start: var(--spacing-sm);
 }
 
-/* 关联改动列表与操作行 */
+/* 关联改动列表与操作行：去硬边，改用微弱表面色阶 */
 .csc-change-list {
   display: flex;
   flex-direction: column;
@@ -145,11 +140,15 @@
   gap: var(--spacing-xs);
   min-block-size: 30px;
   padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--edge-weak);
   border-radius: var(--rounded-md);
-  background: var(--fill-hover);
+  background: var(--glass-card-surface);
   color: var(--colors-text);
   font: var(--typography-body-sm);
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-change-row:hover {
+  background: var(--fill-hover);
 }
 
 .csc-change-label {
@@ -168,13 +167,12 @@
   flex: none;
 }
 
-/* 回到现场轻提示条 */
+/* 回到现场轻提示条：无硬边 */
 .csc-restore-hint {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
   padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--edge-weak);
   border-radius: var(--rounded-md);
   background: var(--fill-control);
   color: var(--colors-text-secondary);
@@ -190,19 +188,24 @@
   flex: none;
 }
 
-/* 内嵌拍板卡层级收敛，避免与外层会话卡形成突兀边框堆叠 */
+/* 内嵌拍板卡层级收敛：去外框粗边，靠表面色阶、圆角与留白成组 */
 .csc-aux-stack .companion-ask-card {
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
-  border: 1px solid var(--colors-border);
+  border: 0;
   border-radius: var(--rounded-lg);
-  background: var(--colors-surface);
+  background: var(--glass-card-surface);
 }
 
 .csc-aux-stack .companion-ask-option {
   padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--edge-weak);
+  border: 1px solid transparent;
   border-radius: var(--rounded-md);
+  background: var(--fill-hover);
+}
+
+.csc-aux-stack .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--fill-selected);
 }
 
 .csc-aux-stack .companion-ask-option[data-selected="true"] {
@@ -210,36 +213,36 @@
   background: var(--fill-selected);
 }
 
-/* 底部追问输入区：零双层 padding/边框，圆角与极简胶囊统一（由 ChatLayout 托管毛玻璃渐变停靠层） */
+/* 底部追问输入区：无框内嵌输入容器，仅聚焦浮现极细语义边 */
 .csc-footer {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0;
-  --_chat-composer-radius: 16px;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
 }
 
 .csc-slash-slot {
   position: absolute;
-  inset-inline: 0;
+  inset-inline: var(--spacing-sm);
   inset-block-end: 100%;
   margin-block-end: var(--spacing-xs);
   z-index: 2;
 }
 
-.csc-drawer-content {
+.csc-context-strip {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
+  padding: 0 var(--spacing-sm) var(--spacing-xs);
 }
 
 .csc-style-summary-bar {
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  padding: var(--spacing-xxs) var(--spacing-xs);
-  border-radius: var(--rounded-sm);
-  background: var(--fill-control);
+  padding: 4px var(--spacing-sm);
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
@@ -250,6 +253,62 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.csc-composer-shell {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--rounded-lg);
+  background: var(--glass-card-surface);
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-composer-shell:focus-within {
+  border-color: var(--focus-ring);
+}
+
+.csc-composer-field {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+}
+
+.csc-composer-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 28px;
+  max-block-size: 124px;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--colors-text);
+  font-family: var(--typography-family);
+  font-size: calc(16px * var(--ui-font-scale, 1));
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.csc-composer-input::placeholder {
+  color: var(--colors-text-tertiary);
+}
+
+.csc-composer-input:disabled {
+  color: var(--colors-text-disabled);
+  cursor: not-allowed;
+}
+
+.csc-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
 }
 
 .csc-voice-pill {
