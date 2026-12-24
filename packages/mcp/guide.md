@@ -32,6 +32,12 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 
 ## 3. 两种内容来源的标准做法
 
+### 真实页面与真实数据硬红线（严禁另造假页面）
+
+- **必须优先读取并接入项目主应用既有真实路由、真实组件与真实接口数据源**；新增页面须挂入主应用真实路由体系并复用项目真实服务/状态层；
+- **严禁另起独立静态假 `.html` 入口或手写假数据壳敷衍**；
+- **如需在画板上展示特定状态（空态、异常态、加载态、审核态、不同身份态），一律通过 `miyoo_upsert_mock` / `miyoo_record_mock` 代理层模拟方案或项目真实路由参数驱动，严禁篡改或伪造脱离主应用的静态演示页**。
+
 1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
    - **已登记服务的 URL 自动规整**：若传入 `{ "kind": "url", "url": "http://127.0.0.1:5173/checkout?step=2#confirm" }` 且其 `origin` 已命中本机 `profile.json` 中已登记的代理服务，`miyoo_upsert_board` 会自动规整为 `{ "kind": "url", "service": ..., "path": "/checkout?step=2#confirm" }`（保留完整路径、查询串与 hash）走画布代理，并在返回结果 `warnings` 中提示。
    - **绝对 URL 无桥直连限制与本机服务接入**：未走代理的绝对 `source.url`（或未登记 `service` / `proxy: false`）处于**无桥直连**模式，无法向页面注入画布桥，因此**不支持元素拾取与属性编辑、修改单元素级标注、Mock 状态切换与 `app-*` 原生容器能力**；跨站外部地址还会受第三方 Cookie 隔离限制（无法携带 `SameSite=Lax` Cookie）。
@@ -56,7 +62,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `options[].id` ≤ 48。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]`、`sceneId` ≤ 64。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]`、`sceneId` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
   - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
@@ -152,6 +158,11 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。
 - 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。
 <!-- /layout -->
+- **主线第一排 + 分支多行排版铁律（`miyoo_plan_boards`）**：
+  - **第一排（`row: 0`）固定定位核心主线流程，从左往右排布**；
+  - **分支流程、弹窗/二级子页、异常/辅助状态页必须通过 `branchOf: "<sourceBoardId>"` 或 `row: 1, 2...` 往下分多行排布，禁止把所有页面无脑排成一长排**；
+  - 传入 `branchOf` 且未显式指定 `row` 时，自动将其分配到分叉源画板的下一行（`sourceRow + 1`，同源多分支依次往下分行 `sourceRow + 1, +2, ...`）且默认 X 坐标对齐分叉源画板；
+  - 若整批画板均未传 `row` / `branchOf` / `x` / `y` 且单行数量超过 5 块，也会自动折行向下排布，避免拉成长蛇。
 - **顶层场景默认归入、内部子框按需创建**：调用 `miyoo_upsert_board` 前先查 `miyoo_get_state`，**默认选择语义最匹配的顶层左侧导航场景（`role: "scene"`，含 0 画板空场景）作为 `parent`**（无匹配时搭配 `parentTitle` 自动新建顶层场景）；仅在用户明确要求划分场景内部视觉子框（`role: "section"`）时才套内部 Section。
 - **按需调整**：若需调整标题、设备（变大时会自动避让邻居并按需外扩显式 Section）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
 - **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` / `after` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；整体重排仅由用户在画布主动触发「自动整理」，**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。

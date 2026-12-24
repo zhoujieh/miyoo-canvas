@@ -402,4 +402,10 @@ test('[业务] miyoo_ask_user 拍板选项卡片 SSE 推送、回答回报与超
   assert.match(msg, /src\/OrderList\.tsx:22/);
   assert.match(msg, /\[同锚点 anc_aaaaaaaaaaaaaaaa\]/);
   assert.match(msg, /miyoo_plan_boards/);
+  assert.match(msg, /真实路由/);
+  assert.match(msg, /假\s*\.html/);
+  assert.match(msg, /miyoo_upsert_mock/);
+  assert.match(msg, /miyoo_record_mock/);
+  assert.match(msg, /row:\s*0/);
+  assert.match(msg, /branchOf/);
 });

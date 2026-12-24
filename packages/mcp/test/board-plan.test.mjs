@@ -117,7 +117,9 @@ async function setupProject(t, { groups = [], scenes = [], nodes = {}, sessionId
     return name === 'miyoo_guide' ? text : JSON.parse(text);
   };
 
-  return { proj, miyooHome, app, agentId, initRes, callTool };
+  const rpc = (method, params = {}) => sendRpc(input, output, { id: rpcId++, method, params });
+
+  return { proj, miyooHome, app, agentId, initRes, callTool, rpc };
 }
 
 test('[MCP] miyoo_plan_boards：批量原子落盘、顺序排布不重叠、自动绑定分组与已有真实画板保护（#224）', async t => {
@@ -590,4 +592,130 @@ test('[MCP] P1-4：已有 placeholder 空板变更 parent 正常归组落位、�
   const profileDir = profileDirFor(projectId, miyooHome);
   const bindings = await readAgentSessions({ projectDir: proj, profileDir, projectId });
   assert.equal(getGroupSessionId(bindings, 'scene-moved'), sessionId);
+});
+
+test('[MCP] miyoo_plan_boards：第一排主线从左往右 + branchOf 分支自动落第 2/3 行对齐源板 + 批量 9 块自动折行零重叠', async t => {
+  const { initRes, callTool, rpc } = await setupProject(t, {
+    groups: [
+      { id: 'scene-flow', title: '发布流程', kind: 'free', nav: true },
+      { id: 'scene-batch', title: '批量九页', kind: 'free', nav: true },
+    ],
+  });
+
+  // 1) 主线 4 块（row: 0 从左往右）+ 同源双分支（branchOf）自动落第 2/3 行且 X 对齐源板 + 另一源分支落第 2 行
+  const branched = await callTool('miyoo_plan_boards', {
+    parent: 'scene-flow',
+    mode: 'sequential',
+    boards: [
+      { boardId: 'step-entry', title: '入口页', device: 'phone', row: 0 },
+      { boardId: 'step-edit', title: '编辑页', device: 'phone', row: 0 },
+      { boardId: 'step-preview', title: '预览页', device: 'phone', row: 0 },
+      { boardId: 'step-done', title: '完成页', device: 'phone', row: 0 },
+      { boardId: 'branch-draft', title: '草稿弹窗', device: 'phone', branchOf: 'step-edit' },
+      { boardId: 'branch-error', title: '校验异常态', device: 'phone', branchOf: 'step-edit' },
+      { boardId: 'branch-share', title: '分享弹窗', device: 'phone', branchOf: 'step-done' },
+      { boardId: 'branch-draft-sub', title: '草稿详情', device: 'phone', after: 'branch-draft' },
+    ],
+  });
+
+  const pos = branched.positions;
+  // 主线 4 块全部在第 1 排（y === 0）且从左往右递增
+  assert.equal(pos['step-entry'].y, 0);
+  assert.equal(pos['step-edit'].y, 0);
+  assert.equal(pos['step-preview'].y, 0);
+  assert.equal(pos['step-done'].y, 0);
+  assert.ok(pos['step-entry'].x < pos['step-edit'].x);
+  assert.ok(pos['step-edit'].x < pos['step-preview'].x);
+  assert.ok(pos['step-preview'].x < pos['step-done'].x);
+
+  // 同源两分支依次落到第 2、3 行且 X 精准对齐分叉源 step-edit
+  assert.equal(pos['branch-draft'].x, pos['step-edit'].x);
+  assert.ok(pos['branch-draft'].y > pos['step-edit'].y);
+  assert.equal(pos['branch-error'].x, pos['step-edit'].x);
+  assert.ok(pos['branch-error'].y > pos['branch-draft'].y);
+
+  // 另一源分支落到第 2 行且 X 对齐 step-done
+  assert.equal(pos['branch-share'].x, pos['step-done'].x);
+  assert.equal(pos['branch-share'].y, pos['branch-draft'].y);
+
+  // 分支的 after 子页紧跟 branch-draft 右侧同排
+  assert.equal(pos['branch-draft-sub'].y, pos['branch-draft'].y);
+  assert.ok(pos['branch-draft-sub'].x > pos['branch-draft'].x);
+
+  // 校验本批所有画板两两零重叠（含 44px 标题带）
+  const boardRects = Object.entries(pos).map(([id, p]) => ({ id, x: p.x, y: p.y, w: 390, h: 844 }));
+  for (let i = 0; i < boardRects.length; i++) {
+    for (let j = i + 1; j < boardRects.length; j++) {
+      const a = boardRects[i];
+      const b = boardRects[j];
+      const overlaps = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h + 44 && a.y + a.h + 44 > b.y;
+      assert.equal(overlaps, false, `画板 ${a.id} 与 ${b.id} 不应重叠`);
+    }
+  }
+
+  // 参数边界保护：互斥与非法引用拒绝
+  await assert.rejects(() => callTool('miyoo_plan_boards', {
+    parent: 'scene-flow',
+    boards: [{ boardId: 'bad-self', branchOf: 'bad-self' }],
+  }), /自身/);
+  await assert.rejects(() => callTool('miyoo_plan_boards', {
+    parent: 'scene-flow',
+    boards: [{ boardId: 'bad-missing', branchOf: 'no-such-board' }],
+  }), /不存在/);
+  await assert.rejects(() => callTool('miyoo_plan_boards', {
+    parent: 'scene-flow',
+    boards: [{ boardId: 'bad-mix', after: 'step-entry', branchOf: 'step-edit' }],
+  }), /不能同时传入/);
+  await assert.rejects(() => callTool('miyoo_plan_boards', {
+    parent: 'scene-flow',
+    boards: [{ boardId: 'bad-xy', row: 1, x: 100, y: 200 }],
+  }), /不能同时传入/);
+
+  // 2) 批量 9 块无显式坐标/行号画板：自动折行（第 1 行 5 块 + 第 2 行 4 块），杜绝单排长蛇且零重叠
+  const nine = await callTool('miyoo_plan_boards', {
+    parent: 'scene-batch',
+    boards: Array.from({ length: 9 }, (_, i) => ({
+      boardId: `n-${i + 1}`,
+      title: `页面 ${i + 1}`,
+      device: 'phone',
+    })),
+  });
+  const ys = new Set(Object.values(nine.positions).map(p => p.y));
+  assert.equal(ys.size, 2, '9 块无显式坐标画板应自动折成 2 行而非单排长蛇');
+  const row0 = Array.from({ length: 5 }, (_, i) => nine.positions[`n-${i + 1}`]);
+  const row1 = Array.from({ length: 4 }, (_, i) => nine.positions[`n-${i + 6}`]);
+  assert.ok(row0.every(p => p.y === 0));
+  assert.ok(row1.every(p => p.y > 0 && p.y === row1[0].y));
+  assert.equal(row1[0].x, row0[0].x, '折行左缘应对齐第 1 行左缘');
+  const maxX = Math.max(...Object.values(nine.positions).map(p => p.x));
+  assert.ok(maxX < 3000, `自动折行后最大 X (${maxX}) 应显著小于单排长蛇宽度`);
+  const nineRects = Object.entries(nine.positions).map(([id, p]) => ({ id, x: p.x, y: p.y, w: 390, h: 844 }));
+  for (let i = 0; i < nineRects.length; i++) {
+    for (let j = i + 1; j < nineRects.length; j++) {
+      const a = nineRects[i];
+      const b = nineRects[j];
+      const overlaps = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h + 44 && a.y + a.h + 44 > b.y;
+      assert.equal(overlaps, false, `批量画板 ${a.id} 与 ${b.id} 不应重叠`);
+    }
+  }
+
+  // 3) 真实页面硬红线与主线/分支多行排版规范在 guide.md、SERVER_INSTRUCTIONS、add prompt 与工具描述中全覆盖
+  const guide = await callTool('miyoo_guide', {});
+  const instructions = initRes.result.instructions;
+  const addPrompt = (await rpc('prompts/get', { name: 'add', arguments: { feature: '商品发布流程' } })).result.messages[0].content.text;
+  const toolList = (await rpc('tools/list')).result.tools;
+  const planTool = toolList.find(item => item.name === 'miyoo_plan_boards');
+
+  for (const [labelText, text] of [['guide.md', guide], ['SERVER_INSTRUCTIONS', instructions], ['add prompt', addPrompt]]) {
+    assert.match(text, /真实路由/, `${labelText} 应要求接入主应用真实路由`);
+    assert.match(text, /假\s*\.html|独立静态假/, `${labelText} 应禁止另起独立静态假 .html 入口`);
+    assert.match(text, /miyoo_upsert_mock/, `${labelText} 应要求特定状态通过 miyoo_upsert_mock 驱动`);
+    assert.match(text, /miyoo_record_mock/, `${labelText} 应包含 miyoo_record_mock 指引`);
+    assert.match(text, /row:\s*0/, `${labelText} 应明确第一排 row: 0 主线流程`);
+    assert.match(text, /branchOf/, `${labelText} 应明确分支使用 branchOf 往下分行`);
+  }
+  assert.match(planTool.description, /row:\s*0/);
+  assert.match(planTool.description, /branchOf/);
+  assert.ok(planTool.inputSchema.properties.boards.items.properties.row);
+  assert.ok(planTool.inputSchema.properties.boards.items.properties.branchOf);
 });

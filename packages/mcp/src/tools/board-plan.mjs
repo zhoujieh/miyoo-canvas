@@ -9,7 +9,9 @@ import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-
 import {
   computeAutoPosition,
   mergeSectionAutoExpand,
+  recordPlacedRow,
   resolveBoardSize,
+  resolveContainerRowState,
 } from '../layout-helper.mjs';
 import { normalizeContextPatch } from './board-context.mjs';
 import {
@@ -92,14 +94,16 @@ export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema
       radius: radiusSchema,
       theme: { ...themeSchema, description: '可选主题名（如 light / dark）。' },
       context: contextSchema,
-      after: { ...boardId, description: '语义相对定位：紧跟指定同容器参考画板（含本批前序画板）右侧落位；与 x/y 互斥。' },
-      x: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after 互斥），优先省略由容器自动整齐排开。' },
-      y: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after 互斥），优先省略由容器自动整齐排开。' },
+      after: { ...boardId, description: '语义相对定位：紧跟指定同容器参考画板（含本批前序画板）右侧落位；与 x/y、row、branchOf 互斥。' },
+      row: { type: 'integer', minimum: 0, maximum: 50, description: '可选行号（非负整数）：0 表示第一排核心主线流程（从左往右），1、2... 表示下方分支/二级子页/异常态行；与 after、x/y 互斥。' },
+      branchOf: { ...boardId, description: '可选分叉来源画板 ID（含本批前序或同容器已有画板）：未显式传 row 时自动分配到下一行（同源多分支依次往下分行）且 X 对齐分叉源；与 after、x/y 互斥。' },
+      x: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after/row/branchOf 互斥），优先省略由容器自动整齐排开。' },
+      y: { ...number, description: '不推荐主动传入；仅对新画板生效（与 after/row/branchOf 互斥），优先省略由容器自动整齐排开。' },
     },
   };
   return tool(
     'miyoo_plan_boards',
-    '新做或重做多页前，一次性批量先摆好全部空画板（placeholder + x-agent-status: "building"）并自动整齐排布不重叠。串行逐页做选 mode="sequential"（默认，先点亮第 1 块，每写完 1 页调 miyoo_upsert_board 点亮后光标自动接力下一块）；并行一起做选 mode="parallel"（一次同时点亮全部流光与光标，各页写完各自点亮）。已有真实画板不会被覆盖 source 与坐标。',
+    '新做或重做多页前，一次性批量先摆好全部空画板（placeholder + x-agent-status: "building"）并自动整齐排布不重叠。排版铁律：第一排（row: 0）固定定位核心主线流程从左往右排布；分支流程、弹窗/二级子页、异常/辅助状态页必须通过 branchOf 或 row: 1, 2... 往下分多行排布，禁止把所有页面无脑排成一长排（未传行号且单行超 5 块将自动折行）。串行逐页做选 mode="sequential"（默认，先点亮第 1 块，每写完 1 页调 miyoo_upsert_board 点亮后光标自动接力下一块）；并行一起做选 mode="parallel"（一次同时点亮全部流光与光标，各页写完各自点亮）。已有真实画板不会被覆盖 source 与坐标。',
     {
       parent: { ...boardId, description: '推荐。目标顶层左侧导航场景（role="scene"）、子分组 Section 或页面 ID；无匹配时搭配 parentTitle 自动新建顶层场景。' },
       parentTitle: { ...title, description: '当 parent 不存在时，用于自动新建顶层导航场景（nav: true）的标题。' },
@@ -306,11 +310,19 @@ function validatePlanItems(items) {
     seen.add(item.boardId);
     const hasExplicit = item.x !== undefined || item.y !== undefined;
     const hasAfter = item.after !== undefined;
-    if (hasAfter && hasExplicit) {
-      throw new Error('after 与 x/y 不能同时传入，请优先使用语义定位参数 after');
+    const hasRow = item.row !== undefined;
+    const hasBranchOf = item.branchOf !== undefined;
+    if ((hasAfter || hasRow || hasBranchOf) && hasExplicit) {
+      throw new Error('after/row/branchOf 与 x/y 不能同时传入，请优先使用语义定位参数');
+    }
+    if (hasAfter && (hasRow || hasBranchOf)) {
+      throw new Error('after 与 row/branchOf 不能同时传入');
     }
     if (hasAfter && item.after === item.boardId) {
       throw new Error('after 不能指向当前画板自身：' + item.boardId);
+    }
+    if (hasBranchOf && item.branchOf === item.boardId) {
+      throw new Error('branchOf 不能指向当前画板自身：' + item.boardId);
     }
   }
 }
@@ -319,6 +331,7 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
   const placedIds = new Set(priorCanvas.scenes?.map(s => s.id) ?? []);
   const progressiveScenes = [...(priorCanvas.scenes ?? [])];
   const devices = profile?.devices ?? {};
+  const containerRowStates = new Map();
 
   for (const step of placementSteps) {
     const board = finalCanvas.scenes.find(s => s.id === step.boardId);
@@ -332,16 +345,32 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
     }
     if (!step.needsPlacement) continue;
 
+    const parentKey = board.parent ?? '__root__';
+    const rowState = resolveContainerRowState(containerRowStates, parentKey, progressiveScenes, draftLayout);
     const progressiveCanvas = { ...finalCanvas, scenes: progressiveScenes };
     const beforeSnapshot = structuredClone(draftLayout);
     if (step.applyExplicitPosition) {
       updatePosition(draftLayout, { boardId: board.id, x: step.x, y: step.y });
+      if (Number.isFinite(step.y)) recordPlacedRow(rowState, board.id, step.y);
     } else {
       const size = resolveBoardSize(board, progressiveCanvas, profile);
+      let branchIndex = null;
+      let preferredRow = step.applyRow ?? null;
+      if (step.applyBranchOf && preferredRow === null) {
+        branchIndex = (rowState.branchCountBySource.get(step.applyBranchOf) ?? 0) + 1;
+        rowState.branchCountBySource.set(step.applyBranchOf, branchIndex);
+        preferredRow = (rowState.rowIndexById.get(step.applyBranchOf) ?? 0) + branchIndex;
+      } else if (step.applyAfter) {
+        preferredRow = rowState.rowIndexById.get(step.applyAfter) ?? null;
+      }
       const autoPos = computeAutoPosition({
         boardId: board.id,
         parent: board.parent,
         after: step.applyAfter,
+        row: step.applyRow ?? null,
+        branchOf: step.applyBranchOf ?? null,
+        rowIndexById: rowState.rowIndexById,
+        branchIndex,
         w: size.w,
         h: size.h,
         canvas: progressiveCanvas,
@@ -349,6 +378,7 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
         profile,
       });
       updatePosition(draftLayout, { boardId: board.id, ...autoPos });
+      recordPlacedRow(rowState, board.id, autoPos.y, preferredRow);
     }
     const expanded = mergeSectionAutoExpand({
       beforeLayout: beforeSnapshot,
@@ -420,6 +450,9 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
         const id = item.boardId;
         const explicitPosition = item.x !== undefined || item.y !== undefined;
         const hasAfter = item.after !== undefined;
+        const hasRow = item.row !== undefined;
+        const hasBranchOf = item.branchOf !== undefined;
+        const hasPlacementHint = explicitPosition || hasAfter || hasRow || hasBranchOf;
         const existingIndex = canvas.scenes.findIndex(b => b.id === id);
         const existingScene = existingIndex >= 0 ? canvas.scenes[existingIndex] : null;
         const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
@@ -428,6 +461,10 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
         const afterBoard = hasAfter ? canvas.scenes.find(b => b.id === item.after) : null;
         if (hasAfter && !afterBoard) {
           throw new Error('after 指定的参考画板不存在：' + item.after);
+        }
+        const branchOfBoard = hasBranchOf ? canvas.scenes.find(b => b.id === item.branchOf) : null;
+        if (hasBranchOf && !branchOfBoard) {
+          throw new Error('branchOf 指定的分叉源画板不存在：' + item.branchOf);
         }
 
         if (existingScene) {
@@ -439,15 +476,15 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
               code: 'EXISTING_BOARD_PROTECTED',
               message: `画板「${id}」已存在真实页面源，已保留原 source 与坐标未覆盖`,
             });
-            if (explicitPosition || hasAfter) {
+            if (hasPlacementHint) {
               collected.push({
                 level: 'warning',
                 path: `/layout.json/nodes/${id}`,
                 code: 'POSITION_IGNORED',
-                message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
+                message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after/row/branchOf）',
               });
             }
-            steps.push({ boardId: id, needsPlacement: false, applyExplicitPosition: false, applyAfter: null });
+            steps.push({ boardId: id, needsPlacement: false, applyExplicitPosition: false, applyAfter: null, applyRow: null, applyBranchOf: null });
             continue;
           }
 
@@ -455,6 +492,8 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           let targetParent = parent;
           if (targetParent === undefined && hasAfter && afterBoard.parent !== undefined) {
             targetParent = afterBoard.parent;
+          } else if (targetParent === undefined && hasBranchOf && branchOfBoard.parent !== undefined) {
+            targetParent = branchOfBoard.parent;
           }
           const parentChanged = targetParent !== undefined && targetParent !== existingScene.parent;
           const updated = {
@@ -482,24 +521,30 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
             if (gid) placedGroups.add(gid);
           }
 
-          if (hasValidPos && !parentChanged && (explicitPosition || hasAfter)) {
+          if (hasValidPos && !parentChanged && hasPlacementHint) {
             collected.push({
               level: 'warning',
               path: `/layout.json/nodes/${id}`,
               code: 'POSITION_IGNORED',
-              message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after）',
+              message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数（x/y/after/row/branchOf）',
             });
           }
           const needsPlacement = !hasValidPos || parentChanged;
           const applyAfter = needsPlacement && hasAfter ? item.after : null;
+          const applyBranchOf = needsPlacement && hasBranchOf ? item.branchOf : null;
           if (applyAfter && (updated.parent ?? undefined) !== (afterBoard.parent ?? undefined)) {
             throw new Error(`after 指定的参考画板「${item.after}」与目标画板不在同一父容器内`);
+          }
+          if (applyBranchOf && (updated.parent ?? undefined) !== (branchOfBoard.parent ?? undefined)) {
+            throw new Error(`branchOf 指定的分叉源画板「${item.branchOf}」与目标画板不在同一父容器内`);
           }
           steps.push({
             boardId: id,
             needsPlacement,
             applyExplicitPosition: needsPlacement && explicitPosition,
             applyAfter,
+            applyRow: needsPlacement && hasRow ? item.row : null,
+            applyBranchOf,
             x: item.x,
             y: item.y,
           });
@@ -510,9 +555,14 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
         let targetParent = parent;
         if (targetParent === undefined && hasAfter && afterBoard.parent !== undefined) {
           targetParent = afterBoard.parent;
+        } else if (targetParent === undefined && hasBranchOf && branchOfBoard.parent !== undefined) {
+          targetParent = branchOfBoard.parent;
         }
         if (hasAfter && (targetParent ?? undefined) !== (afterBoard.parent ?? undefined)) {
           throw new Error(`after 指定的参考画板「${item.after}」与目标画板不在同一父容器内`);
+        }
+        if (hasBranchOf && (targetParent ?? undefined) !== (branchOfBoard.parent ?? undefined)) {
+          throw new Error(`branchOf 指定的分叉源画板「${item.branchOf}」与目标画板不在同一父容器内`);
         }
 
         const board = {
@@ -540,6 +590,8 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           needsPlacement: true,
           applyExplicitPosition: explicitPosition,
           applyAfter: hasAfter ? item.after : null,
+          applyRow: hasRow ? item.row : null,
+          applyBranchOf: hasBranchOf ? item.branchOf : null,
           x: item.x,
           y: item.y,
         });

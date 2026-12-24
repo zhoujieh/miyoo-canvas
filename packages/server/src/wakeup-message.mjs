@@ -629,8 +629,11 @@ export function formatWakeupBatchMessage({
     : '';
 
   const hasMultiPageIntent = items.some(it => /新建|新增|生成|多页|重构|重做|页面|流程/.test(String(it?.text ?? it?.note ?? '')));
+  const realPageGuard = (isDirect || !protocolSent || hasMultiPageIntent)
+    ? '【真实页面红线】必须优先读取并接入项目主应用既有真实路由、真实组件与真实接口数据源；新增页面须挂入主应用真实路由体系并复用真实服务/状态层，严禁另起独立静态假 .html 入口或手写假数据壳敷衍；展示空态、异常态、加载态、审核态、不同身份态一律通过 miyoo_upsert_mock / miyoo_record_mock 代理层模拟方案或项目真实路由参数驱动。'
+    : '';
   const skeletonHint = hasMultiPageIntent
-    ? '若需新建或重做多个页面，请优先调用 miyoo_plan_boards 一次批量先落占位骨架（x-agent-status: "building"），再逐页写码并调 miyoo_upsert_board 点亮真实路由。'
+    ? '若需新建或重做多个页面，请优先调用 miyoo_plan_boards 一次批量先落占位骨架（x-agent-status: "building"；第一排 row: 0 排核心主线从左往右，分支/弹窗/二级子页/异常态用 branchOf 或 row: 1, 2... 往下分多行排布，禁止排成一长排），再逐页写码并调 miyoo_upsert_board 点亮真实路由。'
     : '';
 
   const buildResult = parts => {
@@ -640,14 +643,14 @@ export function formatWakeupBatchMessage({
   };
 
   if (isDirect) {
-    return buildResult([capabilityHeader, header, ...lines, sharedPart, skeletonHint, '改完回复一句做了什么。']);
+    return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, '改完回复一句做了什么。']);
   }
 
   const toolPart = protocolSent
     ? '请通过已连接的 MiYoo MCP 工具领取并回报进度。'
     : '请从已挂载的 MCP 列表（<mcp_servers>）中查找 miyoo-canvas 开头的服务器名（如 miyoo-canvas_xxxx，切勿硬猜 miyoo），调用其下的 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取修改单并逐项回报进度（miyoo_report_changes 最小入参：{ results: [{ id, revision, summary }] }），不要直接读取或修改修改单文件，否则画板无法显示进度、光效与完成态。';
 
-  return buildResult([capabilityHeader, header, ...lines, sharedPart, skeletonHint, toolPart]);
+  return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, toolPart]);
 }
 
 export function resolveAutoBatchIdForAck(batches, agentId) {
