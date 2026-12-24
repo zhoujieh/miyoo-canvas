@@ -377,7 +377,8 @@ function buildHoverBridgeRect({ anchor, side, finalBox, width, height, gap }) {
       return { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, 4 - t)) };
     }
     const l = Math.min(0, pinL);
-    return { left: Math.round(l), top: Math.round(height - 4), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, pinB - (height - 4))) };
+    const t = Math.min(height - 4, pinT);
+    return { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, pinB - t)) };
   }
   if (side === 'right') return { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
   if (side === 'left') return { left: Math.round(width) - 2, top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
@@ -666,6 +667,7 @@ export function computeCompanionPlacement({
       }
       for (const obs of allObstacles) {
         if (ignoreHostAndActiveBoard && isActiveBoardObstacle(obs, activeBoardIds, boardRect)) continue;
+        if (anchor.kind === COMPANION_ANCHOR_KINDS.PIN && isActiveBoardObstacle(obs, activeBoardIds, boardRect) && pointInsideRect(anchor.point, obs)) continue;
         const area = rectOverlapArea(box, obs);
         if (area <= 0) continue;
         if (isSameRect(obs, hostRect)) hostMatched = true;
@@ -680,9 +682,14 @@ export function computeCompanionPlacement({
     inspectBox(pillBox, false);
     if (surfaceBox) inspectBox(surfaceBox, true);
 
-    const rawSurfaceOverflow = surfaceBox
-      ? viewportOverflowArea({ left: surfaceBox.rawLeft, top: surfaceBox.rawTop, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.rawTop + surfaceBox.height }, safe)
-      : 0;
+    const rawSurfaceBox = surfaceBox
+      ? (anchor.kind === COMPANION_ANCHOR_KINDS.PIN
+        ? ((cand.side === 'top' || cand.side === 'bottom')
+          ? { left: surfaceBox.left, top: surfaceBox.rawTop, right: surfaceBox.right, bottom: surfaceBox.rawTop + surfaceBox.height }
+          : { left: surfaceBox.rawLeft, top: surfaceBox.top, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.bottom })
+        : { left: surfaceBox.rawLeft, top: surfaceBox.rawTop, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.rawTop + surfaceBox.height })
+      : null;
+    const rawSurfaceOverflow = rawSurfaceBox ? viewportOverflowArea(rawSurfaceBox, safe) : 0;
     const chromeAndOverflow = chromeOverlap + viewportOverflowArea(rawPill, safe) + rawSurfaceOverflow;
     const hardTotal = selfAndActionOverlap + chromeAndOverflow + boardOverlap;
 
@@ -727,7 +734,7 @@ export function computeCompanionPlacement({
 
   const sidePriority = (anchor.kind === COMPANION_ANCHOR_KINDS.BOARD || anchor.kind === COMPANION_ANCHOR_KINDS.BOARDS || degradedToBoard)
     ? ['bottom', 'right', 'left', 'top']
-    : (anchor.kind === COMPANION_ANCHOR_KINDS.PIN ? ['right', 'left', 'bottom', 'top'] : ['right', 'bottom', 'left', 'top']);
+    : (anchor.kind === COMPANION_ANCHOR_KINDS.PIN ? ['top', 'bottom', 'right', 'left'] : ['right', 'bottom', 'left', 'top']);
   const sideRank = side => { const idx = sidePriority.indexOf(side); return idx >= 0 ? idx : 99; };
 
   let winner;

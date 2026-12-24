@@ -247,7 +247,7 @@
   font: var(--typography-caption);
 }
 
-.csc-style-summary-bar > span {
+.csc-style-summary-bar > .csc-style-summary-text {
   flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;

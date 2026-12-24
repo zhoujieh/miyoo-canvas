@@ -1,4 +1,5 @@
 import { computeCanonicalAnchorId } from '@miyoo/schema/element-anchor';
+import { stylePropertyLabel } from '../inspector/style-handoff-model.mjs';
 import { resolveCropRefUrl } from './anchor-crop-uploader.mjs';
 
 /**
@@ -338,13 +339,38 @@ export function buildAnchorRestoreHint(anchor, fallbackRoute = null) {
   };
 }
 
+function formatStyleDiffValue(raw) {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw).trim();
+  return text === '—' ? '' : text;
+}
+
+/**
+ * 从待发样式聚合头像气泡提取结构化前后值明细数组（每条含 `{ label, before, after }`）。
+ * 同一属性若存在多次修改只保留最新条目，复用 `stylePropertyLabel` 属性中文映射。
+ */
+export function buildStylePinDiffs(pin) {
+  const styleItems = (pin?.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
+  if (!styleItems.length) return [];
+  const byKey = new Map();
+  for (const item of styleItems) {
+    const label = String(item.label || (item.prop ? stylePropertyLabel(item.prop) : '') || '样式').trim();
+    const key = item.prop || label;
+    const before = formatStyleDiffValue(item.before);
+    const after = formatStyleDiffValue(item.after ?? item.value);
+    if (!after && !before) continue;
+    byKey.set(key, { label, before: before || null, after: after || '—' });
+  }
+  return [...byKey.values()];
+}
+
 /**
  * 生成待发样式聚合头像气泡的极简摘要（如「已调 圆角、背景色 等 2 项」）。
  */
 export function buildStylePinSummary(pin) {
   const styleItems = (pin?.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
   if (!styleItems.length) return null;
-  const labels = [...new Set(styleItems.map(item => item.label || item.prop).filter(Boolean))];
+  const labels = [...new Set(styleItems.map(item => item.label || (item.prop ? stylePropertyLabel(item.prop) : '')).filter(Boolean))];
   if (!labels.length) return `已调 ${styleItems.length} 项样式`;
   if (labels.length === 1) return `已调 ${labels[0]}`;
   if (labels.length === 2) return `已调 ${labels[0]}、${labels[1]}`;
@@ -353,7 +379,7 @@ export function buildStylePinSummary(pin) {
 
 /**
  * 计算点击 / Hover 头像钉的 4 步精确时序计划：
- * ① 待发样式草稿钉（draft）：有本地 Agent 权限时 Hover 原地以三态形变展开极简输入框并带出属性摘要，回车直发；无权限仅展示摘要；
+ * ① 待发样式草稿钉（draft）：有本地 Agent 权限时 Hover 原地以三态形变展开极简输入框并带出属性前后值明细，回车直发；无权限仅展示摘要；
  * ② 干活中/待验钉：Hover/点击展开阶段 ③ 场景会话卡并滚动高亮到 `turnId`，撤除 `done` 态 `APPLY_STYLES` 临时草稿规则；
  * ③ 会话卡内提供「按住对比改前」；
  * ④ Hover 严禁触发路由跳转或弹窗重放；仅显式点击且元素未命中时触发 `RESTORE_ANCHOR_V2`。
@@ -371,6 +397,7 @@ export function resolvePinInteractionPlan({
       openSessionCard: false,
       targetPhase: null,
       styleSummary: null,
+      styleDiffs: [],
       pendingStyleItemIds: [],
       scrollToTurnId: null,
       clearStyleItems: [],
@@ -383,6 +410,7 @@ export function resolvePinInteractionPlan({
   const pendingStyleItems = (pin.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
   const isDraftStylePin = pin.lifecycle === PIN_LIFECYCLES.DRAFT && pendingStyleItems.length > 0;
   const styleSummary = isDraftStylePin ? buildStylePinSummary(pin) : null;
+  const styleDiffs = isDraftStylePin ? buildStylePinDiffs(pin) : [];
   const pendingStyleItemIds = isDraftStylePin ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
 
   const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
@@ -400,6 +428,7 @@ export function resolvePinInteractionPlan({
     openSessionCard: targetPhase === 'session-card',
     targetPhase,
     styleSummary,
+    styleDiffs,
     pendingStyleItemIds,
     scrollToTurnId: pin.turnId ?? null,
     clearStyleItems,

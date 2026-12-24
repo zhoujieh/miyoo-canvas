@@ -167,6 +167,8 @@ export function CompanionCapsule({
   submitting = false,
   canSubmit = false,
   styleSummary = null,
+  styleDiffs = EMPTY,
+  onUndoPendingStyles = null,
   selectedSkills = EMPTY,
   selectedMcps = EMPTY,
   selectedSlashIds = EMPTY,
@@ -376,7 +378,10 @@ export function CompanionCapsule({
   };
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const hasContextBar = Boolean(styleSummary || hasActiveTags);
+  const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
+  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
+  const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
+  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
   const isMorphEntry = Boolean(morphFromPill && !reduced);
   const contentFadeTransition = reduced
     ? { duration: MOTION_DURATION.reduced }
@@ -465,11 +470,49 @@ export function CompanionCapsule({
         <div ref={innerRef} className="companion-capsule-inner">
           {hasContextBar && (
             <div className="companion-capsule-context">
-              {styleSummary && (
+              {hasStyleBar && (
                 <div className="companion-style-summary-bar" data-testid="companion-style-summary">
-                  <Glyph name="SlidersHorizontal" size={12} />
-                  <span>{styleSummary}</span>
-                  <Text type="caption" color="tertiary">回车直发</Text>
+                  <Glyph name="SlidersHorizontal" size={12} className="companion-style-summary-icon" />
+                  <div className="companion-style-diff-list" data-testid="companion-style-diffs">
+                    {visibleStyleDiffs.length > 0 ? (
+                      <>
+                        {visibleStyleDiffs.map((diff, idx) => (
+                          <span key={`${diff.label}-${idx}`} className="companion-style-diff-item" data-testid="companion-style-diff-item">
+                            <span className="companion-style-diff-label">{diff.label}:</span>
+                            {diff.before && (
+                              <>
+                                <span className="companion-style-diff-before">{diff.before}</span>
+                                <span className="companion-style-diff-arrow" aria-hidden="true">→</span>
+                              </>
+                            )}
+                            <span className="companion-style-diff-after">{diff.after}</span>
+                          </span>
+                        ))}
+                        {totalStyleDiffCount > 2 && (
+                          <span className="companion-style-diff-more" data-testid="companion-style-diff-more">等 {totalStyleDiffCount} 项</span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="companion-style-summary-fallback">{styleSummary}</span>
+                    )}
+                  </div>
+                  {onUndoPendingStyles && (
+                    <button
+                      type="button"
+                      className="companion-style-undo-btn"
+                      data-testid="companion-style-undo"
+                      aria-label="撤销本次样式修改并移除气泡"
+                      title="撤销本次样式修改并移除气泡"
+                      disabled={submitting}
+                      onClick={event => {
+                        event.stopPropagation();
+                        void onUndoPendingStyles();
+                      }}
+                    >
+                      <Glyph name="RotateCcw" size={12} />
+                      <span>撤销</span>
+                    </button>
+                  )}
                 </div>
               )}
               {hasActiveTags && (

@@ -73,6 +73,8 @@ export function CompanionSessionCard({
   focusItems = EMPTY,
   changeItems = EMPTY,
   styleSummary = null,
+  styleDiffs = EMPTY,
+  onUndoPendingStyles = null,
   agents = EMPTY,
   activeSession = null,
   launchState = null,
@@ -233,8 +235,11 @@ export function CompanionSessionCard({
     : null);
 
   const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
+  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
+  const hasStyleContext = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
   const contextSummaryText = styleSummary || (fallbackFocusItems.length > 0 ? `${fallbackFocusItems.length} 项关联改动` : null);
-  const showContextStrip = Boolean(contextSummaryText || hasSelectedCaps);
+  const showContextStrip = Boolean(hasStyleContext || contextSummaryText || hasSelectedCaps);
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
@@ -249,10 +254,47 @@ export function CompanionSessionCard({
       )}
       {showContextStrip && (
         <div className="csc-context-strip">
-          {contextSummaryText && (
+          {(hasStyleContext || contextSummaryText) && (
             <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
-              <Glyph name={styleSummary ? 'SlidersHorizontal' : 'Layers'} size={12} />
-              <span>{contextSummaryText}</span>
+              <Glyph name={hasStyleContext ? 'SlidersHorizontal' : 'Layers'} size={12} className="companion-style-summary-icon" />
+              {visibleStyleDiffs.length > 0 ? (
+                <div className="companion-style-diff-list" data-testid="companion-style-diffs">
+                  {visibleStyleDiffs.map((diff, idx) => (
+                    <span key={`${diff.label}-${idx}`} className="companion-style-diff-item" data-testid="companion-style-diff-item">
+                      <span className="companion-style-diff-label">{diff.label}:</span>
+                      {diff.before && (
+                        <>
+                          <span className="companion-style-diff-before">{diff.before}</span>
+                          <span className="companion-style-diff-arrow" aria-hidden="true">→</span>
+                        </>
+                      )}
+                      <span className="companion-style-diff-after">{diff.after}</span>
+                    </span>
+                  ))}
+                  {totalStyleDiffCount > 2 && (
+                    <span className="companion-style-diff-more" data-testid="companion-style-diff-more">等 {totalStyleDiffCount} 项</span>
+                  )}
+                </div>
+              ) : (
+                <span className="csc-style-summary-text">{contextSummaryText}</span>
+              )}
+              {hasStyleContext && onUndoPendingStyles && (
+                <button
+                  type="button"
+                  className="companion-style-undo-btn"
+                  data-testid="companion-style-undo"
+                  aria-label="撤销本次样式修改并移除气泡"
+                  title="撤销本次样式修改并移除气泡"
+                  disabled={sending}
+                  onClick={event => {
+                    event.stopPropagation();
+                    void onUndoPendingStyles();
+                  }}
+                >
+                  <Glyph name="RotateCcw" size={12} />
+                  <span>撤销</span>
+                </button>
+              )}
             </div>
           )}
           {hasSelectedCaps && (

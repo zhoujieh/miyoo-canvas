@@ -8,7 +8,8 @@ import { CompanionEntryPortal, CompanionOverlayPortal } from './companion-entry'
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { COMPANION_ANCHOR_KINDS, COMPANION_STATES, PIN_HOVER_SUPPRESS_RADIUS_PX, createCompanionEntryState, reduceCompanionEntry, shouldRecordCompanionPointerEvent } from './companion-entry-model.mjs';
 import { companionAnchorSignature, isPointNearUnifiedPin, measureDomAnchor, observeCompanionPlaneLayout, projectWorldPointToScreen, shouldSyncCompanionAnchor } from './companion-anchor-dom.mjs';
-import { UnifiedAvatarPinsPortal, clearDoneStyleRulesOnBridges } from '../review/unified-avatar-pins';
+import { UnifiedAvatarPinsPortal, clearDoneStyleRulesOnBridges, undoPendingStyleItems } from '../review/unified-avatar-pins';
+export { undoPendingStyleItems };
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins, resolvePinInteractionPlan } from '../review/unified-avatar-pin-model.mjs';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 
@@ -496,7 +497,7 @@ export function useCompanionWorkspace({
       point: screenPoint,
     };
 
-    // 待发属性草稿头像气泡：Hover/点击直接走三态形变展开极简输入框，上方紧凑带出本次已改属性摘要，回车直发
+    // 待发属性草稿头像气泡：Hover/点击直接走三态形变展开极简输入框，上方紧凑带出本次已改属性前后值明细与原地撤销
     if (plan.targetPhase === 'composer') {
       setRestoreNotice(null);
       dispatch({
@@ -504,6 +505,7 @@ export function useCompanionWorkspace({
         anchor: pinAnchor,
         pinId: pin.id,
         styleSummary: plan.styleSummary,
+        styleDiffs: plan.styleDiffs,
         pendingStyleItemIds: plan.pendingStyleItemIds,
       });
       return;
@@ -698,6 +700,19 @@ export function useCompanionWorkspace({
     return ok;
   }, [canCollaborateAgent, handleSubmitPrompt, showTransientStatus]);
 
+  const handleUndoPendingStyles = useCallback(async ({ itemIds = [], pinId = null } = {}) => {
+    if (!canCollaborateAgent) return false;
+    const res = await undoPendingStyleItems({ itemIds, pinId, changeSheet, styles, bridges, boards: model?.boards, unifiedPins });
+    if (!res.ok) return false;
+    hoveredPinIdRef.current = null;
+    suppressedPinPointRef.current = null;
+    setPinHoverSuppressed(false);
+    setRestoreNotice(null);
+    lastAnchorSigRef.current = '';
+    dispatch({ type: 'DISMISS', hideCompletely: true });
+    return true;
+  }, [canCollaborateAgent, changeSheet, styles, bridges, model?.boards, unifiedPins]);
+
   const activeFocusItems = useMemo(() => (state.focusPinId ? (unifiedPins.find(p => p.id === state.focusPinId)?.items ?? []) : []), [state.focusPinId, unifiedPins]);
   const visibleParkedFreeDrafts = useMemo(() => (
     !parkedFreeDrafts.length ? [] : (current?.id ? parkedFreeDrafts.filter(e => !e.sceneId || e.sceneId === current.id) : parkedFreeDrafts)
@@ -755,6 +770,7 @@ export function useCompanionWorkspace({
         }}
         onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
         onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
+        onUndoPendingStyles={handleUndoPendingStyles}
       />
     </CompanionOverlayPortal>
   ) : null;

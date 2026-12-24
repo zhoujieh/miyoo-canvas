@@ -682,3 +682,107 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
   assert.match(popoverHtml, /data-testid="agent-create-session-trigger"/);
   assert.doesNotMatch(popoverHtml, /companion-expand-session|companion-agent-popover-footer|展开本场景完整会话/);
 });
+
+test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（无回车直发）、原地撤销按钮回调与移除气泡闭环', async () => {
+  const {
+    PIN_LIFECYCLES,
+    PIN_PLACEMENTS,
+    buildStylePinDiffs,
+    deriveUnifiedAvatarPins,
+    resolvePinInteractionPlan,
+  } = await import('../../src/review/unified-avatar-pin-model.mjs');
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { CompanionSessionCard } = await loadBundledModule('src/agents/companion-session-card.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { undoPendingStyleItems } = await loadBundledModule('src/agents/use-companion-workspace.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  // 1) buildStylePinDiffs 提取结构化前后值（属性中文映射 + 去重取新 + 无 before 优雅降级）
+  const styleItems = [
+    { id: 's1', kind: 'style', status: 'pending', sceneId: 'b-1', route: '/', selector: '.btn', prop: 'textAlign', before: 'start', after: 'center' },
+    { id: 's2', kind: 'style', status: 'pending', sceneId: 'b-1', route: '/', selector: '.btn', prop: 'borderRadius', label: '圆角', before: '8px', after: '16px' },
+    { id: 's3', kind: 'style', status: 'pending', sceneId: 'b-1', route: '/', selector: '.btn', prop: 'padding', before: '', after: '12px' },
+  ];
+  const pin = { id: 'pin:element:anc_1', anchorId: 'anc_1', placement: PIN_PLACEMENTS.ELEMENT, sceneId: 'b-1', lifecycle: PIN_LIFECYCLES.DRAFT, items: styleItems, doneStyleItems: [] };
+  const diffs = buildStylePinDiffs(pin);
+  assert.deepEqual(diffs, [
+    { label: '对齐', before: 'start', after: 'center' },
+    { label: '圆角', before: '8px', after: '16px' },
+    { label: '内边距', before: null, after: '12px' },
+  ]);
+  const plan = resolvePinInteractionPlan({ eventType: 'hover', pin, canCollaborateAgent: true });
+  assert.equal(plan.targetPhase, 'composer');
+  assert.deepEqual(plan.styleDiffs, diffs);
+  assert.deepEqual(plan.pendingStyleItemIds, ['s1', 's2', 's3']);
+
+  // 2) CompanionCapsule 展示前 2 条明细 + 等 3 项 + 撤销按钮，无生硬「回车直发」；无 before 项仅渲染 label: after
+  let undoCalled = 0;
+  let capturedUndoBtn = null;
+  function CapsuleProbe(props) {
+    const tree = CompanionCapsule(props);
+    capturedUndoBtn = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-style-undo');
+    return tree;
+  }
+  const capsuleHtml = renderToStaticMarkup(React.createElement(CapsuleProbe, {
+    text: '',
+    styleSummary: plan.styleSummary,
+    styleDiffs: diffs,
+    onUndoPendingStyles: () => { undoCalled += 1; },
+  }));
+  assert.match(capsuleHtml, /data-testid="companion-style-diffs"/);
+  assert.match(capsuleHtml, /对齐:/);
+  assert.match(capsuleHtml, /companion-style-diff-before">start</);
+  assert.match(capsuleHtml, /companion-style-diff-after">center</);
+  assert.match(capsuleHtml, /圆角:/);
+  assert.match(capsuleHtml, /companion-style-diff-more">等 3 项</);
+  assert.match(capsuleHtml, /data-testid="companion-style-undo"/);
+  assert.doesNotMatch(capsuleHtml, /回车直发/);
+  assert.ok(capturedUndoBtn, 'expected companion-style-undo button');
+  capturedUndoBtn.props.onClick({ stopPropagation: () => {} });
+  assert.equal(undoCalled, 1);
+
+  const singleNoBeforeHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    styleDiffs: [{ label: '内边距', before: null, after: '12px' }],
+  }));
+  assert.match(singleNoBeforeHtml, /内边距:/);
+  assert.match(singleNoBeforeHtml, /companion-style-diff-after">12px</);
+  assert.doesNotMatch(singleNoBeforeHtml, /companion-style-diff-before/);
+
+  const cardHtml = renderToStaticMarkup(React.createElement(CompanionSessionCard, {
+    sceneId: 'scene-1',
+    styleDiffs: diffs.slice(0, 2),
+    onSendFollowUp: () => {},
+    onUndoPendingStyles: () => {},
+  }));
+  assert.match(cardHtml, /data-testid="companion-style-diffs"/);
+  assert.match(cardHtml, /data-testid="companion-style-undo"/);
+
+  // 3) undoPendingStyleItems 闭环：删修改单条目 + 清画板内联预览 + 裁剪场景草稿 + 气泡从画布消失
+  let liveItems = [...styleItems];
+  const clearedPreviewProps = [];
+  const recordedDeletedIds = [];
+  const prunedScenes = [];
+  const res = await undoPendingStyleItems({
+    itemIds: ['s1', 's2', 's3'],
+    pinId: pin.id,
+    unifiedPins: [pin],
+    changeSheet: {
+      getLatestItems: () => liveItems,
+      deleteStyleItem: async id => {
+        liveItems = liveItems.filter(it => it.id !== id);
+        return true;
+      },
+    },
+    styles: {
+      flush: async () => {},
+      recordDeleteStyleItem: item => recordedDeletedIds.push(item.id),
+      clearDeletedStylePreview: item => clearedPreviewProps.push(item.prop),
+      pruneDeliveredForScene: (sid, remaining) => prunedScenes.push({ sid, remainingCount: remaining.length }),
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.removedCount, 3);
+  assert.deepEqual(recordedDeletedIds, ['s1', 's2', 's3']);
+  assert.deepEqual(clearedPreviewProps, ['textAlign', 'borderRadius', 'padding']);
+  assert.deepEqual(prunedScenes, [{ sid: 'b-1', remainingCount: 0 }]);
+  assert.equal(deriveUnifiedAvatarPins({ changeItems: liveItems }).length, 0);
+});

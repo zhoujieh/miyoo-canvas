@@ -46,7 +46,7 @@ export function CompanionEntrySurface({
   changeItems = EMPTY, focusItems = EMPTY, voice = null, promptVoiceResult = null, restoreNotice = null,
   lastPointerPoint = null, layoutVersion = 0, obstacles = null, viewportRect = null, inspectorRect = null,
   toolbarRect = null, leftPanelRect = null, bottomBarRect = null, onSelectSession = null, onConfirmLaunch = null,
-  onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null,
+  onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null,
   isHoverPreviewDraft = false, onEnterFreeDraft = null, onLeaveFreeDraft = null, onLockFreeDraft = null,
   store = companionStreamStore,
@@ -203,7 +203,7 @@ export function CompanionEntrySurface({
     : effectivePhase;
 
   const anchorTargetKey = state.anchor
-    ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}`
+    ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}:${state.focusPinId ?? state.anchor.anchorId ?? ''}`
     : '';
 
   const isHoverOrExpanded = state.phase === COMPANION_STATES.HOVER_ARMING || !isPill;
@@ -246,8 +246,9 @@ export function CompanionEntrySurface({
       prevPlacementRef.current = null;
       return { placement: null, safeViewport: safe };
     }
+    const hasStyleContext = Boolean(state.styleSummary || state.styleDiffs?.length);
     const composerSurfaceSize = placementPhase === COMPANION_STATES.COMPOSER
-      ? { surfaceWidth: CAPSULE_EXPANDED_WIDTH, surfaceHeight: CAPSULE_SINGLE_ROW_HEIGHT }
+      ? { surfaceWidth: CAPSULE_EXPANDED_WIDTH, surfaceHeight: CAPSULE_SINGLE_ROW_HEIGHT + (hasStyleContext ? 36 : 0) }
       : null;
     if (activeDraggedPos) {
       const draggedResolved = computeDraggedCompanionPlacement({
@@ -279,7 +280,7 @@ export function CompanionEntrySurface({
   }, [
     state.anchor, anchorTargetKey, activeDraggedPos, viewportRect, placementPhase, isHoverOrExpanded,
     layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
-    leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide,
+    leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide, state.styleSummary, state.styleDiffs,
   ]);
 
   if (placement?.side) placementSideRef.current = placement.side;
@@ -442,6 +443,17 @@ export function CompanionEntrySurface({
     submenuOpenRef.current = false;
     dispatch({ type: 'DISMISS', hideCompletely: isCommentDraft });
   }, [isCommentDraft, onDismissCommentDraft, text, dispatch]);
+  const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length)
+    ? async () => {
+      if (submitting) return false;
+      setSubmitting(true);
+      try {
+        const ok = await onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor });
+        if (ok !== false) { setText(''); setAgentPickerOpen(false); setSubmenuOpen(false); submenuOpenRef.current = false; dispatch({ type: 'DISMISS', hideCompletely: true }); }
+        return ok;
+      } finally { setSubmitting(false); }
+    }
+    : null;
 
   const dismissRef = useRef(handleDismiss);
   dismissRef.current = handleDismiss;
@@ -500,7 +512,7 @@ export function CompanionEntrySurface({
   const morphTransition = reduced ? { duration: MOTION_DURATION.reduced } : MORPH_SPRING;
   const contentFadeTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
-  const composerPlaceholder = state.styleSummary
+  const composerPlaceholder = (state.styleSummary || state.styleDiffs?.length)
     ? '补充说明，或回车直发…'
     : (state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
       ? '描述要生成的页面，回车立即建板…'
@@ -565,7 +577,7 @@ export function CompanionEntrySurface({
       {isComposer && (
         <CompanionCapsule
           text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
-          submitting={submitting} canSubmit={canSubmitComposer} styleSummary={state.styleSummary}
+          submitting={submitting} canSubmit={canSubmitComposer} styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} onUndoPendingStyles={handleUndoStyles}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
           skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
@@ -591,7 +603,7 @@ export function CompanionEntrySurface({
         >
           <CompanionSessionCard
             sceneId={sceneId} sceneTitle={sceneTitle} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
-            styleSummary={state.styleSummary} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
+            styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} onUndoPendingStyles={handleUndoStyles} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
@@ -780,10 +792,5 @@ export function CompanionEntryPortal({ portal = true, ...props }) {
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
   if (typeof document === 'undefined' || !props.canCollaborateAgent) return null;
   if (!portal) return <CompanionEntrySurface {...props} />;
-  return createPortal(
-    <MiYooProvider theme={canvasTheme} mode={themeMode}>
-      <CompanionEntrySurface {...props} />
-    </MiYooProvider>,
-    document.body,
-  );
+  return createPortal(<MiYooProvider theme={canvasTheme} mode={themeMode}><CompanionEntrySurface {...props} /></MiYooProvider>, document.body);
 }

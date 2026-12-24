@@ -30,6 +30,41 @@ export function clearDoneStyleRulesOnBridges({ bridges, boards, items = [] }) {
   return cleared;
 }
 
+/**
+ * 原地撤销待发样式气泡：从修改单删除全部关联待发样式条目，并同步清除画板 iframe 内已应用的临时预览样式。
+ */
+export async function undoPendingStyleItems({ itemIds = [], pinId = null, changeSheet = null, styles = null, bridges = null, boards = null, unifiedPins = [] } = {}) {
+  await styles?.flush?.();
+  const allItems = changeSheet?.getLatestItems?.() ?? changeSheet?.state?.items ?? [];
+  const idSet = new Set(Array.isArray(itemIds) ? itemIds.filter(Boolean) : []);
+  const pinItems = pinId ? (unifiedPins.find(p => p.id === pinId)?.items ?? []) : [];
+  const matched = idSet.size
+    ? allItems.filter(item => item?.kind === 'style' && idSet.has(item.id))
+    : pinItems.filter(item => item?.kind === 'style' && item.status === 'pending');
+  const targets = matched.length ? matched : pinItems.filter(item => item?.kind === 'style' && (!idSet.size || idSet.has(item.id)));
+  const removedIds = new Set();
+  const touchedScenes = new Set();
+  for (const item of targets) {
+    const ok = typeof changeSheet?.deleteStyleItem === 'function'
+      ? await changeSheet.deleteStyleItem(item.id, { allowDelivered: false })
+      : true;
+    if (ok === false) continue;
+    removedIds.add(item.id);
+    if (item.sceneId) touchedScenes.add(item.sceneId);
+    styles?.recordDeleteStyleItem?.(item);
+    if (typeof styles?.clearDeletedStylePreview === 'function') styles.clearDeletedStylePreview(item);
+    else clearDoneStyleRulesOnBridges({ bridges, boards, items: [item] });
+  }
+  if (touchedScenes.size) {
+    const latest = changeSheet?.getLatestItems?.() ?? changeSheet?.state?.items ?? [];
+    for (const sid of touchedScenes) {
+      const remaining = latest.filter(e => e?.kind === 'style' && e.sceneId === sid && !removedIds.has(e.id) && e.status === 'pending' && !(e.deliveredRevision > 0));
+      styles?.pruneDeliveredForScene?.(sid, remaining, { preserveDeleteHistory: true });
+    }
+  }
+  return { ok: targets.length === 0 || removedIds.size > 0, removedCount: removedIds.size };
+}
+
 function projectUnifiedPinToScreen(pin, area, bridges) {
   if (!pin || !area) return null;
 

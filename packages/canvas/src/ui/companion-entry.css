@@ -363,20 +363,82 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  padding: 2px var(--spacing-xs);
-  border-radius: var(--rounded-sm);
-  background: var(--fill-control);
+  padding: 4px var(--spacing-sm);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
 
-.companion-style-summary-bar > span {
+.companion-style-summary-icon,
+.companion-style-diff-arrow,
+.companion-style-diff-more {
+  flex: none;
+  color: var(--colors-text-tertiary);
+}
+
+.companion-style-diff-list {
   flex: 1 1 auto;
   min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xxs) var(--spacing-sm);
+  overflow: hidden;
+}
+
+.companion-style-diff-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.companion-style-diff-label { flex: none; color: var(--colors-text-secondary); }
+
+.companion-style-diff-before,
+.companion-style-diff-after,
+.companion-style-summary-fallback {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.companion-style-diff-before {
+  color: var(--colors-text-tertiary);
+  text-decoration: line-through;
+  font-family: var(--typography-mono-family);
+  max-inline-size: 84px;
+}
+
+.companion-style-diff-after {
+  color: var(--colors-text);
+  font-weight: 500;
+  font-family: var(--typography-mono-family);
+  max-inline-size: 96px;
+}
+
+.companion-style-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+  block-size: 22px;
+  padding: 0 var(--spacing-xs);
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.companion-style-undo-btn:hover:not(:disabled) { background: var(--fill-control); color: var(--colors-text); }
+.companion-style-undo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .companion-active-chips {
   display: flex;
@@ -525,15 +587,15 @@
   max-inline-size: none;
 }
 
-/* Ask-User 拍板卡片 */
+/* Ask-User 拍板卡片：去默认硬外框，以表面色阶与圆角成组 */
 .companion-ask-card {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
-  border-radius: var(--rounded-md);
-  border: 1px solid var(--colors-border-strong);
-  background: var(--colors-surface);
+  border: 0;
+  border-radius: var(--rounded-lg);
+  background: var(--glass-card-surface);
 }
 
 .companion-ask-options {
@@ -548,8 +610,8 @@
   gap: var(--spacing-xxs);
   padding: var(--spacing-sm);
   border-radius: var(--rounded-md);
-  border: 1px solid var(--edge-weak);
-  background: transparent;
+  border: 1px solid transparent;
+  background: var(--fill-hover);
   color: var(--colors-text);
   text-align: start;
   cursor: pointer;
@@ -558,8 +620,8 @@
     border-color var(--motion-fast) var(--ease-out);
 }
 
-.companion-ask-option:hover:not(:disabled) {
-  background: var(--fill-hover);
+.companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--fill-selected);
 }
 
 .companion-ask-option[data-selected="true"] {
@@ -703,40 +765,22 @@
 }
 
 @keyframes companion-aurora-angle {
-  from {
-    --companion-ring-angle: 0deg;
-  }
-  to {
-    --companion-ring-angle: 360deg;
-  }
+  from { --companion-ring-angle: 0deg; }
+  to { --companion-ring-angle: 360deg; }
 }
 
 @keyframes unified-pin-breathe {
-  0%, 100% {
-    opacity: 0.72;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.22;
-    transform: scale(1.18);
-  }
+  0%, 100% { opacity: 0.72; transform: scale(1); }
+  50% { opacity: 0.22; transform: scale(1.18); }
 }
 
 /* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
-html[data-input-modality="keyboard"] .companion-pill-btn:focus-visible,
-html[data-input-modality="keyboard"] .companion-active-chip:focus-visible,
-html[data-input-modality="keyboard"] .companion-ask-option:focus-visible,
-html[data-input-modality="keyboard"] .unified-avatar-pin:focus-visible {
+html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-chip, .companion-style-undo-btn, .companion-ask-option, .unified-avatar-pin):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-pill-brand-ring {
-    animation: none;
-  }
-  .unified-avatar-pin-ring {
-    animation: none;
-    opacity: 0.6;
-  }
+  .companion-pill-brand-ring { animation: none; }
+  .unified-avatar-pin-ring { animation: none; opacity: 0.6; }
 }

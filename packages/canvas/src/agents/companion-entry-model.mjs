@@ -198,6 +198,7 @@ export function createCompanionEntryState(overrides = {}) {
     focusTurnId: null,
     focusPinId: null,
     styleSummary: null,
+    styleDiffs: [],
     pendingStyleItemIds: [],
     gestureSuppressed: false,
     dirty: {
@@ -219,6 +220,7 @@ function isSameAnchorTarget(a, b) {
     && (Array.isArray(a.boardIds) ? a.boardIds.join(',') : '') === (Array.isArray(b.boardIds) ? b.boardIds.join(',') : '')
     && (a.sectionId ?? '') === (b.sectionId ?? '')
     && (a.selector ?? '') === (b.selector ?? '')
+    && (a.anchorId ?? '') === (b.anchorId ?? '')
     && (a.draftId ?? '') === (b.draftId ?? '');
 }
 
@@ -253,7 +255,7 @@ export function reduceCompanionEntry(state, event) {
     case 'GESTURE_END': {
       if (!state.gestureSuppressed) return state;
       if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
-        return { ...state, gestureSuppressed: false, phase: COMPANION_STATES.HIDDEN, anchor: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [] };
+        return { ...state, gestureSuppressed: false, phase: COMPANION_STATES.HIDDEN, anchor: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] };
       }
       const hasAnchor = Boolean(state.anchor);
       const restoreComposer = hasAnchor && state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
@@ -267,10 +269,10 @@ export function reduceCompanionEntry(state, event) {
         if (!event.forceClear && !isComment && isCompanionDirtyLocked(state.dirty)
           && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) return state;
         if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.lockedSide
-          && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.pendingStyleItemIds.length) return state;
+          && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.styleDiffs.length && !state.pendingStyleItemIds.length) return state;
         return {
           ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, lockedSide: null,
-          focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
+          focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
           dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
@@ -355,7 +357,7 @@ export function reduceCompanionEntry(state, event) {
       const hideAfterLeave = !state.anchor || state.anchor.kind === COMPANION_ANCHOR_KINDS.PIN;
       return {
         ...state, phase: hideAfterLeave ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
-        anchor: hideAfterLeave ? null : state.anchor, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
+        anchor: hideAfterLeave ? null : state.anchor, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
       };
     }
 
@@ -363,12 +365,17 @@ export function reduceCompanionEntry(state, event) {
       if (state.gestureSuppressed) return state;
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
+      const sameTarget = isSameAnchorTarget(state.anchor, anchor);
+      const nextLockedSide = anchor.kind === COMPANION_ANCHOR_KINDS.PIN
+        ? (event.side ?? (sameTarget ? state.lockedSide : null))
+        : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
         ...state, anchor, phase: COMPANION_STATES.COMPOSER, returnPhase: COMPANION_STATES.COMPOSER,
-        lockedSide: event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom',
+        lockedSide: nextLockedSide,
         focusPinId: event.pinId !== undefined ? event.pinId : state.focusPinId,
-        styleSummary: event.styleSummary !== undefined ? event.styleSummary : state.styleSummary,
-        pendingStyleItemIds: Array.isArray(event.pendingStyleItemIds) ? event.pendingStyleItemIds : (event.pinId === null ? [] : state.pendingStyleItemIds),
+        styleSummary: event.styleSummary !== undefined ? event.styleSummary : (sameTarget ? state.styleSummary : null),
+        styleDiffs: Array.isArray(event.styleDiffs) ? event.styleDiffs : (event.pinId === null || !sameTarget ? [] : state.styleDiffs),
+        pendingStyleItemIds: Array.isArray(event.pendingStyleItemIds) ? event.pendingStyleItemIds : (event.pinId === null || !sameTarget ? [] : state.pendingStyleItemIds),
       };
     }
 
@@ -376,12 +383,16 @@ export function reduceCompanionEntry(state, event) {
       if (state.gestureSuppressed) return state;
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
+      const sameTarget = isSameAnchorTarget(state.anchor, anchor);
+      const nextLockedSide = anchor.kind === COMPANION_ANCHOR_KINDS.PIN
+        ? (event.side ?? (sameTarget ? state.lockedSide : null))
+        : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
         ...state, anchor, phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
-        lockedSide: event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom',
+        lockedSide: nextLockedSide,
         focusTurnId: event.turnId ?? state.focusTurnId ?? null,
         focusPinId: event.pinId ?? state.focusPinId ?? null,
-        styleSummary: null, pendingStyleItemIds: [],
+        styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
       };
     }
 
@@ -389,7 +400,7 @@ export function reduceCompanionEntry(state, event) {
       const hideAfter = Boolean(event.hideAfterSubmit || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN);
       return {
         ...state, phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideAfter ? null : state.anchor,
-        lockedSide: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
+        lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
@@ -399,7 +410,7 @@ export function reduceCompanionEntry(state, event) {
       if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) return state;
       return {
         ...state, phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideCompletely ? null : state.anchor,
-        lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, pendingStyleItemIds: [],
+        lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
