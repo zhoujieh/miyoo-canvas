@@ -16,8 +16,30 @@ import {
 } from './slash-command-model.mjs';
 
 const EMPTY = Object.freeze([]);
-const CAPSULE_SINGLE_LINE_HEIGHT = 24;
-const CAPSULE_MAX_HEIGHT = 140;
+export const CAPSULE_SINGLE_LINE_HEIGHT = 24;
+export const CAPSULE_MAX_HEIGHT = 140;
+
+/**
+ * 测量单行极简胶囊 textarea 高度：
+ * - 空文本 `!text` 时直接锁定单行高度 `CAPSULE_SINGLE_LINE_HEIGHT`，绝不读取 `scrollHeight`（防止 40px 展开首帧误撑高到 140px）；
+ * - 非空文本时按当前实际宽度重测 `scrollHeight`，并在 `[CAPSULE_SINGLE_LINE_HEIGHT, CAPSULE_MAX_HEIGHT]` 间自然撑高。
+ */
+export function measureCapsuleTextareaHeight(el, text) {
+  if (!el) return { height: CAPSULE_SINGLE_LINE_HEIGHT, multiline: false };
+  const raw = typeof text === 'string' ? text : '';
+  if (!raw) {
+    el.style.height = `${CAPSULE_SINGLE_LINE_HEIGHT}px`;
+    el.style.overflowY = 'hidden';
+    return { height: CAPSULE_SINGLE_LINE_HEIGHT, multiline: false };
+  }
+  el.style.height = '0px';
+  const scrollH = el.scrollHeight;
+  const nextHeight = Math.max(CAPSULE_SINGLE_LINE_HEIGHT, Math.min(CAPSULE_MAX_HEIGHT, scrollH));
+  el.style.height = `${nextHeight}px`;
+  el.style.overflowY = scrollH > CAPSULE_MAX_HEIGHT ? 'auto' : 'hidden';
+  const multiline = Boolean(raw.includes('\n') || nextHeight > CAPSULE_SINGLE_LINE_HEIGHT + 6);
+  return { height: nextHeight, multiline };
+}
 
 /**
  * 随行 AI 阶段 ② 单行极简胶囊输入框：
@@ -82,17 +104,26 @@ export function CompanionCapsule({
 
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el) return;
-    el.style.height = '0px';
-    const nextHeight = Math.max(CAPSULE_SINGLE_LINE_HEIGHT, Math.min(CAPSULE_MAX_HEIGHT, el.scrollHeight));
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > CAPSULE_MAX_HEIGHT ? 'auto' : 'hidden';
-    const nextMulti = Boolean(text.includes('\n') || nextHeight > CAPSULE_SINGLE_LINE_HEIGHT + 6);
-    setMultiline(prev => {
-      if (prev === nextMulti) return prev;
-      onMultilineChange?.(nextMulti);
-      return nextMulti;
+    if (!el) return undefined;
+    const syncHeight = () => {
+      const { multiline: nextMulti } = measureCapsuleTextareaHeight(el, text);
+      setMultiline(prev => {
+        if (prev === nextMulti) return prev;
+        onMultilineChange?.(nextMulti);
+        return nextMulti;
+      });
+    };
+    syncHeight();
+    if (!text || typeof ResizeObserver !== 'function') return undefined;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== lastWidth) {
+        lastWidth = el.clientWidth;
+        syncHeight();
+      }
     });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text, onMultilineChange]);
 
   const slashTrigger = useMemo(() => parseSlashTrigger(text, caret), [text, caret]);

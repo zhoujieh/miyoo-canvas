@@ -30,7 +30,7 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
 });
 
 export const COMPANION_PILL_SIZE = 40;
-export const COMPANION_COMPOSER_WIDTH = 380;
+export const COMPANION_COMPOSER_WIDTH = 320;
 export const COMPANION_COMPOSER_HEIGHT = 48;
 export const COMPANION_CARD_WIDTH = 420;
 export const COMPANION_CARD_HEIGHT = 460;

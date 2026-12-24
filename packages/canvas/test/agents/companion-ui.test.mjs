@@ -671,3 +671,49 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
     globalThis.CSS = prevCss;
   }
 });
+
+test('[业务] companion-capsule：40px 展开首帧空输入绝不误撑高，宽度到位后按实际宽度重测 scrollHeight', async () => {
+  const {
+    CAPSULE_SINGLE_LINE_HEIGHT,
+    measureCapsuleTextareaHeight,
+  } = await loadBundledModule('src/agents/companion-capsule.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 模拟从 40px 圆形入口展开首帧：若读取 scrollHeight 会误报 140px
+  let scrollHeightReads = 0;
+  let currentScrollHeight = 140;
+  const fakeTextarea = {
+    style: { height: '', overflowY: '' },
+    get scrollHeight() {
+      scrollHeightReads += 1;
+      return currentScrollHeight;
+    },
+  };
+
+  // 空文本时绝不读 scrollHeight，直接锁定单行高度
+  const emptyRes = measureCapsuleTextareaHeight(fakeTextarea, '');
+  assert.equal(scrollHeightReads, 0);
+  assert.equal(emptyRes.height, CAPSULE_SINGLE_LINE_HEIGHT);
+  assert.equal(emptyRes.multiline, false);
+  assert.equal(fakeTextarea.style.height, `${CAPSULE_SINGLE_LINE_HEIGHT}px`);
+  assert.equal(fakeTextarea.style.overflowY, 'hidden');
+
+  // 有多行文本且宽度展开到 320px 后按实际 scrollHeight 自然撑高
+  currentScrollHeight = 64;
+  const multiRes = measureCapsuleTextareaHeight(fakeTextarea, '第一行\n第二行');
+  assert.equal(scrollHeightReads, 1);
+  assert.equal(multiRes.height, 64);
+  assert.equal(multiRes.multiline, true);
+  assert.equal(fakeTextarea.style.height, '64px');
+  assert.equal(fakeTextarea.style.overflowY, 'hidden');
+
+  // 超出最大高度后封顶 140px 并开启纵向滚动
+  currentScrollHeight = 220;
+  const cappedRes = measureCapsuleTextareaHeight(fakeTextarea, '很长很长的多行文本\n'.repeat(10));
+  assert.equal(cappedRes.height, 140);
+  assert.equal(cappedRes.multiline, true);
+  assert.equal(fakeTextarea.style.height, '140px');
+  assert.equal(fakeTextarea.style.overflowY, 'auto');
+});

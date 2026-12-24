@@ -25,7 +25,7 @@ test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover
   assert.equal(HOVER_ARM_DELAY_MS, 160);
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
   assert.equal(COMPANION_PILL_SIZE, 40);
-  assert.equal(COMPANION_COMPOSER_WIDTH, 380);
+  assert.equal(COMPANION_COMPOSER_WIDTH, 320);
   assert.equal(COMPANION_CARD_WIDTH, 420);
   assert.equal(EDGE_HYSTERESIS_PX, 28);
 
