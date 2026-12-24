@@ -202,7 +202,9 @@ export function createCompanionStreamStore({
     const progress = typeof event.progress === 'string'
       ? event.progress
       : (status === 'streaming' ? '正在生成回复…' : '');
-    pushStreamDelta(turnId, { replaceText: text, progress, status });
+    if (status !== 'done') {
+      pushStreamDelta(turnId, { replaceText: text, progress, status });
+    }
 
     const sceneId = typeof event.sceneGroupId === 'string' && event.sceneGroupId.trim()
       ? event.sceneGroupId.trim()
@@ -225,6 +227,9 @@ export function createCompanionStreamStore({
         createdAt: prevTurn?.createdAt ?? event.updatedAt ?? new Date().toISOString(),
         updatedAt: event.updatedAt ?? new Date().toISOString(),
       }], { merge: true });
+    }
+    if (status === 'done') {
+      clearStreamTurn(turnId);
     }
   }
 
@@ -441,6 +446,40 @@ export function createCompanionStreamStore({
     prewarmCapabilities,
     reset,
   };
+}
+
+/**
+ * 判断某条 `ask-user` 拍板项是否归属当前场景/会话，严禁跨场景串台：
+ * - 若拍板项携带 `sceneId` / `boardId` / `agentId` 任一归属字段，必须命中当前场景、场景内画板或当前活跃 Agent；
+ * - 若为极简无归属拍板项（仅 `turnId`），优先按 `focusTurnId` 或当前场景已加载的 `sceneTurnIds` 对齐。
+ */
+export function isAskVisibleForScene(ask, {
+  sceneId = null,
+  sceneBoardIds = null,
+  agentId = null,
+  focusTurnId = null,
+  sceneTurnIds = null,
+} = {}) {
+  if (!ask || typeof ask !== 'object') return false;
+  const askSceneId = typeof ask.sceneId === 'string' && ask.sceneId.trim() ? ask.sceneId.trim() : null;
+  const askBoardId = typeof ask.boardId === 'string' && ask.boardId.trim() ? ask.boardId.trim() : null;
+  const askAgentId = typeof ask.agentId === 'string' && ask.agentId.trim() ? ask.agentId.trim() : null;
+  if (!askSceneId && !askBoardId && !askAgentId) {
+    if (ask.turnId && focusTurnId && ask.turnId !== focusTurnId) return false;
+    if (ask.turnId && !focusTurnId && sceneTurnIds instanceof Set && sceneTurnIds.size > 0) {
+      return sceneTurnIds.has(ask.turnId);
+    }
+    return true;
+  }
+  const currentSceneId = typeof sceneId === 'string' && sceneId.trim() ? sceneId.trim() : null;
+  if (currentSceneId && askSceneId && askSceneId === currentSceneId) return true;
+  const boardSet = sceneBoardIds instanceof Set
+    ? sceneBoardIds
+    : (Array.isArray(sceneBoardIds) ? new Set(sceneBoardIds.filter(Boolean)) : null);
+  if (askBoardId && boardSet?.has(askBoardId)) return true;
+  const currentAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+  if (currentAgentId && askAgentId && askAgentId === currentAgentId) return true;
+  return false;
 }
 
 export const companionStreamStore = createCompanionStreamStore();

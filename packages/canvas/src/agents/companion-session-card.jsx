@@ -21,7 +21,7 @@ import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
-import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import '../ui/companion-session-card.css';
 
 const EMPTY = Object.freeze([]);
@@ -69,6 +69,7 @@ function extractToolCalls(turn, stream) {
 export function CompanionSessionCard({
   sceneId,
   sceneTitle = '',
+  sceneBoardIds = EMPTY,
   focusTurnId = null,
   focusItems = EMPTY,
   changeItems = EMPTY,
@@ -128,15 +129,25 @@ export function CompanionSessionCard({
     setFollowUpText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
   }, [promptVoiceResult]);
 
+  const sceneTurnIds = useMemo(
+    () => new Set(turns.map(t => t?.turnId).filter(Boolean)),
+    [turns],
+  );
   const visibleAsks = useMemo(() => {
     const focusTurn = focusTurnId;
     return askQueue.filter(ask => {
       if (!ask) return false;
       if (ask.status !== 'pending' && ask.status !== 'answered') return false;
       if (focusTurn && ask.turnId && ask.turnId !== focusTurn) return false;
-      return true;
+      return isAskVisibleForScene(ask, {
+        sceneId,
+        sceneBoardIds,
+        agentId: activeSession?.agentId ?? null,
+        focusTurnId: focusTurn,
+        sceneTurnIds,
+      });
     });
-  }, [askQueue, focusTurnId]);
+  }, [askQueue, focusTurnId, sceneId, sceneBoardIds, activeSession?.agentId, sceneTurnIds]);
 
   const hasPendingAsk = visibleAsks.some(ask => ask.status === 'pending');
 

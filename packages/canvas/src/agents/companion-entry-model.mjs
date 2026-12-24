@@ -424,3 +424,65 @@ export function reduceCompanionEntry(state, event) {
       return state;
   }
 }
+
+/**
+ * 纵深解析恢复现场的信任域：公网评审态或条目/锚点自身携带 `public` 标记时一律强制 `'public'`，绝不盲目传 `'local'`。
+ */
+export function resolveRestoreTrustDomain(anchorOrItem, { isPublicReview = false } = {}) {
+  if (isPublicReview) return 'public';
+  const anchor = anchorOrItem?.anchor ?? anchorOrItem;
+  const explicit = anchorOrItem?.['x-trust-domain']
+    ?? anchor?.['x-trust-domain']
+    ?? anchorOrItem?.trustDomain
+    ?? anchor?.trustDomain
+    ?? null;
+  return explicit === 'public' ? 'public' : 'local';
+}
+
+/**
+ * 构建自由画布指令提交载荷：显式记录场景 ID 或 `:overview`（绝不借壳首块画板 ID），
+ * 世界像素坐标写入独立字段 `worldPoint`（绝不污染 `[0..1]` 的 `point`）。
+ */
+export function buildFreeCanvasPromptPayload({
+  text = '',
+  anchor = null,
+  currentSceneId = null,
+  currentSceneTitle = null,
+  skills = [],
+  preferredMcps = [],
+} = {}) {
+  const rawSceneId = anchor?.sceneId ?? currentSceneId ?? null;
+  const resolvedSceneId = typeof rawSceneId === 'string' && rawSceneId.trim()
+    ? rawSceneId.trim()
+    : ':overview';
+  const worldPoint = anchor?.worldPoint && Number.isFinite(anchor.worldPoint.x) && Number.isFinite(anchor.worldPoint.y)
+    ? { x: Math.round(anchor.worldPoint.x), y: Math.round(anchor.worldPoint.y) }
+    : null;
+  return {
+    text: String(text ?? '').trim(),
+    sceneId: resolvedSceneId,
+    sceneTitle: currentSceneTitle ?? null,
+    ...(worldPoint ? { worldPoint } : {}),
+    targetType: 'scene',
+    skills,
+    preferredMcps,
+  };
+}
+
+/**
+ * 入单后异步 `cropRef` 兜底补发：若本地流式 Store 已缓存该锚点裁剪小图而服务端返回值尚未绑定，补发 `attachAnchorCrop`。
+ */
+export function ensureAnchorCropAttached({
+  anchorId = null,
+  created = null,
+  store = null,
+  attachAnchorCrop = null,
+} = {}) {
+  const resolvedAnchorId = anchorId ?? created?.anchorId ?? created?.anchor?.anchorId ?? null;
+  if (!resolvedAnchorId || typeof attachAnchorCrop !== 'function') return false;
+  if (created?.anchor?.cropRef) return false;
+  const cachedCrop = store?.getAnchorCrop?.(resolvedAnchorId) ?? null;
+  if (!cachedCrop) return false;
+  void attachAnchorCrop({ anchorId: resolvedAnchorId, cropRef: cachedCrop });
+  return true;
+}

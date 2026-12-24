@@ -285,3 +285,27 @@ export function filterVisibleReviewItems(stored = [], changeItemsByAnnotationId 
     return item.status !== 'resolved' && item['x-verified'] !== true && item.verificationStatus !== 'verified';
   });
 }
+
+export function parkDraftEntry(prevParked = [], draftEntry, resolvedText, { savedId = null, stored = [] } = {}) {
+  if (!draftEntry?.id || draftEntry.type !== 'add' || !String(resolvedText ?? '').trim()) return prevParked;
+  if (draftEntry.id === savedId || stored.some(item => item.id === draftEntry.id)) return prevParked;
+  const { hoverPreview: _hp, ...rest } = draftEntry;
+  const nextEntry = { ...rest, targetKind: draftEntry.targetKind === 'free-canvas' ? 'free-canvas' : 'board-element', text: resolvedText };
+  return prevParked.some(item => item.id === nextEntry.id)
+    ? prevParked.map(item => (item.id === nextEntry.id ? nextEntry : item))
+    : [...prevParked, nextEntry];
+}
+
+export function createFreeCanvasDraft({ worldPoint = null, clientPoint = null, sceneId = null, fallbackSceneId = null, text = '' } = {}) {
+  const roundPt = pt => (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null);
+  return {
+    type: 'add',
+    targetKind: 'free-canvas',
+    id: `free-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    sceneId: sceneId ?? fallbackSceneId ?? null,
+    worldPoint: roundPt(worldPoint),
+    clientPoint: roundPt(clientPoint),
+    text: String(text ?? ''),
+    hoverPreview: false,
+  };
+}

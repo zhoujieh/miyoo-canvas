@@ -52,18 +52,23 @@ function isVisiblePinItem(item) {
   return item.kind === 'comment' || item.kind === 'style' || item.kind === 'prompt';
 }
 
+export function resolveItemWorldPoint(item) {
+  if (!item || typeof item !== 'object') return null;
+  if (item.worldPoint && Number.isFinite(item.worldPoint.x) && Number.isFinite(item.worldPoint.y)) {
+    return { x: item.worldPoint.x, y: item.worldPoint.y };
+  }
+  if (item.targetType === 'scene' && item.point && Number.isFinite(item.point.x) && Number.isFinite(item.point.y)) {
+    return { x: item.point.x, y: item.point.y };
+  }
+  return null;
+}
+
 export function resolvePinPlacement(item, sectionIds = null) {
   if (!item) return PIN_PLACEMENTS.BOARD;
   if (item.targetType === 'section' || (sectionIds && item.sceneId && sectionIds.has(item.sceneId))) {
     return PIN_PLACEMENTS.SECTION;
   }
-  const hasWorldPoint = Boolean(
-    item.targetType === 'scene'
-    && item.point
-    && Number.isFinite(item.point.x)
-    && Number.isFinite(item.point.y),
-  );
-  if (hasWorldPoint) {
+  if (resolveItemWorldPoint(item)) {
     return PIN_PLACEMENTS.CANVAS;
   }
   const hasElementTarget = Boolean(
@@ -87,8 +92,9 @@ export function resolvePinAnchorKey(item, placement = null) {
     if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
       return `canvas:${item.anchorId.trim()}`;
     }
-    const px = Number.isFinite(item?.point?.x) ? Math.round(item.point.x) : 0;
-    const py = Number.isFinite(item?.point?.y) ? Math.round(item.point.y) : 0;
+    const worldPt = resolveItemWorldPoint(item);
+    const px = Number.isFinite(worldPt?.x) ? Math.round(worldPt.x) : 0;
+    const py = Number.isFinite(worldPt?.y) ? Math.round(worldPt.y) : 0;
     return `canvas:${item?.sceneId || 'unknown'}:${px},${py}:${item?.id || ''}`;
   }
   if (effectivePlacement === PIN_PLACEMENTS.BOARD) {
@@ -215,10 +221,16 @@ export function deriveUnifiedAvatarPins({
 
   const pendingAskTurnIds = new Set();
   const pendingAskItemIds = new Set();
+  const pendingAskAnchorIds = new Set();
+  const pendingAskBoardIds = new Set();
+  const pendingAskAgentIds = new Set();
   for (const ask of askUserQueue ?? []) {
     if (!ask || ask.status !== 'pending') continue;
     if (ask.turnId) pendingAskTurnIds.add(ask.turnId);
     if (ask.itemId) pendingAskItemIds.add(ask.itemId);
+    if (ask.anchorId) pendingAskAnchorIds.add(ask.anchorId);
+    if (ask.boardId) pendingAskBoardIds.add(ask.boardId);
+    if (ask.agentId) pendingAskAgentIds.add(ask.agentId);
   }
 
   const sectionSet = sectionIds instanceof Set ? sectionIds : (Array.isArray(sectionIds) ? new Set(sectionIds) : null);
@@ -267,13 +279,26 @@ export function deriveUnifiedAvatarPins({
     const anchor = pickRichestAnchor(sorted, annotationsById);
     const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
     const resolvedSceneId = latest.sceneId ?? anchor?.topology?.boardId ?? null;
-    if (placement === PIN_PLACEMENTS.CANVAS && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId && resolvedSceneId !== currentSceneId) {
+    const isOverviewCanvas = !resolvedSceneId || String(resolvedSceneId).startsWith(':') || resolvedSceneId === 'overview';
+    if (placement === PIN_PLACEMENTS.CANVAS && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId) {
       continue;
     }
+    const resolvedAgentId = workingAgent?.agentId ?? latest.handledBy ?? latest.agentId ?? null;
     const hasPendingAsk = Boolean(
       (turnId && pendingAskTurnIds.has(turnId))
-      || sorted.some(item => (item.turnId && pendingAskTurnIds.has(item.turnId)) || (item.id && pendingAskItemIds.has(item.id))),
+      || (anchorId && pendingAskAnchorIds.has(anchorId))
+      || (resolvedSceneId && pendingAskBoardIds.has(resolvedSceneId))
+      || (resolvedAgentId && pendingAskAgentIds.has(resolvedAgentId))
+      || sorted.some(item => (
+        (item.turnId && pendingAskTurnIds.has(item.turnId))
+        || (item.id && pendingAskItemIds.has(item.id))
+        || (item.anchorId && pendingAskAnchorIds.has(item.anchorId))
+        || (item.anchor?.anchorId && pendingAskAnchorIds.has(item.anchor.anchorId))
+        || (item.handledBy && pendingAskAgentIds.has(item.handledBy))
+        || (item.agentId && pendingAskAgentIds.has(item.agentId))
+      )),
     );
+    const canvasWorldPoint = placement === PIN_PLACEMENTS.CANVAS ? resolveItemWorldPoint(latest) : null;
     // 画板在干活/刷新抑制集合中，或条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡，把画面留给画板干活态与光标
     if (!hasPendingAsk) {
       if (resolvedSceneId && suppressedBoards?.has(resolvedSceneId)) {
@@ -296,6 +321,7 @@ export function deriveUnifiedAvatarPins({
       route: latest.route ?? anchor?.topology?.route ?? null,
       selector: latest.selector ?? anchor?.element?.selector ?? null,
       point: latest.point ?? anchor?.element?.point ?? null,
+      ...(canvasWorldPoint ? { worldPoint: canvasWorldPoint } : {}),
       anchor,
       items: sorted,
       unverifiedCount: sorted.length,
