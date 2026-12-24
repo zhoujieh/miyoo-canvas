@@ -118,6 +118,7 @@ export function useCompanionWorkspace({
   changeSheet,
   mergedAgents = [],
   activeAgents = [],
+  suppressedBoardIds = null,
   targetAgent = null,
   agentLaunch = null,
   storage = null,
@@ -139,6 +140,7 @@ export function useCompanionWorkspace({
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
   const [promptVoiceResult, setPromptVoiceResult] = useState(null);
   const [freeCanvasDraft, setFreeCanvasDraft] = useState(null);
+  const [parkedFreeDrafts, setParkedFreeDrafts] = useState([]);
   const [lastPointerPoint, setLastPointerPoint] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const askUserQueue = useCompanionStreamStore(s => s.askUserQueue, companionStreamStore);
@@ -224,10 +226,11 @@ export function useCompanionWorkspace({
     annotations: review?.stored ?? [],
     sectionIds,
     activeAgents,
+    suppressedBoardIds,
     askUserQueue,
     currentSceneId: current?.id ?? null,
     isPublicReview,
-  }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, askUserQueue, current?.id, isPublicReview]);
+  }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, suppressedBoardIds, askUserQueue, current?.id, isPublicReview]);
 
   const hasActiveElementPin = useMemo(() => {
     const boardId = styles?.selectedPage?.sceneId;
@@ -255,23 +258,52 @@ export function useCompanionWorkspace({
     mode,
   };
 
+  const parkFreeDraftIfNonEmpty = useCallback((draftEntry, textOverride = undefined) => {
+    if (!draftEntry?.id) return;
+    const rawText = typeof textOverride === 'string' ? textOverride : (draftEntry.text ?? '');
+    if (!rawText.trim()) return;
+    const nextEntry = { ...draftEntry, text: rawText };
+    setParkedFreeDrafts(prev => (prev.some(item => item.id === nextEntry.id)
+      ? prev.map(item => (item.id === nextEntry.id ? nextEntry : item))
+      : [...prev, nextEntry]));
+  }, []);
+
   useEffect(() => {
     if (mode !== 'comment' || review?.draft?.type === 'add') {
-      setFreeCanvasDraft(prev => (prev ? null : prev));
+      setFreeCanvasDraft(prev => {
+        if (prev) parkFreeDraftIfNonEmpty(prev);
+        return prev ? null : prev;
+      });
     }
-  }, [mode, review?.draft?.type, current?.id]);
+  }, [mode, review?.draft?.type, current?.id, parkFreeDraftIfNonEmpty]);
 
   const openFreeCanvasChat = useCallback(({ worldPoint = null, clientPoint = null } = {}) => {
     if (!canCollaborateAgent || isPublicReview) return;
     if (!worldPoint && !clientPoint) return;
     review?.leave?.();
-    setFreeCanvasDraft({
-      id: `free-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sceneId: current?.id ?? null,
-      worldPoint: worldPoint ? { x: Math.round(worldPoint.x), y: Math.round(worldPoint.y) } : null,
-      clientPoint: clientPoint ? { x: Math.round(clientPoint.x), y: Math.round(clientPoint.y) } : null,
+    setFreeCanvasDraft(prev => {
+      if (prev) parkFreeDraftIfNonEmpty(prev);
+      return {
+        id: `free-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sceneId: current?.id ?? null,
+        worldPoint: worldPoint ? { x: Math.round(worldPoint.x), y: Math.round(worldPoint.y) } : null,
+        clientPoint: clientPoint ? { x: Math.round(clientPoint.x), y: Math.round(clientPoint.y) } : null,
+        text: '',
+      };
     });
-  }, [canCollaborateAgent, isPublicReview, review, current?.id]);
+  }, [canCollaborateAgent, isPublicReview, review, current?.id, parkFreeDraftIfNonEmpty]);
+
+  const resumeFreeCanvasDraft = useCallback(entry => {
+    if (!entry?.id || !canCollaborateAgent || isPublicReview) return;
+    review?.leave?.();
+    setParkedFreeDrafts(prev => prev.filter(item => item.id !== entry.id));
+    setFreeCanvasDraft(prev => {
+      if (prev && prev.id !== entry.id) parkFreeDraftIfNonEmpty(prev);
+      return entry;
+    });
+    lastAnchorSigRef.current = '';
+    autoExpandedKeyRef.current = '';
+  }, [canCollaborateAgent, isPublicReview, review, parkFreeDraftIfNonEmpty]);
 
   // 彻底稳定化的锚点同步回调（零外部对象依赖，仅在签名真正变化时派发一次，根治 React #185 死循环）
   const syncAnchor = useCallback(() => {
@@ -685,80 +717,55 @@ export function useCompanionWorkspace({
     return ok;
   }, [canCollaborateAgent, handleSubmitPrompt, showTransientStatus]);
 
-  const activeFocusItems = useMemo(() => {
-    if (!state.focusPinId) return [];
-    const pin = unifiedPins.find(p => p.id === state.focusPinId);
-    return pin?.items ?? [];
-  }, [state.focusPinId, unifiedPins]);
+  const activeFocusItems = useMemo(() => (state.focusPinId ? (unifiedPins.find(p => p.id === state.focusPinId)?.items ?? []) : []), [state.focusPinId, unifiedPins]);
+  const visibleParkedFreeDrafts = useMemo(() => (
+    !parkedFreeDrafts.length ? [] : (current?.id ? parkedFreeDrafts.filter(e => !e.sceneId || e.sceneId === current.id) : parkedFreeDrafts)
+  ), [parkedFreeDrafts, current?.id]);
+  const activeDraftInitialText = freeCanvasDraft?.id ? (freeCanvasDraft.text ?? '') : (review?.draft?.type === 'add' ? (review.draft.text ?? '') : '');
+  const handleChangeDraftText = useCallback(nextText => {
+    if (freeCanvasDraft?.id) { setFreeCanvasDraft(prev => (prev ? { ...prev, text: nextText } : prev)); return; }
+    if (review?.draft?.type === 'add') review.setContent?.(nextText);
+  }, [freeCanvasDraft?.id, review]);
 
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
     <>
       <UnifiedAvatarPinsPortal
-        visible={canvasActive && overlays}
-        bridges={bridges}
-        pins={unifiedPins}
-        activePinId={state.focusPinId}
-        authorProfile={review?.authorProfile}
+        visible={canvasActive && overlays} bridges={bridges} pins={unifiedPins} suppressedBoardIds={suppressedBoardIds}
+        activePinId={state.focusPinId} authorProfile={review?.authorProfile}
         onHoverPin={(pin, pt, visible) => handlePinInteraction('hover', pin, pt, visible)}
         onClickPin={(pin, pt, visible) => handlePinInteraction('click', pin, pt, visible)}
+        freeCanvasDraft={freeCanvasDraft} parkedFreeDrafts={visibleParkedFreeDrafts} onResumeFreeDraft={resumeFreeCanvasDraft}
       />
       <CompanionEntryPortal
-        state={state}
-        dispatch={dispatch}
-        sceneId={current?.id}
-        sceneTitle={current?.title}
-        connected={connected}
-        canCollaborateAgent={canCollaborateAgent}
-        agents={mergedAgents}
-        targetAgent={sceneBoundAgent ?? targetAgent}
-        isSceneWorking={isSceneWorking}
-        launchState={agentLaunch}
-        storage={storage}
-        changeItems={changeSheet?.state?.items ?? []}
-        focusItems={activeFocusItems}
-        voice={voice}
-        promptVoiceResult={promptVoiceResult}
-        restoreNotice={restoreNotice}
-        lastPointerPoint={lastPointerPoint}
-        layoutVersion={layoutVersion}
+        state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title}
+        connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents}
+        targetAgent={sceneBoundAgent ?? targetAgent} isSceneWorking={isSceneWorking} launchState={agentLaunch}
+        storage={storage} changeItems={changeSheet?.state?.items ?? []} focusItems={activeFocusItems}
+        voice={voice} promptVoiceResult={promptVoiceResult} restoreNotice={restoreNotice}
+        lastPointerPoint={lastPointerPoint} layoutVersion={layoutVersion}
+        initialDraftText={activeDraftInitialText} onChangeDraftText={handleChangeDraftText}
         onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
         onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
-          const res = await agentLaunch.launchSession({
-            ...cfg,
-            groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null,
-            groupTitle: current?.title ?? null,
-          });
+          const res = await agentLaunch.launchSession({ ...cfg, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
           if (res?.ok) handleLaunchedSession?.(res, selectedBoardIds[0] ?? null);
           return res;
         } : null}
         onSubmitPrompt={handleSubmitPrompt}
-        onDismissCommentDraft={() => {
-          setFreeCanvasDraft(null);
-          lastAnchorSigRef.current = '';
-          autoExpandedKeyRef.current = '';
-          review?.dismissExpanded?.();
+        onDismissCommentDraft={draftText => {
+          if (freeCanvasDraft) { parkFreeDraftIfNonEmpty(freeCanvasDraft, draftText); setFreeCanvasDraft(null); }
+          lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
+          if (review?.draft?.type === 'add') {
+            if (typeof review.closeDraft === 'function') review.closeDraft({ text: draftText });
+            else review.leave?.();
+          } else review?.dismissExpanded?.();
         }}
-        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({
-          text,
-          skills: opts?.skills ?? [],
-          preferredMcps: opts?.preferredMcps ?? [],
-          anchor: state.anchor,
-        })}
-        onHoldCompareStart={handleHoldCompareStart}
-        onHoldCompareEnd={handleHoldCompareEnd}
-        onRestoreAnchor={item => { void executeRestoreAnchor(item); }}
-        onVerifyItem={item => handleVerifyItem?.(item.id)}
+        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
+        onHoldCompareStart={handleHoldCompareStart} onHoldCompareEnd={handleHoldCompareEnd}
+        onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
       />
       <HoldCompareOverlay activeCompare={activeCompare} />
     </>
   ) : null;
 
-  return {
-    overlay,
-    unifiedPins,
-    openFreeCanvasChat,
-    focusChangeItem,
-    handleResumeInterruptedBoard,
-    handlePromptVoiceResult,
-  };
+  return { overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult };
 }

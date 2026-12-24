@@ -327,11 +327,6 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-warning) 34%, transparent), var(--elevation-float);
 }
 
-.unified-avatar-pin[data-pin-lifecycle="awaiting_verify"] {
-  border-color: var(--colors-success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--colors-success) 32%, transparent), var(--elevation-float);
-}
-
 .unified-avatar-pin-ring {
   position: absolute;
   inset: -4px;

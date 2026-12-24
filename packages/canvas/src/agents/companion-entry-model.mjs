@@ -34,6 +34,9 @@ export const COMPANION_COMPOSER_WIDTH = 320;
 export const COMPANION_COMPOSER_HEIGHT = 48;
 export const COMPANION_CARD_WIDTH = 420;
 export const COMPANION_CARD_HEIGHT = 460;
+export const COMMENT_PIN_SIZE = 28;
+export const COMMENT_PIN_GAP_PX = 10;
+export const ENTRY_MAX_TRAVEL_PX = 28;
 export const HOVER_ARM_DELAY_MS = 160;
 export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
@@ -287,6 +290,9 @@ export function reduceCompanionEntry(state, event) {
     }
 
     case 'POINTER_LEAVE': {
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
+        return state;
+      }
       if (state.phase === COMPANION_STATES.HOVER_ARMING) {
         return { ...state, phase: COMPANION_STATES.PILL };
       }
@@ -544,20 +550,21 @@ export function computeCompanionPlacement({
   );
   const height = surfaceHeight ?? (isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
 
-  // 1) 按 C 评论打点：就在鼠标点击的精准落点原地直接展开（优先右侧，空间不足翻至左侧，不跳离画板）
+  // 1) 按 C 评论打点：紧贴钉住的圆形头像气泡右侧（pinScreenX + PIN_SIZE / 2 + 10），垂直居中对齐，右侧不足自动翻至左侧
   if (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && anchor.point && Number.isFinite(anchor.point.x) && Number.isFinite(anchor.point.y)) {
-    const fitsRight = (anchor.point.x + gap + width) <= safe.right;
+    const pinOffset = COMMENT_PIN_SIZE / 2 + COMMENT_PIN_GAP_PX;
+    const fitsRight = (anchor.point.x + pinOffset + width) <= safe.right;
     const side = (lockedSide === 'left' || lockedSide === 'right') ? lockedSide : (fitsRight ? 'right' : 'left');
-    const rawX = side === 'right' ? (anchor.point.x + gap) : (anchor.point.x - gap - width);
+    const rawX = side === 'right' ? (anchor.point.x + pinOffset) : (anchor.point.x - pinOffset - width);
     const x = Math.round(clamp(rawX, safe.left, safe.right - width));
-    const y = Math.round(clamp(anchor.point.y - 24, safe.top, safe.bottom - height));
+    const y = Math.round(clamp(anchor.point.y - height / 2, safe.top, safe.bottom - height));
     return {
       x,
       y,
       width: Math.round(width),
       height: Math.round(height),
       side,
-      growOrigin: side === 'left' ? 'right top' : 'left top',
+      growOrigin: side === 'left' ? 'right center' : 'left center',
       degradedToBoard: false,
       overlapArea: 0,
       bridgeRect: null,
@@ -744,40 +751,38 @@ export function computeCompanionPlacement({
   const finalBox = isPill
     ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE }
     : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe });
-
-  const roundedX = Math.round(finalBox.left);
-  const roundedY = Math.round(finalBox.top);
-
-  const growOrigin = winner.side === 'left'
-    ? 'right top'
-    : winner.side === 'right'
-      ? 'left top'
-      : winner.side === 'top'
-        ? 'center bottom'
-        : 'center top';
-
+  const growOrigin = winner.side === 'left' ? 'right top' : winner.side === 'right' ? 'left top' : winner.side === 'top' ? 'center bottom' : 'center top';
   let bridgeRect = null;
   if (!isPill) {
-    if (winner.side === 'right') {
-      bridgeRect = { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
-    } else if (winner.side === 'left') {
-      bridgeRect = { left: Math.round(width) - 2, top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
-    } else if (winner.side === 'bottom') {
-      bridgeRect = { left: 0, top: -(gap + 6), width: Math.round(width), height: gap + 8 };
-    } else if (winner.side === 'top') {
-      bridgeRect = { left: 0, top: Math.round(height) - 2, width: Math.round(width), height: gap + 8 };
+    if (winner.side === 'right') bridgeRect = { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
+    else if (winner.side === 'left') bridgeRect = { left: Math.round(width) - 2, top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
+    else if (winner.side === 'bottom') bridgeRect = { left: 0, top: -(gap + 6), width: Math.round(width), height: gap + 8 };
+    else if (winner.side === 'top') bridgeRect = { left: 0, top: Math.round(height) - 2, width: Math.round(width), height: gap + 8 };
+  }
+  return {
+    x: Math.round(finalBox.left), y: Math.round(finalBox.top),
+    width: Math.round(width), height: Math.round(height),
+    side: winner.side, growOrigin, degradedToBoard, overlapArea: Math.round(winner.totalOverlap), bridgeRect,
+  };
+}
+
+/** 计算随行入口「从当前鼠标位置短距入场」的初始起跳坐标（最大起跳距离 <= maxDistance）。 */
+export function computeCompanionEntryOrigin({
+  targetX, targetY, targetWidth = COMPANION_PILL_SIZE, targetHeight = COMPANION_PILL_SIZE,
+  pointerPoint = null, maxDistance = ENTRY_MAX_TRAVEL_PX,
+} = {}) {
+  const tx = Number(targetX) || 0;
+  const ty = Number(targetY) || 0;
+  const maxStep = Math.max(0, Number(maxDistance) || 0);
+  if (maxStep === 0) return { x: tx, y: ty };
+  if (pointerPoint && Number.isFinite(pointerPoint.x) && Number.isFinite(pointerPoint.y)) {
+    const dx = pointerPoint.x - (tx + (Number(targetWidth) || COMPANION_PILL_SIZE) / 2);
+    const dy = pointerPoint.y - (ty + (Number(targetHeight) || COMPANION_PILL_SIZE) / 2);
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.5) {
+      const step = Math.min(dist, maxStep);
+      return { x: Math.round(tx + (dx / dist) * step), y: Math.round(ty + (dy / dist) * step) };
     }
   }
-
-  return {
-    x: roundedX,
-    y: roundedY,
-    width: Math.round(width),
-    height: Math.round(height),
-    side: winner.side,
-    growOrigin,
-    degradedToBoard,
-    overlapArea: Math.round(winner.totalOverlap),
-    bridgeRect,
-  };
+  return { x: tx, y: Math.round(ty + Math.min(10, maxStep)) };
 }

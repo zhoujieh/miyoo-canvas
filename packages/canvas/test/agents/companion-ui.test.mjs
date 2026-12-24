@@ -633,10 +633,10 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
     });
     const workingPinHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
       pins: [{
-        id: 'pin:board:b-1',
-        anchorId: 'board:b-1',
-        placement: 'board',
-        sceneId: 'b-1',
+        id: 'pin:canvas:scene-1',
+        anchorId: 'canvas:scene-1',
+        placement: 'canvas',
+        sceneId: 'scene-1',
         lifecycle: 'working',
         unverifiedCount: 1,
         kinds: ['prompt'],
@@ -655,15 +655,15 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
         anchorId: 'board:b-2',
         placement: 'board',
         sceneId: 'b-2',
-        lifecycle: 'draft',
+        lifecycle: 'awaiting_verify',
         unverifiedCount: 1,
         kinds: ['prompt'],
         x: 680,
         y: 660,
-        items: [{ id: 'prompt:2', kind: 'prompt', status: 'pending' }],
+        items: [{ id: 'prompt:2', kind: 'prompt', status: 'done' }],
       }],
     }));
-    assert.match(idlePinHtml, /data-pin-visual="user-avatar"/);
+    assert.match(idlePinHtml, /data-pin-visual="avatar"/);
     assert.doesNotMatch(idlePinHtml, /data-miyoo-avatar=""/);
     assert.doesNotMatch(idlePinHtml, /data-glyph="Sparkles"/);
   } finally {

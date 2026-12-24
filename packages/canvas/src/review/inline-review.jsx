@@ -536,6 +536,7 @@ export function InlineReviewOverlay({
   visible = true,
   onHoverChange, rowHighlight,
   showPassivePins = true,
+  showParkedPins = undefined,
   hideDraftComposer = false,
   suppressedBoardIds = null,
   commentMode = false,
@@ -637,7 +638,8 @@ export function InlineReviewOverlay({
   const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
   const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
-  const isAdding = !hideDraftComposer && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
+  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const isAdding = !hideDraftComposer && hasDraftPin;
   const isComposeSurface = isAdding || isVoiceExpanded;
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
   const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;
@@ -698,12 +700,12 @@ export function InlineReviewOverlay({
     const commentItemId = changeItemsByAnnotationId?.get(pin.id)?.id ?? `comment:${pin.id}`;
     return !activeCursorItemIds.has(commentItemId);
   });
-  const visibleParked = canWriteAnnotation && showPassivePins
+  const visibleParked = canWriteAnnotation && (showParkedPins ?? showPassivePins)
     ? (suppressedBoards ? parked.filter(entry => !suppressedBoards.has(entry?.scene ?? entry?.anchor?.scene)) : parked)
     : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
-    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
+    {(showPassivePins || visiblePins.length > 0 || visibleParked.length > 0 || hasDraftPin || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}

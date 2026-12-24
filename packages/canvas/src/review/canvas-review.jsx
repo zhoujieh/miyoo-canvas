@@ -168,21 +168,17 @@ export function useCanvasReview({
     }, authorProfile?.rawName);
   }, [authorProfile?.name, authorProfile?.rawName, defaultAuthorAvatar, persistProfile]);
 
-  function closeDraft({ discard = false } = {}) {
-    if (!discard && draft?.type === 'add' && draft.text.trim()
-      && draft.id !== savedId && !stored.some(item => item.id === draft.id)) {
-      setParked(previous => [...previous, draft]);
+  function closeDraft({ discard = false, text } = {}) {
+    const resolvedText = typeof text === 'string' ? text : (draft?.text ?? '');
+    if (!discard && draft?.type === 'add' && resolvedText.trim() && draft.id !== savedId && !stored.some(item => item.id === draft.id)) {
+      setParked(previous => [...previous, resolvedText === draft.text ? draft : { ...draft, text: resolvedText }]);
     }
     setDraft(null);
   }
 
   function leave() {
     if (busy.current) return;
-    closeDraft();
-    setSavedId(null);
-    setActive(null);
-    setMessage('');
-    setInspectorMessage('');
+    closeDraft(); setSavedId(null); setActive(null); setMessage(''); setInspectorMessage('');
   }
 
   async function open(item, scroll = false, focusBoard = selectBoard, reply = true) {
@@ -364,7 +360,7 @@ export function useCanvasReview({
       document.querySelector('#workspace-panel-canvas .canvas-plane')?.focus({ preventScroll: true });
     }
     if (remove) setRemove(null);
-    else if (draft) closeDraft({ discard: draft.type === 'add' });
+    else if (draft) closeDraft();
     else { setActive(null); setSavedId(null); onDismissActive?.(); }
     setMessage('');
     return true;
@@ -605,6 +601,7 @@ export function useCanvasReview({
     add,
     open,
     leave,
+    closeDraft,
     resume,
     dismissExpanded,
     submit,
@@ -730,6 +727,7 @@ export function CanvasAnnotations({
       onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       onMarkHandled={onMarkHandled}
       showPassivePins={overlays && !hidePassivePins}
+      showParkedPins={overlays}
       hideDraftComposer={hideDraftComposer}
       suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}

@@ -31,8 +31,10 @@ import {
   COMPANION_COMPOSER_WIDTH,
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
+  ENTRY_MAX_TRAVEL_PX,
   HOVER_ARM_DELAY_MS,
   HOVER_LEAVE_DELAY_MS,
+  computeCompanionEntryOrigin,
   computeCompanionPlacement,
   isCompanionPointerInside,
 } from './companion-entry-model.mjs';
@@ -164,6 +166,8 @@ export function CompanionEntrySurface({
   onHoldCompareEnd = null,
   onRestoreAnchor = null,
   onVerifyItem = null,
+  initialDraftText = '',
+  onChangeDraftText = null,
   onDismissCommentDraft = null,
   store = companionStreamStore,
 }) {
@@ -196,6 +200,9 @@ export function CompanionEntrySurface({
   const pinnedSideRef = useRef({ key: '', side: null, layoutVersion: -1 });
   const prevDraftIdRef = useRef('');
   const hadVisiblePosRef = useRef(false);
+  const prevTargetKeyRef = useRef('');
+  const lastPointerRef = useRef(lastPointerPoint);
+  lastPointerRef.current = lastPointerPoint;
 
   const askQueue = useCompanionStreamStore(s => s.askUserQueue, store);
   const capabilities = useCompanionStreamStore(s => s.capabilities, store);
@@ -229,19 +236,22 @@ export function CompanionEntrySurface({
         setAgentPickerOpen(false);
       }
       if (state.phase === COMPANION_STATES.HIDDEN) {
-        setText(prev => (prev ? '' : prev));
+        if (!activeDraftId) {
+          setText(prev => (prev ? '' : prev));
+        }
         setPillHovered(false);
         setCapsuleMultiline(false);
       }
     }
-  }, [state.phase]);
+  }, [state.phase, activeDraftId]);
 
   useEffect(() => {
     if (prevDraftIdRef.current !== activeDraftId) {
       prevDraftIdRef.current = activeDraftId;
-      setText(prev => (prev ? '' : prev));
+      const nextInitial = activeDraftId ? String(initialDraftText ?? '') : '';
+      setText(prev => (prev === nextInitial ? prev : nextInitial));
     }
-  }, [activeDraftId]);
+  }, [activeDraftId, initialDraftText]);
 
   const effectivePhase = state.phase === COMPANION_STATES.HOVER_LEAVING
     ? (state.returnPhase || COMPANION_STATES.COMPOSER)
@@ -374,80 +384,62 @@ export function CompanionEntrySurface({
   const rawY = useMotionValue(placement?.y ?? 0);
   const springX = useSpring(rawX, POS_SPRING);
   const springY = useSpring(rawY, POS_SPRING);
+  const rawEntryOpacity = useMotionValue(1);
+  const entryOpacity = useSpring(rawEntryOpacity, { stiffness: 460, damping: 36, mass: 0.6 });
 
   useEffect(() => {
     if (!placement || state.phase === COMPANION_STATES.HIDDEN) {
-      hadVisiblePosRef.current = false;
-      return;
+      hadVisiblePosRef.current = false; prevTargetKeyRef.current = ''; return;
     }
-    if (!hadVisiblePosRef.current || reduced) {
-      rawX.jump(placement.x);
-      rawY.jump(placement.y);
-      springX.jump(placement.x);
-      springY.jump(placement.y);
-      hadVisiblePosRef.current = true;
+    const targetChanged = Boolean(prevTargetKeyRef.current && prevTargetKeyRef.current !== anchorTargetKey);
+    const isFreshAppearance = !hadVisiblePosRef.current || targetChanged;
+    prevTargetKeyRef.current = anchorTargetKey; hadVisiblePosRef.current = true;
+    if (reduced) {
+      rawX.jump(placement.x); rawY.jump(placement.y); springX.jump(placement.x); springY.jump(placement.y);
+      rawEntryOpacity.jump(1); entryOpacity.jump(1); return;
+    }
+    if (isFreshAppearance) {
+      const origin = computeCompanionEntryOrigin({
+        targetX: placement.x, targetY: placement.y, targetWidth: placement.width, targetHeight: placement.height,
+        pointerPoint: lastPointerRef.current, maxDistance: ENTRY_MAX_TRAVEL_PX,
+      });
+      rawX.jump(origin.x); rawY.jump(origin.y); springX.jump(origin.x); springY.jump(origin.y);
+      rawX.set(placement.x); rawY.set(placement.y);
+      if (targetChanged) { rawEntryOpacity.jump(0); entryOpacity.jump(0); rawEntryOpacity.set(1); }
+      else { rawEntryOpacity.jump(1); entryOpacity.jump(1); }
     } else {
-      rawX.set(placement.x);
-      rawY.set(placement.y);
+      rawX.set(placement.x); rawY.set(placement.y);
     }
-  }, [placement?.x, placement?.y, state.phase, reduced, rawX, rawY, springX, springY]);
+  }, [placement?.x, placement?.y, placement?.width, placement?.height, anchorTargetKey, state.phase, reduced, rawX, rawY, springX, springY, rawEntryOpacity, entryOpacity]);
 
-  const handleToggleSkill = useCallback(skillId => {
-    setSelectedSkills(prev => (prev.includes(skillId) ? prev.filter(id => id !== skillId) : [...prev, skillId]));
-  }, []);
-
-  const handleToggleMcp = useCallback(mcpId => {
-    setSelectedMcps(prev => (prev.includes(mcpId) ? prev.filter(id => id !== mcpId) : [...prev, mcpId]));
-  }, []);
-
+  const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
+  const handleToggleMcp = useCallback(id => setSelectedMcps(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
   const handleAddCapabilityItem = useCallback(item => {
     if (!item) return;
-    if (item.kind === SLASH_ITEM_KINDS.MCP) {
-      setSelectedMcps(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
-    } else {
-      setSelectedSkills(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
-    }
+    const setter = item.kind === SLASH_ITEM_KINDS.MCP ? setSelectedMcps : setSelectedSkills;
+    setter(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
   }, []);
-
   const handleSelectCardSlashItem = useCallback((item, triggerOverride = null, textOverride = null, setterOverride = null) => {
     handleAddCapabilityItem(item);
     const activeTrigger = triggerOverride ?? cardSlashTrigger;
-    const sourceText = textOverride ?? cardSlashText;
     if (!activeTrigger) return;
-    const { nextText, nextCaret } = applySlashSelection(sourceText, activeTrigger, item);
+    const { nextText, nextCaret } = applySlashSelection(textOverride ?? cardSlashText, activeTrigger, item);
     (setterOverride ?? cardSlashSetterRef.current)?.(nextText);
-    setCardSlashText(nextText);
-    setCardSlashCaret(nextCaret);
-    setCardSlashDismissedSig('');
+    setCardSlashText(nextText); setCardSlashCaret(nextCaret); setCardSlashDismissedSig('');
   }, [handleAddCapabilityItem, cardSlashTrigger, cardSlashText]);
-
   const handleAgentPickerOpenChange = useCallback(nextOpen => {
     const isOpen = Boolean(nextOpen);
-    submenuOpenRef.current = isOpen;
-    setAgentPickerOpen(isOpen);
-    setSubmenuOpen(isOpen);
+    submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: isOpen } });
   }, [dispatch]);
-
   const handleCardDirtyChange = useCallback(patch => {
-    if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) {
-      submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
-    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
     dispatch({ type: 'SET_DIRTY', patch });
   }, [dispatch]);
-
   const handleTogglePromptVoice = useCallback(target => {
     if (!voice) return;
-    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') {
-      void voice.stopAndSummarize?.();
-      return;
-    }
-    void voice.startCaptureSession?.({
-      id: `companion:${target}:${Date.now()}`,
-      targetKind: 'prompt',
-      sceneTabId: sceneId,
-      draftText: target === 'composer' ? text : '',
-    });
+    if (voice.state?.phase === 'recording' && voice.state?.targetKind === 'prompt') { void voice.stopAndSummarize?.(); return; }
+    void voice.startCaptureSession?.({ id: `companion:${target}:${Date.now()}`, targetKind: 'prompt', sceneTabId: sceneId, draftText: target === 'composer' ? text : '' });
   }, [voice, sceneId, text]);
 
   const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
@@ -476,14 +468,38 @@ export function CompanionEntrySurface({
     }
   };
 
-  const handleDismiss = () => {
-    if (isCommentDraft) onDismissCommentDraft?.();
+  const handleChangeComposerText = useCallback(nextValue => {
+    setText(nextValue);
+    if (isCommentDraft) onChangeDraftText?.(nextValue);
+  }, [isCommentDraft, onChangeDraftText]);
+
+  const handleDismiss = useCallback(() => {
+    if (isCommentDraft) onDismissCommentDraft?.(text);
     setText('');
     setAgentPickerOpen(false);
     setSubmenuOpen(false);
     submenuOpenRef.current = false;
     dispatch({ type: 'DISMISS', hideCompletely: isCommentDraft });
-  };
+  }, [isCommentDraft, onDismissCommentDraft, text, dispatch]);
+
+  const dismissRef = useRef(handleDismiss);
+  dismissRef.current = handleDismiss;
+
+  useEffect(() => {
+    if (!isCommentDraft || !isComposer || typeof window === 'undefined') return undefined;
+    const onOutsidePointerDown = event => {
+      if (submenuOpenRef.current) return;
+      const target = event?.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (isCompanionPointerInside(target, portalRef.current)) return;
+      if (target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')) return;
+      // 在画布 C 模式点击落点（画板或空白）会由 review.add / openFreeCanvasChat 接管收起与新建，无需重复触发
+      if (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]')) return;
+      dismissRef.current?.();
+    };
+    window.addEventListener('pointerdown', onOutsidePointerDown, { capture: true });
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, { capture: true });
+  }, [isCommentDraft, isComposer]);
 
   const sceneSessions = useMemo(() => {
     if (!sceneId || String(sceneId).startsWith(':')) return agents;
@@ -553,7 +569,7 @@ export function CompanionEntrySurface({
           transition={contentFadeTransition}
           style={typeof window === 'undefined'
             ? { transform: `translate3d(${Math.round(placement.x)}px, ${Math.round(placement.y)}px, 0)` }
-            : { x: springX, y: springY }}
+            : { x: springX, y: springY, opacity: entryOpacity }}
         >
           {placement.bridgeRect && !isPill && (
             <div
@@ -614,7 +630,7 @@ export function CompanionEntrySurface({
             {isComposer && (
               <CompanionCapsule
                 text={text}
-                onChangeText={setText}
+                onChangeText={handleChangeComposerText}
                 placeholder={composerPlaceholder}
                 submitting={submitting}
                 canSubmit={canSubmitComposer}

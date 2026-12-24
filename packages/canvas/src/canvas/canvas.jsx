@@ -510,6 +510,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   function beginPan(event) {
     suppressBoardClick.current = false;
+    if (mode === 'comment') setPointer(null);
     const space = area.current.hasAttribute('data-space-pan');
     if (free.handlePointerDown(event, space)) return;
     if (boardResize.handlePointerDown(event, space)) return;
@@ -591,6 +592,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     }
     if (previous.blank && !previous.moved) {
       if (mode === 'comment' && canCollaborateAgent && !isPublicReview && !previous.space && onFreeCanvasChat) {
+        setPointer(null);
         const worldPoint = sections.clientToWorld(event.clientX, event.clientY);
         onFreeCanvasChat({
           worldPoint,
@@ -608,6 +610,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
 
   function addAnnotation(board, point) {
     if (area.current.hasAttribute('data-space-pan')) return;
+    setPointer(null);
     behavior.current = 'free';
     review.add(board, point);
   }
@@ -645,7 +648,8 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
-          const canFreeChatPointer = Boolean(canCollaborateAgent && !isPublicReview && onFreeCanvasChat && !event.target.closest?.('[data-canvas-controls]'));
+          const overInteractiveControl = Boolean(event.target.closest?.('[data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule, .canvas-guide, .companion-entry-portal, .unified-pin-layer, .canvas-pin-layer, .canvas-inline-surface, button:not(.board-hit-target), a, input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'));
+          const canFreeChatPointer = Boolean(canCollaborateAgent && !isPublicReview && onFreeCanvasChat && !overInteractiveControl);
           if ((event.target.closest?.('.board-hit-target') || canFreeChatPointer) && !event.buttons &&
               event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
             setPointer({ x: event.clientX, y: event.clientY });

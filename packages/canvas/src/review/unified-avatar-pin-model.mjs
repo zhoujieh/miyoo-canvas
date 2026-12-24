@@ -25,22 +25,19 @@ export const PIN_PLACEMENTS = Object.freeze({
 });
 
 /**
- * 推导画布统一气泡的视觉呈现形态（IP 图标动态质感 vs 用户头像自然切换）：
- * - 有 AI 状态反馈时（`needs-you` 等你拍板 / `working` 正在干活 / `done` 刚完工待验）：显示带真实 `status` 的 `MiyooAvatar`；
- * - 其他静默/已落点常态（草稿、普通静默落点）：自然切换为用户头像 `ReviewAvatar`。
+ * 推导画布统一气泡的视觉呈现形态（原样用户头像 vs 仅必要场景切 IP 图标）：
+ * - 等你拍板（`needs-you`）或无画板承接的场景级画布气泡正在干活时：显示带真实 `status` 的 `MiyooAvatar`；
+ * - AI 干完活重新显现（`awaiting_verify`）及常态/草稿气泡：按原样显示圆形用户头像（`mode: 'avatar'`），不额外切 IP 图标。
  */
 export function derivePinVisualState(pin, { hasPendingAsk = false } = {}) {
-  if (!pin) return { mode: 'user-avatar', status: null };
+  if (!pin) return { mode: 'avatar', status: null };
   if (hasPendingAsk || pin.hasPendingAsk) {
     return { mode: 'avatar-ip', status: 'needs-you' };
   }
-  if (pin.lifecycle === PIN_LIFECYCLES.WORKING) {
+  if (pin.lifecycle === PIN_LIFECYCLES.WORKING && pin.placement === PIN_PLACEMENTS.CANVAS) {
     return { mode: 'avatar-ip', status: 'working' };
   }
-  if (pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY) {
-    return { mode: 'avatar-ip', status: 'done' };
-  }
-  return { mode: 'user-avatar', status: null };
+  return { mode: 'avatar', status: null };
 }
 
 const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
@@ -189,11 +186,31 @@ export function deriveUnifiedAvatarPins({
   annotations = [],
   sectionIds = null,
   activeAgents = [],
+  suppressedBoardIds = null,
   askUserQueue = [],
   currentSceneId = null,
   isPublicReview = false,
 } = {}) {
   if (isPublicReview) return [];
+
+  const suppressedBoards = suppressedBoardIds instanceof Set
+    ? suppressedBoardIds
+    : (Array.isArray(suppressedBoardIds) ? new Set(suppressedBoardIds) : null);
+
+  const activeCursorItemIds = new Set();
+  for (const agent of activeAgents ?? []) {
+    if (!agent) continue;
+    if (agent.itemId && ACTIVE_AGENT_ACTIONS.has(agent.action)) {
+      activeCursorItemIds.add(agent.itemId);
+    }
+    if (Array.isArray(agent.targets)) {
+      for (const target of agent.targets) {
+        if (target?.itemId && ACTIVE_AGENT_ACTIONS.has(target.action)) {
+          activeCursorItemIds.add(target.itemId);
+        }
+      }
+    }
+  }
 
   const pendingAskTurnIds = new Set();
   const pendingAskItemIds = new Set();
@@ -256,6 +273,19 @@ export function deriveUnifiedAvatarPins({
       (turnId && pendingAskTurnIds.has(turnId))
       || sorted.some(item => (item.turnId && pendingAskTurnIds.has(item.turnId)) || (item.id && pendingAskItemIds.has(item.id))),
     );
+    // 画板在干活/刷新抑制集合中，或条目正被活跃 Agent 光标操作（thinking/editing/generating/queued）时隐藏气泡，把画面留给画板干活态与光标
+    if (!hasPendingAsk) {
+      if (resolvedSceneId && suppressedBoards?.has(resolvedSceneId)) {
+        continue;
+      }
+      const isTargetedByActiveAgent = sorted.some(item => (
+        (item.id && activeCursorItemIds.has(item.id))
+        || (item.annotationId && activeCursorItemIds.has(`comment:${item.annotationId}`))
+      ));
+      if (isTargetedByActiveAgent) {
+        continue;
+      }
+    }
 
     pins.push({
       id: `pin:${groupKey}`,

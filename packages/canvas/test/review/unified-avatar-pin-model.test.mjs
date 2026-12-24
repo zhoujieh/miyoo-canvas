@@ -9,6 +9,7 @@ import {
   PIN_PLACEMENTS,
   buildAnchorRestoreHint,
   derivePinLifecycle,
+  derivePinVisualState,
   deriveUnifiedAvatarPins,
   resolvePinInteractionPlan,
 } from '../../src/review/unified-avatar-pin-model.mjs';
@@ -88,7 +89,7 @@ test('[业务] unified-avatar-pin-model：三类来源按 anchorId 聚合成 1 �
     changeItems,
     annotations: [{ id: 'a-1', scene: 'b-checkout', text: '按钮偏小', author: '杰哥' }],
     sectionIds: new Set(['sec-pay']),
-    activeAgents: [{ agentId: 'orca-claude', itemId: 'prompt:p-1', action: 'editing', color: '#435AA8' }],
+    activeAgents: [],
   });
 
   // verified 项自动消失，共 3 枚钉（元素聚合 1 枚 + 画板 1 枚 + 分组 1 枚）
@@ -102,7 +103,6 @@ test('[业务] unified-avatar-pin-model：三类来源按 anchorId 聚合成 1 �
   assert.equal(elPin.turnId, 'turn_3');
   assert.equal(elPin.hasStyleDone, true);
   assert.equal(elPin.doneStyleItems.length, 1);
-  assert.equal(elPin.agentColor, '#435AA8');
 
   const boardPin = pins.find(p => p.sceneId === 'b-home');
   assert.equal(boardPin.placement, PIN_PLACEMENTS.BOARD);
@@ -238,13 +238,14 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
   applyHoldCompareStyle({ bridges: fakeBridges, boards: new Map(), item: styleItem, active: false });
   assert.deepEqual(sentCommands[2].payload.patch, { borderRadius: null });
 
-  // 渲染统一头像钉：有 AI 状态反馈（working / awaiting_verify / needs-you）显示带真实 status 的 MiyooAvatar；静默草稿态自然切为用户头像 ReviewAvatar
+  // 渲染统一头像钉：干完活（awaiting_verify）与常态草稿按原样显示圆形用户头像（mode='avatar'，不切 IP 图标、无冗余 ✓ 角标）；
+  // 仅等你拍板（needs-you）或无画板承接的场景级画布气泡干活中才显示动态 MiyooAvatar
   const html = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
     pins: [
       {
         id: 'pin:1',
         anchorId: 'anc_1',
-        placement: PIN_PLACEMENTS.ELEMENT,
+        placement: PIN_PLACEMENTS.CANVAS,
         lifecycle: PIN_LIFECYCLES.WORKING,
         unverifiedCount: 3,
         kinds: ['comment', 'style', 'prompt'],
@@ -258,6 +259,7 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
         lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY,
         unverifiedCount: 1,
         kinds: ['prompt'],
+        author: '阿杰',
         x: 600,
         y: 120,
       },
@@ -289,11 +291,75 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、按住对比改�
   assert.match(html, /data-pin-visual="avatar-ip"[^>]*data-avatar-status="working"/);
   assert.match(html, /class="unified-avatar-pin-ring"/);
   assert.match(html, /data-pin-count="3"/);
-  assert.match(html, /data-pin-lifecycle="awaiting_verify"/);
-  assert.match(html, /data-pin-visual="avatar-ip"[^>]*data-avatar-status="done"/);
+  assert.match(html, /data-pin-lifecycle="awaiting_verify"[^>]*data-pin-visual="avatar"/);
+  assert.doesNotMatch(html, /data-avatar-status="done"/);
+  assert.doesNotMatch(html, />✓</);
   assert.match(html, /data-pin-placement="canvas"/);
-  assert.match(html, /data-pin-visual="user-avatar"/);
+  assert.match(html, /data-pin-visual="avatar"/);
   assert.match(html, /data-avatar-status="needs-you"/);
+});
+
+test('[业务] unified-avatar-pin-model：画板干活态（suppressedBoardIds）或活跃 Agent 操作中直接隐藏气泡，干完活保持原样用户头像', () => {
+  const changeItems = [
+    {
+      id: 'comment:a-suppressed',
+      kind: 'comment',
+      annotationId: 'a-suppressed',
+      sceneId: 'b-working',
+      selector: '#hero',
+      targetType: 'element',
+      status: 'notified',
+    },
+    {
+      id: 'prompt:active-item',
+      kind: 'prompt',
+      sceneId: 'b-other',
+      selector: '#cta',
+      targetType: 'element',
+      status: 'notified',
+    },
+    {
+      id: 'prompt:done-item',
+      kind: 'prompt',
+      sceneId: 'b-done',
+      selector: '#card',
+      targetType: 'element',
+      status: 'done',
+      author: '杰哥',
+    },
+  ];
+
+  // ① 画板在 suppressedBoardIds 中或条目正被活跃 Agent（thinking/editing/generating/queued）处理时隐藏对应气泡
+  for (const action of ['thinking', 'editing', 'generating', 'queued']) {
+    const pins = deriveUnifiedAvatarPins({
+      changeItems,
+      suppressedBoardIds: new Set(['b-working']),
+      activeAgents: [{ agentId: 'orca-claude', itemId: 'prompt:active-item', action }],
+    });
+    assert.equal(pins.length, 1);
+    assert.equal(pins[0].sceneId, 'b-done');
+    assert.equal(pins[0].lifecycle, PIN_LIFECYCLES.AWAITING_VERIFY);
+  }
+
+  // ② 干完活重新显现（awaiting_verify）时保持原样圆形用户头像（mode: 'avatar'），不切 IP 图标；仅 needs-you 切 avatar-ip
+  const awaitingVisual = derivePinVisualState({
+    placement: PIN_PLACEMENTS.ELEMENT,
+    lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY,
+  });
+  assert.deepEqual(awaitingVisual, { mode: 'avatar', status: null });
+
+  const boardDoneVisual = derivePinVisualState({
+    placement: PIN_PLACEMENTS.BOARD,
+    lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY,
+  });
+  assert.deepEqual(boardDoneVisual, { mode: 'avatar', status: null });
+
+  const needsYouVisual = derivePinVisualState({
+    placement: PIN_PLACEMENTS.ELEMENT,
+    lifecycle: PIN_LIFECYCLES.WORKING,
+    hasPendingAsk: true,
+  });
+  assert.deepEqual(needsYouVisual, { mode: 'avatar-ip', status: 'needs-you' });
 });
 
 test('[业务] unified-avatar-pin-model：画布空白处世界坐标气泡（CANVAS）按场景过滤，并支持待拍板 needs-you 状态推导', () => {

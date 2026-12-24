@@ -208,6 +208,10 @@ export function UnifiedAvatarPinStage({
   zoom = 1,
   onHoverPin = null,
   onClickPin = null,
+  freeCanvasDraft = null,
+  freeDraftPoint = null,
+  parkedFreeDrafts = EMPTY,
+  onResumeFreeDraft = null,
 }) {
   const positioned = useMemo(() => {
     const list = [];
@@ -224,7 +228,23 @@ export function UnifiedAvatarPinStage({
     [positioned, zoom, activePinId],
   );
 
-  if (!layouts.length) return null;
+  const currentIdentity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
+  const resolvedFreeDraftPt = freeCanvasDraft
+    ? (freeDraftPoint ?? projectedPoints?.get?.(`free-draft:${freeCanvasDraft.id}`) ?? null)
+    : null;
+  const resolvedParkedFree = useMemo(() => {
+    if (!Array.isArray(parkedFreeDrafts) || !parkedFreeDrafts.length) return EMPTY;
+    const list = [];
+    for (const entry of parkedFreeDrafts) {
+      if (!entry?.id) continue;
+      const pt = projectedPoints?.get?.(`free-parked:${entry.id}`)
+        ?? (Number.isFinite(entry.x) && Number.isFinite(entry.y) ? { x: entry.x, y: entry.y } : null);
+      if (pt) list.push({ entry, x: pt.x, y: pt.y });
+    }
+    return list;
+  }, [parkedFreeDrafts, projectedPoints]);
+
+  if (!layouts.length && !resolvedFreeDraftPt && !resolvedParkedFree.length) return null;
 
   return (
     <div className="unified-pin-layer" data-testid="unified-avatar-pin-layer" aria-label="统一协作头像钉">
@@ -293,15 +313,45 @@ export function UnifiedAvatarPinStage({
               ) : (
                 <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
               )}
-              {(pin.unverifiedCount > 1 || isAwaiting) && (
+              {pin.unverifiedCount > 1 && (
                 <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">
-                  {pin.unverifiedCount > 1 ? pin.unverifiedCount : '✓'}
+                  {pin.unverifiedCount}
                 </span>
               )}
             </button>
           );
         }}
       />
+      {freeCanvasDraft && resolvedFreeDraftPt && (
+        <span
+          className="canvas-screen-pin canvas-screen-pin-avatar"
+          role="img"
+          key={freeCanvasDraft.id}
+          data-draft-pin=""
+          aria-label="当前落点"
+          data-testid="free-canvas-draft-pin"
+          data-selected="true"
+          style={{ translate: `${resolvedFreeDraftPt.x}px ${resolvedFreeDraftPt.y}px` }}
+        >
+          <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
+        </span>
+      )}
+      {resolvedParkedFree.map(({ entry, x, y }) => (
+        <button
+          key={entry.id}
+          type="button"
+          className="canvas-screen-pin canvas-screen-pin-avatar"
+          aria-label="恢复未发送评论"
+          data-testid="free-canvas-parked-pin"
+          style={{ left: `${x}px`, top: `${y}px` }}
+          onClick={event => {
+            event.stopPropagation();
+            onResumeFreeDraft?.(entry);
+          }}
+        >
+          <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -314,24 +364,44 @@ export function UnifiedAvatarPinsPortal({
   area = null,
   bridges = null,
   pins = EMPTY,
+  suppressedBoardIds = null,
   activePinId = null,
   authorProfile = null,
   onHoverPin = null,
   onClickPin = null,
+  freeCanvasDraft = null,
+  parkedFreeDrafts = EMPTY,
+  onResumeFreeDraft = null,
 }) {
+  const suppressedBoards = useMemo(
+    () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
+    [suppressedBoardIds],
+  );
+  const filteredPins = useMemo(() => {
+    if (!suppressedBoards?.size) return pins;
+    return (pins ?? EMPTY).filter(pin => pin.hasPendingAsk || !pin.sceneId || !suppressedBoards.has(pin.sceneId));
+  }, [pins, suppressedBoards]);
+
+  const hasAnyPins = Boolean(filteredPins.length || freeCanvasDraft?.id || (parkedFreeDrafts?.length ?? 0) > 0);
   const [projected, setProjected] = useState(() => ({ points: new Map(), zoom: 1 }));
-  const latestRef = useRef({ pins, area, bridges });
-  latestRef.current = { pins, area, bridges };
+  const latestRef = useRef({ pins: filteredPins, area, bridges, freeCanvasDraft, parkedFreeDrafts });
+  latestRef.current = { pins: filteredPins, area, bridges, freeCanvasDraft, parkedFreeDrafts };
 
   useLayoutEffect(() => {
-    if (!visible || !pins.length || typeof document === 'undefined') {
+    if (!visible || !hasAnyPins || typeof document === 'undefined') {
       setProjected(prev => (prev.points.size ? { points: new Map(), zoom: 1 } : prev));
       return undefined;
     }
     let lastSig = '';
     const syncedAnchors = new Map();
     const measure = () => {
-      const { pins: curPins, area: curArea, bridges: curBridges } = latestRef.current;
+      const {
+        pins: curPins,
+        area: curArea,
+        bridges: curBridges,
+        freeCanvasDraft: curFreeDraft,
+        parkedFreeDrafts: curParkedFree,
+      } = latestRef.current;
       syncUnifiedElementAnchors(curPins, curBridges, syncedAnchors);
       const plane = curArea?.current ?? document.querySelector('.canvas-plane');
       const nextPoints = new Map();
@@ -340,6 +410,19 @@ export function UnifiedAvatarPinsPortal({
         for (const pin of curPins) {
           const pt = projectUnifiedPinToScreen(pin, plane, curBridges);
           if (pt) nextPoints.set(pin.id, pt);
+        }
+        if (curFreeDraft?.id) {
+          const pt = projectWorldPointToScreen(curFreeDraft.worldPoint, plane) ?? curFreeDraft.clientPoint ?? null;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            nextPoints.set(`free-draft:${curFreeDraft.id}`, { x: pt.x, y: pt.y, anchorVisible: true });
+          }
+        }
+        for (const entry of curParkedFree ?? EMPTY) {
+          if (!entry?.id) continue;
+          const pt = projectWorldPointToScreen(entry.worldPoint, plane) ?? entry.clientPoint ?? null;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            nextPoints.set(`free-parked:${entry.id}`, { x: pt.x, y: pt.y, anchorVisible: true });
+          }
         }
       }
       const sig = JSON.stringify([zoom, [...nextPoints.entries()]]);
@@ -379,7 +462,7 @@ export function UnifiedAvatarPinsPortal({
         window.removeEventListener('resize', scheduler.schedule);
       }
     };
-  }, [visible, pins, area, bridges]);
+  }, [visible, hasAnyPins, filteredPins, freeCanvasDraft, parkedFreeDrafts, area, bridges]);
 
   const themeSnapshot = useSyncExternalStore(
     themeStore ? themeStore.subscribe : () => () => {},
@@ -388,18 +471,21 @@ export function UnifiedAvatarPinsPortal({
   );
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
 
-  if (!visible || !pins.length || typeof document === 'undefined') return null;
+  if (!visible || !hasAnyPins || typeof document === 'undefined') return null;
 
   return createPortal(
     <MiYooProvider theme={canvasTheme} mode={themeMode}>
       <UnifiedAvatarPinStage
-        pins={pins}
+        pins={filteredPins}
         projectedPoints={projected.points}
         activePinId={activePinId}
         authorProfile={authorProfile}
         zoom={projected.zoom}
         onHoverPin={onHoverPin}
         onClickPin={onClickPin}
+        freeCanvasDraft={freeCanvasDraft}
+        parkedFreeDrafts={parkedFreeDrafts}
+        onResumeFreeDraft={onResumeFreeDraft}
       />
     </MiYooProvider>,
     document.body,

@@ -577,7 +577,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const companion = useCompanionWorkspace({
     canvasActive, overlays, connected, canCollaborateAgent: capabilities.canCollaborateAgent, isPublicReview, mode,
     current, scene, model, bridges, styles, review, changeSheet, mergedAgents,
-    activeAgents: workspaceActivity.effectiveAgents, targetAgent: inspectorTargetAgent ?? commentTargetAgent,
+    activeAgents: workspaceActivity.effectiveAgents, suppressedBoardIds: suppressedAnnotationBoardIds,
+    targetAgent: inspectorTargetAgent ?? commentTargetAgent,
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
     dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, showTransientStatus,

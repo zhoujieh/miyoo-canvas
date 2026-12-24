@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ANCHOR_GAP_PX,
+  COMMENT_PIN_GAP_PX,
+  COMMENT_PIN_SIZE,
   COMPANION_ANCHOR_KINDS,
   COMPANION_CARD_WIDTH,
   COMPANION_COMPOSER_HEIGHT,
@@ -9,9 +11,11 @@ import {
   COMPANION_PILL_SIZE,
   COMPANION_STATES,
   EDGE_HYSTERESIS_PX,
+  ENTRY_MAX_TRAVEL_PX,
   HOVER_ARM_DELAY_MS,
   POINTER_SPEED_THRESHOLD,
   TOP_HEADING_EXTRA_GAP_PX,
+  computeCompanionEntryOrigin,
   computeCompanionPlacement,
   computePointerSpeed,
   createCompanionEntryState,
@@ -273,8 +277,37 @@ test('[业务] companion-entry-model：鼠标最后落点 + 零遮挡四向最�
     bottomBarRect,
   });
   assert.equal(commentDraftPos.side, 'right');
-  assert.equal(commentDraftPos.x, 640 + ANCHOR_GAP_PX);
-  assert.equal(commentDraftPos.y, 360 - 24);
+  assert.equal(commentDraftPos.x, 640 + COMMENT_PIN_SIZE / 2 + COMMENT_PIN_GAP_PX);
+  assert.equal(commentDraftPos.y, 360 - COMPANION_COMPOSER_HEIGHT / 2);
+
+  // 右侧视口空间不足时自动翻转到钉住气泡左侧
+  const nearRightEdgeDraftPos = computeCompanionPlacement({
+    anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-2', boardId: 'b-1', point: { x: 1260, y: 360 } },
+    viewport,
+    phase: COMPANION_STATES.COMPOSER,
+    obstacles: baseObstacles,
+    toolbarRect,
+    bottomBarRect,
+  });
+  assert.equal(nearRightEdgeDraftPos.side, 'left');
+  assert.equal(nearRightEdgeDraftPos.x, 1260 - COMMENT_PIN_SIZE / 2 - COMMENT_PIN_GAP_PX - COMPANION_COMPOSER_WIDTH);
+
+  // 短距入场起跳坐标：向鼠标方向约束最大距离 <= 28px，绝不横跨画布飞过来
+  const farOrigin = computeCompanionEntryOrigin({
+    targetX: 600,
+    targetY: 300,
+    pointerPoint: { x: 100, y: 300 },
+  });
+  assert.ok(Math.hypot(farOrigin.x - 600, farOrigin.y - 300) <= ENTRY_MAX_TRAVEL_PX + 1);
+  assert.ok(farOrigin.x < 600);
+  const nearOrigin = computeCompanionEntryOrigin({
+    targetX: 600,
+    targetY: 300,
+    targetWidth: 40,
+    targetHeight: 40,
+    pointerPoint: { x: 632, y: 320 },
+  });
+  assert.ok(Math.hypot(nearOrigin.x - 600, nearOrigin.y - 300) <= 13);
 
   // 8) 阶段 ②/③ 展开后 lockedSide 锁死绝不跳边
   const lockedCard = computeCompanionPlacement({
