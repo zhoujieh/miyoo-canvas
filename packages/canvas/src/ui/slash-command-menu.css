@@ -28,9 +28,7 @@
 }
 
 .slash-command-group + .slash-command-group {
-  margin-block-start: var(--spacing-xs);
-  padding-block-start: var(--spacing-xs);
-  border-block-start: 1px solid var(--edge-weak);
+  margin-block-start: var(--spacing-sm);
 }
 
 .slash-command-group-label {
@@ -46,7 +44,7 @@
   align-items: flex-start;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 6px var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-md);
   background: transparent;
@@ -66,7 +64,7 @@
   background: var(--fill-selected);
 }
 
-.slash-command-item:focus-visible {
+html[data-input-modality="keyboard"] .slash-command-item:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -78,8 +76,6 @@
   inline-size: 20px;
   block-size: 20px;
   flex: 0 0 auto;
-  border-radius: var(--rounded-sm);
-  background: var(--fill-control);
   color: var(--colors-text-secondary);
 }
 
@@ -142,8 +138,7 @@
   justify-content: flex-end;
   gap: var(--spacing-sm);
   padding: var(--spacing-xs) var(--spacing-sm);
-  border-block-start: 1px solid var(--edge-weak);
-  background: var(--fill-hover);
+  background: var(--glass-card-surface);
   color: var(--colors-text-tertiary);
   font: var(--typography-caption);
   letter-spacing: var(--typography-caption-letter-spacing);
