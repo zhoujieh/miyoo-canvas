@@ -271,7 +271,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, resolveP
         response.write(previewsEvent(previews.snapshot()));
         response.write(layoutExternalEvent(layoutGuard.snapshot()));
         const pendingAsks = askUser.listPending();
-        if (pendingAsks.length) response.write(askUserEvent({ type: 'snapshot', pending: pendingAsks }));
+        response.write(askUserEvent({ type: 'snapshot', pending: pendingAsks }));
       }
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
@@ -324,12 +324,12 @@ export async function start(options = {}) {
   const projectsBySlug = new Map();
   const runtimes = new Map();
   const reconciledProjects = new Set();
-  const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null, presenceHub = null } = {}) => {
+  const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null, presenceHub = null, hasActiveSseClients = null, onObserverUpdate = null, onSessionReplaced = null } = {}) => {
     if (network.isPublicReview || reconciledProjects.has(meta.projectDir)) return;
     reconciledProjects.add(meta.projectDir);
     await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
     const onDirectSettled = ({ sessionId } = {}) => sessionsBridge?.clearLaunching?.(sessionId);
-    await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated, presenceHub, onDirectSettled }).catch(() => {});
+    await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated, presenceHub, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced }).catch(() => {});
     const canvasDoc = descDir && sessionsBridge ? await readOptionalJson(path.join(descDir, 'canvas.json')) : null;
     if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {}); if (sessionsBridge) await sessionsBridge.reconcileOrphanBuilding?.().catch(() => {});
   };
@@ -511,7 +511,7 @@ export async function start(options = {}) {
     runtimes.set(meta.slug, runtime);
     if (!network.isPublicReview) {
       await events.sessionsBridge.reloadDoc().catch(() => {});
-      await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge, presenceHub: events.presence });
+      await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge, presenceHub: events.presence, hasActiveSseClients: () => events.clientCount() > 0, onObserverUpdate: events.emitThreadStream, onSessionReplaced: () => events.sessionsBridge?.reloadDoc?.().catch(() => {}) });
     }
     return runtime;
   };
@@ -729,6 +729,7 @@ export async function start(options = {}) {
         onDirectSettled: ({ sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
         hasActiveSseClients: () => rt.events.clientCount() > 0,
         onObserverUpdate: rt.events.emitThreadStream,
+        onSessionReplaced: () => rt.events.sessionsBridge?.reloadDoc?.().catch(() => {}),
         media: rt.media,
         connectedAgents,
         presenceHub: rt.events.presence,
@@ -756,7 +757,7 @@ export async function start(options = {}) {
       if (result) return json(response, result.status, result.body, result.headers);
     }
     const v14Result = await handleV14ProjectRoute(request, subpath, {
-      origin, meta, rt, profileDir: resolveEffectiveProfileDir(meta), isPublicReview: network.isPublicReview, readJsonBody,
+      origin, meta, rt, profileDir: resolveEffectiveProfileDir(meta), isPublicReview: network.isPublicReview, readJsonBody, verifyControlToken: token => validControlToken(token, controlToken),
     });
     if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
     const layoutGuardResult = await handleLayoutGuardRoute(request, { subpath, origin, layoutGuard: rt.events.layoutGuard, onRestored: rt.events.notifyChangesUpdated });

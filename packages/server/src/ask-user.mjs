@@ -59,6 +59,8 @@ export function createAskUserHub({
       allowCustom: record.allowCustom,
       agentId: record.agentId,
       boardId: record.boardId,
+      sceneId: record.sceneId,
+      itemId: record.itemId,
       anchorId: record.anchorId,
       turnId: record.turnId,
       createdAt: record.createdAt,
@@ -96,6 +98,8 @@ export function createAskUserHub({
       allowCustom: input.allowCustom !== false,
       agentId: cleanText(input.agentId ?? '', 64) || null,
       boardId: cleanText(input.boardId ?? '', 64) || null,
+      sceneId: cleanText(input.sceneId ?? '', 64) || null,
+      itemId: cleanText(input.itemId ?? '', 256) || null,
       anchorId: cleanText(input.anchorId ?? '', 128) || null,
       turnId: cleanText(input.turnId ?? '', 128) || null,
       createdAt: new Date(nowMs).toISOString(),
@@ -173,6 +177,8 @@ export function createAskUserHub({
   async function handleRoute(request, subpath, origin, {
     isPublicReview = false,
     verifyPageToken = null,
+    verifyAgentToken = null,
+    verifyControlToken = null,
     readJsonBody,
   } = {}) {
     if (isPublicReview) {
@@ -184,13 +190,28 @@ export function createAskUserHub({
         return { status: 200, body: { ok: true, pending: listPending() } };
       }
       if (request.method === 'POST') {
-        // 仅允许本地回环 MCP/Agent 或同源请求（拒绝跨站浏览器与异源 Origin）
+        // 仅允许本地回环受信任 Agent/服务端发起拍板（拒绝跨站浏览器与无凭证调用）
         const fetchSite = request.headers['sec-fetch-site'];
         if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
           return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站发起拍板请求' } };
         }
         if (request.headers.origin !== undefined && request.headers.origin !== origin) {
           return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
+        }
+        if (typeof verifyAgentToken === 'function' || typeof verifyControlToken === 'function') {
+          const agentToken = request.headers['x-miyoo-agent-token'];
+          const controlToken = request.headers['x-miyoo-control-token'];
+          const agentOk = typeof verifyAgentToken === 'function' && Boolean(verifyAgentToken(agentToken));
+          const controlOk = typeof verifyControlToken === 'function' && Boolean(verifyControlToken(controlToken));
+          if (!agentOk && !controlOk) {
+            return {
+              status: 403,
+              body: {
+                code: 'AUTH_REQUIRED',
+                message: '发起拍板请求必须携带有效的 X-Miyoo-Agent-Token 或 X-Miyoo-Control-Token',
+              },
+            };
+          }
         }
         const body = await readJsonBody(request, 32 * 1024);
         const result = await ask(body ?? {});

@@ -107,12 +107,15 @@ export async function handleV14ProjectRoute(request, subpath, {
   profileDir,
   isPublicReview,
   readJsonBody,
+  verifyControlToken = null,
   capabilitiesResolver = null,
 }) {
   if (subpath === '/api/ask-user' || /^\/api\/ask-user\/[^/]+\/answer$/.test(subpath)) {
     return rt.events.askUser.handleRoute(request, subpath, origin, {
       isPublicReview,
       verifyPageToken: rt.verifyPageToken,
+      verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+      verifyControlToken,
       readJsonBody,
     });
   }

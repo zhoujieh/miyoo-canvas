@@ -14,7 +14,7 @@ import {
 } from './orca-direct.mjs';
 import { applyNotifiedBatchPresenceHelper, sendWithDirectSilentResume } from './orca-direct-queue.mjs';
 import { resolveCropPathsForItems } from './changes-prompt.mjs';
-import { isRecoverableSessionOfflineError } from './thread-store.mjs';
+import { allocateBatchTurnId, isRecoverableSessionOfflineError, persistInitialRunningTurn } from './thread-store.mjs';
 import { confirmedRetryResult, createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
 import {
   computeReminderThrottleState,
@@ -103,6 +103,7 @@ export function createChangesDelivery(deps) {
     annotationsFile,
     hasComments,
     batchId,
+    turnId = null,
     routing,
     messageText,
     textHash,
@@ -122,6 +123,7 @@ export function createChangesDelivery(deps) {
     onDirectSettled = null,
     hasActiveSseClients = null,
     onObserverUpdate = null,
+    onSessionReplaced = null,
     media = null,
     allowSilentResume = true,
     directManager = defaultOrcaDirectManager,
@@ -195,7 +197,8 @@ export function createChangesDelivery(deps) {
         const outcome = await sendWithDirectSilentResume({
           adapter, directManager, projectReal, profileDir, projectId, batchId, routing: activeRouting,
           messageText: activeMessageText, retryRequestId, frozenItems: frozenItems ?? [],
-          isDirect, replayMode, allowSilentResume: silentResumeAllowed(), preflightOfflineResume, sanitizeError: sanitizeOrcaErrorMessage,
+          isDirect, replayMode, allowSilentResume: silentResumeAllowed(), preflightOfflineResume,
+          onSessionReplaced, sanitizeError: sanitizeOrcaErrorMessage,
         });
         activeRouting = outcome.routing;
         if (activeRouting?.sessionId !== routing?.sessionId) directCursorBefore = null;
@@ -269,25 +272,24 @@ export function createChangesDelivery(deps) {
         directCursorBefore = await directManager.captureSessionCursor?.({ adapter, sessionId: activeRouting.sessionId, environment: activeRouting.environment ?? null }).catch(() => null);
       }
 
+      const effectiveTurnId = turnId ?? existingReceipt?.turnId ?? allocateBatchTurnId(batchId);
+      const receiptMeta = {
+        turnId: effectiveTurnId,
+        cursorBefore: directCursorBefore ?? existingReceipt?.cursorBefore ?? null,
+        sceneGroupId: activeRouting.groupId ?? existingReceipt?.sceneGroupId ?? null,
+        agentId: activeRouting.agentId ?? existingReceipt?.agentId ?? null,
+        itemId: frozenItems?.[0]?.id ?? existingReceipt?.itemId ?? null,
+      };
+
       // 在账本等待之后提交发送权，提交成功至调用宿主之间不再等待其它 I/O。
       const guardComments = hasComments && !replayMode;
       if (!hostResult) {
         await saveDeliveryReceipt({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
+          projectDir: projectReal, profileDir, projectId,
           receipt: {
-            ...(existingReceipt ?? {}),
-            batchId,
-            caller,
-            ...adapter.buildReceiptTarget(routing),
-            payloadHash,
-            textHash,
-            messageText,
-            requestId: existingReceipt?.requestId ?? null,
-            state: 'sending',
-            createdAt: existingReceipt?.createdAt ?? sendingNow,
-            updatedAt: sendingNow,
+            ...(existingReceipt ?? {}), ...receiptMeta, batchId, caller, ...adapter.buildReceiptTarget(routing),
+            payloadHash, textHash, messageText, requestId: existingReceipt?.requestId ?? null,
+            state: 'sending', createdAt: existingReceipt?.createdAt ?? sendingNow, updatedAt: sendingNow,
           },
         }).catch(() => {});
 
@@ -320,9 +322,13 @@ export function createChangesDelivery(deps) {
       async function saveHostResult() {
         const receipt = {
           ...(existingReceipt ?? {}),
+          ...receiptMeta,
           batchId,
           caller,
           ...adapter.buildReceiptTarget(activeRouting),
+          cursorBefore: directCursorBefore ?? existingReceipt?.cursorBefore ?? null,
+          sceneGroupId: activeRouting.groupId ?? receiptMeta.sceneGroupId,
+          agentId: activeRouting.agentId ?? receiptMeta.agentId,
           payloadHash,
           textHash: activeTextHash,
           messageText: activeMessageText,
@@ -447,6 +453,7 @@ export function createChangesDelivery(deps) {
           changesFile,
           annotationsFile,
           batchId,
+          turnId: finalBatch?.turnId ?? effectiveTurnId,
           sessionId: activeRouting.sessionId,
           requestId: hostResult.requestId,
           environment: activeRouting.environment ?? null,
@@ -456,6 +463,7 @@ export function createChangesDelivery(deps) {
           itemId: frozenItems?.[0]?.id ?? null,
           hasActiveSseClients,
           onObserverUpdate,
+          onSessionReplaced,
           adapter,
           onMutated,
           presenceHub,
@@ -525,6 +533,7 @@ export function createChangesDelivery(deps) {
     onDirectSettled = null,
     hasActiveSseClients = null,
     onObserverUpdate = null,
+    onSessionReplaced = null,
     media = null,
     allowSilentResume = true,
     directManager = defaultOrcaDirectManager,
@@ -625,6 +634,7 @@ export function createChangesDelivery(deps) {
                 onDirectSettled,
                 hasActiveSseClients,
                 onObserverUpdate,
+                onSessionReplaced,
                 media,
                 directManager,
                 _skipSplitCheck: true,
@@ -844,8 +854,10 @@ export function createChangesDelivery(deps) {
             agentId: routing.agentId,
             frozenItems: nextFrozenItems,
           });
+          const mergedTurnId = mergeCandidate.turnId || allocateBatchTurnId(mergeCandidate.batchId);
           const mergedBatch = {
             ...mergeCandidate,
+            turnId: mergedTurnId,
             sceneIds: mergedSceneIds,
             payloadHash: mergedPayloadHash,
             frozenItems: nextFrozenItems,
@@ -909,8 +921,10 @@ export function createChangesDelivery(deps) {
         const targetIds = new Set(deliverable.map(item => item.id));
         const sceneIds = Array.from(new Set(deliverable.map(item => item.sceneId)));
         const leaseExpiresAt = queueOnly ? null : new Date((Date.parse(now) || Date.now()) + leaseMs).toISOString();
+        const batchTurnId = allocateBatchTurnId(batchId);
         preparedBatch = {
           batchId,
+          turnId: batchTurnId,
           projectId,
           agentId: routing.agentId,
           agentLabel: routing.agentLabel,
@@ -973,6 +987,8 @@ export function createChangesDelivery(deps) {
       throw error;
     }
 
+    await persistInitialRunningTurn({ projectDir: projectReal, profileDir, projectId, batch: (mergedResult ?? queuedResult)?.batch ?? preparedBatch, routing, now });
+
     if (mergedResult || queuedResult) {
       if (directReservedSessionId) {
         directManager.releaseReservation?.(directReservedSessionId, batchId);
@@ -1022,6 +1038,7 @@ export function createChangesDelivery(deps) {
           onDirectSettled,
           hasActiveSseClients,
           onObserverUpdate,
+          onSessionReplaced,
           sceneGroupId: routing.groupId ?? null,
           retryAtomicChanges,
           readOptionalDoc,
@@ -1036,20 +1053,10 @@ export function createChangesDelivery(deps) {
         ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: targetBatch.batchId }).catch(() => null);
       if (existingReceipt || queuedResult) {
         await saveDeliveryReceipt({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
+          projectDir: projectReal, profileDir, projectId,
           receipt: {
-            ...(existingReceipt ?? {
-              batchId: targetBatch.batchId,
-              caller,
-              ...adapter.buildReceiptTarget(routing),
-              requestId: null,
-              state: 'notified',
-              createdAt: now,
-            }),
-            payloadHash: targetBatch.payloadHash,
-            updatedAt: now,
+            ...(existingReceipt ?? { batchId: targetBatch.batchId, caller, ...adapter.buildReceiptTarget(routing), sceneGroupId: routing.groupId ?? null, agentId: routing.agentId ?? null, itemId: targetBatch.frozenItems?.[0]?.id ?? null, requestId: null, state: 'notified', createdAt: now }),
+            turnId: targetBatch.turnId ?? existingReceipt?.turnId ?? null, payloadHash: targetBatch.payloadHash, updatedAt: now,
           },
         }).catch(() => {});
       }
@@ -1095,6 +1102,7 @@ export function createChangesDelivery(deps) {
       annotationsFile,
       hasComments: preparedBatch.frozenItems.some(item => item.kind === 'comment'),
       batchId: preparedBatch.batchId,
+      turnId: preparedBatch.turnId,
       routing,
       messageText,
       textHash,
@@ -1117,6 +1125,7 @@ export function createChangesDelivery(deps) {
       onDirectSettled,
       hasActiveSseClients,
       onObserverUpdate,
+      onSessionReplaced,
       media,
       allowSilentResume,
       directManager,
@@ -1137,11 +1146,11 @@ export function createChangesDelivery(deps) {
     notifyChanges,
   });
 
-  const resumePendingDirectWaits = async ({ projectDir, profileDir, hostAdapter = createDefaultHostAdapter(), directManager = defaultOrcaDirectManager, onMutated = null, presenceHub = null, onDirectSettled = null } = {}) => {
+  const resumePendingDirectWaits = async ({ projectDir, profileDir, hostAdapter = createDefaultHostAdapter(), directManager = defaultOrcaDirectManager, onMutated = null, presenceHub = null, onDirectSettled = null, hasActiveSseClients = null, onObserverUpdate = null, onSessionReplaced = null } = {}) => {
     if (!projectDir || !profileDir || !directManager) return { resumedBatchIds: [] };
     const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
     return resumePendingDirectWaitsForProject({
-      projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated, presenceHub, onDirectSettled,
+      projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated, presenceHub, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced,
       readOptionalDoc, readAllDeliveryReceipts, retryAtomicChanges, syncCommentResolutions, restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
       onFencedForSession: sessionId => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId }).catch(() => {}),
     });

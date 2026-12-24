@@ -56,13 +56,13 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `options[].id` ≤ 48。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]`、`sceneId` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
   - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
   - `options[].description` ≤ 240。
-  - `targets[].targetKey`、`targets[].route`、`removeTargetKeys[]` ≤ 256。
+  - `targets[].targetKey`、`targets[].route`、`removeTargetKeys[]`、`itemId` ≤ 256。
   - `project` ≤ 260。
   - `description` ≤ 300。
   - `note`、`question` ≤ 500。

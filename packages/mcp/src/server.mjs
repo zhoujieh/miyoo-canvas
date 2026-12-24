@@ -269,15 +269,16 @@ export function createCanvasTools({
     if (!response.ok) throw new Error(result.message ?? '光标服务返回 HTTP ' + response.status);
     return result;
   }
-  async function requestPreviews(pathname, options) {
+  async function requestPreviews(pathname, options = {}, retried = false) {
+    if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch(() => false);
+    const leaseToken = getLeaseToken?.() ?? null;
+    const headers = leaseToken && !options?.headers?.['X-Miyoo-Agent-Token'] ? { ...(options?.headers ?? {}), 'X-Miyoo-Agent-Token': leaseToken } : options?.headers;
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
-    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, options);
+    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
-    const result = res.json ?? {};
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error(result.message ?? '预览服务返回 HTTP ' + res.status);
-    }
-    return result;
+    if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch(() => false)) return requestPreviews(pathname, options, true);
+    if (res.status < 200 || res.status >= 300) throw new Error(res.json?.message ?? '预览服务返回 HTTP ' + res.status);
+    return res.json ?? {};
   }
 
   const ctx = {

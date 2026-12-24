@@ -1,5 +1,8 @@
 import { forcePublicAnnotationTrust, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
+import { attachCropRefToAnnotations } from './changes-prompt.mjs';
 import { MediaError } from './review-media.mjs';
+
+export { attachCropRefToAnnotations };
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_ANNOTATION_ITEMS = 500;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { replaceSessionInRegistry } from './agent-sessions.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
@@ -7,8 +7,45 @@ import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
 export const THREADS_DIRNAME = 'threads';
+export const THREADS_INDEX_FILENAME = 'index.json';
+export const MAX_STORED_THREAD_TURNS = 300;
 export const MAX_RESUME_CAPSULE_CHARS = 3000; // <= ~1,000 tokens
 const SAFE_TURN_ID_RE = /^[a-zA-Z0-9._:-]{1,96}$/;
+
+export function allocateBatchTurnId(batchId) {
+  return `turn_${String(batchId || 'batch').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
+}
+
+export async function persistInitialRunningTurn({ projectDir, profileDir, projectId, batch, routing, now }) {
+  if (!profileDir || !batch?.turnId) return null;
+  const frozen = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
+  const lines = frozen
+    .map(fi => {
+      if (!fi || typeof fi !== 'object') return '';
+      const text = String(fi.text || fi.note || fi.comment || fi.label || fi.selector || fi.id || '').trim();
+      return text ? (fi.sceneId ? `[${fi.sceneId}] ${text}` : text) : '';
+    })
+    .filter(Boolean);
+  const messages = lines.length ? [{ index: 0, id: null, role: 'user', kind: 'message', text: lines.join('\n').slice(0, 4000), ts: now }] : [];
+  return saveThreadTurn({
+    projectDir,
+    profileDir,
+    projectId,
+    turn: {
+      turnId: batch.turnId,
+      batchId: batch.batchId,
+      sessionId: routing?.sessionId ?? null,
+      agentId: batch.agentId ?? routing?.agentId ?? null,
+      itemIds: frozen.map(fi => fi?.id).filter(Boolean),
+      anchorIds: frozen.map(fi => fi?.anchorId).filter(Boolean),
+      messages,
+      replyExcerpt: '',
+      status: 'running',
+      source: routing?.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
+      createdAt: batch.frozenAt ?? now,
+    },
+  }).catch(() => null);
+}
 
 const RECOVERABLE_OFFLINE_REASONS = new Set([
   'offline',
@@ -99,7 +136,27 @@ export function computeMessageCursor(messages = []) {
 }
 
 /**
+ * 检查游标锚点是否在当前消息窗口内命中（供上层决定是否扩窗重读）。
+ */
+export function hasCursorAnchorMatch(messages = [], cursorBefore = null) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!cursorBefore || typeof cursorBefore !== 'object') return true;
+  if (!cursorBefore.lastId && !cursorBefore.lastFingerprint) {
+    return Number.isInteger(cursorBefore.count) && cursorBefore.count <= list.length;
+  }
+  if (cursorBefore.lastId) {
+    if (list.some(item => item?.id && item.id === cursorBefore.lastId)) return true;
+  }
+  if (cursorBefore.lastFingerprint) {
+    if (list.some(item => item?.fingerprint === cursorBefore.lastFingerprint)) return true;
+  }
+  return false;
+}
+
+/**
  * 仅截取 `(cursorBefore .. latest]` 增量消息切片，确保单会话连发 A/B/C 多钉零串台。
+ * 当 `cursorBefore.lastId` / `lastFingerprint` 非空但在定长尾部窗口内未命中时，
+ * 说明游标已滑出窗口，整个窗口均位于游标之后，返回完整窗口 `list.slice()`，严禁按 count 切出空数组。
  */
 export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
   const list = Array.isArray(messages) ? messages : [];
@@ -110,7 +167,7 @@ export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
     const idx = list.findIndex(item => item.id && item.id === cursorBefore.lastId);
     if (idx >= 0) return list.slice(idx + 1);
   }
-  if (Number.isInteger(cursorBefore.count) && cursorBefore.count >= 0 && cursorBefore.count <= list.length) {
+  if (!cursorBefore.lastId && Number.isInteger(cursorBefore.count) && cursorBefore.count >= 0 && cursorBefore.count <= list.length) {
     if (cursorBefore.count === 0) return list.slice();
     const boundary = list[cursorBefore.count - 1];
     if (!cursorBefore.lastFingerprint || !boundary || boundary.fingerprint === cursorBefore.lastFingerprint) {
@@ -123,6 +180,9 @@ export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
         return list.slice(i + 1);
       }
     }
+  }
+  if (cursorBefore.lastId || cursorBefore.lastFingerprint) {
+    return list.slice();
   }
   return list.slice(Math.min(list.length, Math.max(0, Number(cursorBefore.count) || 0)));
 }
@@ -170,10 +230,87 @@ async function resolveSafeThreadsDir(projectDir, profileDir, { create = false } 
   return threadsReal;
 }
 
+async function atomicWriteJson(file, data) {
+  const tmpFile = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  const text = JSON.stringify(data, null, 2) + '\n';
+  try {
+    await writeFile(tmpFile, text, { mode: 0o600 });
+    await rename(tmpFile, file);
+  } catch (error) {
+    await unlink(tmpFile).catch(() => {});
+    throw error;
+  }
+}
+
+function toIndexEntry(payload) {
+  return {
+    turnId: payload.turnId,
+    batchId: payload.batchId ?? null,
+    sessionId: payload.sessionId ?? null,
+    agentId: payload.agentId ?? null,
+    itemIds: Array.isArray(payload.itemIds) ? payload.itemIds : [],
+    anchorIds: Array.isArray(payload.anchorIds) ? payload.anchorIds : [],
+    status: payload.status ?? 'replied',
+    createdAt: payload.createdAt ?? '',
+    updatedAt: payload.updatedAt ?? payload.createdAt ?? '',
+  };
+}
+
+async function readThreadIndexFile(dir) {
+  const indexFile = path.join(dir, THREADS_INDEX_FILENAME);
+  const st = await lstat(indexFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  try {
+    const parsed = JSON.parse(await readFile(indexFile, 'utf8'));
+    if (!isObject(parsed) || !Array.isArray(parsed.turns)) return null;
+    return parsed.turns.filter(entry => isObject(entry) && typeof entry.turnId === 'string' && SAFE_TURN_ID_RE.test(entry.turnId));
+  } catch {
+    return null;
+  }
+}
+
+async function rebuildThreadIndex(dir) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
+  const turns = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === THREADS_INDEX_FILENAME) continue;
+    const turnId = entry.name.slice(0, -5);
+    if (!SAFE_TURN_ID_RE.test(turnId)) continue;
+    const file = path.join(dir, entry.name);
+    const st = await lstat(file).catch(() => null);
+    if (!st || st.isSymbolicLink() || !st.isFile()) continue;
+    try {
+      const parsed = JSON.parse(await readFile(file, 'utf8'));
+      if (isObject(parsed)) {
+        turns.push(toIndexEntry({ ...parsed, turnId: parsed.turnId || turnId }));
+      }
+    } catch { /* skip corrupt file */ }
+  }
+  turns.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+  await atomicWriteJson(path.join(dir, THREADS_INDEX_FILENAME), {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    turns,
+  }).catch(() => {});
+  return turns;
+}
+
+const indexWriteChains = new Map();
+function runSerializedIndexUpdate(dir, task) {
+  const prev = indexWriteChains.get(dir) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  const tracked = next.finally(() => {
+    if (indexWriteChains.get(dir) === tracked) indexWriteChains.delete(dir);
+  });
+  indexWriteChains.set(dir, tracked);
+  return next;
+}
+
 /**
- * 将单轮增量归因切片持久化至 `~/.miyoo/projects/<id>/threads/<turnId>.json`（绝不写入项目 `canvas/`）。
+ * 将单轮增量归因切片原子持久化至 `~/.miyoo/projects/<id>/threads/<turnId>.json`（绝不写入项目 `canvas/`），
+ * 并维护 `threads/index.json` 轻量元数据索引与上限淘汰（默认保留最近 300 轮）。
  */
-export async function saveThreadTurn({ projectDir, profileDir, projectId = null, turn }) {
+export async function saveThreadTurn({ projectDir, profileDir, projectId = null, turn, maxTurns = MAX_STORED_THREAD_TURNS }) {
   if (!profileDir || !isObject(turn)) return null;
   const turnId = typeof turn.turnId === 'string' && SAFE_TURN_ID_RE.test(turn.turnId)
     ? turn.turnId
@@ -187,31 +324,74 @@ export async function saveThreadTurn({ projectDir, profileDir, projectId = null,
     throw new Error('对话归档文件必须是普通文件');
   }
 
+  let existingPayload = null;
+  if (existingStat) {
+    try {
+      const parsed = JSON.parse(await readFile(file, 'utf8'));
+      if (isObject(parsed)) existingPayload = parsed;
+    } catch { /* ignore unreadable existing */ }
+  }
+
   const now = new Date().toISOString();
   const payload = {
     turnId,
-    projectId: projectId ?? turn.projectId ?? null,
-    batchId: turn.batchId ?? null,
-    sessionId: normalizeOrcaSessionId(turn.sessionId) ?? turn.sessionId ?? null,
-    agentId: turn.agentId ?? null,
-    itemIds: Array.isArray(turn.itemIds) ? [...new Set(turn.itemIds.filter(Boolean))] : [],
-    anchorIds: Array.isArray(turn.anchorIds) ? [...new Set(turn.anchorIds.filter(Boolean))] : [],
-    cursorBefore: turn.cursorBefore ?? null,
-    cursorAfter: turn.cursorAfter ?? null,
-    messages: Array.isArray(turn.messages) ? turn.messages.slice(-100) : [],
-    replyExcerpt: cleanInlineText(turn.replyExcerpt ?? '', 600),
-    status: turn.status ?? 'replied',
-    source: turn.source ?? 'cursor-slice',
-    ...(turn.systemNotice ? { systemNotice: cleanInlineText(turn.systemNotice, 240) } : {}),
-    createdAt: turn.createdAt ?? now,
+    projectId: projectId ?? turn.projectId ?? existingPayload?.projectId ?? null,
+    batchId: turn.batchId ?? existingPayload?.batchId ?? null,
+    sessionId: normalizeOrcaSessionId(turn.sessionId) ?? turn.sessionId ?? existingPayload?.sessionId ?? null,
+    agentId: turn.agentId ?? existingPayload?.agentId ?? null,
+    itemIds: Array.isArray(turn.itemIds)
+      ? [...new Set(turn.itemIds.filter(Boolean))]
+      : (Array.isArray(existingPayload?.itemIds) ? existingPayload.itemIds : []),
+    anchorIds: Array.isArray(turn.anchorIds)
+      ? [...new Set(turn.anchorIds.filter(Boolean))]
+      : (Array.isArray(existingPayload?.anchorIds) ? existingPayload.anchorIds : []),
+    cursorBefore: turn.cursorBefore !== undefined ? turn.cursorBefore : (existingPayload?.cursorBefore ?? null),
+    cursorAfter: turn.cursorAfter !== undefined ? turn.cursorAfter : (existingPayload?.cursorAfter ?? null),
+    messages: Array.isArray(turn.messages)
+      ? turn.messages.slice(-100)
+      : (Array.isArray(existingPayload?.messages) ? existingPayload.messages : []),
+    replyExcerpt: cleanInlineText(turn.replyExcerpt ?? existingPayload?.replyExcerpt ?? '', 600),
+    status: turn.status ?? existingPayload?.status ?? 'replied',
+    source: turn.source ?? existingPayload?.source ?? 'cursor-slice',
+    ...(turn.systemNotice
+      ? { systemNotice: cleanInlineText(turn.systemNotice, 240) }
+      : (existingPayload?.systemNotice ? { systemNotice: existingPayload.systemNotice } : {})),
+    createdAt: turn.createdAt ?? existingPayload?.createdAt ?? now,
     updatedAt: now,
   };
-  await writeFile(file, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+  await atomicWriteJson(file, payload);
+
+  const retentionLimit = Math.max(1, Number(maxTurns) || MAX_STORED_THREAD_TURNS);
+  await runSerializedIndexUpdate(dir, async () => {
+    let entries = await readThreadIndexFile(dir);
+    if (!entries) {
+      entries = await rebuildThreadIndex(dir);
+    }
+    const nextEntry = toIndexEntry(payload);
+    const filtered = entries.filter(item => item.turnId !== turnId);
+    filtered.push(nextEntry);
+    filtered.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+
+    const evicted = filtered.length > retentionLimit
+      ? filtered.splice(0, filtered.length - retentionLimit)
+      : [];
+    await atomicWriteJson(path.join(dir, THREADS_INDEX_FILENAME), {
+      version: 1,
+      updatedAt: now,
+      turns: filtered,
+    });
+    for (const old of evicted) {
+      if (old?.turnId && old.turnId !== turnId && SAFE_TURN_ID_RE.test(old.turnId)) {
+        await unlink(path.join(dir, `${old.turnId}.json`)).catch(() => {});
+      }
+    }
+  }).catch(() => {});
+
   return payload;
 }
 
 export async function readThreadTurn({ projectDir, profileDir, turnId }) {
-  if (!profileDir || typeof turnId !== 'string' || !SAFE_TURN_ID_RE.test(turnId)) return null;
+  if (!profileDir || typeof turnId !== 'string' || !SAFE_TURN_ID_RE.test(turnId) || turnId === 'index') return null;
   const dir = await resolveSafeThreadsDir(projectDir, profileDir, { create: false });
   if (!dir) return null;
   const file = path.join(dir, `${turnId}.json`);
@@ -237,7 +417,6 @@ export async function listThreadTurns({
   if (!profileDir) return [];
   const dir = await resolveSafeThreadsDir(projectDir, profileDir, { create: false });
   if (!dir) return [];
-  const entries = await readdir(dir, { withFileTypes: true }).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
   const normSid = sessionId ? (normalizeOrcaSessionId(sessionId) ?? sessionId) : null;
   const cleanAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
   const allowedSessionIds = new Set();
@@ -247,27 +426,36 @@ export async function listThreadTurns({
       if (normalized) allowedSessionIds.add(normalized);
     }
   }
-  const turns = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-    const turnId = entry.name.slice(0, -5);
-    const data = await readThreadTurn({ projectDir, profileDir, turnId });
-    if (!data) continue;
-    if (normSid && data.sessionId !== normSid) continue;
+
+  let indexEntries = await readThreadIndexFile(dir);
+  if (!indexEntries) {
+    indexEntries = await rebuildThreadIndex(dir);
+  }
+
+  const matchedMeta = [];
+  for (const meta of indexEntries) {
+    if (!meta || !meta.turnId) continue;
+    if (normSid && meta.sessionId !== normSid) continue;
     if (cleanAgentId) {
-      const matchesAgent = data.agentId === cleanAgentId;
-      const matchesMappedSession = Boolean(data.sessionId && allowedSessionIds.has(data.sessionId));
+      const matchesAgent = meta.agentId === cleanAgentId;
+      const matchesMappedSession = Boolean(meta.sessionId && allowedSessionIds.has(meta.sessionId));
       if (!matchesAgent && !matchesMappedSession) continue;
-    } else if (allowedSessionIds.size > 0 && (!data.sessionId || !allowedSessionIds.has(data.sessionId))) {
+    } else if (allowedSessionIds.size > 0 && (!meta.sessionId || !allowedSessionIds.has(meta.sessionId))) {
       continue;
     }
-    if (anchorId && !(Array.isArray(data.anchorIds) && data.anchorIds.includes(anchorId))) continue;
-    if (itemId && !(Array.isArray(data.itemIds) && data.itemIds.includes(itemId))) continue;
-    turns.push(data);
+    if (anchorId && !(Array.isArray(meta.anchorIds) && meta.anchorIds.includes(anchorId))) continue;
+    if (itemId && !(Array.isArray(meta.itemIds) && meta.itemIds.includes(itemId))) continue;
+    matchedMeta.push(meta);
   }
-  turns.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+
+  matchedMeta.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
   const maxItems = Math.max(1, Math.min(200, Number(limit) || 50));
-  return turns.slice(-maxItems);
+  const selected = matchedMeta.slice(-maxItems);
+
+  const loaded = await Promise.all(
+    selected.map(meta => readThreadTurn({ projectDir, profileDir, turnId: meta.turnId })),
+  );
+  return loaded.filter(Boolean).sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 }
 
 /**
@@ -312,10 +500,9 @@ export function isRecoverableSessionOfflineError(result) {
 }
 
 /**
- * Orca 关标签页后台无感续跑：
- * - 严禁传 `--focus`（后台静默拉起）；
- * - 按原工作树/provider/model/effort 拉起新会话并注入 `<= 1,000 tokens` 精简续接胶囊；
- * - 原子更新 `agent-sessions.json` 映射并在 `threads/` 写入轻量续接提示。
+ * Orca 关标签页后台无感续跑（两步式，绝不伪造 `resume_*` requestId）：
+ * 1. `launchSession({ ..., prompt: undefined, focus: false })` 仅静默建空会话并立刻刷新广播新绑定；
+ * 2. 用新 `sessionId` 走标准 `adapter.sendToTarget(nextRouting, { text: combinedPrompt })` 获取真实 `requestId`。
  */
 export async function silentResumeOrcaSession({
   adapter,
@@ -323,6 +510,7 @@ export async function silentResumeOrcaSession({
   profileDir,
   projectId,
   oldSession,
+  routing = null,
   recentTurns = [],
   pendingItems = [],
   promptText = '',
@@ -342,7 +530,7 @@ export async function silentResumeOrcaSession({
     worktree: oldSession.worktree || undefined,
     cwd: oldSession.worktree || projectDir,
     title: oldSession.label || undefined,
-    prompt: combinedPrompt,
+    prompt: undefined,
     environment,
     focus: false, // 明确后台静默续跑，绝不传 --focus 抢焦点
   });
@@ -398,11 +586,53 @@ export async function silentResumeOrcaSession({
     await onSessionReplaced?.({ oldSessionId: oldSession.sessionId, newSession: newRecord, doc: updatedDoc });
   } catch { /* ignore callback errors */ }
 
+  const nextRouting = {
+    ...(isObject(routing) ? routing : {}),
+    host: routing?.host || 'orca',
+    targetType: routing?.targetType || 'session',
+    sessionId: newSessionId,
+    targetAddress: newSessionId,
+    agentId: newRecord.agentId || routing?.agentId || null,
+    environment: environment ?? routing?.environment ?? null,
+    connectionMode: routing?.connectionMode || 'orca-direct',
+  };
+
+  let realRequestId = null;
+  if (typeof adapter.sendToTarget === 'function') {
+    let sendRes;
+    try {
+      sendRes = await adapter.sendToTarget(nextRouting, { text: combinedPrompt, retryRequestId: null });
+    } catch (error) {
+      return {
+        ok: false,
+        reason: 'silent_resume_send_exception',
+        message: error?.message || '后台续跑新会话发送指令异常',
+        sessionId: newSessionId,
+        agentId: newRecord.agentId ?? null,
+        doc: updatedDoc,
+      };
+    }
+    if (!sendRes?.ok || !sendRes.requestId) {
+      return {
+        ok: false,
+        reason: sendRes?.reason || 'silent_resume_send_failed',
+        message: sendRes?.message || '后台续跑新会话未返回有效 requestId',
+        sessionId: newSessionId,
+        agentId: newRecord.agentId ?? null,
+        doc: updatedDoc,
+      };
+    }
+    realRequestId = sendRes.requestId;
+  } else if (typeof launchRes.requestId === 'string' && launchRes.requestId.trim()) {
+    realRequestId = launchRes.requestId.trim();
+  }
+
   return {
     ok: true,
     sessionId: newSessionId,
     agentId: newRecord.agentId ?? null,
-    requestId: launchRes.requestId ?? null,
+    requestId: realRequestId,
+    routing: nextRouting,
     capsule,
     doc: updatedDoc,
   };

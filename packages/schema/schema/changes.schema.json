@@ -59,7 +59,7 @@
           },
           "sceneId": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+            "pattern": "^(?::overview|[a-z][a-z0-9_-]{1,63})$"
           },
           "sceneTitle": {
             "anyOf": [{ "type": "string" }, { "type": "null" }]
@@ -169,6 +169,26 @@
                 },
                 "additionalProperties": false
               }
+            ]
+          },
+          "worldPoint": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "x-trust-domain": {
+            "anyOf": [
+              { "type": "string", "enum": ["local", "public"] },
+              { "type": "null" }
             ]
           },
           "anchor": {
@@ -328,7 +348,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+              "pattern": "^(?::overview|[a-z][a-z0-9_-]{1,63})$"
             }
           },
           "status": {
@@ -456,12 +476,26 @@
                 "id": { "type": "string", "minLength": 1, "maxLength": 2048 },
                 "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "revision": { "type": "integer", "minimum": 1 },
-                "sceneId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" },
+                "sceneId": { "type": "string", "pattern": "^(?::overview|[a-z][a-z0-9_-]{1,63})$" },
                 "sceneTitle": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "route": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "serviceId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "selector": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "elementText": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "worldPoint": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "required": ["x", "y"],
+                      "properties": {
+                        "x": { "type": "number" },
+                        "y": { "type": "number" }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                },
                 "point": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
                 "anchor": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
                 "anchorId": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },

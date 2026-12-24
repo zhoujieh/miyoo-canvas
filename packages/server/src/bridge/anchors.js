@@ -18,8 +18,21 @@ export function installAnchorsModule(ctx) {
     return buildSafeSelector(el, ctx.find) || 'body';
   }
   const textOf = el => (el?.getAttribute?.('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+  function isUniqueTestId(rawTestId) {
+    if (!rawTestId || typeof document?.querySelectorAll !== 'function') return false;
+    try {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(rawTestId)
+        : String(rawTestId).replace(/([^\w-])/g, '\\$1');
+      return document.querySelectorAll(`[data-testid="${escaped}"]`).length === 1;
+    } catch {
+      return false;
+    }
+  }
+
   function locator(el) {
-    const testId = el?.getAttribute?.('data-testid')?.trim() || null;
+    const rawTestId = el?.getAttribute?.('data-testid')?.trim() || null;
+    const testId = rawTestId && isUniqueTestId(rawTestId) ? rawTestId : null;
     const role = el?.getAttribute?.('role')?.trim() || null;
     return {
       css: selector(el),
