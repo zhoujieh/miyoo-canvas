@@ -1,0 +1,267 @@
+/* 随行 AI 完整会话卡样式（严格对齐 @astryxdesign/core ChatLayout compact 密度，仅用 tokens.css 语义变量，零 .astryx-* 覆盖） */
+
+/* 双类选择器保证覆盖 companion-entry.css 中的存量同名规则，不依赖 import 顺序 */
+.companion-session-card.csc-root {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  min-block-size: 360px;
+  max-block-size: min(560px, calc(100vh - 96px));
+  max-block-size: min(560px, calc(100dvh - 96px));
+  overflow: hidden;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--colors-text);
+}
+
+/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起） */
+.csc-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 40px;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
+  border-block-end: 1px solid var(--edge-weak);
+}
+
+.csc-header-lead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.csc-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+.csc-session-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  max-inline-size: 240px;
+  block-size: 28px;
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-session-trigger:hover {
+  background: var(--fill-hover);
+}
+
+.csc-session-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 长对话温和提示条：单行轻噪 */
+.csc-long-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 28px;
+  padding: var(--spacing-xxs) var(--spacing-sm) var(--spacing-xxs) var(--spacing-md);
+  background: var(--fill-hover);
+  border-block-end: 1px solid var(--edge-weak);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.csc-long-hint-text {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 唯一滚动层：交由 Astryx ChatLayout 自身管理滚动、毛玻璃停靠区与回到底部按钮 */
+.csc-layout {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.csc-empty-state {
+  padding: var(--spacing-lg) var(--spacing-md);
+}
+
+/* 消息轮次块：对齐 ChatMessageList compact 内边距与间距 */
+.csc-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  border-radius: var(--rounded-md);
+  border: 1px solid transparent;
+  transition: background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-turn[data-highlighted="true"] {
+  background: var(--fill-selected);
+  border-color: var(--colors-border-strong);
+}
+
+/* 辅助区（无消息时的改动项、回到现场提示、待拍板卡），与 ChatMessageList 同宽对齐且零独立滚动 */
+.csc-aux-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-md) var(--spacing-sm);
+}
+
+.csc-aux-stack--standalone {
+  padding-block-start: var(--spacing-sm);
+}
+
+/* 关联改动列表与操作行 */
+.csc-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.csc-change-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-block-size: 30px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--edge-weak);
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+}
+
+.csc-change-label {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--colors-text-secondary);
+}
+
+.csc-change-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
+/* 回到现场轻提示条 */
+.csc-restore-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--edge-weak);
+  border-radius: var(--rounded-md);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.csc-restore-crop {
+  inline-size: 48px;
+  block-size: 36px;
+  object-fit: cover;
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--edge-weak);
+  flex: none;
+}
+
+/* 内嵌拍板卡层级收敛，避免与外层会话卡形成突兀边框堆叠 */
+.csc-aux-stack .companion-ask-card {
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border: 1px solid var(--colors-border);
+  border-radius: var(--rounded-lg);
+  background: var(--colors-surface);
+}
+
+.csc-aux-stack .companion-ask-option {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--edge-weak);
+  border-radius: var(--rounded-md);
+}
+
+.csc-aux-stack .companion-ask-option[data-selected="true"] {
+  border-color: var(--colors-primary);
+  background: var(--fill-selected);
+}
+
+/* 底部追问输入区：零双层 padding/边框，圆角与极简胶囊统一（由 ChatLayout 托管毛玻璃渐变停靠层） */
+.csc-footer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  --_chat-composer-radius: 16px;
+}
+
+.csc-slash-slot {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  margin-block-end: var(--spacing-xs);
+  z-index: 2;
+}
+
+.csc-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.csc-style-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xxs) var(--spacing-xs);
+  border-radius: var(--rounded-sm);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.csc-style-summary-bar > span {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csc-voice-pill {
+  inline-size: 100%;
+}
+
+.csc-voice-summarizing {
+  padding: var(--spacing-xs);
+}
+
+/* 键盘导航专属焦点环 */
+html[data-input-modality="keyboard"] .csc-session-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

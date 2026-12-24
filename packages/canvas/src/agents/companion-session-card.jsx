@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   ChatComposer,
   ChatComposerDrawer,
   ChatComposerInput,
   ChatLayout,
-  ChatLayoutScrollButton,
   ChatMessage,
   ChatMessageBubble,
   ChatMessageList,
@@ -13,6 +12,7 @@ import {
   ChatSendButton,
   ChatToolCalls,
   IconButton,
+  LibraryEmptyState,
   Markdown,
   Popover,
   Text,
@@ -25,6 +25,7 @@ import { AgentPickerPanel } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
+import '../ui/companion-session-card.css';
 
 const EMPTY = Object.freeze([]);
 
@@ -66,11 +67,23 @@ function extractToolCalls(turn, stream) {
   return calls;
 }
 
+function readCaretOffset(container) {
+  if (!container || typeof window === 'undefined' || typeof window.getSelection !== 'function') return null;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.endContainer)) return null;
+  const prefix = range.cloneRange();
+  prefix.selectNodeContents(container);
+  prefix.setEnd(range.endContainer, range.endOffset);
+  return prefix.toString().length;
+}
+
 /**
- * 随行 AI 阶段 ③ 完整会话卡（完整复用 `@astryxdesign/core/Chat` 原生组件族）：
- * - `ChatLayout` + `ChatLayoutScrollButton` + `ChatMessageList` + `ChatMessage` + `ChatMessageBubble` + `ChatMessageMetadata` + `ChatToolCalls` + `Markdown` + `ChatComposer` + `ChatComposerDrawer` + `ChatSendButton`；
- * - 仅内部订阅 `companionStreamStore`（零 Workspace 顶层重渲染）；
- * - 支持定位高亮 `#turn-<turnId>`、长对话温和提示（不强切）、`miyoo_ask_user` 拍板选项卡、「按住对比改前」、「回到现场」与「通过」。
+ * 随行 AI 阶段 ③ 完整会话卡（严格对齐 `@astryxdesign/core/Chat` 官方组件规范）：
+ * - 三段式干净布局：极简紧凑顶栏 + `ChatLayout` 唯一滚动主体（托管自动滚动、底部毛玻璃停靠层与回到底部按钮）+ 原生 `ChatComposer`；
+ * - 仅内部订阅 `companionStreamStore`，避免顶层 Workspace 高频重渲染；
+ * - 预留可选扩展 props：`slashMenu` / `renderSlashMenu`、`onInputKeyDown`、`inputCaretChange`（供 Wave 2 挂入 `/` 斜杠命令菜单）。
  */
 export function CompanionSessionCard({
   sceneId,
@@ -101,6 +114,10 @@ export function CompanionSessionCard({
   onCollapseToComposer = null,
   onClose = null,
   onDirtyChange = null,
+  slashMenu = null,
+  renderSlashMenu = null,
+  onInputKeyDown = null,
+  inputCaretChange = null,
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState('');
@@ -108,7 +125,7 @@ export function CompanionSessionCard({
   const [sending, setSending] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
-  const scrollRef = useRef(null);
+  const layoutRef = useRef(null);
 
   // 仅卡片内部订阅流式 Store，隔离高频流式刷新
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
@@ -148,8 +165,8 @@ export function CompanionSessionCard({
   }, [followUpText, composing, sessionMenuOpen, hasPendingAsk, onDirtyChange]);
 
   useEffect(() => {
-    if (!focusTurnId || !scrollRef.current) return;
-    const target = scrollRef.current.querySelector(`#turn-${CSS.escape(focusTurnId)}`);
+    if (!focusTurnId || !layoutRef.current) return;
+    const target = layoutRef.current.querySelector(`#turn-${CSS.escape(focusTurnId)}`);
     target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   }, [focusTurnId, turns.length]);
 
@@ -186,16 +203,31 @@ export function CompanionSessionCard({
     }
   };
 
+  const emitCaretChange = useCallback(event => {
+    if (typeof inputCaretChange !== 'function') return;
+    const offset = readCaretOffset(event?.currentTarget);
+    if (offset !== null) inputCaretChange(offset, followUpText);
+  }, [inputCaretChange, followUpText]);
+
   const sessionLabel = activeSession?.displayName || activeSession?.name || activeSession?.sessionTitle || sceneTitle || '场景会话';
+
+  const resolvedSlashMenu = slashMenu ?? (typeof renderSlashMenu === 'function'
+    ? renderSlashMenu({
+      value: followUpText,
+      setValue: setFollowUpText,
+      onChange: setFollowUpText,
+      isDisabled: sending,
+    })
+    : null);
 
   const followUpDrawer = (styleSummary || fallbackFocusItems.length > 0) ? (
     <ChatComposerDrawer
       count={fallbackFocusItems.length || 1}
       label={styleSummary || `${fallbackFocusItems.length} 项关联改动`}
     >
-      <div className="companion-drawer-content">
+      <div className="csc-drawer-content">
         {styleSummary && (
-          <div className="companion-style-summary-bar" data-testid="companion-card-context-drawer">
+          <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
             <Glyph name="SlidersHorizontal" size={12} />
             <span>{styleSummary}</span>
           </div>
@@ -206,10 +238,15 @@ export function CompanionSessionCard({
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
-      className="companion-session-footer"
+      className="csc-footer"
       onCompositionStart={() => setComposing(true)}
       onCompositionEnd={() => setComposing(false)}
     >
+      {resolvedSlashMenu && (
+        <div className="csc-slash-slot" data-testid="companion-slash-menu-slot">
+          {resolvedSlashMenu}
+        </div>
+      )}
       <ChatComposer
         density="compact"
         elevation="none"
@@ -222,7 +259,7 @@ export function CompanionSessionCard({
         input={
           voicePhase === 'recording' ? (
             <VoicePill
-              className="companion-voice-pill"
+              className="csc-voice-pill"
               testId="companion-followup-voice-pill"
               elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
               levels={voice?.levels}
@@ -235,7 +272,7 @@ export function CompanionSessionCard({
               onCollapse={() => { void voice?.stopAndSummarize?.(); }}
             />
           ) : voicePhase === 'summarizing' ? (
-            <Text type="caption" color="secondary" className="companion-voice-summarizing">正在转写语音…</Text>
+            <Text type="caption" color="secondary" className="csc-voice-summarizing">正在转写语音…</Text>
           ) : (
             <ChatComposerInput
               value={followUpText}
@@ -247,6 +284,10 @@ export function CompanionSessionCard({
               pasteAsToken={false}
               isDisabled={sending}
               onSubmit={val => { void handleSend(val); }}
+              onKeyDown={onInputKeyDown || undefined}
+              onKeyUp={inputCaretChange ? emitCaretChange : undefined}
+              onClick={inputCaretChange ? emitCaretChange : undefined}
+              onFocus={inputCaretChange ? emitCaretChange : undefined}
             />
           )
         }
@@ -274,16 +315,31 @@ export function CompanionSessionCard({
         }
       />
     </div>
-  ) : <span />;
+  ) : null;
+
+  const hasAuxContent = fallbackFocusItems.length > 0 || Boolean(restoreNotice) || visibleAsks.length > 0;
+  const hasAnyContent = turns.length > 0 || hasAuxContent;
+
+  const emptyState = (
+    <div className="csc-empty-state" data-testid="companion-session-empty-state">
+      <LibraryEmptyState
+        isCompact
+        headingLevel={4}
+        icon={<Glyph name="MessagesSquare" size={20} />}
+        title="本场景热会话已就绪"
+        description="直接描述想修改的界面或体验，回车发送。"
+      />
+    </div>
+  );
 
   return (
     <section
-      className="companion-session-card"
+      className="companion-session-card csc-root"
       data-testid="companion-session-card"
       aria-label="场景 AI 会话"
     >
-      <header className="companion-session-header">
-        <div className="companion-session-title-group">
+      <header className="csc-header">
+        <div className="csc-header-lead">
           <Popover
             isOpen={sessionMenuOpen}
             onOpenChange={nextOpen => {
@@ -323,17 +379,17 @@ export function CompanionSessionCard({
           >
             <button
               type="button"
-              className="companion-session-select"
+              className="csc-session-trigger"
               data-testid="companion-session-switcher"
               aria-label="切换本场景会话"
             >
               <AgentTargetIcon agent={activeSession} size={14} fallback={<Glyph name="MessagesSquare" size={14} />} />
-              <span className="companion-session-select-label">{sessionLabel}</span>
+              <span className="csc-session-label">{sessionLabel}</span>
               <Glyph name="ChevronDown" size={12} />
             </button>
           </Popover>
         </div>
-        <div className="companion-change-row-actions">
+        <div className="csc-header-actions">
           {onCollapseToComposer && (
             <IconButton
               size="sm"
@@ -355,8 +411,8 @@ export function CompanionSessionCard({
       </header>
 
       {activeSession?.longConversationHint && (
-        <div className="companion-long-hint" data-testid="companion-long-conversation-hint">
-          <span>当前会话轮次较多，可随时开启新会话保持响应轻快</span>
+        <div className="csc-long-hint" data-testid="companion-long-conversation-hint">
+          <span className="csc-long-hint-text">当前会话轮次较多，可随时开启新会话保持响应轻快</span>
           {onCreateSession && (
             <Button
               size="sm"
@@ -371,15 +427,17 @@ export function CompanionSessionCard({
         </div>
       )}
 
-      <div ref={scrollRef} className="companion-session-layout-host">
-        <ChatLayout
-          density="compact"
-          scrollRef={scrollRef}
-          scrollButton={<ChatLayoutScrollButton />}
-          composer={followUpComposer}
-        >
-          <div className="companion-session-body">
-            {turns.length > 0 ? (
+      {/* 省略 scrollRef 以启用 ChatLayout 原生自滚动模式（dock sticky 贴底 + 内置自动接线回到底部按钮） */}
+      <ChatLayout
+        ref={layoutRef}
+        density="compact"
+        className="csc-layout"
+        emptyState={emptyState}
+        composer={followUpComposer}
+      >
+        {hasAnyContent ? (
+          <>
+            {turns.length > 0 && (
               <ChatMessageList density="compact" align="top" isStreaming={isAnyStreaming}>
                 {turns.map(turn => {
                   const highlighted = Boolean(focusTurnId && turn.turnId === focusTurnId);
@@ -394,7 +452,7 @@ export function CompanionSessionCard({
                     <div
                       key={turn.turnId}
                       id={`turn-${turn.turnId}`}
-                      className="companion-turn-block"
+                      className="csc-turn"
                       data-turn-id={turn.turnId}
                       data-highlighted={highlighted || undefined}
                     >
@@ -415,7 +473,7 @@ export function CompanionSessionCard({
                           {toolCalls.length > 0 && <ChatToolCalls calls={toolCalls} />}
                           {assistantText && (
                             <ChatMessageBubble>
-                              <Markdown density="compact" isStreaming={stream?.status === 'streaming'}>
+                              <Markdown density="compact" contentWidth="100%" isStreaming={stream?.status === 'streaming'}>
                                 {assistantText}
                               </Markdown>
                             </ChatMessageBubble>
@@ -423,7 +481,7 @@ export function CompanionSessionCard({
                         </ChatMessage>
                       )}
                       {turnItems.length > 0 && (
-                        <div className="companion-change-list">
+                        <div className="csc-change-list">
                           {turnItems.map(item => (
                             <ChangeItemActionRow
                               key={item.id}
@@ -441,39 +499,43 @@ export function CompanionSessionCard({
                   );
                 })}
               </ChatMessageList>
-            ) : (
-              <div className="companion-change-list">
-                {fallbackFocusItems.length > 0 ? fallbackFocusItems.map(item => (
-                  <ChangeItemActionRow
-                    key={item.id}
-                    item={item}
-                    cropsByAnchorId={cropsByAnchorId}
-                    onHoldCompareStart={onHoldCompareStart}
-                    onHoldCompareEnd={onHoldCompareEnd}
-                    onRestoreAnchor={onRestoreAnchor}
-                    onVerifyItem={onVerifyItem}
-                  />
-                )) : (
-                  <Text type="caption" color="secondary">本场景热会话已就绪，可直接发指令或查看改动。</Text>
-                )}
-              </div>
             )}
 
-            {restoreNotice && (
-              <div className="companion-restore-hint" data-testid="companion-restore-hint" role="status">
-                {restoreNotice.cropUrl && (
-                  <img className="companion-restore-crop" src={restoreNotice.cropUrl} alt="落点小图" />
+            {hasAuxContent && (
+              <div className={`csc-aux-stack${turns.length === 0 ? ' csc-aux-stack--standalone' : ''}`}>
+                {fallbackFocusItems.length > 0 && (
+                  <div className="csc-change-list">
+                    {fallbackFocusItems.map(item => (
+                      <ChangeItemActionRow
+                        key={item.id}
+                        item={item}
+                        cropsByAnchorId={cropsByAnchorId}
+                        onHoldCompareStart={onHoldCompareStart}
+                        onHoldCompareEnd={onHoldCompareEnd}
+                        onRestoreAnchor={onRestoreAnchor}
+                        onVerifyItem={onVerifyItem}
+                      />
+                    ))}
+                  </div>
                 )}
-                <span>{restoreNotice.message}</span>
+
+                {restoreNotice && (
+                  <div className="csc-restore-hint" data-testid="companion-restore-hint" role="status">
+                    {restoreNotice.cropUrl && (
+                      <img className="csc-restore-crop" src={restoreNotice.cropUrl} alt="落点小图" />
+                    )}
+                    <span>{restoreNotice.message}</span>
+                  </div>
+                )}
+
+                {visibleAsks.map(ask => (
+                  <CompanionAskUserCard key={ask.askId} ask={ask} store={store} />
+                ))}
               </div>
             )}
-
-            {visibleAsks.map(ask => (
-              <CompanionAskUserCard key={ask.askId} ask={ask} store={store} />
-            ))}
-          </div>
-        </ChatLayout>
-      </div>
+          </>
+        ) : null}
+      </ChatLayout>
     </section>
   );
 }
@@ -482,11 +544,11 @@ function ChangeItemActionRow({ item, cropsByAnchorId = null, onHoldCompareStart,
   const isDone = item.status === 'done' || item.status === 'replied';
   const showCompare = canCompareItem(item, cropsByAnchorId) && typeof onHoldCompareStart === 'function';
   return (
-    <div className="companion-change-row" data-change-item-id={item.id} data-status={item.status}>
-      <span className="companion-change-row-label" title={itemSummaryText(item)}>
+    <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
+      <span className="csc-change-label" title={itemSummaryText(item)}>
         {itemSummaryText(item)}
       </span>
-      <span className="companion-change-row-actions">
+      <span className="csc-change-actions">
         {showCompare && (
           <Button
             size="sm"

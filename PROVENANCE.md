@@ -273,6 +273,7 @@
 - `packages/canvas/src/review/anchor-crop-uploader.mjs`
 - `packages/canvas/src/ui/companion-entry.css`
 - `packages/canvas/src/ui/slash-command-menu.css`
+- `packages/canvas/src/ui/companion-session-card.css`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 - `packages/canvas/src/workspace/project-list-model.mjs`
