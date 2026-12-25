@@ -380,9 +380,11 @@ export function WorldAvatarPinStage({
   projectedPoints = null,
   activePinId = null,
   expandedPinId = null,
+  morphedPinId = null,
   authorProfile = null,
   zoom = 1,
   resolveEventScreenPoint = null,
+  onPointerDownPin = null,
   onHoverPin = null,
   onLeavePin = null,
   onClickPin = null,
@@ -452,6 +454,7 @@ export function WorldAvatarPinStage({
         const isAwaiting = pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY;
         const isError = pin.lifecycle === PIN_LIFECYCLES.ERROR || Boolean(pin.hasDeliveryError);
         const isExpanded = expandedPinId === pin.id;
+        const isMorphed = Boolean(isExpanded || (morphedPinId && morphedPinId === pin.id));
         const visual = derivePinVisualState(pin);
         const identity = resolveAuthorIdentity(
           { author: pin.author ?? authorProfile?.name, 'x-author-avatar': pin.authorAvatar },
@@ -482,10 +485,15 @@ export function WorldAvatarPinStage({
             data-pin-count={pin.unverifiedCount}
             data-selected={activePinId === pin.id ? 'true' : undefined}
             data-pin-expanded={isExpanded ? 'true' : undefined}
+            data-pin-morphed={isMorphed ? 'true' : undefined}
             aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
             style={pinCssVars(entry.wx, entry.wy, entry.ox, entry.oy, pin.agentColor)}
             onPointerEnter={event => onHoverPin?.(pin, screenPointOf(entry), entry.anchorVisible, event)}
             onPointerLeave={event => onLeavePin?.(pin, screenPointOf(entry), event)}
+            onPointerDown={event => {
+              event.stopPropagation();
+              onPointerDownPin?.(pin, event);
+            }}
             onClick={event => {
               event.stopPropagation();
               onClickPin?.(pin, screenPointOf(entry), entry.anchorVisible, event);
@@ -544,21 +552,25 @@ export function WorldAvatarPinStage({
       )}
       {resolvedParkedFree.map(({ entry, space, wx, wy, ox, oy }) => {
         const parkedEntry = { space, wx, wy, ox, oy };
+        const isExpanded = expandedPinId === entry.id;
+        const isMorphed = Boolean(isExpanded || (morphedPinId && morphedPinId === entry.id));
         return (
           <button
             key={entry.id}
             type="button"
             className="canvas-screen-pin canvas-screen-pin-avatar"
+            data-pin-id={entry.id}
             data-pin-space={space}
+            data-pin-expanded={isExpanded ? 'true' : undefined}
+            data-pin-morphed={isMorphed ? 'true' : undefined}
             aria-label="恢复未发送评论"
             data-testid="free-canvas-parked-pin"
             style={pinCssVars(wx, wy, ox, oy)}
             onPointerEnter={event => onHoverFreeDraft?.(entry, screenPointOf(parkedEntry), event)}
             onPointerLeave={event => onLeaveFreeDraft?.(entry, event)}
             onPointerDown={event => {
-              event.preventDefault();
               event.stopPropagation();
-              onResumeFreeDraft?.(entry, screenPointOf(parkedEntry));
+              onPointerDownPin?.(entry, event);
             }}
             onClick={event => {
               event.stopPropagation();
@@ -600,7 +612,9 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
   suppressedBoardIds = null,
   activePinId = null,
   expandedPinId = null,
+  morphedPinId = null,
   authorProfile = null,
+  onPointerDownPin = null,
   onHoverPin = null,
   onLeavePin = null,
   onClickPin = null,
@@ -741,9 +755,11 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
       entries={computed.entries}
       activePinId={activePinId}
       expandedPinId={expandedPinId}
+      morphedPinId={morphedPinId}
       authorProfile={authorProfile}
       zoom={settledZoom}
       resolveEventScreenPoint={resolveEventScreenPoint}
+      onPointerDownPin={onPointerDownPin}
       onHoverPin={onHoverPin}
       onLeavePin={onLeavePin}
       onClickPin={onClickPin}

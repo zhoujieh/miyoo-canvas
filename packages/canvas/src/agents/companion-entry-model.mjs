@@ -39,6 +39,7 @@ export {
 export {
   PIN_POPOVER_GAP_PX,
   buildPinPopoverStyle,
+  computePinContainerMorphPlacement,
   computePinPopoverPlacement,
 } from './companion-pin-popover-model.mjs';
 
@@ -197,8 +198,8 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="pin-hover-preview-portal"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin, .pin-hover-preview-portal';
-const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="pin-hover-preview-portal"], [data-testid="pin-hover-preview"], [data-pin-expanded="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .pin-hover-preview-portal';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
+const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-pin-expanded="true"], [data-pin-morphed="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
 /**
@@ -223,11 +224,18 @@ export function isCompanionPointerInside(target, portalEl = null) {
 }
 
 /**
- * 锁焦防丢稿（Dirty Lock）：输入非空、IME 中文组词、语音录音中或子菜单打开时，指针移出绝不收起。
+ * 锁焦防丢稿（Dirty Lock）：输入框聚焦中、已编辑非空文本、IME 中文组词、语音录音中或子菜单打开时，指针移出绝不收起。
  */
 export function isCompanionDirtyLocked(dirty = null) {
   if (!dirty || typeof dirty !== 'object') return false;
-  return Boolean(dirty.hasText || dirty.isComposing || dirty.isRecording || dirty.hasOpenSubmenu || dirty.hasPendingAskUser);
+  return Boolean(
+    dirty.hasInputFocus
+    || dirty.hasText
+    || dirty.isComposing
+    || dirty.isRecording
+    || dirty.hasOpenSubmenu
+    || dirty.hasPendingAskUser,
+  );
 }
 
 export function isExpandedCompanionPhase(phase) {
@@ -250,6 +258,7 @@ export function createCompanionEntryState(overrides = {}) {
     pendingStyleItemIds: [],
     gestureSuppressed: false,
     dirty: {
+      hasInputFocus: false,
       hasText: false,
       isComposing: false,
       isRecording: false,
@@ -282,7 +291,7 @@ function settlePinClose(state, { forceHideAll = false } = {}) {
     styleSummary: null,
     styleDiffs: [],
     pendingStyleItemIds: [],
-    dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
+    dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
   };
 }
 
@@ -351,7 +360,7 @@ export function reduceCompanionEntry(state, event) {
         return {
           ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, baseAnchor: null, pinLocked: false, lockedSide: null,
           focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
-          dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
+          dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
       if (state.gestureSuppressed) return { ...state, anchor, baseAnchor: null, pinLocked: false };
@@ -494,7 +503,7 @@ export function reduceCompanionEntry(state, event) {
       return {
         ...state, phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideAfter ? null : state.anchor,
         baseAnchor: null, pinLocked: false, lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
-        dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
+        dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 
@@ -507,7 +516,7 @@ export function reduceCompanionEntry(state, event) {
       return {
         ...state, phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideCompletely ? null : state.anchor,
         baseAnchor: null, pinLocked: false, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
-        dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
+        dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 

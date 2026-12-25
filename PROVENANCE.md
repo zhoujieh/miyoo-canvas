@@ -379,8 +379,7 @@
 - `packages/canvas/src/agents/companion-pin-popover-model.mjs`
 - `packages/canvas/src/review/world-avatar-pins.jsx`
 - `packages/canvas/src/review/pin-interaction-matrix.mjs`
-- `packages/canvas/src/review/pin-hover-preview.jsx`
-- `packages/canvas/src/ui/pin-hover-preview.css`
+- `packages/canvas/src/ui/companion-composer.jsx`
 - `packages/canvas/src/board/board-bridge-connect.mjs`
 - `packages/canvas/src/board/board-bridge-hooks.mjs`
 - `packages/canvas/src/board/board-content-layers.jsx`

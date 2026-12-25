@@ -151,15 +151,45 @@
   gap: var(--spacing-xs);
 }
 
+.comment-composer-bar[data-multiline="true"]:has(> .canvas-inline-composer-leading) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "field field"
+    "leading footer";
+  align-items: center;
+  column-gap: var(--spacing-sm);
+  row-gap: var(--spacing-xs);
+}
+
+.canvas-inline-composer-leading {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.comment-composer-bar[data-multiline="true"]:has(> .canvas-inline-composer-leading) > .canvas-inline-composer-leading {
+  grid-area: leading;
+  justify-self: start;
+}
+
 .comment-composer-bar[data-multiline="true"] > .canvas-inline-composer-field {
   inline-size: 100%;
   flex: none;
+}
+
+.comment-composer-bar[data-multiline="true"]:has(> .canvas-inline-composer-leading) > .canvas-inline-composer-field {
+  grid-area: field;
 }
 
 .comment-composer-bar[data-multiline="true"] > .canvas-inline-composer-footer {
   display: flex;
   justify-content: flex-end;
   inline-size: 100%;
+}
+
+.comment-composer-bar[data-multiline="true"]:has(> .canvas-inline-composer-leading) > .canvas-inline-composer-footer {
+  grid-area: footer;
 }
 
 :is(.canvas-inline-composer, .canvas-inline-reply-bar)[data-voice-recording="true"] {

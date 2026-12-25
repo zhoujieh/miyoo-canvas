@@ -3,6 +3,9 @@ import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const EMPTY_TURNS = Object.freeze([]);
 const EMPTY_LIST = Object.freeze([]);
+const TERMINAL_TURN_STATUSES = new Set([
+  'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
+]);
 const DEFAULT_CAPABILITIES = Object.freeze({
   loaded: false,
   loading: false,
@@ -128,8 +131,18 @@ export function createCompanionStreamStore({
       if (t?.turnId) byId.set(t.turnId, { ...(byId.get(t.turnId) ?? {}), ...t });
     }
     const sorted = [...byId.values()].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+    let nextStreaming = snapshot.streamingByTurn;
+    for (const t of incoming) {
+      if (!t?.turnId || !TERMINAL_TURN_STATUSES.has(t.status)) continue;
+      pendingStreamDeltas.delete(t.turnId);
+      if (Object.hasOwn(nextStreaming, t.turnId)) {
+        if (nextStreaming === snapshot.streamingByTurn) nextStreaming = { ...snapshot.streamingByTurn };
+        delete nextStreaming[t.turnId];
+      }
+    }
     setSnapshot({
       ...snapshot,
+      streamingByTurn: nextStreaming,
       turnsByScene: {
         ...snapshot.turnsByScene,
         [sceneId]: sorted,

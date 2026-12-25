@@ -513,8 +513,8 @@ export function buildStylePinSummary(pin) {
 
 /**
  * 计算点击 / Hover 头像钉的 7 态精确交互计划：
- * - `hover`：全 7 态统一仅出 8px 紧贴轻预览条（`targetPhase: 'preview'`），绝不弹 420px Chat、绝不触发路由跳页或弹窗重放；
- * - `click`：锁定展开（待发样式草稿 → 368px 胶囊；其余状态 → 420px Chat 会话卡；仅显式点击且元素未命中时触发安全回放 `RESTORE_ANCHOR_V2`）。
+ * - `hover`：全 7 态统一由头像圆形容器原地形变为极简胶囊输入框（`targetPhase: 'composer'`），绝不触发路由跳页或弹窗重放；
+ * - `click`：锁定展开完整 Chat 会话卡（`targetPhase: 'session-card'`）；仅显式点击且元素未命中时触发安全回放 `RESTORE_ANCHOR_V2`。
  */
 export function resolvePinInteractionPlan({
   eventType = 'hover',
@@ -527,6 +527,7 @@ export function resolvePinInteractionPlan({
   if (!pin) {
     return {
       openHoverPreview: false,
+      openComposer: false,
       openSessionCard: false,
       locked: false,
       targetPhase: null,
@@ -549,10 +550,11 @@ export function resolvePinInteractionPlan({
   const isExplicitClick = eventType === 'click';
   if (!isExplicitClick) {
     return {
-      openHoverPreview: true,
+      openHoverPreview: false,
+      openComposer: Boolean(canCollaborateAgent),
       openSessionCard: false,
       locked: false,
-      targetPhase: 'preview',
+      targetPhase: canCollaborateAgent ? 'composer' : null,
       styleSummary,
       styleDiffs,
       pendingStyleItemIds,
@@ -572,6 +574,7 @@ export function resolvePinInteractionPlan({
 
   return {
     openHoverPreview: false,
+    openComposer: false,
     openSessionCard: true,
     locked: true,
     targetPhase: 'session-card',

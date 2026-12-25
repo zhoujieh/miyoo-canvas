@@ -325,10 +325,11 @@ test('[业务] 属性改完落聚合头像气泡 Hover 展开直发摘要 + 评�
   };
   assert.equal(buildStylePinSummary(draftStylePin), '已调 圆角、背景色');
 
-  // Hover 属性草稿气泡 → 仅出轻预览条并带出属性摘要，不直接弹完整面板
+  // Hover 属性草稿气泡 → 原地由头像容器形变为胶囊输入框并带出属性摘要，不直接弹 420px 会话卡
   const localHover = resolvePinInteractionPlan({ eventType: 'hover', pin: draftStylePin, canCollaborateAgent: true });
-  assert.equal(localHover.targetPhase, 'preview');
-  assert.equal(localHover.openHoverPreview, true);
+  assert.equal(localHover.targetPhase, 'composer');
+  assert.equal(localHover.openComposer, true);
+  assert.equal(localHover.openHoverPreview, false);
   assert.equal(localHover.openSessionCard, false);
   assert.equal(localHover.styleSummary, '已调 圆角、背景色');
   assert.deepEqual(localHover.pendingStyleItemIds, ['style:1', 'style:2']);

@@ -24,7 +24,19 @@ export const PIN_MATRIX_STATES = Object.freeze({
 });
 
 export const HOVER_PREVIEW_LEAVE_DELAY_MS = 120;
+export const PIN_HOVER_ARM_DELAY_MS = 130;
 export const PIN_HOVER_PREVIEW_MAX_WIDTH = 272;
+
+const SESSION_MATRIX_STATES = new Set([
+  PIN_MATRIX_STATES.WORKING,
+  PIN_MATRIX_STATES.NEEDS_YOU,
+  PIN_MATRIX_STATES.AWAITING_VERIFY,
+  PIN_MATRIX_STATES.ERROR,
+]);
+
+export function isSessionPinMatrixState(matrixState) {
+  return SESSION_MATRIX_STATES.has(matrixState);
+}
 
 const EMPTY = Object.freeze([]);
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
@@ -247,9 +259,20 @@ export function buildPinHoverPreviewModel(pin, {
 }
 
 /**
+ * 生成 Hover 展开胶囊顶部会话态上下文摘要条模型：
+ * - 仅对会话态（处理中 / 等你确认 / 待验证 / 已退回）输出紧凑摘要与大白话退回说明；
+ * - 草稿态（自由草稿 / 样式草稿 / 评论草稿）直接回填输入框或样式摘要栏，不叠冗余标题。
+ */
+export function buildPinCapsuleContextModel(pin, context = {}) {
+  const model = buildPinHoverPreviewModel(pin, context);
+  if (!model || !isSessionPinMatrixState(model.state)) return null;
+  return model;
+}
+
+/**
  * 7 态气泡交互矩阵决策器：
- * - `hover`：7 种状态统一只出紧凑轻预览条，绝不打开 420px Chat、绝不触发路由跳转或弹窗重放；
- * - `click`：全 7 态统一进入锁定展开的完整态会话卡（`session-card`），彻底消除极简胶囊分叉；仅元素不可见时安全回放。
+ * - `hover`：全 7 态统一由头像圆形容器本体原地形变展开为极简胶囊输入框（`composer`），绝不触发路由跳转或弹窗重放；
+ * - `click`：全 7 态统一进入锁定展开的完整态会话卡（`session-card`）；仅元素不可见时安全回放。
  */
 export function resolvePinMatrixInteraction({
   eventType = 'hover',
@@ -268,11 +291,14 @@ export function resolvePinMatrixInteraction({
       openFreeDraft: false,
       locked: false,
       targetPhase: null,
+      isUnsentDraft: false,
       styleSummary: null,
       styleDiffs: [],
       pendingStyleItemIds: [],
       draftId: null,
       draftText: '',
+      commentItemId: null,
+      commentAnnotationId: null,
       scrollToTurnId: null,
       highlightAsk: false,
       clearStyleItems: [],
@@ -283,27 +309,47 @@ export function resolvePinMatrixInteraction({
 
   const pendingStyleItems = (pin.items ?? EMPTY).filter(item => item?.kind === 'style' && item.status === 'pending');
   const isDraftStyle = matrixState === PIN_MATRIX_STATES.DRAFT_STYLE;
+  const isDraftComment = matrixState === PIN_MATRIX_STATES.DRAFT_COMMENT;
   const isFreeCanvasParked = matrixState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED;
+  const draftCommentItem = isDraftComment
+    ? [...(pin.items ?? EMPTY)].reverse().find(item => (
+        item?.kind === 'comment'
+        && item.status === 'pending'
+        && !(item.deliveredRevision > 0)
+        && !item.activeBatchId
+      )) ?? null
+    : null;
+  const isUnsentDraft = Boolean(
+    isFreeCanvasParked
+    || isDraftStyle
+    || (isDraftComment && pin.lifecycle === PIN_LIFECYCLES.DRAFT && !pin.hasDeliveryError),
+  );
   const styleSummary = isDraftStyle ? buildStylePinSummary(pin) : null;
   const styleDiffs = isDraftStyle ? buildStylePinDiffs(pin) : [];
   const pendingStyleItemIds = isDraftStyle ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
-  const draftId = isFreeCanvasParked ? (pin.id ?? null) : null;
-  const draftText = isFreeCanvasParked ? String(pin.text ?? pin.draftText ?? '') : '';
+  const freeDraftId = isFreeCanvasParked ? (pin.id ?? null) : null;
+  const freeDraftText = isFreeCanvasParked ? String(pin.text ?? pin.draftText ?? '') : '';
+  const commentDraftText = draftCommentItem ? String(resolveVisiblePromptText(draftCommentItem, '') || '') : '';
+  const commentItemId = draftCommentItem?.id ?? null;
+  const commentAnnotationId = draftCommentItem?.annotationId ?? null;
 
   if (eventType !== 'click') {
     return {
       matrixState,
-      openHoverPreview: true,
+      openHoverPreview: false,
       openSessionCard: false,
-      openComposer: false,
+      openComposer: !isPublicReview,
       openFreeDraft: false,
       locked: false,
-      targetPhase: 'preview',
+      targetPhase: isPublicReview ? null : 'composer',
+      isUnsentDraft,
       styleSummary,
       styleDiffs,
       pendingStyleItemIds,
-      draftId,
-      draftText,
+      draftId: isFreeCanvasParked ? freeDraftId : (commentAnnotationId ?? commentItemId),
+      draftText: isFreeCanvasParked ? freeDraftText : commentDraftText,
+      commentItemId,
+      commentAnnotationId,
       scrollToTurnId: pin.turnId ?? null,
       highlightAsk: false,
       clearStyleItems: [],
@@ -321,11 +367,14 @@ export function resolvePinMatrixInteraction({
       openFreeDraft: false,
       locked: true,
       targetPhase: 'session-card',
+      isUnsentDraft: true,
       styleSummary: null,
       styleDiffs: [],
       pendingStyleItemIds: [],
-      draftId,
-      draftText,
+      draftId: freeDraftId,
+      draftText: freeDraftText,
+      commentItemId: null,
+      commentAnnotationId: null,
       scrollToTurnId: null,
       highlightAsk: false,
       clearStyleItems: [],
@@ -349,11 +398,14 @@ export function resolvePinMatrixInteraction({
     openFreeDraft: false,
     locked: true,
     targetPhase: 'session-card',
+    isUnsentDraft,
     styleSummary,
     styleDiffs,
     pendingStyleItemIds,
     draftId: null,
     draftText: '',
+    commentItemId,
+    commentAnnotationId,
     scrollToTurnId: pin.turnId ?? null,
     highlightAsk: matrixState === PIN_MATRIX_STATES.NEEDS_YOU,
     clearStyleItems,

@@ -162,6 +162,8 @@ test('buildReleaseBranch 生成孤儿精简分支、不改动工作区与 HEAD�
       GIT_COMMITTER_EMAIL: 'test@example.com',
     };
     execFileSync('git', ['init', '-b', 'main'], { cwd: dir, env: gitEnv });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, env: gitEnv });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, env: gitEnv });
     execFileSync('git', ['add', '.'], { cwd: dir, env: gitEnv });
     execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, env: gitEnv });
     const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
