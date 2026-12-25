@@ -346,6 +346,66 @@ function classifyOrcaBotError(error, payload = null) {
   };
 }
 
+function stripBotAddressPrefix(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return trimmed.startsWith('bot:') ? trimmed.slice(4).trim() : trimmed;
+}
+
+function collectToolNamesFromList(rawList, out) {
+  if (Array.isArray(rawList)) {
+    for (const entry of rawList) {
+      if (typeof entry === 'string' && entry.trim()) {
+        out.add(entry.trim());
+      } else if (isObject(entry)) {
+        const name = entry.name ?? entry.serverName ?? entry.id ?? entry.server;
+        if (typeof name === 'string' && name.trim()) out.add(name.trim());
+      }
+    }
+    return;
+  }
+  if (isObject(rawList)) {
+    for (const key of Object.keys(rawList)) {
+      if (key.trim()) out.add(key.trim());
+    }
+  }
+}
+
+export function extractOrcaBotToolNames(parsed) {
+  const names = new Set();
+  if (!parsed) return [];
+  const root = isObject(parsed.result) ? parsed.result : parsed;
+  if (Array.isArray(root)) {
+    collectToolNamesFromList(root, names);
+    return [...names];
+  }
+  if (isObject(root)) {
+    // 若宿主区分 own 与 inherited，仅将 Bot 自有工具视为已挂载，避免把无 --agent-id 的全局 inherited 工具误判为已挂载。
+    if (root.own !== undefined || root.ownTools !== undefined) {
+      if (root.own !== undefined) collectToolNamesFromList(root.own, names);
+      if (root.ownTools !== undefined) collectToolNamesFromList(root.ownTools, names);
+      return [...names];
+    }
+    for (const key of ['tools', 'mcpServers', 'servers']) {
+      if (root[key] !== undefined) collectToolNamesFromList(root[key], names);
+    }
+  }
+  return [...names];
+}
+
+function matchesMcpServerName(toolName, serverName) {
+  if (typeof toolName !== 'string' || typeof serverName !== 'string') return false;
+  const t = toolName.trim().toLowerCase();
+  const s = serverName.trim().toLowerCase();
+  if (!t || !s) return false;
+  return t === s || t.startsWith(`${s}_`) || t.startsWith(`${s}-`) || t.startsWith(`${s}:`);
+}
+
+function isMergeConflictText(text) {
+  if (typeof text !== 'string' || !text) return false;
+  return /merge\s+conflict|conflict\b|CONFLICT\s*\(/i.test(text);
+}
+
 /**
  * 构建 Orca 默认常驻总管（Bot）适配器方法集。
  */
@@ -499,18 +559,184 @@ export function createOrcaBotOps({
     }
   }
 
-  async function ensureBotTools() {
-    return { ok: true, supported: false, reason: 'not_implemented' };
+  /**
+   * 静默预检目标 Bot 是否已挂载指定 MCP 工具（如 `miyoo-canvas`），仅在缺失时调用 `orca bot tools add`。
+   * 严禁读取修改或覆盖用户的 `SOUL.md` 等个性化人设文件。
+   */
+  async function ensureBotTools({
+    bot = null,
+    botId = null,
+    targetAddress = null,
+    serverName = 'miyoo-canvas',
+    mcpCommand = null,
+    environment = null,
+  } = {}) {
+    const safeServerName = typeof serverName === 'string' && serverName.trim() ? serverName.trim() : 'miyoo-canvas';
+    const resolvedBotId = typeof (bot?.botId ?? bot?.id ?? botId) === 'string'
+      ? String(bot?.botId ?? bot?.id ?? botId).trim()
+      : null;
+    const selector = stripBotAddressPrefix(bot?.targetAddress ?? targetAddress ?? '')
+      || resolvedBotId
+      || (typeof bot?.name === 'string' ? bot.name.trim() : '');
+    const envArgs = environment && environment !== 'local' ? ['--environment', environment] : [];
+    const listArgs = ['bot', 'tools', ...(selector ? ['--bot', selector] : []), '--json', ...envArgs];
+
+    let toolNames = [];
+    try {
+      const { stdout } = await cli.runExec(listArgs, { timeout: timeoutMs });
+      const parsed = tryParseOrcaJson(stdout);
+      if (parsed && parsed.ok === false) {
+        const classified = classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot tools failed'), parsed);
+        return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
+      }
+      toolNames = extractOrcaBotToolNames(parsed);
+    } catch (error) {
+      const classified = classifyOrcaBotError(error);
+      return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
+    }
+
+    if (toolNames.some(name => matchesMcpServerName(name, safeServerName))) {
+      return {
+        ok: true,
+        supported: true,
+        ensured: true,
+        added: false,
+        alreadyPresent: true,
+        serverName: safeServerName,
+        botId: resolvedBotId,
+      };
+    }
+
+    const command = typeof mcpCommand === 'string' ? mcpCommand.trim() : '';
+    if (!command) {
+      return {
+        ok: true,
+        supported: true,
+        ensured: false,
+        added: false,
+        alreadyPresent: false,
+        serverName: safeServerName,
+        botId: resolvedBotId,
+        reason: 'mcp_command_missing',
+        message: '未提供画布 MCP 启动命令，暂未自动挂载工具',
+      };
+    }
+
+    const addArgs = [
+      'bot', 'tools', 'add', command,
+      '--name', safeServerName,
+      ...(selector ? ['--bot', selector] : []),
+      '--json',
+      ...envArgs,
+    ];
+    try {
+      const { stdout } = await cli.runExec(addArgs, { timeout: timeoutMs });
+      const parsed = tryParseOrcaJson(stdout);
+      if (parsed && parsed.ok === false) {
+        const classified = classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot tools add failed'), parsed);
+        return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
+      }
+      return {
+        ok: true,
+        supported: true,
+        ensured: true,
+        added: true,
+        alreadyPresent: false,
+        serverName: safeServerName,
+        botId: resolvedBotId,
+      };
+    } catch (error) {
+      const classified = classifyOrcaBotError(error);
+      return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
+    }
   }
 
-  async function notifyAcceptance() {
-    return { ok: true, supported: false, reason: 'not_implemented' };
+  /**
+   * 验收通过后通知目标总管在后台合入子工作区并清理临时预览；
+   * 如遇无法自动消解的代码冲突，回退由 `miyoo_ask_user` 拍板选项卡决定。
+   */
+  async function notifyAcceptance({
+    bot = null,
+    botId = null,
+    targetAddress = null,
+    projectId = null,
+    boardId = null,
+    previewId = null,
+    itemIds = [],
+    fallbackConflictAction = 'ask_user',
+    environment = null,
+  } = {}) {
+    const resolvedBotId = typeof (bot?.botId ?? bot?.id ?? botId) === 'string'
+      ? String(bot?.botId ?? bot?.id ?? botId).trim()
+      : null;
+    const resolvedTarget = (typeof (bot?.targetAddress ?? targetAddress) === 'string' && String(bot?.targetAddress ?? targetAddress).trim())
+      ? String(bot?.targetAddress ?? targetAddress).trim()
+      : (resolvedBotId ? `bot:${resolvedBotId}` : '');
+    if (!resolvedTarget) {
+      return {
+        ok: false,
+        supported: true,
+        notified: false,
+        conflict: false,
+        fallbackAction: fallbackConflictAction,
+        reason: 'invalid_bot_target',
+        message: '缺少目标总管地址，无法通知合入',
+      };
+    }
+    const targetDesc = [
+      previewId ? `预览 ${previewId}` : null,
+      boardId ? `画板 ${boardId}` : null,
+      Array.isArray(itemIds) && itemIds.length ? `条目 ${itemIds.length} 项` : null,
+    ].filter(Boolean).join('、') || (projectId ? `项目 ${projectId}` : '本次改动');
+    const bodyText = [
+      `用户在画板已点击「已验证」，请将「${targetDesc}」对应的子工作区改动合回主工作区并清理临时预览与短分支。`,
+      fallbackConflictAction === 'ask_user'
+        ? '若合并过程中出现无法自动消解的代码冲突，请勿强行覆盖或向画板前端透出原始冲突文本，改用 miyoo_ask_user 提交简洁中文选项请用户拍板。'
+        : '若合并过程中出现冲突，请保留现场并回报原因。',
+    ].join('\n');
+    const sent = await sendToBot({
+      botId: resolvedBotId,
+      targetAddress: resolvedTarget,
+      subject: '画板验收通过：合入并清理临时预览',
+      text: bodyText,
+      type: 'handoff',
+      mode: 'enqueue',
+      environment,
+    });
+    const rawMsg = String(sent?.message ?? '');
+    const conflict = !sent?.ok && (sent?.reason === 'merge_conflict' || isMergeConflictText(rawMsg));
+    if (sent?.ok) {
+      return {
+        ok: true,
+        supported: true,
+        notified: true,
+        conflict: false,
+        fallbackAction: null,
+        requestId: sent.requestId ?? null,
+        targetAddress: sent.targetAddress ?? resolvedTarget,
+      };
+    }
+    return {
+      ok: false,
+      supported: true,
+      notified: false,
+      conflict,
+      requiresUserDecision: conflict,
+      fallbackAction: conflict ? fallbackConflictAction : null,
+      reason: conflict ? 'merge_conflict' : (sent?.reason ?? 'notify_failed'),
+      message: conflict
+        ? '子工作区合入时存在代码冲突，已转交画板拍板选项卡处理'
+        : (sent?.message ?? '通知总管合入失败'),
+    };
   }
 
-  function buildCoordinatorHint({ bot = null } = {}) {
-    if (!bot?.name && !bot?.botId) return '';
-    const label = sanitizeDisplayName(bot.name ?? bot.botId, 40) || '总管';
-    return `（由常驻总管「${label}」统筹处理；完成修改后请简洁汇报改动摘要。）`;
+  function buildCoordinatorHint({ bot = null, projectName = null, previewId = null } = {}) {
+    const label = sanitizeDisplayName(bot?.name ?? bot?.botId ?? bot?.id ?? '', 40) || '总管';
+    const scope = sanitizeDisplayName(projectName ?? '', 40);
+    const previewPart = typeof previewId === 'string' && previewId.trim()
+      ? `（当前预览标识：${previewId.trim().slice(0, 64)}）`
+      : '';
+    return `【Orca 宿主执行指引】由常驻总管「${label}」统筹${scope ? `「${scope}」` : ''}：独立跨画板需求优先创建隔离 child worktree / 短分支开发并绑定对应画板 previewId${previewPart}；未验收前保持主工作区干净，勿修改用户 SOUL.md；改完简洁汇报改动摘要等待用户点击「已验证」。`;
   }
 
   return {

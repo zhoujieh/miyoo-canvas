@@ -109,6 +109,8 @@ export function createChangesHttpHandler(deps) {
     media = null,
     connectedAgents = [],
     presenceHub = null,
+    askUserHub = null,
+    miyooHomeDir = null,
     directManager = defaultOrcaDirectManager,
   }) {
     try {
@@ -136,7 +138,7 @@ export function createChangesHttpHandler(deps) {
       if (pathname === '/api/changes/notify' && request.method === 'POST') {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
         const body = await readChangesJsonBody(request);
-        const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced, media, directManager });
+        const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced, media, directManager, miyooHomeDir });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'notify', batchId: result?.batchId ?? null } });
         return { status: result.statusCode, body: result };
       }
@@ -191,7 +193,7 @@ export function createChangesHttpHandler(deps) {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
-        const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
+        const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, hostAdapter, askUserHub, connectedAgents, presenceHub });
         onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'verify', verifiedIds: result?.verifiedIds ?? [] }, checkAnnotations: true });
         return { status: 200, body: result };
       }

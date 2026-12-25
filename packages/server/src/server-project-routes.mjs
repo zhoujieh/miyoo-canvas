@@ -322,6 +322,8 @@ export function createProjectRequestHandler({
         media: rt.media,
         connectedAgents,
         presenceHub: rt.events.presence,
+        askUserHub: rt.events.askUser,
+        miyooHomeDir: capturedMiyooHome,
       });
       return json(response, status, body, headers);
     }

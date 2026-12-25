@@ -4,6 +4,7 @@ import {
   getGroupSessionId,
   resolveBoardGroupId,
 } from './agent-sessions.mjs';
+import { buildGenericCoordinatorRules } from './bot-lifecycle.mjs';
 import { sanitizeCapabilityIds } from './changes-prompt.mjs';
 import { isAvailableBot, resolveBotRoutingTarget } from './host-bots.mjs';
 import {
@@ -162,6 +163,7 @@ export async function prefetchQueuedTargetPreflight({
   projectId,
   profile,
   agentSessions = null,
+  availableBots = null,
   deliveries,
   body = {},
   connectedAgents = [],
@@ -208,6 +210,7 @@ export async function prefetchQueuedTargetPreflight({
     items: preDeliverable,
     canvas: preCanvasRes?.data ?? null,
     agentSessions,
+    availableBots,
     serviceId: body.serviceId ?? null,
     targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
     connectedAgents,
@@ -223,6 +226,7 @@ export async function prefetchQueuedTargetPreflight({
           items: preDeliverable,
           canvas: preCanvasRes?.data ?? null,
           agentSessions,
+          availableBots,
           serviceId: body.serviceId ?? null,
           targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
           connectedAgents,
@@ -655,6 +659,10 @@ export function formatWakeupBatchMessage({
   skills = [],
   preferredMcps = [],
   coordinatorHint = '',
+  isBotTarget = false,
+  bot = null,
+  previewId = null,
+  hostAdapter = null,
   cropPathById = null,
   maxChars = MAX_WAKEUP_ENVELOPE_CHARS,
 } = {}) {
@@ -713,17 +721,28 @@ export function formatWakeupBatchMessage({
     ? '（本批含原生 App 画板：改完请先重新编译/刷新已启动模拟器或真机页面，调用 miyoo_report_changes 回执时会自动重抓最新截图并保留改前对比。）'
     : '';
 
-  const safeCoordinatorHint = typeof coordinatorHint === 'string' && coordinatorHint.trim() ? coordinatorHint.trim() : '';
+  const explicitHint = typeof coordinatorHint === 'string' && coordinatorHint.trim() ? coordinatorHint.trim() : '';
+  const injectBotRules = Boolean(isBotTarget && !protocolSent);
+  const genericCoordinatorRules = injectBotRules ? buildGenericCoordinatorRules({ previewId }) : '';
+  const adapterHint = (!explicitHint && injectBotRules && hostAdapter)
+    ? (() => {
+        const resolved = resolveHostAdapter(hostAdapter);
+        return typeof resolved.buildCoordinatorHint === 'function'
+          ? String(resolved.buildCoordinatorHint({ bot, projectName: safeName || null, previewId: previewId ?? null }) ?? '').trim()
+          : '';
+      })()
+    : '';
+  const safeCoordinatorHint = explicitHint || adapterHint;
 
   if (isDirect) {
-    return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, nativeRefreshHint, safeCoordinatorHint, '改完回复一句做了什么。']);
+    return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, nativeRefreshHint, genericCoordinatorRules, safeCoordinatorHint, '改完回复一句做了什么。']);
   }
 
   const toolPart = (protocolSent
     ? '请通过已连接的 MiYoo MCP 工具领取并回报进度。'
     : '请从已挂载的 MCP 列表（<mcp_servers>）中查找 miyoo-canvas 开头的服务器名（如 miyoo-canvas_xxxx，切勿硬猜 miyoo），调用其下的 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取修改单并逐项回报进度（miyoo_report_changes 最小入参：{ results: [{ id, revision, summary }] }），不要直接读取或修改修改单文件，否则画板无法显示进度、光效与完成态。') + nativeRefreshHint;
 
-  return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, safeCoordinatorHint, toolPart]);
+  return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, genericCoordinatorRules, safeCoordinatorHint, toolPart]);
 }
 
 export function resolveAutoBatchIdForAck(batches, agentId) {

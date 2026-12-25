@@ -6,6 +6,14 @@ import {
   pruneOrphanGroupBindings,
   readAgentSessions,
 } from './agent-sessions.mjs';
+import {
+  createBotCheckpoint,
+  DEFAULT_BOT_MCP_SERVER_NAME,
+  ensureBotToolsOnce,
+  hasBotProtocolSent,
+  markBotProtocolSent,
+  readBotLifecycleState,
+} from './bot-lifecycle.mjs';
 import { createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
 import { createHostDeliverySettler } from './changes-delivery-settle.mjs';
 import { resolveCropPathsForItems } from './changes-prompt.mjs';
@@ -103,7 +111,9 @@ export function createChangesDelivery(deps) {
     media = null,
     allowSilentResume = true,
     directManager = defaultOrcaDirectManager,
+    miyooHomeDir = null,
     _skipSplitCheck = false,
+    _availableBots = undefined,
   } = {}) {
     assertNoForbiddenCanvasFields(body);
     const allowedBodyKeys = new Set(['projectId', 'serviceId', 'sceneIds', 'itemIds', 'targetAgentId']);
@@ -123,6 +133,15 @@ export function createChangesDelivery(deps) {
     const agentSessions = profileDir
       ? await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(() => null)
       : null;
+    const botLifecycleState = profileDir
+      ? await readBotLifecycleState({ projectDir: projectReal, profileDir, projectId }).catch(() => null)
+      : null;
+    const adapter = resolveHostAdapter(hostAdapter);
+    const availableBots = _availableBots !== undefined
+      ? _availableBots
+      : (adapter.canListBots && adapter.canSendToBot
+          ? await adapter.listBots({ force: false }).then(r => (r?.ok && Array.isArray(r.bots) ? r.bots : null)).catch(() => null)
+          : null);
 
     if (body.serviceId !== undefined && body.serviceId !== null && (typeof body.serviceId !== 'string' || !projectIdPattern.test(body.serviceId))) {
       reject(422, 'PATCH_INVALID', 'serviceId 格式无效');
@@ -170,6 +189,7 @@ export function createChangesDelivery(deps) {
             items: preDeliverable,
             canvas: preCanvasRes?.data ?? null,
             agentSessions,
+            availableBots,
             serviceId: body.serviceId ?? null,
             targetAgentId: null,
             connectedAgents,
@@ -203,7 +223,9 @@ export function createChangesDelivery(deps) {
                 onSessionReplaced,
                 media,
                 directManager,
+                miyooHomeDir,
                 _skipSplitCheck: true,
+                _availableBots: availableBots,
               });
               splitResults.push(subRes);
             }
@@ -213,7 +235,6 @@ export function createChangesDelivery(deps) {
       }
     }
 
-    const adapter = resolveHostAdapter(hostAdapter);
     let preparedBatch = null;
     let mergedResult = null;
     let routing = null;
@@ -234,6 +255,7 @@ export function createChangesDelivery(deps) {
       projectId,
       profile,
       agentSessions,
+      availableBots,
       deliveries,
       body,
       connectedAgents,
@@ -309,6 +331,7 @@ export function createChangesDelivery(deps) {
               items: deliverable,
               canvas,
               agentSessions,
+              availableBots,
               serviceId: body.serviceId ?? null,
               targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
               connectedAgents,
@@ -323,7 +346,10 @@ export function createChangesDelivery(deps) {
             }
             assertHostAdapterSupported(routing, hostAdapter);
             const isDirect = routing.connectionMode === 'orca-direct';
-            usedProtocolSent = hasSessionProtocolSent(agentSessions, routing.sessionId);
+            const isBotTarget = routing.kind === 'bot';
+            usedProtocolSent = isBotTarget
+              ? hasBotProtocolSent(botLifecycleState, routing)
+              : hasSessionProtocolSent(agentSessions, routing.sessionId);
             directQueued = false;
 
             const isBatchRead = targetBatchId => (
@@ -460,6 +486,9 @@ export function createChangesDelivery(deps) {
               ? [...pendingNotifiedBatches.flatMap(b => b.frozenItems ?? []), ...frozenItems]
               : frozenItems;
             const cropPathById = (queueOnly && !directQueued) ? null : await resolveCropPathsForItems(reminderItems, { media });
+            const botInfo = isBotTarget
+              ? { id: routing.botId ?? null, botId: routing.botId ?? null, host: routing.host, name: routing.agentLabel, targetAddress: routing.targetAddress ?? null }
+              : null;
             messageText = (queueOnly && !directQueued)
               ? ''
               : formatWakeupBatchMessage({
@@ -471,6 +500,9 @@ export function createChangesDelivery(deps) {
                   connectionMode: isDirect ? 'orca-direct' : 'mcp',
                   skills: body.skills,
                   preferredMcps: body.preferredMcps,
+                  isBotTarget,
+                  bot: botInfo,
+                  hostAdapter,
                   cropPathById,
                 });
             textHash = hashDeliveryText(messageText);
@@ -559,6 +591,7 @@ export function createChangesDelivery(deps) {
           .filter(b => b.agentId === routing.agentId && b.status === BATCH_STATUS.NOTIFIED && b.hasHostReceipt)
           .flatMap(b => b.frozenItems ?? []);
         const reminderItems = allQueuedItems.length ? allQueuedItems : (targetBatch.frozenItems ?? []);
+        const isReminderBot = routing.kind === 'bot';
         const reminderText = formatWakeupBatchMessage({
           projectName: profile?.name ?? null,
           frozenItems: reminderItems,
@@ -566,11 +599,16 @@ export function createChangesDelivery(deps) {
           isReminder: true,
           protocolSent: usedProtocolSent,
           connectionMode: routing.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
+          isBotTarget: isReminderBot,
+          bot: isReminderBot ? { id: routing.botId ?? null, botId: routing.botId ?? null, host: routing.host, name: routing.agentLabel, targetAddress: routing.targetAddress ?? null } : null,
+          hostAdapter,
         });
         const sent = await adapter.sendToTarget(routing, { text: reminderText, retryRequestId: null }).catch(() => null);
         if (sent?.ok) {
           wakeupSkipped = false;
-          if (routing.connectionMode !== 'orca-direct' && !usedProtocolSent && routing.sessionId) {
+          if (isReminderBot && !usedProtocolSent) {
+            await markBotProtocolSent({ projectDir: projectReal, profileDir, projectId, bot: routing }).catch(() => {});
+          } else if (routing.connectionMode !== 'orca-direct' && !usedProtocolSent && routing.sessionId) {
             await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId, now }).catch(() => {});
           }
         }
@@ -649,6 +687,31 @@ export function createChangesDelivery(deps) {
         data: { ...lockResult.data, items: hydratedItems },
         summary: summarizeView(hydratedItems, lockResult.data.batches),
       };
+    }
+
+    if (routing?.kind === 'bot') {
+      const botInfo = {
+        id: routing.botId ?? null,
+        botId: routing.botId ?? null,
+        host: routing.host,
+        name: routing.agentLabel,
+        targetAddress: routing.targetAddress ?? null,
+      };
+      await ensureBotToolsOnce({
+        hostAdapter: adapter,
+        bot: botInfo,
+        serverName: DEFAULT_BOT_MCP_SERVER_NAME,
+        miyooHomeDir,
+      }).catch(() => {});
+      await createBotCheckpoint({
+        projectDir: projectReal,
+        profileDir,
+        projectId,
+        batchId: preparedBatch.batchId,
+        bot: botInfo,
+        hostAdapter: adapter,
+        now,
+      }).catch(() => {});
     }
 
     return executeHostDeliveryAndSettle({
