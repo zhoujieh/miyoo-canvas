@@ -2,6 +2,7 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
+import { validateBotSelection } from './host-bots.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { createSessionViewHelpers } from './agent-sessions-view.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -48,6 +49,8 @@ export function emptyAgentSessionsDoc(projectId) {
     sessions: {},
     groups: {},
     protocolSent: {},
+    selectedBot: null,
+    sceneBots: {},
   };
 }
 
@@ -151,6 +154,15 @@ function normalizeDoc(raw, projectId = null) {
     for (const [rawKey, val] of Object.entries(raw.protocolSent)) {
       const sessionId = normalizeOrcaSessionId(rawKey);
       if (sessionId && val) doc.protocolSent[sessionId] = true;
+    }
+  }
+  doc.selectedBot = validateBotSelection(raw.selectedBot);
+  if (isObject(raw.sceneBots)) {
+    for (const [key, val] of Object.entries(raw.sceneBots)) {
+      const valid = validateBotSelection(val);
+      if (valid && typeof key === 'string' && key.trim()) {
+        doc.sceneBots[key.trim()] = valid;
+      }
     }
   }
   return doc;
@@ -707,6 +719,54 @@ export async function pruneOrphanGroupBindings({
     },
   });
   return { pruned, doc };
+}
+
+export function getBotSelection(doc, { sceneId = null, groupId = null } = {}) {
+  if (!isObject(doc)) return null;
+  const sceneBots = isObject(doc.sceneBots) ? doc.sceneBots : {};
+  if (sceneId && typeof sceneId === 'string') {
+    const byScene = validateBotSelection(sceneBots[sceneId.trim()]);
+    if (byScene) return byScene;
+  }
+  if (groupId && typeof groupId === 'string' && groupId !== UNGROUPED_GROUP_KEY && groupId !== ':overview') {
+    const byGroup = validateBotSelection(sceneBots[groupId.trim()]);
+    if (byGroup) return byGroup;
+  }
+  return validateBotSelection(doc.selectedBot);
+}
+
+export async function setBotSelection({
+  projectDir,
+  profileDir,
+  projectId,
+  selection = null,
+  sceneId = null,
+  groupId = null,
+} = {}) {
+  const validSelection = selection === null ? null : validateBotSelection(selection);
+  if (selection !== null && !validSelection) {
+    throw new Error('总管选择记录格式无效');
+  }
+  const slotKey = (typeof sceneId === 'string' && sceneId.trim())
+    ? sceneId.trim()
+    : (typeof groupId === 'string' && groupId.trim() && groupId !== UNGROUPED_GROUP_KEY && groupId !== ':overview'
+      ? groupId.trim()
+      : null);
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      doc.sceneBots ??= {};
+      if (!slotKey) {
+        doc.selectedBot = validSelection;
+      } else if (!validSelection) {
+        delete doc.sceneBots[slotKey];
+      } else {
+        doc.sceneBots[slotKey] = validSelection;
+      }
+    },
+  });
 }
 
 const sessionViews = createSessionViewHelpers({
