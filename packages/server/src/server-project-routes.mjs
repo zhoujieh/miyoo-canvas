@@ -5,6 +5,8 @@ import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-pro
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
+import { createMockGateway } from './mock-gateway.mjs';
+import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, handlePresence, validAgentId } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
@@ -15,6 +17,7 @@ import { buildCanvasApiResponse, sanitizePublicEditResponseBody } from './public
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
+import { handleSurfaceProjectRoutes } from './server-surfaces-routes.mjs';
 import { shouldIssuePageToken } from './snapshot-image.mjs';
 import { appendOpLog } from './sqlite-ledger.mjs';
 import {
@@ -24,6 +27,20 @@ import {
 } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 import { getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
+
+const surfaceServicesByRt = new WeakMap();
+
+function getOrCreateSurfaceServices(rt) {
+  let services = surfaceServicesByRt.get(rt);
+  if (!services) {
+    services = {
+      nativeSurfaces: createNativeSurfaceRegistry(),
+      mockGateway: createMockGateway(),
+    };
+    surfaceServicesByRt.set(rt, services);
+  }
+  return services;
+}
 
 export function createProjectRequestHandler({
   network,
@@ -292,6 +309,21 @@ export function createProjectRequestHandler({
       verifyControlToken: token => validControlToken(token, controlToken),
     });
     if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
+
+    const surfaceServices = getOrCreateSurfaceServices(rt);
+    const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
+      origin,
+      meta,
+      rt,
+      profileDir: resolveEffectiveProfileDir(meta),
+      isPublicReview: network.isPublicReview,
+      readJsonBody,
+      verifyControlToken: token => validControlToken(token, controlToken),
+      verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+      nativeSurfaces: surfaceServices.nativeSurfaces,
+      mockGateway: surfaceServices.mockGateway,
+    });
+    if (surfaceResult) return json(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers);
 
     const layoutGuardResult = await handleLayoutGuardRoute(request, {
       subpath,
