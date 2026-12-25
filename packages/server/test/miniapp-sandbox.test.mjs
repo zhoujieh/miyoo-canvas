@@ -29,16 +29,16 @@ test('[沙箱] miniapp-sandbox：默认 750rpx 双向换算与容器环境变量
   assert.equal(unit.pxToRpx(100), 200);
 
   const sandbox = buildMiniAppSandboxEnv(board);
-  assert.equal(sandbox.env.MIYOO_SURFACE, 'miniapp');
-  assert.equal(sandbox.env.MIYOO_BOARD_ID, 'mini-home');
-  assert.equal(sandbox.env.MIYOO_APP_ID, 'wx1234567890abcdef');
-  assert.equal(sandbox.env.MIYOO_ENTRY_PATH, '/pages/home/index');
-  assert.equal(sandbox.env.MIYOO_DESIGN_WIDTH, '750');
-  assert.equal(sandbox.env.MIYOO_UNIT, 'rpx');
-  assert.equal(sandbox.env.MIYOO_CAPSULE_WIDTH, String(DEFAULT_MINIAPP_CAPSULE.width));
-  assert.equal(sandbox.env.MIYOO_CAPSULE_HEIGHT, String(DEFAULT_MINIAPP_CAPSULE.height));
-  assert.equal(sandbox.env.MIYOO_SAFE_AREA_TOP, '44');
-  assert.equal(sandbox.env.MIYOO_NAVIGATION_STYLE, 'custom');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_SURFACE, 'miniapp');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_BOARD_ID, 'mini-home');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_APP_ID, 'wx1234567890abcdef');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_ENTRY_PATH, '/pages/home/index');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_DESIGN_WIDTH, '750');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_UNIT, 'rpx');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_CAPSULE_WIDTH, String(DEFAULT_MINIAPP_CAPSULE.width));
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_CAPSULE_HEIGHT, String(DEFAULT_MINIAPP_CAPSULE.height));
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_SAFE_AREA_TOP, '44');
+  assert.equal(sandbox.env.MINIAPP_SANDBOX_NAVIGATION_STYLE, 'custom');
   assert.equal(sandbox.capsule.rect.x, 375 - DEFAULT_MINIAPP_CAPSULE.right - DEFAULT_MINIAPP_CAPSULE.width);
   assert.equal(sandbox.capsule.rect.y, 48);
 });
