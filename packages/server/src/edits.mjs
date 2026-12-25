@@ -663,7 +663,7 @@ export async function editDocument(
         if (name === 'annotations') {
           assertAnnotationBytesQuota(next, maxAnnotationBytes, reject);
         }
-        const result = await loadProject(projectDir, profileDir, { name, data: next, original: data });
+        const result = await loadProject(projectDir, profileDir, { name, data: next, original: data, originalEtag: expectedEtag });
         const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
         const existing = new Set(result.previousDiagnostics.filter(issue => issue.level === 'error').map(errorKey));
         const added = result.diagnostics.filter(issue => issue.level === 'error' && !existing.has(errorKey(issue)));
@@ -719,6 +719,7 @@ export async function editDocument(
         changesMutated,
         targets,
         deletedNote,
+        appliedPatch: body,
       };
     }
     const knownPublicDirs = [projectDir, profileDir].filter(Boolean);

@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { withFileLock } from '@miyoo/schema';
 import { replaceSessionInRegistry } from './agent-sessions.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
-import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
+import {
+  compactLedgerThreadTurns,
+  getLedgerThreadTurn,
+  listLedgerThreadTurns,
+  upsertLedgerThreadTurn,
+} from './sqlite-ledger.mjs';
 
 export const THREADS_DIRNAME = 'threads';
 export const THREADS_INDEX_FILENAME = 'index.json';
@@ -108,7 +110,7 @@ export async function settleFailedTurnAndNotify({
       status: 'failed',
       updatedAt,
     });
-  } catch {}
+  } catch { /* ignore observer callback errors */ }
 }
 
 const RECOVERABLE_OFFLINE_REASONS = new Set([
@@ -175,7 +177,7 @@ export function extractSessionMessages(payload) {
     messages.push({
       index: i,
       id: id || null,
-      role: role || (kind === 'user' ? 'user' : (kind === 'assistant' ? 'assistant' : 'assistant')),
+      role: role || (kind === 'user' ? 'user' : 'assistant'),
       kind: kind || 'message',
       text,
       fingerprint: fingerprintEntry(role, kind, text),
@@ -208,19 +210,17 @@ export function hasCursorAnchorMatch(messages = [], cursorBefore = null) {
   if (!cursorBefore.lastId && !cursorBefore.lastFingerprint) {
     return Number.isInteger(cursorBefore.count) && cursorBefore.count <= list.length;
   }
-  if (cursorBefore.lastId) {
-    if (list.some(item => item?.id && item.id === cursorBefore.lastId)) return true;
+  if (cursorBefore.lastId && list.some(item => item?.id && item.id === cursorBefore.lastId)) {
+    return true;
   }
-  if (cursorBefore.lastFingerprint) {
-    if (list.some(item => item?.fingerprint === cursorBefore.lastFingerprint)) return true;
+  if (cursorBefore.lastFingerprint && list.some(item => item?.fingerprint === cursorBefore.lastFingerprint)) {
+    return true;
   }
   return false;
 }
 
 /**
  * 仅截取 `(cursorBefore .. latest]` 增量消息切片，确保单会话连发 A/B/C 多钉零串台。
- * 当 `cursorBefore.lastId` / `lastFingerprint` 非空但在定长尾部窗口内未命中时，
- * 说明游标已滑出窗口，整个窗口均位于游标之后，返回完整窗口 `list.slice()`，严禁按 count 切出空数组。
  */
 export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
   const list = Array.isArray(messages) ? messages : [];
@@ -268,135 +268,17 @@ export function extractTurnReplyExcerpt(deltaMessages = [], maxLen = 400) {
   return '';
 }
 
-async function resolveSafeThreadsDir(projectDir, profileDir, { create = false } = {}) {
-  if (!profileDir) return null;
-  const projectReal = projectDir ? await realpath(projectDir).catch(() => path.resolve(projectDir)) : null;
-  const parentDir = path.dirname(profileDir);
-  const parentStat = await lstat(parentDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (parentStat?.isSymbolicLink()) throw new Error('本机配置父目录禁止符号链接');
-
-  if (create) await mkdir(profileDir, { recursive: true, mode: 0o700 });
-  const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!profileStat) return null;
-  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) throw new Error('本机配置目录必须是普通目录');
-  const profileReal = await realpath(profileDir);
-  if (projectReal && within(projectReal, profileReal)) {
-    throw new Error('对话归档目录不得位于项目仓库内');
-  }
-
-  const threadsDir = path.join(profileReal, THREADS_DIRNAME);
-  if (create) await mkdir(threadsDir, { recursive: true, mode: 0o700 });
-  const dirStat = await lstat(threadsDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!dirStat) return null;
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw new Error('threads 目录必须是普通目录');
-  const threadsReal = await realpath(threadsDir);
-  if (!within(profileReal, threadsReal)) throw new Error('threads 目录越界');
-  return threadsReal;
-}
-
-async function atomicWriteJson(file, data) {
-  const tmpFile = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  const text = JSON.stringify(data, null, 2) + '\n';
-  try {
-    await writeFile(tmpFile, text, { mode: 0o600 });
-    await rename(tmpFile, file);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {});
-    throw error;
-  }
-}
-
-function toIndexEntry(payload) {
-  return {
-    turnId: payload.turnId,
-    batchId: payload.batchId ?? null,
-    sessionId: payload.sessionId ?? null,
-    agentId: payload.agentId ?? null,
-    itemIds: Array.isArray(payload.itemIds) ? payload.itemIds : [],
-    anchorIds: Array.isArray(payload.anchorIds) ? payload.anchorIds : [],
-    status: payload.status ?? 'replied',
-    createdAt: payload.createdAt ?? '',
-    updatedAt: payload.updatedAt ?? payload.createdAt ?? '',
-  };
-}
-
-async function readThreadIndexFile(dir) {
-  const indexFile = path.join(dir, THREADS_INDEX_FILENAME);
-  const st = await lstat(indexFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
-  try {
-    const parsed = JSON.parse(await readFile(indexFile, 'utf8'));
-    if (!isObject(parsed) || !Array.isArray(parsed.turns)) return null;
-    return parsed.turns.filter(entry => isObject(entry) && typeof entry.turnId === 'string' && SAFE_TURN_ID_RE.test(entry.turnId));
-  } catch {
-    return null;
-  }
-}
-
-async function rebuildThreadIndex(dir) {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
-  const turns = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === THREADS_INDEX_FILENAME) continue;
-    const turnId = entry.name.slice(0, -5);
-    if (!SAFE_TURN_ID_RE.test(turnId)) continue;
-    const file = path.join(dir, entry.name);
-    const st = await lstat(file).catch(() => null);
-    if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-    try {
-      const parsed = JSON.parse(await readFile(file, 'utf8'));
-      if (isObject(parsed)) {
-        turns.push(toIndexEntry({ ...parsed, turnId: parsed.turnId || turnId }));
-      }
-    } catch { /* skip corrupt file */ }
-  }
-  turns.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-  await atomicWriteJson(path.join(dir, THREADS_INDEX_FILENAME), {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    turns,
-  }).catch(() => {});
-  return turns;
-}
-
-const indexWriteChains = new Map();
-function runSerializedIndexUpdate(dir, task) {
-  const indexFile = path.join(dir, THREADS_INDEX_FILENAME);
-  const prev = indexWriteChains.get(dir) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(() => withFileLock(indexFile, task));
-  const tracked = next.finally(() => {
-    if (indexWriteChains.get(dir) === tracked) indexWriteChains.delete(dir);
-  });
-  indexWriteChains.set(dir, tracked);
-  return next;
-}
-
 /**
- * 将单轮增量归因切片原子持久化至 `~/.miyoo/projects/<id>/threads/<turnId>.json`（绝不写入项目 `canvas/`），
- * 并维护 `threads/index.json` 轻量元数据索引与上限淘汰（默认保留最近 300 轮）。
+ * 将单轮增量归因切片写入本机 `profileDir` 下的 `node:sqlite` WAL 运行库（亚毫秒级，绝不污染项目 `canvas/`），
+ * 自动合并既有轮次字段并按上限淘汰最旧记录（默认保留最近 300 轮）。
  */
 export async function saveThreadTurn({ projectDir, profileDir, projectId = null, turn, maxTurns = MAX_STORED_THREAD_TURNS }) {
   if (!profileDir || !isObject(turn)) return null;
   const turnId = typeof turn.turnId === 'string' && SAFE_TURN_ID_RE.test(turn.turnId)
     ? turn.turnId
     : `turn_${randomUUID().slice(0, 12)}`;
-  const dir = await resolveSafeThreadsDir(projectDir, profileDir, { create: true });
-  if (!dir) return null;
 
-  const file = path.join(dir, `${turnId}.json`);
-  const existingStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
-    throw new Error('对话归档文件必须是普通文件');
-  }
-
-  let existingPayload = null;
-  if (existingStat) {
-    try {
-      const parsed = JSON.parse(await readFile(file, 'utf8'));
-      if (isObject(parsed)) existingPayload = parsed;
-    } catch { /* ignore unreadable existing */ }
-  }
-
+  const existingPayload = getLedgerThreadTurn({ projectDir, profileDir, turnId });
   const now = new Date().toISOString();
   const payload = {
     turnId,
@@ -424,49 +306,18 @@ export async function saveThreadTurn({ projectDir, profileDir, projectId = null,
     createdAt: turn.createdAt ?? existingPayload?.createdAt ?? now,
     updatedAt: now,
   };
-  await atomicWriteJson(file, payload);
 
-  const retentionLimit = Math.max(1, Number(maxTurns) || MAX_STORED_THREAD_TURNS);
-  await runSerializedIndexUpdate(dir, async () => {
-    let entries = await readThreadIndexFile(dir);
-    if (!entries) {
-      entries = await rebuildThreadIndex(dir);
-    }
-    const nextEntry = toIndexEntry(payload);
-    const filtered = entries.filter(item => item.turnId !== turnId);
-    filtered.push(nextEntry);
-    filtered.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-
-    const evicted = filtered.length > retentionLimit
-      ? filtered.splice(0, filtered.length - retentionLimit)
-      : [];
-    await atomicWriteJson(path.join(dir, THREADS_INDEX_FILENAME), {
-      version: 1,
-      updatedAt: now,
-      turns: filtered,
-    });
-    for (const old of evicted) {
-      if (old?.turnId && old.turnId !== turnId && SAFE_TURN_ID_RE.test(old.turnId)) {
-        await unlink(path.join(dir, `${old.turnId}.json`)).catch(() => {});
-      }
-    }
-  }).catch(() => {});
-
-  return payload;
+  return upsertLedgerThreadTurn({
+    projectDir,
+    profileDir,
+    payload,
+    maxTurns: Math.max(1, Number(maxTurns) || MAX_STORED_THREAD_TURNS),
+  });
 }
 
 export async function readThreadTurn({ projectDir, profileDir, turnId }) {
   if (!profileDir || typeof turnId !== 'string' || !SAFE_TURN_ID_RE.test(turnId) || turnId === 'index') return null;
-  const dir = await resolveSafeThreadsDir(projectDir, profileDir, { create: false });
-  if (!dir) return null;
-  const file = path.join(dir, `${turnId}.json`);
-  const st = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
-  try {
-    return JSON.parse(await readFile(file, 'utf8'));
-  } catch {
-    return null;
-  }
+  return getLedgerThreadTurn({ projectDir, profileDir, turnId });
 }
 
 export async function listThreadTurns({
@@ -480,8 +331,6 @@ export async function listThreadTurns({
   limit = 50,
 } = {}) {
   if (!profileDir) return [];
-  const dir = await resolveSafeThreadsDir(projectDir, profileDir, { create: false });
-  if (!dir) return [];
   const normSid = sessionId ? (normalizeOrcaSessionId(sessionId) ?? sessionId) : null;
   const cleanAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
   const allowedSessionIds = new Set();
@@ -491,38 +340,21 @@ export async function listThreadTurns({
       if (normalized) allowedSessionIds.add(normalized);
     }
   }
+  return listLedgerThreadTurns({
+    projectDir,
+    profileDir,
+    normSessionId: normSid,
+    cleanAgentId,
+    allowedSessionIds,
+    anchorId,
+    itemId,
+    limit,
+  });
+}
 
-  let indexEntries = await readThreadIndexFile(dir);
-  if (!indexEntries) {
-    indexEntries = await runSerializedIndexUpdate(dir, async () => (
-      (await readThreadIndexFile(dir)) ?? rebuildThreadIndex(dir)
-    )).catch(() => rebuildThreadIndex(dir));
-  }
-
-  const matchedMeta = [];
-  for (const meta of indexEntries) {
-    if (!meta || !meta.turnId) continue;
-    if (normSid && meta.sessionId !== normSid) continue;
-    if (cleanAgentId) {
-      const matchesAgent = meta.agentId === cleanAgentId;
-      const matchesMappedSession = Boolean(meta.sessionId && allowedSessionIds.has(meta.sessionId));
-      if (!matchesAgent && !matchesMappedSession) continue;
-    } else if (allowedSessionIds.size > 0 && (!meta.sessionId || !allowedSessionIds.has(meta.sessionId))) {
-      continue;
-    }
-    if (anchorId && !(Array.isArray(meta.anchorIds) && meta.anchorIds.includes(anchorId))) continue;
-    if (itemId && !(Array.isArray(meta.itemIds) && meta.itemIds.includes(itemId))) continue;
-    matchedMeta.push(meta);
-  }
-
-  matchedMeta.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-  const maxItems = Math.max(1, Math.min(200, Number(limit) || 50));
-  const selected = matchedMeta.slice(-maxItems);
-
-  const loaded = await Promise.all(
-    selected.map(meta => readThreadTurn({ projectDir, profileDir, turnId: meta.turnId })),
-  );
-  return loaded.filter(Boolean).sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+export async function compactOldTurns({ projectDir, profileDir, maxTurns = MAX_STORED_THREAD_TURNS } = {}) {
+  if (!profileDir) return { kept: 0, evicted: 0, evictedTurnIds: [] };
+  return compactLedgerThreadTurns({ projectDir, profileDir, maxTurns });
 }
 
 /**
@@ -599,7 +431,7 @@ export async function silentResumeOrcaSession({
     title: oldSession.label || undefined,
     prompt: undefined,
     environment,
-    focus: false, // 明确后台静默续跑，绝不传 --focus 抢焦点
+    focus: false,
   });
 
   if (!launchRes?.ok || !launchRes.sessionId) {

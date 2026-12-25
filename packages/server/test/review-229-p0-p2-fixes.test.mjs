@@ -11,7 +11,7 @@ import { installReplayWriteGuard } from '../src/bridge/anchor-replay.js';
 import { mutateChangeSheetDrafts, notifyChanges } from '../src/changes.mjs';
 import { createOrcaDirectManager } from '../src/orca-direct.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
-import { readThreadTurn, THREADS_INDEX_FILENAME } from '../src/thread-store.mjs';
+import { listThreadTurns, readThreadTurn } from '../src/thread-store.mjs';
 import { resolveItemRouting } from '../src/wakeup-message.mjs';
 
 async function setupWorkspace(t) {
@@ -242,7 +242,7 @@ test('[业务] #229 返修 P2：预检与直发失败回滚收敛 running 轮次
     '直发失败回滚必须推送终态 thread-stream 事件',
   );
 
-  // 3) threads/index.json 跨进程并发写入：双子进程各写 6 轮，索引不丢任何一项
+  // 3) thread-store SQLite WAL 跨进程并发写入：双子进程各写 6 轮，不丢任何一项
   const execFileAsync = promisify(execFile);
   const threadStoreUrl = new URL('../src/thread-store.mjs', import.meta.url).href;
   const workerCode = `
@@ -267,8 +267,8 @@ test('[业务] #229 返修 P2：预检与直发失败回滚收敛 running 轮次
     execFileAsync(process.execPath, ['--input-type=module', '-e', workerCode, 'procA', env.projectDir, env.profileDir, env.projectId]),
     execFileAsync(process.execPath, ['--input-type=module', '-e', workerCode, 'procB', env.projectDir, env.profileDir, env.projectId]),
   ]);
-  const indexDoc = JSON.parse(await readFile(path.join(env.profileDir, 'threads', THREADS_INDEX_FILENAME), 'utf8'));
-  const ids = new Set(indexDoc.turns.map(x => x.turnId));
+  const allTurns = await listThreadTurns({ projectDir: env.projectDir, profileDir: env.profileDir, sessionId: sid, limit: 50 });
+  const ids = new Set(allTurns.map(x => x.turnId));
   for (let i = 0; i < 6; i += 1) {
     assert.ok(ids.has(`procA_${i}`), `跨进程并发写不应丢失 procA_${i}`);
     assert.ok(ids.has(`procB_${i}`), `跨进程并发写不应丢失 procB_${i}`);

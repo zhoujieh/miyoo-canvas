@@ -1,36 +1,58 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
+import {
+  TRUST_DOMAINS,
+  enforceZeroTrustRoute,
+  redactOutboundPayload,
+} from './security-gateway.mjs';
 import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
 
 const defaultCapabilitiesService = createAgentCapabilitiesService();
+const MAX_BOARD_COUNT_CACHE = 256;
+// canvasFilePath -> { mtimeMs, size, ino, boardCount }
+const boardCountCache = new Map();
 
-function isSameOriginUrl(headerValue, origin) {
-  if (!headerValue) return true;
-  try {
-    return new URL(headerValue).origin === origin;
-  } catch {
-    return false;
+export function clearBoardCountCache() {
+  boardCountCache.clear();
+}
+
+function cacheBoardCountEntry(filePath, entry) {
+  if (boardCountCache.has(filePath)) boardCountCache.delete(filePath);
+  boardCountCache.set(filePath, entry);
+  while (boardCountCache.size > MAX_BOARD_COUNT_CACHE) {
+    const oldest = boardCountCache.keys().next().value;
+    boardCountCache.delete(oldest);
   }
 }
 
-function assertLocalSameOriginAndPageToken(request, origin, verifyPageToken) {
-  const fetchSite = request.headers?.['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return { status: 403, body: { code: 'CROSS_SITE_FORBIDDEN', message: '禁止跨站读取对话归档' } };
+async function readCachedBoardCount(projectDir, readJsonFile = readOptionalJsonFile) {
+  const canvasFile = path.join(projectDir, 'canvas', 'canvas.json');
+  let st = null;
+  try {
+    st = await lstat(canvasFile);
+  } catch {
+    boardCountCache.delete(canvasFile);
+    return 0;
   }
-  if (request.headers?.origin && request.headers.origin !== origin) {
-    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
+  if (!st.isFile() || st.isSymbolicLink()) {
+    boardCountCache.delete(canvasFile);
+    return 0;
   }
-  if (!isSameOriginUrl(request.headers?.referer, origin)) {
-    return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Referer 来源不匹配' } };
+  const hit = boardCountCache.get(canvasFile);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) {
+    return hit.boardCount;
   }
-  const pageToken = request.headers?.['x-miyoo-page-token'];
-  if (typeof pageToken !== 'string' || !pageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(pageToken)) {
-    return { status: 403, body: { code: 'PAGE_TOKEN_INVALID', message: '可信画布页面令牌缺失或无效' } };
-  }
-  return null;
+  const canvasJson = await readJsonFile(canvasFile);
+  const boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
+  cacheBoardCountEntry(canvasFile, {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    ino: st.ino,
+    boardCount,
+  });
+  return boardCount;
 }
 
 function resolveMappedSessionIdsForAgent(rt, agentId) {
@@ -67,38 +89,37 @@ export async function readOptionalJsonFile(filePath) {
   }
 }
 
-export async function buildProjectsListPayload({ syncRegistry, getVisibleMetas, runtimes }) {
+export async function buildProjectsListPayload({
+  syncRegistry,
+  getVisibleMetas,
+  runtimes,
+  isPublicReview = false,
+  readJsonFile = readOptionalJsonFile,
+}) {
   await syncRegistry();
   const visibleMetas = await getVisibleMetas();
   const list = [];
   for (const meta of visibleMetas) {
     const rt = runtimes.get(meta.slug);
-    let boardCount = 0;
-    if (rt) {
-      const data = await rt.load().catch(() => null);
-      boardCount = data?.canvas?.scenes?.length ?? 0;
-    } else {
-      const canvasJson = await readOptionalJsonFile(path.join(meta.projectDir, 'canvas', 'canvas.json'));
-      boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
-    }
-    list.push({
+    const boardCount = await readCachedBoardCount(meta.projectDir, readJsonFile);
+    const item = {
       slug: meta.slug,
       projectId: meta.projectId,
-      projectDir: meta.projectDir,
-      profileDir: meta.profileDir,
-      title: meta.title,
+      ...(isPublicReview ? {} : { projectDir: meta.projectDir, profileDir: meta.profileDir }),
+      title: typeof meta.title === 'string' ? redactOutboundPayload(meta.title) : meta.title,
       lastUsedAt: meta.lastUsedAt,
       loaded: Boolean(rt),
       boardCount,
       url: `/${meta.slug}/`,
-    });
+    };
+    list.push(item);
   }
   return list;
 }
 
 /**
- * 分发 v0.14.0 新增本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
- * 保持 `server.mjs` 体积精简且所有高敏感只读/交互接口严格遵守本地同源与公网 403 边界。
+ * 分发本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
+ * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
  */
 export async function handleV14ProjectRoute(request, subpath, {
   origin,
@@ -110,60 +131,114 @@ export async function handleV14ProjectRoute(request, subpath, {
   verifyControlToken = null,
   capabilitiesResolver = null,
 }) {
+  const verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token));
+  const knownDirs = [meta?.projectDir, profileDir].filter(Boolean);
+
   if (subpath === '/api/ask-user' || /^\/api\/ask-user\/[^/]+\/answer$/.test(subpath)) {
-    return rt.events.askUser.handleRoute(request, subpath, origin, {
-      isPublicReview,
-      verifyPageToken: rt.verifyPageToken,
-      verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
-      verifyControlToken,
-      readJsonBody,
-    });
+    return enforceZeroTrustRoute(
+      request,
+      {
+        allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT],
+        methods: subpath === '/api/ask-user' ? ['GET', 'POST'] : ['POST'],
+        requirePageToken: false,
+        publicForbiddenMessage: '公网评审模式禁止访问拍板接口',
+        crossSiteMessage: '禁止跨站访问拍板接口',
+        redactOutbound: true,
+      },
+      {
+        origin,
+        isPublicReview,
+        verifyPageToken: null,
+        verifyAgentToken,
+        verifyControlToken,
+        knownDirs,
+      },
+      () => rt.events.askUser.handleRoute(request, subpath, origin, {
+        isPublicReview,
+        verifyPageToken: rt?.verifyPageToken,
+        verifyAgentToken,
+        verifyControlToken,
+        readJsonBody,
+      }),
+    );
   }
 
   if (subpath === '/api/threads') {
-    if (isPublicReview) {
-      return { status: 403, body: { code: 'PUBLIC_FORBIDDEN', message: '公网评审模式禁止读取本地对话归档' } };
-    }
-    if (request.method !== 'GET') {
-      return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
-    }
-    const authError = assertLocalSameOriginAndPageToken(request, origin, rt?.verifyPageToken);
-    if (authError) return authError;
-    const parsed = new URL(request.url, origin);
-    const agentId = parsed.searchParams.get('agentId')?.trim() || null;
-    const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
-    const turnId = parsed.searchParams.get('turnId');
-    if (turnId) {
-      const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
-      if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
-      if (agentId && turn.agentId !== agentId && !(turn.sessionId && mappedSessionIds.includes(turn.sessionId))) {
-        return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
-      }
-      return { status: 200, body: { ok: true, turn } };
-    }
-    const turns = await listThreadTurns({
-      projectDir: meta.projectDir,
-      profileDir,
-      sessionId: parsed.searchParams.get('sessionId'),
-      agentId,
-      sessionIds: mappedSessionIds,
-      anchorId: parsed.searchParams.get('anchorId'),
-      itemId: parsed.searchParams.get('itemId'),
-      limit: Number(parsed.searchParams.get('limit')) || 50,
-    });
-    return { status: 200, body: { ok: true, turns } };
+    return enforceZeroTrustRoute(
+      request,
+      {
+        allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER],
+        methods: ['GET'],
+        requirePageToken: true,
+        publicForbiddenMessage: '公网评审模式禁止读取本地对话归档',
+        crossSiteMessage: '禁止跨站读取对话归档',
+        redactOutbound: true,
+        omitOutboundKeys: ['sessionId', 'cursorBefore', 'cursorAfter'],
+      },
+      {
+        origin,
+        isPublicReview,
+        verifyPageToken: rt?.verifyPageToken,
+        knownDirs,
+      },
+      async () => {
+        const parsed = new URL(request.url, origin);
+        const agentId = parsed.searchParams.get('agentId')?.trim() || null;
+        const mappedSessionIds = agentId ? resolveMappedSessionIdsForAgent(rt, agentId) : [];
+        const turnId = parsed.searchParams.get('turnId');
+        if (turnId) {
+          const turn = await readThreadTurn({ projectDir: meta.projectDir, profileDir, turnId });
+          if (!turn) return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+          if (agentId && turn.agentId !== agentId && !(turn.sessionId && mappedSessionIds.includes(turn.sessionId))) {
+            return { status: 404, body: { code: 'TURN_NOT_FOUND', message: '未找到对应轮次归档' } };
+          }
+          return { status: 200, body: { ok: true, turn } };
+        }
+        const turns = await listThreadTurns({
+          projectDir: meta.projectDir,
+          profileDir,
+          sessionId: parsed.searchParams.get('sessionId'),
+          agentId,
+          sessionIds: mappedSessionIds,
+          anchorId: parsed.searchParams.get('anchorId'),
+          itemId: parsed.searchParams.get('itemId'),
+          limit: Number(parsed.searchParams.get('limit')) || 50,
+        });
+        return { status: 200, body: { ok: true, turns } };
+      },
+    );
   }
 
   if (subpath === '/api/agent-capabilities') {
-    const resolver = typeof capabilitiesResolver === 'function'
-      ? capabilitiesResolver
-      : (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
-    return resolver(request, {
-      origin,
-      meta,
-      rt,
-      isPublicReview,
-    });
+    return enforceZeroTrustRoute(
+      request,
+      {
+        allowedDomains: [TRUST_DOMAINS.LOCAL_OWNER],
+        methods: ['GET'],
+        requirePageToken: true,
+        publicForbiddenMessage: '公网评审模式禁止访问本地能力发现接口',
+        crossSiteMessage: '禁止跨站读取本地能力清单',
+        redactOutbound: true,
+        scrubPathsAlways: true,
+      },
+      {
+        origin,
+        isPublicReview,
+        verifyPageToken: rt?.verifyPageToken,
+        knownDirs,
+      },
+      () => {
+        const resolver = typeof capabilitiesResolver === 'function'
+          ? capabilitiesResolver
+          : (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
+        return resolver(request, {
+          origin,
+          meta,
+          rt,
+          isPublicReview,
+        });
+      },
+    );
   }
 
   return null;
