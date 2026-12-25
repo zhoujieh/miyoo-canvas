@@ -175,9 +175,18 @@ test('[代理] 仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端�
   const expected = calls;
   const script = await f.request('/__miyoo/bridge.js');
   assert.match(script.headers['content-type'], /^text\/javascript; charset=utf-8/);
-  assert.equal(script.headers['cache-control'], 'no-store');
+  assert.equal(script.headers['cache-control'], 'public, max-age=0, must-revalidate');
+  assert.match(script.headers.etag ?? '', /^"[0-9a-f]{16}"$/);
   assert.equal(script.headers['x-content-type-options'], 'nosniff');
   assert.match(script.body.toString(), /miyoo-bridge\/1/);
+  const script304 = await f.request('/__miyoo/bridge.js', { headers: { 'If-None-Match': script.headers.etag } });
+  assert.equal(script304.status, 304);
+  assert.equal(script304.headers.etag, script.headers.etag);
+  assert.equal(script304.body.length, 0);
+  const scriptWeak304 = await f.request('/__miyoo/bridge.js', { headers: { 'If-None-Match': 'W/' + script.headers.etag } });
+  assert.equal(scriptWeak304.status, 304);
+  const scriptMiss = await f.request('/__miyoo/bridge.js', { headers: { 'If-None-Match': '"0000000000000000"' } });
+  assert.equal(scriptMiss.status, 200);
   assert.equal((await f.request('/__miyoo/bridge.js', { method: 'HEAD' })).body.length, 0);
   assert.equal((await f.request('/__miyoo/bridge.js', { method: 'OPTIONS' })).status, 405);
   assert.equal(calls, expected);
@@ -217,6 +226,10 @@ test('[代理] Trusted Types 禁止内联引导时走静态外部脚本，跨源
   assert.match(anonymous, /bridge\.js\?tools/);
   const tools = await f.request('/__miyoo/bridge.js?tools');
   assert.equal(tools.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(tools.headers['cache-control'], 'public, max-age=0, must-revalidate');
+  assert.match(tools.headers.etag ?? '', /^"[0-9a-f]{16}"$/);
+  const tools304 = await f.request('/__miyoo/bridge.js?tools', { headers: { 'If-None-Match': tools.headers.etag } });
+  assert.equal(tools304.status, 304);
   assert.doesNotMatch(tools.body.toString(), /^Object.assign/);
 });
 

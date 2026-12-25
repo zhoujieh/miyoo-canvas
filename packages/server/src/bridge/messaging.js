@@ -308,12 +308,20 @@ export function installMessagingModule(ctx) {
     }
   }
 
+  function isOverlayMutationTarget(node) {
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    return Boolean(ctx.miyooOverlaySelector && el?.closest?.(ctx.miyooOverlaySelector));
+  }
+
   function rewriteMutations(mutations) {
     if (ctx.isPc || !ctx.rewriteEnabled) return;
     for (const m of mutations) {
-      if (m.type === 'attributes') ctx.rewriteDomCssNode(m.target);
-      else if (m.type === 'characterData') ctx.rewriteDomCssNode(m.target.parentElement);
-      else if (m.type === 'childList') {
+      if (isOverlayMutationTarget(m.target)) continue;
+      if (m.type === 'attributes') {
+        if (!m.attributeName || m.attributeName === 'style') ctx.rewriteDomCssNode(m.target);
+      } else if (m.type === 'characterData') {
+        if (m.target?.parentElement?.localName === 'style') ctx.rewriteDomCssNode(m.target.parentElement);
+      } else if (m.type === 'childList') {
         if (m.target?.localName === 'style') ctx.rewriteDomCssNode(m.target);
         for (const node of m.addedNodes) {
           if (ctx.isElementNode(node)) {
@@ -325,6 +333,21 @@ export function installMessagingModule(ctx) {
     }
   }
 
+  function hasPageUpdateRelevantMutation(mutations) {
+    for (const m of mutations) {
+      if (isOverlayMutationTarget(m.target)) continue;
+      if (m.type === 'childList') return true;
+      if (m.type === 'characterData') {
+        if (m.target?.parentElement?.localName === 'style') return true;
+        continue;
+      }
+      if (m.type === 'attributes') {
+        if (!m.attributeName || RELEVANT_ATTR_SET.has(m.attributeName)) return true;
+      }
+    }
+    return false;
+  }
+
   const hasEarlySafeArea = Boolean(
     ctx.script?.dataset?.miyooSafeArea
     || (ctx.currentSafeArea && (
@@ -334,9 +357,17 @@ export function installMessagingModule(ctx) {
       || ctx.currentSafeArea.left > 0
     )),
   );
+  const RELEVANT_ATTRS = ['style', 'class', 'hidden', 'open', 'data-miyoo-status-bar-tone'];
+  const RELEVANT_ATTR_SET = new Set(RELEVANT_ATTRS);
   let pageObserver;
   let pageObserverAttached = false;
-  const observeOptions = { childList: true, subtree: true, attributes: true, characterData: true };
+  const observeOptions = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: RELEVANT_ATTRS,
+    characterData: false,
+  };
 
   function attachPageObserver() {
     if (pageObserverAttached || typeof MutationObserver !== 'function' || !document.documentElement) return;
@@ -344,7 +375,7 @@ export function installMessagingModule(ctx) {
       rewriteMutations(mutations);
       if (!ctx.binding) return;
       ctx.notifySnapshotMutations?.(mutations);
-      updatePage();
+      if (hasPageUpdateRelevantMutation(mutations)) updatePage();
     });
     pageObserver.observe(document.documentElement, observeOptions);
     pageObserverAttached = true;
