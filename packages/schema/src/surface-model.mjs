@@ -23,6 +23,31 @@ export const DEFAULT_MINIAPP_CAPSULE = Object.freeze({
 });
 
 const SURFACE_KIND_SET = new Set(SURFACE_KINDS);
+
+/**
+ * 判断画板来源是否为可挂载实时 DOM / iframe 的 Web 或小程序活页来源。
+ */
+export function isLiveWebLikeSource(source) {
+  if (!source || typeof source !== 'object') return false;
+  if (source.kind === 'url') return true;
+  if (source.kind === 'miniapp') {
+    const hasUrl = typeof source.url === 'string' && source.url.length > 0;
+    const hasServicePath = typeof source.service === 'string' && source.service.length > 0
+      && typeof source.path === 'string' && source.path.length > 0;
+    return hasUrl || hasServicePath;
+  }
+  return false;
+}
+
+/**
+ * 判断画板来源是否为经画布代理登记服务（`service + path` 且无绝对 `url`）的活页来源。
+ */
+export function isProxiedServiceSource(source) {
+  return isLiveWebLikeSource(source)
+    && typeof source.service === 'string' && source.service.length > 0
+    && typeof source.path === 'string' && source.path.length > 0
+    && source.url === undefined;
+}
 const SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
 const NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORMS);
 
@@ -275,7 +300,7 @@ export function normalizeBoardSurface(board, options = {}) {
     unit,
     designWidth,
     service: typeof rawSource.service === 'string' && rawSource.service ? rawSource.service : null,
-    url: kind === 'web' && typeof rawSource.url === 'string' && rawSource.url ? rawSource.url : null,
+    url: (kind === 'web' || kind === 'miniapp') && typeof rawSource.url === 'string' && rawSource.url ? rawSource.url : null,
     path: typeof rawSource.path === 'string' && rawSource.path ? rawSource.path : null,
     route,
     appId,
@@ -295,7 +320,7 @@ export function normalizeBoardSurface(board, options = {}) {
     liveAttach,
     reason: kind === 'placeholder' && typeof rawSource.reason === 'string' ? rawSource.reason : null,
     capabilities: {
-      liveDom: kind === 'web',
+      liveDom: kind === 'web' || isLiveWebLikeSource(rawSource),
       uiTree: kind === 'native-app' || kind === 'miniapp' || Boolean(uiTree || uiTreeRef),
       capsuleRestriction: Boolean(capsuleSafeArea?.enabled),
       liveAttach: Boolean(liveAttach),

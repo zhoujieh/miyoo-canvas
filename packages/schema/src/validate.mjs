@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { boardDeclaresAppContext, diagnoseMissingContainerTemplateVars, findContainerPrototypePollution } from './container.mjs';
+import { isLiveWebLikeSource, isProxiedServiceSource } from './surface-model.mjs';
 import { pointerPart } from './json.mjs';
 import { deviceGeometry, devicePresets, resolveBoardDefaults } from './layout/devices.mjs';
 import { iconNameSet } from './layout/icon-names.mjs';
@@ -61,7 +62,7 @@ function pathSegments(value) {
 }
 
 function sourceIsRelativeUrl(source) {
-  return source?.kind === 'url' && source.url === undefined;
+  return isProxiedServiceSource(source);
 }
 
 export function applyOverrides(canvas, overrides) {
@@ -256,8 +257,24 @@ export async function validate(project, {
       if (source.snapshotSrc !== undefined) asset(source.snapshotSrc, at + '/snapshotSrc', imageBase, true);
       if (source.uiTreeRef !== undefined) asset(source.uiTreeRef, at + '/uiTreeRef', imageBase, false);
       if (source.packageDir !== undefined) asset(source.packageDir, at + '/packageDir', codeBase, false, Boolean(profile));
-      if (source.service !== undefined && profile && !services.has(source.service)) {
-        warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
+      if (source.url !== undefined) {
+        const parsedUrl = httpUrl(source.url);
+        if (source.service !== undefined || source.path !== undefined) {
+          error(at, 'SOURCE_BOTH_FORMS', '服务路径与绝对 URL 只能填一种');
+        } else if (parsedUrl && origins.has(parsedUrl.origin)) {
+          warning(at + '/url', 'SOURCE_URL_MATCHES_SERVICE', '来源已登记，请改用 service 和 path');
+        } else {
+          warning(at + '/url', 'SOURCE_DIRECT_URL', '绝对 URL 使用无桥直连');
+          if (parsedUrl && (!loopback.has(parsedUrl.hostname) || parsedUrl.protocol !== 'http:')) {
+            warning(at + '/url', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连受第三方 Cookie 隔离限制，可能无法携带 SameSite=Lax Cookie');
+          }
+        }
+      } else if (source.service !== undefined || source.path !== undefined) {
+        if (!source.service || !source.path) {
+          error(at, 'STRUCTURE_INVALID', '小程序接入开发服务时必须同时填写 service 与 path');
+        } else if (profile && !services.has(source.service)) {
+          warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
+        }
       }
       return;
     }
@@ -307,11 +324,11 @@ export async function validate(project, {
       if (!identityIds.has(identityId) && !hasLocalCred) {
         warning(at + '/data/identity', 'IDENTITY_UNREGISTERED', '场景身份未在项目 identities 中登记');
       }
-      if (scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+      if (isLiveWebLikeSource(scene.source) && isUnproxiedUrl(scene)) {
         warning(at + '/data/identity', 'IDENTITY_REQUIRES_PROXY', '场景身份隔离在代理层生效，直连画板无法切换账号凭据');
       }
     }
-    if (mockId && scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+    if (mockId && isLiveWebLikeSource(scene.source) && isUnproxiedUrl(scene)) {
       warning(at + '/data/mock', 'MOCK_REQUIRES_PROXY', '接口模拟在代理层生效，直连画板无法触发接口模拟');
     }
   }

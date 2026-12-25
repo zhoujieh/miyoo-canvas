@@ -523,6 +523,10 @@
               "type": "string",
               "format": "miyoo-service-path"
             },
+            "url": {
+              "type": "string",
+              "format": "miyoo-http-url"
+            },
             "snapshotSrc": {
               "type": "string",
               "minLength": 1,
@@ -551,6 +555,17 @@
             {
               "required": [
                 "packageDir"
+              ]
+            },
+            {
+              "required": [
+                "service",
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
               ]
             }
           ]

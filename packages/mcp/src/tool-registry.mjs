@@ -4,6 +4,7 @@ import { withProjectParam } from './project-routing.mjs';
 import { stringFitsLength } from './tools/common.mjs';
 import { boardTools, handleBoardTool } from './tools/boards.mjs';
 import { batchTools, handleBatchTool } from './tools/batch.mjs';
+import { handleSurfaceCaptureTool, surfaceCaptureTools } from './tools/surface-capture-tool.mjs';
 import { linkTools, handleLinkTool } from './tools/links.mjs';
 import { changeTools, handleChangeTool } from './tools/changes.mjs';
 import { serviceTools, handleServiceTool } from './tools/services.mjs';
@@ -16,6 +17,7 @@ export const toolRegistry = new Map([
   ...statusTools.map(spec => [spec.name, { spec, handle: handleStatusTool }]),
   ...boardTools.map(spec => [spec.name, { spec, handle: handleBoardTool }]),
   ...batchTools.map(spec => [spec.name, { spec, handle: handleBatchTool }]),
+  ...surfaceCaptureTools.map(spec => [spec.name, { spec, handle: handleSurfaceCaptureTool }]),
   ...linkTools.map(spec => [spec.name, { spec, handle: handleLinkTool }]),
   ...changeTools.map(spec => [spec.name, { spec, handle: handleChangeTool }]),
   ...serviceTools.map(spec => [spec.name, { spec, handle: handleServiceTool }]),
@@ -37,6 +39,7 @@ export const TOOL_ORDER = [
   'miyoo_plan_boards',
   'miyoo_upsert_link',
   'miyoo_batch_mutate',
+  'miyoo_capture_surface',
   'miyoo_remove',
   'miyoo_set_presence',
   'miyoo_clear_presence',

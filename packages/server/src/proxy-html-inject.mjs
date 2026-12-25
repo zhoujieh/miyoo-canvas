@@ -93,6 +93,8 @@ export async function serveScript(request, response, pathname, service, boardCon
         miyooSafeAreaRewrite: String(bound.rewriteEnabled),
         miyooContainer: JSON.stringify(bound.container),
         miyooStack: String(bound.stack === true),
+        ...(bound.surfaceKind === 'miniapp' ? { miyooSurface: 'miniapp' } : {}),
+        ...(bound.capsuleSafeArea?.enabled ? { miyooCapsule: JSON.stringify(bound.capsuleSafeArea) } : {}),
       };
       setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
     }
@@ -172,8 +174,17 @@ export function containerPayload(service, context, isPc, device = null) {
   };
 }
 
+function capsuleCssVars(capsule) {
+  if (!capsule?.enabled) return '';
+  const w = Number.isFinite(capsule.width) ? capsule.width : 87;
+  const h = Number.isFinite(capsule.height) ? capsule.height : 32;
+  const top = Number.isFinite(capsule.top) ? capsule.top : 48;
+  const right = Number.isFinite(capsule.right) ? capsule.right : 7;
+  return `--miyoo-capsule-width:${w}px;--miyoo-capsule-height:${h}px;--miyoo-capsule-top:${top}px;--miyoo-capsule-right:${right}px;`;
+}
+
 export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null, loadError = null } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null, loadError = null, surfaceKind = null, capsuleSafeArea = null } = options;
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
   const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
@@ -195,6 +206,8 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
     const src = frame && !inlineAllowed ? bridgePath + '?frame=' + frame.nonce : bridgePath;
     const toolsOnly = frame && inlineAllowed && !bound;
+    const effectiveSurface = bound?.surfaceKind ?? surfaceKind;
+    const effectiveCapsule = bound?.capsuleSafeArea ?? capsuleSafeArea;
     return '<script src="' + src + '"' + common +
       (toolsOnly ? ' async fetchpriority="low"' : '') +
       (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
@@ -203,6 +216,8 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
       (bound?.stack ? ' data-miyoo-stack="true"' : '') +
+      (effectiveSurface === 'miniapp' ? ' data-miyoo-surface="miniapp"' : '') +
+      (!pc && effectiveCapsule?.enabled ? ' data-miyoo-capsule="' + escapeAttribute(JSON.stringify(effectiveCapsule)) + '"' : '') +
       themeParamAttr + styleNonceAttr + (['scenario-only', 'visitor-login', 'none'].includes(phishingMode) ? ' data-miyoo-phishing-mode="' + phishingMode + '"' : '') +
       (loadFailed ? ' data-miyoo-load-failed="true"' + loadErrorAttr : '') + nonceAttr + '></script>';
   }
@@ -222,8 +237,12 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     rest = vp.html;
     const headExtras = [];
     if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-    if (!frame && safeArea && styleInlineAllowed) {
-      const vars = `:root{--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;}`;
+    if (!frame && (safeArea || capsuleSafeArea?.enabled) && styleInlineAllowed) {
+      const safeVars = safeArea
+        ? `--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;`
+        : '';
+      const capVars = capsuleCssVars(capsuleSafeArea);
+      const vars = `:root{${safeVars}${capVars}}`;
       headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
     }
     if (headExtras.length) {
@@ -235,7 +254,16 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   }
   // 只允许外部脚本时先交付整个文档，由桥脚本请求等待确认，避免 HTML 占满同源连接。
   if (!frame || !inlineAllowed) return prefix + bridgeTag() + rest;
-  return { prefix, finish: bound => bridgeTag(bound) + rest };
+  return {
+    prefix,
+    finish: bound => {
+      const capVars = !isPc && styleInlineAllowed ? capsuleCssVars(bound?.capsuleSafeArea ?? capsuleSafeArea) : '';
+      const capStyle = capVars
+        ? '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>'
+        : '';
+      return bridgeTag(bound) + capStyle + rest;
+    },
+  };
 }
 
 export function confirmedFrame(service, boardContext, id) {

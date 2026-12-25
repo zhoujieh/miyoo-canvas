@@ -1,6 +1,7 @@
 import { isStackActive } from '@miyoo/schema/app-stack';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { deviceGeometry, resolveBoardDefaults } from '@miyoo/schema/layout';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 
 const ZERO_SAFE_AREA = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -69,7 +70,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const doc = data?.view ?? data?.canvas;
   const scenes = doc?.scenes ?? [];
   const candidates = scenes.filter(scene => {
-    if (scene.source?.kind !== 'url' || scene.source.service !== service.id) return false;
+    if (!isProxiedServiceSource(scene.source) || scene.source.service !== service.id) return false;
     const previewId = typeof scene['x-preview'] === 'string' && scene['x-preview'] ? scene['x-preview'] : null;
     return preview ? previewId === preview.previewId : !previewId;
   });
@@ -160,5 +161,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
       { url: true, offline: false, container: service.container },
     ),
     safeArea: runtimeCtx.safeArea,
+    surfaceKind: runtimeCtx.surfaceKind,
+    capsuleSafeArea: runtimeCtx.capsuleSafeArea ?? null,
   };
 }

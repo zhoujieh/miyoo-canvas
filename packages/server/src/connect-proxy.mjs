@@ -298,8 +298,9 @@ export async function handleConnectProxyRequest(request, {
     if (!initialBoard) {
       reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
     }
-    if (initialBoard.source?.kind !== 'url' || initialBoard.source.url === undefined || initialBoard.source.service !== undefined || initialBoard.source.path !== undefined) {
-      if (initialBoard.source?.kind === 'url' && initialBoard.source.service !== undefined) {
+    const initialKind = initialBoard.source?.kind;
+    if ((initialKind !== 'url' && initialKind !== 'miniapp') || initialBoard.source.url === undefined || initialBoard.source.service !== undefined || initialBoard.source.path !== undefined) {
+      if ((initialKind === 'url' || initialKind === 'miniapp') && initialBoard.source.service !== undefined) {
         reject(409, 'BOARD_ALREADY_PROXIED', '该画板已接入画布代理服务');
       }
       reject(422, 'BOARD_NOT_DIRECT_URL', '当前画板不是绝对 URL 直连画板');
@@ -360,15 +361,23 @@ export async function handleConnectProxyRequest(request, {
     if (!simulatedBoard) {
       reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
     }
-    const simExtensionFields = Object.fromEntries(
-      Object.entries(simulatedBoard.source).filter(([key]) => key.startsWith('x-')),
-    );
-    simulatedBoard.source = {
-      ...simExtensionFields,
-      kind: 'url',
-      service: projectedServiceId,
-      path: normalizedPath,
+    const buildProxiedSource = (source, serviceId) => {
+      if (source?.kind === 'miniapp') {
+        const next = { ...source, service: serviceId, path: normalizedPath };
+        delete next.url;
+        return next;
+      }
+      const extensionFields = Object.fromEntries(
+        Object.entries(source).filter(([key]) => key.startsWith('x-')),
+      );
+      return {
+        ...extensionFields,
+        kind: 'url',
+        service: serviceId,
+        path: normalizedPath,
+      };
     };
+    simulatedBoard.source = buildProxiedSource(simulatedBoard.source, projectedServiceId);
     const preflightIssues = await validate(
       { canvas: simulatedCanvas, profile: projectedProfile },
       { origin: 'local', profileDir: profileReal, descDir: descReal, realpath },
@@ -455,18 +464,10 @@ export async function handleConnectProxyRequest(request, {
         if (index < 0) reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
         const scene = draft.scenes[index];
         const liveUrl = parseLoopbackHttpUrl(scene.source?.url);
-        if (scene.source?.kind !== 'url' || !liveUrl || liveUrl.origin !== boardUrl.origin) {
+        if ((scene.source?.kind !== 'url' && scene.source?.kind !== 'miniapp') || !liveUrl || liveUrl.origin !== boardUrl.origin) {
           reject(409, 'BOARD_SOURCE_CHANGED', '画板来源在接入期间发生变化，请重试');
         }
-        const extensionFields = Object.fromEntries(
-          Object.entries(scene.source).filter(([key]) => key.startsWith('x-')),
-        );
-        scene.source = {
-          ...extensionFields,
-          kind: 'url',
-          service: serviceId,
-          path: normalizedPath,
-        };
+        scene.source = buildProxiedSource(scene.source, serviceId);
         const issues = await validate(
           { canvas: draft, profile: savedProfile },
           { origin: 'local', profileDir: profileReal, descDir: descReal, realpath },

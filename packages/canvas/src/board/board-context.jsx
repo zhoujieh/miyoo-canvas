@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { Glyph, MorphGlyph } from '../ui/icons';
 import { flushSync } from 'react-dom';
 import { ContextMenu } from '../ui/controls';
@@ -141,7 +142,7 @@ export function buildBoardContextItems({
       }] : []),
     ];
     const scenarioGroup = [];
-    if (!isMulti && onChangeScenario && boardItem?.source?.kind === 'url' && sources?.get(menu.boardId)?.bridgeOrigin) {
+    if (!isMulti && onChangeScenario && isLiveWebLikeSource(boardItem?.source) && sources?.get(menu.boardId)?.bridgeOrigin) {
       const activeIdentity = boardItem.data?.identity || null;
       const activeMock = boardItem.data?.mock || null;
       if (identities.length > 0 || activeIdentity) {

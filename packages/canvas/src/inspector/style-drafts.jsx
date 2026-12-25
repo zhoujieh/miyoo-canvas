@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { historyOrder } from '../canvas/canvas-data';
-import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
+import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, lookupBoard, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
 import {
+  adaptPatchForLiveDom,
   broadcastSharedStylePatch,
   buildSurfaceNodeSelection,
   buildUpdatedPageReplayList,
@@ -14,6 +15,7 @@ import {
   filterHistoryForNextDrafts,
   mergeRuleMetaIntoChanges,
   pageInfo,
+  restoreSurfaceUnitsInChanges,
   revertRemovedPageDrafts,
   runApplyDraftState,
   runReplayOnFrame,
@@ -162,7 +164,8 @@ export function useStyleDrafts({
       const targetKey = targetFrame.documentKey;
       if (!targetKey) return;
       setLocation(null);
-      setSelection(selectionAt(targetFrame, targetKey, message.element, targetBoardId));
+      const targetBoard = lookupBoard(latestSheet.current.boards, targetBoardId) ?? (board?.id === targetBoardId ? board : null);
+      setSelection(selectionAt(targetFrame, targetKey, message.element, targetBoardId, targetBoard));
       if (message.element) shortcuts.current.onPick({ boardId: targetBoardId, enterEdit });
     });
   }, [active, bridges]);
@@ -197,7 +200,7 @@ export function useStyleDrafts({
     let alive = true;
     void frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: location.selector }).then(found => {
       if (!alive) return;
-      setSelection(found ? selectionAt(frame, key, found, boardId) : null);
+      setSelection(found ? selectionAt(frame, key, found, boardId, board) : null);
       if (found && wantsInspect) shortcuts.current.onPick();
       if (!found) setNotice('当前页面找不到该元素');
     }).catch(error => { if (alive) setNotice(error.message); });
@@ -205,8 +208,12 @@ export function useStyleDrafts({
   }, [location, boardId, frame, key, wantsInspect]);
 
   function updateSelection(documentKey, target, targetFrame) {
-    setSelection(previous => previous?.key === documentKey && previous.element?.selector === target.selector
-      ? selectionAt(targetFrame, documentKey, target, targetFrame === frame ? boardId : previous.boardId) : previous);
+    setSelection(previous => {
+      if (previous?.key !== documentKey || previous.element?.selector !== target.selector) return previous;
+      const resolvedBoardId = targetFrame === frame ? boardId : previous.boardId;
+      const resolvedBoard = lookupBoard(latestSheet.current.boards, resolvedBoardId) ?? (board?.id === resolvedBoardId ? board : null);
+      return selectionAt(targetFrame, documentKey, target, resolvedBoardId, resolvedBoard);
+    });
   }
 
   function replay(sceneId, targetFrame) {
@@ -215,6 +222,7 @@ export function useStyleDrafts({
       targetFrame,
       savedRef: saved,
       bridges,
+      boards: latestSheet.current.boards,
       ownersRef: owners,
       appliedRef: applied,
       appliedSigRef: appliedSig,
@@ -339,7 +347,7 @@ export function useStyleDrafts({
       if (!wantsInspect || !previous.selector || location) return;
       const found = await frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: previous.selector });
       if (found && frame.documentKey === key) setSelection(current =>
-        current && current.key !== previous.key ? current : selectionAt(frame, key, found, boardId));
+        current && current.key !== previous.key ? current : selectionAt(frame, key, found, boardId, board));
     });
   }, [active, boardId, key, frame, location, wantsInspect]);
 
@@ -364,9 +372,11 @@ export function useStyleDrafts({
           ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch(() => null)
           : null;
         const isShared = sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback');
+        const targetBoard = lookupBoard(boards, sceneId) ?? (board?.id === sceneId ? board : null);
+        const livePatch = adaptPatchForLiveDom(patch, targetBoard);
         const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
           selector: target.selector,
-          patch,
+          patch: livePatch,
           reset,
           route: page.route,
           ...(isShared ? {
@@ -383,7 +393,7 @@ export function useStyleDrafts({
             originSceneId: sceneId,
             serviceId: page.serviceId,
             selector: target.selector,
-            patch,
+            patch: livePatch,
             reset,
             ruleSelector: sharedInfo.ruleSelector,
             fallbackSignature: sharedInfo.fallbackSignature,
@@ -401,7 +411,8 @@ export function useStyleDrafts({
         } else {
           setSharedCount(1);
         }
-        const nextChanges = mergeRuleMetaIntoChanges(result.changes ?? [], before?.changes ?? [], new Set(Object.keys(patch)), sharedInfo);
+        const restoredChanges = restoreSurfaceUnitsInChanges(result.changes ?? [], patch, before?.changes ?? [], targetBoard);
+        const nextChanges = mergeRuleMetaIntoChanges(restoredChanges, before?.changes ?? [], new Set(Object.keys(patch)), sharedInfo);
         owners.current.set(pageKey, targetFrame.pageOwner);
         save(replaceDraft(saved.current, page, result.element ?? target, nextChanges));
         applied.current.set(pageKey, documentKey);

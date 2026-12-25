@@ -9,6 +9,7 @@ import { effectiveBoardIdentityId, effectiveBoardMockId } from '@miyoo/schema/bo
 import { deviceGeometry } from '@miyoo/schema/layout';
 import { isLoginEligibleService } from '@miyoo/schema/service-login';
 import { liveSource } from '@miyoo/schema/live-budget';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 
 export const DEFAULT_SNAPSHOT_TTL_MS = 30 * 60_000;
 export const MIN_SNAPSHOT_TTL_MS = 10_000;
@@ -444,7 +445,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   if (!id) return { status: 400 };
   const { canvas, view, layout, devices, routing, etags } = await load();
   const board = (view ?? canvas)?.scenes?.find(item => item.id === id);
-  if (!board || board.source.kind !== 'url') return { status: 404 };
+  if (!board || !isLiveWebLikeSource(board.source)) return { status: 404 };
   const defaults = (view ?? canvas).defaults;
   const theme = (board.theme ?? defaults?.theme) === 'dark' ? 'dark' : 'light';
   const services = new Map(routing.summary.services.map(service => [service.id, service]));

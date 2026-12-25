@@ -21,6 +21,7 @@
     "start": "node packages/server/src/server.mjs",
     "mcp": "node packages/mcp/src/server.mjs",
     "preview": "node scripts/preview.mjs",
+    "capture": "node scripts/capture-surface.mjs",
     "check:decoupled": "node scripts/check-decoupled.mjs",
     "check:conventions": "node scripts/check-repo-conventions.mjs",
     "check:dist:smoke": "node scripts/check-dist-smoke.mjs",

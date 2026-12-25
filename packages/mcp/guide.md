@@ -18,6 +18,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 渐进式读取画布状态（推荐先传 `scope: "summary"` 获取 `< 4KB` 的场景树、各端画板计数与服务/模拟摘要，再按需传 `scope: "scene"` + `sceneId` 获取目标场景内画板与连线；不传 `scope` 默认兼容全量返回并附轻量 `summary`）。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
 - **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；多块画板（支持 `web` / `miniapp` / `native-app` 含 `uiTree`）、多条连线 `links` 与分区 `sections` 推荐一次调用 `miyoo_batch_mutate` 单事务原子落盘（在线直通内存状态机 0ms 推 SSE 并写 `op_log`，离线自动回退单事务文件直写）；单板新增或更新调用 `miyoo_upsert_board`；单条连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
+- **原生与小程序采集上墙**：调用 `miyoo_capture_surface` 一键接入多端页面——传 `mode: "probe"` 探测本机已启动的 iOS 模拟器、Android `adb` 设备、HarmonyOS `hdc` 设备与项目小程序工程；传 `mode: "ios-simulator" | "android-adb" | "harmony-hdc"` 自动抓图入 `canvas/assets/` 并尽力采集原生控件树（`pt/dp/vp`）上墙；传 `mode: "miniapp"` 自动读取 `project.config.json`、`app.json` 与页面 `.wxml` 识别 `appId`/`tabBar`/导航配置，支持挂接活页服务（`service + path` 或 `url`，元素编辑模式 `V` 自动以 `rpx` 双向换算）或快照+控件树，并自动返回右上角 `87×32` 胶囊禁区碰撞报告。开发者也可在终端运行 `npm run capture -- --probe` 或传入 `--screenshot` / `--tree` 手动导入。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；同一会话改多块画板或单画板多任务时会自动展开为多个光标并在 `targets[]` 中合并维护。**当 Agent 在宿主直接对话修改某几块画板对应的业务源码（非画布修改单唤醒）时**，动手前应调用 `miyoo_set_presence({ boardIds: [...], action: 'editing', mergeTargets: true })` 点亮对应画板光效与光标，全部改完后可调用 `miyoo_clear_presence` 清除或由宿主完成态自动收口。如需精确定位或剔除单个目标，也支持 `targets[]`、`removeBoardIds[]` / `removeTargetKeys[]`。
@@ -48,6 +49,9 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
    - **串行逐页做（干一点放一点）**：先调用 `miyoo_plan_boards({ parent, mode: "sequential", boards: [...] })` 一次性把全部空画板摆上画布（自动整齐排布不重叠，第 1 块自动亮起流光与光标，其余以 `x-agent-status: "building"` 骨架屏就位）；随后**每写完 1 页代码与路由立刻调用 `miyoo_upsert_board`** 传入真实地址 `{ "kind": "url", "service": ..., "path": ... }` 与 `x-agent-status: "ready"` 点亮这一页（光标会自动接力滑向下一块空画板；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）。
    - **并行一起做（先全摆好板再出）**：动笔前先调用 `miyoo_plan_boards({ parent, mode: "parallel", boards: [...] })` 一次把全部空画板摆上画布并同时点亮全部流光与光标，各页写完后各自立刻调用 `miyoo_upsert_board` 传入真实 `url` 与 `x-agent-status: "ready"` 点亮对应画板。
    - **单页增量**：仅新做 1 页时，也可直接调 `miyoo_upsert_board`（`x-agent-status: "building"`）先建占位板，写完后再二次调用更新真实 `url` 与 `x-agent-status: "ready"`。
+3. **小程序与原生 App 页面**：
+   - **小程序活页容器**：`source.kind: "miniapp"` 支持与 Web 一致的 `service + path`（经画布代理注入桥与 `--miyoo-capsule-*` 安全区变量，支持 `b--` 子域账号身份/Mock 隔离、快照与「一键接入代理」），或 `url` 直连预览服（如 `wxa-runner` / Taro / uni-app 本地预览）；元素编辑模式（`V`）自动以 `rpx` 显示与交付修改单；
+   - **原生 App 页面**：`source.kind: "native-app"`（`ios` / `android` / `harmony`）通过 `miyoo_capture_surface`（或 `npm run capture`）抓取真机/模拟器截图到 `canvas/assets/` 并附带 `pt/dp/vp` 控件树上墙，悬停高亮、落点派单与改前/叠影/改后对比开箱即用。
 
 ## 4. ID 命名规则与输入上限
 
@@ -59,25 +63,26 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `color` ≤ 7。
   - `method` ≤ 16。
   - `slug` ≤ 24。
-  - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
+  - `services[].id`、`serviceId`、`preview`、`service`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `options[].id` ≤ 48。
   - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
-  - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
+  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
   - `options[].description` ≤ 240。
   - `targets[].targetKey`、`targets[].route`、`removeTargetKeys[]`、`itemId` ≤ 256。
-  - `project` ≤ 260。
+  - `project`、`miniappDir` ≤ 260。
   - `description` ≤ 300。
   - `note`、`question` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`route`、`entryPath`、`url`、`snapshotSrc`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project` ≤ 1024。
   - `steps`、`notes` ≤ 2000。
   - `targets[].itemId` ≤ 2048。
   - `cookies` ≤ 16384。
+  - `uiTree` ≤ 65536。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
@@ -102,6 +107,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `sections` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 32、字符串长度 ≤ 512、字节数 ≤ 32768。
   - `boards` 深度 ≤ 10、属性数 ≤ 32、项数 ≤ 32、字符串长度 ≤ 1024、字节数 ≤ 196608。
   - `links` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 64、字符串长度 ≤ 512、字节数 ≤ 65536。
+  - `uiTree` 深度 ≤ 8、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
   - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 2048、字节数 ≤ 65536。
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。

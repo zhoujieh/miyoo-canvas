@@ -10,6 +10,7 @@ import { validPreviewId } from './previews.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { summarizeIdentities } from './identities.mjs';
 import { flatServiceSubdomainLabel } from '@miyoo/schema/board-subdomain';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import {
   bindPath,
   bridgePath,
@@ -206,7 +207,7 @@ export function frameSources(data, runtime, previews = runtime.previews ?? runti
     origins.add(boardOrigin);
   }
   for (const board of data.view?.scenes ?? []) {
-    if (board.source.kind !== 'url') continue;
+    if (!isLiveWebLikeSource(board.source)) continue;
     const origin = board.source.url ? new URL(board.source.url).origin : direct.get(board.source.service);
     if (origin) origins.add(origin);
   }
@@ -545,7 +546,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           boardContext.frames.issue(service.proxyOrigin);
         if (frame) headers['cache-control'] = 'no-store';
         const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null });
+          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null, surfaceKind: boardContext.surfaceKind ?? null, capsuleSafeArea: boardContext.capsuleSafeArea ?? null });
         headers['content-type'] = 'text/html; charset=utf-8';
         boardContext.applyStorageIsolation?.(headers);
         delete headers['content-encoding'];

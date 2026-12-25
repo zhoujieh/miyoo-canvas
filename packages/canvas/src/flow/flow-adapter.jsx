@@ -1,4 +1,5 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { createLayerRecovery } from '../board/route-recovery.mjs';
@@ -162,7 +163,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
   const hasOfflineUiTree = hasOfflineSurfaceUiTree(board);
   const offlineUiTreeActive = !parked && hasOfflineUiTree && !liveSurface;
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
-  const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
+  const unbridgedDirect = isLiveWebLikeSource(board.source) && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
   const boardInteractive = !parked && resolveBoardInteractive({
     active,

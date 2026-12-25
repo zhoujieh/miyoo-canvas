@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
 import { iconNames } from '@miyoo/schema/layout';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
@@ -203,7 +204,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       let normalizedWarning = null;
       const targetIndex = index < 0 ? canvas.scenes.length : index;
       const scenePath = `/canvas.json/scenes/${targetIndex}`;
-      if (fields.source?.kind === 'url' &&
+      if ((fields.source?.kind === 'url' || fields.source?.kind === 'miniapp') &&
           fields.source.url !== undefined &&
           fields.source.service === undefined &&
           fields.source.path === undefined) {
@@ -211,20 +212,26 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         const matchedService = parsedSourceUrl ? findMatchingProxiedService(profile, parsedSourceUrl.origin) : null;
         if (matchedService) {
           const normalizedPath = `${parsedSourceUrl.pathname}${parsedSourceUrl.search}${parsedSourceUrl.hash}`;
-          const extensionFields = Object.fromEntries(
-            Object.entries(board.source).filter(([key]) => key.startsWith('x-')),
-          );
-          board.source = {
-            ...extensionFields,
-            kind: 'url',
-            service: matchedService.id,
-            path: normalizedPath,
-          };
+          if (fields.source.kind === 'miniapp') {
+            const nextSource = { ...board.source, service: matchedService.id, path: normalizedPath };
+            delete nextSource.url;
+            board.source = nextSource;
+          } else {
+            const extensionFields = Object.fromEntries(
+              Object.entries(board.source).filter(([key]) => key.startsWith('x-')),
+            );
+            board.source = {
+              ...extensionFields,
+              kind: 'url',
+              service: matchedService.id,
+              path: normalizedPath,
+            };
+          }
           normalizedWarning = {
             level: 'warning',
             path: `${scenePath}/source/url`,
             code: 'SOURCE_URL_MATCHES_SERVICE',
-            message: `source.url（${parsedSourceUrl.origin}）已命中本机已登记服务「${matchedService.id}」，已自动规整为 { kind: "url", service: "${matchedService.id}", path: "${normalizedPath}" } 走画布代理`,
+            message: `source.url（${parsedSourceUrl.origin}）已命中本机已登记服务「${matchedService.id}」，已自动规整为 { kind: "${fields.source.kind}", service: "${matchedService.id}", path: "${normalizedPath}" } 走画布代理`,
           };
         }
       }
@@ -296,7 +303,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         }
         collected.push(item);
       }
-      if (board.source?.kind === 'url' && typeof board.source.service === 'string' && Array.isArray(profile?.services)) {
+      if (isProxiedServiceSource(board.source) && Array.isArray(profile?.services)) {
         const svcIndex = profile.services.findIndex(item => item?.id === board.source.service && item.proxy === false);
         if (svcIndex >= 0) {
           const proxyPath = `/profile.json/services/${svcIndex}/proxy`;

@@ -5,6 +5,7 @@ import {
   isValidLoggedInCookieName,
 } from '@miyoo/schema/service-login';
 import { boardNeedsIsolatedSubdomain } from '@miyoo/schema/board-subdomain';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { normalizeCredentialCookies, parseCookieString } from './identities.mjs';
 
 export const AUTH_STATE_PATH = '/__miyoo/auth-state';
@@ -268,7 +269,7 @@ export function createReloadEpochStore({
     const board = (data?.view ?? data?.canvas)?.scenes?.find(item => item.id === boardId);
     if (!board) return json(response, 404, { ok: false, message: '未找到对应的画板' });
     mark(boardId, {
-      serviceId: board.source?.kind === 'url' ? (board.source.service ?? null) : null,
+      serviceId: isProxiedServiceSource(board?.source) ? board.source.service : null,
       isolated: boardNeedsIsolatedSubdomain(board),
     });
     return send(response, 204);

@@ -1,9 +1,134 @@
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { normalizeBoardSurface, surfaceUnitForBoard } from '@miyoo/schema/surface-model';
+import {
+  convertSurfaceUnit,
+  normalizeBoardSurface,
+  surfaceUnitForBoard,
+} from '@miyoo/schema/surface-model';
 import { listBoards, lookupBoard, mountedFrames } from './draft-playback.mjs';
 import { elementDraft, stylePageKey } from './style-handoff-model.mjs';
 
 export const emptyHistory = () => ({ undo: [], redo: [] });
+
+const PX_TOKEN_RE = /(?<![\w-])(-?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi;
+const SURFACE_UNIT_TOKEN_RE = /(-?(?:\d+(?:\.\d+)?|\.\d+))(rpx|pt|dp|vp)\b/gi;
+
+function roundSurfaceNumber(value) {
+  return String(Number(Number(value).toFixed(1)));
+}
+
+/**
+ * 解析画板用于单位双向换算的逻辑单位与视口参数（默认 `375×812` / `designWidth: 750`）。
+ */
+export function resolveBoardUnitViewport(board) {
+  const unit = surfaceUnitForBoard(board ?? {});
+  const w = Number(board?.device?.w ?? board?.w);
+  const h = Number(board?.device?.h ?? board?.h);
+  const dw = Number(board?.source?.designWidth);
+  return {
+    unit,
+    viewport: {
+      w: Number.isFinite(w) && w > 0 ? w : 375,
+      h: Number.isFinite(h) && h > 0 ? h : 812,
+      designWidth: Number.isFinite(dw) && dw > 0 ? dw : 750,
+    },
+  };
+}
+
+function replacePxTokensToUnit(value, targetUnit, viewport) {
+  if (typeof value !== 'string' || !value || targetUnit === 'px') return value;
+  return value.replace(PX_TOKEN_RE, (_match, rawNum) => {
+    const num = Number(rawNum);
+    if (!Number.isFinite(num)) return _match;
+    if (num === 0) return `0${targetUnit}`;
+    return `${roundSurfaceNumber(convertSurfaceUnit(num, 'px', targetUnit, viewport))}${targetUnit}`;
+  });
+}
+
+/**
+ * 将实时 DOM 元素（如小程序预览容器 `wxa-runner` / Taro H5）的 `px` 样式转换为画板原生单位（`rpx`）。
+ */
+export function adaptLiveElementForBoard(element, board) {
+  if (!element || typeof element !== 'object' || element.isSurfaceNode) return element;
+  const { unit, viewport } = resolveBoardUnitViewport(board);
+  if (unit !== 'rpx') return element;
+  const nextStyles = {};
+  if (element.styles && typeof element.styles === 'object') {
+    for (const [prop, styleObj] of Object.entries(element.styles)) {
+      if (!styleObj || typeof styleObj !== 'object') {
+        nextStyles[prop] = styleObj;
+        continue;
+      }
+      nextStyles[prop] = {
+        ...styleObj,
+        ...(typeof styleObj.computed === 'string'
+          ? { computed: replacePxTokensToUnit(styleObj.computed, unit, viewport) }
+          : {}),
+        ...(typeof styleObj.inline === 'string' && styleObj.inline
+          ? { inline: replacePxTokensToUnit(styleObj.inline, unit, viewport) }
+          : {}),
+      };
+    }
+  }
+  const nextComputed = element.computed && typeof element.computed === 'object'
+    ? Object.fromEntries(
+        Object.entries(element.computed).map(([prop, val]) => [
+          prop,
+          typeof val === 'string' ? replacePxTokensToUnit(val, unit, viewport) : val,
+        ]),
+      )
+    : element.computed;
+  return {
+    ...element,
+    unit,
+    ...(element.styles ? { styles: nextStyles } : {}),
+    ...(element.computed ? { computed: nextComputed } : {}),
+  };
+}
+
+/**
+ * 将携带 `rpx / pt / dp / vp` 的样式补丁换算为浏览器 `CSS.supports()` 可识别的 `px`，仅用于活页预览帧。
+ */
+export function adaptPatchForLiveDom(patch, board) {
+  if (!patch || typeof patch !== 'object') return patch;
+  const { viewport } = resolveBoardUnitViewport(board);
+  const adapted = {};
+  for (const [prop, rawVal] of Object.entries(patch)) {
+    if (typeof rawVal !== 'string') {
+      adapted[prop] = rawVal;
+      continue;
+    }
+    adapted[prop] = rawVal.replace(SURFACE_UNIT_TOKEN_RE, (_match, rawNum, rawUnit) => {
+      const num = Number(rawNum);
+      if (!Number.isFinite(num)) return _match;
+      const px = convertSurfaceUnit(num, rawUnit.toLowerCase(), 'px', viewport);
+      return `${roundSurfaceNumber(px)}px`;
+    });
+  }
+  return adapted;
+}
+
+/**
+ * 将活页桥 `APPLY_STYLES` 返回的 `px` 结果还原为画板原生单位（`rpx` 等），保障修改单交付原单位给 AI。
+ */
+export function restoreSurfaceUnitsInChanges(resultChanges = [], authoredPatch = {}, beforeChanges = [], board = null) {
+  const { unit, viewport } = resolveBoardUnitViewport(board);
+  if (unit === 'px') return resultChanges;
+  const beforeByProp = new Map((beforeChanges ?? []).map(change => [change.prop, change]));
+  return (resultChanges ?? []).map(change => {
+    const hasAuthored = Object.hasOwn(authoredPatch ?? {}, change.prop) && authoredPatch[change.prop] !== null && authoredPatch[change.prop] !== '';
+    const authoredValue = hasAuthored ? String(authoredPatch[change.prop]) : null;
+    const prior = beforeByProp.get(change.prop);
+    const nextBefore = prior?.before ?? (typeof change.before === 'string' ? replacePxTokensToUnit(change.before, unit, viewport) : change.before);
+    const nextValue = authoredValue ?? (typeof change.value === 'string' ? replacePxTokensToUnit(change.value, unit, viewport) : change.value);
+    const nextAfter = authoredValue ?? (typeof change.after === 'string' ? replacePxTokensToUnit(change.after, unit, viewport) : change.after);
+    return {
+      ...change,
+      before: nextBefore,
+      after: nextAfter,
+      value: nextValue,
+    };
+  });
+}
 
 const SURFACE_LENGTH_PROPS = new Set([
   'left', 'top', 'width', 'height',
@@ -134,11 +259,11 @@ export function pageInfo(board, frame) {
   };
 }
 
-export function selectionAt(targetFrame, targetKey, targetElement, targetBoardId) {
+export function selectionAt(targetFrame, targetKey, targetElement, targetBoardId, targetBoard = null) {
   return {
     boardId: targetBoardId,
     key: targetKey,
-    element: targetElement,
+    element: targetBoard ? adaptLiveElementForBoard(targetElement, targetBoard) : targetElement,
     route: targetFrame.state?.route,
     scrollX: targetFrame.state?.scrollX ?? 0,
     scrollY: targetFrame.state?.scrollY ?? 0,
@@ -314,6 +439,7 @@ export async function runReplayOnFrame({
   targetFrame,
   savedRef,
   bridges,
+  boards = null,
   ownersRef,
   appliedRef,
   appliedSigRef,
@@ -323,6 +449,7 @@ export async function runReplayOnFrame({
 }) {
   const page = activeDraftPage(savedRef.current, sceneId, targetFrame);
   if (!page) return;
+  const pageBoard = lookupBoard(boards, sceneId);
   const pageKey = stylePageKey(page);
   const documentKey = targetFrame.documentKey;
   const existingOwner = ownersRef.current.get(pageKey);
@@ -335,7 +462,7 @@ export async function runReplayOnFrame({
     for (const group of groups.values()) {
       const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
         selector: target.selector,
-        patch: group.patch,
+        patch: adaptPatchForLiveDom(group.patch, pageBoard),
         route: page.route,
         ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
         ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
@@ -379,6 +506,7 @@ export async function runApplyDraftState({
   const current = elementDraft(savedRef.current, page.sceneId, target.selector, page.route);
   let changes = value?.changes ?? [];
   let nextTarget = target;
+  const pageBoard = lookupBoard(boards, page.sceneId);
   if (targetFrame) {
     const existingDraft = activeDraftPage(savedRef.current, page.sceneId, targetFrame);
     if (existingDraft && appliedRef.current.get(pageKey) !== targetFrame.documentKey) {
@@ -386,9 +514,10 @@ export async function runApplyDraftState({
     }
     const documentKey = targetFrame.documentKey;
     const patch = historyPatch(current, value);
+    const livePatch = adaptPatchForLiveDom(patch, pageBoard);
     const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
       selector: target.selector,
-      patch,
+      patch: livePatch,
       route: page.route,
       ...(sharedMeta ? {
         ruleSelector: sharedMeta.ruleSelector,
@@ -404,13 +533,13 @@ export async function runApplyDraftState({
         originSceneId: page.sceneId,
         serviceId: sharedMeta.serviceId,
         selector: target.selector,
-        patch,
+        patch: livePatch,
         ruleSelector: sharedMeta.ruleSelector,
         fallbackSignature: sharedMeta.fallbackSignature,
       });
     }
     const valueByProp = new Map((value?.changes ?? []).map(change => [change.prop, change]));
-    changes = (result.changes ?? changes).map(change => {
+    changes = restoreSurfaceUnitsInChanges(result.changes ?? changes, patch, current?.changes ?? [], pageBoard).map(change => {
       const prev = valueByProp.get(change.prop);
       const ruleSelector = prev?.ruleSelector ?? sharedMeta?.ruleSelector;
       const fallbackSignature = prev?.fallbackSignature ?? sharedMeta?.fallbackSignature;
