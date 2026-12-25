@@ -425,3 +425,119 @@
   gap: var(--spacing-xxs);
 }
 
+/* 随行语音「音字同框」内联编辑器：镜像层负责深色定稿 + 浅色草稿双色渲染，顶层 textarea 保留原生光标与输入 */
+.ui-voice-inline-editor {
+  position: relative;
+  display: grid;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.ui-voice-inline-editor > textarea,
+.ui-voice-inline-mirror {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ui-voice-inline-mirror {
+  pointer-events: none;
+  color: var(--colors-text);
+  overflow: hidden;
+  user-select: none;
+}
+
+.ui-voice-text-final {
+  color: var(--colors-text);
+  transition: color var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
+}
+
+.ui-voice-text-draft {
+  color: var(--colors-text-tertiary);
+  opacity: 0.78;
+  transition: color var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
+}
+
+.ui-voice-inline-textarea--mirror {
+  color: transparent;
+  caret-color: var(--colors-text);
+  background: transparent;
+}
+
+.ui-voice-inline-textarea--mirror::selection {
+  background: color-mix(in srgb, var(--colors-primary) 20%, transparent);
+  color: transparent;
+}
+
+/* 完整会话卡输入框底部动态声波条 */
+.ui-voice-wave-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: 20px;
+  min-block-size: 20px;
+  padding-inline: var(--spacing-xs);
+  margin-block-start: var(--spacing-xxs);
+  opacity: 0.88;
+}
+
+.ui-voice-wave-strip[data-warned="true"] .ui-voice-pill-timer {
+  color: var(--colors-warning);
+}
+
+/* 随行麦克风轻量律动波纹 */
+.ui-voice-mic-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+}
+
+.ui-voice-mic-wrap[data-active="true"] {
+  color: var(--colors-danger);
+}
+
+.ui-voice-mic-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--rounded-full);
+  border: 1.5px solid var(--colors-danger);
+  opacity: 0.45;
+  pointer-events: none;
+  animation: ui-voice-mic-pulse 1.35s var(--ease-out) infinite;
+}
+
+@keyframes ui-voice-mic-pulse {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-voice-text-final,
+  .ui-voice-text-draft {
+    transition: none;
+  }
+
+  .ui-voice-mic-ring {
+    animation: none;
+    transform: none;
+    opacity: 0.4;
+  }
+}
+

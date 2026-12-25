@@ -276,6 +276,27 @@
   border: 1.5px solid var(--colors-surface);
 }
 
+.companion-pill-voice-dot {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -2px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-primary);
+  color: var(--colors-on-primary);
+  border: 1.5px solid var(--colors-surface);
+  pointer-events: none;
+}
+
+.companion-pill-btn[data-voice-ready="true"] {
+  outline: none;
+}
+
 /* 阶段 ② 极简胶囊：368px 舒展宽度 + 14px/20px 字号，单行精确 44px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
 .companion-capsule {
   position: relative;

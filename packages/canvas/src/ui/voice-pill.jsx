@@ -406,6 +406,46 @@ export function VoiceAudioButton({ src, durationMs = null, label = '播放原声
 }
 
 /**
+ * 完整会话卡音字同框专用紧凑动态波浪声波条（仅保留滚动声波与计时，不重复放停止/取消按钮）。
+ */
+export function VoiceWaveStrip({
+  elapsedMs = 0,
+  levels = DEFAULT_LEVELS,
+  warned = false,
+  className = '',
+  testId = 'companion-voice-wave-strip',
+}) {
+  const reduced = Boolean(useReducedMotion());
+  const classes = ['ui-voice-wave-strip', className].filter(Boolean).join(' ');
+  return (
+    <div
+      className={classes}
+      data-testid={testId}
+      data-warned={warned ? 'true' : undefined}
+      role="status"
+      aria-label="正在实时听写"
+    >
+      <VoiceRollingWave levels={levels} reduced={reduced} />
+      <span className="ui-voice-pill-timer" data-testid="voice-wave-strip-timer">
+        {formatVoiceClock(elapsedMs)}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * 随行语音右侧麦克风图标：收音态呈现轻量脉冲波纹（遵循 prefers-reduced-motion 自动降级为静态强调色）。
+ */
+export function VoiceMicIcon({ active = false, size = 18 }) {
+  return (
+    <span className="ui-voice-mic-wrap" data-active={active ? 'true' : undefined}>
+      {active && <span className="ui-voice-mic-ring" aria-hidden="true" />}
+      <Glyph name="Mic" size={size} />
+    </span>
+  );
+}
+
+/**
  * 切去其他场景时的顶角极克制迷你呼吸入口：点击一键跳回原录音落点并展开。
  */
 export function VoiceRecordingBeacon({ elapsedMs = 0, onJumpBack }) {

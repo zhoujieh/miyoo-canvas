@@ -512,7 +512,7 @@ test('[业务] 单调实例计数防残影复活、Escape 卸载失焦防护与�
         }));
         plugin.onResolve({ filter: /^\.\.\/ui\// }, () => ({ path: 'uin', namespace: 'uin' }));
         plugin.onLoad({ filter: /.*/, namespace: 'uin' }, () => ({
-          contents: 'export const motion = { button: "button" }; export const useMotionValue = () => ({}); export const AVATAR_LOOK_RADIUS_PX = 3; export const MiyooAvatar = () => null; export const computeAvatarLookOffset = () => ({ x: 0, y: 0 }); export const resolveTabIcon = () => null;',
+          contents: 'export const motion = { button: "button" }; export const useMotionValue = () => ({}); export const AVATAR_LOOK_RADIUS_PX = 3; export const MiyooAvatar = () => null; export const computeAvatarLookOffset = () => ({ x: 0, y: 0 }); export const resolveTabIcon = () => null; export const Glyph = () => null;',
           loader: 'js',
         }));
       },

@@ -31,6 +31,7 @@ import {
   startCompanionDictationSafely,
   stopCompanionDictationSafely,
 } from './voice-comment-model.mjs';
+import { useVoiceInlineSession } from './use-voice-inline-session';
 import {
   finalizeBrowserDictation,
   handleBrowserDictationError,
@@ -118,8 +119,16 @@ export function useVoiceComment({
     }
   }, []);
 
+  const stopAndSummarizeRef = useRef(null);
+  const inline = useVoiceInlineSession({
+    serverMode, currentSceneTabId, browserDictationSupported, stateRef, dispatch,
+    setLevels, idleLevels: IDLE_LEVELS, onCommitRef, onFallbackRef, statusRef,
+    onStopRequested: () => { void stopAndSummarizeRef.current?.(); },
+  });
+
   const cleanupCapture = useCallback(() => {
     stopDictationWave();
+    inline.cancelInlineCapture();
     const cap = captureRef.current;
     captureRef.current = null;
     if (cap) cap.cancel();
@@ -130,7 +139,7 @@ export function useVoiceComment({
     companionDictationRef.current = null;
     if (companion) companion.cancel();
     setLevels(IDLE_LEVELS);
-  }, [stopDictationWave]);
+  }, [inline, stopDictationWave]);
 
   const runSummarize = useCallback(async snapshot => {
     if (!snapshot?.audioBlob) return;
@@ -285,6 +294,7 @@ export function useVoiceComment({
     setLevels(IDLE_LEVELS);
 
     try {
+      if (await inline.stopInlineCaptureAndCommit(currentSnapshot)) return;
       if (dict) {
         await finalizeBrowserDictation({
           dictation: dict,
@@ -326,7 +336,6 @@ export function useVoiceComment({
     }
   }, [runSummarize, stopDictationWave]);
 
-  const stopAndSummarizeRef = useRef(stopAndSummarize);
   stopAndSummarizeRef.current = stopAndSummarize;
 
   // 等待离线语音模型下载完成后自动续跑提炼；下载失败或取消时回落常规 error 态
@@ -399,7 +408,7 @@ export function useVoiceComment({
     onOutside: () => dispatch({ type: 'COLLAPSE' }),
   });
   useEffect(() => {
-    if (!voiceExpandedActive) return undefined;
+    if (!voiceExpandedActive || state.targetKind === 'prompt') return undefined;
     const onWheel = event => {
       if (event.target?.closest?.('#workspace-panel-canvas')) dispatch({ type: 'COLLAPSE' });
     };
@@ -407,7 +416,7 @@ export function useVoiceComment({
     return () => {
       window.removeEventListener('wheel', onWheel, true);
     };
-  }, [voiceExpandedActive]);
+  }, [voiceExpandedActive, state.targetKind]);
 
   const startCaptureSession = useCallback(async ({
     id,
@@ -416,6 +425,8 @@ export function useVoiceComment({
     anchor = null,
     draftText = '',
     sceneTabId = currentSceneTabId,
+    insertOffset = null,
+    inlineMode = false,
   }) => {
     // 全画布全局互斥：已有进行中的录音/提炼时，不覆盖原会话
     if (stateRef.current.phase !== 'idle') {
@@ -425,6 +436,10 @@ export function useVoiceComment({
       }
       statusRef.current?.('已有进行中的语音评论');
       return { ok: false, busy: true };
+    }
+    if (targetKind === 'prompt' && serverMode !== 'public-review' && inlineMode !== false) {
+      const started = await inline.startInlinePromptCapture({ id, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset });
+      if (started?.ok) return started;
     }
     if (!availability.canRecord) {
       statusRef.current?.(availability.unavailableReason || '当前无法使用语音评论，已切换文本输入');
@@ -566,11 +581,19 @@ export function useVoiceComment({
     void runSummarize({ ...cur, phase: 'summarizing', error: '' });
   }, [runSummarize]);
 
+  const finalizeForSend = useCallback(
+    currentText => inline.finalizeForSend(currentText, () => {
+      if (captureRef.current || dictationRef.current || companionDictationRef.current) cleanupCapture();
+    }),
+    [inline, cleanupCapture],
+  );
+
   const dismiss = useCallback(() => {
     summarizeAbortRef.current?.abort();
     cleanupCapture();
+    inline.resetLiveDraft();
     dispatch({ type: 'DISMISS' });
-  }, [cleanupCapture]);
+  }, [cleanupCapture, inline]);
 
   const jumpBack = useCallback(() => {
     const cur = stateRef.current;
@@ -588,11 +611,18 @@ export function useVoiceComment({
     [state, currentSceneTabId],
   );
 
+  const inlineLiveView = useMemo(() => ({
+    ...inline.liveView,
+    isListening: state.phase === 'recording' && state.targetKind === 'prompt',
+  }), [inline.liveView, state.phase, state.targetKind]);
+
   return {
     state,
     levels,
     availability,
     commentDefaultInput,
+    inlineVoiceEnabled: serverMode !== 'public-review',
+    live: inlineLiveView,
     isActive: state.phase !== 'idle',
     isRecording: state.phase === 'recording',
     isSummarizing: state.phase === 'summarizing',
@@ -601,6 +631,11 @@ export function useVoiceComment({
     isOnOtherScene,
     shouldShowBeacon,
     startCaptureSession,
+    pauseForManualEdit: inline.pauseForManualEdit,
+    setInsertOffset: inline.setInsertOffset,
+    finalizeForSend,
+    resetLiveDraft: inline.resetLiveDraft,
+    setHotwordsContextProvider: inline.setHotwordsContextProvider,
     updateAnchor,
     stopAndSummarize,
     collapse,
