@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,24 @@ import {
 
 const fixturesDir = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const SUPPORTED_SNAPSHOTS = ['v0-minimal', 'v0-full'];
+const READONLY_FUTURE_SNAPSHOTS = ['v1-future-readonly'];
+
+test('[回归] 黄金夹具 manifest.json 与 fixtures/ 实际子目录双向一致且全覆盖', async () => {
+  const manifest = JSON.parse(await readFile(path.join(fixturesDir, 'manifest.json'), 'utf8'));
+  assert.ok(Array.isArray(manifest.snapshots) && manifest.snapshots.length > 0);
+  const manifestList = [...manifest.snapshots].sort();
+  assert.equal(new Set(manifestList).size, manifestList.length, 'manifest.json snapshots 存在重复项');
+
+  const entries = await readdir(fixturesDir, { withFileTypes: true });
+  const actualDirs = entries
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort();
+  assert.deepEqual(actualDirs, manifestList, 'fixtures/ 子目录与 manifest.json 不一致');
+
+  const covered = [...SUPPORTED_SNAPSHOTS, ...READONLY_FUTURE_SNAPSHOTS].sort();
+  assert.deepEqual(covered, manifestList, '测试覆盖列表与 manifest.json 不一致');
+});
 
 for (const name of SUPPORTED_SNAPSHOTS) {
   test(`[回归] 黄金快照 ${name}：canvas / changes / profile 反序列化、单文档与跨文档校验全通过`, async () => {

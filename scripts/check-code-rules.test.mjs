@@ -62,6 +62,27 @@ test('check-code-rules：esbuild metafile 硬拦 DAG 违规、幽灵依赖（含
   assert.deepEqual(ok, []);
 });
 
+test('check-code-rules：相对路径跨包引用先硬拦 DAG（不可 --allow-new-exemption 绕过）并拦截全子路径深链', async () => {
+  await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
+    // 违反 DAG（canvas -> server），且为非 src 子路径
+    'packages/canvas/src/ui/rel-dag.mjs': "import s from '../../../server/dist/server.mjs';\nexport { s };\n",
+    // 符合 DAG（server -> schema），但走相对路径非 src 子路径
+    'packages/server/src/rel-subpath.mjs': "import pkg from '../../schema/package.json';\nexport { pkg };\n",
+  }, dir => {
+    const violations = codeRuleViolations(dir);
+    assert.ok(violations.some(e => e.includes('[包依赖 DAG]') && e.includes('rel-dag.mjs') && e.includes('@miyoo/server')));
+    assert.ok(violations.some(e => e.includes('[跨包深链]') && e.includes('rel-dag.mjs')));
+    assert.ok(violations.some(e => e.includes('[跨包深链]') && e.includes('rel-subpath.mjs')));
+
+    // 即使显式 --allow-new-exemption，DAG 违规仍硬拦不可绕过
+    const exemptRes = checkCodeRules(dir, { update: true, allowNewExemption: true });
+    assert.ok(exemptRes.errors.some(e => e.includes('[包依赖 DAG]') && e.includes('rel-dag.mjs')));
+  });
+});
+
 test('check-code-rules：拦截超 800 行测试、硬编码 schemaVersion、源码读取正则测试与 test/it/describe skip/only', async () => {
   const over800 = Array.from({ length: 801 }, (_, i) => `// line ${i + 1}`).join('\n') + '\n';
   const badSchemaVer = `"schema${'Version'}": "${'0.1'}.0"`;
@@ -100,7 +121,7 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
   await withTempRepo({
     'scripts/code-rules-baseline.json': baselineWithEntry,
     'packages/server/src/legacy.mjs': "import { a } from '../../canvas/src/legacy.mjs';\nexport { a };\n",
-    'packages/server/src/new-deep.mjs': "import { b } from '../../canvas/src/new.mjs';\nexport { b };\n",
+    'packages/server/src/new-deep.mjs': "import { b } from '../../schema/src/new.mjs';\nexport { b };\n",
     'packages/server/test/legacy.test.mjs': lines(851),
     'packages/server/test/shrunk.test.mjs': lines(820),
     'packages/server/test/new-big.test.mjs': lines(810),
@@ -126,7 +147,7 @@ test('check-code-rules：单向棘轮（--update 严禁新增 key 或上调阈�
     assert.ok(!resAllow.errors.some(e => e.includes('new-deep.mjs')));
     assert.ok(!resAllow.errors.some(e => e.includes('new-big.test.mjs')));
     const savedAllow = JSON.parse(await readFile(path.join(dir, 'scripts/code-rules-baseline.json'), 'utf8'));
-    assert.ok(savedAllow.deepImports.includes('packages/server/src/new-deep.mjs -> ../../canvas/src/new.mjs'));
+    assert.ok(savedAllow.deepImports.includes('packages/server/src/new-deep.mjs -> ../../schema/src/new.mjs'));
     assert.equal(savedAllow.oversizedTests['packages/server/test/new-big.test.mjs'], 810);
     assert.equal(savedAllow.oversizedTests['packages/server/test/legacy.test.mjs'], 850);
   });

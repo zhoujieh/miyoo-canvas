@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseJson, updateJson } from './json.mjs';
-import { hasUnsupportedMajor, SCHEMA_VERSION } from './validate.mjs';
+import {
+  backupBeforeSchemaUpgrade,
+  compareSchemaVersions,
+  DEFAULT_MAX_SCHEMA_BACKUPS,
+} from './schema-backup.mjs';
+import { SCHEMA_VERSION } from './validate.mjs';
 
 const staleAfterMs = 5_000;
 const lockTimeoutMs = 6_000;
@@ -19,11 +24,17 @@ export class StoreError extends Error {
   }
 }
 
-function checkEnvelope(data, writing) {
-  if (hasUnsupportedMajor(data)) {
-    if (writing) throw new StoreError('SCHEMA_MAJOR_UNSUPPORTED', '此 schema 主版本只能读取');
-  } else if (data?.schema !== SCHEMA_VERSION) {
+function checkEnvelope(data, writing, { allowLowerMajor = false, targetVersion = SCHEMA_VERSION } = {}) {
+  const cmp = compareSchemaVersions(data?.schema, targetVersion);
+  if (cmp === null) {
     throw new StoreError('STRUCTURE_INVALID', '缺少有效的 schema 版本');
+  }
+  if (!writing) return;
+  if (cmp > 0) {
+    throw new StoreError('SCHEMA_MAJOR_UNSUPPORTED', '此 schema 主版本只能读取');
+  }
+  if (cmp < 0 && !allowLowerMajor) {
+    throw new StoreError('SCHEMA_MAJOR_UNSUPPORTED', '写入目标必须使用当前 schema 主版本');
   }
 }
 
@@ -176,7 +187,14 @@ function conflict(expectedEtag, currentEtag, bytes, incoming) {
   });
 }
 
-async function save(file, incoming, expectedEtag, mutator, compare = true) {
+async function save(
+  file,
+  incoming,
+  expectedEtag,
+  mutator,
+  compare = true,
+  { targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {},
+) {
   if (compare && expectedEtag !== null &&
       (typeof expectedEtag !== 'string' || !/^[a-f0-9]{64}$/.test(expectedEtag))) {
     throw new TypeError('expectedEtag 必须是 SHA-256 十六进制摘要，创建文件时传 null');
@@ -186,7 +204,7 @@ async function save(file, incoming, expectedEtag, mutator, compare = true) {
     const currentEtag = bytes && etagOf(bytes);
     if (compare && currentEtag !== expectedEtag) throw conflict(expectedEtag, currentEtag, bytes, incoming);
     const current = bytes && decode(bytes);
-    if (current) checkEnvelope(current.data, true);
+    if (current) checkEnvelope(current.data, true, { allowLowerMajor: true, targetVersion });
     let data = incoming;
     if (mutator) {
       if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
@@ -194,10 +212,10 @@ async function save(file, incoming, expectedEtag, mutator, compare = true) {
       data = await mutator(draft) ?? draft;
     }
 
-    checkEnvelope(data, true);
+    checkEnvelope(data, true, { allowLowerMajor: false, targetVersion });
     const formatted = JSON.stringify(data, null, 2);
     const serialized = JSON.parse(formatted);
-    checkEnvelope(serialized, true);
+    checkEnvelope(serialized, true, { allowLowerMajor: false, targetVersion });
     const raw = current ? updateJson(current.raw, current, serialized, data) : formatted + '\n';
     async function confirmUnchanged() {
       const latest = await currentBytes(target);
@@ -208,7 +226,8 @@ async function save(file, incoming, expectedEtag, mutator, compare = true) {
       await confirmUnchanged();
       return { data: current.data, etag: current.etag, raw };
     }
-    const mode = current ? (await stat(target)).mode & 0o777 : 0o600;
+    const targetInfo = current ? await lstat(target) : null;
+    const mode = targetInfo?.isFile() ? targetInfo.mode & 0o777 : 0o600;
     try {
       const handle = await open(temporary, 'wx', mode);
       try {
@@ -218,6 +237,9 @@ async function save(file, incoming, expectedEtag, mutator, compare = true) {
         await handle.close();
       }
       await confirmUnchanged();
+      if (current && compareSchemaVersions(current.data?.schema, targetVersion) === -1) {
+        await backupBeforeSchemaUpgrade(target, { targetVersion, maxBackups });
+      }
       await rename(temporary, target);
     } finally {
       await unlinkIfPresent(temporary);
@@ -226,13 +248,13 @@ async function save(file, incoming, expectedEtag, mutator, compare = true) {
   });
 }
 
-export function write(file, data, { expectedEtag } = {}) {
-  return save(file, data, expectedEtag);
+export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
+  return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
 }
 
-export function patch(file, mutator, { expectedEtag } = {}) {
+export function patch(file, mutator, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedEtag, mutator);
+  return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups });
 }
 
 function object(value) {

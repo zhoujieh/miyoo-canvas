@@ -85,6 +85,14 @@ function extractImportSpecifiers(code, rel) {
   return specs;
 }
 
+function resolveRelativeTargetPkg(rel, spec) {
+  const normalized = spec.startsWith('.')
+    ? path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec))
+    : path.posix.normalize(spec);
+  const match = /(?:^|\/)packages\/(schema|canvas|server|mcp|plugin)(?:\/|$)/.exec(normalized);
+  return match ? match[1] : null;
+}
+
 function parsePackageName(spec) {
   if (spec.startsWith('@')) {
     const parts = spec.split('/');
@@ -160,6 +168,7 @@ export function checkCodeRules(
   }
 
   // 1) esbuild metafile DAG + ghost dependency + cross-package deep import check
+  const baseDeepSet = new Set(baseline.deepImports);
   const foundDeepImports = new Set();
   for (const pkg of INTERNAL_PKGS) {
     const allowedTargets = PACKAGE_DAG_ALLOWLIST[pkg];
@@ -174,14 +183,17 @@ export function checkCodeRules(
         continue;
       }
       for (const spec of specs) {
-        // 1a) Relative cross-package checks
+        // 1a) Relative cross-package checks (DAG hard-block + all subpaths deep-import)
         if (spec.startsWith('.') || spec.startsWith('/')) {
-          if (pkg === 'schema' && /(?:^|\/)\.\.\/(?:canvas|server|mcp|plugin)(?:\/|$)/.test(spec)) {
-            errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${rel} -> ${spec}`);
-          }
-          const deepHit = /\.\.\/(schema|canvas|server|mcp|plugin)\/src(?:\/|$)/.exec(spec);
-          if (deepHit && deepHit[1] !== pkg) {
-            foundDeepImports.add(`${rel} -> ${spec}`);
+          const targetPkg = resolveRelativeTargetPkg(rel, spec);
+          if (targetPkg && targetPkg !== pkg) {
+            const entry = `${rel} -> ${spec}`;
+            if (pkg === 'schema') {
+              errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${entry}`);
+            } else if (!allowedTargets.has(targetPkg) && !baseDeepSet.has(entry)) {
+              errors.push(`[包依赖 DAG] @miyoo/${pkg} 不允许依赖 @miyoo/${targetPkg}：${entry}`);
+            }
+            foundDeepImports.add(entry);
           }
           continue;
         }
@@ -209,7 +221,6 @@ export function checkCodeRules(
     }
   }
 
-  const baseDeepSet = new Set(baseline.deepImports);
   const nextDeepImports = [];
   let changed = baseline.missing;
 
@@ -220,7 +231,7 @@ export function checkCodeRules(
       nextDeepImports.push(entry);
       changed = true;
     } else {
-      errors.push(`[跨包深链] 禁止新增 ../<其他包>/src/... 引用，请改走包 exports：${entry}`);
+      errors.push(`[跨包深链] 禁止新增相对路径跨包引用，请改走包 exports：${entry}`);
     }
   }
   for (const entry of baseDeepSet) {

@@ -31,6 +31,67 @@ function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+function parseSemverTuple(value) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().replace(/^v/, '').split(/[+-]/, 1)[0];
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(cleaned);
+  if (!m) return null;
+  return [
+    Number(m[1]),
+    m[2] !== undefined ? Number(m[2]) : 0,
+    m[3] !== undefined ? Number(m[3]) : 0,
+  ];
+}
+
+function compareSemverTuples(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
+
+function satisfiesComparator(ver, token) {
+  if (!token || token === '*' || token === 'x' || token === 'X') return true;
+  const m = /^(>=|<=|>|<|=|\^|~)?\s*(.+)$/.exec(token.trim());
+  if (!m) return false;
+  const op = m[1] || '=';
+  const target = parseSemverTuple(m[2]);
+  if (!target) return false;
+  const cmp = compareSemverTuples(ver, target);
+  if (op === '=') return cmp === 0;
+  if (op === '>=') return cmp >= 0;
+  if (op === '<=') return cmp <= 0;
+  if (op === '>') return cmp > 0;
+  if (op === '<') return cmp < 0;
+  if (op === '~') {
+    const upper = [target[0], target[1] + 1, 0];
+    return cmp >= 0 && compareSemverTuples(ver, upper) < 0;
+  }
+  if (op === '^') {
+    const upper = target[0] > 0
+      ? [target[0] + 1, 0, 0]
+      : target[1] > 0
+        ? [0, target[1] + 1, 0]
+        : [0, 0, target[2] + 1];
+    return cmp >= 0 && compareSemverTuples(ver, upper) < 0;
+  }
+  return false;
+}
+
+export function satisfiesSemverRange(version, range) {
+  const ver = parseSemverTuple(String(version ?? ''));
+  if (!ver) return false;
+  const rawRange = String(range ?? '').trim();
+  if (!rawRange) return false;
+  const orBranches = rawRange.split('||').map(part => part.trim()).filter(Boolean);
+  if (!orBranches.length) return false;
+  return orBranches.some(branch => {
+    const tokens = branch.replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').split(/\s+/).filter(Boolean);
+    return tokens.length > 0 && tokens.every(token => satisfiesComparator(ver, token));
+  });
+}
+
 function extractBundledVersion(text, usageRegex) {
   const usage = usageRegex.exec(text);
   if (!usage) return null;
@@ -302,33 +363,47 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  // @zhoujieh/miyoo-design peerDependencies（@astryxdesign/*）精确一致 + design-truth.json 强哈希校验
+  // @zhoujieh/miyoo-design peerDependencies（@astryxdesign/*）semver 区间校验 + design-truth.json 强哈希校验
+  const canvasPkgPath = path.join(rootDir, 'packages/canvas/package.json');
+  let canvasDeclaresMiyooDesign = false;
+  if (existsSync(canvasPkgPath)) {
+    const canvasPkg = readJson(canvasPkgPath);
+    canvasDeclaresMiyooDesign = Boolean(
+      canvasPkg.dependencies?.['@zhoujieh/miyoo-design']
+      || canvasPkg.devDependencies?.['@zhoujieh/miyoo-design']
+      || canvasPkg.peerDependencies?.['@zhoujieh/miyoo-design'],
+    );
+  }
+  const hasNodeModules = existsSync(path.join(rootDir, 'node_modules'))
+    || existsSync(path.join(rootDir, 'packages/canvas/node_modules'));
   const miyooDesignDirCandidates = [
     path.join(rootDir, 'node_modules/@zhoujieh/miyoo-design'),
     path.join(rootDir, 'packages/canvas/node_modules/@zhoujieh/miyoo-design'),
   ];
   const miyooDesignDir = miyooDesignDirCandidates.find(dir => existsSync(path.join(dir, 'package.json')));
+  if (!miyooDesignDir && hasNodeModules && canvasDeclaresMiyooDesign) {
+    errors.push('已存在 node_modules 且 packages/canvas 声明依赖 @zhoujieh/miyoo-design，但缺少已安装包，无法校验 peerDependencies 与品牌图标真源');
+  }
   if (miyooDesignDir) {
     const designPkg = readJson(path.join(miyooDesignDir, 'package.json'));
     const peerDeps = designPkg.peerDependencies ?? {};
     const peerMeta = designPkg.peerDependenciesMeta ?? {};
     for (const [peerName, peerRange] of Object.entries(peerDeps)) {
       if (!peerName.startsWith('@astryxdesign/')) continue;
-      const expectedPeerVersion = String(peerRange).replace(/^[>=<^~]+/, '').trim();
       const installedPkgPath = [
         path.join(rootDir, 'node_modules', peerName, 'package.json'),
         path.join(rootDir, 'packages/canvas/node_modules', peerName, 'package.json'),
       ].find(p => existsSync(p));
       if (!installedPkgPath) {
         if (!peerMeta[peerName]?.optional) {
-          errors.push(`缺少 @zhoujieh/miyoo-design 声明的 peerDependency：${peerName}@${expectedPeerVersion}`);
+          errors.push(`缺少 @zhoujieh/miyoo-design 声明的 peerDependency：${peerName}@${peerRange}`);
         }
         continue;
       }
       const installedVersion = readJson(installedPkgPath).version;
-      if (installedVersion !== expectedPeerVersion) {
+      if (!satisfiesSemverRange(installedVersion, peerRange)) {
         errors.push(
-          `@zhoujieh/miyoo-design peerDependency ${peerName} 版本不一致：要求 ${expectedPeerVersion}（声明 ${peerRange}），本仓实际安装 ${installedVersion}`,
+          `@zhoujieh/miyoo-design peerDependency ${peerName} 版本不满足要求：声明 ${peerRange}，本仓实际安装 ${installedVersion}`,
         );
       }
     }

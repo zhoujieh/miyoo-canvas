@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { repoConventionViolations } from './check-repo-conventions.mjs';
+import { repoConventionViolations, satisfiesSemverRange } from './check-repo-conventions.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -210,5 +210,70 @@ test('check-repo-conventions：校验 @zhoujieh/miyoo-design peerDependencies、
     'assets/icon-512.png': png,
   }, dir => repoConventionViolations(dir));
   assert.deepEqual(ok, []);
+});
+
+test('check-repo-conventions：semver 区间真实比较与 node_modules 缺 @zhoujieh/miyoo-design 时不静默跳过', async () => {
+  assert.equal(satisfiesSemverRange('0.7.29', '>=0.7.28'), true);
+  assert.equal(satisfiesSemverRange('0.7.27', '>=0.7.28'), false);
+  assert.equal(satisfiesSemverRange('0.7.29', '>=0.7.28 <0.8.0'), true);
+  assert.equal(satisfiesSemverRange('0.8.0', '>=0.7.28 <0.8.0'), false);
+  assert.equal(satisfiesSemverRange('0.7.29', '^0.7.28'), true);
+  assert.equal(satisfiesSemverRange('0.8.0', '^0.7.28'), false);
+  assert.equal(satisfiesSemverRange('1.2.3', '1.2.0 || >=1.2.3 <2.0.0'), true);
+
+  // 1) node_modules 存在且 canvas 声明依赖 @zhoujieh/miyoo-design 但缺包 -> 直接报错
+  const missingDesign = await withTempRepo({
+    'packages/canvas/package.json': {
+      name: '@miyoo/canvas',
+      version: '0.1.0',
+      type: 'module',
+      dependencies: { '@zhoujieh/miyoo-design': '0.2.1' },
+    },
+    'node_modules/.keep': '',
+  }, dir => repoConventionViolations(dir));
+  assert.ok(missingDesign.some(e => e.includes('@zhoujieh/miyoo-design') && e.includes('缺少已安装包')));
+
+  // 2) peerDependencies 使用 >=0.7.28 <0.8.0 区间时，0.7.29 正常放行，0.8.0 被拦截
+  const { createHash } = await import('node:crypto');
+  const sha = content => createHash('sha256').update(content).digest('hex');
+  const svg = '<svg/>';
+  const png = 'png-bytes';
+  const truth = {
+    version: 1,
+    brandAssets: {
+      'favicon.svg': { sha256: sha(svg) },
+      'apple-touch-icon.png': { sha256: sha(png) },
+      'icon-192.png': { sha256: sha(png) },
+      'icon-512.png': { sha256: sha(png) },
+    },
+  };
+  const rangeDesignPkg = {
+    name: '@zhoujieh/miyoo-design',
+    version: '0.2.1',
+    peerDependencies: { '@astryxdesign/cli': '>=0.7.28 <0.8.0' },
+  };
+  const rangeOk = await withTempRepo({
+    'node_modules/@zhoujieh/miyoo-design/package.json': rangeDesignPkg,
+    'node_modules/@zhoujieh/miyoo-design/design-truth.json': truth,
+    'node_modules/@astryxdesign/cli/package.json': { name: '@astryxdesign/cli', version: '0.7.29' },
+    'packages/canvas/assets/favicon.svg': svg,
+    'packages/canvas/assets/apple-touch-icon.png': png,
+    'packages/canvas/assets/icon-192.png': png,
+    'packages/canvas/assets/icon-512.png': png,
+    'assets/icon-512.png': png,
+  }, dir => repoConventionViolations(dir));
+  assert.deepEqual(rangeOk, []);
+
+  const rangeBad = await withTempRepo({
+    'node_modules/@zhoujieh/miyoo-design/package.json': rangeDesignPkg,
+    'node_modules/@zhoujieh/miyoo-design/design-truth.json': truth,
+    'node_modules/@astryxdesign/cli/package.json': { name: '@astryxdesign/cli', version: '0.8.0' },
+    'packages/canvas/assets/favicon.svg': svg,
+    'packages/canvas/assets/apple-touch-icon.png': png,
+    'packages/canvas/assets/icon-192.png': png,
+    'packages/canvas/assets/icon-512.png': png,
+    'assets/icon-512.png': png,
+  }, dir => repoConventionViolations(dir));
+  assert.ok(rangeBad.some(e => e.includes('@astryxdesign/cli') && e.includes('>=0.7.28 <0.8.0') && e.includes('0.8.0')));
 });
 
