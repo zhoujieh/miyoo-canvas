@@ -160,12 +160,15 @@ const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
     };
   },
   canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
-    return canReplayHostDelivery(receipt, {
+    const normalizedReceipt = receipt
+      ? { ...receipt, sessionId: receipt.sessionId ?? receipt.targetAddress ?? null }
+      : receipt;
+    return canReplayHostDelivery(normalizedReceipt, {
       caller,
       host: routing?.host,
       sessionId: routing?.targetAddress ?? routing?.sessionId ?? null,
       environment: routing?.environment ?? null,
-      now: Boolean(routing?.now),
+      now: Boolean(routing?.now || routing?.mode === 'steer'),
       payloadHash,
       textHash,
     });

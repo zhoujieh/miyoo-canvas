@@ -114,9 +114,19 @@ export function createOrcaAgentCatalogAdapter({
     async fetchBots({ force = false } = {}) {
       try {
         const qs = force ? '?force=1' : '';
-        const response = await fetchImpl(resolveUrl(`/api/agents/bots${qs}`));
+        const response = await fetchImpl(resolveUrl(`/api/agents/bots${qs}`), {
+          headers: getHeaders(),
+        });
         const data = await response.json().catch(() => ({}));
-        const bots = Array.isArray(data?.bots) ? data.bots.filter(item => item && typeof item.id === 'string') : [];
+        const bots = Array.isArray(data?.bots)
+          ? data.bots
+            .filter(item => item && typeof item.id === 'string')
+            .map(item => (
+              typeof item.avatarUrl === 'string' && item.avatarUrl.startsWith('/api/')
+                ? { ...item, avatarUrl: resolveUrl(item.avatarUrl) }
+                : item
+            ))
+          : [];
         return {
           loaded: true,
           ok: Boolean(response.ok && data?.ok !== false),

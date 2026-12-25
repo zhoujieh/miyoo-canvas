@@ -14,7 +14,7 @@ import {
   readSafeLocalBotAvatar,
   validateBotSelection,
 } from '../src/host-bots.mjs';
-import { createOrcaHostAdapter, resolveHostAdapter } from '../src/host-wakeup.mjs';
+import { createOrcaHostAdapter, hashDeliveryText, resolveHostAdapter } from '../src/host-wakeup.mjs';
 import { createOrcaDirectManager, dispatchWithMode, normalizeDeliveryMode } from '../src/orca-direct.mjs';
 import { checkPublicProjectRoute } from '../src/public-review-guard.mjs';
 import { formatWakeupBatchMessage, resolveDispatchPlan, resolveItemRouting } from '../src/wakeup-message.mjs';
@@ -279,6 +279,48 @@ test('HostAdapter bot contract works end-to-end with non-Orca custom-adapter', a
     coordinatorHint: hint,
   });
   assert.equal(msg.includes('CUSTOM_HINT:Alpha Coordinator'), true);
+
+  // Bot delivery receipt replay works when sessionId is null and mode:'steer' sets now:true
+  const botRouting = {
+    kind: 'bot',
+    host: 'custom-adapter',
+    botId: 'beta-bot',
+    agentId: buildBotAgentId('custom-adapter', 'beta-bot'),
+    targetAddress: 'custom:room:beta',
+    environment: 'local',
+    mode: 'steer',
+  };
+  const messageText = 'Adjust spacing';
+  const textHash = hashDeliveryText(messageText);
+  const receipt = {
+    ...resolved.buildReceiptTarget(botRouting),
+    caller: 'miyoo-server',
+    requestId: 'custom-req-1',
+    state: 'unconfirmed',
+    payloadHash: 'payload-hash-1',
+    textHash,
+    messageText,
+  };
+  assert.equal(receipt.sessionId, null);
+  assert.equal(receipt.targetAddress, 'custom:room:beta');
+  assert.equal(resolved.canReplayDelivery(receipt, {
+    caller: 'miyoo-server',
+    routing: botRouting,
+    payloadHash: 'payload-hash-1',
+    textHash,
+  }), true);
+  assert.equal(resolved.canReplayDelivery(receipt, {
+    caller: 'miyoo-server',
+    routing: { ...botRouting, mode: 'enqueue' },
+    payloadHash: 'payload-hash-1',
+    textHash,
+  }), false);
+  assert.equal(resolved.canReplayDelivery(receipt, {
+    caller: 'miyoo-server',
+    routing: { ...botRouting, targetAddress: 'custom:room:other' },
+    payloadHash: 'payload-hash-1',
+    textHash,
+  }), false);
 });
 
 test('routing priority: explicit > remembered bot > first available bot > single-session fallback', async t => {
@@ -649,14 +691,22 @@ test('direct manager supports mode enqueue vs steer and catalog client fetches/s
   // Frontend catalog adapter fetchBots / selectBot using temp HTTP server (isolated ephemeral port)
   const requests = [];
   const server = http.createServer((req, res) => {
-    requests.push({ method: req.method, url: req.url });
+    requests.push({ method: req.method, url: req.url, token: req.headers['x-miyoo-page-token'] ?? null });
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'GET' && req.url?.startsWith('/demo/api/agents/bots')) {
       res.end(JSON.stringify({
         ok: true,
         supported: true,
         host: 'custom-adapter',
-        bots: [{ id: 'a', host: 'custom-adapter', name: 'Alpha', avatarUrl: null, description: '', status: 'available', targetAddress: 'custom:a' }],
+        bots: [{
+          id: 'a',
+          host: 'custom-adapter',
+          name: 'Alpha',
+          avatarUrl: '/api/agents/bots/avatar?host=custom-adapter&id=a',
+          description: '',
+          status: 'available',
+          targetAddress: 'custom:a',
+        }],
         selectedBot: null,
         sceneBots: {},
       }));
@@ -687,13 +737,17 @@ test('direct manager supports mode enqueue vs steer and catalog client fetches/s
   assert.equal(fetched.supported, true);
   assert.equal(fetched.host, 'custom-adapter');
   assert.equal(fetched.bots.length, 1);
+  assert.equal(
+    fetched.bots[0].avatarUrl,
+    `http://127.0.0.1:${port}/demo/api/agents/bots/avatar?host=custom-adapter&id=a`,
+  );
 
   const selected = await client.selectBot({ host: 'custom-adapter', botId: 'a' });
   assert.equal(selected.ok, true);
   assert.equal(selected.selection.kind, 'bot');
   assert.deepEqual(requests, [
-    { method: 'GET', url: '/demo/api/agents/bots?force=1' },
-    { method: 'POST', url: '/demo/api/agents/bots/select' },
+    { method: 'GET', url: '/demo/api/agents/bots?force=1', token: 'tok' },
+    { method: 'POST', url: '/demo/api/agents/bots/select', token: 'tok' },
   ]);
 
   // Unit assertions for pure helpers
