@@ -333,14 +333,16 @@ test('[业务] 属性改完落聚合头像气泡 Hover 展开直发摘要 + 评�
   assert.equal(localHover.styleSummary, '已调 圆角、背景色');
   assert.deepEqual(localHover.pendingStyleItemIds, ['style:1', 'style:2']);
 
-  // Click 属性草稿气泡 → 有本地 Agent 权限锁定展开极简胶囊直发；无权限仅摘要
+  // Click 属性草稿气泡 → 全 7 态统一锁定展开完整会话卡（透传待发样式明细）
   const localClick = resolvePinInteractionPlan({ eventType: 'click', pin: draftStylePin, canCollaborateAgent: true });
-  assert.equal(localClick.targetPhase, 'composer');
+  assert.equal(localClick.targetPhase, 'session-card');
+  assert.equal(localClick.openSessionCard, true);
   assert.equal(localClick.locked, true);
+  assert.deepEqual(localClick.pendingStyleItemIds, ['style:1', 'style:2']);
 
   const noAgentClick = resolvePinInteractionPlan({ eventType: 'click', pin: draftStylePin, canCollaborateAgent: false });
-  assert.equal(noAgentClick.targetPhase, 'summary');
-  assert.equal(noAgentClick.openSessionCard, false);
+  assert.equal(noAgentClick.targetPhase, 'session-card');
+  assert.equal(noAgentClick.openSessionCard, true);
 
   // 评论按权限切换：本地模式隐藏旧评论框（升级走三态输入框），公网模式恢复默认纯评论框
   const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', {

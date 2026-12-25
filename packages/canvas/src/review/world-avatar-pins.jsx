@@ -558,11 +558,11 @@ export function WorldAvatarPinStage({
             onPointerDown={event => {
               event.preventDefault();
               event.stopPropagation();
-              onResumeFreeDraft?.(entry);
+              onResumeFreeDraft?.(entry, screenPointOf(parkedEntry));
             }}
             onClick={event => {
               event.stopPropagation();
-              onResumeFreeDraft?.(entry);
+              onResumeFreeDraft?.(entry, screenPointOf(parkedEntry));
             }}
           >
             <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />

@@ -268,13 +268,21 @@ export function useCompanionWorkspace({
     }
   }, [canCollaborateAgent, isPublicReview, review, current?.id, cameraControlRef, cameraStore]);
 
-  const resumeFreeCanvasDraft = useCallback(entry => {
+  const resumeFreeCanvasDraft = useCallback((entry, screenPoint = null) => {
     if (!entry?.id || !canCollaborateAgent || isPublicReview) return;
     clearTimeout(freeDraftLeaveTimerRef.current);
     pinPreviewRef.current?.clearPreview?.();
-    review?.resume?.(entry);
-    lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
-  }, [canCollaborateAgent, isPublicReview, review]);
+    const bounds = planeRectRef.current ?? cameraStore?.getPlane?.()?.getBoundingClientRect?.();
+    const projected = entry.worldPoint && bounds ? worldToScreen(entry.worldPoint, cameraStore?.getSnapshot?.(), bounds) : null;
+    const pt = screenPoint ?? projected ?? entry.clientPoint ?? (Number.isFinite(entry.x) && Number.isFinite(entry.y) ? { x: entry.x, y: entry.y } : { x: 640, y: 360 });
+    const pinAnchor = {
+      kind: COMPANION_ANCHOR_KINDS.PIN, sceneId: entry.sceneId ?? current?.id ?? null, boardId: null,
+      freeCanvas: true, draftId: entry.id, draftText: String(entry.text ?? entry.draftText ?? ''),
+      worldPoint: entry.worldPoint ?? null, point: { x: Math.round(pt.x), y: Math.round(pt.y) },
+    };
+    setRestoreNotice(null); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
+    dispatch({ type: 'OPEN_SESSION_CARD', anchor: pinAnchor, pinId: entry.id, locked: true, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
+  }, [canCollaborateAgent, isPublicReview, cameraStore, current?.id]);
 
   const hoverFreeCanvasDraft = useCallback((entry, screenPoint = null) => {
     pinPreviewRef.current?.showParkedFreePreview?.(entry, screenPoint);
@@ -519,17 +527,12 @@ export function useCompanionWorkspace({
       normalizedPoint: pin.point ?? pin.anchor?.element?.point ?? null,
       point: screenPoint,
     };
-    if (plan.openComposer) {
-      setRestoreNotice(null);
-      dispatch({
-        type: 'OPEN_COMPOSER', anchor: pinAnchor, pinId: pin.id, locked: true,
-        styleSummary: plan.styleSummary, styleDiffs: plan.styleDiffs, pendingStyleItemIds: plan.pendingStyleItemIds,
-      });
-      return;
-    }
     if (!plan.openSessionCard) return;
     setRestoreNotice(plan.fallbackHint);
-    dispatch({ type: 'OPEN_SESSION_CARD', anchor: pinAnchor, turnId: plan.scrollToTurnId, pinId: pin.id, locked: true });
+    dispatch({
+      type: 'OPEN_SESSION_CARD', anchor: pinAnchor, turnId: plan.scrollToTurnId, pinId: pin.id, locked: true,
+      styleSummary: plan.styleSummary, styleDiffs: plan.styleDiffs, pendingStyleItemIds: plan.pendingStyleItemIds,
+    });
     void companionStreamStore.loadSceneThreads({
       sceneId: current?.id, agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
       turnId: plan.scrollToTurnId, anchorId: pin.anchorId, isPublicReview,
@@ -565,7 +568,7 @@ export function useCompanionWorkspace({
     if (!canCollaborateAgent) return false;
     const trimmed = String(text ?? '').trim();
 
-    if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && anchor.freeCanvas) {
+    if (anchor?.freeCanvas && (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || anchor.kind === COMPANION_ANCHOR_KINDS.PIN)) {
       if (!trimmed) return false;
       const payload = buildFreeCanvasPromptPayload({
         text: trimmed, anchor, currentSceneId: current?.id ?? null, currentSceneTitle: current?.title ?? null, skills, preferredMcps,
@@ -581,7 +584,7 @@ export function useCompanionWorkspace({
         targetAgentId: targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null,
       });
       clearTimeout(freeDraftLeaveTimerRef.current);
-      review?.discardFreeDraft?.(); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
+      review?.discardFreeDraft?.(anchor.draftId ?? null); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
       return ok !== false || Boolean(created.id);
     }
 
@@ -750,7 +753,6 @@ export function useCompanionWorkspace({
         turnsByScene={turnsByScene} sceneId={current?.id} streamingByTurn={streamingByTurn}
         layoutSnapshot={layoutSnapshot} onEnterPreview={pinPreview.cancelLeave}
         onLeavePreview={pinPreview.scheduleLeave} onClickPreview={pinPreview.handleClickPreview}
-        onUndoPendingStyles={handleUndoPendingStyles}
       />
       <CompanionEntryPortal
         state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title} sceneBoardIds={sceneBoardIds}
@@ -779,7 +781,10 @@ export function useCompanionWorkspace({
             else review.leave?.();
           } else review?.dismissExpanded?.();
         }}
-        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
+        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({
+          text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [],
+          anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [],
+        })}
         onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
         onUndoPendingStyles={handleUndoPendingStyles}
       />

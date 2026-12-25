@@ -645,11 +645,22 @@ export function CompanionEntrySurface({
         <div className="companion-card-content">
           <CompanionSessionCard
             sceneId={sceneId} sceneTitle={sceneTitle} sceneBoardIds={sceneBoardIds} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
-            styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} onUndoPendingStyles={handleUndoStyles} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
+            styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} pendingStyleItemIds={state.pendingStyleItemIds} onUndoPendingStyles={handleUndoStyles}
+            initialFollowUpText={state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.anchor?.freeCanvas ? (state.anchor.draftText ?? '') : ''}
+            initialFollowUpKey={state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.anchor?.freeCanvas ? (state.anchor.draftId ?? state.focusPinId ?? '') : ''}
+            agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
-            onSendFollowUp={onSendFollowUp ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps }) : null}
+            onSendFollowUp={onSendFollowUp ? async followText => {
+              const ok = await onSendFollowUp(followText, {
+                skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
+              });
+              if (ok !== false && (state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
+                dispatch({ type: 'OPEN_SESSION_CARD', styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
+              }
+              return ok;
+            } : null}
             onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
             onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: activeSide, locked: true })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
             selectedSkills={selectedSkills} selectedMcps={selectedMcps} onRemoveSkill={handleToggleSkill} onRemoveMcp={handleToggleMcp}

@@ -15,15 +15,18 @@
   color: var(--colors-text);
 }
 
-/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起；统一 16px 水平基线） */
+/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起；统一 16px 水平基线，独立层级与清晰底边界隔离滚动区） */
 .csc-header {
   flex: none;
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
   min-block-size: 40px;
-  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-xs) var(--spacing-lg);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border-block-end: 1px solid var(--edge-weak);
 }
 
 .csc-header-lead {
@@ -90,6 +93,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 独立滚动裁切壳：严格从顶栏下缘独立开始，硬裁切溢出并在顶缘 12px 平滑淡出，杜绝 — × 下方半截残字 */
+.csc-body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
 }
 
 /* 唯一滚动层：交由 Astryx ChatLayout 自身管理滚动、毛玻璃停靠区与回到底部按钮 */

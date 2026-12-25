@@ -547,7 +547,8 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
       isPublicReview: false,
       canCollaborateAgent: true,
     });
-    assert.equal(clickStylePin.targetPhase, 'composer');
+    assert.equal(clickStylePin.targetPhase, 'session-card');
+    assert.equal(clickStylePin.openSessionCard, true);
     assert.equal(clickStylePin.locked, true);
     assert.deepEqual(clickStylePin.pendingStyleItemIds, ['style:1']);
 

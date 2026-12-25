@@ -570,15 +570,11 @@ export function resolvePinInteractionPlan({
   const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
   const canAutoRestore = Boolean(!trustPublic && needsRestore && (pin.anchor || pin.selector));
 
-  const targetPhase = isDraftStylePin
-    ? (canCollaborateAgent ? 'composer' : 'summary')
-    : 'session-card';
-
   return {
     openHoverPreview: false,
-    openSessionCard: targetPhase === 'session-card',
+    openSessionCard: true,
     locked: true,
-    targetPhase,
+    targetPhase: 'session-card',
     styleSummary,
     styleDiffs,
     pendingStyleItemIds,

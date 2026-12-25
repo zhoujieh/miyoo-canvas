@@ -90,7 +90,7 @@ function findMatchingPendingAsk(pin, askUserQueue) {
   }) ?? null;
 }
 
-function resolveWorkingAgentLabel(pin, agents = EMPTY, activeAgents = EMPTY) {
+function resolveWorkingProgress(pin, activeAgents = EMPTY) {
   const itemIds = new Set((pin?.items ?? EMPTY).map(item => item?.id).filter(Boolean));
   const activeHit = (activeAgents ?? EMPTY).find(a => (
     a && (
@@ -100,10 +100,7 @@ function resolveWorkingAgentLabel(pin, agents = EMPTY, activeAgents = EMPTY) {
       || (pin?.sceneId && a.boardId === pin.sceneId)
     )
   )) ?? null;
-  const catalogHit = (agents ?? EMPTY).find(a => a && (a.agentId === (activeHit?.agentId ?? pin?.agentId))) ?? null;
-  const name = catalogHit?.displayName || catalogHit?.name || activeHit?.displayName || activeHit?.name || 'AI 助手';
-  const progress = truncateLine(activeHit?.message || activeHit?.summary || activeHit?.statusText || '');
-  return { name, progress };
+  return truncateLine(activeHit?.message || activeHit?.summary || activeHit?.statusText || '');
 }
 
 /**
@@ -125,11 +122,27 @@ export function classifyPinMatrixState(pin) {
   return PIN_MATRIX_STATES.DRAFT_COMMENT;
 }
 
+function buildUnifiedHoverModel({ state, tone, badge, headline, subtext = '' }) {
+  return {
+    state,
+    tone,
+    badge,
+    headline,
+    subtext,
+    hint: '',
+    diffs: EMPTY,
+    extraDiffCount: 0,
+    showUndoStyle: false,
+    pendingStyleItemIds: EMPTY,
+  };
+}
+
 /**
- * 生成 Hover 紧凑轻预览条（<= 280px）的展示数据模型，完整覆盖全部 7 种气泡状态。
+ * 生成 Hover 紧凑轻预览条（<= 280px）的展示数据模型：
+ * - 全 7 态 100% 同构（顶行仅左侧语义状态标签，无右上角提示废话、无 Hover 撤销钮、无 diff 特化分支）；
+ * - 正文永远优先展示用户原改动/评论简要摘要，必要时以次级轻文案 `subtext` 补充进度、待确认问题或退回说明。
  */
 export function buildPinHoverPreviewModel(pin, {
-  agents = EMPTY,
   activeAgents = EMPTY,
   askUserQueue = EMPTY,
   turnsByScene = null,
@@ -142,82 +155,61 @@ export function buildPinHoverPreviewModel(pin, {
   switch (matrixState) {
     case PIN_MATRIX_STATES.FREE_CANVAS_PARKED: {
       const draftExcerpt = truncateLine(pin.text || pin.draftText || '');
-      return {
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'neutral',
         badge: '草稿',
         headline: draftExcerpt || '未发送的画布草稿',
-        hint: '点击继续编辑',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+      });
     }
 
     case PIN_MATRIX_STATES.DRAFT_STYLE: {
-      const diffs = buildStylePinDiffs(pin);
-      const pendingStyleItems = (pin.items ?? EMPTY).filter(item => item?.kind === 'style' && item.status === 'pending');
-      const pendingStyleItemIds = pendingStyleItems.map(item => item.id).filter(Boolean);
-      const count = diffs.length || pendingStyleItems.length || pin.unverifiedCount || 1;
-      return {
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'accent',
-        badge: `已调 ${count} 项样式`,
-        headline: buildStylePinSummary(pin) || `已调 ${count} 项样式`,
-        hint: '点击展开并直发',
-        diffs: diffs.slice(0, 2),
-        extraDiffCount: Math.max(0, diffs.length - 2),
-        showUndoStyle: pendingStyleItemIds.length > 0,
-        pendingStyleItemIds,
-      };
+        badge: '待发送',
+        headline: buildStylePinSummary(pin) || latestItemExcerpt(pin) || '待发送的样式修改',
+      });
     }
 
     case PIN_MATRIX_STATES.DRAFT_COMMENT: {
-      return {
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'neutral',
         badge: '待发送',
-        headline: latestItemExcerpt(pin) || '待发送评论与修改说明',
-        hint: '点击展开对话',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+        headline: latestItemExcerpt(pin) || '待发送的修改说明',
+      });
     }
 
     case PIN_MATRIX_STATES.WORKING: {
-      const { name, progress: agentProgress } = resolveWorkingAgentLabel(pin, agents, activeAgents);
+      const agentProgress = resolveWorkingProgress(pin, activeAgents);
       const streamProgress = truncateLine(pin.turnId ? streamingByTurn?.[pin.turnId]?.progress : '');
-      const headline = streamProgress || agentProgress || latestItemExcerpt(pin) || '正在处理你的修改…';
-      return {
+      const progressLine = streamProgress || agentProgress || '';
+      const userExcerpt = latestItemExcerpt(pin);
+      const headline = userExcerpt || progressLine || '正在处理修改…';
+      const subtext = userExcerpt && progressLine && progressLine !== userExcerpt ? progressLine : '';
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'working',
-        badge: name,
+        badge: '处理中',
         headline,
-        hint: '点击查看实时进度',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+        subtext,
+      });
     }
 
     case PIN_MATRIX_STATES.NEEDS_YOU: {
       const ask = findMatchingPendingAsk(pin, askUserQueue);
-      const headline = truncateLine(ask?.question) || '需要你的确认才能继续';
-      return {
+      const askQuestion = truncateLine(ask?.question);
+      const userExcerpt = latestItemExcerpt(pin);
+      const headline = userExcerpt || askQuestion || '需要你的确认才能继续';
+      const subtext = userExcerpt && askQuestion && askQuestion !== userExcerpt ? askQuestion : '';
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'warning',
         badge: '等你确认',
         headline,
-        hint: '点击拍板确认',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+        subtext,
+      });
     }
 
     case PIN_MATRIX_STATES.AWAITING_VERIFY: {
@@ -225,18 +217,13 @@ export function buildPinHoverPreviewModel(pin, {
       const replyText = matchedTurn && !ERROR_TURN_STATUSES.has(matchedTurn.status)
         ? truncateLine(matchedTurn.replyExcerpt || matchedTurn.systemNotice)
         : '';
-      const headline = replyText || latestItemExcerpt(pin) || 'AI 已完成修改，点击核验效果';
-      return {
+      const userExcerpt = latestItemExcerpt(pin);
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'success',
         badge: '待验证',
-        headline,
-        hint: '点击对比并验证',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+        headline: userExcerpt || replyText || '已完成修改，待核验',
+      });
     }
 
     case PIN_MATRIX_STATES.ERROR: {
@@ -245,17 +232,13 @@ export function buildPinHoverPreviewModel(pin, {
         || (matchedTurn && ERROR_TURN_STATUSES.has(matchedTurn.status) ? matchedTurn.replyExcerpt : '')
         || '';
       const normalizedReason = normalizeDirectErrorCopy(rawReason, '发送超时未响应，已退回待发送，请换个会话重试');
-      return {
+      return buildUnifiedHoverModel({
         state: matrixState,
         tone: 'danger',
         badge: '已退回',
-        headline: truncateLine(normalizedReason, 120),
-        hint: '点击重试',
-        diffs: EMPTY,
-        extraDiffCount: 0,
-        showUndoStyle: false,
-        pendingStyleItemIds: EMPTY,
-      };
+        headline: latestItemExcerpt(pin) || '待重新发送的修改',
+        subtext: normalizedReason,
+      });
     }
 
     default:
@@ -266,13 +249,12 @@ export function buildPinHoverPreviewModel(pin, {
 /**
  * 7 态气泡交互矩阵决策器：
  * - `hover`：7 种状态统一只出紧凑轻预览条，绝不打开 420px Chat、绝不触发路由跳转或弹窗重放；
- * - `click`：按 7 态进入锁定展开（自由草稿 / 待发样式 → 368px 胶囊；其余 5 态 → 420px Chat 面板；仅元素不可见时安全回放）。
+ * - `click`：全 7 态统一进入锁定展开的完整态会话卡（`session-card`），彻底消除极简胶囊分叉；仅元素不可见时安全回放。
  */
 export function resolvePinMatrixInteraction({
   eventType = 'hover',
   pin,
   isPublicReview = false,
-  canCollaborateAgent = !isPublicReview,
   currentRoute = null,
   anchorVisible = true,
 } = {}) {
@@ -289,6 +271,8 @@ export function resolvePinMatrixInteraction({
       styleSummary: null,
       styleDiffs: [],
       pendingStyleItemIds: [],
+      draftId: null,
+      draftText: '',
       scrollToTurnId: null,
       highlightAsk: false,
       clearStyleItems: [],
@@ -299,9 +283,12 @@ export function resolvePinMatrixInteraction({
 
   const pendingStyleItems = (pin.items ?? EMPTY).filter(item => item?.kind === 'style' && item.status === 'pending');
   const isDraftStyle = matrixState === PIN_MATRIX_STATES.DRAFT_STYLE;
+  const isFreeCanvasParked = matrixState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED;
   const styleSummary = isDraftStyle ? buildStylePinSummary(pin) : null;
   const styleDiffs = isDraftStyle ? buildStylePinDiffs(pin) : [];
   const pendingStyleItemIds = isDraftStyle ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
+  const draftId = isFreeCanvasParked ? (pin.id ?? null) : null;
+  const draftText = isFreeCanvasParked ? String(pin.text ?? pin.draftText ?? '') : '';
 
   if (eventType !== 'click') {
     return {
@@ -315,6 +302,8 @@ export function resolvePinMatrixInteraction({
       styleSummary,
       styleDiffs,
       pendingStyleItemIds,
+      draftId,
+      draftText,
       scrollToTurnId: pin.turnId ?? null,
       highlightAsk: false,
       clearStyleItems: [],
@@ -323,39 +312,21 @@ export function resolvePinMatrixInteraction({
     };
   }
 
-  if (matrixState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED) {
+  if (isFreeCanvasParked) {
     return {
       matrixState,
       openHoverPreview: false,
-      openSessionCard: false,
-      openComposer: canCollaborateAgent,
-      openFreeDraft: canCollaborateAgent,
+      openSessionCard: true,
+      openComposer: false,
+      openFreeDraft: false,
       locked: true,
-      targetPhase: canCollaborateAgent ? 'composer' : 'summary',
+      targetPhase: 'session-card',
       styleSummary: null,
       styleDiffs: [],
       pendingStyleItemIds: [],
+      draftId,
+      draftText,
       scrollToTurnId: null,
-      highlightAsk: false,
-      clearStyleItems: [],
-      shouldRestoreAnchor: false,
-      fallbackHint: null,
-    };
-  }
-
-  if (isDraftStyle) {
-    return {
-      matrixState,
-      openHoverPreview: false,
-      openSessionCard: false,
-      openComposer: canCollaborateAgent,
-      openFreeDraft: false,
-      locked: true,
-      targetPhase: canCollaborateAgent ? 'composer' : 'summary',
-      styleSummary,
-      styleDiffs,
-      pendingStyleItemIds,
-      scrollToTurnId: pin.turnId ?? null,
       highlightAsk: false,
       clearStyleItems: [],
       shouldRestoreAnchor: false,
@@ -378,9 +349,11 @@ export function resolvePinMatrixInteraction({
     openFreeDraft: false,
     locked: true,
     targetPhase: 'session-card',
-    styleSummary: null,
-    styleDiffs: [],
-    pendingStyleItemIds: [],
+    styleSummary,
+    styleDiffs,
+    pendingStyleItemIds,
+    draftId: null,
+    draftText: '',
     scrollToTurnId: pin.turnId ?? null,
     highlightAsk: matrixState === PIN_MATRIX_STATES.NEEDS_YOU,
     clearStyleItems,

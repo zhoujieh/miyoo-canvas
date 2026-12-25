@@ -711,7 +711,8 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
   assert.equal(hoverPlan.openHoverPreview, true);
   assert.deepEqual(hoverPlan.styleDiffs, diffs);
   const plan = resolvePinInteractionPlan({ eventType: 'click', pin, canCollaborateAgent: true });
-  assert.equal(plan.targetPhase, 'composer');
+  assert.equal(plan.targetPhase, 'session-card');
+  assert.equal(plan.openSessionCard, true);
   assert.equal(plan.locked, true);
   assert.deepEqual(plan.styleDiffs, diffs);
   assert.deepEqual(plan.pendingStyleItemIds, ['s1', 's2', 's3']);

@@ -191,7 +191,21 @@ export function useCanvasReview({
   }
   const lockFreeDraft = () => setDraft(prev => (prev?.targetKind === 'free-canvas' && prev.hoverPreview ? { ...prev, hoverPreview: false } : prev));
   const dismissFreeDraftHover = () => (draft?.targetKind === 'free-canvas' && draft.hoverPreview ? (closeDraft(), true) : false);
-  const discardFreeDraft = () => (draft?.targetKind === 'free-canvas' ? (closeDraft({ discard: true }), true) : false);
+  const discardFreeDraft = (draftId = null) => {
+    let removed = false;
+    if (draftId) {
+      setParked(previous => {
+        const next = previous.filter(entry => entry.id !== draftId);
+        if (next.length !== previous.length) removed = true;
+        return next;
+      });
+    }
+    if (draft?.targetKind === 'free-canvas' && (!draftId || draft.id === draftId)) {
+      closeDraft({ discard: true });
+      removed = true;
+    }
+    return removed;
+  };
 
   function leave() {
     if (busy.current) return;

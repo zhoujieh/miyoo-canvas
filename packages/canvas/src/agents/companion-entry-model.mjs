@@ -478,9 +478,11 @@ export function reduceCompanionEntry(state, event) {
         pinLocked: event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false),
         phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
         lockedSide: nextLockedSide,
-        focusTurnId: event.turnId ?? state.focusTurnId ?? null,
-        focusPinId: event.pinId ?? state.focusPinId ?? null,
-        styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+        focusTurnId: event.turnId !== undefined ? event.turnId : (sameTarget ? state.focusTurnId : null),
+        focusPinId: event.pinId !== undefined ? event.pinId : (sameTarget ? state.focusPinId : null),
+        styleSummary: event.styleSummary !== undefined ? event.styleSummary : (sameTarget ? state.styleSummary : null),
+        styleDiffs: Array.isArray(event.styleDiffs) ? event.styleDiffs : (event.pinId === null || !sameTarget ? [] : state.styleDiffs),
+        pendingStyleItemIds: Array.isArray(event.pendingStyleItemIds) ? event.pendingStyleItemIds : (event.pinId === null || !sameTarget ? [] : state.pendingStyleItemIds),
       };
     }
 

@@ -109,7 +109,10 @@ export function CompanionSessionCard({
   changeItems = EMPTY,
   styleSummary = null,
   styleDiffs = EMPTY,
+  pendingStyleItemIds = EMPTY,
   onUndoPendingStyles = null,
+  initialFollowUpText = '',
+  initialFollowUpKey = '',
   agents = EMPTY,
   activeSession = null,
   launchState = null,
@@ -140,7 +143,7 @@ export function CompanionSessionCard({
   inputCaretChange = null,
   store = companionStreamStore,
 }) {
-  const [followUpText, setFollowUpText] = useState('');
+  const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
   const [composerMultiline, setComposerMultiline] = useState(false);
   const [composing, setComposing] = useState(false);
   const [sending, setSending] = useState(false);
@@ -152,6 +155,13 @@ export function CompanionSessionCard({
   const composerShellRef = useRef(null);
   const initialScrollSettledRef = useRef(false);
   const prevFocusTurnIdRef = useRef(focusTurnId);
+  const prevFollowUpKeyRef = useRef(initialFollowUpKey);
+
+  useEffect(() => {
+    if (prevFollowUpKeyRef.current === initialFollowUpKey) return;
+    prevFollowUpKeyRef.current = initialFollowUpKey;
+    setFollowUpText(String(initialFollowUpText ?? ''));
+  }, [initialFollowUpKey, initialFollowUpText]);
 
   // 仅卡片内部订阅流式 Store，隔离高频流式刷新
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
@@ -269,9 +279,11 @@ export function CompanionSessionCard({
     setComposerMultiline(prev => (prev === nextMultiline ? prev : nextMultiline));
   }, [followUpText]);
 
+  const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
+
   const handleSend = async (submittedValue = followUpText) => {
     const trimmed = String(submittedValue ?? followUpText ?? '').trim();
-    if (!trimmed || sending || !onSendFollowUp) return;
+    if ((!trimmed && !hasPendingStyles) || sending || !onSendFollowUp) return;
     setSending(true);
     try {
       const ok = await onSendFollowUp(trimmed);
@@ -435,7 +447,7 @@ export function CompanionSessionCard({
               className="csc-composer-input"
               rows={1}
               value={followUpText}
-              placeholder="继续追问或补充要求…"
+              placeholder={hasStyleContext ? '补充说明，或回车直发' : '继续追问或补充要求…'}
               aria-label="继续追问"
               disabled={sending}
               onChange={event => {
@@ -473,7 +485,7 @@ export function CompanionSessionCard({
             className="companion-send-btn"
             data-testid="companion-followup-send"
             sendIcon={<Glyph name="ArrowUp" size={18} />}
-            isDisabled={!followUpText.trim() || sending}
+            isDisabled={(!followUpText.trim() && !hasPendingStyles) || sending}
             onSend={() => { void handleSend(followUpText); }}
           />
         </div>
@@ -588,14 +600,16 @@ export function CompanionSessionCard({
         </div>
       )}
 
-      {/* 省略 scrollRef 以启用 ChatLayout 原生自滚动模式（dock sticky 贴底 + 内置自动接线回到底部按钮） */}
-      <ChatLayout
-        ref={layoutRef}
-        density="compact"
-        className="csc-layout"
-        emptyState={emptyState}
-        composer={followUpComposer}
-      >
+      {/* 独立滚动裁切壳：严格从顶栏下缘开始并隔离溢出，杜绝消息滚入顶栏下方产生半截残字 */}
+      <div className="csc-body" data-testid="csc-body">
+        {/* 省略 scrollRef 以启用 ChatLayout 原生自滚动模式（dock sticky 贴底 + 内置自动接线回到底部按钮） */}
+        <ChatLayout
+          ref={layoutRef}
+          density="compact"
+          className="csc-layout"
+          emptyState={emptyState}
+          composer={followUpComposer}
+        >
         {hasAnyContent ? (
           <>
             {turns.length > 0 && (
@@ -709,7 +723,8 @@ export function CompanionSessionCard({
             )}
           </>
         ) : null}
-      </ChatLayout>
+        </ChatLayout>
+      </div>
     </section>
   );
 }

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
-import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { buildPinPopoverStyle, computePinPopoverPlacement } from '../agents/companion-pin-popover-model.mjs';
 import { computeCompanionSafeViewport } from '../agents/companion-placement-model.mjs';
@@ -187,54 +186,16 @@ export function PinHoverPreviewSurface({
               <span className="pin-hover-preview-badge" data-tone={model.tone} data-testid="pin-hover-preview-badge">
                 {model.badge}
               </span>
-              {model.showUndoStyle && onUndoPendingStyles ? (
-                <button
-                  type="button"
-                  className="pin-hover-preview-undo"
-                  data-testid="pin-hover-preview-undo"
-                  aria-label="撤销本次样式修改"
-                  onPointerDown={event => {
-                    event.stopPropagation();
-                  }}
-                  onClick={event => {
-                    event.stopPropagation();
-                    void onUndoPendingStyles({
-                      itemIds: model.pendingStyleItemIds,
-                      pinId: hovered.pin.id,
-                    });
-                  }}
-                >
-                  <Glyph name="RotateCcw" size={12} />
-                  <span>撤销</span>
-                </button>
-              ) : (
-                <span className="pin-hover-preview-hint">{model.hint}</span>
-              )}
             </div>
 
-            {model.diffs.length > 0 ? (
-              <div className="pin-hover-preview-diffs" data-testid="pin-hover-preview-diffs">
-                {model.diffs.map((diff, idx) => (
-                  <span key={`${diff.label}-${idx}`} className="pin-hover-preview-diff-item">
-                    <span className="pin-hover-preview-diff-label">{diff.label}:</span>
-                    {diff.before && (
-                      <>
-                        <span className="pin-hover-preview-diff-before">{diff.before}</span>
-                        <span className="pin-hover-preview-diff-arrow" aria-hidden="true">→</span>
-                      </>
-                    )}
-                    <span className="pin-hover-preview-diff-after">{diff.after}</span>
-                  </span>
-                ))}
-                {model.extraDiffCount > 0 && (
-                  <span className="pin-hover-preview-diff-more">+{model.extraDiffCount}</span>
-                )}
-              </div>
-            ) : (
-              <p className="pin-hover-preview-headline" data-testid="pin-hover-preview-headline">
-                {model.headline}
+            <p className="pin-hover-preview-headline" data-testid="pin-hover-preview-headline">
+              {model.headline}
+            </p>
+            {model.subtext ? (
+              <p className="pin-hover-preview-subtext" data-testid="pin-hover-preview-subtext">
+                {model.subtext}
               </p>
-            )}
+            ) : null}
           </motion.div>
         </motion.div>
       )}
@@ -328,7 +289,7 @@ export function usePinHoverPreview({
     clearTimeout(leaveTimerRef.current);
     setHovered(null);
     if (item.kind === 'free-canvas-parked') {
-      onResumeFreeDraft?.(item.entry);
+      onResumeFreeDraft?.(item.entry, item.screenPoint);
       return;
     }
     onClickPin?.(item.pin, item.screenPoint, item.anchorVisible);
