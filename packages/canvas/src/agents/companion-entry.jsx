@@ -512,7 +512,7 @@ export function CompanionEntrySurface({
       const target = event?.target;
       if (!target || typeof target.closest !== 'function') return;
       if (isCompanionPointerInside(target, portalRef.current)) return;
-      if (listenPin && target.closest('[data-testid="unified-avatar-pin"], .unified-avatar-pin, [data-testid="free-canvas-parked-pin"]')) return;
+      if (listenPin && target.closest('[data-testid="unified-avatar-pin"], .unified-avatar-pin')) return;
       if (listenComment && (target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')
         || (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]')))) return;
       dismissRef.current?.();
@@ -653,11 +653,11 @@ export function CompanionEntrySurface({
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
             onSendFollowUp={onSendFollowUp ? async followText => {
-              const ok = await onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY });
-              const isParkedFree = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.anchor?.freeCanvas);
-              if (ok !== false && (isParkedFree || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
-                const { freeCanvas: _fc, draftId: _did, draftText: _dt, ...restAnchor } = state.anchor ?? {};
-                dispatch({ type: 'OPEN_SESSION_CARD', ...(isParkedFree ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide } : null), styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
+              const ok = await onSendFollowUp(followText, {
+                skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
+              });
+              if (ok !== false && (state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
+                dispatch({ type: 'OPEN_SESSION_CARD', styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
               }
               return ok;
             } : null}

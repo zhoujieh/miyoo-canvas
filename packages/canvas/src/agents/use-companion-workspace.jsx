@@ -598,12 +598,9 @@ export function useCompanionWorkspace({
       return Boolean(res?.ok !== false);
     }
 
-    const hasExplicitNullBoard = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor.boardId === null;
-    const boardId = hasExplicitNullBoard ? null : (anchor?.boardId ?? selectedBoardIds[0] ?? null);
+    const boardId = anchor?.boardId ?? selectedBoardIds[0] ?? null;
     const isSectionTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.SECTION;
-    const isElementPin = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
-      && Boolean(anchor?.selector || anchor?.anchorId || anchor?.anchor);
-    const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT || isElementPin;
+    const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT || anchor?.kind === COMPANION_ANCHOR_KINDS.PIN;
     const targetType = isElementTarget ? 'element' : isSectionTarget ? 'section' : boardId ? 'board' : 'scene';
 
     const itemIds = [...(Array.isArray(pendingStyleItemIds) ? pendingStyleItemIds.filter(Boolean) : [])];
@@ -634,7 +631,7 @@ export function useCompanionWorkspace({
     let created = null;
     try {
       created = await changeSheet?.upsertPrompt?.({
-        text: trimmed, sceneId: isSectionTarget ? anchor.sectionId : (boardId ?? anchor?.sceneId ?? current?.id ?? null),
+        text: trimmed, sceneId: isSectionTarget ? anchor.sectionId : (boardId ?? current?.id ?? null),
         sceneTitle: boardId ? (model?.boards?.get?.(boardId)?.title ?? null) : (current?.title ?? null),
         route: anchor?.route ?? null, serviceId: anchor?.serviceId ?? null, selector: anchor?.selector ?? null,
         elementText: anchor?.elementText ?? null, tag: anchor?.tag ?? null,

@@ -556,7 +556,9 @@ export function WorldAvatarPinStage({
             onPointerEnter={event => onHoverFreeDraft?.(entry, screenPointOf(parkedEntry), event)}
             onPointerLeave={event => onLeaveFreeDraft?.(entry, event)}
             onPointerDown={event => {
+              event.preventDefault();
               event.stopPropagation();
+              onResumeFreeDraft?.(entry, screenPointOf(parkedEntry));
             }}
             onClick={event => {
               event.stopPropagation();
