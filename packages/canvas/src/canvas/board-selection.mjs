@@ -519,6 +519,7 @@ export function resolveBoardInteractive({
   bridgedComment = false,
   unbridgedElementAttempt = false,
   hasOfflineUiTree = false,
+  isNativeContainer = false,
   hostPick = false,
   mode = 'preview',
 } = {}) {
@@ -528,6 +529,7 @@ export function resolveBoardInteractive({
     if (mode === 'comment' || mode === 'edit' || hostPick || singlePressed) return true;
   }
   if (!singlePressed) return false;
+  if (isNativeContainer && (mode === 'preview' || mode === 'edit' || mode === 'comment')) return true;
   if (bridgedComment) return true;
   if (mode === 'comment') return false;
   const singleDirect = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');

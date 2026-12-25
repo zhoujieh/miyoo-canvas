@@ -19,7 +19,6 @@ import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
 import { hasOfflineSurfaceUiTree, resolveBoardInteractive } from '../canvas/board-selection.mjs';
-import { resolveBoardVisualDiff } from '../canvas/board-visual-diff-model.mjs';
 import { syncPlaneCameraVars } from '../canvas/canvas-camera-store.mjs';
 import { PARKED_BOARD_POSITION, resolveBoardNodeDisplay } from '../board/live-pool.mjs';
 export const minimumZoom = 0.02;
@@ -138,21 +137,6 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
   const multiPressed = pressed && selectedSet.size >= 2;
   const inspected = !parked && inspectedSet.has(id);
   const frameDocument = useBridgeDocument(bridges, id);
-  const [bridgeBeforeSnapshot, setBridgeBeforeSnapshot] = useState(() => (parked ? null : (bridges?.getBeforeSnapshot?.(id) ?? null)));
-  useLayoutEffect(() => {
-    if (parked || !bridges?.getBeforeSnapshot) {
-      setBridgeBeforeSnapshot(null);
-      return undefined;
-    }
-    const sync = () => {
-      const next = bridges.getBeforeSnapshot(id) ?? null;
-      setBridgeBeforeSnapshot(prev => (prev === next ? prev : next));
-    };
-    sync();
-    return bridges.subscribe?.(sync);
-  }, [parked, bridges, id]);
-  const [diffMode, setDiffMode] = useState('after');
-  const [diffOpacity, setDiffOpacity] = useState(0.5);
   const stack = useAppStackState(bridges, id);
   const canGoBack = singlePressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
   const canInspectBoard = !parked && Boolean(onInspectBoard) && selectedSet.size < 2;
@@ -160,8 +144,9 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
   const effectiveDisplay = resolveBoardNodeDisplay(display, parked);
   const source = sources.get(id);
   const liveSurface = !parked && effectiveDisplay === 'live' && Boolean(source) && !source.offline;
+  const isNativeBoard = board?.source?.kind === 'native-app';
   const hasOfflineUiTree = hasOfflineSurfaceUiTree(board);
-  const offlineUiTreeActive = !parked && hasOfflineUiTree && !liveSurface;
+  const offlineUiTreeActive = !parked && hasOfflineUiTree && !liveSurface && !(isNativeBoard && mode === 'preview' && !hostPick);
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
   const unbridgedDirect = isLiveWebLikeSource(board.source) && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
@@ -172,24 +157,11 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
     inspecting,
     bridgedComment,
     unbridgedElementAttempt,
-    hasOfflineUiTree,
+    hasOfflineUiTree: offlineUiTreeActive,
+    isNativeContainer: isNativeBoard,
     hostPick,
     mode,
   });
-  const visualDiff = useMemo(
-    () => (parked ? null : resolveBoardVisualDiff({
-      board,
-      boardId: id,
-      changeItems,
-      changeBatches,
-      beforeSnapshotSrc: bridgeBeforeSnapshot,
-      mode: diffMode,
-      opacity: diffOpacity,
-      onModeChange: setDiffMode,
-      onOpacityChange: setDiffOpacity,
-    })),
-    [parked, board, id, changeItems, changeBatches, bridgeBeforeSnapshot, diffMode, diffOpacity],
-  );
   const handleSelectSurfaceNode = useCallback(payload => {
     if (!payload) return;
     if (mode === 'comment') {
@@ -235,8 +207,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
         <DeviceFrame board={board} source={source} display={effectiveDisplay} selected={pressed} visible={!offscreen}
           interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard} onResumeInterruptedBoard={onResumeInterruptedBoard}
           selectedNodeId={singlePressed ? (selectedNodeId ?? null) : null}
-          onSelectSurfaceNode={offlineUiTreeActive ? handleSelectSurfaceNode : null}
-          visualDiff={visualDiff}>
+          onSelectSurfaceNode={offlineUiTreeActive ? handleSelectSurfaceNode : null}>
           {onAnnotate && !bridgedComment && !(offlineUiTreeActive && boardInteractive) && <button className="board-hit-target" type="button"
           aria-label={'在画板上标注 ' + board.title} onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();

@@ -123,35 +123,33 @@
   background: var(--colors-review);
 }
 
-.device-visual-diff-before {
-  position: absolute;
-  inset: 0;
+.device-native-live {
+  position: relative;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-  z-index: 2;
+  overflow: hidden;
+  touch-action: none;
 }
 
-.device-visual-diff-bar {
+.device-native-live[data-native-live-active="true"] {
+  cursor: pointer;
+}
+
+.device-native-live-frame {
+  user-select: none;
+}
+
+.device-native-live-input {
   position: absolute;
-  inset-block-end: var(--spacing-sm);
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--rounded-full);
-  background: var(--glass-surface);
-  border: 1px solid var(--colors-border);
-  color: var(--colors-text);
-  pointer-events: auto;
-}
-
-.device-visual-diff-slider {
-  width: 72px;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
 }
 
 .device-surface-driver-badge {

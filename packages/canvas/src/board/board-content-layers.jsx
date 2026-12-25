@@ -6,6 +6,7 @@ import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import { SurfaceTreeOverlay } from '../review/surface-tree-overlay';
+import { NativeLiveContainer } from './native-live-container';
 import { getSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
@@ -26,7 +27,16 @@ export function imageUrl(value) {
   return projectUrl('/' + parts.map(encodeURIComponent).join('/'));
 }
 
-export function BoardContent({ board, isPublicReview = false, interactive = false, selectedNodeId = null, onSelectSurfaceNode = null }) {
+export function BoardContent({
+  board,
+  isPublicReview = false,
+  selected = false,
+  visible = true,
+  mode = 'preview',
+  interactive = false,
+  selectedNodeId = null,
+  onSelectSurfaceNode = null,
+}) {
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
   const kind = board?.source?.kind ?? 'placeholder';
@@ -37,44 +47,18 @@ export function BoardContent({ board, isPublicReview = false, interactive = fals
 
   if (kind === 'native-app') {
     return (
-      <>
-        {url && !broken ? (
-          <img
-            key={imgAttempt}
-            className="board-image"
-            data-content-state="native-snapshot"
-            data-surface-kind="native-app"
-            src={url}
-            alt={board.title}
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onError={() => setBroken(true)}
-          />
-        ) : (
-          <StateView
-            isCompact
-            kind={rawSrc ? 'image-failed' : 'unconnected'}
-            theme={board.theme}
-            isPublicReview={isPublicReview}
-            diagnostic={{
-              boardTitle: board.title,
-              boardId: board.id,
-              filePath: rawSrc || '',
-              summary: rawSrc ? '原生快照资源加载失败' : (hasUiTree ? '未提供快照图，已挂载离线控件树' : '尚未配置原生真机快照'),
-            }}
-            onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined}
-          />
-        )}
-        {hasUiTree && (
-          <SurfaceTreeOverlay
-            board={board}
-            viewport={board.device ? { w: board.device.w, h: board.device.h } : null}
-            interactive={interactive}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={onSelectSurfaceNode}
-          />
-        )}
-      </>
+      <NativeLiveContainer
+        board={board}
+        posterUrl={url}
+        rawSrc={rawSrc || ''}
+        selected={selected}
+        visible={visible}
+        interactive={interactive}
+        mode={mode}
+        isPublicReview={isPublicReview}
+        selectedNodeId={selectedNodeId}
+        onSelectSurfaceNode={onSelectSurfaceNode}
+      />
     );
   }
 

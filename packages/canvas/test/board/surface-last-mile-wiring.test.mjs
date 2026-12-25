@@ -9,11 +9,6 @@ import {
   surfacePageInfo,
 } from '../../src/inspector/style-draft-helpers.mjs';
 import { buildHandoff, replaceDraft } from '../../src/inspector/style-handoff-model.mjs';
-import {
-  boardHasAwaitingVerifyChanges,
-  resolveBeforeSnapshotSrc,
-  resolveBoardVisualDiff,
-} from '../../src/canvas/board-visual-diff-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 function makeNativeBoard(overrides = {}) {
@@ -214,108 +209,38 @@ test('[业务] StyleInspector 渲染离线控件树节点时不依赖真实 ifra
   assert.ok(html.includes('32'));
 });
 
-test('[业务] boardHasAwaitingVerifyChanges 与 resolveBoardVisualDiff 严格按待验收状态与改前快照源激活对比', () => {
-  const board = makeNativeBoard({
-    source: {
-      kind: 'native-app',
-      beforeSnapshotSrc: 'assets/order-before.png',
-      snapshotSrc: 'assets/order-after.png',
-    },
-  });
-
-  // pending / notified / acked / verified 均不激活
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ boardId: 'ios-order', status: 'pending', unifiedState: 'pending' }],
-  }), false);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ boardId: 'ios-order', status: 'done', unifiedState: 'verified' }],
-  }), false);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeBatches: [{ sceneIds: ['ios-order'], status: 'acked' }],
-  }), false);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ boardId: 'other-board', status: 'replied' }],
-  }), false);
-
-  // awaiting_verify / done / replied 命中 changeItems 或 changeBatches
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ sceneId: 'ios-order', unifiedState: 'awaiting_verify' }],
-  }), true);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ boardId: 'ios-order', status: 'done' }],
-  }), true);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeItems: [{ boardId: 'ios-order', status: 'replied' }],
-  }), true);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeBatches: [{ frozenItems: [{ sceneId: 'ios-order' }], status: 'done' }],
-  }), true);
-  assert.equal(boardHasAwaitingVerifyChanges('ios-order', {
-    changeBatches: [{ sceneIds: ['ios-order'], status: 'replied' }],
-  }), true);
-
-  // 改前快照源优先级：source.beforeSnapshotSrc > beforePoster > bridges.getBeforeSnapshot(id)
-  const bridges = { getBeforeSnapshot: id => (id === 'ios-order' ? 'data:image/png;base64,bridge' : null) };
-  assert.equal(resolveBeforeSnapshotSrc(
-    { id: 'ios-order', beforePoster: 'assets/poster.png', source: { beforeSnapshotSrc: 'assets/src-before.png' } },
-    { bridges },
-  ), '/assets/src-before.png');
-  assert.equal(resolveBeforeSnapshotSrc(
-    { id: 'ios-order', beforePoster: 'https://example.com/poster-before.png', source: {} },
-    { bridges },
-  ), 'https://example.com/poster-before.png');
-  assert.equal(resolveBeforeSnapshotSrc({ id: 'ios-order', source: {} }, { bridges }), 'data:image/png;base64,bridge');
-  assert.equal(resolveBeforeSnapshotSrc({ id: 'ios-order', source: { beforeSnapshotSrc: '../secret.png' } }), null);
-
-  // 无改前快照源时返回 null；条件齐备时组装 visualDiff 对象
-  assert.equal(resolveBoardVisualDiff({
-    board: { id: 'ios-order', source: {} },
-    changeItems: [{ boardId: 'ios-order', status: 'done' }],
-  }), null);
-  const diff = resolveBoardVisualDiff({
-    board,
-    changeItems: [{ boardId: 'ios-order', status: 'replied' }],
-    mode: 'overlay',
-    opacity: 0.4,
-  });
-  assert.equal(diff.beforeSrc, '/assets/order-before.png');
-  assert.equal(diff.mode, 'overlay');
-  assert.equal(diff.opacity, 0.4);
-  assert.equal(diff.showToggle, true);
-});
-
-test('[业务] DeviceFrame 在 visualDiff 激活时渲染改前叠影层与模式切换条', async () => {
+test('[业务] DeviceFrame 渲染原生实时交互容器（点击选中激活、零未请求对比条）', async () => {
   const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', { jsx: 'automatic' });
   const { MiYooProvider, canvasTheme } = await loadBundledModule('src/ui/controls.jsx', { jsx: 'automatic' });
   const board = makeNativeBoard();
-  const html = renderToStaticMarkup(
-    React.createElement(
-      MiYooProvider,
-      { theme: canvasTheme, mode: 'light' },
-      React.createElement(DeviceFrame, {
-        board,
-        source: null,
-        display: 'snapshot',
-        interactive: false,
-        mode: 'preview',
-        bridges: {
-          subscribe: () => () => {},
-          get: () => null,
-          getStack: () => null,
-          version: () => 0,
-        },
-        visualDiff: {
-          beforeSrc: '/assets/order-before.png',
-          mode: 'overlay',
-          opacity: 0.6,
-          showToggle: true,
-        },
-      }),
-    ),
+  const baseProps = {
+    board,
+    source: null,
+    display: 'snapshot',
+    interactive: true,
+    mode: 'preview',
+    bridges: {
+      subscribe: () => () => {},
+      get: () => null,
+      getStack: () => null,
+      version: () => 0,
+    },
+  };
+
+  const activeHtml = renderToStaticMarkup(
+    React.createElement(MiYooProvider, { theme: canvasTheme, mode: 'light' }, React.createElement(DeviceFrame, { ...baseProps, selected: true, visible: true })),
   );
-  assert.ok(html.includes('data-testid="visual-diff-before-layer"'));
-  assert.ok(html.includes('data-testid="visual-diff-toggle"'));
-  assert.ok(html.includes('data-testid="visual-diff-opacity-control"'));
+  assert.ok(activeHtml.includes('data-surface-kind="native-app"'));
+  assert.ok(activeHtml.includes('data-native-live-active="true"'));
+  assert.ok(activeHtml.includes('device-native-live-input'));
+  assert.equal(activeHtml.includes('visual-diff-toggle'), false);
+  assert.equal(activeHtml.includes('改前'), false);
+
+  const idleHtml = renderToStaticMarkup(
+    React.createElement(MiYooProvider, { theme: canvasTheme, mode: 'light' }, React.createElement(DeviceFrame, { ...baseProps, selected: false, visible: true })),
+  );
+  assert.equal(idleHtml.includes('data-native-live-active="true"'), false);
+  assert.equal(idleHtml.includes('visual-diff-toggle'), false);
 });
 
 test('[业务] forwardBoardAnnotation 将第 3 参数 domAnchor 完整透传至 review.add', () => {

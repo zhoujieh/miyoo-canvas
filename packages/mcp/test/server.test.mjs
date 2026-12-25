@@ -128,7 +128,7 @@ test('[MCP] stdio MCP 协议与项目增量写入，并行 Presence 经真实 HT
     'miyoo_record_mock',
     'miyoo_get_state',
     'miyoo_upsert_board', 'miyoo_plan_boards',
-    'miyoo_upsert_link', 'miyoo_batch_mutate', 'miyoo_capture_surface',
+    'miyoo_upsert_link', 'miyoo_batch_mutate', 'miyoo_capture_surface', 'miyoo_doctor',
     'miyoo_remove',
     'miyoo_set_presence',
     'miyoo_clear_presence',

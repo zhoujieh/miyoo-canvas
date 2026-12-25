@@ -163,7 +163,7 @@ export function useCanvasViewportInput({
         if (current && viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
       },
       onOtherWheel(event) {
-        if (event.target.closest?.('[data-canvas-controls]') || event.metaKey || event.ctrlKey) return;
+        if (event.target.closest?.('[data-canvas-controls], [data-native-live-active="true"]') || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
         if (viewport.hasAttribute('data-space-pan')) return;
         if (!boardDragRef.current?.gestureRef.current?.dragging) pan(-event.deltaX, -event.deltaY);

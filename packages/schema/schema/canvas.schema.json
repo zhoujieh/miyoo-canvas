@@ -532,11 +532,6 @@
               "minLength": 1,
               "maxLength": 2048
             },
-            "beforeSnapshotSrc": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
-            },
             "uiTree": {
               "$ref": "#/$defs/uiNodeTree"
             },
@@ -613,11 +608,6 @@
               "maxLength": 1024
             },
             "snapshotSrc": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
-            },
-            "beforeSnapshotSrc": {
               "type": "string",
               "minLength": 1,
               "maxLength": 2048
@@ -826,6 +816,16 @@
         },
         "interactive": {
           "type": "boolean"
+        },
+        "launchArgs": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\r\\n\\u0000]+$"
+          }
         }
       }
     },

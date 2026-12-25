@@ -98,6 +98,16 @@ export const surfaceCaptureTools = [
       appId: textSchema(128, '可选应用 ID（如小程序 appid 或 Android 包名）。'),
       bundleId: textSchema(128, '可选 iOS Bundle ID。'),
       route: textSchema(512, '原生页面路由或 Activity 名称。'),
+      scheme: textSchema(512, '可选原生 Deep Link / URL Scheme（用于在共享模拟器中直接切换目标页面）。'),
+      launchArgs: {
+        type: 'array',
+        maxItems: 16,
+        maxDepth: 2,
+        maxBytes: 4096,
+        maxStringLength: 256,
+        items: { type: 'string', minLength: 1, maxLength: 256 },
+        description: '可选原生模拟器启动参数数组。',
+      },
       entryPath: textSchema(512, '小程序页面路径（如 pages/home/index）。'),
       miniappDir: textSchema(260, '小程序目录相对项目根目录的路径（禁止越界）。'),
       service: textSchema(30, '小程序活页接入的已登记服务 ID（需与 path 同时传入）。'),
@@ -145,7 +155,6 @@ function collectReferencedAssetPaths(canvasData) {
   const refs = new Set();
   for (const scene of Array.isArray(canvasData?.scenes) ? canvasData.scenes : []) {
     if (typeof scene?.source?.snapshotSrc === 'string') refs.add(scene.source.snapshotSrc.replaceAll('\\', '/'));
-    if (typeof scene?.source?.beforeSnapshotSrc === 'string') refs.add(scene.source.beforeSnapshotSrc.replaceAll('\\', '/'));
     if (typeof scene?.poster === 'string') refs.add(scene.poster.replaceAll('\\', '/'));
   }
   for (const el of Array.isArray(canvasData?.elements) ? canvasData.elements : []) {
@@ -182,17 +191,7 @@ async function cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: targ
   } catch { /* 清理失败不阻断采集主流程 */ }
 }
 
-function attachBeforeSnapshot(captured, existingBoard) {
-  const prevSrc = existingBoard?.source?.snapshotSrc;
-  const nextSrc = captured?.source?.snapshotSrc;
-  if (typeof prevSrc === 'string' && prevSrc && typeof nextSrc === 'string' && nextSrc && prevSrc !== nextSrc) {
-    captured.source.beforeSnapshotSrc = prevSrc;
-  } else if (typeof existingBoard?.source?.beforeSnapshotSrc === 'string' && existingBoard.source.beforeSnapshotSrc && prevSrc === nextSrc) {
-    captured.source.beforeSnapshotSrc = existingBoard.source.beforeSnapshotSrc;
-  }
-}
-
-async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBoardId, deviceId, route, bundleId, appId, uiTree, contentHash = true }) {
+async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBoardId, deviceId, route, bundleId, appId, scheme, launchArgs, uiTree, contentHash = true }) {
   if (mode === 'ios-simulator') {
     return captureIosSimulatorSurface({
       projectDir: projectRoot,
@@ -200,6 +199,8 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
       deviceId,
       route,
       bundleId: bundleId || appId,
+      scheme,
+      launchArgs,
       uiTree,
       contentHash,
     });
@@ -211,6 +212,8 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
       deviceId,
       route,
       appId,
+      scheme,
+      launchArgs,
       uiTree,
       contentHash,
     });
@@ -222,11 +225,48 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
       deviceId,
       route,
       appId,
+      scheme,
+      launchArgs,
       uiTree,
       contentHash,
     });
   }
   throw new Error('不支持的原生采集模式：' + mode);
+}
+
+const MINIAPP_SERVICE_RE = /(?:miniapp|wxa|weapp|mp|taro|uni|小程序)/i;
+
+function resolveMiniappLiveBinding(args, profile) {
+  const services = Array.isArray(profile?.services) ? profile.services : [];
+  if (args.service && args.path) {
+    return { service: args.service, path: args.path, url: undefined };
+  }
+  if (typeof args.url === 'string' && args.url.trim()) {
+    try {
+      const parsed = new URL(args.url.trim());
+      const matched = services.find(svc => {
+        try { return svc?.origin && new URL(svc.origin).origin === parsed.origin; } catch { return false; }
+      });
+      if (matched?.id) {
+        return {
+          service: matched.id,
+          path: (parsed.pathname || '/') + parsed.search + parsed.hash,
+          url: undefined,
+        };
+      }
+    } catch { /* 保持直连 url */ }
+    return { service: undefined, path: undefined, url: args.url.trim() };
+  }
+  const autoSvc = services.find(svc => svc?.id && (MINIAPP_SERVICE_RE.test(svc.id) || MINIAPP_SERVICE_RE.test(String(svc.label ?? ''))));
+  if (autoSvc?.id) {
+    const cleanEntry = String(args.entryPath || 'pages/index/index').trim().replace(/^\/+/, '').replace(/\.(?:wxml|json|js|ts)$/i, '');
+    return {
+      service: autoSvc.id,
+      path: `/${cleanEntry}`,
+      url: undefined,
+    };
+  }
+  return { service: args.service, path: args.path, url: args.url };
 }
 
 /**
@@ -282,6 +322,8 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
         route: board.source?.route,
         bundleId: board.source?.bundleId,
         appId: board.source?.appId,
+        scheme: board.source?.scheme,
+        launchArgs: board.source?.liveAttach?.launchArgs,
         contentHash: true,
       });
       const prevSrc = board.source?.snapshotSrc;
@@ -290,9 +332,8 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
         results.push({ boardId: board.id, platform, refreshed: false, reason: 'unchanged' });
         continue;
       }
-      attachBeforeSnapshot(captured, board);
       if (board.source?.liveAttach) {
-        captured.source.liveAttach = board.source.liveAttach;
+        captured.source.liveAttach = { ...captured.source.liveAttach, ...board.source.liveAttach };
       }
       await handleBoardTool('miyoo_upsert_board', {
         boardId: board.id,
@@ -309,7 +350,6 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
         platform,
         refreshed: true,
         snapshotSrc: captured.source.snapshotSrc,
-        ...(captured.source.beforeSnapshotSrc ? { beforeSnapshotSrc: captured.source.beforeSnapshotSrc } : {}),
       });
     } catch (error) {
       results.push({
@@ -354,20 +394,25 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
       route: args.route,
       bundleId: args.bundleId,
       appId: args.appId,
+      scheme: args.scheme,
+      launchArgs: args.launchArgs,
       uiTree: args.uiTree,
       contentHash: true,
     });
-    attachBeforeSnapshot(captured, existingBoard);
+    if (existingBoard?.source?.liveAttach?.deviceId && !args.deviceId) {
+      captured.source.liveAttach = { ...existingBoard.source.liveAttach, ...captured.source.liveAttach };
+    }
   } else if (args.mode === 'miniapp') {
+    const liveBinding = resolveMiniappLiveBinding(args, profile);
     captured = await prepareMiniappSurface({
       projectDir: file.projectRoot,
       codeRoot: effectiveCodeRoot,
       miniappDir: args.miniappDir,
       entryPath: args.entryPath,
       appId: args.appId,
-      service: args.service,
-      path: args.path,
-      url: args.url,
+      service: liveBinding.service,
+      path: liveBinding.path,
+      url: liveBinding.url,
       snapshotSrc: validateProjectAssetPath(args.snapshotSrc),
       uiTree: args.uiTree,
       device: args.device || 'iphone-15-pro',

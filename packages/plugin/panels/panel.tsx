@@ -67,6 +67,31 @@ type OpenActionResult = {
   error?: string;
 };
 
+type SurfaceReportItem = {
+  relevant: boolean;
+  status: 'ready' | 'auto_fixable' | 'needs_consent' | 'manual_required' | 'unsupported_os';
+  badge: string;
+  summary: string;
+};
+
+type ManualGuideItem = {
+  id: string;
+  surface: string;
+  title: string;
+  why: string;
+  steps: string[];
+  resumeHint?: string;
+};
+
+type EnvironmentReport = {
+  ok: boolean;
+  checkedAt: number;
+  projectName: string | null;
+  surfaces: Record<'web' | 'miniapp' | 'ios' | 'android' | 'harmony', SurfaceReportItem>;
+  manualGuides: ManualGuideItem[];
+  redLines?: string[];
+};
+
 type PanelState = {
   currentVersion: string;
   pluginKey: string;
@@ -95,13 +120,18 @@ const loadingAtom = atom<boolean>(true);
 const busyAtom = atom<boolean>(false);
 const errorAtom = atom<string | null>(null);
 const localReceiptAtom = atom<UpdateReceipt | null>(null);
-const copiedPromptAtom = atom<'connect' | 'install' | null>(null);
+const copiedPromptAtom = atom<'connect' | 'install' | 'prepare' | null>(null);
+const envReportAtom = atom<EnvironmentReport | null>(null);
+const envCheckingAtom = atom<boolean>(false);
 
 export const CONNECT_AI_PROMPT =
   '请调用 miyoo-canvas 的 miyoo_guide，帮我把当前项目连接到 MiYoo 画板（未初始化则先初始化），并告知当前画板状态。';
 
 export const INSTALL_PLUGIN_PROMPT =
   '请帮我安装 MiYoo Canvas 插件：1) 先检查 Orca 版本（需 ≥ 1.4.276）与 Node 版本（需 ≥ 22.13）；2) 执行 `orca plugin install zhoujieh/miyoo-canvas`；3) 若返回 `approval_required` 授权确认提示，必须先用大白话向我解释所需权限并征得我同意，得到同意后再带 `--approve` 重跑，绝不要静默通过授权；4) 执行 `orca plugin list` 核对安装状态；5) 安装成功后提醒我新开 Agent 会话以加载 MiYoo 工具，并告诉我下一句可直接发：「用 MiYoo 画布看看我的项目」。若失败请按以下常见原因自查并告知我：Node 版本低于 22.13、端口 47631 被占用、或尚未完成授权确认。';
+
+export const PREPARE_SURFACES_PROMPT =
+  '请帮我整备本机多端画布环境（严格遵守三档安全红线，绝不静默修改我的业务代码）：1) 先调用 miyoo_doctor({ action: "diagnose" }) 体检 Web/小程序/iOS/Android/鸿蒙工具链；2) 零风险事项（自动寻路、拉起已安装模拟器、采集完立刻单端关闭释放内存）直接替我完成；3) 若需要补装本机工具，先用大白话说明内容与体积并征得我同意，再带 confirm: true 和匹配 planHash 执行；若为运行模拟器需要微调业务项目文件，必须先用 miyoo_ask_user 列清改哪几个文件、改几行、是否影响正式逻辑与还原方式，我不同意就退回我手动打开页面、你只无侵入抓图；4) 若缺少系统权限、手机 USB 信任弹窗、VPN 或私有凭证，请按 manualGuides 用大白话告诉我点哪几步，绝不伪造登录态或绕过鉴权。';
 
 let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -181,7 +211,7 @@ async function copyPromptToClipboard(text: string) {
   }
 }
 
-async function handleCopyPrompt(target: 'connect' | 'install', text: string) {
+async function handleCopyPrompt(target: 'connect' | 'install' | 'prepare', text: string) {
   set(errorAtom, null);
   try {
     await copyPromptToClipboard(text);
@@ -232,6 +262,38 @@ function CategorizedNotesBlock({ notes, showTips = true }: { notes: CategorizedN
   );
 }
 
+function surfaceTone(status: SurfaceReportItem['status']): 'success' | 'accent' | 'warning' | 'neutral' {
+  if (status === 'ready') return 'success';
+  if (status === 'auto_fixable') return 'accent';
+  if (status === 'needs_consent' || status === 'manual_required') return 'warning';
+  return 'neutral';
+}
+
+const SURFACE_LABELS: ReadonlyArray<readonly ['web' | 'miniapp' | 'ios' | 'android' | 'harmony', string]> = [
+  ['web', 'Web'],
+  ['miniapp', '小程序'],
+  ['ios', 'iOS'],
+  ['android', 'Android'],
+  ['harmony', '鸿蒙'],
+];
+
+async function handleCheckEnvironment() {
+  if (read(envCheckingAtom)) return;
+  set(envCheckingAtom, true);
+  set(errorAtom, null);
+  try {
+    const res = (await plugin.request('miyoo.checkEnvironment')) as EnvironmentReport | null;
+    if (!res || !res.surfaces) {
+      throw new Error('环境体检未返回有效结果，请稍后重试。');
+    }
+    set(envReportAtom, res);
+  } catch (err) {
+    set(errorAtom, err instanceof Error ? err.message : String(err));
+  } finally {
+    set(envCheckingAtom, false);
+  }
+}
+
 export default function MiyooStatusPanel() {
   const loading = read(loadingAtom);
   const state = read(stateAtom);
@@ -239,6 +301,8 @@ export default function MiyooStatusPanel() {
   const actionError = read(errorAtom);
   const localReceipt = read(localReceiptAtom);
   const copiedPrompt = read(copiedPromptAtom);
+  const envReport = read(envReportAtom);
+  const envChecking = read(envCheckingAtom);
 
   if (loading && !state) {
     return (
@@ -508,6 +572,89 @@ export default function MiyooStatusPanel() {
                   onPress={() => void handleCopyPrompt('connect', CONNECT_AI_PROMPT)}
                 >
                   {copiedPrompt === 'connect' ? '已复制' : '复制'}
+                </Button>
+              </Box>
+            </Box>
+          </Stack>
+        </Stack>
+      </Card>
+
+      <Card title="多端环境与安全整备">
+        <Stack gap="sm">
+          <Callout tone="neutral" icon="info" title="业务零侵入红线">
+            <Text size="xs">
+              自动寻路与启停模拟器不碰业务代码；装工具或微调工程前必先征得同意。
+            </Text>
+          </Callout>
+          <Row justify="between" align="center" gap="sm" wrap>
+            <Button
+              variant="outline"
+              size="sm"
+              icon="refresh"
+              disabled={busy || envChecking}
+              onPress={() => void handleCheckEnvironment()}
+            >
+              {envChecking ? '正在体检…' : '体检本机多端环境'}
+            </Button>
+            {envReport?.projectName && (
+              <Text size="xs" muted truncate>{`范围：${envReport.projectName}`}</Text>
+            )}
+          </Row>
+          {envReport && (
+            <Stack gap="xs">
+              {SURFACE_LABELS.map(([key, name]) => {
+                const item = envReport.surfaces[key];
+                if (!item) return null;
+                return (
+                  <Box key={key} padding="xs" radius="sm" background="muted">
+                    <Stack gap="none">
+                      <Row justify="between" align="center" gap="xs">
+                        <Text size="xs" weight="semibold">{name}</Text>
+                        <Badge tone={surfaceTone(item.status)}>{item.badge}</Badge>
+                      </Row>
+                      <Text size="xs" muted>{item.summary}</Text>
+                    </Stack>
+                  </Box>
+                );
+              })}
+              {envReport.manualGuides.length > 0 && (
+                <Collapsible title={`需人工协助项（${envReport.manualGuides.length}）`} defaultOpen={false}>
+                  <Stack gap="xs">
+                    {envReport.manualGuides.map((guide) => (
+                      <Box key={guide.id} padding="xs" radius="sm" background="card" border>
+                        <Stack gap="xs">
+                          <Text size="xs" weight="semibold">{guide.title}</Text>
+                          <Text size="xs" muted>{guide.why}</Text>
+                          <Markdown content={formatBulletMarkdown(guide.steps)} />
+                        </Stack>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Collapsible>
+              )}
+            </Stack>
+          )}
+          <Separator />
+          <Stack gap="xs">
+            <Text size="xs" weight="semibold">多端整备提示词</Text>
+            <Text size="xs" muted>发给 AI 自动体检整备多端，遇权限或改工程会先问你：</Text>
+            <Box direction="row" gap="xs" align="center">
+              <Box grow minWidth={0}>
+                <Input
+                  label="多端整备提示词"
+                  labelHidden
+                  value={PREPARE_SURFACES_PROMPT}
+                />
+              </Box>
+              <Box shrink={false}>
+                <Button
+                  variant={copiedPrompt === 'prepare' ? 'solid' : 'outline'}
+                  tone={copiedPrompt === 'prepare' ? 'success' : 'neutral'}
+                  size="sm"
+                  icon={copiedPrompt === 'prepare' ? 'check' : 'copy'}
+                  onPress={() => void handleCopyPrompt('prepare', PREPARE_SURFACES_PROMPT)}
+                >
+                  {copiedPrompt === 'prepare' ? '已复制' : '复制'}
                 </Button>
               </Box>
             </Box>

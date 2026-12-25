@@ -3,12 +3,13 @@ import { hitTestUiNodeTree, normalizeUiNodeTree } from '@miyoo/schema/ui-node-tr
 import { analyzeMiniAppCapsuleCollisions, buildMiniAppSandboxEnv } from './miniapp-sandbox.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
+import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 import { TRUST_DOMAINS, enforceZeroTrustRoute } from './security-gateway.mjs';
 import { readJsonBodyLimited } from './v14-routes.mjs';
 
-const SURFACE_ROUTES = new Set(['/api/native-surfaces', '/api/miniapp-sandbox', '/api/mock-gateway']);
+const SURFACE_ROUTES = new Set(['/api/native-surfaces', '/api/native-live', '/api/miniapp-sandbox', '/api/mock-gateway']);
 const MAX_SURFACE_BODY_BYTES = 1024 * 1024;
 const VALID_MOCK_SURFACES = new Set(['web', 'miniapp', 'native-app']);
 const READ_DOMAINS = [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT, TRUST_DOMAINS.PUBLIC_REVIEWER];
@@ -180,6 +181,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
     verifyControlToken = null,
     verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token)),
     nativeSurfaces = createNativeSurfaceRegistry(),
+    nativeLive = null,
     mockGateway = null,
   } = ctx;
 
@@ -209,6 +211,85 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
       ({ trustDomain }) => isRead
         ? handleGetNativeSurfaces(request, { origin, rt, nativeSurfaces, trustDomain, knownDirs })
         : handlePostNativeSurfaces(request, { rt, nativeSurfaces, readJsonBody }),
+    );
+  }
+
+  if (subpath === '/api/native-live') {
+    return enforceZeroTrustRoute(
+      request,
+      {
+        ...basePolicy,
+        allowedDomains: WRITE_DOMAINS,
+        methods: ['GET', 'POST'],
+        redactOutbound: false,
+        publicForbiddenMessage: '公网评审模式禁止访问实时原生模拟器',
+        crossSiteMessage: '禁止跨站访问实时原生模拟器接口',
+      },
+      gatewayCtx,
+      async () => {
+        if (!nativeLive) return bad(503, 'NATIVE_LIVE_UNAVAILABLE', '当前服务未启用实时原生模拟器');
+        if (request.method === 'GET') {
+          const parsed = new URL(request.url, origin);
+          const boardId = parsed.searchParams.get('boardId')?.trim() || '';
+          if (!boardId) return bad(400, 'MISSING_BOARD_ID', '缺少必填参数 boardId');
+          const force = parsed.searchParams.get('force') === '1';
+          try {
+            const frame = await nativeLive.captureFrame({ boardId, force });
+            const inm = String(request.headers['if-none-match'] ?? '').trim();
+            if (inm && (inm === frame.etag || inm === `"${frame.etag}"`)) {
+              return { raw: true, status: 304, body: '', headers: { ETag: `"${frame.etag}"`, 'Cache-Control': 'no-store' } };
+            }
+            return {
+              raw: true,
+              status: 200,
+              body: frame.buffer,
+              headers: {
+                'Content-Type': frame.mime,
+                ETag: `"${frame.etag}"`,
+                'Cache-Control': 'no-store',
+                'X-Miyoo-Frame-Hash': frame.etag,
+              },
+            };
+          } catch (err) {
+            return bad(err?.status ?? 500, err?.code ?? 'FRAME_CAPTURE_FAILED', err?.message || '画面帧采集失败');
+          }
+        }
+        const { body, error } = await parseJsonObject(request, readJsonBody);
+        if (error) return error;
+        const boardId = typeof body.boardId === 'string' ? body.boardId.trim() : '';
+        if (!boardId) return bad(400, 'INVALID_BOARD_ID', 'boardId 必须为非空字符串');
+        const action = String(body.action ?? '').trim();
+        try {
+          if (action === 'attach') {
+            const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+            const { board, service, device } = findBoardContext(loaded, boardId);
+            if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
+            const surface = nativeSurfaces.describeBoard(board, { service, device });
+            const res = await nativeLive.attach({ board, viewport: surface?.viewport });
+            return { status: 200, body: res };
+          }
+          if (action === 'input') {
+            const res = await nativeLive.sendInput({ boardId, event: body.event });
+            return { status: 200, body: res };
+          }
+          if (action === 'sync_tree') {
+            const res = await nativeLive.syncTree({ boardId, nativeSurfaces });
+            return { status: 200, body: res };
+          }
+          if (action === 'detach') {
+            const res = nativeLive.detach({ boardId });
+            return { status: 200, body: res };
+          }
+          return bad(400, 'INVALID_ACTION', `不支持的原生交互动作: ${action}`);
+        } catch (err) {
+          return bad(
+            err?.status ?? 500,
+            err?.code ?? 'NATIVE_LIVE_ERROR',
+            err?.message || '原生实时会话操作失败',
+            err?.manualGuides ? { manualGuides: err.manualGuides } : {},
+          );
+        }
+      },
     );
   }
 

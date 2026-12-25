@@ -30,9 +30,33 @@ const baseChangelog = {
   remote: null,
 };
 
+const baseEnvReport = {
+  ok: true,
+  checkedAt: 1700000000000,
+  projectName: 'demo-shop',
+  surfaces: {
+    web: { relevant: true, status: 'ready', badge: '已就绪', summary: '本地浏览器与代理链路就绪' },
+    miniapp: { relevant: true, status: 'manual_required', badge: '需人工协助', summary: '未检测到微信开发者工具 CLI' },
+    ios: { relevant: true, status: 'auto_fixable', badge: '可自动拉起', summary: '已检测到可用模拟器，采集时可自动拉起' },
+    android: { relevant: false, status: 'manual_required', badge: '需人工协助', summary: '未检测到 adb 调试工具' },
+    harmony: { relevant: false, status: 'manual_required', badge: '需人工协助', summary: '未检测到鸿蒙 hdc 调试工具' },
+  },
+  manualGuides: [
+    {
+      id: 'miniapp-devtools-setup',
+      surface: 'miniapp',
+      title: '小程序开发者工具服务端口与登录授权',
+      why: '微信开发者工具需要用户亲自扫码登录并开启本地服务端口。',
+      steps: ['打开微信开发者工具并扫码登录', '在安全设置中开启服务端口'],
+    },
+  ],
+  redLines: ['绝不静默修改业务项目代码或工程配置。'],
+};
+
 export default defineCheck({
   normal: {
     requests: {
+      'miyoo.checkEnvironment': baseEnvReport,
       'miyoo.getState': {
         currentVersion: '0.3.2',
         pluginKey: 'zhoujieh.miyoo-canvas',

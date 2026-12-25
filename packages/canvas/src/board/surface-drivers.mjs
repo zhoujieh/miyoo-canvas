@@ -39,13 +39,13 @@ const DEFAULT_DRIVER_SPECS = Object.freeze([
   }),
   Object.freeze({
     kind: 'native-app',
-    label: '原生快照',
+    label: '原生容器',
     usesIframe: false,
     usesCurtain: false,
     supportsUiTree: true,
     supportsCapsule: false,
     supportsLiveAttach: true,
-    renderMode: 'native-snapshot',
+    renderMode: 'native-container',
   }),
   Object.freeze({
     kind: 'image',

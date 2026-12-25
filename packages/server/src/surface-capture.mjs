@@ -45,14 +45,31 @@ function assertSafeDeviceId(deviceId) {
 
 function defaultToolSearchDirs() {
   const home = os.homedir();
-  return [
+  const androidRoots = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    path.join(home, 'Library', 'Android', 'sdk'),
+    path.join(home, 'Android', 'Sdk'),
+  ].filter(Boolean);
+  const dirs = [
     path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',
-    path.join(home, 'Library', 'Android', 'sdk', 'platform-tools'),
+  ];
+  for (const sdkRoot of androidRoots) {
+    dirs.push(
+      path.join(sdkRoot, 'platform-tools'),
+      path.join(sdkRoot, 'emulator'),
+      path.join(sdkRoot, 'cmdline-tools', 'latest', 'bin'),
+    );
+  }
+  dirs.push(
     path.join(home, 'Library', 'OpenHarmony', 'Sdk', 'toolchains'),
     '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains',
-  ];
+    '/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin',
+    '/Applications/wechatwebdevtools.app/Contents/MacOS',
+  );
+  return [...new Set(dirs)];
 }
 
 /**
@@ -263,6 +280,8 @@ export async function captureIosSimulatorSurface({
   deviceId,
   route = '/',
   bundleId,
+  scheme,
+  launchArgs,
   uiTree,
   contentHash = false,
   execFileImpl,
@@ -271,7 +290,7 @@ export async function captureIosSimulatorSurface({
   const { stdout: listOut } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j']);
   const booted = parseIosSimctlDevices(listOut);
   const target = safeId ? (booted.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : booted[0];
-  if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先启动模拟器或直接传入截图文件');
+  if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 或 auto_prepare 自动拉起，或查看 manualGuides（严禁静默修改业务代码）');
 
   const localImg = path.join(os.tmpdir(), `miyoo-ios-cap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`);
   let shotBuf;
@@ -299,6 +318,9 @@ export async function captureIosSimulatorSurface({
     }
   }
 
+  const safeLaunchArgs = Array.isArray(launchArgs)
+    ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
+    : [];
   return {
     device: matched.device,
     source: {
@@ -306,7 +328,15 @@ export async function captureIosSimulatorSurface({
       platform: 'ios',
       route: route || '/',
       ...(bundleId ? { bundleId } : {}),
+      ...(scheme ? { scheme } : {}),
       snapshotSrc: asset.snapshotSrc,
+      liveAttach: {
+        mode: 'simulator',
+        deviceId: target.id,
+        deviceName: target.name,
+        interactive: true,
+        ...(safeLaunchArgs.length ? { launchArgs: safeLaunchArgs } : {}),
+      },
       ...(resolvedTree ? { uiTree: resolvedTree } : {}),
     },
     captureMeta: {
@@ -332,6 +362,8 @@ export async function captureAndroidAdbSurface({
   deviceId,
   route,
   appId,
+  scheme,
+  launchArgs,
   uiTree,
   contentHash = false,
   execFileImpl,
@@ -340,7 +372,7 @@ export async function captureAndroidAdbSurface({
   const { stdout: devOut } = await runCmd(execFileImpl, 'adb', ['devices', '-l']);
   const devices = parseAdbDevices(devOut);
   const target = safeId ? (devices.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : devices[0];
-  if (!target) throw new Error('未检测到已连接的 Android 设备/模拟器，请检查 adb devices');
+  if (!target) throw new Error('未检测到已连接的 Android 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 检查设备授权与可用 AVD，或按 manualGuides 在手机上确认 USB 调试授权（严禁静默修改业务代码）');
 
   const base = ['-s', target.id];
   const { stdout: shotBuf } = await runCmd(execFileImpl, 'adb', [...base, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' });
@@ -385,6 +417,9 @@ export async function captureAndroidAdbSurface({
     }
   }
 
+  const safeLaunchArgs = Array.isArray(launchArgs)
+    ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
+    : [];
   return {
     device: matched.device,
     source: {
@@ -392,7 +427,15 @@ export async function captureAndroidAdbSurface({
       platform: 'android',
       route: detectedRoute || '/',
       ...(detectedAppId ? { appId: detectedAppId } : {}),
+      ...(scheme ? { scheme } : {}),
       snapshotSrc: asset.snapshotSrc,
+      liveAttach: {
+        mode: 'emulator',
+        deviceId: target.id,
+        deviceName: target.name,
+        interactive: true,
+        ...(safeLaunchArgs.length ? { launchArgs: safeLaunchArgs } : {}),
+      },
       ...(resolvedTree ? { uiTree: resolvedTree } : {}),
     },
     captureMeta: {
@@ -419,6 +462,8 @@ export async function captureHarmonyHdcSurface({
   deviceId,
   route = '/',
   appId,
+  scheme,
+  launchArgs,
   uiTree,
   contentHash = false,
   execFileImpl,
@@ -427,7 +472,7 @@ export async function captureHarmonyHdcSurface({
   const { stdout: listOut } = await runCmd(execFileImpl, 'hdc', ['list', 'targets']);
   const targets = parseHdcTargets(listOut);
   const target = safeId ? (targets.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : targets[0];
-  if (!target) throw new Error('未检测到已连接的 HarmonyOS 设备/模拟器，请检查 hdc list targets');
+  if (!target) throw new Error('未检测到已连接的 HarmonyOS 设备/模拟器，请先调用 miyoo_doctor({ action: "diagnose" }) 查看 manualGuides 指引完成连接与授权（严禁静默修改业务代码）');
 
   const base = ['-t', target.id];
   const remoteImg = '/data/local/tmp/miyoo-cap.jpeg';
@@ -463,6 +508,9 @@ export async function captureHarmonyHdcSurface({
     }
   }
 
+  const safeLaunchArgs = Array.isArray(launchArgs)
+    ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
+    : [];
   return {
     device: matched.device,
     source: {
@@ -470,7 +518,15 @@ export async function captureHarmonyHdcSurface({
       platform: 'harmony',
       route: route || '/',
       ...(appId ? { appId } : {}),
+      ...(scheme ? { scheme } : {}),
       snapshotSrc: asset.snapshotSrc,
+      liveAttach: {
+        mode: 'previewer',
+        deviceId: target.id,
+        deviceName: target.name,
+        interactive: true,
+        ...(safeLaunchArgs.length ? { launchArgs: safeLaunchArgs } : {}),
+      },
       ...(resolvedTree ? { uiTree: resolvedTree } : {}),
     },
     captureMeta: {

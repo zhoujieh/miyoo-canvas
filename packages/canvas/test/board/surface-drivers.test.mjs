@@ -202,50 +202,47 @@ test('[业务] DeviceFrame 渲染 native-app 零 iframe 叠加层与 miniapp 胶
   assert.ok(miniappHtml.includes('遮挡 1'));
 });
 
-test('[业务] VisualDiffToggle 与 VisualDiffOverlay 状态辅助函数和渲染契约', async () => {
+test('[业务] native-live-model 激活条件、手势归一化、滚轮转滑动与防泄漏 LRU 帧缓存', async () => {
   const {
-    VISUAL_DIFF_MODES,
-    VisualDiffOverlay,
-    VisualDiffToggle,
-    createVisualDiffState,
-    cycleVisualDiffMode,
-    normalizeVisualDiffOpacity,
-    resolveVisualDiffBeforeOpacity,
-  } = await loadBundledModule('src/board/visual-diff-toggle.jsx', { shimReactDom: true });
+    classifyPointerGesture,
+    createLiveFrameCache,
+    shouldActivateNativeLive,
+    wheelDeltaToSwipe,
+  } = await import('../../src/board/native-live-model.mjs');
 
-  assert.deepEqual(VISUAL_DIFF_MODES, ['after', 'before', 'overlay']);
-  assert.deepEqual(createVisualDiffState(), { mode: 'after', opacity: 0.5 });
-  assert.equal(cycleVisualDiffMode('after'), 'before');
-  assert.equal(cycleVisualDiffMode('before'), 'overlay');
-  assert.equal(cycleVisualDiffMode('overlay'), 'after');
-  assert.equal(normalizeVisualDiffOpacity(1.4), 1);
-  assert.equal(normalizeVisualDiffOpacity(-0.2), 0);
-  assert.equal(resolveVisualDiffBeforeOpacity('after', 0.5), 0);
-  assert.equal(resolveVisualDiffBeforeOpacity('before', 0.3), 1);
-  assert.equal(resolveVisualDiffBeforeOpacity('overlay', 0.65), 0.65);
+  const nativeBoard = { source: { kind: 'native-app', platform: 'ios', liveAttach: { interactive: true } } };
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, mode: 'preview' }), true);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: false, visible: true, mode: 'preview' }), false);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: false, mode: 'preview' }), false);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, mode: 'edit' }), false);
+  assert.equal(shouldActivateNativeLive({ board: nativeBoard, selected: true, visible: true, mode: 'preview', isPublicReview: true }), false);
+  assert.equal(shouldActivateNativeLive({ board: { source: { kind: 'native-app', liveAttach: { interactive: false } } }, selected: true, visible: true, mode: 'preview' }), false);
 
-  const afterOverlay = renderToStaticMarkup(React.createElement(VisualDiffOverlay, {
-    beforeSrc: 'https://example.com/before.png',
-    mode: 'after',
-    opacity: 0.5,
-  }));
-  assert.equal(afterOverlay, '');
+  const tap = classifyPointerGesture(
+    { clientX: 100, clientY: 200, rectLeft: 0, rectTop: 0, rectWidth: 400, rectHeight: 800, timestamp: 1000 },
+    { clientX: 102, clientY: 201, timestamp: 1080 },
+  );
+  assert.deepEqual(tap, { kind: 'tap', x: 0.255, y: 0.2513 });
 
-  const halfOverlay = renderToStaticMarkup(React.createElement(VisualDiffOverlay, {
-    beforeSrc: 'https://example.com/before.png',
-    mode: 'overlay',
-    opacity: 0.4,
-    title: '首页',
-  }));
-  assert.ok(halfOverlay.includes('data-testid="visual-diff-before-layer"'));
-  assert.ok(halfOverlay.includes('opacity:0.4'));
+  const swipe = classifyPointerGesture(
+    { clientX: 200, clientY: 600, rectLeft: 0, rectTop: 0, rectWidth: 400, rectHeight: 800, timestamp: 1000 },
+    { clientX: 200, clientY: 200, timestamp: 1200 },
+  );
+  assert.equal(swipe.kind, 'swipe');
+  assert.ok(swipe.y2 < swipe.y1);
+  assert.equal(swipe.durationMs, 200);
 
-  const toggleHtml = renderToStaticMarkup(React.createElement(VisualDiffToggle, {
-    mode: 'overlay',
-    opacity: 0.6,
-  }));
-  assert.ok(toggleHtml.includes('data-testid="visual-diff-toggle"'));
-  assert.ok(toggleHtml.includes('data-testid="visual-diff-opacity-control"'));
-  assert.ok(toggleHtml.includes('改前'));
-  assert.ok(toggleHtml.includes('改后'));
+  const wheel = wheelDeltaToSwipe({ deltaX: 0, deltaY: 240, rectWidth: 400, rectHeight: 800 });
+  assert.equal(wheel.kind, 'swipe');
+  assert.ok(wheel.y2 < wheel.y1);
+
+  const revoked = [];
+  const cache = createLiveFrameCache(2, { revoke: url => revoked.push(url) });
+  cache.set('b1', 'blob:1', 'e1');
+  cache.set('b2', 'blob:2', 'e2');
+  cache.set('b1', 'blob:1b', 'e1b');
+  assert.deepEqual(revoked, ['blob:1']);
+  cache.set('b3', 'blob:3', 'e3');
+  assert.equal(cache.size(), 2);
+  assert.deepEqual(revoked, ['blob:1', 'blob:2']);
 });

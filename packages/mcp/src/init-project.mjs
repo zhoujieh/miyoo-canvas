@@ -200,6 +200,56 @@ export async function inferServiceFromPackageJson(projectRoot) {
   return null;
 }
 
+const MINIAPP_PREVIEW_SCRIPT_RE = /(?:dev:h5|dev:weapp|dev:mp|wxa-runner|wxa.*preview|taro|uni)/i;
+
+async function inferMiniappServiceFromDir(dir, projectRoot) {
+  const pkgPath = path.join(dir, 'package.json');
+  const entry = await pathStatIfSafe(pkgPath);
+  if (!entry || !entry.isFile()) return null;
+  let pkg;
+  try {
+    pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+  } catch {
+    return null;
+  }
+  const scripts = pkg?.scripts;
+  if (!scripts || typeof scripts !== 'object') return null;
+  for (const [scriptName, cmd] of Object.entries(scripts)) {
+    if (typeof cmd !== 'string' || !cmd.trim()) continue;
+    if (!MINIAPP_PREVIEW_SCRIPT_RE.test(scriptName) && !MINIAPP_PREVIEW_SCRIPT_RE.test(cmd)) continue;
+    const explicit =
+      /(?:--port|-p)[=\s]+(\d{2,5})\b/.exec(cmd) ??
+      /\bPORT=(\d{2,5})\b/.exec(cmd) ??
+      /https?:\/\/(?:localhost|127\.0\.0\.1):(\d{2,5})\b/i.exec(cmd);
+    const port = explicit ? Number(explicit[1]) : (/\btaro\b/i.test(cmd) ? 10086 : /\buni\b/i.test(cmd) ? 5173 : null);
+    if (!port || port <= 0 || port > 65535) continue;
+    const rel = path.relative(projectRoot, dir).replaceAll('\\', '/');
+    return {
+      id: 'miniapp',
+      origin: `http://127.0.0.1:${port}`,
+      label: rel ? `小程序本地预览 (${rel})` : '小程序本地预览',
+      command: `npm run ${scriptName}`,
+      detectedFrom: `${rel ? rel + '/' : ''}package.json scripts.${scriptName}`,
+    };
+  }
+  return null;
+}
+
+/**
+ * 扫描项目根目录及一层非隐藏子目录，探测可多画板并发预览的小程序本地开发服。
+ */
+export async function inferMiniappServiceFromProject(projectRoot) {
+  const rootHit = await inferMiniappServiceFromDir(projectRoot, projectRoot);
+  if (rootHit) return rootHit;
+  const entries = await readdir(projectRoot, { withFileTypes: true }).catch(() => []);
+  for (const item of entries) {
+    if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith('.') || SURFACE_SKIP_DIRS.has(item.name)) continue;
+    const hit = await inferMiniappServiceFromDir(path.join(projectRoot, item.name), projectRoot);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function normalizeServices(args) {
   if (Array.isArray(args.services) && args.services.length) {
     return args.services.map((svc, index) => ({
@@ -323,8 +373,18 @@ export async function initProject({
   const needsConfirmation = [];
   if (!hasProfile && !services) {
     inferred = await inferServiceFromPackageJson(mainRoot);
+    const inferredMiniapp = detected.surfaces.includes('miniapp')
+      ? await inferMiniappServiceFromProject(mainRoot)
+      : null;
+    const inferredList = [];
     if (inferred) {
-      services = [{ id: inferred.id, origin: inferred.origin, command: inferred.command }];
+      inferredList.push({ id: inferred.id, origin: inferred.origin, command: inferred.command });
+    }
+    if (inferredMiniapp && (!inferred || inferredMiniapp.origin !== inferred.origin || inferredMiniapp.id !== inferred.id)) {
+      inferredList.push({ id: inferredMiniapp.id, origin: inferredMiniapp.origin, label: inferredMiniapp.label, command: inferredMiniapp.command });
+    }
+    if (inferredList.length) {
+      services = inferredList;
     } else if (!hasNonWebSurface) {
       needsConfirmation.push('未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。');
     }
@@ -449,6 +509,8 @@ export async function initProject({
     ...(inferred && { inferredService: inferred }),
     needsConfirmation,
     ...(serverResult && { server: serverResult }),
-    nextStep: '画布骨架已就绪。后续用户直接提功能或改页面需求时（无需用户提醒上墙），请自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
+    nextStep: hasNonWebSurface
+      ? '画布骨架已就绪（已检测到多端工程）。采集原生或小程序前请先调 miyoo_doctor({ action: "diagnose" }) 检查环境并严格遵守三档授权红线（自动拉起/关停模拟器不碰业务代码，装工具或微调工程前必先征得用户同意，权限与凭证按指引请人协助）；完成后再按端自动上墙。'
+      : '画布骨架已就绪。后续用户直接提功能或改页面需求时（无需用户提醒上墙），请自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
   };
 }

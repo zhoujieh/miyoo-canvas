@@ -6,8 +6,10 @@ import {
   canvasOriginFor,
   fetchServerStatus,
   findSystemNode,
+  isBuiltinExampleProject,
   samePath,
 } from '@miyoo/server/control';
+import { diagnoseSurfaceEnvironment } from '@miyoo/server/surface-doctor';
 import { miyooHome, resolveProjectLocation } from '@miyoo/server/project-location';
 import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
@@ -347,6 +349,36 @@ export default async function activate(orca) {
     orca.panels.handle('miyoo.copyText', async (input) => {
       const text = typeof input?.text === 'string' ? input.text : '';
       return writeClipboardText(text);
+    });
+
+    orca.panels.handle('miyoo.checkEnvironment', async () => {
+      const [status, workspace] = await Promise.all([
+        fetchServerStatus(CANVAS_ORIGIN).catch(() => null),
+        readActiveWorkspace(orca).catch(() => null),
+      ]);
+      const candidates = [workspace?.path, status?.projectDir].filter(Boolean);
+      let projectDir = null;
+      for (const candidate of candidates) {
+        const location = await resolveProjectLocation(candidate).catch(() => null);
+        const root = location?.root ?? null;
+        if (!root) continue;
+        const isStarter = await isBuiltinExampleProject(root, { pluginRoot: PLUGIN_ROOT }).catch(() => false);
+        if (!isStarter) {
+          projectDir = root;
+          break;
+        }
+      }
+      const report = await diagnoseSurfaceEnvironment({ projectDir });
+      return {
+        ok: true,
+        checkedAt: Date.now(),
+        projectName: projectDir ? path.basename(projectDir) : null,
+        surfaces: report.surfaces,
+        autoActions: report.autoActions,
+        consentActions: report.consentActions,
+        manualGuides: report.manualGuides,
+        redLines: report.redLines.rules,
+      };
     });
 
     orca.panels.handle('miyoo.runUpdate', async (input) => {

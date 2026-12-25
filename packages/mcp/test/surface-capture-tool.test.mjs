@@ -173,7 +173,7 @@ test('[MCP] detectProjectSurfaces 与 initProject 自动识别多端并消除纯
   }
 });
 
-test('[MCP] 原生重抓内容哈希、beforeSnapshotSrc 保留、三代清理与 miyoo_report_changes 自动重抓', async () => {
+test('[MCP] 原生重抓内容哈希、liveAttach 参数、孤儿清理与 miyoo_report_changes 自动重抓', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-native-hash-'));
   const origPath = process.env.PATH;
   try {
@@ -202,6 +202,7 @@ test('[MCP] 原生重抓内容哈希、beforeSnapshotSrc 保留、三代清理�
         const devices = state.online ? { 'iOS': [{ udid: 'SIM-1', name: 'iPhone 15 Pro', state: 'Booted' }] } : {};
         process.stdout.write(JSON.stringify({ devices }));
       } else if (args[0] === 'simctl' && args[1] === 'io' && args[3] === 'screenshot') {
+        if (!state.online) process.exit(1);
         const png = Buffer.from(state.pngBase64, 'base64');
         process.stdout.write(png);
       } else {
@@ -229,28 +230,34 @@ test('[MCP] 原生重抓内容哈希、beforeSnapshotSrc 保留、三代清理�
       }));
     };
 
-    // 第 1 次抓取：生成 hashA
+    // 第 1 次抓取：生成 hashA 并写入 liveAttach.interactive 与 launchArgs
     await setShot(true, 0x11);
-    const cap1 = await callTool('miyoo_capture_surface', { mode: 'ios-simulator', boardId: 'ios-home', route: '/home' });
+    const cap1 = await callTool('miyoo_capture_surface', {
+      mode: 'ios-simulator',
+      boardId: 'ios-home',
+      route: '/home',
+      launchArgs: ['-OPEN_HOME', '1'],
+    });
     const hashA = cap1.board.source.snapshotSrc;
     assert.match(hashA, /^assets\/ios-home-[0-9a-f]{8}\.png$/);
-    assert.equal(cap1.board.source.beforeSnapshotSrc, undefined);
+    assert.equal(cap1.board.source.liveAttach.interactive, true);
+    assert.deepEqual(cap1.board.source.liveAttach.launchArgs, ['-OPEN_HOME', '1']);
 
-    // 第 2 次抓取（新图 hashB）：beforeSnapshotSrc 自动保留 hashA
+    // 第 2 次抓取（新图 hashB）：未引用旧图 hashA 自动清理
     await setShot(true, 0x22);
     const cap2 = await callTool('miyoo_capture_surface', { mode: 'ios-simulator', boardId: 'ios-home', route: '/home' });
     const hashB = cap2.board.source.snapshotSrc;
     assert.notEqual(hashB, hashA);
-    assert.equal(cap2.board.source.beforeSnapshotSrc, hashA);
+    const filesAfter2 = await readdir(path.join(projectDir, 'canvas', 'assets'));
+    assert.equal(filesAfter2.includes(path.basename(hashA)), false);
+    assert.equal(filesAfter2.includes(path.basename(hashB)), true);
 
-    // 第 3 次抓取（新图 hashC）：beforeSnapshotSrc 更新为 hashB，孤儿 hashA 被清理
+    // 第 3 次抓取（新图 hashC）：仅保留当前最新 hashC
     await setShot(true, 0x33);
     const cap3 = await callTool('miyoo_capture_surface', { mode: 'ios-simulator', boardId: 'ios-home', route: '/home' });
     const hashC = cap3.board.source.snapshotSrc;
-    assert.equal(cap3.board.source.beforeSnapshotSrc, hashB);
     const filesAfter3 = await readdir(path.join(projectDir, 'canvas', 'assets'));
-    assert.equal(filesAfter3.includes(path.basename(hashA)), false);
-    assert.equal(filesAfter3.includes(path.basename(hashB)), true);
+    assert.equal(filesAfter3.includes(path.basename(hashB)), false);
     assert.equal(filesAfter3.includes(path.basename(hashC)), true);
 
     // 准备已接单修改单批次
@@ -312,7 +319,7 @@ test('[MCP] 原生重抓内容哈希、beforeSnapshotSrc 保留、三代清理�
     assert.equal(repOff.autoSurfaceRefresh.length, 1);
     assert.equal(repOff.autoSurfaceRefresh[0].refreshed, false);
 
-    // 设备在线且截图变化时 miyoo_report_changes 自动重抓并更新 beforeSnapshotSrc
+    // 设备在线且截图变化时 miyoo_report_changes 自动重抓并刷新 snapshotSrc
     await setShot(true, 0x44);
     await writeBatch('batch-on', 'chg-on', 1);
     const repOn = await callTool('miyoo_report_changes', {
@@ -322,11 +329,9 @@ test('[MCP] 原生重抓内容哈希、beforeSnapshotSrc 保留、三代清理�
     assert.equal(repOn.ok, true);
     assert.equal(repOn.autoSurfaceRefresh.length, 1);
     assert.equal(repOn.autoSurfaceRefresh[0].refreshed, true);
-    assert.equal(repOn.autoSurfaceRefresh[0].beforeSnapshotSrc, hashC);
     const updatedCanvas = JSON.parse(await readFile(path.join(projectDir, 'canvas', 'canvas.json'), 'utf8'));
     const updatedBoard = updatedCanvas.scenes.find(s => s.id === 'ios-home');
     assert.equal(updatedBoard.source.snapshotSrc, repOn.autoSurfaceRefresh[0].snapshotSrc);
-    assert.equal(updatedBoard.source.beforeSnapshotSrc, hashC);
   } finally {
     process.env.PATH = origPath;
     await rm(root, { recursive: true, force: true });

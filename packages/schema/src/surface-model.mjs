@@ -226,7 +226,10 @@ function normalizeLiveAttach(raw) {
   const deviceName = typeof raw.deviceName === 'string' && raw.deviceName.trim() ? raw.deviceName.trim().slice(0, 128) : null;
   const service = typeof raw.service === 'string' && raw.service.trim() ? raw.service.trim().slice(0, 30) : null;
   const fps = Number.isFinite(raw.fps) && raw.fps > 0 ? Math.min(120, Number(raw.fps)) : null;
-  const interactive = typeof raw.interactive === 'boolean' ? raw.interactive : false;
+  const interactive = raw.interactive !== false;
+  const launchArgs = Array.isArray(raw.launchArgs)
+    ? raw.launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
+    : null;
   return {
     mode,
     deviceId,
@@ -234,6 +237,7 @@ function normalizeLiveAttach(raw) {
     service,
     ...(fps !== null ? { fps } : {}),
     interactive,
+    ...(launchArgs?.length ? { launchArgs } : {}),
   };
 }
 

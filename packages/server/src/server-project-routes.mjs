@@ -6,6 +6,7 @@ import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
+import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, handlePresence, validAgentId } from './presence.mjs';
@@ -35,6 +36,7 @@ function getOrCreateSurfaceServices(rt) {
   if (!services) {
     services = {
       nativeSurfaces: createNativeSurfaceRegistry(),
+      nativeLive: createNativeLiveSessionManager(),
       mockGateway: createMockGateway(),
     };
     surfaceServicesByRt.set(rt, services);
@@ -321,9 +323,14 @@ export function createProjectRequestHandler({
       verifyControlToken: token => validControlToken(token, controlToken),
       verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
       nativeSurfaces: surfaceServices.nativeSurfaces,
+      nativeLive: surfaceServices.nativeLive,
       mockGateway: surfaceServices.mockGateway,
     });
-    if (surfaceResult) return json(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers);
+    if (surfaceResult) {
+      return surfaceResult.raw
+        ? send(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers)
+        : json(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers);
+    }
 
     const layoutGuardResult = await handleLayoutGuardRoute(request, {
       subpath,

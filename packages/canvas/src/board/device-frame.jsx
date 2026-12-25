@@ -13,7 +13,6 @@ import { BoardContent, LayerCover, PreviewOffline, sourceLabel } from './board-c
 import { LiveContent } from './board-live-content';
 import { MiniappCapsuleOverlay } from './miniapp-capsule';
 import { resolveBoardSurfaceDriver } from './surface-drivers.mjs';
-import { VisualDiffOverlay, VisualDiffToggle } from './visual-diff-toggle';
 import './surface-chrome.css';
 
 export { LayerCover, sourceLabel };
@@ -22,7 +21,7 @@ export function DeviceFrame({
   board, source, display: state, interactive: enabled, mode, bridges,
   isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null,
   selected = false, visible = undefined, selectedNodeId = null, onSelectSurfaceNode = null,
-  visualDiff = null, children,
+  children,
 }) {
   const warm = state === 'warm';
   const [curtainRetryNonce, setCurtainRetryNonce] = useState(0);
@@ -120,22 +119,8 @@ export function DeviceFrame({
           curtainRetryNonce={curtainRetryNonce} suppressFailureOverlay={holdingCurtain} onFrameStatus={handleFrameStatus} />
         : interrupted ? <BoardInterruptedOverlay board={board} isPublicReview={isPublicReview} onResume={onResumeInterruptedBoard} />
         : <BoardContent key={board.source?.src ?? board.source?.snapshotSrc ?? board.source?.kind}
-            board={board} isPublicReview={isPublicReview} interactive={interactive}
-            selectedNodeId={selectedNodeId} onSelectSurfaceNode={onSelectSurfaceNode} />}
-      {visualDiff?.beforeSrc && (
-        <>
-          <VisualDiffOverlay beforeSrc={visualDiff.beforeSrc} mode={visualDiff.mode} opacity={visualDiff.opacity} title={board.title} />
-          {visualDiff.showToggle !== false && (
-            <VisualDiffToggle
-              mode={visualDiff.mode}
-              opacity={visualDiff.opacity}
-              disabled={visualDiff.disabled}
-              onModeChange={visualDiff.onModeChange}
-              onOpacityChange={visualDiff.onOpacityChange}
-            />
-          )}
-        </>
-      )}
+            board={board} isPublicReview={isPublicReview} selected={selected} visible={visible !== false} mode={mode}
+            interactive={interactive} selectedNodeId={selectedNodeId} onSelectSurfaceNode={onSelectSurfaceNode} />}
       <BoardCurtainOverlay phase={curtain.phase} />
       {children}
     </div>;

@@ -23,6 +23,7 @@
     "./runtime-utils": "./src/runtime-utils.mjs",
     "./schema-backup": "./src/schema-backup.mjs",
     "./surface-capture": "./src/surface-capture.mjs",
+    "./surface-doctor": "./src/surface-doctor.mjs",
     "./version": "./src/version.mjs"
   },
   "files": ["src", "dist"],

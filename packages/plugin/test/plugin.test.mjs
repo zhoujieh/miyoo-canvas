@@ -385,15 +385,19 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
   assert.ok(panelSource.includes('连接画布'), 'panel.tsx 应包含「连接画布」场景');
   assert.ok(panelSource.includes('安装插件'), 'panel.tsx 应包含「安装插件」场景');
   assert.ok(panelSource.includes('已复制'), 'panel.tsx 应包含「已复制」反馈状态');
+  assert.ok(panelSource.includes('PREPARE_SURFACES_PROMPT'), 'panel.tsx 应包含多端整备提示词');
+  assert.ok(panelSource.includes('体检本机多端环境'), 'panel.tsx 应包含多端环境体检入口');
   assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.copyText['"]/);
+  assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.checkEnvironment['"]/);
 
   const quickEntryIdx = panelSource.indexOf('<Card title="画布快捷入口">');
   const connectAiIdx = panelSource.indexOf('<Card title="连接 AI 到画板">');
+  const doctorIdx = panelSource.indexOf('<Card title="多端环境与安全整备">');
   const changelogIdx = panelSource.indexOf('<Card\n        title="版本更新日志"');
-  assert.ok(quickEntryIdx !== -1 && connectAiIdx !== -1 && changelogIdx !== -1);
+  assert.ok(quickEntryIdx !== -1 && connectAiIdx !== -1 && doctorIdx !== -1 && changelogIdx !== -1);
   assert.ok(
-    quickEntryIdx < connectAiIdx && connectAiIdx < changelogIdx,
-    '「连接 AI 到画板」卡片应位于「画布快捷入口」与「版本更新日志」之间',
+    quickEntryIdx < connectAiIdx && connectAiIdx < doctorIdx && doctorIdx < changelogIdx,
+    '「多端环境与安全整备」卡片应位于「连接 AI 到画板」与「版本更新日志」之间',
   );
 
   const installHeadingIdx = panelSource.indexOf('>安装插件</Text>', connectAiIdx);
