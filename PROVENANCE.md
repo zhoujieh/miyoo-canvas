@@ -381,6 +381,34 @@
 - `packages/canvas/src/review/pin-interaction-matrix.mjs`
 - `packages/canvas/src/review/pin-hover-preview.jsx`
 - `packages/canvas/src/ui/pin-hover-preview.css`
+- `packages/canvas/src/board/board-bridge-connect.mjs`
+- `packages/canvas/src/board/board-bridge-hooks.mjs`
+- `packages/canvas/src/board/board-content-layers.jsx`
+- `packages/canvas/src/board/board-live-content.jsx`
+- `packages/canvas/src/board/board-property-form.jsx`
+- `packages/canvas/src/board/miniapp-capsule.jsx`
+- `packages/canvas/src/board/surface-chrome.css`
+- `packages/canvas/src/board/surface-drivers.mjs`
+- `packages/canvas/src/board/use-property-history.mjs`
+- `packages/canvas/src/board/visual-diff-toggle.jsx`
+- `packages/canvas/src/canvas/free-element-dom.mjs`
+- `packages/canvas/src/canvas/free-elements-scene-model.mjs`
+- `packages/canvas/src/canvas/use-canvas-runtime.jsx`
+- `packages/canvas/src/canvas/use-sections-helpers.mjs`
+- `packages/canvas/src/flow/edge-label-layout.mjs`
+- `packages/canvas/src/flow/edge-routing-cache.mjs`
+- `packages/canvas/src/flow/expand-board-ops.mjs`
+- `packages/canvas/src/flow/orthogonal-astar.mjs`
+- `packages/canvas/src/inspector/change-sheet-trackers.mjs`
+- `packages/canvas/src/inspector/style-draft-helpers.mjs`
+- `packages/canvas/src/inspector/surface-unit-model.mjs`
+- `packages/canvas/src/inspector/use-change-sheet-actions.mjs`
+- `packages/canvas/src/review/surface-tree-overlay-model.mjs`
+- `packages/canvas/src/review/surface-tree-overlay.jsx`
+- `packages/canvas/src/workspace/workspace-change-sheet.jsx`
+- `packages/server/src/bridge/gestures-zoom.js`
+- `packages/server/src/bridge/status-sampler.js`
+- `packages/server/src/bridge/virtual-scrollbar.js`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 

@@ -450,7 +450,9 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键转发
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const bridgeSelection = readFileSync(path.join(canvasRoot, '../server/src/bridge/selection.js'), 'utf8');
+  const bridgeSelection = readFileSync(path.join(canvasRoot, '../server/src/bridge/selection.js'), 'utf8')
+    + '\n'
+    + readFileSync(path.join(canvasRoot, '../server/src/bridge/gestures-zoom.js'), 'utf8');
   const bridgeMessaging = readFileSync(path.join(canvasRoot, '../server/src/bridge/messaging.js'), 'utf8');
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
