@@ -1,0 +1,458 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { read, validate, validateDocument, write } from '@miyoo/schema';
+import { validateUiNodeTree } from '@miyoo/schema/ui-node-tree';
+import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
+import { callMcpFastpath } from '../fastpath-client.mjs';
+import {
+  computeAutoPosition,
+  mergeSectionAutoExpand,
+  resolveBoardSize,
+} from '../layout-helper.mjs';
+import { computePinnedUnplacedNodes, resolveSafeJournalDir } from './board-plan.mjs';
+import {
+  agentId,
+  checkDiagnostics,
+  enumeration,
+  label,
+  name,
+  object,
+  projectFiles,
+  readLayout,
+  readOptionalProfile,
+  retryConflict,
+  tool,
+  updatePosition,
+} from './common.mjs';
+
+const MAX_BATCH_OPS = 64;
+const ALLOWED_LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
+
+export function validateSourceUiTree(source, id) {
+  if (!object(source) || source.uiTree === undefined || source.uiTree === null) return;
+  const surfaceKind = source.kind === 'miniapp'
+    ? 'miniapp'
+    : (source.kind === 'native-app' ? 'native-app' : 'web');
+  const check = validateUiNodeTree(source.uiTree, { surfaceKind });
+  if (!check.valid) {
+    const detail = check.errors.map(err => `${err.path || '/'} ${err.message}`).join('；');
+    throw new Error(`画板「${id}」的 uiTree 校验失败：${detail}`);
+  }
+}
+
+function generateUniqueLinkId(canvas, from, to) {
+  const existingIds = new Set([
+    ...(canvas.groups ?? []).map(x => x.id),
+    ...(canvas.pages ?? []).map(x => x.id),
+    ...(canvas.scenes ?? []).map(x => x.id),
+    ...(canvas.links ?? []).map(x => x.id),
+  ]);
+  const base = (`link-${from}-${to}`).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 56).replace(/-+$/, '');
+  if (!existingIds.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`.slice(0, 64);
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  throw new Error('无法生成唯一连线 ID');
+}
+
+function collectBatchOps(args) {
+  const ops = [];
+  if (Array.isArray(args.sections)) {
+    for (const item of args.sections) ops.push({ tool: 'miyoo_upsert_section', args: item });
+  }
+  if (Array.isArray(args.boards)) {
+    for (const item of args.boards) ops.push({ tool: 'miyoo_upsert_board', args: item });
+  }
+  if (Array.isArray(args.links)) {
+    for (const item of args.links) ops.push({ tool: 'miyoo_upsert_link', args: item });
+  }
+  if (Array.isArray(args.ops)) {
+    for (const item of args.ops) ops.push({ tool: item.tool, args: item.args });
+  }
+  if (!ops.length) {
+    throw new Error('miyoo_batch_mutate 至少需要 1 项操作（ops / boards / links / sections）');
+  }
+  if (ops.length > MAX_BATCH_OPS) {
+    throw new Error(`单次 miyoo_batch_mutate 最多支持 ${MAX_BATCH_OPS} 项操作`);
+  }
+  return ops;
+}
+
+async function applyBatchMutateOffline(file, args, profileOpt, miyooHomeDir) {
+  const ops = collectBatchOps(args);
+  const canvasFile = await file('canvas');
+  const layoutFile = await file('layout');
+  const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
+  const devices = profile?.devices ?? {};
+
+  return retryConflict(async () => {
+    const { data: priorCanvas, etag: canvasEtag } = await read(canvasFile);
+    const { data: priorLayout, etag: layoutEtag } = await readLayout(layoutFile);
+    checkDiagnostics(validateDocument('canvas', priorCanvas));
+    checkDiagnostics(validateDocument('layout', priorLayout));
+
+    const draftCanvas = structuredClone(priorCanvas);
+    const draftLayout = structuredClone(priorLayout);
+    draftCanvas.groups ??= [];
+    draftCanvas.pages ??= [];
+    draftCanvas.scenes ??= [];
+    draftCanvas.links ??= [];
+    draftLayout.nodes ??= {};
+
+    let layoutChanged = false;
+    const pinned = computePinnedUnplacedNodes(priorCanvas, draftLayout, devices);
+    if (pinned) {
+      Object.assign(draftLayout.nodes, pinned);
+      layoutChanged = true;
+    }
+
+    const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
+    const results = [];
+    const warnings = [];
+
+    for (const op of ops) {
+      const toolName = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
+      const opArgs = op.args;
+      if (toolName === 'miyoo_upsert_section') {
+        const id = opArgs.sectionId ?? opArgs.id;
+        if (typeof id !== 'string' || !id.trim()) throw new Error('section 缺少 sectionId/id');
+        const idx = draftCanvas.groups.findIndex(g => g.id === id);
+        const prev = idx >= 0 ? draftCanvas.groups[idx] : { id, kind: opArgs.kind ?? 'section' };
+        const next = {
+          ...prev,
+          ...(opArgs.title !== undefined ? { title: opArgs.title } : {}),
+          ...(opArgs.parent !== undefined ? { parent: opArgs.parent } : {}),
+          ...(opArgs.kind !== undefined ? { kind: opArgs.kind } : {}),
+          ...(opArgs.radius !== undefined ? { radius: opArgs.radius } : {}),
+          ...(opArgs.nav !== undefined ? { nav: opArgs.nav } : (prev.kind === 'section' || opArgs.parent ? {} : { nav: true })),
+        };
+        if (idx < 0) draftCanvas.groups.push(next);
+        else draftCanvas.groups[idx] = next;
+        if (opArgs.x !== undefined || opArgs.y !== undefined || opArgs.w !== undefined || opArgs.h !== undefined) {
+          updatePosition(draftLayout, { boardId: id, x: opArgs.x, y: opArgs.y, w: opArgs.w, h: opArgs.h });
+          layoutChanged = true;
+        }
+        applied.sections += 1;
+        results.push({ tool: toolName, id, section: next });
+        continue;
+      }
+
+      if (toolName === 'miyoo_upsert_board') {
+        const id = opArgs.boardId;
+        if (typeof id !== 'string' || !id.trim()) throw new Error('board 缺少 boardId');
+        const { boardId: _b, after, x, y, parentTitle, parentKind, agentId: _a, agentName: _an, label: _lbl, preview, identity, mock, ...fields } = opArgs;
+        if (after !== undefined && (x !== undefined || y !== undefined)) throw new Error('after 与 x/y 不能同时传入');
+        if (fields.source !== undefined) validateSourceUiTree(fields.source, id);
+
+        const idx = draftCanvas.scenes.findIndex(b => b.id === id);
+        const existing = idx >= 0 ? draftCanvas.scenes[idx] : null;
+        const afterBoard = after ? draftCanvas.scenes.find(b => b.id === after) : null;
+        if (after && !afterBoard) throw new Error(`after 指定的参考画板不存在：${after}`);
+        const effectiveFields = { ...fields };
+        if (after && !existing && effectiveFields.parent === undefined && afterBoard?.parent !== undefined) {
+          effectiveFields.parent = afterBoard.parent;
+        }
+        if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
+          const hasParent = draftCanvas.groups.some(g => g.id === effectiveFields.parent) || draftCanvas.pages.some(p => p.id === effectiveFields.parent);
+          if (!hasParent) {
+            const resolvedKind = parentKind ?? 'free';
+            draftCanvas.groups.push({
+              id: effectiveFields.parent,
+              title: parentTitle ?? effectiveFields.parent,
+              kind: resolvedKind,
+              ...(resolvedKind !== 'section' ? { nav: true } : {}),
+            });
+          }
+        }
+        const baseBoard = existing ?? { id, source: { kind: 'placeholder' } };
+        const board = { ...baseBoard, ...effectiveFields };
+        if (fields.radius === null) delete board.radius;
+        if (preview === null) delete board['x-preview'];
+        else if (preview !== undefined) board['x-preview'] = preview;
+        if (identity !== undefined || mock !== undefined) {
+          const nextData = object(board.data) ? { ...board.data } : {};
+          if (identity === null) delete nextData.identity;
+          else if (identity !== undefined) nextData.identity = identity;
+          if (mock === null) delete nextData.mock;
+          else if (mock !== undefined) nextData.mock = mock;
+          if (Object.keys(nextData).length) board.data = nextData;
+          else delete board.data;
+        }
+        if ((baseBoard['x-agent-status'] === 'building' || baseBoard['x-agent-status'] === 'interrupted') &&
+            effectiveFields['x-agent-status'] === undefined &&
+            (effectiveFields.source?.kind === 'url' || effectiveFields.source?.kind === 'miniapp' || effectiveFields.source?.kind === 'native-app')) {
+          board['x-agent-status'] = 'ready';
+        }
+        if (board['x-agent-status'] === 'ready') {
+          delete board['x-agent-interrupted'];
+          delete board['x-agent-owner'];
+        }
+        if (idx < 0) draftCanvas.scenes.push(board);
+        else draftCanvas.scenes[idx] = board;
+
+        const parentChanged = effectiveFields.parent !== undefined && effectiveFields.parent !== existing?.parent;
+        const existingPos = Object.hasOwn(draftLayout.nodes, id) ? draftLayout.nodes[id] : null;
+        const hasExplicit = x !== undefined || y !== undefined;
+        const ignorePos = Boolean(existing && !parentChanged && (hasExplicit || after));
+        if (ignorePos) {
+          warnings.push({ level: 'warning', path: `/layout.json/nodes/${id}`, code: 'POSITION_IGNORED', message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数' });
+        } else if (hasExplicit) {
+          const beforeSnapshot = structuredClone(draftLayout);
+          updatePosition(draftLayout, { boardId: id, x, y });
+          const expanded = mergeSectionAutoExpand({
+            beforeLayout: beforeSnapshot,
+            afterCanvas: draftCanvas,
+            afterNodes: { [id]: draftLayout.nodes[id] },
+            beforeNodes: {},
+            devices,
+          });
+          for (const [nid, nval] of Object.entries(expanded.after)) {
+            if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
+          }
+          layoutChanged = true;
+        } else if (!existingPos || parentChanged || after) {
+          const beforeSnapshot = structuredClone(draftLayout);
+          const size = resolveBoardSize(board, draftCanvas, profile);
+          const autoPos = computeAutoPosition({
+            boardId: id,
+            parent: board.parent,
+            after: after ?? null,
+            w: size.w,
+            h: size.h,
+            canvas: draftCanvas,
+            layout: draftLayout,
+            profile,
+          });
+          updatePosition(draftLayout, { boardId: id, ...autoPos });
+          const expanded = mergeSectionAutoExpand({
+            beforeLayout: beforeSnapshot,
+            afterCanvas: draftCanvas,
+            afterNodes: { [id]: autoPos },
+            beforeNodes: {},
+            devices,
+          });
+          for (const [nid, nval] of Object.entries(expanded.after)) {
+            if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
+          }
+          layoutChanged = true;
+        }
+
+        applied.boards += 1;
+        results.push({ tool: toolName, boardId: id, position: draftLayout.nodes[id] ?? null });
+        continue;
+      }
+
+      if (toolName === 'miyoo_upsert_link') {
+        const { linkId, from, to, kind, label: linkLabel, anchor } = opArgs;
+        if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) throw new Error('link 缺少必填字段 from / to');
+        if (kind !== undefined && !ALLOWED_LINK_KINDS.has(kind)) throw new Error(`不支持的连线类型：${kind}`);
+        let idx = linkId ? draftCanvas.links.findIndex(item => item.id === linkId) : -1;
+        if (idx < 0 && !linkId) {
+          idx = draftCanvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
+        }
+        const targetId = linkId ?? (idx >= 0 ? draftCanvas.links[idx].id : generateUniqueLinkId(draftCanvas, from, to));
+        const prior = idx >= 0 ? draftCanvas.links[idx] : { id: targetId, kind: 'navigate' };
+        const next = {
+          ...prior,
+          from,
+          to,
+          ...(kind !== undefined ? { kind } : {}),
+          ...(linkLabel !== undefined ? { label: linkLabel } : {}),
+        };
+        if (anchor === null) delete next.anchor;
+        else if (object(anchor)) {
+          next.anchor = {
+            ...(object(prior.anchor) ? prior.anchor : {}),
+            ...anchor,
+            ...(anchor.point ? { point: { ...anchor.point } } : {}),
+          };
+        }
+        if (idx < 0) draftCanvas.links.push(next);
+        else draftCanvas.links[idx] = next;
+        applied.links += 1;
+        results.push({ tool: toolName, linkId: targetId });
+        continue;
+      }
+
+      if (toolName === 'miyoo_remove') {
+        const { id, cascade = false } = opArgs;
+        if (typeof id !== 'string' || !id) throw new Error('remove 缺少 id');
+        const inLinks = draftCanvas.links.some(l => l.id === id);
+        const inScenes = draftCanvas.scenes.some(s => s.id === id);
+        const inGroups = draftCanvas.groups.some(g => g.id === id);
+        if (inLinks) {
+          draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
+        } else if (inScenes) {
+          draftCanvas.scenes = draftCanvas.scenes.filter(s => s.id !== id);
+          draftCanvas.links = draftCanvas.links.filter(l => l.from !== id && l.to !== id);
+          if (Object.hasOwn(draftLayout.nodes, id)) {
+            delete draftLayout.nodes[id];
+            layoutChanged = true;
+          }
+        } else if (inGroups) {
+          if (cascade !== true) throw new Error('删除分组需显式传入 cascade: true');
+          const removedIds = new Set([id]);
+          for (const s of draftCanvas.scenes) if (s.parent === id) removedIds.add(s.id);
+          draftCanvas.groups = draftCanvas.groups.filter(g => !removedIds.has(g.id));
+          draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedIds.has(s.id));
+          draftCanvas.links = draftCanvas.links.filter(l => !removedIds.has(l.from) && !removedIds.has(l.to));
+          for (const rid of removedIds) {
+            if (Object.hasOwn(draftLayout.nodes, rid)) {
+              delete draftLayout.nodes[rid];
+              layoutChanged = true;
+            }
+          }
+        } else {
+          throw new Error(`找不到要删除的目标：${id}`);
+        }
+        applied.removed += 1;
+        results.push({ tool: toolName, removedId: id });
+        continue;
+      }
+
+      throw new Error(`miyoo_batch_mutate 不支持的操作工具：${op.tool}`);
+    }
+
+    const diagnostics = await validate(
+      {
+        canvas: draftCanvas,
+        layout: draftLayout,
+        ...(profile !== undefined ? { profile } : {}),
+      },
+      {
+        origin: profile !== undefined ? 'local' : 'repo',
+        profileDir: profileDir ?? '.',
+        descDir: path.dirname(canvasFile),
+        realpath,
+      },
+    );
+    checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+
+    const writtenCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
+    let writtenLayout = null;
+    if (layoutChanged) {
+      writtenLayout = await write(layoutFile, draftLayout, { expectedEtag: layoutEtag });
+      if (journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
+    }
+
+    return {
+      ok: true,
+      fastpath: false,
+      applied,
+      results,
+      ...(warnings.length ? { warnings } : {}),
+      etags: {
+        canvas: writtenCanvas.etag,
+        ...(writtenLayout ? { layout: writtenLayout.etag } : { layout: layoutEtag }),
+      },
+    };
+  });
+}
+
+const batchOpSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['tool', 'args'],
+  maxDepth: 10,
+  maxProperties: 32,
+  maxItems: 128,
+  maxBytes: 65536,
+  maxStringLength: 1024,
+  properties: {
+    tool: enumeration(
+      'miyoo_upsert_board', 'upsert_board',
+      'miyoo_upsert_link', 'upsert_link',
+      'miyoo_upsert_section', 'upsert_section',
+      'miyoo_remove', 'remove',
+    ),
+    args: {
+      type: 'object',
+      additionalProperties: true,
+      maxDepth: 9,
+      maxProperties: 32,
+      maxItems: 128,
+      maxBytes: 65536,
+      maxStringLength: 1024,
+    },
+  },
+};
+
+export const batchTools = [
+  tool(
+    'miyoo_batch_mutate',
+    '单事务原子批量修改画布：一次调用合并执行多块画板（支持 web/miniapp/native-app 含 uiTree）、多条连线 links 与分区 sections 创建或点亮。仅 1 次锁、1 次校验、1 次 canvas.json/layout.json 写盘；服务在线时直通内存状态引擎 0ms 推送 SSE 并写 SQLite op_log（actor_kind="agent"），离线自动回退单事务文件直写。',
+    {
+      ops: {
+        type: 'array',
+        minItems: 1,
+        maxItems: MAX_BATCH_OPS,
+        maxDepth: 11,
+        maxProperties: 64,
+        maxBytes: 262144,
+        maxStringLength: 1024,
+        items: batchOpSchema,
+        description: `按顺序执行的原子操作列表（1–${MAX_BATCH_OPS} 项），每项形如 { tool: "miyoo_upsert_board"|"miyoo_upsert_link"|"miyoo_upsert_section"|"miyoo_remove", args: {...} }。`,
+      },
+      sections: {
+        type: 'array',
+        maxItems: 32,
+        maxDepth: 4,
+        maxProperties: 16,
+        maxBytes: 32768,
+        maxStringLength: 512,
+        description: '可选便捷数组：批量新增或更新分区（先于 boards 执行）。',
+      },
+      boards: {
+        type: 'array',
+        maxItems: 32,
+        maxDepth: 10,
+        maxProperties: 32,
+        maxBytes: 196608,
+        maxStringLength: 1024,
+        description: '可选便捷数组：批量新增或更新画板（支持 web/miniapp/native-app 含 uiTree）。',
+      },
+      links: {
+        type: 'array',
+        maxItems: 64,
+        maxDepth: 5,
+        maxProperties: 16,
+        maxBytes: 65536,
+        maxStringLength: 512,
+        description: '可选便捷数组：批量新增或更新连线。',
+      },
+      agentId,
+      agentName: name,
+      label,
+    },
+  ),
+];
+
+export async function handleBatchTool(toolName, args, ctx) {
+  if (toolName !== 'miyoo_batch_mutate') throw new Error('未知工具：' + toolName);
+  collectBatchOps(args);
+  // 预先在客户端校验所有 uiTree（在线离线统一拦截非法树）
+  for (const op of collectBatchOps(args)) {
+    const norm = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
+    if (norm === 'miyoo_upsert_board' && op.args?.source !== undefined) {
+      validateSourceUiTree(op.args.source, op.args.boardId ?? '?');
+    }
+  }
+  return ctx.runSerializedWrite(async () => {
+    const effectiveAgentId = ctx.registeredAgentId ?? args.agentId ?? null;
+    const fp = await callMcpFastpath({
+      action: 'batch_mutate',
+      ...(args.ops !== undefined ? { ops: args.ops } : {}),
+      ...(args.sections !== undefined ? { sections: args.sections } : {}),
+      ...(args.boards !== undefined ? { boards: args.boards } : {}),
+      ...(args.links !== undefined ? { links: args.links } : {}),
+      ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
+      ...(args.agentName ? { agentName: args.agentName } : {}),
+      ...(args.label ? { label: args.label } : {}),
+    }, ctx);
+    if (fp.hit) return fp.data;
+    const file = await projectFiles(ctx.project);
+    return applyBatchMutateOffline(file, args, ctx.profile, ctx.miyooHomeDir);
+  });
+}

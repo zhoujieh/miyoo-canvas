@@ -216,44 +216,72 @@ export function createOrcaDirectManager({
     if (!adapter?.waitForRequest || !requestId) return null;
     const turnId = explicitTurnId || `turn_${batchId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
 
-    // 仅在存在活跃轮次且有 SSE 客户端时按需自适应退避观察（严禁空轮询风暴）
+    // 仅在存在活跃轮次、活跃 SSE 客户端且有观察回调时按需自适应退避观察（无活跃客户端零调用）
     let observerStopped = false;
     let observerTimer = null;
     let observerStep = 0;
+    let observerCursor = cursorBefore;
+    let lastObserverText = '';
+    const accumulatedObserverMessages = [];
     const scheduleObserver = () => {
       if (observerStopped || closed || signal?.aborted || typeof adapter.readSession !== 'function') return;
       if (typeof hasActiveSseClients !== 'function' || !hasActiveSseClients()) return;
+      if (typeof onObserverUpdate !== 'function') return;
       const delayMs = READ_OBSERVER_BACKOFF_MS[Math.min(observerStep, READ_OBSERVER_BACKOFF_MS.length - 1)];
-      observerStep += 1;
       observerTimer = setTimeout(async () => {
         observerTimer = null;
         if (observerStopped || closed || signal?.aborted || !hasActiveSseClients()) return;
+        let hasNewSlice = false;
         try {
           const obs = await readIncrementalSessionMessages({
             adapter,
             sessionId,
             initialLimit: ORCA_DIRECT_OBSERVER_READ_LIMIT,
-            cursorBefore,
+            cursorBefore: observerCursor,
             environment,
             signal,
           });
-          if (obs.ok && typeof onObserverUpdate === 'function') {
-            const delta = obs.deltaMessages;
-            const text = extractTurnReplyExcerpt(delta, 2000);
-            onObserverUpdate({
-              sceneGroupId,
-              agentId: explicitAgentId,
-              turnId,
-              batchId,
-              itemId: explicitItemId,
-              sessionId,
-              text,
-              status: 'streaming',
-              updatedAt: new Date().toISOString(),
-              delta,
-            });
+          if (obs.ok && Array.isArray(obs.deltaMessages) && obs.deltaMessages.length > 0) {
+            hasNewSlice = true;
+            observerCursor = obs.cursorAfter ?? observerCursor;
+            accumulatedObserverMessages.push(...obs.deltaMessages);
+            const text = extractTurnReplyExcerpt(accumulatedObserverMessages, 2000);
+            if (text !== lastObserverText || obs.deltaMessages.length > 0) {
+              lastObserverText = text;
+              saveThreadTurn({
+                projectDir: projectReal,
+                profileDir,
+                projectId,
+                turn: {
+                  turnId,
+                  batchId,
+                  sessionId,
+                  agentId: explicitAgentId,
+                  itemIds: explicitItemId ? [explicitItemId] : [],
+                  cursorBefore,
+                  cursorAfter: observerCursor,
+                  messages: accumulatedObserverMessages.slice(-ORCA_DIRECT_EXPANDED_READ_LIMIT),
+                  replyExcerpt: text.slice(0, 400),
+                  status: 'streaming',
+                  source: 'cursor-slice',
+                },
+              }).catch(() => {});
+              onObserverUpdate({
+                sceneGroupId,
+                agentId: explicitAgentId,
+                turnId,
+                batchId,
+                itemId: explicitItemId,
+                sessionId,
+                text,
+                status: 'streaming',
+                updatedAt: new Date().toISOString(),
+                delta: obs.deltaMessages,
+              });
+            }
           }
         } catch { /* ignore observer transient errors */ }
+        observerStep = hasNewSlice ? 0 : Math.min(observerStep + 1, READ_OBSERVER_BACKOFF_MS.length - 1);
         scheduleObserver();
       }, delayMs);
       observerTimer.unref?.();
