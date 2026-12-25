@@ -380,7 +380,13 @@ export function extractOrcaBotToolNames(parsed) {
     return [...names];
   }
   if (isObject(root)) {
-    for (const key of ['tools', 'own', 'ownTools', 'inherited', 'inheritedTools', 'mcpServers', 'servers']) {
+    // 若宿主区分 own 与 inherited，仅将 Bot 自有工具视为已挂载，避免把无 --agent-id 的全局 inherited 工具误判为已挂载。
+    if (root.own !== undefined || root.ownTools !== undefined) {
+      if (root.own !== undefined) collectToolNamesFromList(root.own, names);
+      if (root.ownTools !== undefined) collectToolNamesFromList(root.ownTools, names);
+      return [...names];
+    }
+    for (const key of ['tools', 'mcpServers', 'servers']) {
       if (root[key] !== undefined) collectToolNamesFromList(root[key], names);
     }
   }

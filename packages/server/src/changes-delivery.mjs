@@ -113,6 +113,7 @@ export function createChangesDelivery(deps) {
     directManager = defaultOrcaDirectManager,
     miyooHomeDir = null,
     _skipSplitCheck = false,
+    _availableBots = undefined,
   } = {}) {
     assertNoForbiddenCanvasFields(body);
     const allowedBodyKeys = new Set(['projectId', 'serviceId', 'sceneIds', 'itemIds', 'targetAgentId']);
@@ -135,6 +136,12 @@ export function createChangesDelivery(deps) {
     const botLifecycleState = profileDir
       ? await readBotLifecycleState({ projectDir: projectReal, profileDir, projectId }).catch(() => null)
       : null;
+    const adapter = resolveHostAdapter(hostAdapter);
+    const availableBots = _availableBots !== undefined
+      ? _availableBots
+      : (adapter.canListBots && adapter.canSendToBot
+          ? await adapter.listBots({ force: false }).then(r => (r?.ok && Array.isArray(r.bots) ? r.bots : null)).catch(() => null)
+          : null);
 
     if (body.serviceId !== undefined && body.serviceId !== null && (typeof body.serviceId !== 'string' || !projectIdPattern.test(body.serviceId))) {
       reject(422, 'PATCH_INVALID', 'serviceId 格式无效');
@@ -182,6 +189,7 @@ export function createChangesDelivery(deps) {
             items: preDeliverable,
             canvas: preCanvasRes?.data ?? null,
             agentSessions,
+            availableBots,
             serviceId: body.serviceId ?? null,
             targetAgentId: null,
             connectedAgents,
@@ -217,6 +225,7 @@ export function createChangesDelivery(deps) {
                 directManager,
                 miyooHomeDir,
                 _skipSplitCheck: true,
+                _availableBots: availableBots,
               });
               splitResults.push(subRes);
             }
@@ -226,7 +235,6 @@ export function createChangesDelivery(deps) {
       }
     }
 
-    const adapter = resolveHostAdapter(hostAdapter);
     let preparedBatch = null;
     let mergedResult = null;
     let routing = null;
@@ -247,6 +255,7 @@ export function createChangesDelivery(deps) {
       projectId,
       profile,
       agentSessions,
+      availableBots,
       deliveries,
       body,
       connectedAgents,
@@ -322,6 +331,7 @@ export function createChangesDelivery(deps) {
               items: deliverable,
               canvas,
               agentSessions,
+              availableBots,
               serviceId: body.serviceId ?? null,
               targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
               connectedAgents,

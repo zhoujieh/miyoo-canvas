@@ -159,10 +159,13 @@ test('ensureBotTools is idempotent per host+bot, handles Orca add-if-missing, an
   await mkdir(runtimeDir, { recursive: true });
   const mcpEntry = path.join(runtimeDir, 'mcp-stdio.mjs');
   await writeFile(mcpEntry, '// stub mcp\n');
+  const botTarget = { id: 'bot-alpha', botId: 'bot-alpha', host: 'orca', name: 'Coordinator', targetAddress: 'bot:Coordinator' };
   const resolvedCmd = resolveBotMcpCommand({ miyooHomeDir: miyooHome });
   assert.equal(resolvedCmd, `"${process.execPath}" "${mcpEntry}"`);
+  const resolvedBotCmd = resolveBotMcpCommand({ miyooHomeDir: miyooHome, bot: botTarget });
+  assert.equal(resolvedBotCmd, `"${process.execPath}" "${mcpEntry}" --agent-id "bot:orca:bot-alpha"`);
 
-  // Case 1: Orca bot already has miyoo-canvas -> NO `tools add` call
+  // Case 1: Orca bot already has miyoo-canvas in `own` -> NO `tools add` call
   const existingCalls = [];
   const orcaWithTool = createOrcaHostAdapter({
     botsRoot,
@@ -179,7 +182,6 @@ test('ensureBotTools is idempotent per host+bot, handles Orca add-if-missing, an
       return { stdout: JSON.stringify({ ok: true }) };
     },
   });
-  const botTarget = { id: 'bot-alpha', botId: 'bot-alpha', host: 'orca', name: 'Coordinator', targetAddress: 'bot:Coordinator' };
   const check1 = await ensureBotToolsOnce({ hostAdapter: orcaWithTool, bot: botTarget, miyooHomeDir: miyooHome });
   assert.equal(check1.ok, true);
   assert.equal(check1.alreadyPresent, true);
@@ -216,11 +218,40 @@ test('ensureBotTools is idempotent per host+bot, handles Orca add-if-missing, an
   assert.equal(concurrentB.added, true);
   assert.equal(missingCalls.length, 2);
   assert.deepEqual(missingCalls[1], [
-    'bot', 'tools', 'add', resolvedCmd, '--name', 'miyoo-canvas', '--bot', 'Coordinator', '--json',
+    'bot', 'tools', 'add', resolvedBotCmd, '--name', 'miyoo-canvas', '--bot', 'Coordinator', '--json',
   ]);
   // SOUL.md byte-for-byte unchanged
   const soulAfter = await readFile(path.join(botDir, 'SOUL.md'), 'utf8');
   assert.equal(soulAfter, originalSoul);
+
+  // Case 2b: `inherited`-only miyoo-canvas (no --agent-id) MUST NOT be treated as mounted on a blank Bot
+  clearBotToolsMemo();
+  const inheritedCalls = [];
+  const orcaInheritedOnly = createOrcaHostAdapter({
+    botsRoot,
+    execFileImpl: async (_bin, args) => {
+      inheritedCalls.push(args);
+      if (args[0] === 'bot' && args[1] === 'tools' && args[2] !== 'add') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { own: [], inherited: [{ name: 'miyoo-canvas' }] },
+          }),
+        };
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { added: true } }) };
+    },
+  });
+  const inheritedRes = await ensureBotToolsOnce({ hostAdapter: orcaInheritedOnly, bot: botTarget, miyooHomeDir: miyooHome });
+  assert.equal(inheritedRes.ok, true);
+  assert.equal(inheritedRes.alreadyPresent, false);
+  assert.equal(inheritedRes.added, true);
+  assert.equal(inheritedCalls.length, 2);
+  assert.deepEqual(inheritedCalls[1], [
+    'bot', 'tools', 'add', resolvedBotCmd, '--name', 'miyoo-canvas', '--bot', 'Coordinator', '--json',
+  ]);
+  assert.deepEqual(extractOrcaBotToolNames({ own: [], inherited: ['miyoo-canvas'] }), []);
+  assert.deepEqual(extractOrcaBotToolNames({ own: ['a'], inheritedTools: ['miyoo-canvas'] }), ['a']);
 
   // Case 3: missing mcpCommand does not crash or call `tools add`
   clearBotToolsMemo();
@@ -651,4 +682,115 @@ test('end-to-end Bot dispatch -> recall rollback -> report -> verify acceptance 
   assert.equal(orcaAcceptRes.notified, true);
   assert.deepEqual(orcaCalls[0].slice(0, 6), ['orchestration', 'send', '--to', 'bot:OrcaBot', '--type', 'handoff']);
   assert.equal(orcaCalls[0].some(arg => String(arg).includes('miyoo_ask_user')), true);
+});
+
+test('notifyChanges discovers availableBots for zero-config first dispatch and falls back when remembered bot is paused', async t => {
+  const { projectDir, profileDir, miyooHome, projectId } = await createTempProject(t);
+  clearBotToolsMemo();
+  const runtimeDir = path.join(miyooHome, 'runtime');
+  await mkdir(runtimeDir, { recursive: true });
+  await writeFile(path.join(runtimeDir, 'mcp-stdio.mjs'), '// stub mcp\n');
+
+  // Zero-config: NO setBotSelection called, adapter lists one fresh available Bot
+  const freshBot = {
+    id: 'zero-cfg-bot',
+    host: 'custom-adapter',
+    name: 'ZeroConfig Bot',
+    avatarUrl: null,
+    description: 'Auto-discovered coordinator',
+    status: 'available',
+    targetAddress: 'custom:room:zero',
+  };
+  const zeroAdapter = createCustomAdapter({ bots: [freshBot] });
+  const draft1 = await mutateChangeSheetDrafts({
+    projectDir,
+    profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'scene-home',
+      sceneTitle: '首页',
+      selector: '.title',
+      changes: [{ prop: 'fontSize', label: '字号', before: '14px', after: '16px' }],
+    },
+  });
+  const itemId = draft1.data.items[0].id;
+  const zeroNotify = await notifyChanges({
+    projectDir,
+    profileDir,
+    body: { projectId, itemIds: [itemId] },
+    hostAdapter: zeroAdapter,
+    miyooHomeDir: miyooHome,
+  });
+  assert.equal(zeroNotify.ok, true);
+  assert.equal(zeroNotify.batch.agentId, 'bot:custom-adapter:zero-cfg-bot');
+  assert.equal(zeroAdapter.calls.ensureBotTools.length, 1);
+  assert.equal(zeroAdapter.calls.ensureBotTools[0].mcpCommand.includes('--agent-id "bot:custom-adapter:zero-cfg-bot"'), true);
+  assert.equal(zeroAdapter.calls.sendToBot[0].text.includes('【画布总管通用守则】'), true);
+
+  // Paused remembered bot falls back cleanly to single-session routing
+  const env2 = await createTempProject(t);
+  const pausedBot = {
+    id: 'paused-bot',
+    host: 'custom-adapter',
+    name: 'Paused Bot',
+    avatarUrl: null,
+    description: 'Paused',
+    status: 'paused',
+    targetAddress: 'custom:room:paused',
+  };
+  await setBotSelection({
+    projectDir: env2.projectDir,
+    profileDir: env2.profileDir,
+    projectId: env2.projectId,
+    selection: {
+      host: 'custom-adapter',
+      kind: 'bot',
+      botId: pausedBot.id,
+      targetAddress: pausedBot.targetAddress,
+    },
+  });
+  const fallbackSessionId = 'orca_session_id:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const sessionSent = [];
+  const fallbackAdapter = {
+    ...createCustomAdapter({ bots: [pausedBot] }),
+    supportsHost: host => host === 'custom-adapter' || host === 'orca',
+    async send(params) {
+      sessionSent.push(params);
+      return { ok: true, accepted: true, status: 'accepted', requestId: 'sess-fb-1' };
+    },
+  };
+  await writeFile(path.join(env2.profileDir, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: env2.projectId,
+    name: 'Fallback Demo',
+    agentBindings: {
+      defaultAgent: { agentId: 'sess-fallback-1', host: 'custom-adapter', sessionId: fallbackSessionId },
+    },
+  }));
+  const draft2 = await mutateChangeSheetDrafts({
+    projectDir: env2.projectDir,
+    profileDir: env2.profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId: env2.projectId,
+      sceneId: 'scene-home',
+      sceneTitle: '首页',
+      selector: '.btn',
+      changes: [{ prop: 'padding', label: '内边距', before: '4px', after: '8px' }],
+    },
+  });
+  const fbNotify = await notifyChanges({
+    projectDir: env2.projectDir,
+    profileDir: env2.profileDir,
+    body: { projectId: env2.projectId, itemIds: [draft2.data.items[0].id] },
+    hostAdapter: fallbackAdapter,
+    connectedAgents: [{ agentId: 'sess-fallback-1', name: 'Coding Session', sessionId: fallbackSessionId, connectionMode: 'mcp' }],
+  });
+  assert.equal(fbNotify.ok, true);
+  assert.equal(fbNotify.batch.agentId, 'sess-fallback-1');
+  assert.equal(fallbackAdapter.calls.sendToBot.length, 0);
+  assert.equal(sessionSent.length, 1);
 });

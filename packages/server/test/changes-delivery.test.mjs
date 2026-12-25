@@ -431,9 +431,9 @@ test('[业务] createOrcaHostAdapter 错误归一化覆盖 agent_unknown、ok:fa
           }
           throw c.error(c.sessionId);
         }
+        if (args[0] === 'bot' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { bots: [] } }), stderr: '' };
         if (args[1] === 'show') throw c.error(c.sessionId);
-        sendCalled = true;
-        throw new Error('unexpected send');
+        if (args[0] === 'agent' && args[1] === 'send') sendCalled = true; throw new Error('unexpected send');
       },
     });
 

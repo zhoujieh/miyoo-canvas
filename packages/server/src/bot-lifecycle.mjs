@@ -12,7 +12,7 @@ import {
   sanitizePreviewError,
   scrubRawErrorText,
 } from './bot-checkpoint.mjs';
-import { scrubBotTextPaths } from './host-bots.mjs';
+import { buildBotAgentId, scrubBotTextPaths } from './host-bots.mjs';
 import { sanitizeOrcaCliErrorMessage } from './orca-workspace.mjs';
 import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -45,12 +45,20 @@ export function clearBotToolsMemo(memo = defaultToolsMemo, inFlight = defaultToo
 
 /**
  * 动态解析本地 `miyoo-canvas` MCP 启动命令（绝不硬编码本机绝对路径）。
+ * 若提供目标总管身份，自动附加 `--agent-id "bot:<host>:<botId>"` 以确保真实 Bot 会话可被可信匹配。
  */
-export function resolveBotMcpCommand({ miyooHomeDir = null } = {}) {
+export function resolveBotMcpCommand({ miyooHomeDir = null, bot = null, host = null, botId = null } = {}) {
   if (typeof miyooHomeDir === 'string' && miyooHomeDir.trim()) {
     const candidate = path.join(miyooHomeDir.trim(), 'runtime', 'mcp-stdio.mjs');
     if (existsSync(candidate)) {
-      return `"${process.execPath}" "${candidate}"`;
+      const resolvedBotId = typeof (bot?.botId ?? bot?.id ?? botId) === 'string'
+        ? String(bot?.botId ?? bot?.id ?? botId).trim()
+        : '';
+      const resolvedHost = typeof (bot?.host ?? host) === 'string' && String(bot?.host ?? host).trim()
+        ? String(bot?.host ?? host).trim().toLowerCase()
+        : 'orca';
+      const agentIdFlag = resolvedBotId ? ` --agent-id "${buildBotAgentId(resolvedHost, resolvedBotId)}"` : '';
+      return `"${process.execPath}" "${candidate}"${agentIdFlag}`;
     }
   }
   return null;
@@ -250,7 +258,7 @@ export async function ensureBotToolsOnce({
     return { ok: true, supported: false, ensured: false, reason: 'not_supported', serverName: safeServerName };
   }
 
-  const resolvedCommand = mcpCommand ?? resolveBotMcpCommand({ miyooHomeDir });
+  const resolvedCommand = mcpCommand ?? resolveBotMcpCommand({ miyooHomeDir, bot });
   const task = (async () => {
     try {
       const res = await fn({
