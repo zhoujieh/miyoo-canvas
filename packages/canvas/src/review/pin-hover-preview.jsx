@@ -59,7 +59,7 @@ function resolvePreviewMotion(side, reduced) {
 /**
  * 气泡 7 态 Hover 紧凑轻预览条（<= 280px，距气泡精确 8px + 64×16px 紧凑悬停桥）：
  * - 绝不弹出 420×440 完整 Chat 面板、绝不触发路由跳页或弹窗重放；
- * - 待发样式草稿态提供原地一键撤销按钮；点击预览条本体等价于点击气泡锁定展开。
+ * - 全 7 态统一只读展示语义状态标签与简要内容摘要，点击预览条本体等价于点击气泡进入完整态会话卡。
  */
 export function PinHoverPreviewSurface({
   hovered = null,
@@ -74,7 +74,6 @@ export function PinHoverPreviewSurface({
   onEnterPreview = null,
   onLeavePreview = null,
   onClickPreview = null,
-  onUndoPendingStyles = null,
 }) {
   const reduced = Boolean(useReducedMotion());
 
@@ -273,6 +272,10 @@ export function usePinHoverPreview({
     if (!entry?.id || !canCollaborateAgent || isPublicReview) return;
     clearTimeout(leaveTimerRef.current);
     if (freeCanvasDraftId && freeCanvasDraftId === entry.id) return;
+    if (expandedPinId && expandedPinId === entry.id) {
+      setHovered(null);
+      return;
+    }
     if (screenPoint && Number.isFinite(screenPoint.x) && Number.isFinite(screenPoint.y)) {
       setHovered({
         kind: 'free-canvas-parked',
@@ -282,7 +285,7 @@ export function usePinHoverPreview({
         anchorVisible: true,
       });
     }
-  }, [canCollaborateAgent, isPublicReview, freeCanvasDraftId]);
+  }, [canCollaborateAgent, isPublicReview, freeCanvasDraftId, expandedPinId]);
 
   const handleClickPreview = useCallback(item => {
     if (!item) return;
@@ -299,6 +302,7 @@ export function usePinHoverPreview({
     if (!hovered?.pin) return null;
     if (hovered.kind === 'free-canvas-parked') {
       if (freeCanvasDraftId && freeCanvasDraftId === hovered.entry?.id) return null;
+      if (expandedPinId && expandedPinId === hovered.entry?.id) return null;
       return hovered;
     }
     if (expandedPinId && hovered.pin.id === expandedPinId) return null;
