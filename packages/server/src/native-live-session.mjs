@@ -147,6 +147,7 @@ export function createNativeLiveSessionManager({
   checkIntervalMs = 60_000,
 } = {}) {
   const sessionsByPlatform = new Map();
+  const lastLaunchedSignatureByDevice = new Map();
   const iosCompanion = companionPool !== undefined
     ? companionPool
     : (execFileImpl ? null : createIdbCompanionPool({ spawnImpl }));
@@ -158,8 +159,10 @@ export function createNativeLiveSessionManager({
       if (disposed) return;
       const now = Date.now();
       for (const [platform, session] of sessionsByPlatform) {
+        if (session.viewerCount > 0) continue;
         if (now - session.lastActivityAt < idleHibernateMs) continue;
         sessionsByPlatform.delete(platform);
+        lastLaunchedSignatureByDevice.delete(session.deviceId);
         if (platform === 'ios') {
           void iosCompanion?.resetTarget?.(session.deviceId)?.catch?.(() => {});
         }
@@ -194,6 +197,7 @@ export function createNativeLiveSessionManager({
         throw makeDeviceError(prep.message || '未找到可用 iOS 模拟器', prep.manualGuides ?? []);
       }
       await iosCompanion?.resetTarget?.(prep.device.id)?.catch?.(() => {});
+      lastLaunchedSignatureByDevice.delete(prep.device.id);
       return { id: prep.device.id, name: prep.device.name || prep.device.id, freshlyBooted: true };
     }
     if (platform === 'android') {
@@ -218,8 +222,8 @@ export function createNativeLiveSessionManager({
     throw makeDeviceError('未检测到在线的鸿蒙设备/模拟器，请先连接真机或启动 DevEco 模拟器');
   }
 
-  async function navigateOrLaunch(session, board, isTargetChanged) {
-    if (!isTargetChanged) return;
+  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false } = {}) {
+    if (!isTargetChanged && !freshlyBooted) return;
     const source = board?.source ?? {};
     const scheme = typeof source.scheme === 'string' ? source.scheme.trim() : '';
     const bundleOrApp = typeof source.bundleId === 'string' && source.bundleId.trim()
@@ -231,11 +235,15 @@ export function createNativeLiveSessionManager({
     if (session.platform === 'ios') {
       if (scheme && SCHEME_RE.test(scheme)) {
         await runCmd(execFileImpl, 'xcrun', ['simctl', 'openurl', session.deviceId, scheme]).catch(() => {});
+        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
         return;
       }
       if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp)) {
+        const previousSig = lastLaunchedSignatureByDevice.get(session.deviceId);
+        // 仅在切到不同目标画板/启动参数或刚冷启动时终止旧进程，重选同一画板直接拉回前台避免黑屏闪断
+        const shouldTerminate = launchArgs.length > 0 && !freshlyBooted && previousSig !== undefined && previousSig !== session.targetSignature;
         const args = ['simctl', 'launch'];
-        if (launchArgs.length > 0) args.push('--terminate-running-process');
+        if (shouldTerminate) args.push('--terminate-running-process');
         args.push(session.deviceId, bundleOrApp, ...launchArgs);
         let launched = false;
         for (let attempt = 0; attempt < IOS_LAUNCH_RETRIES; attempt += 1) {
@@ -247,7 +255,12 @@ export function createNativeLiveSessionManager({
             if (attempt < IOS_LAUNCH_RETRIES - 1) await delay(IOS_LAUNCH_BACKOFF_MS);
           }
         }
-        if (launched && !execFileImpl) await delay(IOS_POST_LAUNCH_SETTLE_MS);
+        if (launched) {
+          lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
+          if (!execFileImpl && (freshlyBooted || shouldTerminate || previousSig === undefined)) {
+            await delay(IOS_POST_LAUNCH_SETTLE_MS);
+          }
+        }
       }
       return;
     }
@@ -270,7 +283,7 @@ export function createNativeLiveSessionManager({
     if (session.platform === 'ios') {
       if (iosCompanion?.isAvailable?.()) {
         try {
-          const shot = await iosCompanion.screenshot(session.deviceId, { quality: 0.72 });
+          const shot = await iosCompanion.screenshot(session.deviceId, { quality: 0.65, scaleFactor: 0.5 });
           if (shot?.buffer?.length) return { buffer: shot.buffer, mime: shot.mime || 'image/jpeg' };
         } catch { /* 回退到 simctl io screenshot */ }
       }
@@ -387,6 +400,7 @@ export function createNativeLiveSessionManager({
       lastCapturedAt: 0,
       dirty: true,
       inflightCapture: null,
+      viewerCount: 0,
       lastActivityAt: Date.now(),
     };
     session.boardId = boardId;
@@ -396,7 +410,7 @@ export function createNativeLiveSessionManager({
     session.dirty = true;
     sessionsByPlatform.set(platform, session);
 
-    await navigateOrLaunch(session, board, isTargetChanged);
+    await navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted: Boolean(device.freshlyBooted) });
     const frame = await captureFrame({ boardId, force: true }).catch(() => null);
     return {
       ok: true,
@@ -420,6 +434,7 @@ export function createNativeLiveSessionManager({
     }
     if (!event || typeof event !== 'object') throw new Error('无效的输入事件');
     session.lastActivityAt = Date.now();
+    session.lastInputAt = session.lastActivityAt;
 
     const toPt = (nx, ny) => [
       Math.round(clamp01(nx) * session.logicalViewport.w),
@@ -603,6 +618,94 @@ export function createNativeLiveSessionManager({
     return { ok: true, boardId, uiTree: tree, nodeCount: tree?.nodes?.length ?? 0 };
   }
 
+  function subscribeFrames({ boardId, onFrame, onError } = {}) {
+    const session = findSessionByBoardId(boardId);
+    if (!session) {
+      const err = new Error(`画板 ${boardId} 尚未附着到共享模拟器`);
+      err.code = 'SESSION_NOT_ATTACHED';
+      err.status = 404;
+      throw err;
+    }
+
+    let closed = false;
+    let streamHandle = null;
+    let pollTimer = null;
+    let lastPushedEtag = '';
+    session.viewerCount = (session.viewerCount || 0) + 1;
+    session.lastActivityAt = Date.now();
+
+    const emitFrame = (buffer, mime = 'image/jpeg') => {
+      if (closed || !buffer?.length) return;
+      session.lastActivityAt = Date.now();
+      session.lastFrameBuf = buffer;
+      session.lastFrameMime = mime;
+      const etag = computeFrameEtag(buffer);
+      session.lastFrameEtag = etag;
+      session.lastCapturedAt = Date.now();
+      session.dirty = false;
+      if (etag === lastPushedEtag) return;
+      lastPushedEtag = etag;
+      onFrame?.(buffer, mime, etag);
+    };
+
+    const startFallbackLoop = () => {
+      if (closed) return;
+      const tick = async () => {
+        if (closed) return;
+        try {
+          const frame = await captureFrame({ boardId, force: true });
+          emitFrame(frame.buffer, frame.mime);
+        } catch (err) {
+          if (!closed) onError?.(err);
+        }
+        if (!closed) {
+          const recentInput = Date.now() - (session.lastInputAt || 0) < 2500;
+          pollTimer = setTimeout(tick, recentInput ? 120 : 300);
+          pollTimer.unref?.();
+        }
+      };
+      void tick();
+    };
+
+    // 先立即推送首帧，确保静止屏幕也能 <100ms 出画面
+    void captureFrame({ boardId, force: true })
+      .then(frame => emitFrame(frame.buffer, frame.mime))
+      .catch(() => {})
+      .finally(async () => {
+        if (closed) return;
+        if (session.platform === 'ios' && typeof iosCompanion?.openMjpegStream === 'function' && iosCompanion.isAvailable?.()) {
+          try {
+            streamHandle = await iosCompanion.openMjpegStream(session.deviceId, {
+              fps: 24,
+              quality: 0.62,
+              scaleFactor: 0.5,
+              onFrame: buf => emitFrame(buf, 'image/jpeg'),
+              onError: () => {
+                if (!closed) {
+                  streamHandle = null;
+                  startFallbackLoop();
+                }
+              },
+            });
+            return;
+          } catch { /* 回退到轻量轮询推流 */ }
+        }
+        startFallbackLoop();
+      });
+
+    return () => {
+      if (closed) return;
+      closed = true;
+      session.viewerCount = Math.max(0, (session.viewerCount || 1) - 1);
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      streamHandle?.close?.();
+      streamHandle = null;
+    };
+  }
+
   function detach({ boardId } = {}) {
     for (const [platform, session] of sessionsByPlatform) {
       if (session.boardId === boardId) {
@@ -616,6 +719,7 @@ export function createNativeLiveSessionManager({
   return {
     attach,
     captureFrame,
+    subscribeFrames,
     sendInput,
     syncTree,
     detach,
@@ -633,6 +737,7 @@ export function createNativeLiveSessionManager({
         hibernateTimer = null;
       }
       sessionsByPlatform.clear();
+      lastLaunchedSignatureByDevice.clear();
       iosCompanion?.dispose?.();
     },
   };

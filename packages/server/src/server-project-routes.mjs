@@ -71,7 +71,7 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
-  return async function handleProjectRequest(request, response, meta, subpath, rawSearch = '') {
+  const handleProjectRequest = async function handleProjectRequest(request, response, meta, subpath, rawSearch = '') {
     const boundNetwork = getBoundNetwork();
     const origin = boundNetwork.origin;
     let publicSession = null, releaseSse = null;
@@ -328,6 +328,9 @@ export function createProjectRequestHandler({
       mockGateway: surfaceServices.mockGateway,
     });
     if (surfaceResult) {
+      if (typeof surfaceResult.stream === 'function') {
+        return await surfaceResult.stream(response, request);
+      }
       return surfaceResult.raw
         ? send(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers)
         : json(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers);
@@ -456,4 +459,8 @@ export function createProjectRequestHandler({
     }
     return send(response, 404, '路径不存在');
   };
+  handleProjectRequest.dispose = () => {
+    sharedNativeLive?.dispose?.();
+  };
+  return handleProjectRequest;
 }

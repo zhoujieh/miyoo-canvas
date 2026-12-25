@@ -484,6 +484,7 @@ export async function start(options = {}) {
     if (closing) return;
     closing = true;
     clearInterval(idleTimer);
+    handleProjectRequest.dispose?.();
     directManager.close();
     await browserSttManager.cancelDownload().catch(() => {});
     for (const rt of runtimes.values()) {
@@ -539,6 +540,7 @@ export async function start(options = {}) {
     }, interval).unref();
   } catch (error) {
     clearInterval(idleTimer);
+    handleProjectRequest.dispose?.();
     directManager.close();
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});

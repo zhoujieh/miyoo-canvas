@@ -232,6 +232,55 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
           const parsed = new URL(request.url, origin);
           const boardId = parsed.searchParams.get('boardId')?.trim() || '';
           if (!boardId) return bad(400, 'MISSING_BOARD_ID', '缺少必填参数 boardId');
+          if (parsed.searchParams.get('stream') === 'mjpeg') {
+            if (typeof nativeLive.subscribeFrames !== 'function') {
+              return bad(501, 'STREAM_UNSUPPORTED', '当前会话管理器不支持 MJPEG 推流');
+            }
+            return {
+              stream: (res, req) => new Promise(resolve => {
+                let ended = false;
+                let unsubscribe = null;
+                const finish = () => {
+                  if (ended) return;
+                  ended = true;
+                  try { unsubscribe?.(); } catch { /* 忽略清理错误 */ }
+                  try { if (!res.writableEnded) res.end(); } catch { /* 忽略 */ }
+                  resolve();
+                };
+                try {
+                  res.writeHead(200, {
+                    'Content-Type': 'multipart/x-mixed-replace; boundary=miyoo-frame',
+                    'Cache-Control': 'no-store',
+                    Connection: 'keep-alive',
+                  });
+                  res.flushHeaders?.();
+                  unsubscribe = nativeLive.subscribeFrames({
+                    boardId,
+                    onFrame: (buffer, mime = 'image/jpeg') => {
+                      if (ended || res.destroyed || res.writableEnded) return;
+                      const header = Buffer.from(
+                        `--miyoo-frame\r\nContent-Type: ${mime}\r\nContent-Length: ${buffer.length}\r\n\r\n`,
+                        'ascii',
+                      );
+                      res.write(header);
+                      res.write(buffer);
+                      res.write('\r\n');
+                    },
+                    onError: () => { /* 单帧失败不中断流 */ },
+                  });
+                } catch (err) {
+                  if (!res.headersSent) {
+                    res.writeHead(err?.status ?? 500, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ ok: false, code: err?.code ?? 'STREAM_ERROR', message: err?.message || 'MJPEG 推流启动失败' }));
+                  }
+                  finish();
+                  return;
+                }
+                req.once('close', finish);
+                res.once('close', finish);
+              }),
+            };
+          }
           const force = parsed.searchParams.get('force') === '1';
           try {
             const frame = await nativeLive.captureFrame({ boardId, force });

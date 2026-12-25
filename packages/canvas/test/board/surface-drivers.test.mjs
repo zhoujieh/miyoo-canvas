@@ -246,3 +246,18 @@ test('[业务] native-live-model 激活条件、手势归一化、滚轮转滑�
   assert.equal(cache.size(), 2);
   assert.deepEqual(revoked, ['blob:1', 'blob:2']);
 });
+
+test('[业务] createMjpegChunkParser 跨分片解析完整 JPEG 帧并抵御损坏字节', async () => {
+  const { createMjpegChunkParser } = await import('../../src/board/native-live-model.mjs');
+  const frames = [];
+  const parser = createMjpegChunkParser(frame => frames.push(Array.from(frame)));
+  const hdr = new TextEncoder().encode('--miyoo-frame\r\nContent-Type: image/jpeg\r\n\r\n');
+  const f1 = new Uint8Array([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+  const f2 = new Uint8Array([0xff, 0xd8, 0x03, 0x04, 0x05, 0xff, 0xd9]);
+  // 跨分片切断 SOI (0xff | 0xd8) 与 EOI (0xff | 0xd9)
+  parser.push(new Uint8Array([...hdr, 0xff]));
+  parser.push(new Uint8Array([0xd8, 0x01, 0x02, 0xff]));
+  assert.equal(frames.length, 0);
+  parser.push(new Uint8Array([0xd9, 0x0d, 0x0a, ...hdr, ...f2]));
+  assert.deepEqual(frames, [Array.from(f1), Array.from(f2)]);
+});

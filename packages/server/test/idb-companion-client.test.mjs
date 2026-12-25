@@ -51,6 +51,17 @@ test('[Server] createIdbCompanionPool 直连 Unix HTTP/2 gRPC 完成截图、手
   const server = http2.createServer();
   server.on('stream', (stream, headers) => {
     const rpcPath = headers[':path'];
+    if (rpcPath === '/idb.CompanionService/video_stream') {
+      stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+      stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+      stream.once('data', () => {
+        const payloadMsg = bytesField(2, fakeJpeg);
+        const respMsg = bytesField(2, payloadMsg);
+        stream.end(frameGrpc(respMsg));
+      });
+      stream.on('end', () => {});
+      return;
+    }
     const chunks = [];
     stream.on('data', chunk => chunks.push(chunk));
     stream.on('end', () => {
@@ -128,6 +139,27 @@ test('[Server] createIdbCompanionPool 直连 Unix HTTP/2 gRPC 完成截图、手
     const a11yJson = await pool.accessibilityInfo('SIM-1');
     assert.equal(a11yAttempts, 2);
     assert.equal(a11yJson, '[{"role":"AXApplication"}]');
+
+    // 7) openMjpegStream emits parsed JPEG frames cleanly and closes duplex stream
+    const streamed = [];
+    let streamHandle = null;
+    await new Promise((resolve, reject) => {
+      pool.openMjpegStream('SIM-1', {
+        fps: 24,
+        quality: 0.62,
+        scaleFactor: 0.5,
+        onFrame: buf => {
+          streamed.push(buf);
+          setImmediate(() => {
+            streamHandle?.close();
+            resolve();
+          });
+        },
+        onError: reject,
+      }).then(h => { streamHandle = h; }).catch(reject);
+    });
+    assert.equal(streamed.length, 1);
+    assert.deepEqual(streamed[0], fakeJpeg);
   } finally {
     pool.dispose();
     await new Promise(resolve => server.close(resolve));

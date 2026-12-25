@@ -8,12 +8,14 @@ import {
   NATIVE_IDLE_POLL_MS,
   classifyPointerGesture,
   createLiveFrameCache,
+  createMjpegChunkParser,
   shouldActivateNativeLive,
   wheelDeltaToSwipe,
 } from './native-live-model.mjs';
 import './surface-chrome.css';
 
 const sharedFrameCache = createLiveFrameCache(24);
+const TEXT_COALESCE_MS = 16;
 
 function postNativeLive(body, { keepalive = false, signal } = {}) {
   return fetch(projectUrl('/api/native-live'), {
@@ -28,7 +30,8 @@ function postNativeLive(body, { keepalive = false, signal } = {}) {
 /**
  * 原生 App（iOS / Android / HarmonyOS）单共享模拟器实时交互容器：
  * - 未选中或切离时仅展示最新定格帧（零 CPU / 零模拟器占用）；
- * - 预览模式点击选中后自动附着到每端唯一共享模拟器，支持点击、拖拽/滚轮滑动、键盘与中文输入；
+ * - 预览模式点击选中后自动附着到每端唯一共享模拟器，优先订阅 MJPEG 24fps 推送流 + 双缓冲 canvas 防闪屏；
+ * - 所有点击/滑动/打字经 FIFO 串行队列并合并快速按键，避免远程与连打乱序；
  * - 切到 `V`（编辑）或 `C`（评论）时自动同步当前实时控件树，供 `SurfaceTreeOverlay` 精确拾取。
  */
 export function NativeLiveContainer({
@@ -45,6 +48,7 @@ export function NativeLiveContainer({
 }) {
   const cachedEntry = sharedFrameCache.get(board.id);
   const [liveFrameUrl, setLiveFrameUrl] = useState(cachedEntry?.objectUrl ?? null);
+  const [hasLiveCanvasFrame, setHasLiveCanvasFrame] = useState(false);
   const [liveUiTree, setLiveUiTree] = useState(null);
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
@@ -53,12 +57,19 @@ export function NativeLiveContainer({
   const [retryNonce, setRetryNonce] = useState(0);
 
   const containerRef = useRef(null);
+  const canvasRef = useRef(null);
   const inputRef = useRef(null);
   const pointerRef = useRef(null);
   const burstUntilRef = useRef(0);
   const etagRef = useRef(cachedEntry?.etag ?? '');
   const composingRef = useRef(false);
   const wheelPendingRef = useRef(false);
+  const inputQueueRef = useRef(Promise.resolve());
+  const pendingTextRef = useRef('');
+  const pendingTextTimerRef = useRef(0);
+  const decodingRef = useRef(false);
+  const queuedFrameRef = useRef(null);
+  const hasPaintedRef = useRef(false);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
   const liveReady = liveActive && attachPhase === 'live';
@@ -68,15 +79,102 @@ export function NativeLiveContainer({
     burstUntilRef.current = Date.now() + NATIVE_BURST_MS;
   }, []);
 
+  const enqueueInput = useCallback(event => {
+    if (!event) return;
+    markBurst();
+    inputQueueRef.current = inputQueueRef.current
+      .then(() => postNativeLive({ action: 'input', boardId: board.id, event }))
+      .then(() => undefined, () => undefined);
+  }, [board.id, markBurst]);
+
+  const flushPendingText = useCallback(() => {
+    if (pendingTextTimerRef.current) {
+      clearTimeout(pendingTextTimerRef.current);
+      pendingTextTimerRef.current = 0;
+    }
+    const text = pendingTextRef.current;
+    pendingTextRef.current = '';
+    if (text) enqueueInput({ kind: 'text', text });
+  }, [enqueueInput]);
+
   const sendInput = useCallback(event => {
     if (!event || !liveReady) return;
-    markBurst();
-    void postNativeLive({ action: 'input', boardId: board.id, event }).catch(() => {});
-  }, [board.id, liveReady, markBurst]);
+    if (event.kind === 'text') {
+      pendingTextRef.current += event.text;
+      if (!pendingTextTimerRef.current) {
+        pendingTextTimerRef.current = setTimeout(flushPendingText, TEXT_COALESCE_MS);
+      }
+      return;
+    }
+    flushPendingText();
+    enqueueInput(event);
+  }, [enqueueInput, flushPendingText, liveReady]);
 
-  // 预览模式选中 → 附着到单共享模拟器 + 自适应轮询（支持 304 零字节）
+  const paintJpegBytes = useCallback(async (bytes, isCancelled) => {
+    if (typeof createImageBitmap !== 'function' || !canvasRef.current) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+      sharedFrameCache.set(board.id, url, '');
+      if (!isCancelled()) {
+        setLiveFrameUrl(url);
+        setBroken(false);
+      }
+      return;
+    }
+    if (decodingRef.current) {
+      // 背压保护：解码未完成时仅保留最新一帧，避免弱网/远程堆积旧帧卡顿
+      queuedFrameRef.current = bytes;
+      return;
+    }
+    decodingRef.current = true;
+    let nextBytes = bytes;
+    try {
+      while (nextBytes && !isCancelled()) {
+        const bitmap = await createImageBitmap(new Blob([nextBytes], { type: 'image/jpeg' }));
+        if (isCancelled()) {
+          bitmap.close?.();
+          return;
+        }
+        const canvas = canvasRef.current;
+        if (canvas) {
+          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+          }
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(bitmap, 0, 0);
+          if (!hasPaintedRef.current) {
+            hasPaintedRef.current = true;
+            setHasLiveCanvasFrame(true);
+            setBroken(false);
+          }
+        }
+        bitmap.close?.();
+        nextBytes = queuedFrameRef.current;
+        queuedFrameRef.current = null;
+      }
+    } catch {
+      // 忽略单帧损坏，保留上一帧避免黑屏
+    } finally {
+      decodingRef.current = false;
+    }
+  }, [board.id]);
+
+  // 预览模式选中 → 附着共享模拟器 → 优先 MJPEG 推流 + canvas 双缓冲（失败自动退回轻量轮询）
   useEffect(() => {
     if (!liveActive) {
+      flushPendingText();
+      if (hasPaintedRef.current && canvasRef.current?.toBlob) {
+        const canvas = canvasRef.current;
+        canvas.toBlob(blob => {
+          if (blob?.size > 0) {
+            const url = URL.createObjectURL(blob);
+            sharedFrameCache.set(board.id, url, etagRef.current);
+            setLiveFrameUrl(url);
+          }
+        }, 'image/jpeg', 0.8);
+      }
+      hasPaintedRef.current = false;
+      setHasLiveCanvasFrame(false);
       setAttachPhase('idle');
       setAttachError('');
       return undefined;
@@ -84,6 +182,7 @@ export function NativeLiveContainer({
     let cancelled = false;
     let timer = 0;
     const controller = new AbortController();
+    const isCancelled = () => cancelled;
 
     async function pollFrame() {
       if (cancelled) return;
@@ -99,13 +198,10 @@ export function NativeLiveContainer({
           const nextEtag = res.headers.get('X-Miyoo-Frame-Hash')
             || res.headers.get('ETag')?.replace(/^"|"$/g, '')
             || '';
-          const blob = await res.blob();
-          if (!cancelled && blob.size > 0) {
-            const url = URL.createObjectURL(blob);
-            sharedFrameCache.set(board.id, url, nextEtag);
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (!cancelled && buf.byteLength > 0) {
             etagRef.current = nextEtag;
-            setLiveFrameUrl(url);
-            setBroken(false);
+            void paintJpegBytes(buf, isCancelled);
           }
         }
       } catch {
@@ -117,6 +213,33 @@ export function NativeLiveContainer({
       }
     }
 
+    async function startMjpegStream() {
+      try {
+        const res = await fetch(
+          projectUrl(`/api/native-live?boardId=${encodeURIComponent(board.id)}&stream=mjpeg`),
+          { method: 'GET', headers: withPageTokenHeaders(), signal: controller.signal },
+        );
+        if (!res.ok || !res.body?.getReader) {
+          if (!cancelled) void pollFrame();
+          return;
+        }
+        const reader = res.body.getReader();
+        const parser = createMjpegChunkParser(frame => {
+          if (!cancelled) void paintJpegBytes(frame, isCancelled);
+        });
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || cancelled) break;
+          if (value?.length) parser.push(value);
+        }
+        if (!cancelled) void pollFrame();
+      } catch (err) {
+        if (!cancelled && err?.name !== 'AbortError') {
+          void pollFrame();
+        }
+      }
+    }
+
     setAttachPhase('connecting');
     setAttachError('');
     markBurst();
@@ -125,7 +248,7 @@ export function NativeLiveContainer({
         if (cancelled) return;
         if (res.ok) {
           setAttachPhase('live');
-          void pollFrame();
+          void startMjpegStream();
           return;
         }
         let message = '共享模拟器连接失败';
@@ -146,11 +269,13 @@ export function NativeLiveContainer({
 
     return () => {
       cancelled = true;
+      flushPendingText();
       clearTimeout(timer);
       controller.abort();
+      queuedFrameRef.current = null;
       void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
     };
-  }, [liveActive, board.id, markBurst, retryNonce]);
+  }, [liveActive, board.id, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
 
   // 切到 V / C 时同步实时屏幕控件树
   useEffect(() => {
@@ -281,6 +406,14 @@ export function NativeLiveContainer({
             summary: rawSrc ? '原生画面资源加载失败' : (effectiveUiTree ? '未提供首帧图，已挂载控件树' : '尚未连接原生模拟器或首帧'),
           }}
           onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(v => v + 1); } : undefined}
+        />
+      )}
+      {liveActive && (
+        <canvas
+          ref={canvasRef}
+          className="board-image device-native-live-canvas"
+          data-has-frame={hasLiveCanvasFrame ? 'true' : 'false'}
+          aria-hidden="true"
         />
       )}
       {liveActive && (attachPhase === 'connecting' || attachPhase === 'error') && (

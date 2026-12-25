@@ -4,8 +4,9 @@
  */
 
 export const NATIVE_BURST_MS = 2500;
-export const NATIVE_BURST_POLL_MS = 90;
-export const NATIVE_IDLE_POLL_MS = 900;
+export const NATIVE_BURST_POLL_MS = 60;
+export const NATIVE_IDLE_POLL_MS = 300;
+const MJPEG_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
 function clamp01(value, fallback = 0.5) {
   const num = Number(value);
@@ -149,5 +150,60 @@ export function createLiveFrameCache(maxEntries = 24, { revoke = url => URL.revo
       cache.clear();
     },
     size: () => cache.size,
+  };
+}
+
+/**
+ * 从 `multipart/x-mixed-replace` 或裸 MJPEG 字节流中增量切分完整 JPEG 帧（`0xFF 0xD8` .. `0xFF 0xD9`）。
+ * 自带 8 MiB 缓冲上限防止异常流泄漏内存。
+ */
+export function createMjpegChunkParser(onFrame, { maxBufferBytes = MJPEG_MAX_BUFFER_BYTES } = {}) {
+  let buf = new Uint8Array(0);
+
+  function append(chunk) {
+    if (!chunk?.length) return;
+    if (buf.length === 0) {
+      buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    } else {
+      const next = new Uint8Array(buf.length + chunk.length);
+      next.set(buf, 0);
+      next.set(chunk, buf.length);
+      buf = next;
+    }
+    if (buf.length > maxBufferBytes) {
+      buf = buf.subarray(buf.length - Math.min(buf.length, maxBufferBytes));
+    }
+  }
+
+  function findMarker(data, b0, b1, start = 0) {
+    for (let i = start; i + 1 < data.length; i += 1) {
+      if (data[i] === b0 && data[i + 1] === b1) return i;
+    }
+    return -1;
+  }
+
+  return {
+    push(chunk) {
+      append(chunk);
+      for (;;) {
+        const soi = findMarker(buf, 0xff, 0xd8, 0);
+        if (soi === -1) {
+          // 保留末尾单字节 0xFF，防止 SOI 跨分片被切断
+          buf = buf.length && buf[buf.length - 1] === 0xff ? buf.subarray(buf.length - 1) : new Uint8Array(0);
+          return;
+        }
+        const eoi = findMarker(buf, 0xff, 0xd9, soi + 2);
+        if (eoi === -1) {
+          if (soi > 0) buf = buf.slice(soi);
+          return;
+        }
+        const frame = buf.slice(soi, eoi + 2);
+        buf = buf.slice(eoi + 2);
+        onFrame?.(frame);
+      }
+    },
+    reset() {
+      buf = new Uint8Array(0);
+    },
   };
 }

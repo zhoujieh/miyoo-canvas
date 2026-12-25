@@ -55,12 +55,25 @@ test('[Server] createNativeLiveSessionManager 每端单共享模拟器复用、�
   });
   try {
     const boardA = { id: 'ios-a', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app', route: 'HomeVC', liveAttach: { launchArgs: ['-OPEN_A', '1'] } } };
+    const boardA2 = { id: 'ios-a2', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app', route: 'HomeVC', liveAttach: { launchArgs: ['-OPEN_A2', '1'] } } };
     const boardB = { id: 'ios-b', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app', scheme: 'demo://detail' } };
 
     const a = await mgr.attach({ board: boardA });
     assert.equal(a.ok, true);
     assert.equal(mgr.getActiveSessions().length, 1);
-    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch --terminate-running-process IOS-1 com.demo.app -OPEN_A 1'));
+    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch IOS-1 com.demo.app -OPEN_A 1'));
+
+    // 断开后重选同一画板 A：不加 --terminate-running-process，避免杀死前台 App 黑屏闪断
+    mgr.detach({ boardId: 'ios-a' });
+    calls.length = 0;
+    await mgr.attach({ board: boardA });
+    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch IOS-1 com.demo.app -OPEN_A 1'));
+    assert.equal(calls.some(c => c.includes('--terminate-running-process')), false);
+
+    // 切到不同启动参数画板 A2：自动 terminate 重启切到新页面
+    calls.length = 0;
+    await mgr.attach({ board: boardA2 });
+    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch --terminate-running-process IOS-1 com.demo.app -OPEN_A2 1'));
 
     // 切到 Board B 复用同一台 IOS-1，自动接管并走 deep link scheme
     const b = await mgr.attach({ board: boardB });

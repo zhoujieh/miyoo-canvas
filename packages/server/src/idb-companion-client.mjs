@@ -420,14 +420,112 @@ export function createIdbCompanionPool({
     throw lastError;
   }
 
-  async function screenshot(udid, { quality = 0.72 } = {}) {
-    const reqPayload = Buffer.concat([
+  async function screenshot(udid, { quality = 0.65, scaleFactor = 0.5 } = {}) {
+    const parts = [
       encodeVarintField(1, 1), // JPEG
       encodeDoubleField(2, quality),
-    ]);
+    ];
+    if (Number.isFinite(scaleFactor) && scaleFactor > 0 && scaleFactor < 1) {
+      parts.push(encodeDoubleField(4, scaleFactor));
+    }
+    const reqPayload = Buffer.concat(parts);
     const proto = await callWithRetry(udid, '/idb.CompanionService/screenshot', [frameGrpc(reqPayload)]);
     const buffer = extractFirstBytesField(proto, 1);
     return { buffer, mime: 'image/jpeg' };
+  }
+
+  /**
+   * 订阅 `idb_companion` 原生 MJPEG 推送流（24fps 帧级推送，静止时零带宽）。
+   * 返回异步控制器 `{ close() }`，支持在关闭时干净发送 `Stop` 消息并结束流。
+   */
+  async function openMjpegStream(udid, {
+    fps = 24,
+    quality = 0.62,
+    scaleFactor = 0.5,
+    onFrame,
+    onError,
+    onClose,
+  } = {}) {
+    const entry = await ensureEntry(udid);
+    const startParts = [
+      encodeVarintField(2, Math.max(1, Math.min(60, Math.round(fps)))),
+      encodeVarintField(3, 2), // MJPEG
+      encodeDoubleField(4, quality),
+    ];
+    if (Number.isFinite(scaleFactor) && scaleFactor > 0 && scaleFactor <= 1) {
+      startParts.push(encodeDoubleField(5, scaleFactor));
+    }
+    const startReq = frameGrpc(encodeBytesField(1, Buffer.concat(startParts)));
+    const req = entry.session.request({
+      ':method': 'POST',
+      ':path': '/idb.CompanionService/video_stream',
+      'content-type': 'application/grpc+proto',
+      te: 'trailers',
+    });
+
+    let closed = false;
+    let acc = Buffer.alloc(0);
+    let grpcStatus = '0';
+    let grpcMessage = '';
+
+    const captureHeaders = headers => {
+      if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
+      if (headers['grpc-message'] !== undefined) grpcMessage = String(headers['grpc-message']);
+    };
+
+    req.on('response', captureHeaders);
+    req.on('trailers', captureHeaders);
+    req.on('data', chunk => {
+      if (closed) return;
+      acc = acc.length ? Buffer.concat([acc, chunk]) : Buffer.from(chunk);
+      if (acc.length > 16 * 1024 * 1024) {
+        acc = Buffer.alloc(0);
+        return;
+      }
+      while (acc.length >= 5) {
+        const len = acc.readUInt32BE(1);
+        if (acc.length < 5 + len) break;
+        const msg = acc.subarray(5, 5 + len);
+        acc = acc.subarray(5 + len);
+        try {
+          const payload = extractFirstBytesField(msg, 2);
+          const data = payload.length ? extractFirstBytesField(payload, 2) : Buffer.alloc(0);
+          if (data.length > 2 && data[0] === 0xff && data[1] === 0xd8) {
+            onFrame?.(Buffer.from(data));
+          }
+        } catch { /* 忽略异常分片，继续解析后续帧 */ }
+      }
+    });
+    req.on('error', err => {
+      if (closed) return;
+      closed = true;
+      onError?.(err);
+      onClose?.();
+    });
+    req.on('end', () => {
+      if (!closed && grpcStatus !== '0') {
+        onError?.(parseGrpcError(grpcStatus, grpcMessage));
+      }
+      if (!closed) {
+        closed = true;
+        onClose?.();
+      }
+    });
+
+    req.write(startReq);
+
+    return {
+      close() {
+        if (closed) return;
+        closed = true;
+        try {
+          req.write(frameGrpc(encodeBytesField(2, Buffer.alloc(0))));
+          req.end();
+        } catch {
+          try { req.close?.(http2.constants.NGHTTP2_CANCEL); } catch { /* 忽略已关闭流 */ }
+        }
+      },
+    };
   }
 
   async function tap(udid, x, y) {
@@ -488,6 +586,7 @@ export function createIdbCompanionPool({
     isAvailable,
     resetTarget,
     screenshot,
+    openMjpegStream,
     tap,
     swipe,
     key,
