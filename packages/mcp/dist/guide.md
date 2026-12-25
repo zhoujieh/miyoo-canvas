@@ -15,9 +15,11 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 
 - **共享进程与多项目路由（可选 `project` 参数）**：在共享 MCP 进程或多项目会话下，服务会按「单次调用 `project` 参数 > MCP 会话 `roots` > 启动参数 `--project` / `MIYOO_PROJECT` > 当前工作目录」动态路由到对应项目的画布服务，并在不同项目间严格隔离目标端口与本机 `profileDir`。若会话运行在家目录等宽泛目录或包含多个项目，请在操作项目的工具调用中传入目标项目目录的绝对路径 `project`（例如 `{ "project": "/path/to/your-project" }`）。
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
-- **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
+- **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 渐进式读取画布状态（推荐先传 `scope: "summary"` 获取 `< 4KB` 的场景树、各端画板计数与服务/模拟摘要，再按需传 `scope: "scene"` + `sceneId` 获取目标场景内画板与连线；不传 `scope` 默认兼容全量返回并附轻量 `summary`）。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
-- **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；单板新增或更新调用 `miyoo_upsert_board`；连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
+- **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；多块画板（支持 `web` / `miniapp` / `native-app` 含 `uiTree`）、多条连线 `links` 与分区 `sections` 推荐一次调用 `miyoo_batch_mutate` 单事务原子落盘（在线直通内存状态机 0ms 推 SSE 并写 `op_log`，离线自动回退单事务文件直写）；单板新增或更新调用 `miyoo_upsert_board`；单条连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
+- **原生与小程序采集上墙**：调用 `miyoo_capture_surface` 一键接入多端页面——传 `mode: "probe"` 探测本机已启动的 iOS 模拟器、Android `adb` 设备、HarmonyOS `hdc` 设备与项目小程序工程；传 `mode: "ios-simulator" | "android-adb" | "harmony-hdc"` 自动抓图入 `canvas/assets/` 并尽力采集原生控件树（`pt/dp/vp`）上墙；传 `mode: "miniapp"` 自动读取 `project.config.json`、`app.json` 与页面 `.wxml` 识别 `appId`/`tabBar`/导航配置，支持挂接活页服务（`service + path` 或 `url`，元素编辑模式 `V` 自动以 `rpx` 双向换算）或快照+控件树，并自动返回右上角 `87×32` 胶囊禁区碰撞报告。开发者也可在终端运行 `npm run capture -- --probe` 或传入 `--screenshot` / `--tree` 手动导入。
+- **多端环境体检与分级授权整备**：调用 `miyoo_doctor` 在上墙前完成体检与安全收尾——`action: "diagnose"` 只读检测各端工具链与可用模拟器并输出三档清单；`action: "auto_prepare"` 零风险自动拉起已安装的 iOS 模拟器或 Android AVD；`action: "install_tool"` 仅白名单补装（`ios_idb` / `android_platform_tools` / `cocoapods`），必须先获取 `planHash` 经用户明确同意后再传 `confirm: true` 与匹配 `planHash` 执行；`action: "cleanup_resources"` 采集后关闭模拟器释放内存（绝不关闭物理真机）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；同一会话改多块画板或单画板多任务时会自动展开为多个光标并在 `targets[]` 中合并维护。**当 Agent 在宿主直接对话修改某几块画板对应的业务源码（非画布修改单唤醒）时**，动手前应调用 `miyoo_set_presence({ boardIds: [...], action: 'editing', mergeTargets: true })` 点亮对应画板光效与光标，全部改完后可调用 `miyoo_clear_presence` 清除或由宿主完成态自动收口。如需精确定位或剔除单个目标，也支持 `targets[]`、`removeBoardIds[]` / `removeTargetKeys[]`。
@@ -32,6 +34,12 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 
 ## 3. 两种内容来源的标准做法
 
+### 真实页面与真实数据硬红线（严禁另造假页面）
+
+- **必须优先读取并接入项目主应用既有真实路由、真实组件与真实接口数据源**；新增页面须挂入主应用真实路由体系并复用项目真实服务/状态层；
+- **严禁另起独立静态假 `.html` 入口或手写假数据壳敷衍**；
+- **如需在画板上展示特定状态（空态、异常态、加载态、审核态、不同身份态），一律通过 `miyoo_upsert_mock` / `miyoo_record_mock` 代理层模拟方案或项目真实路由参数驱动，严禁篡改或伪造脱离主应用的静态演示页**。
+
 1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
    - **已登记服务的 URL 自动规整**：若传入 `{ "kind": "url", "url": "http://127.0.0.1:5173/checkout?step=2#confirm" }` 且其 `origin` 已命中本机 `profile.json` 中已登记的代理服务，`miyoo_upsert_board` 会自动规整为 `{ "kind": "url", "service": ..., "path": "/checkout?step=2#confirm" }`（保留完整路径、查询串与 hash）走画布代理，并在返回结果 `warnings` 中提示。
    - **绝对 URL 无桥直连限制与本机服务接入**：未走代理的绝对 `source.url`（或未登记 `service` / `proxy: false`）处于**无桥直连**模式，无法向页面注入画布桥，因此**不支持元素拾取与属性编辑、修改单元素级标注、Mock 状态切换与 `app-*` 原生容器能力**；跨站外部地址还会受第三方 Cookie 隔离限制（无法携带 `SameSite=Lax` Cookie）。
@@ -42,6 +50,14 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
    - **串行逐页做（干一点放一点）**：先调用 `miyoo_plan_boards({ parent, mode: "sequential", boards: [...] })` 一次性把全部空画板摆上画布（自动整齐排布不重叠，第 1 块自动亮起流光与光标，其余以 `x-agent-status: "building"` 骨架屏就位）；随后**每写完 1 页代码与路由立刻调用 `miyoo_upsert_board`** 传入真实地址 `{ "kind": "url", "service": ..., "path": ... }` 与 `x-agent-status: "ready"` 点亮这一页（光标会自动接力滑向下一块空画板；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）。
    - **并行一起做（先全摆好板再出）**：动笔前先调用 `miyoo_plan_boards({ parent, mode: "parallel", boards: [...] })` 一次把全部空画板摆上画布并同时点亮全部流光与光标，各页写完后各自立刻调用 `miyoo_upsert_board` 传入真实 `url` 与 `x-agent-status: "ready"` 点亮对应画板。
    - **单页增量**：仅新做 1 页时，也可直接调 `miyoo_upsert_board`（`x-agent-status: "building"`）先建占位板，写完后再二次调用更新真实 `url` 与 `x-agent-status: "ready"`。
+3. **小程序与原生 App 页面**：
+   - **小程序活页容器（支持多画板并发）**：`source.kind: "miniapp"` 支持与 Web 一致的 `service + path`（经画布代理注入桥与 `--miyoo-capsule-*` 安全区变量，支持 `b--` 子域账号身份/Mock 隔离、快照与多画板预算池并发预览），或 `url` 直连预览服（如 `wxa-runner` / Taro / uni-app 本地预览）；元素编辑模式（`V`）自动以 `rpx` 显示与交付修改单；
+   - **原生 App 实时交互容器（每端单共享模拟器）**：`source.kind: "native-app"`（`ios` / `android` / `harmony`）通过 `miyoo_capture_surface`（或 `npm run capture`）抓取首帧图、控件树（`pt/dp/vp`）与 `liveAttach` 启动参数上墙。在预览模式下**点击哪块原生画板就实时激活哪块**（支持点击、拖拽/滚轮滑动、键盘与中文输入；切到 `V` / `C` 时实时同步当前屏幕控件树供点选提单），同一端后台最多运行 1 台共享模拟器，未激活画板保持最新定格帧（零 CPU/内存开销），空闲 5 分钟自动休眠释放资源。
+   - **零口令多端自动同步**：用户只需描述功能或修改需求（无需提醒上墙或重抓截图）；Agent 写完/跑起页面后自动同步点亮（Web 填真实 `url`，小程序调 `miyoo_capture_surface(mode="miniapp")` 自动绑已登记活页服务，原生 App 抓最新首帧与启动参数点亮；修改单调 `miyoo_report_changes` 时若设备在线也会自动静默刷新受影响的原生画板）。
+   - **多端环境三档安全红线（严禁静默改动业务代码）**：
+     1. **第 1 档（零风险自动处理）**：工具路径自动发现、拉起已安装模拟器（`auto_prepare`）、同一端共享单台模拟器并空闲自动休眠/按需关闭（`cleanup_resources`），绝不碰业务文件或物理真机；
+     2. **第 2 档（需先征求同意）**：补装本机工具（`install_tool`）必须先拿 `planHash` 说明安装内容与体积并获用户同意；若老项目缺兼容配置或需调试直达入口，必须先用 `miyoo_ask_user` 列清“改哪几个文件、改几行、是否影响正式逻辑、抓完是否还原”，用户拒绝则退回手动打开页面、仅无侵入抓图上墙；
+     3. **第 3 档（需人工协助）**：系统隐私权限、Xcode 首次授权与镜像下载、手机 USB 调试信任弹窗、微信开发者工具登录与服务端口、内网 VPN 与私有凭证/授权文件缺失时，按 `manualGuides` 用大白话引导用户完成，严禁伪造登录态、删除鉴权或把凭证写入仓库。
 
 ## 4. ID 命名规则与输入上限
 
@@ -53,23 +69,26 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `color` ≤ 7。
   - `method` ≤ 16。
   - `slug` ≤ 24。
-  - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
+  - `services[].id`、`serviceId`、`preview`、`service`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
+  - `options[].id` ≤ 48。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
-  - `title`、`parentTitle`、`boards[].title` ≤ 120。
-  - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash` ≤ 128。
+  - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
+  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
   - `description`、`note`、`anchor.text` ≤ 200。
-  - `targets[].targetKey`、`targets[].route`、`removeTargetKeys[]` ≤ 256。
-  - `project` ≤ 260。
+  - `options[].description` ≤ 240。
+  - `launchArgs[]`、`targets[].targetKey`、`targets[].route`、`removeTargetKeys[]`、`itemId` ≤ 256。
+  - `project`、`miniappDir` ≤ 260。
   - `description` ≤ 300。
-  - `note` ≤ 500。
-  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`targets[].selector`、`results[].id` ≤ 512。
+  - `note`、`question` ≤ 500。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`route`、`scheme`、`entryPath`、`url`、`snapshotSrc`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project` ≤ 1024。
   - `steps`、`notes` ≤ 2000。
   - `targets[].itemId` ≤ 2048。
   - `cookies` ≤ 16384。
+  - `uiTree` ≤ 65536。
 - 容器上限
   - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
   - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
@@ -80,6 +99,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `rules` 深度 ≤ 8、属性数 ≤ 64、项数 ≤ 100、字符串长度 ≤ 16384、字节数 ≤ 131072。
   - `boardIds` 深度 ≤ 2、项数 ≤ 32、字符串长度 ≤ 64、字节数 ≤ 4096。
   - `source` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `source` 深度 ≤ 8、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
   - `device` 深度 ≤ 1、属性数 ≤ 4、字符串长度 ≤ 40、字节数 ≤ 256。
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `boards` 深度 ≤ 7、属性数 ≤ 32、项数 ≤ 20、字符串长度 ≤ 1024、字节数 ≤ 32768。
@@ -87,9 +107,18 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `boards[].context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `anchor` 深度 ≤ 2、属性数 ≤ 5、字节数 ≤ 2048。
   - `anchor.point` 深度 ≤ 2、属性数 ≤ 2、字节数 ≤ 128。
+  - `ops` 深度 ≤ 11、属性数 ≤ 64、项数 ≤ 64、字符串长度 ≤ 1024、字节数 ≤ 262144。
+  - `ops[]` 深度 ≤ 10、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
+  - `ops[].args` 深度 ≤ 9、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
+  - `sections` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 32、字符串长度 ≤ 512、字节数 ≤ 32768。
+  - `boards` 深度 ≤ 10、属性数 ≤ 32、项数 ≤ 32、字符串长度 ≤ 1024、字节数 ≤ 196608。
+  - `links` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 64、字符串长度 ≤ 512、字节数 ≤ 65536。
+  - `launchArgs` 深度 ≤ 2、项数 ≤ 16、字符串长度 ≤ 256、字节数 ≤ 4096。
+  - `uiTree` 深度 ≤ 8、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
   - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 2048、字节数 ≤ 65536。
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
+  - `options` 深度 ≤ 4、项数 ≤ 8、字节数 ≤ 16384。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->
 
@@ -133,11 +162,11 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - **`navigation`**：`stack`（默认，点击页面内同源链接压入二级页面栈，上限 8 层）或 `single`（仅单层，不拦截压栈）。
 - **`statusBarColor`**：`#RGB` 或 `#RRGGBB`，覆盖主层状态栏底色；二级页面不继承宿主 `tabBar` 与 `statusBarColor`。
 - **`safeArea`**：`{ top?, right?, bottom?, left? }`（非负数 px，传 `null` 删除单边或整组）。
-- **`clientType` / `version`**：配合服务的「容器适配器」（本机 profile 的 `services[].container`）使用，作为 `${clientType}`、`${version}` 的取值，例如 `ios`、`3000`；适配器会把画板模拟成真实 App 容器（URL 参数、本地缓存、JSBridge 桩），写法见 `examples/container-adapters/README.md`。
+- **`clientType` / `version`**：配合服务的「容器适配器」（本机 profile 的 `services[].container`）使用，作为 `${clientType}`、`${version}` 的取值，例如 `ios`、`3000`；适配器会把画板模拟成真实 App 容器（URL 参数、本地缓存、JSBridge 桩），写法见 `docs/conventions/server-bridge/container-adapters/README.md`。
 - **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
   - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
-  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `ListTodo`, `LockKeyhole`, `Mail`, `MapPin`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
+  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `ListTodo`, `LockKeyhole`, `Mail`, `MapPin`, `Maximize2`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plug`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
 
 ## 6. 默认摆放规则与语义相对定位
 
@@ -149,6 +178,11 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - 换行宽度按所属容器（Section）的实际宽度计算，且换行左缘与容器左缘对齐（无固定行宽硬截断，不硬回 `x = 0`）。
 - 不推荐主动传绝对坐标 `x` / `y`；需要紧跟某块画板时传 `after: "<boardId>"`（省略 `parent` 时自动继承参考画板所属容器）。
 <!-- /layout -->
+- **主线第一排 + 分支多行排版铁律（`miyoo_plan_boards`）**：
+  - **第一排（`row: 0`）固定定位核心主线流程，从左往右排布**；
+  - **分支流程、弹窗/二级子页、异常/辅助状态页必须通过 `branchOf: "<sourceBoardId>"` 或 `row: 1, 2...` 往下分多行排布，禁止把所有页面无脑排成一长排**；
+  - 传入 `branchOf` 且未显式指定 `row` 时，自动将其分配到分叉源画板的下一行（`sourceRow + 1`，同源多分支依次往下分行 `sourceRow + 1, +2, ...`）且默认 X 坐标对齐分叉源画板；
+  - 若整批画板均未传 `row` / `branchOf` / `x` / `y` 且单行数量超过 5 块，也会自动折行向下排布，避免拉成长蛇。
 - **顶层场景默认归入、内部子框按需创建**：调用 `miyoo_upsert_board` 前先查 `miyoo_get_state`，**默认选择语义最匹配的顶层左侧导航场景（`role: "scene"`，含 0 画板空场景）作为 `parent`**（无匹配时搭配 `parentTitle` 自动新建顶层场景）；仅在用户明确要求划分场景内部视觉子框（`role: "section"`）时才套内部 Section。
 - **按需调整**：若需调整标题、设备（变大时会自动避让邻居并按需外扩显式 Section）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
 - **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` / `after` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；整体重排仅由用户在画布主动触发「自动整理」，**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。

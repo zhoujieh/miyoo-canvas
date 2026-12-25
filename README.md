@@ -41,11 +41,10 @@ npm test
 npm run preview
 ```
 
-### 演示与预览入口
+### 预览入口
 
-- **演示商城（推荐）**：`npm run demo` 把 `examples/demo-shop`（以电商 App 的不同场景分 6 组、30 块真实页面画板）生成到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理；`npm run demo -- --prepare` 只生成不启动，之后用开发预览打开，预览会自带上游服务。详见 [`examples/demo-shop/README.md`](examples/demo-shop/README.md)，独立演示项目仓库见 [zhoujieh/miyoo-demo](https://github.com/zhoujieh/miyoo-demo)。
-- **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离），默认加载内置 `schema-v0` 夹具（`packages/server/test/fixtures/schema-v0`）；可用 `-- --project <目录> --profile <本机配置目录>` 打开指定项目（如 `.demo/project`）。
-- **旧版密集示例**：`npm run demo:dense` 仅启动 14 块画板的密集布局夹具（`packages/canvas/test/fixtures/dense-v0`）；也可先 `npm run build` 后执行 `npm start -- --project packages/canvas/test/fixtures/dense-v0`（或 `packages/server/test/fixtures/schema-v0`）。
+- **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离）；无 `--project` 参数时优先加载 `~/.miyoo-dev` 最近登记的项目，无登记时回退空骨架 `assets/starter-project/`，并可用 `npm run preview -- --project <本地项目目录> [--profile <本机配置目录>]` 挂载独立业务项目。
+- **内置测试夹具**：`packages/server/test/fixtures/schema-v0` 与 `packages/canvas/test/fixtures/dense-v0` 仅作协议与组件单测夹具，也可通过 `npm start -- --project <夹具目录>` 本地直接打开。
 
 在浏览器中打开 [miyoo.localhost:47632](http://miyoo.localhost:47632/) 可看到项目列表页，各项目画板位于 `/<slug>/`（如 `http://miyoo.localhost:47632/schema-v0/`；开发预览使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离；若直接启动安装版默认端口 `47631` 可改用 `npm start`），默认加载内置 `schema-v0` 夹具。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
 
@@ -59,14 +58,13 @@ npm run preview
 - 按 `C` 后点击画板添加标注，按 `?` 查看快捷键。标注写入项目的 `canvas/annotations.json`，画板属性写入 `canvas/canvas.json`。
 - 悬停或聚焦评注钉可预览摘要，点击聚合钉可放大。评论写到一半时按 `Esc` 可停泊，点击「…」可继续撰写。
 - 每条回复可以选取最多 4 个附件。PNG/JPEG 支持粘贴，单张不超过 1 MiB 且宽高均不超过 1920px。MP4 单段不超过 25 MiB，存于本机的 `${MIYOO_HOME:-~/.miyoo}/review-media/<scope>/`。点击已发送附件可预览，删除最后一条视频引用时会清理对应文件。
-- 要试改演示项目，可以先运行 `npm run demo -- --prepare` 生成 `.demo/` 副本，再用 `--project .demo/project --profile .demo/profile` 打开副本。
 - 自动化测试全面收口到 `npm test` 单元测试（覆盖核心业务逻辑、数据持久化/撤销、安全鉴权隔离、代理与 MCP 协议）；真浏览器交互与页面体验由维护者在预览环境亲测。
 
 解耦检查使用 `MIYOO_DECOUPLE_WORDLIST=/path/to/wordlist.txt npm run check:decoupled`，也可将词表放在被 Git 忽略的 `docs/local/decouple-words.txt` 后直接运行。词表每行一个词。
 
 ## 目录地图
 
-仓库按 `packages/` 五个子包（`@miyoo/schema`、`@miyoo/canvas`、`@miyoo/server`、`@miyoo/mcp`、`@miyoo/plugin`）、`examples/` 演示模板、`scripts/` 门禁与发布脚本组织，详细架构决策与文件级功能地图统一维护于架构文档，避免多处重复：
+仓库按 `packages/` 五个子包（`@miyoo/schema`、`@miyoo/canvas`、`@miyoo/server`、`@miyoo/mcp`、`@miyoo/plugin`）、`assets/starter-project/` 空画布基础骨架、`scripts/` 门禁与发布脚本组织，详细架构决策与文件级功能地图统一维护于架构文档，避免多处重复：
 
 - **架构与功能地图**：[`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md)（架构红线、主数据流、运行时拓扑、文件级功能地图与开发套路）
 - **UI 与交互约定**：[`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)（画板容器、面板克制、修改单、头像、动效标准与令牌参考）
