@@ -28,6 +28,8 @@ import {
   readOptionalJsonFile as readOptionalJson,
 } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
+import { createVoiceLocalAsrService, handleVoiceStreamRequest } from './voice-local-asr.mjs';
+import { createLocalPolishManager, handleVoicePolishRequest } from './voice-local-polish.mjs';
 import { getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
 
 const surfaceServicesByRt = new WeakMap();
@@ -72,6 +74,16 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  let localAsrService = null;
+  let localPolishManager = null;
+  const getLocalAsrService = () => (localAsrService ??= createVoiceLocalAsrService({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.voiceLocalAsrOptions,
+  }));
+  const getLocalPolishManager = () => (localPolishManager ??= createLocalPolishManager({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.voiceLocalPolishOptions,
+  }));
   const handleProjectRequest = async function handleProjectRequest(request, response, meta, subpath, rawSearch = '') {
     const boundNetwork = getBoundNetwork();
     const origin = boundNetwork.origin;
@@ -193,6 +205,31 @@ export function createProjectRequestHandler({
         origin,
         verifyPageToken: rt.verifyPageToken,
         isPublicReview: network.isPublicReview,
+      });
+    }
+    if (subpath === '/api/voice/stream' || subpath.startsWith('/api/voice/stream/')) {
+      if (network.isPublicReview) {
+        return json(response, 403, { code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地流式语音接口' });
+      }
+      return await handleVoiceStreamRequest(request, response, {
+        origin,
+        subpath,
+        verifyPageToken: rt.verifyPageToken,
+        isPublicReview: network.isPublicReview,
+        miyooHomeDir: capturedMiyooHome,
+        service: getLocalAsrService(),
+      });
+    }
+    if (subpath === '/api/voice/polish' || subpath.startsWith('/api/voice/polish/')) {
+      if (network.isPublicReview) {
+        return json(response, 403, { code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地顺句接口' });
+      }
+      return await handleVoicePolishRequest(request, response, {
+        origin,
+        subpath,
+        verifyPageToken: rt.verifyPageToken,
+        isPublicReview: network.isPublicReview,
+        manager: getLocalPolishManager(),
       });
     }
     if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
@@ -477,6 +514,8 @@ export function createProjectRequestHandler({
   };
   handleProjectRequest.dispose = () => {
     sharedNativeLive?.dispose?.();
+    void localAsrService?.dispose?.();
+    localPolishManager?.dispose?.();
   };
   return handleProjectRequest;
 }

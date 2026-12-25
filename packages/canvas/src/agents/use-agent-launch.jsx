@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultAgentCatalogAdapter } from './agent-catalog-adapter.mjs';
 import { saveAgentLaunchPreference } from './agent-launch-model.mjs';
 
@@ -138,6 +138,15 @@ export function useAgentLaunch({
     }
   }, [adapter, storage, onNotify]);
 
+  const fetchBots = useMemo(
+    () => (typeof adapter?.fetchBots === 'function' ? opts => adapter.fetchBots(opts) : null),
+    [adapter],
+  );
+  const selectBot = useMemo(
+    () => (typeof adapter?.selectBot === 'function' ? payload => adapter.selectBot(payload) : null),
+    [adapter],
+  );
+
   return {
     adapterId: adapter?.id ?? 'orca',
     loaded: catalog.loaded,
@@ -152,5 +161,7 @@ export function useAgentLaunch({
     fetchCatalog,
     ensureModels,
     launchSession,
+    fetchBots,
+    selectBot,
   };
 }
