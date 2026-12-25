@@ -1,7 +1,7 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { createSessionViewHelpers } from './agent-sessions-view.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';

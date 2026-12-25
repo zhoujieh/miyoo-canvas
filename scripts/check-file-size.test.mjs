@@ -32,8 +32,10 @@ async function withTempRepo(files, run) {
   }
 }
 
-test('实测 当前仓库通过大文件体量棘轮检查', () => {
-  assert.deepEqual(fileSizeViolations(repoRoot), []);
+test('实测 当前仓库通过大文件体量棘轮检查（容差 +0）', () => {
+  const res = checkFileSizes(repoRoot);
+  assert.equal(res.tolerance, 0);
+  assert.deepEqual(res.errors, []);
 });
 
 test('countLines 正确统计含/不含末尾换行的文件行数', () => {
@@ -48,7 +50,7 @@ test('countLines 正确统计含/不含末尾换行的文件行数', () => {
 test('新文件不超过 800 行通过，超过 800 行直接报错', async () => {
   const okErrors = await withTempRepo(
     {
-      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 30, files: {} },
+      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
       'packages/server/src/at-limit.mjs': makeLines(800),
     },
     dir => fileSizeViolations(dir),
@@ -57,7 +59,7 @@ test('新文件不超过 800 行通过，超过 800 行直接报错', async () =
 
   const badErrors = await withTempRepo(
     {
-      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 30, files: {} },
+      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
       'packages/server/src/new-huge.mjs': makeLines(801),
     },
     dir => fileSizeViolations(dir),
@@ -66,10 +68,10 @@ test('新文件不超过 800 行通过，超过 800 行直接报错', async () =
   assert.match(badErrors[0], /未登记源码文件超过 800 行上限：packages\/server\/src\/new-huge\.mjs（801 行）/);
 });
 
-test('基线内文件在 +30 行容差内通过，超过 +30 行报错', async () => {
+test('基线内文件 +0 容差：等于基线通过，净增 +1 行即报错，且 --update 严禁上调基线', async () => {
   const baseline = {
     maxLines: 800,
-    tolerance: 30,
+    tolerance: 0,
     files: {
       'packages/canvas/src/big.jsx': 900,
     },
@@ -84,69 +86,76 @@ test('基线内文件在 +30 行容差内通过，超过 +30 行报错', async (
   );
   assert.deepEqual(atBase, []);
 
-  const withinTolerance = await withTempRepo(
+  await withTempRepo(
     {
       [DEFAULT_BASELINE_REL]: baseline,
-      'packages/canvas/src/big.jsx': makeLines(930),
+      'packages/canvas/src/big.jsx': makeLines(901),
     },
-    dir => fileSizeViolations(dir),
-  );
-  assert.deepEqual(withinTolerance, []);
-
-  const overTolerance = await withTempRepo(
-    {
-      [DEFAULT_BASELINE_REL]: baseline,
-      'packages/canvas/src/big.jsx': makeLines(931),
+    async dir => {
+      const over = checkFileSizes(dir, { update: true });
+      assert.equal(over.errors.length, 1);
+      assert.match(over.errors[0], /基线文件超出 \+0 行容差上限（只降不增）：packages\/canvas\/src\/big\.jsx（当前 901 行，基线 900 行，上限 900 行）/);
+      const saved = JSON.parse(await readFile(path.join(dir, DEFAULT_BASELINE_REL), 'utf8'));
+      assert.equal(saved.files['packages/canvas/src/big.jsx'], 900);
     },
-    dir => fileSizeViolations(dir),
   );
-  assert.equal(overTolerance.length, 1);
-  assert.match(overTolerance[0], /基线文件超出 \+30 行容差上限：packages\/canvas\/src\/big\.jsx（当前 931 行，基线 900 行，上限 930 行）/);
 });
 
-test('基线内文件变小后要求下调，update 模式自动下调并移出降至 800 行以内或已删除的文件', async () => {
+test('单向棘轮：--update 只允许下调或移出，严禁新增 key；显式 --allow-new-exemption 且符合 exemptReason/1200 行上限才可写入', async () => {
   await withTempRepo(
     {
       [DEFAULT_BASELINE_REL]: {
         maxLines: 800,
-        tolerance: 30,
+        tolerance: 0,
         files: {
           'packages/server/src/shrunk-still-big.mjs': 900,
           'packages/server/src/shrunk-under-limit.mjs': 850,
           'packages/server/src/deleted-file.mjs': 820,
-          'packages/server/src/grown-within-tolerance.mjs': 900,
         },
       },
       'packages/server/src/shrunk-still-big.mjs': makeLines(840),
       'packages/server/src/shrunk-under-limit.mjs': makeLines(780),
-      'packages/server/src/grown-within-tolerance.mjs': makeLines(915),
+      'packages/server/src/new-fsm.mjs': makeLines(950),
     },
     async dir => {
-      const checkBefore = checkFileSizes(dir);
-      assert.equal(checkBefore.errors.length, 3);
-      assert.ok(checkBefore.errors.some(e => e.includes('下调基线：packages/server/src/shrunk-still-big.mjs')));
-      assert.ok(checkBefore.errors.some(e => e.includes('移出基线：packages/server/src/shrunk-under-limit.mjs')));
-      assert.ok(checkBefore.errors.some(e => e.includes('同步移出基线：packages/server/src/deleted-file.mjs')));
+      // 普通 --update：下调/移出旧项，但拒绝新增 new-fsm.mjs
+      const normalUpdate = checkFileSizes(dir, { update: true });
+      assert.equal(normalUpdate.changed, true);
+      assert.ok(normalUpdate.errors.some(e => e.includes('未登记源码文件超过 800 行上限：packages/server/src/new-fsm.mjs')));
+      const afterNormal = JSON.parse(await readFile(path.join(dir, DEFAULT_BASELINE_REL), 'utf8'));
+      assert.deepEqual(afterNormal.files, { 'packages/server/src/shrunk-still-big.mjs': 840 });
 
-      const updated = checkFileSizes(dir, { update: true });
-      assert.equal(updated.changed, true);
-      assert.deepEqual(updated.errors, []);
+      // 无效 exemptReason 仍被拦截
+      const badReason = checkFileSizes(dir, { update: true, allowNewExemption: true, exemptReason: '懒得拆分' });
+      assert.ok(badReason.errors.some(e => e.includes('exemptReason')));
 
-      const saved = JSON.parse(await readFile(path.join(dir, DEFAULT_BASELINE_REL), 'utf8'));
-      assert.deepEqual(saved.files, {
-        'packages/server/src/grown-within-tolerance.mjs': 900,
-        'packages/server/src/shrunk-still-big.mjs': 840,
+      // 合法 exemptReason + --allow-new-exemption 写入豁免
+      const allowed = checkFileSizes(dir, { update: true, allowNewExemption: true, exemptReason: '协议表' });
+      assert.deepEqual(allowed.errors, []);
+      const afterAllow = JSON.parse(await readFile(path.join(dir, DEFAULT_BASELINE_REL), 'utf8'));
+      assert.deepEqual(afterAllow.files['packages/server/src/new-fsm.mjs'], {
+        lines: 950,
+        exemptReason: '协议表',
       });
-
       assert.deepEqual(fileSizeViolations(dir), []);
     },
   );
+
+  // 超过 1200 行硬上限即使传 --allow-new-exemption 也拦截
+  const tooBig = await withTempRepo(
+    {
+      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
+      'packages/server/src/huge-table.mjs': makeLines(1201),
+    },
+    dir => checkFileSizes(dir, { update: true, allowNewExemption: true, exemptReason: '纯数据映射' }),
+  );
+  assert.ok(tooBig.errors.some(e => e.includes('1200 行硬上限')));
 });
 
 test('排除目录（packages/canvas/audit/、dist/、test/、node_modules/）与 *.test.* 不触发报错', async () => {
   const errors = await withTempRepo(
     {
-      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 30, files: {} },
+      [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
       'packages/canvas/audit/huge-audit.mjs': makeLines(1500),
       'packages/canvas/dist/bundle.js': makeLines(2000),
       'packages/server/test/huge.mjs': makeLines(1200),

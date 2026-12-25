@@ -19,7 +19,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@paper-design/shaders-react": "0.0.84",
     "@xyflow/react": "13.0.3",
-    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.0/zhoujieh-miyoo-design-0.2.0.tgz",
+    "@zhoujieh/miyoo-design": "https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.1/zhoujieh-miyoo-design-0.2.1.tgz",
     "lucide": "1.73.0",
     "lucide-react": "1.73.0",
     "morphicons": "2.0.2",

@@ -1,0 +1,59 @@
+{
+  "schema": "miyoo/0",
+  "title": "Full V0 Canvas Snapshot",
+  "defaults": {
+    "device": "mobile",
+    "theme": "light"
+  },
+  "services": [
+    {
+      "id": "web",
+      "container": {
+        "kind": "app",
+        "label": "App Shell",
+        "match": "explicit-app"
+      }
+    }
+  ],
+  "identities": [
+    {
+      "id": "guest",
+      "name": "访客",
+      "isDefault": true
+    }
+  ],
+  "groups": [
+    {
+      "id": "flow-main",
+      "title": "主流程"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "home",
+      "title": "首页",
+      "parent": "flow-main",
+      "source": {
+        "kind": "url",
+        "service": "web",
+        "path": "/"
+      }
+    },
+    {
+      "id": "detail",
+      "title": "详情页",
+      "parent": "flow-main",
+      "source": {
+        "kind": "placeholder"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "link-home-detail",
+      "from": "home",
+      "to": "detail",
+      "label": "查看详情"
+    }
+  ]
+}

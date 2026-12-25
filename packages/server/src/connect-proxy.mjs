@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, StoreError, validate, validateDocument, write } from '@miyoo/schema';
+import { read, SCHEMA_VERSION, StoreError, validate, validateDocument } from '@miyoo/schema';
+import { patch, write } from './schema-backup.mjs';
 import { isValidSlug, profileDirFor, projectIdFor, within } from './project-location.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 

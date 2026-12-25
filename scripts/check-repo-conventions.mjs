@@ -12,6 +12,14 @@ const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
 const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '/docs/local/', 'packages/*/dist/'];
+const bannedLegacyAssetPattern = /\.v0\.(?:svg|ico|png|webp)$/i;
+const brandIconTargets = [
+  ['packages/canvas/assets/favicon.svg', 'favicon.svg'],
+  ['packages/canvas/assets/apple-touch-icon.png', 'apple-touch-icon.png'],
+  ['packages/canvas/assets/icon-192.png', 'icon-192.png'],
+  ['packages/canvas/assets/icon-512.png', 'icon-512.png'],
+  ['assets/icon-512.png', 'icon-512.png'],
+];
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
@@ -21,6 +29,67 @@ function walkFiles(dir, prefix = '', skipDirs = new Set(['dist', 'node_modules',
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+function parseSemverTuple(value) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().replace(/^v/, '').split(/[+-]/, 1)[0];
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(cleaned);
+  if (!m) return null;
+  return [
+    Number(m[1]),
+    m[2] !== undefined ? Number(m[2]) : 0,
+    m[3] !== undefined ? Number(m[3]) : 0,
+  ];
+}
+
+function compareSemverTuples(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
+
+function satisfiesComparator(ver, token) {
+  if (!token || token === '*' || token === 'x' || token === 'X') return true;
+  const m = /^(>=|<=|>|<|=|\^|~)?\s*(.+)$/.exec(token.trim());
+  if (!m) return false;
+  const op = m[1] || '=';
+  const target = parseSemverTuple(m[2]);
+  if (!target) return false;
+  const cmp = compareSemverTuples(ver, target);
+  if (op === '=') return cmp === 0;
+  if (op === '>=') return cmp >= 0;
+  if (op === '<=') return cmp <= 0;
+  if (op === '>') return cmp > 0;
+  if (op === '<') return cmp < 0;
+  if (op === '~') {
+    const upper = [target[0], target[1] + 1, 0];
+    return cmp >= 0 && compareSemverTuples(ver, upper) < 0;
+  }
+  if (op === '^') {
+    const upper = target[0] > 0
+      ? [target[0] + 1, 0, 0]
+      : target[1] > 0
+        ? [0, target[1] + 1, 0]
+        : [0, 0, target[2] + 1];
+    return cmp >= 0 && compareSemverTuples(ver, upper) < 0;
+  }
+  return false;
+}
+
+export function satisfiesSemverRange(version, range) {
+  const ver = parseSemverTuple(String(version ?? ''));
+  if (!ver) return false;
+  const rawRange = String(range ?? '').trim();
+  if (!rawRange) return false;
+  const orBranches = rawRange.split('||').map(part => part.trim()).filter(Boolean);
+  if (!orBranches.length) return false;
+  return orBranches.some(branch => {
+    const tokens = branch.replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').split(/\s+/).filter(Boolean);
+    return tokens.length > 0 && tokens.every(token => satisfiesComparator(ver, token));
+  });
 }
 
 function extractBundledVersion(text, usageRegex) {
@@ -281,6 +350,84 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       if (promptsBlock) {
         for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
           if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
+        }
+      }
+    }
+  }
+
+  // 禁止 *.v0.{svg,ico,png,webp} 历史品牌图标残留
+  const assetScanSkip = new Set(['dist', 'node_modules', '.git', '.artifacts', '.miyoo-local', '.demo']);
+  for (const rel of walkFiles(rootDir, '', assetScanSkip)) {
+    if (bannedLegacyAssetPattern.test(path.posix.basename(rel))) {
+      errors.push(`禁止保留历史品牌图标残留（*.v0.{svg,ico,png,webp}）：${rel}`);
+    }
+  }
+
+  // @zhoujieh/miyoo-design peerDependencies（@astryxdesign/*）semver 区间校验 + design-truth.json 强哈希校验
+  const canvasPkgPath = path.join(rootDir, 'packages/canvas/package.json');
+  let canvasDeclaresMiyooDesign = false;
+  if (existsSync(canvasPkgPath)) {
+    const canvasPkg = readJson(canvasPkgPath);
+    canvasDeclaresMiyooDesign = Boolean(
+      canvasPkg.dependencies?.['@zhoujieh/miyoo-design']
+      || canvasPkg.devDependencies?.['@zhoujieh/miyoo-design']
+      || canvasPkg.peerDependencies?.['@zhoujieh/miyoo-design'],
+    );
+  }
+  const hasNodeModules = existsSync(path.join(rootDir, 'node_modules'))
+    || existsSync(path.join(rootDir, 'packages/canvas/node_modules'));
+  const miyooDesignDirCandidates = [
+    path.join(rootDir, 'node_modules/@zhoujieh/miyoo-design'),
+    path.join(rootDir, 'packages/canvas/node_modules/@zhoujieh/miyoo-design'),
+  ];
+  const miyooDesignDir = miyooDesignDirCandidates.find(dir => existsSync(path.join(dir, 'package.json')));
+  if (!miyooDesignDir && hasNodeModules && canvasDeclaresMiyooDesign) {
+    errors.push('已存在 node_modules 且 packages/canvas 声明依赖 @zhoujieh/miyoo-design，但缺少已安装包，无法校验 peerDependencies 与品牌图标真源');
+  }
+  if (miyooDesignDir) {
+    const designPkg = readJson(path.join(miyooDesignDir, 'package.json'));
+    const peerDeps = designPkg.peerDependencies ?? {};
+    const peerMeta = designPkg.peerDependenciesMeta ?? {};
+    for (const [peerName, peerRange] of Object.entries(peerDeps)) {
+      if (!peerName.startsWith('@astryxdesign/')) continue;
+      const installedPkgPath = [
+        path.join(rootDir, 'node_modules', peerName, 'package.json'),
+        path.join(rootDir, 'packages/canvas/node_modules', peerName, 'package.json'),
+      ].find(p => existsSync(p));
+      if (!installedPkgPath) {
+        if (!peerMeta[peerName]?.optional) {
+          errors.push(`缺少 @zhoujieh/miyoo-design 声明的 peerDependency：${peerName}@${peerRange}`);
+        }
+        continue;
+      }
+      const installedVersion = readJson(installedPkgPath).version;
+      if (!satisfiesSemverRange(installedVersion, peerRange)) {
+        errors.push(
+          `@zhoujieh/miyoo-design peerDependency ${peerName} 版本不满足要求：声明 ${peerRange}，本仓实际安装 ${installedVersion}`,
+        );
+      }
+    }
+
+    const truthPath = path.join(miyooDesignDir, 'design-truth.json');
+    if (!existsSync(truthPath)) {
+      errors.push('已安装的 @zhoujieh/miyoo-design 缺少 design-truth.json，请升级至 >= 0.2.1');
+    } else {
+      const truth = readJson(truthPath);
+      const brandAssets = truth.brandAssets ?? {};
+      for (const [repoRel, assetKey] of brandIconTargets) {
+        const expectedHash = brandAssets[assetKey]?.sha256;
+        if (typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) {
+          errors.push(`design-truth.json 缺少有效的 brandAssets.${assetKey}.sha256`);
+          continue;
+        }
+        const absFile = path.join(rootDir, repoRel);
+        if (!existsSync(absFile)) {
+          errors.push(`缺少品牌图标真源同步文件：${repoRel}`);
+          continue;
+        }
+        const actualHash = sha256File(absFile);
+        if (actualHash !== expectedHash) {
+          errors.push(`品牌图标 ${repoRel} SHA-256 与 design-truth.json(${assetKey}) 不一致：实际 ${actualHash}，期望 ${expectedHash}`);
         }
       }
     }

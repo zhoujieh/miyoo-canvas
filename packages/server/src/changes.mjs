@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
+import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
 import { projectIdFor, within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';

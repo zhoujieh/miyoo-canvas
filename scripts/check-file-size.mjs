@@ -8,7 +8,9 @@ export { countLines };
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_BASELINE_REL = 'scripts/file-size-baseline.json';
 export const DEFAULT_MAX_LINES = 800;
-export const DEFAULT_TOLERANCE = 30;
+export const DEFAULT_TOLERANCE = 0;
+export const EXEMPT_MAX_LINES = 1200;
+export const EXEMPT_REASON_RE = /状态机|协议表|纯数据映射/;
 
 const SOURCE_EXTS = new Set(['.js', '.mjs', '.jsx', '.ts', '.tsx']);
 const SKIP_DIRS = new Set([
@@ -33,6 +35,20 @@ export function collectSourceFiles(rootDir = defaultRoot) {
   }).sort();
 }
 
+function parseBaselineEntry(raw) {
+  if (Number.isInteger(raw) && raw > 0) {
+    return { lines: raw, exemptReason: null, isExempt: false };
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const lines = raw.lines;
+    const exemptReason = typeof raw.exemptReason === 'string' ? raw.exemptReason.trim() : '';
+    if (Number.isInteger(lines) && lines > 0) {
+      return { lines, exemptReason, isExempt: true };
+    }
+  }
+  return null;
+}
+
 function readBaseline(baselinePath) {
   if (!existsSync(baselinePath)) {
     return {
@@ -49,14 +65,25 @@ function readBaseline(baselinePath) {
   return { maxLines, tolerance, files, missing: false };
 }
 
+function formatEntry(lines, exemptReason) {
+  return exemptReason ? { lines, exemptReason } : lines;
+}
+
 /**
- * Check repository source file line counts against the size ratchet baseline.
- * When `update` is true, lowers baseline entries for shrunk files and removes
- * deleted or <= maxLines files, writing the updated baseline file.
+ * Check repository source file line counts against the one-way size ratchet baseline.
+ * - Normal `update: true` only lowers baseline entries or removes cleared/deleted entries;
+ *   it never raises existing limits and never adds new keys.
+ * - Adding a new exemption requires `allowNewExemption: true` with a valid `exemptReason`
+ *   (状态机 / 协议表 / 纯数据映射) and `lines <= EXEMPT_MAX_LINES (1200)`.
  */
 export function checkFileSizes(
   rootDir = defaultRoot,
-  { baselineRel = DEFAULT_BASELINE_REL, update = false } = {},
+  {
+    baselineRel = DEFAULT_BASELINE_REL,
+    update = false,
+    allowNewExemption = false,
+    exemptReason = '',
+  } = {},
 ) {
   const baselinePath = path.join(rootDir, baselineRel);
   const { maxLines, tolerance, files: rawFiles, missing } = readBaseline(baselinePath);
@@ -78,11 +105,21 @@ export function checkFileSizes(
   let changed = missing;
 
   for (const rel of Object.keys(rawFiles).sort()) {
-    const base = rawFiles[rel];
-    if (!Number.isInteger(base) || base <= 0) {
-      errors.push(`基线行数配置无效：${rel} -> ${JSON.stringify(base)}`);
+    const parsed = parseBaselineEntry(rawFiles[rel]);
+    if (!parsed) {
+      errors.push(`基线行数配置无效：${rel} -> ${JSON.stringify(rawFiles[rel])}`);
       continue;
     }
+    const { lines: base, exemptReason: entryReason, isExempt } = parsed;
+    if (isExempt) {
+      if (!EXEMPT_REASON_RE.test(entryReason)) {
+        errors.push(`豁免条目 exemptReason 仅限状态机/协议表/纯数据映射：${rel}（当前：${JSON.stringify(entryReason)}）`);
+      }
+      if (base > EXEMPT_MAX_LINES) {
+        errors.push(`豁免条目基线超出 ${EXEMPT_MAX_LINES} 行硬上限：${rel}（基线 ${base} 行）`);
+      }
+    }
+
     const lines = fileCounts.get(rel);
     if (lines === undefined) {
       if (update) {
@@ -102,29 +139,45 @@ export function checkFileSizes(
       }
       continue;
     }
+    if (isExempt && lines > EXEMPT_MAX_LINES) {
+      nextFiles[rel] = formatEntry(base, entryReason);
+      errors.push(`豁免文件超出 ${EXEMPT_MAX_LINES} 行硬上限：${rel}（当前 ${lines} 行，上限 ${EXEMPT_MAX_LINES} 行）`);
+      continue;
+    }
     if (lines < base) {
       if (update) {
-        nextFiles[rel] = lines;
+        nextFiles[rel] = formatEntry(lines, entryReason);
         changed = true;
       } else {
-        nextFiles[rel] = base;
+        nextFiles[rel] = formatEntry(base, entryReason);
         errors.push(
           `基线文件已缩小，请运行 npm run check:file-size -- --update 下调基线：${rel}（当前 ${lines} 行，基线 ${base} 行）`,
         );
       }
       continue;
     }
-    nextFiles[rel] = base;
+    nextFiles[rel] = formatEntry(base, entryReason);
     if (lines > base + tolerance) {
       errors.push(
-        `基线文件超出 +${tolerance} 行容差上限：${rel}（当前 ${lines} 行，基线 ${base} 行，上限 ${base + tolerance} 行）`,
+        `基线文件超出 +${tolerance} 行容差上限（只降不增）：${rel}（当前 ${lines} 行，基线 ${base} 行，上限 ${base + tolerance} 行）`,
       );
     }
   }
 
+  const trimmedReason = typeof exemptReason === 'string' ? exemptReason.trim() : '';
   for (const [rel, lines] of fileCounts) {
     if (Object.hasOwn(rawFiles, rel)) continue;
-    if (lines > maxLines) {
+    if (lines <= maxLines) continue;
+    if (update && allowNewExemption) {
+      if (!EXEMPT_REASON_RE.test(trimmedReason)) {
+        errors.push(`新增豁免必须提供有效 exemptReason（限状态机/协议表/纯数据映射）：${rel}`);
+      } else if (lines > EXEMPT_MAX_LINES) {
+        errors.push(`新增豁免文件超出 ${EXEMPT_MAX_LINES} 行硬上限：${rel}（${lines} 行）`);
+      } else {
+        nextFiles[rel] = { lines, exemptReason: trimmedReason };
+        changed = true;
+      }
+    } else {
       errors.push(`未登记源码文件超过 ${maxLines} 行上限：${rel}（${lines} 行）`);
     }
   }
@@ -157,10 +210,20 @@ export function fileSizeViolations(rootDir = defaultRoot, options = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
   const update = args.includes('--update') || args.includes('--write');
-  const rootArg = args.find(arg => !arg.startsWith('--'));
-  const result = checkFileSizes(rootArg || defaultRoot, { update });
+  const allowNewExemption = args.includes('--allow-new-exemption');
+  let exemptReason = '';
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--exempt-reason' && args[i + 1]) {
+      exemptReason = args[i + 1];
+      i += 1;
+    } else if (args[i].startsWith('--exempt-reason=')) {
+      exemptReason = args[i].slice('--exempt-reason='.length);
+    }
+  }
+  const rootArg = args.find((arg, idx) => !arg.startsWith('--') && args[idx - 1] !== '--exempt-reason');
+  const result = checkFileSizes(rootArg || defaultRoot, { update, allowNewExemption, exemptReason });
   if (update && result.changed) {
-    console.log(`已同步下调大文件体量基线（当前基线 ${result.baselineCount} 个文件）`);
+    console.log(`已同步更新大文件体量基线（当前基线 ${result.baselineCount} 个文件）`);
   }
   if (result.errors.length) {
     console.error(result.errors.join('\n'));

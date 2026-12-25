@@ -12,6 +12,12 @@ export {
 } from './validate.mjs';
 export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
 export {
+  backupBeforeSchemaUpgrade,
+  compareSchemaVersions,
+  DEFAULT_MAX_SCHEMA_BACKUPS,
+  parseSchemaVersion,
+} from './schema-backup.mjs';
+export {
   BOARD_SUBDOMAIN_PREFIX,
   FLAT_SERVICE_SUBDOMAIN_PREFIX,
   RESERVED_SERVICE_IDS,

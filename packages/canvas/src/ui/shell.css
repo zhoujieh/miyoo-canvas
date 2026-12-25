@@ -541,7 +541,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .ui-diff-swatch { display: inline-block; inline-size: var(--spacing-md); block-size: var(--spacing-md);
   border-radius: var(--rounded-sm); margin-inline-end: var(--spacing-xs); vertical-align: middle; }
 .ui-diff-swatch::before { content: ''; display: block; inline-size: 100%; block-size: 100%;
-  border-radius: inherit; background: var(--diff-swatch-color); }
+  border-radius: inherit; background: var(--diff-swatch-color, transparent); }
 .ui-diff-swatch[data-low-contrast="true"]::before,
 .canvas-inspector-swatch[data-low-contrast="true"]::after { box-shadow: inset 0 0 0 1px var(--edge-weak); }
 .change-sheet-popover > .ui-panel-body {
