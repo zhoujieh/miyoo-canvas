@@ -54,6 +54,7 @@ export function AgentPickerPanel({
   onConfirmLaunch = null,
   onClose = null,
   onSelectionChange = null,
+  matchAnchorWidth = false,
 }) {
   const installedAgents = useMemo(
     () => filterLaunchableAgents(launchState?.agents ?? []),
@@ -266,7 +267,9 @@ export function AgentPickerPanel({
       className="agent-picker-viewport"
       data-agent-picker-active-view={activeView}
       initial={false}
-      animate={!reduced && viewportSize ? { width: viewportSize.width, height: viewportSize.height } : undefined}
+      animate={!reduced && viewportSize
+        ? (matchAnchorWidth ? { height: viewportSize.height } : { width: viewportSize.width, height: viewportSize.height })
+        : undefined}
       transition={sizeTransition}
     >
       <AnimatePresence mode="popLayout" initial={false}>
@@ -629,6 +632,7 @@ export function AgentPickerPopover({
   anchorRef,
   placement = 'above',
   alignment = 'end',
+  matchAnchorWidth = false,
   testId = 'agent-picker-popover',
   popoverClassName = '',
   focusNonce = 0,
@@ -664,6 +668,7 @@ export function AgentPickerPopover({
       gap: 8,
       margin: 8,
       anchorEdges: true,
+      matchAnchorWidth,
     });
     if (!result) return;
     setPositioned(prev => (
@@ -673,10 +678,11 @@ export function AgentPickerPopover({
       && prev.style?.right === result.style.right
       && prev.style?.top === result.style.top
       && prev.style?.bottom === result.style.bottom
+      && prev.style?.width === result.style.width
         ? prev
         : result
     ));
-  }, [anchorRef, placement, alignment, panelProps.view]);
+  }, [anchorRef, placement, alignment, matchAnchorWidth, panelProps.view]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -723,25 +729,32 @@ export function AgentPickerPopover({
       }
     };
     const onViewportChange = () => updatePosition();
+    let anchorObserver = null;
+    if (matchAnchorWidth && anchorRef?.current && typeof ResizeObserver === 'function') {
+      anchorObserver = new ResizeObserver(onViewportChange);
+      anchorObserver.observe(anchorRef.current);
+    }
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     return () => {
+      anchorObserver?.disconnect();
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open, anchorRef, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
+  }, [open, anchorRef, matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
 
   if (typeof document === 'undefined') return null;
 
+  const isStartAligned = alignment === 'start';
   const motionName = positioned?.resolvedPlacement === 'below'
-    ? 'menu-below'
+    ? (isStartAligned ? 'menu-below-start' : 'menu-below')
     : positioned?.resolvedPlacement === 'left'
       ? 'menu-start'
-      : 'menu-above';
+      : (isStartAligned ? 'menu-above-start' : 'menu-above');
 
   return createPortal(
     <MiYooProvider theme={canvasTheme} mode={themeMode}>
@@ -764,8 +777,13 @@ export function AgentPickerPopover({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <div ref={popoverRef} className={['agent-picker-popover', 'ui-glass', popoverClassName].filter(Boolean).join(' ')} data-agent-picker-surface={themeMode}>
-          <AgentPickerPanel {...panelProps} onClose={onClose} />
+        <div
+          ref={popoverRef}
+          className={['agent-picker-popover', 'ui-glass', popoverClassName].filter(Boolean).join(' ')}
+          data-agent-picker-surface={themeMode}
+          data-match-anchor-width={matchAnchorWidth ? 'true' : undefined}
+        >
+          <AgentPickerPanel {...panelProps} matchAnchorWidth={matchAnchorWidth} onClose={onClose} />
         </div>
       </Presence>
     </MiYooProvider>,

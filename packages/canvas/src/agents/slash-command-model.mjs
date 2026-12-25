@@ -63,14 +63,24 @@ function isSubsequence(needle, haystack) {
   return ni === needle.length;
 }
 
-function scoreField(value, query) {
-  if (!value) return 0;
-  const normalized = value.toLowerCase();
+function scoreLowerField(normalized, query) {
+  if (!normalized) return 0;
   if (normalized === query) return 100;
   if (normalized.startsWith(query)) return 80;
   if (normalized.includes(query)) return 55;
   if (isSubsequence(query, normalized)) return 20;
   return 0;
+}
+
+const BASE_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+  ? new Intl.Collator(undefined, { sensitivity: 'base' })
+  : null;
+
+function compareCaseInsensitive(a, b) {
+  if (a === b) return 0;
+  return BASE_COLLATOR
+    ? BASE_COLLATOR.compare(a, b)
+    : a.localeCompare(b, undefined, { sensitivity: 'base' });
 }
 
 const PROMPT_TRIGGER_CLAUSE_RE = /^(?:(?:ACTIVATE|TRIGGER|ONLY\s+FOR|Read\s+this\s+before|Use\s+(?:this\s+skill\s+)?(?:when(?:ever)?|before|if|to|for))\b[^。！!？?\n.;:：—–-]*?(?:[。.;:：—–-]+\s*|\n+))+/i;
@@ -101,11 +111,11 @@ function defaultSkillPriority(item) {
   return 2;
 }
 
-function compareDefaultSkills(a, b) {
-  const rankDiff = defaultSkillPriority(a) - defaultSkillPriority(b);
+function comparePreparedSkills(a, b) {
+  const rankDiff = a.priority - b.priority;
   if (rankDiff !== 0) return rankDiff;
-  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-    || a.id.localeCompare(b.id);
+  return compareCaseInsensitive(a.item.name, b.item.name)
+    || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0);
 }
 
 function normalizeSkillItem(item) {
@@ -148,23 +158,25 @@ function normalizeMcpItem(item) {
   };
 }
 
-/**
- * 统一归一化并按 id/name/description 过滤 Skill 与 MCP 工具列表。
- * 支持中英文模糊子串与子序列匹配，返回带 typeLabel 的排序结果。
- */
-export function filterSlashItems({
-  skills = [],
-  mcps = [],
-  query = '',
-  limit = DEFAULT_SLASH_LIMIT,
-} = {}) {
-  const maxItems = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : DEFAULT_SLASH_LIMIT;
-  if (maxItems === 0) return [];
+function toPreparedEntry(item, priority = 2) {
+  return {
+    item,
+    priority,
+    idLower: item.id.toLowerCase(),
+    nameLower: item.name.toLowerCase(),
+    descLower: item.description ? item.description.toLowerCase() : '',
+    scopeLower: item.scope ? item.scope.toLowerCase() : '',
+    transportLower: item.transport ? item.transport.toLowerCase() : '',
+  };
+}
 
-  const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
+/**
+ * 一次性预归一化、去重、默认排序并缓存小写检索索引，彻底消除打开 `/` 与逐字检索时的正则清洗与重复排序开销。
+ */
+export function prepareSlashCandidates({ skills = [], mcps = [] } = {}) {
   const seen = new Set();
-  const skillCandidates = [];
-  const mcpCandidates = [];
+  const skillEntries = [];
+  const mcpEntries = [];
 
   for (const raw of Array.isArray(skills) ? skills : []) {
     const item = normalizeSkillItem(raw);
@@ -172,7 +184,7 @@ export function filterSlashItems({
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    skillCandidates.push(item);
+    skillEntries.push(toPreparedEntry(item, defaultSkillPriority(item)));
   }
 
   for (const raw of Array.isArray(mcps) ? mcps : []) {
@@ -181,28 +193,51 @@ export function filterSlashItems({
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    mcpCandidates.push(item);
+    mcpEntries.push(toPreparedEntry(item));
   }
 
-  skillCandidates.sort(compareDefaultSkills);
-  const candidates = [...skillCandidates, ...mcpCandidates];
+  skillEntries.sort(comparePreparedSkills);
+  const entries = [...skillEntries, ...mcpEntries];
+  const items = entries.map(entry => entry.item);
+  return Object.freeze({ entries, items });
+}
 
+/**
+ * 统一归一化并按 id/name/description 过滤 Skill 与 MCP 工具列表。
+ * 支持中英文模糊子串与子序列匹配，返回带 typeLabel 的排序结果。
+ */
+export function filterSlashItems({
+  skills = [],
+  mcps = [],
+  candidates = null,
+  query = '',
+  limit = DEFAULT_SLASH_LIMIT,
+} = {}) {
+  const maxItems = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : DEFAULT_SLASH_LIMIT;
+  if (maxItems === 0) return [];
+
+  const prepared = (candidates && Array.isArray(candidates.entries) && Array.isArray(candidates.items))
+    ? candidates
+    : prepareSlashCandidates({ skills, mcps });
+
+  const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
   if (!normalizedQuery) {
-    return candidates.slice(0, maxItems);
+    return prepared.items.slice(0, maxItems);
   }
 
   const ranked = [];
-  for (let order = 0; order < candidates.length; order += 1) {
-    const item = candidates[order];
+  const { entries } = prepared;
+  for (let order = 0; order < entries.length; order += 1) {
+    const entry = entries[order];
     const score = Math.max(
-      scoreField(item.id, normalizedQuery) * 1.15,
-      scoreField(item.name, normalizedQuery) * 1.1,
-      scoreField(item.description, normalizedQuery) * 0.9,
-      scoreField(item.scope, normalizedQuery) * 0.5,
-      scoreField(item.transport, normalizedQuery) * 0.5,
+      scoreLowerField(entry.idLower, normalizedQuery) * 1.15,
+      scoreLowerField(entry.nameLower, normalizedQuery) * 1.1,
+      scoreLowerField(entry.descLower, normalizedQuery) * 0.9,
+      scoreLowerField(entry.scopeLower, normalizedQuery) * 0.5,
+      scoreLowerField(entry.transportLower, normalizedQuery) * 0.5,
     );
     if (score > 0) {
-      ranked.push({ item, score, order });
+      ranked.push({ item: entry.item, score, order });
     }
   }
 

@@ -262,6 +262,8 @@ test('[业务] companion-entry：PIN 双向形变表面锚定 34×34 头像圆�
   });
   assert.equal(morphNearRight.expandDir, 'left');
   assert.equal(morphNearRight.left, 1180 + 17 - PIN_POPOVER_CARD_WIDTH);
+  assert.equal(morphNearRight.right, VIEWPORT.width - (1180 + 17));
+  assert.equal(morphNearRight.collapsedRight, VIEWPORT.width - (1180 + 17));
   assert.equal(morphNearRight.pinLeft, 1180 - 17);
 
   const store = createCompanionStreamStore();
@@ -288,12 +290,15 @@ test('[业务] companion-entry：PIN 双向形变表面锚定 34×34 头像圆�
   assert.equal(capturedPortal.props.style.top, 'auto');
   assert.equal(capturedPortal.props.style.bottom, `${VIEWPORT.height - (520 + 17)}px`);
   assert.ok(parseInt(capturedPortal.props.style['--companion-max-h'], 10) >= 160);
-  assert.equal(capturedPortal.props.initial, 'collapsed');
-  assert.equal(capturedPortal.props.animate, 'expanded-session-card');
+  assert.equal(capturedPortal.props.initial, 'enterStart');
+  assert.equal(capturedPortal.props.animate, 'expanded');
   assert.equal(capturedPortal.props.exit, 'collapsed');
+  assert.equal(capturedPortal.props.variants.enterStart.opacity, 1);
+  assert.equal(capturedPortal.props.variants.collapsed.opacity, 1);
   assert.equal(capturedPortal.props.variants.collapsed.width, 34);
   assert.equal(capturedPortal.props.variants.collapsed.height, 34);
-  assert.equal(capturedPortal.props.variants.collapsed.borderRadius, 17);
+  assert.equal(capturedPortal.props.variants.collapsed.borderRadius, 22);
+  assert.equal(capturedPortal.props.variants.expanded.borderRadius, 22);
   assert.equal(capturedBridge.props.style.width, '54px');
   assert.equal(capturedBridge.props.style.height, '54px');
 
@@ -326,7 +331,7 @@ test('[业务] #130 关口②回归：pinMorph 收起/展开 overflow 裁切、1
     jsx: 'automatic',
   });
 
-  // 1) renderPinMorphSurface 常规与 reduced 分支：collapsed 与动画中强制 overflow: hidden，仅 transitionEnd 放开 visible
+  // 1) renderPinMorphSurface 常规与 reduced 分支：session-card 全程保持 overflow: hidden（防止异步撑高时边框滞后），composer 仅 transitionEnd 放开 visible
   const pinMorph = computePinContainerMorphPlacement({
     pinScreenPoint: { x: 640, y: 520 },
     pinSize: PIN_SIZE,
@@ -341,36 +346,65 @@ test('[业务] #130 关口②回归：pinMorph 收起/展开 overflow 裁切、1
       phase: 'session-card',
       stageName: 'session-card',
       pinMorph,
-      targetRadius: 16,
+      targetRadius: 22,
       reduced,
       children: null,
     });
     assert.equal(surface.props.variants.collapsed.overflow, 'hidden');
-    assert.equal(surface.props.variants['expanded-session-card'].overflow, 'hidden');
-    assert.deepEqual(surface.props.variants['expanded-session-card'].transitionEnd, { overflow: 'visible' });
+    assert.equal(surface.props.variants.collapsed.borderRadius, 22);
+    assert.equal(surface.props.variants.expanded.overflow, 'hidden');
+    assert.equal(surface.props.variants.expanded.borderRadius, 22);
+    assert.equal(surface.props.variants.expanded.transitionEnd, undefined);
   }
   const sizedSurface = renderPinMorphSurface({
     surfaceKey: 'pin-morph-height',
     phase: 'session-card',
     stageName: 'session-card',
     pinMorph,
-    targetRadius: 16,
+    targetRadius: 22,
     targetHeight: 520,
     reduced: false,
     children: null,
   });
-  assert.equal(sizedSurface.props.variants['expanded-session-card'].height, 520);
+  assert.equal(sizedSurface.props.variants.expanded.height, 520);
   const composerSurface = renderPinMorphSurface({
     surfaceKey: 'pin-morph-height-composer',
     phase: 'composer',
     stageName: 'composer',
     pinMorph,
-    targetRadius: 18,
+    targetRadius: 22,
     targetHeight: 93,
     reduced: false,
     children: null,
   });
-  assert.equal(composerSurface.props.variants['expanded-composer'].height, 93);
+  assert.equal(composerSurface.props.variants.expanded.height, 93);
+  assert.equal(composerSurface.props.variants.expanded.borderRadius, 22);
+  assert.equal(composerSurface.props.variants.expanded.transitionEnd, undefined);
+  assert.equal(composerSurface.props.variants.enterStart.opacity, 1);
+  assert.equal(composerSurface.props.variants.collapsed.opacity, 1);
+
+  const leftMorph = computePinContainerMorphPlacement({
+    pinScreenPoint: { x: 1180, y: 520 },
+    pinSize: PIN_SIZE,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: PIN_POPOVER_CARD_WIDTH,
+  });
+  const leftExpandSurface = renderPinMorphSurface({
+    surfaceKey: 'pin-morph-left-expand',
+    phase: 'session-card',
+    stageName: 'session-card',
+    pinMorph: leftMorph,
+    targetRadius: 22,
+    targetHeight: 360,
+    reduced: false,
+    children: null,
+  });
+  assert.equal(leftExpandSurface.props.style.left, 'auto');
+  assert.equal(leftExpandSurface.props.style.right, `${leftMorph.right}px`);
+  assert.equal(leftExpandSurface.props.variants.enterStart.x, 0, '向左展开须原生钉死 right 边缘，零 translateX 竞态');
+  assert.equal(leftExpandSurface.props.variants.collapsed.x, 0, '向左收缩须原生钉死 right 边缘，零 translateX 残影');
 
   // 2) 1440×900 下右侧净宽精确 388px（368 < 388 < 420）：Hover composer 与 Click session-card 均判 expandDir='left' 且右缘钉死同一坐标
   const vp1440 = { left: 0, top: 0, width: 1440, height: 900 };
@@ -411,7 +445,23 @@ test('[业务] #130 关口②回归：pinMorph 收起/展开 overflow 裁切、1
   });
   assert.equal(lockedAttempt.expandDir, 'left');
 
-  // 3) 非草稿头像钉 Hover 胶囊单行占位文案精简为「继续追问，点上方看详情」，且展开后不重复塞入头像
+  // 2b) 垂直方向预留完整会话卡舒适高度：上部区域（hTop=215 < 320，hBottom=685）胶囊与完整态均锚定 top 边向下展开，绝不中途翻转闪烁
+  const upperPinPoint = { x: 280, y: 198 };
+  const upperHoverMorph = computePinContainerMorphPlacement({
+    pinScreenPoint: upperPinPoint, pinSize: PIN_SIZE, viewport: vp1440, safe: safe1440,
+    phase: 'composer', width: PIN_POPOVER_COMPOSER_WIDTH,
+  });
+  const upperCardMorph = computePinContainerMorphPlacement({
+    pinScreenPoint: upperPinPoint, pinSize: PIN_SIZE, viewport: vp1440, safe: safe1440,
+    phase: 'session-card', width: PIN_POPOVER_CARD_WIDTH,
+  });
+  assert.equal(upperHoverMorph.side, 'bottom');
+  assert.equal(upperCardMorph.side, 'bottom');
+  assert.equal(upperHoverMorph.anchorEdge, 'top');
+  assert.equal(upperCardMorph.anchorEdge, 'top');
+  assert.equal(upperHoverMorph.top, upperCardMorph.top, '从胶囊展开为完整形态时顶锚边必须保持一致');
+
+  // 3) 会话态头像钉 Hover 胶囊：去掉顶部上下文条与 Agent 选择器，左侧单坑位渲染 Maximize2 展开按钮并精简占位文案
   const store = createCompanionStreamStore();
   const hoverFocusPin = {
     id: 'pin:board:b-1',
@@ -437,7 +487,9 @@ test('[业务] #130 关口②回归：pinMorph 收起/展开 overflow 裁切、1
     viewportRect: VIEWPORT,
     store,
   }));
-  assert.match(html, /继续追问，点上方看详情/);
+  assert.match(html, /继续追问，\/ 选工具/);
+  assert.doesNotMatch(html, /companion-pin-context/);
   assert.doesNotMatch(html, /companion-pin-avatar-trigger/);
-  assert.match(html, /data-testid="companion-pin-expand-chat"/);
+  assert.doesNotMatch(html, /data-testid="companion-agent-trigger"/);
+  assert.match(html, /data-testid="companion-pin-expand-chat"[^>]*>[\s\S]*data-glyph="Maximize2"/);
 });

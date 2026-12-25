@@ -191,11 +191,15 @@ export function computeAnchoredPopoverStyle(anchorRect, {
   gap = 8,
   margin = 8,
   anchorEdges = false,
+  matchAnchorWidth = false,
 } = {}) {
   if (!anchorRect) return null;
   const vw = Math.max(200, Number(viewportWidth) || 1280);
   const vh = Math.max(200, Number(viewportHeight) || 800);
-  const width = Math.min(Math.max(180, Number(popoverWidth) || 280), vw - margin * 2);
+  const anchorWidth = matchAnchorWidth && Number.isFinite(anchorRect.width) && anchorRect.width > 0
+    ? Math.round(anchorRect.width)
+    : null;
+  const width = Math.min(Math.max(180, anchorWidth ?? (Number(popoverWidth) || 280)), vw - margin * 2);
   const height = Math.min(Math.max(80, Number(popoverHeight) || 260), vh - margin * 2);
 
   let resolvedPlacement = placement;
@@ -265,6 +269,7 @@ export function computeAnchoredPopoverStyle(anchorRect, {
         right: anchorRight ? `${clampedRight}px` : 'auto',
         top: anchorBottom ? 'auto' : `${clampedTop}px`,
         bottom: anchorBottom ? `${clampedBottom}px` : 'auto',
+        ...(anchorWidth !== null ? { width: `${width}px` } : null),
         zIndex: 420,
       },
     };
@@ -278,6 +283,7 @@ export function computeAnchoredPopoverStyle(anchorRect, {
       top: `${clampedTop}px`,
       right: 'auto',
       bottom: 'auto',
+      ...(anchorWidth !== null ? { width: `${width}px` } : null),
       zIndex: 420,
     },
   };

@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { prepareSlashCandidates } from './slash-command-model.mjs';
 
 const EMPTY_TURNS = Object.freeze([]);
 const EMPTY_LIST = Object.freeze([]);
+const EMPTY_SLASH_CANDIDATES = prepareSlashCandidates();
 const TERMINAL_TURN_STATUSES = new Set([
   'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
 ]);
@@ -11,6 +13,7 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   loading: false,
   skills: EMPTY_LIST,
   mcps: EMPTY_LIST,
+  slashCandidates: EMPTY_SLASH_CANDIDATES,
   warnings: EMPTY_LIST,
   error: '',
 });
@@ -388,17 +391,21 @@ export function createCompanionStreamStore({
             loading: false,
             skills: EMPTY_LIST,
             mcps: EMPTY_LIST,
+            slashCandidates: EMPTY_SLASH_CANDIDATES,
             warnings: EMPTY_LIST,
             error: data?.message || '读取本机能力清单失败',
           };
           setSnapshot({ ...snapshot, capabilities: nextCaps });
           return nextCaps;
         }
+        const nextSkills = Array.isArray(data.skills) ? data.skills : EMPTY_LIST;
+        const nextMcps = Array.isArray(data.mcps) ? data.mcps : EMPTY_LIST;
         const nextCaps = {
           loaded: true,
           loading: false,
-          skills: Array.isArray(data.skills) ? data.skills : EMPTY_LIST,
-          mcps: Array.isArray(data.mcps) ? data.mcps : EMPTY_LIST,
+          skills: nextSkills,
+          mcps: nextMcps,
+          slashCandidates: prepareSlashCandidates({ skills: nextSkills, mcps: nextMcps }),
           warnings: Array.isArray(data.warnings) ? data.warnings : EMPTY_LIST,
           error: '',
         };
@@ -410,6 +417,7 @@ export function createCompanionStreamStore({
           loading: false,
           skills: EMPTY_LIST,
           mcps: EMPTY_LIST,
+          slashCandidates: EMPTY_SLASH_CANDIDATES,
           warnings: EMPTY_LIST,
           error: '读取本机能力清单失败',
         };

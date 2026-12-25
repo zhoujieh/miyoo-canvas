@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
+  ChatComposerDrawer,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
@@ -12,21 +13,22 @@ import {
   LibraryEmptyState,
   Markdown,
   Text,
+  Token,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
 import {
   CAPSULE_SINGLE_LINE_HEIGHT,
-  renderCompanionActiveCapabilityChips,
   renderCompanionComposerBody,
-  renderCompanionStyleDiffBar,
   useComposerMultiline,
 } from '../ui/companion-composer';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
+import { AnimatePresence } from '../ui/motion';
 import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
+import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   SYSTEM_NOTICE_ERROR_RE,
@@ -70,14 +72,6 @@ export function resolveTurnPresentation(turn, stream = null) {
     ? normalizeDirectErrorCopy(rawAssistantText || turn?.errorMessage || '')
     : rawAssistantText;
   return { assistantText, isStreaming, isError, isSystemNotice, tone, status, errorBadge: null };
-}
-
-function itemSummaryText(item) {
-  if (!item) return '';
-  if (item.kind === 'style') {
-    return `${item.label || item.prop}: ${item.before ?? '—'} → ${item.after ?? '—'}`;
-  }
-  return resolveVisiblePromptText(item, '') || item.selector || '画布指令';
 }
 
 function extractToolCalls(turn, stream) {
@@ -144,24 +138,18 @@ export function CompanionSessionCard({
   onCollapseToComposer = null,
   onClose = null,
   onDirtyChange = null,
-  selectedSkills = EMPTY,
-  selectedMcps = EMPTY,
-  onRemoveSkill = null,
-  onRemoveMcp = null,
-  slashMenu = null,
-  renderSlashMenu = null,
-  onInputKeyDown = null,
-  inputCaretChange = null,
+  selectedSkills = EMPTY, selectedMcps = EMPTY, selectedSlashIds = EMPTY,
+  skills = EMPTY, mcps = EMPTY, slashCandidates = null,
+  onRemoveSkill = null, onRemoveMcp = null, onSelectSlashItem = null, onSlashOpenChange = null,
+  slashMenu = null, renderSlashMenu = null, onInputKeyDown = null, inputCaretChange = null,
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
+  const [inputFocused, setInputFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
-  const [sessionMenuView, setSessionMenuView] = useState('sessions');
   const [composerPickerOpen, setComposerPickerOpen] = useState(false);
   const [composerPickerView, setComposerPickerView] = useState('sessions');
-  const sessionTriggerRef = useRef(null);
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
   const composerShellRef = useRef(null);
@@ -230,17 +218,25 @@ export function CompanionSessionCard({
   }, [askQueue, focusTurnId, sceneId, sceneBoardIds, activeSession?.agentId, sceneTurnIds]);
 
   const hasPendingAsk = visibleAsks.some(ask => ask.status === 'pending');
+  const hasCustomSlashSlot = Boolean(slashMenu || typeof renderSlashMenu === 'function');
+  const slash = useSlashCommandTrigger({
+    text: followUpText, skills, mcps, slashCandidates, inputRef,
+    onChangeText: updateFollowUpText, onSelectSlashItem, onOpenChange: onSlashOpenChange,
+    enabled: Boolean(!hasCustomSlashSlot && canCollaborateAgent && onSendFollowUp),
+  });
 
-  const anyMenuOpen = sessionMenuOpen || composerPickerOpen;
+  const anyMenuOpen = Boolean(composerPickerOpen || slash.slashOpen);
+  const hasFollowUpText = Boolean(followUpText.trim());
 
   useEffect(() => {
     onDirtyChange?.({
-      hasText: Boolean(followUpText.trim()),
+      hasInputFocus: inputFocused,
+      hasText: hasFollowUpText,
       isComposing: composing,
       hasOpenSubmenu: anyMenuOpen,
       hasPendingAskUser: hasPendingAsk,
     });
-  }, [followUpText, composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
+  }, [inputFocused, hasFollowUpText, composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
 
   useIsomorphicLayoutEffect(() => {
     initialScrollSettledRef.current = false;
@@ -298,7 +294,8 @@ export function CompanionSessionCard({
   }, [turns, streamingByTurn]);
 
   const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && voicePhase !== 'recording');
-  const composerMultiline = useComposerMultiline({
+  // 完整会话卡输入框默认常驻多行态（操作栏独占底行），同时保留自动测高以随输入行数平滑伸缩
+  useComposerMultiline({
     inputRef,
     text: followUpText,
     singleLineBudgetPx: hasVoiceTrigger ? 256 : 288,
@@ -306,6 +303,7 @@ export function CompanionSessionCard({
     maxHeight: COMPOSER_MAX_HEIGHT,
     resetKey: initialFollowUpKey,
   });
+  const composerMultiline = true;
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
 
@@ -334,6 +332,7 @@ export function CompanionSessionCard({
 
   const handleInputKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
+    if (!hasCustomSlashSlot && slash.handleKeyDown(event)) return;
     onInputKeyDown?.(event);
     if (event.defaultPrevented) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -346,12 +345,37 @@ export function CompanionSessionCard({
 
   const resolvedSlashMenu = slashMenu ?? (typeof renderSlashMenu === 'function'
     ? renderSlashMenu({ value: followUpText, setValue: updateFollowUpText, onChange: updateFollowUpText, isDisabled: sending, anchorRef: composerShellRef })
-    : null);
+    : (
+      <AnimatePresence>
+        {slash.slashOpen && (
+          <SlashCommandMenu
+            key="slash-menu" ref={slash.menuRef} anchorRef={composerShellRef} items={slash.slashItems} selectedIds={selectedSlashIds}
+            query={slash.query} resetKey={slash.slashSig} placement="top" onSelect={slash.handleChooseSlashItem} onClose={slash.closeSlashMenu}
+          />
+        )}
+      </AnimatePresence>
+    ));
 
+  const normalizedStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.filter(Boolean) : EMPTY;
+  const hasStyleDiffs = normalizedStyleDiffs.length > 0;
+  const hasStyleSummaryOnly = !hasStyleDiffs && Boolean(styleSummary);
+  const hasStyleContext = hasStyleDiffs || hasStyleSummaryOnly;
   const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const hasStyleContext = Boolean((Array.isArray(styleDiffs) && styleDiffs.length > 0) || styleSummary);
-  const contextSummaryText = styleSummary || (fallbackFocusItems.length > 0 ? `${fallbackFocusItems.length} 项关联改动` : null);
-  const showContextStrip = Boolean(hasStyleContext || contextSummaryText || hasSelectedCaps);
+  const contextItemCount = (hasStyleDiffs ? normalizedStyleDiffs.length : (hasStyleSummaryOnly ? 1 : 0))
+    + selectedSkills.length
+    + selectedMcps.length;
+  const showContextDrawer = contextItemCount > 0;
+  const drawerLabel = useMemo(() => {
+    const categories = [
+      hasStyleContext ? '项样式改动' : null,
+      hasSelectedCaps ? '项已选能力' : null,
+    ].filter(Boolean);
+    return categories.length === 1 ? categories[0] : '项上下文';
+  }, [hasStyleContext, hasSelectedCaps]);
+
+  const linkedSession = activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
+    ? activeSession
+    : null;
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
@@ -360,39 +384,90 @@ export function CompanionSessionCard({
       onCompositionEnd={() => setComposing(false)}
     >
       {resolvedSlashMenu}
-      {showContextStrip && (
-        <div className="csc-context-strip">
-          {(hasStyleContext || contextSummaryText) && renderCompanionStyleDiffBar({
-            className: 'csc-style-summary-bar',
-            testId: 'companion-card-context-drawer',
-            iconName: hasStyleContext ? 'SlidersHorizontal' : 'Layers',
-            styleDiffs,
-            summaryText: contextSummaryText,
-            fallbackClassName: 'csc-style-summary-text',
-            disabled: sending,
-            onUndo: hasStyleContext ? onUndoPendingStyles : null,
-          })}
-          {hasSelectedCaps && renderCompanionActiveCapabilityChips({
-            testId: 'companion-card-active-chips',
-            selectedSkills,
-            selectedMcps,
-            onRemoveSkill,
-            onRemoveMcp,
-          })}
-        </div>
-      )}
       <div
-        ref={composerShellRef}
-        className="csc-composer-shell"
-        data-testid="csc-composer-shell"
+        className="csc-composer-stack"
         data-multiline={composerMultiline ? 'true' : undefined}
-        onClick={event => {
-          if (event.target?.closest?.('button, a, textarea, [role="button"]')) return;
-          inputRef.current?.focus?.();
-        }}
       >
+        {showContextDrawer && (
+          <ChatComposerDrawer
+            data-testid="companion-card-context-drawer"
+            className="csc-composer-drawer"
+            count={contextItemCount}
+            label={drawerLabel}
+            defaultIsCollapsed
+          >
+            {hasStyleDiffs && (
+              <span className="csc-drawer-group" data-testid="companion-style-diffs">
+                {normalizedStyleDiffs.map((diff, idx) => {
+                  const diffLabel = diff.before
+                    ? `${diff.label}: ${diff.before} → ${diff.after}`
+                    : `${diff.label}: ${diff.after}`;
+                  const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
+                  return (
+                    <Token
+                      key={`${diff.label}-${idx}`}
+                      size="sm"
+                      label={diffLabel}
+                      data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
+                      isDisabled={sending}
+                      onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
+                    />
+                  );
+                })}
+                {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
+                  <Token
+                    size="sm"
+                    label="撤销"
+                    data-testid="companion-style-undo"
+                    isDisabled={sending}
+                    onClick={() => { void onUndoPendingStyles(); }}
+                  />
+                )}
+              </span>
+            )}
+            {hasStyleSummaryOnly && (
+              <Token
+                size="sm"
+                label={styleSummary}
+                data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
+                isDisabled={sending}
+                onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
+              />
+            )}
+            {hasSelectedCaps && (
+              <span className="csc-drawer-group" data-testid="companion-card-active-chips">
+                {selectedSkills.map(id => (
+                  <Token
+                    key={`skill:${id}`}
+                    size="sm"
+                    label={`/${id}`}
+                    onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
+                  />
+                ))}
+                {selectedMcps.map(id => (
+                  <Token
+                    key={`mcp:${id}`}
+                    size="sm"
+                    label={`MCP: ${id}`}
+                    onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
+                  />
+                ))}
+              </span>
+            )}
+          </ChatComposerDrawer>
+        )}
+        <div
+          ref={composerShellRef}
+          className="csc-composer-shell"
+          data-testid="csc-composer-shell"
+          data-multiline={composerMultiline ? 'true' : undefined}
+          onClick={event => {
+            if (event.target?.closest?.('button, a, textarea, [role="button"]')) return;
+            if (composerPickerOpen) setComposerPickerOpen(false); inputRef.current?.focus?.();
+          }}
+        >
         <AgentPickerPopover
-          open={composerPickerOpen} anchorRef={composerShellRef} placement="above" alignment="start"
+          open={composerPickerOpen} anchorRef={composerShellRef} placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
           view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
           agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
@@ -414,11 +489,11 @@ export function CompanionSessionCard({
               variant="ghost"
               className="companion-capsule-icon-btn csc-composer-icon-btn"
               label="选择会话与模型"
-              tooltip={`当前会话：${sessionLabel}`}
+              tooltip={linkedSession ? `当前会话：${sessionLabel}` : '选择会话与模型'}
               data-testid="companion-followup-agent-trigger"
               aria-haspopup="dialog"
               aria-expanded={composerPickerOpen}
-              icon={<Glyph name="Plus" size={18} />}
+              icon={linkedSession ? <AgentTargetIcon agent={linkedSession} size={16} fallback={<Glyph name="Plus" size={18} />} /> : <Glyph name="Plus" size={18} />}
               onPointerDown={event => event.stopPropagation()}
               onClick={event => {
                 event.stopPropagation();
@@ -483,25 +558,34 @@ export function CompanionSessionCard({
               disabled={sending}
               onChange={event => {
                 const nextValue = event.target.value;
+                const nextCaret = event.target.selectionStart ?? nextValue.length;
                 updateFollowUpText(nextValue);
-                if (typeof inputCaretChange === 'function') {
-                  const nextCaret = event.target.selectionStart ?? nextValue.length;
-                  inputCaretChange(nextCaret, nextValue);
+                if (hasCustomSlashSlot) {
+                  if (typeof inputCaretChange === 'function') inputCaretChange(nextCaret, nextValue);
+                } else {
+                  slash.handleInputChange(nextValue, nextCaret);
                 }
               }}
               onKeyDown={handleInputKeyDown}
               onKeyUp={inputCaretChange ? emitCaretChange : undefined}
+              onPointerDown={() => { if (composerPickerOpen) setComposerPickerOpen(false); }}
               onClick={inputCaretChange ? emitCaretChange : undefined}
-              onFocus={inputCaretChange ? emitCaretChange : undefined}
-              onSelect={inputCaretChange ? emitCaretChange : undefined}
+              onFocus={event => {
+                setInputFocused(true);
+                if (composerPickerOpen) setComposerPickerOpen(false);
+                if (inputCaretChange) emitCaretChange(event);
+              }}
+              onBlur={() => setInputFocused(false)}
+              onSelect={inputCaretChange ? emitCaretChange : slash.handleInputSelect}
             />
           ),
         })}
+        </div>
       </div>
     </div>
   ) : null;
 
-  const hasAuxContent = fallbackFocusItems.length > 0 || Boolean(restoreNotice) || visibleAsks.length > 0;
+  const hasAuxContent = fallbackFocusItems.length > 0 || visibleAsks.length > 0;
   const hasAnyContent = turns.length > 0 || hasAuxContent;
 
   const emptyState = (
@@ -522,91 +606,6 @@ export function CompanionSessionCard({
       data-testid="companion-session-card"
       aria-label="场景 AI 会话"
     >
-      <header className="csc-header">
-        <div className="csc-header-lead">
-          <button
-            ref={sessionTriggerRef}
-            type="button"
-            className="csc-session-trigger"
-            data-testid="companion-session-switcher"
-            aria-label="切换本场景会话"
-            aria-expanded={sessionMenuOpen}
-            onClick={() => {
-              setSessionMenuOpen(prev => {
-                const next = !prev;
-                if (next) setSessionMenuView('sessions');
-                return next;
-              });
-            }}
-          >
-            <AgentTargetIcon agent={activeSession} size={14} fallback={<Glyph name="MessagesSquare" size={14} />} />
-            <span className="csc-session-label">{sessionLabel}</span>
-            <Glyph name="ChevronDown" size={12} />
-          </button>
-          <AgentPickerPopover
-            open={sessionMenuOpen}
-            anchorRef={sessionTriggerRef}
-            placement="below"
-            alignment="start"
-            testId="companion-session-picker"
-            view={sessionMenuView}
-            onViewChange={setSessionMenuView}
-            launchState={launchState}
-            agents={agents}
-            selectedAgentId={activeSession?.agentId ?? null}
-            currentGroupId={sceneId}
-            currentGroupTitle={sceneTitle}
-            storage={storage}
-            confirmLabel="开本场景新会话"
-            onSelectSession={agent => {
-              onSelectSession?.(agent);
-              setSessionMenuOpen(false);
-            }}
-            onConfirmLaunch={onCreateSession ? async cfg => {
-              const res = await onCreateSession(cfg);
-              if (res?.ok) setSessionMenuOpen(false);
-              return res;
-            } : null}
-            onClose={() => setSessionMenuOpen(false)}
-          />
-        </div>
-        <div className="csc-header-actions">
-          {onDeleteDraft && (
-            <IconButton
-              size="sm"
-              variant="ghost"
-              className="companion-delete-draft-btn"
-              label="删除草稿气泡"
-              tooltip="删除草稿气泡"
-              data-testid="companion-card-delete-draft"
-              icon={<Glyph name="Trash2" size={14} />}
-              isDisabled={sending}
-              onClick={event => {
-                event.stopPropagation();
-                void onDeleteDraft();
-              }}
-            />
-          )}
-          {onCollapseToComposer && (
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label="切回极简输入"
-              tooltip="切回极简输入"
-              icon={<Glyph name="Minus" size={14} />}
-              onClick={onCollapseToComposer}
-            />
-          )}
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label="收起会话"
-            icon={<Glyph name="X" size={14} />}
-            onClick={onClose}
-          />
-        </div>
-      </header>
-
       {activeSession?.longConversationHint && (
         <div className="csc-long-hint" data-testid="companion-long-conversation-hint">
           <span className="csc-long-hint-text">当前会话轮次较多，可随时开启新会话保持响应轻快</span>
@@ -616,8 +615,8 @@ export function CompanionSessionCard({
               variant="ghost"
               label="新会话"
               onClick={() => {
-                setSessionMenuView('create');
-                setSessionMenuOpen(true);
+                setComposerPickerView('create');
+                setComposerPickerOpen(true);
               }}
             />
           )}
@@ -735,15 +734,6 @@ export function CompanionSessionCard({
                   </div>
                 )}
 
-                {restoreNotice && (
-                  <div className="csc-restore-hint" data-testid="companion-restore-hint" role="status">
-                    {restoreNotice.cropUrl && (
-                      <img className="csc-restore-crop" src={restoreNotice.cropUrl} alt="落点小图" />
-                    )}
-                    <span>{restoreNotice.message}</span>
-                  </div>
-                )}
-
                 {visibleAsks.map(ask => (
                   <CompanionAskUserCard key={ask.askId} ask={ask} store={store} />
                 ))}
@@ -757,18 +747,22 @@ export function CompanionSessionCard({
   );
 }
 
+const VERIFY_CONFIRM_COPY = '请确认此改动是否验收通过？';
+
 function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
+  const [verifying, setVerifying] = useState(false);
   const isDone = item.status === 'done' || item.status === 'replied';
   return (
     <div className="csc-change-row" data-change-item-id={item.id} data-status={item.status}>
-      <span className="csc-change-label" title={itemSummaryText(item)}>
-        {itemSummaryText(item)}
+      <span className="csc-change-label">
+        {VERIFY_CONFIRM_COPY}
       </span>
       <span className="csc-change-actions">
         {onRestoreAnchor && (item.anchor || item.selector) && (
           <IconButton
             size="sm"
             variant="ghost"
+            className="csc-change-restore-btn"
             label="回到现场"
             tooltip="回到现场"
             data-testid="companion-restore-anchor"
@@ -780,9 +774,20 @@ function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
           <Button
             size="sm"
             variant="secondary"
-            label="通过"
+            className="csc-change-verify-btn"
+            label="验收通过"
+            isLoading={verifying}
             data-testid="companion-verify-item"
-            onClick={() => { void onVerifyItem(item); }}
+            onClick={async event => {
+              event.stopPropagation();
+              if (verifying) return;
+              setVerifying(true);
+              try {
+                await onVerifyItem(item);
+              } finally {
+                setVerifying(false);
+              }
+            }}
           />
         )}
       </span>

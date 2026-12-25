@@ -193,11 +193,11 @@ test('[业务] companion-anchor-dom & placement：大型 Section 整框采集与
 
   assert.equal(sectionAnchor.kind, COMPANION_ANCHOR_KINDS.SECTION);
   assert.deepEqual(sectionAnchor.rect, sectionRect);
-  assert.deepEqual(sectionAnchor.titleRect, titleCapsuleRect);
+  assert.equal(sectionAnchor.titleRect, undefined);
   assert.equal(liveObstacles.filter(o => o.kind === 'neighbor-board').length, 2);
-  assert.equal(liveObstacles.some(o => o.kind === 'section-actions'), true);
+  assert.equal(liveObstacles.some(o => o.kind === 'section-actions'), false);
 
-  const avoidSet = [sectionRect, titleCapsuleRect, phone1, phone2, toolbarRect, bottomBarRect];
+  const avoidSet = [sectionRect, phone1, phone2, toolbarRect, bottomBarRect];
   const placeSection = (point, extra = {}) => computeCompanionPlacement({
     anchor: sectionAnchor,
     viewport,
@@ -237,10 +237,10 @@ test('[业务] companion-anchor-dom & placement：大型 Section 整框采集与
   assert.equal(bottomCenter.x + COMPANION_PILL_SIZE / 2, 620);
   assertZeroOverlap(bottomCenter, avoidSet, 'section bottom-center');
 
-  // 5) 点击 Section 顶部中间 → 落在顶外缘、严格避开标题胶囊并留足呼吸净空、零遮挡
+  // 5) 点击 Section 顶部中间 → 直接紧贴顶外缘 10px（允许盖住标题胶囊，不再额外上跳避让）
   const topCenter = placeSection({ x: 620, y: 196 });
   assert.equal(topCenter.side, 'top');
-  assert.ok(titleCapsuleRect.top - (topCenter.y + COMPANION_PILL_SIZE) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX);
+  assert.equal(topCenter.y, sectionRect.top - ANCHOR_GAP_PX - COMPANION_PILL_SIZE);
   assert.equal(topCenter.x + COMPANION_PILL_SIZE / 2, 620);
   assertZeroOverlap(topCenter, avoidSet, 'section top-center');
 
@@ -447,7 +447,7 @@ test('[业务] companion-entry-model：pointermove 不改写落点、内部跨�
   );
   assert.equal(recovered.phase, COMPANION_STATES.COMPOSER);
 
-  // 画板上方展开避开 board-heading 并留 10px 额外呼吸净空
+  // 画板上方允许直接盖住 board-heading，紧贴画板上缘 10px 落位不额外跳开
   const topBoardRect = { left: 420, top: 200, width: 390, height: 480, kind: 'active-board' };
   const topHeadingRect = { left: 420, top: 164, width: 390, height: 36, kind: 'board-heading' };
   const topPill = computeCompanionPlacement({
@@ -457,7 +457,7 @@ test('[业务] companion-entry-model：pointermove 不改写落点、内部跨�
     lastPointerPoint: { x: 615, y: 205 }, toolbarRect, bottomBarRect: { left: 0, top: 776, width: 1280, height: 44 },
   });
   assert.equal(topPill.side, 'top');
-  assert.ok(topHeadingRect.top - (topPill.y + COMPANION_PILL_SIZE) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX);
+  assert.equal(topPill.y, topBoardRect.top - ANCHOR_GAP_PX - COMPANION_PILL_SIZE);
 
   const topComposer = computeCompanionPlacement({
     anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, rect: topBoardRect },
@@ -467,7 +467,7 @@ test('[业务] companion-entry-model：pointermove 不改写落点、内部跨�
   });
   assert.equal(topComposer.side, 'top');
   assert.equal(topComposer.height, COMPANION_COMPOSER_HEIGHT);
-  assert.ok(topHeadingRect.top - (topComposer.y + topComposer.height) >= ANCHOR_GAP_PX + TOP_HEADING_EXTRA_GAP_PX);
+  assert.equal(topComposer.y, topBoardRect.top - ANCHOR_GAP_PX - topComposer.height);
 });
 
 test('[业务] companion-placement：6000px 长画板元素不甩飞、满屏画板元素退回上下 10px、锁边不跳侧与头像钉 hoverBridge', () => {
@@ -635,31 +635,31 @@ test('[业务] companion-placement：空场景左侧菜单停靠与画布空白�
   assert.equal(centerFallback.growOrigin, 'left center');
 });
 
-test('[业务] companion-entry-model：弹簧入场动效（非跨屏）与同目标展开收缩绝不重播 entryNonce', () => {
+test('[业务] companion-entry-model：弹簧入场动效（毛玻璃首帧 opacity:1 直出）、短距直线滑移（≤220px）与超距/跨板串行隐现', () => {
   const rightMotion = resolveCompanionEntryMotion({ side: 'right', reduced: false });
-  assert.deepEqual(rightMotion.initial, { opacity: 0, scale: 0.94, x: -6, y: 0 });
+  assert.deepEqual(rightMotion.initial, { opacity: 1, scale: 0.88, x: -6, y: 0 });
   assert.deepEqual(rightMotion.animate, { opacity: 1, scale: 1, x: 0, y: 0 });
-  assert.deepEqual(rightMotion.exit, { opacity: 0, scale: 0.94, x: -6, y: 0 });
+  assert.deepEqual(rightMotion.exit, { opacity: 0, scale: 0.9, x: 0, y: 0, transition: { duration: 0.075, ease: [0.4, 0, 1, 1] } });
   assert.deepEqual(rightMotion.transition, COMPANION_ENTRY_SPRING);
   assert.equal(rightMotion.transition.type, 'spring');
   assert.equal(rightMotion.transition.stiffness, 460);
   assert.equal(rightMotion.transition.damping, 28);
   assert.equal(rightMotion.transition.mass, 0.7);
 
-  assert.deepEqual(resolveCompanionEntryMotion({ side: 'left', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 6, y: 0 });
-  assert.deepEqual(resolveCompanionEntryMotion({ side: 'bottom', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 0, y: -6 });
-  assert.deepEqual(resolveCompanionEntryMotion({ side: 'top', reduced: false }).initial, { opacity: 0, scale: 0.94, x: 0, y: 6 });
-  assert.deepEqual(resolveCompanionEntryMotion({ side: 'center', reduced: false }).initial, { opacity: 0, scale: 0.92, x: 0, y: 0 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'left', reduced: false }).initial, { opacity: 1, scale: 0.88, x: 6, y: 0 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'bottom', reduced: false }).initial, { opacity: 1, scale: 0.88, x: 0, y: -6 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'top', reduced: false }).initial, { opacity: 1, scale: 0.88, x: 0, y: 6 });
+  assert.deepEqual(resolveCompanionEntryMotion({ side: 'center', reduced: false }).initial, { opacity: 1, scale: 0.88, x: 0, y: 0 });
 
   const reducedMotion = resolveCompanionEntryMotion({ side: 'right', reduced: true });
-  assert.deepEqual(reducedMotion.initial, { opacity: 0, scale: 1, x: 0, y: 0 });
+  assert.deepEqual(reducedMotion.initial, { opacity: 1, scale: 1, x: 0, y: 0 });
   assert.deepEqual(reducedMotion.animate, { opacity: 1, scale: 1, x: 0, y: 0 });
-  assert.deepEqual(reducedMotion.exit, { opacity: 0, scale: 1, x: 0, y: 0 });
+  assert.deepEqual(reducedMotion.exit, { opacity: 0, scale: 1, x: 0, y: 0, transition: { duration: 0.05, ease: COMPANION_ENTRY_EASE_OUT } });
   assert.equal(reducedMotion.transition.duration, 0.06);
   assert.deepEqual(reducedMotion.transition.ease, COMPANION_ENTRY_EASE_OUT);
 
   // 同目标在 PILL / HOVER_ARMING / COMPOSER / SESSION_CARD / HOVER_LEAVING 之间展开收缩（含 side=left 280px 坐标跳变）绝不重播
-  assert.equal(COMPANION_ENTRY_JUMP_THRESHOLD_PX, 36);
+  assert.equal(COMPANION_ENTRY_JUMP_THRESHOLD_PX, 220);
   for (const [prev, next] of [
     [{ visible: true, targetKey: 'board:b1', stage: 'pill', x: 348, y: 200 }, { visible: true, targetKey: 'board:b1', stage: 'composer', x: 68, y: 200 }],
     [{ visible: true, targetKey: 'board:b1', stage: 'composer', x: 68, y: 200 }, { visible: true, targetKey: 'board:b1', stage: 'session-card', x: 12, y: 200 }],
@@ -672,19 +672,16 @@ test('[业务] companion-entry-model：弹簧入场动效（非跨屏）与同�
     assert.equal(shouldReplayCompanionEntry({ prev, next }), false);
   }
 
-  // 目标切换或同目标 pill 阶段坐标跳变超过 36px → 重播原位方向弹簧入场
-  assert.equal(shouldReplayCompanionEntry({
-    prev: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 244, y: 200 },
-    next: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 620, y: 340 },
-  }), true);
-  assert.equal(shouldReplayCompanionEntry({
-    prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 },
-    next: { visible: true, targetKey: 'board:b2', stage: 'pill', x: 244, y: 200 },
-  }), true);
-  assert.equal(shouldReplayCompanionEntry({
-    prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 },
-    next: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 260, y: 210 },
-  }), false);
+  // 远距离（> 220px）或展开胶囊跨目标切换 → 返回 true（走 mode="wait" 原位快速消失后新落点弹入，绝不横飞或留残影）
+  assert.equal(shouldReplayCompanionEntry({ prev: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 244, y: 200 }, next: { visible: true, targetKey: 'empty:s1', stage: 'pill', x: 620, y: 340 } }), true);
+  assert.equal(shouldReplayCompanionEntry({ prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 }, next: { visible: true, targetKey: 'board:b2', stage: 'pill', x: 560, y: 200 } }), true);
+  assert.equal(shouldReplayCompanionEntry({ prev: { visible: true, targetKey: 'board:b1', stage: 'composer', x: 915, y: 300 }, next: { visible: true, targetKey: 'board:b2', stage: 'pill', x: 1007, y: 260 } }), true);
+  // 近距离（≤ 220px，含相邻画板缝隙切换）→ 返回 false（保持单实例沿最短直线平滑滑移，零残影）
+  assert.equal(shouldReplayCompanionEntry({ prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 915, y: 300 }, next: { visible: true, targetKey: 'board:b2', stage: 'pill', x: 1007, y: 260 } }), false);
+  assert.equal(shouldReplayCompanionEntry({ prev: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 244, y: 200 }, next: { visible: true, targetKey: 'board:b1', stage: 'pill', x: 260, y: 210 } }), false);
+  // 未锁脏的展开胶囊切到另一画板 → 同步回归 PILL，不把旧胶囊带到新画板
+  const expandedOnB1 = createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b1' } });
+  assert.equal(reduceCompanionEntry(expandedOnB1, { type: 'SET_ANCHOR', anchor: { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b2' } }).phase, COMPANION_STATES.PILL);
 });
 
 test('[业务] companion-placement（#130J）：安全视口拖拽边界约束与释放停驻位置自然向外展开', () => {
@@ -742,8 +739,7 @@ test('[业务] companion-placement（#130L）：容器选中态行为落点优�
   const bottomBarRect = { left: 0, top: 856, width: 1440, height: 44 };
   const boardRect = { left: 280, top: 160, width: 320, height: 520, kind: 'active-board', boardId: 'b-left' };
   const boardActionsRect = { left: 606, top: 160, width: 36, height: 76, kind: 'board-actions', boardId: 'b-left' };
-  const boardHeadingRect = { left: 280, top: 124, width: 320, height: 32, kind: 'board-heading', boardId: 'b-left' };
-  const obstacles = [boardRect, boardActionsRect, boardHeadingRect];
+  const obstacles = [boardRect, boardActionsRect];
   const allAvoid = [...obstacles, leftPanelRect, toolbarRect, bottomBarRect];
   const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-left', rect: boardRect };
   const place = (anchor, point, extra = {}) => computeCompanionPlacement({
@@ -797,3 +793,4 @@ test('[业务] companion-placement（#130L）：容器选中态行为落点优�
   assert.equal(hitGap.side, 'bottom');
   assertZeroOverlap(hitGap, [...allAvoid, tightNeighbor], 'narrow gap');
 });
+

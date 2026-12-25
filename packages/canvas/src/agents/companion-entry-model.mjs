@@ -13,63 +13,39 @@
 import {
   COMPANION_ANCHOR_KINDS,
   COMPANION_STATES,
+  doesCompanionGlideCrossObstacle,
 } from './companion-placement-model.mjs';
 
 export {
-  ANCHOR_GAP_PX,
-  COMMENT_PIN_GAP_PX,
-  COMMENT_PIN_SIZE,
-  COMPANION_ANCHOR_KINDS,
-  COMPANION_CARD_HEIGHT,
-  COMPANION_CARD_WIDTH,
-  COMPANION_COMPOSER_HEIGHT,
-  COMPANION_COMPOSER_WIDTH,
-  COMPANION_PILL_SIZE,
-  COMPANION_STATES,
-  EDGE_HYSTERESIS_PX,
-  ELEMENT_FALLBACK_GAP_PX,
-  TOP_HEADING_EXTRA_GAP_PX,
-  VIEWPORT_PADDING_PX,
-  computeCompanionPlacement,
-  computeCompanionSafeViewport,
-  computeDraggedCompanionPlacement,
-  computePillDragConstraints,
+  ANCHOR_GAP_PX, COMMENT_PIN_GAP_PX, COMMENT_PIN_SIZE, COMPANION_ANCHOR_KINDS,
+  COMPANION_CARD_HEIGHT, COMPANION_CARD_WIDTH, COMPANION_COMPOSER_HEIGHT, COMPANION_COMPOSER_WIDTH,
+  COMPANION_PILL_SIZE, COMPANION_STATES, EDGE_HYSTERESIS_PX, ELEMENT_FALLBACK_GAP_PX,
+  TOP_HEADING_EXTRA_GAP_PX, VIEWPORT_PADDING_PX, computeCompanionPlacement, computeCompanionSafeViewport,
+  computeDraggedCompanionPlacement, computePillDragConstraints, doesCompanionGlideCrossObstacle,
   resolveHorizontalExpandDirection,
 } from './companion-placement-model.mjs';
 export {
-  PIN_POPOVER_GAP_PX,
-  buildPinPopoverStyle,
-  computePinContainerMorphPlacement,
-  computePinPopoverPlacement,
+  PIN_POPOVER_GAP_PX, buildPinPopoverStyle, computePinContainerMorphPlacement, computePinPopoverPlacement,
 } from './companion-pin-popover-model.mjs';
 
 export const HOVER_ARM_DELAY_MS = 160;
 export const HOVER_LEAVE_DELAY_MS = 180;
 export const POINTER_SPEED_THRESHOLD = 0.35; // px/ms
 export const PIN_HOVER_SUPPRESS_RADIUS_PX = 48;
-export const COMPANION_ENTRY_JUMP_THRESHOLD_PX = 36;
+export const COMPANION_ENTRY_GLIDE_MAX_PX = 220;
+export const COMPANION_ENTRY_JUMP_THRESHOLD_PX = COMPANION_ENTRY_GLIDE_MAX_PX;
 export const COMPANION_ENTRY_EASE_OUT = Object.freeze([0.2, 0.8, 0.2, 1]);
-export const COMPANION_ENTRY_SPRING = Object.freeze({
-  type: 'spring',
-  stiffness: 460,
-  damping: 28,
-  mass: 0.7,
-});
-export const COMMENT_DRAFT_SPRING = Object.freeze({
-  type: 'spring',
-  stiffness: 460,
-  damping: 32,
-  mass: 0.72,
-});
+export const COMPANION_ENTRY_GLIDE_TRANSITION = Object.freeze({ duration: 0.16, ease: [0.22, 1, 0.36, 1] });
+export const COMPANION_ENTRY_EXIT_TRANSITION = Object.freeze({ duration: 0.075, ease: [0.4, 0, 1, 1] });
+export const COMPANION_ENTRY_SPRING = Object.freeze({ type: 'spring', stiffness: 460, damping: 28, mass: 0.7 });
+export const COMMENT_DRAFT_SPRING = Object.freeze({ type: 'spring', stiffness: 460, damping: 32, mass: 0.72 });
 
 /** 按 C 评论打点胶囊原位微弹入退场（毛玻璃首帧 opacity: 1 直出）。 */
 export function resolveCommentDraftMotion({ side = 'right', reduced = false } = {}) {
   if (reduced) {
     return {
-      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
-      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-      exit: { opacity: 0, transition: { duration: 0.06 } },
-      transition: { duration: 0.06 },
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 }, animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { opacity: 0, transition: { duration: 0.06 } }, transition: { duration: 0.06 },
     };
   }
   const offset = side === 'left' ? { x: 8, y: 0 } : side === 'top' ? { x: 0, y: 8 } : side === 'bottom' ? { x: 0, y: -8 } : { x: -8, y: 0 };
@@ -83,40 +59,21 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
 
 export const PIN_POPOVER_ENTER_DURATION_S = 0.16;
 export const PIN_POPOVER_MOTION_DURATION_S = 0.19;
-export const PIN_POPOVER_MORPH_SPRING = Object.freeze({
-  type: 'spring',
-  stiffness: 420,
-  damping: 32,
-  mass: 0.72,
-});
+export const PIN_POPOVER_MORPH_SPRING = Object.freeze({ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 });
 
 /** 气泡展开浮层入退场：从原 34×34 气泡中心连续形变展开（首帧 opacity: 1 零毛玻璃闪烁），关闭时镜像回缩至原气泡中心。 */
 export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) {
   if (reduced) {
     return {
-      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
-      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-      exit: { opacity: 0, scale: 1, x: 0, y: 0, transition: { duration: 0.06 } },
-      transition: { duration: 0.06 },
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 }, animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { opacity: 0, scale: 1, x: 0, y: 0, transition: { duration: 0.06 } }, transition: { duration: 0.06 },
     };
   }
-  const offset = side === 'bottom'
-    ? { x: 0, y: -24 }
-    : side === 'right'
-      ? { x: -24, y: 0 }
-      : side === 'left'
-        ? { x: 24, y: 0 }
-        : { x: 0, y: 24 };
+  const offset = side === 'bottom' ? { x: 0, y: -24 } : side === 'right' ? { x: -24, y: 0 } : side === 'left' ? { x: 24, y: 0 } : { x: 0, y: 24 };
   return {
     initial: { opacity: 1, scale: 0.22, ...offset, borderRadius: 24 },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-    exit: {
-      opacity: 0,
-      scale: 0.22,
-      ...offset,
-      borderRadius: 24,
-      transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] },
-    },
+    exit: { opacity: 0, scale: 0.22, ...offset, borderRadius: 24, transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] } },
     transition: PIN_POPOVER_MORPH_SPRING,
   };
 }
@@ -124,56 +81,61 @@ export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) 
 const PILL_STAGES = new Set([COMPANION_STATES.PILL, COMPANION_STATES.HOVER_ARMING]);
 
 /**
- * 计算随行 AI 入口基于当前落点方向的就地轻快弹簧入退场动效参数（6px 原位方向轻入场，严禁跨屏滑移）。
- * 减敏模式（reduced）降级为 60ms 极速淡入。
+ * 计算随行 AI 入口基于当前落点方向的就地轻快弹簧入退场动效参数：
+ * 遵循毛玻璃红线首帧 `opacity: 1` 直出（仅 6px 方向微移与微缩，零半透明残影），退场 75ms 原位快速消失。
  */
 export function resolveCompanionEntryMotion({ side = 'center', reduced = false } = {}) {
   if (reduced) {
-    const instant = { opacity: 0, scale: 1, x: 0, y: 0 };
     return {
-      initial: instant,
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
       animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-      exit: { ...instant },
+      exit: { opacity: 0, scale: 1, x: 0, y: 0, transition: { duration: 0.05, ease: COMPANION_ENTRY_EASE_OUT } },
       transition: { duration: 0.06, ease: COMPANION_ENTRY_EASE_OUT },
     };
   }
-  let initial;
-  if (side === 'right') initial = { opacity: 0, scale: 0.94, x: -6, y: 0 };
-  else if (side === 'left') initial = { opacity: 0, scale: 0.94, x: 6, y: 0 };
-  else if (side === 'bottom') initial = { opacity: 0, scale: 0.94, x: 0, y: -6 };
-  else if (side === 'top') initial = { opacity: 0, scale: 0.94, x: 0, y: 6 };
-  else initial = { opacity: 0, scale: 0.92, x: 0, y: 0 };
+  const initial = side === 'right' ? { opacity: 1, scale: 0.88, x: -6, y: 0 }
+    : side === 'left' ? { opacity: 1, scale: 0.88, x: 6, y: 0 }
+      : side === 'bottom' ? { opacity: 1, scale: 0.88, x: 0, y: -6 }
+        : side === 'top' ? { opacity: 1, scale: 0.88, x: 0, y: 6 }
+          : { opacity: 1, scale: 0.88, x: 0, y: 0 };
   return {
     initial,
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
-    exit: { ...initial },
+    exit: { opacity: 0, scale: 0.9, x: 0, y: 0, transition: { ...COMPANION_ENTRY_EXIT_TRANSITION } },
     transition: { ...COMPANION_ENTRY_SPRING },
   };
 }
 
 /**
  * 判断随行入口是否需要递增 entryNonce 重播原位方向入场：
- * - 目标切换（targetKey 变化）→ 重播原位弹簧入场；
- * - 同目标在 PILL / HOVER_ARMING / COMPOSER / SESSION_CARD / HOVER_LEAVING 之间原地展开或收缩
- *   （含 side=left 展开时 x 变化 280px）→ 一律返回 false，绝不卸载重建导致闪烁残影；
- * - 同目标处于 pill 阶段且坐标跳变超过 threshold（默认 36px）→ 重播原位方向入场。
+ * - 同目标原地折展（PILL ⇄ COMPOSER ⇄ SESSION_CARD，基点坐标未变）→ false；
+ * - 展开态（COMPOSER / SESSION_CARD）因点击其他位置被切换至新落点 → true（原位直消 + 新落点弹入，绝不缩回球再飞）；
+ * - 两个 pill 落点距离 ≤ 220px 且滑移直线不穿越画板/对侧 → false（单实例直线轻滑）；
+ * - 跨过画板或距离 > 220px → true（原位 75ms 快速隐退后新落点弹簧弹入，零残影）。
  */
 export function shouldReplayCompanionEntry({
-  prev = null,
-  next = null,
-  reduced = false,
-  isPinSurfaceShared = false,
-  isCommentDraft = false,
-  threshold = COMPANION_ENTRY_JUMP_THRESHOLD_PX,
+  prev = null, next = null, reduced = false, isPinSurfaceShared = false, isCommentDraft = false,
+  threshold = COMPANION_ENTRY_GLIDE_MAX_PX, hostRect = null, obstacles = [],
 } = {}) {
-  if (reduced || isPinSurfaceShared || !prev?.visible || !next?.visible) return false;
-  if (prev.targetKey !== next.targetKey) return true;
-  if (prev.stage !== next.stage || prev.phase !== next.phase) return false;
-  if (isCommentDraft) return false;
-  const activeStage = next.stage ?? next.phase ?? COMPANION_STATES.PILL;
-  if (!PILL_STAGES.has(activeStage)) return false;
-  const dist = Math.hypot((Number(next.x) || 0) - (Number(prev.x) || 0), (Number(next.y) || 0) - (Number(prev.y) || 0));
-  return dist > threshold;
+  if (reduced || isPinSurfaceShared || !prev?.visible || !next?.visible || isCommentDraft) return false;
+  const prevStage = prev.stage ?? prev.phase ?? COMPANION_STATES.PILL;
+  const nextStage = next.stage ?? next.phase ?? COMPANION_STATES.PILL;
+  if (prev.targetKey === next.targetKey && prevStage !== nextStage) {
+    if (Number.isFinite(prev.pillX) && Number.isFinite(next.pillX)) {
+      const dockShift = Math.hypot(next.pillX - prev.pillX, (Number(next.pillY) || 0) - (Number(prev.pillY) || 0));
+      return dockShift > 4;
+    }
+    return false;
+  }
+  if (PILL_STAGES.has(prevStage) && PILL_STAGES.has(nextStage)) {
+    const px0 = Number.isFinite(prev.pillX) ? prev.pillX : (Number(prev.x) || 0);
+    const py0 = Number.isFinite(prev.pillY) ? prev.pillY : (Number(prev.y) || 0);
+    const px1 = Number.isFinite(next.pillX) ? next.pillX : (Number(next.x) || 0);
+    const py1 = Number.isFinite(next.pillY) ? next.pillY : (Number(next.y) || 0);
+    if (Math.hypot(px1 - px0, py1 - py0) > threshold) return true;
+    return doesCompanionGlideCrossObstacle({ prev, next, hostRect, obstacles });
+  }
+  return prev.targetKey !== next.targetKey;
 }
 
 /**
@@ -198,7 +160,7 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"], [data-testid="inline-parked-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
 const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-pin-expanded="true"], [data-pin-morphed="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
@@ -221,6 +183,93 @@ export function isCompanionPointerInside(target, portalEl = null) {
   if (portalEl?.contains?.(target)) return true;
   if (target.closest?.(PORTAL_INSIDE_SELECTOR)) return true;
   return Boolean(target.querySelector?.(POPOVER_INNER_SELECTOR));
+}
+
+const OTHER_PIN_TARGET_SELECTOR = '[data-testid="unified-avatar-pin"], .unified-avatar-pin, [data-testid="free-canvas-parked-pin"], [data-testid="inline-parked-pin"]';
+
+/**
+ * 判定胶囊输入框失焦时是否应立刻收起：
+ * - 忽略胶囊内部点击、焦点移入胶囊/关联子菜单、切到其他气泡、提交/录音/IME 组词中，以及切系统窗口导致的假失焦；
+ * - 其余外部失焦（含点进画板 iframe 内输入框、点画布空白、点侧栏或 Tab 切出）一律立刻收起。
+ */
+export function shouldDismissComposerOnBlur({
+  relatedTarget = null,
+  currentTarget = null,
+  portalEl = null,
+  internalPointerDown = false,
+  submenuOpen = false,
+  submitting = false,
+  composing = false,
+  voiceActive = false,
+  doc = typeof document !== 'undefined' ? document : null,
+} = {}) {
+  if (internalPointerDown || submenuOpen || submitting || composing || voiceActive) return false;
+  if (relatedTarget && isCompanionPointerInside(relatedTarget, portalEl)) return false;
+  if (relatedTarget?.closest?.(OTHER_PIN_TARGET_SELECTOR)) return false;
+  if (doc && typeof doc.hasFocus === 'function' && !doc.hasFocus() && currentTarget && doc.activeElement === currentTarget) {
+    return false;
+  }
+  return true;
+}
+
+/** 判定统一头像气泡是否为场景级气泡（停靠于左侧场景行右缘，而非自由画布坐标）。 */
+export function isSceneLevelAvatarPin(pin) {
+  return Boolean(
+    pin && pin.placement !== 'canvas' && (
+      pin.targetType === 'scene'
+      || pin.items?.some?.(item => item?.targetType === 'scene')
+    ),
+  );
+}
+
+/** 全局统一判定当前聚焦目标（元素 / 分组 / 单画板 / 场景）是否已有对应头像气泡，已有则 AI 入口让位不重叠。 */
+export function resolveActiveTargetPinSuppression({
+  unifiedPins = [],
+  currentSceneId = null,
+  selectedBoardIds = [],
+  selectedSection = null,
+  styles = null,
+} = {}) {
+  const pins = Array.isArray(unifiedPins) ? unifiedPins : [];
+  if (!pins.length) {
+    return {
+      hasActiveElementPin: false,
+      hasActiveElementBoardPin: false,
+      hasActiveSectionPin: false,
+      hasActiveBoardPin: false,
+      hasActiveScenePin: false,
+    };
+  }
+  const elemBoardId = styles?.selectedPage?.sceneId ?? null;
+  const elemSelector = styles?.element?.selector ?? null;
+  const elemAnchorId = styles?.element?.anchorId ?? styles?.element?.anchor?.anchorId ?? null;
+  const activeBoardIds = new Set(
+    pins.filter(pin => pin?.placement === 'board' && !isSceneLevelAvatarPin(pin) && pin.sceneId).map(pin => pin.sceneId),
+  );
+  return {
+    hasActiveElementPin: Boolean(elemBoardId && elemSelector && pins.some(pin => (
+      pin?.sceneId === elemBoardId
+      && ((elemAnchorId && pin.anchorId === elemAnchorId) || (pin.selector && pin.selector === elemSelector))
+    ))),
+    hasActiveElementBoardPin: Boolean(elemBoardId && activeBoardIds.has(elemBoardId)),
+    hasActiveSectionPin: Boolean(selectedSection && pins.some(pin => pin?.placement === 'section' && pin.sceneId === selectedSection)),
+    hasActiveBoardPin: Boolean(Array.isArray(selectedBoardIds) && selectedBoardIds.length > 0 && selectedBoardIds.every(id => activeBoardIds.has(id))),
+    hasActiveScenePin: Boolean(currentSceneId && !String(currentSceneId).startsWith(':') && pins.some(pin => isSceneLevelAvatarPin(pin) && pin.sceneId === currentSceneId)),
+  };
+}
+
+/**
+ * 判定点击「通过」核验条目后，当前打开的气泡面板是否应立即收起：
+ * 只要该气泡已不存在，或移除刚通过的条目后已无剩余未核验条目（气泡随之消失），即返回 true。
+ */
+export function shouldDismissPinAfterVerify({ state = null, focusPin = null, verifiedItemId = null } = {}) {
+  if (!state || state.anchor?.kind !== COMPANION_ANCHOR_KINDS.PIN) return false;
+  if (state.anchor?.freeCanvas || state.anchor?.parkedBoardDraft) return false;
+  if (!focusPin) return true;
+  const items = Array.isArray(focusPin.items) ? focusPin.items : [];
+  return !items.some(entry => (
+    entry?.id && entry.id !== verifiedItemId && entry.status !== 'verified' && !entry.removedFromSource && !entry.legacyResolved
+  ));
 }
 
 /**
@@ -379,7 +428,9 @@ export function reduceCompanionEntry(state, event) {
         return { ...state, anchor, baseAnchor: null, pinLocked: false, phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL, lockedSide: autoExpandComposer ? nextLockedSide : null };
       }
       if (autoExpandComposer) return { ...state, anchor, baseAnchor: null, pinLocked: false, phase: COMPANION_STATES.COMPOSER, lockedSide: nextLockedSide };
-      return sameTarget ? { ...state, anchor } : { ...state, anchor, baseAnchor: null, pinLocked: false, lockedSide: null };
+      if (sameTarget) return { ...state, anchor };
+      const resetExpanded = !isCompanionDirtyLocked(state.dirty) && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.HOVER_LEAVING || state.phase === COMPANION_STATES.HOVER_ARMING);
+      return { ...state, anchor, baseAnchor: null, pinLocked: false, lockedSide: null, ...(resetExpanded ? { phase: COMPANION_STATES.PILL, returnPhase: null } : null) };
     }
 
     case 'POINTER_ENTER_PILL': {
@@ -630,69 +681,75 @@ export function bindCompanionPointerTracker({
   onCommitPoint = null,
 } = {}) {
   if (!win || typeof win.addEventListener !== 'function' || typeof onCommitPoint !== 'function') {
-    return () => {};
+    const noop = () => {};
+    noop.getLatestCursor = () => null;
+    noop.setLatestCursor = () => {};
+    return noop;
   }
   let latestCursor = null;
   let spacePanActive = false;
 
+  const updateCursor = event => {
+    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+    }
+  };
   const isSpacePanPlaneActive = () => Boolean(doc?.querySelector?.('.canvas-plane[data-space-pan]'));
-  const canSyncAfterSpacePan = () => {
+  const canSyncAfterGesture = () => {
     const state = typeof getState === 'function' ? getState() : null;
-    if (!state) return true;
-    return Boolean(state.gestureSuppressed || !isExpandedCompanionPhase(state.phase));
+    return !state || Boolean(state.gestureSuppressed || !isExpandedCompanionPhase(state.phase));
   };
 
-  const onPointerMove = event => {
-    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
-      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
-    }
-  };
-  const onPointerDown = event => {
-    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
-      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
-    }
+  const onPointerAction = event => {
+    updateCursor(event);
     if (!shouldRecordCompanionPointerEvent(event)) return;
-    onCommitPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) }, { fromSpacePan: false });
+    onCommitPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) }, { fromSpacePan: false, eventType: event.type });
   };
   const onPointerUp = event => {
-    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
-      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
-    }
-    if (!(spacePanActive || isSpacePanPlaneActive())) return;
-    if (!latestCursor || !canSyncAfterSpacePan()) return;
-    onCommitPoint(latestCursor, { fromSpacePan: true });
+    updateCursor(event);
+    if (!(spacePanActive || isSpacePanPlaneActive()) || !latestCursor || !canSyncAfterGesture()) return;
+    onCommitPoint(latestCursor, { fromSpacePan: true, eventType: 'pointerup' });
   };
   const onKeyDown = event => {
-    if (event?.code === 'Space' || event?.key === ' ') {
-      if (isSpacePanPlaneActive() || !event?.target?.closest?.('input, textarea, [contenteditable="true"]')) {
-        spacePanActive = true;
-      }
+    if ((event?.code === 'Space' || event?.key === ' ')
+      && (isSpacePanPlaneActive() || !event?.target?.closest?.('input, textarea, [contenteditable="true"]'))) {
+      spacePanActive = true;
     }
   };
   const onKeyUp = event => {
     if (event?.code !== 'Space' && event?.key !== ' ') return;
     const wasActive = spacePanActive || isSpacePanPlaneActive();
     spacePanActive = false;
-    if (!wasActive || !latestCursor || !canSyncAfterSpacePan()) return;
-    onCommitPoint(latestCursor, { fromSpacePan: true });
+    if (wasActive && latestCursor && canSyncAfterGesture()) {
+      onCommitPoint(latestCursor, { fromSpacePan: true, eventType: 'keyup' });
+    }
   };
-  const onBlur = () => {
-    spacePanActive = false;
-  };
+  const onBlur = () => { spacePanActive = false; };
 
-  win.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
-  win.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  win.addEventListener('pointermove', updateCursor, { capture: true, passive: true });
+  win.addEventListener('wheel', updateCursor, { capture: true, passive: true });
+  win.addEventListener('pointerdown', onPointerAction, { capture: true, passive: true });
+  win.addEventListener('click', onPointerAction, { capture: true, passive: true });
   win.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
   win.addEventListener('keydown', onKeyDown, { capture: true });
   win.addEventListener('keyup', onKeyUp, { capture: true });
   win.addEventListener('blur', onBlur);
-  return () => {
-    win.removeEventListener('pointermove', onPointerMove, { capture: true });
-    win.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  const dispose = () => {
+    win.removeEventListener('pointermove', updateCursor, { capture: true });
+    win.removeEventListener('wheel', updateCursor, { capture: true });
+    win.removeEventListener('pointerdown', onPointerAction, { capture: true });
+    win.removeEventListener('click', onPointerAction, { capture: true });
     win.removeEventListener('pointerup', onPointerUp, { capture: true });
     win.removeEventListener('keydown', onKeyDown, { capture: true });
     win.removeEventListener('keyup', onKeyUp, { capture: true });
     win.removeEventListener('blur', onBlur);
   };
+  dispose.getLatestCursor = () => latestCursor;
+  dispose.setLatestCursor = pt => {
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      latestCursor = { x: Math.round(pt.x), y: Math.round(pt.y) };
+    }
+  };
+  return dispose;
 }
 

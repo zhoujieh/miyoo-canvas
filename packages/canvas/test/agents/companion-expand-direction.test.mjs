@@ -142,8 +142,41 @@ test('[业务] P1-7 / #130Y：修改单底部整合为单行会话选择触发�
   assert.match(html, /data-testid="change-sheet-session-trigger"[^>]*data-target-agent-id="a-1"/);
   assert.match(html, /class="change-sheet-session-trigger-label">1222</);
   assert.match(html, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="a-1"/);
+  assert.match(html, /data-testid="change-sheet-agent-send"[\s\S]*?data-glyph="ArrowUp"/, '发送入口应固定为圆形向上箭头按钮');
+  assert.doesNotMatch(html, />重发</, '修改单发送入口不得显示重发态');
   assert.doesNotMatch(html, /data-testid="change-sheet-dispatch-label"/);
   assert.doesNotMatch(html, /change-sheet-status-error/, '底栏不得堆出红字退回长提示');
   assert.match(html, /把顶栏间距调紧凑一点/);
   assert.doesNotMatch(html, />prompt:abc12345</, '修改单卡片正文严禁裸露 prompt:<id>');
+
+  // 返修态（存在已交付条目 + 新待发项）同样固定为圆形箭头按钮，不出现「重发」文案，且切换 Agent 面板等宽于左侧入口
+  const reworkState = createChangeSheetState({
+    projectId: 'proj-1',
+    items: [
+      { id: 'c0', kind: 'comment', annotationId: 'c0', sceneId: 's1', sceneTitle: '1222', text: '旧项', status: CHANGE_STATUS.DONE, revision: 1, deliveredRevision: 1 },
+      { id: 'c2', kind: 'comment', annotationId: 'c2', sceneId: 's1', sceneTitle: '1222', text: '新项', status: CHANGE_STATUS.PENDING, revision: 1, deliveredRevision: 0 },
+    ],
+  });
+  const capturedPickers = [];
+  function collectPickers(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(collectPickers); return; }
+    if (node.props?.testId === 'change-sheet-agent-picker') capturedPickers.push(node.props);
+    if (node.props?.children) collectPickers(node.props.children);
+  }
+  function SheetProbe(props) {
+    const tree = UnifiedChangeSheet(props);
+    collectPickers(tree);
+    return tree;
+  }
+  const reworkHtml = renderToStaticMarkup(React.createElement(SheetProbe, {
+    state: reworkState,
+    agents,
+    selectedTargetAgentId: 'a-1',
+    open: true,
+  }));
+  assert.match(reworkHtml, /data-testid="change-sheet-agent-send"[\s\S]*?data-glyph="ArrowUp"/);
+  assert.doesNotMatch(reworkHtml, />重发</);
+  assert.equal(capturedPickers.length, 1);
+  assert.equal(capturedPickers[0].matchAnchorWidth, true, '左侧切换 Agent 面板须与入口按钮等宽');
 });

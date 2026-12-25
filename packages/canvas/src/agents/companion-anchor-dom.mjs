@@ -1,7 +1,8 @@
-import { canvasAnchorStore, projectBoardRectToScreen } from '../canvas/canvas-anchor-store.mjs';
+import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
+import { PIN_DROP_CENTER_OFFSET, canvasAnchorStore, projectBoardRectToScreen } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldRectToScreen, worldToScreen } from '../canvas/canvas-camera-store.mjs';
-import { titleGeometry } from '../canvas/camera-session.mjs';
-import { COMPANION_ANCHOR_KINDS } from './companion-entry-model.mjs';
+import { COMPANION_ANCHOR_KINDS, isSceneLevelAvatarPin, resolveActiveTargetPinSuppression } from './companion-entry-model.mjs';
+export { isSceneLevelAvatarPin, resolveActiveTargetPinSuppression };
 
 function escapeAttr(value) {
   const str = String(value ?? '');
@@ -101,7 +102,12 @@ function measureCommentDraftPoint(draft, bridges, { anchorStore = null, camera =
       camera,
       planeRect,
     );
-    if (projected) return { x: Math.round(projected.x), y: Math.round(projected.y) };
+    if (projected) {
+      return {
+        x: Math.round(projected.x + PIN_DROP_CENTER_OFFSET.ox),
+        y: Math.round(projected.y + PIN_DROP_CENTER_OFFSET.oy),
+      };
+    }
   }
 
   if (typeof document === 'undefined') return null;
@@ -111,8 +117,8 @@ function measureCommentDraftPoint(draft, bridges, { anchorStore = null, camera =
   const rect = content?.getBoundingClientRect();
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
   return {
-    x: Math.round(rect.left + nx * rect.width),
-    y: Math.round(rect.top + ny * rect.height),
+    x: Math.round(rect.left + nx * rect.width + PIN_DROP_CENTER_OFFSET.ox),
+    y: Math.round(rect.top + ny * rect.height + PIN_DROP_CENTER_OFFSET.oy),
   };
 }
 
@@ -183,7 +189,6 @@ export function companionAnchorSignature(anchor) {
     anchor.preferSceneNavDock ? '1' : '0',
     fmtRect(anchor.rect),
     fmtRect(anchor.boardRect),
-    fmtRect(anchor.titleRect),
     fmtRect(anchor.sceneNavItemRect),
     fmtPt(anchor.point),
   ].join('|');
@@ -196,11 +201,12 @@ export function shouldSyncCompanionAnchor({
   nextSig = '',
   lastSig = '',
   anchor = null,
+  hasCurrentAnchor = false,
   recentlyCreatedSceneId = null,
   currentSceneId = null,
   lastAutoExpandedKey = '',
 }) {
-  if (nextSig === lastSig) {
+  if (nextSig === lastSig && !(hasCurrentAnchor && !anchor)) {
     return { shouldDispatch: false, autoExpandComposer: false, nextAutoExpandedKey: lastAutoExpandedKey };
   }
   let expandKey = '';
@@ -246,19 +252,6 @@ export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
   return false;
 }
 
-function buildAlgebraicHeadingRect(screenRect, zoom = 1) {
-  const { height } = titleGeometry(zoom);
-  const gap = 8;
-  return {
-    left: screenRect.left,
-    top: screenRect.top - height - gap,
-    right: screenRect.right,
-    bottom: screenRect.top - gap,
-    width: screenRect.width,
-    height,
-  };
-}
-
 /**
  * 统一解析随行 AI 入口的目标锚点（优先走 `canvasAnchorStore + canvasCameraStore` 纯代数投影，零全屏 DOM 扫描）：
  * ① 按 C 评论打点（COMMENT_DRAFT）；
@@ -277,6 +270,10 @@ export function measureDomAnchor({
   review = null,
   freeCanvasDraft = null,
   hasActiveElementPin = false,
+  hasActiveElementBoardPin = false,
+  hasActiveSectionPin = false,
+  hasActiveBoardPin = false,
+  hasActiveScenePin = false,
   bridges = null,
   recentlyCreatedSceneId = null,
   sceneEntryVisible = false,
@@ -303,7 +300,7 @@ export function measureDomAnchor({
         boardId: null,
         draftId: freeCanvasDraft.id,
         worldPoint: freeCanvasDraft.worldPoint ?? null,
-        point: { x: Math.round(pt.x), y: Math.round(pt.y) },
+        point: { x: Math.round(pt.x + PIN_DROP_CENTER_OFFSET.ox), y: Math.round(pt.y + PIN_DROP_CENTER_OFFSET.oy) },
       };
     }
   }
@@ -357,10 +354,12 @@ export function measureDomAnchor({
         });
       }
     }
+    if (!elementRect && hasActiveElementBoardPin) return null;
     const elementAnchor = styles.element.anchor ?? null;
     const anchorId = styles.element.anchorId ?? elementAnchor?.anchorId ?? null;
-    const normalizedPoint = elementAnchor?.element?.point
-      ?? normalizeElementPoint(styles.anchorRect ?? styles.element.rect, viewport ?? styles.selectedPage.device);
+    const normalizedPoint = deriveBoardPointFromAnchor(elementAnchor)
+      ?? normalizeElementPoint(styles.anchorRect ?? styles.element.rect, viewport ?? styles.selectedPage.device)
+      ?? elementAnchor?.element?.point;
 
     return {
       kind: COMPANION_ANCHOR_KINDS.ELEMENT,
@@ -380,23 +379,17 @@ export function measureDomAnchor({
     };
   }
 
-  // 4) 选中分组 Section：优先走 canvasAnchorStore 纯代数世界框投影
+  // 4) 选中分组 Section：若该分组已存在头像气泡，随行 AI 入口让位不重叠
   if (selectedSection) {
+    if (hasActiveSectionPin) return null;
     let rect = (anchorStore && camera && resolvedPlaneRect)
       ? toPlainRect(anchorStore.projectSectionToScreen(selectedSection, camera, resolvedPlaneRect))
       : null;
-    let titleRect = rect ? buildAlgebraicHeadingRect(rect, camera?.zoom ?? 1) : null;
     if (!rect && typeof document !== 'undefined') {
       const esc = escapeAttr(selectedSection);
       const sectionEl = document.querySelector(`[data-section="${esc}"]`);
       const surfaceEl = sectionEl?.querySelector?.('[data-section-surface], .section-surface') ?? null;
       rect = toPlainRect(sectionEl?.getBoundingClientRect?.()) ?? toPlainRect(surfaceEl?.getBoundingClientRect?.());
-      if (rect) {
-        titleRect = toPlainRect(
-          sectionEl?.querySelector?.('.section-title-capsule')?.getBoundingClientRect?.()
-          ?? document.querySelector(`[data-section="${esc}"] .section-title-capsule`)?.getBoundingClientRect?.(),
-        );
-      }
     }
     if (rect) {
       return {
@@ -404,13 +397,13 @@ export function measureDomAnchor({
         sceneId: currentSceneId,
         sectionId: selectedSection,
         rect,
-        ...(titleRect ? { titleRect } : {}),
       };
     }
   }
 
-  // 5) 选中单块或多块画板：优先走 canvasAnchorStore 纯代数世界框投影
+  // 5) 选中单块或多块画板：所选画板均已有画板级头像气泡时让位不重叠
   if (selectedBoardIds.length > 0) {
+    if (hasActiveBoardPin) return null;
     const rects = selectedBoardIds.map(id => {
       if (anchorStore && camera && resolvedPlaneRect) {
         const projected = anchorStore.projectBoardToScreen(id, camera, resolvedPlaneRect);
@@ -431,8 +424,9 @@ export function measureDomAnchor({
     }
   }
 
-  // 6) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口
+  // 6) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口（当前场景已有场景级头像气泡时让位不重叠）
   if (currentSceneId && !String(currentSceneId).startsWith(':') && (sceneBoards.length === 0 || sceneEntryVisible)) {
+    if (hasActiveScenePin) return null;
     const sceneNavItemRect = measureSceneNavItemRect(currentSceneId);
     const hasBoards = sceneBoards.length > 0;
     return {
@@ -502,8 +496,7 @@ export function collectCompanionLiveObstacles(anchor = null, docOrOptions = type
   if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
 
   const sceneBoards = anchorStore?.getSceneBoardRects?.() ?? [];
-  const sceneSections = anchorStore?.getSceneSectionRects?.() ?? [];
-  if (anchorStore && camera && planeRect && (sceneBoards.length > 0 || sceneSections.length > 0)) {
+  if (anchorStore && camera && planeRect && sceneBoards.length > 0) {
     const list = [];
     for (const board of sceneBoards) {
       const r = toPlainRect(projectBoardRectToScreen(board, camera, planeRect));
@@ -511,19 +504,23 @@ export function collectCompanionLiveObstacles(anchor = null, docOrOptions = type
       const isActive = activeBoardIds.has(board.id);
       list.push({ ...r, kind: isActive ? 'active-board' : 'neighbor-board', boardId: board.id });
       if (activeBoardIds.size === 0 || isActive) {
-        list.push({ ...buildAlgebraicHeadingRect(r, camera.zoom), kind: 'board-heading', boardId: board.id });
         list.push({ left: r.right + 6, top: r.top, right: r.right + 42, bottom: r.top + 76, width: 36, height: 76, kind: 'board-actions', boardId: board.id });
       }
     }
-    for (const sec of sceneSections) {
-      const r = toPlainRect(projectBoardRectToScreen(sec, camera, planeRect));
-      if (r) list.push({ ...buildAlgebraicHeadingRect(r, camera.zoom), kind: 'section-actions' });
+    for (const pt of anchorStore.projectVisiblePinPoints?.(camera, planeRect) ?? []) {
+      if (Number.isFinite(pt?.x) && Number.isFinite(pt?.y)) {
+        list.push({ left: pt.x - 24, top: pt.y - 24, right: pt.x + 24, bottom: pt.y + 24, width: 48, height: 48, kind: 'pin' });
+      }
     }
     return list;
   }
 
   if (!doc) return [];
   const list = [];
+  for (const el of doc.querySelectorAll?.('[data-testid="unified-avatar-pin"]') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (r) list.push({ left: r.left - 7, top: r.top - 7, right: r.right + 7, bottom: r.bottom + 7, width: r.width + 14, height: r.height + 14, kind: 'pin' });
+  }
   for (const el of doc.querySelectorAll?.('[data-board] .board-surface') ?? []) {
     const r = toPlainRect(el.getBoundingClientRect?.());
     if (!r) continue;
@@ -537,23 +534,6 @@ export function collectCompanionLiveObstacles(anchor = null, docOrOptions = type
     const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
     if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
     list.push({ ...r, kind: 'board-actions', boardId });
-  }
-  for (const el of doc.querySelectorAll?.('.board-heading') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    const row = toPlainRect(el.querySelector?.('.board-title-row')?.getBoundingClientRect?.());
-    const merged = row ? unionRects([r, row]) : r;
-    if (!merged) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ ...merged, kind: 'board-heading', boardId });
-  }
-  for (const el of doc.querySelectorAll?.('.section-title-capsule') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (r) list.push({ ...r, kind: 'section-actions' });
-  }
-  for (const el of doc.querySelectorAll?.('.section-title-actions') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (r) list.push({ ...r, kind: 'section-actions' });
   }
   return list;
 }

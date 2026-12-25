@@ -746,3 +746,23 @@ test('[业务] companion-capsule：40px 展开首帧空输入绝不误撑高，�
   assert.equal(fakeTextarea.style.height, '140px');
   assert.equal(fakeTextarea.style.overflowY, 'auto');
 });
+
+test('[业务] 左侧切回已有场景级头像气泡的场景时，即使签名已被清空也必清旧场景锚点不残留 AI 入口', async () => {
+  const { shouldSyncCompanionAnchor } = await loadBundledModule('src/agents/companion-anchor-dom.mjs', { jsx: 'automatic' });
+  const res = shouldSyncCompanionAnchor({
+    nextSig: '',
+    lastSig: '',
+    anchor: null,
+    hasCurrentAnchor: true,
+    currentSceneId: 'g-album-core',
+  });
+  assert.equal(res.shouldDispatch, true, '旧场景 anchor 仍存在且新场景返回 null 时必须派发清空');
+  const idleRes = shouldSyncCompanionAnchor({
+    nextSig: '',
+    lastSig: '',
+    anchor: null,
+    hasCurrentAnchor: false,
+    currentSceneId: 'g-album-core',
+  });
+  assert.equal(idleRes.shouldDispatch, false, '本就无 anchor 时保持幂等不重复派发');
+});

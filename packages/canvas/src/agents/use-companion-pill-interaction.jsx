@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { worldToScreen } from '../canvas/canvas-camera-store.mjs';
+import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
+import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { ReviewAvatar } from '../review/review-author-popover';
 import { PIN_SIZE } from '../review/review-geometry.mjs';
@@ -20,8 +21,11 @@ import {
   computeDraggedCompanionPlacement,
   computePinContainerMorphPlacement,
   ensureAnchorCropAttached,
+  shouldDismissComposerOnBlur,
+  shouldDismissPinAfterVerify,
   shouldReplayCompanionEntry,
 } from './companion-entry-model.mjs';
+import { collectCompanionLiveObstacles, isPointNearUnifiedPin } from './companion-anchor-dom.mjs';
 import { companionStreamStore } from './companion-stream-store.mjs';
 
 export const PILL_DRAG_THRESHOLD_PX = 4;
@@ -68,38 +72,40 @@ export function resolveCompanionRingStatus({
  * 追踪随行入口的原位方向入场重播计数（目标切换或同阶段跳变 > 36px 递增；原地展开/拖拽停驻绝不重播）。
  */
 export function useCompanionEntryNonce({
-  isVisible, anchorTargetKey, stageName, anchorX, roundedY,
-  reduced, isPinSurfaceShared, isCommentDraft, isDraggedOnCurrentTarget,
+  isVisible, anchorTargetKey, stageName, anchorX, roundedY, pillX, pillY, side = null,
+  hostRect = null, obstacles = EMPTY_LIST,
+  reduced, isPinSurfaceShared, isCommentDraft, isDraggedOnCurrentTarget, isMorphing = false,
 }) {
-  const [entryTrack, setEntryTrack] = useState(() => ({
-    nonce: 0,
-    visible: isVisible,
-    targetKey: isVisible ? anchorTargetKey : '',
-    stage: isVisible ? stageName : '',
-    x: anchorX,
-    y: roundedY,
-  }));
-
-  if (!isVisible) {
-    if (entryTrack.visible) {
-      setEntryTrack({ nonce: entryTrack.nonce, visible: false, targetKey: '', stage: '', x: 0, y: 0 });
+  const rx = Number.isFinite(pillX) ? Math.round(pillX) : anchorX;
+  const ry = Number.isFinite(pillY) ? Math.round(pillY) : roundedY;
+  const inputSig = isVisible ? `1|${anchorTargetKey}|${stageName}|${anchorX}|${roundedY}|${rx}|${ry}|${side ?? ''}` : '0';
+  const trackRef = useRef(null);
+  if (!trackRef.current) {
+    trackRef.current = {
+      sig: inputSig, nonce: 0, visible: isVisible, targetKey: isVisible ? anchorTargetKey : '',
+      stage: isVisible ? stageName : '', x: anchorX, y: roundedY, pillX: rx, pillY: ry, side,
+    };
+  } else if (trackRef.current.sig !== inputSig) {
+    const prev = trackRef.current;
+    if (!isVisible) {
+      trackRef.current = {
+        sig: inputSig, nonce: prev.visible ? prev.nonce + 1 : prev.nonce,
+        visible: false, targetKey: '', stage: '', x: 0, y: 0, pillX: 0, pillY: 0, side: null,
+      };
+    } else {
+      const nextSnapshot = {
+        sig: inputSig, visible: true, targetKey: anchorTargetKey, stage: stageName,
+        x: anchorX, y: roundedY, pillX: rx, pillY: ry, side,
+      };
+      const isSameTargetDragged = Boolean(isDraggedOnCurrentTarget && prev.visible && prev.targetKey === anchorTargetKey);
+      const isMidShrinkTargetSwitch = Boolean(isMorphing && prev.visible && prev.targetKey !== anchorTargetKey);
+      const replay = !prev.visible ? false : isMidShrinkTargetSwitch ? true : isSameTargetDragged ? false : shouldReplayCompanionEntry({
+        prev, next: nextSnapshot, reduced, isPinSurfaceShared, isCommentDraft, hostRect, obstacles,
+      });
+      trackRef.current = { ...nextSnapshot, nonce: replay ? prev.nonce + 1 : prev.nonce };
     }
-  } else if (
-    !entryTrack.visible
-    || entryTrack.targetKey !== anchorTargetKey
-    || entryTrack.stage !== stageName
-    || entryTrack.x !== anchorX
-    || entryTrack.y !== roundedY
-  ) {
-    const nextSnapshot = { visible: true, targetKey: anchorTargetKey, stage: stageName, x: anchorX, y: roundedY };
-    const isSameTargetStageMorph = entryTrack.visible && entryTrack.targetKey === anchorTargetKey && entryTrack.stage !== stageName;
-    const isSameTargetDragged = Boolean(isDraggedOnCurrentTarget && entryTrack.visible && entryTrack.targetKey === anchorTargetKey);
-    const replay = (isSameTargetStageMorph || isSameTargetDragged) ? false : shouldReplayCompanionEntry({
-      prev: entryTrack, next: nextSnapshot, reduced, isPinSurfaceShared, isCommentDraft,
-    });
-    setEntryTrack({ ...nextSnapshot, nonce: replay ? entryTrack.nonce + 1 : entryTrack.nonce });
   }
-  return entryTrack.nonce;
+  return trackRef.current.nonce;
 }
 
 /** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP 表情/视线互动）。 */
@@ -151,15 +157,8 @@ export function computePillDragTilt(velocityX = 0) {
  * 3) 防误触（位移 > 4px 立刻取消蓄力并屏蔽本次点击展开，停稳触发 Q 弹回正与单次眨眼）。
  */
 export function useCompanionPillInteraction({
-  isPill = false,
-  isVisible = false,
-  canDragPill = false,
-  anchorTargetKey = '',
-  baseX = 0,
-  baseY = 0,
-  safeViewport = null,
-  reduced = false,
-  onDragThresholdCrossed = null,
+  isPill = false, isVisible = false, canDragPill = false, anchorTargetKey = '', pointerKey = '',
+  baseX = 0, baseY = 0, safeViewport = null, reduced = false, onDragThresholdCrossed = null,
 } = {}) {
   const dragX = useMotionValue(0);
   const dragY = useMotionValue(0);
@@ -199,11 +198,15 @@ export function useCompanionPillInteraction({
     if (safe) liveRef.current.safeViewport = safe;
   }, []);
 
-  // 目标切换（新画板 / 新元素 / 切场景）自动清空自定义停驻坐标，回归 #130H 定位算法
+  // 目标切换或用户在画布/画板新位置主动点击时，自动清空自定义停驻坐标回归跟手定位
   const prevTargetKeyRef = useRef(anchorTargetKey);
+  const prevPointerKeyRef = useRef(pointerKey);
   useEffect(() => {
-    if (prevTargetKeyRef.current === anchorTargetKey) return;
+    const targetChanged = prevTargetKeyRef.current !== anchorTargetKey;
+    const pointerChanged = prevPointerKeyRef.current !== pointerKey;
     prevTargetKeyRef.current = anchorTargetKey;
+    prevPointerKeyRef.current = pointerKey;
+    if (!targetChanged && (!pointerChanged || dragMovedRef.current || awaitingSettleRef.current)) return;
     clearTimeout(settleTimerRef.current);
     clearTimeout(suppressTimerRef.current);
     dragMovedRef.current = false;
@@ -215,7 +218,7 @@ export function useCompanionPillInteraction({
     setIsDragging(false);
     setDragTilt(0);
     setDraggedPos(null);
-  }, [anchorTargetKey, dragX, dragY]);
+  }, [anchorTargetKey, pointerKey, dragX, dragY]);
 
   useEffect(() => () => {
     clearTimeout(settleTimerRef.current);
@@ -333,12 +336,7 @@ export function useCompanionPillInteraction({
         x: liveRef.current.baseX + COMPANION_PILL_SIZE / 2 + dragX.get(),
         y: liveRef.current.baseY + COMPANION_PILL_SIZE / 2 + dragY.get(),
       };
-      const next = computeAvatarLookOffset({
-        pointer: pt,
-        center,
-        radius: AVATAR_LOOK_RADIUS_PX,
-        reduced: liveRef.current.reduced,
-      });
+      const next = computeAvatarLookOffset({ pointer: pt, center, radius: AVATAR_LOOK_RADIUS_PX, reduced: liveRef.current.reduced });
       setLookOffset(prev => {
         if (!next.active && prev.x === 0 && prev.y === 0) return prev;
         if (Math.abs(prev.x - next.x) < 0.02 && Math.abs(prev.y - next.y) < 0.02) return prev;
@@ -363,53 +361,139 @@ export function useCompanionPillInteraction({
     };
   }, [isPill, isVisible, reduced, isDragging, dragX, dragY]);
 
-  const activeDraggedPos = (draggedPos && anchorTargetKey && draggedPos.targetKey === anchorTargetKey)
-    ? draggedPos
-    : null;
-
+  const activeDraggedPos = (draggedPos && anchorTargetKey && draggedPos.targetKey === anchorTargetKey) ? draggedPos : null;
   return {
-    dragX,
-    dragY,
-    isDragging,
-    dragTilt,
-    draggedPos,
-    activeDraggedPos,
-    settleBlinkNonce,
-    lookOffset,
-    syncGeometry,
-    consumeSuppressedClick,
-    dragHandlers: {
-      onDragStart: handleDragStart,
-      onDrag: handleDrag,
-      onDragEnd: handleDragEnd,
-      onDragTransitionEnd: handleDragTransitionEnd,
-    },
+    dragX, dragY, isDragging, dragTilt, draggedPos, activeDraggedPos, settleBlinkNonce, lookOffset,
+    syncGeometry, consumeSuppressedClick,
+    dragHandlers: { onDragStart: handleDragStart, onDrag: handleDrag, onDragEnd: handleDragEnd, onDragTransitionEnd: handleDragTransitionEnd },
   };
 }
 
 const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
 const EMPTY_LIST = Object.freeze([]);
 
-/** 构建气泡展开胶囊与回缩圆形壳共享的头像节点对。 */
-export function usePinAvatarNodes({ isPinPopover, focusPin, authorProfile }) {
-  return useMemo(() => {
-    if (!isPinPopover) return { pinAvatarSmall: null, pinAvatarGhost: null };
-    const visual = focusPin ? derivePinVisualState(focusPin) : { mode: 'avatar', status: null };
-    const identity = resolveAuthorIdentity(
-      { author: focusPin?.author ?? authorProfile?.name, 'x-author-avatar': focusPin?.authorAvatar },
-      authorProfile,
+function projectBoardDraftPoint(anchor, { anchorStore, camera, planeRect, bridges }) {
+  const contentWorld = anchorStore?.getBoardContentRect?.(anchor.boardId, bridges) ?? null;
+  if (!contentWorld) return null;
+  const anchored = anchor.draftId ? bridges?.get?.(anchor.boardId)?.anchorPoints?.[anchor.draftId] : null;
+  const hasLive = Boolean(anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0);
+  const pt = anchor.normalizedPoint ?? { x: 0.5, y: 0.5 };
+  const nx = hasLive ? (anchored.x / anchored.width) : Math.max(0, Math.min(1, pt.x));
+  const ny = hasLive ? (anchored.y / anchored.height) : Math.max(0, Math.min(1, pt.y));
+  const raw = worldToScreen({ x: contentWorld.x + nx * contentWorld.w, y: contentWorld.y + ny * contentWorld.h }, camera, planeRect);
+  return raw ? { x: raw.x + PIN_SIZE / 2, y: raw.y - PIN_SIZE / 2 } : null;
+}
+
+/** 构建画板内停泊评论草稿的统一 PIN 锚点对象（供 Hover / Click 复用 PinMorphSurface）。 */
+export function buildParkedBoardDraftAnchor(entry, screenPoint, sceneId = null) {
+  const pt = screenPoint ?? (Number.isFinite(entry?.x) && Number.isFinite(entry?.y)
+    ? { x: entry.x + PIN_SIZE / 2, y: entry.y - PIN_SIZE / 2 }
+    : { x: 640, y: 360 });
+  return {
+    kind: COMPANION_ANCHOR_KINDS.PIN, sceneId: sceneId ?? null,
+    boardId: entry?.anchor?.scene ?? entry?.scene ?? null, route: entry?.anchor?.route ?? null,
+    anchor: entry?.anchor?.['x-anchor'] ?? null, anchorId: entry?.anchor?.['x-anchor']?.anchorId ?? null,
+    normalizedPoint: entry?.anchor?.point ?? null, parkedBoardDraft: true, parkedEntry: entry, isUnsentDraft: true,
+    draftId: entry?.id ?? null, draftText: String(entry?.text ?? entry?.draftText ?? ''),
+    point: { x: Math.round(pt.x), y: Math.round(pt.y) },
+  };
+}
+
+/** 构建气泡形变顶层头像节点（收缩时固定置于形变背景之上，与真实头像钉 1:1 一致）。 */
+export function renderPinMorphAvatar({ isPinPopover, focusPin, isParkedPinDraft = false, authorProfile }) {
+  if (!isPinPopover || (!focusPin && !isParkedPinDraft)) return null;
+  const visual = focusPin ? derivePinVisualState(focusPin) : { mode: 'avatar', status: null };
+  if (visual.mode === 'avatar-ip') {
+    return <MiyooAvatar size={26} status={visual.status} breathing={false} label="MiYoo AI" />;
+  }
+  const identity = resolveAuthorIdentity(
+    { author: focusPin?.author ?? authorProfile?.name, 'x-author-avatar': focusPin?.authorAvatar },
+    authorProfile,
+  );
+  return <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />;
+}
+
+/**
+ * 点击「通过」核验气泡条目（或当前气泡从画布消失）时，立即关闭完整会话面板并清理悬停状态。
+ */
+export function usePinVerifyAutoDismiss({
+  state, stateRef, activeFocusPin, handleVerifyItem, cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch,
+  showTransientStatus = null, getLastError = null,
+}) {
+  const hadFocusPinIdRef = useRef(null);
+  const dismissVerifiedPin = useCallback(() => {
+    hadFocusPinIdRef.current = null;
+    cancelPinHoverArm?.();
+    setRestoreNotice?.(null);
+    if (lastAnchorSigRef) lastAnchorSigRef.current = '';
+    dispatch({ type: 'DISMISS' });
+  }, [cancelPinHoverArm, setRestoreNotice, lastAnchorSigRef, dispatch]);
+
+  useEffect(() => {
+    const isTrackedPin = Boolean(
+      state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
+      && state.focusPinId
+      && !state.anchor?.freeCanvas
+      && !state.anchor?.parkedBoardDraft,
     );
-    if (visual.mode === 'avatar-ip') {
-      return {
-        pinAvatarSmall: <MiyooAvatar size={22} status={visual.status} breathing={visual.status !== 'done'} label="MiYoo AI" />,
-        pinAvatarGhost: <MiyooAvatar size={26} status={visual.status} breathing={false} label="MiYoo AI" />,
-      };
+    if (isTrackedPin && activeFocusPin) {
+      hadFocusPinIdRef.current = state.focusPinId;
+      return;
     }
-    return {
-      pinAvatarSmall: <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={22} />,
-      pinAvatarGhost: <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />,
-    };
-  }, [isPinPopover, focusPin, authorProfile]);
+    if (isTrackedPin && !activeFocusPin && hadFocusPinIdRef.current === state.focusPinId) {
+      dismissVerifiedPin();
+    } else if (!isTrackedPin) {
+      hadFocusPinIdRef.current = null;
+    }
+  }, [state.anchor, state.focusPinId, activeFocusPin, dismissVerifiedPin]);
+
+  return useCallback(async item => {
+    if (!item?.id) return false;
+    const ok = await handleVerifyItem?.(item.id);
+    if (ok === false) {
+      const errMsg = getLastError?.();
+      showTransientStatus?.(errMsg || '验收未生效，请刷新页面后重试', 4000);
+      return false;
+    }
+    if (shouldDismissPinAfterVerify({ state: stateRef.current, focusPin: activeFocusPin, verifiedItemId: item.id })) {
+      dismissVerifiedPin();
+    }
+    return ok;
+  }, [handleVerifyItem, stateRef, activeFocusPin, dismissVerifiedPin, showTransientStatus, getLastError]);
+}
+
+/**
+ * 胶囊输入框失焦立刻收起守卫：捕获胶囊内部 pointerdown 防止点击左侧 Agent 图标/语音/发送/删除时误收起，
+ * 外部失焦（含点进画板 iframe、点空白、点侧栏或 Tab 切出）立刻触发 dismissRef。
+ */
+export function useCapsuleBlurDismiss({
+  isComposerActive = true, setCapsuleInputFocused, portalRef, submenuOpenRef, anySubmenuOpen, submitting, composing, voiceActive, dismissRef,
+}) {
+  const internalPointerRef = useRef({ down: false, timer: null });
+  const activeRef = useRef(isComposerActive);
+  activeRef.current = isComposerActive;
+  useEffect(() => () => clearTimeout(internalPointerRef.current.timer), []);
+  const markInternalPointerDown = useCallback(() => {
+    internalPointerRef.current.down = true;
+    clearTimeout(internalPointerRef.current.timer);
+    internalPointerRef.current.timer = setTimeout(() => { internalPointerRef.current.down = false; }, 50);
+  }, []);
+  const handleCapsuleInputFocusChange = useCallback((focused, event = null) => {
+    setCapsuleInputFocused(focused);
+    if (!focused && activeRef.current && shouldDismissComposerOnBlur({
+      relatedTarget: event?.relatedTarget ?? null,
+      currentTarget: event?.currentTarget ?? null,
+      portalEl: portalRef?.current ?? null,
+      internalPointerDown: internalPointerRef.current.down,
+      submenuOpen: Boolean(submenuOpenRef?.current || anySubmenuOpen),
+      submitting: Boolean(submitting),
+      composing: Boolean(composing),
+      voiceActive: Boolean(voiceActive),
+    })) {
+      dismissRef?.current?.({ hideCompletely: true, fromOutside: true });
+    }
+  }, [setCapsuleInputFocused, portalRef, submenuOpenRef, anySubmenuOpen, submitting, composing, voiceActive, dismissRef]);
+  return { markInternalPointerDown, handleCapsuleInputFocusChange };
 }
 
 /** 统一求解随行 AI 悬浮球与头像钉容器本体形变落点。 */
@@ -434,15 +518,20 @@ export function useCompanionPlacementSolver({
     if (!state.anchor) {
       pinnedSideRef.current = { key: '', side: null, expandDir: null, layoutVersion, pointerKey: '', draggedSeq: 0 };
       prevPlacementRef.current = null;
-      return { placement: null, pinMorph: null, safeViewport: safe, livePinPoint: null };
+      return { placement: null, pinMorph: null, safeViewport: safe, livePinPoint: null, resolvedObstacles: EMPTY_LIST };
     }
     if (isPinPopover) {
       const planeRect = layoutSnapshot?.planeRect ?? null;
       const projected = (focusPin && anchorStore && liveCamera && planeRect)
         ? anchorStore.projectPinToScreen(focusPin, liveCamera, planeRect, bridges, { includeAvoidance: true, activeSceneOnly: true })
         : (state.anchor.freeCanvas && state.anchor.worldPoint && liveCamera && planeRect
-          ? worldToScreen(state.anchor.worldPoint, liveCamera, planeRect)
-          : null);
+          ? (() => {
+            const raw = worldToScreen(state.anchor.worldPoint, liveCamera, planeRect);
+            return raw ? { x: raw.x + PIN_SIZE / 2, y: raw.y - PIN_SIZE / 2 } : null;
+          })()
+          : (state.anchor.parkedBoardDraft && state.anchor.boardId && anchorStore && liveCamera && planeRect
+            ? projectBoardDraftPoint(state.anchor, { anchorStore, camera: liveCamera, planeRect, bridges })
+            : null));
       const screenPoint = (projected && Number.isFinite(projected.x) && Number.isFinite(projected.y))
         ? { x: Math.round(projected.x), y: Math.round(projected.y) }
         : (state.anchor.point ?? null);
@@ -463,7 +552,7 @@ export function useCompanionPlacementSolver({
           layoutVersion, pointerKey: '', draggedSeq: 0,
         };
       }
-      return { placement: null, pinMorph: solved, safeViewport: safe, livePinPoint: screenPoint };
+      return { placement: null, pinMorph: solved, safeViewport: safe, livePinPoint: screenPoint, resolvedObstacles: EMPTY_LIST };
     }
 
     const hasStyleContext = Boolean(state.styleSummary || state.styleDiffs?.length);
@@ -471,18 +560,33 @@ export function useCompanionPlacementSolver({
       ? { surfaceWidth: COMPANION_COMPOSER_WIDTH, surfaceHeight: COMPANION_COMPOSER_HEIGHT + (hasStyleContext ? 36 : 0) }
       : null;
     const draggedSeq = activeDraggedPos?.seq ?? 0;
+    const targetOrPointerChanged = pinnedSideRef.current.key !== anchorTargetKey || pinnedSideRef.current.pointerKey !== pointerKey;
     if (
-      pinnedSideRef.current.key !== anchorTargetKey
+      targetOrPointerChanged
       || pinnedSideRef.current.draggedSeq !== draggedSeq
-      || (!keepExpandLock && (pinnedSideRef.current.layoutVersion !== layoutVersion || pinnedSideRef.current.pointerKey !== pointerKey))
+      || (!keepExpandLock && pinnedSideRef.current.layoutVersion !== layoutVersion)
     ) {
-      pinnedSideRef.current = { key: anchorTargetKey, side: null, expandDir: null, layoutVersion, pointerKey, draggedSeq };
+      if (!keepExpandLock) prevPlacementRef.current = null;
+      pinnedSideRef.current = {
+        key: anchorTargetKey,
+        side: keepExpandLock && !targetOrPointerChanged ? pinnedSideRef.current.side : null,
+        expandDir: keepExpandLock && pinnedSideRef.current.key === anchorTargetKey ? pinnedSideRef.current.expandDir : null,
+        layoutVersion, pointerKey, draggedSeq,
+      };
     }
     const lockedExpandDir = keepExpandLock ? pinnedSideRef.current.expandDir : null;
+    const collidesVisiblePin = box => {
+      if (!box || !isPill || isCommentDraft || !anchorStore?.projectVisiblePinPoints || !layoutSnapshot?.planeRect) return false;
+      const pinPoints = anchorStore.projectVisiblePinPoints(liveCamera ?? canvasCameraStore.getSnapshot(), layoutSnapshot.planeRect);
+      return isPointNearUnifiedPin({ x: box.x + COMPANION_PILL_SIZE / 2, y: box.y + COMPANION_PILL_SIZE / 2 }, pinPoints, 48);
+    };
     if (activeDraggedPos) {
       const draggedResolved = computeDraggedCompanionPlacement({
         draggedPos: activeDraggedPos, safe, phase: placementPhase, lockedExpandDir, ...composerSurfaceSize,
       });
+      if (collidesVisiblePin(draggedResolved)) {
+        return { placement: null, pinMorph: null, safeViewport: safe, livePinPoint: null, resolvedObstacles: EMPTY_LIST };
+      }
       if (draggedResolved) {
         prevPlacementRef.current = draggedResolved;
         const nextExpandDir = (!isPill && draggedResolved.expandDir)
@@ -490,30 +594,44 @@ export function useCompanionPlacementSolver({
           : (keepExpandLock ? (pinnedSideRef.current.expandDir ?? draggedResolved.expandDir ?? null) : (draggedResolved.expandDir ?? null));
         pinnedSideRef.current = { key: anchorTargetKey, side: draggedResolved.side ?? null, expandDir: nextExpandDir, layoutVersion, pointerKey, draggedSeq };
       }
-      return { placement: draggedResolved, pinMorph: null, safeViewport: safe, livePinPoint: null };
+      return { placement: draggedResolved, pinMorph: null, safeViewport: safe, livePinPoint: null, resolvedObstacles: EMPTY_LIST };
     }
 
     let effectiveAnchor = state.anchor;
     if (isCommentDraft && state.anchor.freeCanvas && state.anchor.worldPoint && liveCamera && layoutSnapshot?.planeRect) {
       const projected = worldToScreen(state.anchor.worldPoint, liveCamera, layoutSnapshot.planeRect);
-      if (projected) effectiveAnchor = { ...state.anchor, point: { x: Math.round(projected.x), y: Math.round(projected.y) } };
+      if (projected) {
+        effectiveAnchor = {
+          ...state.anchor,
+          point: { x: Math.round(projected.x + PIN_SIZE / 2), y: Math.round(projected.y - PIN_SIZE / 2) },
+        };
+      }
     }
     const effectiveLockedSide = state.lockedSide ?? (keepExpandLock ? pinnedSideRef.current.side : null);
+    const resolvedObstacles = obstacles ?? (
+      (anchorStore && liveCamera && layoutSnapshot?.planeRect)
+        ? collectCompanionLiveObstacles(effectiveAnchor, { anchorStore, camera: liveCamera, planeRect: layoutSnapshot.planeRect, doc: null })
+        : (layoutSnapshot?.liveObstacles ?? EMPTY_LIST)
+    );
     const resolved = computeCompanionPlacement({
       anchor: effectiveAnchor, viewport: vp, phase: placementPhase, ...composerSurfaceSize,
-      obstacles: obstacles ?? layoutSnapshot?.liveObstacles ?? EMPTY_LIST, lastPointerPoint,
+      obstacles: resolvedObstacles, lastPointerPoint,
       inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar, leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
-      prevSide: state.placementSide, prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide, lockedExpandDir,
+      prevSide: prevPlacementRef.current ? state.placementSide : null,
+      prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide, lockedExpandDir,
     });
+    if (collidesVisiblePin(resolved)) {
+      return { placement: null, pinMorph: null, safeViewport: safe, livePinPoint: null, resolvedObstacles };
+    }
     if (resolved) {
       prevPlacementRef.current = resolved;
-      const nextSide = pinnedSideRef.current.side || (resolved.side && resolved.side !== 'center' ? resolved.side : null);
+      const nextSide = (keepExpandLock && pinnedSideRef.current.side) || (resolved.side && resolved.side !== 'center' ? resolved.side : null);
       const nextExpandDir = (!isPill && resolved.expandDir)
         ? resolved.expandDir
         : (keepExpandLock ? (pinnedSideRef.current.expandDir ?? resolved.expandDir ?? null) : (resolved.expandDir ?? null));
       pinnedSideRef.current = { key: anchorTargetKey, side: nextSide, expandDir: nextExpandDir, layoutVersion, pointerKey, draggedSeq };
     }
-    return { placement: resolved, pinMorph: null, safeViewport: safe, livePinPoint: null };
+    return { placement: resolved, pinMorph: null, safeViewport: safe, livePinPoint: null, resolvedObstacles };
   }, [
     state.anchor, isPinPopover, isCommentDraft, focusPin, anchorStore, liveCamera, liveAnchorSnap, bridges,
     anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, rawTargetWidth,
@@ -533,7 +651,7 @@ export async function deleteCompanionDraftPin({
     else review?.closeDraft?.({ discard: true });
     return true;
   }
-  if (anchor?.freeCanvas && (anchor.draftId || pinId)) {
+  if ((anchor?.freeCanvas || anchor?.parkedBoardDraft) && (anchor.draftId || pinId)) {
     review?.discardFreeDraft?.(anchor.draftId ?? pinId);
     return true;
   }
@@ -586,6 +704,16 @@ export async function submitCompanionPromptAction({
     return Boolean(res?.ok !== false);
   }
 
+  if (anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor?.parkedBoardDraft && review?.submitDirect) {
+    if (!trimmed) return false;
+    const res = await review.submitDirect(trimmed, {
+      targetAgentId: resolvedTargetId, skills, preferredMcps,
+      parkedDraftId: anchor.draftId, parkedDraft: anchor.parkedEntry,
+    });
+    if (res?.ok !== false) onResetFreeDraft?.();
+    return Boolean(res?.ok !== false);
+  }
+
   if (anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor?.commentItemId && trimmed) {
     if (anchor.commentAnnotationId) await review?.updateDraftAnnotationText?.(anchor.commentAnnotationId, trimmed);
     const ok = await dispatchTargetItems?.({
@@ -597,7 +725,14 @@ export async function submitCompanionPromptAction({
   const hasExplicitNullBoard = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor.boardId === null;
   const boardId = hasExplicitNullBoard ? null : (anchor?.boardId ?? selectedBoardIds[0] ?? null);
   const isSectionTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.SECTION;
-  const isElementPin = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && Boolean(anchor?.selector || anchor?.anchorId || anchor?.anchor);
+  const hasConcretePinElement = Boolean(
+    anchor?.selector
+    || anchor?.normalizedPoint
+    || anchor?.anchor?.element?.selector
+    || anchor?.anchor?.element?.point
+    || anchor?.anchor?.target?.css,
+  );
+  const isElementPin = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && hasConcretePinElement;
   const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT || isElementPin;
   const targetType = isElementTarget ? 'element' : isSectionTarget ? 'section' : boardId ? 'board' : 'scene';
 
@@ -618,9 +753,10 @@ export async function submitCompanionPromptAction({
   const anchorId = anchor?.anchorId ?? fullAnchor?.anchorId ?? null;
   const cachedCrop = anchorId ? companionStreamStore.getAnchorCrop(anchorId) : null;
   if (fullAnchor && cachedCrop && !fullAnchor.cropRef) fullAnchor = { ...fullAnchor, cropRef: cachedCrop };
+  const fallbackBoardPt = deriveBoardPointFromAnchor(fullAnchor);
   const normalizedPt = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
-    ? (anchor.normalizedPoint ?? fullAnchor?.element?.point ?? null)
-    : (anchor?.point ?? fullAnchor?.element?.point ?? null);
+    ? (anchor.normalizedPoint ?? fallbackBoardPt)
+    : (anchor?.point ?? fallbackBoardPt);
 
   let created = null;
   try {

@@ -330,7 +330,7 @@ export function computePinContainerMorphPlacement({
   const expandDirWidth = safeRect.width > 0
     ? Math.min(Math.max(resolvedWidth, PIN_POPOVER_CARD_WIDTH), safeRect.width)
     : Math.max(resolvedWidth, PIN_POPOVER_CARD_WIDTH);
-  const comfortHeight = resolveComfortHeight(phase);
+  const comfortHeight = Math.max(resolveComfortHeight(phase), PIN_POPOVER_COMFORT_HEIGHT_CARD);
   const minVerticalHeight = Math.min(PIN_POPOVER_MIN_VERTICAL_HEIGHT_PX, comfortHeight);
 
   const hTop = (py + r) - safeRect.top;
@@ -354,6 +354,8 @@ export function computePinContainerMorphPlacement({
 
   const rawLeft = expandDir === 'right' ? pinLeft : (px + r - resolvedWidth);
   const left = Math.round(clamp(rawLeft, safeRect.left, safeRect.right - resolvedWidth));
+  const right = Math.round(vp.width - (left + resolvedWidth));
+  const collapsedRight = Math.round(vp.width - (pinLeft + effectivePinSize));
   const originInset = Math.min(pinRadius, resolvedWidth / 2);
   const originX = Math.round(clamp(px - left, originInset, resolvedWidth - originInset));
 
@@ -377,6 +379,7 @@ export function computePinContainerMorphPlacement({
       expandDir,
       anchorEdge: 'bottom',
       left,
+      right,
       top: null,
       bottom,
       width: resolvedWidth,
@@ -386,6 +389,7 @@ export function computePinContainerMorphPlacement({
       transformOrigin: `${originX}px 100%`,
       pinLeft,
       pinTop,
+      collapsedRight,
       collapsedBottom,
       collapsedTop,
       pinSize: effectivePinSize,
@@ -404,6 +408,7 @@ export function computePinContainerMorphPlacement({
     expandDir,
     anchorEdge: 'top',
     left,
+    right,
     top,
     bottom: null,
     width: resolvedWidth,
@@ -413,6 +418,7 @@ export function computePinContainerMorphPlacement({
     transformOrigin: `${originX}px 0%`,
     pinLeft,
     pinTop,
+    collapsedRight,
     collapsedBottom,
     collapsedTop,
     pinSize: effectivePinSize,

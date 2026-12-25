@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
@@ -17,17 +17,11 @@ import {
   shouldInitialComposerMultiline,
   useComposerMultiline,
 } from '../ui/companion-composer';
-import { MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { AgentPickerPopover } from './agent-picker-popover';
-import { SlashCommandMenu, handleSlashKeyDown } from './slash-command-menu';
-import {
-  SLASH_ITEM_KINDS,
-  applySlashSelection,
-  clampActiveIndex,
-  filterSlashItems,
-  parseSlashTrigger,
-} from './slash-command-model.mjs';
+import { AgentTargetIcon } from './agent-status-pill';
+import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 
 const EMPTY = Object.freeze([]);
 export const CAPSULE_EXPANDED_WIDTH = 368;
@@ -94,6 +88,7 @@ export function CompanionCapsule({
   selectedSlashIds = EMPTY,
   skills = EMPTY,
   mcps = EMPTY,
+  slashCandidates = null,
   agents = EMPTY,
   sceneSessions = EMPTY,
   targetAgent = null,
@@ -133,10 +128,6 @@ export function CompanionCapsule({
     setInternalPickerView(nextView);
     onAgentPickerViewChange?.(nextView);
   };
-  const [caret, setCaret] = useState(0);
-  const [dismissedSig, setDismissedSig] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [slashPlacement, setSlashPlacement] = useState('top');
   const [frameHeight, setFrameHeight] = useState(null);
   const [heightAnimating, setHeightAnimating] = useState(false);
   const [dismissedMorphSeq, setDismissedMorphSeq] = useState(-1);
@@ -146,11 +137,11 @@ export function CompanionCapsule({
   const inputRef = useRef(null);
   const frameHeightRef = useRef(null);
 
+  const isSessionFollowUp = Boolean(pinContext && onExpandSession);
   const hasVoiceTrigger = Boolean(voice?.availability?.visible && promptVoicePhase !== 'recording');
   const singleLineBudgetPx = Math.max(
     116,
     276
-      - (onExpandSession ? 32 : 0)
       - (hasVoiceTrigger ? 32 : 0)
       - (onDeleteDraft ? 32 : 0),
   );
@@ -171,10 +162,8 @@ export function CompanionCapsule({
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
   const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
-  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
   const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
-  const hasPinContext = Boolean(pinContext && !hasStyleBar);
-  const hasContextBar = Boolean(hasPinContext || hasStyleBar || hasActiveTags);
+  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
   const isSingleRowSteady = !multiline && !hasContextBar;
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
@@ -210,62 +199,20 @@ export function CompanionCapsule({
     return () => observer.disconnect();
   }, [reduced, multiline, hasContextBar]);
 
-  const slashTrigger = useMemo(() => parseSlashTrigger(text, caret), [text, caret]);
-  const slashSig = slashTrigger ? `${slashTrigger.start}:${slashTrigger.query}` : '';
-  const slashOpen = Boolean(slashTrigger && slashSig !== dismissedSig);
-  const slashItems = useMemo(
-    () => (slashOpen ? filterSlashItems({ skills, mcps, query: slashTrigger.query }) : EMPTY),
-    [slashOpen, skills, mcps, slashTrigger?.query],
-  );
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [slashSig]);
-
-  useEffect(() => {
-    onSlashOpenChange?.(slashOpen);
-    return () => onSlashOpenChange?.(false);
-  }, [slashOpen, onSlashOpenChange]);
-
-  useLayoutEffect(() => {
-    if (!slashOpen) return;
-    const nextPlacement = resolveSlashMenuPlacement(capsuleRef.current?.getBoundingClientRect?.());
-    setSlashPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
-  }, [slashOpen, slashSig]);
-
-  const handleChooseSlashItem = item => {
-    if (!item) return;
-    onSelectSlashItem?.(item);
-    if (slashTrigger) {
-      const { nextText, nextCaret } = applySlashSelection(text, slashTrigger, item);
-      onChangeText?.(nextText);
-      setCaret(nextCaret);
-      setDismissedSig('');
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (el) {
-          el.focus?.({ preventScroll: true });
-          el.setSelectionRange?.(nextCaret, nextCaret);
-        }
-      });
-    }
-  };
+  const slash = useSlashCommandTrigger({
+    text,
+    skills,
+    mcps,
+    slashCandidates,
+    inputRef,
+    onChangeText,
+    onSelectSlashItem,
+    onOpenChange: onSlashOpenChange,
+  });
 
   const handleKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
-    if (slashOpen) {
-      const handled = handleSlashKeyDown(event, {
-        items: slashItems,
-        activeIndex: clampActiveIndex(activeIndex, slashItems.length),
-        onMove: setActiveIndex,
-        onSelect: handleChooseSlashItem,
-        onClose: () => setDismissedSig(slashSig),
-      });
-      if (handled) {
-        event.stopPropagation?.();
-        return;
-      }
-    }
+    if (slash.handleKeyDown(event)) return;
     if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       onDismiss?.();
@@ -286,14 +233,14 @@ export function CompanionCapsule({
       ? { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING }
       : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
   const morphRevealTransition = { delay: 0.04, duration: 0.15, ease: MOTION_EASE.out };
-  const agentButtonTooltip = targetAgent
-    ? `当前会话：${targetAgent.displayName || targetAgent.name || targetAgent.brandLabel || 'AI'}`
-    : '选择会话与模型';
+  const linkedAgent = targetAgent && (targetAgent.agentId || targetAgent.brand || targetAgent.name || targetAgent.displayName)
+    ? targetAgent
+    : null;
 
   const layoutSpring = reduced
     ? { duration: MOTION_DURATION.reduced }
     : { layout: BAR_REFLOW_SPRING };
-  const layoutMode = reduced ? undefined : 'position';
+  const layoutMode = reduced || (!multiline && !heightAnimating) ? undefined : 'position';
 
   const triggerIconNode = (
     <span className="companion-trigger-morph-slot">
@@ -314,53 +261,50 @@ export function CompanionCapsule({
       <motion.span
         key={isMorphEntry ? `plus-enter-${morphSeq}` : 'plus-steady'}
         className="companion-trigger-morph-layer"
-        data-testid="companion-trigger-plus"
+        data-testid={linkedAgent ? 'companion-trigger-agent' : 'companion-trigger-plus'}
         initial={isMorphEntry ? { opacity: 0, scale: 0.32, rotate: -90 } : false}
         animate={{ opacity: 1, scale: 1, rotate: 0 }}
         transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
       >
-        <Glyph name="Plus" size={18} />
+        {linkedAgent
+          ? <AgentTargetIcon agent={linkedAgent} size={16} fallback={<Glyph name="Plus" size={18} />} />
+          : <Glyph name="Plus" size={18} />}
       </motion.span>
     </span>
   );
 
-  const leadingNodes = (
-    <>
-      {onExpandSession && (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          className="companion-capsule-icon-btn"
-          label="查看完整对话"
-          tooltip="查看完整对话"
-          data-testid="companion-pin-expand-chat"
-          icon={<Glyph name="MessagesSquare" size={16} />}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
-            event.stopPropagation();
-            onExpandSession();
-          }}
-        />
-      )}
-      <IconButton
-        size="sm"
-        variant="ghost"
-        className="companion-agent-trigger companion-capsule-icon-btn"
-        label="选择会话与模型"
-        tooltip={agentButtonTooltip}
-        data-testid="companion-agent-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={agentPickerOpen}
-        icon={triggerIconNode}
-        onPointerDown={event => {
-          event.stopPropagation();
-        }}
-        onClick={event => {
-          event.stopPropagation();
-          onAgentPickerOpenChange?.(!agentPickerOpen);
-        }}
-      />
-    </>
+  const leadingNodes = isSessionFollowUp ? (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      className="companion-capsule-icon-btn"
+      label="展开完整对话"
+      data-testid="companion-pin-expand-chat"
+      icon={<Glyph name="Maximize2" size={16} />}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => {
+        event.stopPropagation();
+        onExpandSession();
+      }}
+    />
+  ) : (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      className="companion-agent-trigger companion-capsule-icon-btn"
+      label={linkedAgent ? `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}` : '选择会话与模型'}
+      data-testid="companion-agent-trigger"
+      aria-haspopup="dialog"
+      aria-expanded={agentPickerOpen}
+      icon={triggerIconNode}
+      onPointerDown={event => {
+        event.stopPropagation();
+      }}
+      onClick={event => {
+        event.stopPropagation();
+        onAgentPickerOpenChange?.(!agentPickerOpen);
+      }}
+    />
   );
 
   const actionNodes = (
@@ -419,47 +363,53 @@ export function CompanionCapsule({
       onCompositionStart={() => onComposingChange?.(true)}
       onCompositionEnd={() => onComposingChange?.(false)}
     >
-      {slashOpen && (
-        <SlashCommandMenu
+      <AnimatePresence>
+        {slash.slashOpen && (
+          <SlashCommandMenu
+            key="slash-menu"
+            ref={slash.menuRef}
+            anchorRef={capsuleRef}
+            items={slash.slashItems}
+            selectedIds={selectedSlashIds}
+            query={slash.query}
+            resetKey={slash.slashSig}
+            placement="top"
+            onSelect={slash.handleChooseSlashItem}
+            onClose={slash.closeSlashMenu}
+          />
+        )}
+      </AnimatePresence>
+
+      {!isSessionFollowUp && (
+        <AgentPickerPopover
+          open={agentPickerOpen}
           anchorRef={capsuleRef}
-          items={slashItems}
-          activeIndex={activeIndex}
-          selectedIds={selectedSlashIds}
-          query={slashTrigger?.query ?? ''}
-          placement={slashPlacement}
-          onHoverIndex={setActiveIndex}
-          onSelect={handleChooseSlashItem}
-          onClose={() => setDismissedSig(slashSig)}
+          placement="above"
+          alignment="start"
+          matchAnchorWidth
+          testId="companion-agent-popover"
+          popoverClassName="companion-agent-popover"
+          view={agentPickerView}
+          onViewChange={setAgentPickerView}
+          launchState={launchState}
+          agents={sceneSessions.length ? sceneSessions : agents}
+          selectedAgentId={targetAgent?.agentId ?? null}
+          currentGroupId={sceneId}
+          currentGroupTitle={sceneTitle}
+          storage={storage}
+          confirmLabel="新建并设为当前"
+          onSelectSession={agent => {
+            onSelectSession?.(agent);
+            onAgentPickerOpenChange?.(false);
+          }}
+          onConfirmLaunch={onConfirmLaunch ? async cfg => {
+            const res = await onConfirmLaunch(cfg);
+            if (res?.ok) onAgentPickerOpenChange?.(false);
+            return res;
+          } : null}
+          onClose={() => onAgentPickerOpenChange?.(false)}
         />
       )}
-
-      <AgentPickerPopover
-        open={agentPickerOpen}
-        anchorRef={capsuleRef}
-        placement="above"
-        alignment="start"
-        testId="companion-agent-popover"
-        popoverClassName="companion-agent-popover"
-        view={agentPickerView}
-        onViewChange={setAgentPickerView}
-        launchState={launchState}
-        agents={sceneSessions.length ? sceneSessions : agents}
-        selectedAgentId={targetAgent?.agentId ?? null}
-        currentGroupId={sceneId}
-        currentGroupTitle={sceneTitle}
-        storage={storage}
-        confirmLabel="新建并设为当前"
-        onSelectSession={agent => {
-          onSelectSession?.(agent);
-          onAgentPickerOpenChange?.(false);
-        }}
-        onConfirmLaunch={onConfirmLaunch ? async cfg => {
-          const res = await onConfirmLaunch(cfg);
-          if (res?.ok) onAgentPickerOpenChange?.(false);
-          return res;
-        } : null}
-        onClose={() => onAgentPickerOpenChange?.(false)}
-      />
 
       <motion.div
         className="companion-capsule-frame"
@@ -472,34 +422,6 @@ export function CompanionCapsule({
         <div ref={innerRef} className="companion-capsule-inner">
           {hasContextBar && (
             <div className="companion-capsule-context">
-              {hasPinContext && (
-                <button
-                  type="button"
-                  className="companion-pin-context-bar"
-                  data-testid="companion-pin-context"
-                  data-matrix-state={pinContext.state}
-                  data-tone={pinContext.tone}
-                  onClick={event => {
-                    event.stopPropagation();
-                    onExpandSession?.();
-                  }}
-                >
-                  <span className="companion-pin-context-head">
-                    <span className="companion-pin-context-badge" data-tone={pinContext.tone} data-testid="companion-pin-context-badge">
-                      {pinContext.badge}
-                    </span>
-                    <span className="companion-pin-context-headline" data-testid="companion-pin-context-headline">
-                      {pinContext.headline}
-                    </span>
-                    {onExpandSession && <Glyph name="ChevronRight" size={13} className="companion-pin-context-chevron" />}
-                  </span>
-                  {pinContext.subtext ? (
-                    <span className="companion-pin-context-subtext" data-testid="companion-pin-context-subtext">
-                      {pinContext.subtext}
-                    </span>
-                  ) : null}
-                </button>
-              )}
               {hasStyleBar && renderCompanionStyleDiffBar({
                 styleDiffs,
                 summaryText: styleSummary,
@@ -557,18 +479,14 @@ export function CompanionCapsule({
                 disabled={submitting}
                 value={text}
                 onFocus={() => onInputFocusChange?.(true)}
-                onBlur={() => onInputFocusChange?.(false)}
+                onBlur={event => onInputFocusChange?.(false, event)}
                 onChange={event => {
                   const nextVal = event.target.value;
                   const nextCaret = event.target.selectionStart ?? nextVal.length;
                   onChangeText?.(nextVal);
-                  setCaret(nextCaret);
-                  setDismissedSig('');
+                  slash.handleInputChange(nextVal, nextCaret);
                 }}
-                onSelect={event => {
-                  const nextCaret = event.currentTarget.selectionStart;
-                  if (Number.isFinite(nextCaret)) setCaret(nextCaret);
-                }}
+                onSelect={slash.handleInputSelect}
                 onKeyDown={handleKeyDown}
               />
             ),

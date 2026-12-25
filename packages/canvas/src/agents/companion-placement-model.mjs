@@ -5,23 +5,13 @@
  */
 
 export const COMPANION_STATES = Object.freeze({
-  HIDDEN: 'hidden',
-  PILL: 'pill',
-  HOVER_ARMING: 'hover-arming',
-  COMPOSER: 'composer',
-  SESSION_CARD: 'session-card',
-  HOVER_LEAVING: 'hover-leaving',
+  HIDDEN: 'hidden', PILL: 'pill', HOVER_ARMING: 'hover-arming',
+  COMPOSER: 'composer', SESSION_CARD: 'session-card', HOVER_LEAVING: 'hover-leaving',
 });
 
 export const COMPANION_ANCHOR_KINDS = Object.freeze({
-  SCENE_CREATED: 'scene-created',
-  EMPTY_SCENE: 'empty-scene',
-  BOARD: 'board',
-  BOARDS: 'boards',
-  SECTION: 'section',
-  ELEMENT: 'element',
-  PIN: 'pin',
-  COMMENT_DRAFT: 'comment-draft',
+  SCENE_CREATED: 'scene-created', EMPTY_SCENE: 'empty-scene', BOARD: 'board', BOARDS: 'boards',
+  SECTION: 'section', ELEMENT: 'element', PIN: 'pin', COMMENT_DRAFT: 'comment-draft',
 });
 
 export const COMPANION_PILL_SIZE = 44;
@@ -38,14 +28,10 @@ export const TOP_HEADING_EXTRA_GAP_PX = 10;
 export const VIEWPORT_PADDING_PX = 12;
 
 const VALID_SIDES = new Set(['left', 'right', 'top', 'bottom']);
-const POINTER_FIRST_ANCHOR_KINDS = new Set([
-  COMPANION_ANCHOR_KINDS.BOARD,
-  COMPANION_ANCHOR_KINDS.BOARDS,
-  COMPANION_ANCHOR_KINDS.SECTION,
-]);
+const POINTER_FIRST_ANCHOR_KINDS = new Set([COMPANION_ANCHOR_KINDS.BOARD, COMPANION_ANCHOR_KINDS.BOARDS, COMPANION_ANCHOR_KINDS.SECTION]);
 const POINTER_SIDE_ORDER = ['right', 'left', 'bottom', 'top'];
 const LEFT_DOCK_THRESHOLD_PX = 32;
-const ACTION_KINDS = new Set(['board-actions', 'board-heading', 'section-actions']);
+const ACTION_KINDS = new Set(['board-actions']);
 const CHROME_KINDS = new Set(['inspector', 'toolbar', 'left-panel', 'bottom-bar']);
 const GROW_ORIGIN_BY_EXPAND_DIR = Object.freeze({ left: 'right center', right: 'left center' });
 
@@ -139,43 +125,26 @@ function computeSafeViewport({ viewport, inspectorRect, toolbarRect, leftPanelRe
     bottom: bottomBar ? Math.min(vp.bottom - padding, bottomBar.top - padding) : (vp.bottom - padding),
   };
   if (safe.right <= safe.left + COMPANION_PILL_SIZE) safe.right = toolbarRightLimit;
-  if (safe.right <= safe.left + COMPANION_PILL_SIZE) {
-    safe.left = vp.left + padding;
-    safe.right = vp.right - padding;
-  }
-  if (safe.bottom <= safe.top + COMPANION_PILL_SIZE) {
-    safe.top = vp.top + padding;
-    safe.bottom = vp.bottom - padding;
-  }
+  if (safe.right <= safe.left + COMPANION_PILL_SIZE) { safe.left = vp.left + padding; safe.right = vp.right - padding; }
+  if (safe.bottom <= safe.top + COMPANION_PILL_SIZE) { safe.top = vp.top + padding; safe.bottom = vp.bottom - padding; }
   return { safe, leftPanel, hasVisibleLeftPanel };
 }
 
-/**
- * 导出当前安全视口边界 `safe`（扣除左右面板、工具栏、底栏与视口内边距），供悬浮球自由拖拽约束与释放停驻复用。
- */
+/** 导出当前安全视口边界 `safe`（扣除左右面板、工具栏、底栏与视口内边距），供悬浮球自由拖拽约束与释放停驻复用。 */
 export function computeCompanionSafeViewport({
-  viewport = null,
-  inspectorRect = null,
-  toolbarRect = null,
-  leftPanelRect = null,
-  bottomBarRect = null,
-  padding = VIEWPORT_PADDING_PX,
+  viewport = null, inspectorRect = null, toolbarRect = null, leftPanelRect = null, bottomBarRect = null, padding = VIEWPORT_PADDING_PX,
 } = {}) {
   return computeSafeViewport({ viewport, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect, padding }).safe;
 }
 
-/**
- * 计算悬浮球相对当前落点 `(pillX, pillY)` 在安全视口 `safe` 内的 Motion `dragConstraints` 偏移边界。
- */
+/** 计算悬浮球相对当前落点 `(pillX, pillY)` 在安全视口 `safe` 内的 Motion `dragConstraints` 偏移边界。 */
 export function computePillDragConstraints({ pillX = 0, pillY = 0, safe = null } = {}) {
   if (!safe) return { left: 0, right: 0, top: 0, bottom: 0 };
   const maxX = Math.max(safe.left, safe.right - COMPANION_PILL_SIZE);
   const maxY = Math.max(safe.top, safe.bottom - COMPANION_PILL_SIZE);
   return {
-    left: Math.round(Math.min(0, safe.left - pillX)),
-    right: Math.round(Math.max(0, maxX - pillX)),
-    top: Math.round(Math.min(0, safe.top - pillY)),
-    bottom: Math.round(Math.max(0, maxY - pillY)),
+    left: Math.round(Math.min(0, safe.left - pillX)), right: Math.round(Math.max(0, maxX - pillX)),
+    top: Math.round(Math.min(0, safe.top - pillY)), bottom: Math.round(Math.max(0, maxY - pillY)),
   };
 }
 
@@ -219,14 +188,13 @@ export function computeDraggedCompanionPlacement({
   });
 }
 
-function buildObstacleList({ anchor, obstacles = [], inspectorRect, toolbarRect, leftPanelRect, bottomBarRect }) {
+function buildObstacleList({ anchor: _anchor, obstacles = [], inspectorRect, toolbarRect, leftPanelRect, bottomBarRect }) {
   const list = [];
   for (const raw of obstacles ?? []) {
+    if (raw?.kind === 'board-heading' || raw?.kind === 'section-actions') continue;
     const r = normalizeRect(raw);
     if (r && r.width > 0 && r.height > 0) list.push(r);
   }
-  const titleRect = normalizeRect(anchor?.titleRect);
-  if (titleRect && titleRect.width > 0 && titleRect.height > 0) list.push({ ...titleRect, kind: 'section-actions' });
   for (const [raw, kind] of [[inspectorRect, 'inspector'], [toolbarRect, 'toolbar'], [leftPanelRect, 'left-panel'], [bottomBarRect, 'bottom-bar']]) {
     const r = normalizeRect(raw);
     if (r && r.width > 0 && r.height > 0) list.push({ ...r, kind });
@@ -382,19 +350,20 @@ function resolveTargetGeometry({ anchor, safe, lastPointerPoint }) {
     const rawEl = normalizeRect(anchor.rect);
     const outOfView = Boolean(anchor.elementOutOfView) || !rawEl
       || (boardRect && (rawEl.bottom < boardRect.top || rawEl.top > boardRect.bottom || rawEl.right < boardRect.left || rawEl.left > boardRect.right))
-      || rawEl.bottom < safe.top || rawEl.top > safe.bottom;
+      || rawEl.bottom < safe.top || rawEl.top > safe.bottom || rawEl.right < safe.left || rawEl.left > safe.right;
     if (outOfView && boardRect) {
       return { hostRect: boardRect, boardRect, elementRect: null, degradedToBoard: true, focusPoint: hasPointer ? lastPointerPoint : rectCenter(boardRect), useDistanceRanking: hasPointer };
     }
     const hostRect = boardRect ?? rawEl;
     if (!hostRect) return null;
     const elCenter = rawEl ? rectCenter(rawEl) : rectCenter(hostRect);
+    const pointerNearHost = hasPointer && lastPointerPoint.x >= hostRect.left - 48 && lastPointerPoint.x <= hostRect.right + 48;
     return {
       hostRect,
       boardRect,
       elementRect: rawEl,
       degradedToBoard: false,
-      focusPoint: rawEl ? { x: hasPointer ? lastPointerPoint.x : elCenter.x, y: elCenter.y } : (hasPointer ? lastPointerPoint : elCenter),
+      focusPoint: rawEl ? { x: pointerNearHost ? lastPointerPoint.x : elCenter.x, y: elCenter.y } : (hasPointer ? lastPointerPoint : elCenter),
       useDistanceRanking: Boolean(rawEl || hasPointer),
     };
   }
@@ -402,6 +371,74 @@ function resolveTargetGeometry({ anchor, safe, lastPointerPoint }) {
   const hostRect = normalizeRect(anchor.rect);
   if (!hostRect) return null;
   return { hostRect, boardRect, elementRect: null, degradedToBoard: false, focusPoint: hasPointer ? lastPointerPoint : rectCenter(hostRect), useDistanceRanking: hasPointer };
+}
+
+function isRectOffscreen(rect, safe) {
+  if (!rect || !safe) return false;
+  return Math.min(rect.right, safe.right) - Math.max(rect.left, safe.left) <= 8
+    || Math.min(rect.bottom, safe.bottom) - Math.max(rect.top, safe.top) <= 8;
+}
+
+function segmentIntersectsRect(x0, y0, x1, y1, rect, pad = 0) {
+  const minX = rect.left - pad;
+  const maxX = rect.right + pad;
+  const minY = rect.top - pad;
+  const maxY = rect.bottom + pad;
+  let t0 = 0.04;
+  let t1 = 0.96;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  for (const [p, q] of [[-dx, x0 - minX], [dx, maxX - x0], [-dy, y0 - minY], [dy, maxY - y0]]) {
+    if (Math.abs(p) < 1e-6) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+  }
+  return t0 <= t1;
+}
+
+/**
+ * 判定两个悬浮球落点之间的直线滑移路径是否穿越画板或跨目标正交对侧（用于阻断跨画板飞行残影）。
+ */
+export function doesCompanionGlideCrossObstacle({ prev = null, next = null, hostRect = null, obstacles = [] } = {}) {
+  if (!prev || !next) return false;
+  if (prev.targetKey && prev.targetKey === next.targetKey && prev.side && next.side) {
+    if ((prev.side === 'left' && next.side === 'right')
+      || (prev.side === 'right' && next.side === 'left')
+      || (prev.side === 'top' && next.side === 'bottom')
+      || (prev.side === 'bottom' && next.side === 'top')) {
+      return true;
+    }
+  }
+  const px0 = Number(prev.pillX ?? prev.x);
+  const py0 = Number(prev.pillY ?? prev.y);
+  const px1 = Number(next.pillX ?? next.x);
+  const py1 = Number(next.pillY ?? next.y);
+  if (![px0, py0, px1, py1].every(Number.isFinite)) return false;
+  if (Math.hypot(px1 - px0, py1 - py0) < 2) return false;
+  const cx0 = px0 + COMPANION_PILL_SIZE / 2;
+  const cy0 = py0 + COMPANION_PILL_SIZE / 2;
+  const cx1 = px1 + COMPANION_PILL_SIZE / 2;
+  const cy1 = py1 + COMPANION_PILL_SIZE / 2;
+  const pad = COMPANION_PILL_SIZE / 2 - 6;
+  const boxes = [];
+  const normHost = normalizeRect(hostRect);
+  if (normHost) boxes.push(normHost);
+  for (const raw of obstacles ?? []) {
+    if (!raw || (raw.kind !== 'active-board' && raw.kind !== 'neighbor-board' && raw.kind !== 'board')) continue;
+    const r = normalizeRect(raw);
+    if (r) boxes.push(r);
+  }
+  for (const box of boxes) {
+    const startInside = cx0 > box.left && cx0 < box.right && cy0 > box.top && cy0 < box.bottom;
+    const endInside = cx1 > box.left && cx1 < box.right && cy1 > box.top && cy1 < box.bottom;
+    if (startInside && endInside) continue;
+    if (segmentIntersectsRect(cx0, cy0, cx1, cy1, box, pad)) return true;
+  }
+  return false;
 }
 
 function compareLevel1(a, b) {
@@ -477,12 +514,12 @@ function computeDirectionalFreeSpan(side, pillX, pillY, expandBox, hostRect, all
  * - 落点压在画板、元素、操作栏、标题栏或侧栏内部（碰壁），或四向微偏移均碰壁/溢出 → 返回 null 退回四向正交外缘避让算法。
  */
 function tryPlaceAtPointer({
-  anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap,
+  anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap, forcePointer = false,
 }) {
-  if (!POINTER_FIRST_ANCHOR_KINDS.has(anchor.kind) || !isFinitePoint(lastPointerPoint)) return null;
+  if ((!forcePointer && !POINTER_FIRST_ANCHOR_KINDS.has(anchor.kind)) || !isFinitePoint(lastPointerPoint)) return null;
   const { x: px, y: py } = lastPointerPoint;
   if (px < safe.left || px > safe.right || py < safe.top || py > safe.bottom) return null;
-  if (pointInsideRect(lastPointerPoint, hostRect) || allObstacles.some(obs => pointInsideRect(lastPointerPoint, obs))) {
+  if ((hostRect && pointInsideRect(lastPointerPoint, hostRect)) || allObstacles.some(obs => pointInsideRect(lastPointerPoint, obs))) {
     return null;
   }
 
@@ -566,14 +603,44 @@ export function computeCompanionPlacement({
 
   const target = resolveTargetGeometry({ anchor, safe, lastPointerPoint });
   if (!target) return null;
-  const { hostRect, boardRect, elementRect, degradedToBoard, focusPoint, useDistanceRanking } = target;
+  let { hostRect, focusPoint, useDistanceRanking } = target;
+  const { boardRect, elementRect, degradedToBoard } = target;
   const isVisibleElement = anchor.kind === COMPANION_ANCHOR_KINDS.ELEMENT && Boolean(elementRect) && !degradedToBoard;
 
   const allObstacles = buildObstacleList({ anchor, obstacles, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect });
-  const pointerPlacement = tryPlaceAtPointer({
-    anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap,
-  });
-  if (pointerPlacement) return pointerPlacement;
+  const hostOffscreen = !isVisibleElement && isRectOffscreen(hostRect, safe);
+  if (hostOffscreen) {
+    const rawRef = isFinitePoint(lastPointerPoint) ? lastPointerPoint : rectCenter(hostRect);
+    const refPt = {
+      x: clamp(rawRef.x, safe.left + 4, safe.right - 4),
+      y: clamp(rawRef.y, safe.top + 4, safe.bottom - 4),
+    };
+    const offscreenDirect = tryPlaceAtPointer({
+      anchor, hostRect: null, allObstacles, lastPointerPoint: refPt, safe,
+      isPill, width, height, availW, lockedSide, lockedExpandDir, gap, forcePointer: true,
+    });
+    if (offscreenDirect) return offscreenDirect;
+    const contentObs = allObstacles.filter(obs => !CHROME_KINDS.has(obs.kind) && !isRectOffscreen(obs, safe));
+    const hitObs = contentObs.filter(obs => pointInsideRect(refPt, {
+      left: obs.left - gap, top: obs.top - gap, right: obs.right + gap, bottom: obs.bottom + gap,
+    }));
+    if (hitObs.length > 0) {
+      const left = Math.min(...hitObs.map(o => o.left));
+      const top = Math.min(...hitObs.map(o => o.top));
+      const right = Math.max(...hitObs.map(o => o.right));
+      const bottom = Math.max(...hitObs.map(o => o.bottom));
+      hostRect = { left, top, right, bottom, width: right - left, height: bottom - top, kind: 'obstacle' };
+    } else {
+      hostRect = { left: refPt.x - 2, top: refPt.y - 2, right: refPt.x + 2, bottom: refPt.y + 2, width: 4, height: 4, kind: 'pointer-proxy' };
+    }
+    focusPoint = refPt;
+    useDistanceRanking = true;
+  } else {
+    const pointerPlacement = tryPlaceAtPointer({
+      anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap,
+    });
+    if (pointerPlacement) return pointerPlacement;
+  }
   const actionObstacles = allObstacles.filter(obs => ACTION_KINDS.has(obs.kind));
   const activeBoardIds = new Set([...(anchor.boardId ? [anchor.boardId] : []), ...(Array.isArray(anchor.boardIds) ? anchor.boardIds.filter(Boolean) : [])]);
 

@@ -8,6 +8,7 @@ import {
   filterSlashItems,
   handleSlashKeyDown,
   parseSlashTrigger,
+  prepareSlashCandidates,
   SLASH_ITEM_KINDS,
 } from '../../src/agents/slash-command-model.mjs';
 
@@ -212,5 +213,83 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     assert.equal(flipped.placement, 'bottom');
     assert.equal(flipped.style.top, `${148 + 6}px`);
     assert.equal(flipped.left, 1440 - 320 - 12);
+  });
+
+  test('[业务] SlashCommandMenu：自治 activeIndex、纯 DOM 激活态（零 layoutId 伪层）与键盘导航自动滚动列表', async () => {
+    const { SlashCommandMenu, scrollSlashActiveItemIntoView } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const items = filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '' });
+    // 未传受控 activeIndex 时自治默认激活首项，且不挂载额外伪背景层
+    const defaultHtml = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items,
+      selectedIds: [],
+    }));
+    assert.match(defaultHtml, new RegExp(`data-active="true"[^>]*data-slash-item-id="${items[0].id}"`));
+    assert.match(defaultHtml, /class="slash-command-item-desc"/);
+    assert.doesNotMatch(defaultHtml, /slash-command-active-bg/);
+
+    const html = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items,
+      activeIndex: 1,
+      selectedIds: [],
+    }));
+    assert.doesNotMatch(html, /slash-command-active-bg/);
+
+    // 向下选中超出底部的条目 → 自动滚到底部留 4px 余量
+    const makeList = (scrollTop, itemTop, itemBottom) => ({
+      scrollTop,
+      getBoundingClientRect: () => ({ top: 100, bottom: 340, height: 240 }),
+      querySelector: sel => (sel === '[data-active="true"]' ? {
+        getBoundingClientRect: () => ({ top: itemTop, bottom: itemBottom, height: itemBottom - itemTop }),
+      } : null),
+    });
+    const belowList = makeList(0, 350, 392);
+    assert.equal(scrollSlashActiveItemIntoView(belowList, 5), true);
+    assert.equal(belowList.scrollTop, 392 - (340 - 4));
+
+    // 向上选中超出顶部的条目 → 自动滚到顶部留 4px 余量
+    const aboveList = makeList(120, 82, 124);
+    assert.equal(scrollSlashActiveItemIntoView(aboveList, 2), true);
+    assert.equal(aboveList.scrollTop, 120 - (104 - 82));
+
+    // 已完全在可视区内的条目 → 不抖动滚动条
+    const visibleList = makeList(40, 140, 182);
+    assert.equal(scrollSlashActiveItemIntoView(visibleList, 3), false);
+    assert.equal(visibleList.scrollTop, 40);
+
+    // 回绕到第 0 项 → 直接回到顶部露出首组标题
+    const wrapTopList = makeList(180, 100, 142);
+    assert.equal(scrollSlashActiveItemIntoView(wrapTopList, 0), true);
+    assert.equal(wrapTopList.scrollTop, 0);
+
+    // 入场 scale(0.96) 动画期间按未缩放 clientHeight 精确换算 scrollTop，杜绝欠冲跳动
+    const scaledList = {
+      scrollTop: 0,
+      clientHeight: 250,
+      getBoundingClientRect: () => ({ top: 100, bottom: 340, height: 240 }), // scale = 0.96
+      querySelector: sel => (sel === '[data-active="true"]' ? {
+        getBoundingClientRect: () => ({ top: 349.6, bottom: 388, height: 38.4 }),
+      } : null),
+    };
+    assert.equal(scrollSlashActiveItemIntoView(scaledList, 5), true);
+    assert.equal(Math.round(scaledList.scrollTop), Math.round((388 - (340 - 4 * 0.96)) / 0.96));
+  });
+
+  test('[业务] prepareSlashCandidates：预归一化检索索引与直接调用 filterSlashItems 结果严格一致', () => {
+    const candidates = prepareSlashCandidates({ skills: sampleSkills, mcps: sampleMcps });
+    assert.deepEqual(
+      filterSlashItems({ candidates, query: '' }),
+      filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '' }),
+    );
+    assert.deepEqual(
+      filterSlashItems({ candidates, query: '走查' }),
+      filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: '走查' }),
+    );
+    assert.deepEqual(
+      filterSlashItems({ candidates, query: 'figma' }),
+      filterSlashItems({ skills: sampleSkills, mcps: sampleMcps, query: 'figma' }),
+    );
   });
 });
