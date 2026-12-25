@@ -16,7 +16,9 @@ import {
   Token,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { VoicePill } from '../ui/voice-pill';
+import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceMicIcon, VoicePill, VoiceWaveStrip } from '../ui/voice-pill';
+import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import {
   CAPSULE_SINGLE_LINE_HEIGHT,
   renderCompanionComposerBody,
@@ -196,6 +198,14 @@ export function CompanionSessionCard({
       return merged;
     });
   }, [promptVoiceResult, onChangeFollowUpText]);
+  useEffect(() => {
+    if (!voice?.inlineVoiceEnabled || !voice?.live?.isListening) return;
+    const synced = voice.live.finalText;
+    if (typeof synced === 'string' && synced !== followUpText && !voice.live.hasDraft) {
+      setFollowUpText(synced);
+      onChangeFollowUpText?.(synced);
+    }
+  }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, followUpText, onChangeFollowUpText]);
 
   const sceneTurnIds = useMemo(
     () => new Set(turns.map(t => t?.turnId).filter(Boolean)),
@@ -293,33 +303,23 @@ export function CompanionSessionCard({
       && !initialStreamingTurnIdsRef.current?.has(lastTurn.turnId);
   }, [turns, streamingByTurn]);
 
-  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && voicePhase !== 'recording');
-  // 完整会话卡输入框默认常驻多行态（操作栏独占底行），同时保留自动测高以随输入行数平滑伸缩
-  useComposerMultiline({
-    inputRef,
-    text: followUpText,
-    singleLineBudgetPx: hasVoiceTrigger ? 256 : 288,
-    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
-    maxHeight: COMPOSER_MAX_HEIGHT,
-    resetKey: initialFollowUpKey,
-  });
+  const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
+  const isInlineListening = Boolean(isInlineVoice && voicePhase === 'recording');
+  const displayFollowUpText = isInlineListening && voice?.live?.hasDraft ? voice.live.combinedText : followUpText;
+  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && (isInlineVoice || voicePhase !== 'recording'));
+  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
   const composerMultiline = true;
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
 
-  const handleSend = async (submittedValue = followUpText) => {
-    const trimmed = String(submittedValue ?? followUpText ?? '').trim();
-    if ((!trimmed && !hasPendingStyles) || sending || !onSendFollowUp) return;
+  const handleSend = async (submittedValue = displayFollowUpText) => {
+    const trimmed = String(submittedValue ?? displayFollowUpText ?? '').trim();
+    if ((!trimmed && !hasPendingStyles && !isInlineListening) || sending || !onSendFollowUp) return;
     setSending(true);
     try {
       const ok = await onSendFollowUp(trimmed);
-      if (ok !== false) {
-        setFollowUpText('');
-        inputCaretChange?.(0, '');
-      }
-    } finally {
-      setSending(false);
-    }
+      if (ok !== false) { setFollowUpText(''); inputCaretChange?.(0, ''); }
+    } finally { setSending(false); }
   };
 
   const emitCaretChange = useCallback(event => {
@@ -333,11 +333,13 @@ export function CompanionSessionCard({
   const handleInputKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
     if (!hasCustomSlashSlot && slash.handleKeyDown(event)) return;
+    if (isInlineListening && shouldAutoPauseOnKeyDown(event)) {
+      voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null);
+    }
     onInputKeyDown?.(event);
     if (event.defaultPrevented) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      event.preventDefault();
-      void handleSend(followUpText);
+      event.preventDefault(); void handleSend(displayFollowUpText);
     }
   };
 
@@ -380,7 +382,7 @@ export function CompanionSessionCard({
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
       className="csc-footer"
-      onCompositionStart={() => setComposing(true)}
+      onCompositionStart={() => { setComposing(true); if (isInlineListening) voice?.pauseForManualEdit?.(inputRef.current?.value ?? displayFollowUpText, inputRef.current?.selectionStart ?? null); }}
       onCompositionEnd={() => setComposing(false)}
     >
       {resolvedSlashMenu}
@@ -508,44 +510,47 @@ export function CompanionSessionCard({
           actions: (
             <>
               {hasVoiceTrigger ? (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  className="companion-capsule-icon-btn csc-composer-icon-btn"
-                  label="语音追问"
-                  tooltip="中文语音追问"
-                  data-testid="companion-followup-voice-trigger"
-                  icon={<Glyph name="Mic" size={18} />}
-                  isDisabled={sending || voicePhase === 'summarizing'}
-                  onClick={onToggleVoice}
-                />
+                <IconButton size="sm" variant="ghost" className="companion-capsule-icon-btn csc-composer-icon-btn"
+                  label={isInlineListening ? '暂停语音输入' : '语音追问'} tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '中文语音追问'}
+                  data-testid="companion-followup-voice-trigger" data-recording={isInlineListening ? 'true' : undefined}
+                  icon={<VoiceMicIcon active={isInlineListening} size={18} />} isDisabled={sending || voicePhase === 'summarizing'} onClick={onToggleVoice} />
               ) : null}
-              <ChatSendButton
-                size="sm"
-                className="companion-send-btn"
-                data-testid="companion-followup-send"
-                sendIcon={<Glyph name="ArrowUp" size={18} />}
-                isDisabled={(!followUpText.trim() && !hasPendingStyles) || sending}
-                onSend={() => { void handleSend(followUpText); }}
-              />
+              <ChatSendButton size="sm" className="companion-send-btn" data-testid="companion-followup-send"
+                sendIcon={<Glyph name="ArrowUp" size={18} />} isDisabled={(!displayFollowUpText.trim() && !hasPendingStyles && !isInlineListening) || sending}
+                onSend={() => { void handleSend(displayFollowUpText); }} />
             </>
           ),
-          children: voicePhase === 'recording' ? (
-            <VoicePill
-              className="csc-voice-pill"
-              testId="companion-followup-voice-pill"
-              elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
-              levels={voice?.levels}
-              warned={Boolean(voice?.state?.warned)}
-              confirmCancel={Boolean(voice?.state?.confirmCancel)}
-              onStop={() => { void voice?.stopAndSummarize?.(); }}
-              onCancel={() => voice?.requestCancel?.()}
-              onConfirmCancel={() => voice?.confirmCancel?.()}
-              onKeepRecording={() => voice?.keepRecording?.()}
-              onCollapse={() => { void voice?.stopAndSummarize?.(); }}
-            />
+          children: voicePhase === 'recording' && !isInlineVoice ? (
+            <VoicePill className="csc-voice-pill" testId="companion-followup-voice-pill" elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
+              levels={voice?.levels} warned={Boolean(voice?.state?.warned)} confirmCancel={Boolean(voice?.state?.confirmCancel)}
+              onStop={() => { void voice?.stopAndSummarize?.(); }} onCancel={() => voice?.requestCancel?.()}
+              onConfirmCancel={() => voice?.confirmCancel?.()} onKeepRecording={() => voice?.keepRecording?.()} onCollapse={() => { void voice?.stopAndSummarize?.(); }} />
           ) : voicePhase === 'summarizing' ? (
             <Text type="caption" color="secondary" className="csc-voice-summarizing">正在转写语音…</Text>
+          ) : isInlineVoice ? (
+            <div className="csc-voice-inline-stack" data-testid="companion-followup-voice-inline">
+              <VoiceInlineTextEditor inputRef={inputRef} className="csc-composer-input" testId="companion-followup-input" rows={1}
+                value={followUpText} finalText={voice?.live?.finalText ?? followUpText} activeClause={voice?.live?.activeClause ?? ''}
+                insertOffset={voice?.live?.insertOffset ?? null} listening={isInlineListening}
+                placeholder={isInlineListening ? '正在听写…随时改字即暂停' : (hasStyleContext ? '补充说明，或回车直发' : '继续追问或补充要求…')}
+                ariaLabel="继续追问" disabled={sending}
+                onChange={event => {
+                  const nextValue = event.target.value; const nextCaret = event.target.selectionStart ?? nextValue.length;
+                  if (isInlineListening) voice?.pauseForManualEdit?.(nextValue, nextCaret); else voice?.setInsertOffset?.(nextCaret);
+                  updateFollowUpText(nextValue);
+                  if (hasCustomSlashSlot) { if (typeof inputCaretChange === 'function') inputCaretChange(nextCaret, nextValue); }
+                  else slash.handleInputChange(nextValue, nextCaret);
+                }}
+                onKeyDown={handleInputKeyDown} onKeyUp={inputCaretChange ? emitCaretChange : undefined}
+                onPointerDown={event => { if (composerPickerOpen) setComposerPickerOpen(false); if (isInlineListening && String(displayFollowUpText).trim()) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onPaste={event => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onCut={event => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onClick={inputCaretChange ? emitCaretChange : undefined}
+                onFocus={event => { setInputFocused(true); if (composerPickerOpen) setComposerPickerOpen(false); if (inputCaretChange) emitCaretChange(event); }}
+                onBlur={() => setInputFocused(false)}
+                onSelect={event => { if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null); if (inputCaretChange) emitCaretChange(event); else slash.handleInputSelect(event); }} />
+              {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} warned={Boolean(voice?.state?.warned)} />}
+            </div>
           ) : (
             <textarea
               ref={inputRef}
@@ -759,36 +764,14 @@ function ChangeItemActionRow({ item, onRestoreAnchor, onVerifyItem }) {
       </span>
       <span className="csc-change-actions">
         {onRestoreAnchor && (item.anchor || item.selector) && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="csc-change-restore-btn"
-            label="回到现场"
-            tooltip="回到现场"
-            data-testid="companion-restore-anchor"
-            icon={<Glyph name="Crosshair" size={13} />}
-            onClick={() => onRestoreAnchor(item)}
-          />
+          <IconButton size="sm" variant="ghost" className="csc-change-restore-btn" label="回到现场" tooltip="回到现场" data-testid="companion-restore-anchor" icon={<Glyph name="Crosshair" size={13} />} onClick={() => onRestoreAnchor(item)} />
         )}
         {isDone && onVerifyItem && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="csc-change-verify-btn"
-            label="验收通过"
-            isLoading={verifying}
-            data-testid="companion-verify-item"
+          <Button size="sm" variant="secondary" className="csc-change-verify-btn" label="验收通过" isLoading={verifying} data-testid="companion-verify-item"
             onClick={async event => {
-              event.stopPropagation();
-              if (verifying) return;
-              setVerifying(true);
-              try {
-                await onVerifyItem(item);
-              } finally {
-                setVerifying(false);
-              }
-            }}
-          />
+              event.stopPropagation(); if (verifying) return; setVerifying(true);
+              try { await onVerifyItem(item); } finally { setVerifying(false); }
+            }} />
         )}
       </span>
     </div>

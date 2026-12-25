@@ -306,6 +306,7 @@ export function createCompanionEntryState(overrides = {}) {
     styleDiffs: [],
     pendingStyleItemIds: [],
     gestureSuppressed: false,
+    gestureReturnPhase: null,
     dirty: {
       hasInputFocus: false,
       hasText: false,
@@ -380,22 +381,30 @@ export function reduceCompanionEntry(state, event) {
         return state;
       }
       if (state.phase === COMPANION_STATES.HIDDEN && state.gestureSuppressed) return state;
+      const preserveExpanded = isExpandedCompanionPhase(state.phase)
+        && (isCompanionDirtyLocked(state.dirty) || Boolean(state.dirty?.isRecording));
+      const resumePhase = preserveExpanded
+        ? (state.phase === COMPANION_STATES.HOVER_LEAVING ? (state.returnPhase || COMPANION_STATES.COMPOSER) : state.phase)
+        : null;
       return {
         ...state,
         phase: COMPANION_STATES.HIDDEN,
         gestureSuppressed: true,
-        lockedSide: null,
+        gestureReturnPhase: resumePhase,
+        lockedSide: preserveExpanded ? state.lockedSide : null,
       };
     }
 
     case 'GESTURE_END': {
       if (!state.gestureSuppressed) return state;
       if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
-        return { ...settlePinClose(state), gestureSuppressed: false };
+        return { ...settlePinClose(state), gestureSuppressed: false, gestureReturnPhase: null };
       }
       const hasAnchor = Boolean(state.anchor);
-      const restoreComposer = hasAnchor && state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
-      return { ...state, gestureSuppressed: false, phase: restoreComposer ? COMPANION_STATES.COMPOSER : (hasAnchor ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN) };
+      const restorePhase = hasAnchor
+        ? (state.gestureReturnPhase || (state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL))
+        : COMPANION_STATES.HIDDEN;
+      return { ...state, gestureSuppressed: false, gestureReturnPhase: null, phase: restorePhase };
     }
 
     case 'SET_ANCHOR': {
@@ -403,16 +412,16 @@ export function reduceCompanionEntry(state, event) {
       if (!anchor) {
         const isComment = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
         if (!event.forceClear && !isComment && isCompanionDirtyLocked(state.dirty)
-          && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) return state;
+          && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD || Boolean(state.gestureReturnPhase))) return state;
         if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.baseAnchor && !state.pinLocked && !state.lockedSide
           && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.styleDiffs.length && !state.pendingStyleItemIds.length) return state;
         return {
           ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, baseAnchor: null, pinLocked: false, lockedSide: null,
-          focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+          focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [], gestureReturnPhase: null,
           dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
-      if (state.gestureSuppressed) return { ...state, anchor, baseAnchor: null, pinLocked: false };
+      if (state.gestureSuppressed) return { ...state, anchor, baseAnchor: null, pinLocked: state.gestureReturnPhase ? state.pinLocked : false };
       const autoExpandComposer = Boolean(event.autoExpandComposer && (
         anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED || anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
       ));
@@ -553,7 +562,7 @@ export function reduceCompanionEntry(state, event) {
       const hideAfter = Boolean(event.hideAfterSubmit || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
       return {
         ...state, phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideAfter ? null : state.anchor,
-        baseAnchor: null, pinLocked: false, lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+        baseAnchor: null, pinLocked: false, lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [], gestureReturnPhase: null,
         dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
@@ -566,7 +575,7 @@ export function reduceCompanionEntry(state, event) {
       if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) return state;
       return {
         ...state, phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideCompletely ? null : state.anchor,
-        baseAnchor: null, pinLocked: false, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+        baseAnchor: null, pinLocked: false, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [], gestureReturnPhase: null,
         dirty: { ...state.dirty, hasInputFocus: false, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }

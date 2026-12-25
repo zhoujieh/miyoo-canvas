@@ -225,27 +225,20 @@ export function useCompanionWorkspace({
   const activateSceneEntry = useCallback(sceneId => {
     const sid = sceneId ?? current?.id ?? null;
     if (!sid || String(sid).startsWith(':')) return;
-    lastAnchorSigRef.current = '';
-    setSceneEntryVisible(true);
+    lastAnchorSigRef.current = ''; setSceneEntryVisible(true);
   }, [current?.id]);
-
   const dismissSceneEntry = useCallback(() => {
     const curAnchor = stateRef.current?.anchor;
     if (curAnchor?.kind === COMPANION_ANCHOR_KINDS.PIN) return false;
     const isSceneAnchor = curAnchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || curAnchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED;
     if (!sceneEntryVisible && !isSceneAnchor) return false;
-    setSceneEntryVisible(false);
-    setRecentlyCreatedSceneId(null);
-    lastAnchorSigRef.current = '';
+    setSceneEntryVisible(false); setRecentlyCreatedSceneId(null); lastAnchorSigRef.current = '';
     if (isSceneAnchor) dispatch({ type: 'DISMISS', hideCompletely: true });
     return true;
   }, [sceneEntryVisible]);
-
   const { sectionIds, boardIds, sceneGroupIds } = useMemo(() => {
-    const sIds = new Set();
-    for (const sec of model?.sections?.values?.() ?? []) if (sec?.id) sIds.add(sec.id);
-    const bIds = new Set();
-    for (const bId of model?.boards?.keys?.() ?? []) if (bId) bIds.add(bId);
+    const sIds = new Set(); for (const sec of model?.sections?.values?.() ?? []) if (sec?.id) sIds.add(sec.id);
+    const bIds = new Set(); for (const bId of model?.boards?.keys?.() ?? []) if (bId) bIds.add(bId);
     const gIds = new Set();
     for (const nav of model?.navigation ?? []) {
       if (nav?.id) gIds.add(nav.id);
@@ -411,7 +404,7 @@ export function useCompanionWorkspace({
           return;
         }
         const latestCursor = pointerTrackerRef.current?.getLatestCursor?.();
-        if (latestCursor && !isExpandedCompanionPhase(cur.phase)) {
+        if (latestCursor && (cur.gestureSuppressed || !isExpandedCompanionPhase(cur.phase))) {
           setLastPointerPoint(latestCursor);
         }
         syncAnchorRef.current?.();
@@ -748,6 +741,16 @@ export function useCompanionWorkspace({
     cancelPinHoverArm, handleHoverPin, handlePinLeave, handleClickPin, freeCanvasDraft, visibleParkedFreeDrafts,
     resumeFreeCanvasDraft, hoverFreeCanvasDraft, leaveFreeCanvasDraft,
   ]);
+
+  useEffect(() => {
+    if (!voice?.setHotwordsContextProvider) return undefined;
+    voice.setHotwordsContextProvider(() => ({
+      sceneTitle: current?.title ?? '', visibleBoardTitles: (scene?.boards ?? []).map(b => b?.title).filter(Boolean),
+      selectedText: styles?.element?.text ?? '', activeBotNames: mergedAgents.map(a => a?.displayName || a?.name).filter(Boolean),
+      sessionNames: activeAgents.map(a => a?.sessionTitle || a?.name).filter(Boolean),
+    }));
+    return () => voice.setHotwordsContextProvider(null);
+  }, [voice, current?.title, scene?.boards, styles?.element?.text, mergedAgents, activeAgents]);
 
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
     <CompanionEntryPortal

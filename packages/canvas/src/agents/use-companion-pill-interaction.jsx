@@ -8,6 +8,7 @@ import { PIN_LIFECYCLES, derivePinVisualState } from '../review/unified-avatar-p
 import { undoPendingStyleItems } from '../review/world-avatar-pins';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 import { motion, useMotionValue } from '../ui/motion';
+import { Glyph } from '../ui/icons';
 import { AVATAR_LOOK_RADIUS_PX, MiyooAvatar, computeAvatarLookOffset } from '../ui/miyoo-avatar';
 import {
   COMPANION_ANCHOR_KINDS,
@@ -110,7 +111,7 @@ export function useCompanionEntryNonce({
 
 /** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP 表情/视线互动）。 */
 export function CompanionPillButton({
-  pendingAskCount, connected, pillAvatarStatus,
+  pendingAskCount, connected, pillAvatarStatus, voiceReady = false,
   lookOffset, dragTilt, settleBlinkNonce, contentFadeTransition,
   onPointerEnter, onPointerMove, onPointerLeave, onClick,
 }) {
@@ -120,7 +121,8 @@ export function CompanionPillButton({
       className="companion-pill-btn"
       data-testid="companion-entry-pill"
       data-has-ask={pendingAskCount > 0 || undefined}
-      aria-label="MiYoo 随行 AI 入口"
+      data-voice-ready={voiceReady ? 'true' : undefined}
+      aria-label={voiceReady ? 'MiYoo 语音随行入口（点击开麦，悬停打字）' : 'MiYoo 随行 AI 入口'}
       initial={false}
       animate={{ opacity: 1 }}
       transition={contentFadeTransition}
@@ -138,7 +140,13 @@ export function CompanionPillButton({
         settleBlinkNonce={settleBlinkNonce}
         label="MiYoo AI"
       />
-      {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
+      {pendingAskCount > 0
+        ? <span className="companion-pill-ask-dot" aria-hidden="true" />
+        : voiceReady && (
+          <span className="companion-pill-voice-dot" data-testid="companion-pill-voice-dot" aria-hidden="true">
+            <Glyph name="Mic" size={9} />
+          </span>
+        )}
     </motion.button>
   );
 }
