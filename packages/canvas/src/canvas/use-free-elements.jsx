@@ -1,23 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { editingEvent } from '../review/review-tools';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { overviewId } from '../workspace/scene-model.mjs';
-import { projectUrl } from './project-path.mjs';
 import {
   applyPendingTextPatch,
   buildGroupMoveItems,
-  canHandleCanvasPaste,
   clampFontSize,
   clampFreeText,
   commitFreeTextDraft,
-  computeAutoTextHeight,
   computeFreeElementMovePosition,
   computeGroupDragPosition,
   createFreeElementId,
   DEFAULT_FREE_TEXT_WIDTH,
-  extractClipboardPayload,
-  hasLaidOutWorkspace,
-  initialImageSize,
-  initialTextSize,
   isDraftPersisted,
   isFixedWidthText,
   isUntouchedAutoWidth,
@@ -25,118 +17,20 @@ import {
   measureFreeTextNatural,
   MIN_FREE_TEXT_WIDTH,
   oneLineTextHeight,
-  renderedTextWidth,
   resizeFreeElement,
   resizeTextWidth,
   resolveGroupDragMembers,
-  resolvePasteWorldPoint,
   shouldBlurEditorOnCanvasPointerDown,
   shouldClearPendingTextPatch,
   shouldStopElementGestureOnMove,
-  withMeasuredScene,
 } from './free-elements-model.mjs';
-import { populateEditorDom } from './free-text-markdown.mjs';
+import {
+  handleFreeElementPasteEvent,
+  measureTextBoxHeight,
+  measureTextLayout,
+  useMeasuredTextScene,
+} from './free-element-dom.mjs';
 import { buildTopLevelMoveItems, computeTopLevelDragPosition, resolveTopLevelDragMembers } from './top-level-selection.mjs';
-
-function openLayerPresent() {
-  if (typeof document === 'undefined') return false;
-  const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
-  return Boolean(document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role));
-}
-
-function measureImageFile(file) {
-  return new Promise(resolve => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ naturalWidth: img.naturalWidth || 320, naturalHeight: img.naturalHeight || 240 });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ naturalWidth: 320, naturalHeight: 240 });
-    };
-    img.src = url;
-  });
-}
-
-async function uploadPastedImage(file) {
-  const response = await fetch(projectUrl('/api/assets'), {
-    method: 'POST',
-    headers: { 'Content-Type': file.type || 'image/png' },
-    body: file,
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    throw new Error(payload?.message || '图片上传失败');
-  }
-  return response.json();
-}
-
-function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
-  if (typeof document === 'undefined' || !document.body) {
-    return initialTextSize(text, fontSize).h;
-  }
-  const host = container?.closest?.('.workspace') ?? document.body;
-  const mirror = document.createElement('div');
-  mirror.className = 'canvas-free-text-body';
-  mirror.setAttribute('aria-hidden', 'true');
-  Object.assign(mirror.style, {
-    position: 'fixed',
-    left: '-99999px',
-    top: '0',
-    visibility: 'hidden',
-    pointerEvents: 'none',
-    width: `${width}px`,
-    height: 'auto',
-    minHeight: '0',
-    fontSize: `${fontSize}px`,
-  });
-  if (text) {
-    populateEditorDom(mirror, String(text), document);
-  } else {
-    mirror.textContent = ' ';
-  }
-  host.appendChild(mirror);
-  const measured = mirror.getBoundingClientRect().height || mirror.scrollHeight;
-  mirror.remove();
-  return computeAutoTextHeight(measured, { minH: oneLineTextHeight(fontSize) });
-}
-
-/**
- * 文本在给定最大宽度下的渲染宽度与自适应高度（高度按渲染宽度排版）。
- */
-function measureTextLayout(text, maxWidth, fontSize = 16, container = null) {
-  const width = renderedTextWidth(measureFreeTextNatural(text, fontSize), maxWidth);
-  return { w: width, h: measureTextBoxHeight(text, width, fontSize, container) };
-}
-
-/**
- * 文本元素按实测渲染宽度的场景视图（几何用），最大宽度仍在 maxW。
- * 首次渲染早于 DOM 挂载时只能退回估算：挂载后若仍有估算值则重测一次（有上限，防止隐藏工作区下循环）。
- */
-function useMeasuredTextScene(scene) {
-  const [measureEpoch, setMeasureEpoch] = useState(0);
-  const remeasures = useRef(0);
-  const { measured, estimated } = useMemo(() => {
-    let usedEstimate = false;
-    const next = withMeasuredScene(scene, el =>
-      measureFreeTextNatural(el.text, el.fontSize ?? 16, { onEstimate: () => { usedEstimate = true; } }),
-    );
-    return { measured: next, estimated: usedEstimate };
-  }, [scene, measureEpoch]);
-  useLayoutEffect(() => {
-    if (!estimated) {
-      remeasures.current = 0;
-      return;
-    }
-    if (remeasures.current < 3 && hasLaidOutWorkspace()) {
-      remeasures.current += 1;
-      setMeasureEpoch(epoch => epoch + 1);
-    }
-  }, [measured, estimated]);
-  return measured;
-}
 
 export function useFreeElements({
   active,
@@ -200,74 +94,7 @@ export function useFreeElements({
   }, [pasteNotice]);
 
   useEffect(() => {
-    async function onPaste(event) {
-      const current = latestRef.current;
-      if (!current.canEditCanvas || !canHandleCanvasPaste(event, {
-        active: current.active,
-        hasOpenLayer: openLayerPresent(),
-        isEditing: editingEvent(event),
-      })) return;
-      const payload = extractClipboardPayload(event.clipboardData);
-      if (!payload) return;
-      event.preventDefault();
-
-      const viewport = current.area.current;
-      if (!viewport || !current.history) return;
-      if (current.history.pending) {
-        setPasteNotice('正在保存上一次修改，请稍后再粘贴。');
-        return;
-      }
-      const point = resolvePasteWorldPoint({
-        pointer: current.lastPointer.current,
-        viewportRect: viewport.getBoundingClientRect(),
-        camera: current.adapter.getCamera(),
-      });
-      const sceneScope = current.scene.id !== overviewId ? { scene: current.scene.id } : {};
-
-      if (payload.kind === 'image') {
-        try {
-          const [{ naturalWidth, naturalHeight }, uploaded] = await Promise.all([
-            measureImageFile(payload.file),
-            uploadPastedImage(payload.file),
-          ]);
-          const { w, h } = initialImageSize(naturalWidth, naturalHeight);
-          const id = createFreeElementId('img');
-          const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
-          const outcome = await current.history.addElement({
-            id,
-            kind: 'image',
-            ...sceneScope,
-            src: uploaded.src,
-            naturalWidth,
-            naturalHeight,
-          }, rect);
-          if (outcome?.ok) current.onSelect?.(id, true);
-          else if (outcome) current.history.report(outcome);
-        } catch (error) {
-          setPasteNotice(error?.message || '粘贴图片失败');
-        }
-        return;
-      }
-
-      if (payload.kind === 'text') {
-        const { text, truncated } = clampFreeText(payload.text);
-        const { w: renderW, h } = measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, 16, viewport);
-        const id = createFreeElementId('txt');
-        // 粘贴文本默认自动宽度（不落盘 w），按渲染宽度居中；后续拖动手柄后转为固定宽度。
-        const rect = { x: Math.round(point.x - renderW / 2), y: Math.round(point.y - h / 2), h };
-        const outcome = await current.history.addElement({
-          id,
-          kind: 'text',
-          ...sceneScope,
-          text,
-        }, rect);
-        if (outcome?.ok) {
-          current.onSelect?.(id, true);
-          if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
-        } else if (outcome) current.history.report(outcome);
-      }
-    }
-
+    const onPaste = event => { void handleFreeElementPasteEvent(event, latestRef.current, setPasteNotice); };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, []);

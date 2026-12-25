@@ -53,6 +53,101 @@ export function supportsWebGL2() {
   }
 }
 
+export const MAX_CONCURRENT_WEBGL_GLOWS = 4;
+
+const webglPoolEntries = new Map(); // slotId -> { id, priority, seq }
+const webglPoolActive = new Set();
+const webglPoolListeners = new Set();
+let webglPoolSeq = 0;
+let webglInstanceCounter = 0;
+
+function recomputeWebGLPool() {
+  const ordered = [...webglPoolEntries.values()].sort((a, b) => (b.priority - a.priority) || (a.seq - b.seq));
+  const nextActive = new Set();
+  for (let i = 0; i < ordered.length && i < MAX_CONCURRENT_WEBGL_GLOWS; i++) {
+    nextActive.add(ordered[i].id);
+  }
+  let changed = nextActive.size !== webglPoolActive.size;
+  if (!changed) {
+    for (const id of nextActive) {
+      if (!webglPoolActive.has(id)) { changed = true; break; }
+    }
+  }
+  webglPoolActive.clear();
+  for (const id of nextActive) webglPoolActive.add(id);
+  if (changed) {
+    for (const listener of webglPoolListeners) {
+      try { listener(); } catch { /* 忽略订阅方异常 */ }
+    }
+  }
+}
+
+export function acquireWebGLGlowSlot(slotId, priority = 0) {
+  const existing = webglPoolEntries.get(slotId);
+  if (existing) {
+    if (existing.priority !== priority) {
+      existing.priority = priority;
+      recomputeWebGLPool();
+    }
+    return webglPoolActive.has(slotId);
+  }
+  webglPoolEntries.set(slotId, { id: slotId, priority, seq: ++webglPoolSeq });
+  recomputeWebGLPool();
+  return webglPoolActive.has(slotId);
+}
+
+export function releaseWebGLGlowSlot(slotId) {
+  if (!webglPoolEntries.delete(slotId)) return;
+  recomputeWebGLPool();
+}
+
+export function hasWebGLGlowSlot(slotId) {
+  return webglPoolActive.has(slotId);
+}
+
+export function getWebGLGlowPoolSnapshot() {
+  return {
+    limit: MAX_CONCURRENT_WEBGL_GLOWS,
+    activeCount: webglPoolActive.size,
+    totalCount: webglPoolEntries.size,
+    activeIds: [...webglPoolActive],
+  };
+}
+
+export function resetWebGLGlowPoolForTest() {
+  webglPoolEntries.clear();
+  webglPoolActive.clear();
+  webglPoolListeners.clear();
+  webglPoolSeq = 0;
+  webglInstanceCounter = 0;
+}
+
+function useWebGLGlowSlot(enabled, priority) {
+  const slotIdRef = useRef(null);
+  if (slotIdRef.current === null) {
+    slotIdRef.current = `aurora-slot-${++webglInstanceCounter}`;
+  }
+  const slotId = slotIdRef.current;
+  const [granted, setGranted] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) {
+      releaseWebGLGlowSlot(slotId);
+      setGranted(false);
+      return undefined;
+    }
+    const sync = () => setGranted(hasWebGLGlowSlot(slotId));
+    webglPoolListeners.add(sync);
+    setGranted(acquireWebGLGlowSlot(slotId, priority));
+    return () => {
+      webglPoolListeners.delete(sync);
+      releaseWebGLGlowSlot(slotId);
+    };
+  }, [enabled, slotId, priority]);
+
+  return enabled && granted;
+}
+
 export function resetWebGL2SupportCacheForTest() {
   cachedWebGL2Support = null;
 }
@@ -142,6 +237,7 @@ function useReducedMotion() {
 export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   active = false,
   variant = 'board',
+  priority,
   width,
   height,
   borderRadius,
@@ -160,11 +256,14 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   const reducedMotion = useReducedMotion();
   const [webglFailed, setWebglFailed] = useState(false);
   const webglSupported = useMemo(() => (forceFallback ? false : supportsWebGL2()), [forceFallback]);
+  const resolvedPriority = Number.isFinite(priority) ? priority : (variant === 'board' ? 1 : 2);
+  const canRequestSlot = active && !reducedMotion && webglSupported && !webglFailed;
+  const hasWebGLSlot = useWebGLGlowSlot(canRequestSlot, resolvedPriority);
   const handleShaderError = useCallback(() => setWebglFailed(true), []);
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!active || reducedMotion || !webglSupported || webglFailed || !host) return undefined;
+    if (!hasWebGLSlot || !host) return undefined;
     const onLost = event => {
       event.preventDefault();
       setWebglFailed(true);
@@ -173,7 +272,7 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
     return () => {
       host.removeEventListener('webglcontextlost', onLost, true);
     };
-  }, [active, reducedMotion, webglSupported, webglFailed]);
+  }, [hasWebGLSlot]);
 
   const preset = useMemo(
     () => resolvePulsingBorderPreset({
@@ -196,12 +295,13 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   const mergedClass = className ? `agent-aurora-glow ${className}` : 'agent-aurora-glow';
   const mergedStyle = { '--aurora-scale': String(preset.scale), ...style };
 
-  if (reducedMotion || !webglSupported || webglFailed) {
+  if (!hasWebGLSlot) {
     return (
       <div
         className={`${mergedClass} agent-aurora-fallback`}
         data-rainbow="true"
         data-aurora-fallback="true"
+        data-aurora-pool-degraded={canRequestSlot && !hasWebGLSlot ? 'true' : undefined}
         data-aurora-variant={variant}
         aria-hidden="true"
         style={mergedStyle}

@@ -2,13 +2,34 @@ import { formatConflictMessage } from './footprint.mjs';
 
 export const MAX_HISTORY_STEPS = 100;
 export const DEFAULT_COALESCE_WINDOW_MS = 1500;
+export const ACTOR_KINDS = Object.freeze(['human', 'agent']);
+
+function normalizeActorKind(value) {
+  return value === 'agent' ? 'agent' : 'human';
+}
+
+function matchesActor(command, actorFilter) {
+  if (!actorFilter || actorFilter === 'all') return true;
+  return normalizeActorKind(command?.actorKind) === actorFilter;
+}
+
+function findLastMatchingIndex(stack, actorFilter) {
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    if (matchesActor(stack[i], actorFilter)) return i;
+  }
+  return -1;
+}
+
+function removeAt(list, idx) {
+  return [...list.slice(0, idx), ...list.slice(idx + 1)];
+}
 
 /**
  * 统一单时间线画布撤销/重做引擎：
  * - 唯一内存态 past[] / future[]（上限 100 步），绝不持久化到 localStorage/sessionStorage；
- * - 非重入 FIFO 串行队列：保存中触发撤销/重做按序串行执行，彻底废除三栈仲裁与 deferredRestores；
- * - 实体+字段级精确足迹校验：真冲突时提示冲突对象并自动弹出已失效栈顶，绝不锁死后续无冲突步骤；
- * - 支持 coalesceKey 合并高频连续编辑、pruneWhere 剔除已派发条目、onEvict 驱动延迟资产/媒体清理。
+ * - 支持命令级 `actorKind: 'human' | 'agent'`（默认 `'human'`）：人类撤销/重做自动跳过并保留交错的 Agent 操作；
+ * - 非重入 FIFO 串行队列：保存中触发撤销/重做按序串行执行；
+ * - 实体+字段级精确足迹校验：真冲突时弹出已失效步骤；外部 Agent 修改无关节点时跳过冲突、保留 Agent 成果。
  */
 export function createHistoryEngine({
   maxSteps = MAX_HISTORY_STEPS,
@@ -25,15 +46,27 @@ export function createHistoryEngine({
   let queue = Promise.resolve();
   const listeners = new Set();
 
-  const buildState = () => ({
-    past,
-    future,
-    canUndo: past.length > 0,
-    canRedo: future.length > 0,
-    pending: pendingCount > 0,
-    size: past.length,
-    redoSize: future.length,
-  });
+  const buildState = () => {
+    const humanUndoIdx = findLastMatchingIndex(past, 'human');
+    const humanRedoIdx = findLastMatchingIndex(future, 'human');
+    let agentStepCount = 0;
+    for (let i = 0; i < past.length; i += 1) {
+      if (normalizeActorKind(past[i]?.actorKind) === 'agent') agentStepCount += 1;
+    }
+    return {
+      past,
+      future,
+      canUndo: humanUndoIdx >= 0,
+      canRedo: humanRedoIdx >= 0,
+      canUndoAny: past.length > 0,
+      canRedoAny: future.length > 0,
+      pending: pendingCount > 0,
+      size: past.length,
+      redoSize: future.length,
+      humanStepCount: past.length - agentStepCount,
+      agentStepCount,
+    };
+  };
   let cachedState = buildState();
 
   const emit = () => {
@@ -72,23 +105,26 @@ export function createHistoryEngine({
   function push(command, options = {}) {
     if (!command || typeof command !== 'object') return false;
     const ts = Number.isFinite(command.timestamp) ? command.timestamp : now();
+    const actorKind = normalizeActorKind(options.actorKind ?? command.actorKind);
     const coalesceKey = options.coalesceKey ?? command.coalesceKey ?? null;
     const windowMs = Number.isFinite(options.coalesceWindowMs) ? options.coalesceWindowMs : coalesceWindowMs;
-    const normalized = { ...command, timestamp: ts, ...(coalesceKey ? { coalesceKey } : {}) };
+    const normalized = { ...command, actorKind, timestamp: ts, ...(coalesceKey ? { coalesceKey } : {}) };
 
-    const droppedFuture = future.length ? future : [];
-    future = [];
+    const droppedFuture = future.length ? future.filter(item => matchesActor(item, actorKind)) : [];
+    future = droppedFuture.length ? future.filter(item => !matchesActor(item, actorKind)) : future;
 
-    const last = past.at(-1);
+    const lastIdx = findLastMatchingIndex(past, actorKind);
+    const last = lastIdx >= 0 ? past[lastIdx] : null;
     if (
-      coalesceKey
+      lastIdx === past.length - 1
+      && coalesceKey
       && last?.coalesceKey === coalesceKey
       && ts - (last.timestamp ?? 0) <= windowMs
       && typeof normalized.merge === 'function'
     ) {
       const merged = normalized.merge(last, normalized);
       if (merged) {
-        past = [...past.slice(0, -1), { ...merged, timestamp: ts, coalesceKey }];
+        past = [...past.slice(0, -1), { ...merged, actorKind, timestamp: ts, coalesceKey }];
         emit();
         if (droppedFuture.length) notifyEvict(droppedFuture);
         return true;
@@ -116,6 +152,7 @@ export function createHistoryEngine({
       const outcome = await executor(getSnapshot());
       if (outcome?.ok && outcome.command) {
         push(outcome.command, {
+          actorKind: options.actorKind ?? outcome.command.actorKind,
           coalesceKey: options.coalesceKey ?? outcome.command.coalesceKey,
           coalesceWindowMs: options.coalesceWindowMs,
         });
@@ -124,19 +161,27 @@ export function createHistoryEngine({
     });
   }
 
-  function step(redo = false) {
+  function step(redo = false, options = {}) {
+    const actorFilter = options?.actorKind === 'all' ? 'all' : normalizeActorKind(options?.actorKind);
     return enqueue(async () => {
       const stack = redo ? future : past;
       if (!stack.length) return { ok: false, reason: 'empty' };
-      const command = stack.at(-1);
+      const targetIdx = findLastMatchingIndex(stack, actorFilter);
+      if (targetIdx < 0) return { ok: false, reason: 'empty' };
+      const command = stack[targetIdx];
+      const hasInterleavedAgent = actorFilter === 'human' && targetIdx < stack.length - 1;
       const snapshot = getSnapshot();
 
       if (typeof command.validate === 'function') {
-        const verdict = await command.validate(snapshot, { redo });
-        if (verdict && verdict.ok === false) {
+        const verdict = await command.validate(snapshot, { redo, actorKind: actorFilter, hasInterleavedAgent });
+        const ignoreUnrelatedAgent = verdict
+          && verdict.ok === false
+          && (verdict.unrelatedAgentChange === true || verdict.agentOnly === true)
+          && actorFilter === 'human';
+        if (verdict && verdict.ok === false && !ignoreUnrelatedAgent) {
           if (verdict.conflict !== false) {
-            if (redo) future = future.slice(0, -1);
-            else past = past.slice(0, -1);
+            if (redo) future = removeAt(future, targetIdx);
+            else past = removeAt(past, targetIdx);
             emit();
             notifyEvict([command]);
             const message = verdict.message || formatConflictMessage(verdict.label ?? command.label);
@@ -150,8 +195,8 @@ export function createHistoryEngine({
 
       const runner = redo ? command.redo : command.undo;
       if (typeof runner !== 'function') {
-        if (redo) future = future.slice(0, -1);
-        else past = past.slice(0, -1);
+        if (redo) future = removeAt(future, targetIdx);
+        else past = removeAt(past, targetIdx);
         emit();
         notifyEvict([command]);
         return { ok: false, reason: 'invalid', popped: true };
@@ -159,7 +204,7 @@ export function createHistoryEngine({
 
       let result;
       try {
-        result = await runner({ snapshot, getSnapshot, redo });
+        result = await runner({ snapshot, getSnapshot, redo, actorKind: actorFilter, hasInterleavedAgent });
       } catch (error) {
         const message = error?.message || (redo ? '重做失败，请检查画板服务连接。' : '撤销失败，请检查画板服务连接。');
         onNotice?.(message, { kind: 'error', command, redo });
@@ -168,8 +213,8 @@ export function createHistoryEngine({
 
       if (!result || result.ok === false) {
         if (result?.conflict) {
-          if (redo) future = future.slice(0, -1);
-          else past = past.slice(0, -1);
+          if (redo) future = removeAt(future, targetIdx);
+          else past = removeAt(past, targetIdx);
           emit();
           notifyEvict([command]);
           const message = result.message || formatConflictMessage(command.label);
@@ -182,16 +227,16 @@ export function createHistoryEngine({
       }
 
       if (redo) {
-        future = future.slice(0, -1);
+        future = removeAt(future, targetIdx);
         past = [...past, command];
       } else {
-        past = past.slice(0, -1);
+        past = removeAt(past, targetIdx);
         future = [...future, command];
       }
       emit();
       onNotice?.('', { kind: 'clear', command, redo });
       await onAfterRestore?.(command, { redo, result });
-      return { ok: true, command, result };
+      return { ok: true, command, result, skippedAgentSteps: hasInterleavedAgent ? stack.length - 1 - targetIdx : 0 };
     });
   }
 
@@ -236,9 +281,9 @@ export function createHistoryEngine({
     enqueue,
     push,
     runAndPush,
-    undo: () => step(false),
-    redo: () => step(true),
-    restore: redo => step(Boolean(redo)),
+    undo: options => step(false, options),
+    redo: options => step(true, options),
+    restore: (redo, options) => step(Boolean(redo), options),
     pruneWhere,
     clear,
     flush: () => queue,
