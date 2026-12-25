@@ -694,11 +694,26 @@ test('[安全] #229 P1-4：非唯一 data-testid 降级、禁跳 [REDACTED] 软�
   assert.deepEqual(pointerEvents, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], '回放点击必须派发完整合成指针序列');
 });
 
-test('[持久化] #229 P1-5：thread-store 原子写盘、轻量索引淘汰上限与无索引旧目录自动冷启动重建', async t => {
+test('[持久化] #229 P1-5：thread-store SQLite WAL 持久化、淘汰上限与历史 threads/*.json 透明迁移', async t => {
   const env = await setupWorkspace(t);
   const sid = 'orca_session_id:55555555-5555-4555-8555-555555555555';
 
-  // 写入 5 轮，设置 maxTurns: 3 验证淘汰最旧 2 轮并维护 index.json
+  // 先预置一份历史遗留 threads/*.json（无 index.json），验证首次读取透明迁移吸纳进 SQLite
+  const legacyThreadsDir = path.join(env.profileDir, 'threads');
+  await mkdir(legacyThreadsDir, { recursive: true });
+  await writeFile(path.join(legacyThreadsDir, 'turn_legacy_0.json'), JSON.stringify({
+    turnId: 'turn_legacy_0',
+    projectId: env.projectId,
+    sessionId: sid,
+    agentId: 'agent-idx',
+    replyExcerpt: '遗留 JSON 轮次',
+    createdAt: '2026-12-24T00:00:00.000Z',
+  }, null, 2));
+
+  const migrated = await listThreadTurns({ projectDir: env.projectDir, profileDir: env.profileDir, sessionId: sid });
+  assert.deepEqual(migrated.map(x => x.turnId), ['turn_legacy_0'], '应自动透明吸纳遗留 threads/*.json');
+
+  // 写入 5 轮，设置 maxTurns: 3 验证 SQLite 淘汰最旧轮次
   for (let i = 1; i <= 5; i += 1) {
     await saveThreadTurn({
       projectDir: env.projectDir,
@@ -715,20 +730,12 @@ test('[持久化] #229 P1-5：thread-store 原子写盘、轻量索引淘汰上�
     });
   }
 
-  const threadsDir = path.join(env.profileDir, 'threads');
-  const files = await readdir(threadsDir);
-  assert.ok(files.includes(THREADS_INDEX_FILENAME), '必须生成轻量索引 threads/index.json');
-  assert.equal(files.includes('turn_idx_1.json'), false, '超限最旧轮次应被淘汰删除');
-  assert.equal(files.includes('turn_idx_2.json'), false, '超限次旧轮次应被淘汰删除');
-  assert.equal(files.includes('turn_idx_5.json'), true);
+  const profileFiles = await readdir(env.profileDir);
+  assert.ok(profileFiles.includes('runtime-ledger.sqlite'), '必须在 profileDir 建立 SQLite WAL 运行库');
+  assert.equal(await readThreadTurn({ projectDir: env.projectDir, profileDir: env.profileDir, turnId: 'turn_idx_1' }), null);
+  assert.equal(await readThreadTurn({ projectDir: env.projectDir, profileDir: env.profileDir, turnId: 'turn_idx_2' }), null);
+  assert.ok(await readThreadTurn({ projectDir: env.projectDir, profileDir: env.profileDir, turnId: 'turn_idx_5' }));
 
   const listed = await listThreadTurns({ projectDir: env.projectDir, profileDir: env.profileDir, sessionId: sid });
   assert.deepEqual(listed.map(x => x.turnId), ['turn_idx_3', 'turn_idx_4', 'turn_idx_5']);
-
-  // 删除 index.json 模拟旧目录冷启动，listThreadTurns 自动重建索引并返回完整数据
-  await rm(path.join(threadsDir, THREADS_INDEX_FILENAME));
-  const rebuilt = await listThreadTurns({ projectDir: env.projectDir, profileDir: env.profileDir, sessionId: sid });
-  assert.deepEqual(rebuilt.map(x => x.turnId), ['turn_idx_3', 'turn_idx_4', 'turn_idx_5']);
-  const filesAfterRebuild = await readdir(threadsDir);
-  assert.ok(filesAfterRebuild.includes(THREADS_INDEX_FILENAME), '冷启动后应自动重建 index.json');
 });

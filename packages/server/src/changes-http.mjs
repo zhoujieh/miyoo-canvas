@@ -1,17 +1,8 @@
 import { StoreError } from '@miyoo/schema';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
+import { isSameOriginUrl as isValidSameOriginReferer } from './security-gateway.mjs';
 
 const MiB = 1024 ** 2;
-
-function isValidSameOriginReferer(referer, origin) {
-  if (referer === undefined) return true;
-  if (typeof referer !== 'string') return false;
-  try {
-    return new URL(referer).origin === origin;
-  } catch {
-    return false;
-  }
-}
 
 export function createChangesHttpHelpers({ reject }) {
   async function readChangesJsonBody(request, maxBytes = MiB) {
@@ -138,7 +129,7 @@ export function createChangesHttpHandler(deps) {
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
         const result = await mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body, connectedAgents });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: body?.op ?? 'patch' } });
         return { status: 200, body: result };
       }
 
@@ -146,7 +137,7 @@ export function createChangesHttpHandler(deps) {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
         const body = await readChangesJsonBody(request);
         const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced, media, directManager });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'notify', batchId: result?.batchId ?? null } });
         return { status: result.statusCode, body: result };
       }
 
@@ -154,7 +145,7 @@ export function createChangesHttpHandler(deps) {
         assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
         const body = await readChangesJsonBody(request);
         const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, onDirectSettled, hasActiveSseClients, onObserverUpdate, media, directManager });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'retry', batchId: result?.batchId ?? null } });
         return { status: result.statusCode, body: result };
       }
 
@@ -174,7 +165,7 @@ export function createChangesHttpHandler(deps) {
           onMutated,
           onDirectSettled,
         });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'supersede' } });
         return { status: result.statusCode, body: result };
       }
 
@@ -192,7 +183,7 @@ export function createChangesHttpHandler(deps) {
           connectedAgents,
           presenceHub,
         });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'recall', recalledIds: result?.recalledIds ?? [] } });
         return { status: result.statusCode, body: result };
       }
 
@@ -201,7 +192,7 @@ export function createChangesHttpHandler(deps) {
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
         const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'verify', verifiedIds: result?.verifiedIds ?? [] }, checkAnnotations: true });
         return { status: 200, body: result };
       }
 
@@ -210,7 +201,7 @@ export function createChangesHttpHandler(deps) {
         const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
         const body = await readChangesJsonBody(request);
         const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
-        onMutated?.();
+        onMutated?.({ doc: 'changes', etag: result?.etag, patch: { op: 'mark-handled' } });
         return { status: 200, body: result };
       }
 
