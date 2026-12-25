@@ -5,6 +5,120 @@ import { elementDraft, stylePageKey } from './style-handoff-model.mjs';
 
 export const emptyHistory = () => ({ undo: [], redo: [] });
 
+const SURFACE_LENGTH_PROPS = new Set([
+  'left', 'top', 'width', 'height',
+  'margin', 'gap', 'padding',
+  'borderRadius', 'borderWidth',
+  'fontSize', 'lineHeight', 'letterSpacing',
+]);
+
+function formatSurfaceNumber(value) {
+  return String(Number(Number(value).toFixed(1)));
+}
+
+function normalizeSurfaceTokenValue(prop, value, unit) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return SURFACE_LENGTH_PROPS.has(prop) ? `${formatSurfaceNumber(value)}${unit}` : String(value);
+  }
+  if (typeof value === 'string') return value.trim();
+  return null;
+}
+
+/**
+ * 为无 iframe 的离线 `uiTree` 控件节点构造与 `StyleInspector` 兼容的选中态载荷。
+ */
+export function buildSurfaceNodeSelection(board, payload) {
+  if (!board?.id || !payload || typeof payload !== 'object') return null;
+  const surface = normalizeBoardSurface(board);
+  const unit = payload.unit || surfaceUnitForBoard(board) || 'px';
+  const surfaceKind = payload.surfaceKind || surface.kind || 'native-app';
+  const route = payload.route || surface.route || '/';
+  const selector = payload.selector || payload.nodeId || '';
+  if (!selector) return null;
+
+  const bounds = payload.bounds && typeof payload.bounds === 'object' ? payload.bounds : null;
+  const computed = {};
+  const rawTokens = payload.styleTokens && typeof payload.styleTokens === 'object' ? payload.styleTokens : {};
+  for (const [prop, rawVal] of Object.entries(rawTokens)) {
+    const normalized = normalizeSurfaceTokenValue(prop, rawVal, unit);
+    if (normalized !== null && normalized !== '') computed[prop] = normalized;
+  }
+  if (bounds) {
+    if (Number.isFinite(bounds.x) && computed.left === undefined) computed.left = `${formatSurfaceNumber(bounds.x)}${unit}`;
+    if (Number.isFinite(bounds.y) && computed.top === undefined) computed.top = `${formatSurfaceNumber(bounds.y)}${unit}`;
+    if (Number.isFinite(bounds.w) && computed.width === undefined) computed.width = `${formatSurfaceNumber(bounds.w)}${unit}`;
+    if (Number.isFinite(bounds.h) && computed.height === undefined) computed.height = `${formatSurfaceNumber(bounds.h)}${unit}`;
+  }
+  const styles = Object.fromEntries(
+    Object.entries(computed).map(([prop, value]) => [prop, { inline: '', computed: value }]),
+  );
+  const rect = payload.rect && [payload.rect.x, payload.rect.y, payload.rect.w, payload.rect.h].every(Number.isFinite)
+    ? { x: payload.rect.x, y: payload.rect.y, w: payload.rect.w, h: payload.rect.h }
+    : (bounds && [bounds.x, bounds.y, bounds.w, bounds.h].every(Number.isFinite)
+        ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h }
+        : null);
+  const text = typeof payload.text === 'string' ? payload.text : '';
+  const tag = payload.role || payload.tag || 'view';
+
+  return {
+    isSurfaceNode: true,
+    boardId: board.id,
+    key: `surface:${board.id}:${selector}`,
+    route,
+    scrollX: 0,
+    scrollY: 0,
+    element: {
+      isSurfaceNode: true,
+      nodeId: payload.nodeId ?? selector,
+      selector,
+      tag,
+      text,
+      hasDirectText: Boolean(text.trim()),
+      rect,
+      ...(bounds ? { bounds: { ...bounds } } : {}),
+      surfaceKind,
+      unit,
+      anchor: payload.anchor ?? null,
+      nativeLocator: payload.nativeLocator ?? null,
+      sourceRef: payload.sourceRef ?? null,
+      tokens: [],
+      computed,
+      styles,
+    },
+  };
+}
+
+export function surfacePageInfo(board, selection) {
+  const surface = normalizeBoardSurface(board ?? {});
+  const unit = selection?.element?.unit || surfaceUnitForBoard(board ?? {});
+  return {
+    isSurfaceNode: true,
+    sceneId: board.id,
+    sceneTitle: board.title,
+    route: selection?.route || surface.route || '/',
+    device: { w: board.w, h: board.h },
+    code: board.code,
+    serviceId: board.source?.service ?? null,
+    surfaceKind: selection?.element?.surfaceKind || surface.kind,
+    unit,
+  };
+}
+
+export function computeOfflineSurfaceChanges(beforeChanges = [], target, patch = {}, reset = false) {
+  if (reset) return [];
+  const nextMap = new Map((beforeChanges ?? []).map(change => [change.prop, change]));
+  for (const [prop, rawVal] of Object.entries(patch ?? {})) {
+    if (rawVal === null || rawVal === undefined) {
+      nextMap.delete(prop);
+    } else {
+      const baseBefore = nextMap.get(prop)?.before ?? target?.styles?.[prop]?.computed ?? target?.computed?.[prop] ?? '';
+      const value = String(rawVal);
+      nextMap.set(prop, { prop, before: baseBefore, after: value, value });
+    }
+  }
+  return [...nextMap.values()];
+}
+
 export function pageInfo(board, frame) {
   const surface = normalizeBoardSurface(board ?? {});
   const unit = surfaceUnitForBoard(board ?? {});

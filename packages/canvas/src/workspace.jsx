@@ -531,7 +531,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             isPublicReview={capabilities.serverMode === 'public-review'}
             suppressedBoardIds={suppressedAnnotationBoardIds}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
-            inspecting={styles.inspecting} boardFocus={boardFocus}
+            inspecting={styles.inspecting} selectedNodeId={styles.selectedNodeId} onPickSurfaceNode={styles.selectSurfaceNode} boardFocus={boardFocus}
             mobile={drawerLayout}
             cameraControlRef={cameraControlRef}
             worldPinLayer={companion.worldPinLayer}

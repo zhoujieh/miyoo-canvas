@@ -387,6 +387,7 @@
 - `packages/canvas/src/board/board-live-content.jsx`
 - `packages/canvas/src/board/board-property-form.jsx`
 - `packages/canvas/src/board/miniapp-capsule.jsx`
+- `packages/canvas/src/canvas/board-visual-diff-model.mjs`
 - `packages/canvas/src/board/surface-chrome.css`
 - `packages/canvas/src/board/surface-drivers.mjs`
 - `packages/canvas/src/board/use-property-history.mjs`

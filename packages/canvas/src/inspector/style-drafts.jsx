@@ -3,11 +3,13 @@ import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-message
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { historyOrder } from '../canvas/canvas-data';
 import { activeDraftPage, clearDeletedStylePreview as clearDeletedStylePreviewOnBridges, collectDraftSnapshots, diffDrafts, historyFrame, hydrateDraftsFromSheet, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
-import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
+import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, pageDraft, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 import { createStyleClearCommand, createStyleDeleteItemCommand, createStyleEditCommand, createStyleNoteCommand, pruneDeliveredStyleCommands } from '../history/style-commands.mjs';
 import {
   broadcastSharedStylePatch,
+  buildSurfaceNodeSelection,
   buildUpdatedPageReplayList,
+  computeOfflineSurfaceChanges,
   emptyHistory,
   filterHistoryForNextDrafts,
   mergeRuleMetaIntoChanges,
@@ -16,6 +18,7 @@ import {
   runApplyDraftState,
   runReplayOnFrame,
   selectionAt,
+  surfacePageInfo,
 } from './style-draft-helpers.mjs';
 
 export function useStyleDrafts({
@@ -67,21 +70,32 @@ export function useStyleDrafts({
   latestSheet.current = { sheetItems, sheetLoaded, boards };
 
   const boardId = board?.id;
-  const frame = bridges.get(boardId);
-  const key = frame?.documentKey;
-  const element = key && selection?.key === key && selection.route === frame.state.route ? selection.element : null;
+  const bridgeFrame = bridges.get(boardId);
+  const key = bridgeFrame?.documentKey;
+  const isSurfaceSelection = Boolean(selection?.isSurfaceNode && selection.boardId === boardId);
+  const frame = bridgeFrame ?? (isSurfaceSelection ? { documentKey: selection.key, ready: false, state: { route: selection.route, scrollX: 0, scrollY: 0 } } : bridgeFrame);
+  const element = isSurfaceSelection
+    ? selection.element
+    : (key && selection?.key === key && selection.route === bridgeFrame.state.route ? selection.element : null);
   const anchor = mode === 'edit' && (element || !key && selection?.boardId === boardId) ? selection : null;
-  const scrollX = frame?.state?.scrollX ?? anchor?.scrollX;
-  const scrollY = frame?.state?.scrollY ?? anchor?.scrollY;
+  const scrollX = bridgeFrame?.state?.scrollX ?? anchor?.scrollX ?? 0;
+  const scrollY = bridgeFrame?.state?.scrollY ?? anchor?.scrollY ?? 0;
   const anchorRect = useMemo(() => {
     const rect = anchor?.element?.rect;
     if (!rect || ![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
     return { ...rect, x: rect.x + anchor.scrollX - scrollX, y: rect.y + anchor.scrollY - scrollY };
   }, [anchor, scrollX, scrollY]);
-  const wantsInspect = active && mode === 'edit' && Boolean(key);
+  const hasOfflineUiTree = Boolean(board?.source?.uiTree && (board.source.kind === 'native-app' || board.source.kind === 'miniapp'));
+  const wantsInspect = active && mode === 'edit' && Boolean(key || hasOfflineUiTree);
   const inspecting = wantsInspect;
-  const currentDraft = activeDraftPage(drafts, boardId, frame);
-  const refreshed = Boolean(currentDraft && applied.current.get(stylePageKey(currentDraft)) !== key);
+  const currentDraft = activeDraftPage(drafts, boardId, bridgeFrame);
+  const refreshed = isSurfaceSelection
+    ? false
+    : Boolean(currentDraft && applied.current.get(stylePageKey(currentDraft)) !== key);
+  const surfacePage = isSurfaceSelection && board
+    ? (pageDraft(drafts, board.id, selection.route || '/') ?? surfacePageInfo(board, selection))
+    : null;
+  const selectedNodeId = isSurfaceSelection ? (selection.element?.nodeId ?? null) : null;
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
   function save(next) {
@@ -117,7 +131,7 @@ export function useStyleDrafts({
     setLocation(null);
     setSharedCount(1);
     if (resume.current) resume.current.selector = undefined;
-    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(error => setNotice(error.message));
+    if (bridgeFrame?.ready) void bridgeFrame.request(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(error => setNotice(error.message));
   }
 
   function dismissSelection() {
@@ -152,6 +166,16 @@ export function useStyleDrafts({
       if (message.element) shortcuts.current.onPick({ boardId: targetBoardId, enterEdit });
     });
   }, [active, bridges]);
+
+  function selectSurfaceNode(targetBoard, payload, { enterEdit = true } = {}) {
+    if (!targetBoard?.id || !payload) return null;
+    const next = buildSurfaceNodeSelection(targetBoard, payload);
+    if (!next) return null;
+    setLocation(null);
+    setSelection(next);
+    shortcuts.current.onPick?.({ boardId: targetBoard.id, enterEdit });
+    return next;
+  }
 
   function locate(page, target) {
     dismissSelection();
@@ -271,10 +295,10 @@ export function useStyleDrafts({
     if (!active && key && !resume.current) {
       resume.current = { boardId, key, route: frame.state.route, selector: element?.selector };
     }
-    if (active && !frame && selection?.element && selection.boardId === boardId && !resume.current) {
+    if (active && !bridgeFrame && !selection?.isSurfaceNode && selection?.element && selection.boardId === boardId && !resume.current) {
       resume.current = { boardId, key: selection.key, route: selection.route, selector: selection.element.selector };
     }
-  }, [active, boardId, key, frame, element, selection]);
+  }, [active, boardId, key, bridgeFrame, element, selection]);
 
   useEffect(() => {
     if (!boardId || !key || !frame?.ready) return;
@@ -383,6 +407,11 @@ export function useStyleDrafts({
         applied.current.set(pageKey, documentKey);
         appliedSig.current.delete(pageKey);
         if (result.element) updateSelection(documentKey, result.element, targetFrame);
+      } else if (page?.isSurfaceNode || target?.isSurfaceNode) {
+        const nextChanges = computeOfflineSurfaceChanges(before?.changes ?? [], target, patch, reset);
+        setSharedCount(1);
+        save(replaceDraft(saved.current, page, target, nextChanges));
+        appliedSig.current.delete(pageKey);
       } else if (reverting) {
         const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
         save(replaceDraft(saved.current, page, target, changes));
@@ -572,7 +601,8 @@ export function useStyleDrafts({
 
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
-    selectParent: () => element?.canSelectParent && frame.request(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
+    selectedNodeId, selectSurfaceNode,
+    selectParent: () => element?.canSelectParent && bridgeFrame?.request?.(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
     handoff, drafts, locate, edit, note, clear, recordDeleteStyleItem, clearDeletedStylePreview, pruneDeliveredForScene, notice,
     pending: engineState ? (pending || engineState.pending) : pending,
     restore,
@@ -580,6 +610,6 @@ export function useStyleDrafts({
     canUndo: engineState ? engineState.canUndo : history.undo.length > 0,
     canRedo: engineState ? engineState.canRedo : history.redo.length > 0,
     undoOrder: history.undo.at(-1)?.order, redoOrder: history.redo.at(-1)?.undone,
-    selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
+    selectedPage: key && board ? (currentDraft ?? pageInfo(board, bridgeFrame)) : surfacePage,
   };
 }
