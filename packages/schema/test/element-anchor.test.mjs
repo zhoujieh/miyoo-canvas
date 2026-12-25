@@ -189,3 +189,64 @@ test('[业务] #229 P1-1：ElementAnchorV2 支持独立 worldPoint 不做 [0,1] 
   assert.notEqual(idA, idB, '不同自由画布 worldPoint 应生成不同 anchorId');
 });
 
+test('[业务] ElementAnchorV2 跨端扩展：支持 surfaceKind/nativeLocator/unit/sourceRef 与四类 trail action', () => {
+  const fakeHostPrefix = ['', 'U' + 'sers', 'bob'].join('/');
+  const harmonyAnchor = normalizeElementAnchor({
+    surfaceKind: 'native-app',
+    unit: 'vp',
+    route: 'pages/Cashier?token=secret_jwt_123',
+    nativeLocator: {
+      platform: 'harmony',
+      accessibilityId: 'btn_confirm_pay',
+      className: 'Button',
+      index: 0,
+    },
+    sourceRef: {
+      file: `${fakeHostPrefix}/hm-shop/entry/src/main/ets/pages/Cashier.ets`,
+      line: 88,
+      column: 12,
+      component: 'CashierPayButton',
+    },
+    trail: [
+      { action: 'navigate', route: 'pages/Cart' },
+      { action: 'scroll', route: 'pages/Cashier', scrollTo: { x: 0, y: 360 } },
+      { action: 'input', route: 'pages/Cashier', nativeLocator: { accessibilityId: 'coupon_input' }, value: 'VIP2026' },
+      { action: 'tap', route: 'pages/Cashier', nativeLocator: { accessibilityId: 'apply_coupon' } },
+    ],
+  }, { boardId: 'hm-cashier' });
+
+  assert.equal(harmonyAnchor.surfaceKind, 'native-app');
+  assert.equal(harmonyAnchor.unit, 'vp');
+  assert.equal(harmonyAnchor.nativeLocator.accessibilityId, 'btn_confirm_pay');
+  assert.deepEqual(harmonyAnchor.sourceRef, {
+    file: 'entry/src/main/ets/pages/Cashier.ets',
+    line: 88,
+    column: 12,
+    component: 'CashierPayButton',
+  });
+  assert.deepEqual(harmonyAnchor.trail.map(s => s.action), ['navigate', 'scroll', 'input', 'tap']);
+  assert.equal(harmonyAnchor.trail[0].replayable, false);
+  assert.equal(harmonyAnchor.trail[1].replayable, true);
+  assert.deepEqual(harmonyAnchor.trail[1].scrollTo, { x: 0, y: 360 });
+  assert.equal(harmonyAnchor.trail[2].value, 'VIP2026');
+
+  // 同一原生控件不依赖 CSS 选择器也可计算出一致的确定性 anchorId
+  const sameNativeId = computeCanonicalAnchorId({
+    sceneId: 'hm-cashier',
+    route: 'pages/Cashier?token=another',
+    nativeLocator: { platform: 'harmony', accessibilityId: 'btn_confirm_pay', className: 'Button', index: 0 },
+  });
+  assert.equal(sameNativeId, harmonyAnchor.anchorId);
+
+  // 公网信任域同时剥离 sourceHint 与 sourceRef，脱敏 input 值并禁用全部 trail 自动回放
+  const publicSafe = forcePublicAnnotationTrust({
+    id: 'note-hm',
+    sourceRef: harmonyAnchor.sourceRef,
+    anchor: harmonyAnchor,
+  });
+  assert.equal(publicSafe.sourceRef, undefined);
+  assert.equal(publicSafe.anchor.sourceRef, undefined);
+  assert.equal(publicSafe.anchor.sourceHint, undefined);
+  assert.ok(publicSafe.anchor.trail.every(s => s.replayable === false));
+});
+

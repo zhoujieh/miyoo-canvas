@@ -5,6 +5,7 @@ import {
   collectContainerTemplateVars,
   findMissingContainerTemplateVars,
   inferClientTypeFromDevice,
+  resolveBoardRuntimeContext,
   resolveContainerClientType,
   validate,
 } from '@miyoo/schema';
@@ -179,4 +180,49 @@ test('[业务] validate：App 容器模板缺省变量输出 CONTAINER_TEMPLATE_
     overrides: { schema: SCHEMA_VERSION, scenes: { home: { context: { version: '5.2.0' } } } },
   }, { origin: 'local' });
   assert.equal(diagsOverride.filter(item => item.code === 'CONTAINER_TEMPLATE_VAR_MISSING').length, 0);
+});
+
+test('[业务] container：resolveBoardRuntimeContext 统一推导多端安全区与小程序 87x32 胶囊禁区', () => {
+  const miniCtx = resolveBoardRuntimeContext({
+    board: {
+      id: 'mp-goods',
+      source: { kind: 'miniapp', appId: 'wx100', entryPath: 'pages/goods/index' },
+    },
+    device: 'iphone-14',
+  });
+  assert.equal(miniCtx.surfaceKind, 'miniapp');
+  assert.equal(miniCtx.unit, 'rpx');
+  assert.equal(miniCtx.viewport.designWidth, 750);
+  assert.deepEqual(miniCtx.safeArea, { top: 47, right: 0, bottom: 34, left: 0 });
+  assert.equal(miniCtx.capsuleSafeArea.width, 87);
+  assert.equal(miniCtx.capsuleSafeArea.height, 32);
+  assert.equal(miniCtx.capsuleSafeArea.rect.x, 390 - 7 - 87);
+  assert.equal(miniCtx.capsuleSafeArea.rect.y, 51);
+  assert.equal(miniCtx.stack, true);
+
+  const androidCtx = resolveBoardRuntimeContext({
+    board: { id: 'and-home', source: { kind: 'native-app', platform: 'android', route: '/main' } },
+  });
+  assert.equal(androidCtx.platform, 'android');
+  assert.equal(androidCtx.unit, 'dp');
+  assert.deepEqual(androidCtx.safeArea, { top: 24, right: 0, bottom: 24, left: 0 });
+  assert.equal(androidCtx.capsuleSafeArea, null);
+
+  const harmonyCtx = resolveBoardRuntimeContext({
+    board: { id: 'hm-home', source: { kind: 'native-app', platform: 'harmony', route: 'pages/Main' } },
+  });
+  assert.equal(harmonyCtx.platform, 'harmony');
+  assert.equal(harmonyCtx.unit, 'vp');
+  assert.deepEqual(harmonyCtx.safeArea, { top: 38, right: 0, bottom: 28, left: 0 });
+
+  const pcCtx = resolveBoardRuntimeContext({
+    service: { id: 'web', container: { kind: 'app' } },
+    board: { id: 'pc-board', source: { kind: 'url', service: 'web', path: '/admin' } },
+    device: 'desktop',
+  });
+  assert.equal(pcCtx.isPc, true);
+  assert.equal(pcCtx.clientType, undefined);
+  assert.equal(pcCtx.stack, false);
+  assert.deepEqual(pcCtx.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+  assert.equal(pcCtx.capsuleSafeArea, null);
 });

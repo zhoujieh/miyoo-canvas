@@ -14,3 +14,5 @@ export * from './avoidance.mjs';
 export * from './tidy.mjs';
 export * from './scene-icons.mjs';
 export * from './icon-names.mjs';
+export * from './lucide-icon-names.mjs';
+export * from './spatial-index.mjs';
