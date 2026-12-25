@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, IconButton, MiYooProvider, Text, Tooltip, canvasTheme } from '../ui/controls';
+import { Button, IconButton, MiYooProvider, StatusDot, Text, Tooltip, canvasTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, motion, useReducedMotion } from '../ui/motion';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
@@ -10,11 +10,16 @@ import {
   filterLaunchableAgents,
   formatEffortLabel,
   loadAgentLaunchPreference,
+  loadSelectedBotPreference,
+  normalizeBotDescriptors,
   normalizeLaunchGroupTarget,
+  resolveBotScopeKey,
   resolveInstalledAgentVisual,
+  resolveSelectedBotId,
   resolveSelectedLaunchAgent,
   resolveSelectedLaunchEffort,
   resolveSelectedLaunchModel,
+  saveSelectedBotPreference,
 } from './agent-launch-model.mjs';
 import { EffortElasticSlider } from './effort-elastic-slider';
 import { generateClientLaunchId } from './use-agent-launch';
@@ -24,37 +29,16 @@ import {
   connectionModeLabel,
 } from './agent-session-manager';
 
-/**
- * 统一轻量悬浮面板核心内容（支持 SSR 单测直接渲染，不依赖居中模态 Dialog）：
- * - view='create'：极简深色两栏（左竖向本机 Agent 图标栏 + 右极简模型列表 + 底部按需思考深度滑块 + 可选底部扩展槽）；
- * - view='sessions'：已连接会话列表（内置「新建连接会话」与按需「关联已有会话…」）。
- */
+/** 统一轻量悬浮面板核心内容：view='create' 两栏（按需顶部固定 Bot + 本机 Agent + 右侧列表）/ view='sessions' 已连接会话。 */
 export function AgentPickerPanel({
-  view = 'create',
-  onViewChange = null,
-  launchState = null,
-  agents = [],
-  selectedAgentId = null,
-  currentGroupId = null,
-  currentGroupTitle = null,
-  storage = null,
-  confirmLabel = null,
-  footerSlot = null,
-  secondarySessionsLabel = '或发给已有会话',
-  backToSessionsLabel = '返回已连接会话',
-  fromSessions = false,
-  allowSessionSwitch = true,
-  canCreate = true,
-  groups: _groups = [],
-  sessionActions = null,
-  showSessionMeta = false,
-  sessionItemTestId = 'agent-send-option',
-  createTriggerTestId = 'agent-create-session-trigger',
-  onSelectSession = null,
-  onConfirmLaunch = null,
-  onClose = null,
-  onSelectionChange = null,
-  matchAnchorWidth = false,
+  view = 'create', onViewChange = null, launchState = null, agents = [], selectedAgentId = null,
+  currentGroupId = null, currentGroupTitle = null, projectId = null, storage = null, confirmLabel = null,
+  footerSlot = null, secondarySessionsLabel = '或发给已有会话', backToSessionsLabel = '返回已连接会话',
+  fromSessions = false, allowSessionSwitch = true, canCreate = true, groups: _groups = [],
+  sessionActions = null, showSessionMeta = false, sessionItemTestId = 'agent-send-option',
+  createTriggerTestId = 'agent-create-session-trigger', onSelectSession = null, onConfirmLaunch = null,
+  onClose = null, onSelectionChange = null, matchAnchorWidth = false,
+  bots = undefined, selectedBotId = null, onSelectBot = null, adapter = null, catalog = null,
 }) {
   const installedAgents = useMemo(
     () => filterLaunchableAgents(launchState?.agents ?? []),
@@ -71,15 +55,51 @@ export function AgentPickerPanel({
   const launching = Boolean(launchState?.launching);
 
   const labeledSessions = useMemo(() => formatAgentSessionLabels(agents), [agents]);
-  const targetGroup = useMemo(
-    () => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle),
-    [currentGroupId, currentGroupTitle],
-  );
+  const [fetchedBots, setFetchedBots] = useState([]);
+  const [failedAvatars, setFailedAvatars] = useState(() => new Set());
+  const externalBots = Array.isArray(bots) ? bots : (Array.isArray(catalog?.bots) ? catalog.bots : (Array.isArray(launchState?.bots) ? launchState.bots : null));
+  const fetchBotsFn = adapter?.fetchBots ?? launchState?.fetchBots ?? null;
+  useEffect(() => {
+    if (externalBots !== null || typeof fetchBotsFn !== 'function') return undefined;
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => fetchBotsFn())
+      .then(result => {
+        if (cancelled) return;
+        const list = Array.isArray(result) ? result : (result?.ok === false ? [] : (Array.isArray(result?.bots) ? result.bots : []));
+        setFetchedBots(list);
+      })
+      .catch(() => { if (!cancelled) setFetchedBots([]); });
+    return () => { cancelled = true; };
+  }, [externalBots, fetchBotsFn]);
+  const normalizedBots = useMemo(() => normalizeBotDescriptors(externalBots ?? fetchedBots), [externalBots, fetchedBots]);
+  const hasBots = normalizedBots.length > 0;
+  const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, currentGroupId), [projectId, currentGroupId]);
+  const [pickedBotId, setPickedBotId] = useState(() => loadSelectedBotPreference(storage, botScopeKey));
+  useEffect(() => { setPickedBotId(loadSelectedBotPreference(storage, botScopeKey)); }, [storage, botScopeKey]);
+  const activeBotId = useMemo(() => resolveSelectedBotId(normalizedBots, selectedBotId, pickedBotId), [normalizedBots, selectedBotId, pickedBotId]);
+  const userPickedRailRef = useRef(false);
+  const [railSection, setRailSection] = useState(() => (hasBots && !fromSessions ? 'bot' : 'agent'));
+  useEffect(() => {
+    if (!hasBots) {
+      setRailSection('agent');
+    } else if (!userPickedRailRef.current && !fromSessions) {
+      setRailSection('bot');
+    }
+  }, [hasBots, fromSessions]);
+  const isBotActive = hasBots && railSection === 'bot';
+  const handlePickBot = useCallback(bot => {
+    saveSelectedBotPreference(storage, botScopeKey, bot.id);
+    setPickedBotId(bot.id);
+    onSelectBot?.(bot.raw ?? bot);
+  }, [storage, botScopeKey, onSelectBot]);
+  const markAvatarFailed = useCallback(key => {
+    setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key])));
+  }, []);
 
+  const targetGroup = useMemo(() => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle), [currentGroupId, currentGroupTitle]);
   const initialPref = useMemo(() => loadAgentLaunchPreference(storage), [storage]);
-  const [pickedAgentId, setPickedAgentId] = useState(
-    () => resolveSelectedLaunchAgent(installedAgents, initialPref, defaultAgentId)?.id ?? null,
-  );
+  const [pickedAgentId, setPickedAgentId] = useState(() => resolveSelectedLaunchAgent(installedAgents, initialPref, defaultAgentId)?.id ?? null);
   const [pickedModelId, setPickedModelId] = useState(null);
   const [pickedEffort, setPickedEffort] = useState(null);
   const [submitError, setSubmitError] = useState('');
@@ -164,13 +184,9 @@ export function AgentPickerPanel({
     setSubmitting(true);
     try {
       const result = await onConfirmLaunch({
-        agent: pickedAgentId,
-        model: activeModelId,
-        effort: effortOptions.length > 0 ? resolvedEffort : null,
-        groupId: targetGroup.groupId,
-        groupTitle: targetGroup.groupTitle,
-        retryLaunch: useRetryOp ? retryOpId : null,
-        clientLaunchId: useRetryOp ? generateClientLaunchId() : launchKeyRef.current,
+        agent: pickedAgentId, model: activeModelId, effort: effortOptions.length > 0 ? resolvedEffort : null,
+        groupId: targetGroup.groupId, groupTitle: targetGroup.groupTitle,
+        retryLaunch: useRetryOp ? retryOpId : null, clientLaunchId: useRetryOp ? generateClientLaunchId() : launchKeyRef.current,
       });
       if (result?.ok) {
         setRetryOpId(null);
@@ -185,20 +201,10 @@ export function AgentPickerPanel({
     } finally {
       setSubmitting(false);
     }
-  }, [
-    canConfirm,
-    onConfirmLaunch,
-    pickedAgentId,
-    activeModelId,
-    effortOptions.length,
-    resolvedEffort,
-    targetGroup.groupId,
-    targetGroup.groupTitle,
-    retryOpId,
-    onClose,
-  ]);
+  }, [canConfirm, onConfirmLaunch, pickedAgentId, activeModelId, effortOptions.length, resolvedEffort, targetGroup.groupId, targetGroup.groupTitle, retryOpId, onClose]);
 
   const handleCreateKeyDown = event => {
+    if (isBotActive) return;
     if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!confirmLabel || !onConfirmLaunch || !canConfirm) return;
     const tag = event.target?.tagName;
@@ -227,20 +233,11 @@ export function AgentPickerPanel({
         confirm: () => handleConfirm({ useRetryOp: Boolean(retryOpId) }),
       })
     : footerSlot;
-  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
-  const hasEffortSlider = launchAvailable && effortOptions.length > 0;
-  const viewTransition = useMemo(() => ({
-    duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base,
-    ease: MOTION_EASE.out,
-  }), [reduced]);
-  const exitTransition = useMemo(() => ({
-    duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit,
-    ease: MOTION_EASE.in,
-  }), [reduced]);
-  const sizeTransition = useMemo(() => ({
-    duration: reduced ? 0 : 0.22,
-    ease: MOTION_EASE.inOut,
-  }), [reduced]);
+  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable && !isBotActive));
+  const hasEffortSlider = launchAvailable && !isBotActive && effortOptions.length > 0;
+  const viewTransition = useMemo(() => ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.out }), [reduced]);
+  const exitTransition = useMemo(() => ({ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit, ease: MOTION_EASE.in }), [reduced]);
+  const sizeTransition = useMemo(() => ({ duration: reduced ? 0 : 0.22, ease: MOTION_EASE.inOut }), [reduced]);
 
   useLayoutEffect(() => {
     if (reduced) {
@@ -338,38 +335,16 @@ export function AgentPickerPanel({
               {(canCreate || hasActions) && (
                 <div className="agent-picker-sessions-footer">
                   {canCreate && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="agent-picker-footer-action"
-                      data-testid={createTriggerTestId}
-                      onClick={event => {
-                        event.stopPropagation();
-                        setLinkOpen(false);
-                        onViewChange?.('create');
-                      }}
-                    >
-                      <span className="agent-picker-footer-action-icon" aria-hidden="true">
-                        <Glyph name="Plus" size={14} />
-                      </span>
+                    <button type="button" role="menuitem" className="agent-picker-footer-action" data-testid={createTriggerTestId}
+                      onClick={event => { event.stopPropagation(); setLinkOpen(false); onViewChange?.('create'); }}>
+                      <span className="agent-picker-footer-action-icon" aria-hidden="true"><Glyph name="Plus" size={14} /></span>
                       <span className="agent-picker-footer-action-label">新建会话</span>
                     </button>
                   )}
                   {hasActions && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="agent-picker-footer-action"
-                      data-testid="agent-link-existing-trigger"
-                      onClick={event => {
-                        event.stopPropagation();
-                        setLinkOpen(true);
-                        void sessionActions.fetchCandidates();
-                      }}
-                    >
-                      <span className="agent-picker-footer-action-icon" aria-hidden="true">
-                        <Glyph name="Link2" size={14} />
-                      </span>
+                    <button type="button" role="menuitem" className="agent-picker-footer-action" data-testid="agent-link-existing-trigger"
+                      onClick={event => { event.stopPropagation(); setLinkOpen(true); void sessionActions.fetchCandidates(); }}>
+                      <span className="agent-picker-footer-action-icon" aria-hidden="true"><Glyph name="Link2" size={14} /></span>
                       <span className="agent-picker-footer-action-label">关联已有会话</span>
                     </button>
                   )}
@@ -411,59 +386,61 @@ export function AgentPickerPanel({
             exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, x: 14, transition: exitTransition }}
           >
             <div className="agent-picker-create" data-testid="agent-picker-create" onKeyDown={handleCreateKeyDown}>
-              {launchAvailable ? (
+              {(launchAvailable || hasBots) ? (
                 <div className="agent-picker-split">
                   <div className="agent-picker-rail-column">
-                    {showSecondarySwitch && (
+                    {hasBots ? (
+                      <div className="agent-picker-rail-top" data-testid="agent-picker-bot-rail-top">
+                        <Tooltip content="Bot" placement="start" focusTrigger="always">
+                          <button type="button" role="tab" aria-selected={isBotActive} aria-label="Bot"
+                            className="agent-picker-bot-tab" data-testid="agent-picker-bot-tab"
+                            data-selected={isBotActive ? 'true' : undefined} disabled={busy}
+                            onClick={() => { userPickedRailRef.current = true; setRailSection('bot'); setSubmitError(''); }}>
+                            <Glyph name="Sparkles" size={16} />
+                          </button>
+                        </Tooltip>
+                        <span className="agent-picker-rail-divider" aria-hidden="true" />
+                      </div>
+                    ) : showSecondarySwitch ? (
                       <div className="agent-picker-rail-top">
                         <Tooltip content="返回会话列表" placement="start" focusTrigger="always">
-                          <button
-                            type="button"
-                            className="agent-picker-rail-back"
-                            data-testid="agent-picker-switch-sessions"
-                            aria-label="返回会话列表"
-                            disabled={busy}
-                            onClick={event => {
-                              event.stopPropagation();
-                              onViewChange?.('sessions');
-                            }}
-                          >
+                          <button type="button" className="agent-picker-rail-back" data-testid="agent-picker-switch-sessions"
+                            aria-label="返回会话列表" disabled={busy} onClick={event => { event.stopPropagation(); onViewChange?.('sessions'); }}>
                             <Glyph name="ArrowLeft" size={15} />
                           </button>
                         </Tooltip>
                         <span className="agent-picker-rail-divider" aria-hidden="true" />
                       </div>
-                    )}
-                    <div className="agent-picker-rail" role="tablist" aria-label="选择 Agent" aria-orientation="vertical">
+                    ) : null}
+                    <div className="agent-picker-rail" role="tablist" aria-label={hasBots ? '切换会话或 Agent' : '选择 Agent'} aria-orientation="vertical">
+                      {hasBots && showSecondarySwitch && (
+                        <Tooltip content="返回会话列表" placement="start" focusTrigger="always">
+                          <button type="button" className="agent-picker-rail-back" data-testid="agent-picker-switch-sessions"
+                            aria-label="返回会话列表" disabled={busy} onClick={event => { event.stopPropagation(); onViewChange?.('sessions'); }}>
+                            <Glyph name="ArrowLeft" size={15} />
+                          </button>
+                        </Tooltip>
+                      )}
                       {installedAgents.map(agent => {
                         const visual = resolveInstalledAgentVisual(agent);
-                        const selected = agent.id === pickedAgentId;
+                        const selected = !isBotActive && agent.id === pickedAgentId;
                         return (
                           <Tooltip key={agent.id} content={visual.displayName} placement="start" focusTrigger="always">
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={selected}
-                              aria-label={visual.displayName}
-                              className="agent-picker-provider-btn"
-                              data-testid="agent-launch-provider"
-                              data-provider-id={agent.id}
-                              data-agent-brand={visual.brand || 'fallback'}
-                              data-selected={selected ? 'true' : undefined}
-                              disabled={busy}
+                            <button type="button" role="tab" aria-selected={selected} aria-label={visual.displayName}
+                              className="agent-picker-provider-btn" data-testid="agent-launch-provider"
+                              data-provider-id={agent.id} data-agent-brand={visual.brand || 'fallback'}
+                              data-selected={selected ? 'true' : undefined} disabled={busy}
                               onClick={() => {
+                                userPickedRailRef.current = true;
+                                setRailSection('agent');
                                 setPickedAgentId(agent.id);
                                 setPickedModelId(null);
                                 setPickedEffort(null);
                                 setSubmitError('');
                                 setRetryOpId(null);
-                              }}
-                            >
-                              {visual.brand ? (
-                                <AgentBrandGlyph brand={visual.brand} size={18} />
-                              ) : (
-                                <span className="agent-picker-provider-initial" aria-hidden="true">{visual.initial}</span>
-                              )}
+                              }}>
+                              {visual.brand ? <AgentBrandGlyph brand={visual.brand} size={18} />
+                                : <span className="agent-picker-provider-initial" aria-hidden="true">{visual.initial}</span>}
                             </button>
                           </Tooltip>
                         );
@@ -472,53 +449,73 @@ export function AgentPickerPanel({
                   </div>
 
                   <div className="agent-picker-models-pane">
-                    <div className="agent-picker-models-list" role="listbox" aria-label="选择模型" data-testid="agent-launch-models">
-                      {loadingModels && currentModels.length === 0 ? (
-                        <div className="agent-picker-models-state" data-testid="agent-launch-models-loading">
-                          <Text type="caption" color="tertiary">加载模型…</Text>
-                        </div>
-                      ) : modelsError && currentModels.length === 0 ? (
-                        <div className="agent-picker-models-state" data-testid="agent-launch-models-error">
-                          <Text type="caption" color="secondary">{modelsError}</Text>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            label="重试"
-                            onClick={() => { if (pickedAgentId) void launchState?.ensureModels?.(pickedAgentId, { force: true }); }}
-                          />
-                        </div>
-                      ) : currentModels.length === 0 ? (
-                        <div className="agent-picker-models-state">
-                          <Text type="caption" color="tertiary">默认模型</Text>
-                        </div>
-                      ) : (
-                        currentModels.map(model => {
+                    {isBotActive ? (
+                      <div className="agent-picker-bots-list" role="listbox" aria-label="选择 Bot" data-testid="agent-bot-list">
+                        {normalizedBots.map(bot => {
+                          const selected = bot.id === activeBotId;
+                          const avatarKey = `${bot.id}\0${bot.avatarUrl ?? ''}`;
+                          const showAvatarImg = Boolean(bot.avatarUrl && !failedAvatars.has(avatarKey));
+                          return (
+                            <button key={bot.id} type="button" role="option" aria-selected={selected}
+                              className="agent-picker-bot-item" data-testid="agent-bot-item"
+                              data-bot-id={bot.id} data-bot-host={bot.host || undefined} data-bot-status={bot.status}
+                              data-selected={selected ? 'true' : undefined} disabled={busy}
+                              onClick={() => handlePickBot(bot)}>
+                              <span className="agent-picker-bot-avatar" aria-hidden={showAvatarImg ? undefined : 'true'}>
+                                {showAvatarImg ? (
+                                  <img src={bot.avatarUrl} alt="" className="agent-picker-bot-avatar-img"
+                                    loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                                    onError={() => markAvatarFailed(avatarKey)} />
+                                ) : (
+                                  <span className="agent-picker-bot-avatar-initial">{bot.initial}</span>
+                                )}
+                              </span>
+                              <span className="agent-picker-bot-main">
+                                <span className="agent-picker-bot-head">
+                                  <span className="agent-picker-bot-name">{bot.name}</span>
+                                  <span className="agent-picker-bot-status">
+                                    <StatusDot variant={bot.statusMeta.variant} label={bot.statusMeta.label} />
+                                  </span>
+                                </span>
+                                {bot.description && <span className="agent-picker-bot-desc">{bot.description}</span>}
+                              </span>
+                              <span className="agent-picker-check" aria-hidden="true">
+                                {selected ? <Glyph name="Check" size={13} /> : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="agent-picker-models-list" role="listbox" aria-label="选择模型" data-testid="agent-launch-models">
+                        {loadingModels && currentModels.length === 0 ? (
+                          <div className="agent-picker-models-state" data-testid="agent-launch-models-loading">
+                            <Text type="caption" color="tertiary">加载模型…</Text>
+                          </div>
+                        ) : modelsError && currentModels.length === 0 ? (
+                          <div className="agent-picker-models-state" data-testid="agent-launch-models-error">
+                            <Text type="caption" color="secondary">{modelsError}</Text>
+                            <Button size="sm" variant="ghost" label="重试"
+                              onClick={() => { if (pickedAgentId) void launchState?.ensureModels?.(pickedAgentId, { force: true }); }} />
+                          </div>
+                        ) : currentModels.length === 0 ? (
+                          <div className="agent-picker-models-state"><Text type="caption" color="tertiary">默认模型</Text></div>
+                        ) : currentModels.map(model => {
                           const selected = model.id === activeModelId;
                           return (
-                            <button
-                              key={model.id}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              className="agent-picker-model-item"
-                              data-testid="agent-launch-model"
-                              data-model-id={model.id}
-                              data-selected={selected ? 'true' : undefined}
-                              disabled={busy}
-                              onClick={() => {
-                                setPickedModelId(model.id);
-                                setSubmitError('');
-                              }}
-                            >
+                            <button key={model.id} type="button" role="option" aria-selected={selected}
+                              className="agent-picker-model-item" data-testid="agent-launch-model"
+                              data-model-id={model.id} data-selected={selected ? 'true' : undefined} disabled={busy}
+                              onClick={() => { setPickedModelId(model.id); setSubmitError(''); }}>
                               <span className="agent-picker-model-label">{model.label}</span>
                               <span className="agent-picker-check" aria-hidden="true">
                                 {selected ? <Glyph name="Check" size={13} /> : null}
                               </span>
                             </button>
                           );
-                        })
-                      )}
-                    </div>
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -700,7 +697,7 @@ export function AgentPickerPopover({
     if (!open || !focusNonce || typeof requestAnimationFrame !== 'function') return;
     const raf = requestAnimationFrame(() => {
       const target = popoverRef.current?.querySelector(
-        '[data-testid="agent-launch-submit"]:not(:disabled, [aria-disabled="true"]), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]',
+        '[data-testid="agent-bot-item"][data-selected="true"], [data-testid="agent-launch-submit"]:not(:disabled, [aria-disabled="true"]), [data-testid="agent-launch-model"][data-selected="true"], [data-testid="agent-send-option"], [data-testid="agent-launch-provider"][data-selected="true"]',
       );
       target?.focus?.({ preventScroll: true });
     });

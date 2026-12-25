@@ -1,6 +1,145 @@
 import { resolveAgentBrand } from './agent-target.mjs';
 
 export const AGENT_LAUNCH_PREF_KEY = 'miyoo:agent-launch-pref:v1';
+export const BOT_PICKER_PREF_KEY = 'miyoo:bot-picker-pref:v1';
+
+const BOT_STATUS_META = Object.freeze({
+  online: { status: 'online', variant: 'success', label: '在线' },
+  ready: { status: 'online', variant: 'success', label: '在线' },
+  active: { status: 'online', variant: 'success', label: '在线' },
+  idle: { status: 'idle', variant: 'neutral', label: '空闲' },
+  busy: { status: 'busy', variant: 'accent', label: '忙碌' },
+  working: { status: 'busy', variant: 'accent', label: '工作中' },
+  away: { status: 'away', variant: 'warning', label: '离开' },
+  paused: { status: 'away', variant: 'warning', label: '暂停' },
+  error: { status: 'error', variant: 'error', label: '异常' },
+  offline: { status: 'offline', variant: 'neutral', label: '离线' },
+  unavailable: { status: 'offline', variant: 'neutral', label: '不可用' },
+});
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+/**
+ * 校验 Bot 头像地址，仅放行同源相对路径、http(s) URL 与安全的位图 data URL。
+ */
+export function sanitizeBotAvatarUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 将宿主无关的 Bot 状态映射为语义 StatusDot 变体与无障碍文案。
+ */
+export function resolveBotStatusMeta(status) {
+  const key = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  return BOT_STATUS_META[key] ?? { status: 'offline', variant: 'neutral', label: '未知' };
+}
+
+/**
+ * 规整宿主无关的 BotDescriptor 列表并去重。
+ */
+export function normalizeBotDescriptors(bots = []) {
+  if (!Array.isArray(bots)) return [];
+  const seen = new Set();
+  const normalized = [];
+  for (const raw of bots) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : id;
+    const host = typeof raw.host === 'string' ? raw.host.trim() : '';
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl);
+    const statusMeta = resolveBotStatusMeta(raw.status);
+    const initialMatch = /[A-Za-z0-9\u4e00-\u9fa5]/.exec(name);
+    normalized.push({
+      id,
+      host,
+      name,
+      avatarUrl,
+      description,
+      status: statusMeta.status,
+      statusMeta,
+      targetAddress: raw.targetAddress ?? null,
+      initial: initialMatch ? initialMatch[0].toUpperCase() : 'B',
+      raw,
+    });
+  }
+  return normalized;
+}
+
+/**
+ * 解析 Bot 选中偏好的项目/场景作用域键。
+ */
+export function resolveBotScopeKey(projectId = null, currentGroupId = null) {
+  const proj = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : ':default';
+  const group = !currentGroupId || currentGroupId === ':overview' || currentGroupId === ':ungrouped'
+    ? ':project'
+    : String(currentGroupId).trim();
+  return `${proj}::${group || ':project'}`;
+}
+
+/**
+ * 读取指定项目/场景下上次选中的 Bot ID。
+ */
+export function loadSelectedBotPreference(storage, scopeKey = ':default:::project') {
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  try {
+    const raw = storage.getItem(BOT_PICKER_PREF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const value = parsed[scopeKey];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 记住指定项目/场景下用户选中的 Bot ID。
+ */
+export function saveSelectedBotPreference(storage, scopeKey = ':default:::project', botId = null) {
+  if (!storage || typeof storage.setItem !== 'function' || !botId) return null;
+  let prev = {};
+  try {
+    const raw = typeof storage.getItem === 'function' ? storage.getItem(BOT_PICKER_PREF_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) prev = parsed;
+  } catch { /* 损坏缓存忽略并覆写 */ }
+  const next = { ...prev, [scopeKey]: botId };
+  try {
+    storage.setItem(BOT_PICKER_PREF_KEY, JSON.stringify(next));
+  } catch { /* 存储不可用时静默忽略 */ }
+  return botId;
+}
+
+/**
+ * 解析当前生效的选中 Bot ID（受控 selectedBotId 优先，其次为当前项目/场景偏好）。
+ */
+export function resolveSelectedBotId(bots = [], controlledBotId = null, storedBotId = null) {
+  if (!Array.isArray(bots) || !bots.length) return null;
+  if (typeof controlledBotId === 'string' && controlledBotId.trim()) {
+    const match = bots.find(bot => bot.id === controlledBotId.trim());
+    if (match) return match.id;
+  }
+  if (typeof storedBotId === 'string' && storedBotId.trim()) {
+    const match = bots.find(bot => bot.id === storedBotId.trim());
+    if (match) return match.id;
+  }
+  return null;
+}
 
 const EFFORT_LABELS = Object.freeze({
   off: '关闭',

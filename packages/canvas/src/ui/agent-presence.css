@@ -1482,6 +1482,129 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   white-space: nowrap;
 }
 
+.agent-picker-bot-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-bot-tab:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.agent-picker-bot-tab[data-selected="true"] {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+html[data-input-modality="keyboard"] .agent-picker-bot-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.agent-picker-bots-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+.agent-picker-bot-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.agent-picker-bot-item:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--colors-text);
+}
+.agent-picker-bot-item[data-selected="true"] {
+  background: var(--fill-selected);
+  color: var(--colors-text);
+}
+html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.agent-picker-bot-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  flex: none;
+  border-radius: var(--rounded-full);
+  background: var(--fill-control);
+  color: var(--colors-text);
+  overflow: hidden;
+}
+.agent-picker-bot-avatar-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+.agent-picker-bot-avatar-initial {
+  font: var(--typography-label);
+  font-weight: 600;
+  line-height: 1;
+}
+.agent-picker-bot-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.agent-picker-bot-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+.agent-picker-bot-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-label);
+  color: var(--colors-text);
+}
+.agent-picker-bot-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  line-height: 0;
+}
+.agent-picker-bot-desc {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+
 /* 修改单底部单行会话选择触发器（复用 AgentPickerPopover） */
 .change-sheet-session-trigger {
   box-sizing: border-box;
