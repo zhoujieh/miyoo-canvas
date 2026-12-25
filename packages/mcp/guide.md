@@ -15,9 +15,9 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 
 - **共享进程与多项目路由（可选 `project` 参数）**：在共享 MCP 进程或多项目会话下，服务会按「单次调用 `project` 参数 > MCP 会话 `roots` > 启动参数 `--project` / `MIYOO_PROJECT` > 当前工作目录」动态路由到对应项目的画布服务，并在不同项目间严格隔离目标端口与本机 `profileDir`。若会话运行在家目录等宽泛目录或包含多个项目，请在操作项目的工具调用中传入目标项目目录的绝对路径 `project`（例如 `{ "project": "/path/to/your-project" }`）。
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
-- **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
+- **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 渐进式读取画布状态（推荐先传 `scope: "summary"` 获取 `< 4KB` 的场景树、各端画板计数与服务/模拟摘要，再按需传 `scope: "scene"` + `sceneId` 获取目标场景内画板与连线；不传 `scope` 默认兼容全量返回并附轻量 `summary`）。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
-- **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；单板新增或更新调用 `miyoo_upsert_board`；连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
+- **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；多块画板（支持 `web` / `miniapp` / `native-app` 含 `uiTree`）、多条连线 `links` 与分区 `sections` 推荐一次调用 `miyoo_batch_mutate` 单事务原子落盘（在线直通内存状态机 0ms 推 SSE 并写 `op_log`，离线自动回退单事务文件直写）；单板新增或更新调用 `miyoo_upsert_board`；单条连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；同一会话改多块画板或单画板多任务时会自动展开为多个光标并在 `targets[]` 中合并维护。**当 Agent 在宿主直接对话修改某几块画板对应的业务源码（非画布修改单唤醒）时**，动手前应调用 `miyoo_set_presence({ boardIds: [...], action: 'editing', mergeTargets: true })` 点亮对应画板光效与光标，全部改完后可调用 `miyoo_clear_presence` 清除或由宿主完成态自动收口。如需精确定位或剔除单个目标，也支持 `targets[]`、`removeBoardIds[]` / `removeTargetKeys[]`。
@@ -62,7 +62,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
   - `options[].id` ≤ 48。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]`、`sceneId` ≤ 64。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
   - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
   - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
   - `sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
@@ -88,6 +88,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `rules` 深度 ≤ 8、属性数 ≤ 64、项数 ≤ 100、字符串长度 ≤ 16384、字节数 ≤ 131072。
   - `boardIds` 深度 ≤ 2、项数 ≤ 32、字符串长度 ≤ 64、字节数 ≤ 4096。
   - `source` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `source` 深度 ≤ 8、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
   - `device` 深度 ≤ 1、属性数 ≤ 4、字符串长度 ≤ 40、字节数 ≤ 256。
   - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `boards` 深度 ≤ 7、属性数 ≤ 32、项数 ≤ 20、字符串长度 ≤ 1024、字节数 ≤ 32768。
@@ -95,6 +96,12 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `boards[].context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
   - `anchor` 深度 ≤ 2、属性数 ≤ 5、字节数 ≤ 2048。
   - `anchor.point` 深度 ≤ 2、属性数 ≤ 2、字节数 ≤ 128。
+  - `ops` 深度 ≤ 11、属性数 ≤ 64、项数 ≤ 64、字符串长度 ≤ 1024、字节数 ≤ 262144。
+  - `ops[]` 深度 ≤ 10、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
+  - `ops[].args` 深度 ≤ 9、属性数 ≤ 32、项数 ≤ 128、字符串长度 ≤ 1024、字节数 ≤ 65536。
+  - `sections` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 32、字符串长度 ≤ 512、字节数 ≤ 32768。
+  - `boards` 深度 ≤ 10、属性数 ≤ 32、项数 ≤ 32、字符串长度 ≤ 1024、字节数 ≤ 196608。
+  - `links` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 64、字符串长度 ≤ 512、字节数 ≤ 65536。
   - `targets` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 20、字符串长度 ≤ 2048、字节数 ≤ 65536。
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。

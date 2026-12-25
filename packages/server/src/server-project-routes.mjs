@@ -4,6 +4,7 @@ import { handleChangesRequest } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
+import { handleMcpFastpath } from './mcp-fastpath.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, handlePresence, validAgentId } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
@@ -299,6 +300,20 @@ export function createProjectRequestHandler({
       onRestored: rt.events.notifyChangesUpdated,
     });
     if (layoutGuardResult) return json(response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
+
+    if (subpath === '/api/mcp-fastpath') {
+      const fastpathResult = await handleMcpFastpath(request, {
+        origin,
+        meta,
+        rt,
+        profileDir: resolveEffectiveProfileDir(meta),
+        isPublicReview: network.isPublicReview,
+        readJsonBody,
+        verifyControlToken: token => validControlToken(token, controlToken),
+        verifyAgentToken: token => rt.events.agents.getByLeaseToken(token),
+      });
+      return json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
+    }
 
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (request.method === 'PATCH') {
