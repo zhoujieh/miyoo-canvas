@@ -6,6 +6,7 @@ import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   COMPANION_ANCHOR_KINDS,
   COMPANION_STATES,
+  PIN_POPOVER_ENTER_DURATION_S,
   PIN_POPOVER_MOTION_DURATION_S,
   createCompanionEntryState,
   reduceCompanionEntry,
@@ -267,6 +268,24 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
   assert.equal(okPres.tone, 'assistant');
   assert.equal(okPres.status, 'delivered');
 
+  // P2-2：普通 AI 正常回复中提及“发送失败/已退回”绝不误标为 error，也不丢失 delivered
+  const normalMentionPres = resolveTurnPresentation({
+    turnId: 't_normal_mention',
+    status: 'replied',
+    replyExcerpt: '已修复发送失败时的重试提示文案，并调整了已退回卡片的间距',
+  });
+  assert.equal(normalMentionPres.tone, 'assistant');
+  assert.equal(normalMentionPres.status, 'delivered');
+
+  // 系统退回模板前缀仍精准识别为 error 且绝无 Delivered
+  const returnedPrefixPres = resolveTurnPresentation({
+    turnId: 't_returned_prefix',
+    status: 'replied',
+    replyExcerpt: '直发等待未成功完成，修改已退回「待发送」',
+  });
+  assert.equal(returnedPrefixPres.tone, 'error');
+  assert.equal(returnedPrefixPres.status, undefined);
+
   const store = createCompanionStreamStore();
   store.upsertSceneTurns('scene-err', [{
     turnId: 'turn_err_1',
@@ -291,13 +310,16 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
   assert.doesNotMatch(html, /Delivered/i);
 });
 
-test('[业务] 气泡浮层 200ms 镜像回缩动效 + Click 锁定防滑出关闭 + 收起恢复底层 AI 悬浮球', () => {
-  // 1) 镜像动效时长落在 180–220ms 区间，且按 side 对称收缩回气泡锚点
-  assert.ok(PIN_POPOVER_MOTION_DURATION_S >= 0.18 && PIN_POPOVER_MOTION_DURATION_S <= 0.22);
+test('[业务] 气泡浮层 160ms 原位入场 + 190ms 镜像回缩动效 + Click 锁定防滑出关闭 + 收起恢复底层 AI 悬浮球', async () => {
+  // 1) 入场 140–180ms 零拖尾位移；退场 180–200ms 镜像回缩至气泡锚点
+  assert.ok(PIN_POPOVER_ENTER_DURATION_S >= 0.14 && PIN_POPOVER_ENTER_DURATION_S <= 0.18);
+  assert.ok(PIN_POPOVER_MOTION_DURATION_S >= 0.18 && PIN_POPOVER_MOTION_DURATION_S <= 0.2);
   const topMotion = resolvePinPopoverMotion({ side: 'top', reduced: false });
   assert.equal(topMotion.initial.opacity, 1);
   assert.ok(topMotion.initial.scale < 1);
-  assert.equal(topMotion.initial.y, 10);
+  assert.equal(topMotion.initial.x, 0);
+  assert.equal(topMotion.initial.y, 0);
+  assert.equal(topMotion.transition.duration, PIN_POPOVER_ENTER_DURATION_S);
   assert.equal(topMotion.exit.opacity, 0);
   assert.ok(topMotion.exit.scale < 1);
   assert.equal(topMotion.exit.y, 10);
@@ -306,6 +328,34 @@ test('[业务] 气泡浮层 200ms 镜像回缩动效 + Click 锁定防滑出关�
   const reducedMotion = resolvePinPopoverMotion({ side: 'top', reduced: true });
   assert.equal(reducedMotion.initial.scale, 1);
   assert.equal(reducedMotion.exit.scale, 1);
+
+  // 1.5) P0-1 & P2-1：PinHoverPreviewSurface 使用 role="region" 可移入点击，且指针豁免仅限轻预览自身/桥接热区/当前激活气泡，不豁免随行悬浮球
+  const { PinHoverPreviewSurface, isPinHoverPreviewPointerInside } = await loadBundledModule('src/review/pin-hover-preview.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const previewHtml = renderToStaticMarkup(React.createElement(PinHoverPreviewSurface, {
+    hovered: {
+      kind: 'pin',
+      pin: {
+        id: 'pin-a',
+        placement: PIN_PLACEMENTS.ELEMENT,
+        lifecycle: PIN_LIFECYCLES.DRAFT,
+        items: [{ id: 'st-1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+      },
+      screenPoint: { x: 420, y: 360 },
+      anchorVisible: true,
+    },
+    viewportRect: { left: 0, top: 0, width: 1440, height: 900 },
+    onClickCard: () => {},
+    onUndoPendingStyles: () => {},
+  }));
+  assert.match(previewHtml, /role="region"/);
+  assert.doesNotMatch(previewHtml, /role="tooltip"/);
+  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('pin-hover-preview') ? {} : null) }, 'pin-a'), true);
+  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('unified-avatar-pin') ? { getAttribute: () => 'pin-a' } : null) }, 'pin-a'), true);
+  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('unified-avatar-pin') ? { getAttribute: () => 'pin-b' } : null) }, 'pin-a'), false);
+  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('companion-entry-portal') ? {} : null) }, 'pin-a'), false);
 
   // 2) 从选中画板悬浮球 -> Click 气泡打开 Chat -> 切回极简胶囊 -> 收起后必须立即恢复底层 pill 悬浮球不消失
   const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-1', rect: { left: 320, top: 120, width: 390, height: 600 } };

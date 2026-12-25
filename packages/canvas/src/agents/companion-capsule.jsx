@@ -422,7 +422,7 @@ export function CompanionCapsule({
         animate={{ opacity: 1, scale: 1, rotate: 0 }}
         transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
       >
-        <Glyph name="Plus" size={22} />
+        <Glyph name="Plus" size={18} />
       </motion.span>
     </span>
   );
@@ -694,7 +694,7 @@ export function CompanionCapsule({
                   label="中文语音输入"
                   tooltip="语音输入"
                   data-testid="companion-voice-trigger"
-                  icon={<Glyph name="Mic" size={20} />}
+                  icon={<Glyph name="Mic" size={18} />}
                   isDisabled={submitting || promptVoicePhase === 'summarizing'}
                   onClick={onToggleVoice}
                 />

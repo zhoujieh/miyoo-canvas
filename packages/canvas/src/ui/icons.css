@@ -13,6 +13,9 @@
 [data-glyph-size="22"] { width: 22px; height: 22px; min-width: 22px; min-height: 22px; }
 [data-glyph] > svg { width: 100%; height: 100%; }
 svg[data-glyph], [data-glyph] > svg { stroke-width: 1.5; }
+.ui-tool-capsule svg[data-glyph],
+.ui-tool-capsule [data-glyph] > svg,
+.ui-tool-capsule .ui-morph-glyph svg { stroke-width: 1.9; }
 
 /* 组件内部的语义图标也使用项目描边与尺寸。 */
 .astryx-icon:not([data-glyph]) { width: 16px; height: 16px; min-width: 16px; min-height: 16px; }

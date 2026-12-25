@@ -105,6 +105,8 @@
 .ui-board-device-row .ui-board-select { flex: 1; min-inline-size: 0; }
 .ui-board-orientation-btn { flex: none; }
 .ui-board-properties .ui-board-select .astryx-selector { flex: 1; min-inline-size: 0; padding: 0; background: transparent; }
+[data-group-properties] .ui-panel-grid-span-2 { grid-column: 1 / -1; inline-size: 100%; }
+[data-group-properties] .ui-field { inline-size: 100%; box-sizing: border-box; }
 .ui-panel-grid .ui-board-select .astryx-selector [role="combobox"] { padding-inline: 0; }
 .ui-panel-grid :is(.astryx-number-input, .astryx-text-input, .astryx-selector) {
   box-sizing: border-box;
@@ -505,7 +507,11 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   background: var(--fill-thumb);
   box-shadow: none;
 }
-.ui-dialog, .ui-drawer, .astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu {
+.ui-dialog, .ui-drawer {
+  color: var(--colors-text);
+  border-radius: var(--rounded-panel);
+}
+.astryx-popover, .astryx-context-menu, [popover] > .astryx-dropdown-menu {
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
 }
@@ -556,6 +562,13 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .change-sheet-connect-guide,
 .change-sheet-row { border-radius: var(--rounded-md); }
 .change-sheet-kind-badge { border-radius: var(--rounded-full); }
+.change-sheet-status-error,
+.change-sheet-status-warning,
+.change-sheet-status-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
 .change-sheet-kind-badge::before,
 .change-sheet-status-error::before,
 .change-sheet-status-warning::before,
@@ -567,6 +580,11 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   inline-size: 6px;
   block-size: 6px;
   border-radius: var(--rounded-full);
+}
+.change-sheet-status-error::before,
+.change-sheet-status-warning::before,
+.change-sheet-status-success::before {
+  margin-block-start: 5px;
 }
 .change-sheet-kind-badge::before { background: var(--colors-text-tertiary); }
 .change-sheet-kind-badge[data-kind="style"]::before { background: var(--colors-inspect); }
@@ -600,7 +618,7 @@ dialog.ui-shortcut-guide {
   margin: auto auto var(--spacing-lg);
   inline-size: min(760px, calc(100vw - 32px));
   max-block-size: min(72dvh, 560px);
-  border-radius: var(--rounded-lg);
+  border-radius: var(--rounded-panel);
 }
 :is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
   background: var(--dialog-backdrop);
@@ -720,7 +738,7 @@ html[data-input-modality="keyboard"] .ui-shortcut-hint:focus-visible {
   isolation: isolate;
 }
 .desktop-panel {
-  border-radius: var(--rounded-lg);
+  border-radius: var(--rounded-panel);
 }
 .desktop-panel .ui-panel {
   background-color: transparent;
@@ -1086,7 +1104,7 @@ dialog.ui-drawer.global-settings-drawer {
   max-inline-size: calc(100dvw - 2 * var(--spacing-sm));
   block-size: calc(100dvh - 2 * var(--spacing-sm));
   max-block-size: calc(100dvh - 2 * var(--spacing-sm));
-  border-radius: var(--rounded-lg);
+  border-radius: var(--rounded-panel);
   /* 表面层级：全局毛玻璃面板（--glass-surface）→ 半透柔和卡片 → 控件（surface / fill-control）。 */
   background-color: var(--glass-surface);
   -webkit-backdrop-filter: var(--glass-filter);

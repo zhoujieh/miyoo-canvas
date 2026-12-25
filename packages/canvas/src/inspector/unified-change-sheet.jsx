@@ -53,6 +53,22 @@ function formatSheetAgentTooltip(agent) {
   return scenes ? `${name} · ${scenes}` : name;
 }
 
+export function formatSheetAgentChipLabel(agent, allAgents = []) {
+  const sessionTitle = (agent.sessionTitle || '').trim();
+  const rawScenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
+    ? agent.boundSceneTitles
+    : (agent.sceneTitle ? [agent.sceneTitle] : []);
+  const primaryScene = rawScenes.find(scene => typeof scene === 'string' && scene.trim())?.trim() || '';
+  const brandKey = (agent.brandLabel || agent.brand || agent.name || '').trim().toLowerCase();
+  const hasDuplicateBrand = Boolean(brandKey) && Array.isArray(allAgents)
+    && allAgents.filter(item => ((item?.brandLabel || item?.brand || item?.name || '').trim().toLowerCase()) === brandKey).length > 1;
+  if (sessionTitle) return sessionTitle;
+  if (hasDuplicateBrand && primaryScene) return primaryScene;
+  const fallbackName = (agent.displayName || agent.brandLabel || agent.name || '').trim();
+  if (fallbackName) return fallbackName;
+  return primaryScene || agent.agentId || '会话';
+}
+
 /**
  * 独立按需修改单浮层（约 340px 宽）：
  * 默认仅展示未发送给 Agent 的评论/样式修改，以及直发失败/超时回退留存条目。
@@ -191,7 +207,8 @@ export function UnifiedChangeSheet({
             setCreatePopoverOpen(prev => !prev);
           }}
         >
-          <Glyph name="Plus" size={16} />
+          <Glyph name="Plus" size={14} />
+          <span className="change-sheet-agent-label">新建会话</span>
         </button>
       );
       return (
@@ -229,41 +246,52 @@ export function UnifiedChangeSheet({
       );
     }
 
+    const primaryAgentId = selectedTargetAgentId || dispatchTargetAgent?.agentId || dispatchAgents[0]?.agentId || null;
+    const stripTitle = phase === 'rework' ? '重发至会话' : hasError ? '重试发送至' : '发送至会话';
     return (
-      <div
-        className="change-sheet-agent-strip"
-        data-testid="change-sheet-agent-strip"
-        role="group"
-        aria-label="选择 Agent 发送修改单"
-      >
-        {dispatchAgents.map(agent => {
-          const tip = formatSheetAgentTooltip(agent);
-          const isSelected = Boolean(selectedTargetAgentId && selectedTargetAgentId === agent.agentId);
-          return (
-            <Tooltip key={agent.agentId} content={tip} placement="above" alignment="center" hasHoverIndication={false}>
-              <button
-                type="button"
-                className="change-sheet-agent-btn"
-                data-testid="change-sheet-agent-send"
-                data-agent-target={agent.agentId}
-                data-target-agent-id={agent.agentId}
-                data-target-agent-brand={agent.brand || 'fallback'}
-                data-target-selected={isSelected ? 'true' : undefined}
-                data-working={agent.working ? 'true' : undefined}
-                aria-label={tip}
-                disabled={Boolean(delivery.inFlight)}
-                style={{ '--agent-color': agentDisplayColor(agent) }}
-                onClick={() => handleDispatchToAgent(agent, phase)}
-              >
-                {agent.brand ? (
-                  <AgentTargetIcon agent={agent} size={16} />
-                ) : (
-                  <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(agent)}</span>
-                )}
-              </button>
-            </Tooltip>
-          );
-        })}
+      <div className="change-sheet-dispatch-block">
+        <span className="change-sheet-dispatch-label" data-testid="change-sheet-dispatch-label">{stripTitle}</span>
+        <div
+          className="change-sheet-agent-strip"
+          data-testid="change-sheet-agent-strip"
+          role="group"
+          aria-label="选择 Agent 发送修改单"
+        >
+          {dispatchAgents.map(agent => {
+            const tip = formatSheetAgentTooltip(agent);
+            const chipLabel = formatSheetAgentChipLabel(agent, dispatchAgents);
+            const isSelected = Boolean(selectedTargetAgentId && selectedTargetAgentId === agent.agentId);
+            const isPrimary = Boolean(primaryAgentId && primaryAgentId === agent.agentId);
+            return (
+              <Tooltip key={agent.agentId} content={tip} placement="above" alignment="center" hasHoverIndication={false}>
+                <button
+                  type="button"
+                  className="change-sheet-agent-btn"
+                  data-testid="change-sheet-agent-send"
+                  data-agent-target={agent.agentId}
+                  data-target-agent-id={agent.agentId}
+                  data-target-agent-brand={agent.brand || 'fallback'}
+                  data-target-selected={isSelected ? 'true' : undefined}
+                  data-primary-target={isPrimary ? 'true' : undefined}
+                  data-working={agent.working ? 'true' : undefined}
+                  aria-label={tip}
+                  disabled={Boolean(delivery.inFlight)}
+                  style={{ '--agent-color': agentDisplayColor(agent) }}
+                  onClick={() => handleDispatchToAgent(agent, phase)}
+                >
+                  <span className="change-sheet-agent-icon" aria-hidden="true">
+                    {agent.brand ? (
+                      <AgentTargetIcon agent={agent} size={14} />
+                    ) : (
+                      <span className="agent-avatar-initial">{agentAvatarInitial(agent)}</span>
+                    )}
+                  </span>
+                  <span className="change-sheet-agent-label">{chipLabel}</span>
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
       </div>
     );
   }

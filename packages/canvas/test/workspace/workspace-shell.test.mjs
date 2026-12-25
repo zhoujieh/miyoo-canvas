@@ -540,7 +540,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(motionCss, /:is\(\.change-sheet-popover-layer, \.agent-picker-popover-layer\)\[data-motion-presence\]/);
   assert.match(motionCss, /\.agent-picker-popover-layer > \.agent-picker-popover/);
   assert.match(shellCss, /\.ui-glass[\s\S]*?:is\(dialog, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu, \[role="tooltip"\]\):not\(\[hidden\]\)[\s\S]*?-webkit-backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?backdrop-filter:\s*var\(--glass-filter\);[\s\S]*?isolation:\s*isolate;/);
-  assert.match(shellCss, /\.ui-dialog, \.ui-drawer, \.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
+  assert.match(shellCss, /\.ui-dialog, \.ui-drawer\s*\{[^}]*border-radius:\s*var\(--rounded-panel\);/);
+  assert.match(shellCss, /\.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
 
   // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
   assert.match(pickerJsx, /className="agent-picker-popover ui-glass"/);

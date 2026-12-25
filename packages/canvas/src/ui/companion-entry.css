@@ -8,12 +8,12 @@
   will-change: transform;
 }
 
-.companion-entry-portal[data-companion-side="left"] {
+.companion-entry-portal[data-expand-dir="left"] {
   display: flex;
   justify-content: flex-end;
 }
 
-.companion-entry-portal[data-companion-side="left"] > .companion-morph-surface {
+.companion-entry-portal[data-expand-dir="left"] > .companion-morph-surface {
   flex: none;
 }
 
@@ -418,33 +418,10 @@
 }
 
 .companion-capsule-icon-btn svg[data-glyph],
-.companion-capsule-icon-btn [data-glyph] > svg {
-  stroke-width: 2;
-}
-
-.companion-capsule-icon-btn svg[data-glyph="Plus"],
-.companion-capsule-icon-btn [data-glyph="Plus"] > svg {
-  transform: scale(1.22);
-}
-
-.companion-capsule-icon-btn svg[data-glyph="Plus"] *,
-.companion-capsule-icon-btn [data-glyph="Plus"] > svg * {
-  vector-effect: non-scaling-stroke;
-}
-
+.companion-capsule-icon-btn [data-glyph] > svg,
 .companion-send-btn svg[data-glyph],
 .companion-send-btn [data-glyph] > svg {
-  stroke-width: 2;
-}
-
-.companion-send-btn svg[data-glyph="ArrowUp"],
-.companion-send-btn [data-glyph="ArrowUp"] > svg {
-  transform: scale(1.16);
-}
-
-.companion-send-btn svg[data-glyph="ArrowUp"] *,
-.companion-send-btn [data-glyph="ArrowUp"] > svg * {
-  vector-effect: non-scaling-stroke;
+  stroke-width: 2.1;
 }
 
 html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {

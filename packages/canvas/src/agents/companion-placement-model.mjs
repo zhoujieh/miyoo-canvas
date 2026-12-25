@@ -1,15 +1,7 @@
 /**
  * 随行 MiYoo AI 入口空间避障定位求解器（纯函数、零 DOM 依赖）。
- *
- * 4 条第一性原理几何规则：
- * 1) 安全视口 `safe`：扣除可见左侧场景面板、右侧属性面板、工具栏、底栏与视口内边距；
- * 2) 特例 1 — `COMMENT_DRAFT`：以单行实际视觉高度（48px）与头像钉中心垂直居中对齐（y = point.y - 24），右侧优先、放不下翻左侧；
- * 3) 特例 2 — `EMPTY_SCENE` / `SCENE_CREATED`：指针在左栏或未点画布内部且左栏可见时停靠左栏右缘（对齐场景行中心），点画布空白区就近落位；
- * 4) 统一核心（`SECTION` / `BOARD` / `BOARDS` / `ELEMENT`；`PIN` 气泡展开已独立交由 `companion-pin-popover-model.mjs` 锚边紧贴 8px 求解）：
- *    - 容器选中态（`BOARD` / `BOARDS` / `SECTION`）遵循「行为落点优先，碰壁才避让」：若有效 `lastPointerPoint` 在安全视口空白区且
- *      微偏移 12px 落位与全部硬障碍零重叠，则直接停在鼠标行为落点附近并按四周剩余空间选最宽松展开方向；
- *    - 若落点压在画板、元素、操作栏或侧栏内部（碰壁），则退回沿不可遮挡容器 `hostRect` 四条外缘正交投影 `focusPoint`，
- *      按「第 1 级硬避障零重叠 → 第 2 级欧氏距离最优 → 第 3 级展开锁边（`lockedSide`）」严格分级求解。
+ * - 安全视口 `safe` 扣除可见左右侧栏、工具栏、底栏与视口内边距；
+ * - 停靠方位 `side` 与水平展开方向 `expandDir` 解耦：优先向右，右侧放不下才翻左，展开/切卡/收起全程锁死基点边。
  */
 
 export const COMPANION_STATES = Object.freeze({
@@ -55,7 +47,20 @@ const POINTER_SIDE_ORDER = ['right', 'left', 'bottom', 'top'];
 const LEFT_DOCK_THRESHOLD_PX = 32;
 const ACTION_KINDS = new Set(['board-actions', 'board-heading', 'section-actions']);
 const CHROME_KINDS = new Set(['inspector', 'toolbar', 'left-panel', 'bottom-bar']);
-const GROW_ORIGIN_BY_SIDE = Object.freeze({ left: 'right top', right: 'left top', top: 'center bottom', bottom: 'center top' });
+const GROW_ORIGIN_BY_EXPAND_DIR = Object.freeze({ left: 'right center', right: 'left center' });
+
+/** 水平展开方向独立求解：已锁定则沿用，否则优先向右，仅右侧安全视口余量不足时翻左。 */
+export function resolveHorizontalExpandDirection({
+  pillX = 0, targetWidth = COMPANION_COMPOSER_WIDTH, safe = null, lockedExpandDir = null,
+} = {}) {
+  if (lockedExpandDir === 'right' || lockedExpandDir === 'left') return lockedExpandDir;
+  if (!safe) return 'right';
+  const spaceRight = safe.right - pillX;
+  const spaceLeft = (pillX + COMPANION_PILL_SIZE) - safe.left;
+  if (spaceRight >= targetWidth) return 'right';
+  if (spaceLeft >= targetWidth) return 'left';
+  return spaceRight >= spaceLeft ? 'right' : 'left';
+}
 
 const clamp = (value, min, max) => (max < min ? min : Math.max(min, Math.min(value, max)));
 const isFinitePoint = pt => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
@@ -99,17 +104,20 @@ function isActiveBoardObstacle(obs, activeBoardIds, boardRect) {
   return (obs.boardId && activeBoardIds.size > 0) ? activeBoardIds.has(obs.boardId) : isSameRect(obs, boardRect);
 }
 
-function makePlacement({ x, y, width, height, side, growOrigin, degradedToBoard = false, overlapArea = 0, bridgeRect = null }) {
+function makePlacement({
+  x, y, width, height, side, expandDir = null, pillX = null, pillY = null,
+  growOrigin, degradedToBoard = false, overlapArea = 0, bridgeRect = null,
+}) {
+  const resolvedExpandDir = (expandDir === 'left' || expandDir === 'right')
+    ? expandDir
+    : (side === 'left' ? 'left' : 'right');
+  const resolvedOrigin = growOrigin ?? GROW_ORIGIN_BY_EXPAND_DIR[resolvedExpandDir] ?? 'left center';
   return {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
-    side,
-    growOrigin,
-    degradedToBoard,
-    overlapArea: Math.round(overlapArea),
-    bridgeRect,
+    x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height),
+    side, expandDir: resolvedExpandDir,
+    ...(Number.isFinite(pillX) ? { pillX: Math.round(pillX) } : null),
+    ...(Number.isFinite(pillY) ? { pillY: Math.round(pillY) } : null),
+    growOrigin: resolvedOrigin, degradedToBoard, overlapArea: Math.round(overlapArea), bridgeRect,
   };
 }
 
@@ -171,17 +179,10 @@ export function computePillDragConstraints({ pillX = 0, pillY = 0, safe = null }
   };
 }
 
-/**
- * 用户自由拖动悬浮球并释放停驻后的定位求解器：
- * - PILL 态停驻在安全视口钳位后的释放坐标；
- * - 悬停/点击展开胶囊或会话卡时，从释放位置按四周剩余空间自然向外展开（右侧空间够向右，右侧不足向左，下方不足向上）。
- */
+/** 用户自由拖动悬浮球停驻后的定位求解器：优先向右展开，右侧不足翻左，基点边缘锁死。 */
 export function computeDraggedCompanionPlacement({
-  draggedPos = null,
-  safe = null,
-  phase = COMPANION_STATES.PILL,
-  surfaceWidth = null,
-  surfaceHeight = null,
+  draggedPos = null, safe = null, phase = COMPANION_STATES.PILL,
+  surfaceWidth = null, surfaceHeight = null, lockedExpandDir = null,
 } = {}) {
   if (!draggedPos || !Number.isFinite(draggedPos.x) || !Number.isFinite(draggedPos.y) || !safe) return null;
   const pillX = clamp(draggedPos.x, safe.left, safe.right - COMPANION_PILL_SIZE);
@@ -189,42 +190,32 @@ export function computeDraggedCompanionPlacement({
   const isPill = phase === COMPANION_STATES.PILL || phase === COMPANION_STATES.HOVER_ARMING;
   const isCard = phase === COMPANION_STATES.SESSION_CARD;
   const availW = Math.max(COMPANION_PILL_SIZE, safe.right - safe.left);
-  const expandWidth = Math.min(
-    Math.max(COMPANION_PILL_SIZE, surfaceWidth ?? (isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH)),
-    availW,
-  );
+  const expandWidth = Math.min(Math.max(COMPANION_PILL_SIZE, surfaceWidth ?? (isCard ? COMPANION_CARD_WIDTH : COMPANION_COMPOSER_WIDTH)), availW);
   const expandHeight = surfaceHeight ?? (isCard ? COMPANION_CARD_HEIGHT : COMPANION_COMPOSER_HEIGHT);
-  const spaceRight = safe.right - pillX;
-  const spaceLeft = (pillX + COMPANION_PILL_SIZE) - safe.left;
-  const side = spaceRight >= expandWidth
-    ? 'right'
-    : spaceLeft >= expandWidth
-      ? 'left'
-      : (spaceRight >= spaceLeft ? 'right' : 'left');
+  const expandDir = resolveHorizontalExpandDirection({ pillX, targetWidth: expandWidth, safe, lockedExpandDir });
 
   if (isPill) {
     return makePlacement({
-      x: pillX,
-      y: pillY,
-      width: COMPANION_PILL_SIZE,
-      height: COMPANION_PILL_SIZE,
-      side,
-      growOrigin: side === 'left' ? 'right top' : 'left top',
+      x: pillX, y: pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE,
+      side: expandDir, expandDir, pillX, pillY, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[expandDir],
     });
   }
 
+  const spaceRight = safe.right - pillX;
+  const spaceLeft = (pillX + COMPANION_PILL_SIZE) - safe.left;
   const spaceBottom = safe.bottom - pillY;
   const spaceTop = (pillY + COMPANION_PILL_SIZE) - safe.top;
   const expandUp = spaceBottom < expandHeight && spaceTop > spaceBottom;
-  const rawLeft = side === 'left' ? (pillX + COMPANION_PILL_SIZE - expandWidth) : pillX;
+  const rawLeft = expandDir === 'left' ? (pillX + COMPANION_PILL_SIZE - expandWidth) : pillX;
+  const fitsInDir = expandDir === 'left' ? (spaceLeft >= expandWidth) : (spaceRight >= expandWidth);
+  const extremeNarrow = spaceRight < expandWidth && spaceLeft < expandWidth;
+  const left = (fitsInDir || !extremeNarrow) ? rawLeft : clamp(rawLeft, safe.left, safe.right - expandWidth);
   const rawTop = expandUp ? (pillY + COMPANION_PILL_SIZE - expandHeight) : pillY;
+  const dragGrowOrigin = `${expandDir === 'left' ? 'right' : 'left'} ${expandUp ? 'bottom' : 'center'}`;
   return makePlacement({
-    x: clamp(rawLeft, safe.left, safe.right - expandWidth),
-    y: clamp(rawTop, safe.top, safe.bottom - expandHeight),
-    width: expandWidth,
-    height: expandHeight,
-    side,
-    growOrigin: `${side === 'left' ? 'right' : 'left'} ${expandUp ? 'bottom' : 'top'}`,
+    x: left, y: clamp(rawTop, safe.top, safe.bottom - expandHeight),
+    width: expandWidth, height: expandHeight, side: expandDir, expandDir, pillX, pillY,
+    growOrigin: dragGrowOrigin,
   });
 }
 
@@ -243,14 +234,20 @@ function buildObstacleList({ anchor, obstacles = [], inspectorRect, toolbarRect,
   return list;
 }
 
-function buildBoxForSide({ side, pillX, pillY, width, height, safe }) {
-  const rawLeft = side === 'left' ? (pillX + COMPANION_PILL_SIZE - width)
-    : side === 'right' ? pillX
-      : (pillX + COMPANION_PILL_SIZE / 2 - width / 2);
+function buildBoxForSide({ side, pillX, pillY, width, height, safe, lockedExpandDir = null }) {
+  const expandDir = resolveHorizontalExpandDirection({ pillX, targetWidth: width, safe, lockedExpandDir });
+  const rawLeft = expandDir === 'left' ? (pillX + COMPANION_PILL_SIZE - width) : pillX;
+  const spaceRight = safe.right - pillX;
+  const spaceLeft = (pillX + COMPANION_PILL_SIZE) - safe.left;
+  const fitsInDir = expandDir === 'left' ? (spaceLeft >= width) : (spaceRight >= width);
+  const extremeNarrow = spaceRight < width && spaceLeft < width;
+  const left = (fitsInDir || !extremeNarrow) ? rawLeft : clamp(rawLeft, safe.left, safe.right - width);
   const rawTop = side === 'top' ? (pillY + COMPANION_PILL_SIZE - height) : pillY;
-  const left = clamp(rawLeft, safe.left, safe.right - width);
   const top = clamp(rawTop, safe.top, safe.bottom - height);
-  return { left, top, right: left + width, bottom: top + height, width, height, rawLeft, rawTop };
+  return {
+    left, top, right: left + width, bottom: top + height, width, height,
+    rawLeft, rawTop, expandDir, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[expandDir],
+  };
 }
 
 function clearActionObstacles(pillX, pillY, side, actionObstacles, gap, hostRect) {
@@ -294,7 +291,7 @@ function placeCommentDraft({ anchor, safe, width, height, lockedSide }) {
   });
 }
 
-function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPointerPoint, width, height, lockedSide, gap }) {
+function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPointerPoint, width, height, lockedSide, lockedExpandDir, isPill, availW, gap }) {
   const sceneNavItem = normalizeRect(anchor.sceneNavItemRect);
   const hasVisibleSceneNavItem = Boolean(sceneNavItem && sceneNavItem.width > 0 && sceneNavItem.height > 0);
   const hasPointer = isFinitePoint(lastPointerPoint);
@@ -308,10 +305,12 @@ function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPoi
     const anchorCenterY = hasVisibleSceneNavItem
       ? (sceneNavItem.top + sceneNavItem.height / 2)
       : (hasPointer ? lastPointerPoint.y : (safe.top + (safe.bottom - safe.top) * 0.36));
+    const pillX = clamp(leftPanel.right + gap, safe.left, safe.right - COMPANION_PILL_SIZE);
+    const expandDir = resolveHorizontalExpandDirection({ pillX, targetWidth: isPill ? Math.min(COMPANION_COMPOSER_WIDTH, availW) : width, safe, lockedExpandDir });
+    const box = isPill ? { left: pillX, top: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height), expandDir }
+      : buildBoxForSide({ side: 'right', pillX, pillY: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height), width, height, safe, lockedExpandDir });
     return makePlacement({
-      x: clamp(leftPanel.right + gap, safe.left, safe.right - width),
-      y: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height),
-      width, height, side: 'right', growOrigin: 'left center',
+      x: box.left, y: box.top, width, height, side: 'right', expandDir: box.expandDir, pillX, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[box.expandDir],
     });
   }
 
@@ -322,7 +321,7 @@ function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPoi
     return makePlacement({
       x: clamp(safe.left, safe.left, safe.right - width),
       y: clamp(anchorCenterY - height / 2, safe.top, safe.bottom - height),
-      width, height, side: 'right', growOrigin: 'left center',
+      width, height, side: 'right', expandDir: 'right', growOrigin: 'left center',
     });
   }
 
@@ -338,31 +337,33 @@ function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPoi
     else if (space.bottom >= neededH || space.top >= neededH) side = space.bottom >= space.top ? 'bottom' : 'top';
     else {
       side = [
-        { side: 'right', ratio: space.right / neededW },
-        { side: 'left', ratio: space.left / neededW },
-        { side: 'bottom', ratio: space.bottom / neededH },
-        { side: 'top', ratio: space.top / neededH },
+        { side: 'right', ratio: space.right / neededW }, { side: 'left', ratio: space.left / neededW },
+        { side: 'bottom', ratio: space.bottom / neededH }, { side: 'top', ratio: space.top / neededH },
       ].sort((a, b) => b.ratio - a.ratio)[0].side;
     }
-    const layout = {
-      right: { left: px + gap, top: py - height / 2, growOrigin: 'left center' },
-      left: { left: px - gap - width, top: py - height / 2, growOrigin: 'right center' },
-      bottom: { left: px - width / 2, top: py + gap, growOrigin: 'center top' },
-      top: { left: px - width / 2, top: py - gap - height, growOrigin: 'center bottom' },
+    const pillPos = {
+      right: { pillX: clamp(px + gap, safe.left, safe.right - COMPANION_PILL_SIZE), pillY: clamp(py - COMPANION_PILL_SIZE / 2, safe.top, safe.bottom - COMPANION_PILL_SIZE) },
+      left: { pillX: clamp(px - gap - COMPANION_PILL_SIZE, safe.left, safe.right - COMPANION_PILL_SIZE), pillY: clamp(py - COMPANION_PILL_SIZE / 2, safe.top, safe.bottom - COMPANION_PILL_SIZE) },
+      bottom: { pillX: clamp(px - COMPANION_PILL_SIZE / 2, safe.left, safe.right - COMPANION_PILL_SIZE), pillY: clamp(py + gap, safe.top, safe.bottom - COMPANION_PILL_SIZE) },
+      top: { pillX: clamp(px - COMPANION_PILL_SIZE / 2, safe.left, safe.right - COMPANION_PILL_SIZE), pillY: clamp(py - gap - COMPANION_PILL_SIZE, safe.top, safe.bottom - COMPANION_PILL_SIZE) },
     }[side];
+    const expandDir = resolveHorizontalExpandDirection({ pillX: pillPos.pillX, targetWidth: isPill ? Math.min(COMPANION_COMPOSER_WIDTH, availW) : width, safe, lockedExpandDir });
+    const box = isPill
+      ? { left: pillPos.pillX, top: pillPos.pillY, expandDir, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[expandDir] }
+      : buildBoxForSide({ side, pillX: pillPos.pillX, pillY: pillPos.pillY, width, height, safe, lockedExpandDir });
     return makePlacement({
-      x: clamp(layout.left, safe.left, safe.right - width),
-      y: clamp(layout.top, safe.top, safe.bottom - height),
-      width, height, side, growOrigin: layout.growOrigin,
+      x: box.left, y: box.top, width, height, side, expandDir: box.expandDir, pillX: pillPos.pillX, pillY: pillPos.pillY, growOrigin: box.growOrigin,
     });
   }
 
   const cx = safe.left + (safe.right - safe.left) / 2;
   const cy = safe.top + (safe.bottom - safe.top) * 0.36;
+  const pillX = clamp(cx - COMPANION_PILL_SIZE / 2, safe.left, safe.right - COMPANION_PILL_SIZE);
+  const expandDir = resolveHorizontalExpandDirection({ pillX, targetWidth: isPill ? Math.min(COMPANION_COMPOSER_WIDTH, availW) : width, safe, lockedExpandDir });
   return makePlacement({
-    x: clamp(cx - width / 2, safe.left, safe.right - width),
+    x: isPill ? pillX : (expandDir === 'left' ? pillX + COMPANION_PILL_SIZE - width : pillX),
     y: clamp(cy - height / 2, safe.top, safe.bottom - height),
-    width, height, side: 'center', growOrigin: 'center center',
+    width, height, side: 'center', expandDir, pillX, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[expandDir],
   });
 }
 
@@ -476,7 +477,7 @@ function computeDirectionalFreeSpan(side, pillX, pillY, expandBox, hostRect, all
  * - 落点压在画板、元素、操作栏、标题栏或侧栏内部（碰壁），或四向微偏移均碰壁/溢出 → 返回 null 退回四向正交外缘避让算法。
  */
 function tryPlaceAtPointer({
-  anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, gap,
+  anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap,
 }) {
   if (!POINTER_FIRST_ANCHOR_KINDS.has(anchor.kind) || !isFinitePoint(lastPointerPoint)) return null;
   const { x: px, y: py } = lastPointerPoint;
@@ -495,29 +496,13 @@ function tryPlaceAtPointer({
   ];
 
   const cleanPills = rawCandidates.map(cand => {
-    const rawPill = {
-      left: cand.pillX,
-      top: cand.pillY,
-      right: cand.pillX + COMPANION_PILL_SIZE,
-      bottom: cand.pillY + COMPANION_PILL_SIZE,
-    };
+    const rawPill = { left: cand.pillX, top: cand.pillY, right: cand.pillX + COMPANION_PILL_SIZE, bottom: cand.pillY + COMPANION_PILL_SIZE };
     const pillHard = boxHardOverlap(rawPill, hostRect, allObstacles) + viewportOverflowArea(rawPill, safe);
-    const expandBox = buildBoxForSide({ side: cand.side, pillX: cand.pillX, pillY: cand.pillY, width: expandW, height: expandH, safe });
-    const rawExpand = {
-      left: expandBox.rawLeft,
-      top: expandBox.rawTop,
-      right: expandBox.rawLeft + expandBox.width,
-      bottom: expandBox.rawTop + expandBox.height,
-    };
+    const expandBox = buildBoxForSide({ side: cand.side, pillX: cand.pillX, pillY: cand.pillY, width: expandW, height: expandH, safe, lockedExpandDir });
+    const rawExpand = { left: expandBox.rawLeft, top: expandBox.rawTop, right: expandBox.rawLeft + expandBox.width, bottom: expandBox.rawTop + expandBox.height };
     const expandHard = boxHardOverlap(expandBox, hostRect, allObstacles) + viewportOverflowArea(rawExpand, safe);
     const freeSpan = computeDirectionalFreeSpan(cand.side, cand.pillX, cand.pillY, expandBox, hostRect, allObstacles, safe);
-    return {
-      ...cand,
-      pillClean: pillHard === 0,
-      expandClean: expandHard === 0,
-      expandHard,
-      freeSpan,
-    };
+    return { ...cand, pillClean: pillHard === 0, expandClean: expandHard === 0, expandHard, freeSpan };
   }).filter(item => item.pillClean);
 
   if (!cleanPills.length) return null;
@@ -536,43 +521,25 @@ function tryPlaceAtPointer({
     winner = cleanPills[0];
   }
 
+  const expandDir = resolveHorizontalExpandDirection({ pillX: winner.pillX, targetWidth: expandW, safe, lockedExpandDir });
   const finalBox = isPill
-    ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE }
-    : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe });
+    ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE, expandDir, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[expandDir] }
+    : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe, lockedExpandDir });
   return makePlacement({
-    x: finalBox.left,
-    y: finalBox.top,
-    width,
-    height,
-    side: winner.side,
-    growOrigin: GROW_ORIGIN_BY_SIDE[winner.side] ?? 'center top',
-    degradedToBoard: false,
+    x: finalBox.left, y: finalBox.top, width, height, side: winner.side, expandDir: finalBox.expandDir,
+    pillX: winner.pillX, pillY: winner.pillY, growOrigin: finalBox.growOrigin, degradedToBoard: false,
     overlapArea: isPill ? 0 : boxHardOverlap(finalBox, hostRect, allObstacles),
     bridgeRect: isPill ? null : buildHoverBridgeRect({ anchor, side: winner.side, finalBox, width, height, gap }),
   });
 }
 
-/**
- * 统一「行为落点优先，碰壁才避让（四向正交最近零遮挡出口）」定位求解器。
- */
+/** 统一「行为落点优先，碰壁才避让（四向正交最近零遮挡出口）」定位求解器。 */
 export function computeCompanionPlacement({
-  anchor,
-  viewport,
-  phase = COMPANION_STATES.PILL,
-  surfaceWidth = null,
-  surfaceHeight = null,
-  obstacles = [],
-  lastPointerPoint = null,
-  inspectorRect = null,
-  toolbarRect = null,
-  leftPanelRect = null,
-  bottomBarRect = null,
-  prevSide = null,
-  prevPlacement = null,
-  lockedSide = null,
-  gap = ANCHOR_GAP_PX,
-  padding = VIEWPORT_PADDING_PX,
-  hysteresis = EDGE_HYSTERESIS_PX,
+  anchor, viewport, phase = COMPANION_STATES.PILL, surfaceWidth = null, surfaceHeight = null,
+  obstacles = [], lastPointerPoint = null, inspectorRect = null, toolbarRect = null,
+  leftPanelRect = null, bottomBarRect = null, prevSide = null, prevPlacement = null,
+  lockedSide = null, lockedExpandDir = null, gap = ANCHOR_GAP_PX,
+  padding = VIEWPORT_PADDING_PX, hysteresis = EDGE_HYSTERESIS_PX,
 } = {}) {
   if (!anchor || anchor.kind === COMPANION_ANCHOR_KINDS.PIN) return null;
 
@@ -594,7 +561,7 @@ export function computeCompanionPlacement({
 
   // 特例 2：0 画板空场景 / 新建场景失焦
   if (anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED) {
-    return placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPointerPoint, width, height, lockedSide, gap });
+    return placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPointerPoint, width, height, lockedSide, lockedExpandDir, isPill, availW, gap });
   }
 
   const target = resolveTargetGeometry({ anchor, safe, lastPointerPoint });
@@ -604,7 +571,7 @@ export function computeCompanionPlacement({
 
   const allObstacles = buildObstacleList({ anchor, obstacles, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect });
   const pointerPlacement = tryPlaceAtPointer({
-    anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, gap,
+    anchor, hostRect, allObstacles, lastPointerPoint, safe, isPill, width, height, availW, lockedSide, lockedExpandDir, gap,
   });
   if (pointerPlacement) return pointerPlacement;
   const actionObstacles = allObstacles.filter(obs => ACTION_KINDS.has(obs.kind));
@@ -629,7 +596,7 @@ export function computeCompanionPlacement({
     const pillLeft = clamp(cleared.x, safe.left, safe.right - COMPANION_PILL_SIZE);
     const pillTop = clamp(cleared.y, safe.top, safe.bottom - COMPANION_PILL_SIZE);
     const pillBox = { left: pillLeft, top: pillTop, right: pillLeft + COMPANION_PILL_SIZE, bottom: pillTop + COMPANION_PILL_SIZE };
-    const surfaceBox = isPill ? null : buildBoxForSide({ side: cand.side, pillX: pillLeft, pillY: pillTop, width, height, safe });
+    const surfaceBox = isPill ? null : buildBoxForSide({ side: cand.side, pillX: pillLeft, pillY: pillTop, width, height, safe, lockedExpandDir });
 
     let selfAndActionOverlap = 0;
     let chromeOverlap = 0;
@@ -726,18 +693,13 @@ export function computeCompanionPlacement({
     }
   }
 
+  const pillExpandDir = resolveHorizontalExpandDirection({ pillX: winner.pillX, targetWidth: Math.min(COMPANION_COMPOSER_WIDTH, availW), safe, lockedExpandDir });
   const finalBox = isPill
-    ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE }
-    : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe });
+    ? { left: winner.pillX, top: winner.pillY, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE, expandDir: pillExpandDir, growOrigin: GROW_ORIGIN_BY_EXPAND_DIR[pillExpandDir] }
+    : buildBoxForSide({ side: winner.side, pillX: winner.pillX, pillY: winner.pillY, width, height, safe, lockedExpandDir });
   return makePlacement({
-    x: finalBox.left,
-    y: finalBox.top,
-    width,
-    height,
-    side: winner.side,
-    growOrigin: GROW_ORIGIN_BY_SIDE[winner.side] ?? 'center top',
-    degradedToBoard,
-    overlapArea: winner.overlapArea,
-    bridgeRect: isPill ? null : buildHoverBridgeRect({ anchor, side: winner.side, finalBox, width, height, gap }),
+    x: finalBox.left, y: finalBox.top, width, height, side: winner.side, expandDir: finalBox.expandDir,
+    pillX: winner.pillX, pillY: winner.pillY, growOrigin: finalBox.growOrigin, degradedToBoard,
+    overlapArea: winner.overlapArea, bridgeRect: isPill ? null : buildHoverBridgeRect({ anchor, side: winner.side, finalBox, width, height, gap }),
   });
 }

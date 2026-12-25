@@ -7,14 +7,15 @@
   pointer-events: none;
 }
 
+.pin-hover-preview-portal > .pin-hover-preview-card,
 .pin-hover-preview-card {
   position: absolute;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   max-inline-size: 272px;
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-md);
   border-radius: var(--rounded-lg);
   color: var(--colors-text);
   pointer-events: auto;

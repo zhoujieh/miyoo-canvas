@@ -29,11 +29,13 @@ const COMPOSER_MIN_HEIGHT = 24;
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
-const ERROR_TURN_TEXT_RE = /(?:已退回|未能发出|发送失败|直发等待未成功|拒绝了本次直发|无法确认该会话|上下文已被重置)/;
+const SYSTEM_RETURN_PREFIX_RE = /^(?:Agent\s*拒绝了本次直发消息|目标\s*Orca\s*会话上下文已被重置|无法确认该会话是否处理了本次消息|直发等待未成功完成|排队直发发送失败|通知未能发出，原修改单已保留)/;
+const SYSTEM_NOTICE_ERROR_RE = /(?:已退回|未能发出|发送失败|直发等待未成功|拒绝了本次直发|无法确认该会话|上下文已被重置)/;
 
 /**
  * 解析单轮回复的语义形态与投递状态标记：
  * - 失败/退回/错误/未送达轮次：强制走 `tone: 'error'` 且严禁返回 `status: 'delivered'`（杜绝假双勾）；
+ * - 禁止对普通 AI 正文无锚点关键词误判：仅根据错误状态、显式错误字段、`systemNotice` 或系统退回模板前缀判定报错；
  * - 纯系统提示（无 AI 正文仅 systemNotice）：走 `tone: 'system'`；
  * - 流式生成中走 `status: 'sending'`，正常完成回复走 `tone: 'assistant'` + `status: 'delivered'`。
  */
@@ -41,8 +43,11 @@ export function resolveTurnPresentation(turn, stream = null) {
   const isStreaming = stream?.status === 'streaming';
   const assistantText = stream?.text || turn?.replyExcerpt || turn?.systemNotice || '';
   const hasErrorStatus = ERROR_TURN_STATUSES.has(turn?.status) || ERROR_TURN_STATUSES.has(stream?.status);
-  const hasErrorText = Boolean(assistantText && ERROR_TURN_TEXT_RE.test(assistantText));
-  const isError = !isStreaming && (hasErrorStatus || Boolean(turn?.errorMessage || turn?.errorReason) || hasErrorText);
+  const hasExplicitError = Boolean(turn?.errorMessage || turn?.errorReason);
+  const hasSystemNoticeError = Boolean(turn?.systemNotice && SYSTEM_NOTICE_ERROR_RE.test(turn.systemNotice));
+  const trimmedAssistant = assistantText.trim();
+  const hasReturnTemplatePrefix = Boolean(trimmedAssistant && SYSTEM_RETURN_PREFIX_RE.test(trimmedAssistant));
+  const isError = !isStreaming && (hasErrorStatus || hasExplicitError || hasSystemNoticeError || hasReturnTemplatePrefix);
   const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !turn?.replyExcerpt);
   const tone = isError ? 'error' : isSystemNotice ? 'system' : 'assistant';
   const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : 'delivered');
@@ -128,12 +133,15 @@ export function CompanionSessionCard({
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState('');
+  const [composerMultiline, setComposerMultiline] = useState(false);
   const [composing, setComposing] = useState(false);
   const [sending, setSending] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
+  const initialScrollSettledRef = useRef(false);
+  const prevFocusTurnIdRef = useRef(focusTurnId);
 
   // 仅卡片内部订阅流式 Store，隔离高频流式刷新
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
@@ -181,11 +189,37 @@ export function CompanionSessionCard({
     });
   }, [followUpText, composing, sessionMenuOpen, hasPendingAsk, onDirtyChange]);
 
-  useEffect(() => {
-    if (!focusTurnId || !layoutRef.current) return;
-    const target = layoutRef.current.querySelector(`#turn-${CSS.escape(focusTurnId)}`);
-    target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-  }, [focusTurnId, turns.length]);
+  useIsomorphicLayoutEffect(() => {
+    initialScrollSettledRef.current = false;
+  }, [sceneId]);
+
+  // 首次挂载直接同步落底（或直达目标轮次），严禁首帧平滑慢滚导致内容缓缓上移
+  useIsomorphicLayoutEffect(() => {
+    const container = layoutRef.current;
+    if (!container) return;
+    if (!initialScrollSettledRef.current) {
+      if (turns.length === 0) return;
+      if (focusTurnId && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+        const target = container.querySelector(`#turn-${CSS.escape(focusTurnId)}`);
+        if (target) {
+          const offset = Math.max(0, target.offsetTop - Math.max(0, (container.clientHeight - target.offsetHeight) / 2));
+          container.scrollTop = offset;
+          initialScrollSettledRef.current = true;
+          prevFocusTurnIdRef.current = focusTurnId;
+          return;
+        }
+      }
+      container.scrollTop = container.scrollHeight;
+      initialScrollSettledRef.current = true;
+      prevFocusTurnIdRef.current = focusTurnId;
+      return;
+    }
+    if (focusTurnId && focusTurnId !== prevFocusTurnIdRef.current && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      prevFocusTurnIdRef.current = focusTurnId;
+      const target = container.querySelector(`#turn-${CSS.escape(focusTurnId)}`);
+      target?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+    }
+  }, [sceneId, focusTurnId, turns.length]);
 
   const itemsByTurnId = useMemo(() => {
     const map = new Map();
@@ -214,12 +248,15 @@ export function CompanionSessionCard({
     if (!followUpText) {
       el.style.height = '';
       el.style.overflowY = 'hidden';
+      setComposerMultiline(prev => (prev ? false : prev));
       return;
     }
     el.style.height = '0px';
     const nextHeight = Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden';
+    const nextMultiline = followUpText.includes('\n') || el.scrollHeight > COMPOSER_MIN_HEIGHT + 6;
+    setComposerMultiline(prev => (prev === nextMultiline ? prev : nextMultiline));
   }, [followUpText]);
 
   const handleSend = async (submittedValue = followUpText) => {
@@ -361,6 +398,7 @@ export function CompanionSessionCard({
       )}
       <div
         className="csc-composer-shell"
+        data-multiline={composerMultiline ? 'true' : undefined}
         onClick={event => {
           if (event.target?.closest?.('button, a, textarea, [role="button"]')) return;
           inputRef.current?.focus?.();

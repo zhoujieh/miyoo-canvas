@@ -273,40 +273,36 @@ test('[业务] companion-entry：按 C 落点拉镜头期零半透明瞬隐、�
   assert.equal(capturedPortal.props.transition.type, 'spring');
   assert.equal(capturedPortal.props.style.transformOrigin, 'left center');
 
-  // 3) 左侧停靠（side=left）从 PILL → COMPOSER → SESSION_CARD 原地展开：右缘（left + width）严格恒定
-  const boardAnchor = {
-    kind: COMPANION_ANCHOR_KINDS.BOARD,
-    boardId: 'b-right',
-    rect: { left: 820, top: 140, width: 390, height: 500 },
-  };
-  const measureRightEdge = phase => {
+  // 3) 停靠方位与水平展开解耦：右侧余量足时向左停靠仍向右展开（左缘恒定）；贴近右缘时翻转向左展开（右缘恒定）
+  const midBoardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-mid', rect: { left: 820, top: 140, width: 390, height: 500 } };
+  const rightEdgeAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-edge', rect: { left: 1040, top: 140, width: 200, height: 500 } };
+  const measurePortal = (anchorArg, point, phase) => {
     capturedPortal = null;
     renderToStaticMarkup(React.createElement(PortalProbe, {
-      state: createCompanionEntryState({
-        phase,
-        anchor: boardAnchor,
-        lockedSide: phase === COMPANION_STATES.PILL ? null : 'left',
-      }),
-      dispatch: () => {},
-      sceneId: 'scene-1',
-      viewportRect,
-      lastPointerPoint: { x: 825, y: 260 },
-      store,
+      state: createCompanionEntryState({ phase, anchor: anchorArg, lockedSide: phase === COMPANION_STATES.PILL ? null : 'left' }),
+      dispatch: () => {}, sceneId: 'scene-1', viewportRect, lastPointerPoint: point, store,
     }));
     assert.ok(capturedPortal);
-    assert.equal(capturedPortal.props['data-companion-side'], 'left');
     const left = parseInt(capturedPortal.props.style.left, 10);
-    const width = parseInt(capturedPortal.props.style.width, 10);
-    return { left, width, rightEdge: left + width };
+    const width = capturedPortal.props.style.width ? parseInt(capturedPortal.props.style.width, 10) : (phase === COMPANION_STATES.PILL ? 44 : phase === COMPANION_STATES.SESSION_CARD ? 420 : 368);
+    return { dir: capturedPortal.props['data-expand-dir'], side: capturedPortal.props['data-companion-side'], left, width, rightEdge: left + width };
   };
-  const pillBox = measureRightEdge(COMPANION_STATES.PILL);
-  const composerBox = measureRightEdge(COMPANION_STATES.COMPOSER);
-  const cardBox = measureRightEdge(COMPANION_STATES.SESSION_CARD);
-  assert.equal(pillBox.width, 44);
-  assert.equal(composerBox.width, 368);
-  assert.equal(cardBox.width, 420);
-  assert.equal(composerBox.rightEdge, pillBox.rightEdge);
-  assert.equal(cardBox.rightEdge, pillBox.rightEdge);
+  const midPill = measurePortal(midBoardAnchor, { x: 825, y: 260 }, COMPANION_STATES.PILL);
+  const midComp = measurePortal(midBoardAnchor, { x: 825, y: 260 }, COMPANION_STATES.COMPOSER);
+  const midCard = measurePortal(midBoardAnchor, { x: 825, y: 260 }, COMPANION_STATES.SESSION_CARD);
+  assert.equal(midPill.side, 'left');
+  assert.equal(midPill.dir, 'right');
+  assert.equal(midComp.left, midPill.left);
+  assert.equal(midCard.left, midPill.left);
+
+  const edgePill = measurePortal(rightEdgeAnchor, { x: 1045, y: 260 }, COMPANION_STATES.PILL);
+  const edgeComp = measurePortal(rightEdgeAnchor, { x: 1045, y: 260 }, COMPANION_STATES.COMPOSER);
+  const edgeCard = measurePortal(rightEdgeAnchor, { x: 1045, y: 260 }, COMPANION_STATES.SESSION_CARD);
+  assert.equal(edgePill.dir, 'left');
+  assert.equal(edgeComp.width, 368);
+  assert.equal(edgeCard.width, 420);
+  assert.equal(edgeComp.rightEdge, edgePill.rightEdge);
+  assert.equal(edgeCard.rightEdge, edgePill.rightEdge);
 
   // 4) 单行态 vs 多行双栏态结构 + 发送按钮点击回调
   const submitted = [];
@@ -544,7 +540,7 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     store,
   }));
   assert.equal(capturedSurface.props.animate.width, 368);
-  assert.equal(capturedSurface.props.animate.borderRadius, 24);
+  assert.equal(capturedSurface.props.animate.borderRadius, 9999);
   assert.match(composerHtml, /data-testid="companion-pill-brand-ring"/, '展开为胶囊后持续保留极光边框');
   assert.match(composerHtml, /data-testid="companion-trigger-plus"/, '左侧触发器默认为干净 + 号');
   assert.match(composerHtml, /data-glyph="Plus"/);

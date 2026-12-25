@@ -34,6 +34,7 @@ export {
   computeCompanionSafeViewport,
   computeDraggedCompanionPlacement,
   computePillDragConstraints,
+  resolveHorizontalExpandDirection,
 } from './companion-placement-model.mjs';
 export {
   PIN_POPOVER_GAP_PX,
@@ -79,9 +80,10 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
   };
 }
 
-export const PIN_POPOVER_MOTION_DURATION_S = 0.22;
+export const PIN_POPOVER_ENTER_DURATION_S = 0.16;
+export const PIN_POPOVER_MOTION_DURATION_S = 0.19;
 
-/** 气泡展开浮层镜像入退场（180–220ms 对称展开与回缩至气泡中心 transformOrigin；毛玻璃首帧 opacity: 1 直出）。 */
+/** 气泡展开浮层入退场：展开 160ms 无拖尾位移同频直出，关闭 190ms 沿原气泡锚点镜像回缩（毛玻璃首帧 opacity: 1 直出）。 */
 export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) {
   if (reduced) {
     return {
@@ -99,15 +101,15 @@ export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) 
         ? { x: 10, y: 0 }
         : { x: 0, y: 10 };
   return {
-    initial: { opacity: 1, scale: 0.88, ...offset },
+    initial: { opacity: 1, scale: 0.94, x: 0, y: 0 },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
     exit: {
       opacity: 0,
-      scale: 0.86,
+      scale: 0.88,
       ...offset,
       transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] },
     },
-    transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: COMPANION_ENTRY_EASE_OUT },
+    transition: { duration: PIN_POPOVER_ENTER_DURATION_S, ease: COMPANION_ENTRY_EASE_OUT },
   };
 }
 

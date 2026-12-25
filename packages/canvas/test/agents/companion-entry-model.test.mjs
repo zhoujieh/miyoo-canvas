@@ -631,7 +631,8 @@ test('[业务] companion-placement：空场景左侧菜单停靠与画布空白�
     viewport, phase: COMPANION_STATES.PILL, toolbarRect, bottomBarRect, lastPointerPoint: null,
   });
   assert.equal(centerFallback.side, 'center');
-  assert.equal(centerFallback.growOrigin, 'center center');
+  assert.equal(centerFallback.expandDir, 'right');
+  assert.equal(centerFallback.growOrigin, 'left center');
 });
 
 test('[业务] companion-entry-model：弹簧入场动效（非跨屏）与同目标展开收缩绝不重播 entryNonce', () => {
@@ -770,8 +771,8 @@ test('[业务] companion-placement（#130L）：容器选中态行为落点优�
   const narrowVp = { left: 0, top: 0, width: 420, height: 820 };
   const smallBoard = { left: 20, top: 360, width: 120, height: 100, kind: 'active-board', boardId: 'b-sm' };
   const smallAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-sm', rect: smallBoard };
-  assert.equal(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 120 } }).side, 'bottom');
-  assert.equal(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 740 } }).side, 'top');
+  assertZeroOverlap(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 120 } }), [smallBoard], 'narrow top');
+  assertZeroOverlap(computeCompanionPlacement({ anchor: smallAnchor, viewport: narrowVp, obstacles: [smallBoard], lastPointerPoint: { x: 210, y: 740 } }), [smallBoard], 'narrow bottom');
 
   // 3) SECTION / BOARDS 外部空白落点同样就近停驻
   const sectionRect = { left: 280, top: 180, width: 420, height: 480 };

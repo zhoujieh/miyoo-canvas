@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
-import { isCompanionPointerInside } from '../agents/companion-entry-model.mjs';
 import { buildPinPopoverStyle, computePinPopoverPlacement } from '../agents/companion-pin-popover-model.mjs';
 import { computeCompanionSafeViewport } from '../agents/companion-placement-model.mjs';
 import { themeStore } from '../workspace/theme.mjs';
@@ -18,6 +17,21 @@ import '../ui/pin-hover-preview.css';
 const EMPTY = Object.freeze([]);
 const NOOP_SUBSCRIBE = () => () => {};
 const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
+const PREVIEW_POINTER_SELECTOR = '[data-testid="pin-hover-preview"], .pin-hover-preview-card, [data-testid="pin-hover-preview-bridge"]';
+const PIN_POINTER_SELECTOR = '[data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"]';
+
+/**
+ * 严格判定鼠标去向是否仍在轻预览自身、桥接热区或当前激活气泡内（绝不豁免随行 AI 悬浮球等其他浮层，避免轻预览残留）。
+ */
+export function isPinHoverPreviewPointerInside(target, activePinId = null) {
+  if (!target || typeof target.closest !== 'function') return false;
+  if (target.closest(PREVIEW_POINTER_SELECTOR)) return true;
+  const pinEl = target.closest(PIN_POINTER_SELECTOR);
+  if (!pinEl) return false;
+  if (!activePinId) return true;
+  const elPinId = pinEl.getAttribute?.('data-pin-id') || pinEl.dataset?.pinId || null;
+  return !elPinId || elPinId === activePinId;
+}
 
 function resolvePreviewMotion(side, reduced) {
   if (reduced) {
@@ -149,7 +163,8 @@ export function PinHoverPreviewSurface({
           )}
           <motion.div
             className="pin-hover-preview-card ui-glass"
-            role="tooltip"
+            role="region"
+            aria-label="气泡预览"
             data-testid="pin-hover-preview"
             data-matrix-state={model.state}
             data-tone={model.tone}
@@ -160,6 +175,9 @@ export function PinHoverPreviewSurface({
             transition={motionSpec.transition}
             onPointerEnter={onEnterPreview}
             onPointerLeave={onLeavePreview}
+            onPointerDown={event => {
+              event.stopPropagation();
+            }}
             onClick={event => {
               event.stopPropagation();
               onClickPreview?.(hovered);
@@ -175,6 +193,9 @@ export function PinHoverPreviewSurface({
                   className="pin-hover-preview-undo"
                   data-testid="pin-hover-preview-undo"
                   aria-label="撤销本次样式修改"
+                  onPointerDown={event => {
+                    event.stopPropagation();
+                  }}
                   onClick={event => {
                     event.stopPropagation();
                     void onUndoPendingStyles({
@@ -254,6 +275,8 @@ export function usePinHoverPreview({
   onResumeFreeDraft = null,
 } = {}) {
   const [hovered, setHovered] = useState(null);
+  const hoveredPinIdRef = useRef(null);
+  hoveredPinIdRef.current = hovered?.pin?.id ?? null;
   const leaveTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(leaveTimerRef.current), []);
 
@@ -268,7 +291,7 @@ export function usePinHoverPreview({
 
   const scheduleLeave = useCallback((event = null) => {
     const related = event?.relatedTarget ?? null;
-    if (isCompanionPointerInside(related, null) || related?.closest?.('[data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"]')) {
+    if (isPinHoverPreviewPointerInside(related, hoveredPinIdRef.current)) {
       return;
     }
     clearTimeout(leaveTimerRef.current);

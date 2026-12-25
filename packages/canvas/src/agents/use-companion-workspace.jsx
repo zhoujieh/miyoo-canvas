@@ -426,17 +426,32 @@ export function useCompanionWorkspace({
     freeDraftId, recentlyCreatedSceneId, sceneEntryVisible, state.focusPinId,
   ]);
 
+  // 进入场景或绑定会话变化时即静默预热历史轮次，确保点击气泡展开 Chat 首帧同帧定高（严禁先挂空壳再异步撑高）
+  useEffect(() => {
+    if (isPublicReview || !canCollaborateAgent || !canvasActive || !current?.id) return;
+    if (!sceneBoundAgent?.agentId && !sceneBoundAgent?.sessionId) return;
+    void companionStreamStore.loadSceneThreads({
+      sceneId: current.id,
+      agentId: sceneBoundAgent?.agentId ?? null,
+      sessionId: sceneBoundAgent?.sessionId ?? null,
+      isPublicReview,
+    });
+  }, [canvasActive, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
+
   useEffect(() => {
     if (isPublicReview || !canCollaborateAgent) return;
     if (state.phase !== COMPANION_STATES.SESSION_CARD) return;
+    const anchorId = state.anchor?.anchorId ?? null;
+    const isScopedPin = Boolean(state.focusTurnId || anchorId);
     void companionStreamStore.loadSceneThreads({
       sceneId: current?.id,
       agentId: sceneBoundAgent?.agentId ?? null,
-      sessionId: sceneBoundAgent?.sessionId ?? null,
+      sessionId: isScopedPin ? null : (sceneBoundAgent?.sessionId ?? null),
       turnId: state.focusTurnId ?? null,
+      anchorId,
       isPublicReview,
     });
-  }, [state.phase, state.focusTurnId, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
+  }, [state.phase, state.focusTurnId, state.anchor?.anchorId, current?.id, sceneBoundAgent?.agentId, sceneBoundAgent?.sessionId, canCollaborateAgent, isPublicReview]);
 
   const executeRestoreAnchor = useCallback(async (anchorOrItem, { boardId = null, route = null } = {}) => {
     const anchor = anchorOrItem?.anchor ?? anchorOrItem;
@@ -472,6 +487,23 @@ export function useCompanionWorkspace({
     });
     if (plan.openHoverPreview) {
       pinPreviewRef.current?.showPinPreview?.(pin, screenPoint, anchorVisible);
+      // Hover 气泡时顺带预热该气泡关联会话轮次，点击瞬间直接同帧满高渲染（查询参数与点击保持完全一致，绝不因 sessionId 过滤丢历史轮次）
+      if (!isPublicReview && canCollaborateAgent && current?.id) {
+        const snap = companionStreamStore.getSnapshot();
+        const existingTurns = snap.turnsByScene?.[current.id] ?? [];
+        const targetTurnId = plan.scrollToTurnId ?? pin.turnId ?? null;
+        const needTurnFetch = Boolean(targetTurnId && !existingTurns.some(t => t?.turnId === targetTurnId));
+        const needAnchorFetch = Boolean(pin.anchorId && !existingTurns.some(t => t?.anchorId === pin.anchorId || (Array.isArray(t?.anchorIds) && t.anchorIds.includes(pin.anchorId))));
+        if (!existingTurns.length || needTurnFetch || needAnchorFetch) {
+          void companionStreamStore.loadSceneThreads({
+            sceneId: current.id,
+            agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
+            turnId: needTurnFetch ? targetTurnId : null,
+            anchorId: pin.anchorId ?? null,
+            isPublicReview,
+          });
+        }
+      }
       return;
     }
     pinPreviewRef.current?.clearPreview?.();
