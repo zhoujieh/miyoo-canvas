@@ -25,9 +25,11 @@ export function installNestedModule(ctx) {
 
   function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
-    record.frame.contentWindow.postMessage({
-      channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.REQUEST, frameId: record.frameId, token: record.token, id, cmd, payload,
-    }, window.origin);
+    try {
+      record.frame?.contentWindow?.postMessage?.({
+        channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.REQUEST, frameId: record.frameId, token: record.token, id, cmd, payload,
+      }, window.origin);
+    } catch { /* detached nested frame */ }
   }
 
   function nestedRequest(record, cmd, payload) {
@@ -62,14 +64,33 @@ export function installNestedModule(ctx) {
 
   function nestedNotes(record) {
     const css = ctx.selectorOf(record.frame);
-    return ctx.notes.filter(note => note.anchor.frames?.[0]?.selector === css).map(note => ({
-      ...note,
-      anchor: {
-        ...note.anchor,
-        route: note.anchor.frames[0].route,
-        frames: note.anchor.frames.slice(1),
-      },
-    }));
+    return ctx.notes.flatMap(note => {
+      const frames = note?.anchor?.topology?.frames?.length
+        ? note.anchor.topology.frames
+        : (note?.anchor?.frames ?? []);
+      const first = frames[0];
+      if (!first) return [];
+      const matchesFrame = first.selector === css || ctx.find?.(first.selector) === record.frame;
+      if (!matchesFrame) return [];
+      const restFrames = frames.slice(1);
+      return [{
+        ...note,
+        anchor: {
+          ...note.anchor,
+          route: first.route,
+          frames: restFrames,
+          ...(note.anchor?.topology
+            ? {
+                topology: {
+                  ...note.anchor.topology,
+                  route: first.route,
+                  frames: restFrames,
+                },
+              }
+            : {}),
+        },
+      }];
+    });
   }
 
   function syncNested(record) {
@@ -282,11 +303,13 @@ export function installNestedModule(ctx) {
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS) {
       record.points = data.points;
-      ctx.scheduleAnchors();
+      ctx.scheduleAnchors(true);
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_CROP) {
       ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: data.anchorId, crop: data.crop });
     } else if (data.type === BRIDGE_PAGE_TYPES.SHORTCUT) {
       ctx.signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: data.key, redo: data.redo });
+    } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_POINTER) {
+      ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: data.x, y: data.y, phase: data.phase });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
       ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, {
         x: data.x, y: data.y, deltaY: data.deltaY, deltaMode: data.deltaMode,

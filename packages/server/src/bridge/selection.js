@@ -440,6 +440,7 @@ export function installSelectionModule(ctx) {
     ctx.signal(BRIDGE_PAGE_TYPES.INSPECT_HOVER, { element: el ? describe(el, undefined, false) : null });
   }, true);
 
+  let previewDownClient = null;
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup',
     'pointermove', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart']) {
     window.addEventListener(type, event => {
@@ -494,6 +495,20 @@ export function installSelectionModule(ctx) {
           setCanvasPick(false);
           if (el) selectForEdit(el, undefined, false, { enterEdit: true });
           return;
+        }
+        if (ctx.canvasInteractive && event.button === 0 && (type === 'pointerdown' || type === 'click')) {
+          if (type === 'pointerdown') {
+            previewDownClient = { x: event.clientX, y: event.clientY };
+            const pt = gestures.canvasPointToScreen(event.clientX, event.clientY);
+            if (pt) ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: Math.round(pt.x), y: Math.round(pt.y), phase: 'down' });
+          } else {
+            const moved = previewDownClient ? Math.hypot(event.clientX - previewDownClient.x, event.clientY - previewDownClient.y) : 0;
+            previewDownClient = null;
+            if (moved <= 12) {
+              const pt = gestures.canvasPointToScreen(event.clientX, event.clientY);
+              if (pt) ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: Math.round(pt.x), y: Math.round(pt.y), phase: 'click' });
+            }
+          }
         }
         if (type === 'click' && event.button === 0 && !event.altKey && !event.shiftKey && !event.defaultPrevented && ctx.canvasInteractive) {
           const target = event.composedPath().find(node => node instanceof Element);

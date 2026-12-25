@@ -15,8 +15,8 @@ export function installMessagingModule(ctx) {
   let publishFallbackTimer = 0;
 
   const send = message => {
-    if (typeof window === 'undefined' || !window?.parent) return;
-    window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
+    if (typeof window === 'undefined') return;
+    try { window?.parent?.postMessage?.({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin); } catch { /* detached frame */ }
   };
   const signal = (type, detail) => {
     if (ctx.binding) send({ type, ...ctx.binding, ...detail });
@@ -96,15 +96,16 @@ export function installMessagingModule(ctx) {
   function updatePage() {
     if (!ctx.binding) return;
     const nextRoute = cleanURL();
-    if (ctx.lastRoute !== nextRoute) {
+    const routeChanged = ctx.lastRoute !== nextRoute;
+    if (routeChanged) {
       // 跨页切路由不清空 trail，改为记录路由迁移步进
       ctx.recordRouteTransition?.(ctx.lastRoute, nextRoute);
       ctx.lastRoute = nextRoute;
       ctx.markSnapshotDirty?.('route');
       if (ctx.hasStyleEntries()) ctx.reconcileStyles();
-      ctx.scheduleAnchors?.();
     }
     publish();
+    if (routeChanged) ctx.scheduleAnchors?.(true);
     ctx.publishNavigationState();
     ctx.renderOverlay();
     ctx.repositionSharedOutlines();

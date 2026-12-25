@@ -4,9 +4,11 @@ import {
   ELEMENT_ANCHOR_VERSION,
   classifyClasses,
   computeCanonicalAnchorId,
+  deriveBoardPointFromAnchor,
   forcePublicAnnotationTrust,
   isDynamicOrAtomicClass,
   isEphemeralId,
+  normalizeAnchorRouteKey,
   normalizeElementAnchor,
   parseLegacyNestedSelector,
   sanitizeAnchorRoute,
@@ -259,4 +261,24 @@ test('[业务] ElementAnchorV2 跨端扩展：支持 surfaceKind/nativeLocator/u
     'app/src/main/java/com/shop/PayScreen.kt',
   );
 });
+
+test('[业务] normalizeAnchorRouteKey 与 deriveBoardPointFromAnchor：主题无关路由归一化与元素相对坐标→画板归一化坐标换算', () => {
+  assert.equal(
+    normalizeAnchorRouteKey('/miyoo/moments.html?theme=light#/item/a/b'),
+    normalizeAnchorRouteKey('/miyoo/moments.html?theme=dark&__miyoo_board=album-moments#/item/a/b'),
+  );
+  assert.equal(
+    normalizeAnchorRouteKey('/kuikly_static/index.html?page_name=friends&token=abc123'),
+    normalizeAnchorRouteKey('/kuikly_static/index.html?page_name=friends&token=[REDACTED]'),
+  );
+
+  // bbox={x:32,y:26,w:302,h:28}, element.point={x:0.3377,y:0.6071}, viewport={w:402,h:874} -> (134/402=0.3333, 43/874=0.0492)
+  const boardPt = deriveBoardPointFromAnchor({
+    element: { bbox: { x: 32, y: 26, w: 302, h: 28 }, point: { x: 0.3377, y: 0.6071 } },
+    runtime: { viewport: { w: 402, h: 874 } },
+  });
+  assert.deepEqual(boardPt, { x: 0.3333, y: 0.0492 });
+  assert.equal(deriveBoardPointFromAnchor({ element: { point: { x: 0.3377, y: 0.6071 } } }), null);
+});
+
 

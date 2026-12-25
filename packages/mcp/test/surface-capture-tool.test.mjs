@@ -176,6 +176,8 @@ test('[MCP] detectProjectSurfaces 与 initProject 自动识别多端并消除纯
 test('[MCP] 原生重抓内容哈希、liveAttach 参数、孤儿清理与 miyoo_report_changes 自动重抓', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-native-hash-'));
   const origPath = process.env.PATH;
+  const origOrcaSession = process.env.ORCA_AGENT_SESSION_ID;
+  delete process.env.ORCA_AGENT_SESSION_ID;
   try {
     const projectDir = await realpath(await mkdir(path.join(root, 'proj'), { recursive: true }).then(() => path.join(root, 'proj')));
     const miyooHomeDir = path.join(root, 'home');
@@ -334,6 +336,8 @@ test('[MCP] 原生重抓内容哈希、liveAttach 参数、孤儿清理与 miyoo
     assert.equal(updatedBoard.source.snapshotSrc, repOn.autoSurfaceRefresh[0].snapshotSrc);
   } finally {
     process.env.PATH = origPath;
+    if (origOrcaSession === undefined) delete process.env.ORCA_AGENT_SESSION_ID;
+    else process.env.ORCA_AGENT_SESSION_ID = origOrcaSession;
     await rm(root, { recursive: true, force: true });
   }
 });

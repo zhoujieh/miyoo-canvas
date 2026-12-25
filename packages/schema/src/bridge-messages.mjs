@@ -25,6 +25,7 @@ export const BRIDGE_PAGE_TYPES = Object.freeze({
   ANCHOR_POINTS: 'anchor-points',
   ANCHOR_CROP: 'anchor-crop',
   COMMENT_POINTER: 'comment-pointer',
+  CANVAS_POINTER: 'canvas-pointer',
   CANVAS_ZOOM: 'canvas-zoom',
   INSPECT_SELECT: 'inspect-select',
   INSPECT_HOVER: 'inspect-hover',
@@ -80,6 +81,7 @@ export const BRIDGE_COMMANDS = Object.freeze({
 export const BRIDGE_INSPECTION_EVENTS = Object.freeze({
   COMMENT_POINTER: BRIDGE_PAGE_TYPES.COMMENT_POINTER,
   COMMENT_POINTER_RELEASE: 'comment-pointer-release',
+  CANVAS_POINTER: BRIDGE_PAGE_TYPES.CANVAS_POINTER,
   CANVAS_ZOOM: BRIDGE_PAGE_TYPES.CANVAS_ZOOM,
   INSPECT_SELECT: BRIDGE_PAGE_TYPES.INSPECT_SELECT,
   SHORTCUT: BRIDGE_PAGE_TYPES.SHORTCUT,
@@ -210,7 +212,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: true,
-      fields: ['points'],
+      fields: ['points', 'route'],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.ANCHOR_CROP]: {
@@ -225,6 +227,13 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       sender: 'bridge',
       envelopeAuth: true,
       fields: ['point', 'released'],
+      nestedForwarding: true,
+    },
+    [BRIDGE_PAGE_TYPES.CANVAS_POINTER]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: true,
+      fields: ['x', 'y', 'phase'],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.CANVAS_ZOOM]: {
@@ -489,6 +498,10 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     [BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE]: {
       sourceType: BRIDGE_PAGE_TYPES.COMMENT_POINTER,
       fields: ['point'],
+    },
+    [BRIDGE_INSPECTION_EVENTS.CANVAS_POINTER]: {
+      sourceType: BRIDGE_PAGE_TYPES.CANVAS_POINTER,
+      fields: ['x', 'y', 'phase'],
     },
     [BRIDGE_INSPECTION_EVENTS.CANVAS_ZOOM]: {
       sourceType: BRIDGE_PAGE_TYPES.CANVAS_ZOOM,

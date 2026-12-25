@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { computeCanonicalAnchorId, normalizeElementAnchor, normalizeWorldPoint } from '@miyoo/schema/element-anchor';
+import { computeCanonicalAnchorId, deriveBoardPointFromAnchor, normalizeElementAnchor, normalizeWorldPoint } from '@miyoo/schema/element-anchor';
 
 export const VALID_TARGET_TYPES = new Set(['element', 'board', 'section', 'scene', 'project']);
 
@@ -10,6 +10,17 @@ function isUnitPoint(raw) {
   const x = Number(raw.x);
   const y = Number(raw.y);
   return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+}
+
+function hasConcreteElementLocator({ selector = null, point = null, anchor = null } = {}) {
+  return Boolean(
+    (typeof selector === 'string' && selector.trim())
+    || isUnitPoint(point)
+    || (typeof anchor?.element?.selector === 'string' && anchor.element.selector.trim())
+    || (typeof anchor?.target?.css === 'string' && anchor.target.css.trim())
+    || isUnitPoint(anchor?.element?.point)
+    || anchor?.element?.bbox,
+  );
 }
 
 function splitNormalizedAndWorldPoint(rawPoint, rawWorldPoint) {
@@ -131,9 +142,10 @@ export function enrichChangeItemFourDimensions(item, fallback = {}) {
   const anchorId = item.anchorId
     ?? anchor?.anchorId
     ?? computeCanonicalAnchorId({ ...item, ...(resolvedWorldPoint ? { worldPoint: resolvedWorldPoint } : {}) }, fallback);
-  const targetType = VALID_TARGET_TYPES.has(item.targetType)
+  const hasElem = hasConcreteElementLocator({ selector: item.selector ?? fallback.selector, point: safePoint, anchor });
+  const targetType = VALID_TARGET_TYPES.has(item.targetType) && (item.targetType !== 'element' || hasElem)
     ? item.targetType
-    : (item.selector || anchor?.element?.selector || safePoint ? 'element' : (resolvedWorldPoint ? 'scene' : 'board'));
+    : (hasElem ? 'element' : (resolvedWorldPoint ? 'scene' : 'board'));
   return {
     ...item,
     itemId: item.itemId ?? item.id,
@@ -243,6 +255,8 @@ export function applyPromptDraftOperation(doc, body, {
       reject(422, 'PATCH_INVALID', `随行指令不能超过 ${MAX_PROMPT_TEXT_CHARS} 字`);
     }
 
+    const isBoardScene = Boolean((canvas?.scenes ?? []).some(s => s?.id === sceneId));
+    const isGroupScene = Boolean(!isBoardScene && (canvas?.groups ?? []).some(g => g?.id === sceneId));
     const scene = (canvas?.scenes ?? []).find(s => s?.id === sceneId)
       ?? (canvas?.groups ?? []).find(g => g?.id === sceneId)
       ?? null;
@@ -250,13 +264,15 @@ export function applyPromptDraftOperation(doc, body, {
       body.point,
       body.worldPoint ?? body.anchor?.worldPoint ?? body.anchor?.element?.worldPoint,
     );
-    const targetType = VALID_TARGET_TYPES.has(body.targetType)
-      ? body.targetType
-      : (isOverview
-          ? 'project'
-          : (body.anchor || body.selector || normalizedUnitPoint
-              ? 'element'
-              : (normalizedWorldPoint ? 'scene' : 'board')));
+    const hasElem = !isGroupScene && hasConcreteElementLocator({
+      selector: body.selector,
+      point: normalizedUnitPoint,
+      anchor: body.anchor,
+    });
+    const fallbackContainerTarget = isOverview ? 'project' : ((normalizedWorldPoint || isGroupScene) ? 'scene' : 'board');
+    const targetType = VALID_TARGET_TYPES.has(body.targetType) && (body.targetType !== 'element' || hasElem)
+      ? (isGroupScene && body.targetType === 'board' ? 'scene' : body.targetType)
+      : (hasElem ? 'element' : fallbackContainerTarget);
 
     const normalizedAnchor = body.anchor && typeof body.anchor === 'object'
       ? normalizeElementAnchor(body.anchor, {
@@ -270,7 +286,7 @@ export function applyPromptDraftOperation(doc, body, {
         })
       : null;
 
-    const resolvedPoint = normalizedAnchor?.element?.point ?? normalizedUnitPoint ?? null;
+    const resolvedPoint = normalizedUnitPoint ?? deriveBoardPointFromAnchor(normalizedAnchor) ?? normalizedAnchor?.element?.point ?? null;
     const resolvedWorldPoint = normalizedWorldPoint ?? normalizedAnchor?.worldPoint ?? normalizedAnchor?.element?.worldPoint ?? null;
 
     const id = promptItemKey(body.id);
@@ -447,7 +463,7 @@ export function extractStyleAnchorFields(body, fallback = {}) {
     ? { x: Math.max(0, Math.min(1, Number(body.point.x))), y: Math.max(0, Math.min(1, Number(body.point.y))) }
     : null;
   const anchor = rawAnchor ? normalizeElementAnchor(rawAnchor, { ...fallback, ...(point ? { point } : {}) }) : null;
-  const resolvedPoint = point ?? anchor?.element?.point ?? null;
+  const resolvedPoint = point ?? deriveBoardPointFromAnchor(anchor) ?? anchor?.element?.point ?? null;
   const anchorId = (typeof body?.anchorId === 'string' && body.anchorId.trim())
     ? body.anchorId.trim().slice(0, 128)
     : (anchor?.anchorId ?? computeCanonicalAnchorId({ ...fallback, ...(resolvedPoint ? { point: resolvedPoint } : {}) }));

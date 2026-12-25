@@ -107,6 +107,57 @@ export function normalizeWorldPoint(raw) {
   };
 }
 
+/**
+ * 归一化路由比较键：统一执行敏感参数脱敏并剥离 `theme=light|dark` 与 `__miyoo_board`，
+ * 确保画布切换深浅主题或 URL 含脱敏 token 时跨端路由比对零假失配。
+ */
+export function normalizeAnchorRouteKey(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  const cleaned = sanitizeAnchorRoute(raw);
+  try {
+    const u = new URL(cleaned, 'http://local');
+    if (u.searchParams.get('theme') === 'light' || u.searchParams.get('theme') === 'dark') {
+      u.searchParams.delete('theme');
+    }
+    if (u.searchParams.has('__miyoo_board')) u.searchParams.delete('__miyoo_board');
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return cleaned;
+  }
+}
+
+/**
+ * 从 `ElementAnchorV2` 的 `element.bbox` + `element.point`（元素内相对落点）+ `runtime.viewport`
+ * 推导画板视口归一化坐标 `[0, 1] × [0, 1]`（供静态快照兜底，严禁直接把 `element.point` 当画板坐标）。
+ */
+export function deriveBoardPointFromAnchor(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw.anchor && typeof raw.anchor === 'object'
+    ? raw.anchor
+    : (raw['x-anchor'] && typeof raw['x-anchor'] === 'object' ? raw['x-anchor'] : raw);
+  const bbox = src?.element?.bbox;
+  const vp = src?.runtime?.viewport;
+  if (
+    !bbox || typeof bbox !== 'object'
+    || !Number.isFinite(bbox.w) || !Number.isFinite(bbox.h)
+    || !vp || typeof vp !== 'object'
+    || !Number.isFinite(vp.w) || vp.w <= 0
+    || !Number.isFinite(vp.h) || vp.h <= 0
+  ) {
+    return null;
+  }
+  const rel = src?.element?.point
+    ?? (Number.isFinite(src?.x) && Number.isFinite(src?.y) ? { x: src.x, y: src.y } : null);
+  const relX = Number.isFinite(rel?.x) ? Math.min(1, Math.max(0, Number(rel.x))) : 0.5;
+  const relY = Number.isFinite(rel?.y) ? Math.min(1, Math.max(0, Number(rel.y))) : 0.5;
+  const bx = Number.isFinite(Number(bbox.x)) ? Number(bbox.x) : 0;
+  const by = Number.isFinite(Number(bbox.y)) ? Number(bbox.y) : 0;
+  return normalizePoint({
+    x: (bx + bbox.w * relX) / vp.w,
+    y: (by + bbox.h * relY) / vp.h,
+  });
+}
+
 function normalizeLocator(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const css = typeof raw.css === 'string' && raw.css.trim()

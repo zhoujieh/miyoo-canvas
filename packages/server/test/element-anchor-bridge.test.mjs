@@ -463,3 +463,326 @@ test('[业务] 局部裁剪小图 WebP 外置存 MIYOO_HOME/review-media 且严�
     await rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('[业务] 左上角跨页气泡单步下钻：到目标页后绝不回跳上一页、滚回元素并强制刷新 ANCHOR_POINTS，且弱匹配文本变更仍定位', async () => {
+  let scrolledIntoView = 0;
+  const target = {
+    tagName: 'BUTTON',
+    localName: 'button',
+    id: 'detail-cta',
+    textContent: '立即下单（已更新文案）',
+    classList: ['detail-cta'],
+    _selectors: ['#detail-cta'],
+    getAttribute: name => (name === 'data-testid' ? 'detail-cta' : null),
+    getBoundingClientRect: () => ({ left: 40, top: 200, right: 180, bottom: 244, width: 140, height: 44 }),
+    scrollIntoView: () => { scrolledIntoView += 1; },
+  };
+  const h = createBridgeHarness({ route: '/detail', elements: [target] });
+  await h.bind();
+
+  // 1) 即使 anchor.trail 包含来回历史（/detail -> /home -> /detail 或 /detail -> /home），当前已在 /detail 时严禁回跳 /home
+  const loopAnchor = {
+    version: 2,
+    anchorId: 'anc_loop_01',
+    route: '/detail',
+    topology: { route: '/detail', frames: [] },
+    element: { selector: '#detail-cta', tag: 'BUTTON', text: '旧按钮文案', testId: 'detail-cta', point: { x: 0.5, y: 0.5 } },
+    target: { css: '#detail-cta', tag: 'BUTTON', text: '旧按钮文案', testId: 'detail-cta' },
+    trail: [
+      { kind: 'navigate', route: '/detail', replayable: false },
+      { kind: 'navigate', route: '/home', replayable: false },
+    ],
+  };
+
+  await h.request('syncAnchors', { notes: [{ id: 'pin-detail', anchor: loopAnchor }] });
+  h.flushRaf();
+  const anchorSignal = [...h.signals].reverse().find(msg => msg?.type === 'anchor-points');
+  assert.ok(anchorSignal?.points?.['pin-detail'], '文案微调后 scheduleAnchors 也应通过 resolveByFingerprint 命中元素');
+
+  const res = await h.request('restoreAnchorV2', { anchor: loopAnchor, trustDomain: 'local', stepMode: 'single' });
+  assert.equal(res.ok, true);
+  assert.equal(res.result.located, true);
+  assert.equal(h.windowObj.location.pathname, '/detail', '已在目标页时严禁回跳上一页 /home');
+  assert.equal(scrolledIntoView, 1, '命中元素后应立即 scrollIntoView');
+
+  // 2) 在 /home 对 /detail 发起单步下钻且路由不响应 popstate（MPA 场景）：严禁误判 softNavigated，必须回退 location.assign
+  const mpaHarness = createBridgeHarness({ route: '/home', elements: [] });
+  await mpaHarness.bind();
+  const navRes = await mpaHarness.request('restoreAnchorV2', { anchor: loopAnchor, trustDomain: 'local', stepMode: 'single' });
+  assert.equal(navRes.ok, true);
+  assert.equal(navRes.result.navigating, true);
+  assert.equal(navRes.result.stepped, true);
+  assert.equal(navRes.result.targetRoute, '/detail');
+
+  // 3) 同文档 Hash 路由下钻（如 ?theme=dark 切到 ?theme=light#/item/1）：保留当前 theme 并直接写 location.hash，不走无效 location.assign
+  let dialogMounted = false;
+  const dialogTitle = {
+    tagName: 'H2',
+    localName: 'h2',
+    id: 'dlg-title',
+    textContent: '相册详情',
+    classList: ['astryx-heading'],
+    _selectors: ['h2.astryx-heading'],
+    getAttribute: () => null,
+    getBoundingClientRect: () => (dialogMounted
+      ? { left: 24, top: 60, right: 200, bottom: 92, width: 176, height: 32 }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    scrollIntoView: () => {},
+  };
+  const hashHarness = createBridgeHarness({ route: '/miyoo/moments.html?theme=dark', elements: [dialogTitle] });
+  await hashHarness.bind();
+  const hashAnchor = {
+    version: 2,
+    anchorId: 'anc_hash_01',
+    route: '/miyoo/moments.html?theme=light#/item/abc',
+    topology: { route: '/miyoo/moments.html?theme=light#/item/abc', frames: [] },
+    element: { selector: 'h2.astryx-heading', tag: 'H2', text: '相册详情', point: { x: 0.5, y: 0.5 } },
+    target: { css: 'h2.astryx-heading', tag: 'H2', text: '相册详情' },
+    overlay: { css: 'dialog.astryx-dialog', tag: 'DIALOG' },
+    trail: [{ kind: 'navigate', route: '/miyoo/moments.html?theme=light#/item/abc', replayable: false }],
+  };
+  setTimeout(() => { dialogMounted = true; }, 40);
+  const hashRes = await hashHarness.request('restoreAnchorV2', { anchor: hashAnchor, trustDomain: 'local', stepMode: 'single' });
+  assert.equal(hashRes.ok, true);
+  assert.equal(hashRes.result.navigating, undefined, '同文档 Hash 跳转不应返回 navigating=true');
+  assert.equal(hashRes.result.located, true, '异步弹窗挂载后应直接定位到目标元素');
+  assert.equal(hashHarness.windowObj.location.hash, '#/item/abc');
+});
+
+test('[业务] 上下文路由链接触发 <dialog> 弹窗回放、多关闭弹窗可见性过滤、aria-modal 遮挡与 upsertPrompt 坐标系隔离', async () => {
+  const { applyPromptDraftOperation } = await import('../src/changes-prompt.mjs');
+  let modalOpen = false;
+  let cardClicks = 0;
+
+  const parentCover = {
+    tagName: 'IMG',
+    localName: 'img',
+    classList: ['moments-cover'],
+    textContent: '',
+    _selectors: ['img.moments-cover'],
+    getBoundingClientRect: () => ({ left: 127, top: 130, right: 386, bottom: 242, width: 259, height: 112 }),
+  };
+
+  // DOM 前置存在另一个处于关闭态的同结构 Astryx <dialog>（例如发产品弹窗），绝不能误命中隐藏 H2
+  const closedDialogH2 = {
+    tagName: 'H2',
+    localName: 'h2',
+    classList: ['astryx-heading'],
+    textContent: '',
+    _selectors: ['div.astryx-dialog-header-title-block > h2.astryx-heading', 'h2.astryx-heading'],
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  };
+
+  const detailDialog = {
+    tagName: 'DIALOG',
+    localName: 'dialog',
+    classList: ['astryx-dialog'],
+    get open() { return modalOpen; },
+    _selectors: ['dialog.astryx-dialog', 'dialog[open],[aria-modal="true"]'],
+    getAttribute: name => (name === 'aria-modal' ? 'true' : null),
+    getBoundingClientRect: () => (modalOpen
+      ? { left: 0, top: 0, right: 402, bottom: 874, width: 402, height: 874 }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  };
+
+  const detailDialogH2 = {
+    tagName: 'H2',
+    localName: 'h2',
+    classList: ['astryx-heading'],
+    textContent: '动态详情',
+    parentElement: detailDialog,
+    _selectors: ['div.astryx-dialog-header-title-block > h2.astryx-heading', 'h2.astryx-heading'],
+    getBoundingClientRect: () => (modalOpen
+      ? { left: 32, top: 26, right: 334, bottom: 54, width: 302, height: 28 }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  };
+  detailDialog.contains = node => node === detailDialog || node === detailDialogH2;
+
+  const cardLink = {
+    tagName: 'A',
+    localName: 'a',
+    classList: ['moment-open'],
+    textContent: '查看动态详情',
+    _selectors: ['a[href]', 'a.moment-open'],
+    getAttribute: name => (name === 'href' ? '#/item/alb_1/itm_2' : null),
+    getBoundingClientRect: () => ({ left: 16, top: 300, right: 190, bottom: 520, width: 174, height: 220 }),
+    click() {
+      cardClicks += 1;
+      modalOpen = true;
+      h.windowObj.location.hash = '#/item/alb_1/itm_2';
+      h.windowObj.location.href = 'https://canvas.example/miyoo/moments.html?theme=light#/item/alb_1/itm_2';
+    },
+  };
+
+  const h = createBridgeHarness({
+    route: '/miyoo/moments.html?theme=light',
+    elements: [closedDialogH2, detailDialogH2, detailDialog, cardLink, parentCover],
+  });
+  h.windowObj.innerWidth = 402;
+  h.windowObj.innerHeight = 874;
+  await h.bind();
+
+  const parentAnchor = {
+    version: 2,
+    anchorId: 'anc_parent_cover',
+    route: '/miyoo/moments.html?theme=light',
+    topology: { boardId: 'album-moments', entryRoute: '/miyoo/moments.html?theme=light', route: '/miyoo/moments.html?theme=light', frames: [] },
+    element: { selector: 'img.moments-cover', tag: 'IMG', text: '', point: { x: 0.7143, y: 0.4643 } },
+    target: { css: 'img.moments-cover', tag: 'IMG', text: '' },
+  };
+  const modalAnchor = {
+    version: 2,
+    anchorId: 'anc_modal_h2',
+    route: '/miyoo/moments.html?theme=light#/item/alb_1/itm_2',
+    topology: {
+      boardId: 'album-moments',
+      entryRoute: '/miyoo/moments.html?theme=light',
+      route: '/miyoo/moments.html?theme=light#/item/alb_1/itm_2',
+      frames: [],
+    },
+    overlay: { css: 'dialog.astryx-dialog', tag: 'DIALOG', text: '动态详情' },
+    element: {
+      selector: 'div.astryx-dialog-header-title-block > h2.astryx-heading',
+      tag: 'H2',
+      text: '动态详情',
+      semanticClasses: ['astryx-heading'],
+      point: { x: 0.3377, y: 0.6071 },
+      bbox: { x: 32, y: 26, w: 302, h: 28 },
+    },
+    target: { css: 'div.astryx-dialog-header-title-block > h2.astryx-heading', tag: 'H2', text: '动态详情' },
+    trail: [{ kind: 'navigate', route: '/miyoo/moments.html?theme=light#/item/alb_1/itm_2', target: null, replayable: false }],
+  };
+
+  await h.request('syncAnchors', {
+    notes: [
+      { id: 'pin:parent', anchor: parentAnchor },
+      { id: 'pin:modal', anchor: modalAnchor },
+    ],
+  });
+  h.flushRaf();
+
+  // 1) 父页初始态：parentCover 正常命中（含无文字 <img>），跨路由 modal 不在父页上报
+  const initialPts = [...h.signals].reverse().find(m => m?.type === 'anchor-points');
+  assert.ok(initialPts?.points?.['pin:parent']);
+  assert.equal(initialPts.route, '/miyoo/moments.html?theme=light');
+
+  // 2) 点击左上角触发单步下钻：优先点击同页 <a href="#/item/alb_1/itm_2"> 打开 <dialog open>，跳过前置关闭态 <dialog>，精准落在 (134, 43)
+  const drillRes = await h.request('restoreAnchorV2', { anchor: modalAnchor, trustDomain: 'local', stepMode: 'single' });
+  assert.equal(drillRes.ok, true);
+  assert.equal(drillRes.result.located, true);
+  assert.equal(cardClicks, 1, '应优先触发页面内匹配的 <a href> 以携带上下文状态弹出 <dialog>');
+  h.flushRaf();
+  const modalPts = [...h.signals].reverse().find(m => m?.type === 'anchor-points');
+  assert.equal(modalPts.route, '/miyoo/moments.html?theme=light#/item/alb_1/itm_2');
+  assert.ok(Math.abs(modalPts.points['pin:modal'].x - (32 + 302 * 0.3377)) < 0.05);
+  assert.ok(Math.abs(modalPts.points['pin:modal'].y - (26 + 28 * 0.6071)) < 0.05);
+
+  // 3) 同路由下若有 modal 打开（如不切路由的弹窗），modal 外部背景元素必须因 aria-modal 遮挡返回 null
+  h.windowObj.location.hash = '';
+  h.windowObj.location.href = 'https://canvas.example/miyoo/moments.html?theme=light';
+  await h.request('syncAnchors', { notes: [{ id: 'pin:parent', anchor: parentAnchor }] });
+  h.flushRaf();
+  const occludedPts = [...h.signals].reverse().find(m => m?.type === 'anchor-points');
+  assert.equal(occludedPts.points['pin:parent'], null, '弹窗打开期间底层父元素应判定为被遮挡');
+
+  // 关闭弹窗返回一级页后，一级页元素立即恢复精确坐标
+  modalOpen = false;
+  h.emitWin('scroll');
+  h.flushRaf();
+  const restoredParentPts = [...h.signals].reverse().find(m => m?.type === 'anchor-points');
+  assert.ok(restoredParentPts.points['pin:parent']?.x > 300);
+
+  // 4) upsertPrompt 严禁用 anchor.element.point（元素内相对落点）覆盖 body.point（画板视口归一化落点）
+  const promptDoc = applyPromptDraftOperation({ items: [] }, {
+    op: 'upsertPrompt',
+    sceneId: 'page-index',
+    text: '调整顶部标题字重',
+    point: { x: 0.4279, y: 0.0435 },
+    anchor: {
+      version: 2,
+      topology: { boardId: 'page-index', route: '/static/index.html#/followed' },
+      runtime: { viewport: { w: 402, h: 874 } },
+      element: { selector: '.friends-title', tag: 'DIV', text: 'Friends', bbox: { x: 100, y: 20, w: 128, h: 21 }, point: { x: 0.5621, y: 0.8636 } },
+    },
+  }, {
+    projectId: 'p1',
+    canvas: { scenes: [] },
+    now: '2026-12-25T12:00:00.000Z',
+    reject: (status, code, msg) => { throw Object.assign(new Error(msg), { status, code }); },
+    CHANGE_STATUS: { PENDING: 'pending', NOTIFIED: 'notified', ACKED: 'acked' },
+    sceneIdPattern: /^[a-z0-9_-]+$/i,
+  });
+  assert.deepEqual(promptDoc.items[0].point, { x: 0.4279, y: 0.0435 });
+
+  // 5) 已重构移除的无文本通用组件类名图标（如 svg.astryx-icon）绝不误命中页面隐藏侧栏图标产生假 null 孤儿钉；同控件兄弟 input 覆盖装饰 svg 时正常命中
+  const hiddenNavIcon = {
+    tagName: 'SVG',
+    localName: 'svg',
+    textContent: '',
+    classList: ['astryx-icon'],
+    _selectors: ['svg.astryx-icon'],
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  };
+  const searchBox = {
+    tagName: 'LABEL',
+    localName: 'label',
+    classList: ['moments-search-input'],
+    contains: node => node === searchBox || node === liveSearchSvg || node === siblingInput,
+  };
+  const liveSearchSvg = {
+    tagName: 'SVG',
+    localName: 'svg',
+    textContent: '',
+    parentElement: searchBox,
+    classList: ['moments-search-glyph'],
+    _selectors: ['label.moments-search-input > svg.moments-search-glyph'],
+    closest: sel => (sel.includes('label') ? searchBox : null),
+    contains: node => node === liveSearchSvg,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 28, top: 236, right: 48, bottom: 256, width: 20, height: 20 }),
+  };
+  const siblingInput = {
+    tagName: 'INPUT',
+    localName: 'input',
+    parentElement: searchBox,
+    contains: node => node === siblingInput,
+    getBoundingClientRect: () => ({ left: 16, top: 228, right: 340, bottom: 264, width: 324, height: 36 }),
+  };
+  searchBox.children = [liveSearchSvg, siblingInput];
+  const iconHarness = createBridgeHarness({
+    route: '/miyoo/moments.html?theme=light',
+    elements: [siblingInput, liveSearchSvg, hiddenNavIcon],
+  });
+  await iconHarness.bind();
+  await iconHarness.request('syncAnchors', {
+    notes: [
+      {
+        id: 'pin:removed-icon',
+        anchor: {
+          version: 2,
+          route: '/miyoo/moments.html?theme=light',
+          topology: { route: '/miyoo/moments.html?theme=light', frames: [] },
+          element: { selector: 'div.astryx-text-input.moments-search-control > svg.astryx-icon', tag: 'SVG', text: '', semanticClasses: ['astryx-icon'], nthOfType: 1, point: { x: 0.5, y: 0.5 } },
+          target: { css: 'div.astryx-text-input.moments-search-control > svg.astryx-icon', tag: 'SVG', text: '' },
+        },
+      },
+      {
+        id: 'pin:sibling-covered-svg',
+        anchor: {
+          version: 2,
+          route: '/miyoo/moments.html?theme=light',
+          topology: { route: '/miyoo/moments.html?theme=light', frames: [] },
+          element: { selector: 'label.moments-search-input > svg.moments-search-glyph', tag: 'SVG', text: '', point: { x: 0.5, y: 0.5 } },
+          target: { css: 'label.moments-search-input > svg.moments-search-glyph', tag: 'SVG', text: '' },
+        },
+      },
+    ],
+  });
+  iconHarness.flushRaf();
+  const iconPts = [...iconHarness.signals].reverse().find(m => m?.type === 'anchor-points');
+  assert.equal(Object.hasOwn(iconPts.points, 'pin:removed-icon'), false, '当前页已删除且无深层弹窗的元素不得误匹配隐藏通用图标上报 null');
+  assert.deepEqual({ ...iconPts.points['pin:sibling-covered-svg'] }, { x: 38, y: 246, width: 390, height: 844 });
+});
+
+

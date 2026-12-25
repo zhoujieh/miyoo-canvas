@@ -511,7 +511,7 @@ export function installNavigationModule(ctx) {
 
   document.addEventListener?.('click', event => {
     if (ctx.navProbe) return;
-    if (!ctx.binding || !ctx.stackEnabled || ctx.canvasTool !== 'preview' || event.defaultPrevented) return;
+    if (!ctx.binding || !ctx.stackEnabled || (ctx.canvasTool !== 'preview' && !ctx.restoring) || event.defaultPrevented) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target?.closest?.('a[href]');
     if (!anchor) return;
@@ -520,6 +520,7 @@ export function installNavigationModule(ctx) {
     });
     if (!classified.intercept) return;
     event.preventDefault();
+    if (ctx.restoring) ctx.lastRestoredStackPushUrl = classified.url;
     ctx.signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: ctx.presentationOf(classified.url) });
   });
 
