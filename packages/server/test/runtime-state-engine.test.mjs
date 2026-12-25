@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -229,4 +230,63 @@ test('[业务] v14-routes：buildProjectsListPayload 按 (mtimeMs, size) 缓存 
     runtimes: new Map(),
   });
   assert.equal(canvasReads, 2);
+});
+
+test('[持久化] runtime-state-engine：beginInternalWrite 抑制跨 await 慢速双文件写入期间的 fs.watch 抢跑双推与冗余读盘', async t => {
+  // 注：实等 60ms（> 3 倍 debounceMs=15ms）用于稳定复现双文件落盘间隔超过 fs.watch 防抖窗口的场景
+  const { descDir, profileDir } = await makeWorkspace(t, 'miyoo-rse-suppress-');
+  const events = [];
+  const engine = createProjectStateEngine({
+    descDir,
+    profileDir,
+    debounceMs: 15,
+    onEvent: ev => events.push(ev),
+  });
+  t.after(() => engine.dispose());
+  await engine.prime();
+
+  const statsBefore = engine.getStats();
+  const canvasFile = path.join(descDir, 'canvas.json');
+  const layoutFile = path.join(descDir, 'layout.json');
+  const sha = raw => createHash('sha256').update(raw, 'utf8').digest('hex');
+
+  engine.beginInternalWrite(['canvas', 'layout']);
+  try {
+    const rawCanvas = JSON.stringify({
+      schema: SCHEMA_VERSION,
+      title: '抑制窗口测试',
+      groups: [],
+      pages: [],
+      scenes: [{ id: 'b-sup', title: '测试板', source: { kind: 'placeholder' } }],
+      links: [],
+    }, null, 2) + '\n';
+    const tmpCanvas = `${canvasFile}.sup.tmp`;
+    await writeFile(tmpCanvas, rawCanvas, 'utf8');
+    await rename(tmpCanvas, canvasFile);
+
+    // 跨越超过 15ms 防抖窗口后再写第二个文件，期间不得发生 fs-watch 抢跑或读盘
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(events.length, 0, '内部写窗口未结束前 fs.watch 不得抢跑推送');
+    assert.equal(engine.getStats().diskReads, statsBefore.diskReads);
+
+    const rawLayout = JSON.stringify({
+      schema: SCHEMA_VERSION,
+      nodes: { 'b-sup': { x: 160, y: 240 } },
+    }, null, 2) + '\n';
+    const tmpLayout = `${layoutFile}.sup.tmp`;
+    await writeFile(tmpLayout, rawLayout, 'utf8');
+    await rename(tmpLayout, layoutFile);
+
+    engine.notifyMutation({ doc: 'canvas', etag: sha(rawCanvas), patch: { op: 'batch_mutate' } });
+    engine.notifyMutation({ doc: 'layout', etag: sha(rawLayout), patch: { op: 'batch_mutate' } });
+  } finally {
+    engine.endInternalWrite(['canvas', 'layout']);
+  }
+
+  // 等待防抖后置队列排空，确认无二次 fs-watch 事件与无冗余 readFile
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(events.length, 2);
+  assert.deepEqual(events.map(e => e.source), ['mutation', 'mutation']);
+  assert.equal(engine.getStats().externalChanges, 0);
+  assert.equal(engine.getStats().diskReads, statsBefore.diskReads);
 });
