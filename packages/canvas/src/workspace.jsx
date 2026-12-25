@@ -14,8 +14,8 @@ import { deriveWorkspaceAgentActivity } from './agents/agent-activity-selector.m
 import { EmptySceneAgentBanner } from './agents/empty-scene-agent-banner';
 import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useAgentLaunch } from './agents/use-agent-launch';
-import { resolveChangeItemLocateAction, useCompanionWorkspace } from './agents/use-companion-workspace';
-import { useCanvasReview, waitForFrame } from './review/canvas-review';
+import { useCompanionWorkspace } from './agents/use-companion-workspace';
+import { useCanvasReview } from './review/canvas-review';
 import { useVoiceComment } from './review/use-voice-comment';
 import { VoiceRecordingBeacon } from './ui/voice-pill';
 import { usePropertyHistory } from './board/board-properties';
@@ -23,7 +23,6 @@ import { selectSingleBoard } from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel';
-import { measureViewport } from './workspace/viewport-insets.mjs';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
@@ -34,19 +33,18 @@ import { installInputModalityListeners, preferencesStore } from './workspace/pre
 import { CompanionFloatSlot, RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
-import { styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { hasChangeSheetDeliveryFallback, selectChangeSheetBacklogItems, shouldShowChangeSheetEntry } from './inspector/change-sheet-visibility.mjs';
-import { ChangeSheetToolbarButton, UnifiedChangeSheet } from './inspector/unified-change-sheet';
+import { ChangeSheetToolbarButton } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { LiquidGlassDefs, PanelShell, PanelClose, StateView, ToolButton } from './ui';
 import { ErrorBoundary } from './ui/error-boundary';
-import { MOTION_PRESETS, MotionPanel, Presence } from './ui/motion';
+import { MOTION_PRESETS, MotionPanel } from './ui/motion';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
-import { computeElementLocatePan, resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
+import { resolveRestoreSceneTarget, resolveSceneEntryById } from './workspace/scene-navigation-model.mjs';
 import { EmptyScenesGuide } from './workspace/empty-scenes-guide';
-import { filterRemainingPendingStyleItems } from './workspace/board-refresh-model.mjs';
+import { WorkspaceChangeSheetLayer, createWorkspaceNoteHandlers, locateWorkspaceChangeItem } from './workspace/workspace-change-sheet';
 import { applySceneRestoreTransition, useSceneActions, useSceneNavigation } from './workspace/use-scene-navigation';
 import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
@@ -375,113 +373,17 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   });
 
   const locating = useRef(0);
-
-  async function handleLocateChangeItem(item) {
-    if (changeSheet.state.selectedItemId === item.id && (item.kind !== 'comment' || review.active?.id === item.annotationId)) {
-      clearSelectedChangeItem();
-      return;
-    }
-    const request = ++locating.current;
-    changeSheet.selectItem(item.id);
-    changeSheet.markMissingTarget(item.id, false);
-    changeSheet.markOtherPage(item.id, false);
-    const missing = () => {
-      if (request === locating.current) changeSheet.markMissingTarget(item.id, true);
-    };
-    const locateAction = resolveChangeItemLocateAction({ item, model, entries });
-    if (locateAction.kind === 'missing') return missing();
-    if (locateAction.kind === 'section') {
-      review.leave();
-      if (locateAction.sceneEntry && locateAction.sceneEntry.id !== current.id) chooseScene(locateAction.sceneEntry);
-      setSelectedIds([locateAction.sectionId]);
-      return;
-    }
-    if (locateAction.kind === 'scene') {
-      review.leave();
-      if (locateAction.sceneEntry.id !== current.id) chooseScene(locateAction.sceneEntry);
-      return;
-    }
-    if (item.kind === 'comment' && mode === 'edit') changeMode('comment');
-    if (item.kind === 'style' && mode === 'comment') changeMode('preview');
-    if (drawerLayout && item.kind === 'comment') changeSheet.setOpen(false);
-    if (item.kind === 'comment') {
-      const note = review.stored.find(entry => entry.id === item.annotationId);
-      if (!note) return missing();
-      const result = await review.open(note, true, locateBoard);
-      if (!result?.ok || !result.located) missing();
-      else if (capabilities.canCollaborateAgent) companion.focusChangeItem?.(item);
-      return;
-    }
-    review.leave();
-    locateBoard(item.sceneId);
-    if (item.kind !== 'style') {
-      if (capabilities.canCollaborateAgent) companion.focusChangeItem?.(item);
-      return;
-    }
-    const targetFrame = await waitForFrame(bridges, item.sceneId);
-    if (request !== locating.current) return;
-    if (!targetFrame?.ready) return missing();
-    // 样式条目属于完整路由。页面不同时不去当前页选取同名元素，提示先打开对应页面。
-    if (styleItemOnOtherPage(item, targetFrame.state?.route)) {
-      changeSheet.markOtherPage(item.id, true);
-      return;
-    }
-    const found = await targetFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: item.selector }).catch(() => null);
-    if (!found) return missing();
-    if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId, route: item.route || '/' }, item);
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (request !== locating.current) return;
-    const content = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"] .device-content`);
-    const rect = content?.getBoundingClientRect();
-    const viewport = targetFrame.state?.viewport;
-    if (!rect || !found.rect || !viewport) return;
-    const { bounds } = measureViewport(content.closest('.canvas-plane'));
-    // 窄屏仅为验收目标腾出空间，避免整板适配缩到实时加载阈值以下。
-    const sheet = document.getElementById('unified-change-sheet-popover');
-    if (drawerLayout && sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
-    const { dx, dy } = computeElementLocatePan({
-      elementRect: found.rect,
-      boardRect: rect,
-      viewport,
-      bounds,
-    });
-    if (dx || dy) cameraControlRef.current?.pan(dx, dy);
-  }
+  const handleLocateChangeItem = item => locateWorkspaceChangeItem(item, {
+    locating, changeSheet, clearSelectedChangeItem, review, model, entries, current, chooseScene,
+    setSelectedIds, mode, changeMode, drawerLayout, locateBoard, capabilities, companion, bridges, styles, cameraControlRef,
+  });
 
   const { refreshingBoardIds, refreshingScene, refreshScene, refreshCurrentScene, handleRefreshCurrentPage, suppressedAnnotationBoardIds } = useBoardRefresh({ bridges, changeSheet, styles, board, scene, allBoards: model?.boards, agents });
   const serviceLogin = useServiceLogin({ scope: data.scope, runtimeServices: data.runtime?.services, allBoards: model?.boards, bridges, refreshScene, reviewerEntryOpen, onStatus: showTransientStatus });
 
-  function clearAnnotationHighlights(annotationId) {
-    if (!annotationId) return;
-    if (review.active === annotationId) review.closeActive();
-    if (review.pinHighlight === annotationId) review.setPinHighlight(null);
-    if (review.rowHighlight === annotationId) review.setRowHighlight(null);
-  }
-
-  async function handleVerifyItem(id) {
-    const target = changeSheet.state.items.find(entry => entry.id === id);
-    const ok = await changeSheet.verifyItem(id);
-    if (ok) clearAnnotationHighlights(target?.annotationId);
-    return ok;
-  }
-
-  async function handleVerifyNote(note) {
-    const item = changeItemsByAnnotationId.get(note?.id);
-    if (!item) return false;
-    if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-    const ok = await changeSheet.verifyItem(item.id);
-    if (ok) clearAnnotationHighlights(note.id);
-    return ok;
-  }
-
-  async function handleCompleteNote(note) {
-    const item = changeItemsByAnnotationId.get(note?.id);
-    if (!item) return Boolean(await review.resolveComment(note?.id));
-    if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-    const ok = await changeSheet.completeItem(item.id);
-    if (ok) clearAnnotationHighlights(note.id);
-    return ok;
-  }
+  const { handleVerifyItem, handleVerifyNote, handleCompleteNote } = createWorkspaceNoteHandlers({
+    review, changeSheet, changeItemsByAnnotationId, clearSelectedChangeItem,
+  });
 
   const sessionActions = useAgentSessionActions({ onNotify: showTransientStatus });
   const agentLaunch = useAgentLaunch({ connected, enabled: capabilities.canCollaborateAgent, storage: storage(), onNotify: showTransientStatus });
@@ -694,69 +596,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     </main>
     <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={statusToast}
       showConnectionStatus={false} />
-    <Presence show={canvasActive && capabilities.canManageChanges && changeSheet.open} motion="sheet" className="change-sheet-popover-layer">
-      <UnifiedChangeSheet
-        styles={styles} review={review} narrow={drawerLayout}
-        state={changeSheet.state}
-        authorProfile={review.authorProfile}
-        projectName={title}
-        targetMode={selectedBoardTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
-        agents={changeSheetAgents}
-        selectedTargetAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
-        onSelectTargetAgent={handleSelectTargetAgent}
-        pickingTarget={Boolean(pendingTargetPick)}
-        missingTargetIds={changeSheet.missingTargetIds}
-        otherPageIds={changeSheet.otherPageIds}
-        backlogOnly
-        launchState={agentLaunch}
-        currentGroupId={current.id}
-        currentGroupTitle={current.title}
-        storage={storage()}
-        onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
-        onClose={() => { clearSelectedChangeItem(); setPendingTargetPick(null); changeSheet.setOpen(false); }}
-        onLocateItem={item => void handleLocateChangeItem(item)}
-        onDeselectItem={clearSelectedChangeItem}
-        onNotifyAgent={handleNotifyAgent}
-        onRecallItems={id => changeSheet.recallItems([id])}
-        onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
-        onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
-        onRefreshCurrentPage={handleRefreshCurrentPage}
-        onVerifyItem={id => void handleVerifyItem(id)} onMarkHandled={id => void changeSheet.markHandled([id])}
-        onCompleteItem={async item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          const ok = await changeSheet.completeItem(item.id);
-          if (ok && item.kind === 'style' && item.sceneId) {
-            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), {
-              sceneId: item.sceneId,
-              excludedItemId: item.id,
-            });
-            styles.pruneDeliveredForScene?.(item.sceneId, remaining);
-          }
-        }}
-        onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
-        onDeleteStyleItem={async item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
-          const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
-          if (ok && item.sceneId) {
-            if (!allowDelivered) {
-              styles.recordDeleteStyleItem?.(item);
-              styles.clearDeletedStylePreview?.(item);
-            }
-            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), { sceneId: item.sceneId, excludedItemId: item.id });
-            styles.pruneDeliveredForScene?.(item.sceneId, remaining, { preserveDeleteHistory: !allowDelivered });
-          }
-        }}
-        onDeleteCommentItem={item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          review.requestDelete({ id: item.annotationId });
-        }}
-        onChangeAuthorName={review.changeAuthorName}
-        onSelectAuthorPreset={review.selectAuthorPreset}
-        onUploadAuthorAvatar={review.uploadAuthorAvatar}
-        onResetAuthorAvatar={review.resetAuthorAvatar}
-      />
-    </Presence>
+    <WorkspaceChangeSheetLayer
+      show={canvasActive && capabilities.canManageChanges && changeSheet.open}
+      styles={styles} review={review} narrow={drawerLayout} changeSheet={changeSheet} projectName={title}
+      selectedBoardTargetAgentId={selectedBoardTargetAgentId} targetResolution={targetResolution}
+      changeSheetAgents={changeSheetAgents} handleSelectTargetAgent={handleSelectTargetAgent}
+      pendingTargetPick={pendingTargetPick} setPendingTargetPick={setPendingTargetPick}
+      agentLaunch={agentLaunch} current={current} storage={storage()} handleLaunchedSession={handleLaunchedSession}
+      selected={selected} clearSelectedChangeItem={clearSelectedChangeItem} handleLocateChangeItem={handleLocateChangeItem}
+      handleNotifyAgent={handleNotifyAgent} handleRefreshCurrentPage={handleRefreshCurrentPage} handleVerifyItem={handleVerifyItem}
+    />
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} capabilities={capabilities} />
     <ServiceLoginOverlay login={serviceLogin} />
     {reviewerEntryOpen && <PublicReviewerEntryDialog isOpen profile={review.authorProfile} defaultName={review.defaultAuthorName}

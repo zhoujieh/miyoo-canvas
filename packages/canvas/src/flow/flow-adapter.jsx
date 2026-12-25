@@ -101,7 +101,9 @@ function PreserveStaticPorts({ adapter }) {
   return null;
 }
 
-const Selection = createContext(null);
+// 拆分低频稳定回调/配置与高频变动选态/悬停/协作状态，避免单板 hover/select 击穿无关画板 memo。
+const BoardStableContext = createContext(null);
+const SelectionStateContext = createContext(null);
 // 空节点只订阅调度变化，避免每次选中、桥状态或编辑器更新都重渲染全部占位节点。
 const Schedule = createContext(null);
 
@@ -120,7 +122,8 @@ const toIdSet = value => (
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
+  const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard } = useContext(BoardStableContext);
+  const { selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIds = null, boardLeads, linkEmphasis, arrivalGlow } = useContext(SelectionStateContext);
   const work = parked ? null : boardWork(board, agents, changeBatches);
   const showBoardGlow = !parked && shouldShowBoardGlow({ board, work, activeGlowBoardIds });
   const boardArrival = !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
@@ -246,7 +249,8 @@ function CaptionNode({ data }) {
 }
 
 const ElementNode = memo(function ElementNode({ id, data }) {
-  const { selectedSet, onSelect, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth } = useContext(Selection);
+  const { onSelect, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth } = useContext(BoardStableContext);
+  const { selectedSet, editingElementId } = useContext(SelectionStateContext);
   return <FreeElementNode
     id={id}
     data={data}
@@ -300,7 +304,8 @@ function ScheduledBoard(props) {
 }
 
 const SectionFlowNode = memo(function SectionFlowNode({ id, data }) {
-  const { selectedSet, inspectedSet, canMoveBoards, onSelect, onInspectBoard, onFitSection, movingSectionId } = useContext(Selection);
+  const { canMoveBoards, onSelect, onInspectBoard, onFitSection } = useContext(BoardStableContext);
+  const { selectedSet, inspectedSet, movingSectionId } = useContext(SelectionStateContext);
   return <SectionNode
     id={id}
     data={data}
@@ -467,25 +472,29 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
     };
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId }),
+    [selectedSet, inspectedSet, agents, changeBatches, activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>
-      <Selection.Provider value={choice}>
-        <FlowLinksContext.Provider value={flowLinks}>
-          <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
-            proOptions={{ hideAttribution: true }}
-            defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-            onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-            nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
-            panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
-            zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-            <PreserveStaticPorts adapter={adapter} />
-            <LinkAnchorZoomGuard onChange={setZoomReady} />
-          </ReactFlow>
-        </FlowLinksContext.Provider>
-      </Selection.Provider>
+      <BoardStableContext.Provider value={stableConfig}>
+        <SelectionStateContext.Provider value={selectionState}>
+          <FlowLinksContext.Provider value={flowLinks}>
+            <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
+              proOptions={{ hideAttribution: true }}
+              defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+              onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+              nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+              panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+              zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+              <PreserveStaticPorts adapter={adapter} />
+              <LinkAnchorZoomGuard onChange={setZoomReady} />
+            </ReactFlow>
+          </FlowLinksContext.Provider>
+        </SelectionStateContext.Provider>
+      </BoardStableContext.Provider>
     </Schedule.Provider>
   </div>;
 });
