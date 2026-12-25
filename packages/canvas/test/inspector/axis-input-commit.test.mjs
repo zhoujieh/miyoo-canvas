@@ -23,8 +23,8 @@ test('#154 AxisInput 具备乐观值与 pendingInput 复位契约，失焦与异
   assert.match(controlsSrc, /return onChange\(formatFourSides\(latestSides\.current\), group\)/);
   // CssInput 失焦时不覆盖已提交的合法输入
   assert.match(controlsSrc, /if \(invalid \|\| !pendingValid\.current\)/);
-  // FontSizeField 异步提交失败时回退至原值
-  assert.match(inspectorSrc, /const result = onChange\(next \+ 'px', interaction\.current\)/);
+  // FontSizeField 异步提交失败时回退至原值，且保留当前多端单位
+  assert.match(inspectorSrc, /const result = onChange\(next \+ nextUnit, interaction\.current\)/);
 });
 
 test('#154 AxisInput 渲染 NumberInput 并正确透传 value、units、min/max 与 formatValue', async () => {
