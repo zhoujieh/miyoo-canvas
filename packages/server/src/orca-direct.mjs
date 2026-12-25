@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { recordSessionTurn } from './agent-sessions.mjs';
+import { resolveHostAdapter } from './host-wakeup.mjs';
 import {
   aggregateSplitNotifyResults,
   enqueueQueuedDirectDelivery,
@@ -29,6 +30,35 @@ export const ORCA_DIRECT_INITIAL_READ_LIMIT = 40;
 export const ORCA_DIRECT_OBSERVER_READ_LIMIT = 30;
 export const ORCA_DIRECT_EXPANDED_READ_LIMIT = 160;
 export const READ_OBSERVER_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000]);
+
+export function normalizeDeliveryMode(mode) {
+  return mode === 'steer' ? 'steer' : 'enqueue';
+}
+
+export async function dispatchWithMode({
+  adapter,
+  routing,
+  text,
+  mode = 'enqueue',
+  retryRequestId = null,
+  subject = undefined,
+  type = undefined,
+} = {}) {
+  const normalizedMode = normalizeDeliveryMode(mode ?? routing?.mode);
+  const effectiveRouting = {
+    ...routing,
+    mode: normalizedMode,
+    now: normalizedMode === 'steer' || Boolean(routing?.now),
+  };
+  const resolvedAdapter = typeof adapter?.sendToTarget === 'function' ? adapter : resolveHostAdapter(adapter);
+  return resolvedAdapter.sendToTarget(effectiveRouting, {
+    text,
+    mode: normalizedMode,
+    retryRequestId,
+    subject,
+    type,
+  });
+}
 
 function estimateTurnTokens({ promptText = '', deltaMessages = [], summaryText = '' } = {}) {
   const promptChars = typeof promptText === 'string' ? promptText.length : 0;
@@ -599,10 +629,15 @@ export function createOrcaDirectManager({
     return { ok: false, state: reason, errorMessage };
   }
 
-  function enqueueSessionTask({ sessionId, batchId, run }) {
+  function enqueueSessionTask({ sessionId, batchId, run, mode = 'enqueue' }) {
     if (closed) return false;
     const sessionKey = normalizeOrcaSessionId(sessionId) ?? sessionId;
     if (!sessionKey || !batchId || typeof run !== 'function') return false;
+    if (normalizeDeliveryMode(mode) === 'steer') {
+      const controller = new AbortController();
+      trackPromise(Promise.resolve().then(() => run(controller.signal)).catch(() => {}));
+      return true;
+    }
     let queue = queueBySession.get(sessionKey);
     if (!queue) {
       queue = [];
@@ -691,6 +726,10 @@ export function createOrcaDirectManager({
       );
     },
     enqueueSessionTask,
+    dispatchWithMode,
+    sendWithMode({ adapter, routing, text, mode = 'enqueue', retryRequestId = null, subject = undefined, type = undefined } = {}) {
+      return dispatchWithMode({ adapter, routing, text, mode, retryRequestId, subject, type });
+    },
     captureSessionCursor,
     executeWaitAndSettle,
     async waitForIdle() {

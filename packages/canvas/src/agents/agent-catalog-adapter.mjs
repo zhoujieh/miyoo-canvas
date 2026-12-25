@@ -110,6 +110,66 @@ export function createOrcaAgentCatalogAdapter({
         };
       }
     },
+
+    async fetchBots({ force = false } = {}) {
+      try {
+        const qs = force ? '?force=1' : '';
+        const response = await fetchImpl(resolveUrl(`/api/agents/bots${qs}`));
+        const data = await response.json().catch(() => ({}));
+        const bots = Array.isArray(data?.bots) ? data.bots.filter(item => item && typeof item.id === 'string') : [];
+        return {
+          loaded: true,
+          ok: Boolean(response.ok && data?.ok !== false),
+          supported: Boolean(data?.supported),
+          host: typeof data?.host === 'string' ? data.host : null,
+          bots,
+          selectedBot: data?.selectedBot ?? null,
+          sceneBots: data?.sceneBots && typeof data.sceneBots === 'object' ? data.sceneBots : {},
+          message: data?.message ?? '',
+        };
+      } catch {
+        return {
+          loaded: true,
+          ok: false,
+          supported: false,
+          host: null,
+          bots: [],
+          selectedBot: null,
+          sceneBots: {},
+          message: '无法读取可用总管列表',
+        };
+      }
+    },
+
+    async selectBot(payload = {}) {
+      try {
+        const response = await fetchImpl(resolveUrl('/api/agents/bots/select'), {
+          method: 'POST',
+          headers: getHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data?.ok === false) {
+          return {
+            ok: false,
+            code: data?.code ?? null,
+            message: data?.message || '保存总管选择失败',
+          };
+        }
+        return {
+          ok: true,
+          selection: data?.selection ?? null,
+          selectedBot: data?.selectedBot ?? null,
+          sceneBots: data?.sceneBots && typeof data.sceneBots === 'object' ? data.sceneBots : {},
+        };
+      } catch {
+        return {
+          ok: false,
+          code: 'NETWORK_ERROR',
+          message: '网络异常，未能保存总管选择',
+        };
+      }
+    },
   };
 }
 

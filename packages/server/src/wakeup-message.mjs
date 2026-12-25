@@ -1,9 +1,11 @@
 import {
   findSessionByAgentId,
+  getBotSelection,
   getGroupSessionId,
   resolveBoardGroupId,
 } from './agent-sessions.mjs';
 import { sanitizeCapabilityIds } from './changes-prompt.mjs';
+import { isAvailableBot, resolveBotRoutingTarget } from './host-bots.mjs';
 import {
   expectedOrcaAgentId,
   resolveAuthoritativeBinding,
@@ -367,13 +369,11 @@ function isEligibleHeuristicAgent(agent, adapter) {
 }
 
 /**
- * 单条修改项的 6 级权威路由解析（人工声明永远压过自动绑定）：
- * 1. 用户显式指定的 Agent；
- * 2. profile.json 画板级绑定（agentBindings.scenes）；
- * 3. agent-sessions.json 分组绑定（groups[groupId]，按 canvas.json parent 链实时解析）；
- * 4. profile.json 服务级绑定（agentBindings.services）；
- * 5. 现有启发式（working / boardOwners / owned / recent / 唯一可唤醒 Agent）；
- * 6. profile.json 默认绑定（defaultAgent）。
+ * 单条修改项的权威路由解析（总管优先，无可用总管时无缝回退既有 6 级单会话路由）：
+ * 0. 显式目标（`targetBotId` / `targetAgentId` 命中总管或会话）；
+ * 1. 项目/场景已记忆总管（`sceneBots[sceneId]` > `sceneBots[groupId]` > `selectedBot`）；
+ * 2. 默认首个可用总管（当 `availableBots` 含可用总管且宿主支持 `sendToBot`）；
+ * 3. 回退既有单会话路由（profile 画板绑定 > 分组会话绑定 > 服务绑定 > 启发式 > 默认绑定）。
  */
 export function resolveItemRouting({
   item,
@@ -383,19 +383,52 @@ export function resolveItemRouting({
   agentSessions = null,
   serviceId = null,
   targetAgentId = null,
+  targetBotId = null,
+  availableBots = null,
+  mode = 'enqueue',
   connectedAgents = [],
   boardOwners = null,
   hostAdapter = null,
 } = {}) {
   const adapter = resolveHostAdapter(hostAdapter);
+  const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
   const customResolver = hasCustomBatchResolver(hostAdapter);
   const resolvedGroupId = item?.sceneId === ':overview'
     ? ':overview'
     : (item?.sceneId ? resolveBoardGroupId(canvas, item.sceneId) : null);
-  const withGroupId = result => (result?.ok ? { ...result, groupId: result.groupId ?? resolvedGroupId } : result);
+  const withGroupId = result => (result?.ok ? { ...result, groupId: result.groupId ?? resolvedGroupId, mode: result.mode ?? normalizedMode } : result);
 
-  // 1) 用户显式指定的 Agent（支持 MCP 与 orca-direct 双模，不再对 hasMiyooMcp===false 拒发）
+  const botsList = Array.isArray(availableBots) ? availableBots : null;
+  const canUseBots = adapter.canSendToBot;
+
+  // 0) 显式指定的总管目标
+  if (targetBotId) {
+    if (!canUseBots) {
+      return { ok: false, reason: 'channel_unavailable', message: '当前宿主不支持向总管投递消息' };
+    }
+    const matched = botsList?.find(b => b && b.id === targetBotId) ?? null;
+    if (botsList && !matched) {
+      return { ok: false, reason: 'unbound', message: `未找到指定总管 (${targetBotId})` };
+    }
+    const botTarget = resolveBotRoutingTarget(
+      matched ?? { host: adapter.defaultHost, kind: 'bot', botId: targetBotId, targetAddress: targetBotId },
+      { availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode },
+    );
+    if (!botTarget) {
+      return { ok: false, reason: 'offline', message: `指定总管不可用 (${targetBotId})` };
+    }
+    return withGroupId(botTarget);
+  }
+
+  // 1) 用户显式指定的 Agent（支持 MCP 与直发双模；若命中 botId 且宿主支持也直接走总管）
   if (targetAgentId) {
+    if (canUseBots && botsList) {
+      const matchedBot = botsList.find(b => b && (b.id === targetAgentId || b.targetAddress === targetAgentId));
+      if (matchedBot) {
+        const botTarget = resolveBotRoutingTarget(matchedBot, { availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode });
+        if (botTarget) return withGroupId(botTarget);
+      }
+    }
     const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
     if (connected) {
       const target = adapter.resolveConnectedTarget(connected);
@@ -414,6 +447,29 @@ export function resolveItemRouting({
       return withGroupId(resolveConnectionModeForTarget(bound, { connectedAgents, agentSessions }));
     }
     return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
+  }
+
+  // 1.5) 项目/场景已记忆总管（无可用总管时自动降级回单会话）
+  if (canUseBots) {
+    const rememberedBot = getBotSelection(agentSessions, { sceneId: item?.sceneId ?? null, groupId: resolvedGroupId });
+    if (rememberedBot && adapter.supportsHost(rememberedBot.host)) {
+      const botTarget = resolveBotRoutingTarget(rememberedBot, {
+        availableBots: botsList,
+        defaultHost: adapter.defaultHost,
+        mode: normalizedMode,
+      });
+      if (botTarget) return withGroupId(botTarget);
+    }
+    // 1.6) 默认首个可用总管（仅在调用方提供了 availableBots 且存在可用总管时生效）
+    const firstAvailable = botsList?.find(isAvailableBot) ?? null;
+    if (firstAvailable && adapter.supportsHost(firstAvailable.host)) {
+      const botTarget = resolveBotRoutingTarget(firstAvailable, {
+        availableBots: botsList,
+        defaultHost: adapter.defaultHost,
+        mode: normalizedMode,
+      });
+      if (botTarget) return withGroupId(botTarget);
+    }
   }
 
   // 2) profile.json 画板级绑定（agentBindings.scenes）
@@ -485,6 +541,9 @@ export function resolveDispatchPlan({
   agentSessions = null,
   serviceId = null,
   targetAgentId = null,
+  targetBotId = null,
+  availableBots = null,
+  mode = 'enqueue',
   connectedAgents = [],
   boardOwners = null,
   hostAdapter = null,
@@ -492,7 +551,7 @@ export function resolveDispatchPlan({
   if (!items.length) {
     return { ok: false, reason: 'empty', message: '当前没有可通知的待修改或返修条目' };
   }
-  if (targetAgentId) {
+  if (targetAgentId || targetBotId) {
     const resolved = resolveItemRouting({
       item: items[0],
       profile,
@@ -501,6 +560,9 @@ export function resolveDispatchPlan({
       agentSessions,
       serviceId,
       targetAgentId,
+      targetBotId,
+      availableBots,
+      mode,
       connectedAgents,
       boardOwners,
       hostAdapter,
@@ -521,6 +583,9 @@ export function resolveDispatchPlan({
       agentSessions,
       serviceId,
       targetAgentId: null,
+      targetBotId: null,
+      availableBots,
+      mode,
       connectedAgents,
       boardOwners,
       hostAdapter,
@@ -589,6 +654,7 @@ export function formatWakeupBatchMessage({
   connectionMode = 'mcp',
   skills = [],
   preferredMcps = [],
+  coordinatorHint = '',
   cropPathById = null,
   maxChars = MAX_WAKEUP_ENVELOPE_CHARS,
 } = {}) {
@@ -647,15 +713,17 @@ export function formatWakeupBatchMessage({
     ? '（本批含原生 App 画板：改完请先重新编译/刷新已启动模拟器或真机页面，调用 miyoo_report_changes 回执时会自动重抓最新截图并保留改前对比。）'
     : '';
 
+  const safeCoordinatorHint = typeof coordinatorHint === 'string' && coordinatorHint.trim() ? coordinatorHint.trim() : '';
+
   if (isDirect) {
-    return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, nativeRefreshHint, '改完回复一句做了什么。']);
+    return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, nativeRefreshHint, safeCoordinatorHint, '改完回复一句做了什么。']);
   }
 
   const toolPart = (protocolSent
     ? '请通过已连接的 MiYoo MCP 工具领取并回报进度。'
     : '请从已挂载的 MCP 列表（<mcp_servers>）中查找 miyoo-canvas 开头的服务器名（如 miyoo-canvas_xxxx，切勿硬猜 miyoo），调用其下的 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取修改单并逐项回报进度（miyoo_report_changes 最小入参：{ results: [{ id, revision, summary }] }），不要直接读取或修改修改单文件，否则画板无法显示进度、光效与完成态。') + nativeRefreshHint;
 
-  return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, toolPart]);
+  return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, safeCoordinatorHint, toolPart]);
 }
 
 export function resolveAutoBatchIdForAck(batches, agentId) {

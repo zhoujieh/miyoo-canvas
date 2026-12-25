@@ -1,0 +1,524 @@
+import { createHash } from 'node:crypto';
+import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { ORCA_AGENT_LIST_CACHE_TTL_MS, sanitizeOrcaCliErrorMessage, tryParseOrcaJson } from './orca-workspace.mjs';
+import { sanitizeDisplayName } from './presence.mjs';
+import { within } from './project-location.mjs';
+import { isPlainObject as isObject } from './runtime-utils.mjs';
+
+export const DEFAULT_BOT_LIST_CACHE_TTL_MS = ORCA_AGENT_LIST_CACHE_TTL_MS;
+export const DEFAULT_BOT_AVATAR_MAX_BYTES = 256 * 1024;
+const MAX_SOUL_BYTES = 64 * 1024;
+const MAX_BOT_JSON_BYTES = 32 * 1024;
+const BOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const BOT_HOST_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const BOT_STATUS_SET = new Set(['available', 'busy', 'paused', 'offline']);
+const BOT_SEND_TYPES = new Set(['handoff', 'question', 'status']);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
+const SAFE_BOT_AVATAR_API_RE = /^\/api\/agents\/bots\/avatar\?[A-Za-z0-9_%=&.:-]+$/;
+const ABSOLUTE_FS_PATH_RE = /(?:\/(?:Users|home|var|tmp|private|opt|etc|Volumes|mnt|root|srv)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
+
+const AVATAR_CANDIDATES = Object.freeze([
+  { filename: 'avatar.png', mimeType: 'image/png' },
+  { filename: 'avatar.webp', mimeType: 'image/webp' },
+  { filename: 'avatar.jpg', mimeType: 'image/jpeg' },
+  { filename: 'avatar.jpeg', mimeType: 'image/jpeg' },
+  { filename: 'avatar.gif', mimeType: 'image/gif' },
+]);
+
+function hasAbsoluteFsPath(text) {
+  if (typeof text !== 'string' || !text) return false;
+  ABSOLUTE_FS_PATH_RE.lastIndex = 0;
+  return ABSOLUTE_FS_PATH_RE.test(text) || /^file:\/\//i.test(text.trim());
+}
+
+export function scrubBotTextPaths(text) {
+  if (typeof text !== 'string' || !text) return '';
+  return text.replace(ABSOLUTE_FS_PATH_RE, '[path]');
+}
+
+export function sanitizeBotDescription(raw, maxLen = 200) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = scrubBotTextPaths(raw)
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+export function sanitizeBotAvatarUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 * 1024) return null;
+  if (hasAbsoluteFsPath(trimmed)) return null;
+  if (SAFE_BOT_AVATAR_API_RE.test(trimmed)) return trimmed;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  if (SAFE_HTTP_URL_RE.test(trimmed)) return trimmed;
+  return null;
+}
+
+export function normalizeBotStatus(rawStatus, { paused = false } = {}) {
+  if (paused === true) return 'paused';
+  const normalized = typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : '';
+  if (BOT_STATUS_SET.has(normalized)) return normalized;
+  if (normalized === 'idle' || normalized === 'ready' || normalized === 'online') return 'available';
+  if (normalized === 'working' || normalized === 'running') return 'busy';
+  return 'available';
+}
+
+export function buildBotAvatarUrl({ host, id }) {
+  const safeHost = typeof host === 'string' ? host.trim().toLowerCase() : '';
+  const safeId = typeof id === 'string' ? id.trim() : '';
+  if (!BOT_HOST_RE.test(safeHost) || !BOT_ID_RE.test(safeId)) return null;
+  return `/api/agents/bots/avatar?host=${encodeURIComponent(safeHost)}&id=${encodeURIComponent(safeId)}`;
+}
+
+export function buildBotAgentId(host, botId) {
+  const safeHost = String(host ?? 'host').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '') || 'host';
+  const safeId = String(botId ?? '').trim().replace(/[^A-Za-z0-9._:-]+/g, '-').replace(/^-+|-+$/g, '');
+  const candidate = `bot:${safeHost}:${safeId}`;
+  if (safeId && candidate.length <= 64) return candidate;
+  const digest = createHash('sha256').update(`${safeHost}:${String(botId ?? '')}`).digest('hex').slice(0, 16);
+  return `bot:${safeHost}:${digest}`.slice(0, 64);
+}
+
+/**
+ * 归一化宿主无关的常驻总管描述对象 `BotDescriptor`。
+ * 严禁透出本机绝对文件路径或非安全头像地址。
+ */
+export function normalizeBotDescriptor(raw, { defaultHost = 'orca' } = {}) {
+  if (!isObject(raw)) return null;
+  const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!rawId || !BOT_ID_RE.test(rawId)) return null;
+  const rawHost = typeof raw.host === 'string' && raw.host.trim()
+    ? raw.host.trim().toLowerCase()
+    : String(defaultHost ?? '').trim().toLowerCase();
+  if (!rawHost || !BOT_HOST_RE.test(rawHost)) return null;
+  const name = sanitizeDisplayName(raw.name ?? rawId, 80) || rawId;
+  const rawTarget = typeof raw.targetAddress === 'string' ? raw.targetAddress.trim() : '';
+  if (!rawTarget || rawTarget.length > 160 || hasAbsoluteFsPath(rawTarget)) return null;
+  const description = sanitizeBotDescription(raw.description ?? raw.specialty ?? '', 200);
+  const status = normalizeBotStatus(raw.status, { paused: raw.paused === true });
+  const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl ?? null);
+  return {
+    id: rawId,
+    host: rawHost,
+    name,
+    avatarUrl,
+    description,
+    status,
+    targetAddress: rawTarget,
+  };
+}
+
+export function isAvailableBot(bot) {
+  return Boolean(
+    bot
+    && typeof bot.id === 'string'
+    && bot.id
+    && typeof bot.targetAddress === 'string'
+    && bot.targetAddress
+    && bot.status !== 'paused'
+    && bot.status !== 'offline',
+  );
+}
+
+/**
+ * 校验并规范化持久化存储的总管选择记录：`{ host, kind: 'bot', botId, targetAddress }`。
+ */
+export function validateBotSelection(raw) {
+  if (!isObject(raw)) return null;
+  if (raw.kind !== undefined && raw.kind !== 'bot') return null;
+  const host = typeof raw.host === 'string' ? raw.host.trim().toLowerCase() : '';
+  const botId = typeof raw.botId === 'string' ? raw.botId.trim() : '';
+  const targetAddress = typeof raw.targetAddress === 'string' ? raw.targetAddress.trim() : '';
+  if (!BOT_HOST_RE.test(host) || !BOT_ID_RE.test(botId)) return null;
+  if (!targetAddress || targetAddress.length > 160 || hasAbsoluteFsPath(targetAddress)) return null;
+  return {
+    host,
+    kind: 'bot',
+    botId,
+    targetAddress,
+  };
+}
+
+export function resolveBotRoutingTarget(botOrSelection, {
+  availableBots = null,
+  defaultHost = 'custom-adapter',
+  mode = 'enqueue',
+} = {}) {
+  const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
+  const asSelection = validateBotSelection(botOrSelection);
+  const asDescriptor = asSelection ? null : normalizeBotDescriptor(botOrSelection, { defaultHost });
+  if (!asSelection && !asDescriptor) return null;
+
+  const botId = asSelection ? asSelection.botId : asDescriptor.id;
+  const host = asSelection ? asSelection.host : asDescriptor.host;
+  let descriptor = asDescriptor;
+  if (Array.isArray(availableBots)) {
+    const matched = availableBots.find(item => item && item.id === botId && (!host || item.host === host));
+    if (!matched || !isAvailableBot(matched)) return null;
+    descriptor = matched;
+  } else if (descriptor && !isAvailableBot(descriptor)) {
+    return null;
+  }
+
+  const targetAddress = descriptor?.targetAddress ?? asSelection.targetAddress;
+  const name = descriptor?.name ?? botId;
+  return {
+    ok: true,
+    kind: 'bot',
+    botId,
+    agentId: buildBotAgentId(host, botId),
+    agentLabel: name,
+    host,
+    targetAddress,
+    sessionId: null,
+    environment: 'local',
+    now: normalizedMode === 'steer',
+    mode: normalizedMode,
+    connectionMode: 'bot',
+  };
+}
+
+export function extractSoulFirstParagraph(markdown, maxLen = 200) {
+  if (typeof markdown !== 'string' || !markdown.trim()) return '';
+  const blocks = markdown.replace(/\r\n/g, '\n').split(/\n{2,}/);
+  for (const block of blocks) {
+    const lines = block
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line && !/^#{1,6}\s/.test(line) && !/^---+$/.test(line));
+    if (!lines.length) continue;
+    const cleaned = sanitizeBotDescription(lines.join(' '), maxLen);
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+function matchesImageMagicBytes(buffer, mimeType) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+  if (mimeType === 'image/png') {
+    return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47
+      && buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a;
+  }
+  if (mimeType === 'image/jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mimeType === 'image/gif') {
+    const head = buffer.subarray(0, 6).toString('ascii');
+    return head === 'GIF87a' || head === 'GIF89a';
+  }
+  if (mimeType === 'image/webp') {
+    return buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+      && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  }
+  return false;
+}
+
+async function readRegularFileBounded(filePath, maxBytes) {
+  const st = await lstat(filePath).catch(() => null);
+  if (!st || st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > maxBytes) {
+    return null;
+  }
+  const handle = await open(filePath, 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const fstat = await handle.stat();
+    if (!fstat.isFile() || fstat.size <= 0 || fstat.size > maxBytes) return null;
+    const buffer = Buffer.alloc(fstat.size);
+    const { bytesRead } = await handle.read(buffer, 0, fstat.size, 0);
+    return bytesRead > 0 ? buffer.subarray(0, bytesRead) : null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function resolveSafeBotDir(botsRoot, { id, name } = {}) {
+  if (!botsRoot || (!id && !name)) return null;
+  const rootStat = await lstat(botsRoot).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null;
+  const rootReal = await realpath(botsRoot).catch(() => null);
+  if (!rootReal) return null;
+
+  const entries = await readdir(rootReal, { withFileTypes: true }).catch(() => []);
+  const dirCandidates = [];
+  for (const entry of entries) {
+    if (!entry?.name || entry.name.startsWith('.')) continue;
+    if (entry.name.includes('/') || entry.name.includes('\\') || entry.name === '..') continue;
+    const full = path.join(rootReal, entry.name);
+    const st = await lstat(full).catch(() => null);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+    const real = await realpath(full).catch(() => null);
+    if (!real || !within(rootReal, real)) continue;
+    dirCandidates.push({ entryName: entry.name, dirReal: real });
+  }
+
+  for (const candidate of dirCandidates) {
+    const metaBuf = await readRegularFileBounded(path.join(candidate.dirReal, 'bot.json'), MAX_BOT_JSON_BYTES);
+    if (!metaBuf) continue;
+    const meta = tryParseOrcaJson(metaBuf.toString('utf8'));
+    if (id && isObject(meta) && typeof meta.id === 'string' && meta.id.trim() === id) {
+      return { dirReal: candidate.dirReal, meta };
+    }
+  }
+
+  if (typeof name === 'string' && name.trim()) {
+    const lowered = name.trim().toLowerCase();
+    const matches = dirCandidates.filter(c => c.entryName.toLowerCase() === lowered);
+    if (matches.length === 1) {
+      return { dirReal: matches[0].dirReal, meta: null };
+    }
+  }
+  return null;
+}
+
+export async function readSafeLocalBotAvatar({
+  botsRoot,
+  botId,
+  botName,
+  maxBytes = DEFAULT_BOT_AVATAR_MAX_BYTES,
+} = {}) {
+  const located = await resolveSafeBotDir(botsRoot, { id: botId, name: botName });
+  if (!located) return null;
+  for (const candidate of AVATAR_CANDIDATES) {
+    const filePath = path.join(located.dirReal, candidate.filename);
+    const buffer = await readRegularFileBounded(filePath, maxBytes);
+    if (!buffer) continue;
+    if (!matchesImageMagicBytes(buffer, candidate.mimeType)) continue;
+    return {
+      ok: true,
+      buffer,
+      mimeType: candidate.mimeType,
+    };
+  }
+  return null;
+}
+
+async function hasSafeLocalBotAvatar({ botsRoot, botId, botName, maxBytes }) {
+  const located = await resolveSafeBotDir(botsRoot, { id: botId, name: botName });
+  if (!located) return false;
+  for (const candidate of AVATAR_CANDIDATES) {
+    const filePath = path.join(located.dirReal, candidate.filename);
+    const st = await lstat(filePath).catch(() => null);
+    if (!st || st.isSymbolicLink() || !st.isFile() || st.size < 12 || st.size > maxBytes) continue;
+    const buffer = await readRegularFileBounded(filePath, Math.min(st.size, maxBytes));
+    if (buffer && matchesImageMagicBytes(buffer, candidate.mimeType)) return true;
+  }
+  return false;
+}
+
+async function readSafeSoulFirstParagraph({ botsRoot, botId, botName }) {
+  const located = await resolveSafeBotDir(botsRoot, { id: botId, name: botName });
+  if (!located) return '';
+  const buf = await readRegularFileBounded(path.join(located.dirReal, 'SOUL.md'), MAX_SOUL_BYTES);
+  if (!buf) return '';
+  return extractSoulFirstParagraph(buf.toString('utf8'));
+}
+
+function classifyOrcaBotError(error, payload = null) {
+  const rawMessage = payload?.error?.message ?? payload?.message ?? error?.stderr ?? error?.message ?? '';
+  const message = sanitizeOrcaCliErrorMessage(String(rawMessage ?? ''), 160);
+  const code = String(payload?.error?.code ?? payload?.code ?? error?.code ?? '').trim();
+  if (error?.code === 'ENOENT') {
+    return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'channel_unavailable', message: '未检测到 Orca CLI，本机总管通道不可用' };
+  }
+  if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT' || code === 'timeout') {
+    return { ok: false, definiteNotSent: false, unconfirmed: true, reason: 'timeout', message: '发送超时，暂无法确认总管是否收到' };
+  }
+  if (/not found|unknown bot|offline/i.test(`${code}\n${message}`)) {
+    return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: message || '目标总管不可达或不存在' };
+  }
+  if (/invalid|missing required|unknown option|usage:/i.test(`${code}\n${message}`)) {
+    return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'delivery_rejected', message: message || '总管投递参数校验失败' };
+  }
+  return {
+    ok: false,
+    definiteNotSent: !payload && Boolean(error?.code),
+    unconfirmed: true,
+    reason: code || 'delivery_unconfirmed',
+    message: message || '发送至总管失败，暂无法确认是否已送达',
+  };
+}
+
+/**
+ * 构建 Orca 默认常驻总管（Bot）适配器方法集。
+ */
+export function createOrcaBotOps({
+  cli,
+  botsRoot = path.join(homedir(), '.orca', 'bots'),
+  timeoutMs = 8000,
+  maxAvatarBytes = DEFAULT_BOT_AVATAR_MAX_BYTES,
+} = {}) {
+  async function listBots({ environment = null, force = false } = {}) {
+    const cacheKey = `bots:${environment ?? 'default'}`;
+    return cli.listCache.get(cacheKey, async () => {
+      const args = ['bot', 'list', '--json', ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
+      let stdout = '';
+      try {
+        const res = await cli.runExec(args, { timeout: timeoutMs });
+        stdout = res?.stdout ?? '';
+      } catch (error) {
+        return {
+          ok: false,
+          bots: [],
+          reason: error?.code === 'ENOENT' ? 'channel_unavailable' : 'bot_list_failed',
+          message: error?.code === 'ENOENT' ? '未检测到 Orca CLI' : '无法读取本机总管列表',
+        };
+      }
+      const parsed = tryParseOrcaJson(stdout);
+      if (!parsed || parsed.ok === false) {
+        return { ok: false, bots: [], reason: 'bot_list_failed', message: '无法解析本机总管列表' };
+      }
+      const root = isObject(parsed.result) ? parsed.result : parsed;
+      const rawList = Array.isArray(root.bots) ? root.bots : (Array.isArray(parsed) ? parsed : []);
+
+      const nameCounts = new Map();
+      for (const item of rawList) {
+        if (!isObject(item) || typeof item.name !== 'string') continue;
+        const cleanName = item.name.trim();
+        nameCounts.set(cleanName, (nameCounts.get(cleanName) ?? 0) + 1);
+      }
+
+      const bots = [];
+      for (const item of rawList) {
+        if (!isObject(item)) continue;
+        const name = sanitizeDisplayName(item.name ?? '', 80);
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : name;
+        if (!id || !BOT_ID_RE.test(id)) continue;
+        const rawName = typeof item.name === 'string' ? item.name.trim() : id;
+        const needsIdAddress = (nameCounts.get(rawName) ?? 0) > 1 || /\s/.test(rawName) || hasAbsoluteFsPath(rawName);
+        const targetAddress = `bot:${needsIdAddress ? id : rawName}`;
+
+        let description = sanitizeBotDescription(item.specialty ?? item.description ?? '', 200);
+        if (!description) {
+          description = await readSafeSoulFirstParagraph({ botsRoot, botId: id, botName: rawName });
+        }
+        const hasAvatar = await hasSafeLocalBotAvatar({ botsRoot, botId: id, botName: rawName, maxBytes: maxAvatarBytes });
+        const normalized = normalizeBotDescriptor({
+          id,
+          host: 'orca',
+          name: name || id,
+          avatarUrl: hasAvatar ? buildBotAvatarUrl({ host: 'orca', id }) : null,
+          description,
+          paused: item.paused === true,
+          status: item.status,
+          targetAddress,
+        }, { defaultHost: 'orca' });
+        if (normalized) bots.push(normalized);
+      }
+
+      bots.sort((a, b) => {
+        const aAvail = isAvailableBot(a) ? 0 : 1;
+        const bAvail = isAvailableBot(b) ? 0 : 1;
+        return aAvail - bAvail;
+      });
+      return { ok: true, bots };
+    }, { force });
+  }
+
+  async function getBotAvatar({ id, host = 'orca', environment = null } = {}) {
+    if (String(host ?? '').trim().toLowerCase() !== 'orca') return { ok: false, status: 404 };
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!BOT_ID_RE.test(cleanId)) return { ok: false, status: 400 };
+    const listed = await listBots({ environment, force: false });
+    if (!listed?.ok) return { ok: false, status: 404 };
+    const match = listed.bots.find(bot => bot.id === cleanId);
+    if (!match) return { ok: false, status: 404 };
+    const avatar = await readSafeLocalBotAvatar({
+      botsRoot,
+      botId: match.id,
+      botName: match.name,
+      maxBytes: maxAvatarBytes,
+    });
+    if (!avatar?.ok) return { ok: false, status: 404 };
+    return avatar;
+  }
+
+  async function sendToBot({
+    botId = null,
+    targetAddress = null,
+    subject = '画板修改需求',
+    text = '',
+    type = 'handoff',
+    mode = 'enqueue',
+    item = null,
+    retryRequestId = null,
+    environment = null,
+  } = {}) {
+    const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
+    const rawTarget = typeof targetAddress === 'string' && targetAddress.trim()
+      ? targetAddress.trim()
+      : (typeof botId === 'string' && botId.trim() ? `bot:${botId.trim()}` : '');
+    const toAddr = rawTarget.startsWith('bot:') ? rawTarget : (rawTarget ? `bot:${rawTarget}` : '');
+    if (!toAddr || toAddr.length > 160 || hasAbsoluteFsPath(toAddr)) {
+      return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'invalid_bot_target', message: '总管目标地址无效' };
+    }
+    const validType = BOT_SEND_TYPES.has(type) ? type : 'handoff';
+    const safeSubject = sanitizeDisplayName(subject, 80) || '画板修改需求';
+    const bodyText = String(text ?? '');
+    const args = [
+      'orchestration', 'send',
+      '--to', toAddr,
+      '--type', validType,
+      '--subject', safeSubject,
+      '--body', bodyText,
+      '--json',
+    ];
+    if (normalizedMode === 'steer') args.push('--interrupt');
+    if (Number.isInteger(item) && item > 0) args.push('--item', String(item));
+    if (retryRequestId) args.push('--retry-request', retryRequestId);
+    if (environment && environment !== 'local') args.push('--environment', environment);
+
+    try {
+      const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
+      const parsed = tryParseOrcaJson(stdout);
+      const result = parsed && isObject(parsed.result) ? parsed.result : parsed;
+      if (parsed && parsed.ok === false) {
+        return classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
+      }
+      const requestId = typeof (result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id) === 'string'
+        ? String(result.requestId ?? result.request_id ?? result.messageId ?? result.id).trim()
+        : null;
+      return {
+        ok: true,
+        accepted: true,
+        status: typeof result?.status === 'string' ? result.status : 'accepted',
+        mode: normalizedMode,
+        targetAddress: toAddr,
+        requestId,
+        raw: parsed,
+      };
+    } catch (error) {
+      return classifyOrcaBotError(error);
+    }
+  }
+
+  async function ensureBotTools() {
+    return { ok: true, supported: false, reason: 'not_implemented' };
+  }
+
+  async function notifyAcceptance() {
+    return { ok: true, supported: false, reason: 'not_implemented' };
+  }
+
+  function buildCoordinatorHint({ bot = null } = {}) {
+    if (!bot?.name && !bot?.botId) return '';
+    const label = sanitizeDisplayName(bot.name ?? bot.botId, 40) || '总管';
+    return `（由常驻总管「${label}」统筹处理；完成修改后请简洁汇报改动摘要。）`;
+  }
+
+  return {
+    listBots,
+    getBotAvatar,
+    sendToBot,
+    ensureBotTools,
+    notifyAcceptance,
+    buildCoordinatorHint,
+  };
+}

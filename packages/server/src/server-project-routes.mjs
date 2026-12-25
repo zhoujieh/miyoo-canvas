@@ -1,3 +1,4 @@
+import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
 import { handleChangesRequest } from './changes.mjs';
@@ -224,6 +225,21 @@ export function createProjectRequestHandler({
         });
       }
       return json(response, status, body, headers);
+    }
+    if (subpath === '/api/agents/bots' || subpath === '/api/agents/bots/select' || subpath === '/api/agents/bots/avatar') {
+      const botsRes = await handleAgentsBotsRoute(request, subpath, origin, {
+        projectDir: meta.projectDir,
+        profileDir: resolveEffectiveProfileDir(meta),
+        projectId: meta.projectId,
+        hostAdapter,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+      });
+      if (botsRes) {
+        return botsRes.raw
+          ? send(response, botsRes.status, botsRes.body, botsRes.headers)
+          : json(response, botsRes.status, botsRes.body, botsRes.headers);
+      }
     }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
       const { status, body, headers } = await rt.events.sessionsBridge.handleAgentsRoute(request, subpath, origin, {
