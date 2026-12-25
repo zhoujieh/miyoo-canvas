@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
 import { readServerLock } from '../src/control.mjs';
 import { handleMcpFastpath } from '../src/mcp-fastpath.mjs';
 import { createOrcaDirectManager } from '../src/orca-direct.mjs';
@@ -10,7 +12,25 @@ import { start } from '../src/server.mjs';
 import { closeAllLedgers, listOpLog } from '../src/sqlite-ledger.mjs';
 import { listThreadTurns } from '../src/thread-store.mjs';
 
+const require = createRequire(import.meta.url);
+const cjsFsPromises = require('node:fs/promises');
 const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
+
+async function readSseUntil(reader, predicate, timeoutMs = 2000) {
+  let acc = '';
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const remaining = Math.max(20, deadline - Date.now());
+    const chunk = await Promise.race([
+      reader.read(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('等待 SSE 帧超时')), remaining)),
+    ]);
+    if (chunk.done) break;
+    acc += chunk.value ?? '';
+    if (predicate(acc)) return acc;
+  }
+  throw new Error(`未收到预期 SSE 帧，已收到：${acc.slice(0, 300)}`);
+}
 
 async function makeLargeFixture(boardCount = 150, sceneCount = 15) {
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-fp-proj-'));
@@ -98,6 +118,48 @@ test('[安全] /api/mcp-fastpath 拦截公网评审、非法方法、伪造令�
     { origin: 'http://miyoo.localhost:1234' },
   );
   assert.equal(crossSite.status, 403);
+
+  // [P2-1] 无令牌回退分支：放行无浏览器头本机 CLI，阻断缺或错 PageToken 的同源浏览器脚本
+  const rtWithPageToken = { verifyPageToken: tok => tok === 'page-tok-ok' };
+  const cliLoopback = await handleMcpFastpath(
+    { method: 'POST', headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+    { origin: 'http://miyoo.localhost:1234', rt: rtWithPageToken, readJsonBody: async () => ({}) },
+  );
+  assert.equal(cliLoopback.status, 400);
+  assert.equal(cliLoopback.body.code, 'INVALID_ACTION');
+
+  const sameOriginNoPageTok = await handleMcpFastpath(
+    {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'same-origin', origin: 'http://miyoo.localhost:1234' },
+      socket: { remoteAddress: '127.0.0.1' },
+    },
+    { origin: 'http://miyoo.localhost:1234', rt: rtWithPageToken, readJsonBody: async () => ({}) },
+  );
+  assert.equal(sameOriginNoPageTok.status, 403);
+  assert.equal(sameOriginNoPageTok.body.code, 'PAGE_TOKEN_INVALID');
+
+  const sameOriginBadPageTok = await handleMcpFastpath(
+    {
+      method: 'POST',
+      headers: { referer: 'http://miyoo.localhost:1234/demo/', 'x-miyoo-page-token': 'forged' },
+      socket: { remoteAddress: '127.0.0.1' },
+    },
+    { origin: 'http://miyoo.localhost:1234', rt: rtWithPageToken, readJsonBody: async () => ({}) },
+  );
+  assert.equal(sameOriginBadPageTok.status, 403);
+  assert.equal(sameOriginBadPageTok.body.code, 'PAGE_TOKEN_INVALID');
+
+  const sameOriginValidPageTok = await handleMcpFastpath(
+    {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'same-origin', 'x-miyoo-page-token': 'page-tok-ok' },
+      socket: { remoteAddress: '127.0.0.1' },
+    },
+    { origin: 'http://miyoo.localhost:1234', rt: rtWithPageToken, readJsonBody: async () => ({}) },
+  );
+  assert.equal(sameOriginValidPageTok.status, 400);
+  assert.equal(sameOriginValidPageTok.body.code, 'INVALID_ACTION');
 });
 
 test('[直通] 150 板渐进式 get_state(summary/scene/full) 与单事务 batch_mutate（0ms SSE + SQLite op_log + 原子回滚）', { timeout: 15000 }, async t => {
@@ -145,8 +207,8 @@ test('[直通] 150 板渐进式 get_state(summary/scene/full) 与单事务 batch
   const sseRes = await fetch(`${app.origin}/${app.slug}/api/events`);
   const reader = sseRes.body.pipeThrough(new TextDecoderStream()).getReader();
   t.after(() => reader.cancel().catch(() => {}));
-  // 跳过首帧
-  await reader.read();
+  // 完整排空初始握手快照帧（直至末尾 safe-area-status 事件）
+  await readSseUntil(reader, text => text.includes('event: safe-area-status\n'));
 
   const ops = [
     { tool: 'miyoo_upsert_section', args: { sectionId: 'sec-batch', title: '批量分区', parent: 'scene-00' } },
@@ -187,12 +249,10 @@ test('[直通] 150 板渐进式 get_state(summary/scene/full) 与单事务 batch
   assert.deepEqual(batRes.json.applied, { sections: 1, boards: 10, links: 15, removed: 0 });
   assert.ok(elapsedMs < 500, `batch_mutate 应快速完成，实际 ${elapsedMs.toFixed(1)}ms`);
 
-  // 验证 SSE 收到 delta 推送
-  const sseChunk = await Promise.race([
-    reader.read(),
-    new Promise((_, rej) => setTimeout(() => rej(new Error('未收到 SSE 直推')), 2000)),
-  ]);
-  assert.match(sseChunk.value ?? '', /batch_mutate/);
+  // 验证 SSE 首帧增量即为 mutation batch_mutate（无 fs-watch 抢跑帧）
+  const sseText = await readSseUntil(reader, text => text.includes('data: '));
+  assert.match(sseText, /batch_mutate/);
+  assert.doesNotMatch(sseText, /"source":"fs-watch"/);
 
   // 验证 SQLite op_log 记录了 actorKind='agent'
   const logs = listOpLog({ projectDir: project, profileDir, actorKind: 'agent', limit: 20 });
@@ -311,4 +371,138 @@ test('[观察器] orca-direct 流式观察器：无活跃 SSE 客户端零调用
   assert.equal(updates[0].text, '第一段');
   const turns = await listThreadTurns({ projectDir: project, profileDir, sessionId: 'sess-2' });
   assert.ok(turns.some(turn => turn.turnId === 'turn-stream-1' && turn.status === 'streaming'));
+});
+
+test('[MCP] /api/mcp-fastpath：batch_mutate 递归级联删除子分区/页面/孙画板与 view.focus，且 layout 冲突重试与失败原子回滚', { timeout: 15000 }, async t => {
+  // 注：钩子内实等 45ms（> 25ms fs.watch 防抖）用于确定性验证跨 await 写入无 fs-watch 抢跑双推
+  const project = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-fp-cas-proj-')));
+  const miyooHome = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-fp-cas-home-')));
+  const profileDir = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-fp-cas-prof-')));
+  await cp(fixture, project, { recursive: true });
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({ schema: SCHEMA_VERSION, id: 'proj-fp-cas', services: [] }, null, 2));
+
+  const canvasFile = path.join(project, 'canvas/canvas.json');
+  const layoutFile = path.join(project, 'canvas/layout.json');
+  await writeFile(canvasFile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '级联与冲突测试',
+    groups: [
+      { id: 'scene-del', title: '待删场景', kind: 'free', nav: true },
+      { id: 'sec-child', title: '子分区', kind: 'section', parent: 'scene-del' },
+      { id: 'scene-keep', title: '保留场景', kind: 'free', nav: true },
+    ],
+    pages: [
+      { id: 'page-child', title: '子页面', parent: 'scene-del' },
+      { id: 'page-grand', title: '孙页面', parent: 'page-child' },
+    ],
+    scenes: [
+      { id: 'b-in-sec', title: '孙画板A', parent: 'sec-child', source: { kind: 'placeholder' } },
+      { id: 'b-in-page', title: '曾孙画板B', parent: 'page-grand', source: { kind: 'placeholder' } },
+      { id: 'b-keep', title: '保留画板', parent: 'scene-keep', source: { kind: 'placeholder' } },
+    ],
+    links: [
+      { id: 'lnk-sec', from: 'b-in-sec', to: 'b-keep', kind: 'navigate' },
+      { id: 'lnk-page', from: 'b-keep', to: 'b-in-page', kind: 'navigate' },
+    ],
+  }, null, 2) + '\n');
+  await writeFile(layoutFile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {
+      'scene-del': { x: 0, y: 0, w: 1200, h: 900 },
+      'sec-child': { x: 40, y: 60, w: 500, h: 700 },
+      'page-child': { x: 600, y: 60 },
+      'page-grand': { x: 620, y: 120 },
+      'b-in-sec': { x: 80, y: 120 },
+      'b-in-page': { x: 640, y: 180 },
+      'scene-keep': { x: 1400, y: 0, w: 800, h: 900 },
+      'b-keep': { x: 100, y: 100 },
+    },
+    view: { focus: 'b-in-page', zoom: 0.85 },
+  }, null, 2) + '\n');
+
+  const origRename = cjsFsPromises.rename;
+  let hookMode = 'conflict-and-slow';
+  let injectedConflict = false;
+  cjsFsPromises.rename = async (src, dest) => {
+    const destStr = String(dest);
+    if (hookMode === 'fail-layout' && destStr === layoutFile) {
+      throw Object.assign(new Error('模拟 layout 落盘失败'), { code: 'ENOSPC' });
+    }
+    const res = await origRename.call(cjsFsPromises, src, dest);
+    if (hookMode === 'conflict-and-slow' && !injectedConflict && destStr === canvasFile) {
+      injectedConflict = true;
+      const curLayout = JSON.parse(await readFile(layoutFile, 'utf8'));
+      curLayout.nodes['b-keep'] = { x: 4321, y: 8765 };
+      await writeFile(layoutFile, JSON.stringify(curLayout, null, 2) + '\n', 'utf8');
+      await new Promise(resolve => setTimeout(resolve, 45));
+    }
+    return res;
+  };
+  syncBuiltinESMExports();
+
+  const app = await start({ project, profile: profileDir, port: 0, lock: true, miyooHome });
+  t.after(async () => {
+    cjsFsPromises.rename = origRename;
+    syncBuiltinESMExports();
+    await app.close();
+    closeAllLedgers();
+    await rm(project, { recursive: true, force: true });
+    await rm(miyooHome, { recursive: true, force: true });
+    await rm(profileDir, { recursive: true, force: true });
+  });
+
+  const lock = await readServerLock(app.port, miyooHome);
+  const url = `${app.origin}/${app.slug}/api/mcp-fastpath`;
+  const post = async body => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Miyoo-Control-Token': lock.token },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  const sseRes = await fetch(`${app.origin}/${app.slug}/api/events`);
+  const reader = sseRes.body.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => reader.cancel().catch(() => {}));
+  await readSseUntil(reader, text => text.includes('event: safe-area-status\n'));
+
+  const okRes = await post({
+    action: 'batch_mutate',
+    ops: [
+      { tool: 'miyoo_remove', args: { id: 'scene-del', cascade: true } },
+      { tool: 'miyoo_upsert_board', args: { boardId: 'b-added', title: '新增板', parent: 'scene-keep', x: 320, y: 480 } },
+    ],
+  });
+  assert.equal(okRes.status, 200, JSON.stringify(okRes.json));
+  assert.equal(injectedConflict, true);
+  assert.equal(okRes.json.warnings, undefined);
+
+  const sseFrames = await readSseUntil(reader, text => (text.match(/^data: /gm) ?? []).length >= 2);
+  assert.doesNotMatch(sseFrames, /"source":"fs-watch"/);
+  assert.match(sseFrames, /"op":"batch_mutate"/);
+
+  const afterCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));
+  const afterLayout = JSON.parse(await readFile(layoutFile, 'utf8'));
+  assert.deepEqual(afterCanvas.groups.map(g => g.id), ['scene-keep']);
+  assert.deepEqual(afterCanvas.pages, []);
+  assert.deepEqual(afterCanvas.scenes.map(s => s.id), ['b-keep', 'b-added']);
+  assert.deepEqual(afterCanvas.links, []);
+  for (const deletedId of ['scene-del', 'sec-child', 'page-child', 'page-grand', 'b-in-sec', 'b-in-page']) {
+    assert.equal(Object.hasOwn(afterLayout.nodes, deletedId), false, `${deletedId} 布局节点应被级联清理`);
+  }
+  assert.equal(afterLayout.view.focus, undefined);
+  assert.equal(afterLayout.view.zoom, 0.85);
+  assert.deepEqual(afterLayout.nodes['b-keep'], { x: 4321, y: 8765 });
+  assert.deepEqual(afterLayout.nodes['b-added'], { x: 320, y: 480 });
+
+  // 验证 layout.json 不可恢复失败时 canvas.json 原子回滚，不留半写脏状态
+  const snapshotCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));
+  hookMode = 'fail-layout';
+  const failRes = await post({
+    action: 'batch_mutate',
+    ops: [{ tool: 'miyoo_upsert_board', args: { boardId: 'b-orphan', parent: 'scene-keep', x: 50, y: 60 } }],
+  });
+  assert.equal(failRes.status, 500);
+  assert.deepEqual(JSON.parse(await readFile(canvasFile, 'utf8')), snapshotCanvas);
 });

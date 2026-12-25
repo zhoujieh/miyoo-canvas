@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { read, validate, validateDocument, write } from '@miyoo/schema';
 import { validateUiNodeTree } from '@miyoo/schema/ui-node-tree';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
@@ -27,6 +28,7 @@ import {
 
 const MAX_BATCH_OPS = 64;
 const ALLOWED_LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
+const REMOVE_TARGET_MAP = Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' });
 
 export function validateSourceUiTree(source, id) {
   if (!object(source) || source.uiTree === undefined || source.uiTree === null) return;
@@ -79,276 +81,351 @@ function collectBatchOps(args) {
   return ops;
 }
 
+function applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs) {
+  const { id, targetType, cascade = false } = opArgs;
+  if (typeof id !== 'string' || !id) throw new Error('remove 缺少 id');
+  if (targetType !== undefined && !Object.hasOwn(REMOVE_TARGET_MAP, targetType)) {
+    throw new Error(`不支持的删除目标类型：${String(targetType)}`);
+  }
+  const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'pages', 'groups'];
+  const removedKind = collections.find(col => draftCanvas[col].some(item => item.id === id));
+  if (!removedKind) throw new Error(`找不到要删除的目标：${id}`);
+  if (removedKind === 'groups' && cascade !== true) {
+    throw new Error('删除分组需显式传入 cascade: true');
+  }
+  if (removedKind === 'links') {
+    draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
+    return { removedNodeIds: new Set(), layoutMutated: false };
+  }
+  if (removedKind === 'pages') {
+    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some(item => item?.parent === id);
+    if (hasChildren && cascade !== true) {
+      throw new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认');
+    }
+  }
+  const removedNodeIds = new Set([id]);
+  if (removedKind === 'groups' || removedKind === 'pages') {
+    let added = true;
+    while (added) {
+      added = false;
+      for (const item of [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes]) {
+        if (item?.parent && removedNodeIds.has(item.parent) && !removedNodeIds.has(item.id)) {
+          removedNodeIds.add(item.id);
+          added = true;
+        }
+      }
+    }
+  }
+  draftCanvas.groups = draftCanvas.groups.filter(g => !removedNodeIds.has(g.id));
+  draftCanvas.pages = draftCanvas.pages.filter(p => !removedNodeIds.has(p.id));
+  draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedNodeIds.has(s.id));
+  draftCanvas.links = draftCanvas.links.filter(l => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
+  let layoutMutated = false;
+  for (const rid of removedNodeIds) {
+    if (Object.hasOwn(draftLayout.nodes, rid)) {
+      delete draftLayout.nodes[rid];
+      layoutMutated = true;
+    }
+  }
+  if (draftLayout.view?.focus && removedNodeIds.has(draftLayout.view.focus)) {
+    delete draftLayout.view.focus;
+    layoutMutated = true;
+  }
+  return { removedNodeIds, layoutMutated };
+}
+
+function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
+  const draftCanvas = structuredClone(priorCanvas);
+  const draftLayout = structuredClone(priorLayout);
+  const hadPriorNodes = priorLayout.nodes !== undefined;
+  draftCanvas.groups ??= [];
+  draftCanvas.pages ??= [];
+  draftCanvas.scenes ??= [];
+  draftCanvas.links ??= [];
+  draftLayout.nodes ??= {};
+
+  let layoutChanged = false;
+  const pinned = computePinnedUnplacedNodes(priorCanvas, draftLayout, devices);
+  if (pinned) {
+    Object.assign(draftLayout.nodes, pinned);
+    layoutChanged = true;
+  }
+
+  const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
+  const results = [];
+  const warnings = [];
+
+  for (const op of ops) {
+    const toolName = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
+    const opArgs = op.args;
+    if (toolName === 'miyoo_upsert_section') {
+      const id = opArgs.sectionId ?? opArgs.id;
+      if (typeof id !== 'string' || !id.trim()) throw new Error('section 缺少 sectionId/id');
+      const idx = draftCanvas.groups.findIndex(g => g.id === id);
+      const prev = idx >= 0 ? draftCanvas.groups[idx] : { id, kind: opArgs.kind ?? 'section' };
+      const next = {
+        ...prev,
+        ...(opArgs.title !== undefined ? { title: opArgs.title } : {}),
+        ...(opArgs.parent !== undefined ? { parent: opArgs.parent } : {}),
+        ...(opArgs.kind !== undefined ? { kind: opArgs.kind } : {}),
+        ...(opArgs.radius !== undefined ? { radius: opArgs.radius } : {}),
+        ...(opArgs.nav !== undefined ? { nav: opArgs.nav } : (prev.kind === 'section' || opArgs.parent ? {} : { nav: true })),
+      };
+      if (idx < 0) draftCanvas.groups.push(next);
+      else draftCanvas.groups[idx] = next;
+      if (opArgs.x !== undefined || opArgs.y !== undefined || opArgs.w !== undefined || opArgs.h !== undefined) {
+        updatePosition(draftLayout, { boardId: id, x: opArgs.x, y: opArgs.y, w: opArgs.w, h: opArgs.h });
+        layoutChanged = true;
+      }
+      applied.sections += 1;
+      results.push({ tool: toolName, id, section: next });
+      continue;
+    }
+
+    if (toolName === 'miyoo_upsert_board') {
+      const id = opArgs.boardId;
+      if (typeof id !== 'string' || !id.trim()) throw new Error('board 缺少 boardId');
+      const { boardId: _b, after, x, y, parentTitle, parentKind, agentId: _a, agentName: _an, label: _lbl, preview, identity, mock, ...fields } = opArgs;
+      if (after !== undefined && (x !== undefined || y !== undefined)) throw new Error('after 与 x/y 不能同时传入');
+      if (fields.source !== undefined) validateSourceUiTree(fields.source, id);
+
+      const idx = draftCanvas.scenes.findIndex(b => b.id === id);
+      const existing = idx >= 0 ? draftCanvas.scenes[idx] : null;
+      const afterBoard = after ? draftCanvas.scenes.find(b => b.id === after) : null;
+      if (after && !afterBoard) throw new Error(`after 指定的参考画板不存在：${after}`);
+      const effectiveFields = { ...fields };
+      if (after && !existing && effectiveFields.parent === undefined && afterBoard?.parent !== undefined) {
+        effectiveFields.parent = afterBoard.parent;
+      }
+      if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
+        const hasParent = draftCanvas.groups.some(g => g.id === effectiveFields.parent) || draftCanvas.pages.some(p => p.id === effectiveFields.parent);
+        if (!hasParent) {
+          const resolvedKind = parentKind ?? 'free';
+          draftCanvas.groups.push({
+            id: effectiveFields.parent,
+            title: parentTitle ?? effectiveFields.parent,
+            kind: resolvedKind,
+            ...(resolvedKind !== 'section' ? { nav: true } : {}),
+          });
+        }
+      }
+      const baseBoard = existing ?? { id, source: { kind: 'placeholder' } };
+      const board = { ...baseBoard, ...effectiveFields };
+      if (fields.radius === null) delete board.radius;
+      if (preview === null) delete board['x-preview'];
+      else if (preview !== undefined) board['x-preview'] = preview;
+      if (identity !== undefined || mock !== undefined) {
+        const nextData = object(board.data) ? { ...board.data } : {};
+        if (identity === null) delete nextData.identity;
+        else if (identity !== undefined) nextData.identity = identity;
+        if (mock === null) delete nextData.mock;
+        else if (mock !== undefined) nextData.mock = mock;
+        if (Object.keys(nextData).length) board.data = nextData;
+        else delete board.data;
+      }
+      if ((baseBoard['x-agent-status'] === 'building' || baseBoard['x-agent-status'] === 'interrupted') &&
+          effectiveFields['x-agent-status'] === undefined &&
+          (effectiveFields.source?.kind === 'url' || effectiveFields.source?.kind === 'miniapp' || effectiveFields.source?.kind === 'native-app')) {
+        board['x-agent-status'] = 'ready';
+      }
+      if (board['x-agent-status'] === 'ready') {
+        delete board['x-agent-interrupted'];
+        delete board['x-agent-owner'];
+      }
+      if (idx < 0) draftCanvas.scenes.push(board);
+      else draftCanvas.scenes[idx] = board;
+
+      const parentChanged = effectiveFields.parent !== undefined && effectiveFields.parent !== existing?.parent;
+      const existingPos = Object.hasOwn(draftLayout.nodes, id) ? draftLayout.nodes[id] : null;
+      const hasExplicit = x !== undefined || y !== undefined;
+      const ignorePos = Boolean(existing && !parentChanged && (hasExplicit || after));
+      if (ignorePos) {
+        warnings.push({ level: 'warning', path: `/layout.json/nodes/${id}`, code: 'POSITION_IGNORED', message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数' });
+      } else if (hasExplicit) {
+        const beforeSnapshot = structuredClone(draftLayout);
+        updatePosition(draftLayout, { boardId: id, x, y });
+        const expanded = mergeSectionAutoExpand({
+          beforeLayout: beforeSnapshot,
+          afterCanvas: draftCanvas,
+          afterNodes: { [id]: draftLayout.nodes[id] },
+          beforeNodes: {},
+          devices,
+        });
+        for (const [nid, nval] of Object.entries(expanded.after)) {
+          if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
+        }
+        layoutChanged = true;
+      } else if (!existingPos || parentChanged || after) {
+        const beforeSnapshot = structuredClone(draftLayout);
+        const size = resolveBoardSize(board, draftCanvas, profile);
+        const autoPos = computeAutoPosition({
+          boardId: id,
+          parent: board.parent,
+          after: after ?? null,
+          w: size.w,
+          h: size.h,
+          canvas: draftCanvas,
+          layout: draftLayout,
+          profile,
+        });
+        updatePosition(draftLayout, { boardId: id, ...autoPos });
+        const expanded = mergeSectionAutoExpand({
+          beforeLayout: beforeSnapshot,
+          afterCanvas: draftCanvas,
+          afterNodes: { [id]: autoPos },
+          beforeNodes: {},
+          devices,
+        });
+        for (const [nid, nval] of Object.entries(expanded.after)) {
+          if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
+        }
+        layoutChanged = true;
+      }
+
+      applied.boards += 1;
+      results.push({ tool: toolName, boardId: id, position: draftLayout.nodes[id] ?? null });
+      continue;
+    }
+
+    if (toolName === 'miyoo_upsert_link') {
+      const { linkId, from, to, kind, label: linkLabel, anchor } = opArgs;
+      if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) throw new Error('link 缺少必填字段 from / to');
+      if (kind !== undefined && !ALLOWED_LINK_KINDS.has(kind)) throw new Error(`不支持的连线类型：${kind}`);
+      let idx = linkId ? draftCanvas.links.findIndex(item => item.id === linkId) : -1;
+      if (idx < 0 && !linkId) {
+        idx = draftCanvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
+      }
+      const targetId = linkId ?? (idx >= 0 ? draftCanvas.links[idx].id : generateUniqueLinkId(draftCanvas, from, to));
+      const prior = idx >= 0 ? draftCanvas.links[idx] : { id: targetId, kind: 'navigate' };
+      const next = {
+        ...prior,
+        from,
+        to,
+        ...(kind !== undefined ? { kind } : {}),
+        ...(linkLabel !== undefined ? { label: linkLabel } : {}),
+      };
+      if (anchor === null) delete next.anchor;
+      else if (object(anchor)) {
+        next.anchor = {
+          ...(object(prior.anchor) ? prior.anchor : {}),
+          ...anchor,
+          ...(anchor.point ? { point: { ...anchor.point } } : {}),
+        };
+      }
+      if (idx < 0) draftCanvas.links.push(next);
+      else draftCanvas.links[idx] = next;
+      applied.links += 1;
+      results.push({ tool: toolName, linkId: targetId });
+      continue;
+    }
+
+    if (toolName === 'miyoo_remove') {
+      const removed = applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs);
+      if (removed.layoutMutated) layoutChanged = true;
+      applied.removed += 1;
+      results.push({
+        tool: toolName,
+        removedId: opArgs.id,
+        ...(removed.removedNodeIds.size ? { removedIds: [...removed.removedNodeIds] } : {}),
+      });
+      continue;
+    }
+
+    throw new Error(`miyoo_batch_mutate 不支持的操作工具：${op.tool}`);
+  }
+
+  if (!hadPriorNodes && Object.keys(draftLayout.nodes).length === 0) delete draftLayout.nodes;
+  if (layoutChanged && isDeepStrictEqual(draftLayout, priorLayout)) layoutChanged = false;
+
+  return { draftCanvas, draftLayout, layoutChanged, applied, results, warnings };
+}
+
+async function validateOfflineBatchDocs({ draftCanvas, draftLayout, profile, profileDir, descDir }) {
+  const diagnostics = await validate(
+    {
+      canvas: draftCanvas,
+      layout: draftLayout,
+      ...(profile !== undefined ? { profile } : {}),
+    },
+    {
+      origin: profile !== undefined ? 'local' : 'repo',
+      profileDir: profileDir ?? '.',
+      descDir,
+      realpath,
+    },
+  );
+  checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+}
+
 async function applyBatchMutateOffline(file, args, profileOpt, miyooHomeDir) {
   const ops = collectBatchOps(args);
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
+  const descDir = path.dirname(canvasFile);
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   const devices = profile?.devices ?? {};
 
-  return retryConflict(async () => {
-    const { data: priorCanvas, etag: canvasEtag } = await read(canvasFile);
-    const { data: priorLayout, etag: layoutEtag } = await readLayout(layoutFile);
-    checkDiagnostics(validateDocument('canvas', priorCanvas));
-    checkDiagnostics(validateDocument('layout', priorLayout));
-
-    const draftCanvas = structuredClone(priorCanvas);
-    const draftLayout = structuredClone(priorLayout);
-    draftCanvas.groups ??= [];
-    draftCanvas.pages ??= [];
-    draftCanvas.scenes ??= [];
-    draftCanvas.links ??= [];
-    draftLayout.nodes ??= {};
-
-    let layoutChanged = false;
-    const pinned = computePinnedUnplacedNodes(priorCanvas, draftLayout, devices);
-    if (pinned) {
-      Object.assign(draftLayout.nodes, pinned);
-      layoutChanged = true;
-    }
-
-    const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
-    const results = [];
-    const warnings = [];
-
-    for (const op of ops) {
-      const toolName = op.tool.startsWith('miyoo_') ? op.tool : `miyoo_${op.tool}`;
-      const opArgs = op.args;
-      if (toolName === 'miyoo_upsert_section') {
-        const id = opArgs.sectionId ?? opArgs.id;
-        if (typeof id !== 'string' || !id.trim()) throw new Error('section 缺少 sectionId/id');
-        const idx = draftCanvas.groups.findIndex(g => g.id === id);
-        const prev = idx >= 0 ? draftCanvas.groups[idx] : { id, kind: opArgs.kind ?? 'section' };
-        const next = {
-          ...prev,
-          ...(opArgs.title !== undefined ? { title: opArgs.title } : {}),
-          ...(opArgs.parent !== undefined ? { parent: opArgs.parent } : {}),
-          ...(opArgs.kind !== undefined ? { kind: opArgs.kind } : {}),
-          ...(opArgs.radius !== undefined ? { radius: opArgs.radius } : {}),
-          ...(opArgs.nav !== undefined ? { nav: opArgs.nav } : (prev.kind === 'section' || opArgs.parent ? {} : { nav: true })),
-        };
-        if (idx < 0) draftCanvas.groups.push(next);
-        else draftCanvas.groups[idx] = next;
-        if (opArgs.x !== undefined || opArgs.y !== undefined || opArgs.w !== undefined || opArgs.h !== undefined) {
-          updatePosition(draftLayout, { boardId: id, x: opArgs.x, y: opArgs.y, w: opArgs.w, h: opArgs.h });
-          layoutChanged = true;
-        }
-        applied.sections += 1;
-        results.push({ tool: toolName, id, section: next });
-        continue;
-      }
-
-      if (toolName === 'miyoo_upsert_board') {
-        const id = opArgs.boardId;
-        if (typeof id !== 'string' || !id.trim()) throw new Error('board 缺少 boardId');
-        const { boardId: _b, after, x, y, parentTitle, parentKind, agentId: _a, agentName: _an, label: _lbl, preview, identity, mock, ...fields } = opArgs;
-        if (after !== undefined && (x !== undefined || y !== undefined)) throw new Error('after 与 x/y 不能同时传入');
-        if (fields.source !== undefined) validateSourceUiTree(fields.source, id);
-
-        const idx = draftCanvas.scenes.findIndex(b => b.id === id);
-        const existing = idx >= 0 ? draftCanvas.scenes[idx] : null;
-        const afterBoard = after ? draftCanvas.scenes.find(b => b.id === after) : null;
-        if (after && !afterBoard) throw new Error(`after 指定的参考画板不存在：${after}`);
-        const effectiveFields = { ...fields };
-        if (after && !existing && effectiveFields.parent === undefined && afterBoard?.parent !== undefined) {
-          effectiveFields.parent = afterBoard.parent;
-        }
-        if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
-          const hasParent = draftCanvas.groups.some(g => g.id === effectiveFields.parent) || draftCanvas.pages.some(p => p.id === effectiveFields.parent);
-          if (!hasParent) {
-            const resolvedKind = parentKind ?? 'free';
-            draftCanvas.groups.push({
-              id: effectiveFields.parent,
-              title: parentTitle ?? effectiveFields.parent,
-              kind: resolvedKind,
-              ...(resolvedKind !== 'section' ? { nav: true } : {}),
-            });
-          }
-        }
-        const baseBoard = existing ?? { id, source: { kind: 'placeholder' } };
-        const board = { ...baseBoard, ...effectiveFields };
-        if (fields.radius === null) delete board.radius;
-        if (preview === null) delete board['x-preview'];
-        else if (preview !== undefined) board['x-preview'] = preview;
-        if (identity !== undefined || mock !== undefined) {
-          const nextData = object(board.data) ? { ...board.data } : {};
-          if (identity === null) delete nextData.identity;
-          else if (identity !== undefined) nextData.identity = identity;
-          if (mock === null) delete nextData.mock;
-          else if (mock !== undefined) nextData.mock = mock;
-          if (Object.keys(nextData).length) board.data = nextData;
-          else delete board.data;
-        }
-        if ((baseBoard['x-agent-status'] === 'building' || baseBoard['x-agent-status'] === 'interrupted') &&
-            effectiveFields['x-agent-status'] === undefined &&
-            (effectiveFields.source?.kind === 'url' || effectiveFields.source?.kind === 'miniapp' || effectiveFields.source?.kind === 'native-app')) {
-          board['x-agent-status'] = 'ready';
-        }
-        if (board['x-agent-status'] === 'ready') {
-          delete board['x-agent-interrupted'];
-          delete board['x-agent-owner'];
-        }
-        if (idx < 0) draftCanvas.scenes.push(board);
-        else draftCanvas.scenes[idx] = board;
-
-        const parentChanged = effectiveFields.parent !== undefined && effectiveFields.parent !== existing?.parent;
-        const existingPos = Object.hasOwn(draftLayout.nodes, id) ? draftLayout.nodes[id] : null;
-        const hasExplicit = x !== undefined || y !== undefined;
-        const ignorePos = Boolean(existing && !parentChanged && (hasExplicit || after));
-        if (ignorePos) {
-          warnings.push({ level: 'warning', path: `/layout.json/nodes/${id}`, code: 'POSITION_IGNORED', message: '画板位置由用户掌控，已忽略对已有画板传入的位置参数' });
-        } else if (hasExplicit) {
-          const beforeSnapshot = structuredClone(draftLayout);
-          updatePosition(draftLayout, { boardId: id, x, y });
-          const expanded = mergeSectionAutoExpand({
-            beforeLayout: beforeSnapshot,
-            afterCanvas: draftCanvas,
-            afterNodes: { [id]: draftLayout.nodes[id] },
-            beforeNodes: {},
-            devices,
-          });
-          for (const [nid, nval] of Object.entries(expanded.after)) {
-            if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
-          }
-          layoutChanged = true;
-        } else if (!existingPos || parentChanged || after) {
-          const beforeSnapshot = structuredClone(draftLayout);
-          const size = resolveBoardSize(board, draftCanvas, profile);
-          const autoPos = computeAutoPosition({
-            boardId: id,
-            parent: board.parent,
-            after: after ?? null,
-            w: size.w,
-            h: size.h,
-            canvas: draftCanvas,
-            layout: draftLayout,
-            profile,
-          });
-          updatePosition(draftLayout, { boardId: id, ...autoPos });
-          const expanded = mergeSectionAutoExpand({
-            beforeLayout: beforeSnapshot,
-            afterCanvas: draftCanvas,
-            afterNodes: { [id]: autoPos },
-            beforeNodes: {},
-            devices,
-          });
-          for (const [nid, nval] of Object.entries(expanded.after)) {
-            if (nval) updatePosition(draftLayout, { boardId: nid, ...nval });
-          }
-          layoutChanged = true;
-        }
-
-        applied.boards += 1;
-        results.push({ tool: toolName, boardId: id, position: draftLayout.nodes[id] ?? null });
-        continue;
-      }
-
-      if (toolName === 'miyoo_upsert_link') {
-        const { linkId, from, to, kind, label: linkLabel, anchor } = opArgs;
-        if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) throw new Error('link 缺少必填字段 from / to');
-        if (kind !== undefined && !ALLOWED_LINK_KINDS.has(kind)) throw new Error(`不支持的连线类型：${kind}`);
-        let idx = linkId ? draftCanvas.links.findIndex(item => item.id === linkId) : -1;
-        if (idx < 0 && !linkId) {
-          idx = draftCanvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
-        }
-        const targetId = linkId ?? (idx >= 0 ? draftCanvas.links[idx].id : generateUniqueLinkId(draftCanvas, from, to));
-        const prior = idx >= 0 ? draftCanvas.links[idx] : { id: targetId, kind: 'navigate' };
-        const next = {
-          ...prior,
-          from,
-          to,
-          ...(kind !== undefined ? { kind } : {}),
-          ...(linkLabel !== undefined ? { label: linkLabel } : {}),
-        };
-        if (anchor === null) delete next.anchor;
-        else if (object(anchor)) {
-          next.anchor = {
-            ...(object(prior.anchor) ? prior.anchor : {}),
-            ...anchor,
-            ...(anchor.point ? { point: { ...anchor.point } } : {}),
-          };
-        }
-        if (idx < 0) draftCanvas.links.push(next);
-        else draftCanvas.links[idx] = next;
-        applied.links += 1;
-        results.push({ tool: toolName, linkId: targetId });
-        continue;
-      }
-
-      if (toolName === 'miyoo_remove') {
-        const { id, cascade = false } = opArgs;
-        if (typeof id !== 'string' || !id) throw new Error('remove 缺少 id');
-        const inLinks = draftCanvas.links.some(l => l.id === id);
-        const inScenes = draftCanvas.scenes.some(s => s.id === id);
-        const inGroups = draftCanvas.groups.some(g => g.id === id);
-        if (inLinks) {
-          draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
-        } else if (inScenes) {
-          draftCanvas.scenes = draftCanvas.scenes.filter(s => s.id !== id);
-          draftCanvas.links = draftCanvas.links.filter(l => l.from !== id && l.to !== id);
-          if (Object.hasOwn(draftLayout.nodes, id)) {
-            delete draftLayout.nodes[id];
-            layoutChanged = true;
-          }
-        } else if (inGroups) {
-          if (cascade !== true) throw new Error('删除分组需显式传入 cascade: true');
-          const removedIds = new Set([id]);
-          for (const s of draftCanvas.scenes) if (s.parent === id) removedIds.add(s.id);
-          draftCanvas.groups = draftCanvas.groups.filter(g => !removedIds.has(g.id));
-          draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedIds.has(s.id));
-          draftCanvas.links = draftCanvas.links.filter(l => !removedIds.has(l.from) && !removedIds.has(l.to));
-          for (const rid of removedIds) {
-            if (Object.hasOwn(draftLayout.nodes, rid)) {
-              delete draftLayout.nodes[rid];
-              layoutChanged = true;
-            }
-          }
-        } else {
-          throw new Error(`找不到要删除的目标：${id}`);
-        }
-        applied.removed += 1;
-        results.push({ tool: toolName, removedId: id });
-        continue;
-      }
-
-      throw new Error(`miyoo_batch_mutate 不支持的操作工具：${op.tool}`);
-    }
-
-    const diagnostics = await validate(
-      {
-        canvas: draftCanvas,
-        layout: draftLayout,
-        ...(profile !== undefined ? { profile } : {}),
-      },
-      {
-        origin: profile !== undefined ? 'local' : 'repo',
-        profileDir: profileDir ?? '.',
-        descDir: path.dirname(canvasFile),
-        realpath,
-      },
-    );
-    checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
-
-    const writtenCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
-    let writtenLayout = null;
-    if (layoutChanged) {
-      writtenLayout = await write(layoutFile, draftLayout, { expectedEtag: layoutEtag });
-      if (journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
-    }
-
-    return {
-      ok: true,
-      fastpath: false,
-      applied,
-      results,
-      ...(warnings.length ? { warnings } : {}),
-      etags: {
-        canvas: writtenCanvas.etag,
-        ...(writtenLayout ? { layout: writtenLayout.etag } : { layout: layoutEtag }),
-      },
-    };
+  const { priorCanvas, initialLayoutEtag, initialDraft, writtenCanvas } = await retryConflict(async () => {
+    const { data: pCanvas, etag: canvasEtag } = await read(canvasFile);
+    const { data: pLayout, etag: layoutEtag } = await readLayout(layoutFile);
+    checkDiagnostics(validateDocument('canvas', pCanvas));
+    checkDiagnostics(validateDocument('layout', pLayout));
+    const built = buildOfflineBatchDraft({ priorCanvas: pCanvas, priorLayout: pLayout, ops, profile, devices });
+    await validateOfflineBatchDocs({ draftCanvas: built.draftCanvas, draftLayout: built.draftLayout, profile, profileDir, descDir });
+    const wCanvas = await write(canvasFile, built.draftCanvas, { expectedEtag: canvasEtag });
+    return { priorCanvas: pCanvas, initialLayoutEtag: layoutEtag, initialDraft: built, writtenCanvas: wCanvas };
   });
+
+  let draft = initialDraft;
+  let writtenLayout = null;
+  let finalLayoutEtag = initialLayoutEtag;
+  if (draft.layoutChanged) {
+    let firstAttempt = true;
+    try {
+      writtenLayout = await retryConflict(async () => {
+        if (firstAttempt) {
+          firstAttempt = false;
+          const w = await write(layoutFile, draft.draftLayout, { expectedEtag: initialLayoutEtag });
+          finalLayoutEtag = w.etag;
+          return w;
+        }
+        const latest = await readLayout(layoutFile);
+        checkDiagnostics(validateDocument('layout', latest.data));
+        const recomputed = buildOfflineBatchDraft({ priorCanvas, priorLayout: latest.data, ops, profile, devices });
+        await validateOfflineBatchDocs({
+          draftCanvas: writtenCanvas.data,
+          draftLayout: recomputed.draftLayout,
+          profile,
+          profileDir,
+          descDir,
+        });
+        draft = recomputed;
+        finalLayoutEtag = latest.etag;
+        if (!recomputed.layoutChanged) return null;
+        const w = await write(layoutFile, recomputed.draftLayout, { expectedEtag: latest.etag });
+        finalLayoutEtag = w.etag;
+        return w;
+      });
+    } catch (layoutErr) {
+      // layout.json 落盘失败时回滚已写入的 canvas.json，避免离线双文件半写失步
+      await write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }).catch(() => {});
+      throw layoutErr;
+    }
+    if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
+  }
+
+  return {
+    ok: true,
+    fastpath: false,
+    applied: draft.applied,
+    results: draft.results,
+    ...(draft.warnings.length ? { warnings: draft.warnings } : {}),
+    etags: {
+      canvas: writtenCanvas.etag,
+      layout: writtenLayout ? writtenLayout.etag : finalLayoutEtag,
+    },
+  };
 }
 
 const batchOpSchema = {

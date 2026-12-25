@@ -8,12 +8,15 @@ import {
   closeAllLedgers,
   closeLedger,
   getLedgerDeliveryReceipt,
+  getLedgerThreadTurn,
   getOpLogSince,
   listLedgerDeliveryReceipts,
+  listLedgerThreadTurns,
   listOpLog,
   markOpLogUndone,
   openLedger,
   upsertLedgerDeliveryReceipt,
+  upsertLedgerThreadTurn,
 } from '../src/sqlite-ledger.mjs';
 import {
   compactOldTurns,
@@ -243,4 +246,32 @@ test('[持久化] sqlite-ledger：delivery_receipts 表支持回执写入、单�
 
   const all = listLedgerDeliveryReceipts({ projectDir, profileDir });
   assert.ok(all['batch-alpha']);
+});
+
+test('[隔离] sqlite-ledger：无 profileDir 且缓存未命中时 openLedger(create=false) 直接返回 null 不惰性建库', async t => {
+  const { root } = await setupDirs(t, 'miyoo-sqlite-nocreate-');
+  const coldProjectDir = path.join(root, 'cold-repo');
+  await mkdir(path.join(coldProjectDir, 'canvas'), { recursive: true });
+
+  assert.equal(openLedger({ projectDir: coldProjectDir, profileDir: null, create: false }), null);
+  assert.equal(getLedgerThreadTurn({ projectDir: coldProjectDir, profileDir: null, turnId: 'missing' }), null);
+  assert.deepEqual(listLedgerThreadTurns({ projectDir: coldProjectDir, profileDir: null }), []);
+  // 只读查询后缓存仍为空，不应惰性创建 :memory: 实例
+  assert.equal(openLedger({ projectDir: coldProjectDir, profileDir: null, create: false }), null);
+
+  // 显式写入创建内存库后，create=false 应正常命中已有内存缓存
+  upsertLedgerThreadTurn({
+    projectDir: coldProjectDir,
+    profileDir: null,
+    payload: {
+      turnId: 'turn_mem_hit',
+      replyExcerpt: '内存缓存命中',
+      createdAt: '2026-12-25T00:00:00.000Z',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    },
+  });
+  const cached = openLedger({ projectDir: coldProjectDir, profileDir: null, create: false });
+  assert.equal(cached?.mode, 'memory');
+  const hit = getLedgerThreadTurn({ projectDir: coldProjectDir, profileDir: null, turnId: 'turn_mem_hit' });
+  assert.equal(hit?.replyExcerpt, '内存缓存命中');
 });

@@ -350,6 +350,10 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
 }
 
 export function openLedger({ projectDir = null, profileDir = null, create = true } = {}) {
+  if (!create && !profileDir) {
+    const target = resolveSafeLedgerTarget({ projectDir, profileDir: null });
+    return ledgerCache.get(target.cacheKey) ?? null;
+  }
   if (!create && profileDir) {
     const resolvedProfile = path.resolve(profileDir);
     const roKey = `readonly:${resolvedProfile}`;

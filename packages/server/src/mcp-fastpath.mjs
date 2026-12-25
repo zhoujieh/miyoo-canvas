@@ -1,5 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import {
   boardLocalPosition,
@@ -20,8 +22,10 @@ import { appendOpLog } from './sqlite-ledger.mjs';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_BATCH_OPS = 64;
+const MAX_CONFLICT_RETRIES = 8;
 const VALID_SCOPES = new Set(['summary', 'scene', 'full']);
 const LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
+const REMOVE_TARGET_MAP = Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' });
 
 const emptySurfaceCounts = () => Object.fromEntries(SURFACE_KINDS.map(k => [k, 0]));
 const isLoopback = req => !req?.socket?.remoteAddress || LOOPBACK_ADDRS.has(req.socket.remoteAddress);
@@ -246,24 +250,70 @@ async function readLayoutSafe(layoutFile) {
   catch (err) { if (err.code === 'ENOENT') return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null }; throw err; }
 }
 
-async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, actorId }) {
-  const ops = collectOps(body);
-  const canvasFile = path.join(descDir, 'canvas.json');
-  const layoutFile = path.join(descDir, 'layout.json');
-  const profile = await readProfileSafe(profileDir);
-  const devices = profile?.devices ?? {};
+function applyCascadeRemove(draftCanvas, draftLayout, args) {
+  const { id, targetType, cascade = false } = args;
+  if (typeof id !== 'string' || !id) throw Object.assign(new Error('remove 缺少 id'), { status: 400 });
+  if (targetType !== undefined && !Object.hasOwn(REMOVE_TARGET_MAP, targetType)) {
+    throw Object.assign(new Error(`不支持的删除目标类型：${String(targetType)}`), { status: 400 });
+  }
+  const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'pages', 'groups'];
+  const removedKind = collections.find(col => draftCanvas[col].some(item => item.id === id));
+  if (!removedKind) throw Object.assign(new Error(`找不到要删除的目标：${id}`), { status: 404 });
+  if (removedKind === 'groups' && cascade !== true) {
+    throw Object.assign(new Error('删除分组需显式传入 cascade: true'), { status: 400 });
+  }
+  if (removedKind === 'links') {
+    draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
+    return { removedNodeIds: new Set(), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [id], layoutMutated: false };
+  }
+  if (removedKind === 'pages') {
+    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some(item => item?.parent === id);
+    if (hasChildren && cascade !== true) {
+      throw Object.assign(new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认'), { status: 400 });
+    }
+  }
+  const removedNodeIds = new Set([id]);
+  if (removedKind === 'groups' || removedKind === 'pages') {
+    let added = true;
+    while (added) {
+      added = false;
+      for (const item of [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes]) {
+        if (item?.parent && removedNodeIds.has(item.parent) && !removedNodeIds.has(item.id)) {
+          removedNodeIds.add(item.id);
+          added = true;
+        }
+      }
+    }
+  }
+  const removedSectionIds = draftCanvas.groups.filter(g => removedNodeIds.has(g.id)).map(g => g.id);
+  const removedBoardIds = draftCanvas.scenes.filter(s => removedNodeIds.has(s.id)).map(s => s.id);
+  const removedLinkIds = draftCanvas.links.filter(l => removedNodeIds.has(l.from) || removedNodeIds.has(l.to)).map(l => l.id);
+  draftCanvas.groups = draftCanvas.groups.filter(g => !removedNodeIds.has(g.id));
+  draftCanvas.pages = draftCanvas.pages.filter(p => !removedNodeIds.has(p.id));
+  draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedNodeIds.has(s.id));
+  draftCanvas.links = draftCanvas.links.filter(l => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
+  let layoutMutated = false;
+  for (const rid of removedNodeIds) {
+    if (Object.hasOwn(draftLayout.nodes, rid)) {
+      delete draftLayout.nodes[rid];
+      layoutMutated = true;
+    }
+  }
+  if (draftLayout.view?.focus && removedNodeIds.has(draftLayout.view.focus)) {
+    delete draftLayout.view.focus;
+    layoutMutated = true;
+  }
+  return { removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, layoutMutated };
+}
 
-  const { data: priorCanvas, etag: canvasEtag } = await read(canvasFile);
-  const { data: priorLayout, etag: layoutEtag } = await readLayoutSafe(layoutFile);
-  assertNoErrors(validateDocument('canvas', priorCanvas));
-  assertNoErrors(validateDocument('layout', priorLayout));
-
+function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
   const draftCanvas = structuredClone(priorCanvas);
   const draftLayout = structuredClone(priorLayout);
+  const hadPriorNodes = priorLayout.nodes !== undefined;
   draftCanvas.groups ??= []; draftCanvas.pages ??= []; draftCanvas.scenes ??= []; draftCanvas.links ??= []; draftLayout.nodes ??= {};
 
   let layoutChanged = pinUnplacedInDraft(priorCanvas, draftLayout, devices);
-  const results = [], warnings = [], boardIds = [], linkIds = [], sectionIds = [];
+  const results = [], warnings = [], rawBoardIds = [], rawLinkIds = [], rawSectionIds = [];
   const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
 
   for (const op of ops) {
@@ -286,7 +336,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
       if (args.x !== undefined || args.y !== undefined || args.w !== undefined || args.h !== undefined) {
         setNode(draftLayout, id, args); layoutChanged = true;
       }
-      sectionIds.push(id); applied.sections += 1; results.push({ tool: toolName, id, section: next });
+      rawSectionIds.push(id); applied.sections += 1; results.push({ tool: toolName, id, section: next });
       continue;
     }
     if (toolName === 'miyoo_upsert_board') {
@@ -307,7 +357,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
         if (!exists) {
           const kind = parentKind ?? 'free';
           draftCanvas.groups.push({ id: eff.parent, title: parentTitle ?? eff.parent, kind, ...(kind !== 'section' ? { nav: true } : {}) });
-          sectionIds.push(eff.parent);
+          rawSectionIds.push(eff.parent);
         }
       }
       const base = existing ?? { id, source: { kind: 'placeholder' } };
@@ -339,7 +389,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
         expandSections(draftLayout, snap, draftCanvas, { [id]: draftLayout.nodes[id] }, devices);
         layoutChanged = true;
       }
-      boardIds.push(id); applied.boards += 1; results.push({ tool: toolName, boardId: id, position: draftLayout.nodes[id] ?? null });
+      rawBoardIds.push(id); applied.boards += 1; results.push({ tool: toolName, boardId: id, position: draftLayout.nodes[id] ?? null });
       continue;
     }
     if (toolName === 'miyoo_upsert_link') {
@@ -354,60 +404,195 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
       if (anchor === null) delete next.anchor;
       else if (isPlainObject(anchor)) next.anchor = { ...(isPlainObject(prior.anchor) ? prior.anchor : {}), ...anchor, ...(anchor.point && { point: { ...anchor.point } }) };
       if (idx < 0) draftCanvas.links.push(next); else draftCanvas.links[idx] = next;
-      linkIds.push(targetId); applied.links += 1; results.push({ tool: toolName, linkId: targetId });
+      rawLinkIds.push(targetId); applied.links += 1; results.push({ tool: toolName, linkId: targetId });
       continue;
     }
     if (toolName === 'miyoo_remove') {
-      const { id, cascade = false } = args;
-      if (typeof id !== 'string' || !id) throw Object.assign(new Error('remove 缺少 id'), { status: 400 });
-      if (draftCanvas.links.some(l => l.id === id)) {
-        draftCanvas.links = draftCanvas.links.filter(l => l.id !== id); linkIds.push(id);
-      } else if (draftCanvas.scenes.some(s => s.id === id)) {
-        draftCanvas.scenes = draftCanvas.scenes.filter(s => s.id !== id);
-        draftCanvas.links = draftCanvas.links.filter(l => l.from !== id && l.to !== id);
-        if (Object.hasOwn(draftLayout.nodes, id)) { delete draftLayout.nodes[id]; layoutChanged = true; }
-        boardIds.push(id);
-      } else if (draftCanvas.groups.some(g => g.id === id)) {
-        if (cascade !== true) throw Object.assign(new Error('删除分组需显式传入 cascade: true'), { status: 400 });
-        const removed = new Set([id, ...draftCanvas.scenes.filter(s => s.parent === id).map(s => s.id)]);
-        draftCanvas.groups = draftCanvas.groups.filter(g => !removed.has(g.id));
-        draftCanvas.scenes = draftCanvas.scenes.filter(s => !removed.has(s.id));
-        draftCanvas.links = draftCanvas.links.filter(l => !removed.has(l.from) && !removed.has(l.to));
-        for (const rid of removed) if (Object.hasOwn(draftLayout.nodes, rid)) { delete draftLayout.nodes[rid]; layoutChanged = true; }
-      } else throw Object.assign(new Error(`找不到要删除的目标：${id}`), { status: 404 });
-      applied.removed += 1; results.push({ tool: toolName, removedId: id });
+      const removed = applyCascadeRemove(draftCanvas, draftLayout, args);
+      if (removed.layoutMutated) layoutChanged = true;
+      rawBoardIds.push(...removed.removedBoardIds);
+      rawSectionIds.push(...removed.removedSectionIds);
+      rawLinkIds.push(...removed.removedLinkIds);
+      applied.removed += 1;
+      results.push({
+        tool: toolName,
+        removedId: args.id,
+        ...(removed.removedNodeIds.size ? { removedIds: [...removed.removedNodeIds] } : {}),
+      });
       continue;
     }
     throw Object.assign(new Error(`batch_mutate 不支持的操作工具：${op.tool}`), { status: 400 });
   }
 
+  if (!hadPriorNodes && Object.keys(draftLayout.nodes).length === 0) delete draftLayout.nodes;
+  if (layoutChanged && isDeepStrictEqual(draftLayout, priorLayout)) layoutChanged = false;
+
+  return {
+    draftCanvas,
+    draftLayout,
+    layoutChanged,
+    applied,
+    results,
+    warnings,
+    boardIds: [...new Set(rawBoardIds)],
+    linkIds: [...new Set(rawLinkIds)],
+    sectionIds: [...new Set(rawSectionIds)],
+  };
+}
+
+async function validateBatchDocs({ draftCanvas, draftLayout, profile, profileDir, descDir }) {
   const diagnostics = await validate(
     { canvas: draftCanvas, layout: draftLayout, ...(profile !== undefined && { profile }) },
     { origin: profile !== undefined ? 'local' : 'repo', profileDir: profileDir ?? '.', descDir, realpath },
   );
   assertNoErrors(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+}
 
-  const writtenCanvas = await write(canvasFile, draftCanvas, { expectedEtag: canvasEtag });
-  const writtenLayout = layoutChanged ? await write(layoutFile, draftLayout, { expectedEtag: layoutEtag }) : null;
-  if (writtenLayout && profileDir) await recordLayoutWriteJournal(profileDir, writtenLayout.etag, 'mcp');
+async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, actorId }) {
+  const ops = collectOps(body);
+  const canvasFile = path.join(descDir, 'canvas.json');
+  const layoutFile = path.join(descDir, 'layout.json');
+  const profile = await readProfileSafe(profileDir);
+  const devices = profile?.devices ?? {};
+  const stateEngine = rt?.events?.stateEngine ?? rt?.events ?? null;
 
-  rt.events.layoutGuard.recordKnownCanvas(writtenCanvas.data, writtenCanvas.etag);
-  if (writtenLayout) rt.events.layoutGuard.recordKnownWrite(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);
-  const canvasMut = rt.events.notifyMutation({ doc: 'canvas', etag: writtenCanvas.etag, patch: { op: 'batch_mutate', applied, boardIds, linkIds, sectionIds } });
-  const layoutMut = writtenLayout ? rt.events.notifyMutation({ doc: 'layout', etag: writtenLayout.etag, patch: { op: 'batch_mutate', boardIds } }) : null;
-  const rev = layoutMut?.rev ?? canvasMut?.rev ?? rt.events.getRev?.() ?? null;
-  if (profileDir) {
-    try {
-      appendOpLog({
-        projectDir, profileDir, actorKind: 'agent', actorId: actorId ?? 'mcp-agent', rev,
-        doc: 'canvas', opType: 'batch_mutate',
-        sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
-        footprint: { boardIds, linkIds, sectionIds },
-        command: { action: 'batch_mutate', applied, canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
-      });
-    } catch { /* op_log 异常不阻断主写路径 */ }
+  stateEngine?.beginInternalWrite?.(['canvas', 'layout']);
+  try {
+    let priorCanvas, canvasEtag, priorLayout, layoutEtag, draft, writtenCanvas, canvasStat;
+    for (let attempt = 0; ; attempt += 1) {
+      ({ data: priorCanvas, etag: canvasEtag } = await read(canvasFile));
+      ({ data: priorLayout, etag: layoutEtag } = await readLayoutSafe(layoutFile));
+      assertNoErrors(validateDocument('canvas', priorCanvas));
+      assertNoErrors(validateDocument('layout', priorLayout));
+      draft = buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices });
+      await validateBatchDocs({ draftCanvas: draft.draftCanvas, draftLayout: draft.draftLayout, profile, profileDir, descDir });
+      try {
+        writtenCanvas = await write(canvasFile, draft.draftCanvas, { expectedEtag: canvasEtag });
+        canvasStat = await lstat(canvasFile).catch(() => null);
+        break;
+      } catch (err) {
+        if (err?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) {
+          await delay(5 + Math.floor(Math.random() * 12));
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    let writtenLayout = null;
+    let layoutStat = null;
+    let finalLayoutEtag = layoutEtag;
+    if (draft.layoutChanged) {
+      try {
+        let targetLayout = draft.draftLayout;
+        let expectedLayoutEtag = layoutEtag;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            if (targetLayout) {
+              writtenLayout = await write(layoutFile, targetLayout, { expectedEtag: expectedLayoutEtag });
+              layoutStat = await lstat(layoutFile).catch(() => null);
+              finalLayoutEtag = writtenLayout.etag;
+            }
+            break;
+          } catch (err) {
+            if (err?.code !== 'ETAG_CONFLICT' || attempt >= MAX_CONFLICT_RETRIES) throw err;
+            await delay(5 + Math.floor(Math.random() * 12));
+            const latest = await readLayoutSafe(layoutFile);
+            assertNoErrors(validateDocument('layout', latest.data));
+            const recomputed = buildBatchDraft({ priorCanvas, priorLayout: latest.data, ops, profile, devices });
+            await validateBatchDocs({
+              draftCanvas: writtenCanvas.data,
+              draftLayout: recomputed.draftLayout,
+              profile,
+              profileDir,
+              descDir,
+            });
+            draft = {
+              ...draft,
+              draftLayout: recomputed.draftLayout,
+              layoutChanged: recomputed.layoutChanged,
+              results: recomputed.results,
+              warnings: recomputed.warnings,
+            };
+            expectedLayoutEtag = latest.etag;
+            finalLayoutEtag = latest.etag;
+            targetLayout = recomputed.layoutChanged ? recomputed.draftLayout : null;
+          }
+        }
+      } catch (layoutErr) {
+        // layout.json 落盘失败：按 expectedEtag 原子回滚已写入的 canvas.json，消除半写失步
+        try {
+          const restored = await write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag });
+          const restoredStat = await lstat(canvasFile).catch(() => null);
+          rt.events.layoutGuard.recordKnownCanvas(restored.data, restored.etag);
+          const engineCanvasEtag = stateEngine?.getEtags?.()?.canvas ?? null;
+          if (engineCanvasEtag && restored.etag !== engineCanvasEtag) {
+            rt.events.notifyMutation({ doc: 'canvas', etag: restored.etag, stat: restoredStat, patch: { op: 'batch_rollback' } });
+          } else {
+            stateEngine?.acknowledgeKnownStat?.('canvas', restored.etag, restoredStat);
+          }
+        } catch {
+          // 期间已有其他写者更新 canvas.json，不覆盖较新版本并确保状态机同步已发生的写入
+          const latestCanvas = await read(canvasFile).catch(() => null);
+          if (latestCanvas?.etag === writtenCanvas.etag) {
+            rt.events.layoutGuard.recordKnownCanvas(writtenCanvas.data, writtenCanvas.etag);
+            rt.events.notifyMutation({
+              doc: 'canvas',
+              etag: writtenCanvas.etag,
+              stat: canvasStat,
+              patch: { op: 'batch_mutate', applied: draft.applied, boardIds: draft.boardIds, linkIds: draft.linkIds, sectionIds: draft.sectionIds },
+            });
+          } else {
+            void stateEngine?.checkNow?.(['canvas', 'layout'], { source: 'mutation' });
+          }
+        }
+        throw layoutErr;
+      }
+    }
+
+    if (writtenLayout && profileDir) await recordLayoutWriteJournal(profileDir, writtenLayout.etag, 'mcp');
+
+    rt.events.layoutGuard.recordKnownCanvas(writtenCanvas.data, writtenCanvas.etag);
+    if (writtenLayout) rt.events.layoutGuard.recordKnownWrite(writtenLayout.etag, writtenLayout.data, writtenCanvas.data);
+    const { applied, results, warnings, boardIds, linkIds, sectionIds } = draft;
+    const canvasMut = rt.events.notifyMutation({
+      doc: 'canvas',
+      etag: writtenCanvas.etag,
+      stat: canvasStat,
+      patch: { op: 'batch_mutate', applied, boardIds, linkIds, sectionIds },
+    });
+    const layoutMut = writtenLayout
+      ? rt.events.notifyMutation({
+          doc: 'layout',
+          etag: writtenLayout.etag,
+          stat: layoutStat,
+          patch: { op: 'batch_mutate', boardIds },
+        })
+      : null;
+    const rev = layoutMut?.rev ?? canvasMut?.rev ?? rt.events.getRev?.() ?? null;
+    if (profileDir) {
+      try {
+        appendOpLog({
+          projectDir, profileDir, actorKind: 'agent', actorId: actorId ?? 'mcp-agent', rev,
+          doc: 'canvas', opType: 'batch_mutate',
+          sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
+          footprint: { boardIds, linkIds, sectionIds },
+          command: { action: 'batch_mutate', applied, canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
+        });
+      } catch { /* op_log 异常不阻断主写路径 */ }
+    }
+    return {
+      ok: true,
+      fastpath: true,
+      applied,
+      results,
+      ...(warnings.length && { warnings }),
+      etags: { canvas: writtenCanvas.etag, layout: writtenLayout ? writtenLayout.etag : finalLayoutEtag },
+      rev,
+    };
+  } finally {
+    stateEngine?.endInternalWrite?.(['canvas', 'layout']);
   }
-  return { ok: true, fastpath: true, applied, results, ...(warnings.length && { warnings }), etags: { canvas: writtenCanvas.etag, layout: writtenLayout ? writtenLayout.etag : layoutEtag }, rev };
 }
 
 /** 在线 MCP 内存直通路由：`POST /<slug>/api/mcp-fastpath`。 */
@@ -436,7 +621,11 @@ export async function handleMcpFastpath(request, {
   }
   if (!authedByToken) {
     if (!isLoopback(request)) return { status: 403, body: { code: 'LOCAL_ONLY_FORBIDDEN', message: '仅限本机受控调用 MCP 直通通道' } };
-    const err = verifySameOriginAndPageToken(request, origin, { allowFetchSiteNone: true, crossSiteMessage: '禁止跨站访问 MCP 直通通道' });
+    const err = verifySameOriginAndPageToken(request, origin, {
+      allowFetchSiteNone: true,
+      verifyPageToken: rt?.verifyPageToken,
+      crossSiteMessage: '禁止跨站访问 MCP 直通通道',
+    });
     if (err) return err;
   }
 

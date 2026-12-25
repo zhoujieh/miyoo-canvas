@@ -81,8 +81,14 @@ export function createProjectStateEngine({
   // watchKey -> { dirPath, watcher }
   const watchers = new Map();
   const pendingDocs = new Set();
+  const internalWriteCounts = new Map();
+  const deferredWatchDocs = new Set();
   let debounceTimer = null;
   let flushChain = Promise.resolve();
+
+  function isWriteSuppressed(docKey) {
+    return (internalWriteCounts.get(docKey) ?? 0) > 0;
+  }
 
   function getEffectiveProfileDir() {
     if (isPublicReview) return null;
@@ -175,6 +181,21 @@ export function createProjectStateEngine({
     });
   }
 
+  function cacheKnownStat(docKey, knownEtag, st) {
+    const file = resolveDocFilePath(docKey);
+    if (!file || disposed || !st || typeof st.isFile !== 'function' || !st.isFile() || st.isSymbolicLink?.()) {
+      return false;
+    }
+    statCache.set(file, {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      ino: st.ino,
+      sig: statSignature(st),
+      etag: knownEtag,
+    });
+    return true;
+  }
+
   async function refreshFileStatOnly(docKey, knownEtag) {
     const file = resolveDocFilePath(docKey);
     if (!file || disposed) return;
@@ -192,6 +213,13 @@ export function createProjectStateEngine({
     } catch (error) {
       if (error?.code === 'ENOENT') statCache.delete(file);
     }
+  }
+
+  function queueStatRefresh(docKey, knownEtag) {
+    const run = () => refreshFileStatOnly(docKey, knownEtag);
+    const next = flushChain.then(run, run);
+    flushChain = next.catch(() => {});
+    return next;
   }
 
   async function readSingleDocIfChanged(rawDoc) {
@@ -323,17 +351,80 @@ export function createProjectStateEngine({
 
   function scheduleWatchedDocs(docs) {
     if (disposed || !docs.length) return;
-    for (const d of docs) pendingDocs.add(normalizeDocKey(d));
+    let addedPending = false;
+    for (const d of docs) {
+      const docKey = normalizeDocKey(d);
+      if (isWriteSuppressed(docKey)) {
+        deferredWatchDocs.add(docKey);
+      } else {
+        pendingDocs.add(docKey);
+        addedPending = true;
+      }
+    }
+    if (!addedPending && !pendingDocs.size) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      const batch = [...pendingDocs];
+      const batch = [];
+      for (const docKey of pendingDocs) {
+        if (isWriteSuppressed(docKey)) {
+          deferredWatchDocs.add(docKey);
+        } else {
+          batch.push(docKey);
+        }
+      }
       pendingDocs.clear();
       if (!disposed && batch.length) {
         void checkNow(batch, { source: 'fs-watch' });
       }
     }, waitMs);
     debounceTimer.unref?.();
+  }
+
+  function beginInternalWrite(docs = trackedWritable) {
+    if (disposed) return;
+    const list = Array.isArray(docs) ? docs : [docs];
+    for (const rawDoc of list) {
+      if (!rawDoc) continue;
+      const docKey = normalizeDocKey(rawDoc);
+      internalWriteCounts.set(docKey, (internalWriteCounts.get(docKey) ?? 0) + 1);
+      if (pendingDocs.delete(docKey)) {
+        deferredWatchDocs.add(docKey);
+      }
+    }
+  }
+
+  function endInternalWrite(docs = trackedWritable) {
+    if (disposed) return;
+    const list = Array.isArray(docs) ? docs : [docs];
+    const toFlush = [];
+    for (const rawDoc of list) {
+      if (!rawDoc) continue;
+      const docKey = normalizeDocKey(rawDoc);
+      const prev = internalWriteCounts.get(docKey) ?? 0;
+      if (prev <= 1) {
+        internalWriteCounts.delete(docKey);
+        if (deferredWatchDocs.delete(docKey)) {
+          toFlush.push(docKey);
+        }
+      } else {
+        internalWriteCounts.set(docKey, prev - 1);
+      }
+    }
+    if (toFlush.length) {
+      scheduleWatchedDocs(toFlush);
+    }
+  }
+
+  async function withInternalWrite(docs, fn) {
+    const actualFn = typeof docs === 'function' ? docs : fn;
+    const targetDocs = typeof docs === 'function' ? trackedWritable : docs;
+    beginInternalWrite(targetDocs);
+    try {
+      return await actualFn();
+    } finally {
+      endInternalWrite(targetDocs);
+    }
   }
 
   async function ensureDirWatcher(watchKey, targetDir) {
@@ -392,9 +483,18 @@ export function createProjectStateEngine({
       : [...trackedWritable, 'mocks', ...(isPublicReview ? [] : ['profile', 'changes', 'agentSessions'])];
     const run = async () => {
       if (disposed) return [];
+      const activeTargets = [];
+      for (const docKey of targets) {
+        if (source === 'fs-watch' && isWriteSuppressed(docKey)) {
+          deferredWatchDocs.add(docKey);
+          continue;
+        }
+        activeTargets.push(docKey);
+      }
+      if (!activeTargets.length) return [];
       await syncWatchers();
       const results = [];
-      for (const docKey of targets) {
+      for (const docKey of activeTargets) {
         const res = await readSingleDocIfChanged(docKey);
         if (res.changed) results.push(res);
       }
@@ -438,7 +538,7 @@ export function createProjectStateEngine({
    * - 若携带已知 `etag`，**0ms 同步**推进 `rev`、写入 `deltaLog` 并触发 SSE 广播，后台仅 `lstat` 刷新签名缓存（零 `readFile`）；
    * - 若未携带 `etag`（例如异步投递结算回调），立即单文件 `lstat` + 按需重读该文档并推送。
    */
-  function notifyMutation({ doc, etag, patch = null } = {}) {
+  function notifyMutation({ doc, etag, patch = null, stat = null } = {}) {
     if (disposed || !doc) return null;
     const docKey = normalizeDocKey(doc);
     const pDir = getEffectiveProfileDir();
@@ -457,7 +557,9 @@ export function createProjectStateEngine({
         source: 'mutation',
       });
       if (etag !== null) {
-        void refreshFileStatOnly(docKey, etag);
+        if (!cacheKnownStat(docKey, etag, stat)) {
+          void queueStatRefresh(docKey, etag);
+        }
       } else {
         const file = resolveDocFilePath(docKey);
         if (file) statCache.delete(file);
@@ -468,6 +570,15 @@ export function createProjectStateEngine({
 
     void checkNow([docKey], { source: 'mutation', patch });
     return null;
+  }
+
+  function acknowledgeKnownStat(doc, knownEtag, stat = null) {
+    if (disposed || !doc || typeof knownEtag !== 'string') return;
+    const docKey = normalizeDocKey(doc);
+    if (etags[docKey] !== knownEtag) return;
+    if (!cacheKnownStat(docKey, knownEtag, stat)) {
+      void queueStatRefresh(docKey, knownEtag);
+    }
   }
 
   function getDeltaSince(sinceRev) {
@@ -511,6 +622,8 @@ export function createProjectStateEngine({
       debounceTimer = null;
     }
     pendingDocs.clear();
+    internalWriteCounts.clear();
+    deferredWatchDocs.clear();
     for (const { watcher } of watchers.values()) {
       try { watcher.close(); } catch { /* ignore */ }
     }
@@ -522,6 +635,10 @@ export function createProjectStateEngine({
     prime,
     checkNow,
     notifyMutation,
+    acknowledgeKnownStat,
+    beginInternalWrite,
+    endInternalWrite,
+    withInternalWrite,
     getRev: () => rev,
     getEtags: getPublicEtags,
     getAllEtags,

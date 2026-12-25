@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '@miyoo/server';
 import { closeAllLedgers } from '../../server/src/sqlite-ledger.mjs';
 import { createCanvasTools } from '../src/server.mjs';
 
+const require = createRequire(import.meta.url);
+const cjsFsPromises = require('node:fs/promises');
 const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 
 async function makeFixture(boardCount = 20, sceneCount = 4) {
@@ -171,4 +175,109 @@ test('[MCP] miyoo_upsert_board 支持 miniapp 与 native-app（含 uiTree 校验
     /uiTree 校验失败/,
   );
   assert.equal(await readFile(path.join(project, 'canvas/canvas.json'), 'utf8'), before);
+});
+
+test('[MCP] 离线 miyoo_batch_mutate：递归级联删除子分区/页面/孙画板与 view.focus，且 layout 冲突重试与失败回滚', async t => {
+  const { project: rawProject, miyooHome: rawHome } = await makeFixture(1, 1);
+  const project = await realpath(rawProject);
+  const miyooHome = await realpath(rawHome);
+  const canvasFile = path.join(project, 'canvas/canvas.json');
+  const layoutFile = path.join(project, 'canvas/layout.json');
+  await writeFile(canvasFile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '离线级联与冲突测试',
+    groups: [
+      { id: 'scene-del', title: '待删场景', kind: 'free', nav: true },
+      { id: 'sec-sub', title: '子分区', kind: 'section', parent: 'scene-del' },
+      { id: 'scene-keep', title: '保留场景', kind: 'free', nav: true },
+    ],
+    pages: [
+      { id: 'page-sub', title: '子页', parent: 'scene-del' },
+    ],
+    scenes: [
+      { id: 'b-grand-sec', title: '分区孙板', parent: 'sec-sub', source: { kind: 'placeholder' } },
+      { id: 'b-grand-page', title: '页面孙板', parent: 'page-sub', source: { kind: 'placeholder' } },
+      { id: 'b-keep', title: '保留板', parent: 'scene-keep', source: { kind: 'placeholder' } },
+    ],
+    links: [
+      { id: 'lnk-1', from: 'b-grand-sec', to: 'b-keep', kind: 'navigate' },
+      { id: 'lnk-2', from: 'b-keep', to: 'b-grand-page', kind: 'navigate' },
+    ],
+  }, null, 2) + '\n');
+  await writeFile(layoutFile, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    nodes: {
+      'scene-del': { x: 0, y: 0, w: 900, h: 700 },
+      'sec-sub': { x: 20, y: 40, w: 400, h: 500 },
+      'page-sub': { x: 450, y: 40 },
+      'b-grand-sec': { x: 40, y: 80 },
+      'b-grand-page': { x: 470, y: 80 },
+      'scene-keep': { x: 1100, y: 0, w: 700, h: 700 },
+      'b-keep': { x: 60, y: 80 },
+    },
+    view: { focus: 'b-grand-sec', zoom: 1.1 },
+  }, null, 2) + '\n');
+
+  const origRename = cjsFsPromises.rename;
+  let hookMode = 'conflict-once';
+  let conflictTriggered = false;
+  cjsFsPromises.rename = async (src, dest) => {
+    const destStr = String(dest);
+    if (hookMode === 'fail-layout' && destStr === layoutFile) {
+      throw Object.assign(new Error('模拟离线 layout 写失败'), { code: 'ENOSPC' });
+    }
+    const res = await origRename.call(cjsFsPromises, src, dest);
+    if (hookMode === 'conflict-once' && !conflictTriggered && destStr === canvasFile) {
+      conflictTriggered = true;
+      const latestLayout = JSON.parse(await readFile(layoutFile, 'utf8'));
+      latestLayout.nodes['b-keep'] = { x: 2222, y: 3333 };
+      await writeFile(layoutFile, JSON.stringify(latestLayout, null, 2) + '\n', 'utf8');
+    }
+    return res;
+  };
+  syncBuiltinESMExports();
+
+  t.after(async () => {
+    cjsFsPromises.rename = origRename;
+    syncBuiltinESMExports();
+    closeAllLedgers();
+    await rm(project, { recursive: true, force: true });
+    await rm(miyooHome, { recursive: true, force: true });
+  });
+
+  const call = createCanvasTools({ project, server: 'http://miyoo.localhost:49998', miyooHomeDir: miyooHome });
+  const res = await call('miyoo_batch_mutate', {
+    ops: [
+      { tool: 'miyoo_remove', args: { id: 'scene-del', cascade: true } },
+      { tool: 'miyoo_upsert_board', args: { boardId: 'b-offline-new', title: '离线新板', parent: 'scene-keep', x: 260, y: 360 } },
+    ],
+  });
+  assert.equal(res.fastpath, false);
+  assert.equal(conflictTriggered, true);
+  assert.equal(res.warnings, undefined);
+
+  const afterCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));
+  const afterLayout = JSON.parse(await readFile(layoutFile, 'utf8'));
+  assert.deepEqual(afterCanvas.groups.map(g => g.id), ['scene-keep']);
+  assert.deepEqual(afterCanvas.pages, []);
+  assert.deepEqual(afterCanvas.scenes.map(s => s.id), ['b-keep', 'b-offline-new']);
+  assert.deepEqual(afterCanvas.links, []);
+  for (const rid of ['scene-del', 'sec-sub', 'page-sub', 'b-grand-sec', 'b-grand-page']) {
+    assert.equal(Object.hasOwn(afterLayout.nodes, rid), false);
+  }
+  assert.equal(afterLayout.view.focus, undefined);
+  assert.equal(afterLayout.view.zoom, 1.1);
+  assert.deepEqual(afterLayout.nodes['b-keep'], { x: 2222, y: 3333 });
+  assert.deepEqual(afterLayout.nodes['b-offline-new'], { x: 260, y: 360 });
+
+  // 验证离线写 layout.json 失败时原子回滚已写入的 canvas.json
+  const snapCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));
+  hookMode = 'fail-layout';
+  await assert.rejects(
+    () => call('miyoo_batch_mutate', {
+      ops: [{ tool: 'miyoo_upsert_board', args: { boardId: 'b-off-rollback', parent: 'scene-keep', x: 10, y: 20 } }],
+    }),
+    /模拟离线 layout 写失败/,
+  );
+  assert.deepEqual(JSON.parse(await readFile(canvasFile, 'utf8')), snapCanvas);
 });
