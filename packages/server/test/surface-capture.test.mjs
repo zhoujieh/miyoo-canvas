@@ -85,11 +85,15 @@ test('[Server] matchDevicePreset 与三端原生控件树解析器归一化', ()
 
   const iosTree = parseIosAccessibilityTree([
     { role: 'AXButton', AXLabel: '加入购物车', AXUniqueId: 'add_cart_btn', frame: { x: 20, y: 720, width: 353, height: 48 } },
+    { role: 'AXTextField', AXLabel: '  ', AXValue: '搜索商品', frame: { x: 20, y: 120, width: 353, height: 40 } },
+    { role: 'AXTextField', placeholder: '请输入标题', frame: { x: 20, y: 170, width: 353, height: 40 } },
   ], { viewport: { w: 393, h: 852 } });
   assert.equal(iosTree.platform, 'ios');
   assert.equal(iosTree.unit, 'pt');
   assert.equal(iosTree.nodes[0].text, '加入购物车');
   assert.equal(iosTree.nodes[0].interactive, true);
+  assert.equal(iosTree.nodes[1].text, '搜索商品');
+  assert.equal(iosTree.nodes[2].text, '请输入标题');
 
   assert.equal(parseAutoUiTreeInput(androidXml)?.platform, 'android');
 });
@@ -118,6 +122,7 @@ test('[Server] stageSnapshotAsset、三端真机采集 mock 与小程序工程�
       if (cmd === 'xcrun' && args.includes('screenshot')) return { stdout: makePngBuffer(1179, 2556) };
       if (cmd === 'idb' && args[0] === '--help') return { stdout: 'idb' };
       if (cmd === 'idb' && args[0] === 'ui') {
+        assert.ok(args.includes('--nested'));
         return { stdout: JSON.stringify([{ role: 'AXButton', AXLabel: '结算', AXUniqueId: 'pay', frame: { x: 16, y: 700, width: 361, height: 48 } }]) };
       }
       if (cmd === 'adb' && args[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554 device model:Pixel_8\n' };

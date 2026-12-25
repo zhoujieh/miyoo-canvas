@@ -289,7 +289,7 @@ export async function captureIosSimulatorSurface({
   let treeNote = resolvedTree ? '使用传入控件树' : null;
   if (!resolvedTree) {
     try {
-      const { stdout: axOut } = await runCmd(execFileImpl, 'idb', ['ui', 'describe-all', '--udid', target.id, '--json']);
+      const { stdout: axOut } = await runCmd(execFileImpl, 'idb', ['ui', 'describe-all', '--nested', '--udid', target.id, '--json']);
       resolvedTree = parseIosAccessibilityTree(axOut, { viewport: matched.viewport });
       treeCaptured = true;
       treeNote = '已通过 idb 采集 iOS 控件树';

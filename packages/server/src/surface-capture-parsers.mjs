@@ -298,7 +298,8 @@ export function parseIosAccessibilityTree(raw, { viewport = { w: 393, h: 852 } }
     const nodeId = `ios-${seq++}`;
     const roleRaw = item.role ?? item.type ?? '';
     const uniqueId = item.AXUniqueId ?? item.identifier ?? item.testId ?? null;
-    const label = item.AXLabel ?? item.label ?? item.title ?? item.text ?? '';
+    const label = [item.AXLabel, item.AXValue, item.placeholder, item.label, item.title, item.text]
+      .find(v => typeof v === 'string' && v.trim()) ?? '';
     const role = mapWidgetRole(roleRaw, roleRaw.toLowerCase().includes('button'));
     if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
       nodes.push({
