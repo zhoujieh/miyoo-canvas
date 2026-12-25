@@ -132,14 +132,21 @@ export function edgesSignature(edges, resolvedAnchors, lookupAnchor) {
   return parts.join(';');
 }
 
+function createBoardSnaps(boards) {
+  const snaps = new Map();
+  for (let i = 0; i < boards.length; i++) {
+    const b = boards[i];
+    snaps.set(b.id, { x: b.x, y: b.y, w: b.w, h: b.h });
+  }
+  return snaps;
+}
+
 function createRoutingCacheState(boards, edges, sig, buildPairDirections) {
-  const boardSnaps = new Map();
+  const indexSnaps = createBoardSnaps(boards);
   const boardIndex = createBoardSpatialIndex(boards);
   const byId = new Map();
   for (let i = 0; i < boards.length; i++) {
-    const b = boards[i];
-    boardSnaps.set(b.id, { x: b.x, y: b.y, w: b.w, h: b.h });
-    byId.set(b.id, b);
+    byId.set(boards[i].id, boards[i]);
   }
   const incident = new Map();
   for (let i = 0; i < edges.length; i++) {
@@ -156,7 +163,7 @@ function createRoutingCacheState(boards, edges, sig, buildPairDirections) {
   return {
     sig,
     boardCount: boards.length,
-    boardSnaps,
+    indexSnaps,
     boardIndex,
     byId,
     incident,
@@ -166,12 +173,12 @@ function createRoutingCacheState(boards, edges, sig, buildPairDirections) {
   };
 }
 
-function diffMovedBoards(cache, boards) {
-  if (boards.length !== cache.boardCount) return null;
+function diffBoardSnaps(boardSnaps, boardCount, boards) {
+  if (boards.length !== boardCount) return null;
   const moved = [];
   for (let i = 0; i < boards.length; i++) {
     const b = boards[i];
-    const snap = cache.boardSnaps.get(b.id);
+    const snap = boardSnaps.get(b.id);
     if (!snap) return null;
     if (snap.x !== b.x || snap.y !== b.y || snap.w !== b.w || snap.h !== b.h) {
       moved.push({
@@ -244,7 +251,12 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
       results.map(edgeCorridorBounds),
       { cellSize: 512, getBounds: b => b },
     );
-    return { results, bboxIndex, output: results.slice() };
+    return {
+      boardSnaps: createBoardSnaps(boards),
+      results,
+      bboxIndex,
+      output: results.slice(),
+    };
   };
 
   const updateDirtyEdges = (cache, modeState, moved) => {
@@ -276,6 +288,7 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
 
     if (dirty.size > Math.max(24, edges.length * 0.45)) {
       const rebuilt = buildFullPass(cache);
+      modeState.boardSnaps = rebuilt.boardSnaps;
       modeState.results = rebuilt.results;
       modeState.bboxIndex = rebuilt.bboxIndex;
       modeState.output = rebuilt.output;
@@ -321,6 +334,8 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
         if (!sharesBucket) continue;
         siblingClones.set(idx, {
           ...oldEp,
+          source: cache.byId.get(oldEp.edge.from) ?? oldEp.source,
+          target: cache.byId.get(oldEp.edge.to) ?? oldEp.target,
           start: { x: oldEp.start.x, y: oldEp.start.y },
           end: { x: oldEp.end.x, y: oldEp.end.y },
         });
@@ -390,14 +405,17 @@ export function routeAllEdgesCached(boards, edges, resolvedAnchors, moving, help
   const modeKey = moving ? 'previewMode' : 'staticMode';
 
   if (cache) {
-    const moved = diffMovedBoards(cache, boards);
-    if (moved !== null) {
+    const indexMoved = diffBoardSnaps(cache.indexSnaps, cache.boardCount, boards);
+    if (indexMoved !== null) {
       for (let i = 0; i < boards.length; i++) cache.byId.set(boards[i].id, boards[i]);
-      for (let i = 0; i < moved.length; i++) updateSpatialItem(cache.boardIndex, moved[i].board);
+      for (let i = 0; i < indexMoved.length; i++) updateSpatialItem(cache.boardIndex, indexMoved[i].board);
       const modeState = cache[modeKey];
       if (modeState) {
-        if (moved.length === 0) return modeState.output;
-        return updateDirtyEdges(cache, modeState, moved);
+        const moved = diffBoardSnaps(modeState.boardSnaps, cache.boardCount, boards);
+        if (moved !== null) {
+          if (moved.length === 0) return modeState.output;
+          return updateDirtyEdges(cache, modeState, moved);
+        }
       }
       const built = buildFullPass(cache);
       cache[modeKey] = built;

@@ -233,7 +233,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         <DeviceFrame board={board} source={source} display={effectiveDisplay} selected={pressed} visible={!offscreen}
           interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard} onResumeInterruptedBoard={onResumeInterruptedBoard}
-          selectedNodeId={pressed ? selectedNodeId : null}
+          selectedNodeId={singlePressed ? (selectedNodeId ?? null) : null}
           onSelectSurfaceNode={offlineUiTreeActive ? handleSelectSurfaceNode : null}
           visualDiff={visualDiff}>
           {onAnnotate && !bridgedComment && !(offlineUiTreeActive && boardInteractive) && <button className="board-hit-target" type="button"

@@ -9,7 +9,7 @@ import {
   hitTestSurfacePoint,
   toViewportPxRect,
 } from '../../src/review/surface-tree-overlay-model.mjs';
-import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
 const iosBoard = {
   id: 'ios-checkout',
@@ -146,4 +146,115 @@ test('[业务] SurfaceTreeOverlay 渲染零 iframe 选中框与角标', async ()
   assert.ok(html.includes('data-testid="surface-tree-selected-box"'));
   assert.ok(html.includes('data-node-id="pay-btn"'));
   assert.ok(html.includes('Button · 342×48 pt · CheckoutView.swift:88'));
+});
+
+test('[业务] SurfaceTreeOverlay 受控 selectedNodeId 传 null 时彻底清除选中框，非受控省略时维持内部选态（#130）', async t => {
+  const prevHook = globalThis.__miyooSurfaceOverlayTestReact;
+  t.after(() => {
+    if (prevHook === undefined) delete globalThis.__miyooSurfaceOverlayTestReact;
+    else globalThis.__miyooSurfaceOverlayTestReact = prevHook;
+  });
+
+  const built = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/review/surface-tree-overlay.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    plugins: [{
+      name: 'surface-overlay-react-mock',
+      setup(plugin) {
+        plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+        plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+          contents: `
+            const g = () => globalThis.__miyooSurfaceOverlayTestReact;
+            export const Fragment = Symbol.for('react.fragment');
+            export const createElement = (type, props, ...children) => ({ type, props: { ...(props || {}), children } });
+            export const useState = init => g().useState(init);
+            export const useRef = init => g().useRef(init);
+            export const useMemo = fn => fn();
+            export const useCallback = fn => fn;
+            export default { Fragment, createElement, useState, useRef, useMemo, useCallback };
+          `,
+          loader: 'js',
+        }));
+      },
+    }],
+    loader: { '.jsx': 'jsx', '.css': 'empty' },
+  });
+  const { SurfaceTreeOverlay } = await import(
+    `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`
+  );
+
+  function createHarness() {
+    const states = [];
+    const refs = [];
+    return {
+      refs,
+      render(props) {
+        let sIdx = 0;
+        let rIdx = 0;
+        globalThis.__miyooSurfaceOverlayTestReact = {
+          useState(init) {
+            const idx = sIdx++;
+            if (!(idx in states)) states[idx] = typeof init === 'function' ? init() : init;
+            const set = next => { states[idx] = typeof next === 'function' ? next(states[idx]) : next; };
+            return [states[idx], set];
+          },
+          useRef(init) {
+            const idx = rIdx++;
+            if (!(idx in refs)) refs[idx] = { current: init };
+            return refs[idx];
+          },
+        };
+        const expand = node => {
+          if (!node || typeof node !== 'object') return node;
+          if (typeof node.type === 'function') return expand(node.type(node.props));
+          const ch = Array.isArray(node.props?.children) ? node.props.children.map(expand) : expand(node.props?.children);
+          return { ...node, props: { ...node.props, children: ch } };
+        };
+        return expand(SurfaceTreeOverlay(props));
+      },
+    };
+  }
+
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['data-testid'] === id) return node;
+    const list = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+    for (const child of list) {
+      const hit = findByTestId(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  // 1) 受控模式（父级显式传 null -> 点击 -> 传 'pay-btn' -> Esc/失焦传回 null）：绝不残留僵尸蓝框
+  const controlled = createHarness();
+  let picked = null;
+  let tree = controlled.render({ board: iosBoard, interactive: true, selectedNodeId: null, onSelectNode: p => { picked = p.nodeId; } });
+  controlled.refs[0].current = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }) };
+  tree.props.onClick({ clientX: 100, clientY: 220, stopPropagation() {} });
+  assert.equal(picked, 'pay-btn');
+
+  // 父级仍传 null（例如 preview 未进编辑）时不应显示内部选中框
+  tree = controlled.render({ board: iosBoard, interactive: true, selectedNodeId: null });
+  assert.equal(findByTestId(tree, 'surface-tree-selected-box'), null);
+
+  // 父级传入 'pay-btn' 显示选中框；随后按 Esc / 失焦画板传回 null 立刻消失
+  tree = controlled.render({ board: iosBoard, interactive: true, selectedNodeId: 'pay-btn' });
+  assert.equal(findByTestId(tree, 'surface-tree-selected-box')?.props['data-node-id'], 'pay-btn');
+  tree = controlled.render({ board: iosBoard, interactive: true, selectedNodeId: null });
+  assert.equal(findByTestId(tree, 'surface-tree-selected-box'), null);
+
+  // 2) 非受控模式（省略 selectedNodeId）维持内部点击选中态
+  const uncontrolled = createHarness();
+  tree = uncontrolled.render({ board: iosBoard, interactive: true });
+  uncontrolled.refs[0].current = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }) };
+  tree.props.onClick({ clientX: 100, clientY: 220, stopPropagation() {} });
+  tree = uncontrolled.render({ board: iosBoard, interactive: true });
+  assert.equal(findByTestId(tree, 'surface-tree-selected-box')?.props['data-node-id'], 'pay-btn');
 });

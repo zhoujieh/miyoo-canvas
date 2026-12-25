@@ -56,20 +56,25 @@ export function SurfaceTreeOverlay({
   uiTree = null,
   viewport = null,
   interactive = true,
-  selectedNodeId = null,
+  selectedNodeId,
   onHoverNode = null,
   onSelectNode = null,
 }) {
   const containerRef = useRef(null);
   const [hoveredHit, setHoveredHit] = useState(null);
   const [internalSelectedId, setInternalSelectedId] = useState(null);
+  const isControlled = selectedNodeId !== undefined;
 
   const session = useMemo(
     () => createSurfaceTreeSession(board, { uiTree: uiTree ?? board?.source?.uiTree, viewport }),
     [board, uiTree, viewport],
   );
 
-  const effectiveSelectedId = selectedNodeId ?? internalSelectedId;
+  if (isControlled && !selectedNodeId && internalSelectedId !== null) {
+    setInternalSelectedId(null);
+  }
+
+  const effectiveSelectedId = isControlled ? (selectedNodeId || null) : internalSelectedId;
   const selectedHit = useMemo(() => {
     if (!session || !effectiveSelectedId) return null;
     const node = session.tree.nodes.find(item => item.nodeId === effectiveSelectedId);
@@ -97,11 +102,11 @@ export function SurfaceTreeOverlay({
     if (!pt) return;
     const hit = hitTestSurfacePoint(session, pt.x, pt.y);
     if (!hit) {
-      if (selectedNodeId === null) setInternalSelectedId(null);
+      if (!isControlled) setInternalSelectedId(null);
       return;
     }
     event.stopPropagation();
-    if (selectedNodeId === null) setInternalSelectedId(hit.node.nodeId);
+    if (!isControlled) setInternalSelectedId(hit.node.nodeId);
     const payload = buildSurfaceNodePayload(session, hit.node, {
       boardId: board?.id,
       sceneTitle: board?.title,
@@ -109,7 +114,7 @@ export function SurfaceTreeOverlay({
       pointPx: pt,
     });
     onSelectNode?.(payload, hit.node);
-  }, [interactive, session, selectedNodeId, board?.id, board?.title, onSelectNode]);
+  }, [interactive, session, isControlled, board?.id, board?.title, onSelectNode]);
 
   if (!session) return null;
 
