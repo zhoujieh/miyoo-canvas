@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
+import { read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
 import { createSceneModel } from '@miyoo/schema/layout';
 
 const JOURNAL_FILE = 'layout-write-journal.json';

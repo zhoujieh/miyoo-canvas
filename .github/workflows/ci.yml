@@ -1,6 +1,10 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - main
+      - 'version/**'
   pull_request:
     branches:
       - main
@@ -37,3 +41,6 @@ jobs:
 
       - name: Run lint
         run: npm run lint
+
+      - name: Run dist conventions and smoke
+        run: npm run check:conventions:dist

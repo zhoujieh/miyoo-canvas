@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { patch, read, StoreError } from '@miyoo/schema';
+import { patch, read, StoreError } from './schema-backup.mjs';
 import { getSessionGroupIds, resolveBoardGroupId } from './agent-sessions.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';

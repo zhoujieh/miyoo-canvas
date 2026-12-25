@@ -1,0 +1,9 @@
+{
+  "policy": "append-only",
+  "note": "历代 Schema 黄金快照集：只许新增、严禁修改或删除已合入的历史快照目录。",
+  "snapshots": [
+    "v0-minimal",
+    "v0-full",
+    "v1-future-readonly"
+  ]
+}

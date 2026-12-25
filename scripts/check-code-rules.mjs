@@ -1,4 +1,6 @@
+import { buildSync } from 'esbuild';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { countLines, walkFiles } from './fs-utils.mjs';
@@ -7,12 +9,24 @@ const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_BASELINE_REL = 'scripts/code-rules-baseline.json';
 export const MAX_TEST_LINES = 800;
 
-const INTERNAL_PKGS = ['schema', 'canvas', 'server', 'mcp', 'plugin'];
+export const INTERNAL_PKGS = Object.freeze(['schema', 'canvas', 'server', 'mcp', 'plugin']);
+export const PACKAGE_DAG_ALLOWLIST = Object.freeze({
+  schema: new Set(),
+  canvas: new Set(['schema']),
+  server: new Set(['schema']),
+  mcp: new Set(['schema', 'server']),
+  plugin: new Set(['schema', 'server']),
+});
+
+const NODE_BUILTINS = new Set([
+  ...builtinModules,
+  ...builtinModules.map(name => `node:${name}`),
+]);
 const SOURCE_EXT_RE = /\.(?:mjs|js|jsx|ts|tsx)$/;
-const IMPORT_SPEC_RE = /(?:import|export)[^;\n]*?\bfrom\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|import\s+['"]([^'"]+)['"]/g;
 const HARDCODED_SCHEMA_VERSION_RE = /['"]?schemaVersion['"]?\s*:\s*['"]0\.\d+(?:\.\d+)?['"]/g;
 const READ_SRC_CALL_RE = /\breadFile(?:Sync)?\s*\([^;\n)]*(?:src\/|\.\.\/(?:packages\/)?(?:canvas|server|mcp|plugin|schema)\/src\/|\.(?:css|jsx|tsx)\b)/;
 const REGEX_ASSERT_RE = /assert\.(?:match|doesNotMatch)\s*\(|\.match\s*\(|\.test\s*\(/;
+const SKIP_ONLY_RE = /\b(?:test|it|describe)\s*\.\s*(?:skip|only)\s*\(/;
 const EXEMPT_SOURCE_READ_BASENAMES = new Set(['design-tokens.test.mjs']);
 
 function collectPackageSrcFiles(rootDir, pkg) {
@@ -42,13 +56,58 @@ function collectTestFiles(rootDir) {
   return files.sort();
 }
 
-function extractImportSpecifiers(code) {
-  const specs = [];
-  for (const m of code.matchAll(IMPORT_SPEC_RE)) {
-    const spec = m[1] || m[2] || m[3];
-    if (spec) specs.push(spec);
+function extractImportSpecifiers(code, rel) {
+  const loader = rel.endsWith('.tsx')
+    ? 'tsx'
+    : /\.([cm]?ts)$/.test(rel)
+      ? 'ts'
+      : rel.endsWith('.jsx')
+        ? 'jsx'
+        : 'js';
+  const { metafile } = buildSync({
+    stdin: { contents: code, loader, sourcefile: rel },
+    bundle: true,
+    format: 'esm',
+    external: ['*'],
+    write: false,
+    metafile: true,
+    logLevel: 'silent',
+    treeShaking: false,
+    tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
+  });
+  const specs = Object.values(metafile.inputs).flatMap(input => input.imports.map(item => item.path));
+  if (loader === 'ts' || loader === 'tsx') {
+    const stripped = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    for (const [, spec] of stripped.matchAll(/\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) {
+      specs.push(spec);
+    }
   }
   return specs;
+}
+
+function parsePackageName(spec) {
+  if (spec.startsWith('@')) {
+    const parts = spec.split('/');
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : spec;
+  }
+  return spec.split('/')[0];
+}
+
+function stripCommentsAndStrings(code) {
+  return code.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
+    ' ',
+  );
+}
+
+function readDeclaredDeps(rootDir, pkg) {
+  const pkgJsonPath = path.join(rootDir, 'packages', pkg, 'package.json');
+  if (!existsSync(pkgJsonPath)) return null;
+  const raw = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+  return new Set([
+    ...Object.keys(raw.dependencies ?? {}),
+    ...Object.keys(raw.peerDependencies ?? {}),
+  ]);
 }
 
 function readBaseline(baselinePath) {
@@ -75,14 +134,21 @@ function readBaseline(baselinePath) {
 
 /**
  * Scan repository code-governance rules:
- * 1) @miyoo/schema has zero reverse internal package dependencies.
- * 2) packages/<pkg>/src/ blocks new cross-package `../<pkg>/src/...` deep imports (baseline ratchet).
- * 3) Test files enforce <= 800 lines (baseline ratchet), zero hardcoded schemaVersion "0.x",
- *    and no new readFile/readFileSync regex assertions against src/ or CSS/JSX/TSX (baseline ratchet).
+ * 1) esbuild metafile extraction across all 5 internal packages:
+ *    - Enforces explicit 5-package DAG allowlist (hard block)
+ *    - Enforces declared dependencies / peerDependencies (no ghost dependencies)
+ *    - Blocks new cross-package `../<pkg>/src/...` deep imports (one-way ratchet)
+ * 2) Test governance:
+ *    - Hard-blocks test.skip / test.only / it.skip / it.only / describe.skip / describe.only
+ *    - Enforces <= 800 lines (one-way ratchet), zero hardcoded schemaVersion "0.x",
+ *      and no new readFile/readFileSync regex assertions against src/ or CSS/JSX/TSX
+ * 3) One-way ratchet:
+ *    - `--update` / `--write` only lowers limits or removes cleared entries;
+ *      adding new baseline entries requires explicit `--allow-new-exemption`.
  */
 export function checkCodeRules(
   rootDir = defaultRoot,
-  { baselineRel = DEFAULT_BASELINE_REL, update = false } = {},
+  { baselineRel = DEFAULT_BASELINE_REL, update = false, allowNewExemption = false } = {},
 ) {
   const baselinePath = path.join(rootDir, baselineRel);
   const baseline = readBaseline(baselinePath);
@@ -93,34 +159,67 @@ export function checkCodeRules(
     return { errors, changed: false, stats: null };
   }
 
-  // 1) @miyoo/schema reverse dependency check (hard block, zero baseline)
-  for (const rel of collectPackageSrcFiles(rootDir, 'schema')) {
-    const code = readFileSync(path.join(rootDir, rel), 'utf8');
-    for (const spec of extractImportSpecifiers(code)) {
-      if (spec.startsWith('@miyoo/') || /(?:^|\/)\.\.\/(?:canvas|server|mcp|plugin)(?:\/|$)/.test(spec)) {
-        errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${rel} -> ${spec}`);
-      }
-    }
-  }
-
-  // 2) Cross-package deep import check across packages/*/src/ (ratchet)
+  // 1) esbuild metafile DAG + ghost dependency + cross-package deep import check
   const foundDeepImports = new Set();
   for (const pkg of INTERNAL_PKGS) {
+    const allowedTargets = PACKAGE_DAG_ALLOWLIST[pkg];
+    const declaredDeps = readDeclaredDeps(rootDir, pkg);
     for (const rel of collectPackageSrcFiles(rootDir, pkg)) {
       const code = readFileSync(path.join(rootDir, rel), 'utf8');
-      for (const spec of extractImportSpecifiers(code)) {
-        const hit = /\.\.\/(schema|canvas|server|mcp|plugin)\/src(?:\/|$)/.exec(spec);
-        if (hit && hit[1] !== pkg) {
-          foundDeepImports.add(`${rel} -> ${spec}`);
+      let specs;
+      try {
+        specs = extractImportSpecifiers(code, rel);
+      } catch (error) {
+        errors.push(`[语法解析失败] 无法解析导入图：${rel}（${error.message}）`);
+        continue;
+      }
+      for (const spec of specs) {
+        // 1a) Relative cross-package checks
+        if (spec.startsWith('.') || spec.startsWith('/')) {
+          if (pkg === 'schema' && /(?:^|\/)\.\.\/(?:canvas|server|mcp|plugin)(?:\/|$)/.test(spec)) {
+            errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${rel} -> ${spec}`);
+          }
+          const deepHit = /\.\.\/(schema|canvas|server|mcp|plugin)\/src(?:\/|$)/.exec(spec);
+          if (deepHit && deepHit[1] !== pkg) {
+            foundDeepImports.add(`${rel} -> ${spec}`);
+          }
+          continue;
+        }
+
+        // 1b) Skip Node built-ins
+        if (NODE_BUILTINS.has(spec)) continue;
+
+        const pkgName = parsePackageName(spec);
+
+        // 1c) Internal @miyoo/* DAG allowlist
+        if (pkgName.startsWith('@miyoo/')) {
+          const targetPkg = pkgName.slice('@miyoo/'.length);
+          if (pkg === 'schema') {
+            errors.push(`[@miyoo/schema 反向依赖] 禁止依赖其他内部包：${rel} -> ${spec}`);
+          } else if (targetPkg !== pkg && !allowedTargets.has(targetPkg)) {
+            errors.push(`[包依赖 DAG] @miyoo/${pkg} 不允许依赖 ${pkgName}：${rel} -> ${spec}`);
+          }
+        }
+
+        // 1d) Ghost dependency check against packages/<pkg>/package.json
+        if (declaredDeps && !declaredDeps.has(pkgName)) {
+          errors.push(`[幽灵依赖] packages/${pkg}/package.json 未声明依赖 ${pkgName}：${rel} -> ${spec}`);
         }
       }
     }
   }
+
   const baseDeepSet = new Set(baseline.deepImports);
-  const nextDeepImports = [...foundDeepImports].sort();
+  const nextDeepImports = [];
   let changed = baseline.missing;
-  for (const entry of nextDeepImports) {
-    if (!baseDeepSet.has(entry) && !update) {
+
+  for (const entry of [...foundDeepImports].sort()) {
+    if (baseDeepSet.has(entry)) {
+      nextDeepImports.push(entry);
+    } else if (update && allowNewExemption) {
+      nextDeepImports.push(entry);
+      changed = true;
+    } else {
       errors.push(`[跨包深链] 禁止新增 ../<其他包>/src/... 引用，请改走包 exports：${entry}`);
     }
   }
@@ -131,7 +230,7 @@ export function checkCodeRules(
     }
   }
 
-  // 3) Test bloat & behavior-test guards
+  // 2) Test bloat, skip/only & behavior-test guards
   const testFiles = collectTestFiles(rootDir);
   const baseOversized = baseline.oversizedTests;
   const nextOversized = {};
@@ -141,7 +240,7 @@ export function checkCodeRules(
     const text = readFileSync(path.join(rootDir, rel), 'utf8');
     const lines = countLines(text);
 
-    // 3a) Test file line limit (ratchet)
+    // 2a) Test file line limit (one-way ratchet)
     if (Object.hasOwn(baseOversized, rel)) {
       const baseLimit = baseOversized[rel];
       if (!Number.isInteger(baseLimit) || baseLimit <= 0) {
@@ -164,7 +263,7 @@ export function checkCodeRules(
         }
       }
     } else if (lines > baseline.maxTestLines) {
-      if (update) {
+      if (update && allowNewExemption) {
         nextOversized[rel] = lines;
         changed = true;
       } else {
@@ -172,13 +271,19 @@ export function checkCodeRules(
       }
     }
 
-    // 3b) Hardcoded schemaVersion "0.x..." (hard block)
+    // 2b) Hardcoded schemaVersion "0.x..." (hard block)
     const versionHits = [...text.matchAll(HARDCODED_SCHEMA_VERSION_RE)];
     if (versionHits.length > 0) {
       errors.push(`[硬编码 schemaVersion] 请改用 SCHEMA_VERSION 常量：${rel}（${versionHits[0][0]}）`);
     }
 
-    // 3c) readFile/readFileSync regex assertions against src/ or CSS/JSX/TSX (ratchet)
+    // 2c) Ban test.skip / test.only / it.skip / it.only / describe.skip / describe.only (hard block)
+    const skipOnlyHit = SKIP_ONLY_RE.exec(stripCommentsAndStrings(text));
+    if (skipOnlyHit) {
+      errors.push(`[禁用 skip/only] 测试文件禁止提交 ${skipOnlyHit[0].replace(/\s+/g, '')}：${rel}`);
+    }
+
+    // 2d) readFile/readFileSync regex assertions against src/ or CSS/JSX/TSX (one-way ratchet)
     if (
       !rel.startsWith('scripts/')
       && !EXEMPT_SOURCE_READ_BASENAMES.has(path.posix.basename(rel))
@@ -197,9 +302,14 @@ export function checkCodeRules(
   }
 
   const baseSourceReadSet = new Set(baseline.sourceReadTests);
-  const nextSourceReadTests = [...foundSourceReadTests].sort();
-  for (const rel of nextSourceReadTests) {
-    if (!baseSourceReadSet.has(rel) && !update) {
+  const nextSourceReadTests = [];
+  for (const rel of [...foundSourceReadTests].sort()) {
+    if (baseSourceReadSet.has(rel)) {
+      nextSourceReadTests.push(rel);
+    } else if (update && allowNewExemption) {
+      nextSourceReadTests.push(rel);
+      changed = true;
+    } else {
       errors.push(`[行为测试] 禁止新增 readFile/readFileSync 正则匹配 src/ 或 CSS/JSX/TSX 文本的测试：${rel}`);
     }
   }
@@ -240,8 +350,9 @@ export function codeRuleViolations(rootDir = defaultRoot, options = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
   const update = args.includes('--update') || args.includes('--write');
+  const allowNewExemption = args.includes('--allow-new-exemption');
   const rootArg = args.find(arg => !arg.startsWith('--'));
-  const result = checkCodeRules(rootArg || defaultRoot, { update });
+  const result = checkCodeRules(rootArg || defaultRoot, { update, allowNewExemption });
   if (update && result.changed) {
     console.log('已更新代码规则基线');
   }

@@ -157,3 +157,58 @@ test('check-repo-conventions：补扫 .ts/.tsx 中的本机路径泄漏、X-Miyo
   assert.ok(bad.some(e => e.includes('panel.tsx') && e.includes('本机用户目录前缀')));
   assert.ok(bad.some(e => e.includes('bad-route.ts') && e.includes('HTTP API 路径不符合小写 kebab-case 规范')));
 });
+
+test('check-repo-conventions：校验 @zhoujieh/miyoo-design peerDependencies、品牌图标 SHA-256 与禁止 *.v0.* 残留', async () => {
+  const { createHash } = await import('node:crypto');
+  const sha = content => createHash('sha256').update(content).digest('hex');
+  const svg = '<svg/>';
+  const png = 'png-bytes';
+  const truth = {
+    version: 1,
+    brandAssets: {
+      'favicon.svg': { sha256: sha(svg) },
+      'apple-touch-icon.png': { sha256: sha(png) },
+      'icon-192.png': { sha256: sha(png) },
+      'icon-512.png': { sha256: sha(png) },
+    },
+  };
+  const designPkg = {
+    name: '@zhoujieh/miyoo-design',
+    version: '0.2.1',
+    peerDependencies: {
+      '@astryxdesign/core': '0.7.28',
+      '@astryxdesign/theme-neutral': '0.7.28',
+    },
+  };
+
+  const bad = await withTempRepo({
+    'node_modules/@zhoujieh/miyoo-design/package.json': designPkg,
+    'node_modules/@zhoujieh/miyoo-design/design-truth.json': truth,
+    'node_modules/@astryxdesign/core/package.json': { name: '@astryxdesign/core', version: '0.7.27' },
+    'node_modules/@astryxdesign/theme-neutral/package.json': { name: '@astryxdesign/theme-neutral', version: '0.7.28' },
+    'packages/canvas/assets/favicon.svg': '<svg>stale</svg>',
+    'packages/canvas/assets/apple-touch-icon.png': png,
+    'packages/canvas/assets/icon-192.png': png,
+    'packages/canvas/assets/icon-512.png': png,
+    'assets/icon-512.png': png,
+    'assets/brand.v0.svg': '<svg/>',
+  }, dir => repoConventionViolations(dir));
+
+  assert.ok(bad.some(e => e.includes('@astryxdesign/core') && e.includes('0.7.28') && e.includes('0.7.27')));
+  assert.ok(bad.some(e => e.includes('packages/canvas/assets/favicon.svg') && e.includes('SHA-256')));
+  assert.ok(bad.some(e => e.includes('assets/brand.v0.svg')));
+
+  const ok = await withTempRepo({
+    'node_modules/@zhoujieh/miyoo-design/package.json': designPkg,
+    'node_modules/@zhoujieh/miyoo-design/design-truth.json': truth,
+    'node_modules/@astryxdesign/core/package.json': { name: '@astryxdesign/core', version: '0.7.28' },
+    'node_modules/@astryxdesign/theme-neutral/package.json': { name: '@astryxdesign/theme-neutral', version: '0.7.28' },
+    'packages/canvas/assets/favicon.svg': svg,
+    'packages/canvas/assets/apple-touch-icon.png': png,
+    'packages/canvas/assets/icon-192.png': png,
+    'packages/canvas/assets/icon-512.png': png,
+    'assets/icon-512.png': png,
+  }, dir => repoConventionViolations(dir));
+  assert.deepEqual(ok, []);
+});
+

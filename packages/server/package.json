@@ -21,6 +21,7 @@
     "./presence": "./src/presence.mjs",
     "./project-location": "./src/project-location.mjs",
     "./runtime-utils": "./src/runtime-utils.mjs",
+    "./schema-backup": "./src/schema-backup.mjs",
     "./version": "./src/version.mjs"
   },
   "files": ["src", "dist"],
