@@ -332,3 +332,99 @@ test('[业务] forwardBoardAnnotation 将第 3 参数 domAnchor 完整透传至 
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], [board, point, domAnchor]);
 });
+
+test('[业务] locateWorkspaceChangeItem：离线 uiTree 画板直接定位控件并打开检查器，不等待 iframe（#130）', async t => {
+  const { locateWorkspaceChangeItem } = await loadBundledModule('src/workspace/workspace-change-sheet.jsx', { jsx: 'automatic' });
+  const nativeBoard = makeNativeBoard();
+  const miniappBoard = makeMiniappBoard();
+  const webBoard = { id: 'web-home', title: 'Web 首页', w: 1280, h: 800, source: { kind: 'url', service: 'web', path: '/' } };
+  const boards = new Map([[nativeBoard.id, nativeBoard], [miniappBoard.id, miniappBoard], [webBoard.id, webBoard]]);
+
+  let waitForFrameCalls = 0;
+  let selectedIds = [];
+  const missingTargets = new Map();
+  const surfacePicks = [];
+  const webLocates = [];
+  const webFrame = {
+    ready: true,
+    state: { route: '/', viewport: { w: 1280, h: 800 } },
+    request: async (_cmd, payload) => (payload?.selector === '.hero' ? { rect: { x: 10, y: 20, w: 200, h: 40 } } : null),
+  };
+  const bridges = {
+    get: id => (id === 'web-home' ? webFrame : null),
+    subscribe: () => { waitForFrameCalls += 1; return () => {}; },
+  };
+  const makeCtx = () => ({
+    locating: { current: 0 },
+    changeSheet: {
+      state: { selectedItemId: null },
+      selectItem: () => {},
+      markMissingTarget: (id, flag) => missingTargets.set(id, flag),
+      markOtherPage: () => {},
+      setOpen: () => {},
+    },
+    clearSelectedChangeItem: () => {},
+    review: { leave: () => {}, stored: [] },
+    model: { boards },
+    entries: [],
+    current: { id: 'g1' },
+    chooseScene: () => {},
+    setSelectedIds: ids => { selectedIds = ids; },
+    mode: 'edit',
+    changeMode: () => {},
+    drawerLayout: false,
+    locateBoard: () => true,
+    capabilities: { canCollaborateAgent: false },
+    companion: {},
+    bridges,
+    styles: {
+      selectSurfaceNode: (board, payload, opts) => surfacePicks.push({ board, payload, opts }),
+      locate: (page, item) => webLocates.push({ page, item }),
+    },
+    cameraControlRef: { current: null },
+  });
+
+  // 1) native-app 与无 iframe miniapp 离线 uiTree 样式项：零 waitForFrame，直接选中画板并打开多端检查器
+  const nativeItem = { id: 's-ios', kind: 'style', sceneId: 'ios-order', route: '/order/detail', selector: 'btn-submit', prop: 'fontSize' };
+  await locateWorkspaceChangeItem(nativeItem, makeCtx());
+  assert.equal(waitForFrameCalls, 0);
+  assert.deepEqual(selectedIds, ['ios-order']);
+  assert.equal(missingTargets.get('s-ios'), false);
+  assert.equal(surfacePicks[0]?.payload.nodeId, 'btn-submit');
+  assert.equal(surfacePicks[0]?.payload.unit, 'pt');
+  assert.deepEqual(surfacePicks[0]?.opts, { enterEdit: true });
+
+  const mpItem = { id: 's-mp', kind: 'style', sceneId: 'mp-home', route: '/pages/home/index', selector: 'hero-title', prop: 'fontSize' };
+  await locateWorkspaceChangeItem(mpItem, makeCtx());
+  assert.equal(waitForFrameCalls, 0);
+  assert.deepEqual(selectedIds, ['mp-home']);
+  assert.equal(missingTargets.get('s-mp'), false);
+  assert.equal(surfacePicks[1]?.payload.nodeId, 'hero-title');
+  assert.equal(surfacePicks[1]?.payload.unit, 'rpx');
+
+  // 2) 离线 uiTree 中确实不存在的控件仍标记 missingTarget
+  const ghostItem = { id: 's-ghost', kind: 'style', sceneId: 'ios-order', route: '/order/detail', selector: 'ghost-node', prop: 'fontSize' };
+  await locateWorkspaceChangeItem(ghostItem, makeCtx());
+  assert.equal(missingTargets.get('s-ghost'), true);
+
+  // 3) Web iframe 画板保持原有路径零变化
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevDoc = globalThis.document;
+  const prevCss = globalThis.CSS;
+  globalThis.requestAnimationFrame = cb => { cb(); return 0; };
+  globalThis.document = { querySelector: () => null, getElementById: () => null };
+  globalThis.CSS = { ...(prevCss || {}), escape: s => String(s) };
+  t.after(() => {
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prevRaf;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevCss === undefined) delete globalThis.CSS;
+    else globalThis.CSS = prevCss;
+  });
+  const webItem = { id: 's-web', kind: 'style', sceneId: 'web-home', route: '/', selector: '.hero', prop: 'color' };
+  await locateWorkspaceChangeItem(webItem, makeCtx());
+  assert.equal(missingTargets.get('s-web'), false);
+  assert.equal(webLocates.length, 1);
+  assert.equal(webLocates[0].page.sceneId, 'web-home');
+});

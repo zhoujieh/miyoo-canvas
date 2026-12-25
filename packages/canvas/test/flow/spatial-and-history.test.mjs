@@ -44,6 +44,43 @@ test('[性能] routeAllEdges 增量缓存：单板移动复用无关边、相邻
   assert.ok(Math.abs(r1[0].start.y - r1[1].start.y) >= 16, '同侧兄弟端口间距必须保持 >= 16px');
 });
 
+test('[业务] routeAllEdges 双模式快照隔离：拖动预览松手后静态连线贴合新坐标（#130）', () => {
+  const boardsAtP0 = [
+    { id: 'drag-a', x: 0, y: 0, w: 200, h: 300 },
+    { id: 'drag-b', x: 420, y: 0, w: 200, h: 300 },
+    { id: 'drag-d', x: 1600, y: 1600, w: 200, h: 300 },
+    { id: 'drag-e', x: 2000, y: 1600, w: 200, h: 300 },
+  ];
+  const edges = [
+    { id: 'drag-ab', from: 'drag-a', to: 'drag-b' },
+    { id: 'drag-de', from: 'drag-d', to: 'drag-e' },
+  ];
+
+  // 1) 静止 P0（moving: false）
+  const atP0 = routeAllEdges(boardsAtP0, edges, null, { moving: false });
+  assert.notEqual(atP0[0].route.mode, 'preview');
+  assert.deepEqual(atP0[0].end, { x: 420, y: 150 });
+  assert.deepEqual(atP0[0].route.end, { x: 420, y: 150 });
+
+  // 2) 拖动至 P1（moving: true）
+  const boardsAtP1 = [
+    boardsAtP0[0],
+    { ...boardsAtP0[1], x: 640, y: 360 },
+    boardsAtP0[2],
+    boardsAtP0[3],
+  ];
+  const draggingAtP1 = routeAllEdges(boardsAtP1, edges, null, { moving: true });
+  assert.equal(draggingAtP1[0].route.mode, 'preview');
+  assert.deepEqual(draggingAtP1[0].end, { x: 640, y: 510 });
+
+  // 3) 在 P1 松手切回静止态（moving: false）：端点必须贴合 P1 而非弹回 P0
+  const releasedAtP1 = routeAllEdges(boardsAtP1, edges, null, { moving: false });
+  assert.notEqual(releasedAtP1[0].route.mode, 'preview', '松手后应切换回静态正交路由');
+  assert.deepEqual(releasedAtP1[0].end, { x: 640, y: 510 }, '松手后连线终点必须停在 P1 而非弹回 P0');
+  assert.deepEqual(releasedAtP1[0].route.end, { x: 640, y: 510 });
+  assert.equal(releasedAtP1[1], atP0[1], '远端无关静态边仍复用缓存对象');
+});
+
 test('[性能] canvas-data SSE rev 与 etags 去重：跳过旧 rev 和无变更重复刷新', async () => {
   const { parseSseStateEvent, shouldRefreshForSseEvent } = await loadBundledModule('src/canvas/canvas-data.jsx', {
     shimReactDom: true,
