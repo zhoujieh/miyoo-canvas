@@ -70,11 +70,12 @@ function cssEscape(value) {
   return String(value ?? '').replace(/([^\w-])/g, '\\$1');
 }
 
+function hasHighResClock() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function';
+}
+
 function nowMs() {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
+  return hasHighResClock() ? performance.now() : Date.now();
 }
 
 export function compactSemanticClasses(node, { maxLen = 64, maxCount = 3, preserveShortFull = false } = {}) {
@@ -188,7 +189,9 @@ function readReactComponentName(fiber) {
  */
 export function extractFrameworkSourceHint(element, { budgetMs = 0.5 } = {}) {
   if (!element || typeof element !== 'object') return null;
-  const deadline = nowMs() + budgetMs;
+  // Date.now() 仅有 1ms 整数粒度，单次毫秒边界跳变会导致 0.5ms 预算提前失效；降级时钟下至少保留 1ms 窗口
+  const effectiveBudgetMs = hasHighResClock() ? budgetMs : Math.max(budgetMs, 1);
+  const deadline = nowMs() + effectiveBudgetMs;
 
   // 1) React 16-19 Fiber
   try {

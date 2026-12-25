@@ -137,6 +137,9 @@ function createBridgeHarness({
     }
   }
 
+  let perfTick = 0;
+  const performance = { now: () => (perfTick += 0.01) };
+
   const windowObj = {
     parent,
     origin,
@@ -147,6 +150,7 @@ function createBridgeHarness({
     devicePixelRatio: 1,
     location,
     history,
+    performance,
     fetch: fetchImpl,
     open: openImpl,
     XMLHttpRequest: FakeXHR,
@@ -160,6 +164,7 @@ function createBridgeHarness({
     document,
     location,
     history,
+    performance,
     innerWidth: 390,
     innerHeight: 844,
     scrollX: 0,
