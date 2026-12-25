@@ -248,5 +248,15 @@ test('[业务] ElementAnchorV2 跨端扩展：支持 surfaceKind/nativeLocator/u
   assert.equal(publicSafe.anchor.sourceRef, undefined);
   assert.equal(publicSafe.anchor.sourceHint, undefined);
   assert.ok(publicSafe.anchor.trail.every(s => s.replayable === false));
+
+  // 常规 Web 项目目录名 app/src/... 保持提取为 src/...，Android/Harmony 标准模块保留 app/src/main/... 与 entry/src/main/...
+  assert.equal(
+    sanitizeSourceHint({ framework: 'react', file: `${fakeHostPrefix}/app/src/orders/ConfirmButton.tsx` })?.file,
+    'src/orders/ConfirmButton.tsx',
+  );
+  assert.equal(
+    sanitizeSourceHint({ framework: 'compose', file: `${fakeHostPrefix}/shop-android/app/src/main/java/com/shop/PayScreen.kt` })?.file,
+    'app/src/main/java/com/shop/PayScreen.kt',
+  );
 });
 
