@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -273,7 +273,14 @@ export async function captureIosSimulatorSurface({
   const target = safeId ? (booted.find(d => d.id === safeId) ?? { id: safeId, name: safeId }) : booted[0];
   if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先启动模拟器或直接传入截图文件');
 
-  const { stdout: shotBuf } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', target.id, 'screenshot', '--type=png', '-'], { encoding: 'buffer' });
+  const localImg = path.join(os.tmpdir(), `miyoo-ios-cap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`);
+  let shotBuf;
+  try {
+    const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', target.id, 'screenshot', '--type=png', localImg], { encoding: 'buffer' });
+    shotBuf = await readFile(localImg).catch(() => stdout);
+  } finally {
+    await rm(localImg, { force: true }).catch(() => {});
+  }
   const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
   const matched = matchDevicePreset({ platform: 'ios', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight });
 
@@ -432,7 +439,7 @@ export async function captureHarmonyHdcSurface({
     await runCmd(execFileImpl, 'hdc', [...base, 'file', 'recv', remoteImg, localImg]);
     shotBuf = await readFile(localImg);
   } finally {
-    await import('node:fs/promises').then(fs => fs.rm(localImg, { force: true })).catch(() => {});
+    await rm(localImg, { force: true }).catch(() => {});
     await runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', remoteImg]).catch(() => {});
   }
   const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
