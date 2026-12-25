@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChatSendButton, IconButton, Popover, Text } from '../ui/controls';
+import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoicePill } from '../ui/voice-pill';
 import { MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
-import { AgentPickerPanel } from './agent-picker-popover';
+import { AgentPickerPopover } from './agent-picker-popover';
 import { SlashCommandMenu, handleSlashKeyDown } from './slash-command-menu';
 import {
   SLASH_ITEM_KINDS,
@@ -17,7 +17,7 @@ import {
 
 const EMPTY = Object.freeze([]);
 export const CAPSULE_EXPANDED_WIDTH = 368;
-export const CAPSULE_SINGLE_ROW_HEIGHT = 48;
+export const CAPSULE_SINGLE_ROW_HEIGHT = 44;
 export const CAPSULE_SINGLE_LINE_HEIGHT = 20;
 export const CAPSULE_MAX_HEIGHT = 140;
 export const CAPSULE_COLLAPSE_HYSTERESIS_RATIO = 0.78;
@@ -156,7 +156,7 @@ export function resolveCapsuleMultilineState({
 
 /**
  * 随行 AI 阶段 ② 368px 舒适胶囊输入框：
- * - 单行高度 ~48px、14px/20px 字号（左：MiYoo IP 平滑形变的 `+` 会话/模型面板触发器；中：单行自动撑高输入框；右：语音 + 发送）；
+ * - 单行精确 44px、14px/20px 字号（左：MiYoo IP 平滑形变的 `+` 会话/模型面板触发器；中：单行自动撑高输入框；右：语音 + 发送）；
  * - 引入基于真实/估算像素宽度的单行⇄多行滞回判定与同步首帧抑制，叠加外框平滑高度过渡，彻底零跳帧；
  * - 唯一提交动作：回车或点发送直发本场景热会话。
  */
@@ -224,11 +224,17 @@ export function CompanionCapsule({
   const capsuleRef = useRef(null);
   const innerRef = useRef(null);
   const inputRef = useRef(null);
-  const openAtDownRef = useRef(false);
   const singleLineWidthRef = useRef(0);
   const frameHeightRef = useRef(null);
   const multilineRef = useRef(multiline);
   multilineRef.current = multiline;
+
+  const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
+  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
+  const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
+  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
+  const isSingleRowSteady = !multiline && !hasContextBar;
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
 
@@ -284,7 +290,7 @@ export function CompanionCapsule({
     return () => observer.disconnect();
   }, [text, multiline, onMultilineChange]);
 
-  // 监测内层自然高度并驱动外框平滑过渡，单行⇄多行及逐行撑高零跳帧
+  // 监测内层自然高度（offsetHeight 不受 CSS transform 缩放失真影响），单行无上下文稳定态释放高度锁定
   useLayoutEffect(() => {
     const inner = innerRef.current;
     if (!inner || reduced) {
@@ -294,7 +300,7 @@ export function CompanionCapsule({
       return undefined;
     }
     const syncFrame = () => {
-      const nextH = Math.ceil(inner.getBoundingClientRect?.().height || inner.offsetHeight || 0);
+      const nextH = Math.ceil(inner.offsetHeight || 0);
       if (nextH > 0 && nextH !== frameHeightRef.current) {
         if (frameHeightRef.current !== null) setHeightAnimating(true);
         frameHeightRef.current = nextH;
@@ -306,7 +312,7 @@ export function CompanionCapsule({
     const observer = new ResizeObserver(syncFrame);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [reduced]);
+  }, [reduced, multiline, hasContextBar]);
 
   const slashTrigger = useMemo(() => parseSlashTrigger(text, caret), [text, caret]);
   const slashSig = slashTrigger ? `${slashTrigger.start}:${slashTrigger.query}` : '';
@@ -377,11 +383,6 @@ export function CompanionCapsule({
     }
   };
 
-  const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
-  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
-  const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
-  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
   const isMorphEntry = Boolean(morphFromPill && !reduced);
   const contentFadeTransition = reduced
     ? { duration: MOTION_DURATION.reduced }
@@ -454,11 +455,39 @@ export function CompanionCapsule({
         />
       )}
 
+      <AgentPickerPopover
+        open={agentPickerOpen}
+        anchorRef={capsuleRef}
+        placement="above"
+        alignment="start"
+        testId="companion-agent-popover"
+        popoverClassName="companion-agent-popover"
+        view={agentPickerView}
+        onViewChange={setAgentPickerView}
+        launchState={launchState}
+        agents={sceneSessions.length ? sceneSessions : agents}
+        selectedAgentId={targetAgent?.agentId ?? null}
+        currentGroupId={sceneId}
+        currentGroupTitle={sceneTitle}
+        storage={storage}
+        confirmLabel="新建并设为当前"
+        onSelectSession={agent => {
+          onSelectSession?.(agent);
+          onAgentPickerOpenChange?.(false);
+        }}
+        onConfirmLaunch={onConfirmLaunch ? async cfg => {
+          const res = await onConfirmLaunch(cfg);
+          if (res?.ok) onAgentPickerOpenChange?.(false);
+          return res;
+        } : null}
+        onClose={() => onAgentPickerOpenChange?.(false)}
+      />
+
       <motion.div
         className="companion-capsule-frame"
         data-height-animating={heightAnimating ? 'true' : undefined}
         initial={false}
-        animate={!reduced && frameHeight ? { height: frameHeight } : undefined}
+        animate={reduced ? undefined : (isSingleRowSteady && !heightAnimating ? { height: 'auto' } : (frameHeight ? { height: frameHeight } : undefined))}
         transition={reduced ? { duration: 0 } : HEIGHT_EASE_TRANSITION}
         onAnimationComplete={() => setHeightAnimating(false)}
       >
@@ -551,75 +580,24 @@ export function CompanionCapsule({
               transition={layoutSpring}
               className="companion-capsule-leading"
             >
-              <Popover
-                isOpen={agentPickerOpen}
-                onOpenChange={nextOpen => onAgentPickerOpenChange?.(nextOpen)}
-                placement="above"
-                alignment="start"
-                width={304}
-                padding={0}
-                className="companion-agent-popover"
-                hasLightDismiss
-                hasEscapeDismiss
+              <IconButton
+                size="sm"
+                variant="ghost"
+                className="companion-agent-trigger companion-capsule-icon-btn"
                 label="选择会话与模型"
-                content={
-                  <div
-                    className="companion-agent-popover-body"
-                    data-testid="companion-agent-popover"
-                    onPointerDown={event => event.stopPropagation()}
-                    onClick={event => event.stopPropagation()}
-                  >
-                    <AgentPickerPanel
-                      view={agentPickerView}
-                      onViewChange={setAgentPickerView}
-                      launchState={launchState}
-                      agents={sceneSessions.length ? sceneSessions : agents}
-                      selectedAgentId={targetAgent?.agentId ?? null}
-                      currentGroupId={sceneId}
-                      currentGroupTitle={sceneTitle}
-                      storage={storage}
-                      confirmLabel="新建并设为当前"
-                      onSelectSession={agent => {
-                        onSelectSession?.(agent);
-                        onAgentPickerOpenChange?.(false);
-                      }}
-                      onConfirmLaunch={onConfirmLaunch ? async cfg => {
-                        const res = await onConfirmLaunch(cfg);
-                        if (res?.ok) onAgentPickerOpenChange?.(false);
-                        return res;
-                      } : null}
-                      onClose={() => onAgentPickerOpenChange?.(false)}
-                    />
-                  </div>
-                }
-              >
-                {triggerProps => (
-                  <IconButton
-                    {...triggerProps}
-                    size="sm"
-                    variant="ghost"
-                    className="companion-agent-trigger companion-capsule-icon-btn"
-                    label="选择会话与模型"
-                    tooltip={agentButtonTooltip}
-                    data-testid="companion-agent-trigger"
-                    aria-expanded={agentPickerOpen}
-                    icon={triggerIconNode}
-                    onPointerDown={event => {
-                      event.stopPropagation();
-                      openAtDownRef.current = agentPickerOpen;
-                    }}
-                    onClick={event => {
-                      event.stopPropagation();
-                      const wasOpenOnPress = openAtDownRef.current;
-                      openAtDownRef.current = false;
-                      if (!wasOpenOnPress && !agentPickerOpen) {
-                        onAgentPickerOpenChange?.(true);
-                      }
-                      triggerProps.onClick?.(event);
-                    }}
-                  />
-                )}
-              </Popover>
+                tooltip={agentButtonTooltip}
+                data-testid="companion-agent-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={agentPickerOpen}
+                icon={triggerIconNode}
+                onPointerDown={event => {
+                  event.stopPropagation();
+                }}
+                onClick={event => {
+                  event.stopPropagation();
+                  onAgentPickerOpenChange?.(!agentPickerOpen);
+                }}
+              />
             </motion.div>
 
             <motion.div

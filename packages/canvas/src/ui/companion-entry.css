@@ -183,7 +183,7 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 极简胶囊：368px 舒展宽度 + 14px/20px 字号，单行 ~48px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
+/* 阶段 ② 极简胶囊：368px 舒展宽度 + 14px/20px 字号，单行精确 44px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
 .companion-capsule {
   position: relative;
   display: flex;
@@ -211,21 +211,6 @@
 
 .companion-capsule[data-multiline="true"] .companion-capsule-inner {
   padding: var(--spacing-md);
-}
-
-.companion-slash-slot {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 100%;
-  margin-block-end: var(--spacing-xs);
-  z-index: 4;
-}
-
-.companion-slash-slot[data-placement="bottom"] {
-  inset-block-end: auto;
-  inset-block-start: 100%;
-  margin-block-end: 0;
-  margin-block-start: var(--spacing-xs);
 }
 
 .companion-capsule-context {
@@ -349,7 +334,7 @@
   align-items: center;
   column-gap: var(--spacing-sm);
   row-gap: 0;
-  min-block-size: 32px;
+  min-block-size: 0;
 }
 
 .companion-capsule[data-multiline="true"] .companion-capsule-body {

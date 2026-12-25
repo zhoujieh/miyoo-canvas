@@ -26,7 +26,7 @@ export const COMPANION_ANCHOR_KINDS = Object.freeze({
 
 export const COMPANION_PILL_SIZE = 44;
 export const COMPANION_COMPOSER_WIDTH = 368;
-export const COMPANION_COMPOSER_HEIGHT = 48;
+export const COMPANION_COMPOSER_HEIGHT = 44;
 export const COMPANION_CARD_WIDTH = 420;
 export const COMPANION_CARD_HEIGHT = 460;
 export const COMMENT_PIN_SIZE = 34;

@@ -665,18 +665,23 @@ export function bindCompanionPointerTracker({
     if (!wasActive || !latestCursor || !canSyncAfterSpacePan()) return;
     onCommitPoint(latestCursor, { fromSpacePan: true });
   };
+  const onBlur = () => {
+    spacePanActive = false;
+  };
 
   win.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
   win.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
   win.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
   win.addEventListener('keydown', onKeyDown, { capture: true });
   win.addEventListener('keyup', onKeyUp, { capture: true });
+  win.addEventListener('blur', onBlur);
   return () => {
     win.removeEventListener('pointermove', onPointerMove, { capture: true });
     win.removeEventListener('pointerdown', onPointerDown, { capture: true });
     win.removeEventListener('pointerup', onPointerUp, { capture: true });
     win.removeEventListener('keydown', onKeyDown, { capture: true });
     win.removeEventListener('keyup', onKeyUp, { capture: true });
+    win.removeEventListener('blur', onBlur);
   };
 }
 

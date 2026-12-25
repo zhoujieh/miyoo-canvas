@@ -341,27 +341,20 @@ test('[业务] companion-entry：点击左侧模型/会话选择器阻止冒泡�
 
   let capturedPopover = null;
   let capturedTriggerBtn = null;
-  let popoverToggleCount = 0;
   function CapsuleProbe() {
     const capsuleTree = CompanionCapsule({
       ...capturedCapsule.props,
     });
-    capturedPopover = findElementInTree(capsuleTree, el => el?.props?.className === 'companion-agent-popover');
-    if (typeof capturedPopover?.props?.children === 'function') {
-      const triggerNode = capturedPopover.props.children({
-        onClick: () => { popoverToggleCount += 1; },
-        'aria-haspopup': 'dialog',
-        'aria-expanded': false,
-      });
-      capturedTriggerBtn = findElementInTree(triggerNode, el => el?.props?.['data-testid'] === 'companion-agent-trigger');
-    }
+    capturedPopover = findElementInTree(capsuleTree, el => el?.props?.testId === 'companion-agent-popover');
+    capturedTriggerBtn = findElementInTree(capsuleTree, el => el?.props?.['data-testid'] === 'companion-agent-trigger');
     return capsuleTree;
   }
   renderToStaticMarkup(React.createElement(CapsuleProbe));
   assert.ok(capturedTriggerBtn?.props?.onPointerDown);
   assert.ok(capturedTriggerBtn?.props?.onClick);
-  assert.equal(capturedPopover.props.hasLightDismiss, true);
-  assert.equal(capturedPopover.props.hasEscapeDismiss, true);
+  assert.equal(capturedPopover.props.placement, 'above');
+  assert.equal(capturedPopover.props.alignment, 'start');
+  assert.equal(capturedPopover.props.popoverClassName, 'companion-agent-popover');
 
   let pointerDownStopped = false;
   let clickStopped = false;
@@ -370,7 +363,6 @@ test('[业务] companion-entry：点击左侧模型/会话选择器阻止冒泡�
 
   assert.equal(pointerDownStopped, true);
   assert.equal(clickStopped, true);
-  assert.equal(popoverToggleCount, 1);
   assert.equal(state.dirty.hasOpenSubmenu, true);
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
 
@@ -381,10 +373,9 @@ test('[业务] companion-entry：点击左侧模型/会话选择器阻止冒泡�
   assert.equal(state.phase, COMPANION_STATES.COMPOSER);
   assert.equal(dispatched.some(a => a.type === 'POINTER_LEAVE'), false);
 
-  const menuHtml = renderToStaticMarkup(capturedPopover.props.content);
-  assert.match(menuHtml, /data-testid="companion-agent-popover"/);
-  assert.doesNotMatch(menuHtml, /data-testid="companion-expand-session"/);
-  assert.doesNotMatch(menuHtml, /companion-save-comment-only/);
+  assert.equal(typeof capturedPopover.props.onClose, 'function');
+  assert.equal(typeof capturedPopover.props.onSelectSession, 'function');
+  assert.equal(capturedPopover.props.onExpandSession, undefined);
 });
 
 test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空白隐藏无待机位、按 V 选元素即现入口且改属性落气泡、评论按权限分流', async () => {

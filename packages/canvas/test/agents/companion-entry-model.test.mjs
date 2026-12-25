@@ -54,7 +54,7 @@ test('[业务] companion-entry-model：6 态状态机快移进 pill 必入 hover
   assert.equal(POINTER_SPEED_THRESHOLD, 0.35);
   assert.equal(COMPANION_PILL_SIZE, 44);
   assert.equal(COMPANION_COMPOSER_WIDTH, 368);
-  assert.equal(COMPANION_COMPOSER_HEIGHT, 48);
+  assert.equal(COMPANION_COMPOSER_HEIGHT, 44);
   assert.equal(COMPANION_CARD_WIDTH, 420);
   assert.equal(EDGE_HYSTERESIS_PX, 28);
   assert.equal(computePointerSpeed({ x: 0, y: 0, t: 0 }, { x: 100, y: 0, t: 100 }), 1);
@@ -361,7 +361,7 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
   assert.ok(crowdedPos.side === 'top' || crowdedPos.side === 'bottom');
   assert.equal(overlapsRect(crowdedPos, activeEl), false);
 
-  // 6) 无 STANDBY 待机位；COMMENT_DRAFT 使用 48px 单行视觉高度严格居中对齐 anchor.point.y - 24
+  // 6) 无 STANDBY 待机位；COMMENT_DRAFT 使用 44px 单行视觉高度严格居中对齐 anchor.point.y - 22
   assert.equal('STANDBY' in COMPANION_ANCHOR_KINDS, false);
   assert.equal(computeCompanionPlacement({ anchor: null, viewport, toolbarRect, bottomBarRect }), null);
   const commentDraftPos = computeCompanionPlacement({
@@ -369,9 +369,9 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
     viewport, phase: COMPANION_STATES.COMPOSER, obstacles: baseObstacles, toolbarRect, bottomBarRect,
   });
   assert.equal(commentDraftPos.side, 'right');
-  assert.equal(commentDraftPos.height, 48);
+  assert.equal(commentDraftPos.height, 44);
   assert.equal(commentDraftPos.x, 640 + COMMENT_PIN_SIZE / 2 + COMMENT_PIN_GAP_PX);
-  assert.equal(commentDraftPos.y, 360 - 24);
+  assert.equal(commentDraftPos.y, 360 - 22);
 
   const nearRightDraft = computeCompanionPlacement({
     anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'c-2', boardId: 'b-1', point: { x: 1260, y: 360 } },
@@ -379,7 +379,7 @@ test('[业务] companion-placement：单画板/多画板/元素硬避障四向�
   });
   assert.equal(nearRightDraft.side, 'left');
   assert.equal(nearRightDraft.x, 1260 - COMMENT_PIN_SIZE / 2 - COMMENT_PIN_GAP_PX - COMPANION_COMPOSER_WIDTH);
-  assert.equal(nearRightDraft.y, 360 - 24);
+  assert.equal(nearRightDraft.y, 360 - 22);
 
   // 7) 展开阶段 lockedSide 锁死绝不跳边
   const lockedCard = computeCompanionPlacement({
@@ -759,7 +759,7 @@ test('[业务] companion-placement（#130L）：容器选中态行为落点优�
 
   const blankRightComposer = place(boardAnchor, { x: 820, y: 420 }, { phase: COMPANION_STATES.COMPOSER, lockedSide: blankRightPill.side });
   assert.deepEqual({ side: blankRightComposer.side, x: blankRightComposer.x, y: blankRightComposer.y, w: blankRightComposer.width, h: blankRightComposer.height },
-    { side: 'right', x: blankRightPill.x, y: blankRightPill.y, w: 368, h: 48 });
+    { side: 'right', x: blankRightPill.x, y: blankRightPill.y, w: 368, h: 44 });
   assertZeroOverlap(blankRightComposer, allAvoid, 'board blank-right composer');
 
   // 2) 靠右工具栏空白区自动选 left；窄竖条按上下空间选 bottom / top

@@ -271,14 +271,6 @@
   padding: var(--spacing-xs) var(--spacing-sm) 0;
 }
 
-.csc-slash-slot {
-  position: absolute;
-  inset-inline: var(--spacing-sm);
-  inset-block-end: 100%;
-  margin-block-end: var(--spacing-xs);
-  z-index: 2;
-}
-
 .csc-context-strip {
   display: flex;
   flex-direction: column;

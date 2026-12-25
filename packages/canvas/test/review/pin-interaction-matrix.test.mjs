@@ -447,5 +447,15 @@ test('[业务] 空格平移后同步松手光标 lastPointerPoint（普通 point
   listeners.get('keydown')({ code: 'Space', key: ' ' });
   listeners.get('keyup')({ code: 'Space', key: ' ' });
   assert.equal(committed.length, countBefore);
+
+  // 失焦 blur 重置 spacePanActive，避免切窗口后普通 pointerup 误触同步
+  currentState = createCompanionEntryState({ phase: COMPANION_STATES.PILL, gestureSuppressed: false });
+  listeners.get('keydown')({ code: 'Space', key: ' ' });
+  listeners.get('blur')();
+  listeners.get('pointermove')({ clientX: 900, clientY: 500 });
+  listeners.get('pointerup')({ clientX: 905, clientY: 505 });
+  assert.equal(committed.length, countBefore);
+
   dispose();
+  assert.equal(listeners.has('blur'), false);
 });

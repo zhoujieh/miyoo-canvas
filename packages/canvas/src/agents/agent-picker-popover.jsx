@@ -624,6 +624,7 @@ export function AgentPickerPopover({
   placement = 'above',
   alignment = 'end',
   testId = 'agent-picker-popover',
+  popoverClassName = '',
   focusNonce = 0,
   trapOutsideClick = false,
   onClose = null,
@@ -757,7 +758,7 @@ export function AgentPickerPopover({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <div ref={popoverRef} className="agent-picker-popover ui-glass" data-agent-picker-surface={themeMode}>
+        <div ref={popoverRef} className={['agent-picker-popover', 'ui-glass', popoverClassName].filter(Boolean).join(' ')} data-agent-picker-surface={themeMode}>
           <AgentPickerPanel {...panelProps} onClose={onClose} />
         </div>
       </Presence>

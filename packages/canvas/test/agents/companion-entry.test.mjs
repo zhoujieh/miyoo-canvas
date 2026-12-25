@@ -517,9 +517,9 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     jsx: 'automatic',
   });
 
-  // 1) 宽度 368px + 48px 单行高度 + 极光细边在 pill / composer / session-card / shared-layout 四态持续保留
+  // 1) 宽度 368px + 44px 单行高度 + 极光细边在 pill / composer / session-card / shared-layout 四态持续保留
   assert.equal(CAPSULE_EXPANDED_WIDTH, 368);
-  assert.equal(CAPSULE_SINGLE_ROW_HEIGHT, 48);
+  assert.equal(CAPSULE_SINGLE_ROW_HEIGHT, 44);
 
   const viewportRect = { left: 0, top: 0, width: 1280, height: 760 };
   const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-home', rect: { left: 320, top: 140, width: 390, height: 480 } };
@@ -540,7 +540,7 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     store,
   }));
   assert.equal(capturedSurface.props.animate.width, 368);
-  assert.equal(capturedSurface.props.animate.borderRadius, 24);
+  assert.equal(capturedSurface.props.animate.borderRadius, 22);
   assert.match(composerHtml, /data-testid="companion-pill-brand-ring"/, '展开为胶囊后持续保留极光边框');
   assert.match(composerHtml, /data-testid="companion-trigger-plus"/, '左侧触发器默认为干净 + 号');
   assert.match(composerHtml, /data-glyph="Plus"/);
@@ -653,25 +653,32 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
   );
   assert.ok(estimateCapsuleTextWidthPx('中文宽度估算', 16) > estimateCapsuleTextWidthPx('abcdef', 16));
 
-  // 4) + 弹窗去掉底部「展开本场景完整会话」，保留会话列表与新建入口
+  // 4) + 弹窗迁移为顶层 Portal AgentPickerPopover（above + start + 8px 锚边），且单行稳态释放高度锁定
   let capturedPopover = null;
+  let capturedFrame = null;
   function PopoverProbe(props) {
     const tree = CompanionCapsule(props);
-    capturedPopover = findElementInTree(tree, el => el?.props?.className === 'companion-agent-popover');
+    capturedPopover = findElementInTree(tree, el => el?.props?.testId === 'companion-agent-popover');
+    capturedFrame = findElementInTree(tree, el => el?.props?.className === 'companion-capsule-frame');
     return tree;
   }
   renderToStaticMarkup(React.createElement(PopoverProbe, {
     text: '',
+    agentPickerOpen: true,
     agents: [{ agentId: 'claude-1', name: 'Claude', groupIds: ['scene-1'] }],
     sceneSessions: [{ agentId: 'claude-1', name: 'Claude', groupIds: ['scene-1'] }],
     launchState: { available: true, agents: [{ id: 'claude', name: 'Claude', installed: true }] },
     onExpandSession: () => {},
   }));
-  assert.ok(capturedPopover, 'expected companion-agent-popover');
-  const popoverHtml = renderToStaticMarkup(capturedPopover.props.content);
-  assert.match(popoverHtml, /data-testid="agent-session-list"/);
-  assert.match(popoverHtml, /data-testid="agent-create-session-trigger"/);
-  assert.doesNotMatch(popoverHtml, /companion-expand-session|companion-agent-popover-footer|展开本场景完整会话/);
+  assert.ok(capturedPopover, 'expected AgentPickerPopover portal for companion-agent-popover');
+  assert.equal(capturedPopover.props.open, true);
+  assert.equal(capturedPopover.props.placement, 'above');
+  assert.equal(capturedPopover.props.alignment, 'start');
+  assert.equal(capturedPopover.props.popoverClassName, 'companion-agent-popover');
+  assert.ok(capturedPopover.props.anchorRef, 'expected capsule anchorRef for portal positioning');
+  assert.deepEqual(capturedFrame?.props?.animate, { height: 'auto' }, '单行无上下文稳定态释放 height 锁定防 116px 空白洞');
+  assert.equal(capturedPopover.props.agents.length, 1);
+  assert.equal(capturedPopover.props.onExpandSession, undefined);
 });
 
 test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（无回车直发）、原地撤销按钮回调与移除气泡闭环', async () => {
