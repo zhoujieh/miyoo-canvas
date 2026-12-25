@@ -27,7 +27,8 @@ export function isIsolatedSubdomainSource(source) {
 
 export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board.source;
-  if (source.kind !== 'url') return null;
+  if (!source || (source.kind !== 'url' && source.kind !== 'miniapp')) return null;
+  if (source.kind === 'miniapp' && !source.url && !(source.service && source.path)) return null;
   if (source.url) return { url: source.url };
   const service = services.get(source.service);
   if (!service) return null;

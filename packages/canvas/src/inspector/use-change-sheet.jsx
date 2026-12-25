@@ -1,136 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
-import { serializeAvatarExtension } from '../review/review-author.mjs';
-import { readJsonResponse, requestJson, requestJsonResponse } from '../lib/request-json.mjs';
+import { deriveSheetSummary, hydrateServerChangeSheet, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
+import { readJsonResponse, requestJson } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+import {
+  buildStyleDiffChanges,
+  createDebouncedSceneRefresher,
+  createDoneItemTracker,
+  createDoneSceneTracker,
+  normalizeElementPoint,
+} from './change-sheet-trackers.mjs';
+import { useChangeSheetDeliveryActions } from './use-change-sheet-actions.mjs';
 
-export { readJsonResponse };
-
-function normalizeElementPoint(rect, device) {
-  if (!rect || !device || !(device.w > 0) || !(device.h > 0)) return null;
-  if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
-  return {
-    x: Math.max(0, Math.min(1, (rect.x + rect.w / 2) / device.w)),
-    y: Math.max(0, Math.min(1, (rect.y + rect.h / 2) / device.h)),
-  };
-}
-
-function buildStyleDiffChanges(beforeDraft, afterDraft) {
-  const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
-  const beforeChanges = Array.isArray(beforeDraft?.changes) ? beforeDraft.changes : [];
-  const beforeByProp = new Map(beforeChanges.map(change => [change.prop, change]));
-  const afterByProp = new Map(afterChanges.map(change => [change.prop, change]));
-  // 不把同一元素上未编辑的旧属性随其它属性一起回写。
-  const result = afterChanges.filter(change => {
-    const prev = beforeByProp.get(change.prop);
-    return !prev || prev.after !== change.after ||
-      (prev.token?.reference ?? prev.token) !== (change.token?.reference ?? change.token);
-  }).map(change => ({
-    prop: change.prop,
-    label: change.label ?? change.prop,
-    before: change.before ?? null,
-    after: change.after ?? null,
-    token: change.token?.reference ?? change.token ?? null,
-  }));
-
-  for (const prev of beforeChanges) {
-    if (!afterByProp.has(prev.prop)) {
-      result.push({
-        prop: prev.prop,
-        label: prev.label ?? prev.prop,
-        before: prev.before ?? null,
-        after: prev.before ?? null,
-        token: null,
-      });
-    }
-  }
-  return result;
-}
-
-function isAwaitingVerifyItem(item) {
-  if (!item || item.removedFromSource || item.legacyResolved) return false;
-  if (item.unifiedState) return item.unifiedState === 'awaiting_verify';
-  return (item.status === 'done' || item.status === 'replied')
-    && !item.hasUnverifiedFollowUp
-    && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
-}
-
-/**
- * 追踪修改单各条目进入「待验证（done / replied）」的状态迁移：
- * - 初次加载（loaded 为 false 或首次建立基线）仅记录当前基线，绝不触发刷新；
- * - 此后任意条目从非待验证态新变为待验证时，返回对应条目列表。
- */
-export function createDoneItemTracker() {
-  let initialized = false;
-  let prevDoneById = new Map();
-
-  return function collectNewlyDoneItems({ loaded = true, items = [] } = {}) {
-    if (!loaded) return [];
-    const nextDoneById = new Map();
-    const newlyDoneItems = [];
-    for (const item of items) {
-      if (!item?.id) continue;
-      const doneNow = isAwaitingVerifyItem(item);
-      nextDoneById.set(item.id, doneNow);
-      if (initialized && doneNow && !prevDoneById.get(item.id)) {
-        newlyDoneItems.push(item);
-      }
-    }
-    initialized = true;
-    prevDoneById = nextDoneById;
-    return newlyDoneItems;
-  };
-}
-
-/**
- * 追踪修改单各条目进入「待验证（done）」的状态迁移：
- * - 初次加载（loaded 为 false 或首次建立基线）仅记录当前基线，绝不触发刷新；
- * - 此后任意条目从非待验证态（如 pending/notified/acked/queued/processing 或待返修）新变为待验证时，返回对应 sceneId。
- */
-export function createDoneSceneTracker() {
-  const trackItems = createDoneItemTracker();
-
-  return function collectNewlyDoneScenes({ loaded = true, items = [] } = {}) {
-    const newlyDoneItems = trackItems({ loaded, items });
-    const newlyDoneScenes = new Set();
-    for (const item of newlyDoneItems) {
-      if (item.sceneId) newlyDoneScenes.add(item.sceneId);
-      for (const sId of item.affectedScenes ?? []) newlyDoneScenes.add(sId);
-    }
-    return [...newlyDoneScenes];
-  };
-}
-
-/**
- * 按 sceneId 合并防抖刷新调度器（默认 300ms）：
- * 同一画板短时间内收到多条完成回执只触发一次刷新，不同画板互不干扰。
- */
-export function createDebouncedSceneRefresher(onRefreshScene, delayMs = 300) {
-  const timers = new Map();
-  return {
-    schedule(sceneId) {
-      if (!sceneId || typeof onRefreshScene !== 'function') return;
-      if (timers.has(sceneId)) clearTimeout(timers.get(sceneId));
-      const timer = setTimeout(() => {
-        timers.delete(sceneId);
-        void onRefreshScene(sceneId);
-      }, delayMs);
-      timers.set(sceneId, timer);
-    },
-    cancel(sceneId) {
-      if (!sceneId) return;
-      const timer = timers.get(sceneId);
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timers.delete(sceneId);
-      }
-    },
-    clear() {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    },
-  };
-}
+export { createDebouncedSceneRefresher, createDoneItemTracker, createDoneSceneTracker, readJsonResponse };
 
 export function useChangeSheet({
   projectIdHint,
@@ -344,7 +225,6 @@ export function useChangeSheet({
     targetType = null,
     skills = [],
     preferredMcps = [],
-    sessionId = null,
     beforeSnapshotKey = null,
   } = {}) => {
     const trimmed = String(text ?? '').trim();
@@ -451,296 +331,23 @@ export function useChangeSheet({
     });
   }, []);
 
-  const notifyAgent = useCallback(async (targetOrOptions = null) => {
-    const options = targetOrOptions && typeof targetOrOptions === 'object' && !Array.isArray(targetOrOptions)
-      ? targetOrOptions
-      : { targetAgentId: targetOrOptions };
-    const { targetAgentId = null, itemIds = null, sceneIds = null, serviceId = null } = options;
-    const normalizedItemIds = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [];
-    const normalizedSceneIds = Array.isArray(sceneIds) ? sceneIds.filter(Boolean) : [];
-    const isDirect = normalizedItemIds.length > 0;
-    if (!isDirect && inFlightRef.current) return false;
-    notifyDepthRef.current += 1;
-    inFlightRef.current = true;
-    setInFlight(true);
-    reportError('');
-    noticeRef.current = '';
-    try {
-      return await enqueue(async () => {
-        const current = payloadRef.current ?? await fetchChanges();
-        const result = await requestJson('/api/changes/notify', {
-          method: 'POST',
-          withPageToken: true,
-          body: {
-            projectId: current.projectId,
-            ...(typeof targetAgentId === 'string' && targetAgentId.trim() ? { targetAgentId: targetAgentId.trim() } : {}),
-            ...(normalizedItemIds.length ? { itemIds: normalizedItemIds } : {}),
-            ...(normalizedSceneIds.length ? { sceneIds: normalizedSceneIds } : {}),
-            ...(typeof serviceId === 'string' && serviceId.trim() ? { serviceId: serviceId.trim() } : {}),
-          },
-        });
-        if (result?.split && typeof result.message === 'string' && result.message) {
-          noticeRef.current = result.message;
-        }
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        return true;
-      });
-    } catch (err) {
-      if (err?.payload?.data) {
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
-      }
-      reportError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
-      return false;
-    } finally {
-      notifyDepthRef.current = Math.max(0, notifyDepthRef.current - 1);
-      if (notifyDepthRef.current === 0) {
-        inFlightRef.current = false;
-        setInFlight(false);
-      }
-    }
-  }, [enqueue, fetchChanges, applyServerPayload]);
-
-  const recallItems = useCallback(async itemIds => {
-    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
-    if (!ids.length) return false;
-    return enqueue(async () => {
-      setError('');
-      const execute = async () => {
-        const current = payloadRef.current ?? await fetchChanges();
-        const etag = etagRef.current ?? 'missing';
-        return requestJson('/api/changes/recall', {
-          method: 'POST',
-          etag,
-          withPageToken: true,
-          body: {
-            projectId: current.projectId,
-            itemIds: ids,
-          },
-        });
-      };
-      try {
-        const result = await execute();
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        return true;
-      } catch (err) {
-        if (err?.status === 409 && err?.code === 'ETAG_CONFLICT') {
-          try {
-            await fetchChanges();
-            const retried = await execute();
-            applyServerPayload({ ...(payloadRef.current ?? {}), ...retried });
-            return true;
-          } catch (retryErr) {
-            if (retryErr?.payload?.data) {
-              applyServerPayload({ ...(payloadRef.current ?? {}), ...retryErr.payload });
-            }
-            setError(retryErr.message);
-            return false;
-          }
-        }
-        if (err?.payload?.data) {
-          applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
-        }
-        setError(err.message);
-        await fetchChanges().catch(() => {});
-        return false;
-      }
-    });
-  }, [enqueue, fetchChanges, applyServerPayload]);
-
-  const retryBatch = useCallback(async batchId => {
-    if (!batchId || inFlightRef.current) return false;
-    inFlightRef.current = true;
-    setInFlight(true);
-    setError('');
-    try {
-      return await enqueue(async () => {
-        const current = payloadRef.current ?? await fetchChanges();
-        const result = await requestJson('/api/changes/retry', {
-          method: 'POST',
-          withPageToken: true,
-          body: { projectId: current.projectId, batchId },
-        });
-        await fetchChanges();
-        return result;
-      });
-    } catch (err) {
-      setError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
-      return false;
-    } finally {
-      inFlightRef.current = false;
-      setInFlight(false);
-    }
-  }, [enqueue, fetchChanges]);
-
-  const supersedeBatch = useCallback(async batchId => {
-    if (!batchId || inFlightRef.current) return false;
-    inFlightRef.current = true;
-    setInFlight(true);
-    setError('');
-    try {
-      return await enqueue(async () => {
-        const current = payloadRef.current ?? await fetchChanges();
-        const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/supersede', {
-          method: 'POST',
-          etag,
-          withPageToken: true,
-          body: {
-            projectId: current.projectId,
-            batchId,
-            confirmDuplicateRisk: true,
-            renotify: true,
-          },
-        });
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        return true;
-      });
-    } catch (err) {
-      if (err?.payload?.data) {
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
-      }
-      setError(err.message);
-      await enqueue(() => fetchChanges().catch(() => {}));
-      return false;
-    } finally {
-      inFlightRef.current = false;
-      setInFlight(false);
-    }
-  }, [enqueue, fetchChanges, applyServerPayload]);
-
-  const verifyItems = useCallback(async (itemIds, { allowPending = false } = {}) => {
-    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
-    if (!ids.length) return false;
-    const reviewed = ids.map(id => state.items.find(item => item.id === id));
-    return enqueue(async () => {
-      setError('');
-      try {
-        // MCP 的分项回报可能早于 SSE。只在用户刚核对的版本仍有效时使用最新整单 ETag。
-        const current = await fetchChanges();
-        if (!allowPending) {
-          for (const item of reviewed) {
-            const latest = current.data.items.find(entry => entry.id === item?.id);
-            if (!sameReviewVersion(item, latest)) {
-              throw new Error('待验条目已变化，请重新核对后再验证');
-            }
-          }
-        }
-        const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/verify', {
-          method: 'POST',
-          etag,
-          withPageToken: true,
-          body: {
-            projectId: current.projectId,
-            itemIds: ids,
-            verifiedBy: 'user',
-            ...(allowPending ? { allowPending: true } : {}),
-          },
-        });
-        const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        if (nextFocus && result.data) {
-          const selectRes = await requestJsonResponse('/api/changes', {
-            method: 'PATCH',
-            etag: etagRef.current ?? 'missing',
-            withPageToken: true,
-            body: {
-              op: 'select',
-              projectId: result.projectId,
-              selectedItemId: nextFocus,
-            },
-          }).catch(() => null);
-          if (selectRes?.ok && selectRes.payload) {
-            applyServerPayload({ ...(payloadRef.current ?? {}), ...selectRes.payload });
-          }
-        }
-        return true;
-      } catch (err) {
-        setError(err.message);
-        await fetchChanges().catch(() => {});
-        return false;
-      }
-    });
-  }, [enqueue, fetchChanges, applyServerPayload, state.items]);
-
-  const markHandled = useCallback(async itemIds => {
-    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
-    if (!ids.length) return false;
-    return enqueue(async () => {
-      setError('');
-      try {
-        const current = await fetchChanges();
-        const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/mark-handled', {
-          method: 'POST',
-          etag,
-          withPageToken: true,
-          body: { projectId: current.projectId, itemIds: ids },
-        });
-        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
-        return true;
-      } catch (err) {
-        setError(err.message);
-        await fetchChanges().catch(() => {});
-        return false;
-      }
-    });
-  }, [enqueue, fetchChanges, applyServerPayload]);
-
-  const addFollowUpReply = useCallback(async (itemOrId, text, authorProfile) => {
-    const trimmed = String(text ?? '').trim();
-    if (!trimmed) return false;
-    const item = typeof itemOrId === 'string'
-      ? (payloadRef.current?.data?.items ?? []).find(entry => entry.id === itemOrId)
-      : itemOrId;
-    if (!item) return false;
-
-    setError('');
-    if (item.kind === 'comment' && item.annotationId && patchDocument && annotationsEtag) {
-      const reply = {
-        id: 'r-' + safeRandomUUID(),
-        text: trimmed,
-        author: authorProfile?.name || '我',
-        ...(authorProfile?.avatar ? { 'x-author-avatar': serializeAvatarExtension(authorProfile.avatar) } : {}),
-        createdAt: new Date().toISOString(),
-      };
-      const res = await patchDocument('annotations', { op: 'reply', id: item.annotationId, reply }, annotationsEtag);
-      if (!res?.ok) {
-        setError(res?.diagnostics?.[0]?.message || '补充评论保存失败');
-        return false;
-      }
-      await enqueue(() => fetchChanges().catch(() => {}));
-      return true;
-    }
-
-    if (item.kind === 'style') {
-      const saved = await mutateDraftWithRetry(current => {
-        // 初次提交和 409 重试均从与 If-Match 同版的数据生成补丁。
-        const latest = current.data?.items?.find(entry => entry.id === item.id);
-        if (latest?.kind !== 'style' || latest.createdAt !== item.createdAt ||
-            (item.projectId && item.projectId !== current.projectId) || !canReplyToItem(latest)) {
-          throw new Error('原属性已失效，补评未保存');
-        }
-        return {
-          op: 'upsertStyle',
-          sceneId: latest.sceneId,
-          // 补评归到原条目所在页面。缺路由时服务端会回退到入口页，可能写错条目。
-          route: latest.route,
-          selector: latest.selector,
-          serviceId: latest.serviceId,
-          changes: [{ prop: latest.prop, before: latest.before, after: latest.after, token: latest.token }],
-          note: latest.note ? `${latest.note}\n${trimmed}` : trimmed,
-        };
-      }).catch(err => {
-        setError(err.message);
-        return null;
-      });
-      return Boolean(saved);
-    }
-    return false;
-  }, [annotationsEtag, enqueue, fetchChanges, mutateDraftWithRetry, patchDocument]);
+  const delivery = useChangeSheetDeliveryActions({
+    enqueue,
+    fetchChanges,
+    applyServerPayload,
+    mutateDraftWithRetry,
+    payloadRef,
+    etagRef,
+    inFlightRef,
+    notifyDepthRef,
+    noticeRef,
+    reportError,
+    setError,
+    setInFlight,
+    stateItems: state.items,
+    patchDocument,
+    annotationsEtag,
+  });
 
   return {
     loaded: Boolean(serverPayload),
@@ -773,14 +380,14 @@ export function useChangeSheet({
     clearPendingStyleDrafts,
     deleteStyleItem,
     selectItem,
-    notifyAgent,
-    recallItems,
-    retryBatch,
-    supersedeBatch,
-    verifyItem: id => verifyItems([id]),
-    completeItem: id => verifyItems([id], { allowPending: true }),
-    verifyItems,
-    markHandled,
-    addFollowUpReply,
+    notifyAgent: delivery.notifyAgent,
+    recallItems: delivery.recallItems,
+    retryBatch: delivery.retryBatch,
+    supersedeBatch: delivery.supersedeBatch,
+    verifyItem: id => delivery.verifyItems([id]),
+    completeItem: id => delivery.verifyItems([id], { allowPending: true }),
+    verifyItems: delivery.verifyItems,
+    markHandled: delivery.markHandled,
+    addFollowUpReply: delivery.addFollowUpReply,
   };
 }

@@ -1,3 +1,5 @@
+import { isValidSurfaceStyleValue } from './surface-unit-model.mjs';
+
 export const styleGroups = [
   ['位置', { left: 'X', top: 'Y' }],
   ['布局', { width: 'W', height: 'H', margin: '外边距', gap: '间距', padding: '内边距' }],
@@ -11,13 +13,9 @@ export const stylePropertyLabel = prop => labels[prop] ?? prop;
 
 export const cssProperty = prop => prop.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
 export const colorProperties = new Set(['color', 'backgroundColor', 'borderColor', 'fill', 'stroke']);
-const safeReference = /^var\(--[a-z\d_-]+\)$/i;
 
 export function isStyleValue(prop, value) {
-  const text = value.trim();
-  return !/[;\\\x00-\x1f\x7f]|\/\*|(?:url|attr|image|expression)\s*\(|javascript\s*:/i.test(value)
-    && (!/\bvar\s*\(/i.test(text) || safeReference.test(text))
-    && CSS.supports(cssProperty(prop), text);
+  return isValidSurfaceStyleValue(prop, value);
 }
 
 // 外层仍按画板判断是否有未提交修改。内层保留完整路径、查询串及片段。
@@ -104,8 +102,11 @@ export function moveHistory(history, redo, timestamp) {
 }
 
 export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
-  const pages = [...drafts.values()].flatMap(routes => [...routes.values()]).map(({ sceneId, sceneTitle, route, device, code, elements }) => ({
-    sceneId, sceneTitle, route, device, ...(code && { code }),
+  const pages = [...drafts.values()].flatMap(routes => [...routes.values()]).map(({ sceneId, sceneTitle, route, device, code, surfaceKind, unit, elements }) => ({
+    sceneId, sceneTitle, route, device,
+    ...(surfaceKind && { surfaceKind }),
+    ...(unit && { unit }),
+    ...(code && { code }),
     elements: elements.map(({ changes, ...element }) => ({
       ...element, changes: changes.map(({ prop, label, before, after, token }) => ({ prop, label, before, after, ...(token && { token }) })),
     })),
@@ -133,6 +134,8 @@ export function formatHandoffMarkdown({ generatedAt, summary, pages }) {
   for (const page of pages) {
     lines.push('', '## ' + md(page.sceneTitle), '', '- 路由：' + md(page.route),
       '- 尺寸：' + page.device.w + ' × ' + page.device.h);
+    if (page.surfaceKind) lines.push('- 端类型：' + md(page.surfaceKind));
+    if (page.unit) lines.push('- 单位：' + md(page.unit));
     for (const location of page.code ?? []) {
       lines.push('- 代码：' + md(location.path) + (location.line ? ':' + location.line : ''));
     }
