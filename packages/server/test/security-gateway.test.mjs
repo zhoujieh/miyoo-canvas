@@ -118,6 +118,38 @@ test('[鉴权] security-gateway：基于 @miyoo/schema/redaction 递归脱敏敏
   assert.equal(cleaned.nested.endpoint, 'https://[REDACTED]@internal.example.com/v1?api_key=[REDACTED]&safe=1');
 });
 
+test('[鉴权] security-gateway：redactOutboundPayload 递归祖先栈保留共享 DAG 空对象并拦截真实循环引用', () => {
+  const EMPTY_STYLE_TOKENS = Object.freeze({});
+  const sharedMeta = Object.freeze({ role: 'button', tags: Object.freeze(['cta']) });
+  const dagPayload = {
+    nodes: [
+      { nodeId: 'n1', styleTokens: EMPTY_STYLE_TOKENS, meta: sharedMeta },
+      { nodeId: 'n2', styleTokens: EMPTY_STYLE_TOKENS, meta: sharedMeta },
+      { nodeId: 'n3', styleTokens: EMPTY_STYLE_TOKENS, meta: sharedMeta },
+    ],
+  };
+  const cleanedDag = redactOutboundPayload(dagPayload);
+  assert.deepEqual(cleanedDag.nodes.map(n => n.styleTokens), [{}, {}, {}]);
+  assert.deepEqual(cleanedDag.nodes.map(n => n.meta), [
+    { role: 'button', tags: ['cta'] },
+    { role: 'button', tags: ['cta'] },
+    { role: 'button', tags: ['cta'] },
+  ]);
+
+  const selfCycle = { id: 'root' };
+  selfCycle.self = selfCycle;
+  const parent = { name: 'p' };
+  const child = { name: 'c', parent };
+  parent.child = child;
+  const arrCycle = ['head'];
+  arrCycle.push(arrCycle);
+
+  const cleanedCycle = redactOutboundPayload({ selfCycle, parent, arrCycle });
+  assert.deepEqual(cleanedCycle.selfCycle, { id: 'root', self: '[CIRCULAR]' });
+  assert.deepEqual(cleanedCycle.parent, { name: 'p', child: { name: 'c', parent: '[CIRCULAR]' } });
+  assert.deepEqual(cleanedCycle.arrCycle, ['head', '[CIRCULAR]']);
+});
+
 test('[隔离] v14-routes：零信任网关在 public-review 下物理拒绝读归档，本地 /api/threads 出站剥离 sessionId 与凭据', async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-sec-gw-')));
   const projectDir = path.join(root, 'repo');

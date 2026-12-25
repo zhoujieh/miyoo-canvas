@@ -124,23 +124,27 @@ export function redactOutboundPayload(input, options = {}) {
     if (typeof node !== 'object') return node;
     if (depth > maxDepth) return '[TRUNCATED]';
     if (seen.has(node)) return '[CIRCULAR]';
+    if (!Array.isArray(node) && !isObject(node)) return node;
+
     seen.add(node);
-
-    if (Array.isArray(node)) {
-      return node.map(item => walk(item, depth + 1));
-    }
-    if (!isObject(node)) return node;
-
-    const out = {};
-    for (const [key, val] of Object.entries(node)) {
-      if (omitSet && omitSet.has(key)) continue;
-      if (isSensitiveFieldKey(key, { preserveKeys: preserveSet })) {
-        out[key] = val === null || val === undefined ? val : '[REDACTED]';
-      } else {
-        out[key] = walk(val, depth + 1);
+    try {
+      if (Array.isArray(node)) {
+        return node.map(item => walk(item, depth + 1));
       }
+
+      const out = {};
+      for (const [key, val] of Object.entries(node)) {
+        if (omitSet && omitSet.has(key)) continue;
+        if (isSensitiveFieldKey(key, { preserveKeys: preserveSet })) {
+          out[key] = val === null || val === undefined ? val : '[REDACTED]';
+        } else {
+          out[key] = walk(val, depth + 1);
+        }
+      }
+      return out;
+    } finally {
+      seen.delete(node);
     }
-    return out;
   }
 
   return walk(input, 0);

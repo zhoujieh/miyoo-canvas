@@ -6,6 +6,8 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { readServerLock } from '../src/control.mjs';
 import { createNativeSurfaceRegistry } from '../src/native-surfaces.mjs';
+import { proxyRuntime } from '../src/proxy.mjs';
+import { SnapshotFetchError, assertBoardInProject } from '../src/safe-fetch.mjs';
 import { start } from '../src/server.mjs';
 import { createProjectRequestHandler } from '../src/server-project-routes.mjs';
 import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
@@ -163,10 +165,12 @@ test('[路由] /api/native-surfaces、/api/miniapp-sandbox 与 /api/mock-gateway
   assert.equal(cachedJson.surface.platform, 'ios');
   assert.equal(cachedJson.hitTest?.nodeId, 'cta');
   assert.equal(cachedJson.hitTest?.sourceRef?.file, 'HomeView.swift');
+  assert.deepEqual(cachedJson.uiTree.nodes.map(n => n.styleTokens), [{}, {}]);
 
   const inlineJson = await (await fetch(`${base}/api/native-surfaces?boardId=android-inline&x=220&y=220`, { headers: { 'X-Miyoo-Control-Token': lock.token } })).json();
   assert.equal(inlineJson.treeSource, 'canvas');
   assert.equal(inlineJson.hitTest?.nodeId, 'detail-buy');
+  assert.deepEqual(inlineJson.uiTree.nodes.map(n => n.styleTokens), [{}, {}]);
 
   const miniJson = await (await fetch(`${base}/api/miniapp-sandbox?boardId=mini-home`, { headers: { 'X-Miyoo-Control-Token': lock.token } })).json();
   assert.equal(miniJson.sandbox.unit.unit, 'rpx');
@@ -209,11 +213,14 @@ test('[安全] 公网评审模式写接口 403 PUBLIC_FORBIDDEN，读接口脱�
           device: { kind: 'phone', w: 375, h: 812, top: 44, right: 0, bottom: 34, left: 0 },
           source: {
             kind: 'miniapp', appId: 'wx-pub',
-            entryPath: `/pages/index?token=${secretJwt}`,
+            entryPath: `/pages/index?token=${secretJwt}&dir=/srv/proj-secret/app`,
             sourceHint: 'internal/secret/component.vue:99',
             uiTree: {
               surfaceKind: 'miniapp', unit: 'rpx',
-              nodes: [{ nodeId: 'cap-hit', role: 'button', text: '联系客服', interactive: true, bounds: { x: 560, y: 96, w: 170, h: 64 }, sourceRef: { file: 'pub.wxml', line: 7 } }],
+              nodes: [
+                { nodeId: 'cap-hit', role: 'button', text: '联系客服 /srv/prof-secret/key', interactive: true, bounds: { x: 560, y: 96, w: 170, h: 64 }, sourceRef: { file: 'pub.wxml', line: 7 } },
+                { nodeId: 'sub-btn', role: 'button', text: '返回', interactive: true, bounds: { x: 20, y: 96, w: 120, h: 64 }, sourceRef: { file: 'pub.wxml', line: 12 } },
+              ],
             },
           },
         }],
@@ -223,7 +230,7 @@ test('[安全] 公网评审模式写接口 403 PUBLIC_FORBIDDEN，读接口脱�
     }),
   };
   const ctx = {
-    origin, meta: { slug: 'pub', projectDir: 'proj-secret' }, rt, profileDir: 'prof-secret',
+    origin, meta: { slug: 'pub', projectDir: '/srv/proj-secret' }, rt, profileDir: '/srv/prof-secret',
     isPublicReview: true, verifyControlToken: t => t === 'ctrl', verifyAgentToken: t => t === 'agent',
     nativeSurfaces: createNativeSurfaceRegistry(),
   };
@@ -241,17 +248,42 @@ test('[安全] 公网评审模式写接口 403 PUBLIC_FORBIDDEN，读接口脱�
   const pubGet = await handleSurfaceProjectRoutes(makeJsonReq('GET', '/api/native-surfaces?boardId=mini-pub&x=600&y=110', pubHeaders), '/api/native-surfaces', ctx);
   assert.equal(pubGet.status, 200);
   assert.equal(pubGet.body.hitTest?.nodeId, 'cap-hit');
+  assert.deepEqual(pubGet.body.uiTree.nodes.map(n => n.styleTokens), [{}, {}]);
   assertNoSourceLeaks(pubGet.body);
+  assert.doesNotMatch(JSON.stringify(pubGet.body), /proj-secret|prof-secret|\/srv\//);
 
   const pubMini = await handleSurfaceProjectRoutes(makeJsonReq('GET', '/api/miniapp-sandbox?boardId=mini-pub', pubHeaders), '/api/miniapp-sandbox', ctx);
   assert.equal(pubMini.status, 200);
   assert.equal(pubMini.body.capsuleCollisions.hasCollisions, true);
   assertNoSourceLeaks(pubMini.body);
   assert.doesNotMatch(JSON.stringify(pubMini.body), new RegExp(secretJwt));
+  assert.doesNotMatch(JSON.stringify(pubMini.body), /proj-secret|prof-secret|\/srv\//);
 });
 
-test('[隔离] server-project-routes WeakMap 按 rt 实例隔离 nativeSurfaces 与 mockGateway', async () => {
+test('[代理] safe-fetch：assertBoardInProject 支持带 service+path 实时代理的 miniapp 画板并拦截离线画板', async () => {
+  const host = 'miyoo.localhost:47632';
+  const routing = proxyRuntime({ id: 'p-mp', slug: 'demo', services: [{ id: 'mp-web', origin: 'http://127.0.0.1:4200', proxy: true }] }, host, [], 'demo');
+  const load = async () => ({
+    canvas: {
+      scenes: [
+        { id: 'mp-live', source: { kind: 'miniapp', appId: 'wx1', service: 'mp-web', path: '/pages/home/index' } },
+        { id: 'mp-offline', source: { kind: 'miniapp', appId: 'wx1', entryPath: '/pages/home/index' } },
+        { id: 'mp-direct', source: { kind: 'miniapp', appId: 'wx1', url: 'https://mp.example.com/home' } },
+        { id: 'native-only', source: { kind: 'native-app', platform: 'ios', route: '/home' } },
+      ],
+    },
+    routing,
+  });
+
+  await assert.doesNotReject(() => assertBoardInProject('mp-live', load));
+  for (const id of ['mp-offline', 'mp-direct', 'native-only', 'missing']) {
+    await assert.rejects(() => assertBoardInProject(id, load), err => err instanceof SnapshotFetchError && err.status === 404);
+  }
+});
+
+test('[隔离] server-project-routes WeakMap 按 rt 实例隔离 nativeSurfaces 与 mockGateway，且保留模拟 token/JWT 字段', async () => {
   const origin = 'http://miyoo.localhost:47640';
+  const mockJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtb2NrIn0.c2lnbmF0dXJlMTIzNDU2Nzg';
   const makeRt = label => ({
     verifyPageToken: tok => tok === `tok-${label}`,
     descDir: '',
@@ -261,7 +293,14 @@ test('[隔离] server-project-routes WeakMap 按 rt 实例隔离 nativeSurfaces 
       routing: {
         mocks: new Map([['shared-mock', {
           id: 'shared-mock',
-          rules: [{ id: 'once', match: { method: 'GET', path: '/api/ping', pathMatch: 'exact' }, mode: 'replace', status: 200, body: { project: label }, times: 1 }],
+          rules: [{
+            id: 'once',
+            match: { method: 'GET', path: '/api/ping', pathMatch: 'exact' },
+            mode: 'replace',
+            status: 200,
+            body: { project: label, token: `mock-tok-${label}`, accessToken: `access-${label}`, jwt: mockJwt },
+            times: 1,
+          }],
         }]]),
       },
       etags: { mocks: `etag-${label}` },
@@ -296,7 +335,7 @@ test('[隔离] server-project-routes WeakMap 按 rt 实例隔离 nativeSurfaces 
   const a1 = await call(metaA, 'POST', '/api/mock-gateway', { surface: 'web', boardId: 'shared-board', mockId: 'shared-mock', method: 'GET', url: '/api/ping' });
   const a2 = await call(metaA, 'POST', '/api/mock-gateway', { surface: 'web', boardId: 'shared-board', mockId: 'shared-mock', method: 'GET', url: '/api/ping' });
   const b1 = await call(metaB, 'POST', '/api/mock-gateway', { surface: 'web', boardId: 'shared-board', mockId: 'shared-mock', method: 'GET', url: '/api/ping' });
-  assert.equal(a1.body.project, 'a');
+  assert.deepEqual(a1.body, { project: 'a', token: 'mock-tok-a', accessToken: 'access-a', jwt: mockJwt });
   assert.equal(a2.handled, false);
-  assert.equal(b1.body.project, 'b');
+  assert.deepEqual(b1.body, { project: 'b', token: 'mock-tok-b', accessToken: 'access-b', jwt: mockJwt });
 });

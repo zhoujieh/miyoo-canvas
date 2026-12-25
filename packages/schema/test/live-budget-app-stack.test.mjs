@@ -80,6 +80,19 @@ describe('下沉模块 @miyoo/schema/live-budget 行为一致性', () => {
     );
     assert.deepEqual(offlinePreview, { offline: true, previewId: 'pr-99' });
     assert.equal(liveSource({ id: 'mp', source: { kind: 'miniapp', entryPath: 'pages/a' } }, services), null);
+
+    const mpProxy = liveSource(
+      { id: 'mp-live', theme: 'light', source: { kind: 'miniapp', appId: 'wx1', service: 'shop', path: '/pages/home' } },
+      services,
+    );
+    assert.equal(mpProxy.url, 'http://p--shop--demo.localhost:47632/pages/home?theme=light');
+    assert.equal(mpProxy.bridgeOrigin, 'http://p--shop--demo.localhost:47632');
+
+    const mpDirect = liveSource(
+      { id: 'mp-url', source: { kind: 'miniapp', appId: 'wx1', url: 'https://mp.example.com/app' } },
+      services,
+    );
+    assert.deepEqual(mpDirect, { url: 'https://mp.example.com/app' });
   });
 
   test('[业务] live-budget：概览迟滞阈值、内存档位容量与 liveFrames 视口预算调度', () => {

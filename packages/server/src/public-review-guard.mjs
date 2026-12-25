@@ -87,6 +87,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/native-surfaces' || subpath === '/api/miniapp-sandbox') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
   if (subpath === '/api/events') {
     return method === 'GET'
       ? { allowed: true, auth: 'view', rateKey: 'sse' }
@@ -286,11 +291,11 @@ export function buildCanvasApiResponse({
     };
   }
 
-function stripPublicCanvasTransientFields(canvas) {
-  if (!canvas || typeof canvas !== 'object') return canvas ?? null;
-  if (!Array.isArray(canvas.scenes)) return canvas;
+function stripPublicCanvasTransientFields(doc) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  if (!Array.isArray(doc.scenes)) return doc;
   let mutated = false;
-  const scenes = canvas.scenes.map(scene => {
+  const scenes = doc.scenes.map(scene => {
     if (!scene || typeof scene !== 'object') return scene;
     const keys = Object.keys(scene);
     if (!keys.some(key => key === 'x-agent-status' || key.startsWith('x-agent-'))) return scene;
@@ -302,7 +307,12 @@ function stripPublicCanvasTransientFields(canvas) {
     }
     return cleaned;
   });
-  return mutated ? { ...canvas, scenes } : canvas;
+  return mutated ? { ...doc, scenes } : doc;
+}
+
+function sanitizePublicCanvasDoc(doc, knownDirs) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  return stripPublicAnchorFields(stripPublicCanvasTransientFields(doc), { knownDirs });
 }
 
   const knownDirs = [meta.projectDir, meta.profileDir].filter(Boolean);
@@ -314,12 +324,12 @@ function stripPublicCanvasTransientFields(canvas) {
     : [];
 
   return {
-    canvas: stripPublicCanvasTransientFields(data.canvas ?? null),
+    canvas: sanitizePublicCanvasDoc(data.canvas ?? null, knownDirs),
     layout: data.layout ?? null,
     annotations: data.annotations
       ? stripPublicAnchorFields(data.annotations, { knownDirs })
       : null,
-    view: data.view ?? null,
+    view: sanitizePublicCanvasDoc(data.view ?? null, knownDirs),
     devices: data.devices ?? {},
     diagnostics,
     etags: data.etags ? {
