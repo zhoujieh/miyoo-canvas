@@ -1,11 +1,6 @@
 {
   "maxTestLines": 800,
-  "deepImports": [
-    "packages/mcp/src/tools/boards.mjs -> ../../../canvas/src/ui/icon-names.mjs",
-    "packages/server/src/board-snapshots.mjs -> ../../canvas/src/board/live-budget.mjs",
-    "packages/server/src/proxy-board-context.mjs -> ../../canvas/src/board/app-stack.mjs",
-    "packages/server/src/safe-fetch.mjs -> ../../canvas/src/board/live-budget.mjs"
-  ],
+  "deepImports": [],
   "oversizedTests": {
     "packages/canvas/test/canvas/section-history.test.mjs": 1546,
     "packages/canvas/test/inspector/unified-change-sheet.test.mjs": 1682,
@@ -24,7 +19,6 @@
     "packages/server/test/edits.test.mjs": 810,
     "packages/server/test/orca-direct.test.mjs": 1003,
     "packages/server/test/orca-launch.test.mjs": 855,
-    "packages/server/test/proxy.test.mjs": 1077,
     "packages/server/test/public-review-auth.test.mjs": 806,
     "packages/server/test/public-review-identities.test.mjs": 2260,
     "packages/server/test/public-review-security.test.mjs": 1302,
