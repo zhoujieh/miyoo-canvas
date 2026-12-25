@@ -3,6 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
+import { createSessionViewHelpers } from './agent-sessions-view.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
@@ -11,6 +12,8 @@ import { within } from './project-location.mjs';
 export const AGENT_SESSIONS_FILENAME = 'agent-sessions.json';
 export const UNGROUPED_GROUP_KEY = ':ungrouped';
 export const VALID_ORIGINS = new Set(['canvas', 'linked', 'mcp']);
+export const LONG_CONVERSATION_TURN_THRESHOLD = 20;
+export const LONG_CONVERSATION_TOKEN_THRESHOLD = 60_000;
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 const GROUP_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const MAX_PATCH_ATTEMPTS = 24;
@@ -68,11 +71,61 @@ function normalizeSessionEntry(sessionId, raw = {}, now = new Date().toISOString
     provider: sanitizeOptionalString(raw.provider, 40),
     model: sanitizeOptionalString(raw.model, 80),
     effort: sanitizeOptionalString(raw.effort, 32),
+    worktree: typeof raw.worktree === 'string' && raw.worktree.trim() ? raw.worktree.trim().slice(0, 200) : null,
     label: sanitizeSessionTitle(raw.label, 60) || null,
     protocolSent: Boolean(raw.protocolSent),
+    turnCount: Number.isInteger(raw.turnCount) && raw.turnCount >= 0 ? raw.turnCount : 0,
+    approxTokens: Number.isFinite(raw.approxTokens) && raw.approxTokens >= 0 ? Math.round(raw.approxTokens) : 0,
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : now,
     lastActiveAt: typeof raw.lastActiveAt === 'string' && raw.lastActiveAt ? raw.lastActiveAt : now,
   };
+}
+
+function normalizeGroupSlot(rawEntry, sessions) {
+  if (typeof rawEntry === 'string') {
+    const sid = normalizeOrcaSessionId(rawEntry);
+    return sid && sessions[sid] ? { activeSessionId: sid, sessionIds: [sid] } : null;
+  }
+  if (!isObject(rawEntry)) return null;
+  const seen = new Set();
+  const sessionIds = [];
+  for (const rawSid of Array.isArray(rawEntry.sessionIds) ? rawEntry.sessionIds : []) {
+    const sid = normalizeOrcaSessionId(rawSid);
+    if (sid && sessions[sid] && !seen.has(sid)) {
+      seen.add(sid);
+      sessionIds.push(sid);
+    }
+  }
+  const activeRaw = normalizeOrcaSessionId(rawEntry.activeSessionId);
+  if (activeRaw && sessions[activeRaw] && !seen.has(activeRaw)) {
+    seen.add(activeRaw);
+    sessionIds.unshift(activeRaw);
+  }
+  if (!sessionIds.length) return null;
+  const activeSessionId = (activeRaw && seen.has(activeRaw)) ? activeRaw : sessionIds[0];
+  return { activeSessionId, sessionIds };
+}
+
+function slotHasSession(slot, sessionId) {
+  if (!slot || !sessionId) return false;
+  if (typeof slot === 'string') return normalizeOrcaSessionId(slot) === sessionId;
+  return Array.isArray(slot.sessionIds) && slot.sessionIds.includes(sessionId);
+}
+
+function allBoundSessionIds(groups) {
+  const out = new Set();
+  for (const slot of Object.values(groups ?? {})) {
+    if (typeof slot === 'string') {
+      const sid = normalizeOrcaSessionId(slot);
+      if (sid) out.add(sid);
+    } else if (isObject(slot)) {
+      for (const sid of slot.sessionIds ?? []) {
+        if (sid) out.add(sid);
+      }
+      if (slot.activeSessionId) out.add(slot.activeSessionId);
+    }
+  }
+  return out;
 }
 
 function normalizeDoc(raw, projectId = null) {
@@ -86,11 +139,11 @@ function normalizeDoc(raw, projectId = null) {
     }
   }
   if (isObject(raw.groups)) {
-    for (const [rawKey, rawSessionId] of Object.entries(raw.groups)) {
+    for (const [rawKey, rawSlot] of Object.entries(raw.groups)) {
       const groupKey = normalizeGroupKey(rawKey);
-      const sessionId = normalizeOrcaSessionId(rawSessionId);
-      if (groupKey && sessionId && doc.sessions[sessionId]) {
-        doc.groups[groupKey] = sessionId;
+      const slot = groupKey ? normalizeGroupSlot(rawSlot, doc.sessions) : null;
+      if (groupKey && slot) {
+        doc.groups[groupKey] = slot;
       }
     }
   }
@@ -226,25 +279,38 @@ export function resolveBoardGroupId(canvas, sceneId) {
   return topGroup;
 }
 
-export function getGroupSessionId(doc, groupId) {
+export function getGroupSessionSlot(doc, groupId) {
   if (!isObject(doc?.groups)) return null;
   const key = normalizeGroupKey(groupId);
   if (!key) return null;
-  const sessionId = doc.groups[key] ?? (key === UNGROUPED_GROUP_KEY ? doc.groups.null : null) ?? null;
-  if (!sessionId || !doc.sessions?.[sessionId]) return null;
-  return sessionId;
+  const rawSlot = doc.groups[key] ?? (key === UNGROUPED_GROUP_KEY ? doc.groups.null : null) ?? null;
+  return normalizeGroupSlot(rawSlot, doc.sessions ?? {});
+}
+
+export function getGroupSessionIds(doc, groupId) {
+  return getGroupSessionSlot(doc, groupId)?.sessionIds ?? [];
+}
+
+export function getGroupSessionId(doc, groupId) {
+  return getGroupSessionSlot(doc, groupId)?.activeSessionId ?? null;
 }
 
 export function getSessionGroupIds(doc, sessionId) {
   const normalizedId = normalizeOrcaSessionId(sessionId);
   if (!normalizedId || !isObject(doc?.groups)) return [];
   const result = [];
-  for (const [key, mappedSessionId] of Object.entries(doc.groups)) {
-    if (mappedSessionId === normalizedId) {
+  for (const [key, rawSlot] of Object.entries(doc.groups)) {
+    if (slotHasSession(rawSlot, normalizedId)) {
       result.push(publicGroupId(key));
     }
   }
   return result;
+}
+
+export function isLongConversationSession(session) {
+  if (!isObject(session)) return false;
+  return (session.turnCount ?? 0) >= LONG_CONVERSATION_TURN_THRESHOLD
+    || (session.approxTokens ?? 0) >= LONG_CONVERSATION_TOKEN_THRESHOLD;
 }
 
 export function findSessionByAgentId(doc, agentId) {
@@ -268,8 +334,12 @@ function mergeSessionRecord(existing, incoming, now) {
     provider: sanitizeOptionalString(incoming.provider, 40) ?? existing?.provider ?? null,
     model: sanitizeOptionalString(incoming.model, 80) ?? existing?.model ?? null,
     effort: sanitizeOptionalString(incoming.effort, 32) ?? existing?.effort ?? null,
+    worktree: (typeof incoming.worktree === 'string' && incoming.worktree.trim() ? incoming.worktree.trim().slice(0, 200) : null)
+      ?? existing?.worktree ?? null,
     label: sanitizeSessionTitle(incoming.label, 60) ?? existing?.label ?? null,
     protocolSent: Boolean(incoming.protocolSent ?? existing?.protocolSent),
+    turnCount: Number.isInteger(incoming.turnCount) ? incoming.turnCount : (existing?.turnCount ?? 0),
+    approxTokens: Number.isFinite(incoming.approxTokens) ? Math.round(incoming.approxTokens) : (existing?.approxTokens ?? 0),
     createdAt: existing?.createdAt ?? now,
     lastActiveAt: now,
   };
@@ -281,6 +351,7 @@ export async function upsertAgentSession({
   projectId,
   session,
   bindGroupId = undefined,
+  bindMode = 'add',
   now = new Date().toISOString(),
 }) {
   const sessionId = normalizeOrcaSessionId(session?.sessionId);
@@ -293,7 +364,13 @@ export async function upsertAgentSession({
       doc.sessions[sessionId] = mergeSessionRecord(doc.sessions[sessionId], { ...session, sessionId }, now);
       if (bindGroupId !== undefined) {
         const key = normalizeGroupKey(bindGroupId);
-        if (key) doc.groups[key] = sessionId;
+        if (key) {
+          const prevSlot = normalizeGroupSlot(doc.groups[key], doc.sessions);
+          const nextIds = bindMode === 'replace'
+            ? [sessionId]
+            : Array.from(new Set([...(prevSlot?.sessionIds ?? []), sessionId]));
+          doc.groups[key] = { activeSessionId: sessionId, sessionIds: nextIds };
+        }
       }
     },
   });
@@ -325,8 +402,8 @@ export async function autoBindSessionGroup({
     profileDir,
     projectId,
     mutator: current => {
-      const existingOwner = current.groups[groupKey];
-      if (existingOwner && current.sessions[existingOwner]) {
+      const existingSlot = normalizeGroupSlot(current.groups[groupKey], current.sessions);
+      if (existingSlot?.activeSessionId && current.sessions[existingSlot.activeSessionId]) {
         return false;
       }
       current.sessions[sessionId] = mergeSessionRecord(current.sessions[sessionId], {
@@ -338,7 +415,7 @@ export async function autoBindSessionGroup({
         effort,
         label,
       }, now);
-      current.groups[groupKey] = sessionId;
+      current.groups[groupKey] = { activeSessionId: sessionId, sessionIds: [sessionId] };
       didBind = true;
     },
   });
@@ -346,7 +423,7 @@ export async function autoBindSessionGroup({
 }
 
 /**
- * 显式改绑某场景（或未分组默认）到指定已登记会话；或解绑单个分组（sessionId === null）。
+ * 显式改绑某场景（或未分组默认）到指定已登记会话；支持 `mode: 'replace' | 'add' | 'switch'`，或解绑单个分组（sessionId === null）。
  */
 export async function bindGroupSession({
   projectDir,
@@ -356,6 +433,7 @@ export async function bindGroupSession({
   sessionId: rawSessionId = null,
   agentId = null,
   sessionMeta = null,
+  mode = 'replace',
   now = new Date().toISOString(),
 }) {
   const groupKey = normalizeGroupKey(groupId);
@@ -365,12 +443,13 @@ export async function bindGroupSession({
     profileDir,
     projectId,
     mutator: doc => {
-      const previousSessionId = doc.groups[groupKey] ?? null;
+      const prevSlot = normalizeGroupSlot(doc.groups[groupKey], doc.sessions);
+      const prevIds = prevSlot?.sessionIds ?? [];
       if (rawSessionId === null && !agentId) {
         delete doc.groups[groupKey];
-        if (previousSessionId && doc.sessions[previousSessionId]) {
-          const stillBound = Object.values(doc.groups).some(mapped => mapped === previousSessionId);
-          if (!stillBound) delete doc.sessions[previousSessionId];
+        const stillBound = allBoundSessionIds(doc.groups);
+        for (const prevSid of prevIds) {
+          if (doc.sessions[prevSid] && !stillBound.has(prevSid)) delete doc.sessions[prevSid];
         }
         return;
       }
@@ -390,10 +469,82 @@ export async function bindGroupSession({
       } else {
         doc.sessions[targetSessionId].lastActiveAt = now;
       }
-      doc.groups[groupKey] = targetSessionId;
-      if (previousSessionId && previousSessionId !== targetSessionId && doc.sessions[previousSessionId]) {
-        const stillBound = Object.values(doc.groups).some(mapped => mapped === previousSessionId);
-        if (!stillBound) delete doc.sessions[previousSessionId];
+      if (mode === 'add' || mode === 'switch') {
+        const nextIds = Array.from(new Set([...prevIds, targetSessionId]));
+        doc.groups[groupKey] = { activeSessionId: targetSessionId, sessionIds: nextIds };
+      } else {
+        doc.groups[groupKey] = { activeSessionId: targetSessionId, sessionIds: [targetSessionId] };
+        const stillBound = allBoundSessionIds(doc.groups);
+        for (const prevSid of prevIds) {
+          if (prevSid !== targetSessionId && doc.sessions[prevSid] && !stillBound.has(prevSid)) {
+            delete doc.sessions[prevSid];
+          }
+        }
+      }
+    },
+  });
+}
+
+export async function recordSessionTurn({
+  projectDir,
+  profileDir,
+  projectId,
+  sessionId: rawSessionId,
+  addedTokens = 0,
+  now = new Date().toISOString(),
+}) {
+  const sessionId = normalizeOrcaSessionId(rawSessionId);
+  if (!sessionId || !profileDir) return null;
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      const existing = doc.sessions[sessionId];
+      if (!existing) return false;
+      existing.turnCount = (existing.turnCount ?? 0) + 1;
+      existing.approxTokens = (existing.approxTokens ?? 0) + Math.max(0, Math.round(addedTokens));
+      existing.lastActiveAt = now;
+    },
+  });
+}
+
+export async function replaceSessionInRegistry({
+  projectDir,
+  profileDir,
+  projectId,
+  oldSessionId: rawOldId,
+  newSession,
+  now = new Date().toISOString(),
+}) {
+  const oldSessionId = normalizeOrcaSessionId(rawOldId);
+  const newSessionId = normalizeOrcaSessionId(newSession?.sessionId);
+  if (!oldSessionId || !newSessionId || !profileDir) return null;
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      const prev = doc.sessions[oldSessionId] ?? null;
+      doc.sessions[newSessionId] = mergeSessionRecord(prev, {
+        ...prev,
+        ...newSession,
+        sessionId: newSessionId,
+        agentId: newSession.agentId || expectedOrcaAgentId(newSessionId),
+        protocolSent: false,
+      }, now);
+      if (oldSessionId !== newSessionId) {
+        delete doc.sessions[oldSessionId];
+        delete doc.protocolSent?.[oldSessionId];
+      }
+      for (const [key, rawSlot] of Object.entries(doc.groups)) {
+        const slot = normalizeGroupSlot(rawSlot, { ...doc.sessions, [oldSessionId]: prev ?? {} });
+        if (!slot || !slot.sessionIds.includes(oldSessionId)) continue;
+        const nextIds = Array.from(new Set(slot.sessionIds.map(id => (id === oldSessionId ? newSessionId : id))));
+        doc.groups[key] = {
+          activeSessionId: slot.activeSessionId === oldSessionId ? newSessionId : slot.activeSessionId,
+          sessionIds: nextIds,
+        };
       }
     },
   });
@@ -423,8 +574,18 @@ export async function unlinkAgentSession({
         return false;
       }
       delete current.sessions[targetSessionId];
-      for (const [key, mapped] of Object.entries(current.groups)) {
-        if (mapped === targetSessionId) delete current.groups[key];
+      for (const [key, rawSlot] of Object.entries(current.groups)) {
+        if (!slotHasSession(rawSlot, targetSessionId)) continue;
+        const slot = normalizeGroupSlot(rawSlot, { ...current.sessions, [targetSessionId]: {} });
+        const remaining = (slot?.sessionIds ?? []).filter(id => id !== targetSessionId && current.sessions[id]);
+        if (!remaining.length) {
+          delete current.groups[key];
+        } else {
+          current.groups[key] = {
+            activeSessionId: remaining.includes(slot.activeSessionId) ? slot.activeSessionId : remaining[0],
+            sessionIds: remaining,
+          };
+        }
       }
       removed = true;
     },
@@ -514,20 +675,27 @@ export async function pruneOrphanGroupBindings({
     mutator: current => {
       let changed = false;
       const removedSessions = new Set();
-      for (const [key, mappedSessionId] of Object.entries(current.groups)) {
-        const missingSession = !current.sessions[mappedSessionId];
+      for (const [key, rawSlot] of Object.entries(current.groups)) {
         const missingGroup = key !== UNGROUPED_GROUP_KEY && !validGroupIds.has(key);
-        if (missingSession || missingGroup) {
+        const slot = normalizeGroupSlot(rawSlot, current.sessions);
+        if (missingGroup || !slot) {
           delete current.groups[key];
           pruned.push(publicGroupId(key));
-          if (mappedSessionId && current.sessions[mappedSessionId]) {
-            removedSessions.add(mappedSessionId);
+          for (const sid of slot?.sessionIds ?? []) {
+            if (current.sessions[sid]) removedSessions.add(sid);
           }
+          changed = true;
+        } else if (
+          typeof rawSlot === 'string'
+          || rawSlot.activeSessionId !== slot.activeSessionId
+          || (rawSlot.sessionIds?.length ?? 0) !== slot.sessionIds.length
+        ) {
+          current.groups[key] = slot;
           changed = true;
         }
       }
       if (removedSessions.size > 0) {
-        const stillBound = new Set(Object.values(current.groups).filter(Boolean));
+        const stillBound = allBoundSessionIds(current.groups);
         for (const sid of removedSessions) {
           if (!stillBound.has(sid)) {
             delete current.sessions[sid];
@@ -541,136 +709,11 @@ export async function pruneOrphanGroupBindings({
   return { pruned, doc };
 }
 
-/**
- * 合并去重（按 `sessionId`）两类来源：
- * ① 实时 MCP 心跳在线会话（`connectionMode: 'mcp'`）；
- * ② `agent-sessions.json` 已登记的画布会话（无实时 MCP 心跳时 `connectionMode: 'orca-direct'`）。
- * 绝不自动拉取 Orca 其他无关会话，且对公开快照严格隐藏原始 `sessionId`。
- */
-const SETTLED_ORCA_STATES = new Set(['done', 'idle', 'completed', 'error', 'stopped']);
+const sessionViews = createSessionViewHelpers({
+  emptyAgentSessionsDoc,
+  getSessionGroupIds,
+  isLongConversationSession,
+  normalizeGroupSlot,
+});
 
-export function mergeAgentsWithSessions({
-  liveCandidates = [],
-  sessionDoc = null,
-  orcaSessionMeta = null,
-  launchingSessions = null,
-  nowMs = Date.now(),
-  includeSessionId = false,
-} = {}) {
-  const doc = isObject(sessionDoc) ? sessionDoc : emptyAgentSessionsDoc(null);
-  const bySessionId = new Map();
-  const extraNoSession = [];
-
-  for (const live of liveCandidates ?? []) {
-    if (!live?.agentId) continue;
-    const sid = normalizeOrcaSessionId(live.sessionId);
-    const persisted = sid ? doc.sessions?.[sid] ?? null : null;
-    const orcaMeta = sid && orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
-    const groupIds = sid ? getSessionGroupIds(doc, sid) : [];
-    const entry = {
-      agentId: live.agentId,
-      agentType: live.agentType ?? persisted?.provider ?? orcaMeta?.provider ?? null,
-      name: live.name || persisted?.label || orcaMeta?.title || live.agentId,
-      color: live.color || pickColor(live.agentId),
-      canWake: Boolean(sid),
-      connectionMode: 'mcp',
-      launching: false,
-      origin: persisted?.origin ?? 'mcp',
-      provider: persisted?.provider ?? orcaMeta?.provider ?? live.agentType ?? null,
-      model: persisted?.model ?? null,
-      effort: persisted?.effort ?? null,
-      groupIds,
-      sessionTitle: live.sessionTitle ?? orcaMeta?.title ?? persisted?.label ?? null,
-      orcaState: orcaMeta?.state ?? null,
-      lastBoardId: live.lastBoardId ?? null,
-      lastSceneId: live.lastSceneId ?? null,
-      recentBoardIds: Array.isArray(live.recentBoardIds) ? [...live.recentBoardIds] : [],
-      recentSceneIds: Array.isArray(live.recentSceneIds) ? [...live.recentSceneIds] : [],
-      connectedAt: live.connectedAt ?? persisted?.createdAt ?? null,
-      ...(includeSessionId ? { sessionId: sid } : {}),
-    };
-    if (sid) bySessionId.set(sid, entry);
-    else extraNoSession.push(entry);
-  }
-
-  const hasOrcaSnapshot = orcaSessionMeta instanceof Map && orcaSessionMeta.size > 0;
-
-  for (const persisted of Object.values(doc.sessions ?? {})) {
-    if (!persisted?.sessionId) continue;
-    const sid = normalizeOrcaSessionId(persisted.sessionId);
-    if (!sid || bySessionId.has(sid)) continue;
-    const orcaMeta = orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
-    const rawLaunching = launchingSessions instanceof Map ? launchingSessions.get(sid) : null;
-    const orcaSettled = Boolean(orcaMeta?.state && SETTLED_ORCA_STATES.has(orcaMeta.state));
-    const isLaunching = Boolean(rawLaunching && rawLaunching.expiresAt > nowMs && !orcaSettled);
-    if (hasOrcaSnapshot && !orcaMeta && !isLaunching) continue;
-    const agentId = persisted.agentId || expectedOrcaAgentId(sid);
-    const groupIds = getSessionGroupIds(doc, sid);
-    const provider = persisted.provider ?? orcaMeta?.provider ?? null;
-    const title = orcaMeta?.title ?? persisted.label ?? null;
-    bySessionId.set(sid, {
-      agentId,
-      agentType: provider,
-      name: title || provider || agentId,
-      color: pickColor(agentId),
-      canWake: true,
-      connectionMode: 'orca-direct',
-      launching: isLaunching,
-      ...(isLaunching ? {
-        working: true,
-        action: rawLaunching.hasPrompt ? 'thinking' : 'starting',
-      } : {}),
-      origin: persisted.origin ?? 'linked',
-      provider,
-      model: persisted.model ?? null,
-      effort: persisted.effort ?? null,
-      groupIds,
-      inOrcaSessions: hasOrcaSnapshot ? Boolean(orcaMeta) : (orcaMeta ? true : null),
-      sessionTitle: title,
-      orcaState: orcaMeta?.state ?? (isLaunching ? (rawLaunching.hasPrompt ? 'thinking' : 'starting') : null),
-      lastBoardId: isLaunching ? (rawLaunching.boardId ?? null) : null,
-      lastSceneId: isLaunching ? (rawLaunching.sceneId ?? null) : null,
-      recentBoardIds: [],
-      recentSceneIds: [],
-      connectedAt: persisted.createdAt ?? null,
-      ...(includeSessionId ? { sessionId: sid } : {}),
-    });
-  }
-
-  if (launchingSessions instanceof Map) {
-    for (const [rawSid, rawLaunching] of launchingSessions.entries()) {
-      const sid = normalizeOrcaSessionId(rawSid);
-      if (!sid || bySessionId.has(sid) || !rawLaunching || rawLaunching.expiresAt <= nowMs) continue;
-      const agentId = rawLaunching.agentId || expectedOrcaAgentId(sid);
-      const provider = rawLaunching.provider ?? null;
-      const title = rawLaunching.label ?? provider ?? agentId;
-      bySessionId.set(sid, {
-        agentId,
-        agentType: provider,
-        name: title,
-        color: pickColor(agentId),
-        canWake: true,
-        connectionMode: 'orca-direct',
-        launching: true,
-        working: true,
-        action: rawLaunching.hasPrompt ? 'thinking' : 'starting',
-        origin: 'canvas',
-        provider,
-        model: rawLaunching.model ?? null,
-        effort: rawLaunching.effort ?? null,
-        groupIds: rawLaunching.sceneId ? [rawLaunching.sceneId] : [],
-        inOrcaSessions: true,
-        sessionTitle: title,
-        orcaState: rawLaunching.hasPrompt ? 'thinking' : 'starting',
-        lastBoardId: rawLaunching.boardId ?? null,
-        lastSceneId: rawLaunching.sceneId ?? null,
-        recentBoardIds: [],
-        recentSceneIds: [],
-        connectedAt: rawLaunching.startedAt ? new Date(rawLaunching.startedAt).toISOString() : null,
-        ...(includeSessionId ? { sessionId: sid } : {}),
-      });
-    }
-  }
-
-  return [...bySessionId.values(), ...extraNoSession];
-}
+export const { mergeAgentsWithSessions, summarizeGroupSessions } = sessionViews;

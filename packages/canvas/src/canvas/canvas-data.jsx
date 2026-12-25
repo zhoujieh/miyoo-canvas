@@ -3,11 +3,12 @@ import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createDeferredRefreshController } from './deferred-refresh.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { projectUrl } from './project-path.mjs';
+import { projectSlugFromLocation, projectUrl } from './project-path.mjs';
 import { requestJsonResponse } from '../lib/request-json.mjs';
 import { sameJson } from './shared-utils.mjs';
 import { clearProjectPersistentSnapshots } from '../board/snapshot-store.mjs';
 import { createCapabilityGate } from '../workspace/capabilities.mjs';
+import { companionStreamStore } from '../agents/companion-stream-store.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -239,6 +240,37 @@ export function useBoardMoves(data, model, patchDocument, options = {}) {
 
 const documents = ['canvas', 'layout', 'annotations', 'profile', 'mocks'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
+
+export function parseSseStateEvent(rawData) {
+  try {
+    const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const rev = Number.isFinite(parsed.rev) ? parsed.rev : null;
+    const etags = parsed.etags && typeof parsed.etags === 'object' ? parsed.etags : parsed;
+    const delta = parsed.delta && typeof parsed.delta === 'object' ? parsed.delta : null;
+    return { rev, etags, delta };
+  } catch {
+    return null;
+  }
+}
+
+export function shouldRefreshForSseEvent({ payload, lastRev = null, currentEtags = null, failed = false, staleView = false } = {}) {
+  if (!payload) return { refresh: false, nextRev: lastRev, reason: 'invalid' };
+  const nextRev = payload.rev !== null && Number.isFinite(payload.rev)
+    ? (lastRev === null ? payload.rev : Math.max(lastRev, payload.rev))
+    : lastRev;
+  if (failed || staleView) {
+    return { refresh: true, nextRev, reason: failed ? 'failed' : 'stale-view' };
+  }
+  if (payload.rev !== null && lastRev !== null && payload.rev <= lastRev) {
+    return { refresh: false, nextRev: lastRev, reason: 'stale-rev' };
+  }
+  if (sameEtags(currentEtags, payload.etags)) {
+    return { refresh: false, nextRev, reason: 'same-etags' };
+  }
+  return { refresh: true, nextRev, reason: 'changed' };
+}
+
 export function shouldAcceptCanvasRefresh(currentData, incomingData, { staleView = false } = {}) {
   return Boolean(
     staleView ||
@@ -269,6 +301,8 @@ export function useCanvasData() {
   const current = useRef(null);
   const staleViewRef = useRef(false);
   const latestEtags = useRef({ canvas: null, layout: null, annotations: null });
+  const lastStateRevRef = useRef(null);
+  const lastChangesRevRef = useRef(null);
   const failed = useRef(false);
   const sequence = useRef(0);
   const latestRefresh = useRef(null);
@@ -291,8 +325,29 @@ export function useCanvasData() {
     } catch { /* 忽略格式异常的状态事件。 */ }
   }, []);
 
-  const receiveChanges = useCallback(() => {
+  const receiveChanges = useCallback(event => {
+    const parsed = parseSseStateEvent(event?.data);
+    if (parsed?.rev !== null && lastChangesRevRef.current !== null && parsed.rev <= lastChangesRevRef.current) {
+      return;
+    }
+    if (parsed?.rev !== null && Number.isFinite(parsed?.rev)) {
+      lastChangesRevRef.current = parsed.rev;
+    }
     setChangesEventKey(prev => prev + 1);
+  }, []);
+
+  const receiveAskUser = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      companionStreamStore.applyAskUserEvent(payload);
+    } catch { /* 忽略格式异常的拍板事件。 */ }
+  }, []);
+
+  const receiveThreadStream = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      companionStreamStore.applyThreadStreamEvent(payload);
+    } catch { /* 忽略格式异常的对话流式事件。 */ }
   }, []);
 
   const refresh = useCallback(signal => {
@@ -347,8 +402,14 @@ export function useCanvasData() {
     return request;
   }, []);
 
+  const scopeSlug = projectSlugFromLocation() ?? '';
+
   useEffect(() => {
     const controller = new AbortController();
+    lastStateRevRef.current = null;
+    lastChangesRevRef.current = null;
+    // 切换项目或重建 SSE 前同步清空上一项目的流式与拍板缓存，避免卸载旧 Workspace 时误清刚抵达的新快照
+    companionStreamStore.reset();
     if (authRequired) return () => controller.abort();
     const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
@@ -356,6 +417,8 @@ export function useCanvasData() {
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
+    events.addEventListener('ask-user', receiveAskUser);
+    events.addEventListener('thread-stream', receiveThreadStream);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -369,20 +432,28 @@ export function useCanvasData() {
       resetPresence();
     };
     events.onmessage = event => {
-      if (failed.current || staleViewRef.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) {
-        if (deferredRefresh.current?.isDeferred()) {
-          deferredRefresh.current.markDirty();
-          return;
-        }
-        void refresh(controller.signal);
+      const payload = parseSseStateEvent(event.data);
+      const decision = shouldRefreshForSseEvent({
+        payload,
+        lastRev: lastStateRevRef.current,
+        currentEtags: current.current?.etags,
+        failed: failed.current,
+        staleView: staleViewRef.current,
+      });
+      lastStateRevRef.current = decision.nextRev;
+      if (!decision.refresh) return;
+      if (deferredRefresh.current?.isDeferred()) {
+        deferredRefresh.current.markDirty();
+        return;
       }
+      void refresh(controller.signal);
     };
     void refresh(controller.signal);
     return () => {
       controller.abort();
       events.close();
     };
-  }, [authRequired, refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.

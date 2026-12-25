@@ -1,0 +1,217 @@
+/* 多端设备外壳（小程序胶囊禁区、原生控件树叠加层、改前改后对比与加载骨架）。
+ * 全部选择器以 .device- 开头并严格引用 tokens.css 语义令牌，零过渡、零 @keyframes、零 .astryx-* 覆盖。
+ */
+
+.device-skeleton-stack {
+  width: 70%;
+  display: grid;
+  gap: var(--spacing-3, var(--spacing-md));
+}
+
+.device-skeleton-bar {
+  height: var(--spacing-4, var(--spacing-lg));
+  background: currentColor;
+  opacity: 0.18;
+  border-radius: var(--rounded-sm);
+}
+
+.device-miniapp-chrome {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.device-miniapp-capsule {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--colors-border-strong);
+  background: var(--glass-surface);
+  color: var(--colors-device-dark);
+  pointer-events: none;
+}
+
+.device-screen[data-board-theme="dark"] .device-miniapp-capsule {
+  background: var(--colors-device-dark);
+  border-color: var(--colors-border-strong);
+  color: var(--colors-device-light);
+}
+
+.device-miniapp-capsule[data-collision="true"] {
+  border-color: var(--colors-danger);
+  border-style: dashed;
+}
+
+.device-miniapp-capsule-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--colors-border-strong);
+  opacity: 0.65;
+}
+
+.device-miniapp-capsule-dots,
+.device-miniapp-capsule-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  font: var(--typography-caption);
+  line-height: 1;
+}
+
+.device-miniapp-collision-badge {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 2px 6px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-danger);
+  color: var(--colors-white);
+  font: var(--typography-caption);
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.device-surface-tree-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.device-surface-tree-overlay[data-interactive="false"] {
+  pointer-events: none;
+  cursor: default;
+}
+
+.device-surface-tree-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--colors-inspect);
+  background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
+  pointer-events: none;
+}
+
+.device-surface-tree-box[data-state="selected"] {
+  border-color: var(--colors-review);
+  border-width: 2px;
+  background: color-mix(in srgb, var(--colors-review) 14%, transparent);
+}
+
+.device-surface-tree-badge {
+  position: absolute;
+  max-width: 220px;
+  padding: 2px 6px;
+  border-radius: var(--rounded-sm);
+  background: var(--colors-inspect);
+  color: var(--colors-white);
+  font: var(--typography-mono-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.device-surface-tree-badge[data-state="selected"] {
+  background: var(--colors-review);
+}
+
+.device-native-live {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.device-native-live[data-native-live-active="true"] {
+  cursor: pointer;
+}
+
+.device-native-live-frame {
+  user-select: none;
+}
+
+.device-native-live-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.device-native-live-canvas[data-has-frame="true"] {
+  opacity: 1;
+}
+
+.device-native-live-input {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
+}
+
+.device-native-live-status {
+  position: absolute;
+  inset-block-start: var(--spacing-md);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: calc(100% - var(--spacing-md) * 2);
+  padding: 6px 10px;
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--colors-border-strong);
+  background: var(--glass-surface);
+  color: var(--colors-device-dark);
+  font: var(--typography-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-native-live-status[data-phase="error"] {
+  border-color: var(--colors-danger);
+  color: var(--colors-danger);
+}
+
+.device-native-live-retry {
+  border: 0;
+  border-radius: var(--rounded-full);
+  padding: 2px 8px;
+  background: var(--colors-danger);
+  color: var(--colors-white);
+  font: var(--typography-caption);
+  cursor: pointer;
+}
+
+.device-surface-driver-badge {
+  position: absolute;
+  inset-block-start: var(--spacing-xs);
+  inset-inline-start: var(--spacing-xs);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 2px 6px;
+  border-radius: var(--rounded-sm);
+  background: var(--glass-surface);
+  border: 1px solid var(--colors-border);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  pointer-events: none;
+}

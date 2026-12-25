@@ -120,6 +120,17 @@ test('ReviewShortcuts 支持 V 进出编辑态、Esc 逐层回退，移除单键
   assert.equal(zPlain.defaultPrevented, false);
   assert.equal(calls.length, 0);
 
+  // zoom 模式下按 V 退出回 preview（即使无编辑权限亦应退出）
+  const vFromZoom = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromZoom, { ...actions('zoom'), canEditCanvas: false }, () => false), true);
+  assert.equal(vFromZoom.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'preview']);
+
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'zoom', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'preview']);
+
   const cmdZ = makeKeyEvent('z', { metaKey: true });
   assert.equal(dispatchReviewKeydown(cmdZ, actions('edit'), () => false), true);
   assert.deepEqual(calls.pop(), ['restore', false]);
@@ -159,9 +170,9 @@ test('ShortcutGuide 采用四组精简排版、键帽与 Tooltip 补充说明，
   assert.match(markup, /文本工具/);
   assert.match(markup, /点选元素/);
   assert.match(markup, /class="ui-shortcut-hint"/, '需补充说明的条目提供 Tooltip 触发图标');
+  assert.match(markup, /框选放大/, '快捷键一览须包含 Z 框选放大说明');
   assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
   assert.doesNotMatch(markup, /回到预览/);
-  assert.doesNotMatch(markup, /aria-label="Z"/);
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
@@ -336,4 +347,117 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
   const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '收放面板');
   assert.ok(panelToggleRow);
   assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);
+});
+
+test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突、双退出手感、框选/单击缩放计算与 iframe 透传隔离', async () => {
+  const {
+    ZOOM_CLICK_FACTOR,
+    ZOOM_DRAG_THRESHOLD_PX,
+    computeBoxZoomCamera,
+    computeClickZoomCamera,
+    createZoomKeySession,
+    isZoomDragGesture,
+    isZoomToolKeyDown,
+    isZoomToolKeyUp,
+  } = await import('../../src/canvas/canvas-zoom-tool.mjs');
+  const { resolveBoardInteractive } = await import('../../src/canvas/board-selection.mjs');
+  const { createCapabilityGate, VIEWER_CAPABILITIES } = await import('../../src/workspace/capabilities.mjs');
+
+  // 1) 按键识别：单按 Z / Option+Z（含 macOS Ω+KeyZ）命中；严格排除 Cmd+Z / Ctrl+Z / Shift+Z / repeat
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ' }), true);
+  assert.equal(isZoomToolKeyDown({ key: 'Z', code: 'KeyZ' }), true);
+  assert.equal(isZoomToolKeyDown({ key: 'Ω', code: 'KeyZ', altKey: true }), true);
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ', metaKey: true }), false);
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ', ctrlKey: true }), false);
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ', metaKey: true, shiftKey: true }), false);
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ', ctrlKey: true, shiftKey: true }), false);
+  assert.equal(isZoomToolKeyDown({ key: 'Z', code: 'KeyZ', shiftKey: true }), false);
+  assert.equal(isZoomToolKeyDown({ key: 'z', code: 'KeyZ', repeat: true }), false);
+  assert.equal(isZoomToolKeyUp({ key: 'z' }), true);
+  assert.equal(isZoomToolKeyUp({ key: 'Ω', code: 'KeyZ' }), true);
+
+  // 2) 能力门控与 iframe 指针屏蔽：只读查看态允许 zoom；zoom 态禁止画板 iframe 交互
+  const viewerGate = createCapabilityGate({ serverMode: 'public-review', capabilities: [...VIEWER_CAPABILITIES] });
+  assert.equal(viewerGate.canChangeMode('zoom'), true);
+  assert.equal(resolveBoardInteractive({ active: true, liveSurface: true, singlePressed: true, mode: 'zoom' }), false);
+
+  // 3) Figma 双退出手感：按住 Z 完成一次缩放后松开 Z 自动退回 preview；短按 Z 持续保持直到再次按 Z / V / Esc
+  const session = createZoomKeySession();
+  // 从任意其他模式（edit / comment / text / section）按 Z 立刻切入 zoom
+  for (const prevMode of ['preview', 'edit', 'comment', 'text', 'section']) {
+    session.reset();
+    assert.deepEqual(session.onKeyDown({ mode: prevMode }), { nextMode: 'zoom' });
+  }
+  // 按住 Z 临时使用（Spring-loaded）
+  session.reset();
+  assert.deepEqual(session.onKeyDown({ mode: 'edit' }), { nextMode: 'zoom' });
+  session.onPointerDown();
+  assert.deepEqual(session.onPointerEnd(), { exitToPreview: false });
+  assert.deepEqual(session.onKeyUp({ mode: 'zoom' }), { exitToPreview: true });
+
+  // 按住 Z 拖拽中途先松开 Z → 等鼠标松手完成框选后立即退回 preview
+  session.reset();
+  assert.deepEqual(session.onKeyDown({ mode: 'preview' }), { nextMode: 'zoom' });
+  session.onPointerDown();
+  assert.deepEqual(session.onKeyUp({ mode: 'zoom' }), { exitToPreview: false });
+  assert.deepEqual(session.onPointerEnd(), { exitToPreview: true });
+
+  // 短按 Z 持续缩放态：未操作即松开 Z 留在 zoom，多次单击仍留在 zoom，再次按 Z 退出回 preview
+  session.reset();
+  assert.deepEqual(session.onKeyDown({ mode: 'preview' }), { nextMode: 'zoom' });
+  assert.deepEqual(session.onKeyUp({ mode: 'zoom' }), { exitToPreview: false });
+  session.onPointerDown();
+  assert.deepEqual(session.onPointerEnd(), { exitToPreview: false });
+  assert.deepEqual(session.onKeyDown({ mode: 'zoom' }), { nextMode: 'preview' });
+  assert.deepEqual(session.onKeyUp({ mode: 'preview' }), { exitToPreview: false });
+
+  // 4) 6px 拖拽阈值与单击/框选相机计算
+  assert.equal(ZOOM_DRAG_THRESHOLD_PX, 6);
+  assert.equal(isZoomDragGesture({ x: 100, y: 100 }, { x: 106, y: 100 }), false);
+  assert.equal(isZoomDragGesture({ x: 100, y: 100 }, { x: 107, y: 100 }), true);
+
+  // 单击放大 / Option 单击缩小：鼠标落点下方世界坐标严格不动
+  const baseCam = { x: 100, y: 50, s: 1 };
+  const clickIn = computeClickZoomCamera({ camera: baseCam, anchorX: 400, anchorY: 300, zoomOut: false });
+  assert.equal(clickIn.s, ZOOM_CLICK_FACTOR);
+  assert.ok(Math.abs((clickIn.x + 400 / clickIn.s) - (baseCam.x + 400 / baseCam.s)) < 1e-9);
+  assert.ok(Math.abs((clickIn.y + 300 / clickIn.s) - (baseCam.y + 300 / baseCam.s)) < 1e-9);
+
+  const clickOut = computeClickZoomCamera({ camera: baseCam, anchorX: 400, anchorY: 300, zoomOut: true });
+  assert.ok(Math.abs(clickOut.s - 1 / ZOOM_CLICK_FACTOR) < 1e-9);
+  assert.ok(Math.abs((clickOut.x + 400 / clickOut.s) - (baseCam.x + 400 / baseCam.s)) < 1e-9);
+
+  // 框选放大：将框选区域居中缩放到充满可见视口，且极小选框受限于最大缩放 500%
+  const boxCam = computeBoxZoomCamera({
+    camera: { x: 0, y: 0, s: 1 },
+    box: { left: 200, top: 100, right: 450, bottom: 300, width: 250, height: 200 },
+    viewportLocal: { left: 0, top: 0, right: 1000, bottom: 800 },
+    padding: 0,
+  });
+  assert.equal(boxCam.s, 4);
+  assert.equal(boxCam.x, 200);
+  assert.equal(boxCam.y, 100);
+
+  const tinyBoxCam = computeBoxZoomCamera({
+    camera: { x: 0, y: 0, s: 1 },
+    box: { left: 300, top: 200, right: 310, bottom: 210, width: 10, height: 10 },
+    viewportLocal: { left: 0, top: 0, right: 1000, bottom: 800 },
+  });
+  assert.equal(tinyBoxCam.s, 5);
+  assert.ok(Math.abs((305 - tinyBoxCam.x) * tinyBoxCam.s - 500) < 1e-6);
+  assert.ok(Math.abs((205 - tinyBoxCam.y) * tinyBoxCam.s - 400) < 1e-6);
+
+  // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键转发
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const bridgeSelection = readFileSync(path.join(canvasRoot, '../server/src/bridge/selection.js'), 'utf8')
+    + '\n'
+    + readFileSync(path.join(canvasRoot, '../server/src/bridge/gestures-zoom.js'), 'utf8');
+  const bridgeMessaging = readFileSync(path.join(canvasRoot, '../server/src/bridge/messaging.js'), 'utf8');
+  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
+  assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*border:/);
+  assert.match(bridgeSelection, /sendSignal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z'\s*\}\)/);
+  assert.match(bridgeMessaging, /signal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z-up'\s*\}\)/);
 });

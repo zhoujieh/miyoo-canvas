@@ -1,0 +1,515 @@
+import { useSyncExternalStore } from 'react';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import { prepareSlashCandidates } from './slash-command-model.mjs';
+
+const EMPTY_TURNS = Object.freeze([]);
+const EMPTY_LIST = Object.freeze([]);
+const EMPTY_SLASH_CANDIDATES = prepareSlashCandidates();
+const TERMINAL_TURN_STATUSES = new Set([
+  'replied', 'done', 'failed', 'error', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout',
+]);
+const DEFAULT_CAPABILITIES = Object.freeze({
+  loaded: false,
+  loading: false,
+  skills: EMPTY_LIST,
+  mcps: EMPTY_LIST,
+  slashCandidates: EMPTY_SLASH_CANDIDATES,
+  warnings: EMPTY_LIST,
+  error: '',
+});
+
+/**
+ * 随行 AI 会话独立外部流式 Store（`useSyncExternalStore` + `rAF` 批处理）：
+ * - 仅由阶段 ③ 会话卡内部消息区与拍板卡片订阅，严禁将高频流式输出放入 `<Workspace>` / `<Canvas>` 顶层 `useState`；
+ * - 统一承载：`/api/threads` 场景对话流、高频流式文本增量、`miyoo_ask_user` SSE 拍板队列与 `/api/agent-capabilities` 预热缓存。
+ */
+export function createCompanionStreamStore({
+  scheduleFrame = null,
+  cancelFrame = null,
+  fetchImpl = null,
+  urlBuilder = projectUrl,
+  headerBuilder = withPageTokenHeaders,
+} = {}) {
+  const listeners = new Set();
+  let snapshot = {
+    turnsByScene: {},
+    streamingByTurn: {},
+    askUserQueue: [],
+    capabilities: DEFAULT_CAPABILITIES,
+    loadingSceneIds: {},
+    cropsByAnchorId: {},
+  };
+
+  let rafHandle = null;
+  let pendingStreamDeltas = new Map();
+  let capabilitiesPromise = null;
+
+  const schedule = typeof scheduleFrame === 'function'
+    ? scheduleFrame
+    : (cb => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : setTimeout(cb, 16)));
+  const cancel = typeof cancelFrame === 'function'
+    ? cancelFrame
+    : (id => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id)));
+  const doFetch = (...args) => {
+    const fn = fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : null);
+    if (!fn) return Promise.reject(new Error('当前环境不支持网络请求'));
+    return fn(...args);
+  };
+
+  function emit() {
+    for (const listener of listeners) listener();
+  }
+
+  function setSnapshot(next) {
+    snapshot = next;
+    emit();
+  }
+
+  function flushPendingStream() {
+    rafHandle = null;
+    if (!pendingStreamDeltas.size) return;
+    const nextStreaming = { ...snapshot.streamingByTurn };
+    for (const [turnId, patch] of pendingStreamDeltas.entries()) {
+      const prev = nextStreaming[turnId] ?? { text: '', progress: '', updatedAt: 0 };
+      nextStreaming[turnId] = {
+        text: patch.replace ? patch.text : (prev.text + patch.text),
+        progress: patch.progress !== undefined ? patch.progress : prev.progress,
+        status: patch.status !== undefined ? patch.status : (prev.status ?? 'streaming'),
+        updatedAt: patch.updatedAt ?? Date.now(),
+      };
+    }
+    pendingStreamDeltas = new Map();
+    setSnapshot({
+      ...snapshot,
+      streamingByTurn: nextStreaming,
+    });
+  }
+
+  function scheduleStreamFlush() {
+    if (rafHandle !== null) return;
+    rafHandle = schedule(flushPendingStream);
+  }
+
+  function pushStreamDelta(turnId, { delta = '', replaceText = null, progress, status } = {}) {
+    if (!turnId) return;
+    const existing = pendingStreamDeltas.get(turnId);
+    if (replaceText !== null && replaceText !== undefined) {
+      pendingStreamDeltas.set(turnId, {
+        replace: true,
+        text: String(replaceText),
+        progress: progress !== undefined ? progress : existing?.progress,
+        status: status !== undefined ? status : existing?.status,
+        updatedAt: Date.now(),
+      });
+    } else {
+      pendingStreamDeltas.set(turnId, {
+        replace: existing?.replace ?? false,
+        text: (existing?.text ?? '') + String(delta ?? ''),
+        progress: progress !== undefined ? progress : existing?.progress,
+        status: status !== undefined ? status : existing?.status,
+        updatedAt: Date.now(),
+      });
+    }
+    scheduleStreamFlush();
+  }
+
+  function clearStreamTurn(turnId) {
+    if (!turnId) return;
+    pendingStreamDeltas.delete(turnId);
+    if (!Object.hasOwn(snapshot.streamingByTurn, turnId)) return;
+    const nextStreaming = { ...snapshot.streamingByTurn };
+    delete nextStreaming[turnId];
+    setSnapshot({ ...snapshot, streamingByTurn: nextStreaming });
+  }
+
+  function upsertSceneTurns(sceneId, turns = [], { merge = false } = {}) {
+    if (!sceneId) return;
+    const incoming = Array.isArray(turns) ? turns.filter(Boolean) : [];
+    const existing = merge ? (snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS) : EMPTY_TURNS;
+    const byId = new Map();
+    for (const t of existing) {
+      if (t?.turnId) byId.set(t.turnId, t);
+    }
+    for (const t of incoming) {
+      if (t?.turnId) byId.set(t.turnId, { ...(byId.get(t.turnId) ?? {}), ...t });
+    }
+    const sorted = [...byId.values()].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+    let nextStreaming = snapshot.streamingByTurn;
+    for (const t of incoming) {
+      if (!t?.turnId || !TERMINAL_TURN_STATUSES.has(t.status)) continue;
+      pendingStreamDeltas.delete(t.turnId);
+      if (Object.hasOwn(nextStreaming, t.turnId)) {
+        if (nextStreaming === snapshot.streamingByTurn) nextStreaming = { ...snapshot.streamingByTurn };
+        delete nextStreaming[t.turnId];
+      }
+    }
+    setSnapshot({
+      ...snapshot,
+      streamingByTurn: nextStreaming,
+      turnsByScene: {
+        ...snapshot.turnsByScene,
+        [sceneId]: sorted,
+      },
+    });
+  }
+
+  async function loadSceneThreads({
+    sceneId,
+    agentId = null,
+    sessionId = null,
+    anchorId = null,
+    itemId = null,
+    turnId = null,
+    limit = 50,
+    isPublicReview = false,
+  } = {}) {
+    if (isPublicReview || !sceneId) return EMPTY_TURNS;
+    const normalizedAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+    const normalizedSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    // 当前场景尚未绑定任何会话且非精确查询时返回空列表，绝不无条件拉全项目对话串台
+    if (!normalizedAgentId && !normalizedSessionId && !turnId && !anchorId && !itemId) {
+      upsertSceneTurns(sceneId, EMPTY_TURNS, { merge: false });
+      return EMPTY_TURNS;
+    }
+    setSnapshot({
+      ...snapshot,
+      loadingSceneIds: { ...snapshot.loadingSceneIds, [sceneId]: true },
+    });
+    try {
+      const params = new URLSearchParams();
+      if (normalizedAgentId) params.set('agentId', normalizedAgentId);
+      if (turnId) params.set('turnId', turnId);
+      else {
+        if (normalizedSessionId) params.set('sessionId', normalizedSessionId);
+        if (anchorId) params.set('anchorId', anchorId);
+        if (itemId) params.set('itemId', itemId);
+        if (limit) params.set('limit', String(limit));
+      }
+      const query = params.toString();
+      const response = await doFetch(urlBuilder(`/api/threads${query ? `?${query}` : ''}`), {
+        method: 'GET',
+        headers: headerBuilder({}),
+      });
+      if (!response.ok) return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
+      const payload = await response.json().catch(() => null);
+      const turns = turnId
+        ? (payload?.turn ? [payload.turn] : [])
+        : (Array.isArray(payload?.turns) ? payload.turns : []);
+      upsertSceneTurns(sceneId, turns, { merge: Boolean(turnId || anchorId || itemId) });
+      return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
+    } catch {
+      return snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
+    } finally {
+      const nextLoading = { ...snapshot.loadingSceneIds };
+      delete nextLoading[sceneId];
+      setSnapshot({ ...snapshot, loadingSceneIds: nextLoading });
+    }
+  }
+
+  /**
+   * 消费服务端 SSE `event: thread-stream` 推送，经 rAF 合批实时驱动阶段 ③ 会话卡流式输出与进度更新。
+   */
+  function applyThreadStreamEvent(event) {
+    if (!event || typeof event !== 'object') return;
+    const turnId = typeof event.turnId === 'string' && event.turnId.trim() ? event.turnId.trim() : null;
+    if (!turnId) return;
+    const text = typeof event.text === 'string' ? event.text : '';
+    const status = typeof event.status === 'string' && event.status.trim() ? event.status.trim() : 'streaming';
+    const isTerminal = status === 'done' || status === 'failed' || status === 'error' || status === 'cancelled';
+    const progress = typeof event.progress === 'string'
+      ? event.progress
+      : (status === 'streaming' ? '正在生成回复…' : '');
+    if (!isTerminal) {
+      pushStreamDelta(turnId, { replaceText: text, progress, status });
+    }
+
+    const sceneId = typeof event.sceneGroupId === 'string' && event.sceneGroupId.trim()
+      ? event.sceneGroupId.trim()
+      : null;
+    if (sceneId) {
+      const existing = snapshot.turnsByScene[sceneId] ?? EMPTY_TURNS;
+      const prevTurn = existing.find(t => t?.turnId === turnId) ?? null;
+      const messages = Array.isArray(event.delta) && event.delta.length
+        ? event.delta
+        : (prevTurn?.messages ?? EMPTY_LIST);
+      upsertSceneTurns(sceneId, [{
+        turnId,
+        sessionId: event.sessionId ?? prevTurn?.sessionId ?? null,
+        agentId: event.agentId ?? prevTurn?.agentId ?? null,
+        batchId: event.batchId ?? prevTurn?.batchId ?? null,
+        itemIds: event.itemId ? [...new Set([...(prevTurn?.itemIds ?? []), event.itemId])] : (prevTurn?.itemIds ?? []),
+        replyExcerpt: text || prevTurn?.replyExcerpt || '',
+        messages,
+        status: status === 'done' ? 'replied' : status,
+        createdAt: prevTurn?.createdAt ?? event.updatedAt ?? new Date().toISOString(),
+        updatedAt: event.updatedAt ?? new Date().toISOString(),
+      }], { merge: true });
+    }
+    if (isTerminal) {
+      clearStreamTurn(turnId);
+    }
+  }
+
+  function setAnchorCrop(anchorId, cropRef) {
+    if (!anchorId || !cropRef) return;
+    setSnapshot({
+      ...snapshot,
+      cropsByAnchorId: {
+        ...snapshot.cropsByAnchorId,
+        [anchorId]: cropRef,
+      },
+    });
+  }
+
+  function getAnchorCrop(anchorId) {
+    if (!anchorId) return null;
+    return snapshot.cropsByAnchorId[anchorId] ?? null;
+  }
+
+  function applyAskUserEvent(event) {
+    if (!event || typeof event !== 'object') return;
+    const type = event.type;
+    if (type === 'snapshot') {
+      const list = Array.isArray(event.pending) ? event.pending.filter(item => item?.askId) : [];
+      setSnapshot({
+        ...snapshot,
+        askUserQueue: list.map(item => ({ ...item, status: 'pending', submitting: false, error: '' })),
+      });
+      return;
+    }
+    if (type === 'created' && event.ask?.askId) {
+      const exists = snapshot.askUserQueue.some(item => item.askId === event.ask.askId);
+      const entry = { ...event.ask, status: 'pending', submitting: false, error: '' };
+      const nextQueue = exists
+        ? snapshot.askUserQueue.map(item => (item.askId === entry.askId ? { ...item, ...entry } : item))
+        : [...snapshot.askUserQueue, entry];
+      setSnapshot({ ...snapshot, askUserQueue: nextQueue });
+      return;
+    }
+    if (type === 'answered' && event.askId) {
+      const nextQueue = snapshot.askUserQueue.map(item => (
+        item.askId === event.askId
+          ? {
+              ...item,
+              status: event.status === 'cancelled' ? 'cancelled' : 'answered',
+              selectedIds: event.selectedIds ?? item.selectedIds ?? [],
+              selectedLabels: event.selectedLabels ?? item.selectedLabels ?? [],
+              customText: event.customText ?? item.customText ?? null,
+              answeredAt: event.answeredAt ?? new Date().toISOString(),
+              submitting: false,
+              error: '',
+            }
+          : item
+      ));
+      setSnapshot({ ...snapshot, askUserQueue: nextQueue });
+      return;
+    }
+    if (type === 'expired' && event.askId) {
+      const nextQueue = snapshot.askUserQueue.map(item => (
+        item.askId === event.askId
+          ? { ...item, status: 'expired', submitting: false }
+          : item
+      ));
+      setSnapshot({ ...snapshot, askUserQueue: nextQueue });
+    }
+  }
+
+  function dismissAskUser(askId) {
+    if (!askId) return;
+    const nextQueue = snapshot.askUserQueue.filter(item => item.askId !== askId);
+    if (nextQueue.length === snapshot.askUserQueue.length) return;
+    setSnapshot({ ...snapshot, askUserQueue: nextQueue });
+  }
+
+  async function submitAskUserAnswer(askId, { selectedIds = [], customText = '', cancelled = false } = {}) {
+    if (!askId) return { ok: false, message: '缺少拍板 ID' };
+    setSnapshot({
+      ...snapshot,
+      askUserQueue: snapshot.askUserQueue.map(item => (
+        item.askId === askId ? { ...item, submitting: true, error: '' } : item
+      )),
+    });
+    try {
+      const response = await doFetch(urlBuilder(`/api/ask-user/${encodeURIComponent(askId)}/answer`), {
+        method: 'POST',
+        headers: headerBuilder({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ selectedIds, customText, cancelled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok === false) {
+        const message = data?.message || '提交拍板结果失败';
+        setSnapshot({
+          ...snapshot,
+          askUserQueue: snapshot.askUserQueue.map(item => (
+            item.askId === askId ? { ...item, submitting: false, error: message } : item
+          )),
+        });
+        return { ok: false, message };
+      }
+      applyAskUserEvent({ type: 'answered', ...data, askId });
+      return { ok: true, result: data };
+    } catch {
+      const message = '网络异常，提交拍板结果失败';
+      setSnapshot({
+        ...snapshot,
+        askUserQueue: snapshot.askUserQueue.map(item => (
+          item.askId === askId ? { ...item, submitting: false, error: message } : item
+        )),
+      });
+      return { ok: false, message };
+    }
+  }
+
+  /**
+   * 预热本机 Skill / MCP 能力清单缓存；公网评审模式严格跳过且不发起请求。
+   */
+  async function prewarmCapabilities({ isPublicReview = false, force = false } = {}) {
+    if (isPublicReview) {
+      if (snapshot.capabilities !== DEFAULT_CAPABILITIES) {
+        setSnapshot({ ...snapshot, capabilities: DEFAULT_CAPABILITIES });
+      }
+      return DEFAULT_CAPABILITIES;
+    }
+    if (!force && snapshot.capabilities.loaded) return snapshot.capabilities;
+    if (!force && capabilitiesPromise) return capabilitiesPromise;
+
+    setSnapshot({
+      ...snapshot,
+      capabilities: { ...snapshot.capabilities, loading: true, error: '' },
+    });
+
+    capabilitiesPromise = (async () => {
+      try {
+        const response = await doFetch(urlBuilder('/api/agent-capabilities'), {
+          method: 'GET',
+          headers: headerBuilder({}),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) {
+          const nextCaps = {
+            loaded: true,
+            loading: false,
+            skills: EMPTY_LIST,
+            mcps: EMPTY_LIST,
+            slashCandidates: EMPTY_SLASH_CANDIDATES,
+            warnings: EMPTY_LIST,
+            error: data?.message || '读取本机能力清单失败',
+          };
+          setSnapshot({ ...snapshot, capabilities: nextCaps });
+          return nextCaps;
+        }
+        const nextSkills = Array.isArray(data.skills) ? data.skills : EMPTY_LIST;
+        const nextMcps = Array.isArray(data.mcps) ? data.mcps : EMPTY_LIST;
+        const nextCaps = {
+          loaded: true,
+          loading: false,
+          skills: nextSkills,
+          mcps: nextMcps,
+          slashCandidates: prepareSlashCandidates({ skills: nextSkills, mcps: nextMcps }),
+          warnings: Array.isArray(data.warnings) ? data.warnings : EMPTY_LIST,
+          error: '',
+        };
+        setSnapshot({ ...snapshot, capabilities: nextCaps });
+        return nextCaps;
+      } catch {
+        const nextCaps = {
+          loaded: true,
+          loading: false,
+          skills: EMPTY_LIST,
+          mcps: EMPTY_LIST,
+          slashCandidates: EMPTY_SLASH_CANDIDATES,
+          warnings: EMPTY_LIST,
+          error: '读取本机能力清单失败',
+        };
+        setSnapshot({ ...snapshot, capabilities: nextCaps });
+        return nextCaps;
+      } finally {
+        capabilitiesPromise = null;
+      }
+    })();
+
+    return capabilitiesPromise;
+  }
+
+  function reset() {
+    if (rafHandle !== null) {
+      cancel(rafHandle);
+      rafHandle = null;
+    }
+    pendingStreamDeltas = new Map();
+    capabilitiesPromise = null;
+    setSnapshot({
+      turnsByScene: {},
+      streamingByTurn: {},
+      askUserQueue: [],
+      capabilities: DEFAULT_CAPABILITIES,
+      loadingSceneIds: {},
+      cropsByAnchorId: {},
+    });
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    pushStreamDelta,
+    flushPendingStream,
+    clearStreamTurn,
+    upsertSceneTurns,
+    loadSceneThreads,
+    applyThreadStreamEvent,
+    setAnchorCrop,
+    getAnchorCrop,
+    applyAskUserEvent,
+    dismissAskUser,
+    submitAskUserAnswer,
+    prewarmCapabilities,
+    reset,
+  };
+}
+
+/**
+ * 判断某条 `ask-user` 拍板项是否归属当前场景/会话，严禁跨场景串台：
+ * - 若拍板项携带 `sceneId` / `boardId` / `agentId` 任一归属字段，必须命中当前场景、场景内画板或当前活跃 Agent；
+ * - 若为极简无归属拍板项（仅 `turnId`），优先按 `focusTurnId` 或当前场景已加载的 `sceneTurnIds` 对齐。
+ */
+export function isAskVisibleForScene(ask, {
+  sceneId = null,
+  sceneBoardIds = null,
+  agentId = null,
+  focusTurnId = null,
+  sceneTurnIds = null,
+} = {}) {
+  if (!ask || typeof ask !== 'object') return false;
+  const askSceneId = typeof ask.sceneId === 'string' && ask.sceneId.trim() ? ask.sceneId.trim() : null;
+  const askBoardId = typeof ask.boardId === 'string' && ask.boardId.trim() ? ask.boardId.trim() : null;
+  const askAgentId = typeof ask.agentId === 'string' && ask.agentId.trim() ? ask.agentId.trim() : null;
+  if (!askSceneId && !askBoardId && !askAgentId) {
+    if (ask.turnId && focusTurnId && ask.turnId !== focusTurnId) return false;
+    if (ask.turnId && !focusTurnId && sceneTurnIds instanceof Set && sceneTurnIds.size > 0) {
+      return sceneTurnIds.has(ask.turnId);
+    }
+    return true;
+  }
+  const currentSceneId = typeof sceneId === 'string' && sceneId.trim() ? sceneId.trim() : null;
+  if (currentSceneId && askSceneId && askSceneId === currentSceneId) return true;
+  const boardSet = sceneBoardIds instanceof Set
+    ? sceneBoardIds
+    : (Array.isArray(sceneBoardIds) ? new Set(sceneBoardIds.filter(Boolean)) : null);
+  if (askBoardId && boardSet?.has(askBoardId)) return true;
+  const currentAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+  if (currentAgentId && askAgentId && askAgentId === currentAgentId) return true;
+  return false;
+}
+
+export const companionStreamStore = createCompanionStreamStore();
+
+export function useCompanionStreamStore(selector = state => state, store = companionStreamStore) {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getSnapshot()),
+    () => selector(store.getSnapshot()),
+  );
+}

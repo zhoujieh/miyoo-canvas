@@ -1,10 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { AgentTargetIcon } from '../agents/agent-status-pill';
-import { AgentSendPicker } from '../agents/agent-send-picker';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
-import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
 
 import { AxisInput, ColorField, CssInput, FourSideRow, InspectorField, InspectorSection, isTransparentColor, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
@@ -13,13 +10,11 @@ import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { Field, Segmented } from '../ui';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
+import { buildUnitPresets, parseSurfaceLength } from './surface-unit-model.mjs';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const fontSizePresets = ['10', '11', '12', '13', '14', '15', '16', '18', '20', '24', '28', '32', '36', '48', '64'];
-const lineHeightPresets = [
-  { value: 'normal', label: '常规' },
-  ...['16', '20', '22', '24', '28', '32', '36', '40', '48'].map(size => ({ value: size + 'px', label: size })),
-];
+const lineHeightNumbers = ['16', '20', '22', '24', '28', '32', '36', '40', '48'];
 const alignments = [
   ['start', '左对齐', 'AlignLeft'],
   ['center', '居中对齐', 'AlignCenter'],
@@ -30,18 +25,20 @@ function fieldMark(mark) {
   return <span className="astryx-icon ui-field-mark" aria-hidden="true">{mark}</span>;
 }
 
-function NumberField({ item, onChange, icon, min, max }) {
+function NumberField({ item, onChange, icon, min, max, defaultUnit = 'px' }) {
   if (!item) return null;
   const opacity = item.property === 'opacity';
-  const percent = item.value.endsWith('%');
-  const unit = percent ? '%' : 'px';
-  const value = item.property === 'letterSpacing' && item.value === 'normal' ? '0px' : item.value;
-  const numeric = numericValue(value, opacity && !percent ? '' : unit);
-  const keyword = { normal: '常规', auto: '自动' }[value];
+  const rawValue = item.property === 'letterSpacing' && item.value === 'normal' ? `0${defaultUnit}` : item.value;
+  const parsed = parseSurfaceLength(rawValue, opacity ? '' : defaultUnit);
+  const unit = opacity ? (rawValue.endsWith('%') ? '%' : '') : (parsed?.unit ?? defaultUnit);
+  const numeric = opacity
+    ? numericValue(rawValue, rawValue.endsWith('%') ? '%' : '')
+    : (parsed?.value ?? null);
+  const keyword = { normal: '常规', auto: '自动' }[rawValue];
   if (numeric === null && !keyword) return <CssInput item={item} icon={icon} onChange={onChange} />;
   const displayUnit = !keyword && (opacity || unit !== 'px') ? (opacity ? '%' : unit) : null;
   return <AxisInput icon={icon} label={item.label} units={displayUnit} disabled={item.disabled}
-    value={opacity && !percent ? numeric * 100 : numeric} placeholder={keyword}
+    value={opacity && !rawValue.endsWith('%') ? numeric * 100 : numeric} placeholder={keyword}
     min={min} max={opacity ? 100 : max} targetKey={item.targetKey}
     onChange={(next, group) => onChange(opacity ? String(next / 100) : next + unit, group)} />;
 }
@@ -75,22 +72,27 @@ function WeightField({ item, onChange }) {
 }
 
 const formatNumber = value => String(Number(value.toFixed(1)));
-const lineHeightLabel = value => value === 'normal' ? '常规' : value.replace(/px$/i, '');
+const lineHeightLabel = value => value === 'normal' ? '常规' : value.replace(/(?:px|rpx|pt|dp|vp)$/i, '');
 
-function LineHeightField({ item, onChange }) {
+function LineHeightField({ item, onChange, defaultUnit = 'px' }) {
   const value = item.value.trim();
-  const hasPreset = lineHeightPresets.some(option => option.value === value);
+  const parsed = parseSurfaceLength(value, defaultUnit);
+  const unit = parsed?.unit ?? defaultUnit;
+  const presets = [{ value: 'normal', label: '常规' }, ...buildUnitPresets(lineHeightNumbers, unit)];
+  const hasPreset = presets.some(option => option.value === value);
   const options = hasPreset
-    ? lineHeightPresets
-    : [{ value, label: lineHeightLabel(value) }, ...lineHeightPresets];
+    ? presets
+    : [{ value, label: lineHeightLabel(value) }, ...presets];
   return <StackItem size="fill">
     <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={prefixIcon('ArrowDownUp')} size="sm" width="100%" value={value}
       options={options} onChange={onChange} />
   </StackItem>;
 }
 
-function FontSizeField({ item, onChange }) {
-  const numeric = numericValue(item.value, 'px');
+function FontSizeField({ item, onChange, defaultUnit = 'px' }) {
+  const parsed = parseSurfaceLength(item.value, defaultUnit);
+  const unit = parsed?.unit ?? defaultUnit;
+  const numeric = parsed?.value ?? null;
   const displayValue = numeric === null ? '' : formatNumber(numeric);
   const [draft, setDraft] = useState(displayValue);
   const [open, setOpen] = useState(false);
@@ -110,15 +112,16 @@ function FontSizeField({ item, onChange }) {
   if (numeric === null) return <CssInput item={item} icon={fieldMark('Aa')} onChange={onChange} />;
 
   function commitText(text) {
-    const parsed = numericValue(text.trim(), '') ?? numericValue(text.trim(), 'px');
-    if (parsed === null || parsed < 0) {
+    const nextParsed = parseSurfaceLength(text.trim(), unit);
+    if (!nextParsed || nextParsed.value < 0) {
       setDraft(displayValue);
       return;
     }
-    const next = formatNumber(parsed);
+    const next = formatNumber(nextParsed.value);
+    const nextUnit = nextParsed.unit;
     setDraft(next);
-    if (next === displayValue) return;
-    const result = onChange(next + 'px', interaction.current);
+    if (next === displayValue && nextUnit === unit) return;
+    const result = onChange(next + nextUnit, interaction.current);
     if (result && typeof result.then === 'function') {
       result.then(ok => {
         if (ok === false && !interaction.current) setDraft(displayValue);
@@ -143,11 +146,11 @@ function FontSizeField({ item, onChange }) {
     const next = stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 0 });
     const formatted = formatNumber(next);
     setDraft(formatted);
-    onChange(formatted + 'px', interaction.current);
+    onChange(formatted + unit, interaction.current);
   }
 
   return <StackItem size="fill">
-    <Field icon={fieldMark('Aa')} className="ui-field-combo">
+    <Field icon={fieldMark('Aa')} unit={unit !== 'px' ? unit : undefined} className="ui-field-combo">
       <label className="ui-sr-only astryx-screen-reader-only" htmlFor={inputId}>{item.label}</label>
       <input ref={inputRef} id={inputId} type="text" inputMode="decimal" role="spinbutton"
         aria-valuemin={0} aria-valuenow={numeric} value={draft} disabled={item.disabled}
@@ -181,7 +184,7 @@ function FontSizeField({ item, onChange }) {
               data-highlighted={selected || undefined} className="ui-preset-option"
               onClick={() => {
                 setDraft(preset);
-                onChange(preset + 'px');
+                onChange(preset + unit);
                 setOpen(false);
                 inputRef.current?.focus();
               }}>
@@ -223,7 +226,8 @@ const columnPairs = {
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
-export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onPatch, onRestore, fontFamilyRow = null }) {
+export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onPatch, onRestore, fontFamilyRow = null, surfaceUnit = 'px' }) {
+  const effectiveUnit = element?.unit ?? surfaceUnit ?? 'px';
   const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
   const getValue = property => {
     const style = element.styles[property];
@@ -321,10 +325,10 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
           {!css && color && picker && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
             : color ? <ColorField item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />
-            : number ? <NumberField item={item} onChange={update} {...number} />
+            : number ? <NumberField item={item} onChange={update} defaultUnit={effectiveUnit} {...number} />
               : property === 'fontWeight' ? <WeightField item={item} onChange={update} />
-                : property === 'fontSize' ? <FontSizeField item={item} onChange={update} />
-                  : property === 'lineHeight' ? <LineHeightField item={item} onChange={update} />
+                : property === 'fontSize' ? <FontSizeField item={item} onChange={update} defaultUnit={effectiveUnit} />
+                  : property === 'lineHeight' ? <LineHeightField item={item} onChange={update} defaultUnit={effectiveUnit} />
                     : property === 'textAlign' ? <AlignmentField item={item} onChange={update} />
                       : <CssInput item={item} icon={icon} onChange={update} />)}
         </InspectorField>;
@@ -361,100 +365,23 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
+export const STYLE_INSPECTOR_TITLE = '直接修改样式';
+
 export function StyleInspector({
   styles,
   notice,
-  changeItems = [],
-  agents = [],
-  targetAgent = null,
-  needsAgentPick = false,
-  canCreateSession = false,
-  launchContext = null,
-  onSelectTargetAgent = null,
-  onDirectDispatch,
-  onDirectLaunch = null,
   onExpandElement = null,
   expandingElement = false,
 }) {
-  const [dispatching, setDispatching] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerView, setPickerView] = useState('create');
-  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
-  const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
-  const elementItems = (changeItems ?? []).filter(item =>
-    item.kind === 'style'
-    && item.sceneId === selectedPage.sceneId
-    && item.selector === element.selector
-    && sameStyleRoute(item, selectedPage.route)
-    && !item.removedFromSource
-    && !item.legacyResolved,
-  );
-  const deliverableIds = selectDeliverableItems({ items: elementItems }).map(item => item.id);
-  const hasPendingLocalChanges = Boolean(target?.changes?.some(change => {
-    const existing = elementItems.find(item => item.prop === change.prop);
-    if (!existing) return true;
-    return existing.status === 'pending'
-      || Boolean(existing.hasUnverifiedFollowUp)
-      || (existing.revision ?? 1) > (existing.deliveredRevision ?? 0)
-      || (existing.after ?? '') !== (change.after ?? '');
-  }));
-  const canDirectDispatch = Boolean(onDirectDispatch) && !refreshed && (deliverableIds.length > 0 || hasPendingLocalChanges);
-
-  const hasWakeable = agents.some(agent => agent?.canWake);
-  const canLaunchInline = Boolean(launchContext?.launchState?.available && onDirectLaunch);
-  const shouldOpenPopoverOnClick = needsAgentPick && (canLaunchInline || hasWakeable);
-
-  async function handleDirectDispatch(targetAgentOverride = null) {
-    if (!canDirectDispatch || dispatching) return;
-    const isDomEvent = Boolean(targetAgentOverride?.preventDefault || targetAgentOverride?.nativeEvent);
-    const override = isDomEvent ? null : targetAgentOverride;
-    const overrideId = typeof override?.agentId === 'string' ? override.agentId : null;
-    const createNewSession = Boolean(override?.createNewSession);
-    if (!overrideId && !createNewSession && shouldOpenPopoverOnClick) {
-      setPickerView(canLaunchInline ? 'create' : 'sessions');
-      setPickerFocusNonce(n => n + 1);
-      setPickerOpen(true);
-      return;
-    }
-    setDispatching(true);
-    try {
-      await styles.flush?.();
-      await onDirectDispatch({
-        sceneId: selectedPage.sceneId,
-        route: selectedPage.route,
-        selector: element.selector,
-        serviceId: selectedPage.serviceId ?? null,
-        ...(overrideId ? { targetAgentId: overrideId } : {}),
-        ...(createNewSession ? { createNewSession: true } : {}),
-      });
-    } finally {
-      setDispatching(false);
-    }
-  }
-
-  async function handleConfirmLaunch(launchConfig) {
-    if (!canDirectDispatch || !onDirectLaunch) return { ok: false, message: '当前没有可发送的修改' };
-    setDispatching(true);
-    try {
-      return await onDirectLaunch({
-        sceneId: selectedPage.sceneId,
-        route: selectedPage.route,
-        selector: element.selector,
-        serviceId: selectedPage.serviceId ?? null,
-        launchConfig,
-      });
-    } finally {
-      setDispatching(false);
-    }
-  }
-
   const canExpand = Boolean(element.expandable && onExpandElement);
+  const surfaceUnit = element.unit ?? selectedPage?.unit ?? 'px';
+  const subtitle = [element.tag, element.selector, surfaceUnit !== 'px' ? surfaceUnit : null].filter(Boolean).join(' · ');
 
-  return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
+  return <InspectorPanel title={STYLE_INSPECTOR_TITLE} subtitle={subtitle}
     className="canvas-style-inspector" notice={notice} actions={
-    (styles.sharedCount > 1 || canExpand || onDirectDispatch) && (
+    (styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">
         {styles.sharedCount > 1 && (
           <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
@@ -474,55 +401,12 @@ export function StyleInspector({
             onClick={() => { void onExpandElement(); }}
           />
         )}
-        {onDirectDispatch && (
-          <AgentSendPicker
-            agents={agents}
-            targetAgent={targetAgent}
-            canSend={canDirectDispatch && !dispatching}
-            placement="below"
-            alignment="end"
-            open={pickerOpen}
-            onOpenChange={setPickerOpen}
-            view={pickerView}
-            onViewChange={setPickerView}
-            focusNonce={pickerFocusNonce}
-            preventAnchorCloseOnClick={shouldOpenPopoverOnClick}
-            launchState={launchContext?.launchState ?? null}
-            currentGroupId={launchContext?.currentGroupId ?? null}
-            currentGroupTitle={launchContext?.currentGroupTitle ?? null}
-            storage={launchContext?.storage ?? null}
-            confirmLabel="新建并发送"
-            onSelectAgent={agent => onSelectTargetAgent?.(agent, selectedPage.sceneId)}
-            onConfirmLaunch={canLaunchInline ? handleConfirmLaunch : null}
-            onCreateSession={canCreateSession ? () => {
-              void handleDirectDispatch({ createNewSession: true });
-            } : null}
-            onSendToAgent={agent => {
-              setPickerOpen(false);
-              onSelectTargetAgent?.(agent, selectedPage.sceneId);
-              void handleDirectDispatch(agent);
-            }}>
-            <IconButton size="sm" variant="secondary" label="交给 Agent"
-              tooltip={hasWakeable || pickerOpen
-                ? undefined
-                : (targetAgent
-                  ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}`
-                  : (canCreateSession ? '新建 Agent 会话并发送' : '交给 Agent'))}
-              data-testid="inspector-direct-dispatch"
-              data-target-agent-id={targetAgent?.agentId || undefined}
-              data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-              icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
-              isLoading={dispatching}
-              isDisabled={!canDirectDispatch || dispatching}
-              onClick={handleDirectDispatch} />
-          </AgentSendPicker>
-        )}
       </HStack>
     )
   }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
-      <StyleSections css={false} element={element} targetKey={frame.documentKey + ':' + element.selector}
+      <StyleSections css={false} element={element} surfaceUnit={surfaceUnit} targetKey={frame.documentKey + ':' + element.selector}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onPatch={(patch, group) => styles.edit(selectedPage, element, patch, false, group)}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />

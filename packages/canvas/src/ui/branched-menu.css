@@ -416,21 +416,69 @@ html[data-input-modality="keyboard"] .bm-item:focus-visible {
   cursor: col-resize;
 }
 
-/* 左侧场景菜单 AI 实时工作态小圆环（16×16 原位替换，零撑宽） */
-.scene-working-ring {
-  display: block;
+/* 左侧场景菜单 AI 实时工作态右侧 14px 渐隐弧 Spinner 与折叠分组 6px 呼吸微光点 */
+.bm-item-status {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  overflow: visible;
-  color: var(--scene-ring-color, var(--colors-primary));
-  transform-origin: 50% 50%;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline-start: auto;
 }
-.scene-working-ring-track {
-  stroke: var(--scene-ring-color, var(--colors-text-tertiary));
-  opacity: 0.2;
+.bm-section-working-dot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: -2px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-inspect);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--colors-inspect) 55%, transparent);
+  animation: bm-working-dot-breathe 2.2s ease-in-out infinite;
 }
-.scene-working-ring-arc {
-  stroke: var(--scene-ring-color, var(--colors-primary));
-  opacity: 0.95;
+.scene-working-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: var(--scene-ring-size, 14px);
+  block-size: var(--scene-ring-size, 14px);
+}
+.scene-working-ring-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  animation: scene-working-ring-spin 1.1s linear infinite;
+  will-change: transform;
+}
+.scene-working-ring-dot {
+  display: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--scene-ring-color, var(--colors-inspect));
+  opacity: 0.78;
+  box-shadow: 0 0 5px color-mix(in srgb, var(--scene-ring-color, var(--colors-inspect)) 45%, transparent);
+}
+.scene-working-ring[data-reduced-motion="true"] .scene-working-ring-svg {
+  display: none;
+  animation: none;
+}
+.scene-working-ring[data-reduced-motion="true"] .scene-working-ring-dot {
+  display: block;
+}
+@keyframes scene-working-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes bm-working-dot-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 .bm-section[data-has-working="true"] .bm-chevron {
   color: var(--colors-text-secondary);
@@ -509,11 +557,15 @@ html[data-input-modality="keyboard"] .bm-item:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .scene-working-ring {
+  .scene-working-ring-svg {
+    display: none;
     animation: none !important;
-    transform: none !important;
   }
-  .scene-working-ring-arc {
+  .scene-working-ring-dot {
+    display: block;
+  }
+  .bm-section-working-dot {
+    animation: none;
     opacity: 0.85;
   }
 }

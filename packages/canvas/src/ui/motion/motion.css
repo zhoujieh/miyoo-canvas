@@ -10,7 +10,7 @@
 }
 /* 毛玻璃浮层/面板入场保持 opacity: 1 首帧直出，仅保留 transform 位移/微缩过渡，避免 Chromium 在 opacity 0→1 期间挂起 backdrop-filter。 */
 .desktop-panel:not([data-motion-managed]),
-[data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]) {
+[data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
   --motion-from: translateZ(0);
   opacity: 1;
   transform: translateZ(0);
@@ -54,9 +54,17 @@
   transform-origin: bottom right;
   transition: transform var(--motion-base) var(--ease-out);
 }
+.agent-picker-popover-layer[data-motion-presence="menu-above-start"] > .agent-picker-popover {
+  --motion-from: translateY(6px) scale(.96);
+  transform-origin: bottom left;
+}
 .agent-picker-popover-layer[data-motion-presence="menu-below"] > .agent-picker-popover {
   --motion-from: translateY(-6px) scale(.96);
   transform-origin: top right;
+}
+.agent-picker-popover-layer[data-motion-presence="menu-below-start"] > .agent-picker-popover {
+  --motion-from: translateY(-6px) scale(.96);
+  transform-origin: top left;
 }
 .agent-picker-popover-layer[data-motion-presence="menu-start"] > .agent-picker-popover {
   --motion-from: translateX(6px) scale(.96);
@@ -83,6 +91,10 @@
   --motion-from: translateY(-6px) scale(.96);
   transform-origin: top right;
 }
+[data-motion-presence="menu-below-start"] {
+  --motion-from: translateY(-6px) scale(.96);
+  transform-origin: top left;
+}
 
 [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel:not([data-motion-managed])[inert] {
   opacity: 0;
@@ -100,12 +112,12 @@
 }
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"], .change-sheet-popover-layer, .agent-picker-popover-layer, .ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]) {
     opacity: 0;
     transform: var(--motion-from);
   }
   .desktop-panel:not([data-motion-managed]):not([inert]),
-  [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="sheet"]):not([data-motion-mini], [data-motion-initial="false"]),
+  [data-motion-presence]:is(.ui-glass, [data-motion-presence="menu-above"], [data-motion-presence="menu-above-start"], [data-motion-presence="menu-start"], [data-motion-presence="menu-below"], [data-motion-presence="menu-below-start"], [data-motion-presence="sheet"]):not([data-motion-mini], [data-motion-initial="false"]),
   :is(.change-sheet-popover-layer, .agent-picker-popover-layer):not([data-motion-initial="false"]) > :is(.change-sheet-popover, .agent-picker-popover) {
     opacity: 1;
     transform: var(--motion-from);
@@ -646,7 +658,7 @@ html[data-input-modality="keyboard"] .ui-board-swap-handle:focus-visible {
 }
 
 .canvas-pin-layer [data-motion-presence="pin"]:not([data-motion-exit]) .canvas-screen-pin[data-nudge="true"] {
-  transform: translate(-50%, -50%) translate(2px, -2px) scale(1.08);
+  transform: translateY(-100%) translate(2px, -2px) scale(1.08);
 }
 
 .canvas-screen-pin.canvas-screen-pin-avatar,

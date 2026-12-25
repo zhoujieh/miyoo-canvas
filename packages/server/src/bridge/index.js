@@ -1,4 +1,6 @@
 import { BRIDGE_CHANNEL } from '@miyoo/schema/bridge-messages';
+import { sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
+import { installAnchorReplayModule } from './anchor-replay.js';
 import { installAnchorsModule } from './anchors.js';
 import { installContainerModule, normalizeSafeArea } from './container.js';
 import { installLoginMonitor } from './login-monitor.js';
@@ -82,6 +84,11 @@ function installBridge(entry) {
     loadFailed: script?.dataset.miyooLoadFailed === 'true',
     loadError,
     boardId: script?.dataset.miyooBoard || '',
+    serviceId: script?.dataset.miyooService || '',
+    identityId: script?.dataset.miyooIdentity || '',
+    mockId: script?.dataset.miyooMock || '',
+    entryRoute: sanitizeAnchorRoute(cleanURL()),
+    stackDepth: 0,
     isPc: script?.dataset.miyooPc === 'true',
     rewriteEnabled: script?.dataset.miyooSafeAreaRewrite !== 'false',
     currentSafeArea,
@@ -134,6 +141,7 @@ function installBridge(entry) {
   installMeasureModule(ctx);
   installSnapshotModule(ctx);
   installNestedModule(ctx);
+  installAnchorReplayModule(ctx);
   installAnchorsModule(ctx);
   installSelectionModule(ctx);
   installNavigationModule(ctx);

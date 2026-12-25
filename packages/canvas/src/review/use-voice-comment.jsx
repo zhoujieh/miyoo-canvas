@@ -210,6 +210,21 @@ export function useVoiceComment({
         return;
       }
 
+      // 随行 AI 语音指令（targetKind === 'prompt'）直接回填输入框文本，不落盘为评论标注也不上传评论附件
+      if (snapshot.targetKind === 'prompt') {
+        const committed = await onCommitRef.current?.({
+          snapshot,
+          summary: outcome.summary,
+          transcript: outcome.transcript,
+          attachment: null,
+        });
+        if (committed === false) {
+          throw new Error('语音回填失败，请重试');
+        }
+        dispatch({ type: 'COMMIT_SUCCESS' });
+        return;
+      }
+
       // 提炼成功后依次上传原声并原子落盘为正式评论
       const audioId = safeRandomUUID();
       const uploadRes = await fetch(projectUrl('/api/annotations/media?id=' + encodeURIComponent(audioId)), {
@@ -379,7 +394,7 @@ export function useVoiceComment({
     isInside: event => {
       const target = event.target;
       if (!target?.closest?.('#workspace-panel-canvas')) return true;
-      return Boolean(target.closest('[data-testid="inline-voice-composer"], [data-testid="voice-recording-pin"], [data-testid="voice-pill"], [data-testid="inline-comment-bubble"]'));
+      return Boolean(target.closest('[data-testid="inline-voice-composer"], [data-testid="voice-recording-pin"], [data-testid="voice-pill"], [data-testid="inline-comment-bubble"], [data-testid="companion-entry-portal"]'));
     },
     onOutside: () => dispatch({ type: 'COLLAPSE' }),
   });
@@ -491,6 +506,7 @@ export function useVoiceComment({
         replyNoteId,
         sceneTabId,
         anchor,
+        draftText,
         startedAt: Date.now(),
       });
       return { ok: true };

@@ -29,7 +29,7 @@ test('实测 当前仓库通过 repoConventionViolations 检查（含 --check-di
 test('实测 仅保留代码与包清单目录时仍通过检查', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-conv-c-'));
   try {
-    for (const item of ['package.json', 'orca-plugin.json', 'packages', 'scripts', 'examples']) {
+    for (const item of ['package.json', 'orca-plugin.json', 'packages', 'scripts']) {
       await cp(path.join(repoRoot, item), path.join(dir, item), { recursive: true });
     }
     assert.deepEqual(repoConventionViolations(dir, { checkDist: true }), []);
@@ -78,7 +78,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
   assert.ok(bad.some(e => e.includes('dist/guide.md')));
 
   const fixed = await withTempRepo({
-    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
+    '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module' },
     'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
@@ -134,7 +134,7 @@ test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截�
 
 test('日常检查不强制要求 packages/*/dist 存在，显式 --check-dist 时校验缺失构建产物', async () => {
   const files = {
-    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
+    '.gitignore': '.artifacts/\n.miyoo-local/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-canvas', version: '0.3.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/plugin'] },
     'packages/plugin/package.json': { name: '@miyoo/plugin', version: '0.3.0', type: 'module' },
     'packages/plugin/src/main.mjs': 'export default function activate() {}\n',

@@ -152,14 +152,13 @@ test('单向棘轮：--update 只允许下调或移出，严禁新增 key；显�
   assert.ok(tooBig.errors.some(e => e.includes('1200 行硬上限')));
 });
 
-test('排除目录（packages/canvas/audit/、dist/、test/、examples/、node_modules/）与 *.test.* 不触发报错', async () => {
+test('排除目录（packages/canvas/audit/、dist/、test/、node_modules/）与 *.test.* 不触发报错', async () => {
   const errors = await withTempRepo(
     {
       [DEFAULT_BASELINE_REL]: { maxLines: 800, tolerance: 0, files: {} },
       'packages/canvas/audit/huge-audit.mjs': makeLines(1500),
       'packages/canvas/dist/bundle.js': makeLines(2000),
       'packages/server/test/huge.mjs': makeLines(1200),
-      'examples/huge-demo/app.jsx': makeLines(1000),
       'node_modules/some-pkg/index.js': makeLines(3000),
       'scripts/huge.test.mjs': makeLines(1200),
       'packages/plugin/src/small.mjs': makeLines(50),

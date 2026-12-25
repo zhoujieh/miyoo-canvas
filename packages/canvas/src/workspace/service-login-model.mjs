@@ -6,6 +6,11 @@ import {
   resolveServiceLoginUrl,
 } from '@miyoo/schema/service-login';
 
+function hasBoardServiceRef(source) {
+  return Boolean(source && (source.kind === 'url' || source.kind === 'miniapp')
+    && typeof source.service === 'string' && source.service.length > 0 && source.url === undefined);
+}
+
 const GUIDE_STORAGE_PREFIX = 'miyoo-login-guide:';
 const LOGGED_IN_STORAGE_PREFIX = 'miyoo-service-logged-in:';
 const AUTH_STATE_PATH = '/__miyoo/auth-state';
@@ -162,7 +167,7 @@ export function shouldAutoCloseLogin({
  * 判断画板是否属于可触发访客登录 401 引导及登录后刷新的目标画板（排除带 data.identity 的场景账号画板）。
  */
 export function isVisitorLoginBoard(board, serviceId) {
-  if (!board?.id || board.source?.kind !== 'url') return false;
+  if (!board?.id || !hasBoardServiceRef(board.source)) return false;
   if (serviceId && board.source.service !== serviceId) return false;
   return !effectiveBoardIdentityId(board);
 }
@@ -184,7 +189,7 @@ export function collectServiceBoardIds(boards, serviceId, {
   const seen = new Set();
   for (const board of entries) {
     if (!board?.id || seen.has(board.id)) continue;
-    if (board.source?.kind !== 'url' || board.source.service !== serviceId) continue;
+    if (!hasBoardServiceRef(board.source) || board.source.service !== serviceId) continue;
     if (excludeIdentityBoards && effectiveBoardIdentityId(board)) continue;
     if (sharedCookieOnly && boardNeedsIsolatedSubdomain(board)) continue;
     seen.add(board.id);

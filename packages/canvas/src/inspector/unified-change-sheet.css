@@ -518,19 +518,17 @@ html[data-input-modality="keyboard"] .change-sheet-connect-guide:focus-visible {
   gap: var(--spacing-xs);
 }
 
-.change-sheet-agent-strip {
+.change-sheet-dispatch-bar {
   display: flex;
   flex-direction: row;
-  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   inline-size: 100%;
   min-inline-size: 0;
-  padding: 2px;
-  box-sizing: border-box;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+}
+
+.change-sheet-send-btn {
+  flex: none;
 }
 
 .change-sheet-footer-actions {

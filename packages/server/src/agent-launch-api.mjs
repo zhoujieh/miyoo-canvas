@@ -454,6 +454,7 @@ export function createAgentLaunchHandlers({
             presenceHub,
             onMutated: notifyChangesUpdated,
             onDirectSettled: ({ sessionId: settledSid } = {}) => clearLaunching?.(settledSid),
+            allowSilentResume: false,
             ...(directManager ? { directManager } : {}),
           });
           lastNotifyRes = notifyRes;

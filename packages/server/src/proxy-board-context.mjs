@@ -1,17 +1,15 @@
-import { isStackActive } from '../../canvas/src/board/app-stack.mjs';
+import { isStackActive } from '@miyoo/schema/app-stack';
+import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { deviceGeometry, resolveBoardDefaults } from '@miyoo/schema/layout';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 
 const ZERO_SAFE_AREA = { top: 0, right: 0, bottom: 0, left: 0 };
 
-function toSafeAreaResult(geom) {
+function toSafeAreaResult(geom, service = null, board = null) {
+  const ctx = resolveBoardRuntimeContext({ service, board, device: geom });
   return {
-    isPc: Boolean(geom.isPc),
-    safeArea: geom.isPc ? { ...ZERO_SAFE_AREA } : {
-      top: Math.round(geom.top * 100) / 100,
-      right: Math.round(geom.right * 100) / 100,
-      bottom: Math.round(geom.bottom * 100) / 100,
-      left: Math.round(geom.left * 100) / 100,
-    },
+    isPc: ctx.isPc,
+    safeArea: ctx.safeArea,
   };
 }
 
@@ -49,11 +47,11 @@ function normalizeMatchUrl(value, service, containerQueryKeys, { stripContainer 
   return pathname + (query ? '?' + query : '');
 }
 
-function resolveUnanimousGeometry(list, geomOf) {
+function resolveUnanimousGeometry(list, geomOf, service) {
   if (!list.length) return null;
-  const first = toSafeAreaResult(geomOf(list[0]));
+  const first = toSafeAreaResult(geomOf(list[0]), service, list[0]);
   for (let i = 1; i < list.length; i += 1) {
-    const next = toSafeAreaResult(geomOf(list[i]));
+    const next = toSafeAreaResult(geomOf(list[i]), service, list[i]);
     if (
       next.isPc !== first.isPc
       || next.safeArea.top !== first.safeArea.top
@@ -72,7 +70,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const doc = data?.view ?? data?.canvas;
   const scenes = doc?.scenes ?? [];
   const candidates = scenes.filter(scene => {
-    if (scene.source?.kind !== 'url' || scene.source.service !== service.id) return false;
+    if (!isProxiedServiceSource(scene.source) || scene.source.service !== service.id) return false;
     const previewId = typeof scene['x-preview'] === 'string' && scene['x-preview'] ? scene['x-preview'] : null;
     return preview ? previewId === preview.previewId : !previewId;
   });
@@ -125,7 +123,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   if (!matchedList) {
     // 共享域无法确定单一画板时严禁猜测身份/容器；仅当候选集安全区与设备类型完全一致时复用首帧安全区。
     const pool = reqMatches.length ? reqMatches : (refMatches.length ? refMatches : candidates);
-    const unanimous = resolveUnanimousGeometry(pool, geomOf);
+    const unanimous = resolveUnanimousGeometry(pool, geomOf, service);
     return {
       boardId: '',
       canBind,
@@ -140,18 +138,30 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const nonPc = matchedList.find(scene => !geomOf(scene).isPc);
   const chosen = nonPc ?? matchedList[0];
   const geom = geomOf(chosen);
-  const { isPc, safeArea } = toSafeAreaResult(geom);
   const context = exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null;
+  const runtimeCtx = resolveBoardRuntimeContext({
+    service,
+    board: context ? chosen : { ...chosen, context: {} },
+    device: geom,
+  });
   return {
     boardId: exactBoard.length ? chosen.id : '',
     canBind,
-    isPc,
+    isPc: runtimeCtx.isPc,
     context,
+    device: {
+      isPc: runtimeCtx.device.isPc,
+      kind: runtimeCtx.device.kind,
+      category: runtimeCtx.device.category,
+      presetId: runtimeCtx.device.presetId,
+    },
     // 与画布 isStackActive 同源：页面桥据此在首帧决定是否接管历史状态，不必等宿主异步消息。
     stack: exactBoard.length > 0 && isStackActive(
-      { context: context ?? {}, device: { isPc: geom.isPc, kind: geom.kind } },
+      { context: context ?? {}, device: { isPc: runtimeCtx.isPc, kind: runtimeCtx.device.kind } },
       { url: true, offline: false, container: service.container },
     ),
-    safeArea,
+    safeArea: runtimeCtx.safeArea,
+    surfaceKind: runtimeCtx.surfaceKind,
+    capsuleSafeArea: runtimeCtx.capsuleSafeArea ?? null,
   };
 }

@@ -15,11 +15,9 @@ export const EXEMPT_REASON_RE = /状态机|协议表|纯数据映射/;
 const SOURCE_EXTS = new Set(['.js', '.mjs', '.jsx', '.ts', '.tsx']);
 const SKIP_DIRS = new Set([
   '.artifacts',
-  '.demo',
   '.git',
   '.miyoo-local',
   'dist',
-  'examples',
   'node_modules',
   'test',
 ]);

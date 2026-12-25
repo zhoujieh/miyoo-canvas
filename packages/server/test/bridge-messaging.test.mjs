@@ -332,3 +332,119 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
     globalThis.cancelAnimationFrame = savedCancelRaf;
   }
 });
+
+test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 characterData 与浮层自身变更（D7-2）', async () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedMO = globalThis.MutationObserver;
+  const savedRaf = globalThis.requestAnimationFrame;
+
+  const observers = [];
+  const listeners = new Map();
+  let statusSamples = 0;
+  let rewriteCalls = 0;
+  let notifyCalls = 0;
+  const parentWin = { postMessage: () => {} };
+
+  globalThis.window = {
+    parent: parentWin,
+    top: parentWin,
+    origin: 'http://app.local',
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  globalThis.document = {
+    title: 'Observer Convergence',
+    readyState: 'complete',
+    documentElement: { scrollWidth: 390, scrollHeight: 844 },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://app.local/home', pathname: '/home', search: '', hash: '' };
+  globalThis.MutationObserver = class {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) { this.observed.push({ target, opts }); }
+    disconnect() {}
+  };
+  globalThis.requestAnimationFrame = () => 1;
+
+  try {
+    const ctx = {
+      canvasOrigin: 'http://canvas.local',
+      sandboxed: false,
+      isPc: false,
+      rewriteEnabled: true,
+      miyooOverlaySelector: '[data-miyoo-overlay],[data-miyoo-vscroll]',
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      later: () => 0,
+      unlater: () => {},
+      cleanURL: () => '/home',
+      mountSurface: () => {},
+      startNested: () => {},
+      publishNavigationState: () => {},
+      flushNativeCalls: () => {},
+      scheduleStatusSample: () => { statusSamples += 1; },
+      refreshLinkAnchors: () => {},
+      renderOverlay: () => {},
+      repositionSharedOutlines: () => {},
+      hasStyleEntries: () => false,
+      nestedFrames: new Map(),
+      rewriteDomCssNode: () => { rewriteCalls += 1; },
+      notifySnapshotMutations: () => { notifyCalls += 1; },
+    };
+    installMessagingModule(ctx);
+    assert.equal(observers.length, 1);
+    const { opts } = observers[0].observed[0];
+    assert.equal(opts.characterData, false);
+    assert.ok(Array.isArray(opts.attributeFilter) && opts.attributeFilter.includes('style'));
+    assert.ok(!opts.attributeFilter.includes('aria-label'));
+
+    await listeners.get('message')({
+      source: parentWin,
+      origin: 'http://canvas.local',
+      data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'f-mo', token: 'tok-mo' },
+    });
+    statusSamples = 0;
+    rewriteCalls = 0;
+    notifyCalls = 0;
+
+    const overlayEl = { nodeType: 1, closest: () => ({}) };
+    const textParent = { nodeType: 1, localName: 'span', closest: () => null };
+    const styleParent = { nodeType: 1, localName: 'style', closest: () => null };
+    const normalEl = { nodeType: 1, localName: 'div', closest: () => null };
+
+    // 浮层自身变更 + 非 style 文本变更均不触发 updatePage 与 rewriteDomCssNode
+    observers[0].cb([
+      { type: 'attributes', attributeName: 'style', target: overlayEl },
+      { type: 'characterData', target: { parentElement: textParent } },
+      { type: 'attributes', attributeName: 'data-random', target: normalEl },
+    ]);
+    assert.equal(statusSamples, 0);
+    assert.equal(rewriteCalls, 0);
+    assert.equal(notifyCalls, 1);
+
+    // style 属性变更触发改写与 updatePage
+    observers[0].cb([{ type: 'attributes', attributeName: 'style', target: normalEl }]);
+    assert.equal(rewriteCalls, 1);
+    assert.equal(statusSamples, 1);
+
+    // <style> 标签内文本变更触发改写与 updatePage
+    observers[0].cb([{ type: 'characterData', target: { parentElement: styleParent } }]);
+    assert.equal(rewriteCalls, 2);
+    assert.equal(statusSamples, 2);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.MutationObserver = savedMO;
+    globalThis.requestAnimationFrame = savedRaf;
+  }
+});

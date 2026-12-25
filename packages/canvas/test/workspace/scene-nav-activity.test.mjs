@@ -99,6 +99,7 @@ async function loadMockedSceneModule(entry) {
         plugin.onLoad({ filter: /.*/, namespace: 'mock-ui' }, () => ({
           contents: `
             export const Glyph = props => ({ type: 'Glyph', props });
+            export const SceneWorkingArcSvg = props => ({ type: 'SceneWorkingArcSvg', props });
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
             export const Button = props => ({ type: 'Button', props });
@@ -110,6 +111,7 @@ async function loadMockedSceneModule(entry) {
             export const ContextMenu = props => ({ type: 'ContextMenu', props });
             export const Tooltip = props => ({ type: 'Tooltip', props });
             export const BranchedTreeSvg = () => null;
+            export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
             export const LayoutGroup = ({ children }) => children;
             export const motion = { div: 'div', section: 'section', svg: 'svg' };
             export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -191,24 +193,31 @@ const workingShare = {
   latestUpdatedAt: 100,
 };
 
-test('[业务] SceneWorkingRing：16×16 渲染活跃色圆环，减敏模式下关闭无限旋转弧线（#220）', async () => {
+test('[业务] SceneWorkingRing：14×14 纯 SVG 纤细渐隐弧 Spinner，减敏模式降级为居中 6px 静态光点（#130S）', async () => {
   const { SceneWorkingRing } = await loadBundledModule('src/agents/scene-working-ring.jsx', { jsx: 'automatic' });
 
   const normalHtml = withMockedWindow({ reducedMotion: false }, () =>
-    renderToStaticMarkup(React.createElement(SceneWorkingRing, { size: 16, color: '#435AA8' })));
+    renderToStaticMarkup(React.createElement(SceneWorkingRing, { color: '#435AA8' })));
   assert.match(normalHtml, /data-scene-working-ring="true"/);
-  assert.match(normalHtml, /width="16" height="16"/);
+  assert.doesNotMatch(normalHtml, /data-miyoo-status-ring="true"/);
+  assert.match(normalHtml, /--scene-ring-size:14px/);
   assert.match(normalHtml, /--scene-ring-color:#435AA8/);
-  assert.match(normalHtml, /stroke-dasharray="12 26"/);
+  assert.match(normalHtml, /class="scene-working-ring-svg"/);
+  assert.match(normalHtml, /viewBox="0 0 14 14"/);
+  assert.match(normalHtml, /<circle[^>]*r="5\.5"[^>]*stroke="var\(--edge-weak\)"[^>]*stroke-width="1\.5"/);
+  assert.match(normalHtml, /<linearGradient/);
+  assert.match(normalHtml, /<path[^>]*class="scene-working-ring-arc"[^>]*stroke-width="1\.5"[^>]*stroke-linecap="round"/);
+  assert.doesNotMatch(normalHtml, /data-reduced-motion="true"/);
 
   const reducedHtml = withMockedWindow({ reducedMotion: true }, () =>
-    renderToStaticMarkup(React.createElement(SceneWorkingRing, { size: 16, color: '#147E72' })));
+    renderToStaticMarkup(React.createElement(SceneWorkingRing, { color: '#147E72' })));
   assert.match(reducedHtml, /data-scene-working-ring="true"/);
   assert.match(reducedHtml, /data-reduced-motion="true"/);
-  assert.doesNotMatch(reducedHtml, /stroke-dasharray/);
+  assert.match(reducedHtml, /class="scene-working-ring-dot"/);
+  assert.doesNotMatch(reducedHtml, /class="scene-working-ring-svg"/);
 });
 
-test('[业务] SceneIconPicker：工作态默认显示圆环，悬停/聚焦/展开时切回原图标且保持挂载（#220）', async () => {
+test('[业务] SceneIconPicker：工作态原位保留场景图标不替换且保持浮层挂载不闪退（#130S）', async () => {
   const { SceneIconPicker } = await loadMockedSceneModule('src/workspace/scene-icon-picker.jsx');
 
   withMockedWindow({}, () => withHookHarness(({ reset }) => {
@@ -226,33 +235,13 @@ test('[业务] SceneIconPicker：工作态默认显示圆环，悬停/聚焦/展
       });
     };
 
-    // 默认工作态：触发器仍在，子节点为小圆环
+    // 默认工作态：原位保留左侧图标 Glyph，不替换为圆环
     let tree = render();
     let trigger = findNode(tree, n => n.type === 'button' && n.props?.['data-testid'] === 'scene-icon-trigger-share');
     assert.ok(trigger);
     assert.equal(trigger.props['data-working'], 'true');
-    assert.equal(trigger.props['data-showing-ring'], 'true');
     assert.equal(trigger.props.title, 'Claude · 构建中（分享引导页）');
-
-    // 悬停热区：切回原图标
-    trigger.props.onPointerEnter();
-    tree = render();
-    trigger = findNode(tree, n => n.type === 'button');
-    assert.equal(trigger.props['data-showing-ring'], undefined);
     assert.equal(trigger.props.children.props.name, 'Share');
-
-    // 移开指针：恢复圆环
-    trigger.props.onPointerLeave();
-    tree = render();
-    trigger = findNode(tree, n => n.type === 'button');
-    assert.equal(trigger.props['data-showing-ring'], 'true');
-
-    // 键盘聚焦：切回原图标
-    trigger.props.onFocus();
-    tree = render();
-    trigger = findNode(tree, n => n.type === 'button');
-    assert.equal(trigger.props['data-showing-ring'], undefined);
-    trigger.props.onBlur();
 
     // 打开图标选择器期间工作态翻转：浮层保持打开不闪退
     tree.props.onOpenChange(true);
@@ -267,12 +256,12 @@ test('[业务] SceneIconPicker：工作态默认显示圆环，悬停/聚焦/展
   }));
 });
 
-test('[业务] SceneNav：拖拽浮层与重命名态同步渲染圆环，折叠分类头替换箭头并在悬停时切回（#220）', async () => {
+test('[业务] SceneNav：工作态保留左侧图标并在右侧渲染 14px 渐隐弧，折叠分组头保留箭头并紧邻 6px 呼吸微光点（#130S）', async () => {
   const { SceneDragOverlayRow, SceneEntry, SceneBranchSection } = await loadMockedSceneModule(
     'src/workspace/scene-nav.jsx',
   );
 
-  // 1) 拖拽浮层同步圆环
+  // 1) 拖拽浮层：左侧原位保留图标，右侧 .bm-item-status 承载 14px 渐隐弧
   const overlayTree = withMockedWindow({}, () => SceneDragOverlayRow({
     scene: { id: 'share', title: '分享相册引导', group: 'flow' },
     selected: false,
@@ -281,10 +270,12 @@ test('[业务] SceneNav：拖拽浮层与重命名态同步渲染圆环，折叠
   }));
   assert.equal(overlayTree.props['data-scene-working'], 'true');
   const overlaySlot = findNode(overlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
-  assert.equal(overlaySlot?.props?.children?.props?.size, 16);
-  assert.equal(overlaySlot?.props?.children?.props?.color, '#435AA8');
+  assert.ok(overlaySlot?.props?.children?.props?.name, '左侧图标槽应保留原场景图标');
+  const overlayStatus = findNode(overlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+  assert.equal(overlayStatus?.props?.children?.props?.size, 14);
+  assert.equal(overlayStatus?.props?.children?.props?.color, '#435AA8');
 
-  // 2) 非编辑态 SceneEntry 挂载 SceneIconPicker 并带出工作态 Tooltip；双击行内重命名态保留同尺寸圆环槽位，零抖动
+  // 2) SceneEntry：非编辑态与行内重命名态均保留左侧图标，右侧 .bm-item-status 渲染 14px 渐隐弧
   withMockedWindow({}, () => withHookHarness(({ reset }) => {
     reset();
     const activeTree = SceneEntry({
@@ -299,8 +290,10 @@ test('[业务] SceneNav：拖拽浮层与重命名态同步渲染圆环，折叠
     assert.equal(activeTree.props['data-scene-working'], 'true');
     const picker = findNode(activeTree, n => typeof n.type === 'function' && n.type.name === 'SceneIconPicker');
     assert.equal(picker?.props?.working, true);
-    assert.equal(picker?.props?.workingColor, '#435AA8');
     assert.equal(picker?.props?.workingTitle, 'Claude · 构建中（分享引导页）');
+    const statusSlot = findNode(activeTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+    assert.equal(statusSlot?.props?.children?.props?.size, 14);
+    assert.equal(statusSlot?.props?.children?.props?.color, '#435AA8');
     const tooltip = findNode(activeTree, n => n.type === 'Tooltip' || (typeof n.type === 'function' && n.type.name === 'Tooltip'));
     assert.ok(tooltip, '工作态场景行应展示悬停详情 Tooltip');
     const tooltipText = JSON.stringify(tooltip.props?.content ?? '');
@@ -318,12 +311,13 @@ test('[业务] SceneNav：拖拽浮层与重命名态同步渲染圆环，折叠
       onRenameGroup: () => {},
     });
     const slot = findNode(editTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
-    assert.ok(slot);
-    assert.equal(slot.props.children?.props?.size, 16);
-    assert.equal(slot.props.children?.props?.color, '#435AA8');
+    assert.ok(slot?.props?.children?.props?.name, '编辑态左侧图标槽保留原场景图标');
+    const editStatus = findNode(editTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+    assert.equal(editStatus?.props?.children?.props?.size, 14);
+    assert.equal(editStatus?.props?.children?.props?.color, '#435AA8');
   }));
 
-  // 3) 折叠分类头：收起且内部有工作场景时提亮标题并替换 .bm-chevron 为小圆环，悬停切回箭头
+  // 3) 折叠分类头：收起且内部有工作场景时保留右侧 ChevronDown 箭头，并在其左侧紧邻渲染 6px 呼吸微光点
   withMockedWindow({}, () => withHookHarness(({ reset }) => {
     const categoryActivity = {
       active: true,
@@ -349,21 +343,17 @@ test('[业务] SceneNav：拖拽浮层与重命名态同步渲染圆环，折叠
       });
     };
 
-    let section = render();
+    const section = render();
     assert.equal(section.props['data-has-working'], 'true');
-    let headBtn = findNode(section, n => n.type === 'button' && n.props?.className === 'bm-section-head');
+    const headBtn = findNode(section, n => n.type === 'button' && n.props?.className === 'bm-section-head');
     assert.ok(headBtn);
     assert.match(headBtn.props.title, /分享相册引导/);
-    let chevron = findNode(headBtn, n => n.type === 'span' && n.props?.className === 'bm-chevron');
-    assert.equal(chevron.props.children?.props?.size, 16);
-    assert.equal(chevron.props.children?.props?.color, '#435AA8');
-
-    // 悬停分类头切回 ChevronDown
-    headBtn.props.onPointerEnter();
-    section = render();
-    headBtn = findNode(section, n => n.type === 'button' && n.props?.className === 'bm-section-head');
-    chevron = findNode(headBtn, n => n.type === 'span' && n.props?.className === 'bm-chevron');
-    assert.equal(chevron.props.children?.props?.name, 'ChevronDown');
+    const children = Array.isArray(headBtn.props.children) ? headBtn.props.children.filter(Boolean) : [];
+    const dotIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-section-working-dot');
+    const chevronIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-chevron');
+    assert.ok(dotIdx >= 0, '折叠工作态分组头应渲染 .bm-section-working-dot');
+    assert.equal(chevronIdx, dotIdx + 1, '呼吸微光点应紧邻在 .bm-chevron 左侧');
+    assert.equal(children[chevronIdx].props.children?.props?.name, 'ChevronDown');
   }));
 });
 

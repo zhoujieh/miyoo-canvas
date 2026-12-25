@@ -997,7 +997,7 @@ function delayedImplementation(files) {
 }
 
 test('参照只读资料改脚本即参与实现，文件回执为空且后人统一提交也排除其 Agent', () => {
-  for (const files of [[], ['scripts/demo.mjs']]) {
+  for (const files of [[], ['scripts/preview.mjs']]) {
     const f = delayedImplementation(files);
     f.deliver();
     const data = JSON.parse(f.extra[0].body.slice(15));
@@ -1024,7 +1024,7 @@ test('评审报告中的已修复是观察结论；同期提交或文件写入�
   };
   f.approve();
   assert.match(f.run('merge'), /核对通过/);
-  f.files.ctx_b = ['scripts/demo.mjs'];
+  f.files.ctx_b = ['scripts/preview.mjs'];
   assert.throws(() => f.run('merge'), /角色证据冲突/);
   f.files.ctx_b = [];
   f.commits = sha + ' ' + Date.parse('2026-12-10T10:01:15Z') / 1000;
@@ -1140,7 +1140,7 @@ test('依据旧资料的写指令不会被验证动作掩盖，先后顺序与�
     '核对结果，把工作流脚本调整好，改动留给下一位提交。',
     '不需要提交，只修改 scripts/workflow.mjs 并检查结果。',
   ]) {
-    for (const files of [[], ['scripts/demo.mjs']]) {
+    for (const files of [[], ['scripts/preview.mjs']]) {
       const f = delayedImplementation(files);
       f.specs.ctx_c = 'miyoo-role implement\n' + text;
       f.deliver();
@@ -1303,7 +1303,7 @@ test('任务书正文、标题和回报只改变措辞时，原机器字段和�
     task.result = JSON.stringify({ ...JSON.parse(task.result), subject: '改动完毕', body: '已修改。' });
   };
   assert.match(f.run('merge'), /核对通过/);
-  f.files.ctx_b = ['scripts/demo.mjs'];
+  f.files.ctx_b = ['scripts/preview.mjs'];
   assert.throws(() => f.run('merge'), /角色证据冲突/);
 });
 

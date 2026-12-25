@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
@@ -86,6 +87,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/native-surfaces' || subpath === '/api/miniapp-sandbox') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
   if (subpath === '/api/events') {
     return method === 'GET'
       ? { allowed: true, auth: 'view', rateKey: 'sse' }
@@ -123,6 +129,12 @@ export function checkPublicProjectRoute(method, subpath) {
   if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
     return { allowed: false, status: 403 };
   }
+  if (subpath === '/api/agent-capabilities' || subpath.startsWith('/api/agent-capabilities/')) {
+    return { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/ask-user' || subpath.startsWith('/api/ask-user/') || subpath === '/api/threads') {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/annotations') {
     return method === 'PATCH'
       ? { allowed: true, auth: 'write', rateKey: 'annotations' }
@@ -148,6 +160,34 @@ function scrubHostPaths(text, knownDirs = []) {
     }
   }
   return out.replace(ABSOLUTE_PATH_RE, '<redacted>');
+}
+
+/**
+ * 公网评审模式编辑/冲突响应脱敏：递归剥离 `body.data` 中的 `sourceHint`/堆栈/本机目录，
+ * 并对 `body.diagnostics` 与错误消息应用宿主机路径与凭据脱敏。
+ */
+export function sanitizePublicEditResponseBody(body, { knownDirs = [] } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const next = { ...body };
+  if (next.data !== undefined && next.data !== null) {
+    next.data = stripPublicAnchorFields(next.data, { knownDirs });
+  }
+  if (Array.isArray(next.diagnostics)) {
+    next.diagnostics = next.diagnostics.map(item => (
+      item && typeof item === 'object'
+        ? {
+            ...item,
+            ...(typeof item.message === 'string'
+              ? { message: redactHeadersAndSecrets(scrubHostPaths(item.message, knownDirs)) }
+              : {}),
+          }
+        : item
+    ));
+  }
+  if (typeof next.message === 'string') {
+    next.message = redactHeadersAndSecrets(scrubHostPaths(next.message, knownDirs));
+  }
+  return next;
 }
 
 function deriveViewerScope(session) {
@@ -251,11 +291,11 @@ export function buildCanvasApiResponse({
     };
   }
 
-function stripPublicCanvasTransientFields(canvas) {
-  if (!canvas || typeof canvas !== 'object') return canvas ?? null;
-  if (!Array.isArray(canvas.scenes)) return canvas;
+function stripPublicCanvasTransientFields(doc) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  if (!Array.isArray(doc.scenes)) return doc;
   let mutated = false;
-  const scenes = canvas.scenes.map(scene => {
+  const scenes = doc.scenes.map(scene => {
     if (!scene || typeof scene !== 'object') return scene;
     const keys = Object.keys(scene);
     if (!keys.some(key => key === 'x-agent-status' || key.startsWith('x-agent-'))) return scene;
@@ -267,7 +307,12 @@ function stripPublicCanvasTransientFields(canvas) {
     }
     return cleaned;
   });
-  return mutated ? { ...canvas, scenes } : canvas;
+  return mutated ? { ...doc, scenes } : doc;
+}
+
+function sanitizePublicCanvasDoc(doc, knownDirs) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  return stripPublicAnchorFields(stripPublicCanvasTransientFields(doc), { knownDirs });
 }
 
   const knownDirs = [meta.projectDir, meta.profileDir].filter(Boolean);
@@ -279,10 +324,12 @@ function stripPublicCanvasTransientFields(canvas) {
     : [];
 
   return {
-    canvas: stripPublicCanvasTransientFields(data.canvas ?? null),
+    canvas: sanitizePublicCanvasDoc(data.canvas ?? null, knownDirs),
     layout: data.layout ?? null,
-    annotations: data.annotations ?? null,
-    view: data.view ?? null,
+    annotations: data.annotations
+      ? stripPublicAnchorFields(data.annotations, { knownDirs })
+      : null,
+    view: sanitizePublicCanvasDoc(data.view ?? null, knownDirs),
     devices: data.devices ?? {},
     diagnostics,
     etags: data.etags ? {

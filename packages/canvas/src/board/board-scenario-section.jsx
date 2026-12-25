@@ -1,4 +1,5 @@
 import React from 'react';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { Selector, Text, VStack } from '../ui/controls';
 import { Field } from '../ui';
 import { Glyph } from '../ui/icons';
@@ -27,7 +28,7 @@ export function buildScenarioDataPatch(currentData, { identity, mock }) {
 
 function resolveScenarioContext(data, id) {
   const item = data?.canvas?.scenes?.find(scene => scene.id === id);
-  if (!item || item.source?.kind !== 'url') return null;
+  if (!item || !isLiveWebLikeSource(item.source)) return null;
 
   const identities = data.runtime?.identities ?? [];
   const mocks = data.runtime?.mocks ?? [];

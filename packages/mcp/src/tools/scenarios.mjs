@@ -1,6 +1,7 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { localRequest } from '@miyoo/server/control';
 import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
 import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
@@ -437,7 +438,7 @@ async function handleRecordMock(args, ctx) {
     let resolvedIdentityId = args.identityId ?? null;
     if (targetBoardId) {
       const board = (canvasData.scenes ?? []).find(item => item.id === targetBoardId);
-      if (!resolvedServiceId && board?.source?.kind === 'url') resolvedServiceId = board.source.service ?? null;
+      if (!resolvedServiceId && isProxiedServiceSource(board?.source)) resolvedServiceId = board.source.service;
       if (!resolvedIdentityId && board?.data?.identity) resolvedIdentityId = board.data.identity;
     }
     const service = (profile?.services ?? []).find(item => item.id === resolvedServiceId);

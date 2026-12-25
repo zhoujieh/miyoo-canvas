@@ -9,6 +9,7 @@ import {
   isBoardSubdomainLabel,
   isFlatBoardSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import {
   applyDeepPatch,
   matchMockRule,
@@ -46,7 +47,7 @@ export function collectBoardProxyOrigins(scenes = [], services, previews = []) {
     if (svc?.id && svc.proxyOrigin) serviceById.set(svc.id, svc);
   }
   for (const board of scenes ?? []) {
-    if (board?.source?.kind !== 'url' || !board.source.service || !boardNeedsIsolatedSubdomain(board)) continue;
+    if (!isProxiedServiceSource(board?.source) || !boardNeedsIsolatedSubdomain(board)) continue;
     const svc = serviceById.get(board.source.service);
     if (!svc?.proxyOrigin) continue;
     let baseOrigin = svc.proxyOrigin;
@@ -70,7 +71,7 @@ export function buildFlatBoardSubdomainIndex(canvasScenes = [], services, slug) 
     if (svc?.id && svc.proxy !== false) serviceIds.add(svc.id);
   }
   for (const scene of Array.isArray(canvasScenes) ? canvasScenes : []) {
-    if (!scene?.id || scene.source?.kind !== 'url' || !scene.source.service) continue;
+    if (!scene?.id || !isProxiedServiceSource(scene.source)) continue;
     if (!serviceIds.has(scene.source.service) || !boardNeedsIsolatedSubdomain(scene)) continue;
     const label = flatBoardSubdomainLabel(scene.source.service, slug, scene.id);
     if (label && !byLabel.has(label)) {
@@ -123,7 +124,7 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
   const base = resolveBase(routing, baseHost, previews);
   if (base.kind !== 'main' && base.kind !== 'preview') return base;
   const board = routing.boardsBySubdomain?.get(label) ?? null;
-  if (!board || board.source?.kind !== 'url' || board.source.service !== base.service.id) {
+  if (!board || !isProxiedServiceSource(board.source) || board.source.service !== base.service.id) {
     return { kind: 'invalid' };
   }
   const boardPreviewId = typeof board['x-preview'] === 'string' && board['x-preview'] ? board['x-preview'] : null;

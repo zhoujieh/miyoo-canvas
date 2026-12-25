@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAppContainerActive } from '@miyoo/schema/container';
+import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { effectiveBoardIdentityId, effectiveBoardMockId } from '@miyoo/schema/board-subdomain';
 import { deviceGeometry } from '@miyoo/schema/layout';
 import { isLoginEligibleService } from '@miyoo/schema/service-login';
-import { liveSource } from '../../canvas/src/board/live-budget.mjs';
+import { liveSource } from '@miyoo/schema/live-budget';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 
 export const DEFAULT_SNAPSHOT_TTL_MS = 30 * 60_000;
 export const MIN_SNAPSHOT_TTL_MS = 10_000;
@@ -444,7 +445,7 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   if (!id) return { status: 400 };
   const { canvas, view, layout, devices, routing, etags } = await load();
   const board = (view ?? canvas)?.scenes?.find(item => item.id === id);
-  if (!board || board.source.kind !== 'url') return { status: 404 };
+  if (!board || !isLiveWebLikeSource(board.source)) return { status: 404 };
   const defaults = (view ?? canvas).defaults;
   const theme = (board.theme ?? defaults?.theme) === 'dark' ? 'dark' : 'light';
   const services = new Map(routing.summary.services.map(service => [service.id, service]));
@@ -462,17 +463,17 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
     };
   }
   const device = deviceGeometry(board, layout?.nodes?.[id], defaults, devices);
-  const app = source.bridgeOrigin && isAppContainerActive(source.container, board.context) &&
-    !device.isPc && ['phone', 'tablet'].includes(device.kind);
+  const runtimeCtx = resolveBoardRuntimeContext({
+    service: { container: source.container },
+    board,
+    device,
+  });
+  const app = source.bridgeOrigin && runtimeCtx.appContainerActive &&
+    !runtimeCtx.isPc && ['phone', 'tablet'].includes(runtimeCtx.device.kind);
   const width = Math.round(device.w);
   const height = Math.round(device.h);
   if (width > 8192 || height > 8192) return { status: 422 };
-  const deviceSafeArea = device.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
-    top: Math.round(device.top * 100) / 100,
-    right: Math.round(device.right * 100) / 100,
-    bottom: Math.round(device.bottom * 100) / 100,
-    left: Math.round(device.left * 100) / 100,
-  };
+  const deviceSafeArea = runtimeCtx.safeArea;
   const hideNotchParam = url.searchParams.get('hideDeviceNotch');
   const hideDeviceNotch = hideNotchParam === null ? true : (hideNotchParam === '1' || hideNotchParam === 'true');
   const input = {

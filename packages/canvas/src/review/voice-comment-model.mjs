@@ -179,6 +179,7 @@ export function buildVoiceSummarizeHeaders({
  */
 export function shouldShowVoiceBeacon(state, { currentSceneTabId = null, activeAnnotationId = null } = {}) {
   if (!state || state.phase === 'idle') return false;
+  if (state.targetKind === 'prompt') return Boolean(state.sceneTabId && currentSceneTabId && state.sceneTabId !== currentSceneTabId);
   if (state.sceneTabId && currentSceneTabId && state.sceneTabId !== currentSceneTabId) return true;
   if (state.targetKind === 'reply' && state.replyNoteId && activeAnnotationId !== state.replyNoteId) return true;
   return false;
@@ -239,7 +240,7 @@ export function reduceVoiceComment(state, action) {
         ...INITIAL_VOICE_COMMENT_STATE,
         phase: 'recording',
         id: action.id,
-        targetKind: action.targetKind === 'reply' ? 'reply' : 'new',
+        targetKind: action.targetKind === 'reply' ? 'reply' : (action.targetKind === 'prompt' ? 'prompt' : 'new'),
         replyNoteId: action.replyNoteId ?? null,
         sceneTabId: action.sceneTabId ?? null,
         anchor: action.anchor ?? null,

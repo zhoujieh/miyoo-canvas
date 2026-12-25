@@ -42,13 +42,13 @@ export function CommentPointerAvatar({ visible, point, authorProfile }) {
     data-testid="comment-pointer-avatar"
     style={{ translate: `${point.x}px ${point.y}px` }}>
     <div ref={shellRef} className="canvas-comment-pointer-shell">
-      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={24} />
+      <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={PIN_SIZE - 4} />
     </div>
   </div>;
 }
 
 /**
- * 圆形头像标记层（约 28px，无蓝色水滴，密集气泡自动避让，悬停可预览）。
+ * 圆形头像标记层（约 34px，亮白光学隔离描边，密集气泡自动避让，悬停可预览）。
  * 已由用户人工确认 verified 的条目收起；旧 status==='resolved' 除非显式 verified 否则仍可独立保留/不擅自等同验收。
  */
 export function InlinePinLayer({
@@ -67,6 +67,7 @@ export function InlinePinLayer({
   onHoverChange,
   onZoomCluster,
   onResumeDraft,
+  parkedDraftHandlers = null,
   voiceState = null,
   voicePoint = null,
   onExpandVoice = null,
@@ -138,14 +139,21 @@ export function InlinePinLayer({
       />
     )}
 
-    {parked.map(entry => (
-      <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
-        aria-label="恢复未发送评论" data-testid="inline-parked-pin"
+    {parked.map(entry => {
+      const isExpanded = parkedDraftHandlers?.expandedPinId === entry.id;
+      const isMorphed = Boolean(isExpanded || (parkedDraftHandlers?.morphedPinId && parkedDraftHandlers.morphedPinId === entry.id));
+      const pt = { x: entry.x + PIN_SIZE / 2, y: entry.y - PIN_SIZE / 2 };
+      return <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
+        aria-label="恢复未发送评论" data-testid="inline-parked-pin" data-pin-id={entry.id}
+        data-pin-expanded={isExpanded ? 'true' : undefined} data-pin-morphed={isMorphed ? 'true' : undefined}
         style={{ left: entry.x + 'px', top: entry.y + 'px' }}
-        onClick={event => { event.stopPropagation(); onResumeDraft?.(entry); }}>
+        onPointerEnter={event => { if (event.pointerType !== 'touch') parkedDraftHandlers?.onHover?.(entry, pt, event); }}
+        onPointerLeave={event => parkedDraftHandlers?.onLeave?.(entry, event)}
+        onPointerDown={event => { event.stopPropagation(); parkedDraftHandlers?.onPointerDown?.(entry, event); }}
+        onClick={event => { event.stopPropagation(); if (parkedDraftHandlers?.onClick) parkedDraftHandlers.onClick(entry, pt, event); else onResumeDraft?.(entry); }}>
         <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
-      </button>
-    ))}
+      </button>;
+    })}
 
   </div>;
 }
@@ -536,6 +544,8 @@ export function InlineReviewOverlay({
   visible = true,
   onHoverChange, rowHighlight,
   showPassivePins = true,
+  showParkedPins = undefined,
+  hideDraftComposer = false,
   suppressedBoardIds = null,
   commentMode = false,
   hasWakeableAgent = true,
@@ -568,6 +578,7 @@ export function InlineReviewOverlay({
   removeTarget = null,
   onOpen,
   onResumeDraft,
+  parkedDraftHandlers = null,
   onZoomCluster,
   onChangeDraftText,
   onSubmitDraft,
@@ -636,26 +647,22 @@ export function InlineReviewOverlay({
   const isVoiceRecordingNew = Boolean(canWriteAnnotation && voice?.state?.phase === 'recording' && voice.state.targetKind === 'new' && voicePoint);
   const isVoiceExpanded = Boolean(isVoiceRecordingNew && voice.state.expanded);
   const isVoiceOptimistic = Boolean(canWriteAnnotation && (voice?.state?.phase === 'summarizing' || voice?.state?.phase === 'error') && voice.state.targetKind === 'new' && voicePoint);
-  const isAdding = !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && Boolean(draftPoint);
+  const hasDraftPin = Boolean(canWriteAnnotation && !isVoiceExpanded && !isVoiceOptimistic && draft?.type === 'add' && draftPoint);
+  const isAdding = !hideDraftComposer && hasDraftPin;
   const isComposeSurface = isAdding || isVoiceExpanded;
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
   const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;
   const previewNote = !activeNote && !draft && !isVoiceExpanded && !isVoiceOptimistic && preview && showPassivePins ? itemsById?.get(preview.id) : null;
-  const viewing = activeNote ?? previewNote;
-  const isViewingBusy = Boolean(
-    viewing && (
-      suppressedBoards?.has(viewing.scene)
-      || (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
-    ),
-  );
-  const surfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+  const viewing = hideDraftComposer ? null : (activeNote ?? previewNote);
+  const rawSurfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+  const surfacePoint = rawSurfacePoint ? { ...rawSurfacePoint, x: rawSurfacePoint.x + PIN_SIZE / 2, y: rawSurfacePoint.y - PIN_SIZE / 2 } : null;
 
   useLayoutEffect(() => {
-    if (activeNote || draft || !visible || !showPassivePins || isViewingBusy || (preview && !itemsById?.has(preview.id))) {
+    if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
       setPreview(null);
     }
     return cancelLeave;
-  }, [activeNote?.id, draft?.id, visible, showPassivePins, isViewingBusy, preview?.id, itemsById]);
+  }, [activeNote?.id, draft?.id, visible, showPassivePins, preview?.id, itemsById]);
   useEscapeDismiss({
     active: Boolean(preview),
     layout: true,
@@ -668,7 +675,7 @@ export function InlineReviewOverlay({
   });
 
   const [height, setHeight] = useState(0);
-  const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || (viewing && !isViewingBusy)));
+  const shown = Boolean(visible && surfacePoint && (isVoiceExpanded || isVoiceOptimistic || isAdding || viewing));
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
     const width = isVoiceExpanded ? VOICE_COMPOSER_WIDTH : isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
@@ -696,26 +703,26 @@ export function InlineReviewOverlay({
 
   const visiblePins = (showPassivePins
     ? pins
-    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
+    : (!hideDraftComposer && activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
   ).filter(pin => {
     const boardId = pin.scene ?? itemsById?.get(pin.id)?.scene;
     if (boardId && suppressedBoards?.has(boardId)) return false;
     const commentItemId = changeItemsByAnnotationId?.get(pin.id)?.id ?? `comment:${pin.id}`;
     return !activeCursorItemIds.has(commentItemId);
   });
-  const visibleParked = canWriteAnnotation && showPassivePins
+  const visibleParked = canWriteAnnotation && (showParkedPins ?? showPassivePins)
     ? (suppressedBoards ? parked.filter(entry => !suppressedBoards.has(entry?.scene ?? entry?.anchor?.scene)) : parked)
     : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
-    {(showPassivePins || visiblePins.length > 0 || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
+    {(showPassivePins || visiblePins.length > 0 || visibleParked.length > 0 || hasDraftPin || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
-        onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}
+        onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation && !moving ? draftPoint : null} parked={visibleParked}
         voiceState={voice?.state ?? null} voicePoint={voicePoint} onExpandVoice={voice?.expand}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
-        onResumeDraft={onResumeDraft} />
+        onResumeDraft={onResumeDraft} parkedDraftHandlers={parkedDraftHandlers} />
     )}
 
     <CommentPointerAvatar visible={canWriteAnnotation && commentMode}

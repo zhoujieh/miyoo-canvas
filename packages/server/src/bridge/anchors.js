@@ -1,31 +1,69 @@
 import { BRIDGE_CHANNEL, BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { normalizeAnchorRouteKey, normalizeElementAnchor, sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
+import {
+  buildSafeSelector,
+  compactSemanticClasses,
+  extractFrameworkSourceHint,
+} from './anchor-replay.js';
 
 export function installAnchorsModule(ctx) {
   const { miyooOverlaySelector, sandboxed } = ctx;
   let anchorFrame = 0, anchorSignature = '';
+  let anchorResizeObserver = null;
+  let anchorMutationObserver = null;
+  let anchorMutationTimer = 0;
+  let anchorSettleTimer = 0;
+  let anchorEventsAttached = false;
 
   function selector(el) {
-    if (!el || el === document.body) return 'body';
-    if (el === document.documentElement) return 'html';
-    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
-    const parts = [];
-    for (let node = el; node?.parentElement && node !== document.body && parts.length < 12; node = node.parentElement) {
-      const peers = [...node.parentElement.children].filter(x => x.tagName === node.tagName);
-      parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + (peers.indexOf(node) + 1) + ')');
-      if (node.parentElement === document.body) parts.unshift('body');
-    }
-    return parts.join(' > ');
+    return buildSafeSelector(el, ctx.find) || 'body';
   }
-  const textOf = el => (el?.getAttribute('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
-  function locator(el) { return { css: selector(el), tag: el.tagName, text: textOf(el) }; }
+  const textOf = el => (el?.getAttribute?.('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+  function isUniqueTestId(rawTestId) {
+    if (!rawTestId || typeof document?.querySelectorAll !== 'function') return false;
+    try {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(rawTestId)
+        : String(rawTestId).replace(/([^\w-])/g, '\\$1');
+      return document.querySelectorAll(`[data-testid="${escaped}"]`).length === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  function locator(el) {
+    const rawTestId = el?.getAttribute?.('data-testid')?.trim() || null;
+    const testId = rawTestId && isUniqueTestId(rawTestId) ? rawTestId : null;
+    const role = el?.getAttribute?.('role')?.trim() || null;
+    return {
+      css: selector(el),
+      tag: el?.tagName || String(el?.localName || '').toUpperCase(),
+      text: textOf(el),
+      ...(testId ? { testId } : {}),
+      ...(role ? { role } : {}),
+    };
+  }
   function resolve(l) {
     if (!l) return null;
-    let el;
-    try { el = document.querySelector(l.css); } catch {}
-    if (el?.tagName === l.tag && textOf(el) === l.text) return el;
-    if (!l.text) return null;
-    const matches = [...document.getElementsByTagName(l.tag)].filter(x => textOf(x) === l.text);
-    return matches.length === 1 ? matches[0] : null;
+    let cssHits = [];
+    if (l.css && typeof document?.querySelectorAll === 'function') {
+      try { cssHits = [...document.querySelectorAll(l.css)]; } catch {}
+    }
+    if (!cssHits.length && l.css && typeof document?.querySelector === 'function') {
+      try { const single = document.querySelector(l.css); if (single) cssHits = [single]; } catch {}
+    }
+    const tagPool = l.tag ? cssHits.filter(x => !x?.tagName || x.tagName === l.tag) : cssHits;
+    const visCss = tagPool.filter(visible);
+    if (l.text) {
+      const exactCss = visCss.filter(x => textOf(x) === l.text);
+      if (exactCss.length === 1) return exactCss[0];
+      if (l.tag && typeof document?.getElementsByTagName === 'function') {
+        const allVis = [...document.getElementsByTagName(l.tag)].filter(x => visible(x) && textOf(x) === l.text);
+        if (allVis.length === 1) return allVis[0];
+      }
+      return null;
+    }
+    return visCss.length === 1 ? visCss[0] : null;
   }
   function visible(el) {
     if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
@@ -59,15 +97,20 @@ export function installAnchorsModule(ctx) {
       }
       const overflowX = /(auto|scroll|hidden|clip)/.test(s?.overflowX || '');
       const overflowY = /(auto|scroll|hidden|clip)/.test(s?.overflowY || '');
-      if (!overflowX && !overflowY) continue;
-      if (visitor(p, overflowX, overflowY) === false) return false;
+      if (overflowX || overflowY) {
+        if (visitor(p, overflowX, overflowY) === false) return false;
+      }
+      // Top-layer <dialog open> 不受外层 DOM 祖先裁剪
+      if (p.tagName === 'DIALOG' && p.open) break;
     }
     return true;
   }
   function point(el, anchor) {
     if (!visible(el)) return null;
     const r = el.getBoundingClientRect();
-    const x = r.left + r.width * anchor.x, y = r.top + r.height * anchor.y;
+    const px = Number.isFinite(anchor?.x) ? anchor.x : 0.5;
+    const py = Number.isFinite(anchor?.y) ? anchor.y : 0.5;
+    const x = r.left + r.width * px, y = r.top + r.height * py;
     if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) return null;
     const inside = forEachClippingAncestor(el, (p, overflowX, overflowY) => {
       const b = p.getBoundingClientRect();
@@ -76,42 +119,173 @@ export function installAnchorsModule(ctx) {
       return true;
     });
     if (!inside) return null;
-    const hit = document.elementsFromPoint(x, y).find(e => e !== ctx.host);
-    if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) return null;
+    if (typeof document?.querySelectorAll === 'function') {
+      const modals = [...document.querySelectorAll('dialog[open],[aria-modal="true"]')].filter(m => (
+        visible(m) && (m.tagName === 'DIALOG' ? Boolean(m.open) : m.getAttribute?.('aria-modal') === 'true')
+      ));
+      if (modals.length) {
+        const topModal = modals[modals.length - 1];
+        if (topModal !== el && !topModal.contains?.(el)) return null;
+      }
+    }
+    const probeX = r.width > 1 ? Math.min(innerWidth - 0.5, Math.max(0.5, Math.min(r.right - 0.5, Math.max(r.left + 0.5, x)))) : x;
+    const probeY = r.height > 1 ? Math.min(innerHeight - 0.5, Math.max(0.5, Math.min(r.bottom - 0.5, Math.max(r.top + 0.5, y)))) : y;
+    const hit = document.elementsFromPoint(probeX, probeY).find(e => (
+      e !== ctx.host
+      && !ctx.host?.contains?.(e)
+      && !e?.closest?.(miyooOverlaySelector)
+    ));
+    if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+      const isDecorativeChild = el.tagName === 'SVG' || getComputedStyle(el)?.pointerEvents === 'none';
+      const sharedControl = isDecorativeChild
+        ? el.closest?.('button,a,label,[role="button"],[role="searchbox"],[class*="input"],[class*="Input"]')
+        : null;
+      if (!sharedControl?.contains?.(hit)) return null;
+    }
     return { x, y, r };
   }
   function scrollState(el) {
     const out = [];
-    for (let p = el.parentElement; p; p = p.parentElement) {
+    for (let p = el?.parentElement; p; p = p.parentElement) {
       if (p.scrollHeight > p.clientHeight + 2 || p.scrollWidth > p.clientWidth + 2) {
-        out.push({ target: locator(p), top: p.scrollTop, left: p.scrollLeft });
+        out.push({ target: locator(p), top: p.scrollTop || 0, left: p.scrollLeft || 0 });
       }
     }
-    return { window: { x: scrollX, y: scrollY }, containers: out };
+    const winX = typeof window.scrollX === 'number' ? window.scrollX : 0;
+    const winY = typeof window.scrollY === 'number' ? window.scrollY : 0;
+    return { window: { x: winX, y: winY }, containers: out };
   }
-  // Only UI disclosure actions that actually reveal an overlay are eligible for replay.
+  // Track cross-page navigation & UI disclosure actions (modal/drawer/tab/accordion/popover) without clearing trail on route change.
   const overlaySelector = '[role="dialog"],[aria-modal="true"],dialog[open],[popover]:popover-open,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="Drawer"],[class*="popup"],[class*="Popup"],[class*="sheet"],[class*="Sheet"]';
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
   ctx.trail = [];
   ctx.lastRoute = ctx.cleanURL();
-  const unsafe = el => el.closest('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
+  const unsafe = el => Boolean(
+    el?.closest?.('form')
+    || el?.hasAttribute?.('form')
+    || String(el?.type ?? '').toLowerCase() === 'submit'
+    || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el)),
+  );
   document.addEventListener('click', e => {
     if (ctx.mode || ctx.restoring || ctx.probingNavigation || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
-    const el = e.target.closest('button,a,[role="button"],[role="tab"],[aria-controls],[tabindex]') || e.target;
+    const el = e.target.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || e.target;
     if (unsafe(el)) return;
     const before = new Set(overlays()), route = ctx.cleanURL(), target = locator(el);
+    ctx.pendingClick = { target, route: sanitizeAnchorRoute(route), ts: Date.now() };
+    const wasExpanded = el.getAttribute?.('aria-expanded');
+    const roleAttr = el.getAttribute?.('role');
+    const isSummary = el.tagName === 'SUMMARY';
+    const hasPopup = el.hasAttribute?.('aria-haspopup') || el.hasAttribute?.('popovertarget');
     scheduleDisclosure(() => {
-      if (route !== ctx.cleanURL()) { ctx.trail = []; ctx.lastRoute = ctx.cleanURL(); return; }
+      const currentRoute = ctx.cleanURL();
       const opened = overlays().filter(x => !before.has(x));
-      if (opened.length && !ctx.trail.some(a => a.target.css === target.css)) ctx.trail.push({ target, overlay: locator(opened[opened.length - 1]) });
-      else if (el.getAttribute('role') === 'tab' && overlays().length) ctx.trail.push({ target });
-      if (ctx.trail.length > 8) ctx.trail = ctx.trail.slice(-8);
+      if (route !== currentRoute) {
+        const openedOverlay = opened.length ? locator(opened[opened.length - 1]) : null;
+        ctx.recordRouteTransition?.(sanitizeAnchorRoute(route), sanitizeAnchorRoute(currentRoute), {
+          target,
+          overlay: openedOverlay,
+        });
+        ctx.lastRoute = currentRoute;
+        ctx.pendingClick = null;
+        return;
+      }
+      ctx.pendingClick = null;
+      if (opened.length) {
+        const openedEl = opened[opened.length - 1];
+        const kind = openedEl.matches?.('[popover]:popover-open') || hasPopup ? 'popover' : 'disclosure';
+        ctx.pushTrailStep?.({
+          kind,
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          overlay: locator(openedEl),
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (roleAttr === 'tab' || el.hasAttribute?.('aria-selected')) {
+        ctx.pushTrailStep?.({
+          kind: 'tab',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (isSummary || (wasExpanded !== null && el.getAttribute?.('aria-expanded') !== wasExpanded)) {
+        ctx.pushTrailStep?.({
+          kind: 'accordion',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      } else if (hasPopup) {
+        ctx.pushTrailStep?.({
+          kind: 'popover',
+          route: sanitizeAnchorRoute(currentRoute),
+          target,
+          replayable: true,
+          ts: Date.now(),
+        });
+      }
     }, 180);
   }, true);
-  function context(el, x, y) {
+
+  function context(el, x, y, { includeSourceHint = true, captureCrop = true } = {}) {
     const r = el.getBoundingClientRect();
     const open = overlays();
-    return { route: ctx.cleanURL(), title: document.title, target: locator(el), x: (x - r.left) / r.width, y: (y - r.top) / r.height, scroll: scrollState(el), trail: open.length ? ctx.trail : [], overlay: open.length ? locator(open[open.length - 1]) : null };
+    const relX = r.width > 0 ? Math.min(1, Math.max(0, (x - r.left) / r.width)) : 0.5;
+    const relY = r.height > 0 ? Math.min(1, Math.max(0, (y - r.top) / r.height)) : 0.5;
+    const loc = locator(el);
+    const { semanticClasses, utilityHints } = compactSemanticClasses(el);
+    const siblings = [...(el.parentElement?.children ?? [])].filter(s => s.tagName === el.tagName);
+    const nthOfType = siblings.length > 0 ? siblings.indexOf(el) + 1 : null;
+    const sourceHint = includeSourceHint ? extractFrameworkSourceHint(el, { budgetMs: 0.5 }) : null;
+    const cleanRoute = sanitizeAnchorRoute(ctx.cleanURL());
+    const anchor = normalizeElementAnchor({
+      version: 2,
+      topology: {
+        boardId: ctx.boardId || null,
+        serviceId: ctx.serviceId || null,
+        entryRoute: ctx.entryRoute || cleanRoute,
+        route: cleanRoute,
+        stackDepth: Number.isInteger(ctx.stackDepth) ? ctx.stackDepth : (ctx.hasStackParent ? 1 : 0),
+        frames: [],
+      },
+      trail: Array.isArray(ctx.trail) ? ctx.trail.slice() : [],
+      scroll: scrollState(el),
+      overlay: open.length ? locator(open[open.length - 1]) : null,
+      runtime: {
+        identityId: ctx.identityId || null,
+        mockId: ctx.mockId || null,
+        theme: ctx.boardTheme || 'light',
+        viewport: { w: typeof innerWidth === 'number' ? innerWidth : 0, h: typeof innerHeight === 'number' ? innerHeight : 0 },
+      },
+      element: {
+        selector: loc.css,
+        tag: loc.tag,
+        text: loc.text,
+        testId: loc.testId ?? null,
+        ariaLabel: el.getAttribute?.('aria-label')?.trim() || null,
+        role: loc.role ?? null,
+        semanticClasses,
+        utilityHints,
+        ...(nthOfType ? { nthOfType } : {}),
+        point: { x: relX, y: relY },
+        bbox: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+      },
+      sourceHint,
+      cropRef: null,
+      route: cleanRoute,
+      title: document.title,
+      target: loc,
+      x: relX,
+      y: relY,
+    });
+    if (captureCrop && ctx.binding && typeof ctx.scheduleAsyncCropCapture === 'function') {
+      ctx.scheduleAsyncCropCapture(el, crop => {
+        ctx.signal?.(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: anchor.anchorId, crop });
+      });
+    }
+    return anchor;
   }
 
   function scheduleDisclosure(callback, delay) {
@@ -121,90 +295,98 @@ export function installAnchorsModule(ctx) {
     }, delay);
   }
 
-  const wait = ctx.wait;
   async function focus(note, request) {
-    ctx.restoring = request;
-    try {
-      if (ctx.cleanURL() !== note.anchor.route) return navigateAnchor(note.anchor.route);
-      if (note.anchor.frames?.length) return await focusNested(note, request);
-      if (note.anchor.overlay && !visible(resolve(note.anchor.overlay))) {
-        for (const action of note.anchor.trail || []) {
-          if (ctx.restoring !== request) return;
-          let opener;
-          for (let i = 0; i < 30; i++) { opener = resolve(action.target); if (visible(opener)) break; await wait(100); }
-          if (!visible(opener) || unsafe(opener)) throw Error('无法恢复弹窗入口，请先打开对应弹窗');
-          if (action.overlay && visible(resolve(action.overlay))) continue;
-          opener.click();
-          await wait(250);
-        }
-      }
-      let el;
-      for (let i = 0; i < 60; i++) {
-        if (ctx.restoring !== request) return;
-        el = resolve(note.anchor.target);
-        if (visible(el) && (!note.anchor.overlay || visible(resolve(note.anchor.overlay)))) break;
-        await wait(100);
-      }
-      if (!visible(el) || note.anchor.overlay && !visible(resolve(note.anchor.overlay))) throw Error('目标模块尚未加载，请打开对应页面后重试');
-      for (const s of [...(note.anchor.scroll?.containers || [])].reverse()) {
-        const c = resolve(s.target);
-        if (c) c.scrollTo({ top: s.top, left: s.left, behavior: 'instant' });
-      }
-      window.scrollTo({ top: note.anchor.scroll?.window.y || 0, left: note.anchor.scroll?.window.x || 0, behavior: 'instant' });
-      await wait(100);
-      if (!point(el, note.anchor)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      await wait(160);
-      if (ctx.restoring !== request) return;
-      if (!point(el, note.anchor)) throw Error('目标被遮挡，请关闭遮挡层后重试');
-      return { located: true };
-    } catch (error) {
-      if (ctx.restoring === request) throw error;
-    } finally {
-      if (ctx.restoring === request) ctx.restoring = 0;
-    }
+    const rawAnchor = note?.anchor ?? note?.['x-anchor'] ?? null;
+    const isPublic = note?.['x-trust-domain'] === 'public' || rawAnchor?.['x-trust-domain'] === 'public';
+    return ctx.restoreAnchorV2({
+      anchor: rawAnchor,
+      note,
+      request: request ?? Date.now(),
+      trustDomain: isPublic ? 'public' : 'local',
+    });
   }
-  async function focusNested(note, request) {
-    const frame = ctx.find(note.anchor.frames[0].selector), record = ctx.nestedFrames.get(frame);
-    if (!record || !visible(frame)) throw Error('请先打开对应的组件页面');
-    frame.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-    const child = {
-      ...note,
-      anchor: {
-        ...note.anchor,
-        route: note.anchor.frames[0].route,
-        frames: note.anchor.frames.slice(1),
-      },
-    };
-    const result = await ctx.nestedRequest(record, BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: child, request });
-    if (!result?.navigating) return result;
-    for (let i = 0; i < 20; i++) {
-      await wait(100);
-      if (ctx.restoring !== request) return;
-      if (record.synced && (await ctx.nestedRequest(record, BRIDGE_COMMANDS.GET_STATE)).route === child.anchor.route) {
-        return await ctx.nestedRequest(record, BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: child, request });
-      }
+
+  function attachAnchorDirtyObservers() {
+    if (!ctx.notes.length) {
+      anchorResizeObserver?.disconnect();
+      anchorMutationObserver?.disconnect();
+      if (anchorMutationTimer) { clearTimeout(anchorMutationTimer); anchorMutationTimer = 0; }
+      if (anchorSettleTimer) { clearTimeout(anchorSettleTimer); anchorSettleTimer = 0; }
+      return;
     }
-    throw Error('请先打开对应的组件页面');
+    if (!anchorEventsAttached) {
+      anchorEventsAttached = true;
+      const onDirty = () => { if (ctx.notes.length) scheduleAnchors(); };
+      window.addEventListener('scroll', onDirty, { capture: true, passive: true });
+      window.addEventListener('resize', onDirty, { passive: true });
+      window.addEventListener('hashchange', onDirty, { passive: true });
+      window.addEventListener('popstate', onDirty, { passive: true });
+      window.addEventListener('transitionend', onDirty, { capture: true, passive: true });
+      window.addEventListener('animationend', onDirty, { capture: true, passive: true });
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      anchorResizeObserver ??= new ResizeObserver(() => {
+        if (ctx.notes.length) scheduleAnchors();
+      });
+      anchorResizeObserver.disconnect();
+      if (document.documentElement) anchorResizeObserver.observe(document.documentElement);
+      if (document.body) anchorResizeObserver.observe(document.body);
+    }
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      anchorMutationObserver ??= new MutationObserver(mutations => {
+        if (!ctx.notes.length) return;
+        if (!anchorMutationTimer) {
+          anchorMutationTimer = setTimeout(() => {
+            anchorMutationTimer = 0;
+            if (ctx.notes.length) scheduleAnchors();
+          }, 120);
+        }
+        const hasOverlayToggle = Array.isArray(mutations) && mutations.some(m => (
+          m.attributeName === 'open' || m.target?.tagName === 'DIALOG'
+        ));
+        if (hasOverlayToggle) {
+          if (anchorSettleTimer) clearTimeout(anchorSettleTimer);
+          anchorSettleTimer = setTimeout(() => {
+            anchorSettleTimer = 0;
+            if (ctx.notes.length) scheduleAnchors();
+          }, 340);
+        }
+      });
+      anchorMutationObserver.disconnect();
+      anchorMutationObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden', 'open', 'aria-hidden', 'aria-expanded', 'aria-selected'],
+      });
+    }
   }
 
   function syncAnchors({ notes: entries }) {
     ctx.notes = Array.isArray(entries) ? entries : [];
     for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: ctx.nestedNotes(record) });
-    scheduleAnchors();
+    attachAnchorDirtyObservers();
+    scheduleAnchors(true);
   }
 
-  function scheduleAnchors() {
-    if (!ctx.binding || anchorFrame || !ctx.notes.length && !anchorSignature) return;
+  function scheduleAnchors(force = false) {
+    if (force) anchorSignature = '';
+    if (!ctx.binding || anchorFrame || (!ctx.notes.length && !anchorSignature)) return;
     anchorFrame = requestAnimationFrame(() => {
       anchorFrame = 0;
-      const route = ctx.cleanURL();
+      if (!ctx.binding) return;
+      const rawRoute = ctx.cleanURL();
+      const route = normalizeAnchorRouteKey(rawRoute);
       const points = Object.create(null);
       for (const { id, anchor } of ctx.notes) {
-        if (anchor?.route !== route) continue;
-        if (anchor.frames?.length) {
-          const record = ctx.nestedFrames.get(ctx.find(anchor.frames[0].selector));
+        const anchorRoute = normalizeAnchorRouteKey(anchor?.topology?.route ?? anchor?.route ?? '');
+        if (anchorRoute && anchorRoute !== route) continue;
+        const frames = anchor?.topology?.frames?.length ? anchor.topology.frames : (anchor?.frames ?? []);
+        if (frames.length) {
+          const record = ctx.nestedFrames.get(ctx.find(frames[0].selector));
           const local = record?.points?.[id];
-          if (local === null || record && !visible(record.frame)) points[id] = null;
+          if (local === null || (record && !visible(record.frame))) points[id] = null;
           else if (local) {
             const screen = ctx.nestedPoint(record, local);
             const hit = document.elementFromPoint(screen.x, screen.y);
@@ -212,17 +394,24 @@ export function installAnchorsModule(ctx) {
           }
           continue;
         }
-        const el = resolve(anchor.target);
-        if (!el) continue;
-        const visiblePoint = point(el, anchor);
+        const legacyTarget = anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null);
+        const el = resolve(legacyTarget) ?? ctx.resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
+        if (!el) {
+          // 仅明确属于未打开弹窗/深层步骤的元素上报 null（聚合到左上角待下钻）；普通当前页元素未命中时保留静态回退落点，避免抢占跨页下钻入口
+          const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some(step => step?.replayable === true));
+          if (hasDeepDisclosure) points[id] = null;
+          continue;
+        }
+        const ptAnchor = anchor?.element?.point ?? anchor;
+        const visiblePoint = point(el, ptAnchor);
         points[id] = visiblePoint ? { x: visiblePoint.x, y: visiblePoint.y, width: innerWidth, height: innerHeight } : null;
       }
-      const signature = JSON.stringify(points);
+      const signature = `${route}::${JSON.stringify(points)}`;
       if (signature !== anchorSignature) {
         anchorSignature = signature;
-        ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points });
+        ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points, route: rawRoute });
       }
-      if (ctx.notes.length) scheduleAnchors();
+      // 事件驱动脏调度：绝不再自递归 requestAnimationFrame，页面静止时 CPU 占用 0%
     });
   }
 
@@ -502,7 +691,10 @@ export function installAnchorsModule(ctx) {
   }
 
   ctx.visible = visible;
+  ctx.point = point;
   ctx.context = context;
+  ctx.buildElementAnchorV2 = context;
+  ctx.isUnsafeReplayTarget = unsafe;
   ctx.focus = focus;
   ctx.syncAnchors = syncAnchors;
   ctx.scheduleAnchors = scheduleAnchors;

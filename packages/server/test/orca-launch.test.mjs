@@ -432,7 +432,7 @@ test('[业务] #101 HTTP API：新建会话写 agent-sessions.json（不写 prof
     assert.equal(sessionsDoc.sessions[newSessionId]?.origin, 'canvas');
     assert.equal(sessionsDoc.sessions[newSessionId]?.model, 'gemini-4-neon');
     assert.equal(sessionsDoc.sessions[newSessionId]?.effort, 'high');
-    assert.equal(sessionsDoc.groups['grp-checkout'], newSessionId);
+    assert.deepEqual(sessionsDoc.groups['grp-checkout'], { activeSessionId: newSessionId, sessionIds: [newSessionId] });
 
     // 6. /api/agents 立即展示「启动中/思考中」占位，且不暴露原始 sessionId
     const agentsBeforeMcp = await (await fetch(`${base}/api/agents`)).json();
@@ -754,7 +754,7 @@ test('[业务] #101 #129 新建会话顺发首单走真实 send -> waitForReques
   }
   assert.equal(waitCalls.length, 1, '应使用真实 requestId 调用 waitForRequest');
   assert.equal(waitCalls[0].requestId, 'req-real-launch-1');
-  assert.equal(readCalls.length, 1);
+  assert.ok(readCalls.length >= 1 && readCalls.length <= 3, '包含发前游标采样与终态切片读取');
   assert.equal(item1?.status, 'replied', '首单完成后应自动推进为 replied（待验证）而非卡死在处理中');
   assert.match(item1?.agentSummary ?? '', /24px/);
   assert.ok(listSessionCalls >= 1, '新建会话后应触发异步 refreshFromOrca');

@@ -1,0 +1,353 @@
+/* 随行 AI 完整会话卡样式（严格对齐 @astryxdesign/core ChatLayout compact 密度，仅用 tokens.css 语义变量，零 .astryx-* 覆盖） */
+
+/* 双类选择器保证覆盖 companion-entry.css 中的存量同名规则，不依赖 import 顺序 */
+.companion-session-card.csc-root {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  min-block-size: min(260px, var(--companion-max-h, 520px));
+  max-block-size: var(--companion-max-h, min(520px, calc(100vh - 96px)));
+  max-block-size: var(--companion-max-h, min(520px, calc(100dvh - 96px)));
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: inherit;
+  background: var(--colors-surface);
+  color: var(--colors-text);
+}
+
+/* 长对话温和提示条：单行轻噪，无硬分割线 */
+.csc-long-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 28px;
+  padding: var(--spacing-xxs) var(--spacing-lg);
+  background: var(--fill-hover);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.csc-long-hint-text {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 独立滚动裁切壳：严格从顶栏下缘独立开始，硬裁切溢出并在顶缘 12px 平滑淡出，杜绝 — × 下方半截残字 */
+.csc-body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--colors-black) 12px, var(--colors-black) 100%);
+}
+
+/* 唯一滚动层：交由 Astryx ChatLayout 自身管理滚动、毛玻璃停靠区与回到底部按钮 */
+.csc-layout {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.csc-empty-state {
+  padding: var(--spacing-lg) var(--spacing-md);
+}
+
+/* 消息轮次块：对齐 ChatMessageList compact 内边距与间距，仅以底色区分高亮定位 */
+.csc-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  border-radius: var(--rounded-md);
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-turn[data-highlighted="true"] {
+  background: var(--fill-selected);
+}
+
+/* 气泡角色克制分层：用户中性灰阶右对齐 / AI 与系统无框纯文本左对齐 / 报错退回无框轻提示（仅用 tokens.css 语义变量，双主题对称） */
+.csc-root .csc-bubble {
+  border: none;
+}
+
+.csc-root .csc-bubble--user {
+  background-color: var(--fill-hover);
+  border: none;
+  color: var(--colors-text);
+}
+
+.csc-root .csc-bubble--assistant {
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
+  color: var(--colors-text);
+}
+
+.csc-root .csc-bubble--system {
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
+  color: var(--colors-text-secondary);
+}
+
+.csc-root .csc-bubble--error {
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
+  color: var(--colors-text-secondary);
+}
+
+.csc-error-notice {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  color: var(--colors-text-secondary);
+  font: var(--typography-body-sm);
+  line-height: 1.45;
+}
+
+.csc-error-notice-icon {
+  flex: none;
+  margin-block-start: 2px;
+  color: var(--colors-danger);
+}
+
+/* 辅助区（无消息时的改动项、回到现场提示、待拍板卡），统一 16px 水平基线与消息区对齐且零独立滚动 */
+.csc-aux-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-lg) var(--spacing-sm);
+}
+
+.csc-aux-stack--standalone {
+  padding-block-start: var(--spacing-sm);
+}
+
+/* 关联改动列表与操作行：去硬边，改用微弱表面色阶 */
+.csc-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.csc-change-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-block-size: 44px;
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: color-mix(in srgb, var(--colors-warning) 11%, var(--colors-surface));
+  color: color-mix(in srgb, var(--colors-warning) 82%, var(--colors-text));
+  font: var(--typography-body-sm);
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-change-row:hover {
+  background: color-mix(in srgb, var(--colors-warning) 15%, var(--colors-surface));
+}
+
+:root[data-theme="dark"] .csc-change-row {
+  background: color-mix(in srgb, var(--colors-warning) 10%, var(--colors-surface));
+  color: color-mix(in srgb, var(--colors-warning) 68%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row:hover {
+  background: color-mix(in srgb, var(--colors-warning) 14%, var(--colors-surface));
+}
+
+.csc-change-label {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-weight: 500;
+}
+
+.csc-change-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
+.csc-change-row .csc-change-restore-btn.ui-icon-button {
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--colors-warning) 78%, var(--colors-text));
+}
+
+.csc-change-row .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 88%, var(--colors-text));
+}
+
+.csc-change-row .csc-change-verify-btn.ui-button {
+  border: 0;
+  background: color-mix(in srgb, var(--colors-warning) 16%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 86%, var(--colors-text));
+}
+
+.csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 23%, transparent);
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-restore-btn.ui-icon-button {
+  color: color-mix(in srgb, var(--colors-warning) 66%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-verify-btn.ui-button {
+  background: color-mix(in srgb, var(--colors-warning) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 72%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 20%, transparent);
+}
+
+/* 内嵌拍板卡层级收敛：去外框粗边，靠表面色阶、圆角与留白成组 */
+.csc-aux-stack .companion-ask-card {
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border: 0;
+  border-radius: var(--rounded-lg);
+  background: var(--glass-card-surface);
+}
+
+.csc-aux-stack .companion-ask-option {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
+}
+
+.csc-aux-stack .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--fill-selected);
+}
+
+.csc-aux-stack .companion-ask-option[data-selected="true"] {
+  border-color: var(--colors-primary);
+  background: var(--fill-selected);
+}
+
+/* 底部追问输入区：无硬分隔线，顶部留白区以柔和背景渐变自然遮盖滚动经过的历史消息，左/右/下统一 16px 舒适均衡间距 */
+.csc-footer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-inline: calc(-1 * var(--spacing-sm));
+  margin-block-end: calc(-1 * var(--spacing-sm));
+  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
+  background: var(--colors-surface);
+}
+
+.csc-footer::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
+  block-size: var(--spacing-xl);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--colors-surface) 64%, transparent) 55%,
+    var(--colors-surface) 100%
+  );
+}
+
+/* 叠加态输入栈：弱化后层抽屉灰阶，突出前层输入框视觉层级，并通过 --_chat-composer-radius 同心圆角无缝叠合 */
+.csc-composer-stack {
+  --_chat-composer-radius: var(--rounded-composer-multiline);
+  --color-background-muted: color-mix(in srgb, var(--colors-text) 4%, transparent);
+  display: flex;
+  flex-direction: column;
+}
+
+.csc-composer-stack[data-multiline="true"] {
+  --_chat-composer-radius: var(--rounded-composer-multiline);
+}
+
+.csc-drawer-group {
+  display: contents;
+}
+
+.csc-composer-shell {
+  position: relative;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
+  border: 0;
+  border-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  background: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%);
+  box-shadow: none;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.csc-composer-shell[data-multiline="true"] {
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
+}
+
+.csc-composer-shell:focus-within {
+  background: color-mix(in srgb, var(--colors-surface) 90%, var(--colors-text) 10%);
+}
+
+.csc-composer-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 20px;
+  max-block-size: 120px;
+  margin: 0;
+  padding: 0 var(--spacing-xxs);
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--colors-text);
+  font-family: var(--typography-family);
+  font-size: calc(14px * var(--ui-font-scale, 1));
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.csc-composer-shell[data-multiline="true"] .csc-composer-input {
+  padding: 0 var(--spacing-xs);
+}
+
+.csc-composer-icon-btn svg[data-glyph],
+.csc-composer-icon-btn [data-glyph] > svg {
+  stroke-width: 2.1;
+}
+
+.csc-composer-input::placeholder {
+  color: var(--colors-text-tertiary);
+}
+
+.csc-composer-input:disabled {
+  color: var(--colors-text-disabled);
+  cursor: not-allowed;
+}
+
+.csc-voice-pill {
+  inline-size: 100%;
+}
+
+.csc-voice-summarizing {
+  padding: var(--spacing-xs);
+}

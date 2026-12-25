@@ -25,9 +25,11 @@ export function installNestedModule(ctx) {
 
   function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
-    record.frame.contentWindow.postMessage({
-      channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.REQUEST, frameId: record.frameId, token: record.token, id, cmd, payload,
-    }, window.origin);
+    try {
+      record.frame?.contentWindow?.postMessage?.({
+        channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.REQUEST, frameId: record.frameId, token: record.token, id, cmd, payload,
+      }, window.origin);
+    } catch { /* detached nested frame */ }
   }
 
   function nestedRequest(record, cmd, payload) {
@@ -37,7 +39,7 @@ export function installNestedModule(ctx) {
       const timer = setTimeout(() => {
         record.pending.delete(id);
         reject(new Error('组件页面桥响应超时'));
-      }, cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 14000 : 1500);
+      }, cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR || cmd === BRIDGE_COMMANDS.RESTORE_ANCHOR_V2 ? 14000 : 1500);
       record.pending.set(id, { resolve, reject, timer });
       nestedPost(record, cmd, payload, id);
     });
@@ -62,14 +64,33 @@ export function installNestedModule(ctx) {
 
   function nestedNotes(record) {
     const css = ctx.selectorOf(record.frame);
-    return ctx.notes.filter(note => note.anchor.frames?.[0]?.selector === css).map(note => ({
-      ...note,
-      anchor: {
-        ...note.anchor,
-        route: note.anchor.frames[0].route,
-        frames: note.anchor.frames.slice(1),
-      },
-    }));
+    return ctx.notes.flatMap(note => {
+      const frames = note?.anchor?.topology?.frames?.length
+        ? note.anchor.topology.frames
+        : (note?.anchor?.frames ?? []);
+      const first = frames[0];
+      if (!first) return [];
+      const matchesFrame = first.selector === css || ctx.find?.(first.selector) === record.frame;
+      if (!matchesFrame) return [];
+      const restFrames = frames.slice(1);
+      return [{
+        ...note,
+        anchor: {
+          ...note.anchor,
+          route: first.route,
+          frames: restFrames,
+          ...(note.anchor?.topology
+            ? {
+                topology: {
+                  ...note.anchor.topology,
+                  route: first.route,
+                  frames: restFrames,
+                },
+              }
+            : {}),
+        },
+      }];
+    });
   }
 
   function syncNested(record) {
@@ -217,9 +238,31 @@ export function installNestedModule(ctx) {
       ctx.editHit = null;
       ctx.renderMeasurement();
       for (const other of nestedFrames.values()) if (other !== record) nestedPost(other, BRIDGE_COMMANDS.CLEAR_SELECTION);
+      const frameEntry = {
+        selector: ctx.selectorOf(record.frame),
+        route: data.element?.anchor?.topology?.route ?? data.element?.anchor?.route ?? '/',
+      };
+      const parentRoute = ctx.cleanURL();
+      const nestedAnchor = data.element?.anchor
+        ? {
+            ...data.element.anchor,
+            route: parentRoute,
+            frames: [frameEntry, ...(data.element.anchor.topology?.frames ?? data.element.anchor.frames ?? [])],
+            ...(data.element.anchor.topology
+              ? {
+                  topology: {
+                    ...data.element.anchor.topology,
+                    route: parentRoute,
+                    frames: [frameEntry, ...(data.element.anchor.topology.frames ?? [])],
+                  },
+                }
+              : {}),
+          }
+        : undefined;
       const element = data.element && {
         ...data.element,
         selector: nestedSelector(record, data.element.selector),
+        ...(nestedAnchor ? { anchor: nestedAnchor } : {}),
         ...(data.element.expandTarget?.selector
           ? { expandTarget: { ...data.element.expandTarget, selector: nestedSelector(record, data.element.expandTarget.selector) } }
           : {}),
@@ -240,19 +283,33 @@ export function installNestedModule(ctx) {
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && ctx.canvasTool === 'comment') {
       const { anchor, point } = data;
+      const frameEntry = { selector: ctx.selectorOf(record.frame), route: anchor?.topology?.route ?? anchor?.route ?? '/' };
+      const nextFrames = [frameEntry, ...(anchor?.topology?.frames ?? anchor?.frames ?? [])];
+      const nextRoute = ctx.cleanURL();
       ctx.signal(BRIDGE_PAGE_TYPES.ANNOTATION_ADD, {
         point: nestedPoint(record, point),
         anchor: {
           ...anchor,
-          route: ctx.cleanURL(),
-          frames: [{ selector: ctx.selectorOf(record.frame), route: anchor.route }, ...anchor.frames || []],
+          route: nextRoute,
+          frames: nextFrames,
+          ...(anchor?.topology ? {
+            topology: {
+              ...anchor.topology,
+              route: nextRoute,
+              frames: nextFrames,
+            },
+          } : {}),
         },
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS) {
       record.points = data.points;
-      ctx.scheduleAnchors();
+      ctx.scheduleAnchors(true);
+    } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_CROP) {
+      ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: data.anchorId, crop: data.crop });
     } else if (data.type === BRIDGE_PAGE_TYPES.SHORTCUT) {
       ctx.signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: data.key, redo: data.redo });
+    } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_POINTER) {
+      ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: data.x, y: data.y, phase: data.phase });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
       ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, {
         x: data.x, y: data.y, deltaY: data.deltaY, deltaMode: data.deltaMode,

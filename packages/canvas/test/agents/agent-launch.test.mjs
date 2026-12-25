@@ -272,7 +272,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   }));
   assert.match(loadingHtml, /data-testid="agent-launch-models-loading"/);
 
-  // 1e. 已连接会话列表视图内置样式统一的「新建连接会话」与「关联已有会话」入口（无省略号、统一图标槽）
+  // 1e. 已连接会话列表视图内置样式统一的「新建会话」与「关联已有会话」入口，当前选中行带勾选态
   const sessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
     view: 'sessions',
     launchState: baseLaunchState,
@@ -284,7 +284,9 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   }));
   assert.match(sessionsHtml, /data-testid="agent-session-list"/);
   assert.match(sessionsHtml, /data-agent-pick="claude-1"/);
-  assert.match(sessionsHtml, /data-glyph="Plus"[\s\S]*新建连接会话/);
+  assert.match(sessionsHtml, /class="agent-picker-session-check"/);
+  assert.match(sessionsHtml, /data-glyph="Plus"[\s\S]*新建会话/);
+  assert.doesNotMatch(sessionsHtml, /新建连接会话/);
   assert.match(sessionsHtml, /data-glyph="Link2"[\s\S]*关联已有会话/);
   assert.doesNotMatch(sessionsHtml, /关联已有会话…/, '一级入口按钮文案不保留省略号');
 

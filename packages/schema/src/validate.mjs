@@ -1,294 +1,52 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import Ajv2020 from 'ajv/dist/2020.js';
-import { parseJson, pointerPart } from './json.mjs';
-import { devicePresets } from './layout/devices.mjs';
+import { boardDeclaresAppContext, diagnoseMissingContainerTemplateVars, findContainerPrototypePollution } from './container.mjs';
+import { isLiveWebLikeSource, isProxiedServiceSource } from './surface-model.mjs';
+import { pointerPart } from './json.mjs';
+import { deviceGeometry, devicePresets, resolveBoardDefaults } from './layout/devices.mjs';
 import { iconNameSet } from './layout/icon-names.mjs';
-import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_SENSITIVE_KEY_EXACT, CORE_SENSITIVE_KEY_SUFFIX_RE, CORE_URL_USERINFO_RE } from './redaction.mjs';
-import { FORBIDDEN_IDENTITY_HEADERS, HTTP_HEADER_NAME_PATTERN, IDENTITY_ID_PATTERN, UNSAFE_HEADER_CHARS } from './security-constants.mjs';
-import { boardDeclaresAppContext, findContainerPrototypePollution } from './container.mjs';
 import { isValidSceneNavIcon } from './layout/scene-icons.mjs';
-import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
+import {
+  ALLOWED_CANVAS_IDENTITY_KEYS,
+  checkBindingSecurity,
+  checkProfileIdentities,
+  checkRepoCredentials,
+  findRepoCredentials,
+  hasRepoCredentialValue,
+  isBasicAuthBase64,
+  isRepoCredentialKey,
+} from './validate-credentials.mjs';
+import {
+  DOCUMENT_NAMES,
+  SCHEMA_VERSION,
+  checkFields,
+  checkStructure,
+  effectiveEnum,
+  hasUnsupportedMajor,
+  httpUrl,
+  isValidBridgeUrl,
+  isValidServicePath,
+  issue,
+  schemas,
+  validateDocument,
+} from './validate-schema.mjs';
 
-export const SCHEMA_VERSION = 'miyoo/0';
-export const ALLOWED_CANVAS_IDENTITY_KEYS = Object.freeze(new Set(['id', 'name', 'description', 'isDefault']));
-const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes'];
+export {
+  ALLOWED_CANVAS_IDENTITY_KEYS,
+  SCHEMA_VERSION,
+  effectiveEnum,
+  findRepoCredentials,
+  hasRepoCredentialValue,
+  hasUnsupportedMajor,
+  isBasicAuthBase64,
+  isRepoCredentialKey,
+  isValidBridgeUrl,
+  isValidServicePath,
+  validateDocument,
+};
+
 const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
-const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
-const forbiddenBindingKeys = new Set([
-  'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
-  'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
-]);
-const repoCredentialKeyExact = new Set([
-  ...CORE_SENSITIVE_KEY_EXACT,
-  'auth', 'headers', 'authheader', 'authheaders',
-]);
-const repoCredentialKeySuffix = CORE_SENSITIVE_KEY_SUFFIX_RE;
-const repoCredentialValuePatterns = [
-  /(?:^|[\s;,"'])bearer\s+[A-Za-z0-9._~+/=-]{6,}/i,
-  CORE_JWT_RE,
-  /(?:^|[\s;,"'])(?:cookie|set-cookie|authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key|api-key)\s*[:=]\s*(?!\[REDACTED\](?:$|[\s;,"']))\S+/i,
-  /(?:^|[\s;,"'?&])(?:jsessionid|phpsessid|connect\.sid|session[_-]?id|session[_-]?key|login[_-]?pwd)\s*=\s*(?!\[REDACTED\](?:$|[\s;&,"']))[^\s;&,"']+/i,
-  CORE_KNOWN_TOKEN_RE,
-  CORE_URL_USERINFO_RE,
-];
-const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
-const sensitiveQueryParamPattern = /[?&#]([A-Za-z0-9_.-]{1,64})=(?!\[REDACTED\](?:$|[&#\s,"']))/g;
-const identityIdPattern = IDENTITY_ID_PATTERN;
-const httpHeaderNamePattern = HTTP_HEADER_NAME_PATTERN;
-const forbiddenIdentityHeaders = FORBIDDEN_IDENTITY_HEADERS;
-const unsafeHeaderChars = UNSAFE_HEADER_CHARS;
-
-export function isBasicAuthBase64(token) {
-  if (typeof token !== 'string' || token.length < 4 || token.length % 4 !== 0) return false;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(token)) return false;
-  const decoded = Buffer.from(token, 'base64').toString('utf8');
-  if (Buffer.from(decoded, 'utf8').toString('base64') !== token) return false;
-  return /^[^\x00-\x1f\x7f:]+:[^\x00-\x1f\x7f]*$/.test(decoded);
-}
-
-export function isRepoCredentialKey(key, { allowHeadersKey = false } = {}) {
-  if (typeof key !== 'string' || !key) return false;
-  const lower = key.toLowerCase();
-  if (allowHeadersKey && lower === 'headers') return false;
-  const normalized = lower.replace(/[-_.\s]+/g, '');
-  const withoutX = /^x[-_.]/.test(lower)
-    ? lower.slice(2).replace(/[-_.\s]+/g, '')
-    : (/^x[A-Z]/.test(key) ? key.slice(1).toLowerCase().replace(/[-_.\s]+/g, '') : normalized);
-  for (const candidate of [normalized, withoutX]) {
-    if (!candidate) continue;
-    if (allowHeadersKey && candidate === 'headers') continue;
-    if (repoCredentialKeyExact.has(candidate) || repoCredentialKeySuffix.test(candidate)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function hasRepoCredentialValue(value) {
-  if (typeof value !== 'string' || !value) return false;
-  if (repoCredentialValuePatterns.some(pattern => pattern.test(value))) return true;
-  basicAuthTokenPattern.lastIndex = 0;
-  let match;
-  while ((match = basicAuthTokenPattern.exec(value)) !== null) {
-    if (isBasicAuthBase64(match[1])) return true;
-  }
-  sensitiveQueryParamPattern.lastIndex = 0;
-  while ((match = sensitiveQueryParamPattern.exec(value)) !== null) {
-    if (isRepoCredentialKey(match[1])) return true;
-  }
-  return false;
-}
-
-function isRedactedOrEmptyValue(value) {
-  if (value === null || value === undefined || value === '') return true;
-  if (typeof value === 'string') return value.trim() === '[REDACTED]';
-  return false;
-}
-
-export function findRepoCredentials(value, at = '', { allowRedactedValue = false, allowHeadersKey = false } = {}) {
-  const hits = [];
-  const walk = (node, pointer) => {
-    if (typeof node === 'string') {
-      if (hasRepoCredentialValue(node)) {
-        hits.push({
-          path: pointer,
-          code: 'CREDENTIAL_IN_REPO',
-          message: '项目仓库文件严禁包含 Cookie、Token、Authorization 等登录凭据',
-        });
-      }
-      return;
-    }
-    if (Array.isArray(node)) {
-      node.forEach((item, index) => walk(item, pointer + '/' + index));
-      return;
-    }
-    if (!node || typeof node !== 'object') return;
-    for (const [key, child] of Object.entries(node)) {
-      const childAt = pointer + '/' + pointerPart(key);
-      if (isRepoCredentialKey(key, { allowHeadersKey })) {
-        if (!allowRedactedValue || !isRedactedOrEmptyValue(child)) {
-          hits.push({
-            path: childAt,
-            code: 'CREDENTIAL_IN_REPO',
-            message: '项目仓库文件严禁写入登录凭据字段，请改为保存在本机 profile.json',
-          });
-          continue;
-        }
-      }
-      walk(child, childAt);
-    }
-  };
-  walk(value, at);
-  return hits;
-}
-
-function checkRepoCredentials(value, at, error) {
-  for (const hit of findRepoCredentials(value, at)) {
-    error(hit.path, hit.code, hit.message);
-  }
-}
-
-function checkBindingSecurity(value, at, error) {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => checkBindingSecurity(item, at + '/' + index, error));
-    return;
-  }
-  if (!value || typeof value !== 'object') return;
-  for (const [key, child] of Object.entries(value)) {
-    const childAt = at + '/' + pointerPart(key);
-    if (forbiddenBindingKeys.has(key)) {
-      error(childAt, 'FORBIDDEN_BINDING_FIELD', 'Agent 绑定禁止包含命令、外部地址或凭证字段');
-    }
-    checkBindingSecurity(child, childAt, error);
-  }
-}
-
-const enums = {
-  'group.kind': [['flow', 'state', 'free', 'section'], 'free'],
-  'source.kind': [['url', 'image', 'placeholder'], 'placeholder'],
-  'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
-  theme: [['light', 'dark'], 'light'],
-  'data.mode': [['real', 'mock'], 'real'],
-  'link.kind': [['navigate', 'state', 'data', 'event'], 'navigate'],
-  'link.anchor.side': [['top', 'right', 'bottom', 'left'], undefined],
-  'annotation.status': [['open', 'resolved', 'orphaned'], 'open'],
-  'writes.mode': [['block', 'allow'], 'block'],
-  'writes.match': [['exact', 'prefix'], 'exact'],
-  'context.orientation': [['portrait', 'landscape'], 'portrait'],
-  'context.navigation': [['stack', 'single'], 'stack'],
-  themeVia: [['query', 'bridge', 'color-scheme'], undefined],
-};
-
-export function effectiveEnum(field, value) {
-  if (!Object.hasOwn(enums, field)) throw new TypeError('未知的枚举字段');
-  const [known, fallback] = enums[field];
-  return known.includes(value) ? value : fallback;
-}
-
-function httpUrl(value) {
-  if (!/^https?:\/\//i.test(value) || unsafeUrlCharacters.test(value)) return null;
-  const url = URL.parse(value);
-  return url && !url.username && !url.password ? url : null;
-}
-
-function dateTime(value) {
-  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
-  if (!match || !Number.isFinite(Date.parse(value))) return false;
-  return new Date(match[1]).toISOString().startsWith(match[1]);
-}
-
-export function isValidServicePath(value) {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || unsafeUrlCharacters.test(value)) {
-    return false;
-  }
-  const parsed = URL.parse('http://placeholder.invalid' + value);
-  return parsed !== null && parsed.origin === 'http://placeholder.invalid' && !parsed.username && !parsed.password;
-}
-
-export function isValidBridgeUrl(value) {
-  return isValidServicePath(value) || httpUrl(value) !== null;
-}
-
-const ajv = new Ajv2020({ allErrors: true, ownProperties: true });
-ajv.addFormat('miyoo-http-url', value => httpUrl(value) !== null);
-ajv.addFormat('miyoo-date-time', dateTime);
-ajv.addFormat('miyoo-service-path', isValidServicePath);
-ajv.addFormat('miyoo-bridge-url', isValidBridgeUrl);
-ajv.addFormat('miyoo-service-login-path', isValidServiceLoginPath);
-ajv.addFormat('miyoo-logged-in-cookie', isValidLoggedInCookieName);
-
-function readSchema(name) {
-  for (const dir of ['../schema/', './schema/']) {
-    try {
-      return JSON.parse(readFileSync(new URL(dir + name + '.schema.json', import.meta.url), 'utf8'));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-  throw new Error('找不到 schema 文件：' + name);
-}
-
-const schemas = Object.fromEntries(names.map(name => {
-  const schema = readSchema(name);
-  ajv.addSchema(schema);
-  return [name, schema];
-}));
-const validators = Object.fromEntries(names.map(name => [name, ajv.getSchema(schemas[name].$id)]));
-
-export function hasUnsupportedMajor(data) {
-  return typeof data?.schema === 'string' && /^miyoo\/\d+$/.test(data.schema) && data.schema !== SCHEMA_VERSION;
-}
-
-function issue(level, path, code, message) {
-  return { level, path, code, message };
-}
-
-function checkStructure(name, input, at) {
-  let data = input;
-  if (typeof input === 'string') {
-    let parsed;
-    try {
-      parsed = parseJson(input);
-    } catch (error) {
-      if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
-      return { issues: [issue('error', at, 'STRUCTURE_INVALID', '文件不是有效的 JSON')] };
-    }
-    if (parsed.duplicates.length) {
-      return { issues: parsed.duplicates.map(key => issue('error', at + key, 'DUPLICATE_KEY', 'JSON 属性重复')) };
-    }
-    data = parsed.data;
-  }
-  if (hasUnsupportedMajor(data)) {
-    return { issues: [issue('error', at + '/schema', 'SCHEMA_MAJOR_UNSUPPORTED', '此 schema 主版本需要升级工具')] };
-  }
-  const check = validators[name];
-  if (check(data)) return { issues: [], data };
-  return {
-    issues: check.errors.map(error => issue('error', at + error.instancePath +
-      (error.keyword === 'required' ? '/' + pointerPart(error.params.missingProperty) : ''),
-    'STRUCTURE_INVALID', '字段不符合 schema 约束（' + error.keyword + '）')),
-  };
-}
-
-export function validateDocument(name, input) {
-  if (!Object.hasOwn(validators, name)) throw new TypeError('未知的描述文件类型');
-  return checkStructure(name, input, '/' + name + '.json').issues;
-}
-
-function checkFields(value, schema, root, at, report) {
-  if (schema.$ref) {
-    const [id, fragment] = schema.$ref.split('#');
-    const target = id ? schemas[id.split(':').at(-1)] : root;
-    checkFields(value, target.$defs[fragment.split('/').at(-1)], target, at, report);
-    return;
-  }
-  if (Array.isArray(value)) {
-    if (schema.items) value.forEach((item, index) => checkFields(item, schema.items, root, at + '/' + index, report));
-    return;
-  }
-  if (value === null || typeof value !== 'object') return;
-
-  let properties = schema.properties ?? {};
-  if (schema.oneOf) {
-    const selected = Object.hasOwn(properties, 'kind')
-      ? schema.oneOf.find(branch => branch.properties?.kind?.const === value.kind)
-      : schema.oneOf.find(branch => branch.type === 'object');
-    properties = { ...properties, ...selected?.properties };
-  }
-  for (const [key, child] of Object.entries(value)) {
-    const childPath = at + '/' + pointerPart(key);
-    if (Object.hasOwn(properties, key)) {
-      checkFields(child, properties[key], root, childPath, report);
-    } else if (typeof schema.additionalProperties === 'object') {
-      checkFields(child, schema.additionalProperties, root, childPath, report);
-    } else if (!key.startsWith('x-')) {
-      report('info', childPath, 'UNKNOWN_FIELD', '未知字段将保留，扩展字段请使用 x- 前缀');
-    }
-  }
-}
 
 function absoluteOnAnyPlatform(value) {
   return path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[a-z]:/i.test(value);
@@ -304,7 +62,7 @@ function pathSegments(value) {
 }
 
 function sourceIsRelativeUrl(source) {
-  return source?.kind === 'url' && source.url === undefined;
+  return isProxiedServiceSource(source);
 }
 
 export function applyOverrides(canvas, overrides) {
@@ -332,7 +90,7 @@ export async function validate(project, {
   const tasks = [];
   const valid = {};
 
-  for (const name of names) {
+  for (const name of DOCUMENT_NAMES) {
     if (project[name] === undefined && name !== 'canvas') continue;
     const at = '/' + name + '.json';
     if (origin === 'repo' && (name === 'profile' || name === 'overrides')) {
@@ -343,7 +101,6 @@ export async function validate(project, {
     issues.push(...result.issues);
     if (!result.issues.length) {
       valid[name] = result.data;
-      // 覆盖项有单独的键白名单，避免同一误写同时产生 info 与 error。
       const document = name === 'overrides' ? { ...result.data, scenes: undefined } : result.data;
       checkFields(document, schemas[name], schemas[name], at, report);
     }
@@ -408,32 +165,7 @@ export async function validate(project, {
     if (profile['x-agent-bindings']) {
       checkBindingSecurity(profile['x-agent-bindings'], '/profile.json/x-agent-bindings', error);
     }
-    if (profile.identities && typeof profile.identities === 'object') {
-      for (const [identityId, cred] of Object.entries(profile.identities)) {
-        const at = '/profile.json/identities/' + pointerPart(identityId);
-        if (!identityIdPattern.test(identityId)) {
-          error(at, 'STRUCTURE_INVALID', '身份 ID 格式无效');
-          continue;
-        }
-        if (typeof cred?.cookies === 'string' && unsafeHeaderChars.test(cred.cookies)) {
-          error(at + '/cookies', 'HEADER_INVALID', 'Cookie 凭据禁止包含换行或空字节');
-        } else if (cred?.cookies && typeof cred.cookies === 'object') {
-          for (const [cName, cVal] of Object.entries(cred.cookies)) {
-            if (!cName || unsafeHeaderChars.test(cName) || /[=;\s]/.test(cName) || unsafeHeaderChars.test(String(cVal))) {
-              error(at + '/cookies/' + pointerPart(cName), 'HEADER_INVALID', 'Cookie 键值格式无效');
-            }
-          }
-        }
-        if (cred?.headers && typeof cred.headers === 'object') {
-          for (const [hName, hVal] of Object.entries(cred.headers)) {
-            const lower = hName.toLowerCase();
-            if (!httpHeaderNamePattern.test(hName) || forbiddenIdentityHeaders.has(lower) || lower.startsWith('proxy-') || unsafeHeaderChars.test(String(hVal))) {
-              error(at + '/headers/' + pointerPart(hName), 'HEADER_INVALID', '身份请求头名称或取值不允许');
-            }
-          }
-        }
-      }
-    }
+    checkProfileIdentities(profile.identities, error);
   }
   if (canvas && !trustedProfileSupplied && project.profile === undefined) {
     report('info', '/profile.json', 'LOCAL_PROFILE_MISSING', '未指定可信本机配置，跳过服务登记检查');
@@ -517,7 +249,43 @@ export async function validate(project, {
   function checkSource(source, at) {
     if (!source) return;
     enumValue('source.kind', source.kind, at + '/kind');
-    if (source.kind === 'image') asset(source.src, at + '/src', imageBase, true);
+    if (source.kind === 'image') {
+      asset(source.src, at + '/src', imageBase, true);
+      return;
+    }
+    if (source.kind === 'miniapp') {
+      if (source.snapshotSrc !== undefined) asset(source.snapshotSrc, at + '/snapshotSrc', imageBase, true);
+      if (source.uiTreeRef !== undefined) asset(source.uiTreeRef, at + '/uiTreeRef', imageBase, false);
+      if (source.packageDir !== undefined) asset(source.packageDir, at + '/packageDir', codeBase, false, Boolean(profile));
+      if (source.url !== undefined) {
+        const parsedUrl = httpUrl(source.url);
+        if (source.service !== undefined || source.path !== undefined) {
+          error(at, 'SOURCE_BOTH_FORMS', '服务路径与绝对 URL 只能填一种');
+        } else if (parsedUrl && origins.has(parsedUrl.origin)) {
+          warning(at + '/url', 'SOURCE_URL_MATCHES_SERVICE', '来源已登记，请改用 service 和 path');
+        } else {
+          warning(at + '/url', 'SOURCE_DIRECT_URL', '绝对 URL 使用无桥直连');
+          if (parsedUrl && (!loopback.has(parsedUrl.hostname) || parsedUrl.protocol !== 'http:')) {
+            warning(at + '/url', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连受第三方 Cookie 隔离限制，可能无法携带 SameSite=Lax Cookie');
+          }
+        }
+      } else if (source.service !== undefined || source.path !== undefined) {
+        if (!source.service || !source.path) {
+          error(at, 'STRUCTURE_INVALID', '小程序接入开发服务时必须同时填写 service 与 path');
+        } else if (profile && !services.has(source.service)) {
+          warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
+        }
+      }
+      return;
+    }
+    if (source.kind === 'native-app') {
+      if (source.snapshotSrc !== undefined) asset(source.snapshotSrc, at + '/snapshotSrc', imageBase, true);
+      if (source.uiTreeRef !== undefined) asset(source.uiTreeRef, at + '/uiTreeRef', imageBase, false);
+      if (source.liveAttach?.service !== undefined && profile && !services.has(source.liveAttach.service)) {
+        warning(at + '/liveAttach/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
+      }
+      return;
+    }
     if (source.kind !== 'url') return;
     if (source.url !== undefined) {
       const parsedUrl = httpUrl(source.url);
@@ -556,11 +324,11 @@ export async function validate(project, {
       if (!identityIds.has(identityId) && !hasLocalCred) {
         warning(at + '/data/identity', 'IDENTITY_UNREGISTERED', '场景身份未在项目 identities 中登记');
       }
-      if (scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+      if (isLiveWebLikeSource(scene.source) && isUnproxiedUrl(scene)) {
         warning(at + '/data/identity', 'IDENTITY_REQUIRES_PROXY', '场景身份隔离在代理层生效，直连画板无法切换账号凭据');
       }
     }
-    if (mockId && scene.source?.kind === 'url' && isUnproxiedUrl(scene)) {
+    if (mockId && isLiveWebLikeSource(scene.source) && isUnproxiedUrl(scene)) {
       warning(at + '/data/mock', 'MOCK_REQUIRES_PROXY', '接口模拟在代理层生效，直连画板无法触发接口模拟');
     }
   }
@@ -692,6 +460,10 @@ export async function validate(project, {
     layoutRef(layout?.view?.focus, '/layout.json/view/focus');
   }
 
+  for (const hit of diagnoseMissingContainerTemplateVars(canvas, profile, overrides, { deviceGeometry, resolveBoardDefaults, applyOverrides })) {
+    warning(hit.path, hit.code, hit.message);
+  }
+
   const annotationIds = new Set();
   for (const [index, annotation] of (annotations?.items ?? []).entries()) {
     const at = '/annotations.json/items/' + index;
@@ -713,7 +485,7 @@ export async function validate(project, {
       if (entry.projectId !== changes.projectId) {
         error(at + '/projectId', 'PROJECT_ID_MISMATCH', '条目所属项目与修改单不一致');
       }
-      if (canvas && ids.get(entry.sceneId) !== 'scenes') {
+      if (canvas && entry.sceneId !== ':overview' && ids.get(entry.sceneId) !== 'scenes' && ids.get(entry.sceneId) !== 'groups') {
         warning(at + '/sceneId', 'CHANGE_SCENE_MISSING', '变更引用的画板不存在');
       }
       if (annotations && entry.kind === 'comment' && entry.annotationId && !annotationIds.has(entry.annotationId)) {
@@ -763,7 +535,6 @@ export async function validate(project, {
   const filesystemIssues = await Promise.all(tasks.map(async ({ base, target, at }) => {
     try {
       const basePath = await realpath(base);
-      // 目标尚未建立时，仍检查已存在的父目录是否经符号链接指到基目录之外。
       let candidate = target;
       while (candidate !== base) {
         try {

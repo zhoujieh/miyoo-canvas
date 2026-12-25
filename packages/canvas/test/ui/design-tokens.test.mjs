@@ -101,7 +101,7 @@ const pairedThemeTokens = [
   '--fill-hover', '--fill-selected', '--fill-control', '--fill-thumb',
   '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
   '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
-  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup',
+  '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',
 ];
 
 function relativeLuminance(hex) {
@@ -207,4 +207,53 @@ test('.board-title-row 定高绑定 var(--field-height)，防止画板标题行�
   };
   check(workspace);
   assert.throws(() => check(workspace + '.board-title-row{block-size:24px;}'), assert.AssertionError);
+});
+
+test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 输入字阶守卫', () => {
+  const workspace = css('workspace.css');
+  const entryCss = css('ui/companion-entry.css');
+  const cardCss = css('ui/companion-session-card.css');
+
+  const worldZ = Number(declarations(entryCss, '.world-anchor-layer').get('z-index'));
+  const leftDockZ = Number(declarations(workspace, '.scene-panel-region').get('z-index'));
+  const rightDockZ = Number(declarations(workspace, '.workspace-right-dock').get('z-index'));
+  assert.ok(Number.isFinite(worldZ) && Number.isFinite(leftDockZ) && Number.isFinite(rightDockZ));
+  assert.ok(worldZ < leftDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于左侧栏 (${leftDockZ})`);
+  assert.ok(worldZ < rightDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于右侧栏 (${rightDockZ})`);
+
+  assert.equal(declarations(entryCss, '.companion-card-content').get('border-radius'), 'inherit');
+  const cscRoot = declarations(cardCss, '.companion-session-card.csc-root');
+  assert.equal(cscRoot.get('border-radius'), 'inherit');
+  assert.equal(cscRoot.get('overflow'), 'hidden');
+
+  assert.equal(declarations(entryCss, '.companion-capsule-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
+  assert.equal(declarations(entryCss, '.companion-capsule-input').get('line-height'), '20px');
+  assert.equal(declarations(cardCss, '.csc-composer-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
+  assert.equal(declarations(cardCss, '.csc-composer-input').get('line-height'), '20px');
+
+  // Chat 底部输入区无硬分隔线（顶缘渐变自然过渡）+ 100% 不透明实体底色 + 均衡底边距 + 无边框输入壳 + 多行操作栏独占底行守卫
+  const cscFooter = declarations(cardCss, '.csc-footer');
+  assert.equal(cscFooter.get('background'), 'var(--colors-surface)');
+  assert.equal(cscFooter.get('padding'), 'var(--spacing-sm) var(--spacing-lg) var(--spacing-lg)');
+  assert.equal(cscFooter.get('border-block-start'), undefined);
+  const cscStack = declarations(cardCss, '.csc-composer-stack');
+  assert.equal(cscStack.get('--color-background-muted'), 'color-mix(in srgb, var(--colors-text) 4%, transparent)');
+  const cscComposer = declarations(cardCss, '.csc-composer-shell');
+  assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%)');
+  assert.equal(cscComposer.get('border'), '0');
+  assert.equal(cscComposer.get('box-shadow'), 'none');
+  assert.notEqual(cscComposer.get('background'), 'var(--fill-hover)');
+  const multilineGrid = declarations(entryCss, '.companion-composer-grid[data-multiline="true"]');
+  assert.match(multilineGrid.get('grid-template-areas') ?? '', /"field field field"\s*"leading \. actions"/);
+
+  // 全局面板圆角与头像-胶囊-完整三态形变稳定圆角 + 退回头像零闪烁守卫
+  const rootTokens = declarations(source.split('@supports')[0], ':root');
+  assert.equal(rootTokens.get('--rounded-panel'), '22px');
+  const pinMorphShell = declarations(entryCss, '.companion-entry-portal--pin-morph.companion-morph-surface--pin');
+  assert.equal(pinMorphShell.get('transition'), 'none');
+  const unifiedPin = declarations(entryCss, '.unified-avatar-pin');
+  assert.doesNotMatch(unifiedPin.get('transition') ?? '', /\bopacity\b/);
+  const cardMorph = declarations(entryCss, '.companion-morph-surface[data-stage="session-card"]');
+  assert.equal(cardMorph.get('background-color'), 'var(--colors-surface)');
+  assert.equal(cardMorph.get('backdrop-filter'), 'none');
 });

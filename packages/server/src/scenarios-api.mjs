@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { boardNeedsIsolatedSubdomain, read, SCHEMA_VERSION, validate } from '@miyoo/schema';
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { patch, write } from './schema-backup.mjs';
 import { LOOPBACK_HOSTS, requestLoopbackEndpoint } from './loopback-http.mjs';
 import { profileDirFor, resolveSafeLocalProfileDir, within } from './project-location.mjs';
@@ -422,7 +423,7 @@ export async function handleScenariosRequest(request, {
           const data = await getLoadedData();
           const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
           if (board && !boardNeedsIsolatedSubdomain(board)) {
-            const fallbackServiceId = explicitServiceId || (board.source?.kind === 'url' ? board.source.service : null);
+            const fallbackServiceId = explicitServiceId || (isProxiedServiceSource(board.source) ? board.source.service : null);
             if (fallbackServiceId) {
               recorded = traffic.findLatest({
                 unisolatedOnly: true,
@@ -441,7 +442,7 @@ export async function handleScenariosRequest(request, {
         let identityId = typeof body.identityId === 'string' ? body.identityId : null;
         if (!serviceId && targetBoardId) {
           const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
-          if (board?.source?.kind === 'url' && board.source.service) serviceId = board.source.service;
+          if (isProxiedServiceSource(board?.source)) serviceId = board.source.service;
           if (!identityId && board?.data?.identity) identityId = board.data.identity;
         }
         const profile = await readLocalProfileOptional(meta.projectDir ?? path.dirname(descDir), profileDir);

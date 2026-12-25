@@ -297,6 +297,27 @@ test('agent-selection-model: 目标过滤、派单路由决策、元素可派发
     wakeableAgents: [],
   }).kind, 'no_agent');
 
+  // 评论后现场新建/选定 Agent 时，即使 SSE 尚未把新会话推入 wakeableAgents，显式 explicitTargetAgentId 也必须直接派发，绝不误落修改单
+  const freshlyLaunchedDecision = resolveDispatchDecision({
+    sourceItems: [{ id: 'comment:a-new', kind: 'comment', sceneId: 'b1', status: 'pending' }],
+    itemIds: ['comment:a-new'],
+    mergedAgents: [],
+    wakeableAgents: [],
+    requestedAgentId: 'orca-new-1',
+    explicitTargetAgentId: 'orca-new-1',
+  });
+  assert.equal(freshlyLaunchedDecision.kind, 'notify');
+  assert.equal(freshlyLaunchedDecision.targetAgentId, 'orca-new-1');
+
+  // 非显式（历史残留全局选中）且不在 wakeableAgents 中时，仍走 no_agent 回退修改单
+  assert.equal(resolveDispatchDecision({
+    sourceItems: [{ id: 'comment:a-new', kind: 'comment', sceneId: 'b1', status: 'pending' }],
+    itemIds: ['comment:a-new'],
+    mergedAgents: [],
+    wakeableAgents: [],
+    requestedAgentId: 'orca-stale-offline',
+  }).kind, 'no_agent');
+
   const enriched = enrichChangeSheetAgents([{
     agentId: 'a1',
     boardId: 'b1',

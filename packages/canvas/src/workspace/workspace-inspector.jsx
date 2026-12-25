@@ -52,15 +52,6 @@ export function WorkspaceInspector({
       <StyleInspector
         styles={styles}
         notice={fileError || styles.notice}
-        changeItems={changeItems}
-        agents={mergedAgents}
-        targetAgent={inspectorTargetAgent}
-        needsAgentPick={inspectorNeedsAgentPick}
-        canCreateSession={canCreateSession}
-        launchContext={directLaunchContext}
-        onSelectTargetAgent={onSelectTargetAgent}
-        onDirectDispatch={onDirectDispatch}
-        onDirectLaunch={onDirectLaunch}
         onExpandElement={expandBoard.expandSelectedElement}
         expandingElement={expandBoard.expanding}
       />

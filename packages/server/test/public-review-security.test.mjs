@@ -64,7 +64,11 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
     schema: 'miyoo/0',
     title: 'Security Demo',
     scenes: [
-      { id: 'home', title: 'Home', source: { kind: 'url', service: 'demo-static', path: '/' }, data: { mock: 'demo-mock' } },
+      { id: 'home', title: 'Home', 'x-agent-status': 'building', 'x-agent-owner': 'agent-secret', source: { kind: 'url', service: 'demo-static', path: '/' }, data: { mock: 'demo-mock' } },
+      { id: 'mini-home', title: 'Mini', device: { kind: 'phone', w: 375, h: 812, top: 44, right: 0, bottom: 34, left: 0 }, 'x-agent-status': 'ready', source: { kind: 'miniapp', appId: 'wx123456', entryPath: '/pages/home/index', uiTree: { surfaceKind: 'miniapp', unit: 'rpx', nodes: [{ nodeId: 'btn-1', role: 'button', text: '下单', bounds: { x: 40, y: 100, w: 200, h: 64 }, sourceRef: { file: 'pages/home/index.wxml', line: 18 } }, { nodeId: 'btn-2', role: 'button', text: '胶囊碰撞', bounds: { x: 560, y: 96, w: 170, h: 64 }, sourceRef: { file: 'pages/home/index.wxml', line: 24 } }] } } },
+    ],
+    links: [
+      { id: 'lnk-1', from: 'home', to: 'mini-home', anchor: { selector: '.cta', sourceHint: { file: 'src/Home.tsx', line: 12 }, sourceRef: { file: 'src/Home.tsx', line: 12 } } },
     ],
   }, null, 2));
 
@@ -170,6 +174,11 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
   const canvasJson = JSON.parse(canvasRes.body);
   assert.equal(canvasJson.runtime.serverMode, 'public-review');
   assert.equal(canvasJson.layoutExternalChange, null);
+  assert.doesNotMatch(canvasRes.body, /"sourceRef"|"sourceHint"|"x-agent-/);
+  assert.equal(Object.hasOwn(canvasJson.canvas.scenes[0], 'x-agent-status'), false);
+  assert.equal(Object.hasOwn(canvasJson.view.scenes[0], 'x-agent-status'), false);
+  assert.equal(Object.hasOwn(canvasJson.canvas.scenes[1].source.uiTree.nodes[0], 'sourceRef'), false);
+  assert.equal(Object.hasOwn(canvasJson.view.links[0].anchor, 'sourceHint'), false);
   const svcLabel = flatServiceSubdomainLabel('demo-static', 'demo');
   assert.equal(canvasJson.runtime.services[0].proxyOrigin, `https://${svcLabel}.canvas.example.com`);
 
@@ -252,37 +261,26 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
   const htmlRes = await rawReq(app.port, { path: '/demo/', headers: { Host: mainHost, Cookie: cookie } });
   const pageToken = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlRes.body)?.[1];
   assert.ok(pageToken);
+  const pageHeaders = {
+    Host: mainHost,
+    Origin: mainOrigin,
+    Referer: `${mainOrigin}/demo/`,
+    'Sec-Fetch-Site': 'same-origin',
+    'X-Miyoo-Page-Token': pageToken,
+    Cookie: cookie,
+  };
+  const snapHeaders = { ...pageHeaders, 'X-Forwarded-For': '203.0.113.20', 'Content-Type': 'application/json' };
   for (let i = 0; i < 2; i++) {
     const r = await rawReq(app.port, {
       method: 'POST',
       path: '/demo/api/snapshot-image',
-      headers: {
-        Host: mainHost,
-        Origin: mainOrigin,
-        Referer: `${mainOrigin}/demo/`,
-        'Sec-Fetch-Site': 'same-origin',
-        'X-Miyoo-Page-Token': pageToken,
-        'X-Forwarded-For': '203.0.113.20',
-        'Content-Type': 'application/json',
-        Cookie: cookie,
-      },
+      headers: snapHeaders,
       body: JSON.stringify({ boardId: 'home', url: 'http://127.0.0.1/blocked.png' }),
     });
     assert.equal(r.status, 403);
   }
   const snapLimited = await rawReq(app.port, {
-    method: 'POST',
-    path: '/demo/api/snapshot-image',
-    headers: {
-      Host: mainHost,
-      Origin: mainOrigin,
-      Referer: `${mainOrigin}/demo/`,
-      'Sec-Fetch-Site': 'same-origin',
-      'X-Miyoo-Page-Token': pageToken,
-      'X-Forwarded-For': '203.0.113.20',
-      'Content-Type': 'application/json',
-      Cookie: cookie,
-    },
+    method: 'POST', path: '/demo/api/snapshot-image', headers: snapHeaders,
     body: JSON.stringify({ boardId: 'home', url: 'https://cdn.example.com/a.png' }),
   });
   assert.equal(snapLimited.status, 429);
@@ -291,20 +289,22 @@ test('[鉴权] public-review 模式 Default-Deny 物理封堵 15+ 高危接口�
   const assetCall = () => rawReq(app.port, {
     method: 'POST',
     path: '/demo/api/snapshot-asset',
-    headers: {
-      Host: mainHost,
-      Origin: mainOrigin,
-      Referer: `${mainOrigin}/demo/`,
-      'Sec-Fetch-Site': 'same-origin',
-      'X-Miyoo-Page-Token': pageToken,
-      'X-Forwarded-For': '203.0.113.20',
-      'Content-Type': 'application/json',
-      Cookie: cookie,
-    },
+    headers: snapHeaders,
     body: JSON.stringify({ boardId: 'home', url: 'http://127.0.0.1/blocked.css', kind: 'css' }),
   });
   assert.equal((await assetCall()).status, 403);
   assert.equal((await assetCall()).status, 429);
+
+  // 7c) 多端只读接口 GET /api/native-surfaces 与 /api/miniapp-sandbox 公网放行并剥离源码引用，写接口仍 403
+  const pubSurf = await rawReq(app.port, { path: '/demo/api/native-surfaces?boardId=mini-home', headers: pageHeaders });
+  assert.equal(pubSurf.status, 200);
+  assert.doesNotMatch(pubSurf.body, /"sourceRef"|"sourceHint"|\[CIRCULAR\]/);
+  const pubMini = await rawReq(app.port, { path: '/demo/api/miniapp-sandbox?boardId=mini-home', headers: pageHeaders });
+  assert.equal(pubMini.status, 200);
+  assert.equal(JSON.parse(pubMini.body).capsuleCollisions.hasCollisions, true);
+  for (const p of ['/demo/api/native-surfaces', '/demo/api/miniapp-sandbox', '/demo/api/mock-gateway']) {
+    assert.equal((await rawReq(app.port, { method: 'POST', path: p, headers: snapHeaders, body: '{}' })).status, 403);
+  }
 
   assert.equal(hostAdapterCalled, false);
   assert.equal(directCloseCalled, false);

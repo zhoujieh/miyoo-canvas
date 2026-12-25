@@ -13,6 +13,7 @@ import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu';
 
 export { Badge } from '@astryxdesign/core/Badge';
+export { Token } from '@astryxdesign/core/Token';
 export { ClickableCard } from '@astryxdesign/core/ClickableCard';
 export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { Grid } from '@astryxdesign/core/Grid';
@@ -32,6 +33,19 @@ export { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 export { Switch } from '@astryxdesign/core/Switch';
 export { Markdown } from '@astryxdesign/core/Markdown';
+export {
+  ChatComposer,
+  ChatComposerDrawer,
+  ChatComposerInput,
+  ChatLayout,
+  ChatLayoutScrollButton,
+  ChatMessage,
+  ChatMessageBubble,
+  ChatMessageList,
+  ChatMessageMetadata,
+  ChatSendButton,
+  ChatToolCalls,
+} from '@astryxdesign/core/Chat';
 export { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 export { Table } from '@astryxdesign/core/Table';
 export { Collapsible } from '@astryxdesign/core/Collapsible';

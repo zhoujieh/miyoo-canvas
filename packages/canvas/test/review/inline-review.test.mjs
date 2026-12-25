@@ -389,11 +389,11 @@ test('标记镜头居中范围，保留右展空间，纵向越界直接回中�
   assert.deepEqual(shift(700, 450), { dx: 0, dy: 0 });
   assert.deepEqual(shift(400, 330), { dx: 0, dy: 0 });
   assert.deepEqual(shift(399, 329), { dx: 301, dy: 121 });
-  assert.deepEqual(shift(848, 570), { dx: 0, dy: 0 });
-  assert.deepEqual(shift(849, 571), { dx: -149, dy: -121 });
+  assert.deepEqual(shift(845, 570), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(846, 571), { dx: -146, dy: -121 });
   assert.deepEqual(shift(1190, 450), { dx: -490, dy: 0 });
   const narrow = { ...bounds, left: 0, right: 310 };
-  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
+  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 25 - 180);
 });
 
 test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 仅保存）及画布图钉干净头像、验证同步隐藏与编辑胶囊样式', async () => {
@@ -464,7 +464,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   const saveBtnMatch = composerHtml.match(/<button[^>]*data-testid="comment-save-only"[^>]*>/);
   assert.ok(directBtnMatch && /type="submit"/.test(directBtnMatch[0]));
   assert.ok(saveBtnMatch && /type="button"/.test(saveBtnMatch[0]));
-  assert.match(composerHtml, /aria-label="交给 Agent"/);
+  assert.match(composerHtml, /aria-label="交给 AI"/);
   assert.match(composerHtml, /aria-label="仅保存评论"/);
   assert.match(composerHtml, /placeholder="添加评论…"/);
   assert.doesNotMatch(composerHtml, /data-target-agent-brand=/);
@@ -498,9 +498,9 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
 
   const composerSource = readFileSync(path.join(canvasRoot, 'src/review/comment-components.jsx'), 'utf8');
-  assert.match(composerSource, /'交给 Agent（Enter）'/);
-  assert.match(composerSource, /'新建 Agent 会话并发送（Enter）'/);
-  assert.match(composerSource, /'暂未连接 Agent，先存到修改单'/);
+  assert.match(composerSource, /'交给 AI（Enter）'/);
+  assert.match(composerSource, /'新建 AI 会话并发送（Enter）'/);
+  assert.match(composerSource, /'暂未连接 AI，先存到修改单'/);
 
   // 追加评论回复同样复用 CommentComposerBar 并具备直发 Agent 能力
   const replyDirectHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
@@ -626,8 +626,8 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   ]));
   assert.deepEqual(visibleNotes.map(n => n.id), ['n-open']);
 
-  // #69 返修：画板处于 Agent 修改中/思考中或评论条目处于 notified/acked 时，自动隐藏评论气泡并临时隐藏活跃目标图钉
-  const activeAgentSuppressedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+  // #130 拔除旧锁：AI 干活期间不再隐藏评论气泡或禁止 Hover 展开，仅隐藏正由活跃光标占位的目标图钉
+  const activeAgentUnlockedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
     pins: [
       { id: 'n-q', scene: 'cart', x: 100, y: 120 },
@@ -640,9 +640,9 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
     bounds,
     authorProfile,
   }));
-  assert.doesNotMatch(activeAgentSuppressedHtml, /data-testid="inline-comment-bubble"|排队项/);
-  assert.match(activeAgentSuppressedHtml, /data-annotation-pin-id="n-q"/);
-  assert.doesNotMatch(activeAgentSuppressedHtml, /data-annotation-pin-id="n-p"/);
+  assert.match(activeAgentUnlockedHtml, /data-testid="inline-comment-bubble"/);
+  assert.match(activeAgentUnlockedHtml, /data-annotation-pin-id="n-q"/);
+  assert.doesNotMatch(activeAgentUnlockedHtml, /data-annotation-pin-id="n-p"/);
 
   // #105 阶段3：仅 notified 且无 Agent 正在工作时，不再把评论气泡死锁隐藏，保留「标记已处理」出口
   const itemNotifiedUnlockedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
@@ -663,7 +663,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(workspaceSrc, /async function handleDirectDispatchComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/);
   assert.match(workspaceSrc, /suppressedBoardIds=\{suppressedAnnotationBoardIds\}/);
 
-  // #69 实测打磨：suppressedBoardIds 按画板维度彻底隐藏图钉与展开气泡，非受抑画板不受影响，移出后恢复显示
+  // #130 拔除 isViewingBusy：suppressedBoardIds 仍暂隐刷新中的被动图钉，但不再强制隐藏已打开气泡
   const homeNote = { id: 'n-home', scene: 'home', text: '首页正常展示', status: 'open', author: '阿杰', createdAt: 3 };
   const multiBoardItems = new Map([
     ...notes.map(n => [n.id, n]),
@@ -684,7 +684,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
     authorProfile,
   }));
   assert.doesNotMatch(suppressedCartHtml, /data-annotation-pin-id="n-q"/);
-  assert.doesNotMatch(suppressedCartHtml, /data-testid="inline-comment-bubble"|排队项/);
+  assert.match(suppressedCartHtml, /data-testid="inline-comment-bubble"/);
   assert.match(suppressedCartHtml, /data-annotation-pin-id="n-home"/);
 
   const restoredCartHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {

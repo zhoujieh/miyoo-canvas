@@ -31,9 +31,16 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
     onViewChange: () => {},
   };
 
-  const sessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, { ...baseProps, view: 'sessions' }));
+  const sessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    ...baseProps,
+    view: 'sessions',
+    selectedAgentId: 'a1',
+  }));
   assert.match(sessionsHtml, /data-agent-picker-active-view="sessions"/);
-  assert.match(sessionsHtml, /新建连接会话/);
+  assert.match(sessionsHtml, /新建会话/);
+  assert.doesNotMatch(sessionsHtml, /新建连接会话/);
+  assert.match(sessionsHtml, /class="agent-picker-session-check"/);
+  assert.match(sessionsHtml, /aria-checked="true"/);
 
   const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, { ...baseProps, view: 'create' }));
   assert.match(createHtml, /data-agent-picker-active-view="create"/);
@@ -68,4 +75,28 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   assert.equal(sessionsLeft.style.bottom, 'auto');
   assert.equal(sessionsLeft.style.right, createLeft.style.right, '右侧工具栏切换时 right 锚定边保持不变');
   assert.equal(sessionsLeft.style.top, createLeft.style.top, '右侧工具栏切换时 top 锚定边保持不变');
+
+  // matchAnchorWidth 启用时，胶囊（368px）与完整形态追问框（388px）均按输入框宽度撑满，且受视口安全边距钳制
+  const capsuleRect = { left: 120, right: 488, top: 80, bottom: 124, width: 368, height: 44 };
+  const capsuleMatched = computeAnchoredPopoverStyle(capsuleRect, {
+    placement: 'above', alignment: 'start', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true, matchAnchorWidth: true,
+  });
+  assert.equal(capsuleMatched.style.width, '368px');
+  assert.equal(capsuleMatched.style.left, '120px');
+
+  const cardComposerRect = { left: 200, right: 588, top: 620, bottom: 664, width: 388, height: 44 };
+  const cardMatched = computeAnchoredPopoverStyle(cardComposerRect, {
+    placement: 'above', alignment: 'start', popoverWidth: 280, popoverHeight: 240, viewportWidth: 1280, viewportHeight: 800, anchorEdges: true, matchAnchorWidth: true,
+  });
+  assert.equal(cardMatched.style.width, '388px');
+  assert.equal(cardMatched.style.left, '200px');
+
+  assert.match(agentCss, /\.agent-picker-popover\[data-match-anchor-width="true"\]/, 'CSS 需为等宽锚定弹层放开各视图宽度');
+
+  // 左侧加号（alignment="start"）弹出时必须从左下（上方弹出）或左上（下方弹出）展开，禁止从右下角反向弹出
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  assert.match(pickerSource, /isStartAligned\s*\?\s*'menu-above-start'\s*:\s*'menu-above'/);
+  assert.match(pickerSource, /isStartAligned\s*\?\s*'menu-below-start'\s*:\s*'menu-below'/);
+  assert.match(motionCss, /\.agent-picker-popover-layer\[data-motion-presence="menu-above-start"\]\s*>\s*\.agent-picker-popover\s*\{[^}]*transform-origin:\s*bottom left/);
+  assert.match(motionCss, /\.agent-picker-popover-layer\[data-motion-presence="menu-below-start"\]\s*>\s*\.agent-picker-popover\s*\{[^}]*transform-origin:\s*top left/);
 });

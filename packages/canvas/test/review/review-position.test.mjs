@@ -199,3 +199,46 @@ test('[业务] review-position：新建草稿在 anchorPoints 为 null 时回退
   });
   assert.deepEqual(voiceProjection.voicePoint, { x: 100 + 0.2 * 390, y: 50 + 0.5 * 844, scene: 'home' });
 });
+
+test('[业务] review-position：本地协作闲置时按需休眠 rAF 投影循环，零后台空转与同步竞争', async t => {
+  const prevHarness = globalThis[HARNESS_KEY];
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  let rafScheduled = 0;
+  globalThis.requestAnimationFrame = () => {
+    rafScheduled += 1;
+    return rafScheduled;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  t.after(() => {
+    if (prevHarness === undefined) delete globalThis[HARNESS_KEY];
+    else globalThis[HARNESS_KEY] = prevHarness;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  });
+
+  const { shouldRunReviewProjection, useReviewProjection } = await loadReviewPosition();
+  const emptyReview = { items: [], note: null, parked: [], draft: null, active: null };
+
+  // 本地协作模式（hidePassivePins + hideDraftComposer）空闲时休眠；公网只读模式保持激活
+  assert.equal(shouldRunReviewProjection({ visible: true, hidePassivePins: true, hideDraftComposer: true, overlays: true, review: emptyReview }), false);
+  assert.equal(shouldRunReviewProjection({ visible: true, hidePassivePins: false, hideDraftComposer: false, overlays: true, review: emptyReview }), true);
+  // 自由画布草稿不唤醒旧画板投影，画板草稿/语音/激活评论按需唤醒
+  assert.equal(shouldRunReviewProjection({ visible: true, hidePassivePins: true, hideDraftComposer: true, review: { ...emptyReview, draft: { type: 'add', targetKind: 'free-canvas' } } }), false);
+  assert.equal(shouldRunReviewProjection({ visible: true, hidePassivePins: true, hideDraftComposer: true, review: { ...emptyReview, draft: { type: 'add', id: 'd1' } } }), true);
+  assert.equal(shouldRunReviewProjection({ visible: true, hidePassivePins: true, hideDraftComposer: true, review: emptyReview, voiceState: { phase: 'recording' } }), true);
+
+  let syncCalls = 0;
+  const result = runProjection(useReviewProjection, {
+    scene: { boards: [{ id: 'home', device: { w: 390, h: 844 } }] },
+    bridges: { get: () => ({ ready: true, documentKey: 'k', request: async () => { syncCalls += 1; } }) },
+    area: { current: makeViewport() },
+    visible: true,
+    enabled: false,
+    review: emptyReview,
+  });
+  assert.equal(result, null);
+  assert.equal(rafScheduled, 0);
+  assert.equal(syncCalls, 0);
+});

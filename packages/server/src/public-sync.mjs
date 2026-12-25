@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { forcePublicAnnotationTrust } from '@miyoo/schema/element-anchor';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import {
   DEFAULT_MAX_ANNOTATION_BYTES,
@@ -186,7 +187,9 @@ export async function handlePublicSyncAnnotations(request, response, {
     const nextDoc = {
       ...incomingDoc,
       schema: incomingDoc.schema || SCHEMA_VERSION,
-      items: Array.isArray(incomingDoc.items) ? incomingDoc.items : [],
+      items: Array.isArray(incomingDoc.items)
+        ? incomingDoc.items.map(item => forcePublicAnnotationTrust(item))
+        : [],
     };
     if (Number.isInteger(maxAnnotationItems) && maxAnnotationItems > 0 && nextDoc.items.length > maxAnnotationItems) {
       throw new SyncHttpError(413, 'QUOTA_EXCEEDED', `单项目标注数量超过上限（${maxAnnotationItems} 条）`);

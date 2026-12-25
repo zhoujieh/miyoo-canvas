@@ -50,6 +50,7 @@
   --edge-shadow-soft: rgb(0 0 0 / 6%);
   --elevation-float: 0 0 0 1px var(--edge-weak), inset 0 1px 0 var(--edge-highlight),
     0 4px 12px var(--glass-shadow-popup), 0 1px 2px var(--edge-shadow-soft);
+  --pin-elevation: 0 0 0 1px rgb(15 23 42 / 12%), 0 2px 6px rgb(15 23 42 / 14%), 0 6px 16px rgb(15 23 42 / 10%);
   --dialog-backdrop: color-mix(in srgb, var(--colors-black) 22%, transparent);
   --focus-ring: var(--colors-inspect);
   --review-scroll-mask: linear-gradient(transparent, var(--colors-black) 12px);
@@ -83,6 +84,8 @@
   --rounded-sm: 4px;
   --rounded-md: 8px;
   --rounded-lg: 12px;
+  --rounded-panel: 22px;
+  --rounded-composer-multiline: 18px;
   --rounded-capsule: 22px;
   --rounded-full: 9999px;
   --spacing-xxs: 2px;
@@ -220,6 +223,7 @@
   --edge-highlight: rgb(255 255 255 / 5%);
   --edge-scroll: rgb(255 255 255 / 6%);
   --glass-shadow-popup: rgb(0 0 0 / 32%);
+  --pin-elevation: 0 0 0 1px rgb(0 0 0 / 32%), 0 3px 8px rgb(0 0 0 / 38%), 0 8px 20px rgb(0 0 0 / 28%);
 }
 
 :root[data-canvas-bg="pure"] {

@@ -60,6 +60,15 @@ test('评论指针拆分为零过渡外层锚点与 transform-origin: 0 100% 内
   const shellBlock = css.match(/\.canvas-screen-pin-pointer\s*>\s*\.canvas-comment-pointer-shell\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(shellBlock, /transform-origin:\s*0 100%/);
   assert.match(shellBlock, /border-radius:\s*50% 50% 50% 1px/);
+
+  // 落点头像钉与自由画布草稿钉均与评论指针共用 translateY(-100%) 左下角锚点，按下去瞬间零位移、仅尖角自然收缩
+  const pinBlock = css.match(/\.canvas-screen-pin\.canvas-screen-pin-avatar\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(pinBlock, /transform:\s*translateY\(-100%\)/);
+
+  const companionCss = readFileSync(path.join(canvasRoot, 'src/ui/companion-entry.css'), 'utf8');
+  const worldPinBlock = companionCss.match(/\.world-anchor-layer\s+\.canvas-screen-pin\.canvas-screen-pin-avatar\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(worldPinBlock, /translateY\(-100%\)/);
+  assert.doesNotMatch(worldPinBlock, /translate\(-50%,\s*-50%\)/);
 });
 
 test('首次出现与 <3px 死区探针不唤醒 rAF，累计 >=3px 后唤醒', async () => {

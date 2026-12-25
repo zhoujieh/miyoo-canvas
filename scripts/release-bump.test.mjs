@@ -15,7 +15,7 @@ const bumpScript = path.join(repoRoot, 'scripts/release-bump.mjs');
 async function withRepoCopy(run, { includeDist = true } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-release-'));
   try {
-    for (const item of ['.gitignore', 'package.json', 'package-lock.json', 'orca-plugin.json', 'packages', 'scripts', 'examples']) {
+    for (const item of ['.gitignore', 'package.json', 'package-lock.json', 'orca-plugin.json', 'packages', 'scripts']) {
       await cp(path.join(repoRoot, item), path.join(dir, item), {
         recursive: true,
         filter: src => includeDist || !src.endsWith(`${path.sep}dist`),

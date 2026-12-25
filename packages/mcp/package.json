@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/mcp",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -16,7 +16,7 @@
     "test": "node --test --import ./test/helpers/guard-miyoo-home.mjs"
   },
   "dependencies": {
-    "@miyoo/schema": "0.13.1",
-    "@miyoo/server": "0.13.1"
+    "@miyoo/schema": "0.14.0",
+    "@miyoo/server": "0.14.0"
   }
 }

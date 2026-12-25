@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Glyph, preloadLucideIcons, useLucideIcons } from '../ui/icons';
 import { Button, HStack, Popover, Text, TextInput, VStack } from '../ui/controls';
-import { SceneWorkingRing } from '../agents/scene-working-ring';
 import { buildFullSceneIconCatalog, filterSceneIcons } from './scene-nav-icons.mjs';
 
 const INITIAL_ICON_BATCH = 96;
@@ -14,8 +13,7 @@ function stopRowEvent(event) {
 
 /**
  * 左侧场景菜单图标选择浮层（复用全局毛玻璃 Popover 材质，全量 Lucide 图标懒加载与滚动预加载）。
- * AI 工作态下保持 Popover 挂载不卸载，仅在按钮内将 16×16 图标子节点切换为工作态小圆环；
- * 指针悬停热区、键盘聚焦或打开选择器时切回原图标，仍可随时修改图标且浮层不闪退。
+ * AI 工作态下原位保留左侧场景图标不替换（工作态指示由行右侧 `.bm-item-status` 承载），且保持 Popover 挂载不闪退。
  */
 export function SceneIconPicker({
   sceneId,
@@ -24,18 +22,15 @@ export function SceneIconPicker({
   hasCustomIcon = false,
   disabled = false,
   working = false,
-  workingColor = null,
+  workingColor: _workingColor = null,
   workingTitle = null,
   onSelect,
 }) {
   const [open, setOpen] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(INITIAL_ICON_BATCH);
   const gridRef = useRef(null);
   const lucide = useLucideIcons();
-  const showWorkingRing = Boolean(working && !open && !hovered && !focused);
 
   const fullCatalog = useMemo(() => buildFullSceneIconCatalog(lucide.names), [lucide.names]);
   const filtered = useMemo(() => filterSceneIcons(query, fullCatalog), [query, fullCatalog]);
@@ -161,25 +156,20 @@ export function SceneIconPicker({
         data-testid={`scene-icon-trigger-${sceneId}`}
         data-open={open || undefined}
         data-working={working ? 'true' : undefined}
-        data-showing-ring={showWorkingRing ? 'true' : undefined}
         aria-label={working && workingTitle ? `更换「${sceneTitle}」图标（${workingTitle}）` : `更换「${sceneTitle}」图标`}
         title={working && !open && workingTitle ? workingTitle : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onPointerEnter={() => { setHovered(true); handlePrefetch(); }}
-        onPointerLeave={() => setHovered(false)}
-        onFocus={() => { setFocused(true); handlePrefetch(); }}
-        onBlur={() => setFocused(false)}
+        onPointerEnter={handlePrefetch}
+        onFocus={handlePrefetch}
         onPointerDown={stopRowEvent}
         onMouseDown={stopRowEvent}
         onTouchStart={stopRowEvent}
         onClick={stopRowEvent}
         onDoubleClick={stopRowEvent}
       >
-        {showWorkingRing
-          ? <SceneWorkingRing size={16} color={workingColor} />
-          : <Glyph name={currentIcon} size={16} />}
+        <Glyph name={currentIcon} size={16} />
       </button>
     </Popover>
   );

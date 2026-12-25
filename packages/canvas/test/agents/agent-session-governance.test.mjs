@@ -35,7 +35,7 @@ test('[业务] #129 前端分组绑定路由、跨分组拆批、replied 待验�
   assert.equal(crossGroup.mode, 'split');
   assert.equal(crossGroup.targetCount, 2);
 
-  // replied 状态：unifiedState=awaiting_verify、文案「Agent 已回复，待你验收」、允许用户验收
+  // replied 状态：unifiedState=awaiting_verify、文案「AI 已回复，待你验收」、允许用户验收
   const repliedItem = {
     id: 'style:pay::.btn::color',
     kind: 'style',
@@ -49,7 +49,7 @@ test('[业务] #129 前端分组绑定路由、跨分组拆批、replied 待验�
   assert.equal(canVerifyItem(repliedItem), true);
   const resolvedReplied = resolveUnifiedChangeItemState(repliedItem);
   assert.equal(resolvedReplied.unifiedState, UNIFIED_CHANGE_STATE.AWAITING_VERIFY);
-  assert.equal(resolvedReplied.unifiedLabel, 'Agent 已回复，待你验收');
+  assert.equal(resolvedReplied.unifiedLabel, 'AI 已回复，待你验收');
 
   // orca-direct 活跃批次：不伪造光标，但 boardWork 返回诚实「处理中」光效
   const presenceMod = await loadBundledModule('src/agents/agent-presence.jsx');

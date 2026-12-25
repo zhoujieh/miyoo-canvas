@@ -8,15 +8,39 @@ export const contentSize = ({ device }) => ({
   h: device.h,
 });
 
-export function useReviewProjection({ scene, review, bridges, area, visible, voiceState = null }) {
+/**
+ * 判断 `useReviewProjection` 是否需要启动 60fps DOM 投影循环：
+ * 本地协作模式（`hidePassivePins === true`）默认休眠后台 rAF，仅在语音/激活评论/画板草稿/停驻草稿期间按需唤醒。
+ */
+export function shouldRunReviewProjection({
+  visible = false,
+  hidePassivePins = false,
+  hideDraftComposer = false,
+  overlays = true,
+  review = null,
+  voiceState = null,
+} = {}) {
+  if (!visible) return false;
+  if (!hidePassivePins) return true;
+  const hasVoice = Boolean(voiceState?.phase && voiceState.phase !== 'idle');
+  const hasActiveNote = Boolean(review?.active);
+  const hasBoardDraft = Boolean(review?.draft && review.draft.targetKind !== 'free-canvas');
+  const hasParkedBoardDraft = Boolean(
+    overlays && Array.isArray(review?.parked) && review.parked.some(entry => entry?.targetKind !== 'free-canvas'),
+  );
+  return hasVoice || hasActiveNote || hasBoardDraft || hasParkedBoardDraft || (!hideDraftComposer && Boolean(review?.draft));
+}
+
+export function useReviewProjection({ scene, review, bridges, area, visible, enabled = true, voiceState = null }) {
   const [projection, setProjection] = useState(null);
   const latest = useRef(null);
   latest.current = { scene, review, bridges, voiceState };
   // 同一标记由草稿转正文时保留投影和锚点订阅。
   const voiceTargetId = voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' ? voiceState.id : null;
-  const targetId = voiceTargetId ?? (review.draft?.type === 'add' ? review.draft.id : review.active);
+  const targetId = voiceTargetId ?? ((review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas') ? review.draft.id : review.active);
+  const active = Boolean(visible && enabled);
   useLayoutEffect(() => {
-    if (!visible) {
+    if (!active) {
       setProjection(null);
       return;
     }
@@ -46,8 +70,10 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
       }
       for (const item of review.items) include(item);
       if (review.note && !review.items.some(item => item.id === review.note.id)) include(review.note);
-      for (const draft of review.parked) include(draft.anchor, draft.id);
-      if (review.draft?.type === 'add') include(review.draft.anchor, review.draft.id);
+      for (const draft of review.parked) {
+        if (draft?.targetKind !== 'free-canvas') include(draft.anchor, draft.id);
+      }
+      if (review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas') include(review.draft.anchor, review.draft.id);
       if (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor) {
         include(voiceState.anchor, voiceState.id);
       }
@@ -59,7 +85,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
         const signature = bridge.documentKey + JSON.stringify(notes);
         if (synced.get(id) !== signature) {
           synced.set(id, signature);
-          void bridge.request(BRIDGE_COMMANDS.SYNC_ANCHORS, { notes }).catch(() => {
+          void bridge.request(BRIDGE_COMMANDS.SYNC_ANCHORS, { notes, source: 'review' }).catch(() => {
             if (synced.get(id) === signature) synced.delete(id);
           });
         }
@@ -97,10 +123,11 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
         if (screen) pins.push({ ...screen, id: item.id });
       }
       for (const draft of review.parked) {
+        if (draft?.targetKind === 'free-canvas') continue;
         const screen = point(draft.anchor, false, draft.id);
         if (screen) parked.push({ ...screen, id: draft.id });
       }
-      const adding = review.draft?.type === 'add';
+      const adding = review.draft?.type === 'add' && review.draft?.targetKind !== 'free-canvas';
       const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id, adding);
       const voicePoint = (voiceState?.phase !== 'idle' && voiceState?.targetKind === 'new' && voiceState.anchor)
         ? point(voiceState.anchor, true, voiceState.id, true)
@@ -117,6 +144,6 @@ export function useReviewProjection({ scene, review, bridges, area, visible, voi
     }
     measure();
     return () => cancelAnimationFrame(frame);
-  }, [area, visible, targetId]);
+  }, [area, active, targetId]);
   return projection;
 }

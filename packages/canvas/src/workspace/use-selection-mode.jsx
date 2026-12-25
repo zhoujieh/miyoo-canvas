@@ -38,7 +38,7 @@ export function useSelectionMode({
     () => capabilitiesProp ?? createCapabilityGate(data?.runtime),
     [capabilitiesProp, data?.runtime],
   );
-  const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? firstBoard(scene)));
+  const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? null));
   const selectedList = useMemo(
     () => selectedIds.filter(id => model.boards.has(id) || model.elements?.has(id) || model.sections?.has(id)),
     [selectedIds, model.boards, model.elements, model.sections],

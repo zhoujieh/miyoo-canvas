@@ -175,6 +175,7 @@ export function useAgentSelection({
       bindingSummary,
       boardOwners,
       requestedAgentId: effectiveRequestedAgentId,
+      explicitTargetAgentId: targetAgentId || null,
       serviceId,
       groupOf: model?.groupOf ?? null,
     });

@@ -32,7 +32,7 @@ export function ThemeToggle({ inCapsule = false }) {
     return <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content={label}>
       <ToolButton label={label} title={undefined}
         data-testid="workspace-theme-toggle"
-        icon={<MorphGlyph kind="theme" name={iconName} />} onClick={() => themeStore?.cycle()} />
+        icon={<MorphGlyph kind="theme" name={iconName} size={20} />} onClick={() => themeStore?.cycle()} />
     </Tooltip>;
   }
   return <IconButton className="workspace-pill" size="sm" variant="ghost" label={label} tooltip={label}

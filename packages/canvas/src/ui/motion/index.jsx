@@ -1,10 +1,60 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
 import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
-export { AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useReducedMotion };
+export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
+
+export const SHARED_LAYOUT_SPRING = {
+  type: 'spring',
+  stiffness: 380,
+  damping: 32,
+  mass: 0.8,
+};
+
+/**
+ * Motion 官方共享布局表面原语（统一在 ui/motion 内管理内联 borderRadius 以支持 FLIP 反缩放校正）。
+ */
+export function SharedLayoutSurface({
+  as = 'div',
+  layoutId,
+  radius,
+  transition,
+  reduced = false,
+  style,
+  children,
+  ...props
+}) {
+  const Component = as === 'button' ? motion.button : motion.div;
+  const resolvedStyle = radius !== undefined ? { ...style, borderRadius: radius } : style;
+  const resolvedTransition = transition ?? (reduced
+    ? { duration: MOTION_DURATION.reduced }
+    : { layout: SHARED_LAYOUT_SPRING });
+  return (
+    <Component
+      layoutId={reduced ? undefined : layoutId}
+      transition={resolvedTransition}
+      style={resolvedStyle}
+      {...props}
+    >
+      {children}
+    </Component>
+  );
+}
+
+/**
+ * 统一 fixed 浮层共享布局根（LayoutGroup + layoutRoot），供单 Portal 内跨态一对一 layoutId 交棒。
+ */
+export function SharedLayoutOverlayRoot({ id, className, children }) {
+  return (
+    <LayoutGroup id={id}>
+      <motion.div layoutRoot className={className}>
+        {children}
+      </motion.div>
+    </LayoutGroup>
+  );
+}
 
 export const MOTION_DURATION = {
   fast: 0.12,
@@ -313,7 +363,7 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
 export function usePinLanding(ref, id) {
   useLayoutEffect(() => {
     if (!id || !ref.current || reducedMotion()) return;
-    const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'fast');
+    const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'base');
     return () => animation.stop();
   }, [ref, id]);
 }

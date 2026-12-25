@@ -1,58 +1,42 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, reducedMotion } from '../ui/motion';
+import { SceneWorkingArcSvg } from '../ui/icons';
+import { reducedMotion } from '../ui/motion';
 import '../ui/branched-menu.css';
 
 export const SCENE_RING_OFF_DELAY_MS = 500;
-const RING_SPIN_TRANSITION = { duration: 0.9, ease: 'linear', repeat: Infinity };
 
 /**
- * 紧凑 16×16 场景工作态圆环指示器（底环低透明 + 旋转弧线，随单/多 Agent 活跃色着墨）。
- * 遵循 ui/motion 与减敏规范：prefers-reduced-motion: reduce 下禁用无限旋转，降级为静态高亮环。
+ * 紧凑 14×14 纯 SVG 纤细渐隐弧 Spinner（底轨圆 + 270° 线性渐变渐隐弧，纯 GPU 匀速旋转 1.1s）。
+ * 遵循减敏规范：prefers-reduced-motion: reduce 下隐藏旋转弧，降级为居中 6px 静态柔和光点。
  */
 export function SceneWorkingRing({
-  size = 16,
+  size = 14,
   color = null,
   className = '',
   label = null,
 }) {
   const reduced = Boolean(reducedMotion());
-  const mergedClass = ['scene-working-ring', className].filter(Boolean).join(' ');
-  const style = color ? { '--scene-ring-color': color } : undefined;
   const decorative = !label;
+  const resolvedSize = Number.isFinite(Number(size)) && Number(size) > 0 ? Number(size) : 14;
+  const mergedClass = ['scene-working-ring', className].filter(Boolean).join(' ');
+  const style = {
+    '--scene-ring-size': `${resolvedSize}px`,
+    ...(color ? { '--scene-ring-color': color } : null),
+  };
 
   return (
-    <motion.svg
+    <span
       className={mergedClass}
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
       style={style}
       role={decorative ? undefined : 'status'}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative ? 'true' : undefined}
       data-scene-working-ring="true"
       data-reduced-motion={reduced ? 'true' : undefined}
-      animate={reduced ? undefined : { rotate: 360 }}
-      transition={reduced ? undefined : RING_SPIN_TRANSITION}
     >
-      <circle
-        className="scene-working-ring-track"
-        cx="8"
-        cy="8"
-        r="6"
-        strokeWidth="1.75"
-      />
-      <circle
-        className="scene-working-ring-arc"
-        cx="8"
-        cy="8"
-        r="6"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeDasharray={reduced ? undefined : '12 26'}
-      />
-    </motion.svg>
+      {!reduced && <SceneWorkingArcSvg size={resolvedSize} />}
+      <span className="scene-working-ring-dot" aria-hidden="true" />
+    </span>
   );
 }
 

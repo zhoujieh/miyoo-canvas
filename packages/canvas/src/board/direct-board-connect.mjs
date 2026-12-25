@@ -1,3 +1,4 @@
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
 export { readPageToken as readPageTokenFromDocument } from '../canvas/project-path.mjs';
 
@@ -44,7 +45,7 @@ function lookupService(services, serviceId) {
 
 export function classifyUnbridgedDirectBoard(board, services) {
   const source = board?.source;
-  if (!source || source.kind !== 'url') return null;
+  if (!isLiveWebLikeSource(source)) return null;
 
   if (typeof source.url === 'string' && source.url) {
     const loopbackUrl = parseDirectLoopbackHttpUrl(source.url);

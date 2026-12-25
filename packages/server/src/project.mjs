@@ -3,9 +3,85 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, mergeProfileServicesWithCanvas, read, StoreError, validate } from '@miyoo/schema';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
-import { loadProjectMocks } from './mock-engine.mjs';
+import { loadProjectMocks, mocksDirFor } from './mock-engine.mjs';
 import { projectIdFor, within } from './project-location.mjs';
 export { within };
+
+const MAX_HOT_DOC_CACHE = 512;
+const MAX_BASE_DIAG_CACHE = 64;
+const hotDocumentCache = new Map();
+const baseNonLayoutDiagCache = new Map();
+const layoutOnlyDiagCache = new Map();
+
+function setBoundedMap(map, key, value, limit) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
+
+async function readCachedDocument(file) {
+  const st = await lstat(file);
+  if (!st.isFile() || st.isSymbolicLink()) {
+    return read(file);
+  }
+  const hit = hotDocumentCache.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) {
+    if (hit.error) throw hit.error;
+    return { data: hit.data, etag: hit.etag };
+  }
+  try {
+    const res = await read(file);
+    setBoundedMap(hotDocumentCache, file, {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      ino: st.ino,
+      data: res.data,
+      etag: res.etag,
+      error: null,
+    }, MAX_HOT_DOC_CACHE);
+    return { data: res.data, etag: res.etag };
+  } catch (error) {
+    if (error instanceof StoreError) {
+      setBoundedMap(hotDocumentCache, file, {
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        ino: st.ino,
+        data: null,
+        etag: null,
+        error,
+      }, MAX_HOT_DOC_CACHE);
+    }
+    throw error;
+  }
+}
+
+async function loadProjectMocksFast(descDir) {
+  const dir = mocksDirFor(descDir);
+  try {
+    await lstat(dir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      return { mocks: new Map(), summaries: [], etag: null, diagnostics: [] };
+    }
+  }
+  return loadProjectMocks(descDir);
+}
+
+function buildMinimalCanvasIdsStub(canvas) {
+  if (!canvas || typeof canvas !== 'object') return null;
+  return {
+    schema: canvas.schema,
+    ...(Array.isArray(canvas.groups) ? { groups: canvas.groups.filter(g => g?.id).map(g => ({ id: g.id, title: g.title || g.id })) } : {}),
+    ...(Array.isArray(canvas.pages) ? { pages: canvas.pages.filter(p => p?.id).map(p => ({ id: p.id, title: p.title || p.id })) } : {}),
+    scenes: Array.isArray(canvas.scenes)
+      ? canvas.scenes.filter(s => s?.id).map(s => ({ id: s.id, title: s.title || s.id, source: { kind: 'placeholder' } }))
+      : [],
+    ...(Array.isArray(canvas.elements) ? { elements: canvas.elements.filter(e => e?.id).map(e => ({ id: e.id, kind: 'text', text: '' })) } : {}),
+  };
+}
 
 export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
@@ -14,12 +90,12 @@ export async function projectScope(descDir, profileDir) {
 export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug, runtimeOptions = {}) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
-  const etags = { canvas: null, layout: null, annotations: null, profile: null, mocks: null };
+  const etags = { canvas: null, layout: null, annotations: null, profile: null, overrides: null, mocks: null };
   const issue = (name, code, message) => readDiagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
   async function document(dir, name, optional = false) {
     try {
       if (replacement?.name === name) return replacement.data;
-      const result = await read(path.join(dir, name + '.json'));
+      const result = await readCachedDocument(path.join(dir, name + '.json'));
       if (Object.hasOwn(etags, name)) etags[name] = result.etag;
       return result.data;
     } catch (error) {
@@ -88,7 +164,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   const canvas = await document(descDir, 'canvas');
   const layout = await document(descDir, 'layout', true);
   const annotations = await document(descDir, 'annotations', true);
-  const loadedMocks = await loadProjectMocks(descDir);
+  const loadedMocks = await loadProjectMocksFast(descDir);
   etags.mocks = loadedMocks.etag;
   const documents = { canvas, layout, annotations, profile, overrides };
   const options = { origin: effectiveProfileDir ? 'local' : 'repo', profileDir: effectiveProfileDir, descDir, realpath };
@@ -112,13 +188,52 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     }
     return diagnostics;
   };
+
   if (replacement && Object.hasOwn(replacement, 'original')) {
+    if (replacement.name === 'layout' && !readDiagnostics.length && canvas && typeof canvas === 'object') {
+      const baseKey = `${projectDir}|${effectiveProfileDir ?? ''}|${etags.canvas}|${etags.annotations}|${etags.profile}|${etags.overrides}|${etags.mocks}`;
+      let baseEntry = baseNonLayoutDiagCache.get(baseKey);
+      if (!baseEntry) {
+        const baseDiagnostics = await collect({ ...documents, layout: undefined });
+        const hasBaseErrors = baseDiagnostics.some(item => item.level === 'error');
+        const canvasIdsStub = hasBaseErrors ? null : buildMinimalCanvasIdsStub(canvas);
+        baseEntry = { baseDiagnostics, hasBaseErrors, canvasIdsStub };
+        setBoundedMap(baseNonLayoutDiagCache, baseKey, baseEntry, MAX_BASE_DIAG_CACHE);
+      }
+      if (!baseEntry.hasBaseErrors && baseEntry.canvasIdsStub) {
+        const validateLayoutOnly = async (targetLayout, knownEtag = null) => {
+          if (targetLayout === undefined) return [];
+          const lKey = knownEtag ? `${etags.canvas}:${knownEtag}` : null;
+          if (lKey && layoutOnlyDiagCache.has(lKey)) return layoutOnlyDiagCache.get(lKey);
+          const issues = (await validate({ canvas: baseEntry.canvasIdsStub, layout: targetLayout }, { origin: 'repo' }))
+            .filter(item => item.path.startsWith('/layout.json'));
+          if (lKey) setBoundedMap(layoutOnlyDiagCache, lKey, issues, MAX_BASE_DIAG_CACHE * 2);
+          return issues;
+        };
+        const [nextLayoutDiags, prevLayoutDiags] = await Promise.all([
+          validateLayoutOnly(documents.layout, null),
+          validateLayoutOnly(replacement.original, replacement.originalEtag ?? null),
+        ]);
+        return {
+          diagnostics: [...baseEntry.baseDiagnostics, ...nextLayoutDiags],
+          previousDiagnostics: [...baseEntry.baseDiagnostics, ...prevLayoutDiags],
+        };
+      }
+    }
     const before = { ...documents, [replacement.name]: replacement.original };
     return { diagnostics: await collect(documents), previousDiagnostics: await collect(before) };
   }
+
   const diagnostics = await collect(documents);
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
 
+  const publicEtags = {
+    canvas: etags.canvas,
+    layout: etags.layout,
+    annotations: etags.annotations,
+    profile: etags.profile,
+    mocks: etags.mocks,
+  };
   const scope = await projectScope(descDir, effectiveProfileDir);
   const view = applyOverrides(canvas, overrides);
   const rawRoutingProfile = runtimeOptions.isPublicReview ? (runtimeOptions.cloudProfile ?? null) : profile;
@@ -129,7 +244,9 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     annotations: annotations ?? null,
     view,
     devices: profile?.devices ?? {},
-    diagnostics, scope, etags,
+    diagnostics,
+    scope,
+    etags: publicEtags,
     ...(host && {
       routing: proxyRuntime(effectiveRoutingProfile, host, previews, slug, {
         scenes: view?.scenes ?? [],

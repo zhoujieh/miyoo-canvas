@@ -15,8 +15,8 @@ export function installMessagingModule(ctx) {
   let publishFallbackTimer = 0;
 
   const send = message => {
-    if (typeof window === 'undefined' || !window?.parent) return;
-    window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin);
+    if (typeof window === 'undefined') return;
+    try { window?.parent?.postMessage?.({ channel: BRIDGE_CHANNEL, ...message }, ctx.canvasOrigin); } catch { /* detached frame */ }
   };
   const signal = (type, detail) => {
     if (ctx.binding) send({ type, ...ctx.binding, ...detail });
@@ -95,12 +95,17 @@ export function installMessagingModule(ctx) {
 
   function updatePage() {
     if (!ctx.binding) return;
-    if (ctx.lastRoute !== cleanURL()) {
-      ctx.trail = []; ctx.lastRoute = cleanURL();
+    const nextRoute = cleanURL();
+    const routeChanged = ctx.lastRoute !== nextRoute;
+    if (routeChanged) {
+      // 跨页切路由不清空 trail，改为记录路由迁移步进
+      ctx.recordRouteTransition?.(ctx.lastRoute, nextRoute);
+      ctx.lastRoute = nextRoute;
       ctx.markSnapshotDirty?.('route');
       if (ctx.hasStyleEntries()) ctx.reconcileStyles();
     }
     publish();
+    if (routeChanged) ctx.scheduleAnchors?.(true);
     ctx.publishNavigationState();
     ctx.renderOverlay();
     ctx.repositionSharedOutlines();
@@ -195,6 +200,7 @@ export function installMessagingModule(ctx) {
       return el ? ctx.context(el, x, y) : null;
     },
     [BRIDGE_COMMANDS.FOCUS_ANCHOR]: ({ note, request }) => ctx.focus(note, request),
+    [BRIDGE_COMMANDS.RESTORE_ANCHOR_V2]: payload => ctx.viaNested(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, payload, ctx.restoreAnchorV2),
     [BRIDGE_COMMANDS.PING]: () => 'pong',
     [BRIDGE_COMMANDS.GET_STATE]: snapshot,
     [BRIDGE_COMMANDS.CAPTURE_SNAPSHOT]: ctx.captureSnapshot,
@@ -275,6 +281,9 @@ export function installMessagingModule(ctx) {
   }, true);
   window.addEventListener('keyup', event => {
     if (ctx.isSpaceKey(event)) releaseSpace('keyup');
+    if (ctx.canvas && ctx.canvasInteractive && (String(event.key ?? '').toLowerCase() === 'z' || event.code === 'KeyZ')) {
+      signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'z-up' });
+    }
     if (ctx.canvasTool === 'preview' && (!ctx.hasPickModifier(event) || event.key === 'Meta' || event.key === 'Control')) {
       ctx.modifierPickPress = false;
       ctx.setCanvasPick(false);
@@ -300,12 +309,20 @@ export function installMessagingModule(ctx) {
     }
   }
 
+  function isOverlayMutationTarget(node) {
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    return Boolean(ctx.miyooOverlaySelector && el?.closest?.(ctx.miyooOverlaySelector));
+  }
+
   function rewriteMutations(mutations) {
     if (ctx.isPc || !ctx.rewriteEnabled) return;
     for (const m of mutations) {
-      if (m.type === 'attributes') ctx.rewriteDomCssNode(m.target);
-      else if (m.type === 'characterData') ctx.rewriteDomCssNode(m.target.parentElement);
-      else if (m.type === 'childList') {
+      if (isOverlayMutationTarget(m.target)) continue;
+      if (m.type === 'attributes') {
+        if (!m.attributeName || m.attributeName === 'style') ctx.rewriteDomCssNode(m.target);
+      } else if (m.type === 'characterData') {
+        if (m.target?.parentElement?.localName === 'style') ctx.rewriteDomCssNode(m.target.parentElement);
+      } else if (m.type === 'childList') {
         if (m.target?.localName === 'style') ctx.rewriteDomCssNode(m.target);
         for (const node of m.addedNodes) {
           if (ctx.isElementNode(node)) {
@@ -317,6 +334,21 @@ export function installMessagingModule(ctx) {
     }
   }
 
+  function hasPageUpdateRelevantMutation(mutations) {
+    for (const m of mutations) {
+      if (isOverlayMutationTarget(m.target)) continue;
+      if (m.type === 'childList') return true;
+      if (m.type === 'characterData') {
+        if (m.target?.parentElement?.localName === 'style') return true;
+        continue;
+      }
+      if (m.type === 'attributes') {
+        if (!m.attributeName || RELEVANT_ATTR_SET.has(m.attributeName)) return true;
+      }
+    }
+    return false;
+  }
+
   const hasEarlySafeArea = Boolean(
     ctx.script?.dataset?.miyooSafeArea
     || (ctx.currentSafeArea && (
@@ -326,9 +358,17 @@ export function installMessagingModule(ctx) {
       || ctx.currentSafeArea.left > 0
     )),
   );
+  const RELEVANT_ATTRS = ['style', 'class', 'hidden', 'open', 'data-miyoo-status-bar-tone'];
+  const RELEVANT_ATTR_SET = new Set(RELEVANT_ATTRS);
   let pageObserver;
   let pageObserverAttached = false;
-  const observeOptions = { childList: true, subtree: true, attributes: true, characterData: true };
+  const observeOptions = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: RELEVANT_ATTRS,
+    characterData: false,
+  };
 
   function attachPageObserver() {
     if (pageObserverAttached || typeof MutationObserver !== 'function' || !document.documentElement) return;
@@ -336,7 +376,7 @@ export function installMessagingModule(ctx) {
       rewriteMutations(mutations);
       if (!ctx.binding) return;
       ctx.notifySnapshotMutations?.(mutations);
-      updatePage();
+      if (hasPageUpdateRelevantMutation(mutations)) updatePage();
     });
     pageObserver.observe(document.documentElement, observeOptions);
     pageObserverAttached = true;

@@ -8,8 +8,8 @@ import {
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
   BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
   Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, Mail, MapPin, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
-  Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plus,
+  LockKeyhole, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
+  Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plug, Plus,
   RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
   SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, Zap,
 } from 'lucide-react';
@@ -32,9 +32,9 @@ export const icons = Object.freeze({
   ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
   Copy: 'copy', Crosshair, Database, Download, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
   EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, Mail, MapPin, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
+  LockKeyhole, Mail, MapPin, Maximize2, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
   MousePointer2, Music, Navigation, Package, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Phone, PictureInPicture2,
-  Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
+  Pencil, Pin, PinOff, Plug, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
   SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Star, Store, Sun,
   Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, X: 'close', Zap,
 });
@@ -118,7 +118,7 @@ function LazyGlyph({ name, size, className, ref }) {
   if (!resolved) {
     return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
   }
-  return <Icon icon={resolved} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+  return <Icon icon={resolved} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
@@ -127,13 +127,13 @@ const uiOnlyIcons = Object.freeze({ Mic, Pause, Play });
 export function Glyph({ name, size = 16, className, ref }) {
   const staticIcon = icons[name] ?? uiOnlyIcons[name];
   if (staticIcon !== undefined) {
-    return <Icon icon={staticIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+    return <Icon icon={staticIcon} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
       className={className} data-glyph={name} data-glyph-size={size} />;
   }
   if (lucideSnapshot.loaded) {
     const lazyIcon = resolveDynamicLucideComponent(name);
     if (lazyIcon !== undefined) {
-      return <Icon icon={lazyIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+      return <Icon icon={lazyIcon} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
         className={className} data-glyph={name} data-glyph-size={size} />;
     }
     return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
@@ -626,5 +626,45 @@ export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
         ))}
       </svg>
     </div>
+  );
+}
+
+/** 14×14 纤细渐隐弧 Spinner SVG 原语（底轨圆 + 270° 线性渐变渐隐弧，供 SceneWorkingRing 复用）。 */
+export function SceneWorkingArcSvg({ size = 14 }) {
+  const gradientId = useId();
+  return (
+    <svg
+      className="scene-working-ring-svg"
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="0" />
+          <stop offset="55%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="var(--scene-ring-color, var(--colors-inspect))" stopOpacity="1" />
+        </linearGradient>
+      </defs>
+      <circle
+        className="scene-working-ring-track"
+        cx="7"
+        cy="7"
+        r="5.5"
+        stroke="var(--edge-weak)"
+        strokeWidth="1.5"
+        fill="none"
+      />
+      <path
+        className="scene-working-ring-arc"
+        d="M 7 12.5 A 5.5 5.5 0 1 1 12.5 7"
+        stroke={`url(#${gradientId})`}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
   );
 }

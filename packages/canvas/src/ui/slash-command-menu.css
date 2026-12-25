@@ -1,0 +1,158 @@
+/* `/` 斜杠命令 Skill/MCP 浮层菜单（仅使用 tokens.css 语义变量，双主题对称） */
+
+.slash-command-menu {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(320px, 100%);
+  max-block-size: 280px;
+  border-radius: var(--rounded-lg);
+  overflow: hidden;
+  z-index: 80;
+  will-change: transform, opacity;
+}
+
+.slash-command-menu--portal {
+  position: fixed;
+  margin: 0;
+  z-index: 80;
+}
+
+.slash-command-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  contain: layout style;
+}
+
+.slash-command-active-pill {
+  position: absolute;
+  inset: 0 var(--spacing-xs) auto var(--spacing-xs);
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.slash-command-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+}
+
+.slash-command-group + .slash-command-group {
+  margin-block-start: var(--spacing-sm);
+}
+
+.slash-command-group-label {
+  padding: var(--spacing-xxs) var(--spacing-sm);
+  color: var(--colors-text-tertiary);
+  font: var(--typography-caption);
+  letter-spacing: var(--typography-caption-letter-spacing);
+}
+
+.slash-command-item {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  inline-size: 100%;
+  padding: 6px var(--spacing-sm);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.slash-command-item[data-active="true"] {
+  background: var(--fill-hover);
+}
+
+.slash-command-list[data-has-pill="true"] .slash-command-item[data-active="true"]:not([data-selected="true"]) {
+  background: transparent;
+}
+
+.slash-command-item[data-selected="true"] {
+  background: var(--fill-selected);
+}
+
+html[data-input-modality="keyboard"] .slash-command-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.slash-command-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  flex: 0 0 auto;
+  color: var(--colors-text-secondary);
+}
+
+.slash-command-item[data-selected="true"] .slash-command-item-icon {
+  color: var(--colors-inspect);
+}
+
+.slash-command-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.slash-command-item-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+
+.slash-command-item-name {
+  font: var(--typography-label);
+  color: var(--colors-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-command-item-desc {
+  font: var(--typography-caption);
+  font-weight: 300;
+  color: var(--colors-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-command-empty {
+  padding: var(--spacing-md) var(--spacing-sm);
+  text-align: center;
+  color: var(--colors-text-secondary);
+  font: var(--typography-body-sm);
+}
+
+.slash-command-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--glass-card-surface);
+  color: var(--colors-text-tertiary);
+  font: var(--typography-caption);
+  letter-spacing: var(--typography-caption-letter-spacing);
+}

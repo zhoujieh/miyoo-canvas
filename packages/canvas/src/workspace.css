@@ -281,7 +281,7 @@ html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--
 .device-home[data-tone="dark"]::before { background: var(--colors-device-dark); }
 .device-home[data-tone="light"]::before { background: var(--colors-device-light); }
 .canvas-controls {
-  z-index: 2;
+  z-index: 5;
   position: absolute;
   inset: 50% calc(var(--workspace-gutter) + var(--workspace-dock-width)) auto auto;
   translate: 0 -50%;
@@ -479,9 +479,10 @@ html[data-input-modality="keyboard"] .workspace-file:focus-within { outline: 2px
 }
 .desktop-panel--left { left: var(--workspace-gutter); inset-block: 0 auto; max-block-size: 100%; }
 .desktop-panel--right {
-  inset-block: var(--workspace-panel-start) auto;
-  right: calc(var(--workspace-gutter) + var(--spacing-sm) + var(--workspace-toolbar-width) + var(--workspace-dock-width));
-  max-block-size: calc(100% - var(--workspace-panel-start) - var(--workspace-bottom-clearance));
+  --right-panel-top: calc(var(--workspace-panel-start) + var(--spacing-lg));
+  inset-block: var(--right-panel-top) auto;
+  right: calc(var(--workspace-gutter) + var(--spacing-lg) + var(--workspace-toolbar-width) + var(--workspace-dock-width));
+  max-block-size: calc(100% - var(--right-panel-top) - var(--workspace-bottom-clearance));
 }
 .desktop-panel--floating {
   inset: 0 auto auto 0;
@@ -730,7 +731,13 @@ html[data-input-modality="keyboard"] .canvas-screen-pin:focus-visible { outline:
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 20px; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
-.canvas-plane[data-marker-cursor]:not([data-space-pan]) .board-hit-target { cursor: none; }
+.canvas-plane[data-marker-cursor]:not([data-space-pan]),
+.canvas-plane[data-marker-cursor]:not([data-space-pan]) :is(.react-flow__pane, .canvas-board, .board-surface, .board-hit-target, .device-content, .device-layer-body, .board-live-frame) {
+  cursor: none;
+}
+.canvas-plane[data-marker-cursor]:not([data-space-pan]) :is([data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule) {
+  cursor: auto;
+}
 
 .scene-panel-region {
   position: absolute; z-index: 3; inset: var(--workspace-panel-start) 0 var(--workspace-bottom-clearance);
@@ -998,6 +1005,16 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 
 .canvas-plane[data-mode="text"] {
   cursor: text;
+}
+.canvas-plane[data-mode="zoom"]:not([data-space-pan]) {
+  cursor: zoom-in;
+}
+.canvas-plane[data-mode="zoom"][data-zoom-out]:not([data-space-pan]) {
+  cursor: zoom-out;
+}
+.canvas-plane[data-mode="zoom"] :is(.react-flow, .canvas-board, .board-surface, .board-heading, .board-title-actions, .canvas-section, .canvas-free-element, .board-live-frame, .canvas-guide, .flow-link-hit) {
+  pointer-events: none;
+  cursor: inherit;
 }
 .canvas-plane[data-mode="section"] {
   cursor: crosshair;

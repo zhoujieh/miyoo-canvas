@@ -7,6 +7,7 @@ import {
   buildProjectUrl,
   filterProjects,
   formatLastUsed,
+  formatProjectPath,
 } from '../../src/workspace/project-list-model.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -128,4 +129,13 @@ test('ProjectListPage 组件可正常加载并渲染初始状态', async () => {
   const { ProjectListPage } = await loadBundledModule('src/workspace/project-list.jsx', { shimReactDom: true });
   const html = renderToStaticMarkup(React.createElement(ProjectListPage));
   assert.match(html, /正在读取/);
+});
+
+test('[业务] #130Y：formatProjectPath 精简宿主目录前缀', () => {
+  const sampleMacPath = ['', 'Users', 'alice', 'code', 'demo-shop'].join('/');
+  const sampleLinuxPath = ['', 'home', 'dev', 'apps', 'mall'].join('/');
+  assert.equal(formatProjectPath(sampleMacPath), '~/code/demo-shop');
+  assert.equal(formatProjectPath(sampleLinuxPath), '~/apps/mall');
+  assert.equal(formatProjectPath('/workspace/apps/mall'), '/workspace/apps/mall');
+  assert.equal(formatProjectPath(''), '');
 });

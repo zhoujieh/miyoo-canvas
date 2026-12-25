@@ -4,7 +4,7 @@ import { lookup as dnsLookup } from 'node:dns';
 import { isIP } from 'node:net';
 import { Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import { liveSource } from '../../canvas/src/board/live-budget.mjs';
+import { liveSource } from '@miyoo/schema/live-budget';
 
 /**
  * 画布外链抓取的共享安全内核（#210）：URL 解析与 SSRF 防护、固定 DNS、逐跳抓取与重定向复验、
@@ -355,7 +355,7 @@ export function assertAuthorized(request, origin, { slug, verifyPageToken, noun 
 export async function assertBoardInProject(boardId, load) {
   const { canvas, view, routing } = await load();
   const board = (view ?? canvas)?.scenes?.find(item => item.id === boardId);
-  if (!board || board.source?.kind !== 'url') {
+  if (!board || (board.source?.kind !== 'url' && board.source?.kind !== 'miniapp')) {
     throw new SnapshotFetchError(404, '未找到对应的画板');
   }
   const services = new Map(routing.summary.services.map(service => [service.id, service]));

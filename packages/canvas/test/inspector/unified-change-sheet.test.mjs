@@ -391,8 +391,8 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
     connectGuideOpen: true,
   }));
   assert.match(multiAgentHtml, /data-testid="change-sheet-agent-strip"/);
-  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="codex-1"[^>]*data-target-selected="true"/);
-  assert.match(multiAgentHtml, /aria-label="样式重构 · 购物车"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-session-trigger"[^>]*data-target-agent-id="codex-1"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="codex-1"/);
   assert.equal(/agent-connect-trigger/.test(multiAgentHtml), false, '已连接 Agent 时应隐藏未连接虚线按钮');
 
   // 模拟 Agent 改完待验收态
@@ -899,41 +899,26 @@ test('#71 统一四态映射、攒批共存及 StyleInspector / UnifiedChangeShe
   assert.match(sheetHtml, new RegExp(`data-change-item-more="${processingItem.id}"`));
   assert.match(sheetHtml, new RegExp(`data-change-item-more="${pendingItem.id}"`));
 
-  // StyleInspector：「交给 Agent」图标按钮（无状态说明文字）仅当当前选中元素有待发送更改时启用
+  // StyleInspector（v0.14.0 #130）：清空标题栏拥挤的发送入口，仅保留共享计数与展开为新画板按钮
   const { StyleInspector } = await loadBundledModule('src/inspector/style-inspector.jsx');
   const baseStyles = {
     frame: { documentKey: 'cart::/' },
-    element: { selector: '#buy', tag: 'button', text: '去结算', label: '去结算', styles: {} },
+    element: { selector: '#buy', tag: 'button', text: '去结算', label: '去结算', styles: {}, expandable: true },
     selectedPage: { sceneId: 'cart', route: '/', serviceId: 'shop-web' },
     refreshed: false,
+    sharedCount: 3,
     drafts: new Map(),
     edit: () => {},
     restore: () => {},
     reapply: () => {},
   };
-  const enabledInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
+  const cleanInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
     styles: baseStyles,
-    changeItems: [pendingItem, queuedItem],
-    onDirectDispatch: () => {},
+    onExpandElement: () => {},
   }));
-  const disabledInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
-    styles: { ...baseStyles, element: { selector: '#other', tag: 'div', text: '其他', label: '其他', styles: {} } },
-    changeItems: [pendingItem, queuedItem],
-    onDirectDispatch: () => {},
-  }));
-  assert.match(enabledInspector, /data-testid="inspector-direct-dispatch"/);
-  assert.match(enabledInspector, /aria-label="交给 Agent"/);
-  assert.doesNotMatch(enabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
-  assert.match(disabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
-
-  const brandedInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
-    styles: baseStyles,
-    changeItems: [pendingItem, queuedItem],
-    targetAgent: { agentId: 'orca-claude', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
-    onDirectDispatch: () => {},
-  }));
-  assert.match(brandedInspector, /data-testid="inspector-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
-  assert.match(brandedInspector, /class="agent-target-icon"[^>]*data-agent-brand="claude"[^>]*><svg class="agent-brand-svg"/);
+  assert.doesNotMatch(cleanInspector, /data-testid="inspector-direct-dispatch"/);
+  assert.match(cleanInspector, /data-testid="shared-style-count"/);
+  assert.match(cleanInspector, /data-testid="inspector-expand-board"/);
 
   const { resolveDispatchTargetAgent } = await import('../../src/agents/agent-target.mjs');
   const claudeAgent = { agentId: 'orca-claude', name: 'claude-code', canWake: true };

@@ -496,11 +496,19 @@ export function spaceBoards(boards, { horizontal, vertical } = {}) {
   return result;
 }
 
+export function hasOfflineSurfaceUiTree(board) {
+  return Boolean(
+    board?.source?.uiTree
+    && (board.source.kind === 'native-app' || board.source.kind === 'miniapp'),
+  );
+}
+
 /**
- * 判定画板内容层（iframe 与底部 TabBar）是否启用交互：
- * - 未选或多选时一律禁用，确保画布双指平移/缩放始终流畅；
- * - section（画分组）模式全程禁用；
- * - comment 模式仅在单选已桥接画板时保留桥内打点；
+ * 判定画板内容层（iframe、离线控件树叠加层与底部 TabBar）是否启用交互：
+ * - 离线控件树画板（native-app / 带 uiTree 的 miniapp）在未挂载实时流时，于 comment / edit / hostPick / 单选下放行叠加层拾取；
+ * - 其余画板未选或多选时一律禁用，确保画布双指平移/缩放始终流畅；
+ * - section（画分组）与 zoom 模式全程禁用；
+ * - comment 模式仅在单选已桥接画板或离线控件树画板时保留打点；
  * - preview / edit 模式下仅单选画板激活。
  */
 export function resolveBoardInteractive({
@@ -510,14 +518,29 @@ export function resolveBoardInteractive({
   inspecting = false,
   bridgedComment = false,
   unbridgedElementAttempt = false,
+  hasOfflineUiTree = false,
+  isNativeContainer = false,
+  hostPick = false,
   mode = 'preview',
 } = {}) {
-  if (!active || !singlePressed) return false;
-  if (mode === 'section') return false;
+  if (!active) return false;
+  if (mode === 'section' || mode === 'zoom') return false;
+  if (hasOfflineUiTree && !liveSurface) {
+    if (mode === 'comment' || mode === 'edit' || hostPick || singlePressed) return true;
+  }
+  if (!singlePressed) return false;
+  if (isNativeContainer && (mode === 'preview' || mode === 'edit' || mode === 'comment')) return true;
   if (bridgedComment) return true;
   if (mode === 'comment') return false;
   const singleDirect = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
   return Boolean(singleDirect || inspecting);
+}
+
+/**
+ * 透传画板批注（含离线控件树或 iframe 捕获的 `domAnchor`）至评审层 `review.add`。
+ */
+export function forwardBoardAnnotation(review, board, point, domAnchor) {
+  return review?.add?.(board, point, domAnchor);
 }
 
 /**

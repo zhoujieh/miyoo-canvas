@@ -130,7 +130,7 @@ export function AgentToolbarEntry({
             style={{ '--agent-color': agentDisplayColor(recentAgent) }}
           >
             {recentAgent.brand ? (
-              <AgentBrandGlyph brand={recentAgent.brand} size={18} />
+              <AgentBrandGlyph brand={recentAgent.brand} size={20} />
             ) : (
               <span className="agent-avatar-initial">{agentAvatarInitial(recentAgent)}</span>
             )}

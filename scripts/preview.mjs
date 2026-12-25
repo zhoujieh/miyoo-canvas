@@ -1,18 +1,18 @@
-import { realpathSync } from 'node:fs';
+import { accessSync, constants, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readRecentProjects } from '../packages/server/src/control.mjs';
 import { DEFAULT_SERVER_PORT } from '../packages/server/src/project-location.mjs';
 import { start } from '../packages/server/src/server.mjs';
-import { DEFAULT_FIXTURE_PORTS, readDemoFixturePlan, resolveDemoFixturesDir } from './demo-project.mjs';
 
 export const INSTALLED_PORT = DEFAULT_SERVER_PORT;
 export const DEFAULT_DEV_PORT = 47632;
-export const STANDALONE_DEMO_REPO = 'https://github.com/zhoujieh/miyoo-demo';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+export const STARTER_PROJECT_DIR = path.join(repoRoot, 'assets/starter-project');
 
 /**
  * 解析开发预览端口与隔离目录，禁止占用或接管安装版端口 47631。
@@ -60,6 +60,37 @@ export function resolvePreviewConfig({
   };
 }
 
+function hasReadableCanvas(dir) {
+  try {
+    accessSync(path.join(dir, 'canvas', 'canvas.json'), constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 无显式 --project 参数时，优先加载 MIYOO_HOME 最近登记的可读项目，
+ * 无可用登记时回退仓库内置空骨架 assets/starter-project。
+ */
+export async function resolveDefaultProject({ miyooHomeDir }) {
+  const recent = await readRecentProjects({ miyooHomeDir });
+  for (const item of recent.projects) {
+    if (item?.projectDir && hasReadableCanvas(item.projectDir)) {
+      return {
+        project: item.projectDir,
+        profile: item.profileDir ?? undefined,
+        source: 'recent',
+      };
+    }
+  }
+  return {
+    project: STARTER_PROJECT_DIR,
+    profile: undefined,
+    source: 'starter',
+  };
+}
+
 async function main() {
   const config = resolvePreviewConfig();
   process.env.MIYOO_HOME = config.miyooHomeDir;
@@ -73,52 +104,31 @@ async function main() {
     throw new Error('缺少画板构建产物 packages/canvas/dist/index.html，请先运行 npm run build');
   }
 
-  // 若 profile 显式含旧演示夹具标记，则按需加载最小本地测试夹具服务；普通项目与独立演示仓（miyoo-demo）直接走自身上游。
-  const plan = config.profile ? await readDemoFixturePlan(path.resolve(config.profile)) : null;
-  let fixtures = null;
-  if (plan) {
-    const { startDemoFixtures } = await import('../examples/demo-shop/serve.mjs');
-    fixtures = await startDemoFixtures({
-      webPort: plan.webPort ?? DEFAULT_FIXTURE_PORTS.web,
-      rawPort: plan.rawPort ?? DEFAULT_FIXTURE_PORTS.raw,
-      keepBusy: true,
-      autoFallback: true,
-      fixturesDir: await resolveDemoFixturesDir({
-        profileDir: path.resolve(config.profile),
-        projectDir: config.project,
-      }),
-    });
+  let targetProject = config.project;
+  let targetProfile = config.profile;
+  let defaultSource = null;
+  if (!targetProject) {
+    const resolved = await resolveDefaultProject({ miyooHomeDir: config.miyooHomeDir });
+    targetProject = resolved.project;
+    targetProfile = config.profile ?? resolved.profile;
+    defaultSource = resolved.source;
   }
 
-  let app;
-  try {
-    app = await start({
-      project: config.project,
-      profile: config.profile,
-      port: config.port,
-      lock: true,
-      idleMs: config.idleMs,
-    });
-    if (fixtures) {
-      app.server.once('close', () => void fixtures.close());
-      await fixtures.startPreviewHeartbeat(app.origin + '/' + app.slug);
-    }
-  } catch (error) {
-    await fixtures?.close();
-    throw error;
-  }
+  const app = await start({
+    project: targetProject,
+    profile: targetProfile,
+    port: config.port,
+    lock: true,
+    idleMs: config.idleMs,
+  });
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => void app.close());
   }
   console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
-  console.log('开发态 MCP 入口：npm run mcp -- --project ' + (config.project ?? '.') + '（自动发现端口 ' + config.port + '）');
-  if (!config.project) {
-    console.log('当前加载内置最小夹具 schema-v0；完整交互演示请使用独立仓 ' + STANDALONE_DEMO_REPO
-      + '（启动其本地服务后运行 npm run preview -- --project <miyoo-demo目录> [--profile <配置目录>]）');
-  }
-  if (fixtures) {
-    console.log('最小测试夹具上游 demo-web ' + fixtures.webOrigin + ' · demo-raw ' + fixtures.rawOrigin
-      + ' · preview-a ' + fixtures.previewAOrigin + ' · preview-b ' + fixtures.previewBOrigin);
+  console.log('开发态 MCP 入口：npm run mcp -- --project ' + targetProject + '（自动发现端口 ' + config.port + '）');
+  if (defaultSource === 'starter') {
+    console.log('未在 ' + config.miyooHomeDir + ' 找到已登记项目，当前加载空骨架 assets/starter-project；'
+      + '请运行 npm run preview -- --project <本地项目目录> 挂载业务项目');
   }
 }
 

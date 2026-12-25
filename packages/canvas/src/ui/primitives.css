@@ -6,7 +6,7 @@
   min-block-size: 0;
   max-block-size: 100%;
   color: var(--colors-text);
-  border-radius: var(--rounded-lg);
+  border-radius: var(--rounded-panel);
   font: var(--typography-body);
 }
 .ui-panel-header {

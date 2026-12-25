@@ -130,3 +130,108 @@ test('[业务] bridge/nested：注入同源子 iframe 桥脚本时显式传递�
     globalThis.document = savedDoc;
   }
 });
+
+test('[业务] bridge/container：运行态切机型同步切换 URL 参数与 iOS/Android 旧原生桥接（#227）', () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const storage = new Map();
+  const location = { href: 'http://proxy.local/detail', pathname: '/detail', search: '', hash: '' };
+  const history = {
+    state: null,
+    replaceState(_state, _unused, url) {
+      const parsed = new URL(url, 'http://proxy.local');
+      location.pathname = parsed.pathname;
+      location.search = parsed.search;
+      location.hash = parsed.hash;
+      location.href = parsed.href;
+    },
+  };
+  const container = {
+    kind: 'app',
+    query: { client_type: '${clientType}' },
+    storage: { clientCache: '${clientType}' },
+    bridge: {
+      global: 'AppBridge',
+      handlers: {},
+      legacy: {
+        webkitHandler: 'webViewApp',
+        nativeObject: 'AndroidBridge',
+        nativeMethod: 'postMessage',
+        calls: { 29: { action: 'none' } },
+      },
+    },
+    vars: { clientType: 'ios' },
+  };
+  const win = {
+    localStorage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k),
+    },
+    dispatchEvent: () => {},
+  };
+  globalThis.window = win;
+  globalThis.document = {
+    documentElement: { style: { setProperty: () => {}, removeProperty: () => {} } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    head: { appendChild: () => {} },
+    addEventListener: () => {},
+  };
+  globalThis.location = location;
+  globalThis.history = history;
+  try {
+    const ctx = {
+      script: { dataset: { miyooContainer: JSON.stringify(container) } },
+      boardId: 'page-detail',
+      isPc: false,
+      rewriteEnabled: true,
+      currentSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      boardTheme: 'light',
+      miyooOverlaySelector: '[data-miyoo-overlay]',
+      appendRawParam: (search, name, value) => (search ? `${search}&` : '?') + `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
+      paramName: part => decodeURIComponent(part.split('=', 1)[0].replace(/\+/g, ' ')),
+      later: () => 0,
+      unlater: () => {},
+    };
+    installContainerModule(ctx);
+
+    // 首帧 iOS：query 为 client_type=ios，挂载 webkitHandler，不挂载 Android nativeObject
+    assert.equal(location.search, '?client_type=ios');
+    assert.equal(storage.get('clientCache'), 'ios');
+    assert.equal(typeof win.webkit?.messageHandlers?.webViewApp?.postMessage, 'function');
+    assert.equal(win.AndroidBridge, undefined);
+
+    // 运行态切到 Pixel/Android：query 同步改为 android，卸载 webkitHandler 并挂载 Android nativeObject
+    ctx.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeArea: { top: 24, right: 0, bottom: 24, left: 0 },
+      deviceSafeArea: { top: 24, right: 0, bottom: 24, left: 0 },
+      clientType: 'android',
+    });
+    assert.equal(location.search, '?client_type=android');
+    assert.equal(storage.get('clientCache'), 'android');
+    assert.equal(win.webkit?.messageHandlers?.webViewApp, undefined);
+    assert.equal(typeof win.AndroidBridge?.postMessage, 'function');
+
+    // 运行态切回 iPhone/iOS：卸载 Android nativeObject 并重新挂载 webkitHandler
+    ctx.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeArea: { top: 62, right: 0, bottom: 34, left: 0 },
+      deviceSafeArea: { top: 62, right: 0, bottom: 34, left: 0 },
+      clientType: 'ios',
+    });
+    assert.equal(location.search, '?client_type=ios');
+    assert.equal(storage.get('clientCache'), 'ios');
+    assert.equal(typeof win.webkit?.messageHandlers?.webViewApp?.postMessage, 'function');
+    assert.equal(win.AndroidBridge?.postMessage, undefined);
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+  }
+});

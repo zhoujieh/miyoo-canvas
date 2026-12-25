@@ -11,6 +11,7 @@ export const BOARD_HEADING_HEIGHT = 44;
 export const STANDARD_COL_GAP = 160;
 export const STANDARD_ROW_GAP = 120;
 export const DEFAULT_FLOW_GAP = 188;
+export const DEFAULT_MAX_BOARDS_PER_ROW = 5;
 
 export const SECTION_PADDING = 100;
 export const SECTION_GAP = 320;

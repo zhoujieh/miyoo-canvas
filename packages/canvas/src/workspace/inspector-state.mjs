@@ -2,6 +2,14 @@
  * 画板信息面板的收起 / 展开 / 钉住状态机。
  */
 
+export function readInspectorPinned(storage, key) {
+  try {
+    return storage?.getItem(key) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 export function initialInspectorState({ pinned = false, hasBoard = false } = {}) {
   const isPinned = Boolean(pinned);
   const open = isPinned && Boolean(hasBoard);

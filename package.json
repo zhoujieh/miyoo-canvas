@@ -1,6 +1,6 @@
 {
   "name": "miyoo-canvas",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -21,8 +21,7 @@
     "start": "node packages/server/src/server.mjs",
     "mcp": "node packages/mcp/src/server.mjs",
     "preview": "node scripts/preview.mjs",
-    "demo": "node scripts/demo.mjs",
-    "demo:dense": "node scripts/demo.mjs --dense",
+    "capture": "node scripts/capture-surface.mjs",
     "check:decoupled": "node scripts/check-decoupled.mjs",
     "check:conventions": "node scripts/check-repo-conventions.mjs",
     "check:dist:smoke": "node scripts/check-dist-smoke.mjs",

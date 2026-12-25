@@ -1,3 +1,4 @@
+import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { liveSource } from './live-budget.mjs';
 
 export const PARKED_BOARD_POSITION = Object.freeze({ x: -100000, y: -100000 });
@@ -21,7 +22,7 @@ export function buildAllBoardSources({ model, scene, runtime, previews }) {
   for (const [id, board] of boardsById) {
     const source = liveSource(board, services, previews, runtime);
     if (!source) continue;
-    const service = board.source?.kind === 'url' && board.source.service ? services.get(board.source.service) : null;
+    const service = isProxiedServiceSource(board.source) ? services.get(board.source.service) : null;
     const enriched = service?.proxy && service.themeVia === 'query' && service.themeParam
       ? { ...source, themeParam: service.themeParam, themeValue: board.theme }
       : source;

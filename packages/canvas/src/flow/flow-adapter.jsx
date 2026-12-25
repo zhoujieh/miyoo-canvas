@@ -1,4 +1,5 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { createLayerRecovery } from '../board/route-recovery.mjs';
@@ -9,7 +10,7 @@ import { DeviceFrame } from '../board/device-frame';
 import { previewBadge, scenarioBadges } from '../board/board-status.mjs';
 import { BoardArrivalGlow, FlowLink, flowLabelPositions } from './flow-links';
 import { routeAllEdges } from './edge-routing.mjs';
-import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
+import { boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { linkEmphasisState } from './use-flow-links';
@@ -17,29 +18,40 @@ import { FreeElementNode } from '../canvas/free-element-node';
 import { ResizeHandles } from '../canvas/resize-handles';
 import { SectionNode } from '../canvas/section-node';
 import { isSectionGroup } from '../canvas/section-model.mjs';
-import { resolveBoardInteractive } from '../canvas/board-selection.mjs';
+import { hasOfflineSurfaceUiTree, resolveBoardInteractive } from '../canvas/board-selection.mjs';
+import { syncPlaneCameraVars } from '../canvas/canvas-camera-store.mjs';
 import { PARKED_BOARD_POSITION, resolveBoardNodeDisplay } from '../board/live-pool.mjs';
 export const minimumZoom = 0.02;
 export const maximumZoom = 5;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
 const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
 
-export function useFlowAdapter(initialCamera, onViewportChange) {
+export function useFlowAdapter(initialCamera, onViewportChange, options = {}) {
   const camera = useRef(initialCamera);
   const instance = useRef(null);
   const viewportStore = useRef(null);
   const frame = useRef(0);
+  const pendingMoving = useRef(undefined);
   const callback = useRef(onViewportChange);
+  const optionsRef = useRef(options);
   useLayoutEffect(() => { callback.current = onViewportChange; }, [onViewportChange]);
+  useLayoutEffect(() => { optionsRef.current = options; }, [options]);
   useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   return useMemo(() => {
-    function paint() {
+    function paint(overrideMoving) {
       frame.current = 0;
+      const moving = overrideMoving !== undefined ? overrideMoving : pendingMoving.current;
+      pendingMoving.current = undefined;
       const viewport = viewportOf(camera.current);
+      const plane = optionsRef.current?.planeRef?.current ?? null;
+      const cameraStore = optionsRef.current?.cameraStore ?? null;
       if (instance.current) void instance.current.setViewport(viewport);
       else viewportStore.current?.setState({ transform: [viewport.x, viewport.y, viewport.zoom] });
-      callback.current(viewport);
+      // 同帧同步写入 .canvas-plane CSS 变量与 .react-flow__viewport transform，消除跨帧滞后。
+      syncPlaneCameraVars(plane, viewport);
+      cameraStore?.update(viewport, { plane, moving, syncDom: false });
+      callback.current?.(viewport);
     }
     return {
       initialViewport: viewportOf(initialCamera),
@@ -48,16 +60,20 @@ export function useFlowAdapter(initialCamera, onViewportChange) {
       },
       init(flow) {
         instance.current = flow;
-        paint();
+        paint(false);
       },
       getCamera: () => camera.current,
-      setCamera(next, options) {
+      setCamera(next, setOptions) {
         camera.current = { ...next, s: clampZoom(next.s) };
-        if (options?.immediate) {
+        const moving = typeof setOptions?.moving === 'boolean'
+          ? setOptions.moving
+          : (setOptions?.immediate ? false : undefined);
+        pendingMoving.current = moving;
+        if (setOptions?.immediate) {
           cancelAnimationFrame(frame.current);
-          paint();
+          paint(moving);
         } else if (!frame.current) {
-          frame.current = requestAnimationFrame(paint);
+          frame.current = requestAnimationFrame(() => paint());
         }
         return camera.current;
       },
@@ -86,7 +102,9 @@ function PreserveStaticPorts({ adapter }) {
   return null;
 }
 
-const Selection = createContext(null);
+// 拆分低频稳定回调/配置与高频变动选态/悬停/协作状态，避免单板 hover/select 击穿无关画板 memo。
+const BoardStableContext = createContext(null);
+const SelectionStateContext = createContext(null);
 // 空节点只订阅调度变化，避免每次选中、桥状态或编辑器更新都重渲染全部占位节点。
 const Schedule = createContext(null);
 
@@ -103,9 +121,12 @@ const toIdSet = value => (
       : value ? new Set([value]) : new Set()
 );
 
+const noChangeItems = [];
+
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked = false }) {
   const flowLinks = useContext(FlowLinksContext);
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, canMoveBoards, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard } = useContext(Selection);
+  const { active = true, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard } = useContext(BoardStableContext);
+  const { selectedSet, inspectedSet, agents, changeItems = noChangeItems, changeBatches, activeGlowBoardIds = null, boardLeads, linkEmphasis, arrivalGlow } = useContext(SelectionStateContext);
   const work = parked ? null : boardWork(board, agents, changeBatches);
   const showBoardGlow = !parked && shouldShowBoardGlow({ board, work, activeGlowBoardIds });
   const boardArrival = !parked && arrivalGlow?.targetBoardId === id ? arrivalGlow : null;
@@ -123,8 +144,11 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
   const effectiveDisplay = resolveBoardNodeDisplay(display, parked);
   const source = sources.get(id);
   const liveSurface = !parked && effectiveDisplay === 'live' && Boolean(source) && !source.offline;
+  const isNativeBoard = board?.source?.kind === 'native-app';
+  const hasOfflineUiTree = hasOfflineSurfaceUiTree(board);
+  const offlineUiTreeActive = !parked && hasOfflineUiTree && !liveSurface && !(isNativeBoard && mode === 'preview' && !hostPick);
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
-  const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
+  const unbridgedDirect = isLiveWebLikeSource(board.source) && !source?.bridgeOrigin;
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
   const boardInteractive = !parked && resolveBoardInteractive({
     active,
@@ -133,8 +157,22 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
     inspecting,
     bridgedComment,
     unbridgedElementAttempt,
+    hasOfflineUiTree: offlineUiTreeActive,
+    isNativeContainer: isNativeBoard,
+    hostPick,
     mode,
   });
+  const handleSelectSurfaceNode = useCallback(payload => {
+    if (!payload) return;
+    if (mode === 'comment') {
+      onAnnotate?.(board, payload.point, payload.anchor);
+      return;
+    }
+    if (mode === 'edit' || (mode === 'preview' && hostPick)) {
+      onSelect?.(id, true);
+      onPickSurfaceNode?.(board, payload, { enterEdit: true });
+    }
+  }, [board, hostPick, id, mode, onAnnotate, onPickSurfaceNode, onSelect]);
   return <section data-board={parked ? undefined : id} data-board-parked={parked ? 'true' : undefined} inert={offscreen || parked} aria-hidden={parked || undefined} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     onPointerEnter={parked ? undefined : () => onHoverBoard?.(id)}
     onPointerLeave={parked ? undefined : () => onHoverBoard?.(prev => (prev === id ? null : prev))}
@@ -167,9 +205,10 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
         <DeviceFrame board={board} source={source} display={effectiveDisplay} selected={pressed} visible={!offscreen}
-          interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard}>
-          {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
-          {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
+          interactive={boardInteractive} mode={mode} bridges={bridges} isPublicReview={isPublicReview} onRetryBoard={onRetryBoard} onResumeInterruptedBoard={onResumeInterruptedBoard}
+          selectedNodeId={singlePressed ? (selectedNodeId ?? null) : null}
+          onSelectSurfaceNode={offlineUiTreeActive ? handleSelectSurfaceNode : null}>
+          {onAnnotate && !bridgedComment && !(offlineUiTreeActive && boardInteractive) && <button className="board-hit-target" type="button"
           aria-label={'在画板上标注 ' + board.title} onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
             const clamp = value => Math.min(1, Math.max(0, value));
@@ -178,7 +217,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen, parked =
             onAnnotate(board, point);
           }} />}
         </DeviceFrame>
-        {((!pressed && !onAnnotate) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
+        {((!pressed && !onAnnotate && !(offlineUiTreeActive && boardInteractive)) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
           data-unbridged-pick={unbridgedElementAttempt || undefined}
           aria-label={'选中 ' + board.title} onClick={event => {
             onSelect(id, true, { shiftKey: event.shiftKey });
@@ -232,7 +271,8 @@ function CaptionNode({ data }) {
 }
 
 const ElementNode = memo(function ElementNode({ id, data }) {
-  const { selectedSet, onSelect, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth } = useContext(Selection);
+  const { onSelect, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth } = useContext(BoardStableContext);
+  const { selectedSet, editingElementId } = useContext(SelectionStateContext);
   return <FreeElementNode
     id={id}
     data={data}
@@ -286,7 +326,8 @@ function ScheduledBoard(props) {
 }
 
 const SectionFlowNode = memo(function SectionFlowNode({ id, data }) {
-  const { selectedSet, inspectedSet, canMoveBoards, onSelect, onInspectBoard, onFitSection, movingSectionId } = useContext(Selection);
+  const { canMoveBoards, onSelect, onInspectBoard, onFitSection } = useContext(BoardStableContext);
+  const { selectedSet, inspectedSet, movingSectionId } = useContext(SelectionStateContext);
   return <SectionNode
     id={id}
     data={data}
@@ -430,7 +471,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards = [], bo
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFitSection, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode = null, selectedNodeId = null, mode, inspecting, hostPick = false, isPublicReview = false, onRetryBoard = null, onResumeInterruptedBoard = null, sources, live, bridges, parkedBoards = [], boardOrder = null, agents, changeItems = noChangeItems, changeBatches, activeGlowBoardIds = null, previews, identities, mocks, moving, movingSectionId, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder), [scene, onFollow, moving, resolvedAnchors, parkedBoards, boardOrder]);
@@ -453,25 +494,29 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
     };
   }, [flowLinks?.followingLink, edges]);
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, isPublicReview, onRetryBoard, sources, live, bridges, agents, changeBatches, activeGlowBoardIdSet, previews, identities, mocks, canMoveBoards, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const stableConfig = useMemo(() => ({ active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, onSelect, onInspectBoard, onFitSection, onAnnotate, onUnbridgedEditAttempt, onPickSurfaceNode, selectedNodeId, mode, inspecting, hostPick, isPublicReview, onRetryBoard, onResumeInterruptedBoard, sources, live, bridges, previews, identities, mocks, canMoveBoards, onHoverBoard, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
+  const selectionState = useMemo(() => ({ selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIds: activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId }),
+    [selectedSet, inspectedSet, agents, changeItems, changeBatches, activeGlowBoardIdSet, movingSectionId, boardLeads, linkEmphasis, arrivalGlow, editingElementId]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>
-      <Selection.Provider value={choice}>
-        <FlowLinksContext.Provider value={flowLinks}>
-          <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
-            proOptions={{ hideAttribution: true }}
-            defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-            onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-            nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
-            panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
-            zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-            <PreserveStaticPorts adapter={adapter} />
-            <LinkAnchorZoomGuard onChange={setZoomReady} />
-          </ReactFlow>
-        </FlowLinksContext.Provider>
-      </Selection.Provider>
+      <BoardStableContext.Provider value={stableConfig}>
+        <SelectionStateContext.Provider value={selectionState}>
+          <FlowLinksContext.Provider value={flowLinks}>
+            <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
+              proOptions={{ hideAttribution: true }}
+              defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+              onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+              nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+              panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+              zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+              <PreserveStaticPorts adapter={adapter} />
+              <LinkAnchorZoomGuard onChange={setZoomReady} />
+            </ReactFlow>
+          </FlowLinksContext.Provider>
+        </SelectionStateContext.Provider>
+      </BoardStableContext.Provider>
     </Schedule.Provider>
   </div>;
 });

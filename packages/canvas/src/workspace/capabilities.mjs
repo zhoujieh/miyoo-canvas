@@ -43,7 +43,7 @@ export function createCapabilityGate(runtime = null) {
   const canDeleteAnnotation = entry => canEditAnnotation(entry);
 
   function canChangeMode(targetMode) {
-    if (targetMode === 'preview') return true;
+    if (targetMode === 'preview' || targetMode === 'zoom') return true;
     if (targetMode === 'edit' || targetMode === 'text' || targetMode === 'section') return canEditCanvas;
     if (targetMode === 'comment') return canWriteAnnotation;
     return false;
@@ -108,8 +108,8 @@ export function filterShortcutGroups(groups, gate) {
     const filtered = shortcuts.filter(item => {
       if (!canUndoRedo && UNDO_SHORTCUT_LABELS.has(item.label)) return false;
       if (!gate.canEditCanvas && EDIT_SHORTCUT_LABELS.has(item.label)) return false;
-      if (!gate.canWriteAnnotation && (item.label === '添加标注' || item.label === '评论换行' || item.label === '仅存修改单' || item.label === '交给 Agent')) return false;
-      if (!gate.canCollaborateAgent && (item.label === '交给 Agent' || item.label === '仅存修改单')) return false;
+      if (!gate.canWriteAnnotation && (item.label === '添加标注' || item.label === '评论换行' || item.label === '仅存修改单' || item.label === '交给 AI' || item.label === '交给 Agent')) return false;
+      if (!gate.canCollaborateAgent && (item.label === '交给 AI' || item.label === '交给 Agent' || item.label === '仅存修改单')) return false;
       if (!gate.canManageChanges && item.label === '仅存修改单') return false;
       return true;
     });

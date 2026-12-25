@@ -310,17 +310,43 @@ export function arrowPathOf(end, direction, size) {
   return `M ${roundCoord(first.x)} ${roundCoord(first.y)} L ${roundCoord(end.x)} ${roundCoord(end.y)} ${roundCoord(last.x)} ${roundCoord(last.y)}`;
 }
 
+const LABEL_CORNER_MARGIN = 12;
+const LABEL_ENDPOINT_MARGIN = 14;
+const LABEL_START_BREATHING = 8;
+const LABEL_SCAN_STEP = 10;
+
+/**
+ * 判断候选标签包围盒是否侵入任一拐角圆弧区域。
+ */
+export function boxNearCorner(box, corners) {
+  for (const { corner, radius } of corners ?? []) {
+    const pad = Math.max(radius, 8);
+    if (
+      box.left < corner.x + pad &&
+      box.right > corner.x - pad &&
+      box.top < corner.y + pad &&
+      box.bottom > corner.y - pad
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * 为连线文字标签生成候选沿线弧长序列：
- * 优先选择足够长、远离拐角圆弧与端点的直线段中段，再按安全区间向两侧微调；
- * 仅在所有直线段均过短或受阻时回退全路径中段扫描。
+ * - 先识别所有正交直线段，扣除两端拐角圆弧与端点安全边距，筛选出可完整容纳标签的安全直线段；
+ * - 在所有安全直线段中按离入口画板（dist = 0）由近及远排序，每段内优先取靠近起点一侧的安全位置；
+ * - 仅在所有安全直线段均放不下或受阻时，回退至次优直线段与全路径扫描兜底。
  */
 export function buildLabelDistanceCandidates(route, { collisionWidth = 0, height = 0 } = {}) {
   const total = route?.length ?? 0;
   if (total <= EPS) return { preferred: [0], fallback: [0] };
 
   const primitives = route?.primitives ?? [];
-  const straightSegments = [];
+  const safeSegments = [];
+  const unsafeSegments = [];
+
   for (let i = 0; i < primitives.length; i++) {
     const prim = primitives[i];
     if (prim.kind !== 'line' || prim.length <= EPS) continue;
@@ -328,45 +354,56 @@ export function buildLabelDistanceCandidates(route, { collisionWidth = 0, height
     const axisSpan = horizontal ? collisionWidth : height;
     const cornerBefore = i > 0;
     const cornerAfter = i < primitives.length - 1;
-    const startPad = axisSpan / 2 + (cornerBefore ? 12 : 14);
-    const endPad = axisSpan / 2 + (cornerAfter ? 12 : 14);
-    const safeStart = prim.startDist + startPad;
-    const safeEnd = prim.endDist - endPad;
-    const usable = safeEnd - safeStart;
-    const fits = usable >= 0;
-    const score = (fits ? 10000 : 0)
-      + (fits ? usable : prim.length - axisSpan)
-      + (horizontal ? 80 : 0)
-      + (cornerBefore && cornerAfter ? 40 : 0);
-    straightSegments.push({ prim, safeStart, safeEnd, fits, score });
+    const startMargin = cornerBefore ? LABEL_CORNER_MARGIN : LABEL_ENDPOINT_MARGIN;
+    const endMargin = cornerAfter ? LABEL_CORNER_MARGIN : LABEL_ENDPOINT_MARGIN;
+    const segSafeLen = prim.length - startMargin - endMargin;
+    const fits = segSafeLen >= axisSpan - EPS;
+    const safeStart = prim.startDist + startMargin + axisSpan / 2;
+    const safeEnd = Math.max(safeStart, prim.endDist - endMargin - axisSpan / 2);
+    const seg = { prim, safeStart, safeEnd, usable: segSafeLen - axisSpan };
+    if (fits) {
+      safeSegments.push(seg);
+    } else {
+      unsafeSegments.push(seg);
+    }
   }
 
-  straightSegments.sort((a, b) => b.score - a.score);
+  // 安全直线段按离入口画板（dist = 0）由近及远排序
+  safeSegments.sort((a, b) => a.prim.startDist - b.prim.startDist);
+  // 兜底直线段优先余量最接近可容纳者，余量相近时优先离起点更近者
+  unsafeSegments.sort((a, b) => {
+    const diff = b.usable - a.usable;
+    return Math.abs(diff) > EPS ? diff : a.prim.startDist - b.prim.startDist;
+  });
 
   const preferred = [];
-  const fallback = [];
-  const step = 12;
-
-  for (const seg of straightSegments) {
-    if (seg.fits) {
-      const mid = (seg.safeStart + seg.safeEnd) / 2;
-      preferred.push(mid);
-      for (let d = step; mid + d <= seg.safeEnd || mid - d >= seg.safeStart; d += step) {
-        if (mid + d <= seg.safeEnd) preferred.push(mid + d);
-        if (mid - d >= seg.safeStart) preferred.push(mid - d);
-      }
-    } else {
-      fallback.push((seg.prim.startDist + seg.prim.endDist) / 2);
+  for (const seg of safeSegments) {
+    const usable = Math.max(0, seg.safeEnd - seg.safeStart);
+    const anchor = seg.safeStart + Math.min(LABEL_START_BREATHING, usable / 2);
+    preferred.push(anchor);
+    if (anchor - seg.safeStart > EPS) {
+      preferred.push(seg.safeStart);
     }
+    for (let dist = anchor + LABEL_SCAN_STEP; dist < seg.safeEnd - EPS; dist += LABEL_SCAN_STEP) {
+      preferred.push(dist);
+    }
+    if (seg.safeEnd - anchor > EPS) {
+      preferred.push(seg.safeEnd);
+    }
+  }
+
+  const fallback = [];
+  for (const seg of unsafeSegments) {
+    fallback.push((seg.prim.startDist + seg.prim.endDist) / 2);
   }
 
   const minMargin = Math.min(total * 0.25, Math.max(collisionWidth / 2 + 12, 24));
   const midTotal = total / 2;
   fallback.push(midTotal);
   const maxReach = Math.max(midTotal, total - minMargin);
-  for (let d = step; midTotal + d <= maxReach || midTotal - d >= minMargin; d += step) {
-    if (midTotal + d <= maxReach) fallback.push(midTotal + d);
+  for (let d = LABEL_SCAN_STEP; midTotal + d <= maxReach || midTotal - d >= minMargin; d += LABEL_SCAN_STEP) {
     if (midTotal - d >= minMargin) fallback.push(midTotal - d);
+    if (midTotal + d <= maxReach) fallback.push(midTotal + d);
   }
 
   return { preferred, fallback };

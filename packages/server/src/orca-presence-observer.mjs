@@ -222,29 +222,49 @@ export function syncInferredOrcaPresence({
 }
 
 /**
- * 落盘孤儿 `x-agent-status: 'building'` 自动清洗：
- * 对已有真实 URL 但仍残留 `x-agent-status: 'building'` 且当前无活跃 Agent `generating` 的画板，
- * 自动从 `canvas/canvas.json` 清除瞬态字段并同步 `layoutGuard.recordKnownPatch` 防误报外部修改。
+ * 落盘孤儿 `x-agent-status: 'building'` 自动清洗与僵尸占位板防转圈收口：
+ * - 已有真实 URL 但仍残留 `x-agent-status: 'building'` 且当前无活跃 Agent `generating` 的画板：清除瞬态字段；
+ * - 所属会话结束/异常退出（`endedAgentIds` 非空）时，扫描该会话仍停留在 `x-agent-status: 'building'` 的占位骨架板，
+ *   清理残留活跃光标并将其转为 `x-agent-status: 'interrupted'` + `x-agent-interrupted: { resumable: true, ... }`，不留永久转圈僵尸板；
+ * - 同步 `layoutGuard.recordKnownPatch` 防误报外部修改。
  */
 export async function reconcileOrphanBuildingBoards({
   descDir,
   presenceHub = null,
   layoutGuard = null,
+  endedAgentIds = null,
+  now = new Date().toISOString(),
 } = {}) {
-  if (!descDir) return { cleanedBoardIds: [] };
+  if (!descDir) return { cleanedBoardIds: [], interruptedBoardIds: [] };
+  const endedSet = new Set(
+    Array.isArray(endedAgentIds) || endedAgentIds instanceof Set
+      ? [...endedAgentIds].filter(id => typeof id === 'string' && id.trim())
+      : [],
+  );
+  if (endedSet.size > 0 && presenceHub?.removeIfPresent) {
+    for (const aid of endedSet) {
+      try {
+        const cur = presenceHub.get?.(aid);
+        if (cur && cur.action !== 'done' && cur.action !== 'idle') {
+          presenceHub.removeIfPresent(aid);
+        }
+      } catch {}
+    }
+  }
+
   const canvasFile = path.join(descDir, 'canvas.json');
   let initial;
   try {
     initial = await read(canvasFile);
   } catch (error) {
-    if (error?.code === 'ENOENT') return { cleanedBoardIds: [] };
-    return { cleanedBoardIds: [] };
+    if (error?.code === 'ENOENT') return { cleanedBoardIds: [], interruptedBoardIds: [] };
+    return { cleanedBoardIds: [], interruptedBoardIds: [] };
   }
 
   const activeGeneratingBoardIds = new Set();
   const liveAgents = presenceHub?.snapshot?.()?.agents ?? [];
   for (const agent of liveAgents) {
-    if (!agent) continue;
+    if (!agent || endedSet.has(agent.agentId)) continue;
     if (Array.isArray(agent.targets) && agent.targets.length > 0) {
       for (const target of agent.targets) {
         if (target?.boardId && target.action === 'generating') {
@@ -256,7 +276,7 @@ export async function reconcileOrphanBuildingBoards({
     }
   }
 
-  const shouldCleanBoard = board => {
+  const shouldCleanUrlBoard = board => {
     if (!board || board['x-agent-status'] !== 'building') return false;
     if (activeGeneratingBoardIds.has(board.id)) return false;
     const src = board.source;
@@ -266,40 +286,72 @@ export async function reconcileOrphanBuildingBoards({
     ));
   };
 
-  const candidates = (initial.data?.scenes ?? []).filter(shouldCleanBoard);
-  if (!candidates.length) return { cleanedBoardIds: [] };
+  const shouldInterruptPlaceholder = board => {
+    if (endedSet.size === 0) return false;
+    if (!board || board['x-agent-status'] !== 'building') return false;
+    if (activeGeneratingBoardIds.has(board.id)) return false;
+    const isPlaceholder = !board.source || board.source.kind === 'placeholder';
+    if (!isPlaceholder) return false;
+    const owner = typeof board['x-agent-owner'] === 'string' && board['x-agent-owner'].trim()
+      ? board['x-agent-owner'].trim()
+      : null;
+    if (owner) return endedSet.has(owner);
+    return activeGeneratingBoardIds.size === 0;
+  };
+
+  const hasCandidates = (initial.data?.scenes ?? []).some(
+    board => shouldCleanUrlBoard(board) || shouldInterruptPlaceholder(board),
+  );
+  if (!hasCandidates) return { cleanedBoardIds: [], interruptedBoardIds: [] };
 
   const cleanedBoardIds = [];
+  const interruptedBoardIds = [];
   for (let attempt = 0; attempt < 4; attempt += 1) {
     let current;
     try {
       current = attempt === 0 ? initial : await read(canvasFile);
     } catch {
-      return { cleanedBoardIds: [] };
+      return { cleanedBoardIds: [], interruptedBoardIds: [] };
     }
     const batchCleaned = [];
+    const batchInterrupted = [];
     try {
       const written = await patch(canvasFile, canvas => {
         if (!Array.isArray(canvas?.scenes)) return canvas;
         for (const board of canvas.scenes) {
-          if (shouldCleanBoard(board)) {
+          if (shouldCleanUrlBoard(board)) {
             delete board['x-agent-status'];
+            delete board['x-agent-owner'];
+            delete board['x-agent-interrupted'];
             batchCleaned.push(board.id);
+          } else if (shouldInterruptPlaceholder(board)) {
+            const owner = typeof board['x-agent-owner'] === 'string' && board['x-agent-owner'].trim()
+              ? board['x-agent-owner'].trim()
+              : null;
+            board['x-agent-status'] = 'interrupted';
+            board['x-agent-interrupted'] = {
+              reason: 'session_ended',
+              at: now,
+              resumable: true,
+              ...(owner ? { agentId: owner } : {}),
+            };
+            batchInterrupted.push(board.id);
           }
         }
         return canvas;
       }, { expectedEtag: current.etag });
-      if (batchCleaned.length > 0) {
+      if (batchCleaned.length > 0 || batchInterrupted.length > 0) {
         layoutGuard?.recordKnownPatch?.('canvas', written.etag, written.data);
         cleanedBoardIds.push(...batchCleaned);
+        interruptedBoardIds.push(...batchInterrupted);
       }
-      return { cleanedBoardIds };
+      return { cleanedBoardIds, interruptedBoardIds };
     } catch (error) {
       if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 3) {
         continue;
       }
-      return { cleanedBoardIds: [] };
+      return { cleanedBoardIds: [], interruptedBoardIds: [] };
     }
   }
-  return { cleanedBoardIds };
+  return { cleanedBoardIds, interruptedBoardIds };
 }

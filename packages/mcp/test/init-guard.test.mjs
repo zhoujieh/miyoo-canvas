@@ -37,7 +37,7 @@ test('[MCP] isMiyooSourceRepoRoot 识别 MiYoo 源码仓并排除普通项目与
   t.after(async () => rm(temp, { recursive: true, force: true }));
 
   assert.equal(await isMiyooSourceRepoRoot(repoRoot), true);
-  assert.equal(await isMiyooSourceRepoRoot(path.join(repoRoot, 'examples', 'demo-shop')), false);
+  assert.equal(await isMiyooSourceRepoRoot(path.join(repoRoot, 'assets', 'starter-project')), false);
 
   const normalProj = path.join(temp, 'normal-app');
   await mkdir(normalProj, { recursive: true });

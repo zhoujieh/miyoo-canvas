@@ -10,7 +10,7 @@ export {
   validate,
   validateDocument,
 } from './validate.mjs';
-export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
+export { mergePatchLayout, patch, read, StoreError, withFileLock, write } from './store.mjs';
 export {
   backupBeforeSchemaUpgrade,
   compareSchemaVersions,
@@ -64,15 +64,23 @@ export {
   isKnownBridgePageType,
 } from './bridge-messages.mjs';
 export {
+  BUILTIN_CONTAINER_TEMPLATE_VARS,
   CONTAINER_MATCH_VALUES,
   FORBIDDEN_PROTOTYPE_KEYS,
+  PLATFORM_DEFAULT_SAFE_AREAS,
   boardDeclaresAppContext,
+  collectContainerTemplateVars,
   containerMatchesContext,
+  diagnoseMissingContainerTemplateVars,
   findContainerPrototypePollution,
+  findMissingContainerTemplateVars,
+  inferClientTypeFromDevice,
   isAppContainerActive,
   isAppHost,
   isForbiddenPrototypeKey,
   mergeProfileServicesWithCanvas,
+  resolveBoardRuntimeContext,
+  resolveContainerClientType,
 } from './container.mjs';
 export {
   INTERNAL_MIYOO_COOKIE_RE,
@@ -84,3 +92,63 @@ export {
   isValidServiceLoginPath,
   resolveServiceLoginUrl,
 } from './service-login.mjs';
+export {
+  ANCHOR_TRAIL_ACTIONS,
+  ANCHOR_TRUST_DOMAINS,
+  ELEMENT_ANCHOR_VERSION,
+  MAX_ANCHOR_FRAMES,
+  MAX_ANCHOR_TRAIL_STEPS,
+  MAX_CROP_BYTES,
+  MAX_SOURCE_COMPONENTS,
+  SUPPORTED_SOURCE_REF_EXTENSIONS,
+  classifyClasses,
+  computeCanonicalAnchorId,
+  deriveBoardPointFromAnchor,
+  forcePublicAnnotationTrust,
+  isDynamicOrAtomicClass,
+  isEphemeralId,
+  normalizeAnchorRouteKey,
+  normalizeElementAnchor,
+  normalizeNativeLocator,
+  normalizeWorldPoint,
+  parseLegacyNestedSelector,
+  sanitizeAnchorRoute,
+  sanitizeRelativeSourceFile,
+  sanitizeSourceHint,
+  sanitizeSourceRef,
+  stripPublicAnchorFields,
+} from './element-anchor.mjs';
+export {
+  DEFAULT_LOGICAL_VIEWPORT_WIDTH,
+  DEFAULT_MINIAPP_CAPSULE,
+  DEFAULT_MINIAPP_DESIGN_WIDTH,
+  NATIVE_PLATFORMS,
+  SOURCE_KINDS,
+  SURFACE_KINDS,
+  SURFACE_UNITS,
+  convertSurfaceUnit,
+  normalizeBoardSurface,
+  normalizeNativePlatform,
+  normalizeSurfaceKind,
+  surfaceUnitForBoard,
+  toCanonicalSceneGraph,
+} from './surface-model.mjs';
+export {
+  DEFAULT_UI_TREE_CELL_SIZE,
+  UI_NODE_TREE_VERSION,
+  createUiTreeSpatialIndex,
+  detectCapsuleCollisions,
+  hitTestUiNodeTree,
+  normalizeUiNode,
+  normalizeUiNodeTree,
+  resolveCapsuleRect,
+  validateUiNodeTree,
+} from './ui-node-tree.mjs';
+export {
+  DEFAULT_SPATIAL_CELL_SIZE,
+  createSpatialGridIndex,
+  queryAabb,
+  querySegmentCorridor,
+  removeSpatialItem,
+  updateSpatialItem,
+} from './layout/spatial-index.mjs';

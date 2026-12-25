@@ -107,7 +107,7 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   return {
     unifiedState,
     unifiedLabel: unifiedState === UNIFIED_CHANGE_STATE.AWAITING_VERIFY && item.status === CHANGE_STATUS.REPLIED
-      ? 'Agent 已回复，待你验收'
+      ? 'AI 已回复，待你验收'
       : (UNIFIED_STATE_LABELS[unifiedState] ?? '待发送'),
     boardId,
     anchorInfo: item.anchorInfo ?? {
