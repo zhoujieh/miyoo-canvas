@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/server",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -32,6 +32,6 @@
     "test": "node build.mjs && node --test"
   },
   "dependencies": {
-    "@miyoo/schema": "0.13.1"
+    "@miyoo/schema": "0.14.0"
   }
 }
