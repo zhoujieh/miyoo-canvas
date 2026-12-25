@@ -70,12 +70,13 @@ export function DeviceFrame({
     rightTone = appearance?.rightTone ?? defaultTone;
   }
   const bottomTone = tabBar && activeLayerIndex === 0 ? defaultTone : (appearance?.bottomTone ?? defaultTone);
+  const hideChromeBars = surfaceInfo.kind === 'native-app';
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     data-surface-kind={surfaceInfo.kind}
     style={{ '--screen-width': w + 'px', '--device-safe-bottom': bottom + 'px', width: w, height: h }}>
-    {statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
+    {!hideChromeBars && statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
         <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
@@ -85,7 +86,7 @@ export function DeviceFrame({
         </HStack>
       </>}
     </div>}
-    {statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay="true"
+    {!hideChromeBars && statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay="true"
       style={{ width: right, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
       {cameraCutout && <div className="device-duo-camera" />}
@@ -101,7 +102,7 @@ export function DeviceFrame({
         device={board.device}
       />
     )}
-    {bottom > 0 && kind === 'phone' && <div className="device-home" data-overlay="true" data-tone={bottomTone}
+    {!hideChromeBars && bottom > 0 && kind === 'phone' && <div className="device-home" data-overlay="true" data-tone={bottomTone}
       style={{ height: bottom }} aria-hidden="true" />}
   </div>;
 

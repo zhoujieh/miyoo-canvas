@@ -48,6 +48,9 @@ export function NativeLiveContainer({
   const [liveUiTree, setLiveUiTree] = useState(null);
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
+  const [attachPhase, setAttachPhase] = useState('idle');
+  const [attachError, setAttachError] = useState('');
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -58,6 +61,7 @@ export function NativeLiveContainer({
   const wheelPendingRef = useRef(false);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
+  const liveReady = liveActive && attachPhase === 'live';
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
 
   const markBurst = useCallback(() => {
@@ -65,14 +69,18 @@ export function NativeLiveContainer({
   }, []);
 
   const sendInput = useCallback(event => {
-    if (!event) return;
+    if (!event || !liveReady) return;
     markBurst();
     void postNativeLive({ action: 'input', boardId: board.id, event }).catch(() => {});
-  }, [board.id, markBurst]);
+  }, [board.id, liveReady, markBurst]);
 
   // 预览模式选中 → 附着到单共享模拟器 + 自适应轮询（支持 304 零字节）
   useEffect(() => {
-    if (!liveActive) return undefined;
+    if (!liveActive) {
+      setAttachPhase('idle');
+      setAttachError('');
+      return undefined;
+    }
     let cancelled = false;
     let timer = 0;
     const controller = new AbortController();
@@ -109,10 +117,32 @@ export function NativeLiveContainer({
       }
     }
 
+    setAttachPhase('connecting');
+    setAttachError('');
     markBurst();
     void postNativeLive({ action: 'attach', boardId: board.id }, { signal: controller.signal })
-      .then(res => (res.ok ? pollFrame() : null))
-      .catch(() => {});
+      .then(async res => {
+        if (cancelled) return;
+        if (res.ok) {
+          setAttachPhase('live');
+          void pollFrame();
+          return;
+        }
+        let message = '共享模拟器连接失败';
+        try {
+          const payload = await res.json();
+          if (payload?.message) message = String(payload.message);
+        } catch { /* 保持默认文案 */ }
+        if (!cancelled) {
+          setAttachError(message);
+          setAttachPhase('error');
+        }
+      })
+      .catch(err => {
+        if (cancelled || err?.name === 'AbortError') return;
+        setAttachError(err?.message ? String(err.message) : '共享模拟器连接失败');
+        setAttachPhase('error');
+      });
 
     return () => {
       cancelled = true;
@@ -120,7 +150,7 @@ export function NativeLiveContainer({
       controller.abort();
       void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
     };
-  }, [liveActive, board.id, markBurst]);
+  }, [liveActive, board.id, markBurst, retryNonce]);
 
   // 切到 V / C 时同步实时屏幕控件树
   useEffect(() => {
@@ -138,7 +168,7 @@ export function NativeLiveContainer({
   // 原生非被动 wheel 监听：在激活的原生容器内滚动直接驱动 App 滑动
   useEffect(() => {
     const el = containerRef.current;
-    if (!liveActive || !el) return undefined;
+    if (!liveReady || !el) return undefined;
     const handleWheel = event => {
       if (event.metaKey || event.ctrlKey || event.defaultPrevented) return;
       if (el.closest?.('[data-space-pan]')) return;
@@ -159,10 +189,10 @@ export function NativeLiveContainer({
     };
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [liveActive, sendInput]);
+  }, [liveReady, sendInput]);
 
   const handlePointerDown = useCallback(event => {
-    if (!liveActive || event.button !== 0) return;
+    if (!liveReady || event.button !== 0) return;
     if (containerRef.current?.closest?.('[data-space-pan]')) return;
     const rect = event.currentTarget.getBoundingClientRect();
     pointerRef.current = {
@@ -177,22 +207,22 @@ export function NativeLiveContainer({
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     inputRef.current?.focus({ preventScroll: true });
-  }, [liveActive]);
+  }, [liveReady]);
 
   const handlePointerUp = useCallback(event => {
     const start = pointerRef.current;
     pointerRef.current = null;
-    if (!liveActive || !start || start.pointerId !== event.pointerId) return;
+    if (!liveReady || !start || start.pointerId !== event.pointerId) return;
     const gesture = classifyPointerGesture(start, {
       clientX: event.clientX,
       clientY: event.clientY,
       timestamp: Date.now(),
     });
     if (gesture) sendInput(gesture);
-  }, [liveActive, sendInput]);
+  }, [liveReady, sendInput]);
 
   const handleKeyDown = useCallback(event => {
-    if (!liveActive || composingRef.current) return;
+    if (!liveReady || composingRef.current) return;
     if (event.key === 'Escape') {
       inputRef.current?.blur();
       return;
@@ -202,7 +232,7 @@ export function NativeLiveContainer({
       event.stopPropagation();
       sendInput({ kind: 'key', key: event.key });
     }
-  }, [liveActive, sendInput]);
+  }, [liveReady, sendInput]);
 
   const flushText = useCallback(text => {
     if (!text) return;
@@ -219,8 +249,9 @@ export function NativeLiveContainer({
       className="device-native-live nodrag"
       data-surface-kind="native-app"
       data-native-live-active={liveActive ? 'true' : undefined}
-      onPointerDown={liveActive ? handlePointerDown : undefined}
-      onPointerUp={liveActive ? handlePointerUp : undefined}
+      data-native-live-phase={liveActive ? attachPhase : undefined}
+      onPointerDown={liveReady ? handlePointerDown : undefined}
+      onPointerUp={liveReady ? handlePointerUp : undefined}
       onPointerCancel={() => { pointerRef.current = null; }}
     >
       {displaySrc && !broken ? (
@@ -249,6 +280,29 @@ export function NativeLiveContainer({
           }}
           onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(v => v + 1); } : undefined}
         />
+      )}
+      {liveActive && (attachPhase === 'connecting' || attachPhase === 'error') && (
+        <div
+          className="device-native-live-status"
+          data-phase={attachPhase}
+          role="status"
+          aria-live="polite"
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <span>{attachPhase === 'connecting' ? '正在连接共享模拟器…' : attachError}</span>
+          {attachPhase === 'error' && (
+            <button
+              type="button"
+              className="device-native-live-retry"
+              onClick={event => {
+                event.stopPropagation();
+                setRetryNonce(n => n + 1);
+              }}
+            >
+              重试
+            </button>
+          )}
+        </div>
       )}
       {liveActive && (
         <textarea

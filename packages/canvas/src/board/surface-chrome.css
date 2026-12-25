@@ -152,6 +152,42 @@
   resize: none;
 }
 
+.device-native-live-status {
+  position: absolute;
+  inset-block-start: var(--spacing-md);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: calc(100% - var(--spacing-md) * 2);
+  padding: 6px 10px;
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--colors-border-strong);
+  background: var(--glass-surface);
+  color: var(--colors-device-dark);
+  font: var(--typography-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-native-live-status[data-phase="error"] {
+  border-color: var(--colors-danger);
+  color: var(--colors-danger);
+}
+
+.device-native-live-retry {
+  border: 0;
+  border-radius: var(--rounded-full);
+  padding: 2px 8px;
+  background: var(--colors-danger);
+  color: var(--colors-white);
+  font: var(--typography-caption);
+  cursor: pointer;
+}
+
 .device-surface-driver-badge {
   position: absolute;
   inset-block-start: var(--spacing-xs);

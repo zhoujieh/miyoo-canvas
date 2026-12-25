@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildToolExecEnv } from './surface-capture.mjs';
 
-const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 const A11Y_TIMEOUT_MS = 18_000;
 const COMPANION_READY_TIMEOUT_MS = 10_000;
 const COMPANION_POLL_MS = 80;
