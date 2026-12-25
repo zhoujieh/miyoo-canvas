@@ -441,22 +441,17 @@ export function CompanionCapsule({
       onCompositionEnd={() => onComposingChange?.(false)}
     >
       {slashOpen && (
-        <div
-          className="companion-slash-slot"
-          data-testid="companion-composer-slash-slot"
-          data-placement={slashPlacement}
-        >
-          <SlashCommandMenu
-            items={slashItems}
-            activeIndex={activeIndex}
-            selectedIds={selectedSlashIds}
-            query={slashTrigger?.query ?? ''}
-            placement={slashPlacement}
-            onHoverIndex={setActiveIndex}
-            onSelect={handleChooseSlashItem}
-            onClose={() => setDismissedSig(slashSig)}
-          />
-        </div>
+        <SlashCommandMenu
+          anchorRef={capsuleRef}
+          items={slashItems}
+          activeIndex={activeIndex}
+          selectedIds={selectedSlashIds}
+          query={slashTrigger?.query ?? ''}
+          placement={slashPlacement}
+          onHoverIndex={setActiveIndex}
+          onSelect={handleChooseSlashItem}
+          onClose={() => setDismissedSig(slashSig)}
+        />
       )}
 
       <motion.div
@@ -601,7 +596,7 @@ export function CompanionCapsule({
                 {triggerProps => (
                   <IconButton
                     {...triggerProps}
-                    size="md"
+                    size="sm"
                     variant="ghost"
                     className="companion-agent-trigger companion-capsule-icon-btn"
                     label="选择会话与模型"
@@ -688,7 +683,7 @@ export function CompanionCapsule({
             >
               {voice?.availability?.visible && promptVoicePhase !== 'recording' && (
                 <IconButton
-                  size="md"
+                  size="sm"
                   variant="ghost"
                   className="companion-capsule-icon-btn"
                   label="中文语音输入"
@@ -700,7 +695,7 @@ export function CompanionCapsule({
                 />
               )}
               <ChatSendButton
-                size="md"
+                size="sm"
                 className="companion-send-btn"
                 data-testid="companion-composer-send"
                 sendIcon={<Glyph name="ArrowUp" size={18} />}

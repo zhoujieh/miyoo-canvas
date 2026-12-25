@@ -389,13 +389,9 @@
   justify-content: center;
 }
 
-/* 左侧 + 与右侧语音共享 32×32px 极简透明圆形按钮样式（严格复用语义 Token，双主题对称，默认态高对比度 >= 3:1） */
+/* 左侧 + 与右侧语音走组件库 size="sm" 尺寸，零硬编码像素宽高（严格复用语义 Token，双主题对称） */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
 .companion-capsule-icon-btn {
-  inline-size: 32px;
-  min-inline-size: 32px;
-  block-size: 32px;
-  min-block-size: 32px;
   padding: 0;
   color: color-mix(in srgb, var(--colors-text) 82%, transparent);
   background: transparent;

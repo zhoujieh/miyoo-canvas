@@ -540,10 +540,40 @@ test('[业务] companion-entry（#130K）：368px 舒展胶囊、展开保留极
     store,
   }));
   assert.equal(capturedSurface.props.animate.width, 368);
-  assert.equal(capturedSurface.props.animate.borderRadius, 9999);
+  assert.equal(capturedSurface.props.animate.borderRadius, 24);
   assert.match(composerHtml, /data-testid="companion-pill-brand-ring"/, '展开为胶囊后持续保留极光边框');
   assert.match(composerHtml, /data-testid="companion-trigger-plus"/, '左侧触发器默认为干净 + 号');
   assert.match(composerHtml, /data-glyph="Plus"/);
+
+  // 评论草稿态不渲染 AI 悬浮球紫蓝外环，保持纯净 .ui-glass 液态玻璃胶囊
+  const commentDraftHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT, draftId: 'draft-1', point: { x: 480, y: 320 } },
+    }),
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect,
+    store,
+  }));
+  assert.doesNotMatch(commentDraftHtml, /data-testid="companion-pill-brand-ring"/, '评论草稿态绝不渲染紫蓝 MiyooStatusRing 外环');
+
+  // 胶囊按钮统一走组件库 size="sm"（验证渲染树上的真实 size prop，严禁读源码文本正则）
+  let capturedCapsuleTree = null;
+  function CapsuleProbe(props) {
+    capturedCapsuleTree = CompanionCapsule(props);
+    return capturedCapsuleTree;
+  }
+  renderToStaticMarkup(React.createElement(CapsuleProbe, {
+    text: 'hello',
+    canSubmit: true,
+    voice: { availability: { visible: true } },
+    onChangeText: () => {},
+  }));
+  const voiceTrigger = findElementInTree(capturedCapsuleTree, el => el?.props?.['data-testid'] === 'companion-voice-trigger');
+  const sendTrigger = findElementInTree(capturedCapsuleTree, el => el?.props?.['data-testid'] === 'companion-composer-send');
+  assert.equal(voiceTrigger?.props?.size, 'sm', '语音按钮必须使用组件库 size="sm"');
+  assert.equal(sendTrigger?.props?.size, 'sm', '发送按钮必须使用组件库 size="sm"');
 
   const cardHtml = renderToStaticMarkup(React.createElement(SurfaceProbe, {
     state: createCompanionEntryState({ phase: COMPANION_STATES.SESSION_CARD, anchor: boardAnchor, lockedSide: 'right' }),

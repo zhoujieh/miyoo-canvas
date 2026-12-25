@@ -8,7 +8,13 @@
   max-block-size: 280px;
   border-radius: var(--rounded-lg);
   overflow: hidden;
-  z-index: 70;
+  z-index: 80;
+}
+
+.slash-command-menu--portal {
+  position: fixed;
+  margin: 0;
+  z-index: 80;
 }
 
 .slash-command-list {

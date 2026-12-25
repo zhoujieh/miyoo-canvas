@@ -311,18 +311,18 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
 });
 
 test('[业务] 气泡浮层 160ms 原位入场 + 190ms 镜像回缩动效 + Click 锁定防滑出关闭 + 收起恢复底层 AI 悬浮球', async () => {
-  // 1) 入场 140–180ms 零拖尾位移；退场 180–200ms 镜像回缩至气泡锚点
+  // 1) 气泡浮层从原 34×34px 气泡中心连续形变展开与镜像回缩（首帧 opacity: 1 零毛玻璃闪烁）
   assert.ok(PIN_POPOVER_ENTER_DURATION_S >= 0.14 && PIN_POPOVER_ENTER_DURATION_S <= 0.18);
   assert.ok(PIN_POPOVER_MOTION_DURATION_S >= 0.18 && PIN_POPOVER_MOTION_DURATION_S <= 0.2);
   const topMotion = resolvePinPopoverMotion({ side: 'top', reduced: false });
   assert.equal(topMotion.initial.opacity, 1);
-  assert.ok(topMotion.initial.scale < 1);
+  assert.ok(topMotion.initial.scale < 0.5);
   assert.equal(topMotion.initial.x, 0);
-  assert.equal(topMotion.initial.y, 0);
-  assert.equal(topMotion.transition.duration, PIN_POPOVER_ENTER_DURATION_S);
+  assert.equal(topMotion.initial.y, 24);
+  assert.equal(topMotion.transition.type, 'spring');
   assert.equal(topMotion.exit.opacity, 0);
-  assert.ok(topMotion.exit.scale < 1);
-  assert.equal(topMotion.exit.y, 10);
+  assert.ok(topMotion.exit.scale < 0.5);
+  assert.equal(topMotion.exit.y, 24);
   assert.equal(topMotion.exit.transition.duration, PIN_POPOVER_MOTION_DURATION_S);
 
   const reducedMotion = resolvePinPopoverMotion({ side: 'top', reduced: true });
@@ -385,4 +385,67 @@ test('[业务] 气泡浮层 160ms 原位入场 + 190ms 镜像回缩动效 + Clic
   assert.deepEqual(state.anchor, boardAnchor);
   assert.equal(state.focusPinId, null);
   assert.equal(state.pinLocked, false);
+
+  // 3) AI 悬浮球入口：Chat 点最小化（OPEN_COMPOSER locked: true）后稳稳停留胶囊态，鼠标移出绝不秒关
+  let pillState = reduceCompanionEntry(createCompanionEntryState(), { type: 'SET_ANCHOR', anchor: boardAnchor });
+  pillState = reduceCompanionEntry(pillState, { type: 'OPEN_SESSION_CARD', side: 'right' });
+  assert.equal(pillState.phase, COMPANION_STATES.SESSION_CARD);
+  pillState = reduceCompanionEntry(pillState, { type: 'OPEN_COMPOSER', side: 'right', locked: true });
+  assert.equal(pillState.phase, COMPANION_STATES.COMPOSER);
+  assert.equal(pillState.pinLocked, true);
+  // 鼠标因卡片变矮落到胶囊外触发 POINTER_LEAVE → 必须保持 COMPOSER 不进 HOVER_LEAVING
+  pillState = reduceCompanionEntry(pillState, { type: 'POINTER_LEAVE' });
+  assert.equal(pillState.phase, COMPANION_STATES.COMPOSER);
+  // 点外部/Esc/DISMISS 后才收起回 PILL 并解除锁定
+  pillState = reduceCompanionEntry(pillState, { type: 'DISMISS' });
+  assert.equal(pillState.phase, COMPANION_STATES.PILL);
+  assert.equal(pillState.pinLocked, false);
+});
+
+test('[业务] 空格平移后同步松手光标 lastPointerPoint（普通 pointermove 绝不逃跑）+ COMMENT_PIN_SIZE = 34', async () => {
+  const { COMMENT_PIN_SIZE, bindCompanionPointerTracker } = await import('../../src/agents/companion-entry-model.mjs');
+  assert.equal(COMMENT_PIN_SIZE, 34);
+
+  const listeners = new Map();
+  const fakeWin = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: type => listeners.delete(type),
+  };
+  let spacePanning = false;
+  const fakeDoc = {
+    querySelector: sel => (sel === '.canvas-plane[data-space-pan]' && spacePanning ? {} : null),
+  };
+  const committed = [];
+  let currentState = createCompanionEntryState({ phase: COMPANION_STATES.PILL });
+  const dispose = bindCompanionPointerTracker({
+    win: fakeWin,
+    doc: fakeDoc,
+    getState: () => currentState,
+    onCommitPoint: (pt, meta) => committed.push({ ...pt, fromSpacePan: Boolean(meta?.fromSpacePan) }),
+  });
+
+  // 普通 pointermove 绝不触发提交（防 hover 圆球逃跑）
+  listeners.get('pointermove')({ clientX: 500, clientY: 300 });
+  assert.equal(committed.length, 0);
+
+  // 按住空格拖动画布：pointerup 与 keyup(Space) 均把松手后光标同步写入 lastPointerPoint
+  spacePanning = true;
+  currentState = createCompanionEntryState({ phase: COMPANION_STATES.HIDDEN, gestureSuppressed: true });
+  listeners.get('keydown')({ code: 'Space', key: ' ' });
+  listeners.get('pointermove')({ clientX: 740, clientY: 460 });
+  listeners.get('pointerup')({ clientX: 742, clientY: 465 });
+  assert.deepEqual(committed.at(-1), { x: 742, y: 465, fromSpacePan: true });
+
+  spacePanning = false;
+  listeners.get('pointermove')({ clientX: 760, clientY: 480 });
+  listeners.get('keyup')({ code: 'Space', key: ' ' });
+  assert.deepEqual(committed.at(-1), { x: 760, y: 480, fromSpacePan: true });
+
+  // 已展开态（COMPOSER）松空格不误刷
+  const countBefore = committed.length;
+  currentState = createCompanionEntryState({ phase: COMPANION_STATES.COMPOSER, gestureSuppressed: false });
+  listeners.get('keydown')({ code: 'Space', key: ' ' });
+  listeners.get('keyup')({ code: 'Space', key: ' ' });
+  assert.equal(committed.length, countBefore);
+  dispose();
 });

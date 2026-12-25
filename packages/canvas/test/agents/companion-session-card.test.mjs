@@ -114,9 +114,9 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
   assert.match(html, /data-testid="companion-restore-hint"/);
   assert.match(html, /data-testid="companion-ask-user-card"/);
   assert.match(html, /data-testid="companion-followup-voice-trigger"/);
-  assert.match(html, /data-testid="companion-slash-menu-slot"/);
   assert.match(html, /data-testid="mock-slash-menu"/);
   assert.equal(typeof slashContext?.setValue, 'function');
+  assert.equal(typeof slashContext?.anchorRef, 'object');
   assert.equal(slashContext?.isDisabled, false);
   assert.doesNotMatch(html, /companion-session-layout-host/);
   assert.doesNotMatch(html, /companion-session-body/);

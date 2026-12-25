@@ -15,9 +15,8 @@ import { CompanionEntryPortal } from './companion-entry';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_STATES,
-  buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
-  reduceCompanionEntry, resolveChangeItemLocateAction,
-  resolveRestoreTrustDomain, shouldRecordCompanionPointerEvent,
+  bindCompanionPointerTracker, buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
+  reduceCompanionEntry, resolveChangeItemLocateAction, resolveRestoreTrustDomain,
 } from './companion-entry-model.mjs';
 import {
   companionAnchorSignature, companionLayoutSnapshotSignature,
@@ -133,15 +132,13 @@ export function useCompanionWorkspace({
     setLayoutSnapshot(nextSnapshot);
   }, []);
 
-  // 仅在用户主动操作落点（pointerdown）更新 lastPointerPoint，严禁普通 pointermove 改写导致鼠标去 hover 入口时圆球逃跑
+  // 主动落点（pointerdown）及空格平移松手/松空格时更新 lastPointerPoint，严禁普通 pointermove 改写导致 hover 逃跑
   useEffect(() => {
     if (!canCollaborateAgent || typeof window === 'undefined') return undefined;
-    const recordPointer = event => {
-      if (!shouldRecordCompanionPointerEvent(event)) return;
-      setLastPointerPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) });
-    };
-    window.addEventListener('pointerdown', recordPointer, { capture: true, passive: true });
-    return () => window.removeEventListener('pointerdown', recordPointer, { capture: true });
+    return bindCompanionPointerTracker({
+      getState: () => stateRef.current,
+      onCommitPoint: (pt, meta) => { setLastPointerPoint(pt); if (meta?.fromSpacePan) setLayoutVersion(v => v + 1); },
+    });
   }, [canCollaborateAgent]);
 
   const sceneBoundAgent = useMemo(() => {

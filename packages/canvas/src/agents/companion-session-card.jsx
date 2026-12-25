@@ -140,6 +140,7 @@ export function CompanionSessionCard({
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
+  const composerShellRef = useRef(null);
   const initialScrollSettledRef = useRef(false);
   const prevFocusTurnIdRef = useRef(focusTurnId);
 
@@ -300,6 +301,7 @@ export function CompanionSessionCard({
       setValue: setFollowUpText,
       onChange: setFollowUpText,
       isDisabled: sending,
+      anchorRef: composerShellRef,
     })
     : null);
 
@@ -316,11 +318,7 @@ export function CompanionSessionCard({
       onCompositionStart={() => setComposing(true)}
       onCompositionEnd={() => setComposing(false)}
     >
-      {resolvedSlashMenu && (
-        <div className="csc-slash-slot" data-testid="companion-slash-menu-slot">
-          {resolvedSlashMenu}
-        </div>
-      )}
+      {resolvedSlashMenu}
       {showContextStrip && (
         <div className="csc-context-strip">
           {(hasStyleContext || contextSummaryText) && (
@@ -397,6 +395,7 @@ export function CompanionSessionCard({
         </div>
       )}
       <div
+        ref={composerShellRef}
         className="csc-composer-shell"
         data-multiline={composerMultiline ? 'true' : undefined}
         onClick={event => {

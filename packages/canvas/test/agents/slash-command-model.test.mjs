@@ -170,4 +170,30 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     assert.match(emptyHtml, /data-testid="slash-command-empty"/);
     assert.match(emptyHtml, /\/notfound/);
   });
+
+  test('[业务] computeSlashMenuPortalPosition：顶层 Portal 视口定位、靠近顶边自动翻转与水平钳位', async () => {
+    const { computeSlashMenuPortalPosition } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const above = computeSlashMenuPortalPosition(
+      { left: 420, top: 520, right: 788, bottom: 568, width: 368, height: 48 },
+      { width: 1440, height: 900 },
+      { preferredPlacement: 'top' },
+    );
+    assert.equal(above.placement, 'top');
+    assert.equal(above.width, 320);
+    assert.equal(above.left, 420);
+    assert.equal(above.style.bottom, `${900 - 520 + 6}px`);
+
+    // 锚点靠近顶边（top < 240）且下方空间充足 → 自动翻转向下
+    const flipped = computeSlashMenuPortalPosition(
+      { left: 1320, top: 100, right: 1420, bottom: 148, width: 368, height: 48 },
+      { width: 1440, height: 900 },
+      { preferredPlacement: 'top' },
+    );
+    assert.equal(flipped.placement, 'bottom');
+    assert.equal(flipped.style.top, `${148 + 6}px`);
+    assert.equal(flipped.left, 1440 - 320 - 12);
+  });
 });

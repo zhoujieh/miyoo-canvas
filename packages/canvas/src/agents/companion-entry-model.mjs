@@ -82,8 +82,14 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
 
 export const PIN_POPOVER_ENTER_DURATION_S = 0.16;
 export const PIN_POPOVER_MOTION_DURATION_S = 0.19;
+export const PIN_POPOVER_MORPH_SPRING = Object.freeze({
+  type: 'spring',
+  stiffness: 420,
+  damping: 32,
+  mass: 0.72,
+});
 
-/** 气泡展开浮层入退场：展开 160ms 无拖尾位移同频直出，关闭 190ms 沿原气泡锚点镜像回缩（毛玻璃首帧 opacity: 1 直出）。 */
+/** 气泡展开浮层入退场：从原 34×34 气泡中心连续形变展开（首帧 opacity: 1 零毛玻璃闪烁），关闭时镜像回缩至原气泡中心。 */
 export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) {
   if (reduced) {
     return {
@@ -94,22 +100,23 @@ export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) 
     };
   }
   const offset = side === 'bottom'
-    ? { x: 0, y: -10 }
+    ? { x: 0, y: -24 }
     : side === 'right'
-      ? { x: -10, y: 0 }
+      ? { x: -24, y: 0 }
       : side === 'left'
-        ? { x: 10, y: 0 }
-        : { x: 0, y: 10 };
+        ? { x: 24, y: 0 }
+        : { x: 0, y: 24 };
   return {
-    initial: { opacity: 1, scale: 0.94, x: 0, y: 0 },
+    initial: { opacity: 1, scale: 0.22, ...offset, borderRadius: 24 },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
     exit: {
       opacity: 0,
-      scale: 0.88,
+      scale: 0.22,
       ...offset,
+      borderRadius: 24,
       transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] },
     },
-    transition: { duration: PIN_POPOVER_ENTER_DURATION_S, ease: COMPANION_ENTRY_EASE_OUT },
+    transition: PIN_POPOVER_MORPH_SPRING,
   };
 }
 
@@ -406,7 +413,7 @@ export function reduceCompanionEntry(state, event) {
       if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
         return state;
       }
-      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.pinLocked) {
+      if (state.pinLocked) {
         return state;
       }
       if (state.phase === COMPANION_STATES.HOVER_ARMING) {
@@ -447,7 +454,7 @@ export function reduceCompanionEntry(state, event) {
         : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
         ...state, anchor, baseAnchor: preserveBaseAnchor(state, anchor),
-        pinLocked: isPin ? (event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false)) : false,
+        pinLocked: event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false),
         phase: COMPANION_STATES.COMPOSER, returnPhase: COMPANION_STATES.COMPOSER,
         lockedSide: nextLockedSide,
         focusPinId: event.pinId !== undefined ? event.pinId : state.focusPinId,
@@ -468,7 +475,7 @@ export function reduceCompanionEntry(state, event) {
         : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
         ...state, anchor, baseAnchor: preserveBaseAnchor(state, anchor),
-        pinLocked: isPin ? (event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false)) : false,
+        pinLocked: event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false),
         phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
         lockedSide: nextLockedSide,
         focusTurnId: event.turnId ?? state.focusTurnId ?? null,
@@ -597,3 +604,79 @@ export function resolveChangeItemLocateAction({ item, model, entries = [] }) {
   }
   return { kind: 'missing' };
 }
+
+/**
+ * 绑定随行 AI 入口指针追踪器：
+ * - 普通 `pointermove` 仅缓存最新光标到闭包，绝不触发 `onCommitPoint`（确保 hover 悬浮球时圆球绝不逃跑）；
+ * - `pointerdown` 按既有规则记录主动落点；
+ * - 空格平移画布（`[data-space-pan]` / `Space`）在拖动松手（`pointerup`）及松开空格键（`keyup`）时，
+ *   将松手后的最新光标同步写入 `lastPointerPoint`，使入口停留在当前鼠标光标附近。
+ */
+export function bindCompanionPointerTracker({
+  win = typeof window !== 'undefined' ? window : null,
+  doc = typeof document !== 'undefined' ? document : null,
+  getState = null,
+  onCommitPoint = null,
+} = {}) {
+  if (!win || typeof win.addEventListener !== 'function' || typeof onCommitPoint !== 'function') {
+    return () => {};
+  }
+  let latestCursor = null;
+  let spacePanActive = false;
+
+  const isSpacePanPlaneActive = () => Boolean(doc?.querySelector?.('.canvas-plane[data-space-pan]'));
+  const canSyncAfterSpacePan = () => {
+    const state = typeof getState === 'function' ? getState() : null;
+    if (!state) return true;
+    return Boolean(state.gestureSuppressed || !isExpandedCompanionPhase(state.phase));
+  };
+
+  const onPointerMove = event => {
+    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+    }
+  };
+  const onPointerDown = event => {
+    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+    }
+    if (!shouldRecordCompanionPointerEvent(event)) return;
+    onCommitPoint({ x: Math.round(event.clientX), y: Math.round(event.clientY) }, { fromSpacePan: false });
+  };
+  const onPointerUp = event => {
+    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      latestCursor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+    }
+    if (!(spacePanActive || isSpacePanPlaneActive())) return;
+    if (!latestCursor || !canSyncAfterSpacePan()) return;
+    onCommitPoint(latestCursor, { fromSpacePan: true });
+  };
+  const onKeyDown = event => {
+    if (event?.code === 'Space' || event?.key === ' ') {
+      if (isSpacePanPlaneActive() || !event?.target?.closest?.('input, textarea, [contenteditable="true"]')) {
+        spacePanActive = true;
+      }
+    }
+  };
+  const onKeyUp = event => {
+    if (event?.code !== 'Space' && event?.key !== ' ') return;
+    const wasActive = spacePanActive || isSpacePanPlaneActive();
+    spacePanActive = false;
+    if (!wasActive || !latestCursor || !canSyncAfterSpacePan()) return;
+    onCommitPoint(latestCursor, { fromSpacePan: true });
+  };
+
+  win.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+  win.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  win.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
+  win.addEventListener('keydown', onKeyDown, { capture: true });
+  win.addEventListener('keyup', onKeyUp, { capture: true });
+  return () => {
+    win.removeEventListener('pointermove', onPointerMove, { capture: true });
+    win.removeEventListener('pointerdown', onPointerDown, { capture: true });
+    win.removeEventListener('pointerup', onPointerUp, { capture: true });
+    win.removeEventListener('keydown', onKeyDown, { capture: true });
+    win.removeEventListener('keyup', onKeyUp, { capture: true });
+  };
+}
+
