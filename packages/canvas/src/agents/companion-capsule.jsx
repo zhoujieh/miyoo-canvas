@@ -3,6 +3,20 @@ import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { VoicePill } from '../ui/voice-pill';
+import {
+  CAPSULE_COLLAPSE_HYSTERESIS_PX,
+  CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
+  CAPSULE_MAX_HEIGHT,
+  CAPSULE_SINGLE_LINE_HEIGHT,
+  estimateCapsuleTextWidthPx,
+  measureCapsuleTextareaHeight,
+  renderCompanionActiveCapabilityChips,
+  renderCompanionComposerBody,
+  renderCompanionStyleDiffBar,
+  resolveCapsuleMultilineState,
+  shouldInitialComposerMultiline,
+  useComposerMultiline,
+} from '../ui/companion-composer';
 import { MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { AgentPickerPopover } from './agent-picker-popover';
@@ -18,17 +32,22 @@ import {
 const EMPTY = Object.freeze([]);
 export const CAPSULE_EXPANDED_WIDTH = 368;
 export const CAPSULE_SINGLE_ROW_HEIGHT = 44;
-export const CAPSULE_SINGLE_LINE_HEIGHT = 20;
-export const CAPSULE_MAX_HEIGHT = 140;
-export const CAPSULE_COLLAPSE_HYSTERESIS_RATIO = 0.78;
-export const CAPSULE_COLLAPSE_HYSTERESIS_PX = 44;
 export const SLASH_MENU_TOP_FLIP_THRESHOLD = 240;
+
+export {
+  CAPSULE_COLLAPSE_HYSTERESIS_PX,
+  CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
+  CAPSULE_MAX_HEIGHT,
+  CAPSULE_SINGLE_LINE_HEIGHT,
+  estimateCapsuleTextWidthPx,
+  measureCapsuleTextareaHeight,
+  resolveCapsuleMultilineState,
+  shouldInitialComposerMultiline,
+};
 
 const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0.65 };
 const BAR_REFLOW_SPRING = { type: 'spring', stiffness: 460, damping: 38, mass: 0.65 };
 const HEIGHT_EASE_TRANSITION = { duration: 0.18, ease: MOTION_EASE.out };
-
-let cachedMeasureCanvasCtx = null;
 
 /**
  * 决定 `/` 斜杠命令菜单的弹出方向：胶囊靠近视口顶部（top < 240px）时自动翻转向下展开，避免被顶边裁切。
@@ -55,110 +74,9 @@ export function resolveLeadingIconMorph({ fromStage = null, toStage = null, redu
 }
 
 /**
- * 估算纯文本在给定字号下的单行渲染像素宽度（供无 Canvas 环境的 SSR / 单测滞回判定兜底）。
- */
-export function estimateCapsuleTextWidthPx(text, fontSizePx = 14) {
-  const raw = typeof text === 'string' ? text : '';
-  if (!raw) return 0;
-  const size = Number.isFinite(fontSizePx) && fontSizePx > 0 ? fontSizePx : 14;
-  let width = 0;
-  for (const ch of raw) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (ch === ' ' || ch === '\t') {
-      width += size * 0.3;
-    } else if (code > 0x2e7f) {
-      width += size * 1.0;
-    } else if ('ilI1.,:;\'|!'.includes(ch)) {
-      width += size * 0.34;
-    } else if (/[A-ZWM@#%&]/.test(ch)) {
-      width += size * 0.64;
-    } else {
-      width += size * 0.56;
-    }
-  }
-  return Math.round(width * 10) / 10;
-}
-
-function measureTextareaTextWidthPx(el, text) {
-  const raw = typeof text === 'string' ? text : '';
-  if (!raw) return 0;
-  let fontSizePx = 14;
-  try {
-    if (typeof window !== 'undefined' && el && typeof window.getComputedStyle === 'function') {
-      const style = window.getComputedStyle(el);
-      const parsed = parseFloat(style.fontSize);
-      if (Number.isFinite(parsed) && parsed > 0) fontSizePx = parsed;
-      if (typeof document !== 'undefined') {
-        if (!cachedMeasureCanvasCtx) {
-          cachedMeasureCanvasCtx = document.createElement('canvas')?.getContext?.('2d') ?? null;
-        }
-        if (cachedMeasureCanvasCtx) {
-          cachedMeasureCanvasCtx.font = style.font || `${style.fontWeight || '400'} ${fontSizePx}px ${style.fontFamily || 'sans-serif'}`;
-          const measured = cachedMeasureCanvasCtx.measureText(raw).width;
-          if (Number.isFinite(measured) && measured > 0) return measured;
-        }
-      }
-    }
-  } catch {
-    // 非浏览器/测试环境回退至字符宽度估算
-  }
-  return estimateCapsuleTextWidthPx(raw, fontSizePx);
-}
-
-/**
- * 测量单行极简胶囊 textarea 高度：
- * - 空文本 `!text` 时直接锁定单行高度 `CAPSULE_SINGLE_LINE_HEIGHT`，绝不读取 `scrollHeight`（防止 44px 展开首帧误撑高到 140px）；
- * - 非空文本时按当前实际宽度重测 `scrollHeight`，并在 `[CAPSULE_SINGLE_LINE_HEIGHT, CAPSULE_MAX_HEIGHT]` 间自然撑高。
- */
-export function measureCapsuleTextareaHeight(el, text) {
-  if (!el) return { height: CAPSULE_SINGLE_LINE_HEIGHT, multiline: false };
-  const raw = typeof text === 'string' ? text : '';
-  if (!raw) {
-    el.style.height = `${CAPSULE_SINGLE_LINE_HEIGHT}px`;
-    el.style.overflowY = 'hidden';
-    return { height: CAPSULE_SINGLE_LINE_HEIGHT, multiline: false };
-  }
-  el.style.height = '0px';
-  const scrollH = el.scrollHeight;
-  const nextHeight = Math.max(CAPSULE_SINGLE_LINE_HEIGHT, Math.min(CAPSULE_MAX_HEIGHT, scrollH));
-  el.style.height = `${nextHeight}px`;
-  el.style.overflowY = scrollH > CAPSULE_MAX_HEIGHT ? 'auto' : 'hidden';
-  const multiline = Boolean(raw.includes('\n') || nextHeight > CAPSULE_SINGLE_LINE_HEIGHT + 6);
-  return { height: nextHeight, multiline };
-}
-
-/**
- * 单行 ⇄ 多行防震荡滞回求解器（纯函数）：
- * - 空文本立刻回到单行；含换行符或实测多行立即进入/保持多行；
- * - 已处于多行态且无换行、在全宽下仅占 1 行时，仅当文本宽度显著低于单行有效宽度阈值（min(78% 宽, 单行宽 - 44px)）才回退单行，
- *   彻底根治 Grid 变宽后 ResizeObserver 反复把刚展开的 2 行文本重算回 1 行造成的临界跳帧震荡。
- */
-export function resolveCapsuleMultilineState({
-  prevMultiline = false,
-  text = '',
-  measuredMulti = false,
-  singleLineWidth = 0,
-  textWidth = null,
-} = {}) {
-  const raw = typeof text === 'string' ? text : '';
-  if (!raw) return false;
-  if (raw.includes('\n')) return true;
-  if (measuredMulti) return true;
-  if (!prevMultiline) return false;
-  const baseWidth = Number.isFinite(singleLineWidth) && singleLineWidth > 40 ? singleLineWidth : 220;
-  const collapseThreshold = Math.max(
-    0,
-    Math.min(baseWidth * CAPSULE_COLLAPSE_HYSTERESIS_RATIO, baseWidth - CAPSULE_COLLAPSE_HYSTERESIS_PX),
-  );
-  const effectiveTextWidth = Number.isFinite(textWidth) ? textWidth : estimateCapsuleTextWidthPx(raw, 14);
-  return effectiveTextWidth > collapseThreshold;
-}
-
-/**
- * 随行 AI 阶段 ② 368px 舒适胶囊输入框：
- * - 单行精确 44px、14px/20px 字号（左：MiYoo IP 平滑形变的 `+` 会话/模型面板触发器；中：单行自动撑高输入框；右：语音 + 发送）；
- * - 引入基于真实/估算像素宽度的单行⇄多行滞回判定与同步首帧抑制，叠加外框平滑高度过渡，彻底零跳帧；
- * - 唯一提交动作：回车或点发送直发本场景热会话。
+ * 随行 AI 阶段 ② 368px 舒适胶囊输入框（与头像钉 Hover 原地形变胶囊统一）：
+ * - 单行态：`[ (头像展开) + ] [ 单行输入框 ] [ (删除) 语音 发送 ]` 水平一行垂直居中；
+ * - 多行态（含无 `\n` 长文本自动折行及首帧回填）：第一行输入框全宽独占，第二行操作栏独占一行（左 `+` 左下角，右操作组右下角）。
  */
 export function CompanionCapsule({
   text = '',
@@ -166,9 +84,12 @@ export function CompanionCapsule({
   placeholder = '告诉 AI 怎么改，/ 选工具',
   submitting = false,
   canSubmit = false,
+  pinContext = null,
+  pinAvatarNode = null,
   styleSummary = null,
   styleDiffs = EMPTY,
   onUndoPendingStyles = null,
+  onDeleteDraft = null,
   selectedSkills = EMPTY,
   selectedMcps = EMPTY,
   selectedSlashIds = EMPTY,
@@ -196,9 +117,10 @@ export function CompanionCapsule({
   onSlashOpenChange = null,
   onMultilineChange = null,
   onComposingChange = null,
+  onInputFocusChange = null,
   onSelectSession = null,
   onConfirmLaunch = null,
-  onExpandSession: _onExpandSession = null,
+  onExpandSession = null,
   onToggleSkill = null,
   onToggleMcp = null,
   onSelectSlashItem = null,
@@ -215,7 +137,6 @@ export function CompanionCapsule({
   const [caret, setCaret] = useState(0);
   const [dismissedSig, setDismissedSig] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [multiline, setMultiline] = useState(() => typeof text === 'string' && text.includes('\n'));
   const [slashPlacement, setSlashPlacement] = useState('top');
   const [frameHeight, setFrameHeight] = useState(null);
   const [heightAnimating, setHeightAnimating] = useState(false);
@@ -224,16 +145,37 @@ export function CompanionCapsule({
   const capsuleRef = useRef(null);
   const innerRef = useRef(null);
   const inputRef = useRef(null);
-  const singleLineWidthRef = useRef(0);
   const frameHeightRef = useRef(null);
-  const multilineRef = useRef(multiline);
-  multilineRef.current = multiline;
+
+  const hasVoiceTrigger = Boolean(voice?.availability?.visible && promptVoicePhase !== 'recording');
+  const singleLineBudgetPx = Math.max(
+    116,
+    276
+      - (onExpandSession ? 32 : 0)
+      - (hasVoiceTrigger ? 32 : 0)
+      - (onDeleteDraft ? 32 : 0),
+  );
+
+  const multiline = useComposerMultiline({
+    inputRef,
+    text,
+    singleLineBudgetPx,
+    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
+    maxHeight: CAPSULE_MAX_HEIGHT,
+    resetKey: activeDraftId,
+    onMultilineChange,
+  });
+
+  useEffect(() => {
+    onMultilineChange?.(multiline);
+  }, [multiline, onMultilineChange]);
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
   const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
   const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
   const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
-  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
+  const hasPinContext = Boolean(pinContext && !hasStyleBar);
+  const hasContextBar = Boolean(hasPinContext || hasStyleBar || hasActiveTags);
   const isSingleRowSteady = !multiline && !hasContextBar;
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
@@ -241,56 +183,11 @@ export function CompanionCapsule({
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el || !autoFocus || promptVoicePhase === 'recording') return;
-    if (document.activeElement !== el) {
+    if (typeof document !== 'undefined' && document.activeElement !== el) {
       el.focus?.({ preventScroll: true });
     }
   }, [activeDraftId, autoFocus, promptVoicePhase]);
 
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return undefined;
-
-    const syncHeight = () => {
-      const prevMulti = multilineRef.current;
-      if (!prevMulti && el.clientWidth > 60) {
-        singleLineWidthRef.current = Math.max(60, el.clientWidth - 4);
-      }
-      const { multiline: measuredMulti } = measureCapsuleTextareaHeight(el, text);
-      const hasNewline = typeof text === 'string' && text.includes('\n');
-      const textWidth = text && !hasNewline ? measureTextareaTextWidthPx(el, text) : null;
-      const nextMulti = resolveCapsuleMultilineState({
-        prevMultiline: prevMulti,
-        text,
-        measuredMulti,
-        singleLineWidth: singleLineWidthRef.current,
-        textWidth,
-      });
-
-      // 从单行刚折行进入多行时，避免把窄栏下的临时 2 行高度带入即将变宽的多行首帧造成 110px → 86px 跳帧
-      if (!prevMulti && nextMulti && !hasNewline) {
-        el.style.height = `${CAPSULE_SINGLE_LINE_HEIGHT}px`;
-      }
-      if (nextMulti !== prevMulti) {
-        multilineRef.current = nextMulti;
-        setMultiline(nextMulti);
-        onMultilineChange?.(nextMulti);
-      }
-    };
-
-    syncHeight();
-    if (!text || typeof ResizeObserver !== 'function') return undefined;
-    let lastWidth = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth !== lastWidth) {
-        lastWidth = el.clientWidth;
-        syncHeight();
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [text, multiline, onMultilineChange]);
-
-  // 监测内层自然高度（offsetHeight 不受 CSS transform 缩放失真影响），单行无上下文稳定态释放高度锁定
   useLayoutEffect(() => {
     const inner = innerRef.current;
     if (!inner || reduced) {
@@ -428,6 +325,105 @@ export function CompanionCapsule({
     </span>
   );
 
+  const leadingNodes = (
+    <>
+      {onExpandSession && (
+        pinAvatarNode ? (
+          <button
+            type="button"
+            className="companion-pin-avatar-trigger"
+            data-testid="companion-pin-expand-chat"
+            aria-label="查看完整对话"
+            title="查看完整对话"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation();
+              onExpandSession();
+            }}
+          >
+            {pinAvatarNode}
+          </button>
+        ) : (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="companion-capsule-icon-btn"
+            label="查看完整对话"
+            tooltip="查看完整对话"
+            data-testid="companion-pin-expand-chat"
+            icon={<Glyph name="MessagesSquare" size={16} />}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation();
+              onExpandSession();
+            }}
+          />
+        )
+      )}
+      <IconButton
+        size="sm"
+        variant="ghost"
+        className="companion-agent-trigger companion-capsule-icon-btn"
+        label="选择会话与模型"
+        tooltip={agentButtonTooltip}
+        data-testid="companion-agent-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={agentPickerOpen}
+        icon={triggerIconNode}
+        onPointerDown={event => {
+          event.stopPropagation();
+        }}
+        onClick={event => {
+          event.stopPropagation();
+          onAgentPickerOpenChange?.(!agentPickerOpen);
+        }}
+      />
+    </>
+  );
+
+  const actionNodes = (
+    <>
+      {onDeleteDraft && (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="companion-capsule-icon-btn companion-delete-draft-btn"
+          label="删除草稿气泡"
+          tooltip="删除草稿气泡"
+          data-testid="companion-delete-draft"
+          icon={<Glyph name="Trash2" size={16} />}
+          isDisabled={submitting}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            void onDeleteDraft();
+          }}
+        />
+      )}
+      {hasVoiceTrigger && (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="companion-capsule-icon-btn"
+          label="中文语音输入"
+          tooltip="语音输入"
+          data-testid="companion-voice-trigger"
+          icon={<Glyph name="Mic" size={18} />}
+          isDisabled={submitting || promptVoicePhase === 'summarizing'}
+          onClick={onToggleVoice}
+        />
+      )}
+      <ChatSendButton
+        size="sm"
+        className="companion-send-btn"
+        data-testid="companion-composer-send"
+        sendIcon={<Glyph name="ArrowUp" size={18} />}
+        isDisabled={!canSubmit}
+        onSend={() => { onSubmit?.(text); }}
+      />
+    </>
+  );
+
   return (
     <motion.div
       ref={capsuleRef}
@@ -494,194 +490,107 @@ export function CompanionCapsule({
         <div ref={innerRef} className="companion-capsule-inner">
           {hasContextBar && (
             <div className="companion-capsule-context">
-              {hasStyleBar && (
-                <div className="companion-style-summary-bar" data-testid="companion-style-summary">
-                  <Glyph name="SlidersHorizontal" size={12} className="companion-style-summary-icon" />
-                  <div className="companion-style-diff-list" data-testid="companion-style-diffs">
-                    {visibleStyleDiffs.length > 0 ? (
-                      <>
-                        {visibleStyleDiffs.map((diff, idx) => (
-                          <span key={`${diff.label}-${idx}`} className="companion-style-diff-item" data-testid="companion-style-diff-item">
-                            <span className="companion-style-diff-label">{diff.label}:</span>
-                            {diff.before && (
-                              <>
-                                <span className="companion-style-diff-before">{diff.before}</span>
-                                <span className="companion-style-diff-arrow" aria-hidden="true">→</span>
-                              </>
-                            )}
-                            <span className="companion-style-diff-after">{diff.after}</span>
-                          </span>
-                        ))}
-                        {totalStyleDiffCount > 2 && (
-                          <span className="companion-style-diff-more" data-testid="companion-style-diff-more">等 {totalStyleDiffCount} 项</span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="companion-style-summary-fallback">{styleSummary}</span>
-                    )}
-                  </div>
-                  {onUndoPendingStyles && (
-                    <button
-                      type="button"
-                      className="companion-style-undo-btn"
-                      data-testid="companion-style-undo"
-                      aria-label="撤销本次样式修改并移除气泡"
-                      title="撤销本次样式修改并移除气泡"
-                      disabled={submitting}
-                      onClick={event => {
-                        event.stopPropagation();
-                        void onUndoPendingStyles();
-                      }}
-                    >
-                      <Glyph name="RotateCcw" size={12} />
-                      <span>撤销</span>
-                    </button>
-                  )}
-                </div>
+              {hasPinContext && (
+                <button
+                  type="button"
+                  className="companion-pin-context-bar"
+                  data-testid="companion-pin-context"
+                  data-matrix-state={pinContext.state}
+                  data-tone={pinContext.tone}
+                  onClick={event => {
+                    event.stopPropagation();
+                    onExpandSession?.();
+                  }}
+                >
+                  <span className="companion-pin-context-head">
+                    <span className="companion-pin-context-badge" data-tone={pinContext.tone} data-testid="companion-pin-context-badge">
+                      {pinContext.badge}
+                    </span>
+                    <span className="companion-pin-context-headline" data-testid="companion-pin-context-headline">
+                      {pinContext.headline}
+                    </span>
+                    {onExpandSession && <Glyph name="ChevronRight" size={13} className="companion-pin-context-chevron" />}
+                  </span>
+                  {pinContext.subtext ? (
+                    <span className="companion-pin-context-subtext" data-testid="companion-pin-context-subtext">
+                      {pinContext.subtext}
+                    </span>
+                  ) : null}
+                </button>
               )}
-              {hasActiveTags && (
-                <div className="companion-active-chips" data-testid="companion-active-chips">
-                  {selectedSkills.map(id => (
-                    <button
-                      key={`${SLASH_ITEM_KINDS.SKILL}:${id}`}
-                      type="button"
-                      className="companion-active-chip"
-                      onClick={() => onToggleSkill?.(id)}
-                      aria-label={`移除 Skill ${id}`}
-                    >
-                      <span>/{id}</span>
-                      <Glyph name="X" size={11} />
-                    </button>
-                  ))}
-                  {selectedMcps.map(id => (
-                    <button
-                      key={`${SLASH_ITEM_KINDS.MCP}:${id}`}
-                      type="button"
-                      className="companion-active-chip"
-                      onClick={() => onToggleMcp?.(id)}
-                      aria-label={`移除 MCP ${id}`}
-                    >
-                      <span>MCP: {id}</span>
-                      <Glyph name="X" size={11} />
-                    </button>
-                  ))}
-                </div>
-              )}
+              {hasStyleBar && renderCompanionStyleDiffBar({
+                styleDiffs,
+                summaryText: styleSummary,
+                disabled: submitting,
+                onUndo: onUndoPendingStyles,
+              })}
+              {hasActiveTags && renderCompanionActiveCapabilityChips({
+                testId: 'companion-active-chips',
+                selectedSkills,
+                selectedMcps,
+                onRemoveSkill: onToggleSkill,
+                onRemoveMcp: onToggleMcp,
+              })}
             </div>
           )}
 
-          <div
-            className="companion-capsule-body"
-            data-testid="companion-capsule-body"
-            data-layout={multiline ? 'multiline' : 'single'}
-          >
-            <motion.div
-              layout={layoutMode}
-              transition={layoutSpring}
-              className="companion-capsule-leading"
-            >
-              <IconButton
-                size="sm"
-                variant="ghost"
-                className="companion-agent-trigger companion-capsule-icon-btn"
-                label="选择会话与模型"
-                tooltip={agentButtonTooltip}
-                data-testid="companion-agent-trigger"
-                aria-haspopup="dialog"
-                aria-expanded={agentPickerOpen}
-                icon={triggerIconNode}
-                onPointerDown={event => {
-                  event.stopPropagation();
-                }}
-                onClick={event => {
-                  event.stopPropagation();
-                  onAgentPickerOpenChange?.(!agentPickerOpen);
-                }}
+          {renderCompanionComposerBody({
+            className: 'companion-capsule-body',
+            testId: 'companion-capsule-body',
+            actionsTestId: 'companion-capsule-actions',
+            multiline,
+            layoutMode,
+            layoutSpring,
+            isMorphEntry,
+            morphRevealTransition,
+            leading: leadingNodes,
+            actions: actionNodes,
+            children: promptVoicePhase === 'recording' ? (
+              <VoicePill
+                className="companion-voice-pill"
+                testId="companion-voice-pill"
+                elapsedMs={voice?.state?.elapsedMs ?? 0}
+                levels={voice?.levels}
+                warned={Boolean(voice?.state?.warned)}
+                confirmCancel={Boolean(voice?.state?.confirmCancel)}
+                onStop={() => { void voice?.stopAndSummarize?.(); }}
+                onCancel={() => voice?.requestCancel?.()}
+                onConfirmCancel={() => voice?.confirmCancel?.()}
+                onKeepRecording={() => voice?.keepRecording?.()}
+                onCollapse={() => { void voice?.stopAndSummarize?.(); }}
               />
-            </motion.div>
-
-            <motion.div
-              className="companion-capsule-field"
-              initial={isMorphEntry ? { opacity: 0, x: -4 } : false}
-              animate={{ opacity: 1, x: 0 }}
-              transition={isMorphEntry ? morphRevealTransition : { duration: 0 }}
-            >
-              {promptVoicePhase === 'recording' ? (
-                <VoicePill
-                  className="companion-voice-pill"
-                  testId="companion-voice-pill"
-                  elapsedMs={voice?.state?.elapsedMs ?? 0}
-                  levels={voice?.levels}
-                  warned={Boolean(voice?.state?.warned)}
-                  confirmCancel={Boolean(voice?.state?.confirmCancel)}
-                  onStop={() => { void voice?.stopAndSummarize?.(); }}
-                  onCancel={() => voice?.requestCancel?.()}
-                  onConfirmCancel={() => voice?.confirmCancel?.()}
-                  onKeepRecording={() => voice?.keepRecording?.()}
-                  onCollapse={() => { void voice?.stopAndSummarize?.(); }}
-                />
-              ) : promptVoicePhase === 'summarizing' ? (
-                <Text type="caption" color="secondary" className="companion-voice-summarizing" data-testid="companion-voice-summarizing">
-                  正在转写语音…
-                </Text>
-              ) : (
-                <textarea
-                  ref={inputRef}
-                  className="companion-capsule-input"
-                  data-testid="companion-capsule-input"
-                  rows={1}
-                  maxLength={4000}
-                  aria-label="告诉 MiYoo AI 想要做什么"
-                  placeholder={placeholder}
-                  disabled={submitting}
-                  value={text}
-                  onChange={event => {
-                    const nextVal = event.target.value;
-                    const nextCaret = event.target.selectionStart ?? nextVal.length;
-                    onChangeText?.(nextVal);
-                    setCaret(nextCaret);
-                    setDismissedSig('');
-                  }}
-                  onSelect={event => {
-                    const nextCaret = event.currentTarget.selectionStart;
-                    if (Number.isFinite(nextCaret)) setCaret(nextCaret);
-                  }}
-                  onKeyDown={handleKeyDown}
-                />
-              )}
-            </motion.div>
-
-            <motion.div
-              layout={layoutMode}
-              initial={isMorphEntry ? { opacity: 0, x: 4 } : false}
-              animate={{ opacity: 1, x: 0 }}
-              transition={isMorphEntry ? { ...layoutSpring, opacity: morphRevealTransition, x: morphRevealTransition } : layoutSpring}
-              className="companion-capsule-actions"
-              data-testid="companion-capsule-actions"
-            >
-              {voice?.availability?.visible && promptVoicePhase !== 'recording' && (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  className="companion-capsule-icon-btn"
-                  label="中文语音输入"
-                  tooltip="语音输入"
-                  data-testid="companion-voice-trigger"
-                  icon={<Glyph name="Mic" size={18} />}
-                  isDisabled={submitting || promptVoicePhase === 'summarizing'}
-                  onClick={onToggleVoice}
-                />
-              )}
-              <ChatSendButton
-                size="sm"
-                className="companion-send-btn"
-                data-testid="companion-composer-send"
-                sendIcon={<Glyph name="ArrowUp" size={18} />}
-                isDisabled={!canSubmit}
-                onSend={() => { onSubmit?.(text); }}
+            ) : promptVoicePhase === 'summarizing' ? (
+              <Text type="caption" color="secondary" className="companion-voice-summarizing" data-testid="companion-voice-summarizing">
+                正在转写语音…
+              </Text>
+            ) : (
+              <textarea
+                ref={inputRef}
+                className="companion-capsule-input"
+                data-testid="companion-capsule-input"
+                rows={1}
+                maxLength={4000}
+                aria-label="告诉 MiYoo AI 想要做什么"
+                placeholder={placeholder}
+                disabled={submitting}
+                value={text}
+                onFocus={() => onInputFocusChange?.(true)}
+                onBlur={() => onInputFocusChange?.(false)}
+                onChange={event => {
+                  const nextVal = event.target.value;
+                  const nextCaret = event.target.selectionStart ?? nextVal.length;
+                  onChangeText?.(nextVal);
+                  setCaret(nextCaret);
+                  setDismissedSig('');
+                }}
+                onSelect={event => {
+                  const nextCaret = event.currentTarget.selectionStart;
+                  if (Number.isFinite(nextCaret)) setCaret(nextCaret);
+                }}
+                onKeyDown={handleKeyDown}
               />
-            </motion.div>
-          </div>
+            ),
+          })}
         </div>
       </motion.div>
     </motion.div>

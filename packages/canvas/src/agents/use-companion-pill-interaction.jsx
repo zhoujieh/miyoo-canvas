@@ -1,7 +1,28 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { worldToScreen } from '../canvas/canvas-camera-store.mjs';
+import { resolveAuthorIdentity } from '../review/review-author.mjs';
+import { ReviewAvatar } from '../review/review-author-popover';
+import { PIN_SIZE } from '../review/review-geometry.mjs';
+import { PIN_LIFECYCLES, derivePinVisualState } from '../review/unified-avatar-pin-model.mjs';
+import { undoPendingStyleItems } from '../review/world-avatar-pins';
+import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 import { motion, useMotionValue } from '../ui/motion';
 import { AVATAR_LOOK_RADIUS_PX, MiyooAvatar, computeAvatarLookOffset } from '../ui/miyoo-avatar';
-import { COMPANION_PILL_SIZE, shouldReplayCompanionEntry } from './companion-entry-model.mjs';
+import {
+  COMPANION_ANCHOR_KINDS,
+  COMPANION_COMPOSER_HEIGHT,
+  COMPANION_COMPOSER_WIDTH,
+  COMPANION_PILL_SIZE,
+  COMPANION_STATES,
+  buildFreeCanvasPromptPayload,
+  computeCompanionPlacement,
+  computeCompanionSafeViewport,
+  computeDraggedCompanionPlacement,
+  computePinContainerMorphPlacement,
+  ensureAnchorCropAttached,
+  shouldReplayCompanionEntry,
+} from './companion-entry-model.mjs';
+import { companionStreamStore } from './companion-stream-store.mjs';
 
 export const PILL_DRAG_THRESHOLD_PX = 4;
 export const PILL_DRAG_ELASTIC = 0.14;
@@ -364,4 +385,258 @@ export function useCompanionPillInteraction({
       onDragTransitionEnd: handleDragTransitionEnd,
     },
   };
+}
+
+const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
+const EMPTY_LIST = Object.freeze([]);
+
+/** 构建气泡展开胶囊与回缩圆形壳共享的头像节点对。 */
+export function usePinAvatarNodes({ isPinPopover, focusPin, authorProfile }) {
+  return useMemo(() => {
+    if (!isPinPopover) return { pinAvatarSmall: null, pinAvatarGhost: null };
+    const visual = focusPin ? derivePinVisualState(focusPin) : { mode: 'avatar', status: null };
+    const identity = resolveAuthorIdentity(
+      { author: focusPin?.author ?? authorProfile?.name, 'x-author-avatar': focusPin?.authorAvatar },
+      authorProfile,
+    );
+    if (visual.mode === 'avatar-ip') {
+      return {
+        pinAvatarSmall: <MiyooAvatar size={22} status={visual.status} breathing={visual.status !== 'done'} label="MiYoo AI" />,
+        pinAvatarGhost: <MiyooAvatar size={26} status={visual.status} breathing={false} label="MiYoo AI" />,
+      };
+    }
+    return {
+      pinAvatarSmall: <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={22} />,
+      pinAvatarGhost: <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />,
+    };
+  }, [isPinPopover, focusPin, authorProfile]);
+}
+
+/** 统一求解随行 AI 悬浮球与头像钉容器本体形变落点。 */
+export function useCompanionPlacementSolver({
+  state, isPinPopover, isCommentDraft, isPill, focusPin, anchorStore, liveCamera, liveAnchorSnap, bridges,
+  anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, rawTargetWidth,
+  keepExpandLock, layoutVersion, pointerKey, obstacles, lastPointerPoint,
+  inspectorRect, toolbarRect, leftPanelRect, bottomBarRect, pinnedSideRef, prevPlacementRef,
+}) {
+  return useMemo(() => {
+    void liveAnchorSnap;
+    const chromeRects = layoutSnapshot?.chromeRects ?? {};
+    const vp = viewportRect ?? layoutSnapshot?.viewportRect ?? DEFAULT_VIEWPORT_RECT;
+    const resolvedInspector = inspectorRect ?? chromeRects.inspectorRect ?? null;
+    const resolvedToolbar = toolbarRect ?? chromeRects.toolbarRect ?? null;
+    const resolvedLeft = leftPanelRect ?? chromeRects.leftPanelRect ?? null;
+    const resolvedBottom = bottomBarRect ?? chromeRects.bottomBarRect ?? null;
+    const safe = computeCompanionSafeViewport({
+      viewport: vp, inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar,
+      leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
+    });
+    if (!state.anchor) {
+      pinnedSideRef.current = { key: '', side: null, expandDir: null, layoutVersion, pointerKey: '', draggedSeq: 0 };
+      prevPlacementRef.current = null;
+      return { placement: null, pinMorph: null, safeViewport: safe, livePinPoint: null };
+    }
+    if (isPinPopover) {
+      const planeRect = layoutSnapshot?.planeRect ?? null;
+      const projected = (focusPin && anchorStore && liveCamera && planeRect)
+        ? anchorStore.projectPinToScreen(focusPin, liveCamera, planeRect, bridges, { includeAvoidance: true, activeSceneOnly: true })
+        : (state.anchor.freeCanvas && state.anchor.worldPoint && liveCamera && planeRect
+          ? worldToScreen(state.anchor.worldPoint, liveCamera, planeRect)
+          : null);
+      const screenPoint = (projected && Number.isFinite(projected.x) && Number.isFinite(projected.y))
+        ? { x: Math.round(projected.x), y: Math.round(projected.y) }
+        : (state.anchor.point ?? null);
+      if (pinnedSideRef.current.key !== anchorTargetKey) {
+        pinnedSideRef.current = { key: anchorTargetKey, side: null, expandDir: null, layoutVersion, pointerKey: '', draggedSeq: 0 };
+      }
+      const solved = computePinContainerMorphPlacement({
+        pinScreenPoint: screenPoint, pinSize: PIN_SIZE, viewport: vp, safe,
+        phase: placementPhase, width: rawTargetWidth,
+        lockedSide: state.lockedSide ?? pinnedSideRef.current.side,
+        lockedExpandDir: pinnedSideRef.current.expandDir,
+      });
+      if (solved && (!pinnedSideRef.current.side || !pinnedSideRef.current.expandDir)) {
+        pinnedSideRef.current = {
+          key: anchorTargetKey,
+          side: pinnedSideRef.current.side ?? solved.side ?? null,
+          expandDir: pinnedSideRef.current.expandDir ?? solved.expandDir ?? null,
+          layoutVersion, pointerKey: '', draggedSeq: 0,
+        };
+      }
+      return { placement: null, pinMorph: solved, safeViewport: safe, livePinPoint: screenPoint };
+    }
+
+    const hasStyleContext = Boolean(state.styleSummary || state.styleDiffs?.length);
+    const composerSurfaceSize = placementPhase === COMPANION_STATES.COMPOSER
+      ? { surfaceWidth: COMPANION_COMPOSER_WIDTH, surfaceHeight: COMPANION_COMPOSER_HEIGHT + (hasStyleContext ? 36 : 0) }
+      : null;
+    const draggedSeq = activeDraggedPos?.seq ?? 0;
+    if (
+      pinnedSideRef.current.key !== anchorTargetKey
+      || pinnedSideRef.current.draggedSeq !== draggedSeq
+      || (!keepExpandLock && (pinnedSideRef.current.layoutVersion !== layoutVersion || pinnedSideRef.current.pointerKey !== pointerKey))
+    ) {
+      pinnedSideRef.current = { key: anchorTargetKey, side: null, expandDir: null, layoutVersion, pointerKey, draggedSeq };
+    }
+    const lockedExpandDir = keepExpandLock ? pinnedSideRef.current.expandDir : null;
+    if (activeDraggedPos) {
+      const draggedResolved = computeDraggedCompanionPlacement({
+        draggedPos: activeDraggedPos, safe, phase: placementPhase, lockedExpandDir, ...composerSurfaceSize,
+      });
+      if (draggedResolved) {
+        prevPlacementRef.current = draggedResolved;
+        const nextExpandDir = (!isPill && draggedResolved.expandDir)
+          ? draggedResolved.expandDir
+          : (keepExpandLock ? (pinnedSideRef.current.expandDir ?? draggedResolved.expandDir ?? null) : (draggedResolved.expandDir ?? null));
+        pinnedSideRef.current = { key: anchorTargetKey, side: draggedResolved.side ?? null, expandDir: nextExpandDir, layoutVersion, pointerKey, draggedSeq };
+      }
+      return { placement: draggedResolved, pinMorph: null, safeViewport: safe, livePinPoint: null };
+    }
+
+    let effectiveAnchor = state.anchor;
+    if (isCommentDraft && state.anchor.freeCanvas && state.anchor.worldPoint && liveCamera && layoutSnapshot?.planeRect) {
+      const projected = worldToScreen(state.anchor.worldPoint, liveCamera, layoutSnapshot.planeRect);
+      if (projected) effectiveAnchor = { ...state.anchor, point: { x: Math.round(projected.x), y: Math.round(projected.y) } };
+    }
+    const effectiveLockedSide = state.lockedSide ?? (keepExpandLock ? pinnedSideRef.current.side : null);
+    const resolved = computeCompanionPlacement({
+      anchor: effectiveAnchor, viewport: vp, phase: placementPhase, ...composerSurfaceSize,
+      obstacles: obstacles ?? layoutSnapshot?.liveObstacles ?? EMPTY_LIST, lastPointerPoint,
+      inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar, leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
+      prevSide: state.placementSide, prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide, lockedExpandDir,
+    });
+    if (resolved) {
+      prevPlacementRef.current = resolved;
+      const nextSide = pinnedSideRef.current.side || (resolved.side && resolved.side !== 'center' ? resolved.side : null);
+      const nextExpandDir = (!isPill && resolved.expandDir)
+        ? resolved.expandDir
+        : (keepExpandLock ? (pinnedSideRef.current.expandDir ?? resolved.expandDir ?? null) : (resolved.expandDir ?? null));
+      pinnedSideRef.current = { key: anchorTargetKey, side: nextSide, expandDir: nextExpandDir, layoutVersion, pointerKey, draggedSeq };
+    }
+    return { placement: resolved, pinMorph: null, safeViewport: safe, livePinPoint: null };
+  }, [
+    state.anchor, isPinPopover, isCommentDraft, focusPin, anchorStore, liveCamera, liveAnchorSnap, bridges,
+    anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, rawTargetWidth,
+    keepExpandLock, isPill, layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
+    leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide, state.styleSummary, state.styleDiffs,
+    pinnedSideRef, prevPlacementRef,
+  ]);
+}
+
+/** 统一执行孤儿自由草稿与未发送草稿气泡删除。 */
+export async function deleteCompanionDraftPin({
+  anchor = null, pinId = null, autoReclaimEmpty = false,
+  review = null, unifiedPins = EMPTY_LIST, changeSheet = null, styles = null, bridges = null, boards = null,
+} = {}) {
+  if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
+    if (anchor.freeCanvas) review?.discardFreeDraft?.(anchor.draftId ?? null);
+    else review?.closeDraft?.({ discard: true });
+    return true;
+  }
+  if (anchor?.freeCanvas && (anchor.draftId || pinId)) {
+    review?.discardFreeDraft?.(anchor.draftId ?? pinId);
+    return true;
+  }
+  if (autoReclaimEmpty) return false;
+
+  const targetPin = pinId ? unifiedPins.find(p => p.id === pinId) : null;
+  if (!targetPin || targetPin.lifecycle !== PIN_LIFECYCLES.DRAFT) return false;
+  const styleIds = (targetPin.items ?? []).filter(it => it?.kind === 'style' && it.status === 'pending').map(it => it.id).filter(Boolean);
+  if (styleIds.length > 0) {
+    await undoPendingStyleItems({ itemIds: styleIds, pinId: targetPin.id, changeSheet, styles, bridges, boards, unifiedPins });
+  }
+  const commentItems = (targetPin.items ?? []).filter(it => it?.kind === 'comment' && it.status === 'pending' && it.annotationId);
+  for (const item of commentItems) {
+    await review?.deleteDraftAnnotation?.(item.annotationId);
+  }
+  return true;
+}
+
+/** 统一执行随行指令、自由画布草稿与未发评论/样式气泡直发。 */
+export async function submitCompanionPromptAction({
+  text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [],
+  current = null, review = null, selectedBoardIds = EMPTY_LIST, styles = null, changeSheet = null,
+  boards = null, sceneBoundAgent = null, targetAgent = null, dispatchTargetItems = null,
+  showTransientStatus = null, onResetFreeDraft = null,
+} = {}) {
+  const trimmed = String(text ?? '').trim();
+  const resolvedTargetId = targetAgentId ?? sceneBoundAgent?.agentId ?? targetAgent?.agentId ?? null;
+
+  if (anchor?.freeCanvas && (anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || anchor.kind === COMPANION_ANCHOR_KINDS.PIN)) {
+    if (!trimmed) return false;
+    const payload = buildFreeCanvasPromptPayload({
+      text: trimmed, anchor, currentSceneId: current?.id ?? null, currentSceneTitle: current?.title ?? null, skills, preferredMcps,
+    });
+    let created = null;
+    try { created = await changeSheet?.upsertPrompt?.(payload); } catch (err) {
+      showTransientStatus?.(err?.message || '指令保存失败，请重试');
+      return false;
+    }
+    if (!created?.id) { showTransientStatus?.('指令保存失败，请重试'); return false; }
+    const ok = await dispatchTargetItems?.({ itemIds: [created.id], boardId: null, refreshFirst: false, targetAgentId: resolvedTargetId });
+    review?.discardFreeDraft?.(anchor.draftId ?? null);
+    onResetFreeDraft?.();
+    return ok !== false || Boolean(created.id);
+  }
+
+  if (anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT && review?.submitDirect) {
+    if (!trimmed) return false;
+    const res = await review.submitDirect(trimmed, { targetAgentId: resolvedTargetId, skills, preferredMcps });
+    if (res?.ok !== false) onResetFreeDraft?.();
+    return Boolean(res?.ok !== false);
+  }
+
+  if (anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor?.commentItemId && trimmed) {
+    if (anchor.commentAnnotationId) await review?.updateDraftAnnotationText?.(anchor.commentAnnotationId, trimmed);
+    const ok = await dispatchTargetItems?.({
+      itemIds: [anchor.commentItemId], boardId: anchor.boardId ?? null, refreshFirst: false, targetAgentId: resolvedTargetId,
+    });
+    return Boolean(ok);
+  }
+
+  const hasExplicitNullBoard = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && anchor.boardId === null;
+  const boardId = hasExplicitNullBoard ? null : (anchor?.boardId ?? selectedBoardIds[0] ?? null);
+  const isSectionTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.SECTION;
+  const isElementPin = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && Boolean(anchor?.selector || anchor?.anchorId || anchor?.anchor);
+  const isElementTarget = anchor?.kind === COMPANION_ANCHOR_KINDS.ELEMENT || isElementPin;
+  const targetType = isElementTarget ? 'element' : isSectionTarget ? 'section' : boardId ? 'board' : 'scene';
+
+  const itemIds = [...(Array.isArray(pendingStyleItemIds) ? pendingStyleItemIds.filter(Boolean) : [])];
+  if (isElementTarget && boardId && anchor?.selector && !itemIds.length) {
+    await styles?.flush?.();
+    itemIds.push(...selectElementDeliverableItemIds({
+      items: changeSheet?.getLatestItems?.() ?? [], sceneId: boardId, selector: anchor.selector, route: anchor.route,
+    }));
+  }
+
+  if (!trimmed && itemIds.length > 0) {
+    return Boolean(await dispatchTargetItems?.({ itemIds, boardId, refreshFirst: false, targetAgentId: resolvedTargetId }));
+  }
+  if (!trimmed) return false;
+
+  let fullAnchor = anchor?.anchor ?? null;
+  const anchorId = anchor?.anchorId ?? fullAnchor?.anchorId ?? null;
+  const cachedCrop = anchorId ? companionStreamStore.getAnchorCrop(anchorId) : null;
+  if (fullAnchor && cachedCrop && !fullAnchor.cropRef) fullAnchor = { ...fullAnchor, cropRef: cachedCrop };
+  const normalizedPt = anchor?.kind === COMPANION_ANCHOR_KINDS.PIN
+    ? (anchor.normalizedPoint ?? fullAnchor?.element?.point ?? null)
+    : (anchor?.point ?? fullAnchor?.element?.point ?? null);
+
+  let created = null;
+  try {
+    created = await changeSheet?.upsertPrompt?.({
+      text: trimmed, sceneId: isSectionTarget ? anchor.sectionId : (boardId ?? anchor?.sceneId ?? current?.id ?? null),
+      sceneTitle: boardId ? (boards?.get?.(boardId)?.title ?? null) : (current?.title ?? null),
+      route: anchor?.route ?? null, serviceId: anchor?.serviceId ?? null, selector: anchor?.selector ?? null,
+      elementText: anchor?.elementText ?? null, tag: anchor?.tag ?? null,
+      point: normalizedPt, anchor: fullAnchor, anchorId, targetType, skills, preferredMcps,
+    });
+  } catch (err) {
+    showTransientStatus?.(err?.message || '指令保存失败，请重试');
+    return false;
+  }
+  if (!created?.id) { showTransientStatus?.('指令保存失败，请重试'); return false; }
+  ensureAnchorCropAttached({ anchorId, created, store: companionStreamStore, attachAnchorCrop: changeSheet?.attachAnchorCrop });
+  itemIds.push(created.id);
+  return Boolean(await dispatchTargetItems?.({ itemIds, boardId, refreshFirst: false, targetAgentId: resolvedTargetId }));
 }

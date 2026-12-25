@@ -151,16 +151,17 @@ test('[业务] unified-avatar-pin-model：Hover 与 Click 严分 4 步时序（H
     },
   };
 
-  // Hover：仅弹出紧凑轻预览条，绝不打开 420px 会话卡，也绝不触发 RESTORE_ANCHOR_V2
+  // Hover：由头像圆形容器原地形变展开为极简胶囊输入框（composer），绝不弹 420px 会话卡，也绝不触发 RESTORE_ANCHOR_V2
   const hoverPlan = resolvePinInteractionPlan({
     eventType: 'hover',
     pin,
     currentRoute: '/home',
     anchorVisible: false,
   });
-  assert.equal(hoverPlan.openHoverPreview, true);
+  assert.equal(hoverPlan.openHoverPreview, false);
+  assert.equal(hoverPlan.openComposer, true);
   assert.equal(hoverPlan.openSessionCard, false);
-  assert.equal(hoverPlan.targetPhase, 'preview');
+  assert.equal(hoverPlan.targetPhase, 'composer');
   assert.equal(hoverPlan.clearStyleItems.length, 0);
   assert.equal(hoverPlan.shouldRestoreAnchor, false);
 

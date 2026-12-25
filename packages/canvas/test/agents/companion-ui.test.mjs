@@ -538,8 +538,9 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
       isPublicReview: false,
       canCollaborateAgent: true,
     });
-    assert.equal(hoverStylePin.targetPhase, 'preview');
-    assert.equal(hoverStylePin.openHoverPreview, true);
+    assert.equal(hoverStylePin.targetPhase, 'composer');
+    assert.equal(hoverStylePin.openComposer, true);
+    assert.equal(hoverStylePin.openHoverPreview, false);
     assert.match(hoverStylePin.styleSummary, /圆角/);
     const clickStylePin = resolvePinInteractionPlan({
       eventType: 'click',

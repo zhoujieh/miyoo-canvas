@@ -26,16 +26,20 @@ import {
 } from '../../src/review/unified-avatar-pin-model.mjs';
 import {
   HOVER_PREVIEW_LEAVE_DELAY_MS,
+  PIN_HOVER_ARM_DELAY_MS,
   PIN_HOVER_PREVIEW_MAX_WIDTH,
   PIN_MATRIX_STATES,
+  buildPinCapsuleContextModel,
   buildPinHoverPreviewModel,
   classifyPinMatrixState,
+  isSessionPinMatrixState,
   resolvePinMatrixInteraction,
 } from '../../src/review/pin-interaction-matrix.mjs';
 
-test('[业务] 气泡 7 态交互矩阵：全部 7 种状态精确分类、Hover 唯一同构轻预览与 Click 全量进完整会话卡', () => {
+test('[业务] 气泡 7 态交互矩阵：全部 7 种状态精确分类、Hover 统一原地形变胶囊输入框与 Click 全量进完整会话卡', () => {
   assert.equal(PIN_POPOVER_DEFAULT_PIN_SIZE, 34);
   assert.equal(HOVER_PREVIEW_LEAVE_DELAY_MS, 120);
+  assert.equal(PIN_HOVER_ARM_DELAY_MS, 130);
   assert.ok(PIN_HOVER_PREVIEW_MAX_WIDTH <= 280);
 
   const fixtures = [
@@ -49,94 +53,38 @@ test('[业务] 气泡 7 态交互矩阵：全部 7 种状态精确分类、Hover
     },
     {
       expectedState: PIN_MATRIX_STATES.DRAFT_STYLE,
-      pin: {
-        id: 'pin:style',
-        placement: PIN_PLACEMENTS.ELEMENT,
-        lifecycle: PIN_LIFECYCLES.DRAFT,
-        items: [{ id: 's1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
-      },
-      expectBadge: '待发送',
-      expectTone: 'accent',
-      expectHeadline: '已调 圆角',
-      expectSubtext: '',
+      pin: { id: 'pin:style', placement: PIN_PLACEMENTS.ELEMENT, lifecycle: PIN_LIFECYCLES.DRAFT, items: [{ id: 's1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }] },
+      expectBadge: '待发送', expectTone: 'accent', expectHeadline: '已调 圆角', expectSubtext: '',
     },
     {
       expectedState: PIN_MATRIX_STATES.DRAFT_COMMENT,
-      pin: {
-        id: 'pin:comment',
-        placement: PIN_PLACEMENTS.ELEMENT,
-        lifecycle: PIN_LIFECYCLES.DRAFT,
-        items: [{ id: 'c1', kind: 'comment', status: 'pending', text: '按钮文案太长了' }],
-      },
-      expectBadge: '待发送',
-      expectTone: 'neutral',
-      expectHeadline: '按钮文案太长了',
-      expectSubtext: '',
+      pin: { id: 'pin:comment', placement: PIN_PLACEMENTS.ELEMENT, lifecycle: PIN_LIFECYCLES.DRAFT, items: [{ id: 'c1', kind: 'comment', status: 'pending', text: '按钮文案太长了' }] },
+      expectBadge: '待发送', expectTone: 'neutral', expectHeadline: '按钮文案太长了', expectSubtext: '',
     },
     {
       expectedState: PIN_MATRIX_STATES.WORKING,
-      pin: {
-        id: 'pin:work',
-        placement: PIN_PLACEMENTS.CANVAS,
-        lifecycle: PIN_LIFECYCLES.WORKING,
-        agentId: 'ag-1',
-        turnId: 'turn_work',
-        items: [{ id: 'p1', kind: 'prompt', status: 'notified', turnId: 'turn_work', text: '重排卡片' }],
-      },
-      expectBadge: '处理中',
-      expectTone: 'working',
-      expectHeadline: '重排卡片',
-      expectSubtext: '正在更新网格间距…',
+      pin: { id: 'pin:work', placement: PIN_PLACEMENTS.CANVAS, lifecycle: PIN_LIFECYCLES.WORKING, agentId: 'ag-1', turnId: 'turn_work', items: [{ id: 'p1', kind: 'prompt', status: 'notified', turnId: 'turn_work', text: '重排卡片' }] },
+      expectBadge: '处理中', expectTone: 'working', expectHeadline: '重排卡片', expectSubtext: '正在更新网格间距…',
     },
     {
       expectedState: PIN_MATRIX_STATES.NEEDS_YOU,
-      pin: {
-        id: 'pin:ask',
-        placement: PIN_PLACEMENTS.BOARD,
-        lifecycle: PIN_LIFECYCLES.WORKING,
-        hasPendingAsk: true,
-        turnId: 'turn_ask',
-        items: [{ id: 'p2', kind: 'prompt', status: 'acked', turnId: 'turn_ask', text: '调整顶部导航配色' }],
-      },
-      expectBadge: '等你确认',
-      expectTone: 'warning',
-      expectHeadline: '调整顶部导航配色',
-      expectSubtext: '确认采用深色顶栏吗？',
+      pin: { id: 'pin:ask', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.WORKING, hasPendingAsk: true, turnId: 'turn_ask', items: [{ id: 'p2', kind: 'prompt', status: 'acked', turnId: 'turn_ask', text: '调整顶部导航配色' }] },
+      expectBadge: '等你确认', expectTone: 'warning', expectHeadline: '调整顶部导航配色', expectSubtext: '确认采用深色顶栏吗？',
     },
     {
       expectedState: PIN_MATRIX_STATES.AWAITING_VERIFY,
       pin: {
-        id: 'pin:done',
-        placement: PIN_PLACEMENTS.ELEMENT,
-        lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY,
-        sceneId: 'b-1',
-        route: '/detail',
-        selector: '.hero',
-        turnId: 'turn_done',
+        id: 'pin:done', placement: PIN_PLACEMENTS.ELEMENT, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, sceneId: 'b-1', route: '/detail', selector: '.hero', turnId: 'turn_done',
         anchor: { version: 2, anchorId: 'anc_done', topology: { boardId: 'b-1', route: '/detail' }, 'x-trust-domain': 'local' },
         doneStyleItems: [{ id: 's2', kind: 'style', status: 'done', prop: 'padding' }],
         items: [{ id: 'p3', kind: 'prompt', status: 'done', turnId: 'turn_done', text: '加大留白' }],
       },
-      expectBadge: '待验证',
-      expectTone: 'success',
-      expectHeadline: '加大留白',
-      expectSubtext: '',
+      expectBadge: '待验证', expectTone: 'success', expectHeadline: '加大留白', expectSubtext: '',
     },
     {
       expectedState: PIN_MATRIX_STATES.ERROR,
-      pin: {
-        id: 'pin:err',
-        placement: PIN_PLACEMENTS.BOARD,
-        lifecycle: PIN_LIFECYCLES.ERROR,
-        hasDeliveryError: true,
-        errorMessage: '直发等待未成功完成，修改已退回',
-        turnId: 'turn_err',
-        items: [{ id: 'p4', kind: 'prompt', status: 'pending', turnId: 'turn_err', text: '把头图背景改成柔和渐变' }],
-      },
-      expectBadge: '已退回',
-      expectTone: 'danger',
-      expectHeadline: '把头图背景改成柔和渐变',
-      expectSubtext: '发送超时未响应，已退回待发送，请换个会话重试',
+      pin: { id: 'pin:err', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.ERROR, hasDeliveryError: true, errorMessage: '直发等待未成功完成，修改已退回', turnId: 'turn_err', items: [{ id: 'p4', kind: 'prompt', status: 'pending', turnId: 'turn_err', text: '把头图背景改成柔和渐变' }] },
+      expectBadge: '已退回', expectTone: 'danger', expectHeadline: '把头图背景改成柔和渐变', expectSubtext: '发送超时未响应，已退回待发送，请换个会话重试',
     },
   ];
 
@@ -167,20 +115,40 @@ test('[业务] 气泡 7 态交互矩阵：全部 7 种状态精确分类、Hover
     assert.deepEqual(preview.diffs, []);
     assert.notEqual(preview.badge, 'Claude');
 
-    // Hover 7 态一律仅出轻预览条：绝不弹 420px Chat、绝不触发路由跳页或弹窗回放
+    // Hover 7 态统一由头像容器原地形变为胶囊输入框（composer），绝不弹独立只读预览卡、绝不触发路由跳页或弹窗回放
     const hoverPlan = resolvePinMatrixInteraction({
       eventType: 'hover',
       pin: row.pin,
       currentRoute: '/home',
       anchorVisible: false,
     });
-    assert.equal(hoverPlan.openHoverPreview, true);
+    assert.equal(hoverPlan.openHoverPreview, false);
+    assert.equal(hoverPlan.openComposer, true);
     assert.equal(hoverPlan.openSessionCard, false);
-    assert.equal(hoverPlan.openComposer, false);
     assert.equal(hoverPlan.openFreeDraft, false);
     assert.equal(hoverPlan.locked, false);
+    assert.equal(hoverPlan.targetPhase, 'composer');
     assert.equal(hoverPlan.shouldRestoreAnchor, false);
     assert.equal(hoverPlan.clearStyleItems.length, 0);
+    if (row.expectedState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED) {
+      assert.equal(hoverPlan.draftId, 'free-1');
+      assert.equal(hoverPlan.draftText, '把这里做成深色卡片');
+      assert.equal(hoverPlan.isUnsentDraft, true);
+    }
+    if (row.expectedState === PIN_MATRIX_STATES.DRAFT_COMMENT) {
+      assert.equal(hoverPlan.draftText, '按钮文案太长了');
+      assert.equal(hoverPlan.isUnsentDraft, true);
+    }
+    if (row.expectedState === PIN_MATRIX_STATES.DRAFT_STYLE) {
+      assert.equal(hoverPlan.styleSummary, '已调 圆角');
+      assert.equal(hoverPlan.isUnsentDraft, true);
+    }
+    if (isSessionPinMatrixState(row.expectedState)) {
+      assert.equal(hoverPlan.isUnsentDraft, false);
+      assert.ok(buildPinCapsuleContextModel(row.pin, context));
+    } else {
+      assert.equal(buildPinCapsuleContextModel(row.pin, context), null);
+    }
 
     // Click 全 7 态统一进入完整态会话卡（session-card），零极简胶囊分叉
     const clickPlan = resolvePinMatrixInteraction({
@@ -232,10 +200,11 @@ test('[业务] 气泡 7 态视觉与轻预览组件：直发失败保留用户�
   assert.equal(pins[0].hasDeliveryError, true);
   assert.deepEqual(derivePinVisualState(pins[0]), { mode: 'avatar', status: 'error' });
 
-  const { PinHoverPreviewSurface } = await loadBundledModule('src/review/pin-hover-preview.jsx', {
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  const store = createCompanionStreamStore();
   const stylePin = {
     id: 'pin:style-preview',
     placement: PIN_PLACEMENTS.ELEMENT,
@@ -244,30 +213,50 @@ test('[业务] 气泡 7 态视觉与轻预览组件：直发失败保留用户�
       { id: 'st-1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角', before: '4px', after: '16px' },
     ],
   };
-  const styleHtml = renderToStaticMarkup(React.createElement(PinHoverPreviewSurface, {
-    hovered: { kind: 'pin', pin: stylePin, screenPoint: { x: 640, y: 480 }, anchorVisible: true },
+  const styleHoverPlan = resolvePinMatrixInteraction({ eventType: 'hover', pin: stylePin });
+  const styleHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      focusPinId: stylePin.id,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-home', point: { x: 640, y: 480 }, isUnsentDraft: true },
+      styleSummary: styleHoverPlan.styleSummary,
+      styleDiffs: styleHoverPlan.styleDiffs,
+      pendingStyleItemIds: styleHoverPlan.pendingStyleItemIds,
+    }),
+    focusPin: stylePin,
+    dispatch: () => {},
+    sceneId: 'scene-1',
     viewportRect: { left: 0, top: 0, width: 1280, height: 800 },
+    onUndoPendingStyles: () => {},
+    onDeleteDraftPin: () => {},
+    store,
   }));
-  assert.match(styleHtml, /data-testid="pin-hover-preview"/);
-  assert.match(styleHtml, /data-matrix-state="draft-style"/);
-  assert.match(styleHtml, /data-testid="pin-hover-preview-badge">待发送</);
-  assert.match(styleHtml, /data-testid="pin-hover-preview-headline">已调 圆角</);
-  assert.doesNotMatch(styleHtml, /pin-hover-preview-hint/);
-  assert.doesNotMatch(styleHtml, /pin-hover-preview-undo/);
-  assert.doesNotMatch(styleHtml, /pin-hover-preview-diffs/);
-  assert.doesNotMatch(styleHtml, /data-testid="companion-session-card"/);
+  assert.match(styleHtml, /data-testid="companion-entry-composer"/);
+  assert.match(styleHtml, /data-testid="companion-style-diffs"/);
+  assert.match(styleHtml, /data-testid="companion-pin-expand-chat"/);
+  assert.match(styleHtml, /data-testid="companion-delete-draft"/);
+  assert.doesNotMatch(styleHtml, /data-testid="pin-hover-preview"/);
 
-  // ERROR 态：主行展示用户原改动摘要，次级 subtext 展示大白话退回说明
-  const errorHtml = renderToStaticMarkup(React.createElement(PinHoverPreviewSurface, {
-    hovered: { kind: 'pin', pin: pins[0], screenPoint: { x: 640, y: 480 }, anchorVisible: true },
+  // ERROR 会话态 Hover 胶囊：顶部展示已退回摘要与大白话退回说明，且不渲染草稿删除按钮
+  const errorHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+    state: createCompanionEntryState({
+      phase: COMPANION_STATES.COMPOSER,
+      focusPinId: pins[0].id,
+      anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-home', point: { x: 640, y: 480 } },
+    }),
+    focusPin: pins[0],
+    dispatch: () => {},
+    sceneId: 'scene-1',
     viewportRect: { left: 0, top: 0, width: 1280, height: 800 },
+    onDeleteDraftPin: () => {},
+    store,
   }));
+  assert.match(errorHtml, /data-testid="companion-pin-context"/);
   assert.match(errorHtml, /data-matrix-state="error"/);
-  assert.match(errorHtml, /data-testid="pin-hover-preview-badge">已退回</);
-  assert.match(errorHtml, /data-testid="pin-hover-preview-headline">把顶栏对齐</);
-  assert.match(errorHtml, /data-testid="pin-hover-preview-subtext">发送超时未响应，已退回待发送，请换个会话重试</);
-  assert.doesNotMatch(errorHtml, /pin-hover-preview-hint/);
-  assert.doesNotMatch(errorHtml, /pin-hover-preview-undo/);
+  assert.match(errorHtml, /data-testid="companion-pin-context-badge">已退回</);
+  assert.match(errorHtml, /data-testid="companion-pin-context-headline">把顶栏对齐</);
+  assert.match(errorHtml, /data-testid="companion-pin-context-subtext">发送超时未响应，已退回待发送，请换个会话重试</);
+  assert.doesNotMatch(errorHtml, /data-testid="companion-delete-draft"/);
 
   // OPEN_SESSION_CARD 必须承接并保留样式明细与 pendingStyleItemIds，切换非样式气泡或关闭时清空
   const stylePinAnchor = { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-1', anchorId: 'anc-style', point: { x: 640, y: 480 } };
@@ -400,32 +389,21 @@ test('[业务] 气泡浮层 160ms 原位入场 + 190ms 镜像回缩动效 + Clic
   assert.equal(reducedMotion.initial.scale, 1);
   assert.equal(reducedMotion.exit.scale, 1);
 
-  // 1.5) P0-1 & P2-1：PinHoverPreviewSurface 使用 role="region" 可移入点击，且指针豁免仅限轻预览自身/桥接热区/当前激活气泡，不豁免随行悬浮球
-  const { PinHoverPreviewSurface, isPinHoverPreviewPointerInside } = await loadBundledModule('src/review/pin-hover-preview.jsx', {
+  // 1.5) 底层头像钉在 morphedPinId 命中（含展开与回缩期间）标记 data-pin-morphed="true" 杜绝双头像重影
+  const { WorldAvatarPinLayer } = await loadBundledModule('src/review/world-avatar-pins.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const previewHtml = renderToStaticMarkup(React.createElement(PinHoverPreviewSurface, {
-    hovered: {
-      kind: 'pin',
-      pin: {
-        id: 'pin-a',
-        placement: PIN_PLACEMENTS.ELEMENT,
-        lifecycle: PIN_LIFECYCLES.DRAFT,
-        items: [{ id: 'st-1', kind: 'style', status: 'pending', prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
-      },
-      screenPoint: { x: 420, y: 360 },
-      anchorVisible: true,
-    },
-    viewportRect: { left: 0, top: 0, width: 1440, height: 900 },
-    onClickPreview: () => {},
+  const morphedPinHtml = renderToStaticMarkup(React.createElement(WorldAvatarPinLayer, {
+    pins: [],
+    parkedFreeDrafts: [
+      { id: 'free-a', sceneId: 's-1', worldPoint: { x: 200, y: 200 }, text: '草稿 A' },
+      { id: 'free-b', sceneId: 's-1', worldPoint: { x: 320, y: 200 }, text: '草稿 B' },
+    ],
+    morphedPinId: 'free-a',
   }));
-  assert.match(previewHtml, /role="region"/);
-  assert.doesNotMatch(previewHtml, /role="tooltip"/);
-  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('pin-hover-preview') ? {} : null) }, 'pin-a'), true);
-  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('unified-avatar-pin') ? { getAttribute: () => 'pin-a' } : null) }, 'pin-a'), true);
-  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('unified-avatar-pin') ? { getAttribute: () => 'pin-b' } : null) }, 'pin-a'), false);
-  assert.equal(isPinHoverPreviewPointerInside({ closest: s => (s.includes('companion-entry-portal') ? {} : null) }, 'pin-a'), false);
+  assert.match(morphedPinHtml, /data-pin-id="free-a"[^>]*data-pin-morphed="true"/);
+  assert.doesNotMatch(morphedPinHtml, /data-pin-id="free-b"[^>]*data-pin-morphed="true"/);
 
   // 2) 从选中画板悬浮球 -> Click 气泡打开 Chat -> 切回极简胶囊 -> 收起后必须立即恢复底层 pill 悬浮球不消失
   const boardAnchor = { kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-1', rect: { left: 320, top: 120, width: 390, height: 600 } };
@@ -602,7 +580,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
           plugin.onLoad({ filter: /.*/, namespace: 'm-rdom' }, () => ({ contents: 'export const createPortal = n => n; export const flushSync = fn => fn();', loader: 'js' }));
           plugin.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'm-jsx', namespace: 'm-jsx' }));
           plugin.onLoad({ filter: /.*/, namespace: 'm-jsx' }, () => ({ contents: 'export const Fragment = Symbol.for("react.fragment"); export const jsx = (type, props, key) => ({ type, props: props ?? {}, key }); export const jsxs = jsx;', loader: 'js' }));
-          plugin.onResolve({ filter: /^\.\.\/ui\/(controls|motion|glyphs|miyoo-status-ring)$/ }, a => ({ path: a.path, namespace: 'm-ui' }));
+          plugin.onResolve({ filter: /^\.\.\/ui\/(controls|motion|glyphs|icons|miyoo-status-ring|miyoo-avatar|companion-composer)$/ }, a => ({ path: a.path, namespace: 'm-ui' }));
           plugin.onLoad({ filter: /.*/, namespace: 'm-ui' }, () => ({
             contents: `
               export const MiYooProvider = ({ children }) => children; export const canvasTheme = {};
@@ -610,8 +588,16 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const MOTION_EASE = { in: [0.4, 0, 1, 1], out: [0, 0, 0.2, 1] };
               export const motion = new Proxy({}, { get: (_t, tag) => props => ({ type: String(tag), props }) });
               export const useReducedMotion = () => true; export const useMotionValue = v => ({ get: () => v, set: () => {}, on: () => () => {} });
-              export const Button = props => ({ type: 'button', props }); export const TextArea = props => ({ type: 'textarea', props });
+              export const Button = props => ({ type: 'button', props }); export const IconButton = props => ({ type: 'button', props });
+              export const TextArea = props => ({ type: 'textarea', props }); export const TextInput = props => ({ type: 'input', props });
+              export const FormField = ({ children }) => children; export const FormLayout = ({ children }) => children;
+              export const HStack = ({ children }) => children; export const VStack = ({ children }) => children;
+              export const Text = ({ children }) => children;
               export const Glyph = props => ({ type: 'span', props }); export const MiyooStatusRing = props => ({ type: 'span', props });
+              export const MiyooAvatar = props => ({ type: 'span', props }); export const AVATAR_LOOK_RADIUS_PX = 3;
+              export const computeAvatarLookOffset = () => ({ x: 0, y: 0 });
+              export const PinMorphSurface = props => ({ type: 'PinMorphSurface', props });
+              export const renderPinMorphSurface = props => ({ type: 'div', props });
               export const Popover = ({ children }) => children; export const Tooltip = ({ children }) => children;
             `,
             loader: 'js',
@@ -659,25 +645,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
     return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
   };
 
-  // 1) P1-1：expandedPinId 命中时抑制 FREE_CANVAS_PARKED 轻预览（showParkedFreePreview 与 activeHovered 双重生效）
-  const hookEnv = createHookEnv();
-  globalThis.__FAKE_REACT_130Z__ = hookEnv;
-  try {
-    const { usePinHoverPreview } = await loadWithFakeReact('src/review/pin-hover-preview.jsx');
-    const entry1 = { id: 'free-park-1', sceneId: 'scene-1', text: '草稿 1' };
-    const entry2 = { id: 'free-park-2', sceneId: 'scene-1', text: '草稿 2' };
-    const run = (expandedPinId = null) => { hookEnv.reset(); return usePinHoverPreview({ canCollaborateAgent: true, isPublicReview: false, expandedPinId }); };
-    run(null).showParkedFreePreview(entry1, { x: 400, y: 300 });
-    assert.equal(run(null).activeHovered?.entry?.id, 'free-park-1');
-    assert.equal(run('free-park-1').activeHovered, null, 'activeHovered 必须抑制已展开停泊自由草稿');
-    run('free-park-1').showParkedFreePreview(entry1, { x: 400, y: 300 });
-    assert.equal(run('free-park-1').activeHovered, null, 'showParkedFreePreview 必须抑制已展开停泊自由草稿');
-    run('free-park-1').showParkedFreePreview(entry2, { x: 520, y: 360 });
-    assert.equal(run('free-park-1').activeHovered?.entry?.id, 'free-park-2');
-    run('free-park-1').clearPreview();
-  } finally { delete globalThis.__FAKE_REACT_130Z__; }
-
-  // 2) P1-2：停泊自由草稿发送成功后剥离 freeCanvas/draftId/draftText，且 focusPinId/pinLocked/lockedSide 稳定不闪烁
+  // 1) Hover 预填孤儿自由草稿打开胶囊 → 未聚焦未改动时不触发 Dirty Lock，移出可平滑回缩；点击胶囊内头像平滑切到完整会话卡
   const findElement = (node, pred) => {
     if (!node || typeof node !== 'object') return null;
     if (Array.isArray(node)) { for (const c of node) { const hit = findElement(c, pred); if (hit) return hit; } return null; }
@@ -686,9 +654,42 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
   };
   const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', { shimReactDom: true, jsx: 'automatic' });
   const store = createCompanionStreamStore();
+
+  let hoverFreeState = reduceCompanionEntry(createCompanionEntryState(), {
+    type: 'OPEN_COMPOSER', pinId: 'free-park-1', locked: false,
+    anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, sceneId: 'scene-free', boardId: null, freeCanvas: true, isUnsentDraft: true, draftId: 'free-park-1', draftText: '把这里做成深色卡片', worldPoint: { x: 300, y: 200 }, point: { x: 480, y: 360 } },
+  });
+  // 未聚焦时离开 Hover 进入 HOVER_LEAVING 并最终收起
+  const leavingState = reduceCompanionEntry(hoverFreeState, { type: 'POINTER_LEAVE' });
+  assert.equal(leavingState.phase, COMPANION_STATES.HOVER_LEAVING);
+  assert.equal(reduceCompanionEntry(leavingState, { type: 'LEAVE_TIMER_FIRED' }).phase, COMPANION_STATES.HIDDEN);
+  // 聚焦输入框（hasInputFocus: true）后移出鼠标保持锁定不误关
+  const focusedHoverState = reduceCompanionEntry(hoverFreeState, { type: 'SET_DIRTY', patch: { hasInputFocus: true } });
+  assert.equal(reduceCompanionEntry(focusedHoverState, { type: 'POINTER_LEAVE' }).phase, COMPANION_STATES.COMPOSER);
+
+  // Hover 胶囊内回填文字、具备删除钮与查看完整对话头像钮，点击头像钮切到锁定态 OPEN_SESSION_CARD
+  let hoverCapsuleEl = null;
+  const hoverActions = [];
+  function HoverCapsuleProbe(props) {
+    const tree = CompanionEntrySurface(props);
+    hoverCapsuleEl = findElement(tree, el => el?.props && typeof el.props.onExpandSession === 'function' && 'pinContext' in el.props);
+    return tree;
+  }
+  const hoverFreeHtml = renderToStaticMarkup(React.createElement(HoverCapsuleProbe, {
+    state: hoverFreeState, dispatch: a => hoverActions.push(a), sceneId: 'scene-free',
+    viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onDeleteDraftPin: () => true, store,
+  }));
+  assert.match(hoverFreeHtml, /把这里做成深色卡片/);
+  assert.match(hoverFreeHtml, /data-testid="companion-delete-draft"/);
+  assert.match(hoverFreeHtml, /data-testid="companion-pin-expand-chat"/);
+  hoverCapsuleEl.props.onExpandSession();
+  assert.equal(hoverActions.at(-1)?.type, 'OPEN_SESSION_CARD');
+  assert.equal(hoverActions.at(-1)?.locked, true);
+
+  // 2) P1-2：停泊自由草稿发送成功后剥离 freeCanvas/draftId/draftText，移除顶栏删除按钮，且 focusPinId/pinLocked/lockedSide 稳定不闪烁
   let entryState = reduceCompanionEntry(createCompanionEntryState(), {
     type: 'OPEN_SESSION_CARD', pinId: 'free-park-1', locked: true, side: 'right',
-    anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, sceneId: 'scene-free', boardId: null, freeCanvas: true, draftId: 'free-park-1', draftText: '把这里做成深色卡片', worldPoint: { x: 300, y: 200 }, point: { x: 480, y: 360 } },
+    anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, sceneId: 'scene-free', boardId: null, freeCanvas: true, isUnsentDraft: true, draftId: 'free-park-1', draftText: '把这里做成深色卡片', worldPoint: { x: 300, y: 200 }, point: { x: 480, y: 360 } },
   });
   const dispatched = [];
   let cardEl = null;
@@ -697,7 +698,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
     cardEl = findElement(tree, el => el?.props && typeof el.props.onSendFollowUp === 'function' && 'initialFollowUpText' in el.props);
     return tree;
   }
-  renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: a => dispatched.push(a), sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, store }));
+  const beforeSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: a => dispatched.push(a), sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store }));
+  assert.match(beforeSendHtml, /data-testid="companion-card-delete-draft"/);
   assert.equal(cardEl.props.initialFollowUpText, '把这里做成深色卡片');
   assert.equal(await cardEl.props.onSendFollowUp('把这里做成深色卡片'), true);
   assert.equal(dispatched.length, 1);
@@ -709,7 +711,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
   assert.equal(entryState.pinLocked, true);
   assert.equal(entryState.lockedSide, 'right');
   cardEl = null;
-  renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: () => {}, sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, store }));
+  const afterSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: () => {}, sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store }));
+  assert.doesNotMatch(afterSendHtml, /data-testid="companion-card-delete-draft"/, '发送转正式会话后不再显示草稿删除按钮');
   assert.equal(cardEl.props.initialFollowUpText, '');
   assert.equal(cardEl.props.initialFollowUpKey, '');
 

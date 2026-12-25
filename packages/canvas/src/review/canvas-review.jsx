@@ -182,15 +182,26 @@ export function useCanvasReview({
     setDraft(nextDraft);
     return nextDraft;
   }
-  function hoverFreeDraft(parkedDraft) {
-    if (!parkedDraft?.id || parkedDraft.targetKind !== 'free-canvas' || busy.current) return;
-    if (draft?.targetKind === 'free-canvas' && !draft.hoverPreview) return;
-    closeDraft(); setSavedId(null); setActive(null); setMessage('');
-    setParked(previous => previous.filter(entry => entry.id !== parkedDraft.id));
-    setDraft({ ...parkedDraft, targetKind: 'free-canvas', hoverPreview: true });
-  }
-  const lockFreeDraft = () => setDraft(prev => (prev?.targetKind === 'free-canvas' && prev.hoverPreview ? { ...prev, hoverPreview: false } : prev));
-  const dismissFreeDraftHover = () => (draft?.targetKind === 'free-canvas' && draft.hoverPreview ? (closeDraft(), true) : false);
+  const updateParkedDraftText = (draftId, nextText) => {
+    if (!draftId) return false;
+    const val = String(nextText ?? '');
+    setParked(previous => previous.map(entry => (entry?.id === draftId ? { ...entry, text: val } : entry)));
+    if (draft?.id === draftId) setDraft(prev => (prev ? { ...prev, text: val } : prev));
+    return true;
+  };
+  const deleteDraftAnnotation = id => {
+    const targetItem = id ? stored.find(entry => entry.id === id) : null;
+    if (!targetItem || !canDeleteAnnotation(targetItem)) return Promise.resolve(false);
+    return update({ op: 'delete', id }, data.etags.annotations, {
+      saved() { if (active === id) setActive(null); if (remove?.id === id) setRemove(null); },
+    });
+  };
+  const updateDraftAnnotationText = (id, nextText) => {
+    const trimmed = String(nextText ?? '').trim();
+    const targetItem = id ? stored.find(entry => entry.id === id) : null;
+    if (!targetItem || !trimmed || !canEditAnnotation(targetItem) || targetItem.text === trimmed) return Promise.resolve(true);
+    return update({ op: 'update', id, changes: { text: trimmed } }, data.etags.annotations);
+  };
   const discardFreeDraft = (draftId = null) => {
     let removed = false;
     if (draftId) {
@@ -640,9 +651,9 @@ export function useCanvasReview({
     leave,
     closeDraft,
     openFreeDraft,
-    hoverFreeDraft,
-    lockFreeDraft,
-    dismissFreeDraftHover,
+    updateParkedDraftText,
+    deleteDraftAnnotation,
+    updateDraftAnnotationText,
     discardFreeDraft,
     resume,
     dismissExpanded,

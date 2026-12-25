@@ -19,6 +19,7 @@ import {
   PIN_POPOVER_MAX_HEIGHT_PX,
   PIN_POPOVER_MIN_HEIGHT_PX,
   buildPinPopoverStyle,
+  computePinContainerMorphPlacement,
   computePinPopoverPlacement,
 } from '../../src/agents/companion-pin-popover-model.mjs';
 
@@ -224,26 +225,56 @@ test('[业务] companion-pin-popover-model：水平钳位、动态 transformOrig
   assert.equal(buildPinPopoverStyle(null), null);
 });
 
-test('[业务] companion-entry（#130T-W2）：PIN 展开浮层消费 34px 气泡尺寸焊死 8px 锚边、--companion-max-h 限高与 64×16 窄悬停桥', async () => {
+test('[业务] companion-entry：PIN 双向形变表面锚定 34×34 头像圆形容器边界（展开与回缩对称 + 边界碰撞翻转）', async () => {
   const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   assert.equal(PIN_SIZE, 34);
 
+  // 纯函数几何校验：默认向右上方原地舒展，collapsed 目标精确对齐 34×34 圆形（r = 17）
+  const morphTopRight = computePinContainerMorphPlacement({
+    pinScreenPoint: { x: 640, y: 520 },
+    pinSize: PIN_SIZE,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'composer',
+    width: PIN_POPOVER_COMPOSER_WIDTH,
+  });
+  assert.equal(morphTopRight.side, 'top');
+  assert.equal(morphTopRight.expandDir, 'right');
+  assert.equal(morphTopRight.anchorEdge, 'bottom');
+  assert.equal(morphTopRight.left, 640 - 17);
+  assert.equal(morphTopRight.pinLeft, 640 - 17);
+  assert.equal(morphTopRight.bottom, VIEWPORT.height - (520 + 17));
+  assert.equal(morphTopRight.collapsedBottom, VIEWPORT.height - (520 + 17));
+  assert.equal(morphTopRight.pinSize, 34);
+  assert.equal(morphTopRight.pinRadius, 17);
+
+  // 靠右边界自动翻左展开，右缘贴齐 px + 17，回缩目标仍精确回到 px - 17
+  const morphNearRight = computePinContainerMorphPlacement({
+    pinScreenPoint: { x: 1180, y: 520 },
+    pinSize: PIN_SIZE,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: PIN_POPOVER_CARD_WIDTH,
+  });
+  assert.equal(morphNearRight.expandDir, 'left');
+  assert.equal(morphNearRight.left, 1180 + 17 - PIN_POPOVER_CARD_WIDTH);
+  assert.equal(morphNearRight.pinLeft, 1180 - 17);
+
   const store = createCompanionStreamStore();
   let capturedPortal = null;
-  let capturedSurface = null;
   let capturedBridge = null;
   function PinPopoverProbe(props) {
     const tree = CompanionEntrySurface(props);
     capturedPortal = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-entry-portal');
-    capturedSurface = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-morph-surface');
     capturedBridge = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-hover-bridge');
     return tree;
   }
 
-  // 1) 气泡在中下部（py = 520）：side='top'，style.bottom 焊死 8px，style.top='auto'，64×16 悬停桥
+  // 1) 气泡在中下部（py = 520）：side='top'，直接锚定头像底边 py + 17，variants 含 collapsed(34×34, r=17) ⇄ expanded(420)
   const topState = createCompanionEntryState({
     phase: COMPANION_STATES.SESSION_CARD,
     anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-1', point: { x: 640, y: 520 } },
@@ -254,14 +285,20 @@ test('[业务] companion-entry（#130T-W2）：PIN 展开浮层消费 34px 气�
   }));
   assert.equal(capturedPortal.props['data-companion-side'], 'top');
   assert.equal(capturedPortal.props['data-anchor-edge'], 'bottom');
-  assert.equal(capturedSurface.props.style.top, 'auto');
-  assert.equal(capturedSurface.props.style.bottom, `${VIEWPORT.height - (520 - 17 - 8)}px`);
-  assert.ok(parseInt(capturedSurface.props.style['--companion-max-h'], 10) >= 160);
-  assert.equal(capturedBridge.props.style.width, '64px');
-  assert.equal(capturedBridge.props.style.height, '16px');
+  assert.equal(capturedPortal.props.style.top, 'auto');
+  assert.equal(capturedPortal.props.style.bottom, `${VIEWPORT.height - (520 + 17)}px`);
+  assert.ok(parseInt(capturedPortal.props.style['--companion-max-h'], 10) >= 160);
+  assert.equal(capturedPortal.props.initial, 'collapsed');
+  assert.equal(capturedPortal.props.animate, 'expanded-session-card');
+  assert.equal(capturedPortal.props.exit, 'collapsed');
+  assert.equal(capturedPortal.props.variants.collapsed.width, 34);
+  assert.equal(capturedPortal.props.variants.collapsed.height, 34);
+  assert.equal(capturedPortal.props.variants.collapsed.borderRadius, 17);
+  assert.equal(capturedBridge.props.style.width, '54px');
+  assert.equal(capturedBridge.props.style.height, '54px');
 
-  // 2) 气泡在视口顶部（py = 120）：自动翻 side='bottom'，style.top 焊死 8px，style.bottom='auto'
-  capturedPortal = null; capturedSurface = null; capturedBridge = null;
+  // 2) 气泡在视口顶部（py = 120）：自动翻 side='bottom'，锚定头像顶边 py - 17 向下展开
+  capturedPortal = null; capturedBridge = null;
   const bottomState = createCompanionEntryState({
     phase: COMPANION_STATES.SESSION_CARD,
     anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-1', point: { x: 640, y: 120 } },
@@ -272,10 +309,8 @@ test('[业务] companion-entry（#130T-W2）：PIN 展开浮层消费 34px 气�
   }));
   assert.equal(capturedPortal.props['data-companion-side'], 'bottom');
   assert.equal(capturedPortal.props['data-anchor-edge'], 'top');
-  assert.equal(capturedSurface.props.style.top, `${120 + 17 + 8}px`);
-  assert.equal(capturedSurface.props.style.bottom, 'auto');
-  assert.equal(capturedBridge.props.style.width, '64px');
-  assert.equal(capturedBridge.props.style.height, '16px');
+  assert.equal(capturedPortal.props.style.top, `${120 - 17}px`);
+  assert.equal(capturedPortal.props.style.bottom, 'auto');
 
   // 3) 展开中的 PIN 浮层遇到轻微相机平移（GESTURE_START）不粗暴拍灭，保护实时跟随与 Dirty Lock 草稿
   assert.equal(reduceCompanionEntry(topState, { type: 'GESTURE_START' }).phase, COMPANION_STATES.SESSION_CARD);

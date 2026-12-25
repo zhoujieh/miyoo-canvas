@@ -15,6 +15,13 @@ import {
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
+import {
+  CAPSULE_SINGLE_LINE_HEIGHT,
+  renderCompanionActiveCapabilityChips,
+  renderCompanionComposerBody,
+  renderCompanionStyleDiffBar,
+  useComposerMultiline,
+} from '../ui/companion-composer';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import { AgentPickerPopover } from './agent-picker-popover';
@@ -33,7 +40,6 @@ import '../ui/companion-session-card.css';
 export { formatUserBubbleText, normalizeDirectErrorCopy };
 
 const EMPTY = Object.freeze([]);
-const COMPOSER_MIN_HEIGHT = 24;
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
@@ -111,8 +117,10 @@ export function CompanionSessionCard({
   styleDiffs = EMPTY,
   pendingStyleItemIds = EMPTY,
   onUndoPendingStyles = null,
+  onDeleteDraft = null,
   initialFollowUpText = '',
   initialFollowUpKey = '',
+  onChangeFollowUpText = null,
   agents = EMPTY,
   activeSession = null,
   launchState = null,
@@ -144,11 +152,12 @@ export function CompanionSessionCard({
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
-  const [composerMultiline, setComposerMultiline] = useState(false);
   const [composing, setComposing] = useState(false);
   const [sending, setSending] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
+  const [composerPickerOpen, setComposerPickerOpen] = useState(false);
+  const [composerPickerView, setComposerPickerView] = useState('sessions');
   const sessionTriggerRef = useRef(null);
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
@@ -156,6 +165,12 @@ export function CompanionSessionCard({
   const initialScrollSettledRef = useRef(false);
   const prevFocusTurnIdRef = useRef(focusTurnId);
   const prevFollowUpKeyRef = useRef(initialFollowUpKey);
+
+  const updateFollowUpText = useCallback((nextVal, { notifyDraft = true } = {}) => {
+    const resolved = typeof nextVal === 'function' ? nextVal(followUpText) : String(nextVal ?? '');
+    setFollowUpText(resolved);
+    if (notifyDraft) onChangeFollowUpText?.(resolved);
+  }, [followUpText, onChangeFollowUpText]);
 
   useEffect(() => {
     if (prevFollowUpKeyRef.current === initialFollowUpKey) return;
@@ -175,8 +190,12 @@ export function CompanionSessionCard({
     lastVoiceNonceRef.current = promptVoiceResult.nonce;
     const incoming = String(promptVoiceResult.text ?? '').trim();
     if (!incoming) return;
-    setFollowUpText(prev => (prev.trim() ? `${prev.trim()} ${incoming}` : incoming));
-  }, [promptVoiceResult]);
+    setFollowUpText(prev => {
+      const merged = prev.trim() ? `${prev.trim()} ${incoming}` : incoming;
+      onChangeFollowUpText?.(merged);
+      return merged;
+    });
+  }, [promptVoiceResult, onChangeFollowUpText]);
 
   const sceneTurnIds = useMemo(
     () => new Set(turns.map(t => t?.turnId).filter(Boolean)),
@@ -200,14 +219,16 @@ export function CompanionSessionCard({
 
   const hasPendingAsk = visibleAsks.some(ask => ask.status === 'pending');
 
+  const anyMenuOpen = sessionMenuOpen || composerPickerOpen;
+
   useEffect(() => {
     onDirtyChange?.({
       hasText: Boolean(followUpText.trim()),
       isComposing: composing,
-      hasOpenSubmenu: sessionMenuOpen,
+      hasOpenSubmenu: anyMenuOpen,
       hasPendingAskUser: hasPendingAsk,
     });
-  }, [followUpText, composing, sessionMenuOpen, hasPendingAsk, onDirtyChange]);
+  }, [followUpText, composing, anyMenuOpen, hasPendingAsk, onDirtyChange]);
 
   useIsomorphicLayoutEffect(() => {
     initialScrollSettledRef.current = false;
@@ -262,22 +283,15 @@ export function CompanionSessionCard({
     [turns, streamingByTurn],
   );
 
-  useIsomorphicLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    if (!followUpText) {
-      el.style.height = '';
-      el.style.overflowY = 'hidden';
-      setComposerMultiline(prev => (prev ? false : prev));
-      return;
-    }
-    el.style.height = '0px';
-    const nextHeight = Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, el.scrollHeight));
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden';
-    const nextMultiline = followUpText.includes('\n') || el.scrollHeight > COMPOSER_MIN_HEIGHT + 6;
-    setComposerMultiline(prev => (prev === nextMultiline ? prev : nextMultiline));
-  }, [followUpText]);
+  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && voicePhase !== 'recording');
+  const composerMultiline = useComposerMultiline({
+    inputRef,
+    text: followUpText,
+    singleLineBudgetPx: hasVoiceTrigger ? 256 : 288,
+    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
+    maxHeight: COMPOSER_MAX_HEIGHT,
+    resetKey: initialFollowUpKey,
+  });
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
 
@@ -317,19 +331,11 @@ export function CompanionSessionCard({
   const sessionLabel = activeSession?.displayName || activeSession?.name || activeSession?.sessionTitle || sceneTitle || '场景会话';
 
   const resolvedSlashMenu = slashMenu ?? (typeof renderSlashMenu === 'function'
-    ? renderSlashMenu({
-      value: followUpText,
-      setValue: setFollowUpText,
-      onChange: setFollowUpText,
-      isDisabled: sending,
-      anchorRef: composerShellRef,
-    })
+    ? renderSlashMenu({ value: followUpText, setValue: updateFollowUpText, onChange: updateFollowUpText, isDisabled: sending, anchorRef: composerShellRef })
     : null);
 
   const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
-  const totalStyleDiffCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
-  const hasStyleContext = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
+  const hasStyleContext = Boolean((Array.isArray(styleDiffs) && styleDiffs.length > 0) || styleSummary);
   const contextSummaryText = styleSummary || (fallbackFocusItems.length > 0 ? `${fallbackFocusItems.length} 项关联改动` : null);
   const showContextStrip = Boolean(hasStyleContext || contextSummaryText || hasSelectedCaps);
 
@@ -342,90 +348,100 @@ export function CompanionSessionCard({
       {resolvedSlashMenu}
       {showContextStrip && (
         <div className="csc-context-strip">
-          {(hasStyleContext || contextSummaryText) && (
-            <div className="csc-style-summary-bar" data-testid="companion-card-context-drawer">
-              <Glyph name={hasStyleContext ? 'SlidersHorizontal' : 'Layers'} size={12} className="companion-style-summary-icon" />
-              {visibleStyleDiffs.length > 0 ? (
-                <div className="companion-style-diff-list" data-testid="companion-style-diffs">
-                  {visibleStyleDiffs.map((diff, idx) => (
-                    <span key={`${diff.label}-${idx}`} className="companion-style-diff-item" data-testid="companion-style-diff-item">
-                      <span className="companion-style-diff-label">{diff.label}:</span>
-                      {diff.before && (
-                        <>
-                          <span className="companion-style-diff-before">{diff.before}</span>
-                          <span className="companion-style-diff-arrow" aria-hidden="true">→</span>
-                        </>
-                      )}
-                      <span className="companion-style-diff-after">{diff.after}</span>
-                    </span>
-                  ))}
-                  {totalStyleDiffCount > 2 && (
-                    <span className="companion-style-diff-more" data-testid="companion-style-diff-more">等 {totalStyleDiffCount} 项</span>
-                  )}
-                </div>
-              ) : (
-                <span className="csc-style-summary-text">{contextSummaryText}</span>
-              )}
-              {hasStyleContext && onUndoPendingStyles && (
-                <button
-                  type="button"
-                  className="companion-style-undo-btn"
-                  data-testid="companion-style-undo"
-                  aria-label="撤销本次样式修改并移除气泡"
-                  title="撤销本次样式修改并移除气泡"
-                  disabled={sending}
-                  onClick={event => {
-                    event.stopPropagation();
-                    void onUndoPendingStyles();
-                  }}
-                >
-                  <Glyph name="RotateCcw" size={12} />
-                  <span>撤销</span>
-                </button>
-              )}
-            </div>
-          )}
-          {hasSelectedCaps && (
-            <div className="companion-active-chips" data-testid="companion-card-active-chips">
-              {selectedSkills.map(id => (
-                <button
-                  key={`s:${id}`}
-                  type="button"
-                  className="companion-active-chip"
-                  onClick={() => onRemoveSkill?.(id)}
-                  aria-label={`移除 Skill ${id}`}
-                >
-                  <span>/{id}</span>
-                  <Glyph name="X" size={11} />
-                </button>
-              ))}
-              {selectedMcps.map(id => (
-                <button
-                  key={`m:${id}`}
-                  type="button"
-                  className="companion-active-chip"
-                  onClick={() => onRemoveMcp?.(id)}
-                  aria-label={`移除 MCP ${id}`}
-                >
-                  <span>MCP: {id}</span>
-                  <Glyph name="X" size={11} />
-                </button>
-              ))}
-            </div>
-          )}
+          {(hasStyleContext || contextSummaryText) && renderCompanionStyleDiffBar({
+            className: 'csc-style-summary-bar',
+            testId: 'companion-card-context-drawer',
+            iconName: hasStyleContext ? 'SlidersHorizontal' : 'Layers',
+            styleDiffs,
+            summaryText: contextSummaryText,
+            fallbackClassName: 'csc-style-summary-text',
+            disabled: sending,
+            onUndo: hasStyleContext ? onUndoPendingStyles : null,
+          })}
+          {hasSelectedCaps && renderCompanionActiveCapabilityChips({
+            testId: 'companion-card-active-chips',
+            selectedSkills,
+            selectedMcps,
+            onRemoveSkill,
+            onRemoveMcp,
+          })}
         </div>
       )}
       <div
         ref={composerShellRef}
         className="csc-composer-shell"
+        data-testid="csc-composer-shell"
         data-multiline={composerMultiline ? 'true' : undefined}
         onClick={event => {
           if (event.target?.closest?.('button, a, textarea, [role="button"]')) return;
           inputRef.current?.focus?.();
         }}
       >
-        <div className="csc-composer-field">
-          {voicePhase === 'recording' ? (
+        <AgentPickerPopover
+          open={composerPickerOpen} anchorRef={composerShellRef} placement="above" alignment="start"
+          testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
+          view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
+          agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
+          storage={storage} confirmLabel="开本场景新会话"
+          onSelectSession={agent => { onSelectSession?.(agent); setComposerPickerOpen(false); }}
+          onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
+          onClose={() => setComposerPickerOpen(false)}
+        />
+        {renderCompanionComposerBody({
+          className: 'csc-composer-grid',
+          testId: 'csc-composer-grid',
+          leadingTestId: 'csc-composer-leading',
+          fieldTestId: 'csc-composer-field',
+          actionsTestId: 'csc-composer-actions',
+          multiline: composerMultiline,
+          leading: (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              className="companion-capsule-icon-btn csc-composer-icon-btn"
+              label="选择会话与模型"
+              tooltip={`当前会话：${sessionLabel}`}
+              data-testid="companion-followup-agent-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={composerPickerOpen}
+              icon={<Glyph name="Plus" size={18} />}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => {
+                event.stopPropagation();
+                setComposerPickerOpen(prev => {
+                  const next = !prev;
+                  if (next) setComposerPickerView('sessions');
+                  return next;
+                });
+              }}
+            />
+          ),
+          actions: (
+            <>
+              {hasVoiceTrigger ? (
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  className="companion-capsule-icon-btn csc-composer-icon-btn"
+                  label="语音追问"
+                  tooltip="中文语音追问"
+                  data-testid="companion-followup-voice-trigger"
+                  icon={<Glyph name="Mic" size={18} />}
+                  isDisabled={sending || voicePhase === 'summarizing'}
+                  onClick={onToggleVoice}
+                />
+              ) : null}
+              <ChatSendButton
+                size="sm"
+                className="companion-send-btn"
+                data-testid="companion-followup-send"
+                sendIcon={<Glyph name="ArrowUp" size={18} />}
+                isDisabled={(!followUpText.trim() && !hasPendingStyles) || sending}
+                onSend={() => { void handleSend(followUpText); }}
+              />
+            </>
+          ),
+          children: voicePhase === 'recording' ? (
             <VoicePill
               className="csc-voice-pill"
               testId="companion-followup-voice-pill"
@@ -445,6 +461,7 @@ export function CompanionSessionCard({
             <textarea
               ref={inputRef}
               className="csc-composer-input"
+              data-testid="companion-followup-input"
               rows={1}
               value={followUpText}
               placeholder={hasStyleContext ? '补充说明，或回车直发' : '继续追问或补充要求…'}
@@ -452,7 +469,7 @@ export function CompanionSessionCard({
               disabled={sending}
               onChange={event => {
                 const nextValue = event.target.value;
-                setFollowUpText(nextValue);
+                updateFollowUpText(nextValue);
                 if (typeof inputCaretChange === 'function') {
                   const nextCaret = event.target.selectionStart ?? nextValue.length;
                   inputCaretChange(nextCaret, nextValue);
@@ -464,31 +481,8 @@ export function CompanionSessionCard({
               onFocus={inputCaretChange ? emitCaretChange : undefined}
               onSelect={inputCaretChange ? emitCaretChange : undefined}
             />
-          )}
-        </div>
-        <div className="csc-composer-actions">
-          {voiceVisible && onToggleVoice && voicePhase !== 'recording' ? (
-            <IconButton
-              size="sm"
-              variant="ghost"
-              className="csc-composer-icon-btn"
-              label="语音追问"
-              tooltip="中文语音追问"
-              data-testid="companion-followup-voice-trigger"
-              icon={<Glyph name="Mic" size={18} />}
-              isDisabled={sending || voicePhase === 'summarizing'}
-              onClick={onToggleVoice}
-            />
-          ) : null}
-          <ChatSendButton
-            size="sm"
-            className="companion-send-btn"
-            data-testid="companion-followup-send"
-            sendIcon={<Glyph name="ArrowUp" size={18} />}
-            isDisabled={(!followUpText.trim() && !hasPendingStyles) || sending}
-            onSend={() => { void handleSend(followUpText); }}
-          />
-        </div>
+          ),
+        })}
       </div>
     </div>
   ) : null;
@@ -563,6 +557,22 @@ export function CompanionSessionCard({
           />
         </div>
         <div className="csc-header-actions">
+          {onDeleteDraft && (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              className="companion-delete-draft-btn"
+              label="删除草稿气泡"
+              tooltip="删除草稿气泡"
+              data-testid="companion-card-delete-draft"
+              icon={<Glyph name="Trash2" size={14} />}
+              isDisabled={sending}
+              onClick={event => {
+                event.stopPropagation();
+                void onDeleteDraft();
+              }}
+            />
+          )}
           {onCollapseToComposer && (
             <IconButton
               size="sm"

@@ -226,7 +226,7 @@ export function CommentComposerBar({
         canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
         onDismiss,
       })}>
-      {leading}
+      {leading ? <div className="canvas-inline-composer-leading">{leading}</div> : null}
       <div className="canvas-inline-composer-field">
         <AnnotationInput
           label={label}

@@ -290,3 +290,133 @@ export function buildPinPopoverStyle(placement) {
     '--companion-max-h': `${placement.maxHeight}px`,
   };
 }
+
+/**
+ * 头像圆形容器本体（`PIN_SIZE × PIN_SIZE`、`border-radius: 50%`）原地双向形变几何求解器：
+ * - 锚定在头像圆形容器自身的精确屏幕边界 `[px - r, py - r, px + r, py + r]`，彻底消除脱离头像外侧 8px 悬空割裂感；
+ * - 垂直优先向上生长（`side = 'top'`，`bottom` 锁在头像底边 `py + r`），顶侧空间不足翻向下生长（`side = 'bottom'`，`top` 锁在头像顶边 `py - r`）；
+ * - 水平优先向右舒展（`expandDir = 'right'`，`left = px - r`），右侧不足自动翻左（`expandDir = 'left'`，`left = px + r - width`），兼顾全视口安全区钳位；
+ * - 同时输出原始头像圆形精确回缩目标 `pinLeft / pinTop / collapsedBottom / collapsedTop / pinSize / pinRadius`，确保展开与回缩 1:1 物理对称。
+ */
+export function computePinContainerMorphPlacement({
+  pinScreenPoint,
+  pinSize = PIN_POPOVER_DEFAULT_PIN_SIZE,
+  viewport,
+  safe,
+  phase = 'composer',
+  width,
+  lockedSide = null,
+  lockedExpandDir = null,
+} = {}) {
+  if (!pinScreenPoint || !Number.isFinite(pinScreenPoint.x) || !Number.isFinite(pinScreenPoint.y)) {
+    return null;
+  }
+
+  const vp = normalizeViewport(viewport);
+  const safeRect = normalizeSafeViewport(safe, vp);
+  const effectivePinSize = Math.round(Number.isFinite(pinSize) && pinSize > 0 ? pinSize : PIN_POPOVER_DEFAULT_PIN_SIZE);
+  const r = effectivePinSize / 2;
+  const pinRadius = Math.round(r);
+  const px = pinScreenPoint.x;
+  const py = pinScreenPoint.y;
+
+  const pinLeft = Math.round(px - r);
+  const pinTop = Math.round(py - r);
+  const collapsedBottom = Math.round(vp.height - (py + r));
+  const collapsedTop = pinTop;
+
+  const baseWidth = Number.isFinite(width) && width > 0 ? width : resolveDefaultWidth(phase);
+  const resolvedWidth = Math.round(safeRect.width > 0 ? Math.min(baseWidth, safeRect.width) : baseWidth);
+  const comfortHeight = resolveComfortHeight(phase);
+  const minVerticalHeight = Math.min(PIN_POPOVER_MIN_VERTICAL_HEIGHT_PX, comfortHeight);
+
+  const hTop = (py + r) - safeRect.top;
+  const hBottom = safeRect.bottom - (py - r);
+  const wFromPinLeft = safeRect.right - pinLeft;
+  const wToPinRight = (px + r) - safeRect.left;
+
+  let side;
+  if (lockedSide === 'top' && hTop >= minVerticalHeight) side = 'top';
+  else if (lockedSide === 'bottom' && hBottom >= minVerticalHeight) side = 'bottom';
+  else if (hTop >= comfortHeight) side = 'top';
+  else if (hBottom >= comfortHeight) side = 'bottom';
+  else side = hTop >= hBottom ? 'top' : 'bottom';
+
+  let expandDir;
+  if (lockedExpandDir === 'right' && wFromPinLeft >= resolvedWidth) expandDir = 'right';
+  else if (lockedExpandDir === 'left' && wToPinRight >= resolvedWidth) expandDir = 'left';
+  else if (wFromPinLeft >= resolvedWidth) expandDir = 'right';
+  else if (wToPinRight >= resolvedWidth) expandDir = 'left';
+  else expandDir = wFromPinLeft >= wToPinRight ? 'right' : 'left';
+
+  const rawLeft = expandDir === 'right' ? pinLeft : (px + r - resolvedWidth);
+  const left = Math.round(clamp(rawLeft, safeRect.left, safeRect.right - resolvedWidth));
+  const originInset = Math.min(pinRadius, resolvedWidth / 2);
+  const originX = Math.round(clamp(px - left, originInset, resolvedWidth - originInset));
+
+  const bridgePad = 10;
+  const bridgeSize = effectivePinSize + bridgePad * 2;
+  const hoverBridge = {
+    left: Math.round(px - bridgeSize / 2),
+    top: Math.round(py - bridgeSize / 2),
+    right: Math.round(px - bridgeSize / 2) + bridgeSize,
+    bottom: Math.round(py - bridgeSize / 2) + bridgeSize,
+    width: bridgeSize,
+    height: bridgeSize,
+  };
+
+  if (side === 'top') {
+    const clampedBaseY = clamp(py + r, safeRect.top + effectivePinSize, safeRect.bottom);
+    const bottom = Math.round(vp.height - clampedBaseY);
+    const maxHeight = clampMaxHeight(clampedBaseY - safeRect.top);
+    return {
+      side: 'top',
+      expandDir,
+      anchorEdge: 'bottom',
+      left,
+      top: null,
+      bottom,
+      width: resolvedWidth,
+      maxHeight,
+      originX,
+      originY: null,
+      transformOrigin: `${originX}px 100%`,
+      pinLeft,
+      pinTop,
+      collapsedBottom,
+      collapsedTop,
+      pinSize: effectivePinSize,
+      pinRadius,
+      hoverBridge,
+      gap: 0,
+      availableSpace: { top: hTop, bottom: hBottom, left: wToPinRight, right: wFromPinLeft },
+    };
+  }
+
+  const clampedTopY = clamp(py - r, safeRect.top, safeRect.bottom - effectivePinSize);
+  const top = Math.round(clampedTopY);
+  const maxHeight = clampMaxHeight(safeRect.bottom - clampedTopY);
+  return {
+    side: 'bottom',
+    expandDir,
+    anchorEdge: 'top',
+    left,
+    top,
+    bottom: null,
+    width: resolvedWidth,
+    maxHeight,
+    originX,
+    originY: null,
+    transformOrigin: `${originX}px 0%`,
+    pinLeft,
+    pinTop,
+    collapsedBottom,
+    collapsedTop,
+    pinSize: effectivePinSize,
+    pinRadius,
+    hoverBridge,
+    gap: 0,
+    availableSpace: { top: hTop, bottom: hBottom, left: wToPinRight, right: wFromPinLeft },
+  };
+}
+
