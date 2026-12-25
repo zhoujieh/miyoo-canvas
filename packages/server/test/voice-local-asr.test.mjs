@@ -18,6 +18,7 @@ import {
   VOICE_ASR_MANIFEST_VERSION,
   VOICE_ASR_TOTAL_BYTES,
   analyzePcmSilence,
+  createSherpaWsSession,
   createVoiceLocalAsrService,
   decodeAudioChunkToFloat32,
   handleVoiceStreamRequest,
@@ -594,5 +595,97 @@ describe('voice-local-asr 静音拦截、闲置休眠、HTTP 鉴权与前端流�
     const cancelled = await service.cancelSession({ sessionId: started.sessionId });
     assert.equal(cancelled.status, 'cancelled');
     assert.equal(service.getStatus().activeSessions, 0);
+  });
+
+  test('[业务] sherpa-onnx WS 协议：多句 is_final 断句累积不丢字且收到 Done! 帧立即结束无 1.5s 悬挂', async () => {
+    class MockWebSocket extends EventTarget {
+      static OPEN = 1;
+      constructor() {
+        super();
+        this.readyState = 1;
+        this.sent = [];
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+      send(data) {
+        this.sent.push(data);
+        if (data === 'Done') {
+          queueMicrotask(() => {
+            this.dispatchEvent(new MessageEvent('message', {
+              data: JSON.stringify({ text: '圆角改成 8px', segment: 1, is_final: true }),
+            }));
+            this.dispatchEvent(new MessageEvent('message', { data: 'Done!' }));
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+        this.dispatchEvent(new Event('close'));
+      }
+      emitJson(obj) {
+        this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(obj) }));
+      }
+    }
+
+    let wsInstance;
+    class CapturingMockWS extends MockWebSocket {
+      constructor(url) { super(url); wsInstance = this; }
+    }
+
+    const session = await createSherpaWsSession('ws://127.0.0.1:19999', {
+      WebSocketImpl: CapturingMockWS,
+      chunkSettleMs: 0,
+      finishTimeoutMs: 2000,
+    });
+
+    // 第一句说话 → 停顿触发 is_final Reset
+    wsInstance.emitJson({ text: '把按钮', segment: 0, is_final: false });
+    assert.equal((await session.pushChunk(makeSpeechSamples(160, 0.2))).text, '把按钮');
+    wsInstance.emitJson({ text: '把按钮颜色改蓝', segment: 0, is_final: true });
+    // 重复同一 segment id 不重复累积
+    wsInstance.emitJson({ text: '把按钮颜色改蓝', segment: 0, is_final: true });
+    // 第二句开始，payload.text 被 C++ 重置为新句
+    wsInstance.emitJson({ text: '圆角', segment: 1, is_final: false });
+    assert.equal((await session.pushChunk(makeSpeechSamples(160, 0.2))).text, '把按钮颜色改蓝圆角');
+
+    // 发送 Done → 收到尾句 + "Done!" 应在远小于 1500ms 内完成
+    const t0 = Date.now();
+    const res = await session.finish();
+    const elapsedMs = Date.now() - t0;
+    assert.equal(res.isFinal, true);
+    assert.equal(res.text, '把按钮颜色改蓝圆角改成 8px');
+    assert.ok(elapsedMs < 300, `expected fast Done! settlement, got ${elapsedMs}ms`);
+  });
+
+  test('[健壮性] sherpa-onnx WS 协议：支持 is_eof JSON 帧立即结束与英文词间空格拼接', async () => {
+    let wsInstance;
+    class MockEofWS extends EventTarget {
+      static OPEN = 1;
+      constructor() {
+        super();
+        wsInstance = this;
+        this.readyState = 1;
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+      send(data) {
+        if (data === 'Done') {
+          queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+            data: JSON.stringify({ text: 'Color', segment: 1, is_final: true, is_eof: true }),
+          })));
+        }
+      }
+      close() { this.readyState = 3; }
+    }
+    const session = await createSherpaWsSession('ws://127.0.0.1:19999', {
+      WebSocketImpl: MockEofWS,
+      chunkSettleMs: 0,
+      finishTimeoutMs: 2000,
+    });
+    wsInstance.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({ text: 'Hover', segment: 0, is_final: true }),
+    }));
+    const t0 = Date.now();
+    const res = await session.finish();
+    assert.equal(res.text, 'Hover Color');
+    assert.ok(Date.now() - t0 < 300);
   });
 });

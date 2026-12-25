@@ -228,30 +228,36 @@ function resolveSherpaPaths(versionDir) {
   return { serverBin, encoder, decoder, joiner, tokens };
 }
 
-function defaultStartSherpaWorker(versionDir) {
+function joinTranscriptSegments(segments) {
+  let out = '';
+  for (const raw of segments) {
+    const part = typeof raw === 'string' ? raw.trim() : '';
+    if (!part) continue;
+    if (!out) { out = part; continue; }
+    const needsSpace = /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(part);
+    out = needsSpace ? `${out} ${part}` : `${out}${part}`;
+  }
+  return out;
+}
+
+function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn } = {}) {
   return (async () => {
     const paths = resolveSherpaPaths(versionDir);
     const port = await allocateFreePort();
-    const child = spawn(paths.serverBin, [
-      `--port=${port}`,
-      '--num-io-threads=1',
-      '--num-work-threads=2',
-      `--tokens=${paths.tokens}`,
-      `--encoder=${paths.encoder}`,
-      `--decoder=${paths.decoder}`,
-      `--joiner=${paths.joiner}`,
-      '--model-type=zipformer2',
-      '--max-batch-size=4',
-      '--loop-interval-ms=10',
-    ], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      windowsHide: true,
-    });
+    const child = spawnImpl(paths.serverBin, [
+      `--port=${port}`, '--num-io-threads=1', '--num-work-threads=2',
+      `--tokens=${paths.tokens}`, `--encoder=${paths.encoder}`,
+      `--decoder=${paths.decoder}`, `--joiner=${paths.joiner}`,
+      '--model-type=zipformer2', '--max-batch-size=4', '--loop-interval-ms=10',
+    ], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true });
+    child.stderr?.resume?.();
     child.unref?.();
 
     let exited = false;
-    child.once('exit', () => { exited = true; });
-    await waitForPortReady(port, () => exited, 12_000);
+    let spawnError = null;
+    child.on?.('error', err => { exited = true; spawnError = err; });
+    child.once?.('exit', () => { exited = true; });
+    await waitForPortReady(port, () => exited, 12_000, () => spawnError);
     return {
       port,
       wsUrl: `ws://127.0.0.1:${port}`,
@@ -260,28 +266,25 @@ function defaultStartSherpaWorker(versionDir) {
         if (exited || child.killed) return;
         child.kill('SIGTERM');
         await new Promise(resolve => {
-          const timer = setTimeout(() => {
-            try { child.kill('SIGKILL'); } catch { /* 已退出忽略 */ }
-            resolve();
-          }, 2000);
+          const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出忽略 */ } resolve(); }, 2000);
           timer.unref?.();
-          child.once('exit', () => {
-            clearTimeout(timer);
-            resolve();
-          });
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
         });
       },
-      async openSession() {
-        return createSherpaWsSession(`ws://127.0.0.1:${port}`);
-      },
+      async openSession() { return createSherpaWsSession(`ws://127.0.0.1:${port}`); },
     };
   })();
 }
 
-function waitForPortReady(port, isExited, timeoutMs) {
+function waitForPortReady(port, isExited, timeoutMs, getSpawnError = () => null) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
+      const err = getSpawnError();
+      if (err) {
+        reject(new VoiceRuntimeError(503, 'ASR_WORKER_ERROR', `本地流式语音进程启动失败：${err.message || err.code || 'unknown'}`));
+        return;
+      }
       if (isExited()) {
         reject(new VoiceRuntimeError(503, 'ASR_WORKER_EXITED', '本地流式语音进程启动后异常退出'));
         return;
@@ -291,10 +294,7 @@ function waitForPortReady(port, isExited, timeoutMs) {
         return;
       }
       const socket = net.createConnection({ host: '127.0.0.1', port });
-      socket.once('connect', () => {
-        socket.destroy();
-        resolve();
-      });
+      socket.once('connect', () => { socket.destroy(); resolve(); });
       socket.once('error', () => {
         socket.destroy();
         const timer = setTimeout(attempt, 80);
@@ -305,16 +305,28 @@ function waitForPortReady(port, isExited, timeoutMs) {
   });
 }
 
-async function createSherpaWsSession(wsUrl) {
-  const WS = globalThis.WebSocket;
+export async function createSherpaWsSession(wsUrl, {
+  WebSocketImpl = globalThis.WebSocket,
+  chunkSettleMs = 20,
+  finishTimeoutMs = 1500,
+} = {}) {
+  const WS = WebSocketImpl;
   if (typeof WS !== 'function') {
     throw new VoiceRuntimeError(503, 'ASR_WS_UNAVAILABLE', '当前运行时缺少 WebSocket 支持');
   }
   const ws = new WS(wsUrl);
-  let latestText = '';
-  let finished = false;
+  const committedSegments = [];
+  let activeSegment = '';
+  let lastCommittedSegmentId = null;
   let lastError = null;
   let resolveFinish = null;
+  const currentText = () => joinTranscriptSegments([...committedSegments, activeSegment]);
+  const settleFinish = () => {
+    if (!resolveFinish) return;
+    const done = resolveFinish;
+    resolveFinish = null;
+    done(currentText());
+  };
 
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new VoiceRuntimeError(504, 'ASR_SESSION_TIMEOUT', '连接本地语音引擎超时')), 5000);
@@ -324,26 +336,26 @@ async function createSherpaWsSession(wsUrl) {
   });
 
   ws.addEventListener('message', event => {
-    try {
-      const payload = JSON.parse(String(event.data || '{}'));
-      if (typeof payload.text === 'string') {
-        latestText = payload.text;
+    const raw = String(event.data ?? '');
+    if (raw.trim() === 'Done!') { settleFinish(); return; }
+    let payload;
+    try { payload = JSON.parse(raw || '{}'); } catch { return; }
+    const segText = typeof payload.text === 'string' ? payload.text.trim() : '';
+    if (payload.is_final) {
+      const segId = payload.segment;
+      const isDuplicateSeg = segId !== undefined && segId === lastCommittedSegmentId;
+      if (segText && !isDuplicateSeg) {
+        committedSegments.push(segText);
+        if (segId !== undefined) lastCommittedSegmentId = segId;
       }
-      if (payload.is_final && finished && resolveFinish) {
-        const done = resolveFinish;
-        resolveFinish = null;
-        done(latestText);
-      }
-    } catch { /* 非 JSON 帧忽略 */ }
+      activeSegment = '';
+    } else if (typeof payload.text === 'string') {
+      activeSegment = segText;
+    }
+    if (payload.is_eof === true) settleFinish();
   });
   ws.addEventListener('error', err => { lastError = err; });
-  ws.addEventListener('close', () => {
-    if (resolveFinish) {
-      const done = resolveFinish;
-      resolveFinish = null;
-      done(latestText);
-    }
-  });
+  ws.addEventListener('close', () => { settleFinish(); });
 
   return {
     async pushChunk(float32Samples) {
@@ -351,22 +363,15 @@ async function createSherpaWsSession(wsUrl) {
       if (float32Samples.length > 0 && ws.readyState === WS.OPEN) {
         const copy = new Float32Array(float32Samples);
         ws.send(copy.buffer);
-        await new Promise(resolve => setTimeout(resolve, 20));
+        if (chunkSettleMs > 0) await new Promise(resolve => setTimeout(resolve, chunkSettleMs));
       }
-      return { text: latestText, isFinal: false };
+      return { text: currentText(), isFinal: false };
     },
     async finish() {
-      finished = true;
       if (ws.readyState === WS.OPEN) {
         const waitFinal = new Promise(resolve => {
           resolveFinish = resolve;
-          const timer = setTimeout(() => {
-            if (resolveFinish) {
-              const done = resolveFinish;
-              resolveFinish = null;
-              done(latestText);
-            }
-          }, 1500);
+          const timer = setTimeout(() => { settleFinish(); }, finishTimeoutMs);
           timer.unref?.();
         });
         ws.send('Done');
@@ -374,7 +379,7 @@ async function createSherpaWsSession(wsUrl) {
         try { ws.close(); } catch { /* 忽略关闭异常 */ }
         return { text: finalText, isFinal: true };
       }
-      return { text: latestText, isFinal: true };
+      return { text: currentText(), isFinal: true };
     },
     async cancel() {
       resolveFinish = null;
