@@ -18,7 +18,7 @@ import {
 const EMPTY = Object.freeze([]);
 export const CAPSULE_EXPANDED_WIDTH = 368;
 export const CAPSULE_SINGLE_ROW_HEIGHT = 48;
-export const CAPSULE_SINGLE_LINE_HEIGHT = 24;
+export const CAPSULE_SINGLE_LINE_HEIGHT = 20;
 export const CAPSULE_MAX_HEIGHT = 140;
 export const CAPSULE_COLLAPSE_HYSTERESIS_RATIO = 0.78;
 export const CAPSULE_COLLAPSE_HYSTERESIS_PX = 44;
@@ -57,10 +57,10 @@ export function resolveLeadingIconMorph({ fromStage = null, toStage = null, redu
 /**
  * 估算纯文本在给定字号下的单行渲染像素宽度（供无 Canvas 环境的 SSR / 单测滞回判定兜底）。
  */
-export function estimateCapsuleTextWidthPx(text, fontSizePx = 16) {
+export function estimateCapsuleTextWidthPx(text, fontSizePx = 14) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return 0;
-  const size = Number.isFinite(fontSizePx) && fontSizePx > 0 ? fontSizePx : 16;
+  const size = Number.isFinite(fontSizePx) && fontSizePx > 0 ? fontSizePx : 14;
   let width = 0;
   for (const ch of raw) {
     const code = ch.codePointAt(0) ?? 0;
@@ -82,7 +82,7 @@ export function estimateCapsuleTextWidthPx(text, fontSizePx = 16) {
 function measureTextareaTextWidthPx(el, text) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw) return 0;
-  let fontSizePx = 16;
+  let fontSizePx = 14;
   try {
     if (typeof window !== 'undefined' && el && typeof window.getComputedStyle === 'function') {
       const style = window.getComputedStyle(el);
@@ -150,20 +150,20 @@ export function resolveCapsuleMultilineState({
     0,
     Math.min(baseWidth * CAPSULE_COLLAPSE_HYSTERESIS_RATIO, baseWidth - CAPSULE_COLLAPSE_HYSTERESIS_PX),
   );
-  const effectiveTextWidth = Number.isFinite(textWidth) ? textWidth : estimateCapsuleTextWidthPx(raw, 16);
+  const effectiveTextWidth = Number.isFinite(textWidth) ? textWidth : estimateCapsuleTextWidthPx(raw, 14);
   return effectiveTextWidth > collapseThreshold;
 }
 
 /**
  * 随行 AI 阶段 ② 368px 舒适胶囊输入框：
- * - 单行高度 ~48px、16px/24px 舒展字号（左：MiYoo IP 平滑形变的 `+` 会话/模型面板触发器；中：单行自动撑高输入框；右：语音 + 发送）；
+ * - 单行高度 ~48px、14px/20px 字号（左：MiYoo IP 平滑形变的 `+` 会话/模型面板触发器；中：单行自动撑高输入框；右：语音 + 发送）；
  * - 引入基于真实/估算像素宽度的单行⇄多行滞回判定与同步首帧抑制，叠加外框平滑高度过渡，彻底零跳帧；
  * - 唯一提交动作：回车或点发送直发本场景热会话。
  */
 export function CompanionCapsule({
   text = '',
   onChangeText,
-  placeholder = '告诉 AI 怎么改，输入 / 选工具…',
+  placeholder = '告诉 AI 怎么改，/ 选工具',
   submitting = false,
   canSubmit = false,
   styleSummary = null,
@@ -422,7 +422,7 @@ export function CompanionCapsule({
         animate={{ opacity: 1, scale: 1, rotate: 0 }}
         transition={reduced ? { duration: 0 } : ICON_MORPH_SPRING}
       >
-        <Glyph name="Plus" size={18} strokeWidth={1.75} />
+        <Glyph name="Plus" size={22} />
       </motion.span>
     </span>
   );
@@ -694,14 +694,16 @@ export function CompanionCapsule({
                   label="中文语音输入"
                   tooltip="语音输入"
                   data-testid="companion-voice-trigger"
-                  icon={<Glyph name="Mic" size={18} strokeWidth={1.75} />}
+                  icon={<Glyph name="Mic" size={20} />}
                   isDisabled={submitting || promptVoicePhase === 'summarizing'}
                   onClick={onToggleVoice}
                 />
               )}
               <ChatSendButton
                 size="md"
+                className="companion-send-btn"
                 data-testid="companion-composer-send"
+                sendIcon={<Glyph name="ArrowUp" size={18} />}
                 isDisabled={!canSubmit}
                 onSend={() => { onSubmit?.(text); }}
               />

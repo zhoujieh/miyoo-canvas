@@ -88,12 +88,13 @@ test('[业务] companion-entry：MiYooAvatar IP 入口 + 单表面三态连续�
   assert.match(composerHtml, /data-testid="companion-entry-composer"/);
   assert.match(composerHtml, /data-testid="companion-agent-trigger"/);
   assert.match(composerHtml, /class="[^"]*companion-agent-trigger companion-capsule-icon-btn[^"]*"[^>]*data-testid="companion-agent-trigger"/);
-  assert.match(composerHtml, /data-glyph="Plus"[^>]*data-glyph-size="18"/);
+  assert.match(composerHtml, /data-glyph="Plus"[^>]*data-glyph-size="22"/);
   assert.match(composerHtml, /data-testid="companion-capsule-input"/);
   assert.match(composerHtml, /data-testid="companion-style-summary"/);
   assert.match(composerHtml, /class="[^"]*companion-capsule-icon-btn[^"]*"[^>]*data-testid="companion-voice-trigger"/);
-  assert.match(composerHtml, /data-glyph="Mic"[^>]*data-glyph-size="18"/);
+  assert.match(composerHtml, /data-glyph="Mic"[^>]*data-glyph-size="20"/);
   assert.match(composerHtml, /data-testid="companion-composer-send"/);
+  assert.match(composerHtml, /data-glyph="ArrowUp"[^>]*data-glyph-size="18"/);
   assert.match(composerHtml, /data-testid="companion-hover-bridge"/);
   assert.doesNotMatch(composerHtml, /companion-plus-trigger|companion-save-comment-only|companion-agent-picker-trigger|companion-skill-picker-trigger|companion-mcp-picker-trigger/);
 
@@ -546,9 +547,18 @@ test('[业务] 回归：评论落点重复重渲染不触发 React #185、点空
       isPublicReview: false,
       canCollaborateAgent: true,
     });
-    assert.equal(hoverStylePin.targetPhase, 'composer');
+    assert.equal(hoverStylePin.targetPhase, 'preview');
+    assert.equal(hoverStylePin.openHoverPreview, true);
     assert.match(hoverStylePin.styleSummary, /圆角/);
-    assert.deepEqual(hoverStylePin.pendingStyleItemIds, ['style:1']);
+    const clickStylePin = resolvePinInteractionPlan({
+      eventType: 'click',
+      pin: pinsAfterStyleEdit[0],
+      isPublicReview: false,
+      canCollaborateAgent: true,
+    });
+    assert.equal(clickStylePin.targetPhase, 'composer');
+    assert.equal(clickStylePin.locked, true);
+    assert.deepEqual(clickStylePin.pendingStyleItemIds, ['style:1']);
 
     // 4) 按 C 评论权限分流：有权限走统一三态浮窗（InlineReviewOverlay 隐藏旧框/旧钉），公网无权限回退默认纯评论框与纯评论钉
     const commentState = createCompanionEntryState({

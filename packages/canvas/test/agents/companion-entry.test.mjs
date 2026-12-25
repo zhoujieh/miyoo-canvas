@@ -673,8 +673,13 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
     { label: '圆角', before: '8px', after: '16px' },
     { label: '内边距', before: null, after: '12px' },
   ]);
-  const plan = resolvePinInteractionPlan({ eventType: 'hover', pin, canCollaborateAgent: true });
+  const hoverPlan = resolvePinInteractionPlan({ eventType: 'hover', pin, canCollaborateAgent: true });
+  assert.equal(hoverPlan.targetPhase, 'preview');
+  assert.equal(hoverPlan.openHoverPreview, true);
+  assert.deepEqual(hoverPlan.styleDiffs, diffs);
+  const plan = resolvePinInteractionPlan({ eventType: 'click', pin, canCollaborateAgent: true });
   assert.equal(plan.targetPhase, 'composer');
+  assert.equal(plan.locked, true);
   assert.deepEqual(plan.styleDiffs, diffs);
   assert.deepEqual(plan.pendingStyleItemIds, ['s1', 's2', 's3']);
 

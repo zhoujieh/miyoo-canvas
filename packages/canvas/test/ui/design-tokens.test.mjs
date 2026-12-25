@@ -208,3 +208,26 @@ test('.board-title-row 定高绑定 var(--field-height)，防止画板标题行�
   check(workspace);
   assert.throws(() => check(workspace + '.board-title-row{block-size:24px;}'), assert.AssertionError);
 });
+
+test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 输入字阶守卫', () => {
+  const workspace = css('workspace.css');
+  const entryCss = css('ui/companion-entry.css');
+  const cardCss = css('ui/companion-session-card.css');
+
+  const worldZ = Number(declarations(entryCss, '.world-anchor-layer').get('z-index'));
+  const leftDockZ = Number(declarations(workspace, '.scene-panel-region').get('z-index'));
+  const rightDockZ = Number(declarations(workspace, '.workspace-right-dock').get('z-index'));
+  assert.ok(Number.isFinite(worldZ) && Number.isFinite(leftDockZ) && Number.isFinite(rightDockZ));
+  assert.ok(worldZ < leftDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于左侧栏 (${leftDockZ})`);
+  assert.ok(worldZ < rightDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于右侧栏 (${rightDockZ})`);
+
+  assert.equal(declarations(entryCss, '.companion-card-content').get('border-radius'), 'inherit');
+  const cscRoot = declarations(cardCss, '.companion-session-card.csc-root');
+  assert.equal(cscRoot.get('border-radius'), 'inherit');
+  assert.equal(cscRoot.get('overflow'), 'hidden');
+
+  assert.equal(declarations(entryCss, '.companion-capsule-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
+  assert.equal(declarations(entryCss, '.companion-capsule-input').get('line-height'), '20px');
+  assert.equal(declarations(cardCss, '.csc-composer-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
+  assert.equal(declarations(cardCss, '.csc-composer-input').get('line-height'), '20px');
+});

@@ -25,9 +25,30 @@ import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } f
 import '../ui/companion-session-card.css';
 
 const EMPTY = Object.freeze([]);
-const COMPOSER_MIN_HEIGHT = 28;
-const COMPOSER_MAX_HEIGHT = 124;
+const COMPOSER_MIN_HEIGHT = 24;
+const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
+const ERROR_TURN_TEXT_RE = /(?:已退回|未能发出|发送失败|直发等待未成功|拒绝了本次直发|无法确认该会话|上下文已被重置)/;
+
+/**
+ * 解析单轮回复的语义形态与投递状态标记：
+ * - 失败/退回/错误/未送达轮次：强制走 `tone: 'error'` 且严禁返回 `status: 'delivered'`（杜绝假双勾）；
+ * - 纯系统提示（无 AI 正文仅 systemNotice）：走 `tone: 'system'`；
+ * - 流式生成中走 `status: 'sending'`，正常完成回复走 `tone: 'assistant'` + `status: 'delivered'`。
+ */
+export function resolveTurnPresentation(turn, stream = null) {
+  const isStreaming = stream?.status === 'streaming';
+  const assistantText = stream?.text || turn?.replyExcerpt || turn?.systemNotice || '';
+  const hasErrorStatus = ERROR_TURN_STATUSES.has(turn?.status) || ERROR_TURN_STATUSES.has(stream?.status);
+  const hasErrorText = Boolean(assistantText && ERROR_TURN_TEXT_RE.test(assistantText));
+  const isError = !isStreaming && (hasErrorStatus || Boolean(turn?.errorMessage || turn?.errorReason) || hasErrorText);
+  const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !turn?.replyExcerpt);
+  const tone = isError ? 'error' : isSystemNotice ? 'system' : 'assistant';
+  const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : 'delivered');
+  const errorBadge = isError ? '未送达 · 已退回' : null;
+  return { assistantText, isStreaming, isError, isSystemNotice, tone, status, errorBadge };
+}
 
 function itemSummaryText(item) {
   if (!item) return '';
@@ -368,7 +389,7 @@ export function CompanionSessionCard({
               className="csc-composer-input"
               rows={1}
               value={followUpText}
-              placeholder="继续追问或补充要求，回车直发…"
+              placeholder="继续追问或补充要求…"
               aria-label="继续追问"
               disabled={sending}
               onChange={event => {
@@ -392,17 +413,20 @@ export function CompanionSessionCard({
             <IconButton
               size="sm"
               variant="ghost"
+              className="csc-composer-icon-btn"
               label="语音追问"
               tooltip="中文语音追问"
               data-testid="companion-followup-voice-trigger"
-              icon={<Glyph name="Mic" size={14} />}
+              icon={<Glyph name="Mic" size={18} />}
               isDisabled={sending || voicePhase === 'summarizing'}
               onClick={onToggleVoice}
             />
           ) : null}
           <ChatSendButton
             size="sm"
+            className="companion-send-btn"
             data-testid="companion-followup-send"
+            sendIcon={<Glyph name="ArrowUp" size={18} />}
             isDisabled={!followUpText.trim() || sending}
             onSend={() => { void handleSend(followUpText); }}
           />
@@ -537,17 +561,25 @@ export function CompanionSessionCard({
                   const highlighted = Boolean(focusTurnId && turn.turnId === focusTurnId);
                   const stream = streamingByTurn[turn.turnId] ?? null;
                   const turnItems = itemsByTurnId.get(turn.turnId) ?? EMPTY;
-                  const assistantText = stream?.text || turn.replyExcerpt || turn.systemNotice || '';
+                  const presentation = resolveTurnPresentation(turn, stream);
+                  const { assistantText } = presentation;
                   const userMessages = (turn.messages ?? []).filter(m => m?.role === 'user' && m.text);
                   const toolCalls = extractToolCalls(turn, stream);
                   const tsLabel = turn.updatedAt || turn.createdAt ? relativeAnnotationTime(turn.updatedAt || turn.createdAt) : null;
-                  const msgStatus = stream?.status === 'streaming' ? 'sending' : 'delivered';
+                  const errorFooter = presentation.errorBadge ? (
+                    <span className="csc-turn-status--error" data-testid="csc-turn-error-status">
+                      <Glyph name="Info" size={12} />
+                      <span>{presentation.errorBadge}</span>
+                    </span>
+                  ) : undefined;
+                  const hasAssistantMeta = Boolean(tsLabel || presentation.status || errorFooter);
                   return (
                     <div
                       key={turn.turnId}
                       id={`turn-${turn.turnId}`}
                       className="csc-turn"
                       data-turn-id={turn.turnId}
+                      data-turn-tone={presentation.tone}
                       data-highlighted={highlighted || undefined}
                     >
                       {userMessages.map((msg, idx) => (
@@ -556,18 +588,29 @@ export function CompanionSessionCard({
                           sender="user"
                           metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} /> : undefined}
                         >
-                          <ChatMessageBubble>{msg.text}</ChatMessageBubble>
+                          <ChatMessageBubble className="csc-bubble csc-bubble--user" data-bubble-tone="user">
+                            {msg.text}
+                          </ChatMessageBubble>
                         </ChatMessage>
                       ))}
                       {(assistantText || toolCalls.length > 0) && (
                         <ChatMessage
                           sender="assistant"
-                          metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} status={msgStatus} /> : undefined}
+                          metadata={hasAssistantMeta ? (
+                            <ChatMessageMetadata
+                              timestamp={tsLabel}
+                              footer={errorFooter}
+                              status={presentation.status}
+                            />
+                          ) : undefined}
                         >
                           {toolCalls.length > 0 && <ChatToolCalls calls={toolCalls} />}
                           {assistantText && (
-                            <ChatMessageBubble>
-                              <Markdown density="compact" contentWidth="100%" isStreaming={stream?.status === 'streaming'}>
+                            <ChatMessageBubble
+                              className={`csc-bubble csc-bubble--${presentation.tone}`}
+                              data-bubble-tone={presentation.tone}
+                            >
+                              <Markdown density="compact" contentWidth="100%" isStreaming={presentation.isStreaming}>
                                 {assistantText}
                               </Markdown>
                             </ChatMessageBubble>

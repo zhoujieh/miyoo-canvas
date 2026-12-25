@@ -1,0 +1,158 @@
+/* 统一头像气泡 Hover 紧凑轻预览条（宽 <= 280px，距气泡 8px，全量复用 tokens.css 语义变量，双主题对称） */
+
+.pin-hover-preview-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  pointer-events: none;
+}
+
+.pin-hover-preview-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  max-inline-size: 272px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--rounded-lg);
+  color: var(--colors-text);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pin-hover-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.pin-hover-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-inline-size: 160px;
+  padding: var(--spacing-xxs) var(--spacing-sm);
+  border-radius: var(--rounded-full);
+  background: var(--fill-hover);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-hover-preview-badge[data-tone="accent"],
+.pin-hover-preview-badge[data-tone="working"] {
+  background: color-mix(in srgb, var(--colors-inspect) 14%, transparent);
+  color: var(--colors-inspect);
+}
+
+.pin-hover-preview-badge[data-tone="warning"] {
+  background: color-mix(in srgb, var(--colors-warning) 16%, transparent);
+  color: var(--colors-warning);
+}
+
+.pin-hover-preview-badge[data-tone="success"] {
+  background: color-mix(in srgb, var(--colors-success) 14%, transparent);
+  color: var(--colors-success);
+}
+
+.pin-hover-preview-badge[data-tone="danger"] {
+  background: color-mix(in srgb, var(--colors-danger) 14%, transparent);
+  color: var(--colors-danger);
+}
+
+.pin-hover-preview-hint {
+  flex: none;
+  color: var(--colors-text-tertiary);
+  font: var(--typography-caption);
+  white-space: nowrap;
+}
+
+.pin-hover-preview-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+  block-size: 20px;
+  padding: 0 var(--spacing-xs);
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: var(--fill-hover);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.pin-hover-preview-undo:hover {
+  background: var(--fill-control);
+  color: var(--colors-text);
+}
+
+.pin-hover-preview-headline {
+  margin: 0;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-hover-preview-diffs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xxs) var(--spacing-sm);
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+
+.pin-hover-preview-diff-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.pin-hover-preview-diff-label {
+  flex: none;
+  color: var(--colors-text-secondary);
+}
+
+.pin-hover-preview-diff-before {
+  color: var(--colors-text-tertiary);
+  text-decoration: line-through;
+  font-family: var(--typography-mono-family);
+  max-inline-size: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-hover-preview-diff-arrow,
+.pin-hover-preview-diff-more {
+  flex: none;
+  color: var(--colors-text-tertiary);
+}
+
+.pin-hover-preview-diff-after {
+  color: var(--colors-text);
+  font-weight: 500;
+  font-family: var(--typography-mono-family);
+  max-inline-size: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-input-modality="keyboard"] .pin-hover-preview-undo:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

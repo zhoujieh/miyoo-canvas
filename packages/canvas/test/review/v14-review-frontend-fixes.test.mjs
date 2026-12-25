@@ -325,16 +325,22 @@ test('[业务] 属性改完落聚合头像气泡 Hover 展开直发摘要 + 评�
   };
   assert.equal(buildStylePinSummary(draftStylePin), '已调 圆角、背景色');
 
-  // 有本地 Agent 权限 Hover 属性草稿气泡 → 展开阶段 ② 极简输入框带出属性摘要直发
+  // Hover 属性草稿气泡 → 仅出轻预览条并带出属性摘要，不直接弹完整面板
   const localHover = resolvePinInteractionPlan({ eventType: 'hover', pin: draftStylePin, canCollaborateAgent: true });
-  assert.equal(localHover.targetPhase, 'composer');
+  assert.equal(localHover.targetPhase, 'preview');
+  assert.equal(localHover.openHoverPreview, true);
+  assert.equal(localHover.openSessionCard, false);
   assert.equal(localHover.styleSummary, '已调 圆角、背景色');
   assert.deepEqual(localHover.pendingStyleItemIds, ['style:1', 'style:2']);
 
-  // 无本地 Agent 权限 Hover → 仅展示属性摘要，不弹 AI 对话
-  const noAgentHover = resolvePinInteractionPlan({ eventType: 'hover', pin: draftStylePin, canCollaborateAgent: false });
-  assert.equal(noAgentHover.targetPhase, 'summary');
-  assert.equal(noAgentHover.openSessionCard, false);
+  // Click 属性草稿气泡 → 有本地 Agent 权限锁定展开极简胶囊直发；无权限仅摘要
+  const localClick = resolvePinInteractionPlan({ eventType: 'click', pin: draftStylePin, canCollaborateAgent: true });
+  assert.equal(localClick.targetPhase, 'composer');
+  assert.equal(localClick.locked, true);
+
+  const noAgentClick = resolvePinInteractionPlan({ eventType: 'click', pin: draftStylePin, canCollaborateAgent: false });
+  assert.equal(noAgentClick.targetPhase, 'summary');
+  assert.equal(noAgentClick.openSessionCard, false);
 
   // 评论按权限切换：本地模式隐藏旧评论框（升级走三态输入框），公网模式恢复默认纯评论框
   const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx', {

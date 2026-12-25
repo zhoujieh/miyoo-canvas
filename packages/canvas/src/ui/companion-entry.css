@@ -50,6 +50,7 @@
 
 .companion-card-content {
   inline-size: 100%;
+  border-radius: inherit;
 }
 
 /* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时保留 1px 柔和极光细边 */
@@ -182,12 +183,13 @@
   border: 1.5px solid var(--colors-surface);
 }
 
-/* 阶段 ② 极简胶囊：368px 舒展宽度 + 16px/24px 舒适字号，单行 ~48px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
+/* 阶段 ② 极简胶囊：368px 舒展宽度 + 14px/20px 字号，单行 ~48px 紧凑一排，多行平滑延展上方全宽输入 + 底部操作栏 */
 .companion-capsule {
   position: relative;
   display: flex;
   flex-direction: column;
   inline-size: 100%;
+  border-radius: inherit;
 }
 
 .companion-capsule-frame {
@@ -373,10 +375,10 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 20px;
-  min-inline-size: 20px;
-  block-size: 20px;
-  min-block-size: 20px;
+  inline-size: 22px;
+  min-inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 22px;
 }
 
 .companion-trigger-morph-layer {
@@ -387,7 +389,7 @@
   justify-content: center;
 }
 
-/* 左侧 + 与右侧语音共享 32×32px 极简透明圆形按钮样式（严格复用语义 Token，双主题对称） */
+/* 左侧 + 与右侧语音共享 32×32px 极简透明圆形按钮样式（严格复用语义 Token，双主题对称，默认态高对比度 >= 3:1） */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
 .companion-capsule-icon-btn {
   inline-size: 32px;
@@ -395,7 +397,7 @@
   block-size: 32px;
   min-block-size: 32px;
   padding: 0;
-  color: var(--colors-text-secondary);
+  color: color-mix(in srgb, var(--colors-text) 82%, transparent);
   background: transparent;
   border: 0;
   border-radius: var(--rounded-full);
@@ -415,16 +417,34 @@
   color: var(--colors-text);
 }
 
-.companion-capsule-icon-btn [data-glyph-size="18"] {
-  inline-size: 18px;
-  block-size: 18px;
-  min-inline-size: 18px;
-  min-block-size: 18px;
+.companion-capsule-icon-btn svg[data-glyph],
+.companion-capsule-icon-btn [data-glyph] > svg {
+  stroke-width: 2;
 }
 
-.companion-capsule-icon-btn svg[data-glyph-size="18"],
-.companion-capsule-icon-btn [data-glyph-size="18"] > svg {
-  stroke-width: 1.75;
+.companion-capsule-icon-btn svg[data-glyph="Plus"],
+.companion-capsule-icon-btn [data-glyph="Plus"] > svg {
+  transform: scale(1.22);
+}
+
+.companion-capsule-icon-btn svg[data-glyph="Plus"] *,
+.companion-capsule-icon-btn [data-glyph="Plus"] > svg * {
+  vector-effect: non-scaling-stroke;
+}
+
+.companion-send-btn svg[data-glyph],
+.companion-send-btn [data-glyph] > svg {
+  stroke-width: 2;
+}
+
+.companion-send-btn svg[data-glyph="ArrowUp"],
+.companion-send-btn [data-glyph="ArrowUp"] > svg {
+  transform: scale(1.16);
+}
+
+.companion-send-btn svg[data-glyph="ArrowUp"] *,
+.companion-send-btn [data-glyph="ArrowUp"] > svg * {
+  vector-effect: non-scaling-stroke;
 }
 
 html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
@@ -443,7 +463,7 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
 .companion-capsule-input {
   box-sizing: border-box;
   inline-size: 100%;
-  min-block-size: 24px;
+  min-block-size: 20px;
   max-block-size: 140px;
   margin: 0;
   padding: 0 var(--spacing-xxs);
@@ -453,9 +473,9 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   background: transparent;
   color: var(--colors-text);
   font-family: var(--typography-family);
-  font-size: calc(16px * var(--ui-font-scale, 1));
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 400;
-  line-height: 24px;
+  line-height: 20px;
 }
 
 .companion-capsule[data-multiline="true"] .companion-capsule-input {
@@ -562,11 +582,11 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   gap: var(--spacing-xs);
 }
 
-/* 世界锚点同步层（挂载于 .canvas-plane 内部，纯 GPU 相机合成同帧直驱，天然沉于侧栏与工具栏下方） */
+/* 世界锚点同步层（挂载于 .canvas-plane 内部，纯 GPU 相机合成同帧直驱，层级严格压至左右侧栏 z=3 下方） */
 .world-anchor-layer {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: 2;
   pointer-events: none;
 }
 

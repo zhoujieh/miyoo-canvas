@@ -481,7 +481,7 @@ export function CompanionEntrySurface({
       setSubmitting(true);
       try {
         const ok = await onUndoPendingStyles({ itemIds: state.pendingStyleItemIds ?? EMPTY, pinId: state.focusPinId ?? null, anchor: state.anchor });
-        if (ok !== false) { setText(''); setAgentPickerOpen(false); setSubmenuOpen(false); submenuOpenRef.current = false; dispatch({ type: 'DISMISS', hideCompletely: true }); }
+        if (ok !== false) { setText(''); setAgentPickerOpen(false); setSubmenuOpen(false); submenuOpenRef.current = false; dispatch({ type: 'DISMISS', hideCompletely: !isPinPopover }); }
         return ok;
       } finally { setSubmitting(false); }
     }
@@ -491,19 +491,33 @@ export function CompanionEntrySurface({
   dismissRef.current = handleDismiss;
 
   useEffect(() => {
-    if (!isCommentDraft || !isComposer || typeof window === 'undefined') return undefined;
+    const listenComment = isCommentDraft && isComposer;
+    const listenPin = isPinPopover && isVisible;
+    if ((!listenComment && !listenPin) || typeof window === 'undefined') return undefined;
     const onOutsidePointerDown = event => {
       if (submenuOpenRef.current) return;
       const target = event?.target;
       if (!target || typeof target.closest !== 'function') return;
       if (isCompanionPointerInside(target, portalRef.current)) return;
-      if (target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')) return;
-      if (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]')) return;
+      if (listenPin && target.closest('[data-testid="unified-avatar-pin"], .unified-avatar-pin')) return;
+      if (listenComment && (target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')
+        || (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]')))) return;
       dismissRef.current?.();
     };
+    const onKeyDown = event => {
+      if (!listenPin || submenuOpenRef.current || isImeComposingKeyEvent(event)) return;
+      if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        dismissRef.current?.();
+      }
+    };
     window.addEventListener('pointerdown', onOutsidePointerDown, { capture: true });
-    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, { capture: true });
-  }, [isCommentDraft, isComposer]);
+    if (listenPin) window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onOutsidePointerDown, { capture: true });
+      if (listenPin) window.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
+  }, [isCommentDraft, isComposer, isPinPopover, isVisible]);
 
   const sceneSessions = useMemo(() => {
     if (!sceneId || String(sceneId).startsWith(':')) return agents;
@@ -525,7 +539,7 @@ export function CompanionEntrySurface({
     dispatch({ type: 'POINTER_ENTER_SURFACE' });
   };
   const handleSurfaceLeave = event => {
-    if (pillInteraction.isDragging || submenuOpenRef.current || anySubmenuOpen) return;
+    if (pillInteraction.isDragging || submenuOpenRef.current || anySubmenuOpen || state.pinLocked) return;
     if (isCompanionPointerInside(event?.relatedTarget, portalRef.current)) return;
     if (isHoverPreviewDraft) {
       if (!event?.relatedTarget?.closest?.('[data-draft-pin]')) onLeaveFreeDraft?.();
@@ -538,10 +552,10 @@ export function CompanionEntrySurface({
   const contentFadeTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
   const composerPlaceholder = (state.styleSummary || state.styleDiffs?.length)
-    ? '补充说明，或回车直发…'
+    ? '补充说明，或回车直发'
     : (state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
-      ? (state.anchor?.preferSceneNavDock ? '告诉 AI 怎么改，输入 / 选工具…' : '描述要生成的页面，回车立即建板…')
-      : '告诉 AI 怎么改，输入 / 选工具…';
+      ? (state.anchor?.preferSceneNavDock ? '告诉 AI 怎么改，/ 选工具' : '描述想生成的页面，回车建板')
+      : '告诉 AI 怎么改，/ 选工具';
 
   const handleCardInputKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
@@ -651,7 +665,7 @@ export function CompanionEntrySurface({
   if (isCommentDraft && isCameraMoving) return null;
 
   const pinPopoverStyle = isPinPopover && pinPopover ? buildPinPopoverStyle(pinPopover) : null;
-  const pinPopoverMotion = isPinPopover ? resolvePinPopoverMotion({ reduced }) : null;
+  const pinPopoverMotion = isPinPopover ? resolvePinPopoverMotion({ side: pinPopover?.side, reduced }) : null;
 
   const entryMotion = isCommentDraft
     ? resolveCommentDraftMotion({ side: placement?.side, reduced })
@@ -687,7 +701,7 @@ export function CompanionEntrySurface({
           data-anchor-edge={pinPopover.anchorEdge}
           initial={false}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: reduced ? MOTION_DURATION.reduced : 0.1 } }}
+          exit={{ opacity: 1, transition: { duration: reduced ? MOTION_DURATION.reduced : 0.22 } }}
         >
           {renderHoverBridge(pinPopover.hoverBridge)}
           <motion.div

@@ -450,6 +450,7 @@ export function WorldAvatarPinStage({
         if (!pin) return null;
         const isWorking = pin.lifecycle === PIN_LIFECYCLES.WORKING;
         const isAwaiting = pin.lifecycle === PIN_LIFECYCLES.AWAITING_VERIFY;
+        const isError = pin.lifecycle === PIN_LIFECYCLES.ERROR || Boolean(pin.hasDeliveryError);
         const isExpanded = expandedPinId === pin.id;
         const visual = derivePinVisualState(pin);
         const identity = resolveAuthorIdentity(
@@ -458,11 +459,13 @@ export function WorldAvatarPinStage({
         );
         const statusLabel = visual.status === 'needs-you'
           ? '等你拍板'
-          : isWorking
-            ? 'AI 处理中'
-            : isAwaiting
-              ? '待验收'
-              : '草稿';
+          : isError
+            ? '已退回'
+            : isWorking
+              ? 'AI 处理中'
+              : isAwaiting
+                ? '待验收'
+                : '草稿';
         return (
           <button
             key={pin.id}
@@ -539,30 +542,33 @@ export function WorldAvatarPinStage({
           <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
         </span>
       )}
-      {resolvedParkedFree.map(({ entry, space, wx, wy, ox, oy }) => (
-        <button
-          key={entry.id}
-          type="button"
-          className="canvas-screen-pin canvas-screen-pin-avatar"
-          data-pin-space={space}
-          aria-label="恢复未发送评论"
-          data-testid="free-canvas-parked-pin"
-          style={pinCssVars(wx, wy, ox, oy)}
-          onPointerEnter={() => onHoverFreeDraft?.(entry)}
-          onPointerLeave={() => onLeaveFreeDraft?.(entry)}
-          onPointerDown={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            onResumeFreeDraft?.(entry);
-          }}
-          onClick={event => {
-            event.stopPropagation();
-            onResumeFreeDraft?.(entry);
-          }}
-        >
-          <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
-        </button>
-      ))}
+      {resolvedParkedFree.map(({ entry, space, wx, wy, ox, oy }) => {
+        const parkedEntry = { space, wx, wy, ox, oy };
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            className="canvas-screen-pin canvas-screen-pin-avatar"
+            data-pin-space={space}
+            aria-label="恢复未发送评论"
+            data-testid="free-canvas-parked-pin"
+            style={pinCssVars(wx, wy, ox, oy)}
+            onPointerEnter={event => onHoverFreeDraft?.(entry, screenPointOf(parkedEntry), event)}
+            onPointerLeave={event => onLeaveFreeDraft?.(entry, event)}
+            onPointerDown={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              onResumeFreeDraft?.(entry);
+            }}
+            onClick={event => {
+              event.stopPropagation();
+              onResumeFreeDraft?.(entry);
+            }}
+          >
+            <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
+          </button>
+        );
+      })}
     </div>
   );
 }

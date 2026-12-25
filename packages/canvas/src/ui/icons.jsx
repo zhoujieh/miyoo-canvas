@@ -118,7 +118,7 @@ function LazyGlyph({ name, size, className, ref }) {
   if (!resolved) {
     return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;
   }
-  return <Icon icon={resolved} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+  return <Icon icon={resolved} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
     className={className} data-glyph={name} data-glyph-size={size} />;
 }
 
@@ -127,13 +127,13 @@ const uiOnlyIcons = Object.freeze({ Mic, Pause, Play });
 export function Glyph({ name, size = 16, className, ref }) {
   const staticIcon = icons[name] ?? uiOnlyIcons[name];
   if (staticIcon !== undefined) {
-    return <Icon icon={staticIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+    return <Icon icon={staticIcon} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
       className={className} data-glyph={name} data-glyph-size={size} />;
   }
   if (lucideSnapshot.loaded) {
     const lazyIcon = resolveDynamicLucideComponent(name);
     if (lazyIcon !== undefined) {
-      return <Icon icon={lazyIcon} size={size === 20 ? 'md' : 'sm'} color="inherit" ref={ref}
+      return <Icon icon={lazyIcon} size={size >= 20 ? 'md' : 'sm'} color="inherit" ref={ref}
         className={className} data-glyph={name} data-glyph-size={size} />;
     }
     return <GlyphPlaceholder name={name} size={size} className={className} ref={ref} />;

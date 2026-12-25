@@ -79,21 +79,35 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
   };
 }
 
-/** 气泡展开浮层就地弹簧微弹（毛玻璃首帧 opacity: 1 直出，从指向气泡中心的 transformOrigin 干脆展开/收起）。 */
-export function resolvePinPopoverMotion({ reduced = false } = {}) {
+export const PIN_POPOVER_MOTION_DURATION_S = 0.22;
+
+/** 气泡展开浮层镜像入退场（180–220ms 对称展开与回缩至气泡中心 transformOrigin；毛玻璃首帧 opacity: 1 直出）。 */
+export function resolvePinPopoverMotion({ side = 'top', reduced = false } = {}) {
   if (reduced) {
     return {
-      initial: { opacity: 1, scale: 1 },
-      animate: { opacity: 1, scale: 1 },
-      exit: { opacity: 0, transition: { duration: 0.06 } },
+      initial: { opacity: 1, scale: 1, x: 0, y: 0 },
+      animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+      exit: { opacity: 0, scale: 1, x: 0, y: 0, transition: { duration: 0.06 } },
       transition: { duration: 0.06 },
     };
   }
+  const offset = side === 'bottom'
+    ? { x: 0, y: -10 }
+    : side === 'right'
+      ? { x: -10, y: 0 }
+      : side === 'left'
+        ? { x: 10, y: 0 }
+        : { x: 0, y: 10 };
   return {
-    initial: { opacity: 1, scale: 0.94 },
-    animate: { opacity: 1, scale: 1 },
-    exit: { opacity: 0, scale: 0.95, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] } },
-    transition: COMMENT_DRAFT_SPRING,
+    initial: { opacity: 1, scale: 0.88, ...offset },
+    animate: { opacity: 1, scale: 1, x: 0, y: 0 },
+    exit: {
+      opacity: 0,
+      scale: 0.86,
+      ...offset,
+      transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: [0.4, 0, 0.2, 1] },
+    },
+    transition: { duration: PIN_POPOVER_MOTION_DURATION_S, ease: COMPANION_ENTRY_EASE_OUT },
   };
 }
 
@@ -174,8 +188,8 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
-const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-pin-expanded="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="pin-hover-preview-portal"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin, .pin-hover-preview-portal';
+const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="pin-hover-preview-portal"], [data-testid="pin-hover-preview"], [data-pin-expanded="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .pin-hover-preview-portal';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
 /**
@@ -216,6 +230,8 @@ export function createCompanionEntryState(overrides = {}) {
     phase: COMPANION_STATES.HIDDEN,
     returnPhase: COMPANION_STATES.COMPOSER,
     anchor: null,
+    baseAnchor: null,
+    pinLocked: false,
     placementSide: null,
     lockedSide: null,
     focusTurnId: null,
@@ -232,6 +248,32 @@ export function createCompanionEntryState(overrides = {}) {
       hasPendingAskUser: false,
     },
     ...overrides,
+  };
+}
+
+function preserveBaseAnchor(state, nextAnchor) {
+  if (nextAnchor?.kind !== COMPANION_ANCHOR_KINDS.PIN) return null;
+  if (state.anchor && state.anchor.kind !== COMPANION_ANCHOR_KINDS.PIN && state.anchor.kind !== COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
+    return state.anchor;
+  }
+  return state.baseAnchor ?? null;
+}
+
+function settlePinClose(state, { forceHideAll = false } = {}) {
+  const restored = (!forceHideAll && state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) ? (state.baseAnchor ?? null) : null;
+  return {
+    ...state,
+    phase: restored ? COMPANION_STATES.PILL : COMPANION_STATES.HIDDEN,
+    anchor: restored,
+    baseAnchor: null,
+    pinLocked: false,
+    lockedSide: null,
+    focusTurnId: null,
+    focusPinId: null,
+    styleSummary: null,
+    styleDiffs: [],
+    pendingStyleItemIds: [],
+    dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
   };
 }
 
@@ -282,7 +324,7 @@ export function reduceCompanionEntry(state, event) {
     case 'GESTURE_END': {
       if (!state.gestureSuppressed) return state;
       if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
-        return { ...state, gestureSuppressed: false, phase: COMPANION_STATES.HIDDEN, anchor: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] };
+        return { ...settlePinClose(state), gestureSuppressed: false };
       }
       const hasAnchor = Boolean(state.anchor);
       const restoreComposer = hasAnchor && state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
@@ -295,15 +337,15 @@ export function reduceCompanionEntry(state, event) {
         const isComment = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
         if (!event.forceClear && !isComment && isCompanionDirtyLocked(state.dirty)
           && (state.phase === COMPANION_STATES.COMPOSER || state.phase === COMPANION_STATES.SESSION_CARD)) return state;
-        if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.lockedSide
+        if (state.phase === COMPANION_STATES.HIDDEN && state.anchor === null && !state.baseAnchor && !state.pinLocked && !state.lockedSide
           && !state.focusTurnId && !state.focusPinId && !state.styleSummary && !state.styleDiffs.length && !state.pendingStyleItemIds.length) return state;
         return {
-          ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, lockedSide: null,
+          ...state, phase: COMPANION_STATES.HIDDEN, anchor: null, baseAnchor: null, pinLocked: false, lockedSide: null,
           focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
           dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
         };
       }
-      if (state.gestureSuppressed) return { ...state, anchor };
+      if (state.gestureSuppressed) return { ...state, anchor, baseAnchor: null, pinLocked: false };
       const autoExpandComposer = Boolean(event.autoExpandComposer && (
         anchor.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || anchor.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED || anchor.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT
       ));
@@ -316,10 +358,10 @@ export function reduceCompanionEntry(state, event) {
         ? (event.side ?? null)
         : (event.side ?? state.placementSide ?? 'bottom');
       if (state.phase === COMPANION_STATES.HIDDEN) {
-        return { ...state, anchor, phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL, lockedSide: autoExpandComposer ? nextLockedSide : null };
+        return { ...state, anchor, baseAnchor: null, pinLocked: false, phase: autoExpandComposer ? COMPANION_STATES.COMPOSER : COMPANION_STATES.PILL, lockedSide: autoExpandComposer ? nextLockedSide : null };
       }
-      if (autoExpandComposer) return { ...state, anchor, phase: COMPANION_STATES.COMPOSER, lockedSide: nextLockedSide };
-      return sameTarget ? { ...state, anchor } : { ...state, anchor, lockedSide: null };
+      if (autoExpandComposer) return { ...state, anchor, baseAnchor: null, pinLocked: false, phase: COMPANION_STATES.COMPOSER, lockedSide: nextLockedSide };
+      return sameTarget ? { ...state, anchor } : { ...state, anchor, baseAnchor: null, pinLocked: false, lockedSide: null };
     }
 
     case 'POINTER_ENTER_PILL': {
@@ -362,6 +404,9 @@ export function reduceCompanionEntry(state, event) {
       if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT) {
         return state;
       }
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.pinLocked) {
+        return state;
+      }
       if (state.phase === COMPANION_STATES.HOVER_ARMING) {
         return { ...state, phase: COMPANION_STATES.PILL };
       }
@@ -381,7 +426,8 @@ export function reduceCompanionEntry(state, event) {
     case 'LEAVE_TIMER_FIRED': {
       if (state.phase !== COMPANION_STATES.HOVER_LEAVING) return state;
       if (isCompanionDirtyLocked(state.dirty)) return { ...state, phase: state.returnPhase || COMPANION_STATES.COMPOSER };
-      const hideAfterLeave = !state.anchor || state.anchor.kind === COMPANION_ANCHOR_KINDS.PIN;
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) return settlePinClose(state);
+      const hideAfterLeave = !state.anchor;
       return {
         ...state, phase: hideAfterLeave ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL,
         anchor: hideAfterLeave ? null : state.anchor, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
@@ -393,11 +439,14 @@ export function reduceCompanionEntry(state, event) {
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
       const sameTarget = isSameAnchorTarget(state.anchor, anchor);
-      const nextLockedSide = anchor.kind === COMPANION_ANCHOR_KINDS.PIN
+      const isPin = anchor.kind === COMPANION_ANCHOR_KINDS.PIN;
+      const nextLockedSide = isPin
         ? (event.side ?? (sameTarget ? state.lockedSide : null))
         : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
-        ...state, anchor, phase: COMPANION_STATES.COMPOSER, returnPhase: COMPANION_STATES.COMPOSER,
+        ...state, anchor, baseAnchor: preserveBaseAnchor(state, anchor),
+        pinLocked: isPin ? (event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false)) : false,
+        phase: COMPANION_STATES.COMPOSER, returnPhase: COMPANION_STATES.COMPOSER,
         lockedSide: nextLockedSide,
         focusPinId: event.pinId !== undefined ? event.pinId : state.focusPinId,
         styleSummary: event.styleSummary !== undefined ? event.styleSummary : (sameTarget ? state.styleSummary : null),
@@ -411,11 +460,14 @@ export function reduceCompanionEntry(state, event) {
       const anchor = event.anchor ?? state.anchor;
       if (!anchor) return state;
       const sameTarget = isSameAnchorTarget(state.anchor, anchor);
-      const nextLockedSide = anchor.kind === COMPANION_ANCHOR_KINDS.PIN
+      const isPin = anchor.kind === COMPANION_ANCHOR_KINDS.PIN;
+      const nextLockedSide = isPin
         ? (event.side ?? (sameTarget ? state.lockedSide : null))
         : (event.side ?? state.lockedSide ?? state.placementSide ?? 'bottom');
       return {
-        ...state, anchor, phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
+        ...state, anchor, baseAnchor: preserveBaseAnchor(state, anchor),
+        pinLocked: isPin ? (event.locked !== undefined ? Boolean(event.locked) : (sameTarget ? state.pinLocked : false)) : false,
+        phase: COMPANION_STATES.SESSION_CARD, returnPhase: COMPANION_STATES.SESSION_CARD,
         lockedSide: nextLockedSide,
         focusTurnId: event.turnId ?? state.focusTurnId ?? null,
         focusPinId: event.pinId ?? state.focusPinId ?? null,
@@ -424,20 +476,26 @@ export function reduceCompanionEntry(state, event) {
     }
 
     case 'SUBMIT_SUCCESS': {
-      const hideAfter = Boolean(event.hideAfterSubmit || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN);
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
+        return settlePinClose(state, { forceHideAll: Boolean(event.forceHideAll) });
+      }
+      const hideAfter = Boolean(event.hideAfterSubmit || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
       return {
         ...state, phase: hideAfter ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideAfter ? null : state.anchor,
-        lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+        baseAnchor: null, pinLocked: false, lockedSide: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }
 
     case 'DISMISS': {
-      const hideCompletely = Boolean(event.hideCompletely || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT || state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN);
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN) {
+        return settlePinClose(state, { forceHideAll: Boolean(event.forceHideAll) });
+      }
+      const hideCompletely = Boolean(event.hideCompletely || !state.anchor || state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT);
       if (hideCompletely && state.phase === COMPANION_STATES.HIDDEN && !state.anchor && !state.focusPinId && !state.focusTurnId) return state;
       return {
         ...state, phase: hideCompletely ? COMPANION_STATES.HIDDEN : COMPANION_STATES.PILL, anchor: hideCompletely ? null : state.anchor,
-        lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
+        baseAnchor: null, pinLocked: false, lockedSide: null, focusTurnId: null, focusPinId: null, styleSummary: null, styleDiffs: [], pendingStyleItemIds: [],
         dirty: { ...state.dirty, hasText: false, isComposing: false, isRecording: false, hasOpenSubmenu: false },
       };
     }

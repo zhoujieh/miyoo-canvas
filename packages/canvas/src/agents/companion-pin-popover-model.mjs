@@ -14,7 +14,7 @@
  */
 
 export const PIN_POPOVER_GAP_PX = 8;
-export const PIN_POPOVER_DEFAULT_PIN_SIZE = 28;
+export const PIN_POPOVER_DEFAULT_PIN_SIZE = 34;
 export const PIN_POPOVER_MAX_HEIGHT_PX = 520;
 export const PIN_POPOVER_MIN_HEIGHT_PX = 160;
 export const PIN_POPOVER_MIN_VERTICAL_HEIGHT_PX = 220;

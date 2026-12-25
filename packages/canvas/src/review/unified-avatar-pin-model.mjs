@@ -15,6 +15,7 @@ export const PIN_LIFECYCLES = Object.freeze({
   DRAFT: 'draft',
   WORKING: 'working',
   AWAITING_VERIFY: 'awaiting_verify',
+  ERROR: 'error',
   VERIFIED: 'verified',
 });
 
@@ -35,6 +36,9 @@ export function derivePinVisualState(pin, { hasPendingAsk = false } = {}) {
   if (hasPendingAsk || pin.hasPendingAsk) {
     return { mode: 'avatar-ip', status: 'needs-you' };
   }
+  if (pin.lifecycle === PIN_LIFECYCLES.ERROR || pin.hasDeliveryError) {
+    return { mode: 'avatar', status: 'error' };
+  }
   if (pin.lifecycle === PIN_LIFECYCLES.WORKING && pin.placement === PIN_PLACEMENTS.CANVAS) {
     return { mode: 'avatar-ip', status: 'working' };
   }
@@ -44,6 +48,7 @@ export function derivePinVisualState(pin, { hasPendingAsk = false } = {}) {
 const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
 const IN_FLIGHT_ITEM_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
 const DONE_ITEM_STATUSES = new Set(['done', 'replied']);
+const ERROR_ITEM_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed']);
 
 function isVisiblePinItem(item) {
   if (!item || typeof item !== 'object') return false;
@@ -174,7 +179,7 @@ function findActiveAgentForItems(items, activeAgents = []) {
  * - `draft`: 仅未发送草稿；
  * - `verified`: 全部已验收 → 播放收起微动效后从画布消失。
  */
-export function derivePinLifecycle(items = [], activeAgents = []) {
+export function derivePinLifecycle(items = [], activeAgents = [], { failedItemIds = null } = {}) {
   const active = (Array.isArray(items) ? items : []).filter(isVisiblePinItem);
   if (!active.length) return PIN_LIFECYCLES.VERIFIED;
 
@@ -193,6 +198,15 @@ export function derivePinLifecycle(items = [], activeAgents = []) {
     || item.unifiedState === 'awaiting_verify'
   ));
   if (hasDone) return PIN_LIFECYCLES.AWAITING_VERIFY;
+
+  const hasError = active.some(item => (
+    ERROR_ITEM_STATUSES.has(item.status)
+    || item.unifiedState === 'error'
+    || item.deliveryState === 'failed_not_sent'
+    || Boolean(item.errorMessage || item.errorReason)
+    || Boolean(failedItemIds && item.id && failedItemIds.has(item.id))
+  ));
+  if (hasError) return PIN_LIFECYCLES.ERROR;
 
   return PIN_LIFECYCLES.DRAFT;
 }
@@ -215,6 +229,7 @@ function pickRichestAnchor(items, annotationsById) {
  */
 export function deriveUnifiedAvatarPins({
   changeItems = [],
+  changeBatches = [],
   annotations = [],
   sectionIds = null,
   activeAgents = [],
@@ -224,6 +239,29 @@ export function deriveUnifiedAvatarPins({
   isPublicReview = false,
 } = {}) {
   if (isPublicReview) return [];
+
+  // 解析每条修改单最近一次派发批次是否处于退回/失败终态（仅作为最新结果生效）
+  const latestBatchByItemId = new Map();
+  const sortedBatches = [...(Array.isArray(changeBatches) ? changeBatches : [])]
+    .filter(Boolean)
+    .sort((a, b) => String(a.updatedAt ?? a.frozenAt ?? a.createdAt ?? '').localeCompare(String(b.updatedAt ?? b.frozenAt ?? b.createdAt ?? '')));
+  for (const batch of sortedBatches) {
+    const ids = new Set([
+      ...(Array.isArray(batch.itemIds) ? batch.itemIds : []),
+      ...(Array.isArray(batch.frozenItems) ? batch.frozenItems.map(fi => fi?.id).filter(Boolean) : []),
+    ]);
+    for (const id of ids) {
+      latestBatchByItemId.set(id, batch);
+    }
+  }
+  const failedItemIds = new Set();
+  const failedMessageByItemId = new Map();
+  for (const [id, batch] of latestBatchByItemId.entries()) {
+    if (batch.status === 'delivery_failed' || batch.deliveryState === 'failed_not_sent') {
+      failedItemIds.add(id);
+      if (batch.errorMessage) failedMessageByItemId.set(id, batch.errorMessage);
+    }
+  }
 
   const suppressedBoards = suppressedBoardIds instanceof Set
     ? suppressedBoardIds
@@ -328,8 +366,13 @@ export function deriveUnifiedAvatarPins({
     const latest = sorted.at(-1);
     const placement = resolvePinPlacement(latest, sectionSet);
     const anchorId = resolveBareAnchorId(latest, placement);
-    const lifecycle = derivePinLifecycle(sorted, activeAgents);
+    const lifecycle = derivePinLifecycle(sorted, activeAgents, { failedItemIds });
     if (lifecycle === PIN_LIFECYCLES.VERIFIED) continue;
+
+    const errorMessage = [...sorted].reverse().map(item => (
+      item.errorMessage || (item.id ? failedMessageByItemId.get(item.id) : null) || null
+    )).find(Boolean) ?? null;
+    const hasDeliveryError = lifecycle === PIN_LIFECYCLES.ERROR;
 
     const workingAgent = findActiveAgentForItems(sorted, activeAgents);
     const turnId = [...sorted].reverse().find(i => typeof i.turnId === 'string' && i.turnId)?.turnId ?? null;
@@ -389,6 +432,8 @@ export function deriveUnifiedAvatarPins({
       items: sorted,
       unverifiedCount: sorted.length,
       lifecycle,
+      hasDeliveryError,
+      ...(errorMessage ? { errorMessage } : {}),
       hasPendingAsk,
       turnId,
       sessionId,
@@ -467,11 +512,9 @@ export function buildStylePinSummary(pin) {
 }
 
 /**
- * 计算点击 / Hover 头像钉的 4 步精确时序计划：
- * ① 待发样式草稿钉（draft）：有本地 Agent 权限时 Hover 原地以三态形变展开极简输入框并带出属性前后值明细，回车直发；无权限仅展示摘要；
- * ② 干活中/待验钉：Hover/点击展开阶段 ③ 场景会话卡并滚动高亮到 `turnId`，撤除 `done` 态 `APPLY_STYLES` 临时草稿规则；
- * ③ 会话卡内提供「按住对比改前」；
- * ④ Hover 严禁触发路由跳转或弹窗重放；仅显式点击且元素未命中时触发 `RESTORE_ANCHOR_V2`。
+ * 计算点击 / Hover 头像钉的 7 态精确交互计划：
+ * - `hover`：全 7 态统一仅出 8px 紧贴轻预览条（`targetPhase: 'preview'`），绝不弹 420px Chat、绝不触发路由跳页或弹窗重放；
+ * - `click`：锁定展开（待发样式草稿 → 368px 胶囊；其余状态 → 420px Chat 会话卡；仅显式点击且元素未命中时触发安全回放 `RESTORE_ANCHOR_V2`）。
  */
 export function resolvePinInteractionPlan({
   eventType = 'hover',
@@ -483,7 +526,9 @@ export function resolvePinInteractionPlan({
 } = {}) {
   if (!pin) {
     return {
+      openHoverPreview: false,
       openSessionCard: false,
+      locked: false,
       targetPhase: null,
       styleSummary: null,
       styleDiffs: [],
@@ -495,26 +540,44 @@ export function resolvePinInteractionPlan({
     };
   }
 
-  const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
   const pendingStyleItems = (pin.items ?? []).filter(item => item?.kind === 'style' && item.status === 'pending');
   const isDraftStylePin = pin.lifecycle === PIN_LIFECYCLES.DRAFT && pendingStyleItems.length > 0;
   const styleSummary = isDraftStylePin ? buildStylePinSummary(pin) : null;
   const styleDiffs = isDraftStylePin ? buildStylePinDiffs(pin) : [];
   const pendingStyleItemIds = isDraftStylePin ? pendingStyleItems.map(item => item.id).filter(Boolean) : [];
 
+  const isExplicitClick = eventType === 'click';
+  if (!isExplicitClick) {
+    return {
+      openHoverPreview: true,
+      openSessionCard: false,
+      locked: false,
+      targetPhase: 'preview',
+      styleSummary,
+      styleDiffs,
+      pendingStyleItemIds,
+      scrollToTurnId: pin.turnId ?? null,
+      clearStyleItems: [],
+      shouldRestoreAnchor: false,
+      fallbackHint: null,
+    };
+  }
+
+  const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
   const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
-  const isExplicitClick = eventType === 'click';
   const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
   const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
-  const canAutoRestore = Boolean(isExplicitClick && !trustPublic && needsRestore && (pin.anchor || pin.selector));
+  const canAutoRestore = Boolean(!trustPublic && needsRestore && (pin.anchor || pin.selector));
 
   const targetPhase = isDraftStylePin
     ? (canCollaborateAgent ? 'composer' : 'summary')
     : 'session-card';
 
   return {
+    openHoverPreview: false,
     openSessionCard: targetPhase === 'session-card',
+    locked: true,
     targetPhase,
     styleSummary,
     styleDiffs,
@@ -522,7 +585,7 @@ export function resolvePinInteractionPlan({
     scrollToTurnId: pin.turnId ?? null,
     clearStyleItems,
     shouldRestoreAnchor: canAutoRestore,
-    fallbackHint: (isExplicitClick && needsRestore && (trustPublic || (!hasReplayableTrail && !pin.anchor)))
+    fallbackHint: (needsRestore && (trustPublic || (!hasReplayableTrail && !pin.anchor)))
       ? buildAnchorRestoreHint(pin.anchor, pin.route)
       : null,
   };

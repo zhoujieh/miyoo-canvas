@@ -7,14 +7,16 @@ import { waitForFrame } from '../review/canvas-review';
 import { markerCameraShift } from '../review/review-geometry.mjs';
 import { uploadAnchorCrop } from '../review/anchor-crop-uploader.mjs';
 import { WorldAvatarPinLayer, clearDoneStyleRulesOnBridges, undoPendingStyleItems } from '../review/world-avatar-pins';
-import { buildAnchorRestoreHint, deriveUnifiedAvatarPins, resolvePinInteractionPlan } from '../review/unified-avatar-pin-model.mjs';
+import { buildAnchorRestoreHint, deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
+import { HOVER_PREVIEW_LEAVE_DELAY_MS, resolvePinMatrixInteraction } from '../review/pin-interaction-matrix.mjs';
+import { PinHoverPreviewPortal, usePinHoverPreview } from '../review/pin-hover-preview';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 import { CompanionEntryPortal } from './companion-entry';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_STATES,
   buildFreeCanvasPromptPayload, createCompanionEntryState, ensureAnchorCropAttached,
-  isCompanionPointerInside, reduceCompanionEntry, resolveChangeItemLocateAction,
+  reduceCompanionEntry, resolveChangeItemLocateAction,
   resolveRestoreTrustDomain, shouldRecordCompanionPointerEvent,
 } from './companion-entry-model.mjs';
 import {
@@ -85,6 +87,8 @@ export function useCompanionWorkspace({
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [layoutSnapshot, setLayoutSnapshot] = useState(null);
   const askUserQueue = useCompanionStreamStore(s => s.askUserQueue, companionStreamStore);
+  const turnsByScene = useCompanionStreamStore(s => s.turnsByScene, companionStreamStore);
+  const streamingByTurn = useCompanionStreamStore(s => s.streamingByTurn, companionStreamStore);
   const prevEditingSceneRef = useRef(editingSceneId);
   const prevSceneIdRef = useRef(current?.id ?? null);
   const prevWorkingRef = useRef({ sceneId: current?.id ?? null, working: isSceneWorking });
@@ -99,6 +103,7 @@ export function useCompanionWorkspace({
   const syncAnchorRef = useRef(null);
   const planeRectRef = useRef(null);
   const freeDraftLeaveTimerRef = useRef(null);
+  const pinPreviewRef = useRef(null);
   const freeCanvasDraft = review?.draft?.targetKind === 'free-canvas' ? review.draft : null;
   const parkedFreeDrafts = useMemo(
     () => (review?.parked ?? []).filter(entry => entry?.targetKind === 'free-canvas'),
@@ -201,6 +206,7 @@ export function useCompanionWorkspace({
 
   const dismissSceneEntry = useCallback(() => {
     const curAnchor = stateRef.current?.anchor;
+    if (curAnchor?.kind === COMPANION_ANCHOR_KINDS.PIN) return false;
     const isSceneAnchor = curAnchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || curAnchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED;
     if (!sceneEntryVisible && !isSceneAnchor) return false;
     setSceneEntryVisible(false);
@@ -219,9 +225,10 @@ export function useCompanionWorkspace({
   }, [model]);
 
   const unifiedPins = useMemo(() => deriveUnifiedAvatarPins({
-    changeItems: changeSheet?.state?.items ?? [], annotations: review?.stored ?? [], sectionIds,
+    changeItems: changeSheet?.state?.items ?? [], changeBatches: changeSheet?.state?.batches ?? [],
+    annotations: review?.stored ?? [], sectionIds,
     activeAgents, suppressedBoardIds, askUserQueue, currentSceneId: current?.id ?? null, isPublicReview,
-  }), [changeSheet?.state?.items, review?.stored, sectionIds, activeAgents, suppressedBoardIds, askUserQueue, current?.id, isPublicReview]);
+  }), [changeSheet?.state?.items, changeSheet?.state?.batches, review?.stored, sectionIds, activeAgents, suppressedBoardIds, askUserQueue, current?.id, isPublicReview]);
 
   const hasActiveElementPin = useMemo(() => {
     const boardId = styles?.selectedPage?.sceneId;
@@ -267,24 +274,26 @@ export function useCompanionWorkspace({
   const resumeFreeCanvasDraft = useCallback(entry => {
     if (!entry?.id || !canCollaborateAgent || isPublicReview) return;
     clearTimeout(freeDraftLeaveTimerRef.current);
+    pinPreviewRef.current?.clearPreview?.();
     review?.resume?.(entry);
     lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
   }, [canCollaborateAgent, isPublicReview, review]);
 
-  const hoverFreeCanvasDraft = useCallback(entry => {
-    if (!entry?.id || !canCollaborateAgent || isPublicReview) return;
-    clearTimeout(freeDraftLeaveTimerRef.current);
-    if (freeCanvasDraftRef.current && !freeCanvasDraftRef.current.hoverPreview) return;
-    review?.hoverFreeDraft?.(entry);
-    lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
-  }, [canCollaborateAgent, isPublicReview, review]);
+  const hoverFreeCanvasDraft = useCallback((entry, screenPoint = null) => {
+    pinPreviewRef.current?.showParkedFreePreview?.(entry, screenPoint);
+  }, []);
 
-  const enterFreeCanvasDraft = useCallback(() => { clearTimeout(freeDraftLeaveTimerRef.current); }, []);
+  const enterFreeCanvasDraft = useCallback(() => {
+    clearTimeout(freeDraftLeaveTimerRef.current);
+    pinPreviewRef.current?.cancelLeave?.();
+  }, []);
   const lockFreeCanvasDraft = useCallback(() => {
     clearTimeout(freeDraftLeaveTimerRef.current);
+    pinPreviewRef.current?.clearPreview?.();
     review?.lockFreeDraft?.();
   }, [review]);
-  const leaveFreeCanvasDraft = useCallback(() => {
+  const leaveFreeCanvasDraft = useCallback((_entry = null, event = null) => {
+    pinPreviewRef.current?.scheduleLeave?.(event);
     clearTimeout(freeDraftLeaveTimerRef.current);
     freeDraftLeaveTimerRef.current = setTimeout(() => {
       const cur = freeCanvasDraftRef.current;
@@ -292,7 +301,7 @@ export function useCompanionWorkspace({
       review?.dismissFreeDraftHover?.();
       lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
       dispatch({ type: 'DISMISS', hideCompletely: true });
-    }, 200);
+    }, HOVER_PREVIEW_LEAVE_DELAY_MS);
   }, [review]);
 
   // 稳定化锚点同步（纯代数投影 + 签名防抖，仅在目标或坐标变化时派发一次，彻底规避 React #185）
@@ -309,6 +318,10 @@ export function useCompanionWorkspace({
     if (!inputs) return;
     const anchor = measureDomAnchor(inputs);
     const nextSig = companionAnchorSignature(anchor);
+    // 收起 PIN 浮层或状态回落 HIDDEN 时强制清空旧签名，确保底层选区/场景对应的随行 AI 悬浮球立即恢复
+    if (curState.phase === COMPANION_STATES.HIDDEN && !curState.anchor && !curState.gestureSuppressed && nextSig) {
+      lastAnchorSigRef.current = '';
+    }
     const decision = shouldSyncCompanionAnchor({
       nextSig,
       lastSig: lastAnchorSigRef.current,
@@ -454,14 +467,18 @@ export function useCompanionWorkspace({
   const handlePinInteraction = useCallback((eventType, pin, screenPoint, anchorVisible) => {
     if (!pin) return;
     const currentRoute = pin.sceneId ? (bridges?.get?.(pin.sceneId)?.state?.route ?? null) : null;
-    const plan = resolvePinInteractionPlan({
+    const plan = resolvePinMatrixInteraction({
       eventType, pin, isPublicReview, canCollaborateAgent, currentRoute, anchorVisible,
     });
-
+    if (plan.openHoverPreview) {
+      pinPreviewRef.current?.showPinPreview?.(pin, screenPoint, anchorVisible);
+      return;
+    }
+    pinPreviewRef.current?.clearPreview?.();
+    lastAnchorSigRef.current = '';
     if (plan.clearStyleItems.length > 0) {
       clearDoneStyleRulesOnBridges({ bridges, boards: model?.boards, items: plan.clearStyleItems });
     }
-
     const pinAnchor = {
       kind: COMPANION_ANCHOR_KINDS.PIN,
       sceneId: current?.id,
@@ -473,55 +490,27 @@ export function useCompanionWorkspace({
       normalizedPoint: pin.point ?? pin.anchor?.element?.point ?? null,
       point: screenPoint,
     };
-
-    if (plan.targetPhase === 'composer') {
+    if (plan.openComposer) {
       setRestoreNotice(null);
       dispatch({
-        type: 'OPEN_COMPOSER',
-        anchor: pinAnchor,
-        pinId: pin.id,
-        styleSummary: plan.styleSummary,
-        styleDiffs: plan.styleDiffs,
-        pendingStyleItemIds: plan.pendingStyleItemIds,
+        type: 'OPEN_COMPOSER', anchor: pinAnchor, pinId: pin.id, locked: true,
+        styleSummary: plan.styleSummary, styleDiffs: plan.styleDiffs, pendingStyleItemIds: plan.pendingStyleItemIds,
       });
       return;
     }
-
     if (!plan.openSessionCard) return;
-
     setRestoreNotice(plan.fallbackHint);
-    dispatch({
-      type: 'OPEN_SESSION_CARD',
-      anchor: pinAnchor,
-      turnId: plan.scrollToTurnId,
-      pinId: pin.id,
-    });
+    dispatch({ type: 'OPEN_SESSION_CARD', anchor: pinAnchor, turnId: plan.scrollToTurnId, pinId: pin.id, locked: true });
     void companionStreamStore.loadSceneThreads({
-      sceneId: current?.id,
-      agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
-      turnId: plan.scrollToTurnId,
-      anchorId: pin.anchorId,
-      isPublicReview,
+      sceneId: current?.id, agentId: pin.agentId ?? sceneBoundAgent?.agentId ?? null,
+      turnId: plan.scrollToTurnId, anchorId: pin.anchorId, isPublicReview,
     });
-
-    if (plan.shouldRestoreAnchor) {
-      void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
-    }
+    if (plan.shouldRestoreAnchor) void executeRestoreAnchor(pin, { boardId: pin.sceneId, route: pin.route });
   }, [bridges, model?.boards, isPublicReview, canCollaborateAgent, current?.id, sceneBoundAgent?.agentId, executeRestoreAnchor]);
 
-  const handleHoverPin = useCallback(
-    (pin, screenPoint, visible) => handlePinInteraction('hover', pin, screenPoint, visible),
-    [handlePinInteraction],
-  );
-  const handleClickPin = useCallback(
-    (pin, screenPoint, visible) => handlePinInteraction('click', pin, screenPoint, visible),
-    [handlePinInteraction],
-  );
-  const handlePinLeave = useCallback((pin, _screenPoint, event) => {
-    if (!pin || stateRef.current.focusPinId !== pin.id) return;
-    if (isCompanionPointerInside(event?.relatedTarget, null)) return;
-    dispatch({ type: 'POINTER_LEAVE' });
-  }, []);
+  const handleHoverPin = useCallback((pin, screenPoint, visible) => handlePinInteraction('hover', pin, screenPoint, visible), [handlePinInteraction]);
+  const handleClickPin = useCallback((pin, screenPoint, visible) => handlePinInteraction('click', pin, screenPoint, visible), [handlePinInteraction]);
+  const handlePinLeave = useCallback((_pin, _screenPoint, event) => { pinPreviewRef.current?.scheduleLeave?.(event); }, []);
 
   // 点击修改单中的任意条目时，直接通过 canvasAnchorStore 投影气泡并展开紧贴浮层
   const focusChangeItem = useCallback(item => {
@@ -658,8 +647,9 @@ export function useCompanionWorkspace({
     const res = await undoPendingStyleItems({ itemIds, pinId, changeSheet, styles, bridges, boards: model?.boards, unifiedPins });
     if (!res.ok) return false;
     setRestoreNotice(null);
+    pinPreviewRef.current?.clearPreview?.();
     lastAnchorSigRef.current = '';
-    dispatch({ type: 'DISMISS', hideCompletely: true });
+    dispatch({ type: 'DISMISS' });
     return true;
   }, [canCollaborateAgent, changeSheet, styles, bridges, model?.boards, unifiedPins]);
 
@@ -716,38 +706,55 @@ export function useCompanionWorkspace({
     resumeFreeCanvasDraft, hoverFreeCanvasDraft, enterFreeCanvasDraft, leaveFreeCanvasDraft, lockFreeCanvasDraft,
   ]);
 
+  const pinPreview = usePinHoverPreview({
+    canCollaborateAgent, isPublicReview, unifiedPins, expandedPinId,
+    freeCanvasDraftId: freeCanvasDraft?.id ?? null,
+    onClickPin: handleClickPin, onResumeFreeDraft: resumeFreeCanvasDraft,
+  });
+  pinPreviewRef.current = pinPreview;
+
   const overlay = (canCollaborateAgent && !isPublicReview) ? (
-    <CompanionEntryPortal
-      state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title} sceneBoardIds={sceneBoardIds}
-      connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents}
-      targetAgent={sceneBoundAgent ?? targetAgent} isSceneWorking={isSceneWorking} launchState={agentLaunch}
-      storage={storage} changeItems={changeSheet?.state?.items ?? []} focusItems={activeFocusItems}
-      focusPin={activeFocusPin} anchorStore={anchorStore} cameraStore={cameraStore} bridges={bridges}
-      voice={voice} promptVoiceResult={promptVoiceResult} restoreNotice={restoreNotice}
-      lastPointerPoint={lastPointerPoint} layoutVersion={layoutVersion} layoutSnapshot={layoutSnapshot}
-      initialDraftText={activeDraftInitialText} onChangeDraftText={handleChangeDraftText}
-      isHoverPreviewDraft={Boolean(freeCanvasDraft?.hoverPreview)}
-      onEnterFreeDraft={enterFreeCanvasDraft} onLeaveFreeDraft={leaveFreeCanvasDraft} onLockFreeDraft={lockFreeCanvasDraft}
-      onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
-      onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
-        const res = await agentLaunch.launchSession({ ...cfg, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
-        if (res?.ok) handleLaunchedSession?.(res, selectedBoardIds[0] ?? null);
-        return res;
-      } : null}
-      onSubmitPrompt={handleSubmitPrompt}
-      onDismissSceneEntry={dismissSceneEntry}
-      onDismissCommentDraft={draftText => {
-        clearTimeout(freeDraftLeaveTimerRef.current);
-        lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
-        if (review?.draft?.type === 'add') {
-          if (typeof review.closeDraft === 'function') review.closeDraft({ text: draftText });
-          else review.leave?.();
-        } else review?.dismissExpanded?.();
-      }}
-      onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
-      onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
-      onUndoPendingStyles={handleUndoPendingStyles}
-    />
+    <>
+      <PinHoverPreviewPortal
+        canCollaborateAgent={canCollaborateAgent} hovered={pinPreview.activeHovered}
+        agents={mergedAgents} activeAgents={activeAgents} askUserQueue={askUserQueue}
+        turnsByScene={turnsByScene} sceneId={current?.id} streamingByTurn={streamingByTurn}
+        layoutSnapshot={layoutSnapshot} onEnterPreview={pinPreview.cancelLeave}
+        onLeavePreview={pinPreview.scheduleLeave} onClickPreview={pinPreview.handleClickPreview}
+        onUndoPendingStyles={handleUndoPendingStyles}
+      />
+      <CompanionEntryPortal
+        state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title} sceneBoardIds={sceneBoardIds}
+        connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents}
+        targetAgent={sceneBoundAgent ?? targetAgent} isSceneWorking={isSceneWorking} launchState={agentLaunch}
+        storage={storage} changeItems={changeSheet?.state?.items ?? []} focusItems={activeFocusItems}
+        focusPin={activeFocusPin} anchorStore={anchorStore} cameraStore={cameraStore} bridges={bridges}
+        voice={voice} promptVoiceResult={promptVoiceResult} restoreNotice={restoreNotice}
+        lastPointerPoint={lastPointerPoint} layoutVersion={layoutVersion} layoutSnapshot={layoutSnapshot}
+        initialDraftText={activeDraftInitialText} onChangeDraftText={handleChangeDraftText}
+        isHoverPreviewDraft={Boolean(freeCanvasDraft?.hoverPreview)}
+        onEnterFreeDraft={enterFreeCanvasDraft} onLeaveFreeDraft={leaveFreeCanvasDraft} onLockFreeDraft={lockFreeCanvasDraft}
+        onSelectSession={agent => handleSelectTargetAgent?.(agent, selectedBoardIds[0] ?? null)}
+        onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
+          const res = await agentLaunch.launchSession({ ...cfg, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
+          if (res?.ok) handleLaunchedSession?.(res, selectedBoardIds[0] ?? null);
+          return res;
+        } : null}
+        onSubmitPrompt={handleSubmitPrompt}
+        onDismissSceneEntry={dismissSceneEntry}
+        onDismissCommentDraft={draftText => {
+          clearTimeout(freeDraftLeaveTimerRef.current);
+          lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = '';
+          if (review?.draft?.type === 'add') {
+            if (typeof review.closeDraft === 'function') review.closeDraft({ text: draftText });
+            else review.leave?.();
+          } else review?.dismissExpanded?.();
+        }}
+        onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor })}
+        onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={item => handleVerifyItem?.(item.id)}
+        onUndoPendingStyles={handleUndoPendingStyles}
+      />
+    </>
   ) : null;
 
   return { worldPinLayer, overlay, unifiedPins, openFreeCanvasChat, focusChangeItem, handleResumeInterruptedBoard, handlePromptVoiceResult, activateSceneEntry, dismissSceneEntry };

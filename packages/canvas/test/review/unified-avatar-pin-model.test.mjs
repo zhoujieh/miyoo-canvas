@@ -151,19 +151,20 @@ test('[业务] unified-avatar-pin-model：Hover 与 Click 严分 4 步时序（H
     },
   };
 
-  // Hover：展开会话卡 + 滚到 turn_modal_1 + 撤除 done 临时样式，但绝不触发 RESTORE_ANCHOR_V2
+  // Hover：仅弹出紧凑轻预览条，绝不打开 420px 会话卡，也绝不触发 RESTORE_ANCHOR_V2
   const hoverPlan = resolvePinInteractionPlan({
     eventType: 'hover',
     pin,
     currentRoute: '/home',
     anchorVisible: false,
   });
-  assert.equal(hoverPlan.openSessionCard, true);
-  assert.equal(hoverPlan.scrollToTurnId, 'turn_modal_1');
-  assert.equal(hoverPlan.clearStyleItems.length, 1);
+  assert.equal(hoverPlan.openHoverPreview, true);
+  assert.equal(hoverPlan.openSessionCard, false);
+  assert.equal(hoverPlan.targetPhase, 'preview');
+  assert.equal(hoverPlan.clearStyleItems.length, 0);
   assert.equal(hoverPlan.shouldRestoreAnchor, false);
 
-  // 显式 Click 且当前页面未命中锚点：触发 RESTORE_ANCHOR_V2 自动还原二级页/弹窗现场
+  // 显式 Click 且当前页面未命中锚点：锁定展开会话卡 + 撤除 done 临时样式 + 触发 RESTORE_ANCHOR_V2 自动还原二级页/弹窗现场
   const clickPlan = resolvePinInteractionPlan({
     eventType: 'click',
     pin,
@@ -171,6 +172,8 @@ test('[业务] unified-avatar-pin-model：Hover 与 Click 严分 4 步时序（H
     anchorVisible: false,
   });
   assert.equal(clickPlan.openSessionCard, true);
+  assert.equal(clickPlan.locked, true);
+  assert.equal(clickPlan.clearStyleItems.length, 1);
   assert.equal(clickPlan.shouldRestoreAnchor, true);
 
   // 公网信任域即使显式 Click 也绝不自动重放 trail，而是给出清晰路径提示 + 落点小图
