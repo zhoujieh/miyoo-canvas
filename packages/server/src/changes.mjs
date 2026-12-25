@@ -1,3 +1,8 @@
+import {
+  handleAcceptanceVerified,
+  isBotOwnedBatch,
+  rollbackBotCheckpoint,
+} from './bot-lifecycle.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
 import {
   applyDraftOperation,
@@ -257,6 +262,8 @@ export async function verifyChangeItems({
   profileDir,
   expectedEtag,
   body = {},
+  hostAdapter = null,
+  askUserHub = null,
   connectedAgents = [],
   presenceHub = null,
   now = new Date().toISOString(),
@@ -342,11 +349,32 @@ export async function verifyChangeItems({
     reconcileZombiePresence(presenceHub, result.data);
   }
 
+  let acceptanceNotifications = [];
+  if (verifiedIds.length > 0) {
+    try {
+      const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+      const verifiedItems = (result.data.items ?? []).filter(item => verifiedIds.includes(item.id));
+      const acceptanceRes = await handleAcceptanceVerified({
+        projectDir: projectReal,
+        profileDir,
+        projectId,
+        verifiedItems,
+        batches: result.data.batches ?? [],
+        deliveries,
+        hostAdapter: resolveHostAdapter(hostAdapter),
+        askUserHub,
+        now,
+      });
+      acceptanceNotifications = acceptanceRes?.notifications ?? [];
+    } catch { /* 验收回调异常不阻断主验收流程 */ }
+  }
+
   const hydratedItems = hydrateItemsForView(result.data, nextAnnotations, { connectedAgents });
   return {
     projectId,
     verifiedIds,
     etag: result.etag,
+    ...(acceptanceNotifications.length ? { acceptanceNotifications } : {}),
     data: { ...result.data, items: hydratedItems },
     summary: summarizeView(hydratedItems, result.data.batches),
   };
@@ -506,6 +534,21 @@ export async function recallChangeItems({
 
   const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
   const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+  const rollbackResults = [];
+  for (const { batch, emptied } of touchedBatches) {
+    if (!emptied || !batch?.batchId) continue;
+    const receipt = deliveries?.[batch.batchId] ?? null;
+    if (!isBotOwnedBatch({ batch, receipt })) continue;
+    const rb = await rollbackBotCheckpoint({
+      projectDir: projectReal,
+      profileDir,
+      projectId,
+      batchId: batch.batchId,
+      hostAdapter: resolveHostAdapter(hostAdapter),
+      reason: 'recalled_by_user',
+    }).catch(() => null);
+    if (rb && rb.reason !== 'no_checkpoint') rollbackResults.push(rb);
+  }
   try {
     if (presenceHub) {
       const liveAgents = presenceHub.snapshot?.()?.agents ?? [];
@@ -545,6 +588,7 @@ export async function recallChangeItems({
     projectId,
     recalledIds,
     etag: result.etag,
+    ...(rollbackResults.length ? { rollbackResults } : {}),
     boardOwners: derivePersistedBoardOwners({ doc: result.data, deliveries, hostAdapter }),
     data: { ...result.data, items: hydratedItems },
     summary: summarizeView(hydratedItems, result.data.batches),

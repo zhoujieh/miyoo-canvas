@@ -2,6 +2,7 @@ import {
   clearSessionProtocolSent,
   markSessionProtocolSent,
 } from './agent-sessions.mjs';
+import { markBotProtocolSent } from './bot-lifecycle.mjs';
 import { confirmedRetryResult } from './changes-delivery-retry.mjs';
 import { resolveCropPathsForItems } from './changes-prompt.mjs';
 import {
@@ -397,7 +398,9 @@ export function createHostDeliverySettler(deps) {
         || hostResult?.raw?.status === 'accepted'
         || hostResult?.raw?.result?.status === 'accepted',
       );
-      if (!isDirect && !protocolSent && hostResult?.ok && activeRouting.sessionId) {
+      if (activeRouting.kind === 'bot' && !protocolSent && hostResult?.ok) {
+        await markBotProtocolSent({ projectDir: projectReal, profileDir, projectId, bot: activeRouting }).catch(() => {});
+      } else if (!isDirect && !protocolSent && hostResult?.ok && activeRouting.sessionId) {
         await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId, now: settleNow }).catch(() => {});
       }
       if (!isDirect && (finalBatch.status === BATCH_STATUS.NOTIFIED || (finalBatch.status === BATCH_STATUS.UNCONFIRMED && hostAccepted))) {
