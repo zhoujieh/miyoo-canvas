@@ -1,20 +1,13 @@
 import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import {
-  chmodSync, createWriteStream, existsSync, lstatSync,
-  mkdirSync, readdirSync, renameSync, rmSync,
-} from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { MAX_TRANSCRIPT_LENGTH } from './edits-annotations.mjs';
 import { miyooHome } from './project-location.mjs';
-import {
-  BrowserSttError,
-  resolveBrowserSttPinnedAddresses,
-  validateBrowserSttUrl,
-} from './voice-browser-stt.mjs';
+import { BrowserSttError, resolveBrowserSttPinnedAddresses, validateBrowserSttUrl } from './voice-browser-stt.mjs';
 import { DEFAULT_VOICE_TEXT_SYSTEM_PROMPT, trimVoiceString } from './voice-config.mjs';
 import { parseVoiceSummarizeResponse } from './voice-summarize.mjs';
 
@@ -503,34 +496,34 @@ async function readPolishRequestBody(request) {
   return { mode, text, hotwords: sanitizePolishHotwords(parsed.hotwords), lockedSegments: normalizeLockedSegments(parsed.lockedSegments) };
 }
 
+export async function waitForPolishHealth(port, { timeoutMs = 15_000, intervalMs = 100, probeTimeoutMs = 1000, shouldAbort = () => false } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  const checkOnce = () => new Promise(resolve => {
+    const req = http.get({ hostname: '127.0.0.1', port, path: '/health', timeout: probeTimeoutMs }, res => { res.resume(); resolve(res.statusCode === 200); });
+    req.once('timeout', () => { req.destroy(); resolve(false); });
+    req.once('error', () => resolve(false));
+  });
+  while (!shouldAbort() && Date.now() < deadline) {
+    if (await checkOnce()) return true;
+    if (shouldAbort() || Date.now() >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, Math.max(10, deadline - Date.now()))));
+  }
+  return false;
+}
+
 export function createLocalPolishManager({
-  miyooHomeDir,
-  manifest = LOCAL_POLISH_MANIFEST,
-  manifestVersion = LOCAL_POLISH_MANIFEST_VERSION,
-  modelId = LOCAL_POLISH_MODEL_ID,
-  idleTimeoutMs = DEFAULT_POLISH_IDLE_MS,
-  requestTimeoutMs = DEFAULT_POLISH_TIMEOUT_MS,
-  downloadTimeoutMs = DOWNLOAD_TIMEOUT_MS,
-  platform = process.platform,
-  arch = process.arch,
-  lookupAll,
-  downloadRequestImpl = defaultPinnedHttpsStream,
-  extractArchiveImpl = defaultExtractArchive,
-  isAllowedHost = isAllowedPolishHost,
-  allocatePort = defaultAllocatePort,
-  spawnImpl = nodeSpawn,
-  chatRequestImpl = defaultLoopbackChatRequest,
-  waitReadyImpl = async () => true,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
-  now = Date.now,
-  logger = console,
+  miyooHomeDir, manifest = LOCAL_POLISH_MANIFEST, manifestVersion = LOCAL_POLISH_MANIFEST_VERSION, modelId = LOCAL_POLISH_MODEL_ID,
+  idleTimeoutMs = DEFAULT_POLISH_IDLE_MS, requestTimeoutMs = DEFAULT_POLISH_TIMEOUT_MS, downloadTimeoutMs = DOWNLOAD_TIMEOUT_MS,
+  autoStartDownload = true, platform = process.platform, arch = process.arch, lookupAll,
+  downloadRequestImpl = defaultPinnedHttpsStream, extractArchiveImpl = defaultExtractArchive, isAllowedHost = isAllowedPolishHost,
+  allocatePort = defaultAllocatePort, spawnImpl = nodeSpawn, chatRequestImpl = defaultLoopbackChatRequest,
+  waitReadyImpl = waitForPolishHealth, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
 } = {}) {
   const totalBytes = manifest.reduce((sum, item) => sum + item.size, 0);
   const supported = platform === 'darwin' && arch === 'arm64';
   let state = 'not_installed'; let downloadedBytes = 0; let lastError = '';
   let downloadPromise = null; let downloadAbort = null;
-  let childProc = null; let childPort = 0; let idleTimer = null; let lastActivityAt = 0;
+  let childProc = null; let childPort = 0; let startPromise = null; let idleTimer = null; let lastActivityAt = 0;
 
   const versionDir = () => path.join(resolvePolishRootDir(miyooHomeDir), manifestVersion);
   const entryPath = entry => walkSafePath(resolvePolishRootDir(miyooHomeDir), [manifestVersion, ...entry.key.split('/')]);
@@ -646,18 +639,28 @@ export function createLocalPolishManager({
   }
 
   async function ensureServerRunning() {
-    if (childProc && childPort > 0) { touchIdleTimer(); return { port: childPort }; }
+    if (childProc && childPort > 0 && !startPromise) { touchIdleTimer(); return { port: childPort }; }
+    if (startPromise) return startPromise;
     if (!supported || downloadPromise) return null;
     const disk = inspectDisk();
     if (!disk.allReady) return null;
-    const port = await allocatePort();
-    if (!Number.isInteger(port) || port <= 0) return null;
-    const proc = spawnImpl(disk.binaryPath, ['--host', '127.0.0.1', '--port', String(port), '-m', disk.modelPath, '-c', '2048', '-ngl', '99', '--no-webui'], { stdio: 'ignore', shell: false });
-    childProc = proc; childPort = port;
-    proc.once?.('exit', () => { if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); } });
-    if (!(await waitReadyImpl(port))) { shutdownProcess(); return null; }
-    touchIdleTimer();
-    return { port };
+    startPromise = (async () => {
+      try {
+        const port = await allocatePort();
+        if (!Number.isInteger(port) || port <= 0) return null;
+        let procFailed = false;
+        const proc = spawnImpl(disk.binaryPath, ['--host', '127.0.0.1', '--port', String(port), '-m', disk.modelPath, '-c', '2048', '-ngl', '99', '--no-webui'], { stdio: 'ignore', shell: false });
+        childProc = proc; childPort = port;
+        const clearChild = () => { if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); } };
+        proc.on?.('error', err => { procFailed = true; clearChild(); logger?.error?.(`[miyoo-voice-polish] 启动失败: ${trimVoiceString(err?.message) || '未知错误'}`); });
+        proc.once?.('exit', () => { procFailed = true; clearChild(); });
+        const ready = await waitReadyImpl(port, { shouldAbort: () => procFailed || childProc !== proc });
+        if (!ready || procFailed || childProc !== proc) { shutdownProcess(); return null; }
+        touchIdleTimer();
+        return { port };
+      } finally { startPromise = null; }
+    })();
+    return startPromise;
   }
 
   async function callLocalChat(payload) {
@@ -677,6 +680,8 @@ export function createLocalPolishManager({
     const startedAt = now();
     const safeHotwords = sanitizePolishHotwords(hotwords);
     const runtimeState = getStatus().state;
+    // 未安装且平台受支持时在后台静默触发一次拉取，不阻塞当前降级返回
+    if (autoStartDownload && supported && runtimeState === 'not_installed' && !downloadPromise) startDownload();
     const meta = extra => ({ ok: true, mode, latencyMs: Math.max(0, now() - startedAt), runtimeState, ...extra });
 
     if (mode === 'submit' && isShortSubmitUtterance(text)) {
@@ -744,6 +749,12 @@ export async function handleVoicePolishRequest(request, response, ctx = {}) {
       if (request.method !== 'GET') throw new VoicePolishError(405, 'METHOD_NOT_ALLOWED', '仅支持 GET 请求');
       assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrigin: false });
       return sendJson(200, manager.getStatus());
+    }
+    if (routePath === '/api/voice/polish/prepare') {
+      if (request.method !== 'POST') throw new VoicePolishError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
+      assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrigin: true });
+      const { started, status } = manager.startDownload();
+      return sendJson(started || status.state === 'downloading' ? 202 : 200, status);
     }
     if (routePath === '/api/voice/polish') {
       if (request.method !== 'POST') throw new VoicePolishError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');

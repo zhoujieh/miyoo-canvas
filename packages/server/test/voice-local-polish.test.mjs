@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -17,6 +18,7 @@ import {
   isAllowedPolishHost,
   isWithinPauseLengthGuardrail,
   validatePolishDownloadUrl,
+  waitForPolishHealth,
 } from '../src/voice-local-polish.mjs';
 
 function makeTempHome(t) {
@@ -145,6 +147,7 @@ describe('voice-local-polish', () => {
       manifestVersion: fake.version,
       platform: 'darwin',
       arch: 'arm64',
+      waitReadyImpl: async () => true,
       allocatePort: async () => 50123,
       spawnImpl: () => {
         const proc = new EventEmitter();
@@ -209,6 +212,7 @@ describe('voice-local-polish', () => {
       manifestVersion: fake.version,
       platform: 'darwin',
       arch: 'arm64',
+      waitReadyImpl: async () => true,
       allocatePort: async () => 50124,
       spawnImpl: () => {
         const proc = new EventEmitter();
@@ -262,6 +266,7 @@ describe('voice-local-polish', () => {
       miyooHomeDir: home,
       manifest: createFakeManifest().manifest,
       manifestVersion: 'v-missing',
+      autoStartDownload: false,
       platform: 'darwin',
       arch: 'arm64',
     });
@@ -302,6 +307,7 @@ describe('voice-local-polish', () => {
       platform: 'darwin',
       arch: 'arm64',
       now: () => clock,
+      waitReadyImpl: async () => true,
       setTimer: (fn, ms) => {
         const entry = { fn, ms, cleared: false };
         timers.push(entry);
@@ -415,6 +421,7 @@ describe('voice-local-polish', () => {
       miyooHomeDir: home,
       manifest: createFakeManifest().manifest,
       manifestVersion: 'v-route',
+      autoStartDownload: false,
       platform: 'darwin',
       arch: 'arm64',
     });
@@ -461,5 +468,147 @@ describe('voice-local-polish', () => {
     });
     assert.equal(polishMock.result().status, 200);
     assert.equal(polishMock.result().json().text, '把Orca的画板对齐');
+  });
+
+  test('[业务] waitForPolishHealth 轮询与 POST /prepare 及未安装自动后台拉取', async t => {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      if (req.url === '/health') {
+        hits += 1;
+        res.writeHead(hits >= 3 ? 200 : 503);
+        res.end(hits >= 3 ? '{"status":"ok"}' : 'loading');
+        return;
+      }
+      res.writeHead(404); res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    assert.equal(await waitForPolishHealth(server.address().port, { timeoutMs: 2000, intervalMs: 15 }), true);
+    assert.ok(hits >= 3);
+
+    const fake = createFakeManifest();
+    let dlResolve;
+    const dlStarted = new Promise(resolve => { dlResolve = resolve; });
+    let dlCalls = 0;
+    const dlManager = createLocalPolishManager({
+      miyooHomeDir: makeTempHome(t),
+      manifest: fake.manifest,
+      manifestVersion: fake.version,
+      platform: 'darwin',
+      arch: 'arm64',
+      lookupAll: async () => [{ address: '151.101.1.1', family: 4 }],
+      downloadRequestImpl: async ({ url }) => {
+        dlCalls += 1;
+        dlResolve();
+        return makeFakeStream(200, url.href.endsWith('.tar.gz') ? fake.runtimeData : fake.modelData);
+      },
+      extractArchiveImpl: async (_archive, destDir) => {
+        writeFileSync(path.join(destDir, 'llama-server'), '#!/bin/sh\n');
+      },
+    });
+    t.after(() => dlManager.dispose());
+
+    const pubPrep = makeHttpMock({ method: 'POST', headers: {} });
+    pubPrep.req.url = '/api/voice/polish/prepare';
+    await handleVoicePolishRequest(pubPrep.req, pubPrep.res, {
+      origin: 'http://127.0.0.1:48123',
+      verifyPageToken: tok => tok === 'valid-token',
+      isPublicReview: true,
+      manager: dlManager,
+    });
+    assert.equal(pubPrep.result().status, 403);
+
+    const prepMock = makeHttpMock({ method: 'POST' });
+    prepMock.req.url = '/api/voice/polish/prepare';
+    await handleVoicePolishRequest(prepMock.req, prepMock.res, {
+      origin: 'http://127.0.0.1:48123',
+      verifyPageToken: tok => tok === 'valid-token',
+      manager: dlManager,
+    });
+    assert.equal(prepMock.result().status, 202);
+    assert.equal(prepMock.result().json().state, 'downloading');
+    await dlStarted;
+    assert.ok(dlCalls >= 1);
+
+    let autoDlResolve;
+    const autoDlStarted = new Promise(resolve => { autoDlResolve = resolve; });
+    let autoDlCalls = 0;
+    const autoManager = createLocalPolishManager({
+      miyooHomeDir: makeTempHome(t),
+      manifest: fake.manifest,
+      manifestVersion: fake.version,
+      platform: 'darwin',
+      arch: 'arm64',
+      lookupAll: async () => [{ address: '151.101.1.1', family: 4 }],
+      downloadRequestImpl: async ({ url }) => {
+        autoDlCalls += 1;
+        autoDlResolve();
+        return makeFakeStream(200, url.href.endsWith('.tar.gz') ? fake.runtimeData : fake.modelData);
+      },
+      extractArchiveImpl: async (_archive, destDir) => {
+        writeFileSync(path.join(destDir, 'llama-server'), '#!/bin/sh\n');
+      },
+    });
+    t.after(() => autoManager.dispose());
+    const degraded = await autoManager.polish({ mode: 'pause', text: '嗯把欧卡对齐', hotwords: ['Orca'] });
+    assert.equal(degraded.degraded, true);
+    assert.equal(autoManager.getStatus().state, 'downloading');
+    await autoDlStarted;
+    assert.ok(autoDlCalls >= 1);
+  });
+
+  test('[业务] 并发启动单飞与子进程异步 error 防崩溃', async t => {
+    const fake = createFakeManifest();
+    const raceHome = makeTempHome(t);
+    seedInstalledRuntime(raceHome, fake);
+    let spawns = 0;
+    const raceManager = createLocalPolishManager({
+      miyooHomeDir: raceHome,
+      manifest: fake.manifest,
+      manifestVersion: fake.version,
+      platform: 'darwin',
+      arch: 'arm64',
+      allocatePort: async () => 50129,
+      spawnImpl: () => {
+        spawns += 1;
+        const proc = new EventEmitter();
+        proc.kill = () => {};
+        return proc;
+      },
+      waitReadyImpl: async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return true;
+      },
+    });
+    t.after(() => raceManager.dispose());
+    const [s1, s2] = await Promise.all([raceManager.ensureServerRunning(), raceManager.ensureServerRunning()]);
+    assert.equal(spawns, 1);
+    assert.equal(s1?.port, 50129);
+    assert.equal(s2?.port, 50129);
+
+    const errHome = makeTempHome(t);
+    seedInstalledRuntime(errHome, fake);
+    const errManager = createLocalPolishManager({
+      miyooHomeDir: errHome,
+      manifest: fake.manifest,
+      manifestVersion: fake.version,
+      platform: 'darwin',
+      arch: 'arm64',
+      allocatePort: async () => 50130,
+      logger: { error: () => {} },
+      spawnImpl: () => {
+        const proc = new EventEmitter();
+        proc.kill = () => {};
+        queueMicrotask(() => proc.emit('error', new Error('ENOENT')));
+        return proc;
+      },
+      waitReadyImpl: async (_p, { shouldAbort }) => {
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return !shouldAbort();
+      },
+    });
+    t.after(() => errManager.dispose());
+    assert.equal(await errManager.ensureServerRunning(), null);
+    assert.equal(errManager.getStatus().running, false);
   });
 });
