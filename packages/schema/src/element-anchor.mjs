@@ -1,260 +1,55 @@
 /**
- * 跨评论、样式修改、随行 AI 指令统一的 5 层元素深度绑定与现场还原契约（ElementAnchorV2）。
- * 纯 ESM、零 Node/DOM 依赖，供 `@miyoo/schema`、`@miyoo/server`（含浏览器内桥）、`@miyoo/mcp` 与 `@miyoo/canvas` 共用。
+ * 跨评论、样式修改、随行 AI 指令统一的跨端元素深度绑定与现场还原契约（ElementAnchorV2）。
+ * 纯 ESM、零 Node/DOM 依赖，支持 Web / 小程序 MiniApp / 原生 App（iOS/Android/HarmonyOS）。
  */
 import {
-  CORE_JWT_RE,
-  CORE_KNOWN_TOKEN_RE,
-  CORE_SENSITIVE_KEY_EXACT,
-  CORE_SENSITIVE_KEY_SUFFIX_RE,
-  CORE_URL_USERINFO_RE,
-} from './redaction.mjs';
+  MAX_ANCHOR_FRAMES,
+  MAX_SOURCE_COMPONENTS,
+  SUPPORTED_SOURCE_REF_EXTENSIONS,
+  classifyClasses,
+  forcePublicAnnotationTrust,
+  isDynamicOrAtomicClass,
+  isEphemeralId,
+  normalizeNativeLocator,
+  parseLegacyNestedSelector,
+  redactSensitiveText,
+  sanitizeAnchorRoute,
+  sanitizeRelativeSourceFile,
+  sanitizeSourceHint,
+  sanitizeSourceRef,
+  stripPublicAnchorFields,
+} from './element-anchor-sanitize.mjs';
+import { SURFACE_UNITS, normalizeNativePlatform, normalizeSurfaceKind } from './surface-model.mjs';
+
+export {
+  MAX_ANCHOR_FRAMES,
+  MAX_SOURCE_COMPONENTS,
+  SUPPORTED_SOURCE_REF_EXTENSIONS,
+  classifyClasses,
+  forcePublicAnnotationTrust,
+  isDynamicOrAtomicClass,
+  isEphemeralId,
+  normalizeNativeLocator,
+  parseLegacyNestedSelector,
+  sanitizeAnchorRoute,
+  sanitizeRelativeSourceFile,
+  sanitizeSourceHint,
+  sanitizeSourceRef,
+  stripPublicAnchorFields,
+};
 
 export const ELEMENT_ANCHOR_VERSION = 2;
 export const ANCHOR_TRUST_DOMAINS = Object.freeze(['local', 'public']);
+export const ANCHOR_TRAIL_ACTIONS = Object.freeze(['navigate', 'tap', 'scroll', 'input']);
 export const MAX_ANCHOR_TRAIL_STEPS = 20;
-export const MAX_ANCHOR_FRAMES = 8;
-export const MAX_SOURCE_COMPONENTS = 8;
 export const MAX_CROP_BYTES = 16 * 1024;
 
-// --- 统一选择器净化器（评论与样式共享） ---
-
-const EPHEMERAL_ID_PATTERNS = [
-  /^:r[a-z0-9]+:$/i, // React 18 useId
-  /^_r_[a-z0-9]+_$/i, // React 19 useId
-  /^«r[a-z0-9]+»$/i, // React 19 guillemet useId
-  /^radix-(?:«|:)?[a-z0-9_-]+(?:»|:)?$/i, // Radix UI
-  /^headlessui-[a-z0-9-]+$/i, // Headless UI
-  /^mui-[a-z0-9_-]*\d+$/i, // MUI generated id
-  /^:R[a-z0-9]+:$/i, // React RSC id
-  /^react-aria\d*-[a-z0-9-]+$/i, // React Aria
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, // UUID
-  /^[0-9a-f]{16,}$/i, // long hex hash
-  /^\d+$/, // pure numeric id
-];
-
-const STYLEX_ATOMIC_RE = /^x[a-z0-9]{5,7}$/;
-const CSS_IN_JS_HASH_RE = /^(?:css|sc|emotion|styled|go|tw|c|s)-[a-z0-9]{5,}$/i;
-const CSS_MODULES_TRIPLE_RE = /^[a-zA-Z0-9_-]+__[a-zA-Z0-9_-]+___[a-zA-Z0-9_-]{4,}$/;
-const CSS_MODULES_HASH_SUFFIX_RE = /^[a-zA-Z][a-zA-Z0-9-]*_[a-zA-Z0-9_-]+_[a-zA-Z0-9]{5,10}$/;
-const TAILWIND_ARBITRARY_RE = /\[[^\]]+\]/;
-const TAILWIND_VARIANT_PREFIX_RE = /^(?:hover|focus|focus-visible|focus-within|active|disabled|checked|selected|open|closed|group-hover|peer-hover|dark|light|sm|md|lg|xl|2xl|first|last|odd|even|before|after|placeholder|aria-[a-z0-9-]+|data-\[[^\]]+\]):/;
-const TAILWIND_UTILITY_RE = /^-?!?(?:(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|w|h|min-w|max-w|min-h|max-h|size|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|z|basis|scale|rotate|translate-x|translate-y|skew-x|skew-y|duration|delay|opacity|leading|tracking|columns|col-span|row-span|col-start|col-end|row-start|row-end)-(?:\d+(?:\.\d+)?|px|auto|full|screen|svh|dvh|lvh|min|max|fit|none|\d+\/\d+)|order-(?:\d+|first|last|none)|(?:flex|inline-flex|grid|inline-grid|block|inline-block|inline|hidden|contents|relative|absolute|fixed|sticky|static|truncate|underline|no-underline|uppercase|lowercase|capitalize|sr-only|not-sr-only|isolate|visible|invisible|collapse|grow|shrink)(?:-(?:0|1|row|col|wrap|nowrap|none|auto|initial))?|(?:items|justify|content|self|place-items|place-content|place-self)-(?:start|end|center|between|around|evenly|stretch|baseline|auto)|overflow(?:-[xy])?-(?:auto|hidden|clip|visible|scroll)|whitespace-(?:normal|nowrap|pre|pre-line|pre-wrap|break-spaces)|text-(?:xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|transparent|current|black|white|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|sans|serif|mono)|(?:bg|border|ring|outline|from|via|to|fill|stroke)-(?:transparent|current|black|white|none|solid|dashed|dotted|double|hidden|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}(?:\/\d+)?)|border(?:-[trblxy])?(?:-\d+)?|rounded(?:-[trblse]{1,2})?(?:-(?:none|sm|md|lg|xl|2xl|3xl|full))?|shadow(?:-(?:sm|md|lg|xl|2xl|inner|none))?|transition(?:-(?:none|all|colors|opacity|shadow|transform))?|cursor-(?:auto|default|pointer|wait|text|move|help|not-allowed|none|grab|grabbing)|pointer-events-(?:none|auto)|select-(?:none|text|all|auto))$/i;
-
-export function isEphemeralId(id) {
-  if (typeof id !== 'string') return true;
-  const trimmed = id.trim();
-  if (!trimmed || trimmed.length > 96) return true;
-  return EPHEMERAL_ID_PATTERNS.some(re => re.test(trimmed));
-}
-
-export function isDynamicOrAtomicClass(className) {
-  if (typeof className !== 'string') return true;
-  const trimmed = className.trim();
-  if (!trimmed) return true;
-  if (STYLEX_ATOMIC_RE.test(trimmed)) return true;
-  if (CSS_IN_JS_HASH_RE.test(trimmed)) return true;
-  if (CSS_MODULES_TRIPLE_RE.test(trimmed)) return true;
-  if (CSS_MODULES_HASH_SUFFIX_RE.test(trimmed)) {
-    const suffix = trimmed.split('_').at(-1) ?? '';
-    if (/[0-9]/.test(suffix) && /[a-zA-Z]/.test(suffix)) return true;
-  }
-  if (TAILWIND_ARBITRARY_RE.test(trimmed)) return true;
-  if (TAILWIND_VARIANT_PREFIX_RE.test(trimmed)) return true;
-  if (TAILWIND_UTILITY_RE.test(trimmed)) return true;
-  return false;
-}
-
-/**
- * 将类名拆分为稳定的语义类（用于主选择器）与关键样式类副线索（用于辅助定位与样式归因）。
- */
-export function classifyClasses(classList, { maxSemantic = 4, maxUtilityHints = 6 } = {}) {
-  const semanticClasses = [];
-  const utilityHints = [];
-  if (!classList) return { semanticClasses, utilityHints };
-  const seenSemantic = new Set();
-  const seenUtility = new Set();
-  for (const raw of classList) {
-    if (typeof raw !== 'string') continue;
-    const name = raw.trim();
-    if (!name || name.length > 64) continue;
-    if (isDynamicOrAtomicClass(name)) {
-      if (utilityHints.length < maxUtilityHints && !seenUtility.has(name)) {
-        seenUtility.add(name);
-        utilityHints.push(name);
-      }
-    } else if (semanticClasses.length < maxSemantic && !seenSemantic.has(name)) {
-      seenSemantic.add(name);
-      semanticClasses.push(name);
-    }
-  }
-  return { semanticClasses, utilityHints };
-}
-
-// --- 脱敏与路径归一化 ---
-
-const SENSITIVE_KEY_EXACT_SET = new Set(CORE_SENSITIVE_KEY_EXACT);
-const HOST_ABS_PATH_PREFIX_RE = /^(?:file:\/\/\/?|webpack-internal:\/\/\/|webpack:\/\/[^/]*\/|vite:\/\/\/|\/@fs\/)?(?:(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^/\s"'`<>)]+(?:\/[^/\s"'`<>)]+)*)|(?:[A-Za-z]:\\[^\s"'`<>)]+))/;
-const HOST_ABS_PATH_GLOBAL_RE = /(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
-
-function isSensitiveParamKey(key) {
-  const normalized = String(key ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!normalized) return false;
-  return SENSITIVE_KEY_EXACT_SET.has(normalized) || CORE_SENSITIVE_KEY_SUFFIX_RE.test(normalized);
-}
-
-function redactParamValue(value) {
-  if (typeof value !== 'string') return '';
-  if (CORE_JWT_RE.test(value) || CORE_KNOWN_TOKEN_RE.test(value) || CORE_URL_USERINFO_RE.test(value)) {
-    return '[REDACTED]';
-  }
-  return value;
-}
-
-/**
- * 对路由中的敏感查询参数与凭据值进行脱敏，保持路径与业务路由参数不变。
- */
-export function sanitizeAnchorRoute(rawRoute) {
-  if (typeof rawRoute !== 'string') return '/';
-  let trimmed = rawRoute.trim();
-  if (!trimmed) return '/';
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      trimmed = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    } catch {
-      return '/';
-    }
-  }
-  const hashIdx = trimmed.indexOf('#');
-  const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
-  let hash = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
-  const queryIdx = beforeHash.indexOf('?');
-  const pathname = (queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash) || '/';
-  const rawQuery = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
-
-  const redactQueryString = qs => {
-    if (!qs) return '';
-    return qs
-      .split('&')
-      .map(part => {
-        if (!part) return '';
-        const eq = part.indexOf('=');
-        const rawKey = eq >= 0 ? part.slice(0, eq) : part;
-        const rawVal = eq >= 0 ? part.slice(eq + 1) : '';
-        let decodedKey = rawKey;
-        let decodedVal = rawVal;
-        try { decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' ')); } catch { /* keep raw */ }
-        try { decodedVal = decodeURIComponent(rawVal.replace(/\+/g, ' ')); } catch { /* keep raw */ }
-        if (isSensitiveParamKey(decodedKey)) {
-          return `${rawKey}=[REDACTED]`;
-        }
-        const safeVal = redactParamValue(decodedVal);
-        if (safeVal === '[REDACTED]') return `${rawKey}=[REDACTED]`;
-        return part;
-      })
-      .filter(Boolean)
-      .join('&');
-  };
-
-  const safeQuery = redactQueryString(rawQuery);
-  if (hash.includes('?')) {
-    const hq = hash.indexOf('?');
-    const hashPath = hash.slice(0, hq);
-    const hashQuery = redactQueryString(hash.slice(hq + 1));
-    hash = hashQuery ? `${hashPath}?${hashQuery}` : hashPath;
-  } else if (CORE_JWT_RE.test(hash) || CORE_KNOWN_TOKEN_RE.test(hash)) {
-    hash = '#[REDACTED]';
-  }
-  return `${pathname}${safeQuery ? `?${safeQuery}` : ''}${hash}`;
-}
-
-/**
- * 将框架提取的文件路径清洗为相对源码路径，严禁泄露本机绝对路径或内网域名。
- */
-export function sanitizeRelativeSourceFile(rawFile) {
-  if (typeof rawFile !== 'string') return null;
-  let cleaned = rawFile.trim().replace(/\\/g, '/');
-  if (!cleaned) return null;
-  // Strip query string and line/col suffixes if embedded
-  cleaned = cleaned.replace(/[?#].*$/, '');
-  // Strip webpack / vite / http origins (keep leading slash for absolute file URIs)
-  cleaned = cleaned.replace(/^(?:https?:\/\/[^/]+|webpack-internal:\/\/\/|webpack:\/\/[^/]*\/|vite:\/\/\/|file:\/\/)/i, '');
-  cleaned = cleaned.replace(/^\/@fs\//i, '/');
-  cleaned = cleaned.replace(/^\.\/+/, '');
-
-  // If absolute host path remains, trim to known project source anchor segments
-  if (
-    /^(?:\/|[A-Za-z]:\/)/.test(cleaned)
-    || /^(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\//.test(cleaned)
-    || HOST_ABS_PATH_PREFIX_RE.test(cleaned)
-  ) {
-    const marker = /(?:^|\/)((?:packages|apps)\/[^/]+\/src\/.+)$/.exec(cleaned)
-      ?? /(?:^|\/)(src\/.+)$/i.exec(cleaned)
-      ?? /(?:^|\/)((?:packages|apps|pages|views|components|modules|client|web|frontend|lib)\/.+)$/i.exec(cleaned);
-    if (marker) {
-      cleaned = marker[1];
-    } else {
-      const parts = cleaned.split('/').filter(Boolean);
-      if (parts.length >= 2) {
-        cleaned = parts.slice(-2).join('/');
-      } else {
-        return null;
-      }
-    }
-  }
-  cleaned = cleaned.replace(/^\/+/, '');
-  if (!cleaned || cleaned.includes('..') || cleaned.length > 200) return null;
-  return cleaned;
-}
-
-export function sanitizeSourceHint(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const framework = raw.framework === 'react' || raw.framework === 'vue' ? raw.framework : null;
-  const components = Array.isArray(raw.components)
-    ? raw.components
-      .filter(name => typeof name === 'string')
-      .map(name => name.replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 64))
-      .filter(Boolean)
-      .slice(0, MAX_SOURCE_COMPONENTS)
-    : [];
-  const file = sanitizeRelativeSourceFile(raw.file ?? raw.fileName ?? null);
-  const line = Number.isInteger(raw.line ?? raw.lineNumber) && (raw.line ?? raw.lineNumber) > 0
-    ? (raw.line ?? raw.lineNumber)
-    : null;
-  const column = Number.isInteger(raw.column ?? raw.columnNumber) && (raw.column ?? raw.columnNumber) > 0
-    ? (raw.column ?? raw.columnNumber)
-    : null;
-  if (!framework && !components.length && !file) return null;
-  return { framework, components, file, line, column };
-}
-
-/**
- * 解析历史 `miyoo-frame:["iframeSelector","innerSelector"]` 拼接选择器为结构化嵌套链。
- */
-export function parseLegacyNestedSelector(selector) {
-  if (typeof selector !== 'string') return { frames: [], selector: null };
-  const trimmed = selector.trim();
-  if (!trimmed) return { frames: [], selector: null };
-  const frames = [];
-  let current = trimmed;
-  let guard = 0;
-  while (current.startsWith('miyoo-frame:') && guard < MAX_ANCHOR_FRAMES) {
-    guard += 1;
-    try {
-      const parsed = JSON.parse(current.slice('miyoo-frame:'.length));
-      if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
-        frames.push({ selector: parsed[0].trim(), route: '/' });
-        current = parsed[1].trim();
-        continue;
-      }
-    } catch { /* fallback to literal */ }
-    break;
-  }
-  return { frames, selector: current || null };
-}
-
-// --- 纯 JS 确定性哈希（零 Node 依赖，前后端/桥端一致） ---
+const SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
+const VALID_TRAIL_ACTIONS = new Set(ANCHOR_TRAIL_ACTIONS);
+const VALID_TRAIL_KINDS = new Set([
+  'click', 'disclosure', 'tab', 'accordion', 'popover', 'navigate',
+  'tap', 'scroll', 'input',
+]);
 
 function fnv1a32(str, seed = 2166136261) {
   let hash = seed >>> 0;
@@ -319,13 +114,15 @@ function normalizeLocator(raw) {
     : (typeof raw.selector === 'string' && raw.selector.trim() ? raw.selector.trim().slice(0, 512) : null);
   const tag = typeof raw.tag === 'string' && raw.tag.trim() ? raw.tag.trim().toUpperCase().slice(0, 32) : null;
   const text = normalizeTextForHash(raw.text ?? '');
-  if (!css && !tag && !text) return null;
+  const nativeLoc = normalizeNativeLocator(raw.nativeLocator);
+  if (!css && !tag && !text && !nativeLoc) return null;
   return {
     css: css ?? '',
     tag: tag ?? '',
     text,
     ...(typeof raw.testId === 'string' && raw.testId.trim() ? { testId: raw.testId.trim().slice(0, 128) } : {}),
     ...(typeof raw.role === 'string' && raw.role.trim() ? { role: raw.role.trim().slice(0, 48) } : {}),
+    ...(nativeLoc ? { nativeLocator: nativeLoc } : {}),
   };
 }
 
@@ -347,28 +144,55 @@ function normalizeFrames(rawFrames, legacyFrames = []) {
   return out;
 }
 
-const VALID_TRAIL_KINDS = new Set(['click', 'disclosure', 'tab', 'accordion', 'popover', 'navigate']);
+function resolveTrailActionAndKind(step) {
+  const rawAction = typeof step.action === 'string' ? step.action.trim().toLowerCase() : '';
+  const rawKind = typeof step.kind === 'string' ? step.kind.trim().toLowerCase() : '';
+  const action = VALID_TRAIL_ACTIONS.has(rawAction)
+    ? rawAction
+    : rawKind === 'navigate'
+      ? 'navigate'
+      : rawKind === 'scroll'
+        ? 'scroll'
+        : rawKind === 'input'
+          ? 'input'
+          : 'tap';
+  const kind = VALID_TRAIL_KINDS.has(rawKind)
+    ? rawKind
+    : VALID_TRAIL_ACTIONS.has(rawAction)
+      ? rawAction
+      : (step.overlay ? 'disclosure' : 'click');
+  return { action, kind };
+}
 
 function normalizeTrail(rawTrail, trustDomain) {
   if (!Array.isArray(rawTrail)) return [];
   const out = [];
   for (const step of rawTrail) {
     if (!step || typeof step !== 'object') continue;
-    const kind = VALID_TRAIL_KINDS.has(step.kind)
-      ? step.kind
-      : (step.overlay ? 'disclosure' : 'click');
+    const { action, kind } = resolveTrailActionAndKind(step);
     const target = normalizeLocator(step.target);
     const overlay = normalizeLocator(step.overlay);
-    if (!target && kind !== 'navigate') continue;
+    const nativeLocator = normalizeNativeLocator(step.nativeLocator);
+    if (!target && !nativeLocator && action !== 'navigate' && action !== 'scroll') continue;
     const route = sanitizeAnchorRoute(step.route ?? '/');
     const replayable = trustDomain === 'public'
       ? false
-      : (step.replayable !== false && kind !== 'navigate');
+      : (step.replayable !== false && action !== 'navigate');
+    const scrollOffset = (action === 'scroll' && step.scrollTo && typeof step.scrollTo === 'object')
+      ? { x: Math.round(Number(step.scrollTo.x) || 0), y: Math.round(Number(step.scrollTo.y) || 0) }
+      : undefined;
+    const inputValue = (action === 'input' && typeof step.value === 'string')
+      ? (trustDomain === 'public' || step.sensitive === true ? '[REDACTED]' : redactSensitiveText(step.value.slice(0, 120)))
+      : undefined;
     out.push({
       kind,
+      action,
       route,
       target,
+      ...(nativeLocator ? { nativeLocator } : {}),
       ...(overlay ? { overlay } : {}),
+      ...(scrollOffset ? { scrollTo: scrollOffset } : {}),
+      ...(inputValue !== undefined ? { value: inputValue } : {}),
       replayable,
       ...(Number.isFinite(step.ts) ? { ts: Math.trunc(step.ts) } : {}),
     });
@@ -418,36 +242,61 @@ function normalizeCropRef(raw) {
   };
 }
 
+function resolveAnchorSurfaceAndUnit(input, fallbackContext, nativeLocator) {
+  const rawSurface = input.surfaceKind ?? input.topology?.surfaceKind ?? fallbackContext.surfaceKind ?? null;
+  let surfaceKind;
+  if (rawSurface) {
+    surfaceKind = normalizeSurfaceKind(rawSurface, 'web');
+  } else if (nativeLocator?.platform === 'miniapp') {
+    surfaceKind = 'miniapp';
+  } else if (nativeLocator?.platform && ['ios', 'android', 'harmony', 'harmonyos', 'ohos'].includes(nativeLocator.platform.toLowerCase())) {
+    surfaceKind = 'native-app';
+  } else {
+    surfaceKind = 'web';
+  }
+
+  const rawUnit = typeof (input.unit ?? input.element?.unit ?? fallbackContext.unit) === 'string'
+    ? String(input.unit ?? input.element?.unit ?? fallbackContext.unit).trim().toLowerCase()
+    : '';
+  let unit;
+  if (SURFACE_UNIT_SET.has(rawUnit)) {
+    unit = rawUnit;
+  } else if (surfaceKind === 'miniapp') {
+    unit = 'rpx';
+  } else if (surfaceKind === 'native-app') {
+    const plat = normalizeNativePlatform(nativeLocator?.platform ?? fallbackContext.platform, 'ios');
+    unit = plat === 'android' ? 'dp' : plat === 'harmony' ? 'vp' : 'pt';
+  } else {
+    unit = 'px';
+  }
+  return { surfaceKind, unit };
+}
+
+function nativeLocatorHashKey(nativeLoc) {
+  if (!nativeLoc) return '';
+  const idPart = nativeLoc.accessibilityId ?? nativeLoc.resourceId ?? nativeLoc.testId ?? nativeLoc.selector ?? nativeLoc.xpath ?? nativeLoc.path ?? '';
+  const typePart = nativeLoc.className ?? nativeLoc.type ?? '';
+  if (!idPart && !typePart) return '';
+  return `nloc:${nativeLoc.platform ?? ''}:${idPart}:${typePart}:${nativeLoc.index ?? ''}`;
+}
+
 /**
- * 计算确定性规范 `anchorId`：保证针对同一元素的 comment / style / prompt 算出完全一致的 `anchorId`。
+ * 计算确定性规范 `anchorId`：保证针对同一元素的 comment / style / prompt 算出完全一致的 `anchorId`（100% 兼容历史 Web 哈希）。
  */
 export function computeCanonicalAnchorId(input, fallbackContext = {}) {
   const src = input && typeof input === 'object' ? input : {};
-  const nestedAnchor = src.anchor && typeof src.anchor === 'object' ? src.anchor : (src['x-anchor'] && typeof src['x-anchor'] === 'object' ? src['x-anchor'] : src);
+  const nestedAnchor = src.anchor && typeof src.anchor === 'object'
+    ? src.anchor
+    : (src['x-anchor'] && typeof src['x-anchor'] === 'object' ? src['x-anchor'] : src);
 
   const boardId = String(
-    nestedAnchor.topology?.boardId
-    ?? src.topology?.boardId
-    ?? src.sceneId
-    ?? src.scene
-    ?? fallbackContext.boardId
-    ?? fallbackContext.sceneId
-    ?? '',
+    nestedAnchor.topology?.boardId ?? src.topology?.boardId ?? src.sceneId ?? src.scene ?? fallbackContext.boardId ?? fallbackContext.sceneId ?? '',
   ).trim();
-
   const route = sanitizeAnchorRoute(
-    nestedAnchor.topology?.route
-    ?? nestedAnchor.route
-    ?? src.route
-    ?? fallbackContext.route
-    ?? '/',
+    nestedAnchor.topology?.route ?? nestedAnchor.route ?? src.route ?? fallbackContext.route ?? '/',
   );
 
-  const rawSelector = nestedAnchor.element?.selector
-    ?? nestedAnchor.target?.css
-    ?? src.selector
-    ?? fallbackContext.selector
-    ?? null;
+  const rawSelector = nestedAnchor.element?.selector ?? nestedAnchor.target?.css ?? src.selector ?? fallbackContext.selector ?? null;
   const parsedLegacy = parseLegacyNestedSelector(rawSelector);
   const frames = normalizeFrames(nestedAnchor.topology?.frames ?? nestedAnchor.frames, parsedLegacy.frames);
   const framesKey = frames.map(f => normalizeSelectorForHash(f.selector)).join('>>');
@@ -456,19 +305,18 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
   const selector = normalizeSelectorForHash(parsedLegacy.selector ?? '');
   const tag = String(nestedAnchor.element?.tag ?? nestedAnchor.target?.tag ?? src.tag ?? '').trim().toLowerCase();
   const text = normalizeTextForHash(
-    nestedAnchor.element?.ariaLabel
-    ?? nestedAnchor.element?.text
-    ?? nestedAnchor.target?.text
-    ?? src.elementText
-    ?? '',
+    nestedAnchor.element?.ariaLabel ?? nestedAnchor.element?.text ?? nestedAnchor.target?.text ?? src.elementText ?? '',
   );
+  const nativeLoc = normalizeNativeLocator(nestedAnchor.nativeLocator ?? nestedAnchor.element?.nativeLocator ?? src.nativeLocator);
+  const nlocKey = nativeLocatorHashKey(nativeLoc);
 
-  // 优先 testId，否则使用净化选择器 + tag；若无选择器（仅坐标锚点），优先自由画布世界坐标，再回退归一化坐标
   let elementKey;
   if (testId) {
     elementKey = `testid:${testId}`;
   } else if (selector) {
     elementKey = `sel:${selector}|tag:${tag}`;
+  } else if (nlocKey) {
+    elementKey = nlocKey;
   } else if (tag || text) {
     elementKey = `txt:${tag}:${text}`;
   } else {
@@ -476,10 +324,7 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
       ?? (Number.isFinite(nestedAnchor.x) && Number.isFinite(nestedAnchor.y) ? { x: nestedAnchor.x, y: nestedAnchor.y } : null)
       ?? src.point;
     const explicitWorldPt = normalizeWorldPoint(
-      nestedAnchor.worldPoint
-      ?? nestedAnchor.element?.worldPoint
-      ?? src.worldPoint
-      ?? fallbackContext.worldPoint,
+      nestedAnchor.worldPoint ?? nestedAnchor.element?.worldPoint ?? src.worldPoint ?? fallbackContext.worldPoint,
     );
     const legacyWorldPt = !explicitWorldPt && rawPt && !isNormalizedUnitPoint(rawPt)
       ? normalizeWorldPoint(rawPt)
@@ -498,8 +343,7 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
 }
 
 /**
- * 惰性升版器：将 v1 标注/修改单锚点或残缺对象无损归一化为 `ElementAnchorV2`，
- * 同时保留 v1 兼容字段（`route`, `target`, `x`, `y`, `frames`, `scroll`, `trail`, `overlay`）。
+ * 惰性升版器：将 v1 标注/修改单锚点或跨端原生对象无损归一化为 `ElementAnchorV2`。
  */
 export function normalizeElementAnchor(raw, fallbackContext = {}) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -509,25 +353,19 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
     || fallbackContext['x-trust-domain'] === 'public'
   ) ? 'public' : 'local';
 
-  const rawSelector = input.element?.selector
-    ?? input.target?.css
-    ?? input.selector
-    ?? fallbackContext.selector
-    ?? null;
+  const rawSelector = input.element?.selector ?? input.target?.css ?? input.selector ?? fallbackContext.selector ?? null;
   const parsedLegacy = parseLegacyNestedSelector(rawSelector);
+  const nativeLocator = normalizeNativeLocator(input.nativeLocator ?? input.element?.nativeLocator ?? fallbackContext.nativeLocator);
+  const { surfaceKind, unit } = resolveAnchorSurfaceAndUnit(input, fallbackContext, nativeLocator);
 
-  const route = sanitizeAnchorRoute(
-    input.topology?.route ?? input.route ?? fallbackContext.route ?? '/',
-  );
+  const route = sanitizeAnchorRoute(input.topology?.route ?? input.route ?? fallbackContext.route ?? '/');
   const entryRoute = input.topology?.entryRoute != null
     ? sanitizeAnchorRoute(input.topology.entryRoute)
     : (fallbackContext.entryRoute != null ? sanitizeAnchorRoute(fallbackContext.entryRoute) : route);
-  const boardId = (typeof (input.topology?.boardId ?? input.boardId ?? fallbackContext.boardId ?? fallbackContext.sceneId ?? fallbackContext.scene) === 'string')
-    ? String(input.topology?.boardId ?? input.boardId ?? fallbackContext.boardId ?? fallbackContext.sceneId ?? fallbackContext.scene).trim() || null
-    : null;
-  const serviceId = (typeof (input.topology?.serviceId ?? input.serviceId ?? fallbackContext.serviceId) === 'string')
-    ? String(input.topology?.serviceId ?? input.serviceId ?? fallbackContext.serviceId).trim() || null
-    : null;
+  const boardCandidate = input.topology?.boardId ?? input.boardId ?? fallbackContext.boardId ?? fallbackContext.sceneId ?? fallbackContext.scene;
+  const boardId = typeof boardCandidate === 'string' ? boardCandidate.trim() || null : null;
+  const serviceCandidate = input.topology?.serviceId ?? input.serviceId ?? fallbackContext.serviceId;
+  const serviceId = typeof serviceCandidate === 'string' ? serviceCandidate.trim() || null : null;
   const stackDepth = Number.isInteger(input.topology?.stackDepth) && input.topology.stackDepth >= 0
     ? input.topology.stackDepth
     : (Number.isInteger(fallbackContext.stackDepth) && fallbackContext.stackDepth >= 0 ? fallbackContext.stackDepth : 0);
@@ -542,31 +380,21 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
       }
     : classifyClasses(input.element?.classes ?? []);
 
-  const tag = (typeof (input.element?.tag ?? input.target?.tag ?? input.tag ?? fallbackContext.tag) === 'string')
-    ? String(input.element?.tag ?? input.target?.tag ?? input.tag ?? fallbackContext.tag).trim().toUpperCase().slice(0, 32) || null
-    : null;
+  const tagCandidate = input.element?.tag ?? input.target?.tag ?? input.tag ?? fallbackContext.tag;
+  const tag = typeof tagCandidate === 'string' ? tagCandidate.trim().toUpperCase().slice(0, 32) || null : null;
   const text = normalizeTextForHash(
     input.element?.text ?? input.target?.text ?? input.elementText ?? fallbackContext.elementText ?? '',
   );
-  const testId = typeof (input.element?.testId ?? input.target?.testId ?? input.testId) === 'string'
-    ? String(input.element?.testId ?? input.target?.testId ?? input.testId).trim().slice(0, 128) || null
-    : null;
-  const ariaLabel = typeof input.element?.ariaLabel === 'string'
-    ? input.element.ariaLabel.trim().slice(0, 160) || null
-    : null;
-  const role = typeof input.element?.role === 'string'
-    ? input.element.role.trim().slice(0, 48) || null
-    : null;
+  const testIdCandidate = input.element?.testId ?? input.target?.testId ?? input.testId;
+  const testId = typeof testIdCandidate === 'string' ? testIdCandidate.trim().slice(0, 128) || null : null;
+  const ariaLabel = typeof input.element?.ariaLabel === 'string' ? input.element.ariaLabel.trim().slice(0, 160) || null : null;
+  const role = typeof input.element?.role === 'string' ? input.element.role.trim().slice(0, 48) || null : null;
+
   const rawPointCandidate = input.element?.point
     ?? (Number.isFinite(input.x) && Number.isFinite(input.y) ? { x: input.x, y: input.y } : null)
     ?? input.point
     ?? fallbackContext.point;
-  const explicitWorldPoint = normalizeWorldPoint(
-    input.worldPoint
-    ?? input.element?.worldPoint
-    ?? fallbackContext.worldPoint,
-  );
-  // 向后兼容旧数据：若未提供独立 worldPoint 且旧 point 超出 [0,1]，按世界坐标读取而不 clamp 污染
+  const explicitWorldPoint = normalizeWorldPoint(input.worldPoint ?? input.element?.worldPoint ?? fallbackContext.worldPoint);
   const legacyWorldPoint = !explicitWorldPoint && rawPointCandidate && !isNormalizedUnitPoint(rawPointCandidate)
     ? normalizeWorldPoint(rawPointCandidate)
     : null;
@@ -590,7 +418,6 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
   const trail = normalizeTrail(input.trail, trustDomain);
   const scroll = normalizeScroll(input.scroll, fallbackContext.scrollY);
   const overlay = normalizeLocator(input.overlay);
-
   const runtime = {
     identityId: typeof (input.runtime?.identityId ?? fallbackContext.identityId) === 'string'
       ? String(input.runtime?.identityId ?? fallbackContext.identityId).trim().slice(0, 64) || null
@@ -607,18 +434,19 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
   };
 
   const sourceHint = trustDomain === 'public' ? null : sanitizeSourceHint(input.sourceHint);
+  const sourceRef = trustDomain === 'public' ? null : sanitizeSourceRef(input.sourceRef ?? input.element?.sourceRef ?? fallbackContext.sourceRef);
   const cropRef = normalizeCropRef(input.cropRef);
-
-  const target = cleanSelector || tag || text
-    ? { css: cleanSelector ?? '', tag: tag ?? '', text }
-    : null;
+  const target = cleanSelector || tag || text ? { css: cleanSelector ?? '', tag: tag ?? '', text } : null;
 
   const normalized = {
     version: ELEMENT_ANCHOR_VERSION,
     anchorId: '',
+    surfaceKind,
+    unit,
     topology: {
       boardId,
       serviceId,
+      surfaceKind,
       entryRoute,
       route,
       stackDepth,
@@ -636,6 +464,8 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
       testId,
       ariaLabel,
       role,
+      unit,
+      ...(nativeLocator ? { nativeLocator } : {}),
       semanticClasses: classified.semanticClasses,
       utilityHints: classified.utilityHints,
       ...(Number.isInteger(input.element?.nthOfType) && input.element.nthOfType > 0 ? { nthOfType: input.element.nthOfType } : {}),
@@ -643,10 +473,11 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
       ...(worldPoint ? { worldPoint } : {}),
       ...(bbox ? { bbox } : {}),
     },
+    ...(nativeLocator ? { nativeLocator } : { nativeLocator: null }),
     ...(worldPoint ? { worldPoint } : {}),
     sourceHint,
+    sourceRef,
     cropRef,
-    // v1 兼容字段
     route,
     ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim().slice(0, 160) } : {}),
     target,
@@ -657,75 +488,4 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
 
   normalized.anchorId = computeCanonicalAnchorId(normalized, fallbackContext);
   return normalized;
-}
-
-// --- 公网安全脱敏与信任域强制 ---
-
-const PUBLIC_STRIPPED_KEYS = new Set([
-  'sourceHint',
-  'sourceHints',
-  'stack',
-  'errorStack',
-  'componentStack',
-  '_debugStack',
-  '_debugSource',
-]);
-
-function scrubHostPathsInString(value, knownDirs = []) {
-  if (typeof value !== 'string' || !value) return value;
-  let out = value;
-  for (const dir of knownDirs) {
-    if (typeof dir === 'string' && dir) {
-      out = out.split(dir).join('[project]');
-    }
-  }
-  return out.replace(HOST_ABS_PATH_GLOBAL_RE, '[path]');
-}
-
-/**
- * 公网评审出站递归剥离：`sourceHint`、错误堆栈与内部本机目录。
- */
-export function stripPublicAnchorFields(value, { knownDirs = [] } = {}) {
-  if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return scrubHostPathsInString(value, knownDirs);
-  if (typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
-    return value.map(item => stripPublicAnchorFields(item, { knownDirs }));
-  }
-  const out = {};
-  for (const [key, val] of Object.entries(value)) {
-    if (PUBLIC_STRIPPED_KEYS.has(key)) continue;
-    out[key] = stripPublicAnchorFields(val, { knownDirs });
-  }
-  return out;
-}
-
-function disableTrailReplay(anchor) {
-  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return anchor;
-  const cleaned = stripPublicAnchorFields(anchor);
-  if (Array.isArray(cleaned.trail)) {
-    cleaned.trail = cleaned.trail.map(step => (
-      step && typeof step === 'object' ? { ...step, replayable: false } : step
-    ));
-  }
-  cleaned['x-trust-domain'] = 'public';
-  return cleaned;
-}
-
-/**
- * 对公网写入/同步的标注强制标记 `'x-trust-domain': 'public'`、剥离 `sourceHint` 并物理禁用 `trail[].replayable`。
- */
-export function forcePublicAnnotationTrust(item) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-  const next = { ...item, 'x-trust-domain': 'public' };
-  if (Object.hasOwn(next, 'x-anchor') && next['x-anchor'] && typeof next['x-anchor'] === 'object') {
-    next['x-anchor'] = disableTrailReplay(next['x-anchor']);
-  }
-  if (Object.hasOwn(next, 'anchor') && next.anchor && typeof next.anchor === 'object') {
-    next.anchor = disableTrailReplay(next.anchor);
-  }
-  if (Object.hasOwn(next, 'sourceHint')) {
-    delete next.sourceHint;
-  }
-  return next;
 }

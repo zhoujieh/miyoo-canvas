@@ -1,6 +1,34 @@
+import { deviceGeometry } from './layout/devices.mjs';
+import {
+  DEFAULT_MINIAPP_CAPSULE,
+  normalizeBoardSurface,
+  normalizeNativePlatform,
+  surfaceUnitForBoard,
+} from './surface-model.mjs';
+
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
 export const FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
 export const BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(new Set(['top', 'right', 'bottom', 'left']));
+
+export const PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
+  ios: Object.freeze({
+    portrait: Object.freeze({ top: 47, right: 0, bottom: 34, left: 0 }),
+    landscape: Object.freeze({ top: 0, right: 47, bottom: 21, left: 47 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 20, left: 0 }),
+  }),
+  android: Object.freeze({
+    portrait: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+    landscape: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+  }),
+  harmony: Object.freeze({
+    portrait: Object.freeze({ top: 38, right: 0, bottom: 28, left: 0 }),
+    landscape: Object.freeze({ top: 0, right: 38, bottom: 28, left: 38 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+  }),
+});
+
+const ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 export function isForbiddenPrototypeKey(key) {
   return typeof key === 'string' && FORBIDDEN_PROTOTYPE_KEYS.has(key);
@@ -46,7 +74,7 @@ export function findContainerPrototypePollution(container, at = '') {
 }
 
 export function isAppHost(host) {
-  return host === 'app-ios' || host === 'app-android';
+  return host === 'app-ios' || host === 'app-android' || host === 'app-harmony';
 }
 
 export function boardDeclaresAppContext(context) {
@@ -104,7 +132,7 @@ export function mergeProfileServicesWithCanvas(profile, canvas) {
 }
 
 /**
- * 按画板设备预设或几何信息推断 App 容器客户端类型（ios / android）。
+ * 按画板设备预设或几何信息推断 App 容器客户端类型（ios / android / harmony）。
  * PC 桌面设备返回 undefined，不强行注入 App 参数。
  */
 export function inferClientTypeFromDevice(device) {
@@ -113,6 +141,7 @@ export function inferClientTypeFromDevice(device) {
     const id = device.trim().toLowerCase();
     if (!id) return undefined;
     if (id === 'desktop' || id.startsWith('desktop-') || id === 'pc') return undefined;
+    if (id.startsWith('harmony-') || id === 'harmony' || id.startsWith('mate-') || id.startsWith('pura-')) return 'harmony';
     if (id.startsWith('iphone-') || id === 'iphone' || id.startsWith('ipad-') || id === 'ipad') return 'ios';
     if (id.startsWith('pixel-') || id === 'pixel' || id.startsWith('galaxy-') || id === 'galaxy') return 'android';
     if (id === 'phone' || id === 'phone-small' || id === 'phone-compact' || id === 'tablet') return 'ios';
@@ -132,9 +161,6 @@ export function inferClientTypeFromDevice(device) {
 
 /**
  * 解析 App 容器生效的 clientType（服务端首帧与画布运行态切机型唯一真相源）。
- * 优先级：画板显式 context.clientType > 画板 context.host（app-ios/app-android）
- *       > 服务默认 container.defaults.clientType > 画板设备机型自动推断。
- * 浏览器模式（host: "browser"）与 PC 桌面画板返回 undefined。
  */
 export function resolveContainerClientType(container, context, device) {
   if (!isAppContainerActive(container, context)) return undefined;
@@ -150,6 +176,7 @@ export function resolveContainerClientType(container, context, device) {
   }
   if (context?.host === 'app-ios') return 'ios';
   if (context?.host === 'app-android') return 'android';
+  if (context?.host === 'app-harmony') return 'harmony';
   const defaultClientType = typeof container?.defaults?.clientType === 'string' && container.defaults.clientType.trim()
     ? container.defaults.clientType.trim()
     : (typeof container?.clientType === 'string' && container.clientType.trim() ? container.clientType.trim() : '');
@@ -157,9 +184,170 @@ export function resolveContainerClientType(container, context, device) {
   return inferClientTypeFromDevice(device);
 }
 
+function roundSafeInset(val) {
+  return Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 0;
+}
+
+function derivePlatformSafeArea(platform, geom, explicitSafeArea) {
+  const table = PLATFORM_DEFAULT_SAFE_AREAS[platform] ?? PLATFORM_DEFAULT_SAFE_AREAS.ios;
+  const presetBase = geom.kind === 'tablet'
+    ? table.tablet
+    : (geom.orientation === 'landscape' ? table.landscape : table.portrait);
+  const top = Number.isFinite(explicitSafeArea?.top) ? explicitSafeArea.top : presetBase.top;
+  const right = Number.isFinite(explicitSafeArea?.right) ? explicitSafeArea.right : presetBase.right;
+  const bottom = Number.isFinite(explicitSafeArea?.bottom) ? explicitSafeArea.bottom : presetBase.bottom;
+  const left = Number.isFinite(explicitSafeArea?.left) ? explicitSafeArea.left : presetBase.left;
+  return {
+    top: roundSafeInset(top),
+    right: roundSafeInset(right),
+    bottom: roundSafeInset(bottom),
+    left: roundSafeInset(left),
+  };
+}
+
 /**
- * 收集容器模板配置（query / storage / bridge.handlers.*.methods.*.response）中引用的 `${varName}` 变量名。
+ * 多端统一画板容器运行时上下文唯一解析入口（Web / 小程序 / iOS / Android / HarmonyOS）。
+ * 统一推导：设备几何、`isPc`、生效 `platform/clientType`、度量单位、`safeArea` 以及小程序默认 `87x32` 右上角胶囊禁区。
  */
+export function resolveBoardRuntimeContext({ service = null, board = null, device = undefined, isPc = undefined } = {}) {
+  const hasExplicitDeviceOnBoard = board?.device !== undefined || device !== undefined;
+  const isPrecomputedGeom = Boolean(
+    device && typeof device === 'object'
+    && Number.isFinite(device.w) && Number.isFinite(device.h)
+    && Number.isFinite(device.top) && Number.isFinite(device.bottom),
+  );
+  const geom = isPrecomputedGeom
+    ? device
+    : deviceGeometry({ ...(board ?? {}), ...(device !== undefined ? { device } : {}) }, undefined, undefined);
+
+  const effectiveIsPc = typeof isPc === 'boolean' ? isPc : Boolean(geom.isPc);
+  const container = service?.container ?? null;
+  const context = board?.context && typeof board.context === 'object' ? board.context : {};
+  const surface = normalizeBoardSurface(board ?? {}, { viewport: { w: geom.w, h: geom.h } });
+  const surfaceKind = surface.kind;
+  const unit = surfaceUnitForBoard(board ?? {});
+  const appContainerActive = !effectiveIsPc && isAppContainerActive(container, context);
+
+  let platform;
+  let clientType;
+  if (effectiveIsPc) {
+    platform = 'pc';
+    clientType = undefined;
+  } else if (surfaceKind === 'native-app') {
+    platform = normalizeNativePlatform(board?.source?.platform, 'ios');
+    clientType = platform;
+  } else {
+    const inferredHostPlatform = context.host === 'app-ios'
+      ? 'ios'
+      : context.host === 'app-android'
+        ? 'android'
+        : context.host === 'app-harmony'
+          ? 'harmony'
+          : (typeof context.clientType === 'string' && ['ios', 'android', 'harmony'].includes(context.clientType.trim().toLowerCase())
+              ? context.clientType.trim().toLowerCase()
+              : undefined);
+    clientType = resolveContainerClientType(container, context, geom) ?? inferredHostPlatform;
+    const devicePlatform = inferClientTypeFromDevice(geom) ?? 'ios';
+    platform = surfaceKind === 'miniapp'
+      ? (clientType ?? devicePlatform)
+      : (clientType ?? (isAppHost(context.host) ? inferredHostPlatform : 'web'));
+  }
+
+  let safeArea;
+  if (effectiveIsPc) {
+    safeArea = { ...ZERO_SAFE_AREA };
+  } else if (!hasExplicitDeviceOnBoard && (platform === 'android' || platform === 'harmony' || platform === 'ios')) {
+    safeArea = derivePlatformSafeArea(platform, geom, context.safeArea);
+  } else {
+    safeArea = {
+      top: roundSafeInset(geom.top),
+      right: roundSafeInset(geom.right),
+      bottom: roundSafeInset(geom.bottom),
+      left: roundSafeInset(geom.left),
+    };
+  }
+
+  let capsuleSafeArea = null;
+  if (!effectiveIsPc && surfaceKind === 'miniapp' && board?.source?.capsuleSafeArea?.enabled !== false) {
+    const rawCap = board?.source?.capsuleSafeArea ?? {};
+    const width = Number.isFinite(rawCap.width ?? rawCap.w) && (rawCap.width ?? rawCap.w) >= 0
+      ? Number(rawCap.width ?? rawCap.w)
+      : DEFAULT_MINIAPP_CAPSULE.width;
+    const height = Number.isFinite(rawCap.height ?? rawCap.h) && (rawCap.height ?? rawCap.h) >= 0
+      ? Number(rawCap.height ?? rawCap.h)
+      : DEFAULT_MINIAPP_CAPSULE.height;
+    const right = Number.isFinite(rawCap.right) && rawCap.right >= 0
+      ? Number(rawCap.right)
+      : DEFAULT_MINIAPP_CAPSULE.right;
+    const top = Number.isFinite(rawCap.top ?? rawCap.y) && (rawCap.top ?? rawCap.y) >= 0
+      ? Number(rawCap.top ?? rawCap.y)
+      : (safeArea.top > 0 ? roundSafeInset(safeArea.top + 4) : 24);
+    const x = Number.isFinite(rawCap.x) ? Math.max(0, Number(rawCap.x)) : Math.max(0, roundSafeInset(geom.w - right - width));
+    capsuleSafeArea = {
+      enabled: true,
+      width,
+      height,
+      top,
+      right,
+      rect: { x, y: top, w: width, h: height, unit: 'px' },
+    };
+  }
+
+  const isApp = !effectiveIsPc && (
+    surfaceKind === 'native-app'
+    || surfaceKind === 'miniapp'
+    || isAppHost(context.host)
+    || appContainerActive
+  );
+  const stack = !effectiveIsPc && (
+    surfaceKind === 'miniapp'
+      ? surface.pageStack?.mode !== 'single'
+      : Boolean((isAppHost(context.host) || appContainerActive) && context.navigation !== 'single')
+  );
+
+  const version = typeof context.version === 'string' && context.version.trim()
+    ? context.version.trim()
+    : (typeof container?.defaults?.version === 'string' && container.defaults.version.trim()
+        ? container.defaults.version.trim()
+        : undefined);
+
+  return {
+    boardId: typeof board?.id === 'string' ? board.id : '',
+    surfaceKind,
+    platform,
+    clientType,
+    unit,
+    isPc: effectiveIsPc,
+    isApp,
+    appContainerActive,
+    stack,
+    viewport: {
+      w: geom.w,
+      h: geom.h,
+      ...(surface.designWidth ? { designWidth: surface.designWidth } : {}),
+    },
+    device: {
+      w: geom.w,
+      h: geom.h,
+      kind: geom.kind,
+      category: geom.category,
+      isPc: effectiveIsPc,
+      orientation: geom.orientation,
+      presetId: geom.presetId ?? null,
+    },
+    safeArea,
+    capsuleSafeArea,
+    templateVars: {
+      top: String(safeArea.top),
+      right: String(safeArea.right),
+      bottom: String(safeArea.bottom),
+      left: String(safeArea.left),
+      ...(clientType ? { clientType } : {}),
+      ...(version ? { version } : {}),
+    },
+  };
+}
+
 export function collectContainerTemplateVars(container) {
   const vars = new Set();
   if (!container || typeof container !== 'object' || Array.isArray(container)) return vars;
@@ -195,11 +383,6 @@ export function collectContainerTemplateVars(container) {
   return vars;
 }
 
-/**
- * 检查 App 容器模板引用的变量是否在 container.defaults 与生效画板 context 中均缺失。
- * 内置安全区变量（top/right/bottom/left）与可由机型自动推断的 clientType 不误报。
- * 返回 [{ name, missingBoardIds }] 列表。
- */
 export function findMissingContainerTemplateVars(container, activeBoards = []) {
   if (!container || typeof container !== 'object' || Array.isArray(container) || container.kind !== 'app') {
     return [];
@@ -237,10 +420,7 @@ export function findMissingContainerTemplateVars(container, activeBoards = []) {
   return missing;
 }
 
-/**
- * 校验项目与本机服务中所有生效 App 容器的缺省模板变量，返回 warning 诊断列表。
- */
-export function diagnoseMissingContainerTemplateVars(canvas, profile, overrides, { deviceGeometry, resolveBoardDefaults, applyOverrides }) {
+export function diagnoseMissingContainerTemplateVars(canvas, profile, overrides, { deviceGeometry: resolveGeom, resolveBoardDefaults, applyOverrides }) {
   const warnings = [];
   const effectiveCanvas = canvas && overrides ? applyOverrides(canvas, overrides) : canvas;
   const containerEntries = new Map();
@@ -258,13 +438,14 @@ export function diagnoseMissingContainerTemplateVars(canvas, profile, overrides,
       }
     }
   }
+  const geomFn = resolveGeom ?? deviceGeometry;
   for (const [serviceId, { container, path: containerPath }] of containerEntries.entries()) {
     if (container.kind !== 'app') continue;
     const activeBoards = [];
     for (const scene of effectiveCanvas?.scenes ?? []) {
       if (scene?.source?.kind !== 'url' || scene.source.service !== serviceId) continue;
       if (!isAppContainerActive(container, scene.context)) continue;
-      const geom = deviceGeometry(scene, null, resolveBoardDefaults(scene, effectiveCanvas), profile?.devices);
+      const geom = geomFn(scene, null, resolveBoardDefaults(scene, effectiveCanvas), profile?.devices);
       if (geom.isPc) continue;
       activeBoards.push({ id: scene.id, context: scene.context, device: geom });
     }
