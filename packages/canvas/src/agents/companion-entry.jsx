@@ -659,6 +659,7 @@ export function CompanionEntrySurface({
               if (voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent)) {
                 const fin = await voice.finalizeForSend?.(sendText); sendText = String(fin?.text ?? sendText).trim();
               }
+              if (!sendText && !hasPendingStylesToSend) return false;
               const ok = await onSendFollowUp(sendText, { skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY });
               if (ok !== false) { setText(''); latestFreeDraftTextRef.current = ''; }
               const hasDraftAnchorFields = Boolean(isPinAnchor && (isParkedPinDraft || state.anchor?.commentItemId || state.anchor?.isUnsentDraft));

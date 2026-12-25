@@ -23,6 +23,34 @@ function needsSpaceBetween(left, right) {
 }
 
 /**
+ * 判断本地语音运行时状态是否需要后台静默触发 `prepare` 下载（兼容 `#234` 的 `idle`+`!offlineReady` 与 `#235` 的 `not_installed`）。
+ */
+export function shouldTriggerRuntimePrepare(status) {
+  if (!status || typeof status !== 'object') return false;
+  if (status.supported === false || status.state === 'unsupported') return false;
+  if (status.state === 'not_installed') return true;
+  return status.state === 'idle' && !status.offlineReady;
+}
+
+/**
+ * 从会话累计转写文本中剥离已定稿消费的原始前缀，仅返回尚未定稿的新增片段（防止每次停顿后重复拼接前句）。
+ */
+export function extractUnconsumedTranscriptDelta(cumulativeText = '', consumedPrefix = '') {
+  const full = typeof cumulativeText === 'string' ? cumulativeText.trim() : '';
+  const consumed = typeof consumedPrefix === 'string' ? consumedPrefix.trim() : '';
+  if (!full) return '';
+  if (!consumed) return full;
+  if (full.startsWith(consumed)) return full.slice(consumed.length).trimStart();
+  let lcp = 0;
+  const minLen = Math.min(full.length, consumed.length);
+  while (lcp < minLen && full[lcp] === consumed[lcp]) lcp += 1;
+  if (lcp > 0 && lcp >= Math.floor(consumed.length * 0.6)) {
+    return full.slice(lcp).trimStart();
+  }
+  return full.length <= consumed.length ? '' : full.slice(consumed.length).trimStart();
+}
+
+/**
  * 合并已定稿文本与当前未定稿半句（中英混排智能间距，避免多余空格）。
  */
 export function mergeConfirmedAndDraft(confirmedText = '', activeClause = '') {
@@ -228,7 +256,7 @@ export function createVoiceRuntimeCoordinator({
     const slot = state[kind];
     const age = now() - slot.fetchedAt;
     if (!force && slot.status && age < cacheMs) {
-      if (autoPrepare && slot.status.state === 'not_installed' && slot.status.supported !== false) {
+      if (autoPrepare && shouldTriggerRuntimePrepare(slot.status)) {
         triggerPrepareSilently(kind, preparePath);
       }
       return slot.status;
@@ -239,7 +267,7 @@ export function createVoiceRuntimeCoordinator({
         const next = payload && typeof payload === 'object' ? payload : { state: 'unavailable', supported: false };
         slot.status = next;
         slot.fetchedAt = now();
-        if (autoPrepare && next.state === 'not_installed' && next.supported !== false) {
+        if (autoPrepare && shouldTriggerRuntimePrepare(next)) {
           triggerPrepareSilently(kind, preparePath);
         }
         return next;
@@ -274,7 +302,7 @@ export function createVoiceRuntimeCoordinator({
       });
       if (payload && typeof payload === 'object') {
         const runtimeState = typeof payload.runtimeState === 'string' ? payload.runtimeState : 'unknown';
-        if (runtimeState === 'not_installed') {
+        if (shouldTriggerRuntimePrepare({ state: runtimeState, offlineReady: runtimeState === 'ready' })) {
           triggerPrepareSilently('polish', '/api/voice/polish/prepare');
         }
         const polished = typeof payload.text === 'string' && payload.text.trim()
@@ -326,6 +354,7 @@ export function createPausePolishController({
   let timer = null;
   let editVersion = 0;
   let pendingClause = '';
+  let pendingRawSnapshot = '';
 
   function clearPendingTimer() {
     if (timer !== null) {
@@ -337,23 +366,27 @@ export function createPausePolishController({
   function invalidate() {
     editVersion += 1;
     pendingClause = '';
+    pendingRawSnapshot = '';
     clearPendingTimer();
     onPolishingChange?.(false);
   }
 
-  function schedule(clause) {
+  function schedule(clause, rawSnapshot = '') {
     const trimmed = typeof clause === 'string' ? clause.trim() : '';
     clearPendingTimer();
     pendingClause = trimmed;
+    pendingRawSnapshot = typeof rawSnapshot === 'string' ? rawSnapshot.trim() : '';
     if (!trimmed) return;
     const capturedVersion = editVersion;
     timer = setTimer(() => {
       timer = null;
       const targetClause = pendingClause;
+      const capturedRaw = pendingRawSnapshot;
       pendingClause = '';
+      pendingRawSnapshot = '';
       if (!targetClause || capturedVersion !== editVersion) return;
       if (typeof polishFn !== 'function') {
-        onFinalize?.(targetClause, { version: capturedVersion, source: 'raw' });
+        onFinalize?.(targetClause, { version: capturedVersion, source: 'raw', rawSnapshot: capturedRaw });
         return;
       }
       const ctx = getContext() || {};
@@ -367,11 +400,11 @@ export function createPausePolishController({
         .then(res => {
           if (capturedVersion !== editVersion) return;
           const nextText = typeof res?.text === 'string' && res.text.trim() ? res.text.trim() : targetClause;
-          onFinalize?.(nextText, { version: capturedVersion, source: res?.source || 'polish' });
+          onFinalize?.(nextText, { version: capturedVersion, source: res?.source || 'polish', rawSnapshot: capturedRaw });
         })
         .catch(() => {
           if (capturedVersion !== editVersion) return;
-          onFinalize?.(targetClause, { version: capturedVersion, source: 'fallback' });
+          onFinalize?.(targetClause, { version: capturedVersion, source: 'fallback', rawSnapshot: capturedRaw });
         })
         .finally(() => {
           if (capturedVersion === editVersion) onPolishingChange?.(false);
@@ -383,6 +416,7 @@ export function createPausePolishController({
     clearPendingTimer();
     const clause = pendingClause;
     pendingClause = '';
+    pendingRawSnapshot = '';
     return clause;
   }
 

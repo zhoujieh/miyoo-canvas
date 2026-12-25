@@ -15,10 +15,12 @@ import {
   createPausePolishController,
   createVoiceRuntimeCoordinator,
   extractLockedSegmentOnManualEdit,
+  extractUnconsumedTranscriptDelta,
   insertTextAtOffset,
   mergeConfirmedAndDraft,
   resamplePcmLinear,
   shouldAutoPauseOnKeyDown,
+  shouldTriggerRuntimePrepare,
   splitTextForInlineRender,
 } from '../../src/review/voice-companion-model.mjs';
 
@@ -130,6 +132,29 @@ test('[业务] voice-companion-model：本地 ASR/顺句未安装静默 prepare�
   assert.equal(degraded.degraded, true);
   assert.equal(degraded.text, '保留原文');
 
+  // 兼容 #234 返回 { state: 'idle', offlineReady: false } 时仍后台静默触发 /api/voice/stream/prepare
+  assert.equal(shouldTriggerRuntimePrepare({ state: 'idle', offlineReady: false, supported: true }), true);
+  assert.equal(shouldTriggerRuntimePrepare({ state: 'idle', offlineReady: true, supported: true }), false);
+  assert.equal(shouldTriggerRuntimePrepare({ state: 'unsupported', offlineReady: false }), false);
+  const idleCalls = [];
+  const idleCoord = createVoiceRuntimeCoordinator({
+    fetchImpl: () => async (url, init = {}) => {
+      idleCalls.push({ url, method: init.method || 'GET' });
+      if (url.endsWith('/api/voice/stream/status')) {
+        return { ok: true, json: async () => ({ state: 'idle', offlineReady: false, supported: true }) };
+      }
+      if (url.endsWith('/api/voice/stream/prepare')) {
+        return { ok: true, json: async () => ({ state: 'downloading', offlineReady: false, supported: true }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+    doc: docStub,
+    baseUrl: 'http://127.0.0.1:40000',
+  });
+  await idleCoord.checkAndPrepareStream();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(idleCalls.some(c => c.url.endsWith('/api/voice/stream/prepare') && c.method === 'POST'));
+
   // 公网评审态物理禁止发起任何本地流式/顺句请求
   let publicCalls = 0;
   const publicCoord = createVoiceRuntimeCoordinator({
@@ -185,6 +210,30 @@ test('[业务] voice-companion-model：0.9s 停顿顺句防抖与手改过期回
   fallbackCtrl.schedule('保留这段口述文字');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(fallbackFinalized, ['保留这段口述文字']);
+
+  // 多停顿累计转写防重复：S1 定稿改写为 P1 后，S1S2 仅提取增量 S2
+  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡把圆角改大', '嗯欧卡'), '把圆角改大');
+  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡', '嗯欧卡'), '');
+  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡尔角', '嗯欧卡'), '尔角');
+  const multiFinalized = [];
+  let consumedRaw = '';
+  const multiCtrl = createPausePolishController({
+    delayMs: VOICE_PAUSE_POLISH_MS,
+    polishFn: async ({ text }) => ({ text: text === '嗯欧卡' ? 'Orca' : text, source: 'local-llm' }),
+    onFinalize: (text, meta) => {
+      if (meta?.rawSnapshot) consumedRaw = meta.rawSnapshot;
+      multiFinalized.push(text);
+    },
+    setTimer: fn => { fn(); return 1; },
+    clearTimer: () => {},
+  });
+  multiCtrl.schedule(extractUnconsumedTranscriptDelta('嗯欧卡', consumedRaw), '嗯欧卡');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(consumedRaw, '嗯欧卡');
+  multiCtrl.schedule(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '嗯欧卡，把留白加大');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(multiFinalized, ['Orca', '，把留白加大']);
+  assert.equal(extractUnconsumedTranscriptDelta('嗯欧卡，把留白加大', consumedRaw), '');
 });
 
 test('[业务] companion-entry-model：平移缩放期间录音胶囊/会话卡柔和隐身并在停稳后无损恢复', () => {

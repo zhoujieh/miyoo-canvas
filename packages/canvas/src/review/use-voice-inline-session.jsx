@@ -4,6 +4,7 @@ import {
   createPausePolishController,
   createVoiceRuntimeCoordinator,
   extractLockedSegmentOnManualEdit,
+  extractUnconsumedTranscriptDelta,
   insertTextAtOffset,
   splitTextForInlineRender,
   startLocalStreamPcmCapture,
@@ -53,6 +54,8 @@ export function useVoiceInlineSession({
   const dictationRef = useRef(null);
   const waveTimerRef = useRef(null);
   const hotwordsProviderRef = useRef(null);
+  const consumedRawRef = useRef('');
+  const latestRawRef = useRef('');
   const runtimeRef = useRef(null);
   if (!runtimeRef.current) {
     runtimeRef.current = createVoiceRuntimeCoordinator({ isPublicReview: serverMode === 'public-review' });
@@ -77,7 +80,8 @@ export function useVoiceInlineSession({
       polishFn: params => runtimeRef.current.requestPolish(params),
       getContext: () => ({ hotwords: getCurrentHotwords(), lockedSegments: liveRef.current.lockedSegments }),
       onPolishingChange: isPolishing => setLive(prev => (prev.isPolishing === isPolishing ? prev : { ...prev, isPolishing })),
-      onFinalize: finalizedClause => {
+      onFinalize: (finalizedClause, meta) => {
+        if (meta?.rawSnapshot) consumedRawRef.current = meta.rawSnapshot;
         setLive(prev => {
           if (!finalizedClause) return prev.activeClause ? { ...prev, activeClause: '' } : prev;
           const inserted = insertTextAtOffset(prev.finalText, finalizedClause, prev.insertOffset);
@@ -108,6 +112,8 @@ export function useVoiceInlineSession({
   const cancelInlineCapture = useCallback(() => {
     stopWaveTimer();
     pausePolishRef.current?.invalidate();
+    consumedRawRef.current = '';
+    latestRawRef.current = '';
     const pcm = pcmCaptureRef.current; pcmCaptureRef.current = null;
     if (pcm) pcm.cancel();
     const streamClient = streamClientRef.current; streamClientRef.current = null;
@@ -118,16 +124,22 @@ export function useVoiceInlineSession({
 
   const resetLiveDraft = useCallback(() => {
     pausePolishRef.current?.invalidate();
+    consumedRawRef.current = '';
+    latestRawRef.current = '';
     setLive(INITIAL_LIVE_VOICE);
   }, []);
 
-  const updatePartial = useCallback(clause => {
-    const cleaned = typeof clause === 'string' ? clause : '';
-    setLive(prev => (prev.activeClause === cleaned ? prev : { ...prev, activeClause: cleaned }));
-    pausePolishRef.current?.schedule(cleaned);
+  const updatePartial = useCallback(cumulativeText => {
+    const raw = typeof cumulativeText === 'string' ? cumulativeText.trim() : '';
+    latestRawRef.current = raw;
+    const delta = extractUnconsumedTranscriptDelta(raw, consumedRawRef.current);
+    setLive(prev => (prev.activeClause === delta ? prev : { ...prev, activeClause: delta }));
+    pausePolishRef.current?.schedule(delta, raw);
   }, []);
 
   const startInlinePromptCapture = useCallback(async ({ id, targetKind, replyNoteId, sceneTabId, anchor, draftText, insertOffset }) => {
+    consumedRawRef.current = '';
+    latestRawRef.current = '';
     const seedText = typeof draftText === 'string' ? draftText : liveRef.current.finalText;
     const seedOffset = Number.isInteger(insertOffset) ? insertOffset : seedText.length;
     const target = String(id || '').includes(':followup:') ? 'followup' : 'composer';
@@ -197,15 +209,16 @@ export function useVoiceInlineSession({
     if (pcm) pcm.stop();
     const streamClient = streamClientRef.current; streamClientRef.current = null;
     const dict = dictationRef.current; dictationRef.current = null;
-    let tailText = '';
+    let rawFull = '';
     if (streamClient) {
       const fin = await streamClient.finish().catch(() => ({ text: '' }));
-      tailText = String(fin?.text || liveRef.current.activeClause || '').trim();
+      rawFull = String(fin?.text || latestRawRef.current || '').trim();
     } else if (dict) {
       const fin = await dict.stop().catch(() => ({ text: '' }));
-      tailText = String(liveRef.current.activeClause || fin?.text || '').trim();
+      rawFull = String(fin?.text || latestRawRef.current || '').trim();
     }
-    const merged = tailText ? insertTextAtOffset(liveRef.current.finalText, tailText, liveRef.current.insertOffset).text : liveRef.current.finalText;
+    const tailDelta = extractUnconsumedTranscriptDelta(rawFull, consumedRawRef.current);
+    const merged = tailDelta ? insertTextAtOffset(liveRef.current.finalText, tailDelta, liveRef.current.insertOffset).text : liveRef.current.finalText;
     const trimmed = String(merged || '').trim();
     setLevels(idleLevels);
     if (trimmed && currentSnapshot.targetKind === 'prompt') {
@@ -249,7 +262,7 @@ export function useVoiceInlineSession({
   }, []);
 
   const finalizeForSend = useCallback(async (currentText, cleanupLegacy) => {
-    pausePolishRef.current?.consumePending();
+    pausePolishRef.current?.invalidate();
     stopWaveTimer();
     const curLive = liveRef.current;
     let baseText = typeof currentText === 'string'
@@ -261,12 +274,16 @@ export function useVoiceInlineSession({
     if (activePcm) activePcm.stop();
     if (activeStream) {
       const fin = await activeStream.finish().catch(() => ({ text: '' }));
-      const tail = String(fin?.text || '').trim();
-      if (tail && !baseText.includes(tail)) baseText = insertTextAtOffset(curLive.finalText, tail, curLive.insertOffset).text;
+      const rawFull = String(fin?.text || latestRawRef.current || '').trim();
+      const tailDelta = extractUnconsumedTranscriptDelta(rawFull, consumedRawRef.current);
+      const extra = extractUnconsumedTranscriptDelta(tailDelta, curLive.activeClause);
+      if (extra) baseText = insertTextAtOffset(baseText, extra, baseText.length).text;
     } else if (activeDict) {
       const fin = await activeDict.stop().catch(() => ({ text: '' }));
-      const tail = String(fin?.text || '').trim();
-      if (tail && !baseText.includes(tail)) baseText = insertTextAtOffset(curLive.finalText, tail, curLive.insertOffset).text;
+      const rawFull = String(fin?.text || latestRawRef.current || '').trim();
+      const tailDelta = extractUnconsumedTranscriptDelta(rawFull, consumedRawRef.current);
+      const extra = extractUnconsumedTranscriptDelta(tailDelta, curLive.activeClause);
+      if (extra) baseText = insertTextAtOffset(baseText, extra, baseText.length).text;
     } else {
       cleanupLegacy?.();
     }
