@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { normalizeNativePlatform } from '@miyoo/schema/surface-model';
+import { createIdbCompanionPool } from './idb-companion-client.mjs';
 import {
   buildToolExecEnv,
   parseAndroidUiAutomatorXml,
@@ -16,7 +17,11 @@ import { autoPrepareSurface, cleanupSurfaceResources } from './surface-doctor.mj
 
 const execFileAsync = promisify(execFile);
 const FRAME_TIMEOUT_MS = 12_000;
-const INPUT_TIMEOUT_MS = 10_000;
+const INPUT_TIMEOUT_MS = 20_000;
+const TREE_TIMEOUT_MS = 25_000;
+const IOS_LAUNCH_RETRIES = 3;
+const IOS_LAUNCH_BACKOFF_MS = 1200;
+const IOS_POST_LAUNCH_SETTLE_MS = 350;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const DEFAULT_IDLE_HIBERNATE_MS = 300_000;
 const FRAME_COALESCE_TTL_MS = 70;
@@ -116,6 +121,10 @@ function computeFrameEtag(buffer) {
   return createHash('sha1').update(buffer).digest('hex').slice(0, 16);
 }
 
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 function makeDeviceError(message, manualGuides = []) {
   const err = new Error(message);
   err.code = 'DEVICE_UNAVAILABLE';
@@ -133,10 +142,14 @@ function makeDeviceError(message, manualGuides = []) {
 export function createNativeLiveSessionManager({
   execFileImpl,
   spawnImpl = spawn,
+  companionPool,
   idleHibernateMs = DEFAULT_IDLE_HIBERNATE_MS,
   checkIntervalMs = 60_000,
 } = {}) {
   const sessionsByPlatform = new Map();
+  const iosCompanion = companionPool !== undefined
+    ? companionPool
+    : (execFileImpl ? null : createIdbCompanionPool({ spawnImpl }));
   let disposed = false;
 
   let hibernateTimer = null;
@@ -147,6 +160,9 @@ export function createNativeLiveSessionManager({
       for (const [platform, session] of sessionsByPlatform) {
         if (now - session.lastActivityAt < idleHibernateMs) continue;
         sessionsByPlatform.delete(platform);
+        if (platform === 'ios') {
+          void iosCompanion?.resetTarget?.(session.deviceId)?.catch?.(() => {});
+        }
         void cleanupSurfaceResources({
           surface: platform,
           deviceId: session.deviceId,
@@ -177,7 +193,8 @@ export function createNativeLiveSessionManager({
       if (!prep.ok || !prep.device?.id) {
         throw makeDeviceError(prep.message || '未找到可用 iOS 模拟器', prep.manualGuides ?? []);
       }
-      return { id: prep.device.id, name: prep.device.name || prep.device.id };
+      await iosCompanion?.resetTarget?.(prep.device.id)?.catch?.(() => {});
+      return { id: prep.device.id, name: prep.device.name || prep.device.id, freshlyBooted: true };
     }
     if (platform === 'android') {
       try {
@@ -220,7 +237,17 @@ export function createNativeLiveSessionManager({
         const args = ['simctl', 'launch'];
         if (launchArgs.length > 0) args.push('--terminate-running-process');
         args.push(session.deviceId, bundleOrApp, ...launchArgs);
-        await runCmd(execFileImpl, 'xcrun', args).catch(() => {});
+        let launched = false;
+        for (let attempt = 0; attempt < IOS_LAUNCH_RETRIES; attempt += 1) {
+          try {
+            await runCmd(execFileImpl, 'xcrun', args);
+            launched = true;
+            break;
+          } catch {
+            if (attempt < IOS_LAUNCH_RETRIES - 1) await delay(IOS_LAUNCH_BACKOFF_MS);
+          }
+        }
+        if (launched && !execFileImpl) await delay(IOS_POST_LAUNCH_SETTLE_MS);
       }
       return;
     }
@@ -241,6 +268,12 @@ export function createNativeLiveSessionManager({
 
   async function doCaptureRaw(session) {
     if (session.platform === 'ios') {
+      if (iosCompanion?.isAvailable?.()) {
+        try {
+          const shot = await iosCompanion.screenshot(session.deviceId, { quality: 0.72 });
+          if (shot?.buffer?.length) return { buffer: shot.buffer, mime: shot.mime || 'image/jpeg' };
+        } catch { /* 回退到 simctl io screenshot */ }
+      }
       const tmp = path.join(os.tmpdir(), `miyoo-live-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
       try {
         await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', session.deviceId, 'screenshot', '--type=jpeg', tmp], { encoding: 'buffer' });
@@ -400,7 +433,16 @@ export function createNativeLiveSessionManager({
     if (event.kind === 'tap') {
       if (session.platform === 'ios') {
         const [x, y] = toPt(event.x, event.y);
-        await runCmd(execFileImpl, 'idb', ['ui', 'tap', '--udid', session.deviceId, String(x), String(y)], { timeout: INPUT_TIMEOUT_MS });
+        let sent = false;
+        if (iosCompanion?.isAvailable?.()) {
+          try {
+            await iosCompanion.tap(session.deviceId, x, y);
+            sent = true;
+          } catch { /* 回退到 idb CLI */ }
+        }
+        if (!sent) {
+          await runCmd(execFileImpl, 'idb', ['ui', 'tap', '--udid', session.deviceId, String(x), String(y)], { timeout: INPUT_TIMEOUT_MS });
+        }
       } else if (session.platform === 'android') {
         const [x, y] = toPx(event.x, event.y);
         session.lastTapPx = { x, y };
@@ -419,7 +461,17 @@ export function createNativeLiveSessionManager({
       if (session.platform === 'ios') {
         const [x1, y1] = toPt(event.x1, event.y1);
         const [x2, y2] = toPt(event.x2, event.y2);
-        await runCmd(execFileImpl, 'idb', ['ui', 'swipe', '--duration', (durationMs / 1000).toFixed(2), '--udid', session.deviceId, String(x1), String(y1), String(x2), String(y2)], { timeout: INPUT_TIMEOUT_MS });
+        const durationStr = (durationMs / 1000).toFixed(2);
+        let sent = false;
+        if (iosCompanion?.isAvailable?.()) {
+          try {
+            await iosCompanion.swipe(session.deviceId, x1, y1, x2, y2, Number(durationStr));
+            sent = true;
+          } catch { /* 回退到 idb CLI */ }
+        }
+        if (!sent) {
+          await runCmd(execFileImpl, 'idb', ['ui', 'swipe', '--duration', durationStr, '--udid', session.deviceId, String(x1), String(y1), String(x2), String(y2)], { timeout: INPUT_TIMEOUT_MS });
+        }
       } else if (session.platform === 'android') {
         const [x1, y1] = toPx(event.x1, event.y1);
         const [x2, y2] = toPx(event.x2, event.y2);
@@ -438,10 +490,28 @@ export function createNativeLiveSessionManager({
       if (!text || text.length > 200) throw new Error('文本长度须在 1–200 字符之间');
       if (session.platform === 'ios') {
         if (ASCII_PRINTABLE_RE.test(text)) {
-          await runCmd(execFileImpl, 'idb', ['ui', 'text', '--udid', session.deviceId, '--', text], { timeout: INPUT_TIMEOUT_MS });
+          let sent = false;
+          if (iosCompanion?.isAvailable?.()) {
+            try {
+              await iosCompanion.text(session.deviceId, text);
+              sent = true;
+            } catch { /* 回退到 idb CLI */ }
+          }
+          if (!sent) {
+            await runCmd(execFileImpl, 'idb', ['ui', 'text', '--udid', session.deviceId, '--', text], { timeout: INPUT_TIMEOUT_MS });
+          }
         } else {
           await pipeStdin(spawnImpl, 'xcrun', ['simctl', 'pbcopy', session.deviceId], text);
-          await runCmd(execFileImpl, 'idb', ['ui', 'key', '--command', '--udid', session.deviceId, '25'], { timeout: INPUT_TIMEOUT_MS });
+          let sent = false;
+          if (iosCompanion?.isAvailable?.()) {
+            try {
+              await iosCompanion.key(session.deviceId, 25, { command: true });
+              sent = true;
+            } catch { /* 回退到 idb CLI */ }
+          }
+          if (!sent) {
+            await runCmd(execFileImpl, 'idb', ['ui', 'key', '--command', '--udid', session.deviceId, '25'], { timeout: INPUT_TIMEOUT_MS });
+          }
         }
       } else if (session.platform === 'android') {
         if (!ASCII_PRINTABLE_RE.test(text)) {
@@ -460,7 +530,16 @@ export function createNativeLiveSessionManager({
       if (session.platform === 'ios') {
         const code = key === 'Enter' ? '40' : key === 'Backspace' ? '42' : null;
         if (!code) throw new Error(`不支持的按键: ${key}`);
-        await runCmd(execFileImpl, 'idb', ['ui', 'key', '--udid', session.deviceId, code], { timeout: INPUT_TIMEOUT_MS });
+        let sent = false;
+        if (iosCompanion?.isAvailable?.()) {
+          try {
+            await iosCompanion.key(session.deviceId, Number(code));
+            sent = true;
+          } catch { /* 回退到 idb CLI */ }
+        }
+        if (!sent) {
+          await runCmd(execFileImpl, 'idb', ['ui', 'key', '--udid', session.deviceId, code], { timeout: INPUT_TIMEOUT_MS });
+        }
       } else if (session.platform === 'android') {
         const code = key === 'Enter' ? '66' : key === 'Backspace' ? '67' : key === 'Back' ? '4' : null;
         if (!code) throw new Error(`不支持的按键: ${key}`);
@@ -488,7 +567,16 @@ export function createNativeLiveSessionManager({
     session.lastActivityAt = Date.now();
     let tree = null;
     if (session.platform === 'ios') {
-      const { stdout } = await runCmd(execFileImpl, 'idb', ['ui', 'describe-all', '--nested', '--udid', session.deviceId, '--json']);
+      let stdout = '';
+      if (iosCompanion?.isAvailable?.()) {
+        try {
+          stdout = await iosCompanion.accessibilityInfo(session.deviceId);
+        } catch { /* 回退到 idb CLI */ }
+      }
+      if (!stdout) {
+        const res = await runCmd(execFileImpl, 'idb', ['ui', 'describe-all', '--nested', '--udid', session.deviceId, '--json'], { timeout: TREE_TIMEOUT_MS });
+        stdout = res.stdout;
+      }
       tree = parseIosAccessibilityTree(stdout, { viewport: session.logicalViewport });
     } else if (session.platform === 'android') {
       const dpr = session.logicalViewport.w > 0 ? session.pixelSize.w / session.logicalViewport.w : 2.75;
@@ -545,6 +633,7 @@ export function createNativeLiveSessionManager({
         hibernateTimer = null;
       }
       sessionsByPlatform.clear();
+      iosCompanion?.dispose?.();
     },
   };
 }

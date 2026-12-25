@@ -31,12 +31,12 @@ import { getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
 
 const surfaceServicesByRt = new WeakMap();
 
-function getOrCreateSurfaceServices(rt) {
+function getOrCreateSurfaceServices(rt, sharedNativeLive = null) {
   let services = surfaceServicesByRt.get(rt);
   if (!services) {
     services = {
       nativeSurfaces: createNativeSurfaceRegistry(),
-      nativeLive: createNativeLiveSessionManager(),
+      nativeLive: sharedNativeLive,
       mockGateway: createMockGateway(),
     };
     surfaceServicesByRt.set(rt, services);
@@ -70,6 +70,7 @@ export function createProjectRequestHandler({
   types,
   options,
 }) {
+  const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
   return async function handleProjectRequest(request, response, meta, subpath, rawSearch = '') {
     const boundNetwork = getBoundNetwork();
     const origin = boundNetwork.origin;
@@ -312,7 +313,7 @@ export function createProjectRequestHandler({
     });
     if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
 
-    const surfaceServices = getOrCreateSurfaceServices(rt);
+    const surfaceServices = getOrCreateSurfaceServices(rt, sharedNativeLive);
     const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
       origin,
       meta,

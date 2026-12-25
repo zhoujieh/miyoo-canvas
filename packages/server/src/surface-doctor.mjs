@@ -446,7 +446,7 @@ export async function autoPrepareSurface({
   execFileImpl,
   spawnImpl = spawn,
   pollIntervalMs = 1500,
-  maxWaitMs = 30_000,
+  maxWaitMs = 90_000,
   platform = process.platform,
 } = {}) {
   const safeId = assertSafeDeviceId(deviceId);
