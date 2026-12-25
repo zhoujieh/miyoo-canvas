@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { analyzeMiniAppCapsuleCollisions } from './miniapp-sandbox.mjs';
@@ -41,12 +42,39 @@ function assertSafeDeviceId(deviceId) {
   return text;
 }
 
+function defaultToolSearchDirs() {
+  const home = os.homedir();
+  return [
+    path.join(home, '.local', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.join(home, 'Library', 'Android', 'sdk', 'platform-tools'),
+    path.join(home, 'Library', 'OpenHarmony', 'Sdk', 'toolchains'),
+    '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains',
+  ];
+}
+
+/**
+ * 为采集子进程补齐本机常用工具目录（避免桌面 GUI / MCP 宿主精简 PATH 下找不到 idb/hdc/adb）。
+ */
+export function buildToolExecEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  const existing = typeof env.PATH === 'string' && env.PATH ? env.PATH.split(path.delimiter).filter(Boolean) : [];
+  const merged = [...existing];
+  for (const dir of defaultToolSearchDirs()) {
+    if (!merged.includes(dir)) merged.push(dir);
+  }
+  env.PATH = merged.join(path.delimiter);
+  return env;
+}
+
 function defaultExecFile(cmd, args, options = {}) {
   return execFileAsync(cmd, args, {
     timeout: EXEC_TIMEOUT_MS,
     maxBuffer: MAX_SNAPSHOT_BYTES + 1024 * 1024,
     windowsHide: true,
     ...options,
+    env: buildToolExecEnv(options.env ?? process.env),
   });
 }
 

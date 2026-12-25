@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  buildToolExecEnv,
   captureAndroidAdbSurface,
   captureHarmonyHdcSurface,
   captureIosSimulatorSurface,
@@ -91,6 +92,16 @@ test('[Server] matchDevicePreset 与三端原生控件树解析器归一化', ()
   assert.equal(iosTree.nodes[0].interactive, true);
 
   assert.equal(parseAutoUiTreeInput(androidXml)?.platform, 'android');
+});
+
+test('[Server] buildToolExecEnv 追加本机工具目录且保留调用方 PATH 优先级', () => {
+  const env = buildToolExecEnv({ PATH: '/usr/bin:/bin' });
+  const parts = env.PATH.split(path.delimiter);
+  assert.equal(parts[0], '/usr/bin');
+  assert.equal(parts[1], '/bin');
+  assert.ok(parts.some(p => p.endsWith(path.join('.local', 'bin'))));
+  assert.ok(parts.some(p => p.endsWith(path.join('Android', 'sdk', 'platform-tools'))));
+  assert.equal(new Set(parts).size, parts.length);
 });
 
 test('[Server] stageSnapshotAsset、三端真机采集 mock 与小程序工程识别/胶囊检测', async () => {
