@@ -36,9 +36,11 @@ export async function callMcpFastpath(payload, ctx, retried = false) {
     });
     if (!res) return { hit: false, reason: 'offline' };
     if (res.status === 404 || res.status === 405) return { hit: false, reason: 'unsupported' };
-    if (res.status === 403 && !retried && ctx.registeredAgentId && ctx.ensureRegistered) {
-      if (await ctx.ensureRegistered(true).catch(() => false)) {
-        return callMcpFastpath(payload, ctx, true);
+    if (res.status === 403) {
+      if (!retried && ctx.registeredAgentId && ctx.ensureRegistered) {
+        if (await ctx.ensureRegistered(true).catch(() => false)) {
+          return callMcpFastpath(payload, ctx, true);
+        }
       }
       return { hit: false, reason: 'forbidden' };
     }

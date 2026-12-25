@@ -215,7 +215,7 @@ export function verifySameOriginAndPageToken(request, origin, {
     return { status: 403, body: { code: 'AGENT_HEADER_FORBIDDEN', message: 'Agent 身份头无权调用该人工交互接口' } };
   }
 
-  const hasBrowserSignals = fetchSite !== undefined || headers['sec-fetch-mode'] !== undefined || headers.referer !== undefined;
+  const hasBrowserSignals = fetchSite !== undefined || headers.origin !== undefined || headers.referer !== undefined;
   const rawPageToken = headers['x-miyoo-page-token'];
   if (requirePageToken || (typeof verifyPageToken === 'function' && (hasBrowserSignals || rawPageToken !== undefined))) {
     if (typeof rawPageToken !== 'string' || !rawPageToken || typeof verifyPageToken !== 'function' || !verifyPageToken(rawPageToken)) {
