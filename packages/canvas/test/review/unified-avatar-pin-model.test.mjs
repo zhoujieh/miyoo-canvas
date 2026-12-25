@@ -533,7 +533,7 @@ test('[业务] #130T-W2：WorldAvatarPinLayer 纯代数世界坐标输出与稳�
   const { entries, avoidOffsets } = computeWorldPinEntries({ pins, anchorStore, settledZoom: 1 });
   assert.equal(entries.length, 4);
   const canvasEntry = entries.find(e => e.id === 'pin:canvas:1');
-  assert.deepEqual({ space: canvasEntry.space, wx: canvasEntry.wx, wy: canvasEntry.wy, ox: canvasEntry.ox, oy: canvasEntry.oy }, { space: 'world', wx: 260, wy: 340, ox: 0, oy: 0 });
+  assert.deepEqual({ space: canvasEntry.space, wx: canvasEntry.wx, wy: canvasEntry.wy, ox: canvasEntry.ox, oy: canvasEntry.oy }, { space: 'world', wx: 260, wy: 340, ox: 17, oy: -17 });
   const boardEntry = entries.find(e => e.id === 'pin:board:1');
   assert.deepEqual({ space: boardEntry.space, wx: boardEntry.wx, wy: boardEntry.wy, ox: boardEntry.ox, oy: boardEntry.oy }, { space: 'world', wx: 490, wy: 1044, ox: -18, oy: 14 });
   // 重叠元素钉通过稳态避让偏移 --pin-ox/--pin-oy 散开而不篡改世界坐标
@@ -551,4 +551,36 @@ test('[业务] #130T-W2：WorldAvatarPinLayer 纯代数世界坐标输出与稳�
   assert.match(html, /data-miyoo-status-ring="true"[^>]*data-status="needs-you"[^>]*data-variant="pin"/);
   assert.match(html, /width="26"[^>]*height="26"/);
   assert.match(html, /--pin-wx:295px;--pin-wy:411px/);
+});
+
+test('[业务] unified-avatar-pin-model：剔除已删画板孤儿项，无选择器伪 element 自愈归并画板/场景单气泡', () => {
+  const pins = deriveUnifiedAvatarPins({
+    boardIds: new Set(['page-publish']),
+    sceneGroupIds: new Set(['g-album-core']),
+    currentSceneId: 'g-album-core',
+    changeItems: [
+      { id: 'prompt:pub-1', kind: 'prompt', sceneId: 'page-publish', targetType: 'board', anchorId: 'anc_pub', status: 'done', text: '加顶部导航栏' },
+      // 模拟历史追问误带 anchorId 导致 targetType='element' 但无 selector/point/anchor → 必须合并入同一画板单气泡，绝不分裂多气泡
+      { id: 'prompt:pub-2', kind: 'prompt', sceneId: 'page-publish', targetType: 'element', anchorId: 'anc_pub', selector: null, point: null, anchor: null, status: 'done', text: '用新组件重构发布页' },
+      // 模拟场景组上误标 targetType='element' → 自愈为场景级 targetType='scene' 停靠钉
+      { id: 'prompt:scene-corrupt', kind: 'prompt', sceneId: 'g-album-core', targetType: 'element', anchorId: 'anc_scene', selector: null, point: null, anchor: null, status: 'done', text: '重排场景矩阵' },
+      // 已删除画板的孤儿条目与 scene_missing 条目 → 彻底过滤不生成孤儿气泡
+      { id: 'prompt:missing-1', kind: 'prompt', sceneId: 'deleted-board', targetType: 'board', anchorState: 'scene_missing', status: 'done', text: '旧板指令' },
+      { id: 'comment:orphan-1', kind: 'comment', annotationId: 'a-orphan', sceneId: 'deleted-board-2', point: { x: 0.5, y: 0.5 }, status: 'done', text: '旧板评论' },
+    ],
+    annotations: [
+      { id: 'a-raw-orphan', scene: 'deleted-board-3', point: { x: 0.3, y: 0.4 }, status: 'open', text: '未同步孤立标注' },
+    ],
+  });
+
+  assert.equal(pins.length, 2);
+  const pubPin = pins.find(p => p.sceneId === 'page-publish');
+  assert.ok(pubPin);
+  assert.equal(pubPin.placement, PIN_PLACEMENTS.BOARD);
+  assert.equal(pubPin.unverifiedCount, 2, '同画板多条画板级及自愈追问必须聚合成唯一气泡');
+
+  const scenePin = pins.find(p => p.sceneId === 'g-album-core');
+  assert.ok(scenePin);
+  assert.equal(scenePin.placement, PIN_PLACEMENTS.BOARD);
+  assert.equal(scenePin.targetType, 'scene', '场景组伪 element 条目应自愈为场景停靠气泡');
 });

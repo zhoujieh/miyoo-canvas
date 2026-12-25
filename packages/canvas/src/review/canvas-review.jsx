@@ -7,7 +7,7 @@ import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, shouldRunReviewProjection, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
-import { createFreeCanvasDraft, filterVisibleReviewItems, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs';
+import { PIN_SIZE, createFreeCanvasDraft, filterVisibleReviewItems, markerCameraShift, parkDraftEntry, waitForFrame } from './review-geometry.mjs';
 export { filterVisibleReviewItems, waitForFrame };
 import { InlineReviewOverlay } from './inline-review';
 import {
@@ -73,6 +73,7 @@ export function useCanvasReview({
   const [message, setMessage] = useState('');
   const [inspectorMessage, setInspectorMessage] = useState('');
   const busy = useRef(false);
+  const draftTextRef = useRef({ id: null, text: '' });
   const changeItemsRef = useRef(changeItemsByAnnotationId);
   changeItemsRef.current = changeItemsByAnnotationId;
   const storedRef = useRef(stored);
@@ -169,7 +170,9 @@ export function useCanvasReview({
   }, [authorProfile?.name, authorProfile?.rawName, defaultAuthorAvatar, persistProfile]);
 
   function closeDraft({ discard = false, text } = {}) {
-    const resolvedText = typeof text === 'string' ? text : (draft?.text ?? '');
+    const fallbackText = (draftTextRef.current.id && draftTextRef.current.id === draft?.id) ? draftTextRef.current.text : (draft?.text ?? '');
+    const resolvedText = typeof text === 'string' ? text : fallbackText;
+    draftTextRef.current = { id: null, text: '' };
     if (!discard && draft?.type === 'add' && resolvedText.trim()) {
       setParked(previous => parkDraftEntry(previous, draft, resolvedText, { savedId, stored }));
     }
@@ -462,23 +465,24 @@ export function useCanvasReview({
     });
   }
 
-  function submit(textOrEvent) {
+  function submit(textOrEvent, draftOverride = null) {
     if (typeof textOrEvent?.preventDefault === 'function') {
       textOrEvent.preventDefault();
     }
-    if (!draft || draft.targetKind === 'free-canvas') return Promise.resolve(false);
-    const rawText = typeof textOrEvent === 'string' ? textOrEvent : draft.text;
+    const targetDraft = draftOverride ?? draft;
+    if (!targetDraft || targetDraft.targetKind === 'free-canvas') return Promise.resolve(false);
+    const rawText = typeof textOrEvent === 'string' ? textOrEvent : targetDraft.text;
     const text = String(rawText ?? '').trim();
-    const editingReply = draft.replyId && repliesOf(note).find(reply => reply.id === draft.replyId);
-    const adding = draft.type === 'add';
+    const editingReply = targetDraft.replyId && repliesOf(note).find(reply => reply.id === targetDraft.replyId);
+    const adding = targetDraft.type === 'add';
     if (adding ? !canWriteAnnotation : !canEditAnnotation(editingReply ?? note)) return Promise.resolve(false);
     if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return Promise.resolve(false);
-    const { id, replyId } = draft;
-    const rawAnchor = adding ? draft.anchor?.['x-anchor'] : null;
+    const { id, replyId } = targetDraft;
+    const rawAnchor = adding ? targetDraft.anchor?.['x-anchor'] : null;
     const cachedCrop = rawAnchor?.anchorId && !rawAnchor.cropRef ? companionStreamStore.getAnchorCrop(rawAnchor.anchorId) : null;
     const enrichedDraftAnchor = adding && cachedCrop
-      ? { ...draft.anchor, 'x-anchor': { ...rawAnchor, cropRef: cachedCrop } }
-      : draft.anchor;
+      ? { ...targetDraft.anchor, 'x-anchor': { ...rawAnchor, cropRef: cachedCrop } }
+      : targetDraft.anchor;
     const body = adding ? {
       op: 'add',
       item: {
@@ -496,17 +500,18 @@ export function useCanvasReview({
       if (adding) return !final;
       const current = result.data?.items?.find(item => item.id === id);
       const target = replyId ? repliesOf(current).find(reply => reply.id === replyId) : current;
-      if (!final) return target?.text === draft.baseText;
+      if (!final) return target?.text === targetDraft.baseText;
       if (!target) return false;
       setDraft(previous => previous && { ...previous, etag: result.etag, baseText: target.text });
       setMessage('评论在编辑期间已变化，草稿已保留。核对后可再次提交。');
       return true;
     }
 
-    return update(body, adding ? data.etags.annotations : draft.etag, {
+    return update(body, adding ? data.etags.annotations : targetDraft.etag, {
       replay,
       saved() {
-        if (adding && !useUnifiedCompanion) setSavedId(id);
+        if (draftOverride) setParked(previous => previous.filter(entry => entry.id !== id));
+        else if (adding && !useUnifiedCompanion) setSavedId(id);
         else { setDraft(null); setActive(null); setSavedId(null); }
       },
     });
@@ -516,10 +521,11 @@ export function useCanvasReview({
     if (typeof textOrEvent?.preventDefault === 'function') {
       textOrEvent.preventDefault();
     }
-    if (!draft || draft.type !== 'add' || draft.targetKind === 'free-canvas') return { ok: false };
-    const annotationId = draft.id;
-    const boardId = draft.anchor?.scene ?? selected ?? null;
-    const ok = await submit(textOrEvent);
+    const targetDraft = options?.parkedDraft ?? (options?.parkedDraftId ? parked.find(entry => entry.id === options.parkedDraftId) : null) ?? draft;
+    if (!targetDraft || targetDraft.type !== 'add' || targetDraft.targetKind === 'free-canvas') return { ok: false };
+    const annotationId = targetDraft.id;
+    const boardId = targetDraft.anchor?.scene ?? selected ?? null;
+    const ok = await submit(textOrEvent, targetDraft !== draft ? targetDraft : null);
     if (!ok) return { ok: false };
     if (onDirectDispatchComment) {
       setPending(true);
@@ -669,6 +675,7 @@ export function useCanvasReview({
     sendReplyDirect: onDirectDispatchComment ? sendReplyDirect : undefined,
     edit,
     cancelEdit: () => setDraft(null),
+    syncDraftText: (id, text) => { draftTextRef.current = { id, text: String(text ?? '') }; },
     setContent: text => setDraft(previous => (previous && previous.id === draft?.id
       ? { ...previous, text, ...(previous.targetKind === 'free-canvas' ? { hoverPreview: false } : {}) }
       : previous)),
@@ -705,7 +712,7 @@ export function CanvasAnnotations({
   suppressedBoardIds = null, mode = 'preview', hasWakeableAgent = true, canCreateSession = false,
   directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = emptyItems,
   onSelectDirectTargetAgent = null, agents = emptyItems, pointer = null, changeItemsByAnnotationId = null,
-  onMarkVerified, onCompleteComment, onMarkHandled, onZoomCluster, onPositionMarker, voice: voiceProp = null,
+  onMarkVerified, onCompleteComment, onMarkHandled, onZoomCluster, onPositionMarker, voice: voiceProp = null, parkedDraftHandlers = null,
 }) {
   const voice = voiceProp ?? review.voice ?? null;
   const projectionActive = shouldRunReviewProjection({
@@ -728,7 +735,7 @@ export function CanvasAnnotations({
     const id = review.draft.id;
     if (positioned.current === id || projection?.anchorId !== id || !projection.anchor) return;
     positioned.current = id;
-    const { dx, dy } = markerCameraShift(projection.anchor, projection.bounds);
+    const { dx, dy } = markerCameraShift({ x: projection.anchor.x + PIN_SIZE / 2, y: projection.anchor.y - PIN_SIZE / 2 }, projection.bounds);
     onPositionMarker(dx, dy);
   }, [isAdding, review.draft?.id, projection, onPositionMarker]);
   const suppressedBoards = useMemo(
@@ -775,7 +782,7 @@ export function CanvasAnnotations({
       bounds={projection?.bounds} zoom={projection?.zoom ?? 1} authorProfile={review.authorProfile}
       replyDraft={replyDraft} pending={review.pending} message={review.message} drifted={drifted}
       canVerify={canVerify} removeTarget={review.remove} onOpen={(item, reply = true) => void review.open(item, false, undefined, reply)}
-      onResumeDraft={entry => { const p = review.parked.find(item => item.id === entry?.id); if (p) review.resume(p); }}
+      onResumeDraft={entry => { const p = review.parked.find(item => item.id === entry?.id); if (p) review.resume(p); }} parkedDraftHandlers={parkedDraftHandlers}
       onZoomCluster={onZoomCluster} onChangeDraftText={review.setContent} onSubmitDraft={review.submit}
       onSubmitDirect={review.submitDirect} onRecallItem={review.recallItem} onStartEdit={review.edit}
       onSaveEdit={text => review.submit(text)} onCancelEdit={review.cancelEdit} onRequestDelete={review.requestDelete}

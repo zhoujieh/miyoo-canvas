@@ -400,12 +400,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   });
 
   const backlogItems = useMemo(() => selectChangeSheetBacklogItems(changeSheet.state), [changeSheet.state]);
-  const showChangeSheetEntry = capabilities.canManageChanges && shouldShowChangeSheetEntry({
-    state: changeSheet.state,
-    backlogItems,
-    reviewStored: review.stored,
-  });
   const hasChangeSheetError = hasChangeSheetDeliveryFallback(changeSheet.state);
+  const showChangeSheetEntry = capabilities.canManageChanges
+    && (!review.pending || hasChangeSheetError)
+    && shouldShowChangeSheetEntry({
+      state: changeSheet.state,
+      backlogItems,
+      reviewStored: review.stored,
+    });
   const hasActiveDelivery = Boolean(
     changeSheet.state.delivery?.inFlight
     || changeSheet.state.items.some(item => item.unifiedState === 'queued' || item.unifiedState === 'processing'),
@@ -448,7 +450,10 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       return res;
     }
     const ok = await dispatchTargetItems({
-      itemIds: [`comment:${annotationId}`], refreshFirst: true, targetAgentId,
+      itemIds: [`comment:${annotationId}`],
+      boardId: options?.boardId ?? selected ?? null,
+      refreshFirst: !targetAgentId,
+      targetAgentId,
       createNewSession: Boolean(options?.createNewSession),
       onDispatched: () => { if (review.active === annotationId) review.closeActive(); else review.leave(); },
     });
@@ -534,7 +539,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             inspecting={styles.inspecting} selectedNodeId={styles.selectedNodeId} onPickSurfaceNode={styles.selectSurfaceNode} boardFocus={boardFocus}
             mobile={drawerLayout}
             cameraControlRef={cameraControlRef}
-            worldPinLayer={companion.worldPinLayer}
+            worldPinLayer={companion.worldPinLayer} parkedDraftHandlers={companion.parkedDraftHandlers}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
             hasWakeableAgent={capabilities.canCollaborateAgent && hasWakeableAgent} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available}
             directTargetAgent={capabilities.canCollaborateAgent ? commentTargetAgent : null} directNeedsAgentPick={capabilities.canCollaborateAgent && commentNeedsAgentPick} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} directAgents={capabilities.canCollaborateAgent ? mergedAgents : []} onSelectDirectTargetAgent={capabilities.canCollaborateAgent ? handleSelectTargetAgent : null}

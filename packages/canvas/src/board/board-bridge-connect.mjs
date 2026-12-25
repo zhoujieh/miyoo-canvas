@@ -279,7 +279,8 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS && data.points && typeof data.points === 'object') {
-      if (anchorCtrl.applyIncoming(data.points, state?.route ?? null)) changed();
+      const pointRoute = typeof data.route === 'string' && data.route ? data.route : (state?.route ?? null);
+      if (anchorCtrl.applyIncoming(data.points, pointRoute)) changed();
     } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && state && iframe.isConnected &&
         iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
       let point = null;
@@ -294,6 +295,13 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (typeof document !== 'undefined') markPointerModality(document);
       const type = data.released === true ? BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
+    } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_POINTER) {
+      if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+      if (typeof document !== 'undefined') markPointerModality(document);
+      const phase = data.phase === 'down' ? 'down' : 'click';
+      for (const listener of inspectionListeners) {
+        listener({ type: BRIDGE_PAGE_TYPES.CANVAS_POINTER, x: Math.round(data.x), y: Math.round(data.y), phase });
+      }
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
       const sanitized = sanitizeCanvasZoomMessage(data);
       if (!sanitized) return;

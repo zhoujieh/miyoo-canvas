@@ -115,19 +115,20 @@ test('[业务] 气泡 7 态交互矩阵：全部 7 种状态精确分类、Hover
     assert.deepEqual(preview.diffs, []);
     assert.notEqual(preview.badge, 'Claude');
 
-    // Hover 7 态统一由头像容器原地形变为胶囊输入框（composer），绝不弹独立只读预览卡、绝不触发路由跳页或弹窗回放
+    // Hover：已修改待验证气泡（AWAITING_VERIFY）直接展开完整态会话卡（解锁态，移出可自动收起）；其余态原地形变为胶囊输入框（composer），均绝不触发路由跳页或弹窗回放
     const hoverPlan = resolvePinMatrixInteraction({
       eventType: 'hover',
       pin: row.pin,
       currentRoute: '/home',
       anchorVisible: false,
     });
+    const expectDirectCard = row.expectedState === PIN_MATRIX_STATES.AWAITING_VERIFY;
     assert.equal(hoverPlan.openHoverPreview, false);
-    assert.equal(hoverPlan.openComposer, true);
-    assert.equal(hoverPlan.openSessionCard, false);
+    assert.equal(hoverPlan.openComposer, !expectDirectCard);
+    assert.equal(hoverPlan.openSessionCard, expectDirectCard);
     assert.equal(hoverPlan.openFreeDraft, false);
     assert.equal(hoverPlan.locked, false);
-    assert.equal(hoverPlan.targetPhase, 'composer');
+    assert.equal(hoverPlan.targetPhase, expectDirectCard ? 'session-card' : 'composer');
     assert.equal(hoverPlan.shouldRestoreAnchor, false);
     assert.equal(hoverPlan.clearStyleItems.length, 0);
     if (row.expectedState === PIN_MATRIX_STATES.FREE_CANVAS_PARKED) {
@@ -233,11 +234,12 @@ test('[业务] 气泡 7 态视觉与轻预览组件：直发失败保留用户�
   }));
   assert.match(styleHtml, /data-testid="companion-entry-composer"/);
   assert.match(styleHtml, /data-testid="companion-style-diffs"/);
-  assert.match(styleHtml, /data-testid="companion-pin-expand-chat"/);
+  assert.match(styleHtml, /data-testid="companion-agent-trigger"/);
+  assert.doesNotMatch(styleHtml, /data-testid="companion-pin-expand-chat"/);
   assert.match(styleHtml, /data-testid="companion-delete-draft"/);
   assert.doesNotMatch(styleHtml, /data-testid="pin-hover-preview"/);
 
-  // ERROR 会话态 Hover 胶囊：顶部展示已退回摘要与大白话退回说明，且不渲染草稿删除按钮
+  // ERROR 会话态 Hover 胶囊：去掉顶部摘要条与 Agent 选择器，左侧单坑位展示 Maximize2 展开完整对话按钮，且不渲染草稿删除按钮
   const errorHtml = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
     state: createCompanionEntryState({
       phase: COMPANION_STATES.COMPOSER,
@@ -251,11 +253,9 @@ test('[业务] 气泡 7 态视觉与轻预览组件：直发失败保留用户�
     onDeleteDraftPin: () => {},
     store,
   }));
-  assert.match(errorHtml, /data-testid="companion-pin-context"/);
-  assert.match(errorHtml, /data-matrix-state="error"/);
-  assert.match(errorHtml, /data-testid="companion-pin-context-badge">已退回</);
-  assert.match(errorHtml, /data-testid="companion-pin-context-headline">把顶栏对齐</);
-  assert.match(errorHtml, /data-testid="companion-pin-context-subtext">发送超时未响应，已退回待发送，请换个会话重试</);
+  assert.doesNotMatch(errorHtml, /data-testid="companion-pin-context"/);
+  assert.doesNotMatch(errorHtml, /data-testid="companion-agent-trigger"/);
+  assert.match(errorHtml, /data-testid="companion-pin-expand-chat"[^>]*>[\s\S]*data-glyph="Maximize2"/);
   assert.doesNotMatch(errorHtml, /data-testid="companion-delete-draft"/);
 
   // OPEN_SESSION_CARD 必须承接并保留样式明细与 pendingStyleItemIds，切换非样式气泡或关闭时清空
@@ -515,7 +515,7 @@ test('[业务] CompanionSessionCard：顶栏与独立滚动裁切壳隔离边界
   });
 
   const store = createCompanionStreamStore();
-  // 1) 待发样式态：顶栏与 csc-body 独立分离、完整态可见样式前后值明细与撤销钮，且无字时发送按钮不禁用
+  // 1) 待发样式态：已移除冗余顶栏、csc-body 包裹 csc-layout、完整态可见样式前后值明细与撤销钮，且无字时发送按钮不禁用
   const styleCardHtml = renderToStaticMarkup(React.createElement(CompanionSessionCard, {
     sceneId: 'scene-style',
     styleSummary: '已调 圆角',
@@ -525,10 +525,10 @@ test('[业务] CompanionSessionCard：顶栏与独立滚动裁切壳隔离边界
     onSendFollowUp: () => true,
     store,
   }));
-  const headerCloseIdx = styleCardHtml.indexOf('</header>');
   const bodyIdx = styleCardHtml.indexOf('data-testid="csc-body"');
   const layoutIdx = styleCardHtml.indexOf('csc-layout');
-  assert.ok(headerCloseIdx > 0 && bodyIdx > headerCloseIdx && layoutIdx > bodyIdx, 'csc-body 必须位于 csc-header 之后且包裹 csc-layout');
+  assert.doesNotMatch(styleCardHtml, /<header[^>]*csc-header/, '完整态会话卡不再渲染冗余顶栏');
+  assert.ok(bodyIdx > 0 && layoutIdx > bodyIdx, 'csc-body 必须包裹 csc-layout');
   assert.match(styleCardHtml, /data-testid="companion-style-diffs"/);
   assert.match(styleCardHtml, /data-testid="companion-style-undo"/);
   assert.doesNotMatch(styleCardHtml, /data-testid="companion-followup-send"[^>]*disabled/);
@@ -587,7 +587,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const AnimatePresence = ({ children }) => children; export const MOTION_DURATION = { fast: 0.12, reduced: 0.01 };
               export const MOTION_EASE = { in: [0.4, 0, 1, 1], out: [0, 0, 0.2, 1] };
               export const motion = new Proxy({}, { get: (_t, tag) => props => ({ type: String(tag), props }) });
-              export const useReducedMotion = () => true; export const useMotionValue = v => ({ get: () => v, set: () => {}, on: () => () => {} });
+              export const useReducedMotion = () => true; export const usePinLanding = () => {}; export const useMotionValue = v => ({ get: () => v, set: () => {}, jump: () => {}, on: () => () => {} }); export const animateMotionValue = () => ({ stop: () => {} });
               export const Button = props => ({ type: 'button', props }); export const IconButton = props => ({ type: 'button', props });
               export const TextArea = props => ({ type: 'textarea', props }); export const TextInput = props => ({ type: 'input', props });
               export const FormField = ({ children }) => children; export const FormLayout = ({ children }) => children;
@@ -596,6 +596,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const Glyph = props => ({ type: 'span', props }); export const MiyooStatusRing = props => ({ type: 'span', props });
               export const MiyooAvatar = props => ({ type: 'span', props }); export const AVATAR_LOOK_RADIUS_PX = 3;
               export const computeAvatarLookOffset = () => ({ x: 0, y: 0 });
+              export const COMPANION_PANEL_RADIUS = 22;
               export const PinMorphSurface = props => ({ type: 'PinMorphSurface', props });
               export const renderPinMorphSurface = props => ({ type: 'div', props });
               export const useMeasuredMorphHeight = () => null;
@@ -603,13 +604,14 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
             `,
             loader: 'js',
           }));
-          plugin.onResolve({ filter: /^\.\/(companion-capsule|companion-session-card|slash-command-menu|companion-pill-button)$/ }, a => ({ path: a.path, namespace: 'm-sib' }));
+          plugin.onResolve({ filter: /^\.\/(companion-capsule|companion-session-card|slash-command-menu|companion-pill-button|agent-status-pill)$/ }, a => ({ path: a.path, namespace: 'm-sib' }));
           plugin.onLoad({ filter: /.*/, namespace: 'm-sib' }, () => ({
             contents: `
               export const CompanionCapsule = props => ({ type: 'CompanionCapsule', props });
               export const CompanionSessionCard = props => ({ type: 'CompanionSessionCard', props });
               export const SlashCommandMenu = props => ({ type: 'SlashCommandMenu', props });
               export const CompanionPillButton = props => ({ type: 'CompanionPillButton', props });
+              export const AgentTargetIcon = props => ({ type: 'span', props });
               export const CAPSULE_SINGLE_ROW_HEIGHT = 44; export const CAPSULE_EXPANDED_WIDTH = 368;
               export const resolveLeadingIconMorph = () => ({ direction: 'none' }); export const handleSlashKeyDown = () => false;
               export const DEFAULT_COMPOSER_PLACEHOLDER = ''; export const DEFAULT_CARD_PLACEHOLDER = '';
@@ -682,7 +684,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
   }));
   assert.match(hoverFreeHtml, /把这里做成深色卡片/);
   assert.match(hoverFreeHtml, /data-testid="companion-delete-draft"/);
-  assert.match(hoverFreeHtml, /data-testid="companion-pin-expand-chat"/);
+  assert.match(hoverFreeHtml, /data-testid="companion-agent-trigger"/);
+  assert.doesNotMatch(hoverFreeHtml, /data-testid="companion-pin-expand-chat"/);
   hoverCapsuleEl.props.onExpandSession();
   assert.equal(hoverActions.at(-1)?.type, 'OPEN_SESSION_CARD');
   assert.equal(hoverActions.at(-1)?.locked, true);
@@ -700,7 +703,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
     return tree;
   }
   const beforeSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: a => dispatched.push(a), sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store }));
-  assert.match(beforeSendHtml, /data-testid="companion-card-delete-draft"/);
+  assert.doesNotMatch(beforeSendHtml, /data-testid="companion-card-delete-draft"/);
+  assert.equal(typeof cardEl.props.onDeleteDraft, 'function');
   assert.equal(cardEl.props.initialFollowUpText, '把这里做成深色卡片');
   assert.equal(await cardEl.props.onSendFollowUp('把这里做成深色卡片'), true);
   assert.equal(dispatched.length, 1);
@@ -713,7 +717,8 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
   assert.equal(entryState.lockedSide, 'right');
   cardEl = null;
   const afterSendHtml = renderToStaticMarkup(React.createElement(EntryProbe, { state: entryState, dispatch: () => {}, sceneId: 'scene-free', viewportRect: { left: 0, top: 0, width: 1280, height: 800 }, onSendFollowUp: async () => true, onDeleteDraftPin: async () => true, store }));
-  assert.doesNotMatch(afterSendHtml, /data-testid="companion-card-delete-draft"/, '发送转正式会话后不再显示草稿删除按钮');
+  assert.doesNotMatch(afterSendHtml, /data-testid="companion-card-delete-draft"/, '完整态不渲染草稿删除按钮');
+  assert.equal(cardEl.props.onDeleteDraft, null, '发送转正式会话后剥离草稿删除回调');
   assert.equal(cardEl.props.initialFollowUpText, '');
   assert.equal(cardEl.props.initialFollowUpKey, '');
 

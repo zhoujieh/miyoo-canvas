@@ -6,16 +6,22 @@ export const CAPSULE_SINGLE_LINE_HEIGHT = 20;
 export const CAPSULE_MAX_HEIGHT = 140;
 export const CAPSULE_COLLAPSE_HYSTERESIS_RATIO = 0.78;
 export const CAPSULE_COLLAPSE_HYSTERESIS_PX = 44;
+export const COMPANION_PANEL_RADIUS = 22;
 
 export const PIN_EXPAND_SPRING = Object.freeze({
   type: 'spring',
   stiffness: 420,
-  damping: 32,
+  damping: 36,
   mass: 0.72,
 });
 
+export const PIN_STAGE_MORPH_SPRING = Object.freeze({
+  duration: 0.22,
+  ease: [0.22, 1, 0.36, 1],
+});
+
 export const PIN_RETRACT_TRANSITION = Object.freeze({
-  duration: 0.2,
+  duration: 0.19,
   ease: [0.32, 0.72, 0, 1],
 });
 
@@ -457,90 +463,117 @@ export function renderPinMorphSurface({
   multiline = false,
   morphing = true,
   ringNode = null,
-  avatarGhostNode = null,
+  avatarNode = null,
   onMorphStart,
   onMorphComplete,
   onPointerEnter,
   onPointerLeave,
   onPointerDown,
+  onPointerDownCapture,
   children,
 }) {
-  const expandedKey = `expanded-${stageName}${multiline ? '-multi' : ''}`;
   const resolvedExpandedHeight = Number.isFinite(targetHeight) && targetHeight > 0 ? targetHeight : 'auto';
-  const collapsedDeltaX = pinMorph.pinLeft - pinMorph.left;
+  const stableRadius = Math.max(
+    pinMorph.pinRadius,
+    Number.isFinite(targetRadius) && targetRadius > 0 ? targetRadius : COMPANION_PANEL_RADIUS,
+  );
+  const anchorRight = pinMorph.expandDir === 'left' && Number.isFinite(pinMorph.right);
+  const collapsedDeltaX = anchorRight
+    ? (pinMorph.right - (Number.isFinite(pinMorph.collapsedRight) ? pinMorph.collapsedRight : pinMorph.right))
+    : (pinMorph.pinLeft - pinMorph.left);
   const collapsedDeltaY = pinMorph.anchorEdge === 'bottom'
     ? (pinMorph.bottom - pinMorph.collapsedBottom)
     : (pinMorph.collapsedTop - pinMorph.top);
 
   const shellVariants = reduced
     ? {
+        enterStart: {
+          opacity: 0,
+          x: 0,
+          y: 0,
+          width: pinMorph.width,
+          borderRadius: stableRadius,
+          overflow: 'hidden',
+        },
         collapsed: {
           opacity: 0,
           x: 0,
           y: 0,
           width: pinMorph.width,
-          borderRadius: targetRadius,
+          borderRadius: stableRadius,
           overflow: 'hidden',
           transition: { duration: MOTION_DURATION.reduced },
         },
-        [expandedKey]: {
+        expanded: {
           opacity: 1,
           x: 0,
           y: 0,
           width: pinMorph.width,
           height: resolvedExpandedHeight,
-          borderRadius: targetRadius,
+          borderRadius: stableRadius,
           overflow: 'hidden',
           transition: { duration: MOTION_DURATION.reduced },
-          transitionEnd: { overflow: 'visible' },
         },
       }
     : {
+        enterStart: {
+          opacity: 1,
+          x: collapsedDeltaX,
+          y: collapsedDeltaY,
+          width: pinMorph.pinSize,
+          height: pinMorph.pinSize,
+          borderRadius: stableRadius,
+          overflow: 'hidden',
+        },
         collapsed: {
           opacity: 1,
           x: collapsedDeltaX,
           y: collapsedDeltaY,
           width: pinMorph.pinSize,
           height: pinMorph.pinSize,
-          borderRadius: pinMorph.pinRadius,
+          borderRadius: stableRadius,
           overflow: 'hidden',
           transition: PIN_RETRACT_TRANSITION,
         },
-        [expandedKey]: {
+        expanded: {
           opacity: 1,
           x: 0,
           y: 0,
           width: pinMorph.width,
           height: resolvedExpandedHeight,
-          borderRadius: targetRadius,
+          borderRadius: stableRadius,
           overflow: 'hidden',
-          transition: PIN_EXPAND_SPRING,
-          transitionEnd: { overflow: 'visible' },
+          transition: stageName === 'session-card' ? PIN_STAGE_MORPH_SPRING : PIN_EXPAND_SPRING,
         },
       };
 
   const contentVariants = reduced
     ? {
+        enterStart: { opacity: 0 },
         collapsed: { opacity: 0, transition: { duration: MOTION_DURATION.reduced } },
-        [expandedKey]: { opacity: 1, transition: { duration: MOTION_DURATION.reduced } },
+        expanded: { opacity: 1, transition: { duration: MOTION_DURATION.reduced } },
       }
     : {
-        collapsed: { opacity: 0, transition: { duration: 0.08, ease: MOTION_EASE.in } },
-        [expandedKey]: { opacity: 1, transition: { duration: 0.14, delay: 0.03, ease: MOTION_EASE.out } },
+        enterStart: { opacity: 0 },
+        collapsed: { opacity: 0, transition: { duration: 0.06, ease: MOTION_EASE.in } },
+        expanded: { opacity: 1, transition: { duration: 0.12, ease: MOTION_EASE.out } },
       };
 
   const avatarVariants = reduced
     ? {
+        enterStart: { opacity: 0 },
         collapsed: { opacity: 0 },
-        [expandedKey]: { opacity: 0 },
+        expanded: { opacity: 0 },
       }
     : {
-        collapsed: { opacity: 1, scale: 1, transition: { duration: 0.14, delay: 0.04, ease: MOTION_EASE.out } },
-        [expandedKey]: { opacity: 0, scale: 0.78, transition: { duration: 0.1, ease: MOTION_EASE.out } },
+        enterStart: { opacity: 1, scale: 1 },
+        collapsed: { opacity: 1, scale: 1, transition: { duration: 0.06, ease: MOTION_EASE.out } },
+        expanded: { opacity: 0, scale: 0.88, transition: { duration: 0.08, ease: MOTION_EASE.out } },
       };
 
   const surfaceStyle = {
-    left: `${pinMorph.left}px`,
+    left: anchorRight ? 'auto' : `${pinMorph.left}px`,
+    right: anchorRight ? `${pinMorph.right}px` : 'auto',
     top: pinMorph.anchorEdge === 'top' && pinMorph.top !== null ? `${pinMorph.top}px` : 'auto',
     bottom: pinMorph.anchorEdge === 'bottom' && pinMorph.bottom !== null ? `${pinMorph.bottom}px` : 'auto',
     transformOrigin: pinMorph.transformOrigin,
@@ -562,8 +595,8 @@ export function renderPinMorphSurface({
       data-morphing={morphing ? 'true' : undefined}
       data-multiline={multiline ? 'true' : undefined}
       data-has-ask={hasAsk || undefined}
-      initial="collapsed"
-      animate={expandedKey}
+      initial="enterStart"
+      animate="expanded"
       exit="collapsed"
       variants={shellVariants}
       onAnimationStart={onMorphStart}
@@ -572,16 +605,17 @@ export function renderPinMorphSurface({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onPointerDown={onPointerDown}
+      onPointerDownCapture={onPointerDownCapture}
     >
       {ringNode}
-      {avatarGhostNode ? (
+      {avatarNode ? (
         <motion.span
-          className="companion-pin-morph-avatar-ghost"
-          data-testid="companion-pin-morph-avatar-ghost"
+          className="companion-pin-morph-avatar"
+          data-testid="companion-pin-morph-avatar"
           aria-hidden="true"
           variants={avatarVariants}
         >
-          {avatarGhostNode}
+          {avatarNode}
         </motion.span>
       ) : null}
       <motion.div

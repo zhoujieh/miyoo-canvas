@@ -37,7 +37,7 @@
 .canvas-screen-pin.canvas-screen-pin-avatar {
   box-sizing: border-box;
   position: fixed;
-  transform: translate(-50%, -50%);
+  transform: translateY(-100%);
   width: 34px;
   height: 34px;
   padding: 2px;
@@ -53,9 +53,14 @@
   overflow: visible;
 }
 
-.canvas-screen-pin.canvas-screen-pin-avatar[data-selected="true"] {
+.canvas-screen-pin.canvas-screen-pin-avatar[data-selected="true"]:not([data-pin-morphed="true"]) {
   box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
   z-index: 3;
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar[data-pin-morphed="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .canvas-screen-pin.canvas-screen-pin-avatar[data-avoided="true"]::after {

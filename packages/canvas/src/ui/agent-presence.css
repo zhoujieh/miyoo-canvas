@@ -947,6 +947,14 @@ html[data-input-modality="keyboard"] .agent-link-candidate:focus-visible {
   overflow: hidden;
   font: var(--typography-body-sm);
 }
+.agent-picker-popover[data-match-anchor-width="true"] {
+  inline-size: 100%;
+}
+.agent-picker-popover[data-match-anchor-width="true"] :is(.agent-picker-sessions, .agent-picker-create, .agent-link-panel) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
 .agent-picker-viewport {
   position: relative;
   box-sizing: border-box;

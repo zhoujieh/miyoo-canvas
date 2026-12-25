@@ -182,6 +182,7 @@ export function resolveDispatchDecision({
   bindingSummary = null,
   boardOwners = null,
   requestedAgentId = null,
+  explicitTargetAgentId = null,
   serviceId = null,
   groupOf = null,
 } = {}) {
@@ -197,7 +198,10 @@ export function resolveDispatchDecision({
     groupOf,
   });
 
-  const resolvedTargetId = resolveActiveTargetAgentId(requestedAgentId, wakeableAgents);
+  const directTargetId = typeof explicitTargetAgentId === 'string' && explicitTargetAgentId.trim()
+    ? explicitTargetAgentId.trim()
+    : null;
+  const resolvedTargetId = resolveActiveTargetAgentId(requestedAgentId, wakeableAgents) ?? directTargetId;
   if (resolvedTargetId && resolution.mode !== 'legacy_binding') {
     return { kind: 'notify', targetAgentId: resolvedTargetId, resolution };
   }

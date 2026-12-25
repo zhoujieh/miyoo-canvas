@@ -1,15 +1,17 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
+import { Tooltip } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
-import { useReducedMotion } from '../ui/motion';
+import { usePinLanding, useReducedMotion } from '../ui/motion';
 import { measureSceneNavItemRect, projectWorldPointToScreen } from '../agents/companion-anchor-dom.mjs';
 import { clearDeletedStylePreview } from '../inspector/draft-playback.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAvatar } from './review-author-popover';
 import { PIN_SIZE, resolveDensePinLayouts } from './review-geometry.mjs';
 import { PIN_LIFECYCLES, PIN_PLACEMENTS, derivePinVisualState } from './unified-avatar-pin-model.mjs';
+import { aggregateOffscreenBoardEntries, formatOffscreenPinHint } from './pin-interaction-matrix.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
@@ -113,9 +115,9 @@ export function createEventDrivenPinScheduler(measure, {
 
 /**
  * 场景级需求（`targetType: 'scene', point: null`）兜底屏幕坐标解析：
- * 优先贴左侧场景菜单当前项右缘外侧，其次回退当前场景首块画板底角，最后回退画布左上安全区。
+ * 优先贴左侧场景菜单当前项右缘外侧，左侧栏折叠时回退画布左上安全区（绝不抢占画板右下角）。
  */
-function resolveSceneDockScreenPoint(pin, area, doc, { anchorStore = null, camera = null, planeRect = null } = {}) {
+function resolveSceneDockScreenPoint(pin, area, doc, { planeRect = null } = {}) {
   const navRect = measureSceneNavItemRect(pin.sceneId, doc);
   if (navRect) {
     const panel = doc?.querySelector?.('#desktop-scenes:not([inert]):not([hidden])')
@@ -130,22 +132,6 @@ function resolveSceneDockScreenPoint(pin, area, doc, { anchorStore = null, camer
       y: Math.round(navRect.top + navRect.height / 2),
       anchorVisible: true,
     };
-  }
-  const firstBoard = anchorStore?.getSceneBoardRects?.()?.[0] ?? null;
-  if (firstBoard && camera) {
-    const pt = worldToScreen(
-      { x: firstBoard.x + firstBoard.w, y: firstBoard.y + firstBoard.h },
-      camera,
-      planeRect,
-      { ox: -18, oy: 14 },
-    );
-    if (pt) return { x: Math.round(pt.x), y: Math.round(pt.y), anchorVisible: true };
-  }
-  const fallbackSurface = area?.querySelector?.('[data-board] .board-surface')
-    ?? area?.querySelector?.('[data-board] .device-content');
-  const fallbackRect = fallbackSurface?.getBoundingClientRect?.();
-  if (fallbackRect && fallbackRect.width > 0 && fallbackRect.height > 0) {
-    return { x: Math.round(fallbackRect.right - 18), y: Math.round(fallbackRect.bottom + 14), anchorVisible: true };
   }
   const rect = planeRect ?? area?.getBoundingClientRect?.();
   if (rect && rect.width > 0 && rect.height > 0) {
@@ -224,12 +210,15 @@ export function computeWorldPinEntries({
       worldCandidates.push({
         id: pin.id,
         pin,
+        boardId: record.boardId ?? pin.sceneId ?? null,
         space: 'world',
         wx: record.wx,
         wy: record.wy,
         baseOx: record.ox ?? 0,
         baseOy: record.oy ?? 0,
         anchorVisible: record.anchorVisible !== false,
+        isCrossRoute: Boolean(record.isCrossRoute),
+        liveRoute: record.liveRoute ?? null, boardEntryRoute: record.boardEntryRoute ?? null,
         x: record.wx * safeZoom + (record.ox ?? 0),
         y: record.wy * safeZoom + (record.oy ?? 0),
       });
@@ -255,10 +244,11 @@ export function computeWorldPinEntries({
     }
   }
 
+  const { visible: visibleWorld, clustered: offscreenEntries } = aggregateOffscreenBoardEntries(worldCandidates);
   const avoidOffsets = new Map();
   let entries = [];
-  if (worldCandidates.length > 1) {
-    const layouts = resolveDensePinLayouts(worldCandidates, {
+  if (visibleWorld.length > 1) {
+    const layouts = resolveDensePinLayouts(visibleWorld, {
       pinSize: PIN_SIZE,
       minSpacing: PIN_AVOID_SPACING,
       zoom: safeZoom,
@@ -271,30 +261,12 @@ export function computeWorldPinEntries({
       const avoidOx = layout.displayX - item.x;
       const avoidOy = layout.displayY - item.y;
       if (avoidOx || avoidOy) avoidOffsets.set(item.id, { ox: avoidOx, oy: avoidOy });
-      entries.push({
-        id: item.id,
-        pin: item.pin,
-        space: 'world',
-        wx: item.wx,
-        wy: item.wy,
-        ox: item.baseOx + avoidOx,
-        oy: item.baseOy + avoidOy,
-        anchorVisible: item.anchorVisible,
-      });
+      entries.push({ id: item.id, pin: item.pin, space: 'world', wx: item.wx, wy: item.wy, ox: item.baseOx + avoidOx, oy: item.baseOy + avoidOy, anchorVisible: item.anchorVisible });
     }
   } else {
-    entries = worldCandidates.map(item => ({
-      id: item.id,
-      pin: item.pin,
-      space: 'world',
-      wx: item.wx,
-      wy: item.wy,
-      ox: item.baseOx,
-      oy: item.baseOy,
-      anchorVisible: item.anchorVisible,
-    }));
+    entries = visibleWorld.map(item => ({ id: item.id, pin: item.pin, space: 'world', wx: item.wx, wy: item.wy, ox: item.baseOx, oy: item.baseOy, anchorVisible: item.anchorVisible }));
   }
-
+  if (offscreenEntries.length) entries.push(...offscreenEntries);
   if (planeCandidates.length) entries.push(...planeCandidates);
   return { entries, avoidOffsets, planeDocked };
 }
@@ -435,6 +407,9 @@ export function WorldAvatarPinStage({
     return list;
   }, [parkedFreeDrafts, projectedPoints]);
 
+  const freeDraftPinRef = useRef(null);
+  usePinLanding(freeDraftPinRef, freeDraftAnchor && freeCanvasDraft?.id);
+
   if (!resolvedEntries.length && !freeDraftAnchor && !resolvedParkedFree.length) return null;
 
   const screenPointOf = entry => {
@@ -443,6 +418,10 @@ export function WorldAvatarPinStage({
       if (pt) return pt;
     }
     return { x: Math.round(entry.ox), y: Math.round(entry.oy) };
+  };
+  const dropPinCenterOf = entry => {
+    const pt = screenPointOf(entry);
+    return { x: pt.x + PIN_SIZE / 2, y: pt.y - PIN_SIZE / 2 };
   };
 
   return (
@@ -469,7 +448,9 @@ export function WorldAvatarPinStage({
               : isAwaiting
                 ? '待验收'
                 : '草稿';
-        return (
+        const isOffscreen = Boolean(entry.isOffscreenCluster || (entry.anchorVisible === false && pin.placement === PIN_PLACEMENTS.ELEMENT));
+        const offscreenHint = isOffscreen ? formatOffscreenPinHint({ offscreenCount: entry.offscreenCount ?? 1 }) : null;
+        const pinButton = (
           <button
             key={pin.id}
             type="button"
@@ -483,20 +464,22 @@ export function WorldAvatarPinStage({
             data-pin-visual={visual.mode}
             data-avatar-status={visual.status || undefined}
             data-pin-count={pin.unverifiedCount}
+            data-offscreen-cluster={isOffscreen ? 'true' : undefined}
+            data-offscreen-count={isOffscreen ? (entry.offscreenCount ?? 1) : undefined}
             data-selected={activePinId === pin.id ? 'true' : undefined}
             data-pin-expanded={isExpanded ? 'true' : undefined}
             data-pin-morphed={isMorphed ? 'true' : undefined}
-            aria-label={`${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
+            aria-label={offscreenHint ?? `${pin.unverifiedCount} 条待处理修改（${statusLabel}）`}
             style={pinCssVars(entry.wx, entry.wy, entry.ox, entry.oy, pin.agentColor)}
-            onPointerEnter={event => onHoverPin?.(pin, screenPointOf(entry), entry.anchorVisible, event)}
-            onPointerLeave={event => onLeavePin?.(pin, screenPointOf(entry), event)}
+            onPointerEnter={isOffscreen ? undefined : (event => onHoverPin?.(pin, screenPointOf(entry), entry.anchorVisible, event))}
+            onPointerLeave={isOffscreen ? undefined : (event => onLeavePin?.(pin, screenPointOf(entry), event))}
             onPointerDown={event => {
               event.stopPropagation();
               onPointerDownPin?.(pin, event);
             }}
             onClick={event => {
               event.stopPropagation();
-              onClickPin?.(pin, screenPointOf(entry), entry.anchorVisible, event);
+              onClickPin?.(pin, screenPointOf(entry), isOffscreen ? false : entry.anchorVisible, event);
             }}
           >
             {visual.status && (
@@ -514,16 +497,22 @@ export function WorldAvatarPinStage({
                 <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
               )}
             </span>
-            {pin.unverifiedCount > 1 && (
+            {!isOffscreen && pin.unverifiedCount > 1 && (
               <span className="unified-avatar-pin-badge" data-testid="unified-pin-badge">
                 {pin.unverifiedCount}
               </span>
             )}
           </button>
         );
+        return isOffscreen ? (
+          <Tooltip key={pin.id} content={offscreenHint} placement="start" focusTrigger="always" hasHoverIndication={false}>
+            {pinButton}
+          </Tooltip>
+        ) : pinButton;
       })}
       {freeCanvasDraft && freeDraftAnchor && (
         <span
+          ref={freeDraftPinRef}
           className="canvas-screen-pin canvas-screen-pin-avatar"
           role="button"
           tabIndex={0}
@@ -566,7 +555,7 @@ export function WorldAvatarPinStage({
             aria-label="恢复未发送评论"
             data-testid="free-canvas-parked-pin"
             style={pinCssVars(wx, wy, ox, oy)}
-            onPointerEnter={event => onHoverFreeDraft?.(entry, screenPointOf(parkedEntry), event)}
+            onPointerEnter={event => onHoverFreeDraft?.(entry, dropPinCenterOf(parkedEntry), event)}
             onPointerLeave={event => onLeaveFreeDraft?.(entry, event)}
             onPointerDown={event => {
               event.stopPropagation();
@@ -574,7 +563,7 @@ export function WorldAvatarPinStage({
             }}
             onClick={event => {
               event.stopPropagation();
-              onResumeFreeDraft?.(entry, screenPointOf(parkedEntry));
+              onResumeFreeDraft?.(entry, dropPinCenterOf(parkedEntry));
             }}
           >
             <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
@@ -733,7 +722,20 @@ export const WorldAvatarPinLayer = memo(function WorldAvatarPinLayer({
     if (!anchorStore) return;
     anchorStore.setPinAvoidanceOffsets(computed.avoidOffsets);
     anchorStore.setPlaneDockedPins(computed.planeDocked);
-  }, [anchorStore, computed.avoidOffsets, computed.planeDocked]);
+    if (!visible || !hasAnyPins) {
+      anchorStore.setVisiblePinEntries?.([]);
+      return;
+    }
+    const nextVisible = computed.entries.map(e => ({ space: e.space, wx: e.wx, wy: e.wy, ox: e.ox, oy: e.oy }));
+    for (const entry of parkedFreeDrafts ?? EMPTY) {
+      if (entry?.worldPoint && Number.isFinite(entry.worldPoint.x) && Number.isFinite(entry.worldPoint.y)) {
+        nextVisible.push({ space: 'world', wx: entry.worldPoint.x, wy: entry.worldPoint.y, ox: 0, oy: 0 });
+      }
+    }
+    anchorStore.setVisiblePinEntries?.(nextVisible);
+  }, [anchorStore, visible, hasAnyPins, computed.avoidOffsets, computed.planeDocked, computed.entries, parkedFreeDrafts]);
+
+  useEffect(() => () => { anchorStore?.setVisiblePinEntries?.([]); }, [anchorStore]);
 
   const resolveEventScreenPoint = useMemo(() => entry => {
     const curPlaneRect = planeRectRef.current

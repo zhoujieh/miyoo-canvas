@@ -1,3 +1,5 @@
+import { normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
+
 export const PIN_SIZE = 34;
 export const COMPOSER_WIDTH = 320;
 export const VOICE_COMPOSER_WIDTH = 220;
@@ -254,9 +256,16 @@ export function hoverBridge(point, pos, height) {
 }
 
 export function waitForFrame(bridges, scene, route, previousKey) {
+  const normalizedTarget = route ? normalizeAnchorRouteKey(route) : '';
   function ready() {
     const frame = bridges.get(scene);
-    return frame?.ready && (!previousKey || previousKey !== frame.documentKey) && (!route || frame.state.route === route) ? frame : null;
+    if (!frame?.ready) return null;
+    if (previousKey && previousKey === frame.documentKey) return null;
+    if (normalizedTarget) {
+      const liveRoute = frame.state?.route ? normalizeAnchorRouteKey(frame.state.route) : '';
+      if (liveRoute !== normalizedTarget) return null;
+    }
+    return frame;
   }
   const frame = ready();
   if (frame) return Promise.resolve(frame);

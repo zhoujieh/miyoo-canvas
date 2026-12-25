@@ -1,10 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { animate } from 'motion/mini';
-import { AnimatePresence, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
 import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
-export { AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
+export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
 
 export const SHARED_LAYOUT_SPRING = {
   type: 'spring',
@@ -363,7 +363,7 @@ export function useAnimatedPanelHeight(panelRef, partRefs) {
 export function usePinLanding(ref, id) {
   useLayoutEffect(() => {
     if (!id || !ref.current || reducedMotion()) return;
-    const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'fast');
+    const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'base');
     return () => animation.stop();
   }, [ref, id]);
 }

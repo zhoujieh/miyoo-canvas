@@ -15,65 +15,6 @@
   color: var(--colors-text);
 }
 
-/* 顶栏：极简紧凑（左：会话切换；右：切回极简 / 收起；统一 16px 水平基线，独立层级与清晰底边界隔离滚动区） */
-.csc-header {
-  flex: none;
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  min-block-size: 40px;
-  padding: var(--spacing-sm) var(--spacing-lg);
-  background: var(--colors-surface);
-  border-block-end: 1px solid var(--edge-weak);
-}
-
-.csc-header-lead {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  flex: 1 1 auto;
-}
-
-.csc-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xxs);
-  flex: none;
-}
-
-.csc-session-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  max-inline-size: 240px;
-  block-size: 28px;
-  margin-inline-start: calc(-1 * var(--spacing-sm));
-  padding: 0 var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text);
-  font: var(--typography-body-sm);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.csc-session-trigger:hover {
-  background: var(--fill-hover);
-}
-
-.csc-session-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 长对话温和提示条：单行轻噪，无硬分割线 */
 .csc-long-hint {
   flex: none;
@@ -203,19 +144,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-xs);
-  min-block-size: 30px;
-  padding: var(--spacing-xs) var(--spacing-md);
-  border: none;
+  gap: var(--spacing-sm);
+  min-block-size: 44px;
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+  border: 0;
   border-radius: var(--rounded-md);
-  background: var(--fill-hover);
-  color: var(--colors-text);
+  background: color-mix(in srgb, var(--colors-warning) 11%, var(--colors-surface));
+  color: color-mix(in srgb, var(--colors-warning) 82%, var(--colors-text));
   font: var(--typography-body-sm);
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .csc-change-row:hover {
-  background: var(--fill-selected);
+  background: color-mix(in srgb, var(--colors-warning) 15%, var(--colors-surface));
+}
+
+:root[data-theme="dark"] .csc-change-row {
+  background: color-mix(in srgb, var(--colors-warning) 10%, var(--colors-surface));
+  color: color-mix(in srgb, var(--colors-warning) 68%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row:hover {
+  background: color-mix(in srgb, var(--colors-warning) 14%, var(--colors-surface));
 }
 
 .csc-change-label {
@@ -224,35 +174,49 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--colors-text-secondary);
+  color: inherit;
+  font-weight: 500;
 }
 
 .csc-change-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xxs);
+  gap: var(--spacing-xs);
   flex: none;
 }
 
-/* 回到现场轻提示条：无硬边 */
-.csc-restore-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--rounded-md);
-  background: var(--fill-control);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
+.csc-change-row .csc-change-restore-btn.ui-icon-button {
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--colors-warning) 78%, var(--colors-text));
 }
 
-.csc-restore-crop {
-  inline-size: 48px;
-  block-size: 36px;
-  object-fit: cover;
-  border-radius: var(--rounded-sm);
-  border: 1px solid var(--edge-weak);
-  flex: none;
+.csc-change-row .csc-change-restore-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 88%, var(--colors-text));
+}
+
+.csc-change-row .csc-change-verify-btn.ui-button {
+  border: 0;
+  background: color-mix(in srgb, var(--colors-warning) 16%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 86%, var(--colors-text));
+}
+
+.csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 23%, transparent);
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-restore-btn.ui-icon-button {
+  color: color-mix(in srgb, var(--colors-warning) 66%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-verify-btn.ui-button {
+  background: color-mix(in srgb, var(--colors-warning) 14%, transparent);
+  color: color-mix(in srgb, var(--colors-warning) 72%, var(--colors-text));
+}
+
+:root[data-theme="dark"] .csc-change-row .csc-change-verify-btn.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--colors-warning) 20%, transparent);
 }
 
 /* 内嵌拍板卡层级收敛：去外框粗边，靠表面色阶、圆角与留白成组 */
@@ -280,7 +244,7 @@
   background: var(--fill-selected);
 }
 
-/* 底部追问输入区：100% 不透明实体底色覆盖整个 ChatLayout compact dock（含外侧 8px 留白），彻底隔绝历史消息穿透，左/右/下统一 16px 舒适均衡间距 */
+/* 底部追问输入区：无硬分隔线，顶部留白区以柔和背景渐变自然遮盖滚动经过的历史消息，左/右/下统一 16px 舒适均衡间距 */
 .csc-footer {
   position: relative;
   display: flex;
@@ -289,66 +253,59 @@
   margin-block-end: calc(-1 * var(--spacing-sm));
   padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
   background: var(--colors-surface);
-  border-block-start: 1px solid var(--edge-weak);
 }
 
 .csc-footer::before {
   content: "";
   position: absolute;
-  inset-block-start: -13px;
+  inset-block-end: 100%;
   inset-inline: 0;
-  block-size: 12px;
+  block-size: var(--spacing-xl);
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--colors-surface) 92%, transparent));
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--colors-surface) 64%, transparent) 55%,
+    var(--colors-surface) 100%
+  );
 }
 
-.csc-context-strip {
+/* 叠加态输入栈：弱化后层抽屉灰阶，突出前层输入框视觉层级，并通过 --_chat-composer-radius 同心圆角无缝叠合 */
+.csc-composer-stack {
+  --_chat-composer-radius: var(--rounded-composer-multiline);
+  --color-background-muted: color-mix(in srgb, var(--colors-text) 4%, transparent);
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: 0 0 var(--spacing-sm);
 }
 
-.csc-style-summary-bar {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  padding: 6px var(--spacing-md);
-  border: none;
-  border-radius: var(--rounded-md);
-  background: var(--fill-hover);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
+.csc-composer-stack[data-multiline="true"] {
+  --_chat-composer-radius: var(--rounded-composer-multiline);
 }
 
-.csc-style-summary-bar > .csc-style-summary-text {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.csc-drawer-group {
+  display: contents;
 }
 
 .csc-composer-shell {
+  position: relative;
+  z-index: 2;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: var(--spacing-sm);
-  border: 1px solid var(--colors-border);
-  border-radius: var(--rounded-capsule);
-  background: color-mix(in srgb, var(--colors-surface) 94%, var(--colors-text) 6%);
-  transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
+  border: 0;
+  border-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  background: color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%);
+  box-shadow: none;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .csc-composer-shell[data-multiline="true"] {
-  padding: var(--spacing-md);
-  border-radius: var(--rounded-composer-multiline);
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-sm);
 }
 
 .csc-composer-shell:focus-within {
-  background: var(--colors-surface);
-  border-color: var(--focus-ring);
+  background: color-mix(in srgb, var(--colors-surface) 90%, var(--colors-text) 10%);
 }
 
 .csc-composer-input {
@@ -393,10 +350,4 @@
 
 .csc-voice-summarizing {
   padding: var(--spacing-xs);
-}
-
-/* 键盘导航专属焦点环 */
-html[data-input-modality="keyboard"] .csc-session-trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }

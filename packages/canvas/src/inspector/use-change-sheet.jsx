@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { deriveSheetSummary, hydrateServerChangeSheet, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { readJsonResponse, requestJson } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
@@ -150,7 +151,7 @@ export function useChangeSheet({
     const changes = buildStyleDiffChanges(beforeDraft, afterDraft);
     if (!changes.length) return null;
     const anchor = element.anchor ?? null;
-    const point = anchor?.element?.point ?? normalizeElementPoint(element.rect, page.device);
+    const point = deriveBoardPointFromAnchor(anchor) ?? normalizeElementPoint(element.rect, page.device) ?? anchor?.element?.point;
     const anchorId = element.anchorId ?? anchor?.anchorId ?? null;
     return mutateDraftWithRetry(current => ({
       op: 'upsertStyle',

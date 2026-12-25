@@ -40,7 +40,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   selectedNodeId = null, onPickSurfaceNode = null,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   canWriteAnnotation = true, canCollaborateAgent = true, canManageScenarios = true,
-  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, cameraStore = canvasCameraStore, anchorStore = canvasAnchorStore, worldPinLayer = null, parkedDraftHandlers = null, changeItemsByAnnotationId, suppressedBoardIds = null, suppressEmptyState = false, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, onResumeInterruptedBoard = null, onFreeCanvasChat = null, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -527,9 +527,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         if (mode === 'comment') {
           const overInteractiveControl = Boolean(event.target.closest?.('[data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule, .canvas-guide, .companion-entry-portal, .unified-pin-layer, .canvas-pin-layer, .canvas-inline-surface, button:not(.board-hit-target), a, input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'));
           const canFreeChatPointer = Boolean(canCollaborateAgent && !isPublicReview && onFreeCanvasChat && !overInteractiveControl);
-          if ((event.target.closest?.('.board-hit-target') || canFreeChatPointer) && !event.buttons &&
-              event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
-            setPointer({ x: event.clientX, y: event.clientY });
+          const overValidTarget = Boolean(event.target.closest?.('.board-hit-target') || canFreeChatPointer);
+          if (overValidTarget && event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
+            if (!event.buttons) setPointer({ x: event.clientX, y: event.clientY });
+            else if (gesture.current?.moved) setPointer(null);
           } else setPointer(null);
         }
       }}
@@ -599,7 +600,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       overlays={overlays} hidePassivePins={Boolean(canCollaborateAgent && !isPublicReview)} hideDraftComposer={Boolean(canCollaborateAgent && !isPublicReview)} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} directTargetAgent={directTargetAgent} directNeedsAgentPick={directNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={directAgents} onSelectDirectTargetAgent={onSelectDirectTargetAgent}
       agents={sceneAgents} changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled}
-      onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
+      onPositionMarker={positionMarker} onZoomCluster={expandCluster} parkedDraftHandlers={parkedDraftHandlers} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       cameraStore={cameraStore} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;

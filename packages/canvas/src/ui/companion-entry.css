@@ -13,8 +13,15 @@
   justify-content: flex-end;
 }
 
-.companion-entry-portal[data-expand-dir="left"] > .companion-morph-surface {
+.companion-entry-portal[data-expand-dir="left"] .companion-entry-glide,
+.companion-entry-portal[data-expand-dir="left"] .companion-morph-surface {
   flex: none;
+}
+
+.companion-entry-glide {
+  display: flex;
+  flex: none;
+  will-change: transform;
 }
 
 /* 气泡上下文展开浮层根与头像容器本体双向形变壳 */
@@ -34,37 +41,57 @@
   position: fixed;
   inset: auto;
   z-index: 60;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
   pointer-events: auto;
   overflow: hidden;
-  will-change: transform, width, height, border-radius;
+  border-radius: var(--rounded-panel);
+  will-change: transform, width, height, opacity;
+  transition: none;
+}
+
+.companion-entry-portal--pin-morph.companion-morph-surface--pin[data-anchor-edge="bottom"] {
+  justify-content: flex-end;
+}
+
+.companion-entry-portal--pin-morph.companion-morph-surface--pin[data-expand-dir="left"] {
+  align-items: flex-end;
 }
 
 .companion-pin-morph-inner,
 .companion-morph-surface-inner {
   position: relative;
   z-index: 2;
+  flex: none;
   border-radius: inherit;
 }
 
-.companion-pin-morph-avatar-ghost {
+.companion-pin-morph-avatar {
   position: absolute;
   inset-block-end: 0;
   inset-inline-start: 0;
-  z-index: 3;
+  z-index: 5;
+  box-sizing: border-box;
   inline-size: 34px;
   block-size: 34px;
+  padding: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: var(--rounded-full);
+  background: var(--colors-cursor-outline);
+  color: var(--colors-text);
   pointer-events: none;
 }
 
-.companion-morph-surface--pin[data-expand-dir="left"] > .companion-pin-morph-avatar-ghost {
+.companion-morph-surface--pin[data-expand-dir="left"] > .companion-pin-morph-avatar {
   inset-inline-start: auto;
   inset-inline-end: 0;
 }
 
-.companion-morph-surface--pin[data-anchor-edge="top"] > .companion-pin-morph-avatar-ghost {
+.companion-morph-surface--pin[data-anchor-edge="top"] > .companion-pin-morph-avatar {
   inset-block-end: auto;
   inset-block-start: 0;
 }
@@ -81,11 +108,19 @@
   position: relative;
   pointer-events: auto;
   overflow: visible;
-  will-change: width, border-radius;
+  border-radius: var(--rounded-panel);
+  will-change: width, height;
 }
 
-.companion-morph-surface[data-morphing="true"] {
+.companion-morph-surface[data-morphing="true"],
+.companion-morph-surface[data-stage="session-card"] {
   overflow: hidden;
+}
+
+.companion-morph-surface[data-stage="session-card"] {
+  background-color: var(--colors-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .companion-card-content {
@@ -93,31 +128,49 @@
   border-radius: inherit;
 }
 
-/* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时保留 1px 柔和极光细边 */
-.companion-morph-surface[data-stage="pill"] {
-  block-size: 44px;
+/* 44×44px 品牌微光悬浮球：极光底色落在伪元素层按透明度平滑淡入淡出，避免退回头像时 radial-gradient 瞬时跳变 */
+.companion-morph-surface:not(.companion-morph-surface--pin)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
   background: radial-gradient(
     circle at 30% 24%,
     color-mix(in srgb, var(--colors-white) 96%, var(--colors-inspect) 4%) 0%,
     color-mix(in srgb, var(--colors-surface) 92%, var(--colors-review) 8%) 68%,
     color-mix(in srgb, var(--colors-surface) 86%, var(--colors-inspect) 14%) 100%
   );
-  box-shadow:
-    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 86%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
-    0 6px 18px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
-    0 2px 8px color-mix(in srgb, var(--colors-review) 14%, transparent),
-    0 2px 6px var(--glass-shadow-popup);
-  transition: box-shadow var(--motion-base) var(--ease-out), background var(--motion-base) var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out);
 }
 
-:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"] {
+:root[data-theme="dark"] .companion-morph-surface:not(.companion-morph-surface--pin)::before {
   background: radial-gradient(
     circle at 32% 24%,
     color-mix(in srgb, var(--colors-inspect) 24%, var(--colors-surface)) 0%,
     color-mix(in srgb, var(--colors-review) 14%, var(--colors-surface)) 58%,
     color-mix(in srgb, var(--colors-surface) 92%, var(--colors-black)) 100%
   );
+}
+
+.companion-morph-surface[data-stage="pill"]::before {
+  opacity: 1;
+}
+
+.companion-morph-surface[data-stage="pill"] {
+  min-block-size: 44px;
+  box-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 86%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 6px 18px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 2px 8px color-mix(in srgb, var(--colors-review) 14%, transparent),
+    0 2px 6px var(--glass-shadow-popup);
+  transition: box-shadow var(--motion-base) var(--ease-out);
+}
+
+:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"] {
   box-shadow:
     inset 0 1px 1px color-mix(in srgb, var(--colors-white) 16%, transparent),
     0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
@@ -258,95 +311,6 @@
   flex-direction: column;
   gap: var(--spacing-xxs);
   padding-inline: var(--spacing-xs);
-}
-
-.companion-pin-context-bar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
-  inline-size: 100%;
-  padding: 6px var(--spacing-sm);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: var(--fill-hover);
-  color: var(--colors-text);
-  font: var(--typography-caption);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.companion-pin-context-bar:hover {
-  background: var(--fill-selected);
-}
-
-.companion-pin-context-head {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  inline-size: 100%;
-}
-
-.companion-pin-context-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--rounded-full);
-  background: var(--fill-selected);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
-  font-weight: 600;
-}
-
-.companion-pin-context-badge[data-tone="accent"],
-.companion-pin-context-badge[data-tone="working"] {
-  background: color-mix(in srgb, var(--colors-inspect) 14%, transparent);
-  color: var(--colors-inspect);
-}
-
-.companion-pin-context-badge[data-tone="warning"] {
-  background: color-mix(in srgb, var(--colors-warning) 16%, transparent);
-  color: var(--colors-warning);
-}
-
-.companion-pin-context-badge[data-tone="success"] {
-  background: color-mix(in srgb, var(--colors-success) 16%, transparent);
-  color: var(--colors-success);
-}
-
-.companion-pin-context-badge[data-tone="danger"] {
-  background: color-mix(in srgb, var(--colors-danger) 16%, transparent);
-  color: var(--colors-danger);
-}
-
-.companion-pin-context-headline {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--colors-text);
-  font-weight: 500;
-}
-
-.companion-pin-context-chevron {
-  flex: none;
-  color: var(--colors-text-tertiary);
-}
-
-.companion-pin-context-subtext {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  color: var(--colors-text-secondary);
-  line-height: 1.35;
-}
-
-.companion-pin-context-bar[data-tone="danger"] .companion-pin-context-subtext {
-  color: var(--colors-danger);
 }
 
 .companion-style-summary-bar {
@@ -726,16 +690,15 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
     calc(var(--miyoo-camera-x, 0px) + var(--pin-wx, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-ox, 0px)),
     calc(var(--miyoo-camera-y, 0px) + var(--pin-wy, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-oy, 0px)),
     0
-  ) translate(-50%, -50%);
+  ) translateY(-100%);
   will-change: transform;
 }
 
 .world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar[data-pin-space="plane"] {
-  transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translate(-50%, -50%);
+  transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translateY(-100%);
 }
 
-.unified-avatar-pin[data-selected="true"],
-.unified-avatar-pin[data-pin-expanded="true"] {
+.unified-avatar-pin[data-selected="true"]:not([data-pin-morphed="true"]) {
   z-index: 2;
   box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
 }
@@ -780,7 +743,7 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
 }
 
 /* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
-html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-chip, .companion-style-undo-btn, .companion-ask-option, .companion-pin-context-bar, .companion-pin-avatar-trigger, .unified-avatar-pin):focus-visible {
+html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-chip, .companion-style-undo-btn, .companion-ask-option, .companion-pin-avatar-trigger, .unified-avatar-pin):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

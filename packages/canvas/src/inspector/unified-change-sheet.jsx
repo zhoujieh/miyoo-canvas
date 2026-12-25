@@ -3,6 +3,7 @@ import { Glyph } from '../ui/icons';
 import {
   Button,
   Card,
+  ChatSendButton,
   Text,
   TextInput,
   Tooltip,
@@ -188,7 +189,7 @@ export function UnifiedChangeSheet({
     onNotifyAgent?.(phase, agent.agentId);
   }
 
-  function renderAgentDispatchBar(phase) {
+  function renderAgentDispatchBar() {
     const activeDispatchAgent = dispatchTargetAgent || dispatchAgents[0] || null;
 
     if (!activeDispatchAgent) {
@@ -225,6 +226,7 @@ export function UnifiedChangeSheet({
             anchorRef={sessionTriggerRef}
             placement="above"
             alignment="start"
+            matchAnchorWidth
             testId="change-sheet-agent-picker"
             focusNonce={pickerFocusNonce}
             view="create"
@@ -245,7 +247,6 @@ export function UnifiedChangeSheet({
 
     const triggerLabel = formatSheetAgentChipLabel(activeDispatchAgent, dispatchAgents);
     const triggerTip = formatSheetAgentTooltip(activeDispatchAgent);
-    const sendLabel = phase === 'rework' ? '重发' : '发送';
 
     return (
       <div
@@ -281,22 +282,24 @@ export function UnifiedChangeSheet({
             <Glyph name="ChevronDown" size={12} className="change-sheet-session-trigger-chevron" />
           </button>
         </Tooltip>
-        <Button
-          size="sm"
-          variant="primary"
-          className="change-sheet-send-btn"
-          data-testid="change-sheet-agent-send"
-          data-agent-target={activeDispatchAgent.agentId}
-          label={sendLabel}
-          isLoading={Boolean(delivery.inFlight)}
-          isDisabled={Boolean(delivery.inFlight)}
-          onClick={() => handleDispatchToAgent(activeDispatchAgent, phase)}
-        />
+        <Tooltip content="发送" placement="above" alignment="end" hasHoverIndication={false}>
+          <ChatSendButton
+            size="sm"
+            className="change-sheet-send-btn companion-send-btn"
+            data-testid="change-sheet-agent-send"
+            data-agent-target={activeDispatchAgent.agentId}
+            aria-label="发送"
+            sendIcon={<Glyph name="ArrowUp" size={18} />}
+            isDisabled={Boolean(delivery.inFlight)}
+            onSend={() => handleDispatchToAgent(activeDispatchAgent, 'initial')}
+          />
+        </Tooltip>
         <AgentPickerPopover
           open={pickerOpen}
           anchorRef={sessionTriggerRef}
           placement="above"
           alignment="start"
+          matchAnchorWidth
           testId="change-sheet-agent-picker"
           focusNonce={pickerFocusNonce}
           view={pickerView}
@@ -323,7 +326,7 @@ export function UnifiedChangeSheet({
   function renderFooterAction() {
     switch (summary.primaryAction) {
       case 'notify_agent':
-        return renderAgentDispatchBar('initial');
+        return renderAgentDispatchBar();
       case 'unconfirmed_batch':
         return <div className="change-sheet-footer-actions">
           {unconfirmedBatch && onRetryBatch && (
@@ -352,7 +355,7 @@ export function UnifiedChangeSheet({
             onClick={() => onRefreshCurrentPage?.()} />
         );
       case 'notify_rework':
-        return renderAgentDispatchBar('rework');
+        return renderAgentDispatchBar();
       default:
         return null;
     }

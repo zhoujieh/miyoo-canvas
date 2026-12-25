@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { canReplyToItem, nextUnverifiedItemId, sameReviewVersion } from './change-sheet-model.mjs';
+import { canReplyToItem, canVerifyItem, nextUnverifiedItemId, sameReviewVersion } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 import { requestJson, requestJsonResponse } from '../lib/request-json.mjs';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
@@ -183,22 +183,26 @@ export function useChangeSheetDeliveryActions({
   const verifyItems = useCallback(async (itemIds, { allowPending = false } = {}) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
-    const reviewed = ids.map(id => stateItems.find(item => item.id === id));
+    const reviewed = ids.map(id => ({ id, item: stateItems.find(item => item.id === id) }));
     return enqueue(async () => {
-      setError('');
-      try {
+      reportError('');
+      const executeVerify = async () => {
         // MCP 的分项回报可能早于 SSE。只在用户刚核对的版本仍有效时使用最新整单 ETag。
         const current = await fetchChanges();
+        const latestById = new Map((current.data?.items ?? []).map(entry => [entry.id, entry]));
+        if (ids.every(id => latestById.get(id)?.status === 'verified')) {
+          return { alreadyVerified: true };
+        }
         if (!allowPending) {
-          for (const item of reviewed) {
-            const latest = current.data.items.find(entry => entry.id === item?.id);
-            if (!sameReviewVersion(item, latest)) {
+          for (const { id, item } of reviewed) {
+            const latest = latestById.get(id);
+            if (item ? !sameReviewVersion(item, latest) : !canVerifyItem(latest)) {
               throw new Error('待验条目已变化，请重新核对后再验证');
             }
           }
         }
         const etag = etagRef.current ?? 'missing';
-        const result = await requestJson('/api/changes/verify', {
+        return requestJson('/api/changes/verify', {
           method: 'POST',
           etag,
           withPageToken: true,
@@ -209,6 +213,19 @@ export function useChangeSheetDeliveryActions({
             ...(allowPending ? { allowPending: true } : {}),
           },
         });
+      };
+      try {
+        let result;
+        try {
+          result = await executeVerify();
+        } catch (err) {
+          if (err?.status === 409 && err?.code === 'ETAG_CONFLICT') {
+            result = await executeVerify();
+          } else {
+            throw err;
+          }
+        }
+        if (result?.alreadyVerified) return true;
         const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         if (nextFocus && result.data) {
@@ -228,12 +245,12 @@ export function useChangeSheetDeliveryActions({
         }
         return true;
       } catch (err) {
-        setError(err.message);
+        reportError(err.message);
         await fetchChanges().catch(() => {});
         return false;
       }
     });
-  }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, setError, stateItems]);
+  }, [enqueue, fetchChanges, applyServerPayload, etagRef, payloadRef, reportError, stateItems]);
 
   const markHandled = useCallback(async itemIds => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);

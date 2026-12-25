@@ -231,13 +231,29 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   assert.equal(declarations(cardCss, '.csc-composer-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
   assert.equal(declarations(cardCss, '.csc-composer-input').get('line-height'), '20px');
 
-  // Chat 底部输入区 100% 不透明实体底色（隔绝历史消息穿透）与均衡底边距 + 多行操作栏独占底行守卫
+  // Chat 底部输入区无硬分隔线（顶缘渐变自然过渡）+ 100% 不透明实体底色 + 均衡底边距 + 无边框输入壳 + 多行操作栏独占底行守卫
   const cscFooter = declarations(cardCss, '.csc-footer');
   assert.equal(cscFooter.get('background'), 'var(--colors-surface)');
   assert.equal(cscFooter.get('padding'), 'var(--spacing-sm) var(--spacing-lg) var(--spacing-lg)');
+  assert.equal(cscFooter.get('border-block-start'), undefined);
+  const cscStack = declarations(cardCss, '.csc-composer-stack');
+  assert.equal(cscStack.get('--color-background-muted'), 'color-mix(in srgb, var(--colors-text) 4%, transparent)');
   const cscComposer = declarations(cardCss, '.csc-composer-shell');
-  assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 94%, var(--colors-text) 6%)');
+  assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%)');
+  assert.equal(cscComposer.get('border'), '0');
+  assert.equal(cscComposer.get('box-shadow'), 'none');
   assert.notEqual(cscComposer.get('background'), 'var(--fill-hover)');
   const multilineGrid = declarations(entryCss, '.companion-composer-grid[data-multiline="true"]');
   assert.match(multilineGrid.get('grid-template-areas') ?? '', /"field field field"\s*"leading \. actions"/);
+
+  // 全局面板圆角与头像-胶囊-完整三态形变稳定圆角 + 退回头像零闪烁守卫
+  const rootTokens = declarations(source.split('@supports')[0], ':root');
+  assert.equal(rootTokens.get('--rounded-panel'), '22px');
+  const pinMorphShell = declarations(entryCss, '.companion-entry-portal--pin-morph.companion-morph-surface--pin');
+  assert.equal(pinMorphShell.get('transition'), 'none');
+  const unifiedPin = declarations(entryCss, '.unified-avatar-pin');
+  assert.doesNotMatch(unifiedPin.get('transition') ?? '', /\bopacity\b/);
+  const cardMorph = declarations(entryCss, '.companion-morph-surface[data-stage="session-card"]');
+  assert.equal(cardMorph.get('background-color'), 'var(--colors-surface)');
+  assert.equal(cardMorph.get('backdrop-filter'), 'none');
 });

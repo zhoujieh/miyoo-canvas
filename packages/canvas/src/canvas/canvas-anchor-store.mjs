@@ -11,7 +11,7 @@
  */
 
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
-import { sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
+import { deriveBoardPointFromAnchor, normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 import { tabBarTotalHeight } from '../board/app-stack.mjs';
 import { isSectionGroup } from './section-model.mjs';
 import { worldRectToScreen, worldToScreen } from './canvas-camera-store.mjs';
@@ -24,13 +24,17 @@ export const ANCHOR_PLACEMENTS = Object.freeze({
 });
 
 export const BOARD_CORNER_PIN_OFFSET = Object.freeze({ ox: -18, oy: 14 });
+/** 不在当前页面的跨页/深层气泡停靠于画板左上角外侧：顶边与画板顶部齐平（oy=+17），右缘距画板左缘 8px（ox=-(8+17)=-25）。 */
+export const BOARD_OFFSCREEN_PIN_OFFSET = Object.freeze({ ox: -25, oy: 17 });
+/** 评论水滴指针左下角尖角对准落点，落钉后保持头像原位不位移（中心较落点偏移 +17, -17）。 */
+export const PIN_DROP_CENTER_OFFSET = Object.freeze({ ox: 17, oy: -17 });
 export const SECTION_TITLE_PIN_GAP_PX = 16;
 export const DEFAULT_SECTION_TITLE_CENTER_OFFSET = 22;
 export const DEFAULT_SECTION_TITLE_WIDTH = 96;
 
 const clamp01 = value => Math.max(0, Math.min(1, value));
 const hasFinitePoint = pt => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
-const normalizeRoute = raw => (typeof raw === 'string' && raw.trim() ? sanitizeAnchorRoute(raw) : '');
+const normalizeRoute = normalizeAnchorRouteKey;
 const routeOfAnchor = anchor => normalizeRoute(anchor?.topology?.route ?? anchor?.route ?? '');
 
 /** 纯代数世界点 → 屏幕坐标投影（零 DOM 查询）。 */
@@ -314,7 +318,11 @@ function extractBoardRecord(rawBoard, layoutNode = null) {
   const w = Number.isFinite(rawBoard.w) ? rawBoard.w : (layoutNode?.w ?? rawBoard.device?.w);
   const h = Number.isFinite(rawBoard.h) ? rawBoard.h : (layoutNode?.h ?? rawBoard.device?.h);
   if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
-  return { id: rawBoard.id, x, y, w, h, title: rawBoard.title ?? rawBoard.id, device: rawBoard.device ?? null };
+  const entryRoute = normalizeRoute(rawBoard.url ?? rawBoard.source?.url ?? rawBoard.source?.path ?? '');
+  return {
+    id: rawBoard.id, x, y, w, h, title: rawBoard.title ?? rawBoard.id, device: rawBoard.device ?? null,
+    ...(entryRoute ? { entryRoute } : {}),
+  };
 }
 
 function extractSectionRecord(rawSection, layoutNode = null) {
@@ -387,6 +395,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
   const sectionTitleMetrics = new Map();
   let pinAvoidanceOffsets = new Map();
   let planeDockedPins = new Map();
+  let visiblePinEntries = [];
   const listeners = new Set();
   const hub = createBridgeAnchorHub({ source: hubSource });
   let version = 0;
@@ -494,6 +503,25 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return (pinId && planeDockedPins.get(pinId)) || null;
   }
 
+  function setVisiblePinEntries(nextEntries) {
+    visiblePinEntries = Array.isArray(nextEntries) ? nextEntries : [];
+  }
+
+  function projectVisiblePinPoints(camera, planeRect) {
+    if (!visiblePinEntries.length || !planeRect) return [];
+    const points = [];
+    for (const entry of visiblePinEntries) {
+      if (!entry) continue;
+      if (entry.space === 'plane') {
+        points.push({ x: (planeRect.left ?? 0) + (entry.ox ?? 0), y: (planeRect.top ?? 0) + (entry.oy ?? 0) });
+      } else if (camera) {
+        const pt = worldToScreen({ x: entry.wx ?? 0, y: entry.wy ?? 0 }, camera, planeRect, { ox: entry.ox ?? 0, oy: entry.oy ?? 0 });
+        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) points.push(pt);
+      }
+    }
+    return points;
+  }
+
   function getBoardContentRect(boardId, bridges = null) {
     const board = boardsById.get(boardId);
     return board ? resolveBoardContentWorldRect(board, bridges?.getStack?.(boardId) ?? null) : null;
@@ -510,7 +538,16 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
 
     if (placement === ANCHOR_PLACEMENTS.CANVAS) {
       const wp = pin.worldPoint ?? pin.point;
-      return hasFinitePoint(wp) ? withAvoid(makeAnchorRecord({ id: pin.id ?? null, placement, wx: wp.x, wy: wp.y })) : null;
+      return hasFinitePoint(wp)
+        ? withAvoid(makeAnchorRecord({
+          id: pin.id ?? null,
+          placement,
+          wx: wp.x,
+          wy: wp.y,
+          ox: PIN_DROP_CENTER_OFFSET.ox,
+          oy: PIN_DROP_CENTER_OFFSET.oy,
+        }))
+        : null;
     }
 
     if (placement === ANCHOR_PLACEMENTS.SECTION) {
@@ -546,6 +583,22 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       anchorVisible,
       route,
     }));
+    const offscreenCorner = (route = null, isCrossRoute = false, meta = null) => ({
+      ...makeAnchorRecord({
+        id: pin.id ?? null,
+        placement,
+        boardId,
+        wx: board.x,
+        wy: board.y,
+        ox: BOARD_OFFSCREEN_PIN_OFFSET.ox,
+        oy: BOARD_OFFSCREEN_PIN_OFFSET.oy,
+        worldBox: boardWorldBox,
+        anchorVisible: false,
+        route,
+      }),
+      isCrossRoute,
+      ...(meta ?? {}),
+    });
 
     if (placement === ANCHOR_PLACEMENTS.BOARD) return boardCorner(true);
 
@@ -559,6 +612,8 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
         boardId,
         wx: contentWorld.x + nx * contentWorld.w,
         wy: contentWorld.y + ny * contentWorld.h,
+        ox: PIN_DROP_CENTER_OFFSET.ox,
+        oy: PIN_DROP_CENTER_OFFSET.oy,
         nx,
         ny,
         worldBox: boardWorldBox,
@@ -570,32 +625,41 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     const bridge = bridges?.get?.(boardId) ?? null;
     const liveReady = Boolean(bridge?.ready);
     const liveRoute = normalizeRoute(bridge?.state?.route);
-    const pinRoute = normalizeRoute(pin.route ?? pin.anchor?.topology?.route ?? pin.anchor?.route);
-    const routeMatches = !pinRoute || !liveRoute || pinRoute === liveRoute;
+    const boardEntryRoute = board.entryRoute || normalizeRoute(pin.anchor?.topology?.entryRoute);
+    const effectiveRoute = liveReady ? liveRoute : (liveRoute || boardEntryRoute);
+    const anchorRoute = normalizeRoute(pin.anchor?.topology?.route ?? pin.anchor?.route);
+    const explicitRoute = normalizeRoute(pin.route);
+    const pinRoute = (anchorRoute && (!explicitRoute || explicitRoute === '/')) ? anchorRoute : (explicitRoute || anchorRoute);
+    const routeMatches = !pinRoute || !effectiveRoute || pinRoute === effectiveRoute;
+    const offscreenMeta = { liveRoute: effectiveRoute || null, boardEntryRoute: boardEntryRoute || null };
     const candidateKeys = [pin.id, pin.anchorId, pin.anchor?.anchorId, pin.annotationIds?.[0]].filter(Boolean);
 
     if (liveReady && routeMatches) {
       const liveHit = lookupAnchorValue(bridge.anchorPoints, candidateKeys);
       if (liveHit.found) {
-        if (liveHit.value === null) return boardCorner(false, pinRoute || liveRoute || null);
+        if (liveHit.value === null) return offscreenCorner(pinRoute || liveRoute || null, false, offscreenMeta);
         const pt = normalizeAnchorPoint(liveHit.value);
         if (pt) return elementAtRatio(pt.x / pt.width, pt.y / pt.height, liveRoute || pinRoute || null);
       }
     }
 
-    // live iframe 已卸载（如缩放 < 0.25x）或尚未回报首次 ANCHOR_POINTS 时，保持最后有效归一化坐标不跳右下角
+    // live iframe 已卸载（如缩放 < 0.25x）或尚未回报首次 ANCHOR_POINTS 时，保持最后有效归一化坐标不跳离原位
     if (routeMatches) {
       const cached = lookupCachedAnchor(bridges, boardId, candidateKeys);
-      if (cached && (!cached.route || !liveRoute || cached.route === liveRoute) && Number.isFinite(cached.nx) && Number.isFinite(cached.ny)) {
+      if (cached && (!cached.route || !effectiveRoute || cached.route === effectiveRoute) && Number.isFinite(cached.nx) && Number.isFinite(cached.ny)) {
         return elementAtRatio(cached.nx, cached.ny, cached.route || pinRoute || null);
       }
-      const fallbackPoint = pin.point ?? pin.anchor?.element?.point ?? null;
+      const hasDeepDisclosure = Boolean(pin.anchor?.overlay || pin.anchor?.trail?.some(step => step?.replayable === true));
+      if (!liveReady && hasDeepDisclosure) {
+        return offscreenCorner(pinRoute || effectiveRoute || null, false, offscreenMeta);
+      }
+      const fallbackPoint = pin.point ?? deriveBoardPointFromAnchor(pin.anchor) ?? null;
       if (hasFinitePoint(fallbackPoint)) {
         return elementAtRatio(fallbackPoint.x, fallbackPoint.y, pinRoute || null);
       }
     }
 
-    return boardCorner(false, pinRoute || null);
+    return offscreenCorner(pinRoute || null, !routeMatches, offscreenMeta);
   }
 
   function syncBridgeAnchors(bridges, pinsOrByBoard) {
@@ -631,6 +695,8 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     getPinAvoidanceOffset,
     setPlaneDockedPins,
     getPlaneDockedPin,
+    setVisiblePinEntries,
+    projectVisiblePinPoints,
     getBoardRect: boardId => boardsById.get(boardId) ?? null,
     getAllBoardRects: () => [...boardsById.values()],
     getSceneBoardRect: boardId => sceneBoardsById.get(boardId) ?? null,
@@ -672,6 +738,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       sectionTitleMetrics.clear();
       pinAvoidanceOffsets = new Map();
       planeDockedPins = new Map();
+      visiblePinEntries = [];
       hub.reset();
       emit();
     },

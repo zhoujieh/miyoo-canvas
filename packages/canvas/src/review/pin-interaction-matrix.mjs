@@ -1,3 +1,5 @@
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 import {
   PIN_LIFECYCLES,
   PIN_PLACEMENTS,
@@ -334,20 +336,23 @@ export function resolvePinMatrixInteraction({
   const commentAnnotationId = draftCommentItem?.annotationId ?? null;
 
   if (eventType !== 'click') {
+    const isAlreadyModified = matrixState === PIN_MATRIX_STATES.AWAITING_VERIFY
+      || (pin.items ?? EMPTY).some(item => item?.status === 'done');
+    const directSessionCard = Boolean(!isPublicReview && isAlreadyModified);
     return {
       matrixState,
       openHoverPreview: false,
-      openSessionCard: false,
-      openComposer: !isPublicReview,
+      openSessionCard: directSessionCard,
+      openComposer: !isPublicReview && !directSessionCard,
       openFreeDraft: false,
       locked: false,
-      targetPhase: isPublicReview ? null : 'composer',
+      targetPhase: isPublicReview ? null : (directSessionCard ? 'session-card' : 'composer'),
       isUnsentDraft,
       styleSummary,
       styleDiffs,
       pendingStyleItemIds,
-      draftId: isFreeCanvasParked ? freeDraftId : (commentAnnotationId ?? commentItemId),
-      draftText: isFreeCanvasParked ? freeDraftText : commentDraftText,
+      draftId: directSessionCard ? null : (isFreeCanvasParked ? freeDraftId : (commentAnnotationId ?? commentItemId)),
+      draftText: directSessionCard ? '' : (isFreeCanvasParked ? freeDraftText : commentDraftText),
       commentItemId,
       commentAnnotationId,
       scrollToTurnId: pin.turnId ?? null,
@@ -384,7 +389,9 @@ export function resolvePinMatrixInteraction({
   }
 
   const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
-  const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
+  const normPinRoute = normalizeAnchorRouteKey(pin.route ?? pin.anchor?.topology?.route ?? pin.anchor?.route ?? '');
+  const normCurrentRoute = normalizeAnchorRouteKey(currentRoute ?? '');
+  const routeMismatch = Boolean(normPinRoute && normCurrentRoute && normPinRoute !== normCurrentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
   const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
   const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
@@ -414,4 +421,205 @@ export function resolvePinMatrixInteraction({
       ? buildAnchorRestoreHint(pin.anchor, pin.route)
       : null,
   };
+}
+
+function pinRouteKey(pin) {
+  return normalizeAnchorRouteKey(pin?.route ?? pin?.anchor?.topology?.route ?? pin?.anchor?.route ?? '');
+}
+
+function pinRouteChainKeys(pin, fallbackEntryKey = '') {
+  const keys = [];
+  const pushKey = raw => {
+    const k = normalizeAnchorRouteKey(raw ?? '');
+    if (!k) return;
+    const exist = keys.indexOf(k);
+    if (exist >= 0) keys.length = exist + 1;
+    else keys.push(k);
+  };
+  pushKey(pin?.anchor?.topology?.entryRoute || fallbackEntryKey);
+  for (const step of pin?.anchor?.trail ?? EMPTY) {
+    if (step?.kind === 'navigate') pushKey(step.route);
+  }
+  pushKey(pin?.anchor?.topology?.route ?? pin?.anchor?.route ?? pin?.route);
+  return keys;
+}
+
+function isRouteAncestorOfLive(candidateRoute, liveRoute, boardAllCandidates, fallbackEntryRoute = '') {
+  if (!candidateRoute || !liveRoute || candidateRoute === liveRoute) return false;
+  for (const item of boardAllCandidates) {
+    const chain = pinRouteChainKeys(item?.pin, item?.boardEntryRoute || fallbackEntryRoute);
+    const liveIdx = chain.indexOf(liveRoute);
+    const candIdx = chain.indexOf(candidateRoute);
+    if (candIdx >= 0 && liveIdx > candIdx) return true;
+  }
+  const candHashIdx = candidateRoute.indexOf('#');
+  const liveHashIdx = liveRoute.indexOf('#');
+  if (candHashIdx < 0 && liveHashIdx > 0 && liveRoute.slice(0, liveHashIdx) === candidateRoute) {
+    return true;
+  }
+  const candBase = candidateRoute.replace(/\/$/, '');
+  if (candBase && candBase !== '' && candHashIdx < 0 && liveHashIdx < 0 && liveRoute.startsWith(`${candBase}/`)) {
+    return true;
+  }
+  return false;
+}
+
+function isAncestorLayerCandidate(cand, visibleOnBoard, allOnBoard) {
+  const pin = cand?.pin;
+  const candRoute = pinRouteKey(pin);
+  const liveRoute = normalizeAnchorRouteKey(
+    cand?.liveRoute
+    ?? visibleOnBoard.find(v => pinRouteKey(v?.pin))?.pin?.route
+    ?? '',
+  );
+  if (candRoute && liveRoute && candRoute !== liveRoute) {
+    return isRouteAncestorOfLive(candRoute, liveRoute, allOnBoard, cand?.boardEntryRoute ?? '');
+  }
+  // 同路由弹窗打开时：底层无 overlay 的父层元素被弹窗遮挡，不当作更深层下钻入口
+  const hasVisibleOverlayPin = visibleOnBoard.some(v => Boolean(v?.pin?.anchor?.overlay));
+  if (hasVisibleOverlayPin && !pin?.anchor?.overlay) {
+    const hasReplay = Boolean(pin?.anchor?.trail?.some(step => step?.replayable === true));
+    if (!hasReplay) return true;
+  }
+  return false;
+}
+
+function pinDrillDepth(pin) {
+  const trailLen = Array.isArray(pin?.anchor?.trail) ? pin.anchor.trail.length : 0;
+  return trailLen + (pin?.anchor?.topology?.frames?.length ?? 0);
+}
+
+function pinDrillPriority(cand) {
+  // 可跨页或可展开弹窗/深层级的气泡优先作为左上角下钻目标，避免同页滚出视口或失配元素抢占下钻入口
+  if (cand?.isCrossRoute) return 0;
+  const pin = cand?.pin;
+  const hasDisclosure = Boolean(pin?.anchor?.overlay || pin?.anchor?.trail?.some(step => step?.replayable === true));
+  return hasDisclosure ? 1 : 2;
+}
+
+/**
+ * 将同一画板上不在当前页/深层级的隐藏气泡聚合为画板左上角唯一入口（绝不散落、不叠角标数字）：
+ * 优先选择可跨页/深层下钻的目标，同优先级内按层级最浅优先（trail 步进最少优先）实现一层一层下钻展开；
+ * 当前已下钻进入子路由或弹窗层时，自动隐去已被遮挡/经过的父层级气泡，避免左上角残留假入口或点击倒退回父页。
+ */
+export function aggregateOffscreenBoardEntries(worldCandidates = EMPTY) {
+  const visible = [];
+  const visibleByBoard = new Map();
+  const allByBoard = new Map();
+  const offscreenByBoard = new Map();
+  for (const cand of worldCandidates ?? EMPTY) {
+    if (!cand) continue;
+    const boardKey = cand.boardId ?? cand.pin?.sceneId ?? null;
+    if (boardKey && cand.pin?.placement === PIN_PLACEMENTS.ELEMENT) {
+      const allList = allByBoard.get(boardKey) ?? [];
+      allList.push(cand);
+      allByBoard.set(boardKey, allList);
+    }
+    const isOffscreenBoardElement = cand.anchorVisible === false
+      && cand.pin?.placement === PIN_PLACEMENTS.ELEMENT
+      && Boolean(boardKey);
+    if (!isOffscreenBoardElement) {
+      visible.push(cand);
+      if (boardKey && cand.pin?.placement === PIN_PLACEMENTS.ELEMENT) {
+        const visList = visibleByBoard.get(boardKey) ?? [];
+        visList.push(cand);
+        visibleByBoard.set(boardKey, visList);
+      }
+      continue;
+    }
+    const bucket = offscreenByBoard.get(boardKey) ?? [];
+    bucket.push(cand);
+    offscreenByBoard.set(boardKey, bucket);
+  }
+  const clustered = [];
+  for (const [boardKey, rawBucket] of offscreenByBoard.entries()) {
+    const visOnBoard = visibleByBoard.get(boardKey) ?? EMPTY;
+    const allOnBoard = allByBoard.get(boardKey) ?? rawBucket;
+    const bucket = rawBucket.filter(cand => !isAncestorLayerCandidate(cand, visOnBoard, allOnBoard));
+    if (!bucket.length) continue;
+    bucket.sort((a, b) => (pinDrillPriority(a) - pinDrillPriority(b)) || (pinDrillDepth(a.pin) - pinDrillDepth(b.pin)));
+    const lead = bucket[0];
+    clustered.push({
+      id: lead.id,
+      pin: lead.pin,
+      boardId: lead.boardId ?? lead.pin?.sceneId ?? null,
+      space: 'world',
+      wx: lead.wx,
+      wy: lead.wy,
+      ox: lead.baseOx,
+      oy: lead.baseOy,
+      anchorVisible: false,
+      isOffscreenCluster: true,
+      offscreenCount: bucket.length,
+      offscreenPins: bucket.map(item => item.pin),
+    });
+  }
+  return { visible, clustered };
+}
+
+/** 生成画板左上角跨页/深层聚合气泡的 Hover 引导提示文案。 */
+export function formatOffscreenPinHint({ offscreenCount = 1 } = {}) {
+  return offscreenCount > 1
+    ? `其他层级还有 ${offscreenCount} 个气泡，点击进入下一层`
+    : '气泡在更深层级，点击进入对应页面';
+}
+
+/**
+ * 跨路由/深层级现场还原与单步逐层下钻闭环：
+ * - `stepMode: 'single'`：仅下钻 1 层（跳下一跳路由或展开下一层弹窗）即停，绝不跨多层连跳；
+ * - `stepMode: 'full'`（默认）：首次下发返回 `{ navigating: true }` 时等待新路由就绪后自动二次回放。
+ */
+export async function restoreAnchorWithCrossRouteReplay({
+  bridges,
+  boardId,
+  anchor,
+  route = null,
+  trustDomain = 'local',
+  stepMode = 'full',
+  waitForFrameImpl = null,
+}) {
+  if (!bridges || !boardId) return { ok: false, located: false };
+  const targetRoute = anchor?.topology?.route ?? anchor?.route ?? route ?? undefined;
+  let frame = bridges.get?.(boardId);
+  if (!frame?.ready && typeof waitForFrameImpl === 'function') frame = await waitForFrameImpl(bridges, boardId);
+  if (!frame?.ready) return { ok: false, located: false };
+
+  const previousKey = frame.documentKey;
+  const first = await frame.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+    anchor,
+    request: Date.now(),
+    trustDomain,
+    stepMode,
+  });
+  if (first?.located) return { ok: true, located: true, result: first };
+  if (first?.navigating && typeof waitForFrameImpl === 'function') {
+    const hopRoute = first.targetRoute || targetRoute;
+    const normalizedTarget = targetRoute ? normalizeAnchorRouteKey(targetRoute) : '';
+    const normalizedHop = hopRoute ? normalizeAnchorRouteKey(hopRoute) : '';
+    const reachedTargetRoute = Boolean(!normalizedTarget || !normalizedHop || normalizedHop === normalizedTarget);
+    if (stepMode === 'single' && !reachedTargetRoute) {
+      return { ok: true, located: false, stepped: true, navigating: true, result: first };
+    }
+    const nextFrame = await waitForFrameImpl(bridges, boardId, hopRoute, previousKey);
+    if (!nextFrame?.ready) {
+      return { ok: stepMode === 'single', located: false, stepped: stepMode === 'single', navigating: true };
+    }
+    const second = await nextFrame.request(BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, {
+      anchor,
+      request: Date.now(),
+      trustDomain,
+      stepMode: stepMode === 'single' ? 'locate' : 'full',
+    });
+    return {
+      ok: Boolean(second?.located || (stepMode === 'single' && second?.stepped)),
+      located: Boolean(second?.located),
+      stepped: stepMode === 'single',
+      replayedAfterNavigate: true,
+      result: second,
+    };
+  }
+  if (stepMode === 'single' && (first?.stepped || first?.navigating)) {
+    return { ok: true, located: false, stepped: true, navigating: Boolean(first?.navigating), result: first };
+  }
+  return { ok: false, located: false, result: first };
 }

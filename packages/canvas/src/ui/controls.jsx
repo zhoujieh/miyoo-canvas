@@ -13,6 +13,7 @@ import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu';
 
 export { Badge } from '@astryxdesign/core/Badge';
+export { Token } from '@astryxdesign/core/Token';
 export { ClickableCard } from '@astryxdesign/core/ClickableCard';
 export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
 export { Grid } from '@astryxdesign/core/Grid';

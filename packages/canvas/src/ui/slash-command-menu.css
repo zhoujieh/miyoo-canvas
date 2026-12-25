@@ -9,6 +9,7 @@
   border-radius: var(--rounded-lg);
   overflow: hidden;
   z-index: 80;
+  will-change: transform, opacity;
 }
 
 .slash-command-menu--portal {
@@ -18,6 +19,7 @@
 }
 
 .slash-command-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xxs);
@@ -25,6 +27,17 @@
   overflow-y: auto;
   min-block-size: 0;
   flex: 1 1 auto;
+  contain: layout style;
+}
+
+.slash-command-active-pill {
+  position: absolute;
+  inset: 0 var(--spacing-xs) auto var(--spacing-xs);
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
 }
 
 .slash-command-group {
@@ -45,6 +58,8 @@
 }
 
 .slash-command-item {
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   display: flex;
   align-items: flex-start;
@@ -57,13 +72,14 @@
   color: var(--colors-text);
   text-align: start;
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
 }
 
-.slash-command-item:hover,
 .slash-command-item[data-active="true"] {
   background: var(--fill-hover);
+}
+
+.slash-command-list[data-has-pill="true"] .slash-command-item[data-active="true"]:not([data-selected="true"]) {
+  background: transparent;
 }
 
 .slash-command-item[data-selected="true"] {
@@ -115,6 +131,7 @@ html[data-input-modality="keyboard"] .slash-command-item:focus-visible {
 
 .slash-command-item-desc {
   font: var(--typography-caption);
+  font-weight: 300;
   color: var(--colors-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;

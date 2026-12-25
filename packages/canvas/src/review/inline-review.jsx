@@ -67,6 +67,7 @@ export function InlinePinLayer({
   onHoverChange,
   onZoomCluster,
   onResumeDraft,
+  parkedDraftHandlers = null,
   voiceState = null,
   voicePoint = null,
   onExpandVoice = null,
@@ -138,14 +139,21 @@ export function InlinePinLayer({
       />
     )}
 
-    {parked.map(entry => (
-      <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
-        aria-label="恢复未发送评论" data-testid="inline-parked-pin"
+    {parked.map(entry => {
+      const isExpanded = parkedDraftHandlers?.expandedPinId === entry.id;
+      const isMorphed = Boolean(isExpanded || (parkedDraftHandlers?.morphedPinId && parkedDraftHandlers.morphedPinId === entry.id));
+      const pt = { x: entry.x + PIN_SIZE / 2, y: entry.y - PIN_SIZE / 2 };
+      return <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
+        aria-label="恢复未发送评论" data-testid="inline-parked-pin" data-pin-id={entry.id}
+        data-pin-expanded={isExpanded ? 'true' : undefined} data-pin-morphed={isMorphed ? 'true' : undefined}
         style={{ left: entry.x + 'px', top: entry.y + 'px' }}
-        onClick={event => { event.stopPropagation(); onResumeDraft?.(entry); }}>
+        onPointerEnter={event => { if (event.pointerType !== 'touch') parkedDraftHandlers?.onHover?.(entry, pt, event); }}
+        onPointerLeave={event => parkedDraftHandlers?.onLeave?.(entry, event)}
+        onPointerDown={event => { event.stopPropagation(); parkedDraftHandlers?.onPointerDown?.(entry, event); }}
+        onClick={event => { event.stopPropagation(); if (parkedDraftHandlers?.onClick) parkedDraftHandlers.onClick(entry, pt, event); else onResumeDraft?.(entry); }}>
         <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
-      </button>
-    ))}
+      </button>;
+    })}
 
   </div>;
 }
@@ -570,6 +578,7 @@ export function InlineReviewOverlay({
   removeTarget = null,
   onOpen,
   onResumeDraft,
+  parkedDraftHandlers = null,
   onZoomCluster,
   onChangeDraftText,
   onSubmitDraft,
@@ -644,8 +653,9 @@ export function InlineReviewOverlay({
   const isDraftMultiline = Boolean(isAdding && (String(draft?.text ?? '').includes('\n') || (draft?.text && composerMultiline)));
   const isCapsuleSurface = (isAdding && !isDraftMultiline) || isVoiceExpanded;
   const previewNote = !activeNote && !draft && !isVoiceExpanded && !isVoiceOptimistic && preview && showPassivePins ? itemsById?.get(preview.id) : null;
-  const viewing = activeNote ?? previewNote;
-  const surfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+  const viewing = hideDraftComposer ? null : (activeNote ?? previewNote);
+  const rawSurfacePoint = (isVoiceExpanded || isVoiceOptimistic) ? voicePoint : isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+  const surfacePoint = rawSurfacePoint ? { ...rawSurfacePoint, x: rawSurfacePoint.x + PIN_SIZE / 2, y: rawSurfacePoint.y - PIN_SIZE / 2 } : null;
 
   useLayoutEffect(() => {
     if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
@@ -693,7 +703,7 @@ export function InlineReviewOverlay({
 
   const visiblePins = (showPassivePins
     ? pins
-    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
+    : (!hideDraftComposer && activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
   ).filter(pin => {
     const boardId = pin.scene ?? itemsById?.get(pin.id)?.scene;
     if (boardId && suppressedBoards?.has(boardId)) return false;
@@ -708,11 +718,11 @@ export function InlineReviewOverlay({
     {(showPassivePins || visiblePins.length > 0 || visibleParked.length > 0 || hasDraftPin || (canWriteAnnotation && (isAdding || isVoiceRecordingNew || isVoiceOptimistic))) && (
       <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
         activeId={activeNote?.id ?? null}
-        onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation ? draftPoint : null} parked={visibleParked}
+        onPinLeave={leavePin} draft={canWriteAnnotation ? draft : null} draftPoint={canWriteAnnotation && !moving ? draftPoint : null} parked={visibleParked}
         voiceState={voice?.state ?? null} voicePoint={voicePoint} onExpandVoice={voice?.expand}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
-        onResumeDraft={onResumeDraft} />
+        onResumeDraft={onResumeDraft} parkedDraftHandlers={parkedDraftHandlers} />
     )}
 
     <CommentPointerAvatar visible={canWriteAnnotation && commentMode}

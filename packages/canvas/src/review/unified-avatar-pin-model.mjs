@@ -1,4 +1,4 @@
-import { computeCanonicalAnchorId } from '@miyoo/schema/element-anchor';
+import { computeCanonicalAnchorId, deriveBoardPointFromAnchor, normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 import { stylePropertyLabel } from '../inspector/style-handoff-model.mjs';
 import { resolveCropRefUrl } from './anchor-crop-uploader.mjs';
 
@@ -49,12 +49,34 @@ const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queu
 const IN_FLIGHT_ITEM_STATUSES = new Set(['notified', 'acked', 'queued', 'processing']);
 const DONE_ITEM_STATUSES = new Set(['done', 'replied']);
 const ERROR_ITEM_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed']);
+const ORPHAN_ANCHOR_STATES = new Set(['scene_missing', 'orphaned', 'removed', 'missing']);
 
 function isVisiblePinItem(item) {
   if (!item || typeof item !== 'object') return false;
   if (item.removedFromSource || item.legacyResolved) return false;
+  if (item.anchorState && ORPHAN_ANCHOR_STATES.has(item.anchorState)) return false;
   if (item.status === 'verified') return false;
   return item.kind === 'comment' || item.kind === 'style' || item.kind === 'prompt';
+}
+
+function hasNormalizedBoardPoint(pt) {
+  return Boolean(pt && pt.space !== 'world' && Number.isFinite(pt.x) && Number.isFinite(pt.y));
+}
+
+export function hasConcreteElementTarget(item) {
+  if (!item || typeof item !== 'object') return false;
+  return Boolean(
+    (typeof item.selector === 'string' && item.selector.trim())
+    || hasNormalizedBoardPoint(item.point)
+    || (typeof item.anchor?.element?.selector === 'string' && item.anchor.element.selector.trim())
+    || hasNormalizedBoardPoint(item.anchor?.element?.point)
+    || (typeof item.anchor?.target?.css === 'string' && item.anchor.target.css.trim())
+    || item.anchor?.element?.bbox,
+  );
+}
+
+function resolveItemOwnerId(item) {
+  return item?.sceneId ?? item?.boardId ?? item?.anchor?.topology?.boardId ?? null;
 }
 
 export function resolveItemWorldPoint(item) {
@@ -72,30 +94,27 @@ export function resolveItemWorldPoint(item) {
   return null;
 }
 
-export function resolvePinPlacement(item, sectionIds = null) {
+export function resolvePinPlacement(item, sectionIds = null, sceneGroupIds = null) {
   if (!item) return PIN_PLACEMENTS.BOARD;
-  if (item.targetType === 'section' || (sectionIds && item.sceneId && sectionIds.has(item.sceneId))) {
+  const ownerId = resolveItemOwnerId(item);
+  if (item.targetType === 'section' || (sectionIds && ownerId && sectionIds.has(ownerId))) {
     return PIN_PLACEMENTS.SECTION;
   }
   if (resolveItemWorldPoint(item)) {
     return PIN_PLACEMENTS.CANVAS;
   }
-  const hasElementTarget = Boolean(
-    item.targetType === 'element'
-    || item.selector
-    || item.point
-    || item.anchor?.element?.selector
-    || item.anchor?.element?.point
-    || item.anchor?.target?.css,
-  );
-  if (hasElementTarget) return PIN_PLACEMENTS.ELEMENT;
+  if (item.targetType === 'scene' || (sceneGroupIds && ownerId && sceneGroupIds.has(ownerId))) {
+    return PIN_PLACEMENTS.BOARD;
+  }
+  if (hasConcreteElementTarget(item)) return PIN_PLACEMENTS.ELEMENT;
   return PIN_PLACEMENTS.BOARD;
 }
 
 export function resolvePinAnchorKey(item, placement = null) {
   const effectivePlacement = placement ?? resolvePinPlacement(item);
+  const ownerId = resolveItemOwnerId(item) || 'unknown';
   if (effectivePlacement === PIN_PLACEMENTS.SECTION) {
-    return `section:${item?.sceneId || 'unknown'}`;
+    return `section:${ownerId}`;
   }
   if (effectivePlacement === PIN_PLACEMENTS.CANVAS) {
     if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
@@ -104,10 +123,10 @@ export function resolvePinAnchorKey(item, placement = null) {
     const worldPt = resolveItemWorldPoint(item);
     const px = Number.isFinite(worldPt?.x) ? Math.round(worldPt.x) : 0;
     const py = Number.isFinite(worldPt?.y) ? Math.round(worldPt.y) : 0;
-    return `canvas:${item?.sceneId || 'unknown'}:${px},${py}:${item?.id || ''}`;
+    return `canvas:${ownerId}:${px},${py}:${item?.id || ''}`;
   }
   if (effectivePlacement === PIN_PLACEMENTS.BOARD) {
-    return `board:${item?.sceneId || 'unknown'}`;
+    return `board:${ownerId}`;
   }
   if (typeof item?.anchorId === 'string' && item.anchorId.trim()) {
     return item.anchorId.trim();
@@ -232,6 +251,8 @@ export function deriveUnifiedAvatarPins({
   changeBatches = [],
   annotations = [],
   sectionIds = null,
+  boardIds = null,
+  sceneGroupIds = null,
   activeAgents = [],
   suppressedBoardIds = null,
   askUserQueue = [],
@@ -299,6 +320,18 @@ export function deriveUnifiedAvatarPins({
   }
 
   const sectionSet = sectionIds instanceof Set ? sectionIds : (Array.isArray(sectionIds) ? new Set(sectionIds) : null);
+  const boardSet = boardIds instanceof Set ? boardIds : (Array.isArray(boardIds) ? new Set(boardIds) : null);
+  const sceneGroupSet = sceneGroupIds instanceof Set ? sceneGroupIds : (Array.isArray(sceneGroupIds) ? new Set(sceneGroupIds) : null);
+  const hasContainerCatalog = Boolean(boardSet || sceneGroupSet);
+  const isMissingContainer = ownerId => Boolean(
+    hasContainerCatalog
+    && ownerId
+    && !String(ownerId).startsWith(':')
+    && ownerId !== 'overview'
+    && !(boardSet && boardSet.has(ownerId))
+    && !(sectionSet && sectionSet.has(ownerId))
+    && !(sceneGroupSet && sceneGroupSet.has(ownerId)),
+  );
   const annotationsById = new Map();
   for (const note of annotations ?? []) {
     if (note?.id) annotationsById.set(note.id, note);
@@ -322,8 +355,10 @@ export function deriveUnifiedAvatarPins({
           authorAvatar: note['x-author-avatar'] ?? null,
         }
       : rawItem;
+    const ownerId = resolveItemOwnerId(enriched);
+    if (!resolveItemWorldPoint(enriched) && isMissingContainer(ownerId)) continue;
 
-    const placement = resolvePinPlacement(enriched, sectionSet);
+    const placement = resolvePinPlacement(enriched, sectionSet, sceneGroupSet);
     const anchorKey = resolvePinAnchorKey(enriched, placement);
     const groupKey = `${placement}:${anchorKey}`;
     const list = groups.get(groupKey) ?? [];
@@ -333,7 +368,8 @@ export function deriveUnifiedAvatarPins({
 
   // 兜底合成尚未同步入修改单的本地 open 评论标注，确保画板内按 C 直发后头像钉零延迟显现
   for (const note of annotations ?? []) {
-    if (!note?.id || note.status === 'resolved' || seenAnnotationIds.has(note.id)) continue;
+    if (!note?.id || note.status === 'resolved' || note.status === 'orphaned' || note.status === 'deleted' || note.status === 'removed' || seenAnnotationIds.has(note.id)) continue;
+    if (isMissingContainer(note.scene ?? null)) continue;
     const synthetic = {
       id: `comment:${note.id}`,
       kind: 'comment',
@@ -352,7 +388,7 @@ export function deriveUnifiedAvatarPins({
       createdAt: note.createdAt ?? null,
       updatedAt: note.updatedAt ?? note.createdAt ?? null,
     };
-    const placement = resolvePinPlacement(synthetic, sectionSet);
+    const placement = resolvePinPlacement(synthetic, sectionSet, sceneGroupSet);
     const anchorKey = resolvePinAnchorKey(synthetic, placement);
     const groupKey = `${placement}:${anchorKey}`;
     const list = groups.get(groupKey) ?? [];
@@ -364,7 +400,7 @@ export function deriveUnifiedAvatarPins({
   for (const [groupKey, items] of groups.entries()) {
     const sorted = [...items].sort((a, b) => String(a.updatedAt ?? a.createdAt ?? '').localeCompare(String(b.updatedAt ?? b.createdAt ?? '')));
     const latest = sorted.at(-1);
-    const placement = resolvePinPlacement(latest, sectionSet);
+    const placement = resolvePinPlacement(latest, sectionSet, sceneGroupSet);
     const anchorId = resolveBareAnchorId(latest, placement);
     const lifecycle = derivePinLifecycle(sorted, activeAgents, { failedItemIds });
     if (lifecycle === PIN_LIFECYCLES.VERIFIED) continue;
@@ -379,9 +415,13 @@ export function deriveUnifiedAvatarPins({
     const sessionId = [...sorted].reverse().find(i => typeof i.sessionId === 'string' && i.sessionId)?.sessionId ?? null;
     const anchor = pickRichestAnchor(sorted, annotationsById);
     const doneStyleItems = sorted.filter(item => item.kind === 'style' && DONE_ITEM_STATUSES.has(item.status));
-    const resolvedSceneId = latest.sceneId ?? anchor?.topology?.boardId ?? null;
+    const resolvedSceneId = resolveItemOwnerId(latest) ?? anchor?.topology?.boardId ?? null;
     const isOverviewCanvas = !resolvedSceneId || String(resolvedSceneId).startsWith(':') || resolvedSceneId === 'overview';
-    const isSceneTarget = Boolean(latest.targetType === 'scene' && placement !== PIN_PLACEMENTS.CANVAS);
+    const isKnownGroupTarget = Boolean(sceneGroupSet && resolvedSceneId && sceneGroupSet.has(resolvedSceneId));
+    const effectiveTargetType = (placement !== PIN_PLACEMENTS.CANVAS && (latest.targetType === 'scene' || isKnownGroupTarget))
+      ? 'scene'
+      : (placement === PIN_PLACEMENTS.BOARD && latest.targetType === 'element' ? 'board' : (latest.targetType ?? null));
+    const isSceneTarget = Boolean(effectiveTargetType === 'scene' && placement !== PIN_PLACEMENTS.CANVAS);
     if ((placement === PIN_PLACEMENTS.CANVAS || isSceneTarget) && !isOverviewCanvas && currentSceneId && !String(currentSceneId).startsWith(':') && resolvedSceneId !== currentSceneId) {
       continue;
     }
@@ -418,15 +458,32 @@ export function deriveUnifiedAvatarPins({
       }
     }
 
+    const anchorBoardPoint = deriveBoardPointFromAnchor(anchor);
+    const elRelPt = anchor?.element?.point ?? null;
+    const isCorruptedElRelPoint = pt => Boolean(
+      pt && elRelPt && anchorBoardPoint
+      && Math.abs(pt.x - elRelPt.x) < 1e-4 && Math.abs(pt.y - elRelPt.y) < 1e-4
+      && (Math.abs(anchorBoardPoint.x - elRelPt.x) > 0.01 || Math.abs(anchorBoardPoint.y - elRelPt.y) > 0.01),
+    );
+    let resolvedBoardPoint = null;
+    for (let idx = sorted.length - 1; idx >= 0; idx -= 1) {
+      const candidatePt = sorted[idx]?.point;
+      if (!candidatePt || !Number.isFinite(candidatePt.x) || !Number.isFinite(candidatePt.y)) continue;
+      if ((sorted[idx]?.kind === 'prompt' || sorted[idx]?.kind === 'style') && isCorruptedElRelPoint(candidatePt)) continue;
+      resolvedBoardPoint = candidatePt;
+      break;
+    }
+    resolvedBoardPoint = resolvedBoardPoint ?? anchorBoardPoint ?? latest.point ?? elRelPt ?? null;
+
     pins.push({
       id: `pin:${groupKey}`,
       anchorId,
       placement,
-      targetType: latest.targetType ?? null,
+      targetType: effectiveTargetType,
       sceneId: resolvedSceneId,
       route: latest.route ?? anchor?.topology?.route ?? null,
       selector: latest.selector ?? anchor?.element?.selector ?? null,
-      point: latest.point ?? anchor?.element?.point ?? null,
+      point: resolvedBoardPoint,
       ...(canvasWorldPoint ? { worldPoint: canvasWorldPoint } : {}),
       anchor,
       items: sorted,
@@ -566,7 +623,9 @@ export function resolvePinInteractionPlan({
   }
 
   const clearStyleItems = Array.isArray(pin.doneStyleItems) ? pin.doneStyleItems : [];
-  const routeMismatch = Boolean(pin.route && currentRoute && pin.route !== currentRoute);
+  const normPinRoute = normalizeAnchorRouteKey(pin.route ?? pin.anchor?.topology?.route ?? pin.anchor?.route ?? '');
+  const normCurrentRoute = normalizeAnchorRouteKey(currentRoute ?? '');
+  const routeMismatch = Boolean(normPinRoute && normCurrentRoute && normPinRoute !== normCurrentRoute);
   const needsRestore = pin.placement === PIN_PLACEMENTS.ELEMENT && (!anchorVisible || routeMismatch);
   const trustPublic = isPublicReview || pin.anchor?.['x-trust-domain'] === 'public';
   const hasReplayableTrail = Boolean(pin.anchor?.trail?.some(step => step?.replayable === true));
