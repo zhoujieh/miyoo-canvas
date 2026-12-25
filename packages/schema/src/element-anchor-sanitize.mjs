@@ -177,7 +177,7 @@ export function sanitizeRelativeSourceFile(rawFile) {
     || HOST_ABS_PATH_PREFIX_RE.test(cleaned)
   ) {
     const marker = /(?:^|\/)((?:packages|apps)\/[^/]+\/src\/.+)$/.exec(cleaned)
-      ?? /(?:^|\/)((?:entry|app)\/src\/.+)$/i.exec(cleaned)
+      ?? /(?:^|\/)((?:entry|app)\/src\/(?:main|ohosTest|test|androidTest)\/.+)$/i.exec(cleaned)
       ?? /(?:^|\/)(src\/.+)$/i.exec(cleaned)
       ?? /(?:^|\/)((?:packages|apps|pages|views|components|modules|client|web|frontend|lib|miniprogram|subpackages|sources|features|ets)\/.+)$/i.exec(cleaned);
     if (marker) {
