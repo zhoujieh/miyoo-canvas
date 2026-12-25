@@ -1,0 +1,12 @@
+{
+  "schema": "miyoo/1",
+  "title": "Future Major V1 Read-Only Snapshot",
+  "scenes": [
+    {
+      "id": "home",
+      "source": {
+        "kind": "placeholder"
+      }
+    }
+  ]
+}

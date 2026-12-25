@@ -1,15 +1,15 @@
 {
   "maxLines": 800,
-  "tolerance": 30,
+  "tolerance": 0,
   "files": {
-    "packages/plugin/src/main.mjs": 911,
-    "packages/server/src/bridge/container.js": 936,
-    "packages/server/src/changes-delivery.mjs": 1132,
-    "packages/server/src/changes.mjs": 2587,
-    "packages/server/src/control.mjs": 1107,
-    "packages/server/src/host-wakeup.mjs": 1040,
+    "packages/plugin/src/main.mjs": 939,
+    "packages/server/src/bridge/container.js": 966,
+    "packages/server/src/changes-delivery.mjs": 1161,
+    "packages/server/src/changes.mjs": 2610,
+    "packages/server/src/control.mjs": 1121,
+    "packages/server/src/host-wakeup.mjs": 1059,
     "packages/server/src/proxy.mjs": 813,
-    "packages/server/src/server.mjs": 1153,
+    "packages/server/src/server.mjs": 1183,
     "scripts/workflow.mjs": 1415
   }
 }

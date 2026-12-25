@@ -1,0 +1,12 @@
+{
+  "schema": "miyoo/0",
+  "id": "golden-v0-full",
+  "slug": "golden-full",
+  "name": "Golden V0 Full Project",
+  "services": [
+    {
+      "id": "web",
+      "origin": "http://127.0.0.1:4173"
+    }
+  ]
+}

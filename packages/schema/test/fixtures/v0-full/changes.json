@@ -1,0 +1,63 @@
+{
+  "schema": "miyoo/0",
+  "projectId": "golden-v0-full",
+  "selectedItemId": "style:home::.btn::color",
+  "items": [
+    {
+      "id": "style:home::.btn::color",
+      "kind": "style",
+      "projectId": "golden-v0-full",
+      "sceneId": "home",
+      "serviceId": "web",
+      "prop": "color",
+      "label": "按钮文字色",
+      "before": "#111111",
+      "after": "#2563eb",
+      "token": null,
+      "note": "增强对比度",
+      "status": "pending",
+      "revision": 1,
+      "deliveredRevision": 0,
+      "pendingDeliveredRevision": null,
+      "deliveredReplyCount": 0,
+      "hasUnverifiedFollowUp": false,
+      "activeBatchId": null,
+      "handledBy": null,
+      "agentSummary": "",
+      "createdAt": "2026-12-11T10:00:00.000Z",
+      "updatedAt": "2026-12-11T10:00:00.000Z",
+      "verifiedAt": null,
+      "verifiedBy": null
+    }
+  ],
+  "batches": [
+    {
+      "batchId": "batch-v0-1",
+      "projectId": "golden-v0-full",
+      "agentId": "agent-web",
+      "serviceId": "web",
+      "sceneIds": ["home"],
+      "status": "notified",
+      "payloadHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryState": "notified",
+      "errorReason": null,
+      "errorMessage": null,
+      "hasHostReceipt": true,
+      "frozenAt": "2026-12-11T10:05:00.000Z",
+      "updatedAt": "2026-12-11T10:05:00.000Z",
+      "ackedAt": null,
+      "reportedAt": null,
+      "frozenItems": [
+        {
+          "id": "style:home::.btn::color",
+          "kind": "style",
+          "revision": 1,
+          "sceneId": "home",
+          "prop": "color",
+          "before": "#111111",
+          "after": "#2563eb"
+        }
+      ]
+    }
+  ]
+}

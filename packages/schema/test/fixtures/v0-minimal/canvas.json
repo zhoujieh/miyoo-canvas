@@ -1,0 +1,12 @@
+{
+  "schema": "miyoo/0",
+  "title": "Minimal V0 Canvas",
+  "scenes": [
+    {
+      "id": "home",
+      "source": {
+        "kind": "placeholder"
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { createOrcaCliOps, ORCA_AGENT_LIST_CACHE_TTL_MS, ORCA_MAX_CONCURRENT_PROCESSES, tryParseOrcaJson as tryParseJson } from './orca-workspace.mjs';
 import { createOrcaLaunchOps } from './orca-launch.mjs';
 import { within } from './project-location.mjs';

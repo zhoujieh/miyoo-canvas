@@ -1,6 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import {
   DEFAULT_MAX_ANNOTATION_BYTES,
   DEFAULT_MAX_ANNOTATION_ITEMS,

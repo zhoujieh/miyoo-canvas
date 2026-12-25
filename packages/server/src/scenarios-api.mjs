@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { boardNeedsIsolatedSubdomain, patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { boardNeedsIsolatedSubdomain, read, SCHEMA_VERSION, validate } from '@miyoo/schema';
+import { patch, write } from './schema-backup.mjs';
 import { LOOPBACK_HOSTS, requestLoopbackEndpoint } from './loopback-http.mjs';
 import { profileDirFor, resolveSafeLocalProfileDir, within } from './project-location.mjs';
 import {
