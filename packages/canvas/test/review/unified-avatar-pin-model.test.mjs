@@ -294,28 +294,29 @@ test('[业务] unified-avatar-pins：撤除 done 临时样式、展开态 expand
   assert.match(html, /data-pin-visual="avatar"/);
   assert.match(html, /data-avatar-status="needs-you"/);
 
-  // 展开某颗头像钉（expandedPinId）时不在钉层重复渲染它，将共享容器无缝交给 Chat 表面，且不再套 data-motion-presence 干扰 FLIP
-  const handedOffHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
+  // 展开某颗头像钉（expandedPinId）时原位保留气泡并标 data-pin-expanded="true" 高亮（彻底剥离 SharedLayoutSurface / layoutId，防止相机移动 FLIP 飞移）
+  const expandedHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
     expandedPinId: 'pin:2',
     pins: [
-      { id: 'pin:1', anchorId: 'anc_1', placement: PIN_PLACEMENTS.CANVAS, lifecycle: PIN_LIFECYCLES.DRAFT, unverifiedCount: 1, kinds: ['prompt'], x: 240, y: 300 },
-      { id: 'pin:2', anchorId: 'anc_2', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], x: 600, y: 120 },
+      { id: 'pin:1', anchorId: 'anc_1', placement: PIN_PLACEMENTS.CANVAS, lifecycle: PIN_LIFECYCLES.DRAFT, unverifiedCount: 1, kinds: ['prompt'], wx: 240, wy: 300 },
+      { id: 'pin:2', anchorId: 'anc_2', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], wx: 600, wy: 120, ox: -18, oy: 14 },
     ],
   }));
-  assert.match(handedOffHtml, /data-pin-id="pin:1"/);
-  assert.match(handedOffHtml, /border-radius:34px/);
-  assert.doesNotMatch(handedOffHtml, /data-pin-id="pin:2"/);
-  assert.doesNotMatch(handedOffHtml, /data-motion-presence="pin"/);
+  assert.match(expandedHtml, /data-pin-id="pin:1"[^>]*data-pin-space="world"/);
+  assert.match(expandedHtml, /data-pin-id="pin:2"[^>]*data-pin-expanded="true"/);
+  assert.match(expandedHtml, /--pin-wx:600px;--pin-wy:120px;--pin-ox:-18px;--pin-oy:14px/);
+  assert.doesNotMatch(expandedHtml, /border-radius:34px/, '彻底剥离 SharedLayoutSurface 共享形变内联样式');
+  assert.doesNotMatch(expandedHtml, /data-motion-presence="pin"/);
 
-  // 仅剩唯一头像钉展开时保持 .unified-pin-layer 容器挂载，收缩时平滑交棒回原位
+  // 仅剩唯一头像钉展开时原位保留该气泡并标记展开高亮态
   const singleExpandedHtml = renderToStaticMarkup(React.createElement(UnifiedAvatarPinStage, {
     expandedPinId: 'pin:only',
     pins: [
-      { id: 'pin:only', anchorId: 'anc_only', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], x: 500, y: 180 },
+      { id: 'pin:only', anchorId: 'anc_only', placement: PIN_PLACEMENTS.BOARD, lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 1, kinds: ['prompt'], wx: 500, wy: 180 },
     ],
   }));
   assert.match(singleExpandedHtml, /data-testid="unified-avatar-pin-layer"/);
-  assert.doesNotMatch(singleExpandedHtml, /data-pin-id="pin:only"/);
+  assert.match(singleExpandedHtml, /data-pin-id="pin:only"[^>]*data-pin-expanded="true"/);
 });
 
 test('[业务] unified-avatar-pin-model：画板干活态（suppressedBoardIds）或活跃 Agent 操作中直接隐藏气泡，干完活保持原样用户头像', () => {
@@ -501,4 +502,49 @@ test('[业务] #130O：评论直发立即生成头像钉、空白画布世界坐
   assert.ok(projectedFallback, '左侧菜单隐藏时场景级需求仍须兜底投影可见');
   assert.equal(projectedFallback.x, 252);
   assert.equal(projectedFallback.y, 120);
+});
+
+test('[业务] #130T-W2：WorldAvatarPinLayer 纯代数世界坐标输出与稳态避让偏移，零 SharedLayoutSurface', async () => {
+  const { createCanvasAnchorStore } = await import('../../src/canvas/canvas-anchor-store.mjs');
+  const { computeWorldPinEntries, WorldAvatarPinStage } = await loadBundledModule('src/review/world-avatar-pins.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const anchorStore = createCanvasAnchorStore();
+  anchorStore.syncScene({
+    scene: {
+      boards: [{ id: 'b-1', x: 100, y: 200, w: 390, h: 844, device: { w: 390, h: 844, bottom: 0 } }],
+      captions: [],
+    },
+  });
+
+  const pins = [
+    { id: 'pin:canvas:1', anchorId: 'c1', placement: PIN_PLACEMENTS.CANVAS, worldPoint: { x: 260, y: 340 }, lifecycle: PIN_LIFECYCLES.DRAFT, unverifiedCount: 1, kinds: ['prompt'] },
+    { id: 'pin:board:1', anchorId: 'b1', placement: PIN_PLACEMENTS.BOARD, sceneId: 'b-1', lifecycle: PIN_LIFECYCLES.AWAITING_VERIFY, unverifiedCount: 2, kinds: ['prompt'] },
+    { id: 'pin:el:1', anchorId: 'e1', placement: PIN_PLACEMENTS.ELEMENT, sceneId: 'b-1', point: { x: 0.5, y: 0.25 }, lifecycle: PIN_LIFECYCLES.WORKING, hasPendingAsk: true, unverifiedCount: 1, kinds: ['comment'] },
+    { id: 'pin:el:2', anchorId: 'e2', placement: PIN_PLACEMENTS.ELEMENT, sceneId: 'b-1', point: { x: 0.5, y: 0.25 }, lifecycle: PIN_LIFECYCLES.DRAFT, unverifiedCount: 1, kinds: ['style'] },
+  ];
+
+  const { entries, avoidOffsets } = computeWorldPinEntries({ pins, anchorStore, settledZoom: 1 });
+  assert.equal(entries.length, 4);
+  const canvasEntry = entries.find(e => e.id === 'pin:canvas:1');
+  assert.deepEqual({ space: canvasEntry.space, wx: canvasEntry.wx, wy: canvasEntry.wy, ox: canvasEntry.ox, oy: canvasEntry.oy }, { space: 'world', wx: 260, wy: 340, ox: 0, oy: 0 });
+  const boardEntry = entries.find(e => e.id === 'pin:board:1');
+  assert.deepEqual({ space: boardEntry.space, wx: boardEntry.wx, wy: boardEntry.wy, ox: boardEntry.ox, oy: boardEntry.oy }, { space: 'world', wx: 490, wy: 1044, ox: -18, oy: 14 });
+  // 重叠元素钉通过稳态避让偏移 --pin-ox/--pin-oy 散开而不篡改世界坐标
+  const el1 = entries.find(e => e.id === 'pin:el:1');
+  const el2 = entries.find(e => e.id === 'pin:el:2');
+  assert.equal(el1.wx, 295);
+  assert.equal(el1.wy, 411);
+  assert.equal(el2.wx, 295);
+  assert.equal(el2.wy, 411);
+  assert.ok(avoidOffsets.size >= 1 && Math.hypot(el1.ox - el2.ox, el1.oy - el2.oy) >= 34);
+
+  const html = renderToStaticMarkup(React.createElement(WorldAvatarPinStage, { entries, expandedPinId: 'pin:el:1' }));
+  assert.match(html, /class="world-anchor-layer unified-pin-layer"/);
+  assert.match(html, /data-pin-id="pin:el:1"[^>]*data-pin-expanded="true"/);
+  assert.match(html, /data-miyoo-status-ring="true"[^>]*data-status="needs-you"[^>]*data-variant="pin"/);
+  assert.match(html, /width="26"[^>]*height="26"/);
+  assert.match(html, /--pin-wx:295px;--pin-wy:411px/);
 });

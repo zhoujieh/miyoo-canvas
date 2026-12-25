@@ -5,7 +5,7 @@
  * 1) 安全视口 `safe`：扣除可见左侧场景面板、右侧属性面板、工具栏、底栏与视口内边距；
  * 2) 特例 1 — `COMMENT_DRAFT`：以单行实际视觉高度（48px）与头像钉中心垂直居中对齐（y = point.y - 24），右侧优先、放不下翻左侧；
  * 3) 特例 2 — `EMPTY_SCENE` / `SCENE_CREATED`：指针在左栏或未点画布内部且左栏可见时停靠左栏右缘（对齐场景行中心），点画布空白区就近落位；
- * 4) 统一核心（`SECTION` / `BOARD` / `BOARDS` / `ELEMENT` / `PIN`）：
+ * 4) 统一核心（`SECTION` / `BOARD` / `BOARDS` / `ELEMENT`；`PIN` 气泡展开已独立交由 `companion-pin-popover-model.mjs` 锚边紧贴 8px 求解）：
  *    - 容器选中态（`BOARD` / `BOARDS` / `SECTION`）遵循「行为落点优先，碰壁才避让」：若有效 `lastPointerPoint` 在安全视口空白区且
  *      微偏移 12px 落位与全部硬障碍零重叠，则直接停在鼠标行为落点附近并按四周剩余空间选最宽松展开方向；
  *    - 若落点压在画板、元素、操作栏或侧栏内部（碰壁），则退回沿不可遮挡容器 `hostRect` 四条外缘正交投影 `focusPoint`，
@@ -366,31 +366,7 @@ function placeEmptyScene({ anchor, safe, leftPanel, hasVisibleLeftPanel, lastPoi
   });
 }
 
-function buildHoverBridgeRect({ anchor, side, finalBox, width, height, gap }) {
-  if (anchor.kind === COMPANION_ANCHOR_KINDS.PIN && isFinitePoint(anchor.point)) {
-    const pr = 22;
-    const pinL = anchor.point.x - pr - finalBox.left;
-    const pinR = anchor.point.x + pr - finalBox.left;
-    const pinT = anchor.point.y - pr - finalBox.top;
-    const pinB = anchor.point.y + pr - finalBox.top;
-    if (side === 'right') {
-      const l = Math.min(pinL, -(gap + 6));
-      const t = Math.min(0, pinT);
-      return { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(gap + 8, 4 - l)), height: Math.round(Math.max(Math.min(height, 64), pinB) - t) };
-    }
-    if (side === 'left') {
-      const t = Math.min(0, pinT);
-      return { left: Math.round(width - 4), top: Math.round(t), width: Math.round(Math.max(gap + 8, pinR - (width - 4))), height: Math.round(Math.max(Math.min(height, 64), pinB) - t) };
-    }
-    if (side === 'bottom') {
-      const l = Math.min(0, pinL);
-      const t = Math.min(pinT, -(gap + 6));
-      return { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, 4 - t)) };
-    }
-    const l = Math.min(0, pinL);
-    const t = Math.min(height - 4, pinT);
-    return { left: Math.round(l), top: Math.round(t), width: Math.round(Math.max(width, pinR) - l), height: Math.round(Math.max(gap + 8, pinB - t)) };
-  }
+function buildHoverBridgeRect({ side, width, height, gap }) {
   if (side === 'right') return { left: -(gap + 6), top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
   if (side === 'left') return { left: Math.round(width) - 2, top: 0, width: gap + 8, height: Math.round(Math.min(height, 64)) };
   if (side === 'bottom') return { left: 0, top: -(gap + 6), width: Math.round(width), height: gap + 8 };
@@ -420,12 +396,6 @@ function resolveTargetGeometry({ anchor, safe, lastPointerPoint }) {
       focusPoint: rawEl ? { x: hasPointer ? lastPointerPoint.x : elCenter.x, y: elCenter.y } : (hasPointer ? lastPointerPoint : elCenter),
       useDistanceRanking: Boolean(rawEl || hasPointer),
     };
-  }
-
-  if (anchor.kind === COMPANION_ANCHOR_KINDS.PIN && isFinitePoint(anchor.point)) {
-    const half = COMPANION_PILL_SIZE / 2;
-    const hostRect = { left: anchor.point.x - half, top: anchor.point.y - half, right: anchor.point.x + half, bottom: anchor.point.y + half, width: COMPANION_PILL_SIZE, height: COMPANION_PILL_SIZE };
-    return { hostRect, boardRect, elementRect: null, degradedToBoard: false, focusPoint: { x: anchor.point.x, y: anchor.point.y }, useDistanceRanking: false };
   }
 
   const hostRect = normalizeRect(anchor.rect);
@@ -604,7 +574,7 @@ export function computeCompanionPlacement({
   padding = VIEWPORT_PADDING_PX,
   hysteresis = EDGE_HYSTERESIS_PX,
 } = {}) {
-  if (!anchor) return null;
+  if (!anchor || anchor.kind === COMPANION_ANCHOR_KINDS.PIN) return null;
 
   const { safe, leftPanel, hasVisibleLeftPanel } = computeSafeViewport({
     viewport, inspectorRect, toolbarRect, leftPanelRect, bottomBarRect, padding,
@@ -678,7 +648,6 @@ export function computeCompanionPlacement({
       }
       for (const obs of allObstacles) {
         if (ignoreHostAndActiveBoard && isActiveBoardObstacle(obs, activeBoardIds, boardRect)) continue;
-        if (anchor.kind === COMPANION_ANCHOR_KINDS.PIN && isActiveBoardObstacle(obs, activeBoardIds, boardRect) && pointInsideRect(anchor.point, obs)) continue;
         const area = rectOverlapArea(box, obs);
         if (area <= 0) continue;
         if (isSameRect(obs, hostRect)) hostMatched = true;
@@ -694,11 +663,7 @@ export function computeCompanionPlacement({
     if (surfaceBox) inspectBox(surfaceBox, true);
 
     const rawSurfaceBox = surfaceBox
-      ? (anchor.kind === COMPANION_ANCHOR_KINDS.PIN
-        ? ((cand.side === 'top' || cand.side === 'bottom')
-          ? { left: surfaceBox.left, top: surfaceBox.rawTop, right: surfaceBox.right, bottom: surfaceBox.rawTop + surfaceBox.height }
-          : { left: surfaceBox.rawLeft, top: surfaceBox.top, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.bottom })
-        : { left: surfaceBox.rawLeft, top: surfaceBox.rawTop, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.rawTop + surfaceBox.height })
+      ? { left: surfaceBox.rawLeft, top: surfaceBox.rawTop, right: surfaceBox.rawLeft + surfaceBox.width, bottom: surfaceBox.rawTop + surfaceBox.height }
       : null;
     const rawSurfaceOverflow = rawSurfaceBox ? viewportOverflowArea(rawSurfaceBox, safe) : 0;
     const chromeAndOverflow = chromeOverlap + viewportOverflowArea(rawPill, safe) + rawSurfaceOverflow;
@@ -745,7 +710,7 @@ export function computeCompanionPlacement({
 
   const sidePriority = (anchor.kind === COMPANION_ANCHOR_KINDS.BOARD || anchor.kind === COMPANION_ANCHOR_KINDS.BOARDS || degradedToBoard)
     ? ['bottom', 'right', 'left', 'top']
-    : (anchor.kind === COMPANION_ANCHOR_KINDS.PIN ? ['top', 'bottom', 'right', 'left'] : ['right', 'bottom', 'left', 'top']);
+    : ['right', 'bottom', 'left', 'top'];
   const sideRank = side => { const idx = sidePriority.indexOf(side); return idx >= 0 ? idx : 99; };
 
   let winner;

@@ -1,13 +1,5 @@
 /* 随行 MiYoo AI 单表面三态连续形变与统一头像钉样式（仅使用 tokens.css 语义变量，双主题对称 + 键盘专属焦点环） */
 
-/* 统一 fixed 共享布局浮层根（承载统一头像钉与随行 Chat 同一 Portal / LayoutGroup / layoutRoot） */
-.companion-overlay-root {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  pointer-events: none;
-}
-
 .companion-entry-portal {
   position: fixed;
   inset: 0 auto auto 0;
@@ -25,23 +17,17 @@
   flex: none;
 }
 
-.companion-overlay-root > .companion-entry-portal {
-  position: absolute;
-  z-index: 2;
-}
-
-.companion-entry-portal--shared {
+/* 气泡上下文展开浮层根：视口全屏无阻断壳，直接以 bottom / top 锚边焊死 8px 与 64×16px 紧凑悬停桥 */
+.companion-entry-portal--pin-popover {
   position: fixed;
   inset: 0;
   z-index: 60;
   pointer-events: none;
-  will-change: auto;
 }
 
-.companion-overlay-root > .companion-entry-portal--shared {
+.companion-entry-portal--pin-popover > .companion-morph-surface {
   position: absolute;
-  inset: 0;
-  z-index: 2;
+  pointer-events: auto;
 }
 
 .companion-hover-bridge {
@@ -62,22 +48,8 @@
   overflow: hidden;
 }
 
-/* 头像钉 ⇄ Chat 共享 layoutId 容器：释放 transform 交由 Motion FLIP 全权驱动，形变期裁切溢出防文字拉伸 */
-.companion-morph-surface[data-shared-layout="true"] {
-  position: absolute;
-  inset: 0 auto auto 0;
-  transform: none;
-  overflow: hidden;
-  will-change: transform;
-}
-
-.companion-morph-surface[data-shared-layout="true"][data-stage="composer"][data-shared-settled="true"] {
-  overflow: visible;
-}
-
-.companion-shared-content {
+.companion-card-content {
   inline-size: 100%;
-  transform-origin: top left;
 }
 
 /* 44×44px 品牌微光悬浮球：浅色呈清透玉石光泽，深色呈紫蓝极光微核，展开为胶囊/会话卡时保留 1px 柔和极光细边 */
@@ -590,18 +562,12 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   gap: var(--spacing-xs);
 }
 
-/* 统一头像钉 */
-.unified-pin-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  pointer-events: none;
-}
-
-.companion-overlay-root > .unified-pin-layer {
+/* 世界锚点同步层（挂载于 .canvas-plane 内部，纯 GPU 相机合成同帧直驱，天然沉于侧栏与工具栏下方） */
+.world-anchor-layer {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 4;
+  pointer-events: none;
 }
 
 .unified-avatar-pin {
@@ -621,15 +587,37 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   box-shadow: var(--pin-elevation);
   cursor: pointer;
   pointer-events: auto;
+  transform: translate3d(
+    calc(var(--miyoo-camera-x, 0px) + var(--pin-wx, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-ox, 0px)),
+    calc(var(--miyoo-camera-y, 0px) + var(--pin-wy, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-oy, 0px)),
+    0
+  ) translate(-50%, -50%);
   will-change: transform;
-  transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+  transition: box-shadow var(--motion-fast) var(--ease-out);
 }
 
-.unified-avatar-pin:hover:not([data-dragging="true"]):not([data-pin-collapsing="true"]) {
-  transform: scale(1.06);
+.unified-avatar-pin[data-pin-space="plane"] {
+  transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translate(-50%, -50%);
 }
 
-.unified-avatar-pin[data-selected="true"] {
+.world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform: translate3d(
+    calc(var(--miyoo-camera-x, 0px) + var(--pin-wx, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-ox, 0px)),
+    calc(var(--miyoo-camera-y, 0px) + var(--pin-wy, 0px) * var(--miyoo-camera-zoom, 1) + var(--pin-oy, 0px)),
+    0
+  ) translate(-50%, -50%);
+  will-change: transform;
+}
+
+.world-anchor-layer .canvas-screen-pin.canvas-screen-pin-avatar[data-pin-space="plane"] {
+  transform: translate3d(var(--pin-ox, 0px), var(--pin-oy, 0px), 0) translate(-50%, -50%);
+}
+
+.unified-avatar-pin[data-selected="true"],
+.unified-avatar-pin[data-pin-expanded="true"] {
+  z-index: 2;
   box-shadow: 0 0 0 2px var(--colors-inspect), var(--pin-elevation);
 }
 
@@ -638,11 +626,11 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   align-items: center;
   justify-content: center;
   flex: none;
+  transition: transform var(--motion-fast) var(--ease-out);
 }
 
-.unified-avatar-pin[data-pin-collapsing="true"] {
-  pointer-events: none;
-  overflow: hidden;
+.unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {
+  transform: scale(1.06);
 }
 
 .unified-avatar-pin-badge {
@@ -673,7 +661,7 @@ html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .unified-avatar-pin:hover:not([data-dragging="true"]):not([data-pin-collapsing="true"]) {
+  .unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {
     transform: none;
   }
 }

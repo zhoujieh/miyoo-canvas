@@ -24,6 +24,7 @@ import {
   computeCompanionSafeViewport,
   computeDraggedCompanionPlacement,
   computePillDragConstraints,
+  computePinPopoverPlacement,
   computePointerSpeed,
   createCompanionEntryState,
   isCompanionDirtyLocked,
@@ -520,33 +521,38 @@ test('[业务] companion-placement：6000px 长画板元素不甩飞、满屏画
     : nearElPos.y - (targetEl.top + targetEl.height);
   assert.equal(elGap, ELEMENT_FALLBACK_GAP_PX);
 
-  // 4) needsAgentPick 判断 & 头像钉 hoverBridge 覆盖钉原位坐标
+  // 4) needsAgentPick 判断 & PIN 独立交由 computePinPopoverPlacement 紧贴 8px 求解（旧 computeCompanionPlacement 不再处理 PIN）
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: false } }), true);
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [], launchState: { available: true } }), true);
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: { agentId: 'a1' }, agents: [{ agentId: 'a1', canWake: true }], launchState: { available: true } }), false);
   assert.equal(shouldPromptAgentPickOnSubmit({ targetAgent: null, agents: [{ agentId: 'a2', canWake: false }], launchState: { available: false } }), false);
   assert.equal(PIN_HOVER_SUPPRESS_RADIUS_PX, 48);
 
-  const pinPt = { x: 420, y: 260 };
-  const pinCard = computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, point: pinPt }, viewport, phase: COMPANION_STATES.SESSION_CARD, toolbarRect, bottomBarRect });
-  assert.ok(pinCard?.bridgeRect && pinPt.x >= pinCard.x + pinCard.bridgeRect.left && pinPt.x <= pinCard.x + pinCard.bridgeRect.left + pinCard.bridgeRect.width && pinPt.y >= pinCard.y + pinCard.bridgeRect.top && pinPt.y <= pinCard.y + pinCard.bridgeRect.top + pinCard.bridgeRect.height);
+  const pinPt = { x: 420, y: 420 };
+  const safe = computeCompanionSafeViewport({ viewport, toolbarRect, bottomBarRect });
+  assert.equal(computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, point: pinPt }, viewport, phase: COMPANION_STATES.SESSION_CARD, toolbarRect, bottomBarRect }), null);
 
-  // 5) #130N：头像气泡默认居中向上（top）展开，上方空间不足翻 bottom，再不足兜底 right/left
+  // 5) 独立气泡浮层求解：默认居中向上（top）紧贴 8px + 64×16 悬停桥，上方空间不足翻 bottom，极端扁平视口兜底 right/left
   const pinMid = { x: 600, y: 420 };
-  const pinBoard = { left: 400, top: 40, width: 420, height: 600, kind: 'active-board', boardId: 'b-pin' };
-  const pinTop = computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-pin', point: pinMid }, viewport, phase: COMPANION_STATES.COMPOSER, surfaceHeight: 84, obstacles: [pinBoard], toolbarRect, bottomBarRect });
-  assert.deepEqual({ side: pinTop.side, growOrigin: pinTop.growOrigin, cx: pinTop.x + pinTop.width / 2 }, { side: 'top', growOrigin: 'center bottom', cx: pinMid.x });
-  assert.ok(pinTop.y + pinTop.height <= pinMid.y - COMPANION_PILL_SIZE / 2 - ANCHOR_GAP_PX);
-  assert.ok(pinMid.x >= pinTop.x + pinTop.bridgeRect.left && pinMid.x <= pinTop.x + pinTop.bridgeRect.left + pinTop.bridgeRect.width && pinMid.y >= pinTop.y + pinTop.bridgeRect.top && pinMid.y <= pinTop.y + pinTop.bridgeRect.top + pinTop.bridgeRect.height);
+  const pinTop = computePinPopoverPlacement({ pinScreenPoint: pinMid, pinSize: 34, viewport, safe, phase: COMPANION_STATES.COMPOSER });
+  assert.equal(pinTop.side, 'top');
+  assert.equal(pinTop.anchorEdge, 'bottom');
+  assert.equal(viewport.height - pinTop.bottom, pinMid.y - 17 - 8);
+  assert.equal(pinTop.hoverBridge.width, 64);
+  assert.equal(pinTop.hoverBridge.height, 16);
+  assert.ok(pinMid.x >= pinTop.hoverBridge.left && pinMid.x <= pinTop.hoverBridge.right);
 
   const pinNearTop = { x: 600, y: 72 };
-  const pinBottom = computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, boardId: 'b-pin', point: pinNearTop }, viewport, phase: COMPANION_STATES.COMPOSER, surfaceHeight: 84, obstacles: [pinBoard], toolbarRect, bottomBarRect });
-  assert.deepEqual({ side: pinBottom.side, growOrigin: pinBottom.growOrigin, cx: pinBottom.x + pinBottom.width / 2 }, { side: 'bottom', growOrigin: 'center top', cx: pinNearTop.x });
-  assert.ok(pinNearTop.y >= pinBottom.y + pinBottom.bridgeRect.top && pinNearTop.y <= pinBottom.y + pinBottom.bridgeRect.top + pinBottom.bridgeRect.height);
+  const pinBottom = computePinPopoverPlacement({ pinScreenPoint: pinNearTop, pinSize: 34, viewport, safe, phase: COMPANION_STATES.COMPOSER });
+  assert.equal(pinBottom.side, 'bottom');
+  assert.equal(pinBottom.anchorEdge, 'top');
+  assert.equal(pinBottom.top, pinNearTop.y + 17 + 8);
+  assert.ok(pinNearTop.y + 17 >= pinBottom.hoverBridge.top && pinNearTop.y + 17 <= pinBottom.hoverBridge.bottom);
 
-  const shortVp = { left: 0, top: 0, width: 1280, height: 480 };
-  assert.equal(computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, point: { x: 400, y: 240 } }, viewport: shortVp, phase: COMPANION_STATES.SESSION_CARD }).side, 'right');
-  assert.equal(computeCompanionPlacement({ anchor: { kind: COMPANION_ANCHOR_KINDS.PIN, point: { x: 980, y: 240 } }, viewport: shortVp, phase: COMPANION_STATES.SESSION_CARD }).side, 'left');
+  const shortVp = { left: 0, top: 0, width: 1280, height: 340 };
+  const shortSafe = computeCompanionSafeViewport({ viewport: shortVp });
+  assert.equal(computePinPopoverPlacement({ pinScreenPoint: { x: 400, y: 170 }, pinSize: 34, viewport: shortVp, safe: shortSafe, phase: COMPANION_STATES.SESSION_CARD }).side, 'right');
+  assert.equal(computePinPopoverPlacement({ pinScreenPoint: { x: 980, y: 170 }, pinSize: 34, viewport: shortVp, safe: shortSafe, phase: COMPANION_STATES.SESSION_CARD }).side, 'left');
 });
 
 test('[业务] companion-placement：空场景左侧菜单停靠与画布空白区就近落位 → 不误落画布正中', () => {

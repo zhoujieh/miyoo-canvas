@@ -221,7 +221,7 @@ test('[业务] #229 P1-2：CompanionEntrySurface Render 阶段零同步 DOM 测�
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const { observeCompanionPlaneLayout } = await loadBundledModule('src/agents/companion-anchor-dom.mjs', {
+  const { observeWorkspaceChrome } = await loadBundledModule('src/agents/companion-anchor-dom.mjs', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -260,17 +260,16 @@ test('[业务] #229 P1-2：CompanionEntrySurface Render 阶段零同步 DOM 测�
     globalThis.document = prevDoc;
   }
 
-  // 验证 observeCompanionPlaneLayout 在单帧 rAF 回调中采集 snapshot
+  // 验证 observeWorkspaceChrome 在单帧 rAF 回调中采集 snapshot
   const frames = [];
   const snapshots = [];
   const mutCallbacks = [];
   const plane = {
     hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720 }),
     querySelector: () => null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
   };
-  const dispose = observeCompanionPlaneLayout({
+  const dispose = observeWorkspaceChrome({
     plane,
     win: { addEventListener: () => {}, removeEventListener: () => {} },
     getAnchor: () => ({ kind: COMPANION_ANCHOR_KINDS.BOARD, boardId: 'b-1' }),
@@ -284,7 +283,7 @@ test('[业务] #229 P1-2：CompanionEntrySurface Render 阶段零同步 DOM 测�
     scheduleFrame: cb => { frames.push(cb); return frames.length; },
     cancelFrame: () => {},
   });
-  mutCallbacks[0]();
+  mutCallbacks[0]([]);
   assert.equal(frames.length, 1);
   frames.shift()();
   assert.equal(snapshots.length, 1);

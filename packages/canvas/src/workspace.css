@@ -281,7 +281,7 @@ html[data-input-modality="keyboard"] .device-tab:focus-visible { outline: var(--
 .device-home[data-tone="dark"]::before { background: var(--colors-device-dark); }
 .device-home[data-tone="light"]::before { background: var(--colors-device-light); }
 .canvas-controls {
-  z-index: 2;
+  z-index: 5;
   position: absolute;
   inset: 50% calc(var(--workspace-gutter) + var(--workspace-dock-width)) auto auto;
   translate: 0 -50%;

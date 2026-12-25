@@ -35,6 +35,11 @@ export {
   computeDraggedCompanionPlacement,
   computePillDragConstraints,
 } from './companion-placement-model.mjs';
+export {
+  PIN_POPOVER_GAP_PX,
+  buildPinPopoverStyle,
+  computePinPopoverPlacement,
+} from './companion-pin-popover-model.mjs';
 
 export const HOVER_ARM_DELAY_MS = 160;
 export const HOVER_LEAVE_DELAY_MS = 180;
@@ -70,6 +75,24 @@ export function resolveCommentDraftMotion({ side = 'right', reduced = false } = 
     initial: { opacity: 1, scale: 0.88, ...offset },
     animate: { opacity: 1, scale: 1, x: 0, y: 0 },
     exit: { opacity: 0, scale: 0.94, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] } },
+    transition: COMMENT_DRAFT_SPRING,
+  };
+}
+
+/** 气泡展开浮层就地弹簧微弹（毛玻璃首帧 opacity: 1 直出，从指向气泡中心的 transformOrigin 干脆展开/收起）。 */
+export function resolvePinPopoverMotion({ reduced = false } = {}) {
+  if (reduced) {
+    return {
+      initial: { opacity: 1, scale: 1 },
+      animate: { opacity: 1, scale: 1 },
+      exit: { opacity: 0, transition: { duration: 0.06 } },
+      transition: { duration: 0.06 },
+    };
+  }
+  return {
+    initial: { opacity: 1, scale: 0.94 },
+    animate: { opacity: 1, scale: 1 },
+    exit: { opacity: 0, scale: 0.95, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] } },
     transition: COMMENT_DRAFT_SPRING,
   };
 }
@@ -152,7 +175,7 @@ export function computePointerSpeed(prevSample, nextSample) {
 }
 
 const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
-const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
+const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-pin-expanded="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
 /**
@@ -243,6 +266,10 @@ export function reduceCompanionEntry(state, event) {
     }
 
     case 'GESTURE_START': {
+      // 气泡展开态通过 pinId 实时跟随锚点投影，轻微平移/缩放不粗暴拍灭（尤其保护阅读与 Dirty Lock 草稿）
+      if (state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && isExpandedCompanionPhase(state.phase)) {
+        return state;
+      }
       if (state.phase === COMPANION_STATES.HIDDEN && state.gestureSuppressed) return state;
       return {
         ...state,

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
+import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
-import { AnimatePresence, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, SharedLayoutSurface, motion, useReducedMotion } from '../ui/motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
-import { CompanionOverlayPortal } from '../review/unified-avatar-pins';
+import { PIN_SIZE } from '../review/review-geometry.mjs';
 import { themeStore } from '../workspace/theme.mjs';
 import { COMPANION_CHROME_SELECTORS, readCompanionChromeRects } from './companion-anchor-dom.mjs';
 import {
@@ -24,13 +26,16 @@ import {
 } from './use-companion-pill-interaction';
 import {
   COMPANION_ANCHOR_KINDS, COMPANION_CARD_WIDTH, COMPANION_PILL_SIZE,
-  COMPANION_STATES, HOVER_ARM_DELAY_MS, HOVER_LEAVE_DELAY_MS, computeCompanionPlacement,
-  computeCompanionSafeViewport, computeDraggedCompanionPlacement, computePillDragConstraints,
-  isCompanionPointerInside, resolveCommentDraftMotion, resolveCompanionEntryMotion, shouldPromptAgentPickOnSubmit,
+  COMPANION_STATES, HOVER_ARM_DELAY_MS, HOVER_LEAVE_DELAY_MS,
+  buildPinPopoverStyle, computeCompanionPlacement, computeCompanionSafeViewport,
+  computeDraggedCompanionPlacement, computePillDragConstraints, computePinPopoverPlacement,
+  isCompanionDirtyLocked, isCompanionPointerInside, resolveCommentDraftMotion,
+  resolveCompanionEntryMotion, resolvePinPopoverMotion, shouldPromptAgentPickOnSubmit,
 } from './companion-entry-model.mjs';
 import '../ui/companion-entry.css';
 
 const EMPTY = Object.freeze([]);
+const NOOP_SUBSCRIBE = () => () => {};
 const DEFAULT_VIEWPORT_RECT = Object.freeze({ left: 0, top: 0, width: 1280, height: 720 });
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0.65 };
@@ -38,13 +43,15 @@ const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0
 export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
 
 /**
- * 随行 MiYoo AI 入口单表面三态连续形变体：
- * 44×44 MiYoo IP 微光球 ⇄ 368px 舒展胶囊 (`CompanionCapsule`) ⇄ 420px 会话卡 (`CompanionSessionCard`)。
+ * 随行 MiYoo AI 入口与气泡上下文浮层统一渲染器：
+ * - 待机微光球通道（BOARD / BOARDS / SECTION / ELEMENT / EMPTY_SCENE / COMMENT_DRAFT）：44×44 品牌球 ⇄ 368px 胶囊 ⇄ 420px 会话卡；
+ * - 气泡展开浮层通道（PIN）：独立走 `computePinPopoverPlacement`，以 CSS `bottom` / `top` 锚边焊死 8px，动态指向气泡中心弹簧展开。
  */
 export function CompanionEntrySurface({
   state, dispatch, sceneId, sceneTitle = '', sceneBoardIds = EMPTY, connected = true, canCollaborateAgent = true,
   agents = EMPTY, targetAgent = null, isSceneWorking = false, launchState = null, storage = null,
-  changeItems = EMPTY, focusItems = EMPTY, voice = null, promptVoiceResult = null, restoreNotice = null,
+  changeItems = EMPTY, focusItems = EMPTY, focusPin = null, anchorStore = canvasAnchorStore,
+  cameraStore = canvasCameraStore, bridges = null, voice = null, promptVoiceResult = null, restoreNotice = null,
   lastPointerPoint = null, layoutVersion = 0, layoutSnapshot = null, obstacles = null, viewportRect = null, inspectorRect = null,
   toolbarRect = null, leftPanelRect = null, bottomBarRect = null, onSelectSession = null, onConfirmLaunch = null,
   onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
@@ -64,7 +71,6 @@ export function CompanionEntrySurface({
   const [capsuleSlashOpen, setCapsuleSlashOpen] = useState(false);
   const [pillHovered, setPillHovered] = useState(false);
   const [capsuleMultiline, setCapsuleMultiline] = useState(false);
-  const [sharedSettled, setSharedSettled] = useState(false);
   const [morphing, setMorphing] = useState(false);
 
   // 会话卡追问框 `/` 斜杠命令状态
@@ -118,9 +124,7 @@ export function CompanionEntrySurface({
         setAgentPickerOpen(false);
       }
       if (state.phase === COMPANION_STATES.HIDDEN) {
-        if (!activeDraftId) {
-          setText(prev => (prev ? '' : prev));
-        }
+        if (!activeDraftId) setText(prev => (prev ? '' : prev));
         setPillHovered(false);
         setCapsuleMultiline(false);
       }
@@ -141,6 +145,21 @@ export function CompanionEntrySurface({
   const isPill = effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING;
   const isCard = effectivePhase === COMPANION_STATES.SESSION_CARD;
   const isComposer = !isPill && !isCard && state.phase !== COMPANION_STATES.HIDDEN;
+  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
+  const isPinPopover = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && (isCard || isComposer));
+
+  // 仅在气泡展开浮层或评论落点可见期间按需轻量订阅相机与锚点，其余场景 0 订阅 0 开销
+  const trackLiveCamera = Boolean((isPinPopover || isCommentDraft) && state.phase !== COMPANION_STATES.HIDDEN);
+  const liveCamera = useSyncExternalStore(
+    trackLiveCamera && cameraStore ? cameraStore.subscribe : NOOP_SUBSCRIBE,
+    () => (trackLiveCamera && cameraStore ? cameraStore.getSnapshot() : null),
+    () => null,
+  );
+  const liveAnchorSnap = useSyncExternalStore(
+    trackLiveCamera && anchorStore ? anchorStore.subscribe : NOOP_SUBSCRIBE,
+    () => (trackLiveCamera && anchorStore ? anchorStore.getSnapshot() : null),
+    () => null,
+  );
 
   const cardSlashTrigger = useMemo(
     () => (isCard ? parseSlashTrigger(cardSlashText, cardSlashCaret) : null),
@@ -153,9 +172,7 @@ export function CompanionEntrySurface({
     [cardSlashOpen, skills, mcps, cardSlashTrigger?.query],
   );
 
-  useEffect(() => {
-    setCardSlashIndex(0);
-  }, [cardSlashSig]);
+  useEffect(() => { setCardSlashIndex(0); }, [cardSlashSig]);
 
   const selectedSlashIds = useMemo(() => new Set([
     ...selectedSkills.map(id => `${SLASH_ITEM_KINDS.SKILL}:${id}`),
@@ -168,13 +185,7 @@ export function CompanionEntrySurface({
   useEffect(() => {
     dispatch({
       type: 'SET_DIRTY',
-      patch: {
-        hasText,
-        isComposing: composing,
-        isRecording: isVoiceRecording,
-        hasOpenSubmenu: anySubmenuOpen,
-        hasPendingAskUser: hasPendingAsk,
-      },
+      patch: { hasText, isComposing: composing, isRecording: isVoiceRecording, hasOpenSubmenu: anySubmenuOpen, hasPendingAskUser: hasPendingAsk },
     });
   }, [hasText, composing, isVoiceRecording, anySubmenuOpen, hasPendingAsk, dispatch]);
 
@@ -194,9 +205,7 @@ export function CompanionEntrySurface({
   useEffect(() => {
     clearTimeout(leaveTimerRef.current);
     if (state.phase !== COMPANION_STATES.HOVER_LEAVING) return undefined;
-    leaveTimerRef.current = setTimeout(() => {
-      dispatch({ type: 'LEAVE_TIMER_FIRED' });
-    }, HOVER_LEAVE_DELAY_MS);
+    leaveTimerRef.current = setTimeout(() => { dispatch({ type: 'LEAVE_TIMER_FIRED' }); }, HOVER_LEAVE_DELAY_MS);
     return () => clearTimeout(leaveTimerRef.current);
   }, [state.phase, dispatch]);
 
@@ -210,15 +219,9 @@ export function CompanionEntrySurface({
 
   const isHoverOrExpanded = state.phase === COMPANION_STATES.HOVER_ARMING || !isPill;
   const pointerKey = lastPointerPoint ? `${lastPointerPoint.x},${lastPointerPoint.y}` : '';
-  const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
-  const isCameraMoving = Boolean(
-    state.gestureSuppressed
-    || (isCommentDraft && layoutSnapshot?.cameraMoving),
-  );
-  const isPinSurfaceShared = Boolean(state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN && state.focusPinId && (isCard || isComposer));
-  const sharedPinLayoutId = isPinSurfaceShared ? `miyoo-pin-surface-${state.focusPinId}` : undefined;
+  const isCameraMoving = Boolean(state.gestureSuppressed || (isCommentDraft && layoutSnapshot?.cameraMoving));
   const canPossiblyShow = Boolean(state.phase !== COMPANION_STATES.HIDDEN && state.anchor && !(isCommentDraft && isCameraMoving));
-  const canDragPill = Boolean(isPill && canPossiblyShow && !isCommentDraft && !isPinSurfaceShared);
+  const canDragPill = Boolean(isPill && canPossiblyShow && !isCommentDraft && !isPinPopover);
 
   const handleDragThresholdCrossed = useCallback(() => {
     clearTimeout(armTimerRef.current);
@@ -230,9 +233,12 @@ export function CompanionEntrySurface({
     isPill, isVisible: canPossiblyShow, canDragPill, anchorTargetKey, reduced,
     onDragThresholdCrossed: handleDragThresholdCrossed,
   });
-  const activeDraggedPos = (!isCommentDraft && !isPinSurfaceShared) ? pillInteraction.activeDraggedPos : null;
+  const activeDraggedPos = (!isCommentDraft && !isPinPopover) ? pillInteraction.activeDraggedPos : null;
 
-  const { placement, safeViewport } = useMemo(() => {
+  const rawTargetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : CAPSULE_EXPANDED_WIDTH;
+
+  const { placement, pinPopover, safeViewport, livePinPoint } = useMemo(() => {
+    void liveAnchorSnap;
     const chromeRects = layoutSnapshot?.chromeRects ?? {};
     const vp = viewportRect ?? layoutSnapshot?.viewportRect ?? DEFAULT_VIEWPORT_RECT;
     const resolvedInspector = inspectorRect ?? chromeRects.inspectorRect ?? null;
@@ -246,8 +252,31 @@ export function CompanionEntrySurface({
     if (!state.anchor) {
       pinnedSideRef.current = { key: '', side: null, layoutVersion, pointerKey: '' };
       prevPlacementRef.current = null;
-      return { placement: null, safeViewport: safe };
+      return { placement: null, pinPopover: null, safeViewport: safe, livePinPoint: null };
     }
+
+    // 独立 PIN 上下文浮层通道：直接消费 computePinPopoverPlacement，焊死 8px 锚边与 --companion-max-h
+    if (isPinPopover) {
+      const planeRect = layoutSnapshot?.planeRect ?? null;
+      const projected = (focusPin && anchorStore && liveCamera && planeRect)
+        ? anchorStore.projectPinToScreen(focusPin, liveCamera, planeRect, bridges, { includeAvoidance: true, activeSceneOnly: true })
+        : null;
+      const screenPoint = (projected && Number.isFinite(projected.x) && Number.isFinite(projected.y))
+        ? { x: projected.x, y: projected.y }
+        : (state.anchor.point ?? null);
+      if (pinnedSideRef.current.key !== anchorTargetKey) {
+        pinnedSideRef.current = { key: anchorTargetKey, side: null, layoutVersion, pointerKey: '' };
+      }
+      const solved = computePinPopoverPlacement({
+        pinScreenPoint: screenPoint, pinSize: PIN_SIZE, viewport: vp, safe,
+        phase: placementPhase, width: rawTargetWidth, lockedSide: state.lockedSide ?? pinnedSideRef.current.side,
+      });
+      if (solved && !pinnedSideRef.current.side && solved.side) {
+        pinnedSideRef.current = { key: anchorTargetKey, side: solved.side, layoutVersion, pointerKey: '' };
+      }
+      return { placement: null, pinPopover: solved, safeViewport: safe, livePinPoint: screenPoint };
+    }
+
     const hasStyleContext = Boolean(state.styleSummary || state.styleDiffs?.length);
     const composerSurfaceSize = placementPhase === COMPANION_STATES.COMPOSER
       ? { surfaceWidth: CAPSULE_EXPANDED_WIDTH, surfaceHeight: CAPSULE_SINGLE_ROW_HEIGHT + (hasStyleContext ? 36 : 0) }
@@ -257,8 +286,15 @@ export function CompanionEntrySurface({
         draggedPos: activeDraggedPos, safe, phase: placementPhase, ...composerSurfaceSize,
       });
       if (draggedResolved) prevPlacementRef.current = draggedResolved;
-      return { placement: draggedResolved, safeViewport: safe };
+      return { placement: draggedResolved, pinPopover: null, safeViewport: safe, livePinPoint: null };
     }
+
+    let effectiveAnchor = state.anchor;
+    if (isCommentDraft && state.anchor.freeCanvas && state.anchor.worldPoint && liveCamera && layoutSnapshot?.planeRect) {
+      const projected = worldToScreen(state.anchor.worldPoint, liveCamera, layoutSnapshot.planeRect);
+      if (projected) effectiveAnchor = { ...state.anchor, point: { x: Math.round(projected.x), y: Math.round(projected.y) } };
+    }
+
     if (
       pinnedSideRef.current.key !== anchorTargetKey
       || (!isHoverOrExpanded && (pinnedSideRef.current.layoutVersion !== layoutVersion || pinnedSideRef.current.pointerKey !== pointerKey))
@@ -267,7 +303,7 @@ export function CompanionEntrySurface({
     }
     const effectiveLockedSide = state.lockedSide ?? pinnedSideRef.current.side;
     const resolved = computeCompanionPlacement({
-      anchor: state.anchor, viewport: vp, phase: placementPhase, ...composerSurfaceSize,
+      anchor: effectiveAnchor, viewport: vp, phase: placementPhase, ...composerSurfaceSize,
       obstacles: obstacles ?? layoutSnapshot?.liveObstacles ?? EMPTY, lastPointerPoint,
       inspectorRect: resolvedInspector, toolbarRect: resolvedToolbar, leftPanelRect: resolvedLeft, bottomBarRect: resolvedBottom,
       prevSide: state.placementSide, prevPlacement: prevPlacementRef.current, lockedSide: effectiveLockedSide,
@@ -278,29 +314,35 @@ export function CompanionEntrySurface({
         pinnedSideRef.current = { key: anchorTargetKey, side: resolved.side, layoutVersion, pointerKey };
       }
     }
-    return { placement: resolved, safeViewport: safe };
+    return { placement: resolved, pinPopover: null, safeViewport: safe, livePinPoint: null };
   }, [
-    state.anchor, anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, isHoverOrExpanded,
-    layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
+    state.anchor, isPinPopover, isCommentDraft, focusPin, anchorStore, liveCamera, liveAnchorSnap, bridges,
+    anchorTargetKey, activeDraggedPos, layoutSnapshot, viewportRect, placementPhase, rawTargetWidth,
+    isHoverOrExpanded, layoutVersion, pointerKey, obstacles, lastPointerPoint, inspectorRect, toolbarRect,
     leftPanelRect, bottomBarRect, state.placementSide, state.lockedSide, state.styleSummary, state.styleDiffs,
   ]);
 
-  if (placement?.side) placementSideRef.current = placement.side;
+  const activeSide = pinPopover?.side ?? placement?.side ?? null;
+  if (activeSide) placementSideRef.current = activeSide;
   useEffect(() => {
-    if (placement?.side) dispatch({ type: 'SYNC_PLACEMENT_SIDE', side: placement.side });
-  }, [placement?.side, dispatch]);
+    if (activeSide) dispatch({ type: 'SYNC_PLACEMENT_SIDE', side: activeSide });
+  }, [activeSide, dispatch]);
 
+  // 气泡展开浮层：平移/缩放导致锚点完全滑出安全视口且非 Dirty Lock 时平滑自动收起
   useEffect(() => {
-    if (!sharedPinLayoutId) { setSharedSettled(false); return undefined; }
-    if (reduced) { setSharedSettled(true); return undefined; }
-    setSharedSettled(false);
-    const timer = setTimeout(() => setSharedSettled(true), 380);
-    return () => clearTimeout(timer);
-  }, [sharedPinLayoutId, reduced]);
+    if (!isPinPopover || !liveCamera?.moving || !livePinPoint || !safeViewport) return;
+    if (isCompanionDirtyLocked(state.dirty)) return;
+    const outOfView = livePinPoint.x < safeViewport.left - PIN_SIZE
+      || livePinPoint.x > safeViewport.right + PIN_SIZE
+      || livePinPoint.y < safeViewport.top - PIN_SIZE
+      || livePinPoint.y > safeViewport.bottom + PIN_SIZE;
+    if (outOfView) dispatch({ type: 'DISMISS', hideCompletely: true });
+  }, [isPinPopover, liveCamera?.moving, livePinPoint, safeViewport, state.dirty, dispatch]);
 
-  const rawTargetWidth = isPill ? COMPANION_PILL_SIZE : isCard ? COMPANION_CARD_WIDTH : CAPSULE_EXPANDED_WIDTH;
-  const targetWidth = placement?.width ? Math.min(rawTargetWidth, Math.round(placement.width)) : rawTargetWidth;
-  const isVisible = Boolean(canPossiblyShow && placement);
+  const targetWidth = pinPopover?.width
+    ? Math.round(pinPopover.width)
+    : (placement?.width ? Math.min(rawTargetWidth, Math.round(placement.width)) : rawTargetWidth);
+  const isVisible = Boolean(canPossiblyShow && (isPinPopover ? pinPopover : placement));
   const stageName = isPill ? 'pill' : isCard ? 'session-card' : 'composer';
   const activeStageKey = isVisible ? stageName : 'hidden';
   const [stageTransition, setStageTransition] = useState(() => ({ prev: activeStageKey, current: activeStageKey, seq: 0 }));
@@ -320,7 +362,7 @@ export function CompanionEntrySurface({
 
   const prevMorphWidthRef = useRef(targetWidth);
   useEffect(() => {
-    if (reduced || !isVisible || isPinSurfaceShared) {
+    if (reduced || !isVisible || isPinPopover) {
       prevMorphWidthRef.current = targetWidth;
       setMorphing(false);
       return undefined;
@@ -330,11 +372,11 @@ export function CompanionEntrySurface({
     setMorphing(true);
     const timer = setTimeout(() => setMorphing(false), 420);
     return () => clearTimeout(timer);
-  }, [targetWidth, reduced, isVisible, isPinSurfaceShared]);
+  }, [targetWidth, reduced, isVisible, isPinPopover]);
 
   const entryNonce = useCompanionEntryNonce({
-    isVisible, anchorTargetKey, stageName, anchorX, roundedY,
-    reduced, isPinSurfaceShared, isCommentDraft, isDraggedOnCurrentTarget: Boolean(activeDraggedPos),
+    isVisible: Boolean(isVisible && !isPinPopover), anchorTargetKey, stageName, anchorX, roundedY,
+    reduced, isPinSurfaceShared: isPinPopover, isCommentDraft, isDraggedOnCurrentTarget: Boolean(activeDraggedPos),
   });
 
   const handleToggleSkill = useCallback(id => setSelectedSkills(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id])), []);
@@ -378,39 +420,26 @@ export function CompanionEntrySurface({
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : targetAgent;
     if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
       pendingSubmitRef.current = resolvedText;
-      const hasWakeable = Array.isArray(agents) && agents.some(agent => Boolean(agent?.canWake));
-      setAgentPickerView(hasWakeable ? 'sessions' : 'create');
+      setAgentPickerView(Array.isArray(agents) && agents.some(a => Boolean(a?.canWake)) ? 'sessions' : 'create');
       handleAgentPickerOpenChange(true);
       return;
     }
     setSubmitting(true);
     try {
       const ok = await onSubmitPrompt({
-        text: resolvedText,
-        skills: selectedSkills,
-        preferredMcps: selectedMcps,
-        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null,
-        anchor: state.anchor,
+        text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps,
+        targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor,
         pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY,
       });
-      if (ok !== false) {
-        setText('');
-        dispatch({ type: 'SUBMIT_SUCCESS' });
-      }
-    } catch {
-      // 错误提示由上层 onSubmitPrompt 统一展示，此处兜底避免未捕获异常
-    } finally {
-      setSubmitting(false);
-    }
+      if (ok !== false) { setText(''); dispatch({ type: 'SUBMIT_SUCCESS' }); }
+    } catch { /* 错误提示由上层 onSubmitPrompt 统一展示 */ } finally { setSubmitting(false); }
   };
 
   const handleCapsuleSelectSession = agent => {
     onSelectSession?.(agent);
     const pendingText = pendingSubmitRef.current;
     pendingSubmitRef.current = null;
-    if (pendingText !== null) {
-      void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
-    }
+    if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
 
   const handleCapsuleConfirmLaunch = onConfirmLaunch
@@ -445,6 +474,7 @@ export function CompanionEntrySurface({
     submenuOpenRef.current = false;
     dispatch({ type: 'DISMISS', hideCompletely: isCommentDraft || hideSceneEntry });
   }, [isCommentDraft, isSceneEntryAnchor, state.anchor?.preferSceneNavDock, onDismissCommentDraft, onDismissSceneEntry, text, dispatch]);
+
   const handleUndoStyles = onUndoPendingStyles && (hasPendingStylesToSend || state.styleSummary || state.styleDiffs?.length)
     ? async () => {
       if (submitting) return false;
@@ -468,7 +498,6 @@ export function CompanionEntrySurface({
       if (!target || typeof target.closest !== 'function') return;
       if (isCompanionPointerInside(target, portalRef.current)) return;
       if (target.closest('[data-draft-pin], [data-testid="inline-parked-pin"], [data-testid="free-canvas-parked-pin"]')) return;
-      // 在画布 C 模式点击落点（画板或空白）会由 review.add / openFreeCanvasChat 接管收起与新建，无需重复触发
       if (target.closest('.canvas-plane[data-mode="comment"]') && !target.closest('[data-canvas-controls]')) return;
       dismissRef.current?.();
     };
@@ -482,12 +511,9 @@ export function CompanionEntrySurface({
     return bound.length ? bound : agents;
   }, [agents, sceneId]);
 
-  if (!canCollaborateAgent) {
-    return null;
-  }
+  if (!canCollaborateAgent) return null;
 
   const targetRadius = isPill ? (COMPANION_PILL_SIZE / 2) : isCard ? 16 : (capsuleMultiline ? 18 : 24);
-
   const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered));
   const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
   const ringStatus = resolveCompanionRingStatus({ connected, pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
@@ -531,10 +557,6 @@ export function CompanionEntrySurface({
     }
   };
 
-  const sharedContentTransition = reduced
-    ? { duration: MOTION_DURATION.reduced }
-    : { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING };
-
   const surfaceBody = (
     <>
       {isPill && (
@@ -565,8 +587,8 @@ export function CompanionEntrySurface({
               onPointerLeave={() => setPillHovered(false)}
               onClick={() => {
                 if (pillInteraction.consumeSuppressedClick()) return;
-                if (pendingAskCount > 0) dispatch({ type: 'OPEN_SESSION_CARD', side: placement.side });
-                else dispatch({ type: 'OPEN_COMPOSER', side: placement.side });
+                if (pendingAskCount > 0) dispatch({ type: 'OPEN_SESSION_CARD', side: activeSide });
+                else dispatch({ type: 'OPEN_COMPOSER', side: activeSide });
               }}
             />
           </motion.div>
@@ -581,8 +603,8 @@ export function CompanionEntrySurface({
           skills={skills} mcps={mcps} agents={agents} sceneSessions={sceneSessions} targetAgent={targetAgent}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
-          autoFocus={!isHoverPreviewDraft} reduced={reduced} sharedLayout={isPinSurfaceShared}
-          morphFromPill={iconMorph.direction === 'pill-to-plus'} morphSeq={stageTransition.seq}
+          autoFocus={!isHoverPreviewDraft} reduced={reduced}
+          morphFromPill={!isPinPopover && iconMorph.direction === 'pill-to-plus'} morphSeq={stageTransition.seq}
           agentPickerOpen={agentPickerOpen} agentPickerView={agentPickerView}
           onAgentPickerViewChange={setAgentPickerView} onAgentPickerOpenChange={handleAgentPickerOpenChange}
           onSlashOpenChange={setCapsuleSlashOpen} onMultilineChange={setCapsuleMultiline} onComposingChange={setComposing}
@@ -593,13 +615,7 @@ export function CompanionEntrySurface({
       )}
 
       {isCard && (
-        <motion.div
-          className="companion-shared-content"
-          layout={isPinSurfaceShared && !reduced ? 'position' : undefined}
-          initial={reduced ? false : { opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={isPinSurfaceShared ? sharedContentTransition : contentFadeTransition}
-        >
+        <div className="companion-card-content">
           <CompanionSessionCard
             sceneId={sceneId} sceneTitle={sceneTitle} sceneBoardIds={sceneBoardIds} focusTurnId={state.focusTurnId} focusItems={focusItems} changeItems={changeItems}
             styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} onUndoPendingStyles={handleUndoStyles} agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
@@ -608,7 +624,7 @@ export function CompanionEntrySurface({
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
             onSendFollowUp={onSendFollowUp ? followText => onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps }) : null}
             onRestoreAnchor={onRestoreAnchor} restoreNotice={restoreNotice} onVerifyItem={onVerifyItem}
-            onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: placement.side })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
+            onCollapseToComposer={() => dispatch({ type: 'OPEN_COMPOSER', side: activeSide })} onClose={handleDismiss} onDirtyChange={handleCardDirtyChange}
             selectedSkills={selectedSkills} selectedMcps={selectedMcps} onRemoveSkill={handleToggleSkill} onRemoveMcp={handleToggleMcp}
             onInputKeyDown={handleCardInputKeyDown}
             inputCaretChange={(caret, value) => { setCardSlashText(value); setCardSlashCaret(caret); setCardSlashDismissedSig(''); }}
@@ -626,71 +642,16 @@ export function CompanionEntrySurface({
             }}
             store={store}
           />
-        </motion.div>
+        </div>
       )}
     </>
   );
 
-  // 头像钉 ⇄ Chat 共享容器通道：不经 AnimatePresence 滞留，直接与原位头像钉在同一 LayoutGroup 下 1:1 交棒
-  if (isVisible && isPinSurfaceShared) {
-    const px = Math.round(placement.x);
-    const py = Math.round(placement.y);
-    return (
-      <div
-        ref={portalRef}
-        className="companion-entry-portal companion-entry-portal--shared"
-        data-testid="companion-entry-portal"
-        data-companion-phase={state.phase}
-        data-companion-stage={stageName}
-        data-companion-side={placement.side}
-      >
-        {placement.bridgeRect && (
-          <div
-            className="companion-hover-bridge"
-            data-testid="companion-hover-bridge"
-            onPointerEnter={handleSurfaceEnter}
-            onPointerLeave={handleSurfaceLeave}
-            style={{
-              left: `${px + placement.bridgeRect.left}px`,
-              top: `${py + placement.bridgeRect.top}px`,
-              width: `${placement.bridgeRect.width}px`,
-              height: `${placement.bridgeRect.height}px`,
-            }}
-          />
-        )}
-        <SharedLayoutSurface
-          key={`shared-${state.focusPinId}`}
-          layoutId={sharedPinLayoutId}
-          radius={targetRadius}
-          reduced={reduced}
-          className="companion-morph-surface ui-glass"
-          data-testid="companion-morph-surface"
-          data-shared-layout="true"
-          data-shared-settled={sharedSettled ? 'true' : undefined}
-          data-stage={stageName}
-          data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
-          data-has-ask={pendingAskCount > 0 || undefined}
-          style={{
-            left: `${px}px`,
-            top: `${py}px`,
-            width: `${targetWidth}px`,
-            transformOrigin: placement.growOrigin || 'center top',
-          }}
-          onLayoutAnimationComplete={() => setSharedSettled(true)}
-          onPointerEnter={handleSurfaceEnter}
-          onPointerLeave={handleSurfaceLeave}
-        >
-          <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />
-          {surfaceBody}
-        </SharedLayoutSurface>
-      </div>
-    );
-  }
-
   // 按 C 落点触发拉镜头期间直接瞬隐（零半透明拖影），镜头停稳后由原位弹簧展开
-  if (isCommentDraft && isCameraMoving) {
-    return null;
-  }
+  if (isCommentDraft && isCameraMoving) return null;
+
+  const pinPopoverStyle = isPinPopover && pinPopover ? buildPinPopoverStyle(pinPopover) : null;
+  const pinPopoverMotion = isPinPopover ? resolvePinPopoverMotion({ reduced }) : null;
 
   const entryMotion = isCommentDraft
     ? resolveCommentDraftMotion({ side: placement?.side, reduced })
@@ -702,9 +663,55 @@ export function CompanionEntrySurface({
     ...(isCommentDraft ? { transformOrigin: placement?.growOrigin || (placement?.side === 'left' ? 'right center' : 'left center') } : null),
   };
 
+  const renderHoverBridge = rect => (rect ? (
+    <div
+      className="companion-hover-bridge"
+      data-testid="companion-hover-bridge"
+      onPointerEnter={handleSurfaceEnter}
+      onPointerLeave={handleSurfaceLeave}
+      style={{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }}
+    />
+  ) : null);
+
   return (
     <AnimatePresence>
-      {isVisible && (
+      {isVisible && isPinPopover && pinPopover && pinPopoverStyle && (
+        <motion.div
+          key={`pin-popover-${state.focusPinId ?? 'active'}`}
+          ref={portalRef}
+          className="companion-entry-portal companion-entry-portal--pin-popover"
+          data-testid="companion-entry-portal"
+          data-companion-phase={state.phase}
+          data-companion-stage={stageName}
+          data-companion-side={pinPopover.side}
+          data-anchor-edge={pinPopover.anchorEdge}
+          initial={false}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: reduced ? MOTION_DURATION.reduced : 0.1 } }}
+        >
+          {renderHoverBridge(pinPopover.hoverBridge)}
+          <motion.div
+            className="companion-morph-surface ui-glass"
+            data-testid="companion-morph-surface"
+            data-stage={stageName}
+            data-anchor-edge={pinPopover.anchorEdge}
+            data-multiline={isComposer && capsuleMultiline ? 'true' : undefined}
+            data-has-ask={pendingAskCount > 0 || undefined}
+            initial={pinPopoverMotion.initial}
+            animate={{ ...pinPopoverMotion.animate, borderRadius: targetRadius }}
+            exit={pinPopoverMotion.exit}
+            transition={pinPopoverMotion.transition}
+            style={pinPopoverStyle}
+            onPointerEnter={handleSurfaceEnter}
+            onPointerLeave={handleSurfaceLeave}
+          >
+            <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />
+            {surfaceBody}
+          </motion.div>
+        </motion.div>
+      )}
+
+      {isVisible && !isPinPopover && placement && (
         <motion.div
           key={`companion-portal-${entryNonce}`}
           ref={portalRef}
@@ -719,20 +726,7 @@ export function CompanionEntrySurface({
           transition={entryMotion.transition}
           style={portalStyle}
         >
-          {placement.bridgeRect && !isPill && (
-            <div
-              className="companion-hover-bridge"
-              data-testid="companion-hover-bridge"
-              onPointerEnter={handleSurfaceEnter}
-              onPointerLeave={handleSurfaceLeave}
-              style={{
-                left: `${placement.bridgeRect.left}px`,
-                top: `${placement.bridgeRect.top}px`,
-                width: `${placement.bridgeRect.width}px`,
-                height: `${placement.bridgeRect.height}px`,
-              }}
-            />
-          )}
+          {!isPill && renderHoverBridge(placement.bridgeRect)}
 
           <motion.div
             className="companion-morph-surface ui-glass"
@@ -774,14 +768,12 @@ export function CompanionEntrySurface({
   );
 }
 
-export { CompanionOverlayPortal };
-
 /**
- * 通过 `document.body` Portal 挂载随行 MiYoo AI 入口（绝不挂在画布缩放层内部）。
+ * 通过 `document.body` Portal 挂载随行 MiYoo AI 入口与气泡展开浮层（绝不挂在画布缩放层内部）。
  */
 export function CompanionEntryPortal({ portal = true, ...props }) {
   const themeSnapshot = useSyncExternalStore(
-    themeStore ? themeStore.subscribe : () => () => {},
+    themeStore ? themeStore.subscribe : NOOP_SUBSCRIBE,
     themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
     () => ({ mode: 'light' }),
   );

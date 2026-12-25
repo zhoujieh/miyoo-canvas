@@ -632,6 +632,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             inspecting={styles.inspecting} boardFocus={boardFocus}
             mobile={drawerLayout}
             cameraControlRef={cameraControlRef}
+            worldPinLayer={companion.worldPinLayer}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
             hasWakeableAgent={capabilities.canCollaborateAgent && hasWakeableAgent} canCreateSession={capabilities.canCollaborateAgent && agentLaunch.available}
             directTargetAgent={capabilities.canCollaborateAgent ? commentTargetAgent : null} directNeedsAgentPick={capabilities.canCollaborateAgent && commentNeedsAgentPick} directLaunchContext={capabilities.canCollaborateAgent ? directLaunchContext : null} directAgents={capabilities.canCollaborateAgent ? mergedAgents : []} onSelectDirectTargetAgent={capabilities.canCollaborateAgent ? handleSelectTargetAgent : null}

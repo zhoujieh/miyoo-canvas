@@ -364,34 +364,64 @@ function makeAnchorRecord({
   return { id, placement, boardId, sectionId, wx, wy, ox, oy, nx, ny, worldBox, anchorVisible, route };
 }
 
+function sameBoxMap(a, b, extraKeys = []) {
+  if (a.size !== b.size) return false;
+  for (const [id, ra] of a) {
+    const rb = b.get(id);
+    if (!rb) return false;
+    if (ra.x !== rb.x || ra.y !== rb.y || ra.w !== rb.w || ra.h !== rb.h) return false;
+    for (const key of extraKeys) {
+      if (ra[key] !== rb[key]) return false;
+    }
+  }
+  return true;
+}
+
 /** 创建统一世界锚点注册表，供第二波世界锚点层与随行 AI 入口共享。 */
 export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
   let boardsById = new Map();
+  let sceneBoardsById = new Map();
   let sectionsById = new Map();
+  let sceneSectionsById = new Map();
   let freeElementsById = new Map();
   const sectionTitleMetrics = new Map();
+  let pinAvoidanceOffsets = new Map();
+  let planeDockedPins = new Map();
   const listeners = new Set();
   const hub = createBridgeAnchorHub({ source: hubSource });
   let version = 0;
-  let snapshot = Object.freeze({ version, boards: boardsById, sections: sectionsById, elements: freeElementsById });
+  let snapshot = Object.freeze({ version, boards: boardsById, sceneBoards: sceneBoardsById, sections: sectionsById, sceneSections: sceneSectionsById, elements: freeElementsById });
 
   function emit() {
     version += 1;
-    snapshot = Object.freeze({ version, boards: boardsById, sections: sectionsById, elements: freeElementsById });
+    snapshot = Object.freeze({ version, boards: boardsById, sceneBoards: sceneBoardsById, sections: sectionsById, sceneSections: sceneSectionsById, elements: freeElementsById });
     for (const listener of listeners) listener();
   }
 
   function syncScene({ scene = null, model = null, layout = null } = {}) {
     const layoutNodes = layout?.nodes && typeof layout.nodes === 'object' ? layout.nodes : {};
     const nextBoards = new Map();
+    const nextSceneBoards = new Map();
     const nextSections = new Map();
+    const nextSceneSections = new Map();
     const nextElements = new Map();
 
     // 先合入 model 基础世界坐标，再用当前 scene（含拖动/缩放预览态）覆盖
     const modelBoards = model?.boards instanceof Map ? model.boards.values() : (Array.isArray(model?.boards) ? model.boards : []);
-    for (const board of [...modelBoards, ...(scene?.boards ?? [])]) {
+    for (const board of modelBoards) {
       const record = extractBoardRecord(board, layoutNodes[board?.id]);
       if (record) nextBoards.set(record.id, record);
+    }
+    const hasSceneBoards = Array.isArray(scene?.boards);
+    for (const board of scene?.boards ?? []) {
+      const record = extractBoardRecord(board, layoutNodes[board?.id]);
+      if (record) {
+        nextBoards.set(record.id, record);
+        nextSceneBoards.set(record.id, record);
+      }
+    }
+    if (!hasSceneBoards) {
+      for (const [id, record] of nextBoards) nextSceneBoards.set(id, record);
     }
 
     const modelSections = model?.sections instanceof Map ? model.sections.values() : (Array.isArray(model?.sections) ? model.sections : []);
@@ -399,10 +429,17 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       const record = extractSectionRecord(section, layoutNodes[section?.id]);
       if (record) nextSections.set(record.id, record);
     }
+    const hasSceneCaptions = Array.isArray(scene?.captions);
     for (const caption of scene?.captions ?? []) {
       if (!isSectionGroup(caption)) continue;
       const record = extractSectionRecord(caption, layoutNodes[caption?.id]);
-      if (record) nextSections.set(record.id, record);
+      if (record) {
+        nextSections.set(record.id, record);
+        nextSceneSections.set(record.id, record);
+      }
+    }
+    if (!hasSceneCaptions) {
+      for (const [id, record] of nextSections) nextSceneSections.set(id, record);
     }
 
     for (const element of scene?.elements ?? []) {
@@ -410,8 +447,18 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       nextElements.set(element.id, { id: element.id, kind: element.kind ?? 'element', x: element.x, y: element.y, w: element.w, h: element.h });
     }
 
+    const unchanged = version > 0
+      && sameBoxMap(boardsById, nextBoards, ['title'])
+      && sameBoxMap(sceneBoardsById, nextSceneBoards, ['title'])
+      && sameBoxMap(sectionsById, nextSections, ['title', 'empty'])
+      && sameBoxMap(sceneSectionsById, nextSceneSections, ['title', 'empty'])
+      && sameBoxMap(freeElementsById, nextElements, ['kind']);
+    if (unchanged) return snapshot;
+
     boardsById = nextBoards;
+    sceneBoardsById = nextSceneBoards;
     sectionsById = nextSections;
+    sceneSectionsById = nextSceneSections;
     freeElementsById = nextElements;
     emit();
     return snapshot;
@@ -431,27 +478,47 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     emit();
   }
 
+  function setPinAvoidanceOffsets(nextMap) {
+    pinAvoidanceOffsets = nextMap instanceof Map ? new Map(nextMap) : new Map();
+  }
+
+  function getPinAvoidanceOffset(pinId) {
+    return (pinId && pinAvoidanceOffsets.get(pinId)) || { ox: 0, oy: 0 };
+  }
+
+  function setPlaneDockedPins(nextMap) {
+    planeDockedPins = nextMap instanceof Map ? new Map(nextMap) : new Map();
+  }
+
+  function getPlaneDockedPin(pinId) {
+    return (pinId && planeDockedPins.get(pinId)) || null;
+  }
+
   function getBoardContentRect(boardId, bridges = null) {
     const board = boardsById.get(boardId);
     return board ? resolveBoardContentWorldRect(board, bridges?.getStack?.(boardId) ?? null) : null;
   }
 
   /** 纯代数解析统一气泡（`CANVAS` / `BOARD` / `SECTION` / `ELEMENT`）的世界坐标 `(wx, wy)` 与屏幕偏移 `(ox, oy)`。 */
-  function resolvePinAnchor(pin, bridges = null) {
+  function resolvePinAnchor(pin, bridges = null, { activeSceneOnly = false, includeAvoidance = false } = {}) {
     if (!pin || typeof pin !== 'object') return null;
     const placement = pin.placement ?? ANCHOR_PLACEMENTS.BOARD;
+    const avoid = includeAvoidance && pin.id ? getPinAvoidanceOffset(pin.id) : { ox: 0, oy: 0 };
+    const withAvoid = record => (record && (avoid.ox || avoid.oy)
+      ? { ...record, ox: (record.ox ?? 0) + avoid.ox, oy: (record.oy ?? 0) + avoid.oy }
+      : record);
 
     if (placement === ANCHOR_PLACEMENTS.CANVAS) {
       const wp = pin.worldPoint ?? pin.point;
-      return hasFinitePoint(wp) ? makeAnchorRecord({ id: pin.id ?? null, placement, wx: wp.x, wy: wp.y }) : null;
+      return hasFinitePoint(wp) ? withAvoid(makeAnchorRecord({ id: pin.id ?? null, placement, wx: wp.x, wy: wp.y })) : null;
     }
 
     if (placement === ANCHOR_PLACEMENTS.SECTION) {
       const sectionId = pin.sectionId ?? pin.sceneId;
-      const section = sectionsById.get(sectionId);
+      const section = (activeSceneOnly ? sceneSectionsById : sectionsById).get(sectionId);
       if (!section) return null;
       const metrics = sectionTitleMetrics.get(sectionId);
-      return makeAnchorRecord({
+      return withAvoid(makeAnchorRecord({
         id: pin.id ?? null,
         placement,
         sectionId,
@@ -460,14 +527,14 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
         ox: (metrics?.width ?? DEFAULT_SECTION_TITLE_WIDTH) + SECTION_TITLE_PIN_GAP_PX,
         oy: -(metrics?.centerOffset ?? DEFAULT_SECTION_TITLE_CENTER_OFFSET),
         worldBox: { x: section.x, y: section.y, w: section.w, h: section.h },
-      });
+      }));
     }
 
     const boardId = pin.boardId ?? pin.sceneId;
-    const board = boardsById.get(boardId);
+    const board = (activeSceneOnly ? sceneBoardsById : boardsById).get(boardId);
     if (!board) return null;
     const boardWorldBox = { x: board.x, y: board.y, w: board.w, h: board.h };
-    const boardCorner = (anchorVisible, route = null) => makeAnchorRecord({
+    const boardCorner = (anchorVisible, route = null) => withAvoid(makeAnchorRecord({
       id: pin.id ?? null,
       placement,
       boardId,
@@ -478,7 +545,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       worldBox: boardWorldBox,
       anchorVisible,
       route,
-    });
+    }));
 
     if (placement === ANCHOR_PLACEMENTS.BOARD) return boardCorner(true);
 
@@ -486,7 +553,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     const elementAtRatio = (nxRaw, nyRaw, route) => {
       const nx = clamp01(nxRaw);
       const ny = clamp01(nyRaw);
-      return makeAnchorRecord({
+      return withAvoid(makeAnchorRecord({
         id: pin.id ?? null,
         placement,
         boardId,
@@ -497,7 +564,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
         worldBox: boardWorldBox,
         anchorVisible: true,
         route,
-      });
+      }));
     };
 
     const bridge = bridges?.get?.(boardId) ?? null;
@@ -545,19 +612,39 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     return hub.sync(bridges, grouped);
   }
 
+  function projectPinToScreen(pin, camera, planeRect = null, bridges = null, options = undefined) {
+    const record = resolvePinAnchor(pin, bridges, options);
+    if (record) return projectAnchorRecordToScreen(record, camera, planeRect);
+    const docked = pin?.id ? getPlaneDockedPin(pin.id) : null;
+    if (docked && Number.isFinite(docked.ox) && Number.isFinite(docked.oy)) {
+      const planeLeft = Number.isFinite(planeRect?.left ?? planeRect?.x) ? (planeRect.left ?? planeRect.x) : 0;
+      const planeTop = Number.isFinite(planeRect?.top ?? planeRect?.y) ? (planeRect.top ?? planeRect.y) : 0;
+      return { x: planeLeft + docked.ox, y: planeTop + docked.oy, rect: null, anchorVisible: docked.anchorVisible !== false };
+    }
+    return null;
+  }
+
   return {
     syncScene,
     setSectionTitleMetrics,
+    setPinAvoidanceOffsets,
+    getPinAvoidanceOffset,
+    setPlaneDockedPins,
+    getPlaneDockedPin,
     getBoardRect: boardId => boardsById.get(boardId) ?? null,
     getAllBoardRects: () => [...boardsById.values()],
+    getSceneBoardRect: boardId => sceneBoardsById.get(boardId) ?? null,
+    getSceneBoardRects: () => [...sceneBoardsById.values()],
     getSectionRect: sectionId => sectionsById.get(sectionId) ?? null,
     getAllSectionRects: () => [...sectionsById.values()],
+    getSceneSectionRect: sectionId => sceneSectionsById.get(sectionId) ?? null,
+    getSceneSectionRects: () => [...sceneSectionsById.values()],
     getBoardContentRect,
     resolvePinAnchor,
-    resolvePins(pins, bridges = null) {
+    resolvePins(pins, bridges = null, options = undefined) {
       const resolved = new Map();
       for (const pin of pins ?? []) {
-        const record = resolvePinAnchor(pin, bridges);
+        const record = resolvePinAnchor(pin, bridges, options);
         if (record && pin?.id) resolved.set(pin.id, record);
       }
       return resolved;
@@ -569,7 +656,7 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     syncBridgeAnchors,
     projectBoardToScreen: (boardId, camera, planeRect = null) => (boardsById.has(boardId) ? projectBoardRectToScreen(boardsById.get(boardId), camera, planeRect) : null),
     projectSectionToScreen: (sectionId, camera, planeRect = null) => (sectionsById.has(sectionId) ? projectBoardRectToScreen(sectionsById.get(sectionId), camera, planeRect) : null),
-    projectPinToScreen: (pin, camera, planeRect = null, bridges = null) => projectAnchorRecordToScreen(resolvePinAnchor(pin, bridges), camera, planeRect),
+    projectPinToScreen,
     getSnapshot: () => snapshot,
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
@@ -578,9 +665,13 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     },
     reset() {
       boardsById = new Map();
+      sceneBoardsById = new Map();
       sectionsById = new Map();
+      sceneSectionsById = new Map();
       freeElementsById = new Map();
       sectionTitleMetrics.clear();
+      pinAvoidanceOffsets = new Map();
+      planeDockedPins = new Map();
       hub.reset();
       emit();
     },

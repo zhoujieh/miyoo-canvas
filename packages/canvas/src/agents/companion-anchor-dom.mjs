@@ -1,5 +1,7 @@
+import { canvasAnchorStore, projectBoardRectToScreen } from '../canvas/canvas-anchor-store.mjs';
+import { canvasCameraStore, worldRectToScreen, worldToScreen } from '../canvas/canvas-camera-store.mjs';
+import { titleGeometry } from '../canvas/camera-session.mjs';
 import { COMPANION_ANCHOR_KINDS } from './companion-entry-model.mjs';
-import { createEventDrivenPinScheduler } from '../review/unified-avatar-pins';
 
 function escapeAttr(value) {
   const str = String(value ?? '');
@@ -33,13 +35,46 @@ function unionRects(rects) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
+function createCoalescedFrame(callback, {
+  scheduleFrame = cb => requestAnimationFrame(cb),
+  cancelFrame = id => cancelAnimationFrame(id),
+} = {}) {
+  let rafId = null;
+  let disposed = false;
+  return {
+    schedule() {
+      if (disposed || rafId !== null) return;
+      rafId = scheduleFrame(() => {
+        rafId = null;
+        if (!disposed) callback();
+      });
+    },
+    dispose() {
+      disposed = true;
+      if (rafId !== null) {
+        cancelFrame(rafId);
+        rafId = null;
+      }
+    },
+  };
+}
+
 /**
- * 将画布世界坐标 `(worldX, worldY)` 通过 `.canvas-plane` 的实时相机 CSS 变量投影到屏幕坐标。
+ * 将画布世界坐标 `(worldX, worldY)` 通过相机 Store 或 `.canvas-plane` CSS 变量投影到屏幕坐标。
  */
-export function projectWorldPointToScreen(worldPoint, plane = typeof document !== 'undefined' ? document.querySelector('.canvas-plane') : null) {
-  if (!worldPoint || !plane || !Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.y)) return null;
-  const rect = plane.getBoundingClientRect?.();
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+export function projectWorldPointToScreen(
+  worldPoint,
+  plane = typeof document !== 'undefined' ? document.querySelector('.canvas-plane') : null,
+  { camera = null, planeRect = null } = {},
+) {
+  if (!worldPoint || !Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.y)) return null;
+  const rect = planeRect ?? plane?.getBoundingClientRect?.() ?? null;
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+  if (camera) {
+    const pt = worldToScreen(worldPoint, camera, rect);
+    return pt ? { x: Math.round(pt.x), y: Math.round(pt.y) } : null;
+  }
+  if (!plane) return null;
   const camX = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-x')) || 0;
   const camY = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-y')) || 0;
   const zoom = parseFloat(plane.style?.getPropertyValue?.('--miyoo-camera-zoom')) || 1;
@@ -49,24 +84,35 @@ export function projectWorldPointToScreen(worldPoint, plane = typeof document !=
   };
 }
 
-function measureCommentDraftPoint(draft, bridges) {
-  if (!draft?.anchor?.scene || typeof document === 'undefined') return null;
-  const esc = CSS.escape(draft.anchor.scene);
+function measureCommentDraftPoint(draft, bridges, { anchorStore = null, camera = null, planeRect = null } = {}) {
+  const boardId = draft?.anchor?.scene;
+  if (!boardId) return null;
+  const anchored = bridges?.get?.(boardId)?.anchorPoints?.[draft.id];
+  const hasLiveAnchor = Boolean(anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0);
+  const pt = draft.anchor.point ?? { x: 0.5, y: 0.5 };
+  const nx = hasLiveAnchor ? (anchored.x / anchored.width) : Math.max(0, Math.min(1, pt.x));
+  const ny = hasLiveAnchor ? (anchored.y / anchored.height) : Math.max(0, Math.min(1, pt.y));
+
+  // 优先走 canvasAnchorStore 纯代数世界投影（零 DOM 查询）
+  const contentWorld = anchorStore?.getBoardContentRect?.(boardId, bridges) ?? null;
+  if (contentWorld && camera && planeRect) {
+    const projected = worldToScreen(
+      { x: contentWorld.x + nx * contentWorld.w, y: contentWorld.y + ny * contentWorld.h },
+      camera,
+      planeRect,
+    );
+    if (projected) return { x: Math.round(projected.x), y: Math.round(projected.y) };
+  }
+
+  if (typeof document === 'undefined') return null;
+  const esc = escapeAttr(boardId);
   const content = document.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`)
     ?? document.querySelector(`[data-board="${esc}"] .device-content`);
   const rect = content?.getBoundingClientRect();
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-  const anchored = bridges?.get?.(draft.anchor.scene)?.anchorPoints?.[draft.id];
-  if (anchored && Number.isFinite(anchored.x) && Number.isFinite(anchored.y) && anchored.width > 0 && anchored.height > 0) {
-    return {
-      x: Math.round(rect.left + (anchored.x / anchored.width) * rect.width),
-      y: Math.round(rect.top + (anchored.y / anchored.height) * rect.height),
-    };
-  }
-  const pt = draft.anchor.point ?? { x: 0.5, y: 0.5 };
   return {
-    x: Math.round(rect.left + Math.max(0, Math.min(1, pt.x)) * rect.width),
-    y: Math.round(rect.top + Math.max(0, Math.min(1, pt.y)) * rect.height),
+    x: Math.round(rect.left + nx * rect.width),
+    y: Math.round(rect.top + ny * rect.height),
   };
 }
 
@@ -90,9 +136,7 @@ export function measureSceneNavItemRect(sceneId, doc = typeof document !== 'unde
   const pBottom = Number.isFinite(panelRect.bottom) ? panelRect.bottom : (pTop + panelRect.height);
   if (pRight <= 0) return null;
 
-  const esc = sceneId
-    ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(String(sceneId)) : String(sceneId).replace(/"/g, '\\"'))
-    : '';
+  const esc = sceneId ? escapeAttr(sceneId) : '';
   const queryTarget = typeof panel.querySelector === 'function' ? panel : doc;
   const itemNode = (esc
     ? (queryTarget.querySelector?.(`[data-scene-order-id="${esc}"]`)
@@ -187,16 +231,7 @@ function normalizeElementPoint(rect, viewport) {
 }
 
 /**
- * 从当前 DOM 测量随行 AI 入口的目标锚点（统一规则：选择了内容就出现入口，空白/手势时隐藏，无右下角待机位）：
- * ① 按 C 评论打点（COMMENT_DRAFT）；
- * ② 按 V 选中页面内元素（ELEMENT：选中即在元素/鼠标附近出现；改完属性继续在元素原地落聚合头像气泡）；
- * ③ 选中分组（SECTION）；
- * ④ 选中单块/多块画板（BOARD / BOARDS）；
- * ⑤ 新建场景失焦或 0 画板空场景（SCENE_CREATED / EMPTY_SCENE）；
- * 其余情况（点击空白取消选中、按 C 等待落点）返回 null 优雅隐藏。
- */
-/**
- * 判断给定屏幕坐标是否位于任意统一头像钉中心 `radius` 像素范围内（用于抑制头像钉附近冒出随行 AI 圆球）。
+ * 判断给定屏幕坐标是否位于任意统一头像钉中心 `radius` 像素范围内。
  */
 export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
@@ -211,6 +246,28 @@ export function isPointNearUnifiedPin(point, pinPoints = [], radius = 48) {
   return false;
 }
 
+function buildAlgebraicHeadingRect(screenRect, zoom = 1) {
+  const { height } = titleGeometry(zoom);
+  const gap = 8;
+  return {
+    left: screenRect.left,
+    top: screenRect.top - height - gap,
+    right: screenRect.right,
+    bottom: screenRect.top - gap,
+    width: screenRect.width,
+    height,
+  };
+}
+
+/**
+ * 统一解析随行 AI 入口的目标锚点（优先走 `canvasAnchorStore + canvasCameraStore` 纯代数投影，零全屏 DOM 扫描）：
+ * ① 按 C 评论打点（COMMENT_DRAFT）；
+ * ② 按 V 选中页面内元素（ELEMENT）；
+ * ③ 选中分组（SECTION）；
+ * ④ 选中单块/多块画板（BOARD / BOARDS）；
+ * ⑤ 新建场景失焦、0 画板空场景或显式场景入口（SCENE_CREATED / EMPTY_SCENE）；
+ * 其余情况返回 null 优雅隐藏。
+ */
 export function measureDomAnchor({
   currentSceneId,
   sceneBoards = [],
@@ -220,19 +277,24 @@ export function measureDomAnchor({
   review = null,
   freeCanvasDraft = null,
   hasActiveElementPin = false,
-  suppressForPinHover = false,
   bridges = null,
   recentlyCreatedSceneId = null,
   sceneEntryVisible = false,
   canCollaborateAgent = true,
   mode = 'preview',
+  anchorStore = null,
+  cameraStore = null,
+  planeRect = null,
 }) {
-  if (typeof document === 'undefined') return null;
+  const camera = cameraStore?.getSnapshot?.() ?? null;
+  const resolvedPlaneRect = planeRect
+    ?? (cameraStore?.getPlane?.()?.getBoundingClientRect?.() ?? null);
 
-  // 1a) 本地协作模式下按 C 点击画布空白处/画板外任意位置：就在点击的画布坐标原地展开单行极简胶囊
+  // 1a) 本地协作模式下按 C 点击画布空白处/画板外任意位置：原地展开单行极简胶囊
   if (canCollaborateAgent && freeCanvasDraft?.id) {
-    const plane = document.querySelector('.canvas-plane');
-    const pt = projectWorldPointToScreen(freeCanvasDraft.worldPoint, plane) ?? freeCanvasDraft.clientPoint ?? null;
+    const pt = (freeCanvasDraft.worldPoint && camera && resolvedPlaneRect)
+      ? worldToScreen(freeCanvasDraft.worldPoint, camera, resolvedPlaneRect)
+      : (projectWorldPointToScreen(freeCanvasDraft.worldPoint) ?? freeCanvasDraft.clientPoint ?? null);
     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
       return {
         kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
@@ -241,14 +303,14 @@ export function measureDomAnchor({
         boardId: null,
         draftId: freeCanvasDraft.id,
         worldPoint: freeCanvasDraft.worldPoint ?? null,
-        point: pt,
+        point: { x: Math.round(pt.x), y: Math.round(pt.y) },
       };
     }
   }
 
-  // 1b) 本地协作模式下按 C 在画板内打点：就在点击落点原地展开单行极简胶囊
+  // 1b) 本地协作模式下按 C 在画板内打点：原地展开单行极简胶囊
   if (canCollaborateAgent && review?.draft?.type === 'add') {
-    const pt = measureCommentDraftPoint(review.draft, bridges);
+    const pt = measureCommentDraftPoint(review.draft, bridges, { anchorStore, camera, planeRect: resolvedPlaneRect });
     if (pt) {
       return {
         kind: COMPANION_ANCHOR_KINDS.COMMENT_DRAFT,
@@ -261,39 +323,39 @@ export function measureDomAnchor({
     }
   }
 
-  // 2) Hover / 点击统一头像钉或指针仍停留在头像钉附近 48px 内时，随行入口严格保持抑制隐藏
-  if (suppressForPinHover) {
-    return null;
-  }
+  // 2) 按 C 等待落点或 Z 框选放大模式时隐藏
+  if (mode === 'comment' || mode === 'zoom') return null;
 
-  // 2b) 按 C 处于评论模式尚未落点或处于 Z 框选放大模式时隐藏
-  if (mode === 'comment' || mode === 'zoom') {
-    return null;
-  }
-
-  // 3) 按 V 选中页面内元素：若该元素已改属性并在原地落气泡，则随行圆球让位绝不重叠打架
+  // 3) 按 V 选中页面内元素：若该元素已改属性并在原地落气泡，则随行圆球让位
   if (styles?.element && styles.selectedPage?.sceneId) {
-    if (hasActiveElementPin) {
-      return null;
-    }
+    if (hasActiveElementPin) return null;
     const boardId = styles.selectedPage.sceneId;
-    const esc = CSS.escape(boardId);
-    const boardNode = document.querySelector(`[data-board="${esc}"] .board-surface`)
-      ?? document.querySelector(`[data-board="${esc}"] .device-content`);
-    const boardRect = toPlainRect(boardNode?.getBoundingClientRect?.());
-    const contentNode = document.querySelector(`[data-board="${esc}"] .device-content`);
-    const contentRect = toPlainRect(contentNode?.getBoundingClientRect?.()) ?? boardRect;
     const viewport = bridges?.get?.(boardId)?.state?.viewport;
+    let boardRect = (anchorStore && camera && resolvedPlaneRect)
+      ? toPlainRect(anchorStore.projectBoardToScreen(boardId, camera, resolvedPlaneRect))
+      : null;
     let elementRect = null;
-    if (contentRect && styles.anchorRect && viewport?.w > 0 && viewport?.h > 0) {
-      const sx = contentRect.width / viewport.w;
-      const sy = contentRect.height / viewport.h;
-      elementRect = toPlainRect({
-        left: contentRect.left + styles.anchorRect.x * sx,
-        top: contentRect.top + styles.anchorRect.y * sy,
-        width: styles.anchorRect.w * sx,
-        height: styles.anchorRect.h * sy,
-      });
+    if (boardRect && styles.anchorRect && viewport?.w > 0 && viewport?.h > 0) {
+      const worldBox = anchorStore.resolveElementWorldBox({ boardId, elementRect: styles.anchorRect, viewport, bridges });
+      elementRect = worldBox ? toPlainRect(worldRectToScreen(worldBox, camera, resolvedPlaneRect)) : null;
+    }
+    if (!boardRect && typeof document !== 'undefined') {
+      const esc = escapeAttr(boardId);
+      const boardNode = document.querySelector(`[data-board="${esc}"] .board-surface`)
+        ?? document.querySelector(`[data-board="${esc}"] .device-content`);
+      boardRect = toPlainRect(boardNode?.getBoundingClientRect?.());
+      const contentNode = document.querySelector(`[data-board="${esc}"] .device-content`);
+      const contentRect = toPlainRect(contentNode?.getBoundingClientRect?.()) ?? boardRect;
+      if (contentRect && styles.anchorRect && viewport?.w > 0 && viewport?.h > 0) {
+        const sx = contentRect.width / viewport.w;
+        const sy = contentRect.height / viewport.h;
+        elementRect = toPlainRect({
+          left: contentRect.left + styles.anchorRect.x * sx,
+          top: contentRect.top + styles.anchorRect.y * sy,
+          width: styles.anchorRect.w * sx,
+          height: styles.anchorRect.h * sy,
+        });
+      }
     }
     const elementAnchor = styles.element.anchor ?? null;
     const anchorId = styles.element.anchorId ?? elementAnchor?.anchorId ?? null;
@@ -318,17 +380,25 @@ export function measureDomAnchor({
     };
   }
 
-  // 4) 选中分组 Section：采集整个分组容器 `[data-section="${esc}"]` 的完整外框，严禁只采顶部标题胶囊
+  // 4) 选中分组 Section：优先走 canvasAnchorStore 纯代数世界框投影
   if (selectedSection) {
-    const esc = escapeAttr(selectedSection);
-    const sectionEl = document.querySelector(`[data-section="${esc}"]`);
-    const surfaceEl = sectionEl?.querySelector?.('[data-section-surface], .section-surface') ?? null;
-    const rect = toPlainRect(sectionEl?.getBoundingClientRect?.()) ?? toPlainRect(surfaceEl?.getBoundingClientRect?.());
+    let rect = (anchorStore && camera && resolvedPlaneRect)
+      ? toPlainRect(anchorStore.projectSectionToScreen(selectedSection, camera, resolvedPlaneRect))
+      : null;
+    let titleRect = rect ? buildAlgebraicHeadingRect(rect, camera?.zoom ?? 1) : null;
+    if (!rect && typeof document !== 'undefined') {
+      const esc = escapeAttr(selectedSection);
+      const sectionEl = document.querySelector(`[data-section="${esc}"]`);
+      const surfaceEl = sectionEl?.querySelector?.('[data-section-surface], .section-surface') ?? null;
+      rect = toPlainRect(sectionEl?.getBoundingClientRect?.()) ?? toPlainRect(surfaceEl?.getBoundingClientRect?.());
+      if (rect) {
+        titleRect = toPlainRect(
+          sectionEl?.querySelector?.('.section-title-capsule')?.getBoundingClientRect?.()
+          ?? document.querySelector(`[data-section="${esc}"] .section-title-capsule`)?.getBoundingClientRect?.(),
+        );
+      }
+    }
     if (rect) {
-      const titleRect = toPlainRect(
-        sectionEl?.querySelector?.('.section-title-capsule')?.getBoundingClientRect?.()
-        ?? document.querySelector(`[data-section="${esc}"] .section-title-capsule`)?.getBoundingClientRect?.(),
-      );
       return {
         kind: COMPANION_ANCHOR_KINDS.SECTION,
         sceneId: currentSceneId,
@@ -339,11 +409,15 @@ export function measureDomAnchor({
     }
   }
 
-  // 4) 选中单块或多块画板
+  // 5) 选中单块或多块画板：优先走 canvasAnchorStore 纯代数世界框投影
   if (selectedBoardIds.length > 0) {
     const rects = selectedBoardIds.map(id => {
-      const esc = escapeAttr(id);
-      return document.querySelector(`[data-board="${esc}"] .board-surface`)?.getBoundingClientRect() ?? null;
+      if (anchorStore && camera && resolvedPlaneRect) {
+        const projected = anchorStore.projectBoardToScreen(id, camera, resolvedPlaneRect);
+        if (projected) return projected;
+      }
+      if (typeof document === 'undefined') return null;
+      return document.querySelector(`[data-board="${escapeAttr(id)}"] .board-surface`)?.getBoundingClientRect() ?? null;
     });
     const merged = unionRects(rects);
     if (merged) {
@@ -357,7 +431,7 @@ export function measureDomAnchor({
     }
   }
 
-  // 5) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口（即使场景已有画板也可在左侧菜单右缘唤出）
+  // 6) 0 画板空场景、刚新建场景失焦、或显式激活的场景级入口
   if (currentSceneId && !String(currentSceneId).startsWith(':') && (sceneBoards.length === 0 || sceneEntryVisible)) {
     const sceneNavItemRect = measureSceneNavItemRect(currentSceneId);
     const hasBoards = sceneBoards.length > 0;
@@ -371,169 +445,7 @@ export function measureDomAnchor({
     };
   }
 
-  // 6) 无明确目标（点空白/纯浏览）→ 返回 null 优雅隐藏，绝不落右下角待机位
   return null;
-}
-
-/**
- * 监听画布相机变换（含初始 fitView 完成）、ResizeObserver、窗口缩放、画板移动结束与滚轮缩放，
- * 合并调度单帧 rAF 重测 anchor.rect（画面静止时 0 轮询），彻底消除首屏 fitView 坐标滞后。
- */
-export function observeCompanionPlaneLayout({
-  plane,
-  win = typeof window !== 'undefined' ? window : null,
-  bridges = null,
-  getAnchor = null,
-  onGestureChange,
-  onRemeasure,
-  MutationObserverCtor = typeof MutationObserver === 'function' ? MutationObserver : null,
-  ResizeObserverCtor = typeof ResizeObserver === 'function' ? ResizeObserver : null,
-  scheduleFrame,
-  cancelFrame,
-  wheelIdleMs = 180,
-}) {
-  if (!plane) return () => {};
-  let wheelTimer = null;
-  let lastBusy = false;
-  let layoutDirty = false;
-  let observedFlowViewport = null;
-
-  const isPlaneBusy = () => Boolean(
-    plane.hasAttribute?.('data-board-moving')
-    || plane.hasAttribute?.('data-marquee')
-    || plane.hasAttribute?.('data-space-pan')
-    || plane.hasAttribute?.('data-camera-moving'),
-  );
-
-  const scheduler = createEventDrivenPinScheduler(
-    () => {
-      if (isPlaneBusy()) return;
-      const bumpLayout = layoutDirty;
-      layoutDirty = false;
-      const snapshot = measureCompanionLayoutSnapshot(typeof getAnchor === 'function' ? getAnchor() : null);
-      snapshot.cameraMoving = Boolean(plane.hasAttribute?.('data-camera-moving'));
-      onRemeasure?.({ bumpLayout, snapshot });
-    },
-    scheduleFrame || cancelFrame ? { scheduleFrame, cancelFrame } : undefined,
-  );
-
-  const scheduleLayoutRemeasure = () => {
-    layoutDirty = true;
-    scheduler.schedule();
-  };
-
-  let mutObserver = null;
-  const attachFlowViewport = () => {
-    if (!mutObserver || typeof plane.querySelector !== 'function') return;
-    const vp = plane.querySelector('.react-flow__viewport');
-    if (vp && vp !== observedFlowViewport) {
-      observedFlowViewport = vp;
-      mutObserver.observe(vp, { attributes: true, attributeFilter: ['style'] });
-    }
-  };
-
-  const leftPanelEl = typeof document !== 'undefined' ? document.querySelector?.('#desktop-scenes') : null;
-  if (MutationObserverCtor) {
-    mutObserver = new MutationObserverCtor(() => {
-      attachFlowViewport();
-      const busy = isPlaneBusy();
-      if (busy !== lastBusy) {
-        lastBusy = busy;
-        onGestureChange?.(busy);
-      }
-      if (!busy) scheduleLayoutRemeasure();
-    });
-    mutObserver.observe(plane, {
-      attributes: true,
-      attributeFilter: ['style', 'data-board-moving', 'data-marquee', 'data-space-pan', 'data-camera-moving'],
-    });
-    if (leftPanelEl && leftPanelEl !== plane) {
-      mutObserver.observe(leftPanelEl, {
-        attributes: true,
-        attributeFilter: ['inert', 'hidden', 'style'],
-      });
-    }
-    attachFlowViewport();
-  }
-
-  let resizeObserver = null;
-  if (ResizeObserverCtor) {
-    resizeObserver = new ResizeObserverCtor(scheduleLayoutRemeasure);
-    resizeObserver.observe(plane);
-    if (leftPanelEl && leftPanelEl !== plane) {
-      resizeObserver.observe(leftPanelEl);
-    }
-  }
-
-  const onWheel = () => {
-    if (!lastBusy) {
-      lastBusy = true;
-      onGestureChange?.(true);
-    }
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {
-      lastBusy = false;
-      onGestureChange?.(false);
-      scheduleLayoutRemeasure();
-    }, wheelIdleMs);
-  };
-
-  plane.addEventListener?.('wheel', onWheel, { passive: true });
-  win?.addEventListener?.('resize', scheduleLayoutRemeasure, { passive: true });
-  const unsubBridge = bridges?.subscribe?.(() => scheduler.schedule());
-
-  return () => {
-    scheduler.dispose();
-    mutObserver?.disconnect?.();
-    resizeObserver?.disconnect?.();
-    plane.removeEventListener?.('wheel', onWheel);
-    win?.removeEventListener?.('resize', scheduleLayoutRemeasure);
-    unsubBridge?.();
-    clearTimeout(wheelTimer);
-  };
-}
-
-/**
- * 采集画布当前可见画板、操作按钮与标题栏禁区矩形，供随行定位求解器避障。
- */
-export function collectCompanionLiveObstacles(anchor = null, doc = typeof document !== 'undefined' ? document : null) {
-  if (!doc) return [];
-  const activeBoardIds = new Set();
-  if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
-  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
-  const list = [];
-  for (const el of doc.querySelectorAll?.('[data-board] .board-surface') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (!r) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    const isActive = Boolean(boardId && activeBoardIds.has(boardId));
-    list.push({ ...r, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
-  }
-  for (const el of doc.querySelectorAll?.('.board-title-actions') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (!r) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ ...r, kind: 'board-actions', boardId });
-  }
-  for (const el of doc.querySelectorAll?.('.board-heading') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    const row = toPlainRect(el.querySelector?.('.board-title-row')?.getBoundingClientRect?.());
-    const merged = row ? unionRects([r, row]) : r;
-    if (!merged) continue;
-    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
-    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
-    list.push({ ...merged, kind: 'board-heading', boardId });
-  }
-  for (const el of doc.querySelectorAll?.('.section-title-capsule') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (r) list.push({ ...r, kind: 'section-actions' });
-  }
-  for (const el of doc.querySelectorAll?.('.section-title-actions') ?? []) {
-    const r = toPlainRect(el.getBoundingClientRect?.());
-    if (r) list.push({ ...r, kind: 'section-actions' });
-  }
-  return list;
 }
 
 export const COMPANION_CHROME_SELECTORS = Object.freeze({
@@ -569,15 +481,114 @@ export function readCompanionChromeRects(doc = typeof document !== 'undefined' ?
 }
 
 /**
- * 在单帧 `rAF` 调度器内一次性采集视口、四周工具栏与画布实时禁区，供 Render 期纯只读消费（零强制 Reflow）。
+ * 采集当前场景画板、标题栏与操作栏禁区矩形：
+ * - 优先使用 `canvasAnchorStore` + `camera` + `planeRect` 纯代数投影（**零 `querySelectorAll` / 零 Reflow**）；
+ * - 仅在未传入或未同步 `anchorStore` 时回退 DOM 查询（供纯 DOM 单测兼容）。
  */
-export function measureCompanionLayoutSnapshot(anchor = null, doc = typeof document !== 'undefined' ? document : null) {
-  const plane = doc?.querySelector?.('.canvas-plane') ?? null;
+export function collectCompanionLiveObstacles(anchor = null, docOrOptions = typeof document !== 'undefined' ? document : null) {
+  const isOptionsObj = Boolean(
+    docOrOptions && typeof docOrOptions === 'object'
+    && ('anchorStore' in docOrOptions || 'camera' in docOrOptions || 'planeRect' in docOrOptions || 'doc' in docOrOptions),
+  );
+  const anchorStore = isOptionsObj ? (docOrOptions.anchorStore ?? null) : null;
+  const camera = isOptionsObj ? (docOrOptions.camera ?? null) : null;
+  const planeRect = isOptionsObj ? (docOrOptions.planeRect ?? null) : null;
+  const doc = isOptionsObj
+    ? (docOrOptions.doc !== undefined ? docOrOptions.doc : (typeof document !== 'undefined' ? document : null))
+    : docOrOptions;
+
+  const activeBoardIds = new Set();
+  if (anchor?.boardId) activeBoardIds.add(anchor.boardId);
+  if (Array.isArray(anchor?.boardIds)) anchor.boardIds.forEach(id => { if (id) activeBoardIds.add(id); });
+
+  const sceneBoards = anchorStore?.getSceneBoardRects?.() ?? [];
+  const sceneSections = anchorStore?.getSceneSectionRects?.() ?? [];
+  if (anchorStore && camera && planeRect && (sceneBoards.length > 0 || sceneSections.length > 0)) {
+    const list = [];
+    for (const board of sceneBoards) {
+      const r = toPlainRect(projectBoardRectToScreen(board, camera, planeRect));
+      if (!r) continue;
+      const isActive = activeBoardIds.has(board.id);
+      list.push({ ...r, kind: isActive ? 'active-board' : 'neighbor-board', boardId: board.id });
+      if (activeBoardIds.size === 0 || isActive) {
+        list.push({ ...buildAlgebraicHeadingRect(r, camera.zoom), kind: 'board-heading', boardId: board.id });
+        list.push({ left: r.right + 6, top: r.top, right: r.right + 42, bottom: r.top + 76, width: 36, height: 76, kind: 'board-actions', boardId: board.id });
+      }
+    }
+    for (const sec of sceneSections) {
+      const r = toPlainRect(projectBoardRectToScreen(sec, camera, planeRect));
+      if (r) list.push({ ...buildAlgebraicHeadingRect(r, camera.zoom), kind: 'section-actions' });
+    }
+    return list;
+  }
+
+  if (!doc) return [];
+  const list = [];
+  for (const el of doc.querySelectorAll?.('[data-board] .board-surface') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (!r) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    const isActive = Boolean(boardId && activeBoardIds.has(boardId));
+    list.push({ ...r, kind: isActive ? 'active-board' : 'neighbor-board', boardId });
+  }
+  for (const el of doc.querySelectorAll?.('.board-title-actions') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (!r) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ ...r, kind: 'board-actions', boardId });
+  }
+  for (const el of doc.querySelectorAll?.('.board-heading') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    const row = toPlainRect(el.querySelector?.('.board-title-row')?.getBoundingClientRect?.());
+    const merged = row ? unionRects([r, row]) : r;
+    if (!merged) continue;
+    const boardId = el.closest?.('[data-board]')?.dataset?.board ?? null;
+    if (activeBoardIds.size > 0 && boardId && !activeBoardIds.has(boardId)) continue;
+    list.push({ ...merged, kind: 'board-heading', boardId });
+  }
+  for (const el of doc.querySelectorAll?.('.section-title-capsule') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (r) list.push({ ...r, kind: 'section-actions' });
+  }
+  for (const el of doc.querySelectorAll?.('.section-title-actions') ?? []) {
+    const r = toPlainRect(el.getBoundingClientRect?.());
+    if (r) list.push({ ...r, kind: 'section-actions' });
+  }
+  return list;
+}
+
+/**
+ * 组装单帧只读布局快照（复用缓存 `planeRect` / `chromeRects` + `canvasAnchorStore` 纯代数避障，相机移动期 0 Reflow）。
+ */
+export function measureCompanionLayoutSnapshot(
+  anchor = null,
+  {
+    doc = typeof document !== 'undefined' ? document : null,
+    plane = null,
+    planeRect = null,
+    chromeRects = null,
+    viewportRect = null,
+    anchorStore = canvasAnchorStore,
+    cameraStore = canvasCameraStore,
+  } = {},
+) {
+  const targetPlane = plane ?? cameraStore?.getPlane?.() ?? doc?.querySelector?.('.canvas-plane') ?? null;
+  const resolvedPlaneRect = planeRect ?? toPlainRect(targetPlane?.getBoundingClientRect?.());
+  const resolvedChrome = chromeRects ?? readCompanionChromeRects(doc);
+  const resolvedViewport = viewportRect ?? readCompanionViewportRect();
+  const camera = cameraStore?.getSnapshot?.() ?? null;
   return {
-    viewportRect: readCompanionViewportRect(),
-    chromeRects: readCompanionChromeRects(doc),
-    liveObstacles: collectCompanionLiveObstacles(anchor, doc),
-    cameraMoving: Boolean(plane?.hasAttribute?.('data-camera-moving')),
+    viewportRect: resolvedViewport,
+    planeRect: resolvedPlaneRect,
+    chromeRects: resolvedChrome,
+    liveObstacles: collectCompanionLiveObstacles(anchor, {
+      anchorStore,
+      camera,
+      planeRect: resolvedPlaneRect,
+      doc,
+    }),
+    cameraMoving: Boolean(camera?.moving || targetPlane?.hasAttribute?.('data-camera-moving')),
   };
 }
 
@@ -587,6 +598,7 @@ export function companionLayoutSnapshotSignature(snapshot) {
   const chrome = snapshot.chromeRects ?? {};
   return JSON.stringify([
     fmt(snapshot.viewportRect),
+    fmt(snapshot.planeRect),
     fmt(chrome.inspectorRect),
     fmt(chrome.toolbarRect),
     fmt(chrome.leftPanelRect),
@@ -594,4 +606,153 @@ export function companionLayoutSnapshotSignature(snapshot) {
     snapshot.cameraMoving ? 1 : 0,
     (snapshot.liveObstacles ?? []).map(o => `${o.kind}:${o.boardId ?? ''}:${fmt(o)}`),
   ]);
+}
+
+/**
+ * 工作区固定壳层与交互手势观测器（取代旧 `observeCompanionPlaneLayout` 的双 MutationObserver / wheel 定时器 / 全屏扫描）：
+ * - 仅通过单个 `ResizeObserver` 缓存 `.canvas-plane` 原点与 4 个固定工作区壳层面板矩形；
+ * - 仅通过 `cameraStore` 订阅相机移动/停稳状态，严禁监听 `.canvas-plane` `style` 或 `.react-flow__viewport`；
+ * - 相机平移/缩放热路径 0 次 `getBoundingClientRect`、0 次 `querySelectorAll`。
+ */
+export function observeWorkspaceChrome({
+  plane,
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+  cameraStore = canvasCameraStore,
+  anchorStore = canvasAnchorStore,
+  bridges = null,
+  getAnchor = null,
+  onGestureChange,
+  onRemeasure,
+  MutationObserverCtor = typeof MutationObserver === 'function' ? MutationObserver : null,
+  ResizeObserverCtor = typeof ResizeObserver === 'function' ? ResizeObserver : null,
+  scheduleFrame,
+  cancelFrame,
+}) {
+  if (!plane) return () => {};
+  let lastBusy = false;
+  let layoutDirty = false;
+  let cachedPlaneRect = toPlainRect(plane.getBoundingClientRect?.());
+  let cachedChromeRects = readCompanionChromeRects(doc);
+  let cachedViewportRect = readCompanionViewportRect();
+
+  const refreshChromeCache = () => {
+    cachedPlaneRect = toPlainRect(plane.getBoundingClientRect?.());
+    cachedChromeRects = readCompanionChromeRects(doc);
+    cachedViewportRect = readCompanionViewportRect();
+  };
+
+  const isPlaneBusy = () => Boolean(
+    plane.hasAttribute?.('data-board-moving')
+    || plane.hasAttribute?.('data-marquee')
+    || plane.hasAttribute?.('data-space-pan')
+    || plane.hasAttribute?.('data-camera-moving')
+    || cameraStore?.getSnapshot?.()?.moving,
+  );
+
+  const scheduler = createCoalescedFrame(
+    () => {
+      if (isPlaneBusy()) return;
+      const bumpLayout = layoutDirty;
+      layoutDirty = false;
+      const snapshot = measureCompanionLayoutSnapshot(typeof getAnchor === 'function' ? getAnchor() : null, {
+        doc,
+        plane,
+        planeRect: cachedPlaneRect,
+        chromeRects: cachedChromeRects,
+        viewportRect: cachedViewportRect,
+        anchorStore,
+        cameraStore,
+      });
+      onRemeasure?.({ bumpLayout, snapshot });
+    },
+    scheduleFrame || cancelFrame ? { scheduleFrame, cancelFrame } : undefined,
+  );
+
+  const notifyBusy = () => {
+    const busy = isPlaneBusy();
+    if (busy !== lastBusy) {
+      lastBusy = busy;
+      onGestureChange?.(busy);
+    }
+    return busy;
+  };
+
+  const scheduleChromeRemeasure = () => {
+    refreshChromeCache();
+    layoutDirty = true;
+    scheduler.schedule();
+  };
+
+  const scheduleAlgebraicRemeasure = (bump = true) => {
+    if (bump) layoutDirty = true;
+    scheduler.schedule();
+  };
+
+  const leftPanelEl = doc?.querySelector?.('#desktop-scenes') ?? null;
+  const inspectorEl = doc?.querySelector?.('#canvas-inspector') ?? null;
+  const toolbarEl = doc?.querySelector?.('.canvas-controls') ?? null;
+  const statusBarEl = doc?.querySelector?.('.workspace-statusbar') ?? null;
+
+  let mutObserver = null;
+  if (MutationObserverCtor) {
+    mutObserver = new MutationObserverCtor(records => {
+      let chromeToggled = false;
+      for (const rec of records ?? []) {
+        if (rec?.target && rec.target !== plane) chromeToggled = true;
+      }
+      if (chromeToggled) {
+        scheduleChromeRemeasure();
+        return;
+      }
+      if (!notifyBusy()) scheduleAlgebraicRemeasure(true);
+    });
+    mutObserver.observe(plane, {
+      attributes: true,
+      attributeFilter: ['data-board-moving', 'data-marquee', 'data-space-pan', 'data-camera-moving'],
+    });
+    for (const panelEl of [leftPanelEl, inspectorEl]) {
+      if (panelEl && panelEl !== plane) {
+        mutObserver.observe(panelEl, { attributes: true, attributeFilter: ['inert', 'hidden'] });
+      }
+    }
+  }
+
+  let resizeObserver = null;
+  if (ResizeObserverCtor) {
+    resizeObserver = new ResizeObserverCtor(scheduleChromeRemeasure);
+    for (const el of [plane, leftPanelEl, inspectorEl, toolbarEl, statusBarEl]) {
+      if (el) resizeObserver.observe(el);
+    }
+  }
+
+  const unsubCameraMoving = cameraStore?.subscribeSelector?.(
+    snap => Boolean(snap?.moving),
+    () => {
+      if (!notifyBusy()) scheduleAlgebraicRemeasure(true);
+    },
+  );
+  const unsubCameraSettled = cameraStore?.subscribeSettled?.(() => {
+    if (!notifyBusy()) scheduleAlgebraicRemeasure(true);
+  });
+  const unsubAnchor = anchorStore?.subscribe?.(() => {
+    if (!isPlaneBusy()) scheduleAlgebraicRemeasure(true);
+  });
+  const unsubBridge = bridges?.subscribe?.(() => {
+    if (!isPlaneBusy()) scheduleAlgebraicRemeasure(false);
+  });
+
+  win?.addEventListener?.('resize', scheduleChromeRemeasure, { passive: true });
+  scheduleAlgebraicRemeasure(false);
+
+  return () => {
+    scheduler.dispose();
+    mutObserver?.disconnect?.();
+    resizeObserver?.disconnect?.();
+    unsubCameraMoving?.();
+    unsubCameraSettled?.();
+    unsubAnchor?.();
+    unsubBridge?.();
+    win?.removeEventListener?.('resize', scheduleChromeRemeasure);
+  };
 }
