@@ -1,10 +1,5 @@
 {
   "maxLines": 800,
   "tolerance": 0,
-  "files": {
-    "packages/plugin/src/main.mjs": 939,
-    "packages/server/src/bridge/container.js": 956,
-    "packages/server/src/proxy.mjs": 815,
-    "scripts/workflow.mjs": 1415
-  }
+  "files": {}
 }
