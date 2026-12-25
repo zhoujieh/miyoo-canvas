@@ -4,11 +4,14 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   BOT_PICKER_PREF_KEY,
+  buildSelectBotPayload,
   loadSelectedBotPreference,
   normalizeBotDescriptors,
+  normalizeFetchBotsResult,
   resolveBotScopeKey,
   resolveBotStatusMeta,
   resolveSelectedBotId,
+  resolveServerBotId,
   sanitizeBotAvatarUrl,
   saveSelectedBotPreference,
 } from '../../src/agents/agent-launch-model.mjs';
@@ -71,7 +74,9 @@ const BASE_LAUNCH_STATE = {
 };
 
 test('[纯函数] #233 BotDescriptor 规整、头像地址安全校验、状态映射与按项目/场景偏好持久化', () => {
-  assert.equal(sanitizeBotAvatarUrl('/api/bots/avatar?id=1'), '/api/bots/avatar?id=1');
+  assert.equal(sanitizeBotAvatarUrl('/api/bots/avatar?id=1', '/'), '/api/bots/avatar?id=1');
+  assert.equal(sanitizeBotAvatarUrl('/api/agents/bots/avatar?id=1', '/my-proj/'), '/my-proj/api/agents/bots/avatar?id=1');
+  assert.equal(sanitizeBotAvatarUrl('/my-proj/api/agents/bots/avatar?id=1', '/my-proj/'), '/my-proj/api/agents/bots/avatar?id=1');
   assert.equal(sanitizeBotAvatarUrl('https://example.com/bot.png'), 'https://example.com/bot.png');
   assert.equal(sanitizeBotAvatarUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
   assert.equal(sanitizeBotAvatarUrl('//evil.example/a.png'), null);
@@ -79,6 +84,7 @@ test('[纯函数] #233 BotDescriptor 规整、头像地址安全校验、状态�
   assert.equal(sanitizeBotAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), null);
   assert.equal(sanitizeBotAvatarUrl('   '), null);
 
+  assert.deepEqual(resolveBotStatusMeta('available'), { status: 'available', variant: 'success', label: '在线' });
   assert.deepEqual(resolveBotStatusMeta('online'), { status: 'online', variant: 'success', label: '在线' });
   assert.deepEqual(resolveBotStatusMeta('busy'), { status: 'busy', variant: 'accent', label: '忙碌' });
   assert.deepEqual(resolveBotStatusMeta('away'), { status: 'away', variant: 'warning', label: '离开' });
@@ -90,9 +96,9 @@ test('[纯函数] #233 BotDescriptor 规整、头像地址安全校验、状态�
     SAMPLE_BOTS[0],
     { id: '  ', name: 'Ignored' },
     null,
-  ]);
+  ], { pathname: '/demo-slug/' });
   assert.equal(normalized.length, 3, '应过滤空 id / 非对象并按 id 去重');
-  assert.equal(normalized[0].avatarUrl, '/api/bots/avatar?id=bot-design');
+  assert.equal(normalized[0].avatarUrl, '/demo-slug/api/bots/avatar?id=bot-design');
   assert.equal(normalized[0].initial, '设');
   assert.equal(normalized[0].raw, SAMPLE_BOTS[0]);
   assert.equal(normalized[1].avatarUrl, null);
@@ -110,9 +116,26 @@ test('[纯函数] #233 BotDescriptor 规整、头像地址安全校验、状态�
   saveSelectedBotPreference(store, scopeB, 'bot-design');
   assert.equal(loadSelectedBotPreference(store, scopeA), 'bot-qa');
   assert.equal(loadSelectedBotPreference(store, scopeB), 'bot-design');
-  assert.equal(resolveSelectedBotId(normalized, 'bot-unsafe', 'bot-qa'), 'bot-unsafe', '受控 selectedBotId 优先级最高');
-  assert.equal(resolveSelectedBotId(normalized, null, 'bot-qa'), 'bot-qa', '未传受控值时回退到场景记忆');
-  assert.equal(resolveSelectedBotId(normalized, 'missing', 'missing'), null);
+  assert.equal(resolveSelectedBotId(normalized, 'bot-unsafe', 'bot-qa', 'bot-design'), 'bot-unsafe', '受控 selectedBotId 优先级最高');
+  assert.equal(resolveSelectedBotId(normalized, null, 'bot-qa', 'bot-design'), 'bot-qa', '未传受控值时回退到场景记忆');
+  assert.equal(resolveSelectedBotId(normalized, null, null, 'bot-design'), 'bot-design', '本地无记忆时回退到服务端默认 Bot');
+  assert.equal(resolveSelectedBotId(normalized, 'missing', 'missing', 'missing'), null);
+
+  const fetched = normalizeFetchBotsResult({
+    ok: true,
+    bots: SAMPLE_BOTS,
+    selectedBot: { botId: 'bot-design' },
+    sceneBots: { 'grp-pay': { botId: 'bot-qa' } },
+  });
+  assert.equal(resolveServerBotId({ ...fetched, groupId: 'grp-pay' }), 'bot-qa');
+  assert.equal(resolveServerBotId({ ...fetched, groupId: 'grp-other' }), 'bot-design');
+  assert.deepEqual(normalizeFetchBotsResult({ ok: false, bots: SAMPLE_BOTS }), { bots: [], selectedBot: null, sceneBots: null });
+  assert.deepEqual(buildSelectBotPayload(normalized[0], 'grp-pay'), {
+    host: 'custom-hub',
+    botId: 'bot-design',
+    targetAddress: 'hub://bots/design',
+    groupId: 'grp-pay',
+  });
 
   store.setItem(BOT_PICKER_PREF_KEY, '{broken');
   assert.equal(loadSelectedBotPreference(store, scopeA), null);
@@ -165,14 +188,24 @@ test('[SSR] #233 有可用 Bot 时左侧栏最顶部固定 Bot 入口并默认�
   assert.match(botOnlyHtml, /QA Bot/);
   assert.doesNotMatch(botOnlyHtml, /data-testid="agent-picker-unavailable"/);
 
-  // 通过 catalog.bots 注入也应无缝工作（兼容 #232 数据源）
+  // 通过 catalog.bots / sceneBots / selectedBot 注入与 status: 'available' 应无缝对接 #232
   const catalogBotsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
     view: 'create',
     launchState: BASE_LAUNCH_STATE,
-    catalog: { bots: [SAMPLE_BOTS[0]] },
+    currentGroupId: 'grp-pay',
+    catalog: {
+      bots: [
+        { ...SAMPLE_BOTS[0], status: 'available' },
+        SAMPLE_BOTS[1],
+      ],
+      selectedBot: { botId: 'bot-design' },
+      sceneBots: { 'grp-pay': { botId: 'bot-qa' } },
+    },
   }));
   assert.match(catalogBotsHtml, /data-testid="agent-picker-bot-tab"/);
-  assert.match(catalogBotsHtml, /设计助手/);
+  assert.match(catalogBotsHtml, /data-bot-id="bot-design"[^>]*data-bot-status="available"/);
+  assert.match(catalogBotsHtml, /data-bot-id="bot-qa"[^>]*data-selected="true"/);
+  assert.match(catalogBotsHtml, /aria-label="在线"/);
 
   // 显式打开 sessions 视图时不强行劫持到 Bot 列表
   const explicitSessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {

@@ -6,20 +6,11 @@ import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, motion, useRed
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
-  computeAnchoredPopoverStyle,
-  filterLaunchableAgents,
-  formatEffortLabel,
-  loadAgentLaunchPreference,
-  loadSelectedBotPreference,
-  normalizeBotDescriptors,
-  normalizeLaunchGroupTarget,
-  resolveBotScopeKey,
-  resolveInstalledAgentVisual,
-  resolveSelectedBotId,
-  resolveSelectedLaunchAgent,
-  resolveSelectedLaunchEffort,
-  resolveSelectedLaunchModel,
-  saveSelectedBotPreference,
+  buildSelectBotPayload, computeAnchoredPopoverStyle, filterLaunchableAgents, formatEffortLabel,
+  loadAgentLaunchPreference, loadSelectedBotPreference, normalizeBotDescriptors, normalizeFetchBotsResult,
+  normalizeLaunchGroupTarget, resolveBotScopeKey, resolveInstalledAgentVisual, resolveSelectedBotId,
+  resolveSelectedLaunchAgent, resolveSelectedLaunchEffort, resolveSelectedLaunchModel,
+  resolveServerBotId, saveSelectedBotPreference,
 } from './agent-launch-model.mjs';
 import { EffortElasticSlider } from './effort-elastic-slider';
 import { generateClientLaunchId } from './use-agent-launch';
@@ -55,49 +46,47 @@ export function AgentPickerPanel({
   const launching = Boolean(launchState?.launching);
 
   const labeledSessions = useMemo(() => formatAgentSessionLabels(agents), [agents]);
-  const [fetchedBots, setFetchedBots] = useState([]);
+  const targetGroup = useMemo(() => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle), [currentGroupId, currentGroupTitle]);
+  const [fetchedBotState, setFetchedBotState] = useState({ bots: [], selectedBot: null, sceneBots: null });
   const [failedAvatars, setFailedAvatars] = useState(() => new Set());
   const externalBots = Array.isArray(bots) ? bots : (Array.isArray(catalog?.bots) ? catalog.bots : (Array.isArray(launchState?.bots) ? launchState.bots : null));
   const fetchBotsFn = adapter?.fetchBots ?? launchState?.fetchBots ?? null;
+  const selectBotFn = adapter?.selectBot ?? launchState?.selectBot ?? null;
   useEffect(() => {
     if (externalBots !== null || typeof fetchBotsFn !== 'function') return undefined;
     let cancelled = false;
-    Promise.resolve()
-      .then(() => fetchBotsFn())
-      .then(result => {
-        if (cancelled) return;
-        const list = Array.isArray(result) ? result : (result?.ok === false ? [] : (Array.isArray(result?.bots) ? result.bots : []));
-        setFetchedBots(list);
-      })
-      .catch(() => { if (!cancelled) setFetchedBots([]); });
+    Promise.resolve().then(() => fetchBotsFn())
+      .then(result => { if (!cancelled) setFetchedBotState(normalizeFetchBotsResult(result)); })
+      .catch(() => { if (!cancelled) setFetchedBotState({ bots: [], selectedBot: null, sceneBots: null }); });
     return () => { cancelled = true; };
   }, [externalBots, fetchBotsFn]);
-  const normalizedBots = useMemo(() => normalizeBotDescriptors(externalBots ?? fetchedBots), [externalBots, fetchedBots]);
+  const normalizedBots = useMemo(() => normalizeBotDescriptors(externalBots ?? fetchedBotState.bots), [externalBots, fetchedBotState.bots]);
   const hasBots = normalizedBots.length > 0;
   const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, currentGroupId), [projectId, currentGroupId]);
   const [pickedBotId, setPickedBotId] = useState(() => loadSelectedBotPreference(storage, botScopeKey));
   useEffect(() => { setPickedBotId(loadSelectedBotPreference(storage, botScopeKey)); }, [storage, botScopeKey]);
-  const activeBotId = useMemo(() => resolveSelectedBotId(normalizedBots, selectedBotId, pickedBotId), [normalizedBots, selectedBotId, pickedBotId]);
+  const serverBotId = useMemo(() => resolveServerBotId({
+    sceneBots: catalog?.sceneBots ?? launchState?.sceneBots ?? fetchedBotState.sceneBots,
+    selectedBot: catalog?.selectedBot ?? launchState?.selectedBot ?? fetchedBotState.selectedBot,
+    groupId: targetGroup.groupId,
+  }), [catalog?.sceneBots, catalog?.selectedBot, launchState?.sceneBots, launchState?.selectedBot, fetchedBotState.sceneBots, fetchedBotState.selectedBot, targetGroup.groupId]);
+  const activeBotId = useMemo(() => resolveSelectedBotId(normalizedBots, selectedBotId, pickedBotId, serverBotId), [normalizedBots, selectedBotId, pickedBotId, serverBotId]);
   const userPickedRailRef = useRef(false);
   const [railSection, setRailSection] = useState(() => (hasBots && !fromSessions ? 'bot' : 'agent'));
   useEffect(() => {
-    if (!hasBots) {
-      setRailSection('agent');
-    } else if (!userPickedRailRef.current && !fromSessions) {
-      setRailSection('bot');
-    }
+    if (!hasBots) setRailSection('agent');
+    else if (!userPickedRailRef.current && !fromSessions) setRailSection('bot');
   }, [hasBots, fromSessions]);
   const isBotActive = hasBots && railSection === 'bot';
   const handlePickBot = useCallback(bot => {
     saveSelectedBotPreference(storage, botScopeKey, bot.id);
     setPickedBotId(bot.id);
+    if (typeof selectBotFn === 'function') {
+      Promise.resolve().then(() => selectBotFn(buildSelectBotPayload(bot, targetGroup.groupId))).catch(() => {});
+    }
     onSelectBot?.(bot.raw ?? bot);
-  }, [storage, botScopeKey, onSelectBot]);
-  const markAvatarFailed = useCallback(key => {
-    setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key])));
-  }, []);
-
-  const targetGroup = useMemo(() => normalizeLaunchGroupTarget(currentGroupId, currentGroupTitle), [currentGroupId, currentGroupTitle]);
+  }, [storage, botScopeKey, selectBotFn, targetGroup.groupId, onSelectBot]);
+  const markAvatarFailed = useCallback(key => { setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key]))); }, []);
   const initialPref = useMemo(() => loadAgentLaunchPreference(storage), [storage]);
   const [pickedAgentId, setPickedAgentId] = useState(() => resolveSelectedLaunchAgent(installedAgents, initialPref, defaultAgentId)?.id ?? null);
   const [pickedModelId, setPickedModelId] = useState(null);

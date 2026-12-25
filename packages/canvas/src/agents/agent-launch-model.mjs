@@ -1,9 +1,11 @@
+import { projectUrl } from '../canvas/project-path.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
 
 export const AGENT_LAUNCH_PREF_KEY = 'miyoo:agent-launch-pref:v1';
 export const BOT_PICKER_PREF_KEY = 'miyoo:bot-picker-pref:v1';
 
 const BOT_STATUS_META = Object.freeze({
+  available: { status: 'available', variant: 'success', label: '在线' },
   online: { status: 'online', variant: 'success', label: '在线' },
   ready: { status: 'online', variant: 'success', label: '在线' },
   active: { status: 'online', variant: 'success', label: '在线' },
@@ -20,12 +22,13 @@ const BOT_STATUS_META = Object.freeze({
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
 /**
- * 校验 Bot 头像地址，仅放行同源相对路径、http(s) URL 与安全的位图 data URL。
+ * 校验 Bot 头像地址，仅放行同源相对路径（/api/ 自动补全项目 slug）、http(s) URL 与安全的位图 data URL。
  */
-export function sanitizeBotAvatarUrl(rawUrl) {
+export function sanitizeBotAvatarUrl(rawUrl, pathname) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/api/')) return projectUrl(trimmed, pathname);
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
   try {
@@ -35,6 +38,48 @@ export function sanitizeBotAvatarUrl(rawUrl) {
     return null;
   }
   return null;
+}
+
+/**
+ * 规整 adapter.fetchBots() 返回载荷，兼容数组与 { ok, bots, selectedBot, sceneBots } 结构。
+ */
+export function normalizeFetchBotsResult(result) {
+  if (Array.isArray(result)) return { bots: result, selectedBot: null, sceneBots: null };
+  if (!result || result.ok === false) return { bots: [], selectedBot: null, sceneBots: null };
+  return {
+    bots: Array.isArray(result.bots) ? result.bots : [],
+    selectedBot: result.selectedBot && typeof result.selectedBot === 'object' ? result.selectedBot : null,
+    sceneBots: result.sceneBots && typeof result.sceneBots === 'object' && !Array.isArray(result.sceneBots)
+      ? result.sceneBots
+      : null,
+  };
+}
+
+/**
+ * 从服务端返回的 sceneBots / selectedBot 解析当前场景默认 Bot ID。
+ */
+export function resolveServerBotId({ sceneBots = null, selectedBot = null, groupId = null } = {}) {
+  const sceneEntry = groupId && sceneBots ? sceneBots[groupId] : null;
+  const sceneId = typeof sceneEntry === 'string'
+    ? sceneEntry.trim()
+    : (typeof sceneEntry?.botId === 'string' ? sceneEntry.botId.trim() : '');
+  if (sceneId) return sceneId;
+  const defaultId = typeof selectedBot === 'string'
+    ? selectedBot.trim()
+    : (typeof selectedBot?.botId === 'string' ? selectedBot.botId.trim() : '');
+  return defaultId || null;
+}
+
+/**
+ * 构造调用 adapter.selectBot() 时的标准请求载荷。
+ */
+export function buildSelectBotPayload(bot, groupId = null) {
+  return {
+    host: bot?.host ?? '',
+    botId: bot?.id ?? '',
+    targetAddress: bot?.targetAddress ?? null,
+    ...(groupId ? { groupId } : {}),
+  };
 }
 
 /**
@@ -48,7 +93,7 @@ export function resolveBotStatusMeta(status) {
 /**
  * 规整宿主无关的 BotDescriptor 列表并去重。
  */
-export function normalizeBotDescriptors(bots = []) {
+export function normalizeBotDescriptors(bots = [], { pathname } = {}) {
   if (!Array.isArray(bots)) return [];
   const seen = new Set();
   const normalized = [];
@@ -60,7 +105,7 @@ export function normalizeBotDescriptors(bots = []) {
     const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : id;
     const host = typeof raw.host === 'string' ? raw.host.trim() : '';
     const description = typeof raw.description === 'string' ? raw.description.trim() : '';
-    const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl);
+    const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl, pathname);
     const statusMeta = resolveBotStatusMeta(raw.status);
     const initialMatch = /[A-Za-z0-9\u4e00-\u9fa5]/.exec(name);
     normalized.push({
@@ -126,17 +171,15 @@ export function saveSelectedBotPreference(storage, scopeKey = ':default:::projec
 }
 
 /**
- * 解析当前生效的选中 Bot ID（受控 selectedBotId 优先，其次为当前项目/场景偏好）。
+ * 解析当前生效的选中 Bot ID（受控 selectedBotId > 当前项目/场景本地记忆 > 服务端默认）。
  */
-export function resolveSelectedBotId(bots = [], controlledBotId = null, storedBotId = null) {
+export function resolveSelectedBotId(bots = [], controlledBotId = null, storedBotId = null, serverBotId = null) {
   if (!Array.isArray(bots) || !bots.length) return null;
-  if (typeof controlledBotId === 'string' && controlledBotId.trim()) {
-    const match = bots.find(bot => bot.id === controlledBotId.trim());
-    if (match) return match.id;
-  }
-  if (typeof storedBotId === 'string' && storedBotId.trim()) {
-    const match = bots.find(bot => bot.id === storedBotId.trim());
-    if (match) return match.id;
+  for (const candidate of [controlledBotId, storedBotId, serverBotId]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      const match = bots.find(bot => bot.id === candidate.trim());
+      if (match) return match.id;
+    }
   }
   return null;
 }
