@@ -676,14 +676,18 @@ export function useCompanionWorkspace({
     prevExpandedPinIdRef.current = expandedPinId;
     clearTimeout(retractCleanupTimerRef.current);
     if (expandedPinId) {
-      if (retractingPinId) setRetractingPinId(null);
+      setRetractingPinId(cur => (cur ? null : cur));
       return;
     }
     if (prev) {
       setRetractingPinId(prev);
       retractCleanupTimerRef.current = setTimeout(() => setRetractingPinId(null), 260);
     }
-  }, [expandedPinId, retractingPinId]);
+  }, [expandedPinId]);
+
+  useEffect(() => () => {
+    clearTimeout(retractCleanupTimerRef.current);
+  }, []);
 
   const handlePinMorphExitComplete = useCallback(() => {
     clearTimeout(retractCleanupTimerRef.current);

@@ -665,11 +665,11 @@ export function CompanionEntrySurface({
             onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
             onSendFollowUp={onSendFollowUp ? async followText => {
               const ok = await onSendFollowUp(followText, { skills: selectedSkills, preferredMcps: selectedMcps, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY });
-              const isParkedFree = Boolean(isPinAnchor && state.anchor?.freeCanvas);
-              if (ok !== false && (isParkedFree || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
+              const hasDraftAnchorFields = Boolean(isPinAnchor && (state.anchor?.freeCanvas || state.anchor?.commentItemId || state.anchor?.isUnsentDraft));
+              if (ok !== false && (hasDraftAnchorFields || state.styleSummary || state.styleDiffs?.length || state.pendingStyleItemIds?.length)) {
                 latestFreeDraftTextRef.current = '';
-                const { freeCanvas: _fc, draftId: _did, draftText: _dt, isUnsentDraft: _ud, ...restAnchor } = state.anchor ?? {};
-                dispatch({ type: 'OPEN_SESSION_CARD', ...(isParkedFree ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide } : null), styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
+                const { freeCanvas: _fc, draftId: _did, draftText: _dt, commentItemId: _cid, isUnsentDraft: _ud, ...restAnchor } = state.anchor ?? {};
+                dispatch({ type: 'OPEN_SESSION_CARD', ...(hasDraftAnchorFields ? { anchor: restAnchor, pinId: state.focusPinId, turnId: state.focusTurnId, locked: state.pinLocked, side: state.lockedSide } : null), styleSummary: null, styleDiffs: [], pendingStyleItemIds: [] });
               }
               return ok;
             } : null}
