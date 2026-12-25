@@ -355,7 +355,7 @@ export function assertAuthorized(request, origin, { slug, verifyPageToken, noun 
 export async function assertBoardInProject(boardId, load) {
   const { canvas, view, routing } = await load();
   const board = (view ?? canvas)?.scenes?.find(item => item.id === boardId);
-  if (!board || board.source?.kind !== 'url') {
+  if (!board || (board.source?.kind !== 'url' && board.source?.kind !== 'miniapp')) {
     throw new SnapshotFetchError(404, '未找到对应的画板');
   }
   const services = new Map(routing.summary.services.map(service => [service.id, service]));

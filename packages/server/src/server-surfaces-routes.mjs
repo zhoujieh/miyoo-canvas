@@ -183,7 +183,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
     mockGateway = null,
   } = ctx;
 
-  const knownDirs = [meta?.projectDir, profileDir].filter(Boolean);
+  const knownDirs = [meta?.projectDir, rt?.descDir, profileDir].filter(Boolean);
   if (!isPublicReview) {
     const err = rejectExplicitInvalidTokens(request, { verifyControlToken, verifyAgentToken });
     if (err) return err;
@@ -247,6 +247,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
       ...basePolicy,
       allowedDomains: WRITE_DOMAINS,
       methods: ['POST'],
+      redactOutbound: false,
       publicForbiddenMessage: '公网评审模式禁止访问 Mock 网关接口',
       crossSiteMessage: '禁止跨站访问 Mock 网关接口',
     },
