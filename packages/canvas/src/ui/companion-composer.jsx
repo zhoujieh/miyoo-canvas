@@ -407,6 +407,38 @@ export function renderCompanionActiveCapabilityChips({
 export const CompanionActiveCapabilityChips = renderCompanionActiveCapabilityChips;
 
 /**
+ * 实时测量形变表面内部自然高度（避免 Motion 在 `height: 'auto'` ⇄ `'auto'` 切换时丢失高度动画）。
+ * - 仅在启用且非 `reduced` 模式下观测 `ResizeObserver`，SSR 或未挂载时返回 `null` 回退 `'auto'`。
+ */
+export function useMeasuredMorphHeight(ref, { enabled = true, depsKey = '' } = {}) {
+  const [measuredHeight, setMeasuredHeight] = useState(null);
+  const lastHeightRef = useRef(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const el = ref?.current;
+    if (!enabled || !el) {
+      lastHeightRef.current = null;
+      setMeasuredHeight(null);
+      return undefined;
+    }
+    const syncHeight = () => {
+      const next = Math.ceil(el.offsetHeight || el.getBoundingClientRect?.().height || 0);
+      if (next > 0 && next !== lastHeightRef.current) {
+        lastHeightRef.current = next;
+        setMeasuredHeight(next);
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [enabled, depsKey]);
+
+  return measuredHeight;
+}
+
+/**
  * 头像钉圆形容器本体双向形变表面（作为 `AnimatePresence` 直接子节点）：
  * - Enter：从头像圆形精确屏幕矩形（`PIN_SIZE × PIN_SIZE`、`border-radius: 50%`）弹簧展开为 368px 胶囊或 420px 会话卡；
  * - Exit / Retract：平滑反向回缩至原始头像圆形尺寸、坐标与 `50%` 圆角后再卸载，无缝交还底层头像钉显示。
@@ -414,10 +446,12 @@ export const CompanionActiveCapabilityChips = renderCompanionActiveCapabilityChi
 export function renderPinMorphSurface({
   surfaceKey,
   portalRef,
+  innerRef = null,
   phase,
   stageName,
   pinMorph,
   targetRadius,
+  targetHeight = null,
   reduced = false,
   hasAsk = false,
   multiline = false,
@@ -432,6 +466,7 @@ export function renderPinMorphSurface({
   children,
 }) {
   const expandedKey = `expanded-${stageName}${multiline ? '-multi' : ''}`;
+  const resolvedExpandedHeight = Number.isFinite(targetHeight) && targetHeight > 0 ? targetHeight : 'auto';
   const collapsedDeltaX = pinMorph.pinLeft - pinMorph.left;
   const collapsedDeltaY = pinMorph.anchorEdge === 'bottom'
     ? (pinMorph.bottom - pinMorph.collapsedBottom)
@@ -445,6 +480,7 @@ export function renderPinMorphSurface({
           y: 0,
           width: pinMorph.width,
           borderRadius: targetRadius,
+          overflow: 'hidden',
           transition: { duration: MOTION_DURATION.reduced },
         },
         [expandedKey]: {
@@ -452,9 +488,11 @@ export function renderPinMorphSurface({
           x: 0,
           y: 0,
           width: pinMorph.width,
-          height: 'auto',
+          height: resolvedExpandedHeight,
           borderRadius: targetRadius,
+          overflow: 'hidden',
           transition: { duration: MOTION_DURATION.reduced },
+          transitionEnd: { overflow: 'visible' },
         },
       }
     : {
@@ -465,6 +503,7 @@ export function renderPinMorphSurface({
           width: pinMorph.pinSize,
           height: pinMorph.pinSize,
           borderRadius: pinMorph.pinRadius,
+          overflow: 'hidden',
           transition: PIN_RETRACT_TRANSITION,
         },
         [expandedKey]: {
@@ -472,9 +511,11 @@ export function renderPinMorphSurface({
           x: 0,
           y: 0,
           width: pinMorph.width,
-          height: 'auto',
+          height: resolvedExpandedHeight,
           borderRadius: targetRadius,
+          overflow: 'hidden',
           transition: PIN_EXPAND_SPRING,
+          transitionEnd: { overflow: 'visible' },
         },
       };
 
@@ -544,6 +585,7 @@ export function renderPinMorphSurface({
         </motion.span>
       ) : null}
       <motion.div
+        ref={innerRef}
         className="companion-pin-morph-inner"
         data-testid="companion-morph-surface"
         data-stage={stageName}

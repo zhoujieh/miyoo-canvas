@@ -315,3 +315,129 @@ test('[业务] companion-entry：PIN 双向形变表面锚定 34×34 头像圆�
   // 3) 展开中的 PIN 浮层遇到轻微相机平移（GESTURE_START）不粗暴拍灭，保护实时跟随与 Dirty Lock 草稿
   assert.equal(reduceCompanionEntry(topState, { type: 'GESTURE_START' }).phase, COMPANION_STATES.SESSION_CARD);
 });
+
+test('[业务] #130 关口②回归：pinMorph 收起/展开 overflow 裁切、1440px 右净宽 388px 统一翻左防横跳与胶囊占位文案防截断', async () => {
+  const { renderPinMorphSurface } = await loadBundledModule('src/ui/companion-composer.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { CompanionEntrySurface } = await loadBundledModule('src/agents/companion-entry.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) renderPinMorphSurface 常规与 reduced 分支：collapsed 与动画中强制 overflow: hidden，仅 transitionEnd 放开 visible
+  const pinMorph = computePinContainerMorphPlacement({
+    pinScreenPoint: { x: 640, y: 520 },
+    pinSize: PIN_SIZE,
+    viewport: VIEWPORT,
+    safe: SAFE,
+    phase: 'session-card',
+    width: PIN_POPOVER_CARD_WIDTH,
+  });
+  for (const reduced of [false, true]) {
+    const surface = renderPinMorphSurface({
+      surfaceKey: `pin-morph-${reduced ? 'reduced' : 'normal'}`,
+      phase: 'session-card',
+      stageName: 'session-card',
+      pinMorph,
+      targetRadius: 16,
+      reduced,
+      children: null,
+    });
+    assert.equal(surface.props.variants.collapsed.overflow, 'hidden');
+    assert.equal(surface.props.variants['expanded-session-card'].overflow, 'hidden');
+    assert.deepEqual(surface.props.variants['expanded-session-card'].transitionEnd, { overflow: 'visible' });
+  }
+  const sizedSurface = renderPinMorphSurface({
+    surfaceKey: 'pin-morph-height',
+    phase: 'session-card',
+    stageName: 'session-card',
+    pinMorph,
+    targetRadius: 16,
+    targetHeight: 520,
+    reduced: false,
+    children: null,
+  });
+  assert.equal(sizedSurface.props.variants['expanded-session-card'].height, 520);
+  const composerSurface = renderPinMorphSurface({
+    surfaceKey: 'pin-morph-height-composer',
+    phase: 'composer',
+    stageName: 'composer',
+    pinMorph,
+    targetRadius: 18,
+    targetHeight: 93,
+    reduced: false,
+    children: null,
+  });
+  assert.equal(composerSurface.props.variants['expanded-composer'].height, 93);
+
+  // 2) 1440×900 下右侧净宽精确 388px（368 < 388 < 420）：Hover composer 与 Click session-card 均判 expandDir='left' 且右缘钉死同一坐标
+  const vp1440 = { left: 0, top: 0, width: 1440, height: 900 };
+  const safe1440 = { left: 0, top: 0, right: 1440, bottom: 900 };
+  const pinScreenPoint = { x: 1440 - 388 + 17, y: 520 };
+  const hoverMorph = computePinContainerMorphPlacement({
+    pinScreenPoint,
+    pinSize: PIN_SIZE,
+    viewport: vp1440,
+    safe: safe1440,
+    phase: 'composer',
+    width: PIN_POPOVER_COMPOSER_WIDTH,
+  });
+  const cardMorph = computePinContainerMorphPlacement({
+    pinScreenPoint,
+    pinSize: PIN_SIZE,
+    viewport: vp1440,
+    safe: safe1440,
+    phase: 'session-card',
+    width: PIN_POPOVER_CARD_WIDTH,
+  });
+  assert.equal(hoverMorph.availableSpace.right, 388);
+  assert.equal(cardMorph.availableSpace.right, 388);
+  assert.equal(hoverMorph.expandDir, 'left');
+  assert.equal(cardMorph.expandDir, 'left');
+  assert.equal(hoverMorph.left + hoverMorph.width, pinScreenPoint.x + 17);
+  assert.equal(cardMorph.left + cardMorph.width, pinScreenPoint.x + 17);
+
+  // lockedExpandDir='right' 在右侧净宽 388 < 420 时也不允许锁定右翻
+  const lockedAttempt = computePinContainerMorphPlacement({
+    pinScreenPoint,
+    pinSize: PIN_SIZE,
+    viewport: vp1440,
+    safe: safe1440,
+    phase: 'composer',
+    width: PIN_POPOVER_COMPOSER_WIDTH,
+    lockedExpandDir: 'right',
+  });
+  assert.equal(lockedAttempt.expandDir, 'left');
+
+  // 3) 非草稿头像钉 Hover 胶囊单行占位文案精简为「继续追问，点上方看详情」，且展开后不重复塞入头像
+  const store = createCompanionStreamStore();
+  const hoverFocusPin = {
+    id: 'pin:board:b-1',
+    placement: 'board',
+    lifecycle: 'awaiting_verify',
+    turnId: 'turn-1',
+    items: [{ id: 'p1', kind: 'prompt', status: 'done', turnId: 'turn-1', text: '加大留白' }],
+  };
+  const hoverState = createCompanionEntryState({
+    phase: COMPANION_STATES.COMPOSER,
+    anchor: {
+      kind: COMPANION_ANCHOR_KINDS.PIN,
+      boardId: 'b-1',
+      point: { x: 640, y: 520 },
+    },
+    focusPinId: hoverFocusPin.id,
+  });
+  const html = renderToStaticMarkup(React.createElement(CompanionEntrySurface, {
+    state: hoverState,
+    focusPin: hoverFocusPin,
+    dispatch: () => {},
+    sceneId: 'scene-1',
+    viewportRect: VIEWPORT,
+    store,
+  }));
+  assert.match(html, /继续追问，点上方看详情/);
+  assert.doesNotMatch(html, /companion-pin-avatar-trigger/);
+  assert.match(html, /data-testid="companion-pin-expand-chat"/);
+});

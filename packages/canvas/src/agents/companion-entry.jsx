@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { createPortal } from 'react-dom';
 import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore } from '../canvas/canvas-camera-store.mjs';
-import { renderPinMorphSurface } from '../ui/companion-composer';
+import { renderPinMorphSurface, useMeasuredMorphHeight } from '../ui/companion-composer';
 import { MiYooProvider, canvasTheme } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { MiyooStatusRing } from '../ui/miyoo-status-ring';
@@ -539,7 +539,9 @@ export function CompanionEntrySurface({
     });
   }, [isPinPopover, isComposer, focusPin, activeAgents, askQueue, turnsByScene, sceneId, streamingByTurn]);
 
-  const { pinAvatarSmall, pinAvatarGhost } = usePinAvatarNodes({ isPinPopover, focusPin, authorProfile });
+  const { pinAvatarGhost } = usePinAvatarNodes({ isPinPopover, focusPin, authorProfile });
+  const morphInnerRef = useRef(null);
+  const measuredMorphHeight = useMeasuredMorphHeight(morphInnerRef, { enabled: isVisible && !reduced, depsKey: `${isPinPopover ? state.focusPinId ?? '' : 'main'}:${stageName}:${capsuleMultiline ? 'm' : 's'}` });
 
   if (!canCollaborateAgent) return null;
 
@@ -570,7 +572,7 @@ export function CompanionEntrySurface({
   const composerPlaceholder = (state.styleSummary || state.styleDiffs?.length)
     ? '补充说明，或回车直发'
     : pinContext
-      ? '继续补充或追问，点击上方查看完整对话'
+      ? '继续追问，点上方看详情'
       : (state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
         ? (state.anchor?.preferSceneNavDock ? '告诉 AI 怎么改，/ 选工具' : '描述想生成的页面，回车建板')
         : '告诉 AI 怎么改，/ 选工具';
@@ -631,7 +633,7 @@ export function CompanionEntrySurface({
         <CompanionCapsule
           text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
           submitting={submitting} canSubmit={canSubmitComposer}
-          pinContext={pinContext} pinAvatarNode={pinAvatarSmall} onExpandSession={handleExpandToCard}
+          pinContext={pinContext} onExpandSession={handleExpandToCard}
           styleSummary={state.styleSummary} styleDiffs={state.styleDiffs}
           onUndoPendingStyles={handleUndoStyles} onDeleteDraft={handleDeleteDraft}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
@@ -727,7 +729,7 @@ export function CompanionEntrySurface({
       {isVisible && isPinPopover && pinMorph?.hoverBridge && renderHoverBridge(pinMorph.hoverBridge)}
       <AnimatePresence onExitComplete={onPinMorphExitComplete}>
         {isVisible && isPinPopover && pinMorph && renderPinMorphSurface({
-          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, phase: state.phase, stageName,
+          surfaceKey: `pin-popover-${state.focusPinId ?? 'active'}`, portalRef, innerRef: morphInnerRef, targetHeight: measuredMorphHeight, phase: state.phase, stageName,
           pinMorph, targetRadius, reduced, hasAsk: pendingAskCount > 0, multiline: isComposer && capsuleMultiline,
           morphing: !pinMorphSettled, avatarGhostNode: pinAvatarGhost,
           ringNode: <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />,
@@ -763,13 +765,13 @@ export function CompanionEntrySurface({
                 transformOrigin: effectiveExpandDir === 'left' ? 'right center' : 'left center',
                 ...(canDragPill ? { x: pillInteraction.dragX, y: pillInteraction.dragY } : null),
               }}
-              initial={false} animate={{ width: targetWidth, borderRadius: targetRadius }}
+              initial={false} animate={{ width: targetWidth, ...(measuredMorphHeight !== null ? { height: measuredMorphHeight } : null), borderRadius: targetRadius }}
               transition={morphTransition} onAnimationComplete={() => setMorphing(false)}
               onPointerDown={isHoverPreviewDraft ? () => onLockFreeDraft?.() : undefined}
               onPointerEnter={isPill ? undefined : handleSurfaceEnter} onPointerLeave={handleSurfaceLeave}
             >
               {!isCommentDraft && <MiyooStatusRing status={ringStatus} variant={ringVariant} reduced={reduced} data-testid="companion-pill-brand-ring" />}
-              {surfaceBody}
+              <div ref={morphInnerRef} className="companion-morph-surface-inner">{surfaceBody}</div>
             </motion.div>
           </motion.div>
         )}

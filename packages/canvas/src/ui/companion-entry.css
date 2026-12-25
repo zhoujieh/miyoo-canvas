@@ -35,10 +35,12 @@
   inset: auto;
   z-index: 60;
   pointer-events: auto;
+  overflow: hidden;
   will-change: transform, width, height, border-radius;
 }
 
-.companion-pin-morph-inner {
+.companion-pin-morph-inner,
+.companion-morph-surface-inner {
   position: relative;
   z-index: 2;
   border-radius: inherit;

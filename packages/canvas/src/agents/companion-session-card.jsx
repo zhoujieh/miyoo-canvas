@@ -43,17 +43,20 @@ const EMPTY = Object.freeze([]);
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
+const TERMINAL_TURN_STATUSES = new Set(['replied', 'done', ...ERROR_TURN_STATUSES]);
 
 /**
  * 解析单轮回复的语义形态与投递状态标记：
+ * - 终态轮次（`replied`/`done`/错误态）即使遗留旧流对象也绝不再标为 `streaming`/`sending`；
  * - 失败/退回/错误/未送达轮次：强制走 `tone: 'error'` 且严禁返回 `status: 'delivered'`（杜绝假双勾），正文归一化为简洁大白话；
  * - 禁止对普通 AI 正文无锚点关键词误判：仅根据错误状态、显式错误字段、`systemNotice` 或系统退回模板前缀判定报错；
  * - 纯系统提示（无 AI 正文仅 systemNotice）：走 `tone: 'system'`；
  * - 流式生成中走 `status: 'sending'`，正常完成回复走 `tone: 'assistant'` + `status: 'delivered'`。
  */
 export function resolveTurnPresentation(turn, stream = null) {
-  const isStreaming = stream?.status === 'streaming';
-  const rawAssistantText = stream?.text || turn?.replyExcerpt || turn?.systemNotice || '';
+  const isTurnTerminal = TERMINAL_TURN_STATUSES.has(turn?.status);
+  const isStreaming = !isTurnTerminal && stream?.status === 'streaming';
+  const rawAssistantText = (isTurnTerminal ? (turn?.replyExcerpt || stream?.text) : (stream?.text || turn?.replyExcerpt)) || turn?.systemNotice || '';
   const hasErrorStatus = ERROR_TURN_STATUSES.has(turn?.status) || ERROR_TURN_STATUSES.has(stream?.status);
   const hasExplicitError = Boolean(turn?.errorMessage || turn?.errorReason);
   const hasSystemNoticeError = Boolean(turn?.systemNotice && SYSTEM_NOTICE_ERROR_RE.test(turn.systemNotice));
@@ -182,6 +185,15 @@ export function CompanionSessionCard({
   const turns = useCompanionStreamStore(state => state.turnsByScene[sceneId] ?? EMPTY, store);
   const streamingByTurn = useCompanionStreamStore(state => state.streamingByTurn, store);
   const askQueue = useCompanionStreamStore(state => state.askUserQueue, store);
+  // 记录打开面板前已处于流式态的轮次：仅停留面板期间新发起的最后一条消息展示流式动画，避免展开形变时历史内容闪烁
+  const initialStreamingTurnIdsRef = useRef(null);
+  if (initialStreamingTurnIdsRef.current === null) {
+    initialStreamingTurnIdsRef.current = new Set(
+      Object.entries(streamingByTurn)
+        .filter(([, entry]) => entry?.status === 'streaming')
+        .map(([id]) => id),
+    );
+  }
 
   const lastVoiceNonceRef = useRef(0);
   useEffect(() => {
@@ -278,10 +290,12 @@ export function CompanionSessionCard({
     return Array.isArray(focusItems) ? focusItems.filter(Boolean) : EMPTY;
   }, [focusItems, focusTurnId, turns]);
 
-  const isAnyStreaming = useMemo(
-    () => turns.some(t => streamingByTurn[t.turnId]?.status === 'streaming'),
-    [turns, streamingByTurn],
-  );
+  const isAnyStreaming = useMemo(() => {
+    const lastTurn = turns[turns.length - 1];
+    if (!lastTurn || TERMINAL_TURN_STATUSES.has(lastTurn.status)) return false;
+    return streamingByTurn[lastTurn.turnId]?.status === 'streaming'
+      && !initialStreamingTurnIdsRef.current?.has(lastTurn.turnId);
+  }, [turns, streamingByTurn]);
 
   const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && voicePhase !== 'recording');
   const composerMultiline = useComposerMultiline({
@@ -624,11 +638,15 @@ export function CompanionSessionCard({
           <>
             {turns.length > 0 && (
               <ChatMessageList density="compact" align="top" isStreaming={isAnyStreaming}>
-                {turns.map(turn => {
+                {turns.map((turn, turnIndex) => {
+                  const isLastTurn = turnIndex === turns.length - 1;
                   const highlighted = Boolean(focusTurnId && turn.turnId === focusTurnId);
                   const stream = streamingByTurn[turn.turnId] ?? null;
                   const turnItems = itemsByTurnId.get(turn.turnId) ?? EMPTY;
                   const presentation = resolveTurnPresentation(turn, stream);
+                  const shouldAnimateStream = presentation.isStreaming
+                    && isLastTurn
+                    && !initialStreamingTurnIdsRef.current?.has(turn.turnId);
                   const { assistantText } = presentation;
                   const userMessages = (turn.messages ?? []).filter(m => m?.role === 'user' && m.text);
                   const toolCalls = extractToolCalls(turn, stream);
@@ -676,7 +694,7 @@ export function CompanionSessionCard({
                                   <span>{assistantText}</span>
                                 </div>
                               ) : (
-                                <Markdown density="compact" contentWidth="100%" isStreaming={presentation.isStreaming}>
+                                <Markdown density="compact" contentWidth="100%" isStreaming={shouldAnimateStream}>
                                   {assistantText}
                                 </Markdown>
                               )}

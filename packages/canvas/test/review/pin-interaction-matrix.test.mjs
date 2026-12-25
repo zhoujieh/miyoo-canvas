@@ -598,6 +598,7 @@ test('[业务] #130Z 返修回归：FREE_CANVAS_PARKED 展开抑制、发送后�
               export const computeAvatarLookOffset = () => ({ x: 0, y: 0 });
               export const PinMorphSurface = props => ({ type: 'PinMorphSurface', props });
               export const renderPinMorphSurface = props => ({ type: 'div', props });
+              export const useMeasuredMorphHeight = () => null;
               export const Popover = ({ children }) => children; export const Tooltip = ({ children }) => children;
             `,
             loader: 'js',

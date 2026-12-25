@@ -327,6 +327,9 @@ export function computePinContainerMorphPlacement({
 
   const baseWidth = Number.isFinite(width) && width > 0 ? width : resolveDefaultWidth(phase);
   const resolvedWidth = Math.round(safeRect.width > 0 ? Math.min(baseWidth, safeRect.width) : baseWidth);
+  const expandDirWidth = safeRect.width > 0
+    ? Math.min(Math.max(resolvedWidth, PIN_POPOVER_CARD_WIDTH), safeRect.width)
+    : Math.max(resolvedWidth, PIN_POPOVER_CARD_WIDTH);
   const comfortHeight = resolveComfortHeight(phase);
   const minVerticalHeight = Math.min(PIN_POPOVER_MIN_VERTICAL_HEIGHT_PX, comfortHeight);
 
@@ -343,10 +346,10 @@ export function computePinContainerMorphPlacement({
   else side = hTop >= hBottom ? 'top' : 'bottom';
 
   let expandDir;
-  if (lockedExpandDir === 'right' && wFromPinLeft >= resolvedWidth) expandDir = 'right';
-  else if (lockedExpandDir === 'left' && wToPinRight >= resolvedWidth) expandDir = 'left';
-  else if (wFromPinLeft >= resolvedWidth) expandDir = 'right';
-  else if (wToPinRight >= resolvedWidth) expandDir = 'left';
+  if (lockedExpandDir === 'right' && wFromPinLeft >= expandDirWidth) expandDir = 'right';
+  else if (lockedExpandDir === 'left' && wToPinRight >= expandDirWidth) expandDir = 'left';
+  else if (wFromPinLeft >= expandDirWidth) expandDir = 'right';
+  else if (wToPinRight >= expandDirWidth) expandDir = 'left';
   else expandDir = wFromPinLeft >= wToPinRight ? 'right' : 'left';
 
   const rawLeft = expandDir === 'right' ? pinLeft : (px + r - resolvedWidth);

@@ -276,3 +276,30 @@ test('[业务] 统一输入框无换行长文本自动折行（操作栏独占�
   assert.equal(parkedList.length, 0, '显式点击删除按钮必须立即移除非空孤儿草稿');
   assert.equal(actions.at(-1)?.type, 'DISMISS');
 });
+
+test('[业务] 终态轮次自动清理残留 streamingByTurn 且不回放旧消息流式动画', async () => {
+  const { resolveTurnPresentation } = await loadBundledModule('src/agents/companion-session-card.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const staleStream = { status: 'streaming', text: '旧流文本' };
+  const repliedPres = resolveTurnPresentation({
+    turnId: 'turn-done',
+    status: 'replied',
+    replyExcerpt: '已完成修改',
+  }, staleStream);
+  assert.equal(repliedPres.isStreaming, false);
+  assert.equal(repliedPres.status, 'delivered');
+  assert.equal(repliedPres.assistantText, '已完成修改');
+
+  const store = createCompanionStreamStore({ scheduleFrame: fn => { fn(); return 1; }, cancelFrame: () => {} });
+  store.pushStreamDelta('turn-done', { replaceText: '生成中…', status: 'streaming' });
+  assert.equal(store.getSnapshot().streamingByTurn['turn-done']?.status, 'streaming');
+  store.upsertSceneTurns('scene-1', [{
+    turnId: 'turn-done',
+    status: 'replied',
+    replyExcerpt: '已完成修改',
+    createdAt: '2026-12-24T12:00:00.000Z',
+  }]);
+  assert.equal(store.getSnapshot().streamingByTurn['turn-done'], undefined);
+});

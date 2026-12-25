@@ -85,7 +85,6 @@ export function CompanionCapsule({
   submitting = false,
   canSubmit = false,
   pinContext = null,
-  pinAvatarNode = null,
   styleSummary = null,
   styleDiffs = EMPTY,
   onUndoPendingStyles = null,
@@ -328,37 +327,20 @@ export function CompanionCapsule({
   const leadingNodes = (
     <>
       {onExpandSession && (
-        pinAvatarNode ? (
-          <button
-            type="button"
-            className="companion-pin-avatar-trigger"
-            data-testid="companion-pin-expand-chat"
-            aria-label="查看完整对话"
-            title="查看完整对话"
-            onPointerDown={event => event.stopPropagation()}
-            onClick={event => {
-              event.stopPropagation();
-              onExpandSession();
-            }}
-          >
-            {pinAvatarNode}
-          </button>
-        ) : (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="companion-capsule-icon-btn"
-            label="查看完整对话"
-            tooltip="查看完整对话"
-            data-testid="companion-pin-expand-chat"
-            icon={<Glyph name="MessagesSquare" size={16} />}
-            onPointerDown={event => event.stopPropagation()}
-            onClick={event => {
-              event.stopPropagation();
-              onExpandSession();
-            }}
-          />
-        )
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="companion-capsule-icon-btn"
+          label="查看完整对话"
+          tooltip="查看完整对话"
+          data-testid="companion-pin-expand-chat"
+          icon={<Glyph name="MessagesSquare" size={16} />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            onExpandSession();
+          }}
+        />
       )}
       <IconButton
         size="sm"
