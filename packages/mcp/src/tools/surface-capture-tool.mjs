@@ -1,9 +1,12 @@
+import { lstat, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { read } from '@miyoo/schema';
+import { within } from '@miyoo/server/project-location';
 import {
   captureAndroidAdbSurface,
   captureHarmonyHdcSurface,
   captureIosSimulatorSurface,
+  normalizeSnapshotBasename,
   prepareMiniappSurface,
   probeSurfaceEnvironment,
 } from '@miyoo/server/surface-capture';
@@ -116,9 +119,214 @@ export const surfaceCaptureTools = [
   ),
 ];
 
+const MAX_AUTO_REFRESH_BOARDS = 4;
+const NATIVE_PLATFORM_MODE = Object.freeze({
+  ios: 'ios-simulator',
+  android: 'android-adb',
+  harmony: 'harmony-hdc',
+});
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function readExistingBoard(canvasFile, boardIdValue) {
+  if (!canvasFile || !boardIdValue) return null;
+  try {
+    const { data } = await read(canvasFile);
+    const scenes = Array.isArray(data?.scenes) ? data.scenes : [];
+    return scenes.find(scene => scene?.id === boardIdValue) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function collectReferencedAssetPaths(canvasData) {
+  const refs = new Set();
+  for (const scene of Array.isArray(canvasData?.scenes) ? canvasData.scenes : []) {
+    if (typeof scene?.source?.snapshotSrc === 'string') refs.add(scene.source.snapshotSrc.replaceAll('\\', '/'));
+    if (typeof scene?.source?.beforeSnapshotSrc === 'string') refs.add(scene.source.beforeSnapshotSrc.replaceAll('\\', '/'));
+    if (typeof scene?.poster === 'string') refs.add(scene.poster.replaceAll('\\', '/'));
+  }
+  for (const el of Array.isArray(canvasData?.elements) ? canvasData.elements : []) {
+    if (typeof el?.src === 'string') refs.add(el.src.replaceAll('\\', '/'));
+  }
+  return refs;
+}
+
+async function cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: targetBoardId }) {
+  try {
+    const canvasDir = path.join(projectRoot, 'canvas');
+    const canvasStat = await lstat(canvasDir).catch(() => null);
+    if (!canvasStat || !canvasStat.isDirectory() || canvasStat.isSymbolicLink()) return;
+    const canvasReal = await realpath(canvasDir);
+    const assetsDir = path.join(canvasReal, 'assets');
+    const assetsStat = await lstat(assetsDir).catch(() => null);
+    if (!assetsStat || !assetsStat.isDirectory() || assetsStat.isSymbolicLink()) return;
+    const assetsReal = await realpath(assetsDir);
+    if (!within(canvasReal, assetsReal)) return;
+
+    const { data } = await read(canvasFile);
+    const referenced = collectReferencedAssetPaths(data);
+    const safeBase = normalizeSnapshotBasename(targetBoardId, 55);
+    const hashFileRe = new RegExp(`^${escapeRegExp(safeBase)}-[0-9a-f]{8}\\.(?:png|jpe?g|webp)$`);
+    const entries = await readdir(assetsReal, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.isSymbolicLink() || !hashFileRe.test(entry.name)) continue;
+      const relAsset = `assets/${entry.name}`;
+      if (referenced.has(relAsset)) continue;
+      const targetPath = path.join(assetsReal, entry.name);
+      if (!within(assetsReal, targetPath)) continue;
+      await unlink(targetPath).catch(() => {});
+    }
+  } catch { /* 清理失败不阻断采集主流程 */ }
+}
+
+function attachBeforeSnapshot(captured, existingBoard) {
+  const prevSrc = existingBoard?.source?.snapshotSrc;
+  const nextSrc = captured?.source?.snapshotSrc;
+  if (typeof prevSrc === 'string' && prevSrc && typeof nextSrc === 'string' && nextSrc && prevSrc !== nextSrc) {
+    captured.source.beforeSnapshotSrc = prevSrc;
+  } else if (typeof existingBoard?.source?.beforeSnapshotSrc === 'string' && existingBoard.source.beforeSnapshotSrc && prevSrc === nextSrc) {
+    captured.source.beforeSnapshotSrc = existingBoard.source.beforeSnapshotSrc;
+  }
+}
+
+async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBoardId, deviceId, route, bundleId, appId, uiTree, contentHash = true }) {
+  if (mode === 'ios-simulator') {
+    return captureIosSimulatorSurface({
+      projectDir: projectRoot,
+      boardId: targetBoardId,
+      deviceId,
+      route,
+      bundleId: bundleId || appId,
+      uiTree,
+      contentHash,
+    });
+  }
+  if (mode === 'android-adb') {
+    return captureAndroidAdbSurface({
+      projectDir: projectRoot,
+      boardId: targetBoardId,
+      deviceId,
+      route,
+      appId,
+      uiTree,
+      contentHash,
+    });
+  }
+  if (mode === 'harmony-hdc') {
+    return captureHarmonyHdcSurface({
+      projectDir: projectRoot,
+      boardId: targetBoardId,
+      deviceId,
+      route,
+      appId,
+      uiTree,
+      contentHash,
+    });
+  }
+  throw new Error('不支持的原生采集模式：' + mode);
+}
+
+/**
+ * 在修改单回执成功后，非阻塞地尝试重抓受影响的 `native-app` 画板（最多 4 块）。
+ * 模拟器/真机不在线或抓取失败时静默跳过，绝不阻塞主流程。
+ */
+export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds = [], ctx }) {
+  if (!projectRoot || !Array.isArray(appliedIds) || !appliedIds.length) return [];
+  const appliedSet = new Set(appliedIds);
+  const canvasFile = path.join(projectRoot, 'canvas', 'canvas.json');
+  const changesFile = path.join(projectRoot, 'canvas', 'changes.json');
+
+  let changesDoc;
+  let canvasDoc;
+  try {
+    changesDoc = (await read(changesFile)).data;
+    canvasDoc = (await read(canvasFile)).data;
+  } catch {
+    return [];
+  }
+
+  const scenesById = new Map(
+    (Array.isArray(canvasDoc?.scenes) ? canvasDoc.scenes : [])
+      .filter(s => s?.id)
+      .map(s => [s.id, s]),
+  );
+  const candidateBoards = [];
+  const seen = new Set();
+  for (const item of Array.isArray(changesDoc?.items) ? changesDoc.items : []) {
+    if (!appliedSet.has(item?.id)) continue;
+    const sceneId = item?.sceneId;
+    if (!sceneId || sceneId === ':overview' || seen.has(sceneId)) continue;
+    const board = scenesById.get(sceneId);
+    if (!board || board.source?.kind !== 'native-app') continue;
+    seen.add(sceneId);
+    candidateBoards.push(board);
+    if (candidateBoards.length >= MAX_AUTO_REFRESH_BOARDS) break;
+  }
+
+  const results = [];
+  for (const board of candidateBoards) {
+    const platform = board.source?.platform;
+    const mode = NATIVE_PLATFORM_MODE[platform];
+    if (!mode) {
+      results.push({ boardId: board.id, refreshed: false, reason: 'unsupported_platform' });
+      continue;
+    }
+    try {
+      const captured = await captureNativeSurfaceByMode(mode, {
+        projectRoot,
+        boardId: board.id,
+        deviceId: board.source?.liveAttach?.deviceId,
+        route: board.source?.route,
+        bundleId: board.source?.bundleId,
+        appId: board.source?.appId,
+        contentHash: true,
+      });
+      const prevSrc = board.source?.snapshotSrc;
+      const nextSrc = captured?.source?.snapshotSrc;
+      if (prevSrc && nextSrc && prevSrc === nextSrc) {
+        results.push({ boardId: board.id, platform, refreshed: false, reason: 'unchanged' });
+        continue;
+      }
+      attachBeforeSnapshot(captured, board);
+      if (board.source?.liveAttach) {
+        captured.source.liveAttach = board.source.liveAttach;
+      }
+      await handleBoardTool('miyoo_upsert_board', {
+        boardId: board.id,
+        ...(board.title !== undefined ? { title: board.title } : {}),
+        ...(board.parent !== undefined ? { parent: board.parent } : {}),
+        source: captured.source,
+        device: board.device || captured.device,
+        ...(board.theme !== undefined ? { theme: board.theme } : {}),
+        ...(board.context !== undefined ? { context: board.context } : {}),
+      }, ctx);
+      await cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: board.id });
+      results.push({
+        boardId: board.id,
+        platform,
+        refreshed: true,
+        snapshotSrc: captured.source.snapshotSrc,
+        ...(captured.source.beforeSnapshotSrc ? { beforeSnapshotSrc: captured.source.beforeSnapshotSrc } : {}),
+      });
+    } catch (error) {
+      results.push({
+        boardId: board.id,
+        platform,
+        refreshed: false,
+        reason: error?.message || 'device_unavailable',
+      });
+    }
+  }
+  return results;
+}
+
 export async function handleSurfaceCaptureTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_capture_surface') throw new Error('未知工具：' + toolName);
   const file = await projectFiles(ctx.project);
+  const canvasFile = await file('canvas');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, ctx.profile, ctx.miyooHomeDir);
   const hasExplicitCodeRoot = Boolean(profileDir && typeof profile?.codeRoot === 'string' && profile.codeRoot.trim());
   const effectiveCodeRoot = hasExplicitCodeRoot ? path.resolve(profileDir, profile.codeRoot) : file.projectRoot;
@@ -135,34 +343,21 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
   let captured;
   const prefix = args.mode === 'ios-simulator' ? 'ios' : args.mode === 'android-adb' ? 'android' : args.mode === 'harmony-hdc' ? 'harmony' : 'mp';
   const targetBoardId = args.boardId || slugifyBoardId(prefix, args.entryPath || args.route || 'page');
+  const isNativeMode = args.mode === 'ios-simulator' || args.mode === 'android-adb' || args.mode === 'harmony-hdc';
+  const existingBoard = isNativeMode ? await readExistingBoard(canvasFile, targetBoardId) : null;
 
-  if (args.mode === 'ios-simulator') {
-    captured = await captureIosSimulatorSurface({
-      projectDir: file.projectRoot,
+  if (isNativeMode) {
+    captured = await captureNativeSurfaceByMode(args.mode, {
+      projectRoot: file.projectRoot,
       boardId: targetBoardId,
       deviceId: args.deviceId,
       route: args.route,
-      bundleId: args.bundleId || args.appId,
-      uiTree: args.uiTree,
-    });
-  } else if (args.mode === 'android-adb') {
-    captured = await captureAndroidAdbSurface({
-      projectDir: file.projectRoot,
-      boardId: targetBoardId,
-      deviceId: args.deviceId,
-      route: args.route,
+      bundleId: args.bundleId,
       appId: args.appId,
       uiTree: args.uiTree,
+      contentHash: true,
     });
-  } else if (args.mode === 'harmony-hdc') {
-    captured = await captureHarmonyHdcSurface({
-      projectDir: file.projectRoot,
-      boardId: targetBoardId,
-      deviceId: args.deviceId,
-      route: args.route,
-      appId: args.appId,
-      uiTree: args.uiTree,
-    });
+    attachBeforeSnapshot(captured, existingBoard);
   } else if (args.mode === 'miniapp') {
     captured = await prepareMiniappSurface({
       projectDir: file.projectRoot,
@@ -204,6 +399,9 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
   }
 
   const placed = await handleBoardTool('miyoo_upsert_board', upsertArgs, ctx);
+  if (isNativeMode) {
+    await cleanupOrphanedSnapshots({ projectRoot: file.projectRoot, canvasFile, boardId: targetBoardId });
+  }
   return {
     ok: true,
     mode: args.mode,

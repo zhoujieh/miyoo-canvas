@@ -22,9 +22,10 @@ function createEmptySurfaceCounts() {
 }
 
 function buildWorkflowHint(emptySceneIds) {
+  const autoSurfaceNote = '（小程序与 iOS/Android/Harmony 原生页写完/跑起后自动调 miyoo_capture_surface 点亮或刷新，无需用户提醒上墙）';
   return emptySceneIds.length
-    ? `新增或重做页面前，先调 miyoo_plan_boards 向空场景（${emptySceneIds.join('、')}）一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页。`
-    : '新增或重做页面前，先调 miyoo_plan_boards 一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页。';
+    ? `新增或重做页面前，先调 miyoo_plan_boards 向空场景（${emptySceneIds.join('、')}）一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`
+    : `新增或重做页面前，先调 miyoo_plan_boards 一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`;
 }
 
 export const getStateTool = tool(

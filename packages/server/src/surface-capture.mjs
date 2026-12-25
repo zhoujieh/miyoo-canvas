@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,16 +95,28 @@ async function readJsonOptional(filePath) {
 }
 
 /**
+ * 规范化截图文件基础名（供写入与过期哈希快照清理共用）。
+ */
+export function normalizeSnapshotBasename(assetBasename = 'surface', maxLength = 64) {
+  return String(assetBasename || 'surface')
+    .toLowerCase()
+    .replace(SAFE_BASENAME_RE, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLength) || 'surface';
+}
+
+/**
  * 校验并写入真机/模拟器截图到 `<projectDir>/canvas/assets/`，防符号链接逃逸与伪造非图片载荷。
  */
-export async function stageSnapshotAsset({ projectDir, assetBasename = 'surface', imageBuffer }) {
+export async function stageSnapshotAsset({ projectDir, assetBasename = 'surface', imageBuffer, contentHash = false }) {
   if (!projectDir || typeof projectDir !== 'string') throw new Error('缺少目标项目目录 projectDir');
   const buf = Buffer.isBuffer(imageBuffer) ? imageBuffer : Buffer.from(imageBuffer ?? []);
   if (!buf.length) throw new Error('截图数据为空');
   if (buf.length > MAX_SNAPSHOT_BYTES) throw new Error('截图文件超过 20MB 上限');
   const dims = readImageDimensions(buf);
-  const safeBase = String(assetBasename || 'surface').toLowerCase().replace(SAFE_BASENAME_RE, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'surface';
-  const fileName = `${safeBase}.${dims.ext}`;
+  const safeBase = normalizeSnapshotBasename(assetBasename, contentHash ? 55 : 64);
+  const hashSuffix = contentHash ? `-${createHash('sha256').update(buf).digest('hex').slice(0, 8)}` : '';
+  const fileName = `${safeBase}${hashSuffix}.${dims.ext}`;
 
   const canvasDir = path.join(projectDir, 'canvas');
   const canvasStat = await lstat(canvasDir).catch(() => null);
@@ -251,6 +264,7 @@ export async function captureIosSimulatorSurface({
   route = '/',
   bundleId,
   uiTree,
+  contentHash = false,
   execFileImpl,
 } = {}) {
   const safeId = assertSafeDeviceId(deviceId);
@@ -260,7 +274,7 @@ export async function captureIosSimulatorSurface({
   if (!target) throw new Error('未检测到已启动的 iOS 模拟器，请先启动模拟器或直接传入截图文件');
 
   const { stdout: shotBuf } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', target.id, 'screenshot', '--type=png', '-'], { encoding: 'buffer' });
-  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf });
+  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
   const matched = matchDevicePreset({ platform: 'ios', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight });
 
   let resolvedTree = parseAutoUiTreeInput(uiTree, { surfaceKind: 'native-app', platform: 'ios', unit: 'pt', viewport: matched.viewport });
@@ -312,6 +326,7 @@ export async function captureAndroidAdbSurface({
   route,
   appId,
   uiTree,
+  contentHash = false,
   execFileImpl,
 } = {}) {
   const safeId = assertSafeDeviceId(deviceId);
@@ -322,7 +337,7 @@ export async function captureAndroidAdbSurface({
 
   const base = ['-s', target.id];
   const { stdout: shotBuf } = await runCmd(execFileImpl, 'adb', [...base, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' });
-  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf });
+  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
 
   let densityDpi = 0;
   try {
@@ -398,6 +413,7 @@ export async function captureHarmonyHdcSurface({
   route = '/',
   appId,
   uiTree,
+  contentHash = false,
   execFileImpl,
 } = {}) {
   const safeId = assertSafeDeviceId(deviceId);
@@ -419,7 +435,7 @@ export async function captureHarmonyHdcSurface({
     await import('node:fs/promises').then(fs => fs.rm(localImg, { force: true })).catch(() => {});
     await runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', remoteImg]).catch(() => {});
   }
-  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf });
+  const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
   const matched = matchDevicePreset({ platform: 'harmony', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight });
 
   let resolvedTree = parseAutoUiTreeInput(uiTree, { surfaceKind: 'native-app', platform: 'harmony', unit: 'vp', viewport: matched.viewport, dpr: matched.dpr });

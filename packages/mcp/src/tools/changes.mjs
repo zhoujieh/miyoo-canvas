@@ -10,6 +10,7 @@ import {
   serviceId,
   tool,
 } from './common.mjs';
+import { autoRefreshNativeBoardsForReport } from './surface-capture-tool.mjs';
 
 export const changeTools = [
   tool('miyoo_get_changes', '读取当前项目已冻结并开始通知给本会话对应绑定 Agent 的修改单批次（绝不读取未送出草稿、preparing 中间态或已废止批次）。请以返回的 batch.items 与 payloadHash 为准，勿依赖唤醒消息中的静态摘要；若条目带有 sharedGuidance，请优先按其改共享源头（若 note 明确要求只改这一个则以 note 为准）。', {
@@ -64,7 +65,7 @@ export async function handleChangeTool(toolName, args, ctx) {
       batchId: args.batchId,
     });
   }
-  return ctx.runSerializedWrite(async () => {
+  const outcome = await ctx.runSerializedWrite(async () => {
     const location = await resolveProjectLocation(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
@@ -83,30 +84,47 @@ export async function handleChangeTool(toolName, args, ctx) {
       }
     };
     if (toolName === 'miyoo_ack_changes') {
-      return agentAckChanges({
-        projectDir: projectRoot,
-        profileDir,
-        agentId: args.agentId,
-        trustedCaller: ctx.trustedCaller,
-        projectId: args.projectId,
-        batchId: args.batchId,
-        payloadHash: args.payloadHash,
-        note: args.note,
-        onPresence: syncPresence,
-      });
+      return {
+        result: await agentAckChanges({
+          projectDir: projectRoot,
+          profileDir,
+          agentId: args.agentId,
+          trustedCaller: ctx.trustedCaller,
+          projectId: args.projectId,
+          batchId: args.batchId,
+          payloadHash: args.payloadHash,
+          note: args.note,
+          onPresence: syncPresence,
+        }),
+      };
     }
     if (toolName === 'miyoo_report_changes') {
-      return agentReportChanges({
-        projectDir: projectRoot,
-        profileDir,
-        agentId: args.agentId,
-        trustedCaller: ctx.trustedCaller,
-        projectId: args.projectId,
-        batchId: args.batchId,
-        results: args.results,
-        onPresence: syncPresence,
-      });
+      return {
+        projectRoot,
+        result: await agentReportChanges({
+          projectDir: projectRoot,
+          profileDir,
+          agentId: args.agentId,
+          trustedCaller: ctx.trustedCaller,
+          projectId: args.projectId,
+          batchId: args.batchId,
+          results: args.results,
+          onPresence: syncPresence,
+        }),
+      };
     }
     throw new Error('未知工具：' + toolName);
   });
+
+  if (toolName === 'miyoo_report_changes' && outcome.result?.applied?.length) {
+    const autoSurfaceRefresh = await autoRefreshNativeBoardsForReport({
+      projectRoot: outcome.projectRoot,
+      appliedIds: outcome.result.applied,
+      ctx,
+    }).catch(() => []);
+    if (autoSurfaceRefresh.length) {
+      return { ...outcome.result, autoSurfaceRefresh };
+    }
+  }
+  return outcome.result;
 }

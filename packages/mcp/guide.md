@@ -52,6 +52,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 3. **小程序与原生 App 页面**：
    - **小程序活页容器**：`source.kind: "miniapp"` 支持与 Web 一致的 `service + path`（经画布代理注入桥与 `--miyoo-capsule-*` 安全区变量，支持 `b--` 子域账号身份/Mock 隔离、快照与「一键接入代理」），或 `url` 直连预览服（如 `wxa-runner` / Taro / uni-app 本地预览）；元素编辑模式（`V`）自动以 `rpx` 显示与交付修改单；
    - **原生 App 页面**：`source.kind: "native-app"`（`ios` / `android` / `harmony`）通过 `miyoo_capture_surface`（或 `npm run capture`）抓取真机/模拟器截图到 `canvas/assets/` 并附带 `pt/dp/vp` 控件树上墙，悬停高亮、落点派单与改前/叠影/改后对比开箱即用。
+   - **零口令多端自动同步**：用户只需描述功能或修改需求（无需提醒上墙或重抓截图）；Agent 写完/跑起页面后自动同步点亮（Web 填真实 `url`，小程序调 `miyoo_capture_surface(mode="miniapp")`，原生 App 抓最新模拟器/真机图并自动保留 `beforeSnapshotSrc` 供前后对比；修改单调 `miyoo_report_changes` 时若设备在线也会自动静默重抓受影响的原生画板）。
 
 ## 4. ID 命名规则与输入上限
 

@@ -67,7 +67,7 @@ export const SERVER_INSTRUCTIONS =
   '这是 MiYoo Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
   '初始化请调用 miyoo_init_project 仅创建骨架；查看项目结构优先调用 miyoo_get_state({ scope: "summary" })，再按需传 scope: "scene" + sceneId；新增多板多线优先使用 miyoo_batch_mutate 单事务原子写入，禁止一次铺满整个项目。' +
   '【真实页面硬红线】必须优先读取并接入项目主应用既有真实路由、真实组件与真实接口数据源；新增页面须挂入主应用真实路由体系并复用项目真实服务/状态层，严禁另起独立静态假 .html 入口或手写假数据壳敷衍；展示空态、异常态、加载态、审核态、不同身份态一律通过 miyoo_upsert_mock / miyoo_record_mock 代理层模拟方案或项目真实路由参数驱动，严禁篡改或伪造脱离主应用的静态演示页。' +
-  '凡新做或重做页面，先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并按两种标准节奏推进：（1）串行逐页做（干一点放一点）：先调 miyoo_plan_boards({ mode: "sequential", ... }) 一次摆好空画板（x-agent-status: "building"），然后每写完 1 页代码立刻调 miyoo_upsert_board 填入真实 url 与 x-agent-status: "ready" 点亮该页（光标自动接力下一块；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）；（2）并行一起做（先全摆好板再出）：动笔前先调 miyoo_plan_boards({ mode: "parallel", ... }) 一次摆好全部空画板，各自完工各自点亮。' +
+  '【零口令自动上墙】用户只需描述要做或要改的功能，无需专门提醒“摆到画布/重抓截图”。凡新做或重做页面，先调 miyoo_get_state 选定最匹配的顶层导航场景（含 0 画板空场景）作 parent，并按两种标准节奏推进：（1）串行逐页做（干一点放一点）：先调 miyoo_plan_boards({ mode: "sequential", ... }) 一次摆好空画板（x-agent-status: "building"），然后每写完 1 页代码立刻自动同步点亮——Web 调 miyoo_upsert_board 填入真实 url 与 x-agent-status: "ready"；小程序自动调 miyoo_capture_surface({ mode: "miniapp", ... }) 挂接配置/活页与胶囊体检；iOS/Android/Harmony 原生 App 在编译跑起模拟器或真机后自动调 miyoo_capture_surface 抓最新高清截图与控件树点亮（光标自动接力下一块；复用已运行开发服的热更新，严禁全部页面写完最后才一起建板或最后才重启服务）；（2）并行一起做（先全摆好板再出）：动笔前先调 miyoo_plan_boards({ mode: "parallel", ... }) 一次摆好全部空画板，各自完工各自点亮。' +
   '【排版铁律】miyoo_plan_boards 第一排（row: 0）固定定位核心主线流程从左往右排布；分支流程、弹窗/二级子页、异常/辅助状态页必须通过 branchOf 或 row: 1, 2... 往下分多行排布，禁止把所有页面无脑排成一长排。' +
   '新增画板优先省略 x/y 或使用 after/row/branchOf 语义定位；已有画板坐标由用户掌控（同父容器更新传入 x/y/after/row/branchOf 会被忽略），严禁直接编辑 canvas/layout.json 或先删再建已有画板。在共享 MCP 进程或多项目会话下，可在工具参数中传入目标项目目录的绝对路径 project 以避免连错项目。';
 
@@ -137,7 +137,7 @@ export function renderPrompt(promptName, args = {}) {
         role: 'user',
         content: {
           type: 'text',
-          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；必须优先接入项目主应用既有真实路由、真实组件与真实接口数据源，新增页须挂入主应用真实路由并复用真实服务/状态层，严禁另起独立静态假 .html 入口或手写假数据壳，展示空态/异常态/加载态/审核态/不同身份态一律走 miyoo_upsert_mock / miyoo_record_mock 或真实路由参数；多页新做/重做前先调 miyoo_plan_boards 一次摆好 building 空画板——第一排 row: 0 排核心主线从左往右，分支/弹窗/二级子页/异常态用 branchOf 或 row: 1, 2... 往下分多行排布，禁止排成一长排——再每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 "ready" 逐页点亮；单页也可直接 miyoo_upsert_board 设 "building" 完成后再转 "ready"）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
+          text: `请先调用 miyoo_guide 与 miyoo_get_state 核对规则与已有顶层场景（含 0 画板空场景），再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设；用户只需描述功能需求，无需提醒上墙或重抓；必须优先接入项目主应用既有真实路由、真实组件与真实接口数据源，新增页须挂入主应用真实路由并复用真实服务/状态层，严禁另起独立静态假 .html 入口或手写假数据壳，展示空态/异常态/加载态/审核态/不同身份态一律走 miyoo_upsert_mock / miyoo_record_mock 或真实路由参数；多页新做/重做前先调 miyoo_plan_boards 一次摆好 building 空画板——第一排 row: 0 排核心主线从左往右，分支/弹窗/二级子页/异常态用 branchOf 或 row: 1, 2... 往下分多行排布，禁止排成一长排——再每写完 1 页立刻自动同步点亮：Web 调 miyoo_upsert_board 传入真实 url 与 "ready"，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 在跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙；单页也可直接先建占位完成后再点亮）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
         },
       }],
     };

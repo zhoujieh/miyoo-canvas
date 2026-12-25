@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
 import {
@@ -32,6 +32,128 @@ const frameworkPorts = [
   [/\b(?:ng\s+serve|angular)\b/i, 4200, 'angular'],
   [/\bsvelte-?kit\b/i, 5173, 'sveltekit'],
 ];
+
+const SURFACE_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'canvas',
+  'Pods',
+  'DerivedData',
+  'target',
+  'coverage',
+]);
+const MINIAPP_SCRIPT_RE = /\b(?:taro|uni|mp-weixin|weapp)\b/i;
+
+async function pathStatIfSafe(target) {
+  const entry = await lstat(target).catch(() => null);
+  if (!entry || entry.isSymbolicLink()) return null;
+  return entry;
+}
+
+async function hasJsonWithPagesArray(filePath) {
+  const entry = await pathStatIfSafe(filePath);
+  if (!entry || !entry.isFile()) return false;
+  try {
+    const parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    return Array.isArray(parsed?.pages);
+  } catch {
+    return false;
+  }
+}
+
+async function hasMiniappScript(dir) {
+  const pkgPath = path.join(dir, 'package.json');
+  const entry = await pathStatIfSafe(pkgPath);
+  if (!entry || !entry.isFile()) return false;
+  try {
+    const pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+    const scripts = pkg?.scripts;
+    if (!scripts || typeof scripts !== 'object') return false;
+    return Object.values(scripts).some(cmd => typeof cmd === 'string' && MINIAPP_SCRIPT_RE.test(cmd));
+  } catch {
+    return false;
+  }
+}
+
+async function scanDirForSurfaces(projectRoot, dir, record) {
+  const rel = path.relative(projectRoot, dir).replaceAll('\\', '/');
+  const labelOf = name => (rel ? `${rel}/${name}` : name);
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entryNames = new Set();
+  for (const item of entries) {
+    if (item.isSymbolicLink()) continue;
+    entryNames.add(item.name);
+    if (/\.(?:xcodeproj|xcworkspace)$/i.test(item.name)) {
+      record('ios', labelOf(item.name));
+    }
+  }
+
+  // Web
+  if (entryNames.has('package.json')) {
+    const webSvc = await inferServiceFromPackageJson(dir);
+    if (webSvc) record('web', labelOf(webSvc.detectedFrom));
+    if (await hasMiniappScript(dir)) record('miniapp', labelOf('package.json'));
+  }
+
+  // MiniApp
+  if (entryNames.has('project.config.json')) record('miniapp', labelOf('project.config.json'));
+  if (entryNames.has('project.swan.json')) record('miniapp', labelOf('project.swan.json'));
+  if (entryNames.has('app.json') && await hasJsonWithPagesArray(path.join(dir, 'app.json'))) {
+    record('miniapp', labelOf('app.json'));
+  }
+
+  // iOS (Info.plist inside ios/ or direct child app dir)
+  if (rel === 'ios' || rel.endsWith('/ios')) {
+    if (entryNames.has('Info.plist')) record('ios', labelOf('Info.plist'));
+    for (const item of entries) {
+      if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith('.') || SURFACE_SKIP_DIRS.has(item.name)) continue;
+      const plistStat = await pathStatIfSafe(path.join(dir, item.name, 'Info.plist'));
+      if (plistStat?.isFile()) record('ios', labelOf(`${item.name}/Info.plist`));
+    }
+  }
+
+  // Android
+  if (entryNames.has('settings.gradle')) record('android', labelOf('settings.gradle'));
+  if (entryNames.has('settings.gradle.kts')) record('android', labelOf('settings.gradle.kts'));
+  if (rel === 'android' && (entryNames.has('build.gradle') || entryNames.has('build.gradle.kts'))) {
+    record('android', labelOf(entryNames.has('build.gradle') ? 'build.gradle' : 'build.gradle.kts'));
+  }
+  const manifestStat = await pathStatIfSafe(path.join(dir, 'app', 'src', 'main', 'AndroidManifest.xml'));
+  if (manifestStat?.isFile()) record('android', labelOf('app/src/main/AndroidManifest.xml'));
+
+  // HarmonyOS
+  if (entryNames.has('build-profile.json5')) record('harmony', labelOf('build-profile.json5'));
+  if (entryNames.has('oh-package.json5')) record('harmony', labelOf('oh-package.json5'));
+  const appJson5Stat = await pathStatIfSafe(path.join(dir, 'AppScope', 'app.json5'));
+  if (appJson5Stat?.isFile()) record('harmony', labelOf('AppScope/app.json5'));
+}
+
+/**
+ * 扫描项目根目录及一层非隐藏子目录，自动识别包含的端类型（web / miniapp / ios / android / harmony）。
+ */
+export async function detectProjectSurfaces(projectRoot) {
+  const evidence = {};
+  const record = (surface, hit) => {
+    evidence[surface] ??= [];
+    if (!evidence[surface].includes(hit)) evidence[surface].push(hit);
+  };
+
+  await scanDirForSurfaces(projectRoot, projectRoot, record);
+
+  const rootEntries = await readdir(projectRoot, { withFileTypes: true }).catch(() => []);
+  for (const item of rootEntries) {
+    if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith('.') || SURFACE_SKIP_DIRS.has(item.name)) {
+      continue;
+    }
+    await scanDirForSurfaces(projectRoot, path.join(projectRoot, item.name), record);
+  }
+
+  const ordered = ['web', 'miniapp', 'ios', 'android', 'harmony'];
+  const surfaces = ordered.filter(s => Array.isArray(evidence[s]) && evidence[s].length > 0);
+  return { surfaces, evidence };
+}
 
 export async function inferServiceFromPackageJson(projectRoot) {
   const pkgPath = path.join(projectRoot, 'package.json');
@@ -194,6 +316,8 @@ export async function initProject({
     fileExists(profileFile),
   ]);
 
+  const detected = await detectProjectSurfaces(mainRoot);
+  const hasNonWebSurface = detected.surfaces.some(s => s !== 'web');
   let services = normalizeServices(args);
   let inferred = null;
   const needsConfirmation = [];
@@ -201,7 +325,7 @@ export async function initProject({
     inferred = await inferServiceFromPackageJson(mainRoot);
     if (inferred) {
       services = [{ id: inferred.id, origin: inferred.origin, command: inferred.command }];
-    } else {
+    } else if (!hasNonWebSurface) {
       needsConfirmation.push('未能从 package.json 推断出项目本地开发服务端口，请向用户确认或通过服务地址参数补充登记（例如 http://127.0.0.1:5173）。');
     }
   }
@@ -320,9 +444,11 @@ export async function initProject({
     profileDir,
     created,
     services: profileData.services ?? [],
+    detectedSurfaces: detected.surfaces,
+    ...(detected.surfaces.length && { surfaceEvidence: detected.evidence }),
     ...(inferred && { inferredService: inferred }),
     needsConfirmation,
     ...(serverResult && { server: serverResult }),
-    nextStep: '画布骨架已就绪。接下来请只按用户当前提出的功能或页面需求，用 miyoo_upsert_board 增量添加对应画板（不要一次铺满整个项目）。',
+    nextStep: '画布骨架已就绪。后续用户直接提功能或改页面需求时（无需用户提醒上墙），请自动按工程端型同步对应画板：Web 用 miyoo_upsert_board 填真实 url，小程序调 miyoo_capture_surface(mode="miniapp")，原生 App 跑起模拟器/真机后调 miyoo_capture_surface 抓图上墙（禁止一次铺满老项目）。',
   };
 }

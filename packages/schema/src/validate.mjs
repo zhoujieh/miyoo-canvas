@@ -255,6 +255,7 @@ export async function validate(project, {
     }
     if (source.kind === 'miniapp') {
       if (source.snapshotSrc !== undefined) asset(source.snapshotSrc, at + '/snapshotSrc', imageBase, true);
+      if (source.beforeSnapshotSrc !== undefined) asset(source.beforeSnapshotSrc, at + '/beforeSnapshotSrc', imageBase, true);
       if (source.uiTreeRef !== undefined) asset(source.uiTreeRef, at + '/uiTreeRef', imageBase, false);
       if (source.packageDir !== undefined) asset(source.packageDir, at + '/packageDir', codeBase, false, Boolean(profile));
       if (source.url !== undefined) {
@@ -280,6 +281,7 @@ export async function validate(project, {
     }
     if (source.kind === 'native-app') {
       if (source.snapshotSrc !== undefined) asset(source.snapshotSrc, at + '/snapshotSrc', imageBase, true);
+      if (source.beforeSnapshotSrc !== undefined) asset(source.beforeSnapshotSrc, at + '/beforeSnapshotSrc', imageBase, true);
       if (source.uiTreeRef !== undefined) asset(source.uiTreeRef, at + '/uiTreeRef', imageBase, false);
       if (source.liveAttach?.service !== undefined && profile && !services.has(source.liveAttach.service)) {
         warning(at + '/liveAttach/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
