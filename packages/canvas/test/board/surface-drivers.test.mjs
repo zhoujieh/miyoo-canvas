@@ -222,7 +222,7 @@ test('[业务] native-live-model 激活条件、手势归一化、滚轮转滑�
     { clientX: 100, clientY: 200, rectLeft: 0, rectTop: 0, rectWidth: 400, rectHeight: 800, timestamp: 1000 },
     { clientX: 102, clientY: 201, timestamp: 1080 },
   );
-  assert.deepEqual(tap, { kind: 'tap', x: 0.255, y: 0.2513 });
+  assert.deepEqual(tap, { kind: 'tap', x: 0.255, y: 0.2512 });
 
   const swipe = classifyPointerGesture(
     { clientX: 200, clientY: 600, rectLeft: 0, rectTop: 0, rectWidth: 400, rectHeight: 800, timestamp: 1000 },

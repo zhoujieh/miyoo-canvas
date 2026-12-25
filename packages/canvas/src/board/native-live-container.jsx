@@ -205,6 +205,7 @@ export function NativeLiveContainer({
       rectHeight: rect.height,
       timestamp: Date.now(),
     };
+    event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     inputRef.current?.focus({ preventScroll: true });
   }, [liveReady]);
@@ -219,6 +220,7 @@ export function NativeLiveContainer({
       timestamp: Date.now(),
     });
     if (gesture) sendInput(gesture);
+    inputRef.current?.focus({ preventScroll: true });
   }, [liveReady, sendInput]);
 
   const handleKeyDown = useCallback(event => {
