@@ -5,7 +5,6 @@ import {
   Button,
   Center,
   ClickableCard,
-  Divider,
   Grid,
   Heading,
   HStack,
@@ -18,7 +17,7 @@ import {
 } from '../ui/controls';
 import { Glyph, ProjectBoardCover } from '../ui/icons';
 import { StateView } from '../ui';
-import { buildProjectUrl, filterProjects, formatLastUsed } from './project-list-model.mjs';
+import { buildProjectUrl, filterProjects, formatLastUsed, formatProjectPath } from './project-list-model.mjs';
 import { ThemeToggle } from './theme-toggle';
 
 export function ProjectListPage() {
@@ -92,7 +91,7 @@ export function ProjectListPage() {
                 width="100%"
                 value={query}
                 onChange={setQuery}
-                placeholder="搜索项目名、slug 或目录…"
+                placeholder="搜索项目名、路径或目录…"
                 startIcon={<Glyph name="Search" size={14} />}
                 hasClear
               />
@@ -143,6 +142,8 @@ export function ProjectListPage() {
                 const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
                 const href = buildProjectUrl(project, search);
                 const lastUsedLabel = formatLastUsed(project.lastUsedAt);
+                const hasLastUsed = Boolean(lastUsedLabel && lastUsedLabel !== '—');
+                const shortDir = formatProjectPath(project.projectDir);
 
                 return (
                   <ClickableCard
@@ -169,7 +170,7 @@ export function ProjectListPage() {
                         </Text>
                         <Badge
                           variant={loaded ? 'success' : 'neutral'}
-                          label={loaded ? '已加载' : '未加载'}
+                          label={loaded ? '运行中' : '未运行'}
                         />
                       </HStack>
 
@@ -178,42 +179,35 @@ export function ProjectListPage() {
                           <Glyph name="Layers" size={13} />
                           <Text size="sm" color="secondary">{`${boardCount} 个画板`}</Text>
                         </HStack>
-                        <HStack align="center" gap={0.5}>
-                          <Glyph name="Clock" size={13} />
-                          <Text size="sm" color="secondary">{lastUsedLabel}</Text>
+                        {hasLastUsed && (
+                          <HStack align="center" gap={0.5}>
+                            <Glyph name="Clock" size={13} />
+                            <Text size="sm" color="secondary">{lastUsedLabel}</Text>
+                          </HStack>
+                        )}
+                      </HStack>
+
+                      {shortDir && (
+                        <HStack
+                          className="project-library-card-path"
+                          align="center"
+                          gap={0.5}
+                          title={project.projectDir || ''}
+                        >
+                          <Glyph name="Folder" size={13} />
+                          <Text
+                            as="code"
+                            type="mono"
+                            color="tertiary"
+                            className="project-library-card-path-text"
+                            maxLines={1}
+                          >
+                            {shortDir}
+                          </Text>
                         </HStack>
-                      </HStack>
+                      )}
 
-                      <HStack
-                        className="project-library-card-path"
-                        align="center"
-                        gap={0.5}
-                        title={project.projectDir || ''}
-                      >
-                        <Glyph name="Folder" size={13} />
-                        <Text
-                          as="code"
-                          type="mono"
-                          color="tertiary"
-                          className="project-library-card-path-text"
-                          maxLines={1}
-                        >
-                          {project.projectDir || '—'}
-                        </Text>
-                      </HStack>
-
-                      <Divider />
-
-                      <HStack className="project-library-card-footer" align="center" justify="between" gap={1}>
-                        <Text
-                          as="code"
-                          type="mono"
-                          color="tertiary"
-                          className="project-library-card-slug"
-                          maxLines={1}
-                        >
-                          {`/${project.slug}/`}
-                        </Text>
+                      <HStack className="project-library-card-footer" align="center" justify="end" gap={1}>
                         <HStack className="project-library-card-open" align="center" gap={0.5}>
                           <Text size="sm" weight="medium">打开画布</Text>
                           <Glyph name="ArrowRight" size={14} />

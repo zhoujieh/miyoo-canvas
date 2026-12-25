@@ -158,8 +158,9 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     assert.match(html, /role="listbox"/);
     assert.match(html, /aria-label="Skill"/);
     assert.match(html, /aria-label="MCP"/);
-    assert.match(html, /data-active="true"[^>]*data-slash-item-id="code-audit"/);
+    assert.match(html, new RegExp(`data-active="true"[^>]*data-slash-item-id="${items[1].id}"`));
     assert.match(html, /data-selected="true"[^>]*data-slash-item-id="design-review"/);
+    assert.doesNotMatch(html, /slash-command-item-badge/, '已有分组头下不再每行重复贴 Skill/MCP badge');
     assert.match(html, /data-glyph="Check"/);
     assert.match(html, /data-glyph="Package"/);
 
@@ -169,6 +170,22 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     }));
     assert.match(emptyHtml, /data-testid="slash-command-empty"/);
     assert.match(emptyHtml, /\/notfound/);
+  });
+
+  test('[业务] #130Y：防御性清洗英文触发词、哈希 ID 回退可读 name 与无 query 默认相关性排序', () => {
+    const items = filterSlashItems({
+      skills: [
+        { id: 'dc447f4c8d6b9f96', name: 'zebra-tool', description: 'Use when user mentions zebra. 斑马运维工具', scope: 'orca' },
+        { id: '9f8e7d6c5b4a3210', name: 'motion-animate', description: 'Use this skill whenever adding transitions. 动效交互规范', scope: 'orca' },
+        { id: 'local-guide', name: 'local-guide', description: 'Read this before coding: 项目本地规范', scope: 'project' },
+      ],
+      mcps: [],
+      query: '',
+    });
+    assert.deepEqual(items.map(i => i.id), ['local-guide', 'motion-animate', 'zebra-tool']);
+    assert.equal(items[0].description, '项目本地规范');
+    assert.equal(items[1].description, '动效交互规范');
+    assert.equal(items[2].description, '斑马运维工具');
   });
 
   test('[业务] computeSlashMenuPortalPosition：顶层 Portal 视口定位、靠近顶边自动翻转与水平钳位', async () => {

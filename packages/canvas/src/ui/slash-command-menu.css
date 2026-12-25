@@ -113,16 +113,6 @@ html[data-input-modality="keyboard"] .slash-command-item:focus-visible {
   white-space: nowrap;
 }
 
-.slash-command-item-badge {
-  flex: 0 0 auto;
-  padding: 1px var(--spacing-xs);
-  border-radius: var(--rounded-sm);
-  background: var(--fill-control);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
-  letter-spacing: var(--typography-caption-letter-spacing);
-}
-
 .slash-command-item-desc {
   font: var(--typography-caption);
   color: var(--colors-text-secondary);

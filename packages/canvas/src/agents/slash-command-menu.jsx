@@ -210,7 +210,6 @@ export function SlashCommandMenu({
                   <span className="slash-command-item-meta">
                     <span className="slash-command-item-title-row">
                       <span className="slash-command-item-name">{item.name || item.id}</span>
-                      <span className="slash-command-item-badge">{item.typeLabel || (isMcp ? 'MCP' : 'Skill')}</span>
                     </span>
                     {item.description && (
                       <span className="slash-command-item-desc">{item.description}</span>

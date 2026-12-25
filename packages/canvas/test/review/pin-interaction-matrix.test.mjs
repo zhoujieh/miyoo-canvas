@@ -234,7 +234,7 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
     jsx: 'automatic',
   });
 
-  // 纯函数校验失败/退回与正常/系统提示三态分流
+  // 纯函数校验失败/退回与正常/系统提示三态分流（旧黑话自动归一化为大白话，且不再附加重复 errorBadge）
   const failedPres = resolveTurnPresentation({
     turnId: 't_fail',
     status: 'failed',
@@ -242,7 +242,8 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
   });
   assert.equal(failedPres.tone, 'error');
   assert.equal(failedPres.status, undefined);
-  assert.equal(failedPres.errorBadge, '未送达 · 已退回');
+  assert.equal(failedPres.errorBadge, null);
+  assert.equal(failedPres.assistantText, '发送超时未响应，已退回待发送，请换个会话重试');
 
   const legacyReturnedPres = resolveTurnPresentation({
     turnId: 't_legacy_return',
@@ -291,7 +292,7 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
     turnId: 'turn_err_1',
     status: 'failed',
     replyExcerpt: '直发等待未成功完成，修改已退回「待发送」',
-    messages: [{ id: 'u1', role: 'user', text: '把顶栏高度改到 48px' }],
+    messages: [{ id: 'u1', role: 'user', text: '[page-index] 把顶栏高度改到 48px' }],
     createdAt: '2026-12-24T12:00:00.000Z',
   }]);
 
@@ -303,10 +304,13 @@ test('[业务] companion-session-card：失败/退回消息严禁显示 Delivere
   }));
   assert.match(html, /data-bubble-tone="user"/);
   assert.match(html, /csc-bubble--user/);
+  assert.match(html, /把顶栏高度改到 48px/);
+  assert.doesNotMatch(html, /\[page-index\]/, '用户气泡不得裸露内部 [page-index]');
   assert.match(html, /data-bubble-tone="error"/);
   assert.match(html, /csc-bubble--error/);
-  assert.match(html, /data-testid="csc-turn-error-status"/);
-  assert.match(html, /未送达 · 已退回/);
+  assert.match(html, /data-testid="csc-error-notice"/);
+  assert.match(html, /发送超时未响应，已退回待发送，请换个会话重试/);
+  assert.doesNotMatch(html, /data-testid="csc-turn-error-status"/, '不再重复渲染下方红字状态行');
   assert.doesNotMatch(html, /Delivered/i);
 });
 

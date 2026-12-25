@@ -5,6 +5,7 @@ import { Collapse } from '../ui/motion';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { CommentComposerBar, CommentEntryCard } from '../review/comment-components';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
+import { resolveVisiblePromptText } from '../agents/direct-error-copy.mjs';
 import {
   CHANGE_STATUS,
   canVerifyItem,
@@ -176,7 +177,7 @@ export function ChangeItemRow({
     </>
   ) : (
     <Text type="body" className="change-sheet-comment-text">
-      {item.title || item.summary || item.id}
+      {resolveVisiblePromptText(item, '（无文字内容）')}
     </Text>
   );
 
@@ -184,7 +185,7 @@ export function ChangeItemRow({
     <>
       {item.status === CHANGE_STATUS.REPLIED && !isHistory && (
         <Text type="caption" role="status" color="secondary" maxLines={3} className="comment-entry-body" data-testid="agent-replied-summary">
-          {`Agent 已回复，待你验收${item.agentSummary ? `：${item.agentSummary}` : ''}`}
+          {`AI 已回复，待你验收${item.agentSummary ? `：${item.agentSummary}` : ''}`}
         </Text>
       )}
       {otherPage && !missingTarget && (

@@ -301,17 +301,28 @@ describe('连线清除与快捷键一览', () => {
     assert.deepEqual(events, ['draft', 'review', 'guide', 'link']);
   });
 
-  test('[业务] ShortcutGuide 收录 ⌘A / ⌃A 全选且在只读能力下保留展示', async () => {
-    const { SHORTCUT_GROUPS } = await loadBundledModule('src/review/review-tools.jsx', {
+  test('[业务] ShortcutGuide 按平台区分 ⌘A / Ctrl A 全选、右键菜单与 交给 AI，并在只读能力下保留全选展示', async () => {
+    const { SHORTCUT_GROUPS, resolvePlatformShortcutGroups } = await loadBundledModule('src/review/review-tools.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
-    const allShortcuts = SHORTCUT_GROUPS.flatMap(([, items]) => items);
-    const selectAll = allShortcuts.find(item => item.label === '全选');
-    assert.ok(selectAll);
-    assert.deepEqual(selectAll.keys, [['⌘', 'A'], ['⌃', 'A']]);
+    const macShortcuts = resolvePlatformShortcutGroups(true).flatMap(([, items]) => items);
+    const winShortcuts = resolvePlatformShortcutGroups(false).flatMap(([, items]) => items);
+
+    assert.deepEqual(macShortcuts.find(item => item.label === '全选')?.keys, ['⌘', 'A']);
+    assert.deepEqual(macShortcuts.find(item => item.label === '重做')?.keys, ['⌘', '⇧', 'Z']);
+    assert.deepEqual(macShortcuts.find(item => item.label === '删除选中')?.keys, ['⌫']);
+    assert.deepEqual(macShortcuts.find(item => item.label === '画板菜单')?.keys, ['右键菜单']);
+    assert.ok(macShortcuts.some(item => item.label === '交给 AI'));
+    assert.ok(!macShortcuts.some(item => item.label === '交给 Agent'));
+
+    assert.deepEqual(winShortcuts.find(item => item.label === '全选')?.keys, ['Ctrl', 'A']);
+    assert.deepEqual(winShortcuts.find(item => item.label === '重做')?.keys, ['Ctrl', 'Y']);
+    assert.deepEqual(winShortcuts.find(item => item.label === '删除选中')?.keys, ['Delete']);
+    assert.deepEqual(winShortcuts.find(item => item.label === '画板菜单')?.keys, [['右键菜单'], ['⇧', 'F10']]);
 
     const viewerFiltered = filterShortcutGroups(SHORTCUT_GROUPS, createCapabilityGate({ capabilities: ['canvas:view'] }));
     assert.ok(viewerFiltered.flatMap(([, items]) => items).some(item => item.label === '全选'));
+    assert.ok(!viewerFiltered.flatMap(([, items]) => items).some(item => item.label === '交给 AI'));
   });
 });

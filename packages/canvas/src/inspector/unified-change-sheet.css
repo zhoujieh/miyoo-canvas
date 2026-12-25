@@ -518,29 +518,17 @@ html[data-input-modality="keyboard"] .change-sheet-connect-guide:focus-visible {
   gap: var(--spacing-xs);
 }
 
-.change-sheet-dispatch-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  inline-size: 100%;
-  min-inline-size: 0;
-}
-
-.change-sheet-dispatch-label {
-  font: var(--typography-caption);
-  color: var(--colors-text-secondary);
-}
-
-.change-sheet-agent-strip {
+.change-sheet-dispatch-bar {
   display: flex;
   flex-direction: row;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   inline-size: 100%;
   min-inline-size: 0;
-  padding: 0;
-  box-sizing: border-box;
+}
+
+.change-sheet-send-btn {
+  flex: none;
 }
 
 .change-sheet-footer-actions {

@@ -116,51 +116,51 @@
   background: var(--fill-selected);
 }
 
-/* 气泡角色与报错语义拉开：用户消息 / AI 回复 / 系统提示 / 报错退回四态（仅用 tokens.css 语义变量，双主题对称） */
+/* 气泡角色克制分层：用户中性灰阶右对齐 / AI 与系统无框纯文本左对齐 / 报错退回无框轻提示（仅用 tokens.css 语义变量，双主题对称） */
 .csc-root .csc-bubble {
-  border: 1px solid transparent;
+  border: none;
 }
 
 .csc-root .csc-bubble--user {
-  background-color: color-mix(in srgb, var(--colors-review) 12%, var(--colors-surface));
-  border-color: color-mix(in srgb, var(--colors-review) 24%, transparent);
+  background-color: var(--fill-hover);
+  border: none;
   color: var(--colors-text);
 }
 
-:root[data-theme="dark"] .csc-root .csc-bubble--user {
-  background-color: color-mix(in srgb, var(--colors-review) 18%, var(--colors-surface));
-  border-color: color-mix(in srgb, var(--colors-review) 32%, transparent);
-}
-
 .csc-root .csc-bubble--assistant {
-  background-color: var(--glass-card-surface);
-  border-color: var(--edge-weak);
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
   color: var(--colors-text);
 }
 
 .csc-root .csc-bubble--system {
-  background-color: var(--fill-hover);
-  border-color: var(--colors-border);
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
   color: var(--colors-text-secondary);
 }
 
 .csc-root .csc-bubble--error {
-  background-color: color-mix(in srgb, var(--colors-danger) 10%, var(--colors-surface));
-  border-color: color-mix(in srgb, var(--colors-danger) 32%, transparent);
-  color: var(--colors-text);
+  background-color: transparent;
+  border: none;
+  padding-inline: 0;
+  color: var(--colors-text-secondary);
 }
 
-:root[data-theme="dark"] .csc-root .csc-bubble--error {
-  background-color: color-mix(in srgb, var(--colors-danger) 16%, var(--colors-surface));
-  border-color: color-mix(in srgb, var(--colors-danger) 40%, transparent);
-}
-
-.csc-turn-status--error {
+.csc-error-notice {
   display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xxs);
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  color: var(--colors-text-secondary);
+  font: var(--typography-body-sm);
+  line-height: 1.45;
+}
+
+.csc-error-notice-icon {
+  flex: none;
+  margin-block-start: 2px;
   color: var(--colors-danger);
-  font-weight: 500;
 }
 
 /* 辅助区（无消息时的改动项、回到现场提示、待拍板卡），统一 16px 水平基线与消息区对齐且零独立滚动 */
@@ -189,7 +189,7 @@
   gap: var(--spacing-xs);
   min-block-size: 30px;
   padding: var(--spacing-xs) var(--spacing-md);
-  border: 1px solid var(--colors-border);
+  border: none;
   border-radius: var(--rounded-md);
   background: var(--fill-hover);
   color: var(--colors-text);
@@ -284,7 +284,7 @@
   align-items: center;
   gap: var(--spacing-xs);
   padding: 6px var(--spacing-md);
-  border: 1px solid var(--colors-border);
+  border: none;
   border-radius: var(--rounded-md);
   background: var(--fill-hover);
   color: var(--colors-text-secondary);

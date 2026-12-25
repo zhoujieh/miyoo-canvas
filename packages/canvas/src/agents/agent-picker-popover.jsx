@@ -293,6 +293,7 @@ export function AgentPickerPanel({
                         <button
                           type="button"
                           role="menuitem"
+                          aria-checked={isSelected ? 'true' : undefined}
                           className="agent-picker-session-row"
                           data-testid={sessionItemTestId}
                           data-agent-pick={agent.agentId}
@@ -316,6 +317,11 @@ export function AgentPickerPanel({
                               )}
                             </span>
                           </span>
+                          {isSelected && (
+                            <span className="agent-picker-session-check" aria-hidden="true">
+                              <Glyph name="Check" size={14} />
+                            </span>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -343,7 +349,7 @@ export function AgentPickerPanel({
                       <span className="agent-picker-footer-action-icon" aria-hidden="true">
                         <Glyph name="Plus" size={14} />
                       </span>
-                      <span className="agent-picker-footer-action-label">新建连接会话</span>
+                      <span className="agent-picker-footer-action-label">新建会话</span>
                     </button>
                   )}
                   {hasActions && (

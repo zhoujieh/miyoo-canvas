@@ -17,14 +17,30 @@ export function allocateBatchTurnId(batchId) {
   return `turn_${String(batchId || 'batch').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
 }
 
+const TECH_SCENE_SLUG_RE = /^(?:page|board|scene)-[a-z0-9._-]+$/i;
+
+function isTechnicalSceneSlug(value, sceneId = null) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return true;
+  if (sceneId && trimmed === sceneId) return true;
+  return TECH_SCENE_SLUG_RE.test(trimmed);
+}
+
 export async function persistInitialRunningTurn({ projectDir, profileDir, projectId, batch, routing, now }) {
   if (!profileDir || !batch?.turnId) return null;
   const frozen = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
+  const distinctScenes = new Set(frozen.map(fi => fi?.sceneId).filter(Boolean));
+  const multiScene = distinctScenes.size > 1;
   const lines = frozen
     .map(fi => {
       if (!fi || typeof fi !== 'object') return '';
-      const text = String(fi.text || fi.note || fi.comment || fi.label || fi.selector || fi.id || '').trim();
-      return text ? (fi.sceneId ? `[${fi.sceneId}] ${text}` : text) : '';
+      const text = String(fi.text || fi.note || fi.comment || fi.title || fi.summary || fi.label || fi.selector || '').trim();
+      if (!text) return '';
+      const sceneTitle = typeof fi.sceneTitle === 'string' ? fi.sceneTitle.trim() : '';
+      if (multiScene && sceneTitle && !isTechnicalSceneSlug(sceneTitle, fi.sceneId)) {
+        return `[${sceneTitle}] ${text}`;
+      }
+      return text;
     })
     .filter(Boolean);
   const messages = lines.length ? [{ index: 0, id: null, role: 'user', kind: 'message', text: lines.join('\n').slice(0, 4000), ts: now }] : [];

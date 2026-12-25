@@ -27,17 +27,54 @@ export function isSafeCapabilityId(raw) {
   return CAPABILITY_ID_RE.test(trimmed);
 }
 
-export function sanitizeCapabilityDescription(raw) {
+const PROMPT_TRIGGER_CLAUSE_RE = /^(?:(?:ACTIVATE|TRIGGER|ONLY\s+FOR|Read\s+this\s+before|Use\s+(?:this\s+skill\s+)?(?:when(?:ever)?|before|if|to|for))\b[^。！!？?\n.;:：—–-]*?(?:[。.;:：—–-]+\s*|\n+))+/i;
+const PROMPT_TRIGGER_LEAD_RE = /^(?:(?:ACTIVATE|TRIGGER)\s+(?:this\s+skill\s+)?(?:when(?:ever)?\s+)?|ONLY\s+for\s+|Read\s+this\s+before\s+|Use\s+(?:this\s+skill\s+)?when(?:ever)?\s+(?:(?:the\s+)?user\s+(?:mentions?|asks?(?:\s+for|\s+to)?|wants?(?:\s+to)?|says?)\s+)?)/i;
+const SKILL_RELEVANCE_EN_RE = /(?:^|[^a-z0-9])(?:astryx|motion|reactbits|chrome-devtools|frontend|prototype|figma|a11y|css|ui|design|canvas|layout|svg|tailwind|component|style)(?:$|[^a-z0-9])/i;
+const SKILL_RELEVANCE_ZH_RE = /(?:画布|设计|前端|组件|动效|浏览器|样式|原型|界面|交互)/;
+
+export function formatHumanCapabilityDescription(raw) {
   if (typeof raw !== 'string') return '';
-  const stripped = raw
+  const cleaned = raw
     .replace(/<[^>]*>/g, ' ')
     .replace(/[\x00-\x1f\x7f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!stripped) return '';
-  return stripped.length > MAX_DESCRIPTION_CHARS
-    ? `${stripped.slice(0, MAX_DESCRIPTION_CHARS - 1)}…`
-    : stripped;
+  if (!cleaned) return '';
+
+  let human = cleaned.replace(PROMPT_TRIGGER_CLAUSE_RE, '').trim();
+  if (!human) {
+    human = cleaned.replace(PROMPT_TRIGGER_LEAD_RE, '').trim() || cleaned;
+  } else if (PROMPT_TRIGGER_LEAD_RE.test(human)) {
+    human = human.replace(PROMPT_TRIGGER_LEAD_RE, '').trim() || human;
+  }
+  human = human.replace(/^[:：—–\-·•,，;；.]+\s*/, '').trim() || cleaned;
+  return human.length > MAX_DESCRIPTION_CHARS
+    ? `${human.slice(0, MAX_DESCRIPTION_CHARS - 1)}…`
+    : human;
+}
+
+export function sanitizeCapabilityDescription(raw) {
+  return formatHumanCapabilityDescription(raw);
+}
+
+export function scoreSkillDefaultPriority(skill) {
+  if (!skill || typeof skill !== 'object') return 2;
+  if (skill.scope === 'project') return 0;
+  const haystack = `${skill.id ?? ''} ${skill.name ?? ''} ${skill.description ?? ''}`;
+  if (SKILL_RELEVANCE_EN_RE.test(haystack) || SKILL_RELEVANCE_ZH_RE.test(haystack)) {
+    return 1;
+  }
+  return 2;
+}
+
+export function compareAgentSkills(a, b) {
+  const rankDiff = scoreSkillDefaultPriority(a) - scoreSkillDefaultPriority(b);
+  if (rankDiff !== 0) return rankDiff;
+  const nameA = String(a?.name || a?.id || '');
+  const nameB = String(b?.name || b?.id || '');
+  const byName = nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
+  if (byName !== 0) return byName;
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
 }
 
 function inferTransport(rawEntry) {
@@ -202,6 +239,7 @@ async function scanProjectSkills(codeRootReal, relRootParts, warnings) {
     if (parsed) {
       skills.push({
         id: parsed.id,
+        name: parsed.id,
         scope: 'project',
         description: parsed.description,
       });
@@ -226,14 +264,20 @@ async function fetchOrcaInstalledSkills({ execFileImpl = execFileAsync, orcaBin 
     const out = [];
     for (const item of rawList) {
       if (typeof item === 'string') {
-        if (isSafeCapabilityId(item)) out.push({ id: item.trim(), scope: 'orca', description: '' });
+        const trimmed = item.trim();
+        if (isSafeCapabilityId(trimmed)) out.push({ id: trimmed, name: trimmed, scope: 'orca', description: '' });
         continue;
       }
       if (!item || typeof item !== 'object') continue;
-      const id = String(item.id ?? item.name ?? '').trim();
-      if (!isSafeCapabilityId(id)) continue;
+      const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+      const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+      const safeName = isSafeCapabilityId(rawName) ? rawName : '';
+      const safeId = isSafeCapabilityId(rawId) ? rawId : '';
+      const canonicalId = safeName || safeId;
+      if (!canonicalId) continue;
       out.push({
-        id,
+        id: canonicalId,
+        name: rawName || canonicalId,
         scope: 'orca',
         description: sanitizeCapabilityDescription(item.description ?? ''),
       });
@@ -325,7 +369,7 @@ export async function discoverAgentCapabilities({
   }
 
   return {
-    skills: [...skillsById.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    skills: [...skillsById.values()].sort(compareAgentSkills),
     mcps: [...mcpsById.values()].sort((a, b) => a.id.localeCompare(b.id)),
     warnings,
   };

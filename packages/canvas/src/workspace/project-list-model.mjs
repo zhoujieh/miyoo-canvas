@@ -28,6 +28,22 @@ export function filterProjects(projects, { query = '', status = 'all' } = {}) {
 }
 
 /**
+ * Format a project's directory path for concise card display (shortens home prefix to `~/`).
+ */
+export function formatProjectPath(projectDir) {
+  if (typeof projectDir !== 'string') return '';
+  const trimmed = projectDir.trim();
+  if (!trimmed) return '';
+  const macHome = /^\/Users\/[^/]+(\/.*)?$/.exec(trimmed);
+  if (macHome) return `~${macHome[1] || ''}`;
+  const linuxHome = /^\/home\/[^/]+(\/.*)?$/.exec(trimmed);
+  if (linuxHome) return `~${linuxHome[1] || ''}`;
+  const winHome = /^[A-Za-z]:\\Users\\[^\\]+(\\.*)?$/.exec(trimmed);
+  if (winHome) return `~${(winHome[1] || '').replace(/\\/g, '/')}`;
+  return trimmed;
+}
+
+/**
  * Format a project's `lastUsedAt` timestamp into a concise relative or calendar label.
  */
 export function formatLastUsed(lastUsedAt, now = Date.now()) {

@@ -42,20 +42,20 @@ function estimateTurnTokens({ promptText = '', deltaMessages = [], summaryText =
   return Math.max(1, Math.ceil((promptChars + replyChars) / 3));
 }
 
-function buildDirectFailureMessage(state, rawMessage = null) {
+export function buildDirectFailureMessage(state, rawMessage = null) {
   if (state === 'refused') {
-    return 'Agent 拒绝了本次直发消息，修改已退回「待发送」，请改发其他会话或改绑场景';
+    return '当前会话拒绝了本次请求，已退回待发送，请换个会话重试';
   }
   if (state === 'fenced') {
-    return '目标 Orca 会话上下文已被重置，修改已退回「待发送」，请改发或重新绑定场景';
+    return '当前会话已重置，已退回待发送，请重新选择会话重试';
   }
   if (state === 'unproven') {
-    return '无法确认该会话是否处理了本次消息，修改已退回「待发送」，请改发或改绑场景';
+    return '暂未确认会话是否收到消息，已退回待发送，请换个会话重试';
   }
   const cleanMsg = sanitizeOrcaCliErrorMessage(rawMessage ?? '', 160);
   return cleanMsg
-    ? `直发等待未成功完成（${cleanMsg}），修改已退回「待发送」，请改发或改绑场景`
-    : '直发等待未成功完成，修改已退回「待发送」，请改发其他会话或改绑场景';
+    ? `发送未完成（${cleanMsg}），已退回待发送，请换个会话重试`
+    : '发送超时未响应，已退回待发送，请换个会话重试';
 }
 
 /**

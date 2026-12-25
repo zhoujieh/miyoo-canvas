@@ -461,36 +461,6 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   padding: 2px var(--spacing-xs);
 }
 
-/* 左侧 + 弹窗复用 AgentPickerPanel：内部视图与列表项 100% 撑满 Popover 容器，左右对称无右侧留空 */
-.companion-agent-popover-body {
-  display: flex;
-  flex-direction: column;
-  inline-size: 100%;
-  background: transparent;
-  color: var(--colors-text);
-  border-radius: var(--rounded-lg);
-}
-
-.companion-agent-popover-body .agent-picker-viewport,
-.companion-agent-popover-body .agent-picker-view,
-.companion-agent-popover-body .agent-picker-sessions,
-.companion-agent-popover-body .agent-picker-create,
-.companion-agent-popover-body .agent-picker-link {
-  box-sizing: border-box;
-  inline-size: 100% !important;
-  width: 100% !important;
-  min-inline-size: 0;
-  max-inline-size: none;
-}
-
-.companion-agent-popover-body .agent-picker-session-rows,
-.companion-agent-popover-body .agent-picker-session-entry,
-.companion-agent-popover-body .agent-picker-session-row-wrap,
-.companion-agent-popover-body .agent-picker-footer-action {
-  inline-size: 100%;
-  max-inline-size: none;
-}
-
 /* Ask-User 拍板卡片：去默认硬外框，以表面色阶与圆角成组 */
 .companion-ask-card {
   display: flex;

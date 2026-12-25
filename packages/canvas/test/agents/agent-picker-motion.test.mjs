@@ -31,9 +31,16 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
     onViewChange: () => {},
   };
 
-  const sessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, { ...baseProps, view: 'sessions' }));
+  const sessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    ...baseProps,
+    view: 'sessions',
+    selectedAgentId: 'a1',
+  }));
   assert.match(sessionsHtml, /data-agent-picker-active-view="sessions"/);
-  assert.match(sessionsHtml, /新建连接会话/);
+  assert.match(sessionsHtml, /新建会话/);
+  assert.doesNotMatch(sessionsHtml, /新建连接会话/);
+  assert.match(sessionsHtml, /class="agent-picker-session-check"/);
+  assert.match(sessionsHtml, /aria-checked="true"/);
 
   const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, { ...baseProps, view: 'create' }));
   assert.match(createHtml, /data-agent-picker-active-view="create"/);

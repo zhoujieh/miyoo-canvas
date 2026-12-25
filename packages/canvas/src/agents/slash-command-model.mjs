@@ -73,11 +73,48 @@ function scoreField(value, query) {
   return 0;
 }
 
+const PROMPT_TRIGGER_CLAUSE_RE = /^(?:(?:ACTIVATE|TRIGGER|ONLY\s+FOR|Read\s+this\s+before|Use\s+(?:this\s+skill\s+)?(?:when(?:ever)?|before|if|to|for))\b[^。！!？?\n.;:：—–-]*?(?:[。.;:：—–-]+\s*|\n+))+/i;
+const PROMPT_TRIGGER_LEAD_RE = /^(?:(?:ACTIVATE|TRIGGER)\s+(?:this\s+skill\s+)?(?:when(?:ever)?\s+)?|ONLY\s+for\s+|Read\s+this\s+before\s+|Use\s+(?:this\s+skill\s+)?when(?:ever)?\s+(?:(?:the\s+)?user\s+(?:mentions?|asks?(?:\s+for|\s+to)?|wants?(?:\s+to)?|says?)\s+)?)/i;
+const SLASH_RELEVANCE_EN_RE = /(?:^|[^a-z0-9])(?:astryx|motion|reactbits|chrome-devtools|frontend|prototype|figma|a11y|css|ui|design|canvas|layout|svg|tailwind|component|style)(?:$|[^a-z0-9])/i;
+const SLASH_RELEVANCE_ZH_RE = /(?:画布|设计|前端|组件|动效|浏览器|样式|原型|界面|交互)/;
+const OPAQUE_HEX_ID_RE = /^[0-9a-f]{12,}$/i;
+
+export function cleanSlashDescription(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  let human = cleaned.replace(PROMPT_TRIGGER_CLAUSE_RE, '').trim();
+  if (!human) {
+    human = cleaned.replace(PROMPT_TRIGGER_LEAD_RE, '').trim() || cleaned;
+  } else if (PROMPT_TRIGGER_LEAD_RE.test(human)) {
+    human = human.replace(PROMPT_TRIGGER_LEAD_RE, '').trim() || human;
+  }
+  return human.replace(/^[:：—–\-·•,，;；.]+\s*/, '').trim() || cleaned;
+}
+
+function defaultSkillPriority(item) {
+  if (item.scope === 'project') return 0;
+  const haystack = `${item.id} ${item.name} ${item.description}`;
+  if (SLASH_RELEVANCE_EN_RE.test(haystack) || SLASH_RELEVANCE_ZH_RE.test(haystack)) {
+    return 1;
+  }
+  return 2;
+}
+
+function compareDefaultSkills(a, b) {
+  const rankDiff = defaultSkillPriority(a) - defaultSkillPriority(b);
+  if (rankDiff !== 0) return rankDiff;
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    || a.id.localeCompare(b.id);
+}
+
 function normalizeSkillItem(item) {
-  const id = typeof item?.id === 'string' ? item.id.trim() : '';
+  const rawId = typeof item?.id === 'string' ? item.id.trim() : '';
+  const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
+  const id = (OPAQUE_HEX_ID_RE.test(rawId) && rawName) ? rawName : (rawId || rawName);
   if (!id) return null;
-  const name = typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : id;
-  const description = typeof item?.description === 'string' ? item.description.trim() : '';
+  const name = rawName || id;
+  const description = cleanSlashDescription(item?.description ?? '');
   const scope = typeof item?.scope === 'string' ? item.scope.trim() : '';
   return {
     id,
@@ -126,7 +163,8 @@ export function filterSlashItems({
 
   const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
   const seen = new Set();
-  const candidates = [];
+  const skillCandidates = [];
+  const mcpCandidates = [];
 
   for (const raw of Array.isArray(skills) ? skills : []) {
     const item = normalizeSkillItem(raw);
@@ -134,7 +172,7 @@ export function filterSlashItems({
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    candidates.push(item);
+    skillCandidates.push(item);
   }
 
   for (const raw of Array.isArray(mcps) ? mcps : []) {
@@ -143,8 +181,11 @@ export function filterSlashItems({
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    candidates.push(item);
+    mcpCandidates.push(item);
   }
+
+  skillCandidates.sort(compareDefaultSkills);
+  const candidates = [...skillCandidates, ...mcpCandidates];
 
   if (!normalizedQuery) {
     return candidates.slice(0, maxItems);

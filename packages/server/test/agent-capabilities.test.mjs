@@ -249,3 +249,43 @@ test('[安全] 闸门 5：公网评审 403 黑名单 + 本地同源与 PageToken
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('[业务] #130Y：Orca 技能优先取可读 name 去哈希 ID、清洗英文触发词简介、并按项目/前端相关性默认排序', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'miyoo-cap-130y-')));
+  const codeRoot = path.join(root, 'repo');
+  const homeDir = path.join(root, 'home');
+  await mkdir(path.join(codeRoot, '.claude', 'skills', 'proj-local'), { recursive: true });
+  await mkdir(homeDir, { recursive: true });
+  await writeFile(
+    path.join(codeRoot, '.claude', 'skills', 'proj-local', 'SKILL.md'),
+    '---\nname: proj-local\ndescription: Use this skill when editing project layout. 项目本地布局规范\n---\n',
+  );
+
+  try {
+    const result = await discoverAgentCapabilities({
+      codeRoot,
+      homeDir,
+      execFileImpl: async () => ({
+        stdout: JSON.stringify({
+          skills: [
+            { id: 'dc447f4c8d6b9f96', name: 'zebra-ops', description: 'ONLY for ops deployment. 运维发布脚本' },
+            { id: '9f8e7d6c5b4a3210', name: 'astryx', description: 'Use when user mentions Astryx: 画布组件原语与语义 Token' },
+            { id: '0123456789abcdef', name: 'acceptance', description: 'ACTIVATE this skill when user asks for release. 验收与预发布流程' },
+          ],
+        }),
+      }),
+    });
+
+    assert.deepEqual(
+      result.skills.map(s => s.id),
+      ['proj-local', 'astryx', 'acceptance', 'zebra-ops'],
+      '项目技能优先，其次画布/前端相关技能，其余按可读 name 字母序，绝不露出 16 位哈希',
+    );
+    assert.equal(result.skills.find(s => s.id === 'proj-local')?.description, '项目本地布局规范');
+    assert.equal(result.skills.find(s => s.id === 'astryx')?.description, '画布组件原语与语义 Token');
+    assert.equal(result.skills.find(s => s.id === 'acceptance')?.description, '验收与预发布流程');
+    assert.equal(result.skills.find(s => s.id === 'zebra-ops')?.description, '运维发布脚本');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

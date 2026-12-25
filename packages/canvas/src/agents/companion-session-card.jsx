@@ -11,48 +11,56 @@ import {
   IconButton,
   LibraryEmptyState,
   Markdown,
-  Popover,
   Text,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { VoicePill } from '../ui/voice-pill';
 import { isImeComposingKeyEvent } from '../review/annotation-input';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
-import { AgentPickerPanel } from './agent-picker-popover';
+import { AgentPickerPopover } from './agent-picker-popover';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
+import {
+  SYSTEM_NOTICE_ERROR_RE,
+  SYSTEM_RETURN_PREFIX_RE,
+  formatUserBubbleText,
+  normalizeDirectErrorCopy,
+  resolveVisiblePromptText,
+} from './direct-error-copy.mjs';
 import '../ui/companion-session-card.css';
+
+export { formatUserBubbleText, normalizeDirectErrorCopy };
 
 const EMPTY = Object.freeze([]);
 const COMPOSER_MIN_HEIGHT = 24;
 const COMPOSER_MAX_HEIGHT = 120;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const ERROR_TURN_STATUSES = new Set(['error', 'failed', 'returned', 'rejected', 'delivery_failed', 'cancelled', 'timeout']);
-const SYSTEM_RETURN_PREFIX_RE = /^(?:Agent\s*拒绝了本次直发消息|目标\s*Orca\s*会话上下文已被重置|无法确认该会话是否处理了本次消息|直发等待未成功完成|排队直发发送失败|通知未能发出，原修改单已保留)/;
-const SYSTEM_NOTICE_ERROR_RE = /(?:已退回|未能发出|发送失败|直发等待未成功|拒绝了本次直发|无法确认该会话|上下文已被重置)/;
 
 /**
  * 解析单轮回复的语义形态与投递状态标记：
- * - 失败/退回/错误/未送达轮次：强制走 `tone: 'error'` 且严禁返回 `status: 'delivered'`（杜绝假双勾）；
+ * - 失败/退回/错误/未送达轮次：强制走 `tone: 'error'` 且严禁返回 `status: 'delivered'`（杜绝假双勾），正文归一化为简洁大白话；
  * - 禁止对普通 AI 正文无锚点关键词误判：仅根据错误状态、显式错误字段、`systemNotice` 或系统退回模板前缀判定报错；
  * - 纯系统提示（无 AI 正文仅 systemNotice）：走 `tone: 'system'`；
  * - 流式生成中走 `status: 'sending'`，正常完成回复走 `tone: 'assistant'` + `status: 'delivered'`。
  */
 export function resolveTurnPresentation(turn, stream = null) {
   const isStreaming = stream?.status === 'streaming';
-  const assistantText = stream?.text || turn?.replyExcerpt || turn?.systemNotice || '';
+  const rawAssistantText = stream?.text || turn?.replyExcerpt || turn?.systemNotice || '';
   const hasErrorStatus = ERROR_TURN_STATUSES.has(turn?.status) || ERROR_TURN_STATUSES.has(stream?.status);
   const hasExplicitError = Boolean(turn?.errorMessage || turn?.errorReason);
   const hasSystemNoticeError = Boolean(turn?.systemNotice && SYSTEM_NOTICE_ERROR_RE.test(turn.systemNotice));
-  const trimmedAssistant = assistantText.trim();
+  const trimmedAssistant = rawAssistantText.trim();
   const hasReturnTemplatePrefix = Boolean(trimmedAssistant && SYSTEM_RETURN_PREFIX_RE.test(trimmedAssistant));
   const isError = !isStreaming && (hasErrorStatus || hasExplicitError || hasSystemNoticeError || hasReturnTemplatePrefix);
   const isSystemNotice = !isStreaming && !isError && Boolean(turn?.systemNotice && !stream?.text && !turn?.replyExcerpt);
   const tone = isError ? 'error' : isSystemNotice ? 'system' : 'assistant';
   const status = isStreaming ? 'sending' : (isError || isSystemNotice ? undefined : 'delivered');
-  const errorBadge = isError ? '未送达 · 已退回' : null;
-  return { assistantText, isStreaming, isError, isSystemNotice, tone, status, errorBadge };
+  const assistantText = isError
+    ? normalizeDirectErrorCopy(rawAssistantText || turn?.errorMessage || '')
+    : rawAssistantText;
+  return { assistantText, isStreaming, isError, isSystemNotice, tone, status, errorBadge: null };
 }
 
 function itemSummaryText(item) {
@@ -60,7 +68,7 @@ function itemSummaryText(item) {
   if (item.kind === 'style') {
     return `${item.label || item.prop}: ${item.before ?? '—'} → ${item.after ?? '—'}`;
   }
-  return item.text || item.note || item.elementText || item.selector || item.id;
+  return resolveVisiblePromptText(item, '') || item.selector || '画布指令';
 }
 
 function extractToolCalls(turn, stream) {
@@ -138,6 +146,7 @@ export function CompanionSessionCard({
   const [sending, setSending] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuView, setSessionMenuView] = useState('sessions');
+  const sessionTriggerRef = useRef(null);
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
   const composerShellRef = useRef(null);
@@ -495,54 +504,51 @@ export function CompanionSessionCard({
     >
       <header className="csc-header">
         <div className="csc-header-lead">
-          <Popover
-            isOpen={sessionMenuOpen}
-            onOpenChange={nextOpen => {
-              const flag = Boolean(nextOpen);
-              setSessionMenuOpen(flag);
-              onDirtyChange?.({ hasOpenSubmenu: flag });
+          <button
+            ref={sessionTriggerRef}
+            type="button"
+            className="csc-session-trigger"
+            data-testid="companion-session-switcher"
+            aria-label="切换本场景会话"
+            aria-expanded={sessionMenuOpen}
+            onClick={() => {
+              setSessionMenuOpen(prev => {
+                const next = !prev;
+                if (next) setSessionMenuView('sessions');
+                return next;
+              });
             }}
+          >
+            <AgentTargetIcon agent={activeSession} size={14} fallback={<Glyph name="MessagesSquare" size={14} />} />
+            <span className="csc-session-label">{sessionLabel}</span>
+            <Glyph name="ChevronDown" size={12} />
+          </button>
+          <AgentPickerPopover
+            open={sessionMenuOpen}
+            anchorRef={sessionTriggerRef}
             placement="below"
             alignment="start"
-            width={304}
-            padding={0}
-            className="companion-plus-popover"
-            label="切换本场景会话"
-            content={
-              <AgentPickerPanel
-                view={sessionMenuView}
-                onViewChange={setSessionMenuView}
-                launchState={launchState}
-                agents={agents}
-                selectedAgentId={activeSession?.agentId ?? null}
-                currentGroupId={sceneId}
-                currentGroupTitle={sceneTitle}
-                storage={storage}
-                confirmLabel="开本场景新会话"
-                onSelectSession={agent => {
-                  onSelectSession?.(agent);
-                  setSessionMenuOpen(false);
-                }}
-                onConfirmLaunch={onCreateSession ? async cfg => {
-                  const res = await onCreateSession(cfg);
-                  if (res?.ok) setSessionMenuOpen(false);
-                  return res;
-                } : null}
-                onClose={() => setSessionMenuOpen(false)}
-              />
-            }
-          >
-            <button
-              type="button"
-              className="csc-session-trigger"
-              data-testid="companion-session-switcher"
-              aria-label="切换本场景会话"
-            >
-              <AgentTargetIcon agent={activeSession} size={14} fallback={<Glyph name="MessagesSquare" size={14} />} />
-              <span className="csc-session-label">{sessionLabel}</span>
-              <Glyph name="ChevronDown" size={12} />
-            </button>
-          </Popover>
+            testId="companion-session-picker"
+            view={sessionMenuView}
+            onViewChange={setSessionMenuView}
+            launchState={launchState}
+            agents={agents}
+            selectedAgentId={activeSession?.agentId ?? null}
+            currentGroupId={sceneId}
+            currentGroupTitle={sceneTitle}
+            storage={storage}
+            confirmLabel="开本场景新会话"
+            onSelectSession={agent => {
+              onSelectSession?.(agent);
+              setSessionMenuOpen(false);
+            }}
+            onConfirmLaunch={onCreateSession ? async cfg => {
+              const res = await onCreateSession(cfg);
+              if (res?.ok) setSessionMenuOpen(false);
+              return res;
+            } : null}
+            onClose={() => setSessionMenuOpen(false)}
+          />
         </div>
         <div className="csc-header-actions">
           {onCollapseToComposer && (
@@ -603,13 +609,7 @@ export function CompanionSessionCard({
                   const userMessages = (turn.messages ?? []).filter(m => m?.role === 'user' && m.text);
                   const toolCalls = extractToolCalls(turn, stream);
                   const tsLabel = turn.updatedAt || turn.createdAt ? relativeAnnotationTime(turn.updatedAt || turn.createdAt) : null;
-                  const errorFooter = presentation.errorBadge ? (
-                    <span className="csc-turn-status--error" data-testid="csc-turn-error-status">
-                      <Glyph name="Info" size={12} />
-                      <span>{presentation.errorBadge}</span>
-                    </span>
-                  ) : undefined;
-                  const hasAssistantMeta = Boolean(tsLabel || presentation.status || errorFooter);
+                  const hasAssistantMeta = Boolean(tsLabel || presentation.status);
                   return (
                     <div
                       key={turn.turnId}
@@ -626,7 +626,7 @@ export function CompanionSessionCard({
                           metadata={tsLabel ? <ChatMessageMetadata timestamp={tsLabel} /> : undefined}
                         >
                           <ChatMessageBubble className="csc-bubble csc-bubble--user" data-bubble-tone="user">
-                            {msg.text}
+                            {formatUserBubbleText(msg.text, { currentSceneId: sceneId })}
                           </ChatMessageBubble>
                         </ChatMessage>
                       ))}
@@ -636,7 +636,6 @@ export function CompanionSessionCard({
                           metadata={hasAssistantMeta ? (
                             <ChatMessageMetadata
                               timestamp={tsLabel}
-                              footer={errorFooter}
                               status={presentation.status}
                             />
                           ) : undefined}
@@ -647,9 +646,16 @@ export function CompanionSessionCard({
                               className={`csc-bubble csc-bubble--${presentation.tone}`}
                               data-bubble-tone={presentation.tone}
                             >
-                              <Markdown density="compact" contentWidth="100%" isStreaming={presentation.isStreaming}>
-                                {assistantText}
-                              </Markdown>
+                              {presentation.isError ? (
+                                <div className="csc-error-notice" role="status" data-testid="csc-error-notice">
+                                  <Glyph name="Info" size={14} className="csc-error-notice-icon" />
+                                  <span>{assistantText}</span>
+                                </div>
+                              ) : (
+                                <Markdown density="compact" contentWidth="100%" isStreaming={presentation.isStreaming}>
+                                  {assistantText}
+                                </Markdown>
+                              )}
                             </ChatMessageBubble>
                           )}
                         </ChatMessage>

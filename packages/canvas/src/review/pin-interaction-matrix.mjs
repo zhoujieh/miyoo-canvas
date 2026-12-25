@@ -5,6 +5,7 @@ import {
   buildStylePinDiffs,
   buildStylePinSummary,
 } from './unified-avatar-pin-model.mjs';
+import { normalizeDirectErrorCopy, resolveVisiblePromptText } from '../agents/direct-error-copy.mjs';
 
 /**
  * 统一头像气泡「7 态交互矩阵」纯函数模型（单一事实源，零 DOM 依赖）：
@@ -43,7 +44,7 @@ function latestItemExcerpt(pin) {
       const label = item.label || item.prop || '样式';
       return truncateLine(`${label}: ${item.before ?? '—'} → ${item.after ?? '—'}`);
     }
-    const text = truncateLine(item.text || item.note || item.elementText || item.selector || '');
+    const text = truncateLine(resolveVisiblePromptText(item, '') || item.selector || '');
     if (text) return text;
   }
   return '';
@@ -240,16 +241,15 @@ export function buildPinHoverPreviewModel(pin, {
 
     case PIN_MATRIX_STATES.ERROR: {
       const matchedTurn = findMatchingTurn(pin, turnsByScene, sceneId);
-      const reason = truncateLine(
-        pin.errorMessage
+      const rawReason = pin.errorMessage
         || (matchedTurn && ERROR_TURN_STATUSES.has(matchedTurn.status) ? matchedTurn.replyExcerpt : '')
-        || '',
-      );
+        || '';
+      const normalizedReason = normalizeDirectErrorCopy(rawReason, '发送超时未响应，已退回待发送，请换个会话重试');
       return {
         state: matrixState,
         tone: 'danger',
         badge: '已退回',
-        headline: reason || '直发未成功完成，修改已退回',
+        headline: truncateLine(normalizedReason, 120),
         hint: '点击重试',
         diffs: EMPTY,
         extraDiffCount: 0,

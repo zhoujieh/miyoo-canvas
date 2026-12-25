@@ -391,8 +391,8 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
     connectGuideOpen: true,
   }));
   assert.match(multiAgentHtml, /data-testid="change-sheet-agent-strip"/);
-  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="codex-1"[^>]*data-target-selected="true"/);
-  assert.match(multiAgentHtml, /aria-label="样式重构 · 购物车"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-session-trigger"[^>]*data-target-agent-id="codex-1"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="codex-1"/);
   assert.equal(/agent-connect-trigger/.test(multiAgentHtml), false, '已连接 Agent 时应隐藏未连接虚线按钮');
 
   // 模拟 Agent 改完待验收态

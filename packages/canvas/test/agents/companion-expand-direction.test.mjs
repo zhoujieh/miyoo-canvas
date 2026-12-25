@@ -111,7 +111,7 @@ test('[业务] P0-9：AI 悬浮球停靠方位与展开方向解耦 — 五种�
   assert.equal(dragRightCard.x + dragRightCard.width, dragRightPill.x + COMPANION_PILL_SIZE);
 });
 
-test('[业务] P1-7：修改单底部 Agent 直发按钮渲染简短可读标签并明确区分主次目标', async () => {
+test('[业务] P1-7 / #130Y：修改单底部整合为单行会话选择触发器 + 主发送按钮，且隐藏红字长报错文案', async () => {
   const { UnifiedChangeSheet, formatSheetAgentChipLabel } = await loadBundledModule('src/inspector/unified-change-sheet.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -129,17 +129,21 @@ test('[业务] P1-7：修改单底部 Agent 直发按钮渲染简短可读标签
     projectId: 'proj-1',
     items: [
       { id: 'c1', kind: 'comment', annotationId: 'c1', sceneId: 's1', sceneTitle: '1222', text: '微调标题间距', status: CHANGE_STATUS.PENDING },
+      { id: 'prompt:abc12345', kind: 'prompt', sceneId: 's1', sceneTitle: '1222', text: '把顶栏间距调紧凑一点', status: CHANGE_STATUS.PENDING },
     ],
   });
+  state.delivery = { phase: 'error', message: '发送超时未响应，已退回待发送，请换个会话重试', inFlight: false };
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state,
     agents,
     selectedTargetAgentId: 'a-1',
     open: true,
   }));
-  assert.match(html, /data-testid="change-sheet-dispatch-label"[^>]*>发送至会话</);
-  assert.match(html, /data-agent-target="a-1"[^>]*data-target-selected="true"[^>]*data-primary-target="true"/);
-  assert.match(html, /class="change-sheet-agent-label">1222</);
-  assert.match(html, /class="change-sheet-agent-label">核心业务页面</);
-  assert.match(html, /class="change-sheet-agent-label">Claude</);
+  assert.match(html, /data-testid="change-sheet-session-trigger"[^>]*data-target-agent-id="a-1"/);
+  assert.match(html, /class="change-sheet-session-trigger-label">1222</);
+  assert.match(html, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="a-1"/);
+  assert.doesNotMatch(html, /data-testid="change-sheet-dispatch-label"/);
+  assert.doesNotMatch(html, /change-sheet-status-error/, '底栏不得堆出红字退回长提示');
+  assert.match(html, /把顶栏间距调紧凑一点/);
+  assert.doesNotMatch(html, />prompt:abc12345</, '修改单卡片正文严禁裸露 prompt:<id>');
 });

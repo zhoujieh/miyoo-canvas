@@ -143,7 +143,7 @@ export function CommentComposerBar({
   launchContext = null,
   saveLabel = '仅保存评论',
   saveTooltip = '仅保存评论（⌘/Ctrl+Enter）',
-  directLabel = '交给 Agent',
+  directLabel = '交给 AI',
   className = '',
   formRef,
   testId,
@@ -208,8 +208,8 @@ export function CommentComposerBar({
   const directTooltip = targetAgent
     ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
     : (hasWakeableAgent
-      ? '交给 Agent（Enter）'
-      : (canCreateSession ? '新建 Agent 会话并发送（Enter）' : '暂未连接 Agent，先存到修改单'));
+      ? '交给 AI（Enter）'
+      : (canCreateSession ? '新建 AI 会话并发送（Enter）' : '暂未连接 AI，先存到修改单'));
 
   return (
     <form

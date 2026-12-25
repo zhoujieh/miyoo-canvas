@@ -111,9 +111,10 @@ export function UnifiedChangeSheet({
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [createPopoverOpen, setCreatePopoverOpen] = useState(false);
-  const [createFocusNonce, setCreateFocusNonce] = useState(0);
-  const addAgentBtnRef = useRef(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerView, setPickerView] = useState('sessions');
+  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
+  const sessionTriggerRef = useRef(null);
 
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const panelRef = useRef(null);
@@ -171,7 +172,7 @@ export function UnifiedChangeSheet({
       dispatchChanges: true,
     });
     if (result?.ok) {
-      setCreatePopoverOpen(false);
+      setPickerOpen(false);
       onLaunched?.(result);
     }
     return result;
@@ -188,48 +189,44 @@ export function UnifiedChangeSheet({
   }
 
   function renderAgentDispatchBar(phase) {
-    if (dispatchAgents.length === 0) {
-      const addBtn = (
-        <button
-          ref={addAgentBtnRef}
-          type="button"
-          className="change-sheet-add-agent-btn"
-          data-testid="change-sheet-add-agent"
-          aria-label="新建连接会话"
-          aria-expanded={createPopoverOpen}
-          disabled={Boolean(delivery.inFlight)}
-          onClick={() => {
-            if (!canLaunchInline && onCreateSession) {
-              onCreateSession();
-              return;
-            }
-            setCreateFocusNonce(n => n + 1);
-            setCreatePopoverOpen(prev => !prev);
-          }}
-        >
-          <Glyph name="Plus" size={14} />
-          <span className="change-sheet-agent-label">新建会话</span>
-        </button>
-      );
+    const activeDispatchAgent = dispatchTargetAgent || dispatchAgents[0] || null;
+
+    if (!activeDispatchAgent) {
       return (
         <div
-          className="change-sheet-agent-strip"
+          className="change-sheet-dispatch-bar"
           data-testid="change-sheet-agent-strip"
           role="group"
-          aria-label="新建 Agent 会话并发送"
+          aria-label="新建会话并发送"
         >
-          {createPopoverOpen ? addBtn : (
-            <Tooltip content="新建连接会话" placement="above" alignment="start" hasHoverIndication={false}>
-              {addBtn}
-            </Tooltip>
-          )}
+          <button
+            ref={sessionTriggerRef}
+            type="button"
+            className="change-sheet-session-trigger"
+            data-testid="change-sheet-add-agent"
+            aria-label="新建会话"
+            aria-expanded={pickerOpen}
+            disabled={Boolean(delivery.inFlight)}
+            onClick={() => {
+              if (!canLaunchInline && onCreateSession) {
+                onCreateSession();
+                return;
+              }
+              setPickerView('create');
+              setPickerFocusNonce(n => n + 1);
+              setPickerOpen(prev => !prev);
+            }}
+          >
+            <Glyph name="Plus" size={14} />
+            <span className="change-sheet-session-trigger-label">新建会话</span>
+          </button>
           <AgentPickerPopover
-            open={createPopoverOpen}
-            anchorRef={addAgentBtnRef}
+            open={pickerOpen}
+            anchorRef={sessionTriggerRef}
             placement="above"
             alignment="start"
             testId="change-sheet-agent-picker"
-            focusNonce={createFocusNonce}
+            focusNonce={pickerFocusNonce}
             view="create"
             allowSessionSwitch={false}
             launchState={launchState}
@@ -240,58 +237,85 @@ export function UnifiedChangeSheet({
             confirmLabel="新建并发送"
             canCreate={canLaunchInline}
             onConfirmLaunch={handleLaunchAndDispatch}
-            onClose={() => setCreatePopoverOpen(false)}
+            onClose={() => setPickerOpen(false)}
           />
         </div>
       );
     }
 
-    const primaryAgentId = selectedTargetAgentId || dispatchTargetAgent?.agentId || dispatchAgents[0]?.agentId || null;
-    const stripTitle = phase === 'rework' ? '重发至会话' : hasError ? '重试发送至' : '发送至会话';
+    const triggerLabel = formatSheetAgentChipLabel(activeDispatchAgent, dispatchAgents);
+    const triggerTip = formatSheetAgentTooltip(activeDispatchAgent);
+    const sendLabel = phase === 'rework' ? '重发' : '发送';
+
     return (
-      <div className="change-sheet-dispatch-block">
-        <span className="change-sheet-dispatch-label" data-testid="change-sheet-dispatch-label">{stripTitle}</span>
-        <div
-          className="change-sheet-agent-strip"
-          data-testid="change-sheet-agent-strip"
-          role="group"
-          aria-label="选择 Agent 发送修改单"
-        >
-          {dispatchAgents.map(agent => {
-            const tip = formatSheetAgentTooltip(agent);
-            const chipLabel = formatSheetAgentChipLabel(agent, dispatchAgents);
-            const isSelected = Boolean(selectedTargetAgentId && selectedTargetAgentId === agent.agentId);
-            const isPrimary = Boolean(primaryAgentId && primaryAgentId === agent.agentId);
-            return (
-              <Tooltip key={agent.agentId} content={tip} placement="above" alignment="center" hasHoverIndication={false}>
-                <button
-                  type="button"
-                  className="change-sheet-agent-btn"
-                  data-testid="change-sheet-agent-send"
-                  data-agent-target={agent.agentId}
-                  data-target-agent-id={agent.agentId}
-                  data-target-agent-brand={agent.brand || 'fallback'}
-                  data-target-selected={isSelected ? 'true' : undefined}
-                  data-primary-target={isPrimary ? 'true' : undefined}
-                  data-working={agent.working ? 'true' : undefined}
-                  aria-label={tip}
-                  disabled={Boolean(delivery.inFlight)}
-                  style={{ '--agent-color': agentDisplayColor(agent) }}
-                  onClick={() => handleDispatchToAgent(agent, phase)}
-                >
-                  <span className="change-sheet-agent-icon" aria-hidden="true">
-                    {agent.brand ? (
-                      <AgentTargetIcon agent={agent} size={14} />
-                    ) : (
-                      <span className="agent-avatar-initial">{agentAvatarInitial(agent)}</span>
-                    )}
-                  </span>
-                  <span className="change-sheet-agent-label">{chipLabel}</span>
-                </button>
-              </Tooltip>
-            );
-          })}
-        </div>
+      <div
+        className="change-sheet-dispatch-bar"
+        data-testid="change-sheet-agent-strip"
+        role="group"
+        aria-label="选择会话并发送修改单"
+      >
+        <Tooltip content={triggerTip} placement="above" alignment="start" hasHoverIndication={false}>
+          <button
+            ref={sessionTriggerRef}
+            type="button"
+            className="change-sheet-session-trigger"
+            data-testid="change-sheet-session-trigger"
+            data-target-agent-id={activeDispatchAgent.agentId}
+            data-target-agent-brand={activeDispatchAgent.brand || 'fallback'}
+            aria-label={`当前会话：${triggerTip}`}
+            aria-expanded={pickerOpen}
+            disabled={Boolean(delivery.inFlight)}
+            style={{ '--agent-color': agentDisplayColor(activeDispatchAgent) }}
+            onClick={() => {
+              setPickerView('sessions');
+              setPickerFocusNonce(n => n + 1);
+              setPickerOpen(prev => !prev);
+            }}
+          >
+            {activeDispatchAgent.brand ? (
+              <AgentTargetIcon agent={activeDispatchAgent} size={14} />
+            ) : (
+              <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(activeDispatchAgent)}</span>
+            )}
+            <span className="change-sheet-session-trigger-label">{triggerLabel}</span>
+            <Glyph name="ChevronDown" size={12} className="change-sheet-session-trigger-chevron" />
+          </button>
+        </Tooltip>
+        <Button
+          size="sm"
+          variant="primary"
+          className="change-sheet-send-btn"
+          data-testid="change-sheet-agent-send"
+          data-agent-target={activeDispatchAgent.agentId}
+          label={sendLabel}
+          isLoading={Boolean(delivery.inFlight)}
+          isDisabled={Boolean(delivery.inFlight)}
+          onClick={() => handleDispatchToAgent(activeDispatchAgent, phase)}
+        />
+        <AgentPickerPopover
+          open={pickerOpen}
+          anchorRef={sessionTriggerRef}
+          placement="above"
+          alignment="start"
+          testId="change-sheet-agent-picker"
+          focusNonce={pickerFocusNonce}
+          view={pickerView}
+          onViewChange={setPickerView}
+          launchState={launchState}
+          agents={dispatchAgents}
+          selectedAgentId={activeDispatchAgent.agentId}
+          currentGroupId={currentGroupId}
+          currentGroupTitle={currentGroupTitle}
+          storage={storage}
+          confirmLabel="新建并发送"
+          canCreate={canLaunchInline}
+          onSelectSession={agent => {
+            onSelectTargetAgent?.(agent);
+            setPickerOpen(false);
+          }}
+          onConfirmLaunch={handleLaunchAndDispatch}
+          onClose={() => setPickerOpen(false)}
+        />
       </div>
     );
   }
@@ -336,9 +360,8 @@ export function UnifiedChangeSheet({
 
   const footerActionNode = (hasVisibleBacklog || (!backlogOnly && summary.remaining > 0)) ? renderFooterAction() : null;
   const hasFooterContent = Boolean(
-    hasError
-    || isUnconfirmed
-    || (!backlogOnly && delivery?.message && summary.primaryAction !== 'waiting_agent')
+    isUnconfirmed
+    || (!backlogOnly && !hasError && delivery?.message && summary.primaryAction !== 'waiting_agent')
     || footerActionNode,
   );
 
@@ -472,9 +495,6 @@ export function UnifiedChangeSheet({
       <div ref={footerWrapRef} className="change-sheet-footer-wrap">
         <Collapse open={hasFooterContent}>
           <footer className="change-sheet-footer">
-            {hasError && (
-              <Text type="caption" role="status" className="change-sheet-status-error">{delivery.message}</Text>
-            )}
             {!hasError && isUnconfirmed && (
               <Text type="caption" role="status" className="change-sheet-status-warning">
                 {unconfirmedBatch?.errorMessage || delivery?.message || '消息已发出但暂未收到确认回执，建议先重新确认；若放弃并重发，对方可能会收到两次通知。'}

@@ -464,7 +464,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   const saveBtnMatch = composerHtml.match(/<button[^>]*data-testid="comment-save-only"[^>]*>/);
   assert.ok(directBtnMatch && /type="submit"/.test(directBtnMatch[0]));
   assert.ok(saveBtnMatch && /type="button"/.test(saveBtnMatch[0]));
-  assert.match(composerHtml, /aria-label="交给 Agent"/);
+  assert.match(composerHtml, /aria-label="交给 AI"/);
   assert.match(composerHtml, /aria-label="仅保存评论"/);
   assert.match(composerHtml, /placeholder="添加评论…"/);
   assert.doesNotMatch(composerHtml, /data-target-agent-brand=/);
@@ -498,9 +498,9 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
 
   const composerSource = readFileSync(path.join(canvasRoot, 'src/review/comment-components.jsx'), 'utf8');
-  assert.match(composerSource, /'交给 Agent（Enter）'/);
-  assert.match(composerSource, /'新建 Agent 会话并发送（Enter）'/);
-  assert.match(composerSource, /'暂未连接 Agent，先存到修改单'/);
+  assert.match(composerSource, /'交给 AI（Enter）'/);
+  assert.match(composerSource, /'新建 AI 会话并发送（Enter）'/);
+  assert.match(composerSource, /'暂未连接 AI，先存到修改单'/);
 
   // 追加评论回复同样复用 CommentComposerBar 并具备直发 Agent 能力
   const replyDirectHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
