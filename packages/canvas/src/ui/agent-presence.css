@@ -941,9 +941,10 @@ html[data-input-modality="keyboard"] .agent-link-candidate:focus-visible {
 .agent-picker-popover-layer {
   pointer-events: auto;
 }
-.agent-picker-popover {
+.agent-picker-popover,
+.agent-picker-popover.ui-glass {
   box-sizing: border-box;
-  border-radius: var(--rounded-lg);
+  border-radius: var(--rounded-panel);
   overflow: hidden;
   font: var(--typography-body-sm);
 }
@@ -1323,6 +1324,7 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   padding: 6px;
 }
 .agent-picker-session-rows {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1330,7 +1332,18 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   max-block-size: 248px;
   overflow-y: auto;
 }
+.agent-picker-active-pill {
+  position: absolute;
+  inset: 0 0 auto 0;
+  border-radius: calc(var(--rounded-panel) - 6px);
+  background: var(--fill-hover);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
 .agent-picker-session-entry {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1339,11 +1352,14 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: var(--rounded-md);
+  border-radius: calc(var(--rounded-panel) - 6px);
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 .agent-picker-session-row-wrap:hover {
   background: var(--fill-hover);
+}
+.agent-picker-session-rows[data-has-pill="true"] .agent-picker-session-row-wrap:hover:not([data-target-selected="true"]) {
+  background: transparent;
 }
 .agent-picker-session-row-wrap[data-target-selected="true"] {
   background: var(--fill-selected);
@@ -1357,7 +1373,7 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   min-block-size: 34px;
   padding: 5px 8px;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: calc(var(--rounded-panel) - 6px);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1447,7 +1463,7 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   min-block-size: 32px;
   padding: 5px 8px;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: calc(var(--rounded-panel) - 6px);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1457,7 +1473,8 @@ html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.agent-picker-footer-action:hover {
+.agent-picker-footer-action:hover,
+.agent-picker-footer-action[data-active="true"] {
   background: var(--fill-hover);
 }
 html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {

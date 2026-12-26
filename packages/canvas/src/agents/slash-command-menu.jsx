@@ -21,6 +21,7 @@ import {
   prepareSlashCandidates,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
+import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
 import '../ui/slash-command-menu.css';
 
 const EMPTY = Object.freeze([]);
@@ -34,56 +35,7 @@ export { handleSlashKeyDown };
  * 优先走滚动内容坐标系（offsetTop / offsetHeight / clientHeight），零 getBoundingClientRect 强制回流且天然免疫入场缩放。
  */
 export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
-  if (!listEl) return false;
-  if (activeIndex <= 0) {
-    if (listEl.scrollTop !== 0) listEl.scrollTop = 0;
-    return true;
-  }
-  const activeEl = listEl.querySelector?.('[data-active="true"]');
-  if (!activeEl) return false;
-  if (
-    activeEl.offsetParent === listEl
-    && Number.isFinite(activeEl.offsetTop)
-    && Number.isFinite(activeEl.offsetHeight)
-    && activeEl.offsetHeight > 0
-    && Number.isFinite(listEl.clientHeight)
-    && listEl.clientHeight > 0
-  ) {
-    const pad = 4;
-    const itemTop = activeEl.offsetTop;
-    const itemBottom = itemTop + activeEl.offsetHeight;
-    if (itemTop < listEl.scrollTop + pad) {
-      listEl.scrollTop = Math.max(0, itemTop - pad);
-      return true;
-    }
-    if (itemBottom > listEl.scrollTop + listEl.clientHeight - pad) {
-      listEl.scrollTop = itemBottom - listEl.clientHeight + pad;
-      return true;
-    }
-    return false;
-  }
-  const listRect = listEl.getBoundingClientRect?.();
-  const itemRect = activeEl.getBoundingClientRect?.();
-  if (listRect && itemRect && listRect.height > 0 && itemRect.height > 0) {
-    const scale = (Number.isFinite(listEl.clientHeight) && listEl.clientHeight > 0)
-      ? (listRect.height / listEl.clientHeight)
-      : 1;
-    const pad = 4 * scale;
-    if (itemRect.top < listRect.top + pad) {
-      listEl.scrollTop -= (listRect.top + pad - itemRect.top) / scale;
-      return true;
-    }
-    if (itemRect.bottom > listRect.bottom - pad) {
-      listEl.scrollTop += (itemRect.bottom - (listRect.bottom - pad)) / scale;
-      return true;
-    }
-    return false;
-  }
-  if (typeof activeEl.scrollIntoView === 'function') {
-    activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    return true;
-  }
-  return false;
+  return scrollListActiveItemIntoView(listEl, activeIndex, { selector: '[data-active="true"]', pad: 4 }).scrolled;
 }
 
 /**
@@ -391,7 +343,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   const highlightY = useMotionValue(0);
   const highlightH = useMotionValue(0);
   const highlightOpacity = useMotionValue(0);
-  const highlightPositionedRef = useRef(false);
+  const highlightTrackRef = useRef({ index: null, top: null, scrollTop: 0 });
   const readAnchorPosition = useCallback(() => {
     if (!usePortal) return null;
     const el = anchorRef?.current;
@@ -501,25 +453,33 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
 
   useIsomorphicLayoutEffect(() => {
     const listEl = listRef.current;
-    scrollSlashActiveItemIntoView(listEl, safeActiveIndex);
+    const { prevScrollTop, nextScrollTop } = scrollListActiveItemIntoView(listEl, safeActiveIndex, { selector: '[data-active="true"]', pad: 4 });
     const activeEl = listEl?.querySelector?.('[data-active="true"]');
     if (!listEl || !activeEl || activeEl.offsetParent !== listEl || !(activeEl.offsetHeight > 0)) {
       highlightOpacity.jump(0);
-      highlightPositionedRef.current = false;
+      highlightTrackRef.current = { index: null, top: null, scrollTop: nextScrollTop };
       return undefined;
     }
     listEl.dataset.hasPill = 'true';
     const nextTop = activeEl.offsetTop;
     const nextHeight = activeEl.offsetHeight;
-    if (!highlightPositionedRef.current || reduced) {
-      highlightPositionedRef.current = true;
-      highlightY.jump(nextTop);
-      highlightH.jump(nextHeight);
-      highlightOpacity.jump(1);
-      return undefined;
-    }
+    const prev = highlightTrackRef.current;
+    const shouldJump = shouldJumpHighlightPill({
+      prevIndex: prev.index,
+      nextIndex: safeActiveIndex,
+      prevTop: prev.top,
+      nextTop,
+      prevScrollTop,
+      nextScrollTop,
+      reduced,
+    });
+    highlightTrackRef.current = { index: safeActiveIndex, top: nextTop, scrollTop: nextScrollTop };
     highlightH.jump(nextHeight);
     highlightOpacity.jump(1);
+    if (shouldJump) {
+      highlightY.jump(nextTop);
+      return undefined;
+    }
     const anim = animateMotionValue(highlightY, nextTop, SLASH_HIGHLIGHT_SPRING);
     return () => anim?.stop?.();
   }, [safeActiveIndex, items, reduced, highlightY, highlightH, highlightOpacity]);

@@ -392,3 +392,128 @@ export function bindAgentPickerDismissListeners({
     }
   };
 }
+
+/**
+ * 循环计算列表键盘导航（ArrowDown / ArrowUp）的下一个高亮索引。
+ */
+export function resolveNextListIndex(currentIndex, key, count) {
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  const safe = Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+  if (key === 'ArrowDown') return (safe + 1) % count;
+  if (key === 'ArrowUp') return (safe - 1 + count) % count;
+  return safe;
+}
+
+/**
+ * 判断列表高亮背景胶囊是否应跳过位移动画直接 `jump`（根治边缘滚动与首尾回绕抖动）：
+ * - 首次定位或 reduced-motion → jump；
+ * - 列表发生了滚动（`Math.abs(nextScrollTop - prevScrollTop) > 0.5`）→ jump；
+ * - 跨首尾回绕或非相邻跳转（`|nextIndex - prevIndex| > 1`）→ jump；
+ * - 屏幕坐标相对变化极小（`<= 2px`）→ jump；
+ * - 仅在列表未滚动且可视区内相邻移动时播放平滑滑移动画。
+ */
+export function shouldJumpHighlightPill({
+  prevIndex = null,
+  nextIndex = 0,
+  prevTop = null,
+  nextTop = 0,
+  prevScrollTop = 0,
+  nextScrollTop = 0,
+  reduced = false,
+} = {}) {
+  if (reduced || prevIndex === null || prevTop === null) return true;
+  if (Math.abs(nextScrollTop - prevScrollTop) > 0.5) return true;
+  if (Math.abs(nextIndex - prevIndex) > 1) return true;
+  if (Math.abs((nextTop - nextScrollTop) - (prevTop - prevScrollTop)) <= 2) return true;
+  return false;
+}
+
+/**
+ * 公共列表滚动定位：确保高亮项完全处于滚动容器可视区内，并返回滚动前后 `scrollTop`。
+ */
+export function scrollListActiveItemIntoView(listEl, activeIndex = 0, { selector = '[data-active="true"]', pad = 4 } = {}) {
+  const prevScrollTop = Number.isFinite(listEl?.scrollTop) ? listEl.scrollTop : 0;
+  if (!listEl) return { scrolled: false, prevScrollTop, nextScrollTop: prevScrollTop };
+  if (activeIndex <= 0) {
+    const changed = prevScrollTop !== 0;
+    if (changed) listEl.scrollTop = 0;
+    return { scrolled: changed, prevScrollTop, nextScrollTop: 0 };
+  }
+  const activeEl = listEl.querySelector?.(selector);
+  if (!activeEl) return { scrolled: false, prevScrollTop, nextScrollTop: prevScrollTop };
+  let scrolled = false;
+  if (
+    activeEl.offsetParent === listEl
+    && Number.isFinite(activeEl.offsetTop)
+    && Number.isFinite(activeEl.offsetHeight)
+    && activeEl.offsetHeight > 0
+    && Number.isFinite(listEl.clientHeight)
+    && listEl.clientHeight > 0
+  ) {
+    const itemTop = activeEl.offsetTop;
+    const itemBottom = itemTop + activeEl.offsetHeight;
+    if (itemTop < listEl.scrollTop + pad) {
+      listEl.scrollTop = Math.max(0, itemTop - pad);
+      scrolled = true;
+    } else if (itemBottom > listEl.scrollTop + listEl.clientHeight - pad) {
+      listEl.scrollTop = itemBottom - listEl.clientHeight + pad;
+      scrolled = true;
+    }
+  } else {
+    const listRect = listEl.getBoundingClientRect?.();
+    const itemRect = activeEl.getBoundingClientRect?.();
+    if (listRect && itemRect && listRect.height > 0 && itemRect.height > 0) {
+      const scale = (Number.isFinite(listEl.clientHeight) && listEl.clientHeight > 0)
+        ? (listRect.height / listEl.clientHeight)
+        : 1;
+      const scaledPad = pad * scale;
+      if (itemRect.top < listRect.top + scaledPad) {
+        listEl.scrollTop -= (listRect.top + scaledPad - itemRect.top) / scale;
+        scrolled = true;
+      } else if (itemRect.bottom > listRect.bottom - scaledPad) {
+        listEl.scrollTop += (itemRect.bottom - (listRect.bottom - scaledPad)) / scale;
+        scrolled = true;
+      }
+    } else if (typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      scrolled = true;
+    }
+  }
+  const nextScrollTop = Number.isFinite(listEl.scrollTop) ? listEl.scrollTop : prevScrollTop;
+  return { scrolled: scrolled || Math.abs(nextScrollTop - prevScrollTop) > 0.5, prevScrollTop, nextScrollTop };
+}
+
+/**
+ * 统一处理 Agent 会话选择列表的键盘导航（ArrowDown / ArrowUp 循环切换，Enter 确认当前项）。
+ */
+export function handleSessionListKeyDown(event, {
+  activeIndex = 0,
+  sessions = [],
+  canCreate = false,
+  hasActions = false,
+  onMove = null,
+  onSelectSession = null,
+  onCreate = null,
+  onOpenLink = null,
+} = {}) {
+  if (!event || event.metaKey || event.ctrlKey || event.altKey) return false;
+  const navCount = sessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
+  if (navCount <= 0) return false;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    onMove?.(resolveNextListIndex(activeIndex, event.key, navCount));
+    return true;
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.target?.tagName === 'BUTTON' && event.target.closest?.('[data-agent-picker-popover]')) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const safeIdx = Math.max(0, Math.min(activeIndex, navCount - 1));
+    if (safeIdx < sessions.length) onSelectSession?.(sessions[safeIdx]);
+    else if (canCreate && safeIdx === sessions.length) onCreate?.();
+    else if (hasActions) onOpenLink?.();
+    return true;
+  }
+  return false;
+}
