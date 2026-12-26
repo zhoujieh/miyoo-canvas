@@ -158,9 +158,25 @@ test('[业务] canvas-anchor-store：4 类锚点与 <0.25x 卸载 live iframe �
   assert.equal(unloadedResolved.wx, 200);
   assert.equal(unloadedResolved.wy, 400);
 
-  // 模拟 live 重挂且页面明确回报 null（弹窗已关闭）→ 合法退回画板左上角外侧（顶齐、左距 8px）
+  // 普通当前页元素（!hasDeepDisclosure）在热更新瞬态收到 null 时，穿透回缓存/回退位置，绝不跳去画板左上角（#238）
   liveFrame = { ready: true, state: { route: '/checkout' }, anchorPoints: { 'pin:el-pay': null } };
-  const hiddenResolved = store.resolvePinAnchor(elPin, bridges);
+  const transientNullResolved = store.resolvePinAnchor(elPin, bridges);
+  assert.equal(transientNullResolved.anchorVisible, true);
+  assert.equal(transientNullResolved.wx, 200);
+  assert.equal(transientNullResolved.wy, 400);
+
+  // 无缓存时普通元素收到 null 仍回退到静态 point，不跳左上角（#238）
+  const uncachedPin = { ...elPin, id: 'pin:el-plain-uncached', point: { x: 0.5, y: 0.5 } };
+  liveFrame = { ready: true, state: { route: '/checkout' }, anchorPoints: { 'pin:el-plain-uncached': null } };
+  const uncachedNullResolved = store.resolvePinAnchor(uncachedPin, bridges);
+  assert.equal(uncachedNullResolved.anchorVisible, true);
+  assert.equal(uncachedNullResolved.wx, 300);
+  assert.equal(uncachedNullResolved.wy, 600);
+
+  // 深层弹窗元素（hasDeepDisclosure=true）收到 null → 合法退回画板左上角外侧（顶齐、左距 8px）
+  const deepPin = { ...elPin, anchor: { overlay: { kind: 'dialog' } } };
+  liveFrame = { ready: true, state: { route: '/checkout' }, anchorPoints: { 'pin:el-pay': null } };
+  const hiddenResolved = store.resolvePinAnchor(deepPin, bridges);
   assert.equal(hiddenResolved.anchorVisible, false);
   assert.equal(hiddenResolved.wx, 100);
   assert.equal(hiddenResolved.wy, 200);

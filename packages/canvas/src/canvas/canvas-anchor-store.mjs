@@ -634,13 +634,18 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
     const routeMatches = !pinRoute || !effectiveRoute || pinRoute === effectiveRoute;
     const offscreenMeta = { liveRoute: effectiveRoute || null, boardEntryRoute: boardEntryRoute || null };
     const candidateKeys = [pin.id, pin.anchorId, pin.anchor?.anchorId, pin.annotationIds?.[0]].filter(Boolean);
+    const hasDeepDisclosure = Boolean(pin.anchor?.overlay || pin.anchor?.trail?.some(step => step?.replayable === true));
 
     if (liveReady && routeMatches) {
       const liveHit = lookupAnchorValue(bridge.anchorPoints, candidateKeys);
       if (liveHit.found) {
-        if (liveHit.value === null) return offscreenCorner(pinRoute || liveRoute || null, false, offscreenMeta);
-        const pt = normalizeAnchorPoint(liveHit.value);
-        if (pt) return elementAtRatio(pt.x / pt.width, pt.y / pt.height, liveRoute || pinRoute || null);
+        if (liveHit.value === null) {
+          // 仅未打开弹窗/深层步骤元素上报 null 时退回左上角待下钻；普通当前页元素在热更新瞬态不可见时穿透到缓存/回退坐标
+          if (hasDeepDisclosure) return offscreenCorner(pinRoute || liveRoute || null, false, offscreenMeta);
+        } else {
+          const pt = normalizeAnchorPoint(liveHit.value);
+          if (pt) return elementAtRatio(pt.x / pt.width, pt.y / pt.height, liveRoute || pinRoute || null);
+        }
       }
     }
 
@@ -650,7 +655,6 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       if (cached && (!cached.route || !effectiveRoute || cached.route === effectiveRoute) && Number.isFinite(cached.nx) && Number.isFinite(cached.ny)) {
         return elementAtRatio(cached.nx, cached.ny, cached.route || pinRoute || null);
       }
-      const hasDeepDisclosure = Boolean(pin.anchor?.overlay || pin.anchor?.trail?.some(step => step?.replayable === true));
       if (!liveReady && hasDeepDisclosure) {
         return offscreenCorner(pinRoute || effectiveRoute || null, false, offscreenMeta);
       }
