@@ -21,6 +21,16 @@ test('[业务] board-bridge：mergeAnchorPoints 与多源复用器避免 comment
   assert.equal(afterHide['a-1'].x, 40);
   assert.equal(afterHide['pin:prompt-1'].x, 200);
 
+  // 热更新瞬态 0x0 / NaN / undefined bbox 不得覆写清空已保存的有效坐标（#238）
+  const afterTransient = mergeAnchorPoints(afterPrompt, {
+    'a-1': { x: 0, y: 0, width: 0, height: 0 },
+    'pin:style-1': { x: Number.NaN, y: 200, width: 390, height: 844 },
+    'pin:prompt-1': undefined,
+  });
+  assert.equal(afterTransient['a-1'].x, 40);
+  assert.equal(afterTransient['pin:style-1'].x, 120);
+  assert.equal(afterTransient['pin:prompt-1'].x, 200);
+
   // 2) 多源控制器：review 与 anchor-hub 分别同步时自动合并 union，并抵抗乱序半包覆盖
   const cache = createBoardAnchorCache();
   const ctrl = createFrameAnchorController({

@@ -5,7 +5,7 @@
  * 1) 聚合场景画板世界坐标（`paintedScene` 预览优先，合并 `model` + `layout`）与分组外框 `section.frame`；
  * 2) 提供 `mergeAnchorPoints`、`createFrameAnchorController`、`createBoardAnchorCache` 与 `createBridgeAnchorHub`：
  *    - 解决同一画板上 `comment` / `style` / `prompt` 多类锚点同步互相覆写清空的竞态；
- *    - 在画板缩放到 `< 0.25x` 卸载 `live` iframe 时保留最后有效归一化坐标，防止元素钉突跳右下角；
+ *    - 在画板缩放到 `< 0.25x` 卸载 `live` iframe 时保留最后有效归一化坐标，防止元素钉突跳左上角；
  * 3) 提供纯代数 `projectWorldToScreen` / `projectBoardRectToScreen` / `resolvePinAnchor` / `resolveElementWorldBox`，
  *    供第二波世界锚点层与随行 AI 入口共同消费。
  */
@@ -23,7 +23,8 @@ export const ANCHOR_PLACEMENTS = Object.freeze({
   CANVAS: 'canvas',
 });
 
-export const BOARD_CORNER_PIN_OFFSET = Object.freeze({ ox: -18, oy: 14 });
+/** 画板级气泡停靠于画板左上角外侧：顶边与画板顶部齐平（oy=+17），右缘距画板左缘 8px（ox=-(8+17)=-25），不遮挡标题栏与首屏操作区。 */
+export const BOARD_CORNER_PIN_OFFSET = Object.freeze({ ox: -25, oy: 17 });
 /** 不在当前页面的跨页/深层气泡停靠于画板左上角外侧：顶边与画板顶部齐平（oy=+17），右缘距画板左缘 8px（ox=-(8+17)=-25）。 */
 export const BOARD_OFFSCREEN_PIN_OFFSET = Object.freeze({ ox: -25, oy: 17 });
 /** 评论水滴指针左下角尖角对准落点，落钉后保持头像原位不位移（中心较落点偏移 +17, -17）。 */
@@ -97,7 +98,7 @@ export function mergeAnchorPoints(prevPoints = {}, incomingPoints = {}, { active
   const next = {};
 
   for (const [key, value] of Object.entries(prev)) {
-    if (Object.hasOwn(incoming, key)) continue;
+    if (Object.hasOwn(incoming, key) && normalizeAnchorPoint(incoming[key]) !== undefined) continue;
     if (hasTrackedSet) {
       if (!activeNotesById.has(key)) continue;
       const trackedRoute = routeOfAnchor(activeNotesById.get(key)?.anchor);
@@ -575,8 +576,8 @@ export function createCanvasAnchorStore({ hubSource = 'anchor-hub' } = {}) {
       id: pin.id ?? null,
       placement,
       boardId,
-      wx: board.x + board.w,
-      wy: board.y + board.h,
+      wx: board.x,
+      wy: board.y,
       ox: BOARD_CORNER_PIN_OFFSET.ox,
       oy: BOARD_CORNER_PIN_OFFSET.oy,
       worldBox: boardWorldBox,

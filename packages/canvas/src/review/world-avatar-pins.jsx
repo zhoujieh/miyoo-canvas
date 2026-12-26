@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
+import { BOARD_CORNER_PIN_OFFSET, canvasAnchorStore } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldToScreen } from '../canvas/canvas-camera-store.mjs';
 import { Tooltip } from '../ui/controls';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
@@ -178,7 +178,11 @@ export function projectUnifiedPinToScreen(
       ?? area.querySelector?.(`[data-board="${esc}"] .device-content`);
     const rect = surface?.getBoundingClientRect?.();
     if (rect && rect.width > 0 && rect.height > 0) {
-      return { x: Math.round(rect.right - 18), y: Math.round(rect.bottom + 14), anchorVisible: true };
+      return {
+        x: Math.round(rect.left + BOARD_CORNER_PIN_OFFSET.ox),
+        y: Math.round(rect.top + BOARD_CORNER_PIN_OFFSET.oy),
+        anchorVisible: true,
+      };
     }
   }
   return null;

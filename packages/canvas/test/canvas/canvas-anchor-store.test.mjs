@@ -109,12 +109,13 @@ test('[业务] canvas-anchor-store：4 类锚点与 <0.25x 卸载 live iframe �
     { wx: 320, wy: 440, ox: PIN_DROP_CENTER_OFFSET.ox, oy: PIN_DROP_CENTER_OFFSET.oy },
   );
 
-  // 2) BOARD 画板级钉
+  // 2) BOARD 画板级钉（左上角外侧停靠，不遮挡标题栏与首屏操作区）
   const boardPin = store.resolvePinAnchor({ id: 'p-board', placement: ANCHOR_PLACEMENTS.BOARD, sceneId: 'b-1' });
   assert.deepEqual(
     { wx: boardPin.wx, wy: boardPin.wy, ox: boardPin.ox, oy: boardPin.oy },
-    { wx: 500, wy: 1000, ox: BOARD_CORNER_PIN_OFFSET.ox, oy: BOARD_CORNER_PIN_OFFSET.oy },
+    { wx: 100, wy: 200, ox: BOARD_CORNER_PIN_OFFSET.ox, oy: BOARD_CORNER_PIN_OFFSET.oy },
   );
+  assert.deepEqual(BOARD_CORNER_PIN_OFFSET, { ox: -25, oy: 17 });
 
   // 3) SECTION 分组级钉
   const secPin = store.resolvePinAnchor({ id: 'p-sec', placement: ANCHOR_PLACEMENTS.SECTION, sceneId: 'sec-1' });
