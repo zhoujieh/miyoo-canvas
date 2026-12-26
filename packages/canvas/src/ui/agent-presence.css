@@ -284,10 +284,6 @@
   background: var(--fill-hover);
   color: var(--colors-text-secondary);
 }
-html[data-input-modality="keyboard"] .agent-connect-trigger:focus-visible {
-  outline: 2px solid var(--colors-focus, var(--canvas-highlight));
-  outline-offset: 2px;
-}
 .agent-avatar-button {
   position: relative;
   z-index: 0;
@@ -328,8 +324,6 @@ button.agent-avatar-button:hover {
 html:is([data-input-modality="keyboard"], [data-a11y="true"]) .agent-avatar-button:focus-visible,
 html[data-a11y="true"] .agent-avatar-button:focus {
   z-index: 4;
-  outline: 2px solid var(--colors-focus, var(--canvas-highlight));
-  outline-offset: 2px;
 }
 .agent-avatar-button--sm {
   inline-size: 20px;
@@ -716,10 +710,6 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-link-candidate[data-selected="true"] {
   background: var(--fill-selected);
 }
-html[data-input-modality="keyboard"] .agent-link-candidate:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
-}
 .agent-link-candidate-info {
   display: flex;
   flex-direction: column;
@@ -1026,10 +1016,6 @@ html[data-input-modality="keyboard"] .agent-link-candidate:focus-visible {
   background: var(--fill-hover);
   color: var(--colors-text);
 }
-html[data-input-modality="keyboard"] .agent-picker-rail-back:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
 .agent-picker-rail-divider {
   display: block;
   inline-size: 24px;
@@ -1071,10 +1057,6 @@ html[data-input-modality="keyboard"] .agent-picker-rail-back:focus-visible {
   background: var(--fill-selected);
   color: var(--colors-text);
 }
-html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
 .agent-picker-provider-initial {
   font: var(--typography-label);
   font-weight: 600;
@@ -1101,7 +1083,7 @@ html[data-input-modality="keyboard"] .agent-picker-provider-btn:focus-visible {
 }
 .agent-picker-model-pill {
   position: absolute;
-  inset: 0 6px auto 6px;
+  inset: 0 auto auto 0;
   border-radius: calc(var(--rounded-panel) - 6px);
   background: var(--fill-hover);
   pointer-events: none;
@@ -1212,10 +1194,6 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
   cursor: pointer;
   touch-action: none;
   border-radius: var(--rounded-full);
-}
-html[data-input-modality="keyboard"] .effort-elastic-track-hit:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 .effort-elastic-track {
   position: relative;
@@ -1558,10 +1536,6 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
 .change-sheet-session-trigger-chevron {
   flex: none;
   color: var(--colors-text-tertiary);
-}
-html[data-input-modality="keyboard"] .change-sheet-session-trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .agent-status-dot {
   display: inline-block;

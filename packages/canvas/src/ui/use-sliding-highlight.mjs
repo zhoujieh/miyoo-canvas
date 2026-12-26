@@ -19,7 +19,9 @@ export function useSlidingHighlightPill({
   resetKey = '',
   visible = true,
 }) {
+  const x = useMotionValue(0);
   const y = useMotionValue(0);
+  const w = useMotionValue(0);
   const h = useMotionValue(0);
   const opacity = useMotionValue(0);
   const trackRef = useRef({ index: null, top: null, scrollTop: 0, resetKey });
@@ -43,6 +45,8 @@ export function useSlidingHighlightPill({
     listEl.dataset.hasPill = 'true';
     const nextTop = activeEl.offsetTop;
     const nextHeight = activeEl.offsetHeight;
+    const nextLeft = Number.isFinite(activeEl.offsetLeft) ? activeEl.offsetLeft : 0;
+    const nextWidth = Number.isFinite(activeEl.offsetWidth) && activeEl.offsetWidth > 0 ? activeEl.offsetWidth : 0;
     const prev = trackRef.current;
     const jump = shouldJumpHighlightPill({
       prevIndex: prev.index,
@@ -54,6 +58,7 @@ export function useSlidingHighlightPill({
       reduced,
     });
     trackRef.current = { index: activeIndex, top: nextTop, scrollTop: nextScrollTop, resetKey };
+    if (nextWidth > 0) { x.jump(nextLeft); w.jump(nextWidth); }
     h.jump(nextHeight);
     opacity.jump(1);
     if (jump) {
@@ -62,9 +67,9 @@ export function useSlidingHighlightPill({
     }
     const anim = animateMotionValue(y, nextTop, PILL_SPRING);
     return () => anim?.stop?.();
-  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, y, h, opacity]);
+  }, [listRef, activeIndex, itemCount, selector, pad, reduced, resetKey, visible, x, y, w, h, opacity]);
 
-  return { y, height: h, opacity };
+  return { x, y, width: w, height: h, opacity };
 }
 
 /**

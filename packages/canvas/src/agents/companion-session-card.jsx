@@ -440,7 +440,7 @@ export function CompanionSessionCard({
           }}
         >
         <AgentPickerPopover
-          open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' placement="above" alignment="start" matchAnchorWidth
+          open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' showSubmitButton={false} placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
           view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
           agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
@@ -470,6 +470,7 @@ export function CompanionSessionCard({
               onPointerDown={event => event.stopPropagation()}
               onClick={event => {
                 event.stopPropagation();
+                if (event.detail > 0) event.currentTarget?.blur?.();
                 setComposerPickerOpen(prev => {
                   const next = !prev;
                   if (next) setComposerPickerView('sessions');

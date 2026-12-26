@@ -169,6 +169,7 @@ export function AgentSendPicker({
       <AgentPickerPopover
         open={open}
         anchorRef={rootRef}
+        showSubmitButton={false}
         placement={placement}
         alignment={alignment}
         testId="agent-send-picker"

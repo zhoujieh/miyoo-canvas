@@ -309,8 +309,16 @@ function hasFocusRingDeclaration(body) {
   }
   return null;
 }
+export const FOCUS_RING_OUTLET_FILE = 'ui/shell.css';
+const OUTLINE_NON_FOCUS_ALLOWLIST = new Set([
+  '.ui-board-selection',
+  '.board-surface',
+  '.canvas-free-element[data-element-selected="true"]:not([data-element-editing="true"])',
+]);
+
 export function focusRingViolations(css, relative) {
   const found = new Set();
+  const isOutletFile = relative === FOCUS_RING_OUTLET_FILE;
   for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const hit = hasFocusRingDeclaration(body);
     if (!hit) continue;
@@ -318,14 +326,21 @@ export function focusRingViolations(css, relative) {
       const part = rawPart.trim();
       if (!part) continue;
       const isFocusSel = /:focus(?:-visible)?\b/.test(part);
+      // 单一出口：除 ui/shell.css 外，禁止任何业务 CSS 声明非 none/0 的 outline 或 :focus 焦点环 box-shadow
+      if (!isOutletFile && !OUTLINE_NON_FOCUS_ALLOWLIST.has(part)) {
+        if (hit.kind === 'outline' || isFocusSel) {
+          found.add(`${relative} [单一出口] ${part} 禁止在 ${FOCUS_RING_OUTLET_FILE} 之外声明可见 ${hit.kind}`);
+        }
+      }
       // C1：含 :focus / :focus-visible 且声明非 none/0 的 outline 或 focus-ring box-shadow，必须带 html[data-input-modality="keyboard"] 或显式 html[data-a11y="true"] 门控
       if (isFocusSel && !/html(?:\[data-input-modality="keyboard"\]|\[data-a11y="true"\]|:is\([^)]*data-input-modality="keyboard")/.test(part)) {
         found.add(`${relative} [C1] ${part} 声明可见 ${hit.kind} 必须带 html[data-input-modality="keyboard"] 前置门控`);
       }
-      // C2：自带高亮胶囊/选中底色的列表与菜单项禁止声明非 none/0 的 outline
+      // C2：自带高亮胶囊/选中底色的列表与菜单项禁止声明非 none/0 的 outline（剥离 :not(...) 排除清单防误报）
+      const positivePart = part.replace(/:not\([^)]*\)/g, '');
       if (hit.kind === 'outline' && FOCUS_RING_LIST_SELECTORS.some(sel => {
-        if (sel.startsWith('[')) return part.includes(sel);
-        return new RegExp(`(?:^|[^\\w-])${sel.replace('.', '\\.')}(?![\\w-])`).test(part);
+        if (sel.startsWith('[')) return positivePart.includes(sel);
+        return new RegExp(`(?:^|[^\\w-])${sel.replace('.', '\\.')}(?![\\w-])`).test(positivePart);
       })) {
         found.add(`${relative} [C2] ${part} 已有高亮胶囊/选中底色，禁止声明非 none/0 outline`);
       }

@@ -481,8 +481,6 @@
 }
 
 html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
-  outline: 2px solid var(--colors-danger);
-  outline-offset: 2px;
   color: var(--colors-danger);
 }
 
@@ -565,10 +563,6 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   stroke-width: 2.1;
 }
 
-html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 .companion-composer-field,
 .companion-capsule-field {
@@ -843,11 +837,6 @@ html[data-input-modality="keyboard"] .companion-capsule-icon-btn:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* 键盘导航专属焦点环（鼠标点击与自动聚焦绝不弹 focus ring） */
-html[data-input-modality="keyboard"] :is(.companion-pill-btn, .companion-active-chip, .companion-style-undo-btn, .companion-ask-option, .companion-pin-avatar-trigger, .unified-avatar-pin):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .unified-avatar-pin:hover:not([data-pin-expanded="true"]) > .unified-avatar-pin-avatar {

@@ -224,6 +224,7 @@ export function UnifiedChangeSheet({
           <AgentPickerPopover
             open={pickerOpen}
             anchorRef={sessionTriggerRef}
+            showSubmitButton={false}
             placement="above"
             alignment="start"
             matchAnchorWidth
@@ -297,6 +298,7 @@ export function UnifiedChangeSheet({
         <AgentPickerPopover
           open={pickerOpen}
           anchorRef={sessionTriggerRef}
+          showSubmitButton={false}
           placement="above"
           alignment="start"
           matchAnchorWidth

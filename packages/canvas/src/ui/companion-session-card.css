@@ -448,10 +448,6 @@
   color: color-mix(in srgb, var(--colors-danger) 80%, var(--colors-text));
 }
 
-html[data-input-modality="keyboard"] .companion-inline-error :is(.companion-inline-error-btn, .companion-inline-error-dismiss):focus-visible {
-  outline: 2px solid var(--colors-danger);
-  outline-offset: 2px;
-}
 
 .csc-composer-input:disabled {
   color: var(--colors-text-disabled);

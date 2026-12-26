@@ -1,3 +1,11 @@
+*:focus,
+*:focus-visible {
+  outline: none;
+}
+html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, summary, [tabindex], [role="button"], [role="tab"], [role="slider"]):not([role="menuitem"], [role="option"], [role="treeitem"], .bm-item, .bm-item-row, .bm-section-head, .scene-nav-icon-trigger, .slash-command-item, .agent-picker-model-item, .agent-picker-session-row, .agent-picker-footer-action):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .ui-stack { display: flex; min-inline-size: 0; }
 .ui-stack[data-direction="column"] { flex-direction: column; }
 .ui-stack[data-align="center"] { align-items: center; }

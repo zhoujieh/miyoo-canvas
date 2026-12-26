@@ -51,6 +51,7 @@ export function AgentPickerPanel({
   groups: _groups = [],
   sessionActions = null,
   showSessionMeta = false,
+  showSubmitButton = true,
   sessionItemTestId = 'agent-send-option',
   createTriggerTestId = 'agent-create-session-trigger',
   onSelectSession = null,
@@ -218,7 +219,10 @@ export function AgentPickerPanel({
     () => (agents ?? []).map(item => item?.agentId).filter(Boolean),
     [agents],
   );
-  const hasActions = Boolean(sessionActions), activeView = view === 'link' || (linkOpen && hasActions) ? 'link' : view;
+  const hasActions = Boolean(sessionActions);
+  const activeView = view === 'link' || (linkOpen && hasActions) ? 'link' : (view === 'sessions' && labeledSessions.length === 0 && canCreate ? 'create' : view);
+  const prevActiveViewRef = useRef(activeView), viewChanged = prevActiveViewRef.current !== activeView;
+  if (viewChanged) prevActiveViewRef.current = activeView;
   const navCount = labeledSessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
   const safeSessionIdx = navCount > 0 ? Math.max(0, Math.min(activeSessionIdx, navCount - 1)) : 0;
   const activeModelIdx = Math.max(0, currentModels.findIndex(m => m.id === activeModelId));
@@ -248,7 +252,7 @@ export function AgentPickerPanel({
         confirm: () => handleConfirm({ useRetryOp: Boolean(retryOpId) }),
       })
     : footerSlot;
-  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable));
+  const hasFooterSlot = Boolean(renderedSlot || (confirmLabel && onConfirmLaunch && launchAvailable && (showSubmitButton || retryOpId)));
   const hasEffortSlider = launchAvailable && effortOptions.length > 0;
   const viewTransition = useMemo(() => ({
     duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base,
@@ -259,9 +263,9 @@ export function AgentPickerPanel({
     ease: MOTION_EASE.in,
   }), [reduced]);
   const sizeTransition = useMemo(() => ({
-    duration: reduced ? 0 : 0.22,
+    duration: reduced || !viewChanged ? 0 : 0.22,
     ease: MOTION_EASE.inOut,
-  }), [reduced]);
+  }), [reduced, viewChanged]);
 
   useLayoutEffect(() => {
     if (reduced) {
@@ -628,7 +632,7 @@ export function AgentPickerPanel({
                             isDisabled={busy}
                             onClick={() => void handleConfirm({ useRetryOp: true })}
                           />
-                        ) : (
+                        ) : showSubmitButton ? (
                           <IconButton
                             size="sm"
                             variant="primary"
@@ -641,7 +645,7 @@ export function AgentPickerPanel({
                             isDisabled={!canConfirm}
                             onClick={() => void handleConfirm({ useRetryOp: false })}
                           />
-                        )
+                        ) : null
                       )}
                     </div>
                   )}

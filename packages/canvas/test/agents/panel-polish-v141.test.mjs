@@ -196,3 +196,62 @@ test('[业务] #241 返修 #4：create 视图模型列表键盘上下切换、�
   fakeRow.querySelector('button.bm-item')?.focus?.({ preventScroll: true });
   assert.deepEqual(focusCalls, ['button.bm-item', ['focus', { preventScroll: true }]]);
 });
+
+test('[业务] #241 终极收口：键盘模态仅 Tab 触发、0 会话直进 create 且宿主带发送钮时隐藏重复 ↑ 按钮', async () => {
+  const { installInputModalityListeners } = await import('../../src/workspace/preferences.mjs');
+  const listeners = new Map();
+  const mockDoc = {
+    documentElement: { dataset: {} },
+    addEventListener(type, fn) { listeners.set(type, fn); },
+  };
+  installInputModalityListeners(mockDoc);
+  assert.equal(mockDoc.documentElement.dataset.inputModality, 'pointer');
+
+  // Arrow 方向键绝不切换为 keyboard 模态
+  for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+    listeners.get('keydown')({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BUTTON' } });
+    assert.equal(mockDoc.documentElement.dataset.inputModality, 'pointer', `${key} 不应切为 keyboard 模态`);
+  }
+  // Tab / Shift+Tab 才切为 keyboard；pointerdown 立即切回 pointer
+  listeners.get('keydown')({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BUTTON' } });
+  assert.equal(mockDoc.documentElement.dataset.inputModality, 'keyboard');
+  listeners.get('pointerdown')();
+  assert.equal(mockDoc.documentElement.dataset.inputModality, 'pointer');
+  listeners.get('keydown')({ key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: true, target: { tagName: 'TEXTAREA' } });
+  assert.equal(mockDoc.documentElement.dataset.inputModality, 'keyboard');
+
+  // AgentPickerPanel：0 会话打开 sessions 视图自动直进 create 并隐藏返回箭头；showSubmitButton=false 隐藏重复 ↑
+  const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const launchState = {
+    available: true,
+    agents: [{ id: 'claude', name: 'Claude', brand: 'claude' }],
+    modelsByAgent: { claude: [{ id: 'm1', label: 'Model 1' }] },
+    modelsLoadingByAgent: {},
+    modelsErrorByAgent: {},
+  };
+  const hostSendHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
+    agents: [],
+    canCreate: true,
+    showSubmitButton: false,
+    launchState,
+    confirmLabel: '新建并发送',
+    onConfirmLaunch: async () => ({ ok: true }),
+    onViewChange: () => {},
+  }));
+  assert.match(hostSendHtml, /data-agent-picker-active-view="create"/);
+  assert.doesNotMatch(hostSendHtml, /data-testid="agent-picker-switch-sessions"/);
+  assert.doesNotMatch(hostSendHtml, /data-testid="agent-launch-submit"/);
+
+  // 工具栏纯管理入口（showSubmitButton=true 默认）继续保留 ↑ 箭头按钮
+  const toolbarHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
+    agents: [],
+    canCreate: true,
+    launchState,
+    confirmLabel: '新建会话',
+    onConfirmLaunch: async () => ({ ok: true }),
+  }));
+  assert.match(toolbarHtml, /data-agent-picker-active-view="create"/);
+  assert.match(toolbarHtml, /data-testid="agent-launch-submit"/);
+});

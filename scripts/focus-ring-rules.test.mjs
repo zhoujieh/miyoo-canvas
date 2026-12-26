@@ -3,12 +3,18 @@ import test from 'node:test';
 import { focusRingViolations } from '../packages/canvas/audit/ui-boundary.mjs';
 import { findBareQueryFocusViolations } from './check-code-rules.mjs';
 
+test('[规范] 单一出口：除 ui/shell.css 外禁止任何业务 CSS 声明非 none/0 的 outline', () => {
+  assert.ok(focusRingViolations('html[data-input-modality="keyboard"] .foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'ui/agent-presence.css').some(m => m.includes('[单一出口]')));
+  assert.equal(focusRingViolations('html[data-input-modality="keyboard"] .foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'ui/shell.css').length, 0);
+  assert.equal(focusRingViolations('.ui-board-selection { outline: 1px solid Highlight; }', 'ui/motion/motion.css').length, 0);
+});
+
 test('[规范] C1：非键盘门控的 :focus / :focus-visible 可见 outline 被拦截，outline: none 与键盘门控放行', () => {
-  assert.equal(focusRingViolations('.foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'x.css').length, 1);
-  assert.equal(focusRingViolations('.foo:focus { box-shadow: 0 0 0 2px var(--focus-ring); }', 'x.css').length, 1);
-  assert.equal(focusRingViolations('html[data-input-modality="keyboard"] .foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'x.css').length, 0);
-  assert.equal(focusRingViolations('html[data-a11y="true"] .foo:focus { outline: 2px solid var(--focus-ring); }', 'x.css').length, 0);
-  assert.equal(focusRingViolations('.foo:focus-visible { outline: none !important; }', 'x.css').length, 0);
+  assert.ok(focusRingViolations('.foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'ui/shell.css').some(m => m.includes('[C1]')));
+  assert.ok(focusRingViolations('.foo:focus { box-shadow: 0 0 0 2px var(--focus-ring); }', 'ui/shell.css').some(m => m.includes('[C1]')));
+  assert.equal(focusRingViolations('html[data-input-modality="keyboard"] .foo:focus-visible { outline: 2px solid var(--focus-ring); }', 'ui/shell.css').length, 0);
+  assert.equal(focusRingViolations('html[data-a11y="true"] .foo:focus { outline: 2px solid var(--focus-ring); }', 'ui/shell.css').length, 0);
+  assert.equal(focusRingViolations('.foo:focus-visible { outline: none !important; }', 'ui/shell.css').length, 0);
 });
 
 test('[规范] C2：自带高亮胶囊/选中底色的列表与菜单项禁止声明非 none/0 outline', () => {

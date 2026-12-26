@@ -306,6 +306,7 @@ export function CompanionCapsule({
       }}
       onClick={event => {
         event.stopPropagation();
+        if (event.detail > 0) event.currentTarget?.blur?.();
         onAgentPickerOpenChange?.(!agentPickerOpen);
       }}
     />
@@ -390,6 +391,7 @@ export function CompanionCapsule({
           open={agentPickerOpen}
           anchorRef={capsuleRef}
           triggerSelector='[data-testid="companion-agent-trigger"]'
+          showSubmitButton={false}
           placement="above"
           alignment="start"
           matchAnchorWidth
