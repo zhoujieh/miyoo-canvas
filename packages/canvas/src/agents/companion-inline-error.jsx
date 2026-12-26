@@ -127,6 +127,7 @@ export function CompanionInlineError({
           <Button
             size="sm"
             variant="ghost"
+            className="companion-inline-error-btn"
             label="重试"
             data-testid="companion-inline-error-retry"
             isDisabled={disabled}
@@ -138,6 +139,7 @@ export function CompanionInlineError({
           <Button
             size="sm"
             variant="ghost"
+            className="companion-inline-error-btn"
             label="刷新页面"
             data-testid="companion-inline-error-refresh"
             onPointerDown={handlePointerDown}
@@ -150,6 +152,7 @@ export function CompanionInlineError({
           <IconButton
             size="sm"
             variant="ghost"
+            className="companion-inline-error-dismiss"
             label="关闭错误提示"
             data-testid="companion-inline-error-dismiss"
             icon={<Glyph name="X" size={13} />}
