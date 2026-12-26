@@ -17,6 +17,7 @@
   flex: none;
   gap: var(--spacing-sm);
   block-size: 40px;
+  padding-block-start: var(--spacing-md);
   padding-inline: var(--spacing-lg);
 }
 .ui-panel-header .ui-panel-heading { display: flex; align-items: center; gap: var(--spacing-sm); flex: 1; min-inline-size: 0; }

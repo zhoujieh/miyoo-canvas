@@ -82,6 +82,7 @@ test('面板头实际高度和工作区起始偏移是两个不同尺寸', () =>
   const workspace = css('workspace.css');
   function verify(ui, tokens, shell) {
     assert.equal(declarations(ui, '.ui-panel-header').get('block-size'), '40px');
+    assert.equal(declarations(ui, '.ui-panel-header').get('padding-block-start'), 'var(--spacing-md)');
     assert.equal(declarations(tokens, ':root').get('--panel-header-height'), '48px');
     assert.match(shell, /--workspace-panel-start:\s*calc\([^;]*var\(--panel-header-height\)/);
   }

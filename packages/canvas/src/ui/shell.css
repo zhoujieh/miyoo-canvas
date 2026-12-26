@@ -1115,6 +1115,7 @@ dialog.ui-drawer.global-settings-drawer {
 /* 标题栏：48px 定高 + 底部分割线，左右 16px 与内容区对齐。 */
 .global-settings-drawer .ui-panel-header {
   block-size: var(--panel-header-height);
+  padding-block-start: 0;
   padding-inline: var(--spacing-lg);
   box-shadow: 0 1px 0 var(--colors-border);
 }
