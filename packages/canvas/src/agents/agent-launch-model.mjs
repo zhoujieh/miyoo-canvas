@@ -288,3 +288,107 @@ export function computeAnchoredPopoverStyle(anchorRect, {
     },
   };
 }
+
+/**
+ * 判定事件目标是否落在 AgentPickerPopover 自身、Tooltip 或触发按钮内：
+ * - 若显式传入 `triggerEl` 或 `triggerSelector`，仅豁免真实触发按钮（绝不误吞整个输入框外壳 `anchorEl`）；
+ * - 未显式指定触发器时（如工具栏/修改单按钮本身即 `anchorRef`），向后兼容回退到 `anchorEl`。
+ */
+export function isAgentPickerTargetInside(
+  target,
+  { popoverEl = null, triggerEl = null, anchorEl = null, triggerSelector = null, allowTooltip = true } = {},
+) {
+  if (!target) return false;
+  if (popoverEl?.contains?.(target)) return true;
+  if (allowTooltip && target?.closest?.('[role="tooltip"]')) return true;
+  if (triggerEl) return Boolean(triggerEl.contains?.(target));
+  if (triggerSelector) return Boolean(target?.closest?.(triggerSelector));
+  return Boolean(anchorEl?.contains?.(target));
+}
+
+/**
+ * 统一绑定 AgentPickerPopover 外部关闭监听：
+ * 覆盖外部 `pointerdown` / `contextmenu`、`focusin`、画板 iframe 点击导致的 `window blur`、
+ * 非弹窗内部 `wheel` 缩放/平移，以及 `Escape` 键。仅在 `trapOutsideClick` 时拦截外部 `pointerdown`，
+ * 其余场景绝不阻止输入框聚焦。
+ */
+export function bindAgentPickerDismissListeners({
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+  anchorRef = null,
+  triggerRef = null,
+  triggerSelector = null,
+  popoverRef = null,
+  matchAnchorWidth = false,
+  trapOutsideClick = false,
+  onClose = null,
+  onEscapeClose = null,
+  onOutsideClose = null,
+  onViewportChange = null,
+} = {}) {
+  if (!doc || !win) return () => {};
+  const isInside = (target, allowTooltip = true) => isAgentPickerTargetInside(target, {
+    popoverEl: popoverRef?.current,
+    triggerEl: triggerRef?.current,
+    anchorEl: anchorRef?.current,
+    triggerSelector,
+    allowTooltip,
+  });
+  const closeOutside = () => {
+    onClose?.('outside');
+    onOutsideClose?.();
+  };
+  const onOutsidePointer = event => {
+    if (isInside(event?.target, true)) return;
+    if (trapOutsideClick && event?.type === 'pointerdown') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+    }
+    closeOutside();
+  };
+  const onFocusIn = event => {
+    if (isInside(event?.target, true)) return;
+    closeOutside();
+  };
+  const onWindowBlur = () => closeOutside();
+  const onWheel = event => {
+    if (popoverRef?.current?.contains?.(event?.target)) return;
+    closeOutside();
+  };
+  const onKeyDown = event => {
+    if (event?.key === 'Escape') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onClose?.('escape');
+      onEscapeClose?.();
+    }
+  };
+  let anchorObserver = null;
+  if (matchAnchorWidth && anchorRef?.current && typeof ResizeObserver === 'function' && onViewportChange) {
+    anchorObserver = new ResizeObserver(onViewportChange);
+    anchorObserver.observe(anchorRef.current);
+  }
+  doc.addEventListener('pointerdown', onOutsidePointer, true);
+  doc.addEventListener('contextmenu', onOutsidePointer, true);
+  doc.addEventListener('focusin', onFocusIn, true);
+  doc.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('blur', onWindowBlur);
+  win.addEventListener('wheel', onWheel, true);
+  if (onViewportChange) {
+    win.addEventListener('resize', onViewportChange);
+    win.addEventListener('scroll', onViewportChange, true);
+  }
+  return () => {
+    anchorObserver?.disconnect?.();
+    doc.removeEventListener('pointerdown', onOutsidePointer, true);
+    doc.removeEventListener('contextmenu', onOutsidePointer, true);
+    doc.removeEventListener('focusin', onFocusIn, true);
+    doc.removeEventListener('keydown', onKeyDown, true);
+    win.removeEventListener('blur', onWindowBlur);
+    win.removeEventListener('wheel', onWheel, true);
+    if (onViewportChange) {
+      win.removeEventListener('resize', onViewportChange);
+      win.removeEventListener('scroll', onViewportChange, true);
+    }
+  };
+}

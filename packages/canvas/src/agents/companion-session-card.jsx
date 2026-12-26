@@ -495,7 +495,7 @@ export function CompanionSessionCard({
           }}
         >
         <AgentPickerPopover
-          open={composerPickerOpen} anchorRef={composerShellRef} placement="above" alignment="start" matchAnchorWidth
+          open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
           view={composerPickerView} onViewChange={setComposerPickerView} launchState={launchState}
           agents={agents} selectedAgentId={activeSession?.agentId ?? null} currentGroupId={sceneId} currentGroupTitle={sceneTitle}

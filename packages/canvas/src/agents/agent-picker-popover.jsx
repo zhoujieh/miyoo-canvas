@@ -6,6 +6,7 @@ import { AnimatePresence, MOTION_DURATION, MOTION_EASE, Presence, motion, useRed
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import {
+  bindAgentPickerDismissListeners,
   computeAnchoredPopoverStyle,
   filterLaunchableAgents,
   formatEffortLabel,
@@ -630,6 +631,8 @@ export function AgentPickerPanel({
 export function AgentPickerPopover({
   open = false,
   anchorRef,
+  triggerRef = null,
+  triggerSelector = null,
   placement = 'above',
   alignment = 'end',
   matchAnchorWidth = false,
@@ -708,44 +711,13 @@ export function AgentPickerPopover({
   }, [open, focusNonce, panelProps.view]);
 
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = event => {
-      const target = event.target;
-      if (anchorRef?.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      if (target?.closest?.('[role="tooltip"]')) return;
-      if (trapOutsideClick) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      onClose?.('outside');
-      onOutsideClose?.();
-    };
-    const onKeyDown = event => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose?.('escape');
-        onEscapeClose?.();
-      }
-    };
-    const onViewportChange = () => updatePosition();
-    let anchorObserver = null;
-    if (matchAnchorWidth && anchorRef?.current && typeof ResizeObserver === 'function') {
-      anchorObserver = new ResizeObserver(onViewportChange);
-      anchorObserver.observe(anchorRef.current);
-    }
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
-    return () => {
-      anchorObserver?.disconnect();
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
-    };
-  }, [open, anchorRef, matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
+    if (!open) return undefined;
+    return bindAgentPickerDismissListeners({
+      anchorRef, triggerRef, triggerSelector, popoverRef,
+      matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose,
+      onViewportChange: updatePosition,
+    });
+  }, [open, anchorRef, triggerRef, triggerSelector, matchAnchorWidth, trapOutsideClick, onClose, onEscapeClose, onOutsideClose, updatePosition]);
 
   if (typeof document === 'undefined') return null;
 

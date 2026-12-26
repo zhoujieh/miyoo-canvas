@@ -389,6 +389,7 @@ export function CompanionCapsule({
         <AgentPickerPopover
           open={agentPickerOpen}
           anchorRef={capsuleRef}
+          triggerSelector='[data-testid="companion-agent-trigger"]'
           placement="above"
           alignment="start"
           matchAnchorWidth
