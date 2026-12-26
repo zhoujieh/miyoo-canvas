@@ -27,7 +27,7 @@ import { useFloatingPanel } from './workspace/floating-panel';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
-import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
+import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
@@ -516,7 +516,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none', voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
@@ -527,13 +526,16 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
           <GlobalSettingsMenu profile={review.authorProfile}
             onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
             onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
-            sections={globalSettingsSections}
+            capabilities={capabilities}
             serverMode={capabilities.serverMode}
+            voiceSummarizeEnabled={Boolean(data?.runtime?.voiceSummarizeEnabled)}
+            voiceSummarizeSource={data?.runtime?.voiceSummarizeSource ?? 'none'}
+            voiceSttSource={data?.runtime?.voiceSttSource ?? 'none'}
+            browserStt={data?.runtime?.browserStt ?? null}
             appVersion={data?.runtime?.version ?? ''}
             agentLaunch={agentLaunch}
             projectId={data.scope}
-            storage={storage()}
-            placement="below" alignment="end" />
+            storage={storage()} />
         </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} hidden />
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}

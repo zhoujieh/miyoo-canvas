@@ -164,12 +164,12 @@
   --motion-from: translateY(2px) scale(.98);
   transition-duration: var(--motion-fast);
 }
-:is(dialog.ui-dialog, dialog.ui-drawer) {
+:is(dialog.ui-dialog, dialog.ui-drawer:not(.global-settings-drawer)) {
   --motion-from: scale(.97);
   --motion-origin: center;
   animation: none;
 }
-dialog.ui-drawer { --motion-from: translateY(8px); }
+dialog.ui-drawer:not(.global-settings-drawer) { --motion-from: translateY(8px); }
 dialog.ui-dialog.ui-shortcut-guide {
   --motion-from: translateY(20px) scale(.985);
   --motion-to: translateY(0) scale(1);
@@ -203,36 +203,6 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
     transform: var(--motion-from);
   }
 }
-dialog.ui-drawer.global-settings-drawer {
-  --motion-from: none;
-  --motion-to: none;
-  opacity: 1;
-  transform: none;
-  transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
-}
-dialog.ui-drawer.global-settings-drawer[data-state="open"] {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  transition: none;
-}
-dialog.ui-drawer.global-settings-drawer[data-state="closing"] {
-  opacity: 1;
-  transform: none;
-  pointer-events: none;
-  transition: display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
-}
-dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
-  opacity: 0;
-  transition: opacity var(--motion-exit) var(--ease-in),
-    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
-}
-@starting-style {
-  dialog.ui-drawer.global-settings-drawer[data-state="open"] {
-    opacity: 1;
-    transform: none;
-  }
-}
 :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
   opacity: 1;
   transform: var(--motion-to);
@@ -262,12 +232,44 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
     overlay var(--motion-base) allow-discrete;
 }
 @starting-style {
-  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  :is([popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]))), dialog.ui-dialog[open], dialog.ui-drawer:not(.global-settings-drawer)[open]),
   [popover]:popover-open:has(> :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"])) > :is(.astryx-popover, .astryx-context-menu, .astryx-dropdown-menu, [role="tooltip"]) {
     opacity: 1;
     transform: var(--motion-from);
   }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { opacity: 0; }
+}
+/* 全局设置抽屉外壳由内部单面板 Motion 容器接管滑入滑出，外壳自身零位移零过渡，避免与通用 ui-drawer 级联冲突闪跳。 */
+dialog.ui-drawer.global-settings-drawer,
+dialog.ui-drawer.global-settings-drawer[open],
+dialog.ui-drawer.global-settings-drawer[data-state="open"] {
+  --motion-from: none;
+  --motion-to: none;
+  opacity: 1;
+  transform: none;
+  animation: none;
+  transition: none;
+}
+dialog.ui-drawer.global-settings-drawer[data-state="open"] {
+  pointer-events: auto;
+}
+dialog.ui-drawer.global-settings-drawer[data-state="closing"] {
+  opacity: 1;
+  transform: none;
+  pointer-events: none;
+  transition: none;
+}
+dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-in),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+@starting-style {
+  dialog.ui-drawer.global-settings-drawer[open],
+  dialog.ui-drawer.global-settings-drawer[data-state="open"] {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 [data-motion-collapse], [data-motion-presence="row"] {
@@ -305,7 +307,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 /* 悬停、选中类填充统一淡入（列表、预设、分段、画布标题、标记与 Agent 列表行）。 */
 :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
   .canvas-token-option, .global-settings-drawer .review-portrait-option, .global-settings-nav-item,
-  .global-settings-bg-option, .global-settings-bot-row, .global-settings-profile-summary,
+  .global-settings-bg-option, .global-settings-bot-row,
   .agent-connect-trigger, .agent-avatar-popover-item,
   .agent-launch-provider-btn, [role="menuitem"], [role="option"]) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
@@ -366,7 +368,7 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
   }
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-drawer .review-portrait-option, .global-settings-nav-item,
-    .global-settings-bg-option, .global-settings-bot-row, .global-settings-profile-summary,
+    .global-settings-bg-option, .global-settings-bot-row,
     .agent-connect-trigger, .agent-avatar-popover-item,
     .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
   :is([data-motion-crossfade], .inspector-feedback, .board-move-notice) {

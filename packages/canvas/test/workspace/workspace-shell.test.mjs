@@ -571,27 +571,35 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
   assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
 
-  // 4) 弹窗/抽屉毛玻璃与遮罩统一：global-settings-drawer 外层透明托管，毛玻璃下沉至 Bento 卡，共用 --dialog-backdrop
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一：global-settings-drawer 外层透明托管，毛玻璃统一承载于单层 .global-settings-panel，无内层卡片叠加底色
   assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
   assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
   assert.doesNotMatch(shellCss, /dialog:not\(\.global-settings-drawer\)/);
   const settingsDrawerRule = shellCss.match(/dialog\.ui-drawer\.global-settings-drawer[^{]*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(settingsDrawerRule, /background-color:\s*transparent;/);
   assert.match(settingsDrawerRule, /overflow:\s*visible;/);
-  const settingsBentoCardRule = shellCss.match(/\.global-settings-bento-card\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsBentoCardRule, /background-color:\s*var\(--glass-surface\);/);
-  assert.match(settingsBentoCardRule, /backdrop-filter:\s*var\(--glass-filter\);/);
+  const settingsPanelRule = shellCss.match(/\.global-settings-panel\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsPanelRule, /background-color:\s*var\(--glass-surface\);/);
+  assert.match(settingsPanelRule, /backdrop-filter:\s*var\(--glass-filter\);/);
   assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
   assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
-  const settingsCardRule = shellCss.match(/\.global-settings-drawer\s+\.global-settings-card\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsCardRule, /background:\s*var\(--glass-card-surface\);/);
-  assert.match(settingsCardRule, /border:\s*1px solid var\(--glass-card-border\);/);
+  const settingsSectionRule = shellCss.match(/\.global-settings-section\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsSectionRule, /background:\s*transparent;/);
+  assert.match(settingsSectionRule, /border:\s*0;/);
+  assert.doesNotMatch(shellCss, /data-bento-slot="runtime"/);
+  assert.doesNotMatch(shellCss, /\.global-settings-bento-card/);
+  assert.match(shellCss, /\.global-settings-nav\s*\{[^}]*background:\s*transparent;/);
+  assert.match(shellCss, /\.desktop-panel \.ui-panel,[\s\S]*dialog\.ui-drawer \.ui-panel\s*\{[^}]*background-color:\s*transparent;/);
+  assert.ok(
+    motionCss.indexOf('dialog.ui-drawer.global-settings-drawer,') > motionCss.indexOf('dialog.ui-drawer[open]'),
+    'global-settings-drawer 规则须位于通用 dialog.ui-drawer[open] 之后，杜绝级联冲突',
+  );
 
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
   assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   const settingsStackSource = readFileSync(path.join(srcRoot, 'ui/motion/settings-stack.jsx'), 'utf8');
-  assert.match(settingsStackSource, /initial:\s*\{\s*x:\s*SETTINGS_MOTION_SPEC\.cardOffsetX,\s*opacity:\s*1\s*\}/);
+  assert.match(settingsStackSource, /initial:\s*\{\s*x:\s*SETTINGS_MOTION_SPEC\.panelOffsetX,\s*opacity:\s*1\s*\}/);
   assert.match(settingsStackSource, /opacity:\s*\{\s*duration:\s*0\s*\}/);
   assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 

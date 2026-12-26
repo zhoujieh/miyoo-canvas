@@ -199,29 +199,33 @@ export function useReviewShortcuts(actions) {
   }, []);
 }
 
+export function ShortcutGroupsList({ groups, className = 'ui-shortcut-grid', testId }) {
+  return <div className={className} data-testid={testId}>
+    {groups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
+      <SectionHeader title={group} />
+      <div className="ui-shortcut-list">
+        {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
+          <span className="ui-shortcut-label">
+            <span>{label}</span>
+            {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
+              <button type="button" className="ui-shortcut-hint" aria-label={`${label}说明：${hint}`}>
+                <Glyph name="Info" size={12} />
+              </button>
+            </Tooltip>}
+          </span>
+          <KbdCombo keys={keys} />
+        </div>)}
+      </div>
+    </section>)}
+  </div>;
+}
+
 export function ShortcutGuide({ open, setOpen, capabilities = null, isMac = detectMacPlatform() }) {
   const visibleGroups = filterShortcutGroups(resolvePlatformShortcutGroups(isMac), capabilities);
   return <Dialog className="ui-shortcut-guide" data-state={open ? 'open' : 'closing'} isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览"
     width="min(760px, calc(100vw - 32px))" maxHeight="min(72dvh, 560px)" padding={0}>
     <PanelShell header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}>
-      <div className="ui-shortcut-grid">
-        {visibleGroups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
-          <SectionHeader title={group} />
-          <div className="ui-shortcut-list">
-            {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
-              <span className="ui-shortcut-label">
-                <span>{label}</span>
-                {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
-                  <button type="button" className="ui-shortcut-hint" aria-label={`${label}说明：${hint}`}>
-                    <Glyph name="Info" size={12} />
-                  </button>
-                </Tooltip>}
-              </span>
-              <KbdCombo keys={keys} />
-            </div>)}
-          </div>
-        </section>)}
-      </div>
+      <ShortcutGroupsList groups={visibleGroups} />
     </PanelShell>
   </Dialog>;
 }

@@ -4,8 +4,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { summarizeLocalVoiceRuntime } from '../../src/workspace/global-settings-runtime.mjs';
+import { createCapabilityGate, filterShortcutGroups } from '../../src/workspace/capabilities.mjs';
 
-describe('全局设置三卡 Bento 栈与本地语音运行状态摘要', () => {
+describe('全局设置单层面板、快捷键编排、渲染隔离与语音运行态摘要', () => {
   test('[业务] summarizeLocalVoiceRuntime：覆盖就绪/下载中/失败/不支持/部分就绪/待准备全部状态', () => {
     const ready = summarizeLocalVoiceRuntime(
       { state: 'ready', supported: true },
@@ -54,7 +55,7 @@ describe('全局设置三卡 Bento 栈与本地语音运行状态摘要', () => 
     assert.equal(idle.actionKind, 'prepare');
   });
 
-  test('[业务] GlobalSettingsMenu / SETTINGS_CATEGORIES：分类结构清晰且保留自定义扩展项', async () => {
+  test('[业务] GlobalSettingsMenu / SETTINGS_CATEGORIES：4 分类编排清晰、公网能力门控收敛且关闭态零重算', async () => {
     const mod = await loadBundledModule(`${canvasRoot}/src/workspace/global-settings-menu.jsx`, {
       shimReactDom: true,
       jsx: 'automatic',
@@ -62,7 +63,7 @@ describe('全局设置三卡 Bento 栈与本地语音运行状态摘要', () => 
 
     assert.deepEqual(
       mod.SETTINGS_CATEGORIES.map(item => item.id),
-      ['general', 'ai-voice'],
+      ['appearance', 'ai-voice', 'shortcuts', 'profile'],
     );
 
     let sections = [];
@@ -71,10 +72,10 @@ describe('全局设置三卡 Bento 栈与本地语音运行状态摘要', () => 
       return null;
     }
     renderToStaticMarkup(React.createElement(Probe));
-    assert.ok(sections.some(s => s.id === 'theme' && s.categoryId === 'general'));
-    assert.ok(sections.some(s => s.id === 'font-size' && s.categoryId === 'general'));
-    assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'general'));
-    assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'general'));
+    assert.ok(sections.some(s => s.id === 'theme' && s.categoryId === 'appearance'));
+    assert.ok(sections.some(s => s.id === 'font-size' && s.categoryId === 'appearance'));
+    assert.ok(sections.some(s => s.id === 'canvas-bg' && s.categoryId === 'appearance'));
+    assert.ok(sections.some(s => s.id === 'hide-device-notch' && s.categoryId === 'appearance'));
     assert.ok(sections.some(s => s.id === 'comment-default-input' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-polish-toggles' && s.categoryId === 'ai-voice'));
     assert.ok(sections.some(s => s.id === 'voice-api-config' && s.categoryId === 'ai-voice'));
@@ -87,14 +88,36 @@ describe('全局设置三卡 Bento 栈与本地语音运行状态摘要', () => 
     renderToStaticMarkup(React.createElement(PublicProbe));
     assert.ok(!publicSections.some(s => s.id === 'voice-api-config'));
     assert.ok(!publicSections.some(s => s.id === 'voice-polish-toggles'));
+    assert.ok(!publicSections.some(s => s.id === 'comment-default-input'));
 
-    const customHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsMenu, {
+    // 关闭态仅渲染轻量触发按钮与空壳 Drawer，不挂载设置主体与运行时拉取
+    let fetchBotsCalls = 0;
+    const closedHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsMenu, {
       profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-      serverMode: 'public-review',
+      serverMode: 'local',
       appVersion: '0.15.0',
-      sections: [{ id: 'custom-ext', label: '扩展项', content: React.createElement('span', null, '自定义') }],
+      agentLaunch: { fetchBots: () => { fetchBotsCalls += 1; return []; } },
     }));
-    assert.match(customHtml, /global-settings-drawer/);
-    assert.match(customHtml, /data-state="closing"/);
+    assert.match(closedHtml, /global-settings-drawer/);
+    assert.match(closedHtml, /data-state="closing"/);
+    assert.doesNotMatch(closedHtml, /global-settings-panel/);
+    assert.doesNotMatch(closedHtml, /global-settings-nav-appearance/);
+    assert.equal(fetchBotsCalls, 0, '关闭态绝不触发 Bot 列表拉取');
+  });
+
+  test('[业务] ShortcutGroupsList：复用单一快捷键真相源并按能力门控过滤', async () => {
+    const reviewTools = await loadBundledModule(`${canvasRoot}/src/review/review-tools.jsx`, {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const gate = createCapabilityGate({ serverMode: 'public-review', capabilities: ['canvas:view'] });
+    const filteredGroups = filterShortcutGroups(reviewTools.resolvePlatformShortcutGroups(true), gate);
+    const shortcutHtml = renderToStaticMarkup(React.createElement(reviewTools.ShortcutGroupsList, {
+      groups: filteredGroups,
+      className: 'global-settings-shortcuts',
+    }));
+    assert.match(shortcutHtml, /class="global-settings-shortcuts"/);
+    assert.match(shortcutHtml, /显示全部/);
+    assert.doesNotMatch(shortcutHtml, /元素编辑/, '公网只读能力门控下应过滤编辑类快捷键');
   });
 });

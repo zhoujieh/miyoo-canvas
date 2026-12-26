@@ -6,9 +6,8 @@ import './motion.css';
 
 export {
   SETTINGS_MOTION_SPEC,
-  getSettingsCardMotionProps,
-  SettingsBentoStack,
-  SettingsBentoCard,
+  getSettingsPanelMotionProps,
+  SettingsPanelSurface,
   SettingsNavItem,
   SettingsCategoryStage,
 } from './settings-stack.jsx';

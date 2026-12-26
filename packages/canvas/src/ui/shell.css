@@ -748,14 +748,17 @@ html[data-input-modality="keyboard"] .ui-shortcut-hint:focus-visible {
 .desktop-panel {
   border-radius: var(--rounded-panel);
 }
-.desktop-panel .ui-panel {
+.desktop-panel .ui-panel,
+.desktop-panel .desktop-panel-surface,
+.desktop-panel .desktop-panel-scene-resizable,
+dialog.ui-drawer .ui-panel {
   background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: none;
 }
-:is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule),
-.workspace :is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule) {
+:is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule, .ui-pill),
+.workspace :is(.ui-tool-capsule, .workspace-topbar, .workspace-pill) :is(.workspace-pill, .workspace-connection, .ui-glass, .ui-tool-capsule, .ui-pill) {
   background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -1112,7 +1115,7 @@ dialog.ui-drawer.global-settings-drawer {
   block-size: calc(100dvh - 2 * var(--spacing-sm));
   max-block-size: calc(100dvh - 2 * var(--spacing-sm));
   border-radius: 0;
-  /* 外层抽屉仅作透明定位容器，毛玻璃与阴影下沉到三张错峰 Bento 悬浮卡。 */
+  /* 外层抽屉仅作透明定位宿主，统一单层毛玻璃与阴影承载于 .global-settings-panel。 */
   background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -1128,17 +1131,11 @@ dialog.ui-drawer.global-settings-drawer {
   background-color: transparent;
   overflow: visible;
 }
-.global-settings-bento-stack {
+.global-settings-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
   inline-size: 100%;
   block-size: 100%;
-  min-block-size: 0;
-}
-.global-settings-bento-card {
-  display: flex;
-  flex-direction: column;
   min-block-size: 0;
   border-radius: var(--rounded-panel);
   background-color: var(--glass-surface);
@@ -1149,37 +1146,24 @@ dialog.ui-drawer.global-settings-drawer {
   isolation: isolate;
   overflow: hidden;
 }
-.global-settings-bento-card[data-bento-slot="main"] {
-  flex: 1 1 auto;
-  min-block-size: 0;
-}
-.global-settings-bento-card[data-bento-slot="runtime"] {
-  flex: none;
-  padding: var(--spacing-md) var(--spacing-lg);
-  background-color: color-mix(in srgb, var(--colors-review) 7%, var(--glass-surface));
-}
-.global-settings-bento-card[data-bento-slot="profile"] {
-  flex: none;
-  padding: var(--spacing-sm) var(--spacing-lg);
-}
 .global-settings-main-layout {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: 140px minmax(0, 1fr);
   flex: 1 1 auto;
   min-block-size: 0;
   overflow: hidden;
+  background: transparent;
 }
 .global-settings-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-md) var(--spacing-sm);
-  border-inline-end: 1px solid var(--colors-border);
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+  background: transparent;
+  border: 0;
   overflow-y: auto;
 }
 .global-settings-nav-item {
-  position: relative;
-  isolation: isolate;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -1195,7 +1179,9 @@ dialog.ui-drawer.global-settings-drawer {
   text-align: start;
 }
 .global-settings-nav-item[data-active="true"] {
+  background: var(--fill-selected);
   color: var(--colors-text);
+  font-weight: 600;
 }
 .global-settings-nav-item:not([data-active="true"]):hover {
   background: var(--fill-hover);
@@ -1204,13 +1190,6 @@ dialog.ui-drawer.global-settings-drawer {
 html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-}
-.global-settings-nav-pill {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: var(--rounded-md);
-  background: var(--fill-selected);
 }
 .global-settings-nav-icon {
   display: inline-flex;
@@ -1227,12 +1206,24 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
-  padding: var(--spacing-md) var(--spacing-lg);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: transparent;
+  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
 }
 .global-settings-stage {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
+  gap: var(--spacing-lg);
+  background: transparent;
+}
+.global-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .global-settings-bg-grid {
   display: grid;
@@ -1243,11 +1234,11 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  min-block-size: 32px;
+  min-block-size: var(--list-row-height);
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-md);
-  background: var(--fill-control);
+  background: transparent;
   color: var(--colors-text-secondary);
   font: var(--typography-label);
   cursor: pointer;
@@ -1259,7 +1250,7 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-bg-option[data-selected="true"] {
   background: var(--fill-selected);
   color: var(--colors-text);
-  box-shadow: inset 0 0 0 1px var(--colors-border-strong);
+  font-weight: 500;
 }
 html[data-input-modality="keyboard"] .global-settings-bg-option:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1290,6 +1281,7 @@ html[data-input-modality="keyboard"] .global-settings-bg-option:focus-visible {
 }
 .global-settings-bot-row[data-selected="true"] {
   background: var(--fill-selected);
+  font-weight: 500;
 }
 html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1321,6 +1313,10 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   justify-content: space-between;
   gap: var(--spacing-sm);
   min-inline-size: 0;
+  min-block-size: 40px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--rounded-md);
+  background: var(--fill-hover);
 }
 .global-settings-runtime-info {
   flex: 1 1 auto;
@@ -1329,32 +1325,18 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
 .global-settings-runtime-text {
   min-inline-size: 0;
 }
-.global-settings-profile-summary {
+.global-settings-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+}
+.global-settings-version-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-sm);
-  inline-size: 100%;
-  min-block-size: 36px;
-  padding: var(--spacing-xs) 0;
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text);
-  cursor: pointer;
-}
-.global-settings-profile-summary:hover {
-  color: var(--colors-text);
-}
-html[data-input-modality="keyboard"] .global-settings-profile-summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.global-settings-profile-identity {
-  min-inline-size: 0;
-}
-.global-settings-profile-panel {
-  padding-block: var(--spacing-sm) var(--spacing-xs);
+  min-block-size: var(--list-row-height);
+  padding-block-start: var(--spacing-sm);
+  color: var(--colors-text-tertiary);
 }
 .global-settings-version {
   font-variant-numeric: tabular-nums;
@@ -1371,8 +1353,6 @@ html[data-input-modality="keyboard"] .global-settings-profile-summary:focus-visi
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
-    border-inline-end: 0;
-    border-block-end: 1px solid var(--colors-border);
     padding: var(--spacing-xs) var(--spacing-sm);
   }
   .global-settings-nav-item {
@@ -1383,12 +1363,12 @@ html[data-input-modality="keyboard"] .global-settings-profile-summary:focus-visi
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-/* 标题栏：48px 定高 + 底部分割线，左右 16px 与内容区对齐。 */
+/* 标题栏：48px 定高，左右 16px 与内容区对齐，不叠边框线。 */
 .global-settings-drawer .ui-panel-header {
   block-size: var(--panel-header-height);
   padding-block: 0;
   padding-inline: var(--spacing-lg);
-  box-shadow: 0 1px 0 var(--colors-border);
+  box-shadow: none;
 }
 .global-settings-drawer .ui-panel-header .ui-panel-title {
   color: var(--colors-text);
@@ -1408,42 +1388,30 @@ html[data-input-modality="keyboard"] .global-settings-profile-summary:focus-visi
   background: var(--fill-hover);
   color: var(--colors-text);
 }
-.global-settings-drawer .ui-panel-body {
-  margin-block-start: 0;
-  padding: var(--spacing-lg);
-}
-.global-settings-drawer .ui-panel-body > .ui-stack { gap: var(--spacing-lg); }
-/* 分组卡片：以底色分组取代重复的组标题，内边距 16、行间距 16、标签到控件 8。 */
-.global-settings-drawer .global-settings-card {
-  padding: var(--spacing-lg);
-  border-radius: var(--rounded-lg);
-  background: var(--glass-card-surface);
-  border: 1px solid var(--glass-card-border);
-}
-.global-settings-drawer .global-settings-card .astryx-form-layout,
-.global-settings-drawer .global-settings-card .review-author-popover { gap: var(--spacing-lg); }
+.global-settings-drawer .global-settings-section .astryx-form-layout,
+.global-settings-drawer .global-settings-section .review-author-popover { gap: var(--spacing-lg); }
 .global-settings-drawer .astryx-field { gap: var(--spacing-sm); }
 .global-settings-drawer .astryx-field-label {
   color: var(--colors-text-secondary);
   font: var(--typography-label);
   letter-spacing: 0;
 }
-/* 输入框：36px 高、8px 圆角、surface 填充 + 1px 描边，聚焦用统一 focus ring。 */
-.global-settings-drawer .global-settings-card .astryx-text-input.astryx-text-input {
+/* 输入框：36px 定高、8px 圆角、极简中性 fill-control 填充（无外描边），键盘聚焦用统一 focus ring。 */
+.global-settings-drawer .global-settings-section .astryx-text-input.astryx-text-input {
   min-block-size: 36px;
   block-size: 36px;
   padding-inline: var(--spacing-md);
   border-radius: var(--rounded-md);
-  background-color: var(--colors-surface);
-  box-shadow: inset 0 0 0 1px var(--colors-border-strong);
+  background-color: var(--fill-control);
+  box-shadow: none;
   color: var(--colors-text);
 }
-html[data-input-modality="keyboard"] .global-settings-drawer .global-settings-card .astryx-text-input.astryx-text-input:focus-within {
-  box-shadow: inset 0 0 0 1px var(--focus-ring), 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent);
+html[data-input-modality="keyboard"] .global-settings-drawer .global-settings-section .astryx-text-input.astryx-text-input:focus-within {
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .global-settings-drawer .astryx-text-input input { font: var(--typography-body); color: var(--colors-text); }
 .global-settings-drawer .astryx-text-input input::placeholder { color: var(--colors-text-tertiary); }
-/* 分段控件：槽 = fill-control，选中滑块 = surface，36px 高、2px 内边距。 */
+/* 分段控件：槽 = fill-control，选中滑块 = fill-thumb，36px 定高、2px 内边距。 */
 .global-settings-drawer .astryx-segmented-control {
   min-block-size: 36px;
   block-size: 36px;
