@@ -4,7 +4,7 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  inline-size: min(320px, 100%);
+  inline-size: 100%;
   max-block-size: 280px;
   border-radius: var(--rounded-lg);
   overflow: hidden;

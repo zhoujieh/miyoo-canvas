@@ -1,6 +1,68 @@
 import { normalizeAnchorRouteKey } from '@miyoo/schema/element-anchor';
 
 export const PIN_SIZE = 34;
+export const COMMENT_CURSOR_SAFE_MARGIN_PX = 20;
+export const COMMENT_SAFE_ZONE_SELECTORS = [
+  '[data-testid="unified-avatar-pin"]',
+  '.unified-avatar-pin',
+  '[data-testid="free-canvas-parked-pin"]',
+  '[data-testid="inline-parked-pin"]',
+  '[data-draft-pin]',
+  '[data-testid="companion-entry-portal"]',
+  '.companion-entry-portal',
+  '.canvas-inline-surface',
+  '.empty-canvas-chat-composer',
+  '[data-testid="companion-agent-popover"]',
+  '.slash-command-menu',
+].join(', ');
+
+/**
+ * 判断视口坐标是否落在任一矩形外扩 `margin` 像素后的安全缓冲区内。
+ */
+export function isPointInCommentSafeZone(point, rects = [], margin = COMMENT_CURSOR_SAFE_MARGIN_PX) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  if (!Array.isArray(rects) || rects.length === 0) return false;
+  const pad = Number.isFinite(margin) && margin >= 0 ? margin : COMMENT_CURSOR_SAFE_MARGIN_PX;
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i];
+    if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.top)) continue;
+    const right = Number.isFinite(r.right) ? r.right : (Number.isFinite(r.width) ? r.left + r.width : NaN);
+    const bottom = Number.isFinite(r.bottom) ? r.bottom : (Number.isFinite(r.height) ? r.top + r.height : NaN);
+    if (!(right > r.left) || !(bottom > r.top)) continue;
+    if (point.x >= r.left - pad && point.x <= right + pad && point.y >= r.top - pad && point.y <= bottom + pad) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 采集当前文档中所有头像钉、评论/Chat 输入框、会话卡及浮层菜单的可见视口矩形。
+ */
+export function collectCommentSafeZoneRects(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+  const nodes = doc.querySelectorAll(COMMENT_SAFE_ZONE_SELECTORS);
+  const rects = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (!el || typeof el.getBoundingClientRect !== 'function') continue;
+    const rect = el.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) rects.push(rect);
+  }
+  return rects;
+}
+
+/**
+ * 便捷判定：给定视口坐标是否处于评论模式安全缓冲区内。
+ */
+export function isClientPointInCommentSafeZone(
+  point,
+  doc = typeof document !== 'undefined' ? document : null,
+  margin = COMMENT_CURSOR_SAFE_MARGIN_PX,
+) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  return isPointInCommentSafeZone(point, collectCommentSafeZoneRects(doc), margin);
+}
 export const COMPOSER_WIDTH = 320;
 export const VOICE_COMPOSER_WIDTH = 220;
 export const COMPOSER_MIN_HEIGHT = 44;

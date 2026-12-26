@@ -11,6 +11,7 @@ import { useCanvasBridgeSubscriptions, useCanvasCameraActions, useCanvasLiveRunt
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { useFlowLinks } from '../flow/use-flow-links';
 import { dispatchCanvasDeleteKeydown } from '../review/review-tools';
+import { isClientPointInCommentSafeZone } from '../review/review-geometry.mjs';
 import { useCanvasZoomTool } from './use-canvas-zoom-tool';
 import { elementsInMarquee, mergePaintedScene, resolveEffectiveSelection, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
@@ -332,7 +333,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
       if (message.type !== BRIDGE_PAGE_TYPES.COMMENT_POINTER || bridges.get(primarySelected) !== selectedFrame ||
           selectedFrame.documentKey !== selectedDocument || (message.point && area.current?.hasAttribute('data-space-pan'))) return;
-      if (message.point) setPointer({ ...message.point, frame: selectedDocument });
+      if (message.point && !isClientPointInCommentSafeZone(message.point)) setPointer({ ...message.point, frame: selectedDocument });
       else setPointer(previous => previous?.frame === selectedDocument ? null : previous);
     });
     return () => {
@@ -481,6 +482,7 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     }
     if (previous.blank && !previous.moved) {
       if (mode === 'comment' && canCollaborateAgent && !isPublicReview && !previous.space && onFreeCanvasChat) {
+        if (isClientPointInCommentSafeZone({ x: event.clientX, y: event.clientY })) { setPointer(null); return; }
         setPointer(null);
         const worldPoint = sections.clientToWorld(event.clientX, event.clientY);
         onFreeCanvasChat({
@@ -525,9 +527,10 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
       onPointerDown={beginPan} onPointerMove={event => {
         free.moveElementGesture(event); boardResize.handlePointerMove(event); sections.handlePointerMove(event); moveBoardDrag(event); guides.move(event); movePan(event);
         if (mode === 'comment') {
-          const overInteractiveControl = Boolean(event.target.closest?.('[data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule, .canvas-guide, .companion-entry-portal, .unified-pin-layer, .canvas-pin-layer, .canvas-inline-surface, button:not(.board-hit-target), a, input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'));
+          const inSafeZone = isClientPointInCommentSafeZone({ x: event.clientX, y: event.clientY });
+          const overInteractiveControl = Boolean(inSafeZone || event.target.closest?.('[data-canvas-controls], .board-heading, .board-title-actions, .section-title-capsule, .canvas-guide, .companion-entry-portal, .unified-pin-layer, .canvas-pin-layer, .canvas-inline-surface, button:not(.board-hit-target), a, input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'));
           const canFreeChatPointer = Boolean(canCollaborateAgent && !isPublicReview && onFreeCanvasChat && !overInteractiveControl);
-          const overValidTarget = Boolean(event.target.closest?.('.board-hit-target') || canFreeChatPointer);
+          const overValidTarget = Boolean(!inSafeZone && (event.target.closest?.('.board-hit-target') || canFreeChatPointer));
           if (overValidTarget && event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
             if (!event.buttons) setPointer({ x: event.clientX, y: event.clientY });
             else if (gesture.current?.moved) setPointer(null);

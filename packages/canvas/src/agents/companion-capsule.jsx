@@ -373,6 +373,7 @@ export function CompanionCapsule({
             key="slash-menu"
             ref={slash.menuRef}
             anchorRef={capsuleRef}
+            inputRef={inputRef}
             items={slash.slashItems}
             selectedIds={selectedSlashIds}
             query={slash.query}

@@ -369,7 +369,7 @@ export function CompanionSessionCard({
       <AnimatePresence>
         {slash.slashOpen && (
           <SlashCommandMenu
-            key="slash-menu" ref={slash.menuRef} anchorRef={composerShellRef} items={slash.slashItems} selectedIds={selectedSlashIds}
+            key="slash-menu" ref={slash.menuRef} anchorRef={composerShellRef} inputRef={inputRef} items={slash.slashItems} selectedIds={selectedSlashIds}
             query={slash.query} resetKey={slash.slashSig} placement="top" onSelect={slash.handleChooseSlashItem} onClose={slash.closeSlashMenu}
           />
         )}

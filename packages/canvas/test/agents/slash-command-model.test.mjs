@@ -200,9 +200,14 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
       { preferredPlacement: 'top' },
     );
     assert.equal(above.placement, 'top');
-    assert.equal(above.width, 320);
+    assert.equal(above.width, 368, '368px 胶囊下斜杠菜单应精确等宽');
     assert.equal(above.left, 420);
     assert.equal(above.style.bottom, `${900 - 520 + 6}px`);
+
+    // 420px 会话卡与 560px 空画布全局 Chat 均精确等宽（受视口安全内边距钳位）
+    assert.equal(computeSlashMenuPortalPosition({ left: 100, top: 500, width: 420, height: 60 }, { width: 1440, height: 900 }).width, 420);
+    assert.equal(computeSlashMenuPortalPosition({ left: 100, top: 500, width: 560, height: 60 }, { width: 1440, height: 900 }).width, 560);
+    assert.equal(computeSlashMenuPortalPosition({ left: 10, top: 500, width: 560, height: 60 }, { width: 400, height: 900 }).width, 400 - 24);
 
     // 锚点靠近顶边（top < 240）且下方空间充足 → 自动翻转向下
     const flipped = computeSlashMenuPortalPosition(
@@ -212,7 +217,76 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     );
     assert.equal(flipped.placement, 'bottom');
     assert.equal(flipped.style.top, `${148 + 6}px`);
-    assert.equal(flipped.left, 1440 - 320 - 12);
+    assert.equal(flipped.left, 1440 - 368 - 12);
+  });
+
+  test('[业务] bindSlashMenuDismissListeners：外部/输入框点击、右键、外部 focusin、window blur、非菜单 wheel、Escape 均关闭且不阻塞聚焦', async () => {
+    const { bindSlashMenuDismissListeners } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const makeBus = () => {
+      const map = new Map();
+      return {
+        addEventListener(t, fn) { const l = map.get(t) ?? []; l.push(fn); map.set(t, l); },
+        removeEventListener(t, fn) { map.set(t, (map.get(t) ?? []).filter(x => x !== fn)); },
+        emit(t, ev = {}) { for (const fn of map.get(t) ?? []) fn(ev); },
+      };
+    };
+    const doc = makeBus();
+    const win = makeBus();
+    const menuNode = { id: 'menu' };
+    const inputNode = { id: 'input' };
+    const otherNode = { id: 'other' };
+    const menuRef = { current: { contains: t => t === menuNode } };
+    const inputRef = { current: { contains: t => t === inputNode } };
+    const reasons = [];
+    const dispose = bindSlashMenuDismissListeners({
+      doc,
+      win,
+      menuRef,
+      inputRef,
+      onClose: reason => reasons.push(reason),
+    });
+
+    // 菜单内部点击与滚动不关闭；输入框内部 focusin（键盘打字过滤）不误关
+    doc.emit('pointerdown', { type: 'pointerdown', target: menuNode });
+    win.emit('wheel', { target: menuNode });
+    doc.emit('focusin', { target: inputNode });
+    assert.deepEqual(reasons, []);
+
+    // 点击输入框本身立即关闭，且不 preventDefault / stopPropagation 吞掉聚焦
+    let prevented = false;
+    let stopped = false;
+    doc.emit('pointerdown', {
+      type: 'pointerdown',
+      target: inputNode,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+    assert.deepEqual(reasons, ['outside']);
+    assert.equal(prevented, false);
+    assert.equal(stopped, false);
+
+    // 外部点击、右键、外部 focusin、window blur、画布 wheel、Escape 均关闭
+    for (const [label, fire, expected] of [
+      ['outside pointerdown', () => doc.emit('pointerdown', { type: 'pointerdown', target: otherNode }), 'outside'],
+      ['contextmenu', () => doc.emit('contextmenu', { type: 'contextmenu', target: otherNode }), 'outside'],
+      ['external focusin', () => doc.emit('focusin', { target: otherNode }), 'outside'],
+      ['window blur', () => win.emit('blur', {}), 'outside'],
+      ['outside wheel', () => win.emit('wheel', { target: otherNode }), 'outside'],
+      ['escape', () => doc.emit('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} }), 'escape'],
+    ]) {
+      reasons.length = 0;
+      fire();
+      assert.deepEqual(reasons, [expected], label);
+    }
+
+    dispose();
+    reasons.length = 0;
+    doc.emit('pointerdown', { type: 'pointerdown', target: otherNode });
+    win.emit('blur', {});
+    assert.deepEqual(reasons, [], '卸载后应清理所有监听');
   });
 
   test('[业务] SlashCommandMenu：自治 activeIndex、纯 DOM 激活态（零 layoutId 伪层）与键盘导航自动滚动列表', async () => {

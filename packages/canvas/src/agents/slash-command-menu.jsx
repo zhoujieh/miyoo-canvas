@@ -92,14 +92,15 @@ export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
 export function computeSlashMenuPortalPosition(
   anchorRect,
   viewport = { width: 1280, height: 720 },
-  { preferredPlacement = 'top', gap = 6, maxWidth = 320, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
+  { preferredPlacement = 'top', gap = 6, maxWidth = Infinity, minWidth = 240, viewportPadding = 12, flipThreshold = 240 } = {},
 ) {
   if (!anchorRect || !Number.isFinite(anchorRect.left) || !Number.isFinite(anchorRect.top)) return null;
   const vpW = Number.isFinite(viewport?.width) && viewport.width > 0 ? viewport.width : 1280;
   const vpH = Number.isFinite(viewport?.height) && viewport.height > 0 ? viewport.height : 720;
-  const anchorWidth = Number.isFinite(anchorRect.width) && anchorRect.width > 0 ? anchorRect.width : maxWidth;
+  const resolvedMax = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : Infinity;
+  const anchorWidth = Number.isFinite(anchorRect.width) && anchorRect.width > 0 ? anchorRect.width : minWidth;
   const anchorBottom = Number.isFinite(anchorRect.bottom) ? anchorRect.bottom : anchorRect.top + (anchorRect.height || 0);
-  const width = Math.round(Math.min(maxWidth, Math.max(minWidth, anchorWidth), Math.max(160, vpW - viewportPadding * 2)));
+  const width = Math.round(Math.min(resolvedMax, Math.max(minWidth, anchorWidth), Math.max(160, vpW - viewportPadding * 2)));
   const spaceAbove = anchorRect.top - viewportPadding;
   const spaceBelow = vpH - anchorBottom - viewportPadding;
   let placement = preferredPlacement === 'bottom' ? 'bottom' : 'top';
@@ -302,6 +303,57 @@ export function useSlashCommandTrigger({
  *   连续长按 `ArrowUp` / `ArrowDown` 或鼠标悬停仅重绘受影响的两个菜单项，绝不触发父级胶囊/会话卡重渲染；
  * - 当传入 `anchorRef` 且运行于浏览器环境时，通过 `createPortal(..., document.body)` 脱离父层毛玻璃嵌套。
  */
+/**
+ * 统一绑定 `/` 斜杠命令菜单的关闭监听（对齐 `AgentPickerPopover`）：
+ * - 菜单外部 `pointerdown` / `contextmenu`（含点击回到输入框本体）立即关闭，且绝不 `preventDefault` 吞掉聚焦；
+ * - `focusin` 移出菜单与输入框、`window blur`（点击画板 iframe）、非菜单区 `wheel` 缩放/平移、`Escape` 均立即关闭。
+ */
+export function bindSlashMenuDismissListeners({
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+  menuRef = null,
+  inputRef = null,
+  onClose = null,
+} = {}) {
+  if (!doc || !win || typeof onClose !== 'function') return () => {};
+  const inMenu = target => Boolean(target && menuRef?.current?.contains?.(target));
+  const inInput = target => Boolean(target && inputRef?.current?.contains?.(target));
+  const onOutsidePointer = event => {
+    if (inMenu(event?.target)) return;
+    onClose('outside');
+  };
+  const onFocusIn = event => {
+    if (inMenu(event?.target) || inInput(event?.target)) return;
+    onClose('outside');
+  };
+  const onWindowBlur = () => onClose('outside');
+  const onWheel = event => {
+    if (inMenu(event?.target)) return;
+    onClose('outside');
+  };
+  const onKeyDown = event => {
+    if (event?.key === 'Escape') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onClose('escape');
+    }
+  };
+  doc.addEventListener('pointerdown', onOutsidePointer, true);
+  doc.addEventListener('contextmenu', onOutsidePointer, true);
+  doc.addEventListener('focusin', onFocusIn, true);
+  doc.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('blur', onWindowBlur);
+  win.addEventListener('wheel', onWheel, true);
+  return () => {
+    doc.removeEventListener('pointerdown', onOutsidePointer, true);
+    doc.removeEventListener('contextmenu', onOutsidePointer, true);
+    doc.removeEventListener('focusin', onFocusIn, true);
+    doc.removeEventListener('keydown', onKeyDown, true);
+    win.removeEventListener('blur', onWindowBlur);
+    win.removeEventListener('wheel', onWheel, true);
+  };
+}
+
 export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   items = EMPTY,
   activeIndex: controlledActiveIndex,
@@ -315,9 +367,11 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   emptyLabel = '未找到匹配的 Skill 或 MCP',
   className = '',
   anchorRef = null,
+  inputRef = null,
   portal = true,
 }, ref) {
   const reduced = Boolean(useReducedMotion());
+  const menuRootRef = useRef(null);
   const listRef = useRef(null);
   const lastPointerPosRef = useRef({ x: null, y: null });
   const keyboardNavRef = useRef(false);
@@ -501,8 +555,18 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     ? { duration: MOTION_DURATION.reduced, ease: MOTION_EASE.out }
     : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
+  useEffect(() => {
+    if (!onClose) return undefined;
+    return bindSlashMenuDismissListeners({
+      menuRef: menuRootRef,
+      inputRef,
+      onClose: () => liveRef.current.onClose?.(),
+    });
+  }, [onClose, inputRef]);
+
   const menuNode = (
     <motion.div
+      ref={menuRootRef}
       className={['slash-command-menu', 'ui-glass', usePortal ? 'slash-command-menu--portal' : '', className].filter(Boolean).join(' ')}
       data-testid="slash-command-menu"
       data-placement={normalizedPlacement}
