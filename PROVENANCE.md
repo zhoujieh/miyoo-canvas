@@ -202,6 +202,7 @@
 - `packages/canvas/src/ui/miyoo-status-ring.jsx`
 - `packages/canvas/src/ui/motion/index.jsx`
 - `packages/canvas/src/ui/motion/motion.css`
+- `packages/canvas/src/ui/motion/settings-stack.jsx`
 - `packages/canvas/src/ui/motion/spring-world.mjs`
 - `packages/canvas/src/ui/panel-state.mjs`
 - `packages/canvas/src/ui/primitives.css`
@@ -215,6 +216,7 @@
 - `packages/canvas/src/workspace/floating-panel.jsx`
 - `packages/canvas/src/workspace/floating-panel.mjs`
 - `packages/canvas/src/workspace/global-settings-menu.jsx`
+- `packages/canvas/src/workspace/global-settings-runtime.mjs`
 - `packages/canvas/src/workspace/host-browser.mjs`
 - `packages/canvas/src/workspace/preferences.mjs`
 - `packages/canvas/src/workspace/theme-toggle.jsx`

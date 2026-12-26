@@ -225,7 +225,7 @@ test('[业务] voice-comment-model：模式区分、来源文案 5 态与 OpenAI
   }), false);
 });
 
-test('[业务] global-settings-menu：个人语音 API 折叠区默认展开（#192）', async () => {
+test('[业务] global-settings-menu：个人语音 API 折叠区无个人配置时默认收起', async () => {
   const mod = await loadBundledModule(
     `${canvasRoot}/src/workspace/global-settings-menu.jsx`,
     { shimReactDom: true },
@@ -239,6 +239,25 @@ test('[业务] global-settings-menu：个人语音 API 折叠区默认展开（#
   const voiceApiSection = sections.find(section => section.id === 'voice-api-config');
   assert.ok(voiceApiSection, '应包含个人语音 API 设置区');
   assert.equal(voiceApiSection.content.props['data-testid'], 'global-settings-voice-api');
-  assert.equal(voiceApiSection.content.props.defaultIsOpen, true);
+  assert.equal(voiceApiSection.content.props.defaultIsOpen, false);
+});
+
+test('[持久化] preferences：语音停顿自动顺句与发送前自动结构化默认开启并支持持久化', () => {
+  const browser = createMockBrowser();
+  const store = createPreferencesStore(browser);
+  assert.equal(store.getSnapshot().voiceAutoPolish, true);
+  assert.equal(store.getSnapshot().voiceAutoStructure, true);
+
+  store.setVoiceAutoPolish(false);
+  assert.equal(store.getSnapshot().voiceAutoPolish, false);
+  assert.equal(browser._map.get('miyoo-voice-auto-polish'), 'false');
+
+  store.setVoiceAutoStructure(false);
+  assert.equal(store.getSnapshot().voiceAutoStructure, false);
+  assert.equal(browser._map.get('miyoo-voice-auto-structure'), 'false');
+
+  const reloaded = createPreferencesStore(browser);
+  assert.equal(reloaded.getSnapshot().voiceAutoPolish, false);
+  assert.equal(reloaded.getSnapshot().voiceAutoStructure, false);
 });
 

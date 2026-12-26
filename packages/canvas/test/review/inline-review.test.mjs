@@ -347,10 +347,10 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*sections=\{globalSettingsSections\}/);
-  assert.doesNotMatch(menuSource, /global-settings-theme/);
+  assert.match(menuSource, /id:\s*'theme'[\s\S]*global-settings-theme/);
   assert.doesNotMatch(menuSource, /global-settings-a11y/);
   assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
-  assert.doesNotMatch(menuSource, /hide-device-notch|global-settings-hide-device-notch/);
+  assert.match(menuSource, /<SettingsBentoStack[\s\S]*<SettingsBentoCard[\s\S]*slot="main"/);
 
   const headerSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
   assert.match(headerSource, /<ThemeToggle\s+inCapsule\s*\/>/);
@@ -371,7 +371,7 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
   assert.match(shellCss, /global-settings-drawer[\s\S]*inset-block-start:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)/);
-  assert.match(motionCss, /global-settings-drawer[\s\S]*translateX\(calc\(100% \+ var\(--spacing-sm\)\)\)/);
+  assert.match(shellCss, /\.global-settings-bento-card\s*\{[\s\S]*background-color:\s*var\(--glass-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-filter\);/);
   assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*global-settings-drawer[\s\S]*transform:\s*none/);
 
   const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');

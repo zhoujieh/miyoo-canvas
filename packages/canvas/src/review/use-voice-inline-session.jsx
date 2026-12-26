@@ -11,6 +11,7 @@ import {
 } from './voice-companion-model.mjs';
 import { extractVoiceHotwords } from './voice-hotwords.mjs';
 import { createVoiceLocalStreamClient } from './voice-local-stream-client.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import {
   handleBrowserDictationError,
   shouldAutoFinalizeDictationOnEnd,
@@ -77,7 +78,18 @@ export function useVoiceInlineSession({
   const pausePolishRef = useRef(null);
   if (!pausePolishRef.current) {
     pausePolishRef.current = createPausePolishController({
-      polishFn: params => runtimeRef.current.requestPolish(params),
+      polishFn: params => {
+        if (preferencesStore?.getSnapshot()?.voiceAutoPolish === false) {
+          return Promise.resolve({
+            ok: true,
+            text: params.text,
+            source: 'bypass',
+            degraded: false,
+            runtimeState: 'disabled',
+          });
+        }
+        return runtimeRef.current.requestPolish(params);
+      },
       getContext: () => ({ hotwords: getCurrentHotwords(), lockedSegments: liveRef.current.lockedSegments }),
       onPolishingChange: isPolishing => setLive(prev => (prev.isPolishing === isPolishing ? prev : { ...prev, isPolishing })),
       onFinalize: (finalizedClause, meta) => {
@@ -222,9 +234,12 @@ export function useVoiceInlineSession({
     const trimmed = String(merged || '').trim();
     setLevels(idleLevels);
     if (trimmed && currentSnapshot.targetKind === 'prompt') {
-      const polished = await runtimeRef.current.requestPolish({
-        mode: 'submit', text: trimmed, hotwords: getCurrentHotwords(), lockedSegments: liveRef.current.lockedSegments,
-      });
+      const shouldStructure = preferencesStore?.getSnapshot()?.voiceAutoStructure !== false;
+      const polished = shouldStructure
+        ? await runtimeRef.current.requestPolish({
+          mode: 'submit', text: trimmed, hotwords: getCurrentHotwords(), lockedSegments: liveRef.current.lockedSegments,
+        })
+        : { text: trimmed };
       await onCommitRef.current?.({ snapshot: currentSnapshot, summary: polished.text || trimmed, transcript: trimmed, attachment: null });
       streamClient?.confirmSent?.();
       resetLiveDraft();
@@ -289,7 +304,8 @@ export function useVoiceInlineSession({
     }
     const trimmed = String(baseText || '').trim();
     let finalText = trimmed;
-    if (trimmed && serverMode !== 'public-review' && (curLive.backend !== 'idle' || curLive.lockedSegments.length > 0 || stateRef.current.phase === 'recording')) {
+    const shouldStructure = preferencesStore?.getSnapshot()?.voiceAutoStructure !== false;
+    if (shouldStructure && trimmed && serverMode !== 'public-review' && (curLive.backend !== 'idle' || curLive.lockedSegments.length > 0 || stateRef.current.phase === 'recording')) {
       const res = await runtimeRef.current.requestPolish({
         mode: 'submit', text: trimmed, hotwords: getCurrentHotwords(), lockedSegments: curLive.lockedSegments,
       });

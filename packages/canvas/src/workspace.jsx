@@ -517,6 +517,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
             onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
             sections={globalSettingsSections}
+            serverMode={capabilities.serverMode}
+            appVersion={data?.runtime?.version ?? ''}
+            agentLaunch={agentLaunch}
+            projectId={data.scope}
+            storage={storage()}
             placement="below" alignment="end" />
         </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} hidden />

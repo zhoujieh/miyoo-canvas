@@ -17,6 +17,8 @@ function environment(saved = {}) {
 const defaultVoiceFields = {
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
+  voiceAutoPolish: true,
+  voiceAutoStructure: true,
 };
 
 test('[持久化] 字体大小与画布背景默认标准/默认，切换后持久化并在重建时恢复', () => {

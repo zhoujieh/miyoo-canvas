@@ -98,4 +98,25 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.match(closedDrawerHtml, /data-state="closing"/);
     assert.match(closedDrawerHtml, /global-settings-drawer/);
   });
+
+  test('[业务] getSettingsCardMotionProps：三卡错峰入退场 → 首帧 opacity: 1、反向错峰收回与减敏降级', async () => {
+    const { getSettingsCardMotionProps, SETTINGS_MOTION_SPEC } = await loadBundledModule('src/ui/motion/index.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    const topCard = getSettingsCardMotionProps({ index: 0, total: 3, reduced: false });
+    const bottomCard = getSettingsCardMotionProps({ index: 2, total: 3, reduced: false });
+
+    assert.equal(topCard.initial.opacity, 1, '毛玻璃卡入场首帧必须 opacity: 1');
+    assert.equal(topCard.animate.transition.opacity.duration, 0);
+    assert.equal(topCard.animate.transition.x.delay, 0);
+    assert.equal(bottomCard.animate.transition.x.delay, 2 * SETTINGS_MOTION_SPEC.cardEnterStagger);
+    assert.ok(bottomCard.exit.transition.delay < topCard.exit.transition.delay, '退场应自下而上反向错峰');
+
+    const reducedCard = getSettingsCardMotionProps({ index: 1, total: 3, reduced: true });
+    assert.equal(reducedCard.initial.x, undefined, '减敏模式下关闭水平位移');
+    assert.equal(reducedCard.exit.x, undefined, '减敏模式下关闭退场位移');
+    assert.equal(reducedCard.animate.transition.duration, SETTINGS_MOTION_SPEC.reducedDuration);
+  });
 });
