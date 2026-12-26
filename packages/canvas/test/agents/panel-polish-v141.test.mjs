@@ -317,6 +317,81 @@ test('[业务] 0 会话传入 view=sessions 时 resolveEffectivePickerView 统�
   }));
   assert.match(html, /data-agent-picker-active-view="create"/);
   assert.match(html, /data-testid="agent-launch-models"/);
+  assert.match(html, /data-testid="agent-picker-model-pill"[^>]*>[\s\S]*?data-glyph="Check"/, '滑动胶囊内应承载右侧选中对勾图标确保同帧同步');
   assert.match(html, /Sonnet 4/);
   assert.match(html, /Opus 4/);
+});
+
+test('[业务] useAgentLaunch 挂载即非阻塞预热首选与其余可启动 Agent 模型清单，后续命中缓存不重复请求', async () => {
+  const { useAgentLaunch } = await loadBundledModule('src/agents/use-agent-launch.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const modelCalls = [];
+  let catalogCalls = 0;
+  const adapter = {
+    id: 'test-orca',
+    fetchCatalog: async () => {
+      catalogCalls += 1;
+      return {
+        loaded: true,
+        available: true,
+        defaultAgentId: 'claude',
+        agents: [
+          { id: 'claude', name: 'Claude', brand: 'claude' },
+          { id: 'codex', name: 'Codex', brand: 'codex' },
+        ],
+      };
+    },
+    fetchModels: async agentId => {
+      modelCalls.push(agentId);
+      return { ok: true, models: [{ id: `${agentId}-m1`, label: `${agentId} M1` }] };
+    },
+    launchSession: async () => ({ ok: true }),
+  };
+
+  // 用轻量 fake hook 环境执行 useAgentLaunch 并冲洗 effect，验证自动预热顺序与缓存去重
+  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const canvasRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const states = []; const refs = []; const effects = []; let si = 0; let ri = 0; let ei = 0;
+  globalThis.__FAKE_LAUNCH_HOOK__ = {
+    useState(init) { const i = si++; if (!(i in states)) states[i] = typeof init === 'function' ? init() : init; return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; },
+    useRef(init) { const i = ri++; if (!(i in refs)) refs[i] = { current: init }; return refs[i]; },
+    useCallback: fn => fn,
+    useEffect(fn) { effects[ei++] = fn; },
+  };
+  try {
+    const built = await buildAndStop({
+      absWorkingDir: canvasRoot, entryPoints: ['src/agents/use-agent-launch.jsx'], bundle: true, write: false, format: 'esm', platform: 'node',
+      plugins: [{
+        name: 'fake-react-launch',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'frl', namespace: 'frl' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'frl' }, () => ({
+            contents: 'const H=()=>globalThis.__FAKE_LAUNCH_HOOK__; export const useState=(...a)=>H().useState(...a); export const useRef=(...a)=>H().useRef(...a); export const useCallback=(...a)=>H().useCallback(...a); export const useEffect=(...a)=>H().useEffect(...a);',
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+    const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+    const { AGENT_LAUNCH_PREF_KEY } = await import('../../src/agents/agent-launch-model.mjs');
+    const storage = { getItem: key => (key === AGENT_LAUNCH_PREF_KEY ? JSON.stringify({ agentId: 'codex' }) : null), setItem() {} };
+    const api = mod.useAgentLaunch({ connected: true, enabled: true, storage, adapter });
+    const cleanups = effects.map(fn => fn());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(catalogCalls, 1);
+    assert.deepEqual(modelCalls, ['codex', 'claude'], '应优先预热偏好 Agent（codex），再预热其余可启动 Agent（claude）');
+
+    // 二次调用 ensureModels 直接命中缓存，不重复请求
+    const cached = await api.ensureModels('codex');
+    assert.equal(cached[0]?.id, 'codex-m1');
+    assert.equal(modelCalls.length, 2);
+    for (const c of cleanups) if (typeof c === 'function') c();
+  } finally {
+    delete globalThis.__FAKE_LAUNCH_HOOK__;
+  }
+  assert.equal(typeof useAgentLaunch, 'function');
 });

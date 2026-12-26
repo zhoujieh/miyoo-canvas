@@ -1084,11 +1084,20 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-picker-model-pill {
   position: absolute;
   inset: 0 auto auto 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline-end: 8px;
   border-radius: calc(var(--rounded-panel) - 6px);
   background: var(--fill-hover);
+  color: var(--colors-text);
   pointer-events: none;
   z-index: 0;
   will-change: transform;
+}
+.agent-picker-models-list[data-has-pill="true"] .agent-picker-model-item .agent-picker-check {
+  visibility: hidden;
 }
 .agent-picker-model-item {
   position: relative;

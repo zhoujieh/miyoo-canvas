@@ -506,7 +506,7 @@ export function AgentPickerPanel({
 
                   <div className="agent-picker-models-pane">
                     <div ref={modelListRef} className="agent-picker-models-list" role="listbox" aria-label="选择模型" data-testid="agent-launch-models">
-                      {currentModels.length > 0 && <motion.div className="agent-picker-model-pill" data-testid="agent-picker-model-pill" aria-hidden="true" style={modelPill} />}
+                      {currentModels.length > 0 && <motion.div className="agent-picker-model-pill" data-testid="agent-picker-model-pill" aria-hidden="true" style={modelPill}><span className="agent-picker-check"><Glyph name="Check" size={13} /></span></motion.div>}
                       {loadingModels && currentModels.length === 0 ? (
                         <div className="agent-picker-models-state" data-testid="agent-launch-models-loading">
                           <Text type="caption" color="tertiary">加载模型…</Text>

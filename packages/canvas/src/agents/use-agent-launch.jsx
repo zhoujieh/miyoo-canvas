@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultAgentCatalogAdapter } from './agent-catalog-adapter.mjs';
-import { saveAgentLaunchPreference } from './agent-launch-model.mjs';
+import {
+  filterLaunchableAgents,
+  loadAgentLaunchPreference,
+  resolveSelectedLaunchAgent,
+  saveAgentLaunchPreference,
+} from './agent-launch-model.mjs';
 
 export function generateClientLaunchId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -41,11 +46,6 @@ export function useAgentLaunch({
     setCatalog(next);
     return next;
   }, [adapter]);
-
-  useEffect(() => {
-    if (!connected || !enabled) return;
-    void fetchCatalog({ force: false });
-  }, [connected, enabled, fetchCatalog]);
 
   const ensureModels = useCallback(async (agentId, { force = false } = {}) => {
     if (!agentId) return [];
@@ -93,6 +93,29 @@ export function useAgentLaunch({
     modelsInflightRef.current.set(agentId, promise);
     return promise;
   }, [adapter]);
+
+  useEffect(() => {
+    if (!connected || !enabled) return undefined;
+    let cancelled = false;
+    void (async () => {
+      const next = await fetchCatalog({ force: false });
+      if (cancelled || !next?.available) return;
+      const launchable = filterLaunchableAgents(next.agents ?? []);
+      if (!launchable.length) return;
+      const pref = loadAgentLaunchPreference(storage);
+      const primary = resolveSelectedLaunchAgent(launchable, pref, next.defaultAgentId);
+      const primaryId = primary?.id ?? null;
+      if (primaryId) await ensureModels(primaryId, { force: false });
+      if (cancelled) return;
+      for (const agent of launchable) {
+        if (cancelled) break;
+        if (agent?.id && agent.id !== primaryId) {
+          void ensureModels(agent.id, { force: false });
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [connected, enabled, fetchCatalog, ensureModels, storage]);
 
   const launchSession = useCallback(async ({
     agent,
