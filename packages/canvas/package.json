@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/canvas",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -12,7 +12,7 @@
     "test": "node audit/icon-source.mjs && node audit/ui-boundary.mjs && node --test 'test/**/*.test.mjs'"
   },
   "dependencies": {
-    "@miyoo/schema": "0.14.0",
+    "@miyoo/schema": "0.14.1",
     "@astryxdesign/core": "0.7.28",
     "@astryxdesign/theme-neutral": "0.7.28",
     "@dnd-kit/core": "6.3.1",
